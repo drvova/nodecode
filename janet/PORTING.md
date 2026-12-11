@@ -12,6 +12,7 @@ behaves differently or is not ported.
 | `cli/entry.lisp`, `lib/verbs.lisp` | `main.janet` | Same verbs and flags for what is ported (see "Not ported") |
 | `cli/rpc.lisp` | `rpc.janet` | JSON lines; `--cursor N` resumes a session's frames |
 | `cli/mcp.lisp` | `mcp.janet` | MCP over stdio; the organism as one tool |
+| `cli/acp.lisp` | `acp.janet` | Agent Client Protocol over stdio; see "Differences" |
 | `client/` | `client.janet` | Find, start and attach to the organism serving a home |
 | `gateway/gateway.lisp`, `protocol.lisp`, `control.lisp`, `observe.lisp` | `gateway.janet` | One local server: JSON-lines TCP, WebSocket, HTTP GET. Token auth, read-only and guest scopes |
 | `engine/turn.lisp`, `session/` | `turn.janet` | Sessions, the agent loop, steer, queue, withdraw, cancel |
@@ -141,6 +142,18 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   - They cannot use admin, shutdown, `run_command` or reports.
   - Upstream's guest scoping lives in `gateway/control.lisp`; this port
     enforces it in `may-touch?`.
+- **ACP front end.** `nodecode acp` rides gateway connections where
+  upstream also calls HTTP control routes: the model catalog and the cells'
+  slash commands come from the gateway's `list_models` and
+  `list_commands`, a session's target from `get_state`. The organism has
+  no question board (upstream's guard ask), so no
+  `session/request_permission` is ever sent. A model or effort the client
+  picks rides every `start_turn` it sends, since sessions have no route
+  that re-pins their model. A prompt whose turn the organism no longer
+  holds (a queued turn cancelled, or a turn lost when the organism died)
+  is answered at once, since the Janet organism does not resume turns on
+  boot. `session/list` has no `updatedAt`: the store keeps no update time,
+  and sessions come most recently active first.
 - **Heap images and warm start.** No `snapshot`, `snapshots`, `warm`,
   `warm-dump` or `trial` (they depend on SBCL's `save-lisp-and-die`). Cold
   start is fast enough that warm images buy little; see the benchmarks.
@@ -156,7 +169,6 @@ than silently ignored.
 | `import` from other agents' homes | `src/import/` | Large format-conversion surface; not needed for the runtime |
 | `update`, `upgrade` | `organism/update.lisp`, `upgrade.lisp` | Release channel distributes SBCL images |
 | `web` | `gateway/files.lisp` web client | The browser UI's assets are not part of this port |
-| `acp` | `cli/acp.lisp` | Not ported |
 | `secrets`, `sandbox` review verbs | `gateway/secrets.lisp`, `sandbox.lisp` | Keys stay in `auth.json` or the environment |
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
 | Image decoding (JPEG, WebP), inline images | `engine/image/`, `term/image.lisp` | `look` attaches PNG/JPEG/GIF/WebP files as-is, without decoding them |
