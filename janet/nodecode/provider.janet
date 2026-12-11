@@ -19,6 +19,7 @@
 (import ./http)
 (import ./config)
 (import ./registry)
+(import ./loop-guard)
 
 (def efforts ["off" "minimal" "low" "medium" "high" "xhigh" "max"])
 
@@ -504,6 +505,7 @@
   (def req ((d :request) system messages tools t))
   (def folder ((d :folder) on-delta))
   (def me (fiber/current))
+  (def sent-at (util/monotonic))
   (var last-byte (util/monotonic))
   (def idle (or idle-seconds 180))
   (def watchdog
@@ -524,7 +526,8 @@
               :status (resp :status)
               :retryable (retryable-status? (resp :status))
               :retry-after (when-let [ra (get-in resp [:headers "retry-after"])] (scan-number ra))}))
-    ((folder :result))))
+    # The request rides out with the message: cache warming repeats it.
+    (merge ((folder :result)) {:request req :dialect ((t "spec") "sdk") :sent-at sent-at})))
 
 (defn normalize-error [e]
   (cond
@@ -532,10 +535,54 @@
     (= e registry/cancel-signal) e
     {:provider-error (string e) :retryable true :transport true}))
 
+(def- rng (math/rng (os/cryptorand 8)))
+
+(defn retry-delay
+  "Seconds before per-scope retry number ATTEMPT (1-based) on upstream's
+  curve: a Retry-After wins, capped at 60; else BASE doubling per retry,
+  capped at 8 (a 503: base at least 5, cap 60), jittered by 10%."
+  [attempt base &named retry-after status]
+  (if (and (number? retry-after) (pos? retry-after))
+    (min retry-after 60)
+    (let [unavailable (= status 503)
+          b (max base 0.001 (if unavailable 5 0))]
+      (* (min (* b (math/pow 2 (dec attempt))) (max 8 b (if unavailable 60 0)))
+         (+ 1 (/ (- (math/rng-int rng 2001) 1000) 10000))))))
+
+(defn- scope-name
+  "The wire name of failure V's retry scope, as upstream's retry facts
+  spell it: a loop is the provider's contract, a failure before the
+  response head the request, any other the stream."
+  [v]
+  (cond (= :contract (v :scope)) "provider_contract"
+        (or (v :status) (v :transport)) "provider_request"
+        "provider_stream"))
+
+(defn- run-attempt
+  "One attempt on target TT under its loop guard. Returns the message, or
+  raises; STREAMED collects its text and reasoning, for a voided attempt."
+  [tt system messages tools on-delta idle streamed]
+  (def guard (loop-guard/attempt-guard tt))
+  (def observed
+    (fn [d]
+      (case (d "kind")
+        "text" (buffer/push (streamed :text) (or (d "text") ""))
+        "thinking" (buffer/push (streamed :reasoning) (or (d "text") "")))
+      (on-delta d)
+      # read last, so a loop it cuts was streamed whole
+      (when guard (loop-guard/observe guard d))))
+  (def v (stream-once tt system messages tools observed :idle-seconds idle))
+  # A server that detects the loop itself stops the generation and says so
+  # (vLLM's finish_reason "repetition"): the guard's failure at any level.
+  (when (= "repetition" (v "stop_reason"))
+    (error (loop-guard/loop-error "the server stopped it for repetition")))
+  (when guard (loop-guard/observe guard :finish))
+  v)
+
 (registry/defl complete
   "Stream one assistant message for SYSTEM, MESSAGES and TOOLS on target T,
   climbing the retry ladder, then the backup models. ON-EVENT receives
-  {:kind :retry|:fallback ...} for each step so the turn can log it."
+  {:kind :retry|:fallback|:voided ...} for each step so the turn can log it."
   [t system messages tools on-delta &named on-event]
   (def on-event (or on-event (fn [_])))
   (def targets @[t])
@@ -545,29 +592,59 @@
   (var result nil)
   (var last-err nil)
   (var ti 0)
+  # The running index of attempts across the call, as upstream's facts name it.
+  (var provider-attempt 1)
   (while (and (nil? result) (< ti (length targets)))
     (def tt (targets ti))
     (put tt "key" (credential (tt "provider") (tt "spec")))
     # request_max_retries (default 4) rungs of 1, 2, 4, 8 ... seconds.
     (def retries (or (get-in tt ["spec" "request_max_retries"]) 4))
     (def ladder (seq [i :range [0 retries]] (math/pow 2 i)))
+    # A loop is a contract failure: it spends the stream budget,
+    # stream_max_retries (default 5), and refills the request one.
+    (def stream-retries (or (get-in tt ["spec" "stream_max_retries"]) 5))
     (def idle (/ (or (get-in tt ["spec" "stream_idle_timeout_ms"]) 120000) 1000))
     (when (> ti 0)
       (on-event {:kind :fallback :provider (tt "provider") :model (tt "model") :reason (get last-err :provider-error)}))
-    (var attempt 0)
+    (var request-retries-used 0)
+    (var stream-attempt 1)
     (var going true)
     (while (and going (nil? result))
-      (def [ok v] (try [true (stream-once tt system messages tools on-delta :idle-seconds idle)]
+      (def streamed @{:text @"" :reasoning @"" :started (util/monotonic)})
+      (def [ok v] (try [true (run-attempt tt system messages tools on-delta idle streamed)]
                     ([e] [false (normalize-error e)])))
+      (when (= v registry/cancel-signal) (error v))
+      (defn void [disposition]
+        # What the failed attempt streamed is sealed, not wiped.
+        (unless (and (empty? (streamed :text)) (empty? (streamed :reasoning)))
+          (on-event {:kind :voided :attempt provider-attempt
+                     :reasoning (string (streamed :reasoning)) :text (string (streamed :text))
+                     :detail (v :provider-error) :disposition disposition
+                     :stream-duration-ms (math/round (* 1000 (- (util/monotonic) (streamed :started))))})))
+      (def contract (and (not ok) (= :contract (v :scope))))
+      (def can-retry (and (not ok) (v :retryable)
+                          (if contract (< (dec stream-attempt) stream-retries)
+                            (< request-retries-used (length ladder)))))
       (cond
         ok (set result (merge v {"provider" (tt "provider") "model" (tt "model")}))
-        (= v registry/cancel-signal) (error v)
-        (and (v :retryable) (< attempt (length ladder)))
-        (let [wait (or (v :retry-after) (ladder attempt))]
+        can-retry
+        (let [wait (if contract
+                     (retry-delay stream-attempt 0.2 :retry-after (v :retry-after) :status (v :status))
+                     (or (v :retry-after) (ladder request-retries-used)))]
           (set last-err v)
-          (on-event {:kind :retry :attempt (inc attempt) :seconds wait :reason (v :provider-error)})
-          (ev/sleep wait)
-          (++ attempt))
-        (do (set last-err v) (set going false))))
+          (void "rerun")
+          (on-event {:kind :retry :attempt provider-attempt :scope (scope-name v)
+                     :stream-attempt stream-attempt :request-retries-used request-retries-used
+                     :status (v :status) :delay-seconds wait :detail (v :provider-error)
+                     :provider (tt "provider") :model (tt "model")})
+          (if contract
+            (do (++ stream-attempt) (set request-retries-used 0))
+            (++ request-retries-used))
+          (++ provider-attempt)
+          (ev/sleep wait))
+        (do (set last-err v)
+          (void (if (< (inc ti) (length targets)) "rerun" "stood"))
+          (++ provider-attempt)
+          (set going false))))
     (++ ti))
   (or result (error last-err)))

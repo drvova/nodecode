@@ -1,0 +1,178 @@
+# test-loop-guard.janet -- the reasoning/answer loop guard: each loop shape
+# is caught, varied prose passes, the level follows the model's family and
+# the operator's loop_guard, and a looping attempt against the mock provider
+# is voided and retried, its facts carrying upstream's payload keys.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/store)
+(import /nodecode/organism)
+(import /nodecode/turn)
+(import /nodecode/config)
+(import /nodecode/loop-guard :as lg)
+(import /test/mock)
+
+(def home (scratch-home "loop-guard"))
+(def catalog-file (util/path-join home "models.dev.json"))
+(os/setenv "NODECODE_MODELS_CATALOG" catalog-file)
+(spit catalog-file (json/encode {"vendor" {"models" {"nodecode-cyber-v1" {"family" "deepseek-flash"}}}}))
+
+(def m (mock/start))
+(def m2 (mock/start))
+(put organism/state :store (store/open (util/path-join home "history.jsonl")))
+
+(defn use-mock [&opt model extra provider-extra]
+  (mock-config home (m :url) "anthropic"
+               (merge {"general" {"default_model" {"provider" "mock" "model" (or model "m1") "effort" "off"}}
+                       "providers" {"mock" (merge {"sdk" "anthropic" "base_url" (m :url) "api_key" "k"}
+                                                  (or provider-extra {}))
+                                    "mock2" {"sdk" "anthropic" "base_url" (m2 :url) "api_key" "k2"}}}
+                      (or extra {})))
+  (config/invalidate))
+
+(defn events-of [sid type]
+  (filter |(= type ($ "type")) (store/session-events (organism/store) sid)))
+
+(defn run-prompt [text]
+  (def sid (turn/new-session :cwd home))
+  (def r (turn/submit sid (turn/content-of text)))
+  [sid (r :turn_id) (turn/await-turn sid (r :turn_id) 20)])
+
+(defn feed
+  "Push TEXT to detector D in PIECE-sized deltas, then flush: the first hit."
+  [d text &opt piece]
+  (def piece (or piece 7))
+  (var hit nil)
+  (var i 0)
+  (while (and (nil? hit) (< i (length text)))
+    (set hit (lg/detector-push d (string/slice text i (min (length text) (+ i piece)))))
+    (+= i piece))
+  (or hit (lg/detector-flush d)))
+
+(def looping (string/repeat "abcdefghijklmn " 17))
+
+# A deterministic shuffle, so the stall paragraphs differ in order only.
+(def rng (math/rng 7))
+(defn shuffled [xs]
+  (def a (array ;xs))
+  (loop [i :down-to [(dec (length a)) 1]]
+    (def j (math/rng-int rng (inc i)))
+    (def t (a i)) (put a i (a j)) (put a j t))
+  a)
+
+(def vocabulary ["checking" "whether" "the" "result" "looks" "right" "before" "moving" "on" "to"
+                 "confirm" "nothing" "else" "remains" "and" "everything" "is" "consistent" "with" "plan"])
+
+(deftest "an exact cycle is caught, digits and padding are not"
+  (check (deep= [15 17] (tuple ;(lg/exact-suffix-cycle looping))))
+  (check (nil? (lg/exact-suffix-cycle (string/repeat "0 " 200))) "digits and whitespace never loop")
+  (check (nil? (lg/exact-suffix-cycle (string/repeat "ab" 80))) "under the short floor")
+  (check (= "repeated one 15-character passage 17 times back to back" (feed (lg/make-detector false) looping)))
+  (check (lg/exact-suffix-cycle (string/repeat "?!" 600)) "symbols alone loop past a kilobyte")
+  (check (nil? (lg/exact-suffix-cycle (string/repeat "?!" 400))) "but not under one"))
+
+(deftest "near-duplicate paragraphs are caught at the semantic level"
+  (def base (string/join (array/concat (array ;vocabulary) (array ;vocabulary)) " "))
+  (def drift ["alpha" "bravo" "charlie" "delta" "echo" "foxtrot" "golf" "hotel" "india" "juliet"])
+  (def text (string/join (seq [w :in drift] (string base " " w)) "\n\n"))
+  (check (= "wrote 8 near-identical paragraphs within its last 16" (feed (lg/make-detector true) text)))
+  (check (nil? (feed (lg/make-detector false) text)) "the exact level does not judge paragraphs"))
+
+(deftest "a stall that only reshuffles recent wording is caught"
+  (def paragraphs (seq [_ :range [0 12]] (string/join (shuffled vocabulary) " ")))
+  (check (= "wrote 8 paragraphs in a row that only reshuffle its recent wording"
+            (feed (lg/make-detector true) (string/join paragraphs "\n\n"))))
+  (def anchored (seq [[i p] :pairs paragraphs]
+                  (string p " then " (string "check_" (string/from-bytes (+ 97 i)) "x"))))
+  (check (nil? (feed (lg/make-detector true) (string/join anchored "\n\n")))
+         "a paragraph naming a new identifier is progress"))
+
+(deftest "a varied stream passes"
+  (def paragraphs
+    (seq [p :range [0 30]]
+      (string/join (seq [w :range [0 25]] (string "w" (string/from-bytes (+ 97 (% p 26)) (+ 97 (% w 26))) "q" p "z" w)) " ")))
+  (def text (string/join paragraphs "\n\n"))
+  (check (nil? (feed (lg/make-detector true) text)))
+  (def code (string/join (seq [i :range [0 40]] (string "    (put t :key" i " (compute value" i "))")) "\n"))
+  (check (nil? (feed (lg/make-detector true) code)) "code lines are not judged as prose"))
+
+(deftest "the guard reads reasoning until the answer starts"
+  (def g (lg/make-guard false))
+  (def [ok e] (protect (each i (range 0 (length looping) 5)
+                         (lg/observe g {"kind" "thinking" "text" (string/slice looping i (min (length looping) (+ i 5)))}))
+                       (lg/observe g {"kind" "text" "text" "Done."})))
+  (check (not ok))
+  (check (= "the model looped: its reasoning repeated one 15-character passage 17 times back to back" (e :provider-error)))
+  (check (= :contract (e :scope)))
+  (def g2 (lg/make-guard false))
+  (lg/observe g2 {"kind" "tool_call" "index" 0 "name" "eval"})
+  (lg/observe g2 {"kind" "text" "text" looping})
+  (check (nil? (lg/observe g2 :finish)) "text after a tool call opens is arguments, not watched"))
+
+(deftest "the level follows the family and loop_guard"
+  (check (= :off (lg/loop-guard-level "claude-opus-5-5")))
+  (check (= :semantic (lg/loop-guard-level "gemini-3-pro")))
+  (check (= :semantic (lg/loop-guard-level "deepseek-v4")))
+  (check (= :exact (lg/loop-guard-level "m1")))
+  (check (= :semantic (lg/loop-guard-level "nodecode-cyber-v1" nil "vendor")) "the catalog's family")
+  (check (= :exact (lg/loop-guard-level "gemini-3-pro" :exact)) "loop_guard outranks the family")
+  (check (= :off (lg/configured-level {"loop_guard" false})))
+  (check (= :off (lg/configured-level {"loop_guard" " None "})))
+  (check (= :semantic (lg/configured-level {"loop_guard" "semantic"})))
+  (check (nil? (lg/configured-level {})))
+  (check (nil? (lg/attempt-guard {"model" "claude-x" "provider" "p" "spec" {}})) "claude is not guarded"))
+
+(deftest "a looping attempt is voided and retried"
+  (use-mock)
+  (array/clear (m :requests))
+  (array/push (m :script) {:text looping})
+  (array/push (m :script) {:text "a fine answer"})
+  (def [sid tid end] (run-prompt "loop"))
+  (check (= "turn.completed" (end "type")))
+  (check (= "a fine answer" (turn/final-text sid tid)))
+  (check (= 2 (length (m :requests))) "re-run, not continued")
+  (def voided (events-of sid "turn.attempt_voided"))
+  (check (= 1 (length voided)))
+  (def v (get-in voided [0 "payload"]))
+  (check (= 1 (v "attempt")))
+  (check (= looping (v "text")) "the loop is sealed whole")
+  (check (= "" (v "reasoning")))
+  (check (= "rerun" (v "disposition")))
+  (def retries (events-of sid "turn.provider_retry"))
+  (check (= 1 (length retries)))
+  (def r (get-in retries [0 "payload"]))
+  (check (= 1 (r "attempt")))
+  (check (= "provider_contract" (r "scope")))
+  (check (= 1 (r "stream-attempt")))
+  (check (= 0 (r "request-retries-used")))
+  (check (and (number? (r "delay-seconds")) (< 0 (r "delay-seconds") 1)))
+  (check (= "the model looped: its answer repeated one 15-character passage 17 times back to back" (r "detail")))
+  (check (= "mock" (r "provider")))
+  (check (= "m1" (r "model")))
+  (def done (filter |(= "turn.assistant_message_completed" ($ "type")) (store/session-events (organism/store) sid)))
+  (check (= 1 (length done)) "the loop never reaches history"))
+
+(deftest "a spent stream budget goes to the failover chain"
+  (use-mock "m1" {"failover" {"chain" [{"provider" "mock2" "model" "m2"}]}} {"stream_max_retries" 1})
+  (array/push (m :script) {:text looping})
+  (array/push (m :script) {:text looping})
+  (array/push (m2 :script) {:text "from the backup"})
+  (def [sid tid end] (run-prompt "loop twice"))
+  (check (= "turn.completed" (end "type")))
+  (check (= "from the backup" (turn/final-text sid tid)))
+  (check (= 1 (length (events-of sid "turn.provider_retry"))))
+  (check (= 1 (length (events-of sid "turn.provider_fallback"))))
+  (check (deep= @[1 2] (map |(get-in $ ["payload" "attempt"]) (events-of sid "turn.attempt_voided")))))
+
+(deftest "loop_guard off lets a loop through"
+  (use-mock "m1" {} {"loop_guard" "off"})
+  (array/push (m :script) {:text looping})
+  (def [sid tid end] (run-prompt "unguarded"))
+  (check (= "turn.completed" (end "type")))
+  (check (= looping (turn/final-text sid tid)))
+  (check (empty? (events-of sid "turn.provider_retry"))))
+
+(finish)

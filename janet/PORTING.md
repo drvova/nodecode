@@ -17,6 +17,8 @@ behaves differently or is not ported.
 | `engine/turn.lisp`, `session/` | `turn.janet` | Sessions, the agent loop, steer, queue, withdraw, cancel |
 | `engine/context.lisp`, `working-context.lisp`, `session/recall.lisp` | `context.janet` | System prompt, AGENTS.md, budget eviction, recall |
 | `engine/provider.lisp`, `engine/providers/*` | `provider.janet` | The four dialects: anthropic, openai-completions, openai-responses, google |
+| `engine/loop-guard.lisp` | `loop-guard.janet` | Same three loop shapes and thresholds, `providers.<id>.loop_guard` |
+| `engine/cache-warming.lisp` | `cache-warming.janet` | Same policy and `cache_warming.mode`; prices from the models.dev disk cache (`catalog.janet`) |
 | `engine/exec.lisp`, `engine/shell.lisp` | `exec.janet` | The `eval` tool, `sh`, `edit`, `write-file`, `look`, background evals |
 | `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
 | `organism/cells.lisp`, `cell-dsl.lisp`, `made-cells.lisp` | `cells.janet`, `semver.janet` | Manifests, dependencies, versions, hot load and unload |
@@ -87,6 +89,25 @@ redefinition by the agent reaches shipped callers at once.
 - Each provider stream runs under an idle watchdog
   (`stream_idle_timeout_ms`) and a total deadline.
 - Cancel reaches a stream or a running eval at its next yield.
+- A looping attempt (`loop-guard.janet`: an exact cycle, near-duplicate
+  paragraphs, or a stall that only reshuffles recent wording) fails as a
+  provider-contract failure, as upstream's: it is sealed as a
+  `turn.attempt_voided` fact, retried on the stream budget
+  (`stream_max_retries`, default 5) with a `turn.provider_retry` of scope
+  `provider_contract`, and a spent budget goes to the failover chain.
+  `turn.provider_retry` carries upstream's keys (`attempt`, `scope`,
+  `stream-attempt`, `request-retries-used`, `status`, `delay-seconds`,
+  `detail`, `provider`, `model`).
+- Cache warming (`cache-warming.janet`) arms one warmer per session after
+  each round that placed cache breakpoints; a timer fiber repeats the
+  request with `max_tokens` 1 at nine tenths of the entry's lifetime when
+  the expected saving is at least five cents, and records the refresh as a
+  `side_call.usage` fact, purpose `cache_warming`. Upstream fetches the
+  models.dev catalog for the price and the loop guard's model family; this
+  port reads the same disk cache (`NODECODE_MODELS_CATALOG`, else
+  `~/.cache/nodecode/models.dev/api.json`) but does not fetch it. Without
+  it a warmer stands down as unprofitable and the family comes from the
+  model id.
 - Blocking work runs in child processes: `sh`, git, and the sandbox worker.
   A tty's stdin is read on an OS thread.
 - Backpressure: each client's outbox is bounded and drops a slow client
@@ -160,8 +181,6 @@ than silently ignored.
 | `secrets`, `sandbox` review verbs | `gateway/secrets.lisp`, `sandbox.lisp` | Keys stay in `auth.json` or the environment |
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
 | Image decoding (JPEG, WebP), inline images | `engine/image/`, `term/image.lisp` | `look` attaches PNG/JPEG/GIF/WebP files as-is, without decoding them |
-| Prompt-cache warming | `engine/cache-warming.lisp` | Not ported |
-| Reasoning-loop guard | `engine/loop-guard.lisp` | Not ported; `turn.max_rounds` bounds a turn |
 | Provider WebSocket transport | `engine/provider-websocket.lisp` | Providers are spoken over HTTPS + SSE only |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
 | Turn checkpoints, workspace journal | `session/checkpoint.lisp`, `workspace-journal.lisp` | Not ported; generations cover the organism, git covers the workspace |

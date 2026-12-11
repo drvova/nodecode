@@ -98,7 +98,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                    s (string/join (map |(string "│ " $) (util/lines s)) "\n")]
                (if (p "failed") (red s) s)) "\n")
         "turn.assistant_message_completed" (when in-text (out "\n") (set in-text false))
-        "turn.provider_retry" (out (yellow (string "retrying in " (p "seconds") "s: " (p "reason"))) "\n")
+        "turn.provider_retry" (out (yellow (string "retrying in " (string/format "%.1f" (or (p "delay-seconds") 0)) "s: " (p "detail"))) "\n")
         "turn.provider_fallback" (out (yellow (string "falling back to " (p "provider") "/" (p "model"))) "\n")
         "turn.completed" (do (set running nil)
                            (def u (or (p "usage") {}))
