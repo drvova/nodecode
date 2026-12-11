@@ -62,7 +62,7 @@
 (import ./regex)
 (import ./image/zlib)
 
-(def state @{:cells @{} :commands @{} :routes @{} :no-start false :api nil})
+(def state @{:cells @{} :commands @{} :routes @{} :no-start false :api nil :hub-source nil})
 # :cells name -> record; :commands slash command -> {:fn :description :cell};
 # :routes "path" or "METHOD path" -> {:fn :public :cell :method :path}, the
 # routes cells answer (`find-route`); :api the control surface's in-process
@@ -545,6 +545,13 @@
   (when (git/available?) (git/commit-all d (string "install " name)))
   d)
 
+(defn- install-folder
+  "Install the local folder SOURCE, its manifest's name: => the new folder."
+  [source]
+  (def src (util/resolve-path source))
+  (def m (or (read-manifest src) (error (string source " has no cell.jdn"))))
+  (install-files (m :name) (tabseq [f :in (util/walk-files src)] f (string (slurp (util/path-join src f))))))
+
 (defn- shipped-requirements
   "The shipped cells NAME's shipped manifest requires that are not installed."
   [name]
@@ -564,11 +571,7 @@
   (def dir
     (cond
       (shipped bare) (install-files bare (shipped-files bare))
-      (util/dir? (util/resolve-path source))
-      (let [src (util/resolve-path source)
-            m (or (read-manifest src) (error (string source " has no cell.jdn")))
-            files (tabseq [f :in (util/walk-files src)] f (string (slurp (util/path-join src f))))]
-        (install-files (m :name) files))
+      (util/dir? (util/resolve-path source)) (install-folder source)
       (or (string/has-prefix? "https://" source) (string/has-prefix? "git@" source))
       (let [[url ref] (let [i (string/find "#" source)] (if i [(string/slice source 0 i) (string/slice source (inc i))] [source nil]))
             tmp (util/path-join (paths/cells-dir) (string ".incoming-" (util/token 4)))]
@@ -579,8 +582,16 @@
         (when (util/exists? d) (util/rm-rf tmp) (error (string "a cell named " (m :name) " is already installed")))
         (os/rename tmp d)
         d)
-      (let [guess (util/did-you-mean bare (keys shipped))]
-        (error (string "no cell \"" bare "\" is shipped" (if guess (string ". Did you mean \"" guess "\"?") ""))))))
+      # Neither shipped nor a folder nor a URL: the hub's entry by that name
+      # (hub.janet), its .hub marker kept beside the install.
+      (if-let [[src staging] (when-let [f (state :hub-source)] (f bare))]
+        (defer (util/rm-rf staging)
+          (def d (install-folder src))
+          (spit (util/path-join d ".hub") (slurp (util/path-join src ".hub")))
+          d)
+        (let [guess (util/did-you-mean bare (keys shipped))]
+          (error (string "no cell \"" bare "\" is shipped" (if (state :hub-source) " or on the hub" "")
+                         (if guess (string ". Did you mean \"" guess "\"?") "")))))))
   (def c {:dir dir :name (util/basename dir) :manifest (read-manifest dir)})
   (def [order refused] (load-order (filter |($ :manifest) (discover))))
   (if-let [r (find |(= (c :name) ($ :name)) refused)]

@@ -20,6 +20,9 @@
 (import ./boot)
 (import ./gateway)
 (import ./api :as gateway-api)
+(import ./observe)
+(import ./profiles)
+(import ./crash)
 (import ./client)
 (import ./organism)
 (import ./tasks)
@@ -35,6 +38,7 @@
 (import ./sys)
 (import ./http)
 (import ./import/api :as import-api)
+(import ./import/sources :as import-sources)
 (import ./freeze)
 (import ./launch)
 (import ./images)
@@ -98,7 +102,9 @@ Commands:
   snapshot [NAME]         Take a snapshot: this home's running organism frozen whole, values and all.
   snapshots [VERB]        List this home's snapshots, and switch between them:
                           [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
-  profile [list|use|create|delete] NAME
+  profile [list|use|create|delete|export|import] NAME
+                          create NAME [--blank | --clone-all] [--from NAME] [--description TEXT];
+                          export NAME PATH [--whole]; import PATH [--name NAME]
   setup                   Open the setup walk on the first frame.
   gateway [status|stop]   The organism serving this home.
   gateway setup [CHANNEL] Set a chat channel (telegram, slack, discord) up in the shell.
@@ -107,6 +113,8 @@ Commands:
                           Review what a sandboxed organism wrote, or release the home.
   import [WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]
                           Read another coding agent's home into this one; a preview until --yes.
+  import --sources | --remove LABEL
+                          The repositories an import holds skills and MCP servers from; take one back.
   web [--print]           Open this home's organism in a browser tab (the web cell).
   login [--api]           Sign in to your nodecode.ai account, to run on its API credit.
   logout                  Sign this machine out of your nodecode.ai account.
@@ -209,11 +217,13 @@ Options:
       (= a "--overwrite") (do (put o :overwrite true) (++ i))
       (= a "--keep-running") (do (put o :keep-running true) (++ i))
       (= a "--dry-run") (do (put o :dry-run true) (++ i))
+      (= a "--sources") (do (put o :sources true) (++ i))
+      (= a "--remove") (do (put o :remove (or (get args (inc i)) (refuse 2 "--remove needs a source's label"))) (+= i 2))
       (index-of a ["-h" "--help"]) (do (put o :help true) (++ i))
       (= a "--version") (do (put o :version true) (++ i))
       (string/has-prefix? "-" a) (refuse 2 "no option " a)
       # The rest of the line is the verb's own: its flags are its to read.
-      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox" "web" "login" "logout" "machine" "update"]))
+      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox" "web" "login" "logout" "machine" "update" "profile" "profiles"]))
       (do (array/push (o :positional) a) (put o :words (slice args (inc i))) (set i n))
       (do (array/push (o :positional) a) (++ i))))
   (def pos (o :positional))
@@ -266,6 +276,8 @@ Options:
   (def stop (fn [] (ev/give done :stop)))
   (def report (boot/start store-path))
   (usage/attach store-path (organism/store))
+  (observe/attach store-path (organism/store))
+  (put organism/state :fronted auto-exit)
   (put gateway/get-routes "/api/gateway/account" (fn [q] [200 (account/account-json :fresh (= "1" (q "fresh")))]))
   (put gateway/get-routes "/api/gateway/usage" (fn [q] [200 (usage/usage-json (or (q "range") "7d"))]))
   (put gateway/get-routes "/api/gateway/models/frequent" (fn [_] [200 (usage/frequent-models-json)]))
@@ -496,32 +508,35 @@ Options:
                  "; it carries the operator token, so keep it to yourself")
          0 :output]))))
 
-(defn cmd-profile [o]
-  (def verb (get (o :rest) 0 "list"))
-  (def name (get (o :rest) 1))
-  (case verb
-    "list" (do (print "default" (if (= (paths/profile-name) "default") " *" ""))
-             (each p (util/list-dir (paths/profiles-dir))
-               (print p (if (= (paths/home) (paths/profile-home p)) " *" "")))
-             0)
-    "create" (do (unless (paths/profile-name? name) (refuse 2 "\"" (or name "") "\" is not a profile name: a-z, 0-9, _ and -, 64 at most, starting with a letter or digit"))
-               (when (index-of name paths/reserved-profile-names) (refuse 2 name " is a reserved name"))
-               (def h (paths/profile-home name))
-               (when (util/exists? h) (refuse 1 "profile " name " exists"))
-               (util/mkdirp h)
-               (def rules (util/path-join (paths/default-home) "AGENTS.md"))
-               (when (util/file? rules) (spit (util/path-join h "AGENTS.md") (slurp rules)))
-               (print "created profile " name " at " h) 0)
-    "use" (do (unless (or (= name "default") (util/dir? (paths/profile-home (or name ""))))
-                (refuse 2 "no profile \"" (or name "") "\". \"nodecode profile create " (or name "") "\" makes one."))
-            (if (= name "default") (when (util/file? (paths/active-profile-path)) (os/rm (paths/active-profile-path)))
-              (util/write-atomic (paths/active-profile-path) (string name "\n")))
-            (print "launches now run profile " name) 0)
-    "switch" (cmd-profile (merge o {:rest ["use" name]}))
-    "delete" (do (unless (and name (util/dir? (paths/profile-home name)) (not= name "default")) (refuse 2 "no profile \"" (or name "") "\""))
-               (unless (o :yes) (refuse 1 "delete removes the profile's whole home; add --yes"))
-               (util/rm-rf (paths/profile-home name)) (print "deleted " name) 0)
-    (refuse 2 "profile takes list, use, create or delete")))
+(defn cmd-profile
+  "nodecode profile VERB ...: the named homes (profiles.janet)."
+  [o]
+  (def words (or (o :words) (o :rest)))
+  (def flags (filter |(string/has-prefix? "-" $) words))
+  (def plain (filter |(not (string/has-prefix? "-" $)) words))
+  (defn flag-value [f] (when-let [i (index-of f words)] (get words (inc i))))
+  (def plain (filter |(not (index-of $ [(flag-value "--from") (flag-value "--description") (flag-value "--name")])) plain))
+  (def verb (get plain 0 "list"))
+  (def name (get plain 1))
+  (try
+    (case verb
+      "list" (do (print (profiles/list-text)) 0)
+      "create" (let [clone (cond (index-of "--blank" flags) :blank (index-of "--clone-all" flags) :all :settings)
+                     home (profiles/create-profile (or name "") :clone clone :from (flag-value "--from")
+                                                   :description (flag-value "--description"))]
+                 (print (profiles/created-text name home clone (flag-value "--from"))) 0)
+      "use" (do (profiles/use-profile (or name ""))
+              (print "launches now run profile " name) 0)
+      "switch" (cmd-profile (merge o {:words ["use" name]}))
+      "delete" (do (profiles/deletable (or name ""))
+                 (unless (index-of "--yes" flags) (refuse 1 "delete removes the profile's whole home; add --yes"))
+                 (profiles/delete-profile name) (print "deleted " name) 0)
+      "export" (do (unless (get plain 2) (refuse 2 "export writes one archive: nodecode profile export NAME PATH [--whole]"))
+                 (print "exported " name " to " (profiles/export (or name "") (get plain 2) :whole (index-of "--whole" flags))) 0)
+      "import" (do (unless name (refuse 2 "import reads one archive: nodecode profile import PATH [--name NAME]"))
+                 (print "imported profile " (profiles/import-archive name :name (flag-value "--name"))) 0)
+      (refuse 2 "profile takes list, use, create, delete, export or import"))
+    ([e] (eprint "nodecode: " e) 1)))
 
 (defn cmd-import
   "nodecode import: the preview, landed on --yes or when the operator says
@@ -529,6 +544,13 @@ Options:
   store's lock is held here for the length of it."
   [o]
   (when (o :help) (print import-api/help) (os/exit 0))
+  # The repositories an import holds, listed or one taken back: files and
+  # config alone, no store.
+  (when (or (o :sources) (o :remove))
+    (def settings (import-api/settings))
+    (print (try (if (o :sources) (import-sources/sources settings) (import-sources/remove-source (o :remove) settings))
+             ([e] (refuse 1 "import: " e))))
+    (os/exit 0))
   (def request (try (import-api/request-of (o :rest) o) ([e] (refuse 2 e))))
   (def store-path (paths/store-path))
   (def ask (when (and (os/isatty stdin) (os/isatty stdout))
@@ -693,7 +715,7 @@ Options:
                    (tui-run (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))
                    (shell/main (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))))
       "serve" (do (when (o :ephemeral) (refuse 2 "--ephemeral is a shell's flag: a headless owner names its store with --store PATH"))
-                (serve (store-of o)))
+                (let [sp (store-of o)] (crash/guarding sp |(serve sp))))
       "rpc" (do (when (and (o :cursor) (empty? (o :rest)))
                   (refuse 2 "--cursor resumes a session past a log position: nodecode rpc SESSION-ID --cursor N"))
               (rpc/main (store-of o) (get (o :rest) 0) (o :cursor)))

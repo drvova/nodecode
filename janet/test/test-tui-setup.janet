@@ -75,7 +75,12 @@
 (def admin-ops @[])
 (set setup/admin-call (fn [model op args then]
                         (array/push admin-ops [op args])
-                        (then model (if (= true (get args 1)) "imported 1 provider" "would import 1 provider") false)))
+                        (then model (cond (= true (get args 1)) "imported 1 provider"
+                                          (get-in args [0 "only"]) (string "import: Codex (dry run)\n  [providers] would import auth.json\n"
+                                                                           "summary: would import 1 provider")
+                                          (string "import: Codex (dry run)\n  [providers] would import auth.json\n"
+                                                  "  [memory] would import style\n  [memory] would import tone\n"
+                                                  "summary: would import 1 provider")) false)))
 
 # ------------------------------------------------------------ the need
 
@@ -151,8 +156,18 @@
   (check (= "import" (get-in admin-ops [0 0])) "a preview first")
   (check (= false (get-in admin-ops [0 1 1])) "that lands nothing")
   (check (frame-carries? model "would import 1 provider") "the preview is shown")
-  (choose model "Import")
-  (check (= true (get-in admin-ops [1 1 1])) "then the import itself")
+  (check (frame-carries? model "Only some of it") "more than one kind offers a choice of them")
+  (choose model "Only some of it…")
+  (check (frame-carries? model "Tick the kinds to bring over"))
+  (check (frame-carries? model "2 items") "each kind says how many items it brings")
+  (press model :down)
+  (press model " ")
+  (press model :enter)
+  (check (= "providers" (get-in admin-ops [1 1 0 "only"])) "planned again over the kinds left ticked")
+  (check (not (frame-carries? model "Only some of it")) "a narrowed plan asks no more")
+  (choose model "Import 1 item")
+  (check (= true (get-in admin-ops [2 1 1])) "then the import itself")
+  (check (= "providers" (get-in admin-ops [2 1 0 "only"])) "of those kinds alone")
   (check (string/find "Step 1. Choose provider" (context model)) "step one")
   (check (string/find "step 1/3" (context model)))
   (choose model "loop")
