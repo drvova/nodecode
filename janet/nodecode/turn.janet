@@ -26,6 +26,7 @@
 (import ./client)
 (import ./cache-warming)
 (import ./checkpoint)
+(import ./catalog)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -257,14 +258,22 @@
       (unless (empty? out) (append sid "context.evicted" @{"turns" out "reason" "budget"} tid)))
     (def msgs (context/messages st sid))
     (def system (context/compose-system s))
+    # The attempt's first and last delta: its wait and its streaming time.
+    (def clock @{})
+    (def publish (delta-publisher sid tid))
     (def result
       # a cache refresh due meanwhile waits: this round reads the prefix
       (cache-warming/with-round-in-flight sid
         (fn []
           (provider/complete t system msgs (tool-specs s)
-                             (delta-publisher sid tid)
+                             (fn [d]
+                               (def now (util/monotonic))
+                               (unless (clock :first) (put clock :first now))
+                               (put clock :last now)
+                               (publish d))
                              :session sid
                              :on-event (fn [e]
+                                         (table/clear clock)
                                          (case (e :kind)
                                            :retry (append sid "turn.provider_retry"
                                                           (tabseq [k :in [:attempt :scope :stream-attempt :request-retries-used
@@ -287,11 +296,21 @@
             @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
               "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")} tid)
     (def u (or (result "usage") {}))
+    (def ms (fn [a b] (when (and a b) (math/round (* 1000 (- b a))))))
+    (append sid "turn.provider_request"
+            (tabseq [[k v] :in [["provider" (result "provider")] ["model" (result "model")]
+                                ["ttft-ms" (ms (result :sent-at) (clock :first))]
+                                ["stream-duration-ms" (ms (clock :first) (clock :last))]]
+                     :when (not (nil? v))]
+              k v) tid)
+    (def cost (catalog/round-cost (try (catalog/price (result "model") (result "provider")) ([_] nil))
+                                  :input-tokens (u "input_tokens") :output-tokens (u "output_tokens")
+                                  :cached-input-tokens (u "cache_read") :cache-write-tokens (u "cache_write")))
     (append sid "turn.usage"
             @{"input-tokens" (or (u "input_tokens") 0) "output-tokens" (or (u "output_tokens") 0)
-              "cached-input-tokens" (or (u "cache_read") 0)
+              "cached-input-tokens" (or (u "cache_read") 0) "cache-write-tokens" (or (u "cache_write") 0)
               "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))
-              "cost_known" false "cost_usd" 0 "finish-reason" (if (empty? calls) "stop" "tool_calls")
+              "cost_known" (not (nil? cost)) "cost_usd" (or cost 0) "finish-reason" (if (empty? calls) "stop" "tool_calls")
               "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
               "voided" false "estimated" false "usage" u} tid)
     (round-usage totals u)

@@ -296,6 +296,11 @@
 
 (defn- http-error [status code message] [status @{"error" @{"code" code "message" message}}])
 
+(def routes
+  "Further operator GET routes, PATH to (fn [query] [status body]); QUERY
+  maps each name to its value. Each takes the operator's Bearer token."
+  @{})
+
 (defn- http-route
   "Answer one plain HTTP GET, HEAD its request head: [status body]. The
   session routes take the operator's Bearer token: GET
@@ -312,6 +317,11 @@
                  (string/ascii-lower (string/trim (string/slice l 0 i))) (string/trim (string/slice l (inc i)))))
   (def parts (filter |(not (empty? $)) (string/split "/" path)))
   (cond
+    (routes path)
+    (if (not= (headers "authorization") (string "Bearer " (operator-token)))
+      (http-error 401 "operator_auth_failed" "valid Bearer token required")
+      ((routes path) (tabseq [p :in query :let [i (string/find "=" p)]]
+                       (if i (string/slice p 0 i) p) (if i (string/slice p (inc i)) ""))))
     (not (and (>= (length parts) 4) (= ["api" "gateway" "sessions"] (tuple ;(slice parts 0 3)))))
     [200 @{"organism" "nodecode" "version" organism/version "pid" (os/getpid)}]
     (not= (headers "authorization") (string "Bearer " (operator-token)))

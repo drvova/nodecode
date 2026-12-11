@@ -51,6 +51,10 @@
 /remove NAME               remove a cell
 /generations               sealed generations
 /rollback N                restore generation N, live
+/login                     sign in to your nodecode.ai account
+/logout                    sign this machine out of nodecode.ai
+/account                   the nodecode.ai account's meter
+/usage [RANGE]             what every session spent: today, 7d, 30d or all
 /quit                      leave (Ctrl+D too)
 Any other /name runs a cell's command. A line typed while a turn runs steers it.``)
 
@@ -243,6 +247,10 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       "remove" (set pending-result (send {"type" "admin" "op" "remove" "args" args}))
       "generations" (set pending-result (send {"type" "admin" "op" "generations" "args" []}))
       "rollback" (set pending-result (send {"type" "admin" "op" "rollback" "args" args}))
+      "login" (set pending-result (send {"type" "admin" "op" "account-login" "args" ["api"]}))
+      "logout" (set pending-result (send {"type" "admin" "op" "account-logout" "args" []}))
+      "account" (set pending-result (send {"type" "admin" "op" "account" "args" []}))
+      "usage" (set pending-result (send {"type" "admin" "op" "usage" "args" args}))
       (let [r (client/command conn {"type" "run_command" "name" cmd "args" (string/join args " ")} render)]
         (out (r "message") "\n"))))
   (def lines (stdin/lines (when (os/isatty stdin) "› ")))
