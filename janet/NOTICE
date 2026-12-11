@@ -38,6 +38,12 @@ its own license and attribution):
   Copyright (C) 2025 Anthony Green. The derivation record and the full
   license text sit in ../src/term/NOTICE.
 
+Ported cells:
+- cells/mcp and cells/cron port the nodecode-mcp and nodecode-cron cells
+  of the Nodecode cells hub (nodecode-ai/cells, tools/nodecode-mcp and
+  tools/nodecode-cron), and test/mcp-fixture.janet ports nodecode-mcp's
+  test fixture server. MIT License, Copyright (c) 2025-2026 Nodecode AI.
+
 The other upstream components credited in ../NOTICE (cl-tuition's terminal
 core beyond its images) are not ported: this port contains no code derived from them. See PORTING.md for
 what was left out and why.

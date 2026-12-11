@@ -24,7 +24,9 @@ behaves differently or is not ported.
 | `engine/image/` (`image-fit.lisp`, `gif.lisp`, `webp.lisp`), the PNG and JPEG codecs upstream takes from chipz, salza2 and cl-jpeg | `image/fit.janet`, `image/zlib.janet`, `image/jpeg.janet`, `image/gif.janet`, `image/webp.janet`, `image/media.janet` | `look` fits an image to provider limits as upstream does. Inflate and deflate are Janet (deflate writes fixed Huffman, as salza2 does). JPEG is also decoded in Janet (baseline and progressive, libjpeg-exact), where upstream sends JPEGs it must shrink through a transcoder |
 | `term/image.lisp`, `term/raster.lisp`, the probe and choice in `tui/view.lisp`, `tui/frame.lisp` | `image/term.janet` | Kitty graphics, sixel, half blocks, sextants and octants; the line-mode shell draws a `look`'s image at the cursor |
 | `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
-| `organism/cells.lisp`, `cell-dsl.lisp`, `made-cells.lisp` | `cells.janet`, `semver.janet` | Manifests, dependencies, versions, hot load and unload |
+| `organism/cells.lisp`, `cell-dsl.lisp`, `made-cells.lisp` | `cells.janet`, `semver.janet` | Manifests, dependencies, versions, hot load and unload; `:expose` binds a cell's functions in the eval environment, `:help` adds a `(help :TOPIC)` topic |
+| cells hub `tools/nodecode-mcp` (nodecode-ai/cells, MIT) | `cells/mcp/` | The MCP client: `mcp.servers` over stdio or streamable HTTP, `mcp/SERVER/TOOL` wrappers, `(mcp/...)` verbs, `/mcp`, the tool cache and primer |
+| cells hub `tools/nodecode-cron` (nodecode-ai/cells, MIT) | `cells/cron/` | Scheduled prompts: every N, clock times, cron expressions, one-time runs, checks, pause after failures, reports to the origin session, `(cron/...)` verbs, `/cron` |
 | `organism/generation.lisp` | `generations.janet`, `layer.janet`, `git.janet` | Sealed generations in git; rollback |
 | `organism/profile.lisp`, `lib/paths.lisp` | `paths.janet` | Homes and profiles |
 | `lib/config.lisp` | `config.janet` | `config.jsonc`, `auth.json`, the same keys |
@@ -224,16 +226,21 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   and lands on `--yes`; an organism serving the home runs it (admin op
   `import`), otherwise the command holds the store's lock. Where this port
   has no runtime for a kind, the kind still lands where it would be read:
-  - MCP servers land in `mcp.servers` turned off, and bots in
-    `channels.<platform>` (token in `secrets/`, 0600), since this build
-    runs no MCP client or channel adapter.
+  - MCP servers land in `mcp.servers` turned off, as upstream: `/mcp on
+    NAME` starts one. Applying installs the `mcp` cell when the home
+    lacks it.
+  - Bots land in `channels.<platform>` (token in `secrets/`, 0600), since
+    this build runs no channel adapter.
   - A foreign gateway polling the same bot is detected (systemd unit or
     `/proc`) but never stopped: its bot lands off. `--keep-running` is
     accepted and is what always happens; no takeover, no watch that hands
     a held bot over.
-  - Cron jobs land in the `cron` cell's `cron.jobs` when they run every N
-    minutes, hours or days; a cron expression, a one-time run or a paused
-    job is named and left, and a job's model is not carried.
+  - Cron jobs land through the `cron` cell's own `add-job`, as upstream:
+    every N, a cron expression or a one-time run, its model carried and a
+    job off in its home paused. Applying installs the cell when the home
+    lacks it. A script- or skill-only job is named and left. Imported with
+    no organism running, a job's session (and its pinned model, which the
+    job's record keeps until then) is made at its first fire.
   - Memories and skills land as knowledge `.md` files (one commit per run);
     a skill library is linked into the `linked-skills` cell, read where it
     is. Keys land in `auth.json` as `api_keys.<id>`.
@@ -244,6 +251,19 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     no pinned harness sections here), the HTTP `/api/import` route and its
     stream, key verification, the setup walk's import screen, and the
     `/import --sources` / `--remove` listing of fetched repositories.
+
+- **The mcp and cron cells.** Ported from the cells hub with the same
+  config keys, defaults, verbs and messages; the differences:
+  - The cron registry is one file, `<home>/cron/jobs.json` (`{"version":
+    2, "jobs": [...]}`, written atomically), not store rows; a fire's
+    session is `cron-<id>`.
+  - There are no panels or dialogs, so the slash commands answer in text:
+    `/cron` with no job named lists the ids (`needs a job; name one: ...`),
+    `/mcp restart` with no server lists the servers, and the overflow line
+    reads `+N more in /cron jobs`.
+  - The organism's budget hook (`turn/turn-budget`, a `registry/defl`)
+    meters a cron fire's turn: past the budget its tool calls are refused,
+    and a round that calls tools after a refusal ends the turn.
 
 ## Not ported
 
@@ -258,6 +278,9 @@ than silently ignored.
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
+| MCP over HTTP with OAuth | cells hub `nodecode-mcp/oauth.lisp` | Needs a browser sign-in flow and a token store; a 401/403 says to put a token in the server's `Authorization` header. A stdio command's own sign-in (mcp-remote style) is handed to its loopback listener as upstream |
+| The cron cell's wake sources (`wake`, `observe`, `wake-sources`, `wake-digest`) | cells hub `nodecode-cron` | Need a priced spend ledger and an observe-level tool gate the Janet organism does not have |
+| `/api/mcp`, `/api/cron/jobs` and the MCP and cron panels | cells hub `nodecode-mcp`, `nodecode-cron` | The Janet gateway has no HTTP control routes or web UI for them; the slash commands and `(mcp/...)`, `(cron/...)` verbs cover the same ground |
 | Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |
 
 ## Native code

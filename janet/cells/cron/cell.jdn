@@ -1,6 +1,6 @@
 {:name "cron"
- :version "1.0.0"
+ :version "2.0.0"
  :kind :peripheral
- :description "Prompts that run on a schedule, each in a session of its own."
+ :description "Prompts that run on a schedule -- intervals, wall-clock times, cron expressions, one-time runs -- each job a session of its own."
  :nodecode ">=0.9.0"
  :entry "cell.janet"}

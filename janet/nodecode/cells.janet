@@ -17,7 +17,11 @@
 # cell's.  One (define-cell NAME clauses...) form declares what it adds --
 # hooks, tools, providers, slash commands, a start function -- and the
 # loader derives the exact inverse from it, so a cell unloads cleanly and
-# hot-reloads without a restart.  A cell's load is one registry transaction:
+# hot-reloads without a restart.  A cell's code reaches the organism through
+# the modules' public functions under their qualified names -- json/encode,
+# turn/submit, store/listen, http/open, organism/notice and the rest of
+# what this file imports -- which every cell environment sees.  A cell's
+# load is one registry transaction:
 # if any part fails, nothing it did stays.  Every folder is a git repository;
 # installs, edits and removals are commits, and generations record heads.
 
@@ -32,6 +36,10 @@
 (import ./organism)
 (import ./provider)
 (import ./turn)
+(import ./store)
+(import ./http)
+(import ./checkpoint)
+(import ./exec)
 
 (def state @{:cells @{} :commands @{}})   # name -> record ; slash command -> {:fn :description :cell}
 
@@ -114,10 +122,13 @@
     :provider [name spec]
     :command [name (fn [args session-id] ...) description]
     :start (fn [section-config] ... optional stop thunk)
-    :section [\"path\" \"in\" \"config\"]"
+    :section [\"path\" \"in\" \"config\"]
+    :expose [name value docstring]    a name the eval environment binds while the cell runs
+    :help [topic summary text]        (help topic) answers TEXT (a string, or a thunk answering one)"
   [name & clauses]
   (def rec (or (dyn :nc/cell) (error "define-cell runs while a cell loads")))
-  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :start nil :section nil})
+  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :exposes @[] :helps @[]
+              :start nil :section nil})
   (var i 0)
   (while (< i (length clauses))
     (def k (clauses i))
@@ -127,6 +138,8 @@
       :tool (array/push (decl :tools) v)
       :provider (array/push (decl :providers) v)
       :command (array/push (decl :commands) v)
+      :expose (array/push (decl :exposes) v)
+      :help (array/push (decl :helps) v)
       :start (put decl :start v)
       :section (put decl :section v)
       (error (string "define-cell: unknown clause " k)))
@@ -155,6 +168,14 @@
     (each [n spec] (decl :providers)
       (provider/register-provider n spec)
       (array/push undo (fn [] (put provider/registered-providers (string n) nil))))
+    (each [n v docstring] (decl :exposes)
+      (def sym (symbol n))
+      (def before (get (evolve/env) sym))
+      (put (evolve/env) sym @{:value v :doc docstring :nc/cell (rec :name)})
+      (array/push undo (fn [] (put (evolve/env) sym before))))
+    (each [topic summary text] (decl :helps)
+      (organism/set-help-topic topic summary text)
+      (array/push undo (fn [] (organism/set-help-topic topic nil))))
     (each [n f desc] (decl :commands)
       (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
@@ -333,3 +354,12 @@
 (evolve/expose 'install-cell install "Install a cell and load it live.")
 (evolve/expose 'remove-cell remove-cell "Unload a cell and move it to the trash.")
 (evolve/expose 'register-provider provider/register-provider "Add a model provider.")
+
+# What a cell reaches the organism through: every public function of the
+# modules imported above, bound in the eval environment under its qualified
+# name (json/encode, turn/submit, ...).  The entries are the modules' own, so
+# an evolvable one stays late-bound.
+(eachp [k entry] (curenv)
+  (when (and (symbol? k) (string/find "/" k) (table? entry)
+             (not (get (evolve/env) k)))
+    (put (evolve/env) k entry)))
