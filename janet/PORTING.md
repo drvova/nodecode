@@ -44,16 +44,21 @@ behaves differently or is not ported.
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
 | `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1); the Elm program loop on fibers; the cell diff painter |
 | `tui/` core (model, view, frame, paint, theme, keys, mouse, editor, composer, status, timestamps, history, connection, fact-block, `transcript/`) | `tui/*.janet`, `tui/transcript/*.janet` | The full-screen TUI, the default at a terminal; see "Full-screen TUI" |
-| `tui/` slash commands, sheets and dialogs | `shell.janet`, `stdin.janet` | Typed slash lines run the line shell's handlers; the line shell itself stays behind `NODECODE_LINE_SHELL=1` and whenever stdin or stdout is not a terminal |
+| `tui/slash.lisp`, `tui/commands/`, `tui/history.lisp`'s dialogs | `tui/slash.janet`, `tui/commands.janet` | The slash catalog, its dropdown and Tab completion, Enter's dispatch and each command's typed-alone dialog; a command with no dialog runs the line shell's handler (`shell.janet`), which stays the front end behind `NODECODE_LINE_SHELL=1` and whenever stdin or stdout is not a terminal |
+| `tui/dialog.lisp`, `tui/sheet.lisp` | `tui/dialog.janet`, `tui/sheet.janet` | The docked picker (search, tabs, checklists, input fields, the Answer picker) and the sheet in the middle of the window, with a generic list sheet |
+| `tui/cells-sheet.lisp`, `tui/generations.lisp`, `tui/settings-sheet.lisp` | `tui/cells-sheet.janet`, `tui/settings-sheet.janet` | `/cells`, `/generations`, `/settings` (narrowed; see "Full-screen TUI") |
+| `tui/models-wizard.lisp`, `tui/setup.lisp` | `tui/models.janet`, `tui/setup.janet` | The connect wizard (key checked, saved in `auth.json`), `/models`, the effort ladder, `/setup` and `nodecode setup` |
+| the theme catalog of `tui/theme.lisp`, `resources/config/themes/` | `tui/themes.janet`, `tui/themes.json` | Every bundled theme, `themes.jsonc` overlays, the selection file, `/themes` |
+| (the web board's question cards) | `tui/questions.janet` | The organism's open questions as a picker in the TUI |
 | `import/` | `import/*.janet` | `nodecode import`: another agent's home read into this one; see "Import" under Differences |
 | `gateway/files.lisp`, `rows.lisp`, `activity.lisp`, the HTTP routes of `control.lisp`, `settings.lisp` the web page calls | `api.janet`, `rows.janet`, `gateway.janet` | The gateway's HTTP routes for the web page; see "Web and link" under Differences |
 | cells hub `rooms/nodecode-web` (`cell.lisp`, `tasks.lisp`, `page/`), the `web` verb | `cells/web/`, `main.janet` | The browser page, verbatim, and its Board |
 | cells hub `rooms/nodecode-link` (`package`, `pair`, `line`, `proxy`, `qr`, `cell.lisp`, `page/`) | `cells/link/` | This machine's page through a relay |
-| `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
+| `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet`, `tui/account-login.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
 | `organism/update.lisp`, `tools/install/install.sh` (the layout) | `update.janet` | `update`: the channel's pointer, sha256-checked staging, `current` swapped with rollback, the hold, the poller and feed; see "Update" under Differences |
 | `gateway/observe.lisp` (request timings, usage rollups, turn spans, model history) | `usage.janet` | The same projections as an append-only journal; see "Usage" under Differences |
 | cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/` | Chat channels as shipped cells; see "Channels" under Differences |
-| `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell, and in the full-screen TUI (its words as notices, each typed line its reply) |
+| `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell, and in the full-screen TUI as a panel of its own (`tui/channel-setup.janet`) |
 
 ## How the guarantees carry over
 
@@ -371,7 +376,8 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
     `sqlite3`; with no `python3` the report says so in a note.
   - Not ported: the `usage` and `standing` kinds (no knowledge-use ledger,
     no pinned harness sections here), the HTTP `/api/import` route and its
-    stream, key verification, the setup walk's import screen, and the
+    stream, key verification, the setup walk's per-kind import screen (the
+    walk offers a found home whole: a preview, then Import), and the
     `/import --sources` / `--remove` listing of fetched repositories.
 - **Bundled hub cells** (`cells/websearch`, `cells/cyber-security`,
   `cells/chrome`, from the cells hub at `f4d1cbf`). Same config sections,
@@ -516,7 +522,8 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
     `cache-write-tokens` and a `cost_usd` priced from the models.dev
     catalog (`cost_known` false without a price).
   - Not ported: the activity and timeline reads of the dashboard (no
-    dashboard here), and the TUI's /usage dialog and footer meter.
+    dashboard here), and the TUI's footer meter; the TUI's /usage shows
+    the organism's text report per range in tabs, not upstream's slabs.
 ## Full-screen TUI
 
 `main.janet` opens the TUI (`tui/app.janet`) when stdin and stdout are
@@ -537,28 +544,75 @@ How it differs:
   one serial fiber, and the program reports a failing update, command or
   paint as a status line instead of crashing.
 - **Slash answers.** A slash command's text shows in the composer status
-  when it fits there. Otherwise it is a live-only notice row in the
-  transcript, where upstream opens its Answer picker.
+  when it fits there, else in the Answer picker, as upstream.
+- **Slash commands.** `tui/slash.janet` keeps upstream's catalog, aliases,
+  descriptions and help words for the commands this port answers: help,
+  clear (new), sessions (agents), rename, tree (checkpoints), undo, redo,
+  history, themes, settings, models, evict (compact), status, usage,
+  account, privacy, login, logout, details, cells, generations, snapshot,
+  snapshots, gateway, setup, think (effort), exit (quit); the gateway's cell
+  commands join it from `/api/gateway/slash`. The dropdown, Tab, the
+  no-arguments gate and "unknown command /NAME" are upstream's. Left out of
+  the catalog, because the Janet organism has none of what they drive:
+  execs, fork, context, doctor, backup, profile, web, import and gc (`web`,
+  `import`, `doctor` and `profile` are verbs of `nodecode` itself).
+  /add, /remove, /rollback, /resume, /answer, /channels and the line
+  shell's other words run its handlers.
+- **Dialogs and sheets.** Every dialog waits on the organism off the loop
+  (`dialog/off-loop`) through the gateway lane: a command, or the control
+  surface through the admin `api` op. Narrowed, with the reason:
+  - `/sessions` lists the organism's sessions flat, newest first: the Janet
+    store keeps no fork parentage to fold under, and no per-folder tab.
+  - `/usage` and `/account` show the organism's text reports in tabs, and
+    `/status` what the Janet organism reports (version, cells, tasks, the
+    target, today's usage): there is no attention ranking or slab model.
+  - `/models` has no auxiliary, decider or backup tabs and no models.dev
+    fetch: the Janet provider layer runs one model per turn and reads the
+    config's model lists.
+  - `/settings` lists what the port reads (theme, transcript view, default
+    model, reasoning effort, providers, Telegram, Slack, account) and hands
+    each to its dialog: the Janet organism declares no config schema for
+    upstream's generated pages.
+  - `/cells` has no Hub tab or new-cell scaffold (no cell hub client here);
+    `/generations` shows what a generation recorded (version, reason, the
+    cell folders' heads).
+  - The setup walk offers a found agent home whole (preview, then Import),
+    and nodecode.ai's sign-in is `/login`, not a row of its provider step.
+  - `/gateway setup` is a docked panel, not upstream's centred sheet with
+    its illustrations.
+- **Questions.** Upstream's TUI leaves the organism's questions to the web
+  board; this TUI subscribes with answers, so an open question shows as a
+  picker (`tui/questions.janet`) and a pick answers it, as does a typed
+  choice or `/answer N`.
+- **`nodecode setup`** opens the TUI with the walk on its first frame, as a
+  first launch with no provider or no default model does. With no terminal
+  it says `nodecode setup needs a terminal (no controlling tty); run it in
+  one.` and exits 2.
 
 Not ported, with the reason:
 
-- The slash dropdown, the sheets and the dialogs (settings, cells,
-  models wizard, generations, setup, channel setup, account login, Answer,
-  `/status`, `/privacy`). A second porting pass adds them through the
-  extension points below. Until then a typed slash line runs the line
-  shell's handler.
-- The theme catalog and `/theme`. Only the default palette is ported, under
-  the `none`, `ansi256` and `truecolor` profiles.
 - Animations: the fades, embers, glints and the mark's glow. The frame clock
   ticks at 30 Hz for the live bar only.
-- The tool-summary activity engine. The live bar names the activity from
-  the turn's events ("thinking", "running NAME", "streaming", "waiting").
-- Image bands. Images in the transcript are not drawn here; the line shell
-  draws a `look`'s image.
-- The pinned prompt band, pinning the found block, keyboard transcript
+- The tool-summary activity engine (upstream's per-tool summarizers and
+  their verbs). The live bar names the activity from the turn's events
+  ("thinking", "running NAME", "streaming", "waiting"); the engine's
+  summaries come from upstream's tool definitions, which the Janet tools
+  do not carry.
+- Image bands. Images in the transcript are not drawn here: the transcript
+  layout is text rows diffed by the cell painter, which has no place for a
+  kitty or sixel image that scrolls with them; the line shell draws a
+  `look`'s image.
+- The pinned prompt band and pinning the found block, keyboard transcript
   selection, selecting a word by double-click, autoscroll at a drag's edge,
-  pointer marks in the composer, timestamp tooltips, the composer lanes and
-  cell sigils, and the background-process band.
+  timestamp tooltips: they hang off upstream's transcript hit-testing
+  (block anchors, per-row timestamps, the select mode's caret), which the
+  Janet layout does not keep; mouse selection copies what a drag covers.
+- Pointer marks in the composer, the composer lanes and cell sigils: they
+  need the cells to declare lanes and sigils, which the Janet cell clauses
+  do not have.
+- The background-process band: upstream's band lists backgrounded shell
+  commands (`execs`), which the Janet organism does not run; an eval left
+  running in the background wakes its session when it exits instead.
 - The TLS facts in the connection check. Janet has no binding for the peer
   certificate, so the check reports the host, the scheme and Cloudflare's
   headers.
@@ -582,9 +636,16 @@ Not ported, with the reason:
   - `:tick (fn [model] -> truthy when it changed)` runs on each frame clock
     tick.
 - `tui/model.janet`: `slash-commands` maps a command name without the slash
-  to `(fn [model args] -> [model cmd])`. `frame/run-slash` tries it first.
-  It then calls `slash-fallback`, which `tui/app.janet` sets to run
-  `shell/slash-command` and show its output.
+  to `(fn [model args] -> [model cmd])`. `frame/run-slash` tries it first,
+  then the catalog's dispatch (`tui/commands.janet`'s
+  `execute-slash-command`, its `handlers` table), then `slash-fallback`,
+  which `tui/app.janet` sets to run `shell/slash-command` and show its
+  output.
+- `tui/dialog.janet`: `open-picker-dialog` opens a docked picker (rows from
+  `picker-row`; options for search, tabs, checklists, input fields, ticks);
+  `off-loop` runs a wait off the update loop. `tui/sheet.janet`:
+  `open-sheet` and `open-list-sheet` open a sheet in the middle of the
+  window.
 - `shell.janet`: `slash-command ctx line` is the line shell's dispatcher. It
   is called by both front ends. The ctx keys are `:session`, `:set-session`,
   `:out`, `:command`, `:send`, `:show-result`, `:running`, `:port` and

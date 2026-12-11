@@ -10,12 +10,16 @@
 # the gateway fold of src/client/client-update.lisp (lifecycle, the live
 # bar's activity verdicts, command results).
 #
+# An open dialog (tui/dialog.janet) docks in the composer's place and owns
+# the keys after the quit and Ctrl+C chords; a sheet (tui/sheet.janet) is
+# painted over the frame by the view.  A long slash answer opens the
+# Answer picker.
+#
 # Narrowed, said here: the pinned prompt band (the governing prompt held at
 # the band's top while its answer scrolls) and the found-block pin are not
 # ported -- the band scrolls as one list; the frame guard's repairs are
 # not needed because every row here is painted by render-row/pad-frame-row
-# to the width; a long slash answer goes to the transcript as a notice
-# instead of the Answer picker (a dialog, the second agent's).
+# to the width.
 
 (import ../term/message :as msg)
 (import ../term/terminal)
@@ -30,6 +34,10 @@
 (import ./composer)
 (import ./connection)
 (import ./toast)
+(import ./dialog)
+(import ./sheet)
+(import ./slash)
+(import ./questions)
 (import ./gateway :as gw)
 (import ../shell)
 (import ./transcript/ingest :as ig)
@@ -202,9 +210,12 @@
   (def rows @[;head ;band blank ;composer-part ;dropdown ;(or foot [blank blank])])
   # Exactly HEIGHT rows: a short window drops the band's top (the dropdown
   # took its rows), never the composer or the footer.
+  (def cut (max 0 (- (length rows) height)))
+  (put model :panel-top (when panel (- (+ 3 (length band) 1) cut)))
   (def rows (cond (> (length rows) height) (array/slice rows (- (length rows) height))
                   (< (length rows) height) [;rows ;(array/new-filled (- height (length rows)) blank)]
                   rows))
+  (sheet/settle-sheet model width height)
   (def rows (if (and overlay (overlay :frame)) ((overlay :frame) model rows width height) rows))
   (put model :frame-rows rows)
   rows)
@@ -220,17 +231,22 @@
       (def lane (model :client))
       (fn [] (when lane (gw/cancel-turn lane turn)) nil))))
 
+(var slash-dispatch
+  "(fn [model line] -> [model cmd]): the catalog's dispatch, set by
+  tui/commands."
+  nil)
+
 (defn run-slash
-  "Dispatch a typed slash LINE: a `slash-commands` entry, else the
-  fallback (the line shell's handlers).  [model cmd]."
+  "Dispatch a typed slash LINE: a `slash-commands` entry (the extension
+  point), else the catalog's dispatch (tui/commands), else the fallback
+  (the line shell's handlers).  [model cmd]."
   [model line]
-  (def words (filter |(not= "" $) (string/split " " (string/slice line 1))))
-  (def name (first words))
-  (def args (string/join (array/slice words 1) " "))
-  (cond (nil? name) [model nil]
+  (def [name args] (or (slash/parse-slash-input line) [nil ""]))
+  (cond (or (nil? name) (empty? name)) [model nil]
         (m/slash-commands name) (or ((m/slash-commands name) model args) [model nil])
+        slash-dispatch (or (slash-dispatch model line) [model nil])
         m/slash-fallback (m/slash-fallback model line)
-        (do (composer/show-status model (string "/" name ": no such command here") :error-p true) [model nil])))
+        (do (composer/show-status model (slash/unknown-text name) :error-p true) [model nil])))
 
 (defn submit
   "Send the composer's text: a slash line to its command, a prompt to the
@@ -254,8 +270,21 @@
       (editor/reset ed)
       (composer/show-status model (string "answered: " choice))
       [model (fn [] (when lane (gw/send-command lane (shell/answer-command q choice))) nil)])
+    # A slash line nobody answers to, and no dropdown row under it: said,
+    # the line kept to fix.
+    (let [[name] (or (slash/parse-slash-input text) [nil])
+          pick (composer/selected-suggestion model)]
+      (and slash-dispatch name (not (empty? name)) (not (and pick (= :slash (pick :source))))
+           (not (m/slash-commands name)) (not (slash/known-name? name))))
+    (let [[name] (slash/parse-slash-input text)]
+      (composer/show-status model (slash/unknown-text name) :error-p true)
+      [model nil])
     (string/has-prefix? "/" (string/triml text))
-    (do (history/note-submitted-prompt model text)
+    (let [pick (composer/selected-suggestion model)
+          [name] (or (slash/parse-slash-input text) [nil])
+          picked (and pick (= :slash (pick :source)) (not (slash/find-command name)))
+          text (if picked (pick :text) text)]
+      (history/note-submitted-prompt model text)
       (editor/reset ed)
       (composer/show-status model nil)
       (run-slash model (string/trim text)))
@@ -336,14 +365,15 @@
   model)
 
 (defn show-answer
-  "A slash command's output: the composer status when it fits there, else a
-  live-only notice in the transcript."
-  [model text error-p]
+  "A slash command's output: the composer status when it fits there, else
+  the Answer picker titled TITLE (a live-only notice in the transcript
+  while another dialog is open)."
+  [model text error-p &opt title]
   (def text (string/trimr (or text "")))
   (unless (empty? text)
     (def lines (composer/status-text-lines text (m/composer-text-width (model :term-width))))
-    (if (<= (length lines) (m/composer-max-rows (model :term-height)))
-      (composer/show-status model text :error-p error-p)
+    (if (or (<= (length lines) (m/composer-max-rows (model :term-height))) (nil? (model :dialog)))
+      (composer/show-status model text :error-p error-p :title title)
       (do (ig/tail-row (model :state) {:kind :system-notice :role "system" :retention :live-only :hydrated true
                                        :error-p error-p :metadata {"bare" true} :text text})
         (pin-transcript-bottom model)))))
@@ -378,10 +408,7 @@
     "organism.questions"
     (do (put model :questions (or (p "questions") @[]))
       (unless (model :asked) (put model :asked @{}))
-      (each q (model :questions)
-        (unless (get-in model [:asked (q "question_id")])
-          (put-in model [:asked (q "question_id")] true)
-          (show-answer model (shell/question-text q (model :session-id)) false))))
+      (questions/show-questions model))
     "organism.notice" (toast/toast model (string (p "text")) :key (p "key")
                                    :error-p (index-of (p "level") ["danger" "error"]))
     "session_resync_required" (let [lane (model :client)] (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
@@ -415,6 +442,11 @@
     (try (terminal/copy-text-command text) ([_] nil))
     (msg/terminal-io (fn [out] (terminal/copy-to-clipboard text out)))))
 
+(def chord-handlers
+  "Keymap action -> (fn [model]) for the chords that open a dialog (`?`,
+  Ctrl+R, Ctrl+S): set by tui/commands."
+  @{})
+
 (defn handle-key
   "The key ladder.  [model cmd]."
   [model k]
@@ -425,6 +457,7 @@
   (def alt (msg/mod-contains md msg/mod-alt))
   (def ed (model :editor))
   (def empty (editor/empty-editor? ed))
+  (def dlg (model :dialog))
   (defn matches [action] (keys/keybind-matches? keymap action code md))
   (var cmd nil)
   (var pass false)
@@ -438,6 +471,24 @@
     (cond (not empty) (editor/reset ed)
           (model :turn-in-flight) (set cmd (interrupt-turn model))
           (set cmd (msg/quit-cmd)))
+    # Ctrl+F over an open dialog flips it between docked and every row.
+    (and dlg (matches :toggle-dialog-fullscreen))
+    (put model :dialog-fullscreen (not (model :dialog-fullscreen)))
+    # The chord that opened the history or sessions panel takes it away.
+    (and dlg (or (and (= :prompt-history (dlg :kind)) (matches :history-dialog))
+                 (and (= :sessions (dlg :kind)) (matches :sessions-dialog))))
+    (dialog/dismiss-dialog model (dlg :on-cancel))
+    # A picker nobody opened lets typing through to the composer.
+    (and dlg (dlg :type-through) (string? code) (not ctrl) (not alt))
+    (do (dialog/dismiss-dialog model (dlg :on-cancel))
+      (unless (model :dialog) (set pass true)))
+    # An open dialog owns every remaining key.
+    dlg (dialog/picker-dialog-key model k)
+    (when-let [f (and (index-of true (map matches [:history-dialog :sessions-dialog]))
+                      (chord-handlers (if (matches :history-dialog) :history-dialog :sessions-dialog)))]
+      (f model) true) nil
+    (and (matches :help) empty (chord-handlers :help)) ((chord-handlers :help) model)
+    (and (matches :open-command-palette) empty) (editor/insert ed "/")
     (and (= code :escape) (= 0 md))
     (cond (model :turn-in-flight) (set cmd (interrupt-turn model))
           (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
@@ -467,6 +518,8 @@
     (put model :suggestion-selection 0))
   [model cmd])
 
+(set dialog/key-handler handle-key)
+
 (var mouse-handler
   "(fn [model msg] -> [model cmd quiet]) set by tui/mouse."
   nil)
@@ -482,7 +535,8 @@
     (let [r (and overlay (overlay :key) ((overlay :key) model m))]
       (if r (set cmd (get r 1)) (set cmd ((handle-key model m) 1))))
     :paste
-    (let [r (and overlay (overlay :key) ((overlay :key) model m))]
+    (let [r (or (and (model :dialog) (do (dialog/picker-dialog-paste model (m :text)) [model nil]))
+                (and overlay (overlay :key) ((overlay :key) model m)))]
       (if r (set cmd (get r 1))
         (do (composer/attach-composer-paste model (m :text))
           (history/reset-history-navigation model))))
@@ -512,7 +566,9 @@
       (put model :turn-in-flight nil)
       (composer/show-status model "the organism went away" :error-p true))
     :status (composer/show-status model (m :text) :error-p (m :error-p))
-    :slash-output (do (show-answer model (m :text) (m :error-p)) (render-state model))
+    :slash-output (do (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))
+    :off-loop (let [r ((m :then) model (m :value))]
+                (when (and (indexed? r) (function? (get r 1))) (set cmd (r 1))))
     :session-switched (set cmd ((switch-session model (m :session-id)) 1))
     :connection-checked (set quiet false)
     :quit-request (set cmd (msg/quit-cmd)))

@@ -31,6 +31,10 @@
 (import ./connection)
 (import ../provider)
 (import ./gateway :as gw)
+(import ./commands)
+(import ./setup)
+(import ./themes)
+(import ./dialog)
 
 (def frame-clock-seconds "The frame clock's period." (/ 1 30))
 
@@ -103,19 +107,27 @@
                     ([e] (buffer/push buf (string e)) nil)))
            (if (= r :quit)
              (program/send prog @{:type :quit-request})
-             (program/send prog @{:type :slash-output :text (string buf)}))))
+             (program/send prog @{:type :slash-output :text (string buf) :title line}))))
        nil)]))
 
 (defn run
   "Run the full-screen TUI on STORE-PATH: SESSION resumes one, CONTINUE
-  this folder's newest, FIRST-PROMPT lands in the composer.  Returns the
-  exit code."
-  [store-path &named session first-prompt continue]
+  this folder's newest, FIRST-PROMPT lands in the composer, SETUP opens
+  the setup walk on the first frame (as a first launch with no provider or
+  no default model does).  Returns the exit code."
+  [store-path &named session first-prompt continue setup]
   (def [lane proc notice] (gw/attach store-path :session session :continue continue))
   (def model (m/make-model :session-id (lane :session-id) :client lane))
   (def prog (program/make-program model :init init :update frame/update :view view/view
                                   :log-path (paths/log-path)))
+  (put model :program prog)
   (set m/slash-fallback (slash-fallback prog))
+  (commands/put-handlers)
+  (merge-into frame/chord-handlers {:help commands/open-help-dialog
+                                    :history-dialog commands/open-prompt-history-dialog
+                                    :sessions-dialog commands/open-sessions-dialog})
+  (try (themes/engage-theme)
+    ([e] (composer/show-status model (string "theme: " e) :error-p true)))
   (when first-prompt (composer/attach-composer-prompt model first-prompt))
   (when notice (composer/show-status model notice))
   (put model :target (try (provider/target) ([_] @{})))
@@ -126,6 +138,9 @@
       (array/push fibers (ev/go (fn [] (gw/read-loop lane (fn [message] (program/send prog message))))))
       (array/push fibers (ev/go (fn [] (while (prog :running) (ev/sleep frame-clock-seconds) (program/send prog (msg/tick))))))
       (connection/check-connection (model :target) (fn [] (program/send prog @{:type :connection-checked})))
+      (commands/refresh-gateway-commands model)
+      (when (or setup (try (setup/setup-required?) ([_] false)))
+        (program/send prog @{:type :off-loop :value nil :then (fn [model _] (setup/open-setup model))}))
       nil))
   (put prog :init (fn [_] boot))
   (defer (do (each f fibers (try (ev/cancel f "stopped") ([_] nil)))

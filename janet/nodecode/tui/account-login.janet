@@ -1,0 +1,105 @@
+# account-login.janet -- /login and /logout in the full-screen TUI: the
+# browser sign-in's waiting panel and the sign-out's confirm.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/account-login.lisp's panels over nodecode/account.janet:
+# /login starts the organism's sign-in (the admin "account-login" op --
+# the claim, the page opened where there is a display), then a panel says
+# where to allow this machine -- the page and its code -- and asks the
+# organism after the sign-in every two seconds (/api/gateway/account's
+# "login" state) until it lands or fails; Esc closes the panel, the
+# sign-in still waiting in the browser and a notice saying how it ended.
+# /logout asks first, then signs this home out (account-logout).
+#
+# Narrowed, said here: no plan is sold, so /login signs in for API credit
+# alone (upstream's choice of a subscription or API credit is one row).
+
+(import ./dialog)
+(import ./composer)
+(import ./transcript/layout :as lay)
+
+(def seg lay/seg)
+(def row dialog/picker-row)
+
+(var poll-seconds "How often the panel asks after the sign-in." 2)
+
+(var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
+(var admin-call "(fn [model op args then]): tui/commands' admin call." nil)
+
+(defn- show [model text &named error-p] (composer/show-status model text :error-p error-p))
+
+(defn login-summary
+  "What the waiting panel says: the page, its code, and what to do there."
+  [login]
+  @[[(seg :text (if (get login "opened") "Your browser is open at nodecode.ai" "Open this page in a browser, on this machine or any other") :tone :foreground)]
+    [(seg :text (string "  " (or (get login "url") "")) :tone :link)]
+    [(seg :text "  Code: " :tone :muted) (seg :text (or (get login "code") "") :tone :foreground :bold true)
+     (seg :text "  (the page shows the same code)" :tone :muted)]
+    [(seg :text "Sign in with your nodecode.ai account and allow this machine." :tone :muted)]])
+
+(defn open-login-wait
+  "The panel that waits for the browser: LOGIN (account-json's \"login\")
+  shown, the organism asked after it every POLL-SECONDS.  THEN gets (model
+  signed-in) once it ends."
+  [model login &opt then]
+  (var asked (os/clock :monotonic))
+  (var busy false)
+  (def d (dialog/open-picker-dialog
+           model "Sign in" @[] nil :kind :sign-in :context "nodecode.ai"
+           :summary-rows (login-summary login) :header-rows 7
+           :empty-label "Waiting for the browser…" :hint "esc close (the sign-in still waits in the browser)"))
+  (put d :on-tick
+       (fn [model d]
+         (when (and (not busy) (>= (- (os/clock :monotonic) asked) poll-seconds))
+           (set busy true)
+           (api-call model "GET" "/api/gateway/account" nil
+                     (fn [model v]
+                       (set busy false)
+                       (set asked (os/clock :monotonic))
+                       (when (= d (dialog/current model))
+                         (def state (get-in v ["login" "state"]))
+                         (cond
+                           (v :error) (put d :empty-label (v :error))
+                           (v "signed_in")
+                           (do (dialog/set-dialog model nil) (show model "Signed in to nodecode.ai") (when then (then model true)))
+                           (index-of state ["failed" "expired" "refused"])
+                           (do (dialog/set-dialog model nil)
+                             (show model (or (get-in v ["login" "text"]) (string "sign-in " state)) :error-p true)
+                             (when then (then model false))))))))
+         nil))
+  d)
+
+(defn open-login
+  "/login: start the sign-in, then wait for it on the panel."
+  [model &opt then]
+  (def d (dialog/open-picker-dialog model "Sign in" @[] nil :kind :sign-in :empty-label "Starting the sign-in…" :hint "esc close"))
+  (admin-call model "account-login" ["api"]
+              (fn [model text error-p]
+                (when (= d (dialog/current model))
+                  (if error-p
+                    (do (dialog/set-dialog model nil) (show model text :error-p true))
+                    (api-call model "GET" "/api/gateway/account" nil
+                              (fn [model v]
+                                (when (= d (dialog/current model))
+                                  (if (and (not (v :error)) (dictionary? (v "login")))
+                                    (open-login-wait model (v "login") then)
+                                    (do (dialog/set-dialog model nil) (show model text))))))))))
+  nil)
+
+(defn open-logout
+  "/logout: ask, then sign this home out of nodecode.ai."
+  [model]
+  (dialog/open-picker-dialog
+    model "Sign out"
+    [(row :label "Stay signed in" :value false)
+     (row :label "Sign out of nodecode.ai on this machine" :value true :tone :danger)]
+    (fn [model yes]
+      (when yes
+        (admin-call model "account-logout" []
+                    (fn [model text error-p]
+                      (show model text :error-p error-p))))
+      nil)
+    :kind :sign-out
+    :subtitle "Takes the account's key out of this home's auth.json and forgets the machine link.")
+  nil)
