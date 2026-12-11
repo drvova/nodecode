@@ -19,6 +19,7 @@
 (import ./http)
 (import ./config)
 (import ./registry)
+(import ./secrets)
 
 (def efforts ["off" "minimal" "low" "medium" "high" "xhigh" "max"])
 
@@ -80,7 +81,8 @@
 
 (defn credential
   "The key for provider NAME, in upstream's order: NODECODE_API_KEY, the
-  config's api_key, auth.json, <ID>_API_KEY, the dialect's usual variable,
+  config's api_key, its own file secrets/providers.<NAME>.api_key (where
+  `nodecode secrets split` moves it), auth.json, <ID>_API_KEY, the dialect's usual variable,
   ANTHROPIC_AUTH_TOKEN (anthropic only), else \"public\"."
   [name spec]
   (defn env [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
@@ -88,6 +90,7 @@
   (def a (config/auth))
   (or (key-command (env "NODECODE_API_KEY"))
       (key-command (get spec "api_key"))
+      (secrets/provider-secret-key name)
       (get-in a ["api_keys" name "key"])
       (get-in a [name "key"])
       (when-let [v (get spec "api_key_env")] (env v))

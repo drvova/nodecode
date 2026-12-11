@@ -63,9 +63,13 @@ Configuration follows upstream's contract, in `~/.nodecode/config.jsonc`:
 ```
 
 Keys come from `NODECODE_API_KEY`, then the provider's `api_key` (a leading
-`!` runs a command), then `auth.json`, then `<ID>_API_KEY`, then the
-dialect's own variable (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
-`GEMINI_API_KEY`). `NODECODE_PROVIDER`, `NODECODE_MODEL`,
+`!` runs a command), then the provider's own file
+`<home>/secrets/providers.<ID>.api_key`, then `auth.json`, then
+`<ID>_API_KEY`, then the dialect's own variable (`ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`, `GEMINI_API_KEY`). `nodecode secrets split` moves every
+`api_keys` entry of `auth.json` into such a file (0600, in a 0700 folder);
+`--dry-run` says what would move, and `nodecode secrets list` names the
+files, never a value. `NODECODE_PROVIDER`, `NODECODE_MODEL`,
 `NODECODE_ENDPOINT` and `NODECODE_REASONING_EFFORT` override the configured
 model.
 

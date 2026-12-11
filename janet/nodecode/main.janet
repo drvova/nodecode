@@ -23,6 +23,8 @@
 (import ./organism)
 (import ./tasks)
 (import ./sandbox)
+(import ./secrets)
+(import ./home-sandbox)
 (import ./rpc)
 (import ./mcp)
 (import ./shell)
@@ -42,8 +44,6 @@
   {"update" "updates come from a release feed the Janet port does not have yet: rebuild from source (jpm build) to update"
    "login" "nodecode.ai account sign-in is not part of the Janet port: set a provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY) or \"providers\" in config.jsonc"
    "logout" "nodecode.ai account sign-in is not part of the Janet port"
-   "secrets" "per-key secret files are not part of the Janet port: keys live in auth.json, config.jsonc (\"!command\" runs a command) or the environment"
-   "sandbox" "sandboxed homes are not part of the Janet port; untrusted code runs isolated through \"eval\": {\"isolation\": \"worker\"} (see PORTING.md)"
    "machine" "nodecode.ai machine links are not part of the Janet port"
    "web" "the web cell is a Common Lisp cell; the Janet gateway speaks WebSocket at ws://127.0.0.1:PORT/ for a browser client of your own"
    "import" "importing another agent's home is not part of the Janet port yet"
@@ -70,6 +70,9 @@ Commands:
   rollback N              Restore generation N.
   profile [list|use|create|delete] NAME
   gateway [status|stop]   The organism serving this home.
+  secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
+  sandbox [review | release]
+                          Review what a sandboxed organism wrote, or release the home.
   doctor                  Check the build: TLS, git, the home.
   help [COMMAND]          This help.
 
@@ -81,6 +84,27 @@ Options:
   --pristine              Run the binary alone: no cells, no layer, keeps refused.
   -h, --help              Print help.
   --version               Print the version.``)
+
+(def verb-help
+  "help VERB for the verbs that take their own words."
+  {"secrets" ``nodecode secrets split [--dry-run] | list
+  Keep each API key in a file of its own, out of auth.json.
+
+  split moves every api_keys entry of auth.json into secrets/providers.<id>.api_key, one 0600 file per key, and leaves the rest of auth.json (sign-in tokens) where it is; --dry-run says what would move. list names the files, never a value. --sandbox needs it: a key in a file of its own is a stand-in inside the jail, and the real one is put back only on its way to that provider.``
+   "sandbox" ``nodecode sandbox review | release [--yes]
+  Review what a sandboxed organism wrote, or release the home.
+
+  A home that has run under --sandbox is marked: a launch that would load its folder outside the jail refuses, since the jail could have written code into the layer or cells. review lists what cells/ gained since the mark -- new folders, new commits and the files they touch; release --yes lifts the mark after you have read it.``})
+
+(defn- answer-and-quit
+  "Print TEXT -- on stdout for an :output answer, as a refusal on stderr
+  otherwise -- then exit with CODE."
+  [[text code stream]]
+  (if (= stream :output)
+    (do (prin text) (unless (string/has-suffix? "\n" text) (print)))
+    (eprint "nodecode: " text))
+  (flush) (eflush)
+  (os/exit code true))
 
 (defn- refuse [code & msg]
   (eprint "nodecode: " ;msg)
@@ -113,6 +137,9 @@ Options:
       (index-of a ["-h" "--help"]) (do (put o :help true) (++ i))
       (= a "--version") (do (put o :version true) (++ i))
       (string/has-prefix? "-" a) (refuse 2 "no option " a)
+      # The rest of the line is the verb's own: its flags are its to read.
+      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox"]))
+      (do (array/push (o :positional) a) (put o :words (slice args (inc i))) (set i n))
       (do (array/push (o :positional) a) (++ i))))
   (def pos (o :positional))
   (put o :command (when (not (empty? pos)) (pos 0)))
@@ -332,10 +359,18 @@ Options:
   (when (and cmd (not (index-of cmd commands)))
     (def guess (util/did-you-mean cmd commands))
     (refuse 2 "no command \"" cmd "\"." (if guess (string " Did you mean \"" guess "\"?") "")))
-  (when (and (o :help) cmd) (print usage) (os/exit 0))
+  (when (and (o :help) cmd) (print (get verb-help cmd usage)) (os/exit 0))
   (when (unsupported cmd) (refuse 1 (unsupported cmd)))
-  (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update"]) (or (o :store) (o :ephemeral)))
+  (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
+  # A home that has run sandboxed loads its folder in the jail only: what the
+  # jail wrote into its layer or cells would otherwise run here, outside it.
+  (when-let [refusal (home-sandbox/jailed-refusal
+                       (paths/home)
+                       :sandboxed (home-sandbox/sandboxed-process?)
+                       :loads (or (index-of cmd [nil "resume" "serve" "rpc" "mcp"])
+                                  (and (= cmd "gateway") (= "run" (get (o :rest) 0)))))]
+    (answer-and-quit [refusal 1 :error]))
   (def code
     (case cmd
       nil (do (unless (and (os/isatty stdin) (os/isatty stdout))
@@ -365,7 +400,11 @@ Options:
       "profile" (cmd-profile o)
       "profiles" (cmd-profile o)
       "doctor" (cmd-doctor)
-      "help" (do (print usage) 0)
+      "secrets" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "secrets") 0 :output]
+                                   (secrets/answer (o :words))))
+      "sandbox" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "sandbox") 0 :output]
+                                   (home-sandbox/answer (o :words))))
+      "help" (do (print (get verb-help (get (o :rest) 0) usage)) 0)
       "version" (do (print "nodecode " organism/version) 0)
       (refuse 2 "no command " cmd)))
   # Exit at once: a reader thread blocked on a terminal must not hold up

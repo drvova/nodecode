@@ -26,7 +26,9 @@ behaves differently or is not ported.
 | `lib/json.lisp` | `json.janet` | JSON and JSONC |
 | `lib/openssl.lisp`, `lib/dial.lisp` | `native/ncsys.c`, `http.janet`, `sys.janet` | TLS through memory BIOs; HTTP/1.1, CONNECT proxies, SSE |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
-| `gateway/sandbox.lisp` | `sandbox.janet` | A separate worker process with capabilities dropped |
+| `gateway/sandbox.lisp` | `home-sandbox.janet` | The sandboxed home's mark (`<home>/sandbox/jailed.json`), the unjailed launches it refuses, `sandbox review` and `sandbox release` |
+| `gateway/secrets.lisp`, the secret-file tier of `engine/provider.lisp` | `secrets.janet` | One 0600 file per API key under `<home>/secrets/`; `secrets split`, `secrets list` |
+| (none) | `sandbox.janet` | Isolated eval: a separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
 | `tui/`, `term/` | `shell.janet`, `stdin.janet` | A line-mode shell, not the full-screen TUI |
 
@@ -157,7 +159,7 @@ than silently ignored.
 | `update`, `upgrade` | `organism/update.lisp`, `upgrade.lisp` | Release channel distributes SBCL images |
 | `web` | `gateway/files.lisp` web client | The browser UI's assets are not part of this port |
 | `acp` | `cli/acp.lisp` | Not ported |
-| `secrets`, `sandbox` review verbs | `gateway/secrets.lisp`, `sandbox.lisp` | Keys stay in `auth.json` or the environment |
+| `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
 | Image decoding (JPEG, WebP), inline images | `engine/image/`, `term/image.lisp` | `look` attaches PNG/JPEG/GIF/WebP files as-is, without decoding them |
 | Prompt-cache warming | `engine/cache-warming.lisp` | Not ported |
