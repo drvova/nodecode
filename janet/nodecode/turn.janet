@@ -183,7 +183,8 @@
       (when ev
         (array/push turn-evals (ev :id))
         (each a (get-in ev [:ctx :attachments] []) (array/push (turn :attachments) a)))
-      [text err])
+      # The verbs' receipts ride the result for the transcript's words.
+      [text err (get-in ev [:ctx :calls])])
     (tools name)
     (let [[ok v] (try [true ((get-in tools [name :run]) input @{:session-id sid :turn-id (turn :id)})]
                    ([e] [false (string "ERROR: " e)]))]
@@ -458,23 +459,26 @@
             (map (fn [c refusal] (fn []
                                    (if refusal [refusal true 0]
                                      (let [t0 (util/now-ms)
-                                           [text err] (tool-call @{:name (c "name") :arguments (or (c "input") @{}) :call-id (c "id")
-                                                                   :session-id sid :turn-id tid :turn turn :evals (turn :evals)})]
-                                       [text err (- (util/now-ms) t0)]))))
+                                           [text err calls] (tool-call @{:name (c "name") :arguments (or (c "input") @{}) :call-id (c "id")
+                                                                         :session-id sid :turn-id tid :turn turn :evals (turn :evals)})]
+                                       [text err (- (util/now-ms) t0) calls]))))
                  calls refusals)))
         (each r results
           (when (and (dictionary? r) (= (r :error) registry/cancel-signal)) (error registry/cancel-signal)))
         (def [post-tree diff] (if bracket (checkpoint/close-bracket ;bracket) [nil nil]))
         (eachp [i c] calls
           (def r (results i))
-          (def [text err ms] (if (and (dictionary? r) (r :error))
-                               [(string "ERROR: " (r :error)) true 0]
-                               r))
+          (def [text err ms stamps] (if (and (dictionary? r) (r :error))
+                                      [(string "ERROR: " (r :error)) true 0 nil]
+                                      r))
           (def text (if (live :budget) (string text "\n" (spend-line live)) text))
           (def payload @{"call-id" (c "id") "tool-name" (c "name") "result" text
                          "duration-ms" ms "failed" (truthy? err)})
           # A changed tree rides the round's last result as its workspace_diff.
           (when (and diff (= i (dec (length calls)))) (put payload "metadata" @{"workspace_diff" diff}))
+          # What the snippet's verbs did, stamped by them (exec/receipt).
+          (when (and (indexed? stamps) (not (empty? stamps)))
+            (put payload "metadata" (merge (or (payload "metadata") @{}) @{"calls" (array/slice stamps)})))
           (def ev (append sid "turn.tool_result" payload tid))
           (when (and bracket (not (util/blank? (c "id"))))
             (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "tool_result"

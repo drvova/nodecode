@@ -14,16 +14,16 @@
 # :expanded (the expand key of the one clicked-open card or run), :hover-row
 # and :hover-target.
 #
-# Narrowed here, each a recorded gap: the tool-activity engine
-# (engine/tool-summary.lisp, outside the TUI) is not in the Janet port, so a
-# card is titled by its call -- an eval's snippet, a command, or the tool's
-# name and raw arguments -- and a run counts commands and tool calls; edit
-# diffs, inline image bands, fades and glints (animation) are not drawn.
+# A card and a run's listed line are worded by the tool-activity engine
+# (./activity, upstream engine/tool-summary.lisp): `Read src/x.janet',
+# `Searched 'peg'', a cell's tool by its name and arguments.  Edit diffs
+# are not drawn.
 
 (import ../theme)
 (import ../format)
 (import ./markdown :as md)
 (import ./ingest :as ig)
+(import ./activity)
 (import ../../json)
 
 (def scope
@@ -410,21 +410,86 @@
                    m (peg/match ~(* (any :s) (+ (* ";;" (any ";")) "#") (any " ") (<- (to (+ "\n" -1)))) code)]
           (format/text? (m 0))))))
 
-(defn command-call? "Whether call ROW ran a command (an eval snippet or a shell line)." [row]
-  (or (= "eval" (row :tool-name)) (truthy? (tool-command-string (row :tool-args)))))
+(defn command-call?
+  "Whether call ROW ran a command: an eval snippet or a shell line, by its
+  tool's name or by the command its arguments carry."
+  [row]
+  (truthy? (or (= "eval" (row :tool-name)) (index-of (row :tool-name) activity/shell-tool-names)
+               (activity/tool-argument-text (row :tool-args) activity/tool-command-keys))))
+
+(def- activity-cache (table/weak-keys 256))
+
+(defn row-activity
+  "ROW's activity (./activity): what its tool call did, in words -- nil for
+  a row that is no tool call, or a tool the engine has no words for.
+  Memoized on the fields it is a function of."
+  [row]
+  (when (= :tool-call (row :kind))
+    (def key [(row :tool-name) (row :tool-args) (row :metadata) (row :error-p)])
+    (def hit (activity-cache row))
+    (if (and hit (deep= (hit 0) key))
+      (hit 1)
+      (let [a (activity/tool-arguments-activity (row :tool-name) (row :tool-args)
+                                                :metadata (row :metadata) :error (row :error-p))]
+        (put activity-cache row [key a])
+        a))))
+
+(defn row-diff-files "The files the call's workspace diff names." [row]
+  (def files (get-in (if (dictionary? (row :metadata)) (row :metadata) {}) ["workspace_diff" "files"]))
+  (if (indexed? files) (filter dictionary? files) []))
+
+(defn tool-summary-words
+  "What the call did, in words: its note, the files it edited, or its
+  activity's title.  Nil for a call with none."
+  [row]
+  (def activity (row-activity row))
+  (def files (row-diff-files row))
+  (or (tool-note row)
+      (unless (empty? files)
+        (if (= 1 (length files)) (format/text? ((first files) "path")) (string (length files) " files")))
+      (and activity (activity/activity-title activity))))
+
+(defn tool-call-words
+  "What a listed call ROW reads as: its words, else its name as words with
+  the action and subject its arguments take, else its name."
+  [row]
+  (def name (format/text? (row :tool-name)))
+  (or (tool-summary-words row) (activity/tool-arguments-words name (row :tool-args)) name))
 
 (defn tool-summary-lline
-  "The tool's own identity, note and status: `Eval  note' or the name and
-  what it was handed."
+  "The tool's own identity, note and status: `Eval  Read src/x.janet', or a
+  call no words name by its name and what it was handed."
   [row]
   (def name (or (format/text? (row :tool-name)) "…"))
   (def title (title-phrases-lline [[(if (= name "eval") "Eval" name) "" nil nil]]))
-  (def summary (or (tool-note row)
-                   (when-let [c (tool-command-string (row :tool-args))] (format/one-line c :cap 120))
-                   (format/text? (format/one-line (row :tool-args) :cap 120))))
+  (def summary (or (tool-summary-words row) (activity/tool-arguments-detail (row :tool-args))))
   (append-title-detail title summary)
   (append-status-text title (row :tool-status) (tool-status-text (row :tool-status)))
   title)
+
+(defn ember-call?
+  "Whether call ROW still runs, here or in the background: its listed line
+  burns amber and the frame's ember warms it."
+  [row]
+  (truthy? (index-of (row :tool-status) ["running" "background"])))
+
+(defn run-tail-lline
+  "A call ROW as one line under its run, on the column of the run title's
+  words: its words grey, amber while it runs; cut inside so its status
+  stays whole on one row."
+  [row width]
+  (def status (tool-status-text (row :tool-status)))
+  (def words (format/one-line (or (tool-call-words row) "…")))
+  (defn build [w]
+    (append-status-text (lline :text w :tone (if (ember-call? row) :tool :muted) :ember (ember-call? row))
+                        (row :tool-status) status))
+  (def line (build words))
+  (def room ((lline-widths line width) 0))
+  (def over (- (theme/text-display-width (line :text)) room))
+  (def keep (- (theme/text-display-width words) over))
+  (if (and (pos? over) (>= keep 12))
+    (build (string (theme/take-display-prefix words (dec keep)) "…"))
+    line))
 
 (defn cut-lline "A copy of LINE carrying only [START END) of its text and spans." [line &named start end role]
   (def start (or start 0))
@@ -783,7 +848,7 @@
   (add [title] group)
   (each row listing
     (def body (if (= :tool-call (row :kind))
-                [(tool-summary-lline row)
+                [(run-tail-lline row width)
                  ;(if (detail-open? (tool-row-expand-key row))
                     [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
                     [])]

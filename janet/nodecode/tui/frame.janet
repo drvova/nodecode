@@ -25,6 +25,7 @@
 (import ../term/terminal)
 (import ../util)
 (import ./theme)
+(import ./transcript/activity)
 (import ./editor)
 (import ./keys)
 (import ./history)
@@ -339,9 +340,9 @@
     "turn.tool_result" (when (model :turn-in-flight) (paint/note-turn-activity model "waiting" :wait))
     "turn.tool_call_started"
     (when (model :turn-in-flight)
-      (def name (get-in event ["payload" "tool-name"]))
-      (if (= name "eval") (paint/note-turn-activity model "evaluating" :eval)
-        (paint/note-turn-activity model (string "running " (or name "tool")) :default)))
+      (def [verb family] (activity/tool-activity-verb (get-in event ["payload" "tool-name"])
+                                                      (get-in event ["payload" "arguments"])))
+      (paint/note-turn-activity model verb family))
     "turn.completed"
     (do (when (and (model :turn-in-flight) (not (model :replaying))) (composer/show-status model "Completed"))
       (put model :turn-in-flight nil) (put model :stopping nil))
@@ -356,9 +357,11 @@
   (when (model :turn-in-flight)
     (case (get delta "type")
       "reasoning" (paint/note-turn-activity model "thinking" :thinking)
-      "tool_call" (let [name (get delta "name")]
-                    (cond (= name "eval") (paint/note-turn-activity model "evaluating" :eval)
-                          (paint/note-turn-activity model (string "running " (if (and name (pos? (length name))) name "tool")) :default)))
+      "tool_call" (let [rows (ig/transcript-rows (model :state))
+                        call (find |(= :tool-call ($ :kind)) (reverse rows))
+                        name (or (get delta "name") (and call (call :tool-name)))
+                        [verb family] (activity/tool-activity-verb name (and call (call :tool-args)))]
+                    (paint/note-turn-activity model verb family))
       "stream_reset" nil
       "fallback" nil
       (paint/note-turn-activity model "streaming" :streaming)))
