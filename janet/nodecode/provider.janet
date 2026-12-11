@@ -166,6 +166,15 @@
     "tool_result" {"type" "tool_result" "tool_use_id" (b "id") "content" (b "text") "is_error" (truthy? (b "is_error"))}
     nil))
 
+(defn output-cap
+  "The max_tokens the request for target T sends, or nil when its dialect
+  sends none (only anthropic's messages API requires one)."
+  [t]
+  (when (= "anthropic" (get-in t ["spec" "sdk"]))
+    (+ (or (config/get-in ["turn" "max_tokens"]) 16000) (or (get thinking-budgets (t "effort")) 0))))
+
+(def length-finishes "The stop reasons that say the output was cut at a length." ["max_tokens" "length" "MAX_TOKENS"])
+
 (defn anthropic-request [system messages tools t]
   (def spec (t "spec"))
   (def msgs @[])
@@ -181,9 +190,8 @@
     (put (lm "content") (dec (length (lm "content"))) (merge lc {"cache_control" {"type" "ephemeral"}})))
   (def effort (t "effort"))
   (def budget (get thinking-budgets effort))
-  (def max-out (or (config/get-in ["turn" "max_tokens"]) 16000))
   (def body @{"model" (t "model")
-              "max_tokens" (+ max-out (or budget 0))
+              "max_tokens" (output-cap t)
               "system" [{"type" "text" "text" system "cache_control" {"type" "ephemeral"}}]
               "messages" msgs
               "stream" true})

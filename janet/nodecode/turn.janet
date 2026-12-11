@@ -194,6 +194,42 @@
     [(string name " is a helper inside eval, not a tool: call eval with a form such as (" name " ...)") true]
     [(string "no tool named " name "; the tools are: " (string/join ["eval" ;(keys tools)] ", ")) true]))
 
+(defn context-edge-length-cut?
+  "Whether a round that finished on STOP-REASON with OUTPUT tokens was cut
+  by the context edge rather than by an output cap we asked for: a length
+  finish with no cap sent, or one the stream stopped short of (upstream's
+  context-edge-length-cut-p)."
+  [stop-reason output cap]
+  (and (index-of stop-reason provider/length-finishes)
+       (or (nil? cap) (and (number? output) (< output cap)))))
+
+(defn- context-edge-cut-recovery
+  "Recover round RESULT of turn TID from a context-edge length cut: seal it
+  as a voided attempt, bill its usage voided, evict one turn. Returns the
+  evicted turn ids, or nil when RESULT was no such cut or nothing is
+  evictable (the round then records as it came)."
+  [st sid tid t result]
+  (def u (or (result "usage") {}))
+  (def cap (provider/output-cap (provider/target {"provider" (result "provider") "model" (result "model")
+                                                  "effort" (t "effort")})))
+  (when (context-edge-length-cut? (result "stop_reason") (u "output_tokens") cap)
+    (def step (take 1 (context/evict-for-budget st sid tid -1)))
+    (unless (empty? step)
+      (def text (string/join (seq [b :in (or (result "content") []) :when (= "text" (b "type"))] (b "text")) ""))
+      (def reasoning (string/join (seq [b :in (or (result "content") []) :when (= "thinking" (b "type"))] (or (b "text") "")) ""))
+      (append sid "turn.attempt_voided"
+              @{"attempt" 1 "reasoning" reasoning "text" text "detail" "context-edge length cut"
+                "disposition" "rerun" "stream-duration-ms" 0} tid)
+      (append sid "turn.usage"
+              @{"input-tokens" (or (u "input_tokens") 0) "output-tokens" (or (u "output_tokens") 0)
+                "cached-input-tokens" (or (u "cache_read") 0) "cache-write-tokens" (or (u "cache_write") 0)
+                "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))
+                "cost_known" false "cost_usd" 0 "finish-reason" "length"
+                "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
+                "voided" true "estimated" false "usage" u} tid)
+      (append sid "context.evicted" @{"turns" step "reason" "provider_rejected"} tid)
+      step)))
+
 (registry/defl tool-call
   "The tool point (upstream's :tool hook point): every tool call of a turn
   passes through here.  OP is @{:name :arguments :call-id :session-id
@@ -379,12 +415,11 @@
     (when (> (context/estimate-tokens msgs0) budget)
       (def out (context/evict-for-budget st sid tid budget))
       (unless (empty? out) (append sid "context.evicted" @{"turns" out "reason" "budget"} tid)))
-    (def msgs (context/messages st sid))
     (def system (context/compose-system s))
     # The attempt's first and last delta: its wait and its streaming time.
     (def clock @{})
     (def publish (delta-publisher sid tid))
-    (def result
+    (defn stream-round [msgs]
       # a cache refresh due meanwhile waits: this round reads the prefix
       (cache-warming/with-round-in-flight sid
         (fn []
@@ -407,6 +442,13 @@
                                                            (tabseq [k :in [:attempt :reasoning :text :detail :stream-duration-ms :disposition]]
                                                              (string k) (e k)) tid)
                                            :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid)))))))
+    (var result (stream-round (context/messages st sid)))
+    # A context-edge length cut is a failed attempt, not history: the cut
+    # message is sealed as voided, its spend bills as a voided usage fact,
+    # one recovery eviction re-aims the window, and the round re-streams.
+    # Once per round: a second cut means the cause is not the window.
+    (when-let [step (context-edge-cut-recovery st sid tid t result)]
+      (set result (stream-round (context/messages st sid))))
     # The cache entry this request wrote or read lives minutes: keep it
     # alive until the next round comes.
     (cache-warming/arm-cache-warming

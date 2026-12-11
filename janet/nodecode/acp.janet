@@ -185,6 +185,21 @@
     (refuse (if (= "no_session" (r "code")) -32002 -32603) (or (r "message") "refused"))
     r))
 
+(defn- control-route
+  "One call to the organism's control surface (the admin op api, as the
+  shell's /gateway setup calls it): METHOD on PATH with BODY, its JSON
+  answer. A refusal is the route's own words: not found the client's
+  not-found."
+  [agent method path &opt body]
+  (def r (try (link-call (control agent) {"type" "admin" "op" "api" "args" [method path body]})
+           ([e] (if (refusal? e) (error e) (refuse -32603 "the organism did not answer: " e)))))
+  (if (= "accepted" (r "status"))
+    (json/decode (get-in r ["response" "value"] "null"))
+    (let [message (or (r "message") "refused")]
+      (refuse (if (string/find "not found" (string/ascii-lower message)) -32002 -32603) message))))
+
+(defn- session-path [sid op] (string "/api/gateway/sessions/" sid "/" op))
+
 # --------------------------------------------------- the organism's catalogs
 
 (defn- model-value [provider model] (string provider "/" model))
@@ -908,7 +923,8 @@
         (put request "content" @[@{"type" "text" "text" t}
                                  ;(seq [[media data] :in images]
                                     @{"type" "image" "source" @{"media_type" media "data" data}})]))
-      # The client's model and effort pick rides every turn it starts.
+      # A pick made before the session began rides its turns; once begun,
+      # a pick re-pins the session through its routes instead.
       (when-let [pick (session :pick)]
         (each [k key] [[:provider "provider"] [:model "model"] [:effort "effort"]]
           (when (pick k) (put request key (pick k)))))
@@ -919,8 +935,9 @@
       :deferred)))
 
 (defn- set-config-option
-  "session/set_config_option: the session's model or reasoning effort,
-  taken by every turn this client starts in it from now on."
+  "session/set_config_option: the session's model or reasoning effort -- a
+  session begun takes it through its routes, as a /models pick does; one not
+  yet begun on its first turn."
   [agent params]
   (def session (session-of agent params true))
   (def config (text (params "configId")))
@@ -933,7 +950,17 @@
               (put pick :model m))
     "effort" (put pick :effort (if (= value "default") nil value))
     (refuse -32602 "no config option " (string/format "%j" (or config "")) ": model and effort are"))
-  (put session :pick pick)
+  (if (session :begun)
+    # The session's own pin takes it, and the pick no longer rides a turn:
+    # what a pick before the first turn held lands with it.
+    (do
+      (when (pick :model)
+        (control-route agent "POST" (session-path (session :id) "model")
+                       {"provider" (pick :provider) "model" (pick :model)}))
+      (when (or (= config "effort") (pick :effort))
+        (control-route agent "POST" (session-path (session :id) "effort") {"effort" (or (pick :effort) :null)}))
+      (put session :pick nil))
+    (put session :pick pick))
   @{"configOptions" (config-options agent session)})
 
 (defn- dispatch

@@ -8,6 +8,7 @@
 #   {:tools [{:name "eval" :input {...}}]} tool calls (optionally with :text)
 #   {:status 529 :body "..."}             an HTTP error
 #   {:fn (fn [req] reply)}                computed from the request
+#   :stop "length"                        the stop reason a reply ends on
 # :chunk-delay (seconds) spaces the stream's chunks.
 
 (import /nodecode/json)
@@ -48,7 +49,7 @@
         (each p (pieces (c :input) 9) (array/push out ["content_block_delta" {"type" "content_block_delta" "index" i "delta" {"type" "input_json_delta" "partial_json" p}}]))
         (array/push out ["content_block_stop" {"type" "content_block_stop" "index" i}])
         (++ i))
-      (array/push out ["message_delta" {"type" "message_delta" "delta" {"stop_reason" (if (empty? calls) "end_turn" "tool_use")} "usage" {"output_tokens" usage-out}}])
+      (array/push out ["message_delta" {"type" "message_delta" "delta" {"stop_reason" (or (reply :stop) (if (empty? calls) "end_turn" "tool_use"))} "usage" {"output_tokens" usage-out}}])
       (array/push out ["message_stop" {"type" "message_stop"}])
       out)
     "openai-completions"
@@ -58,7 +59,7 @@
         (array/push out [nil {"choices" [{"index" 0 "delta" {"tool_calls" [{"index" i "id" (c :id) "type" "function" "function" {"name" (c :name) "arguments" ""}}]}}]}])
         (each p (pieces (c :input) 9)
           (array/push out [nil {"choices" [{"index" 0 "delta" {"tool_calls" [{"index" i "function" {"arguments" p}}]}}]}])))
-      (array/push out [nil {"choices" [{"index" 0 "delta" {} "finish_reason" (if (empty? calls) "stop" "tool_calls")}]}])
+      (array/push out [nil {"choices" [{"index" 0 "delta" {} "finish_reason" (or (reply :stop) (if (empty? calls) "stop" "tool_calls"))}]}])
       (array/push out [nil {"choices" [] "usage" {"prompt_tokens" usage-in "completion_tokens" usage-out}}])
       (array/push out [nil "[DONE]"])
       out)
