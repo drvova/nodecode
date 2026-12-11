@@ -32,6 +32,8 @@ behaves differently or is not ported.
 | `lib/openssl.lisp`, `lib/dial.lisp` | `native/ncsys.c`, `http.janet`, `sys.janet` | TLS through memory BIOs; HTTP/1.1, CONNECT proxies, SSE |
 | `engine/provider-websocket.lisp`, websocket-driver | `provider-websocket.janet`, `websocket.janet` | nodecode.ai's chat lane over one WebSocket (deltas, fallback to HTTPS + SSE); an RFC 6455 client over the same transports, framing shared with the gateway |
 | `session/checkpoint.lisp`, the turn tree of `session/lifecycle.lisp`, the gateway's navigation | `checkpoint.janet` | Turn tree, movable head, undo/redo/rewind, captures, the `/checkpoints` routes |
+| `organism/heap-image.lisp`, `image-save.lisp`, `images.lisp` | `freeze.janet`, `images.janet` | Snapshots: the organism's state frozen with `marshal` against a dictionary of the shipped program; see "Snapshots and warm images" |
+| `organism/launch.lisp` | `launch.janet` | `trial`, and the warm launch cache (`warm`, `warm-dump`) |
 | `session/snapshot.lisp` | `snapshot.janet` | Shadow-git workspace store: capture, anchor, hash-guarded restore, diff documents |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
 | `gateway/sandbox.lisp` | `home-sandbox.janet` | The sandboxed home's mark (`<home>/sandbox/jailed.json`), the unjailed launches it refuses, `sandbox review` and `sandbox release` |
@@ -67,9 +69,12 @@ redefinition by the agent reaches shipped callers at once.
   `nodecode rollback N` restores one.
 - A fresh process replays the layer, which `test-cells` and `test-cli` check
   across real restarts.
-- Upstream also saves whole SBCL heap images (`heap-image.lisp`,
-  `snapshot`). Janet cannot save its heap, so the layer replay is the only
-  restore path.
+- Snapshots (`nodecode snapshot`, `freeze.janet`) keep the running
+  organism's values exactly, closures and runtime state included, the way
+  upstream's heap images do; a launch boots one only when asked
+  (`snapshots restore`). The warm launch cache freezes the loaded folder so
+  later launches thaw it instead of replaying the layer. See "Snapshots and
+  warm images".
 
 **Trust boundary.**
 - In-process eval has the organism's authority, exactly as upstream: the
@@ -213,9 +218,86 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     is diffed by its own git call, same answer), the repack lane, and the
     closing of a detached background shell's window (Janet's background
     evals carry no `background_shell` result metadata).
-- **Heap images and warm start.** No `snapshot`, `snapshots`, `warm`,
-  `warm-dump` or `trial` (they depend on SBCL's `save-lisp-and-die`). Cold
-  start is fast enough that warm images buy little; see the benchmarks.
+- **Heap images and warm start.** Ported as snapshots and warm images;
+  see "Snapshots and warm images" below for how they differ.
+
+## Snapshots and warm images
+
+Janet has no `save-lisp-and-die`, but it can save the part of its heap that
+matters: `marshal` serializes any graph of values, closures and their
+captured vars included, against a *dictionary* that maps values which must
+not be copied to names. `freeze.janet` builds that dictionary once per build
+from the shipped program: `make-image-dict` (the core library), every
+binding of every `nodecode/` module (its value and its late-binding ref
+array), and the eval environment's shipped bindings and registry entries.
+In the built executable this runs at build time (`main.janet` seals at top
+level), so it ships inside the binary's own image.
+
+What is frozen is the evolvable state: the registry's agent definitions
+whole (history, hooks, probation), the fields of shipped definitions an agent
+hooked or redefined, the eval environment's extra bindings, cell records,
+tools and providers registered at runtime. Shipped values are written as
+references and resolved against the running binary, so an image only boots
+on the build that took it: the manifest records a build stamp (a sha256 of
+the sources plus the dictionary's key set) and any other build is refused,
+naming both. Thawing restores values exactly, never by replay: a counter a
+closure captured is the counter it was.
+
+Unmarshalable values (streams, sockets, in-flight fibers, OS handles, TLS
+contexts) are handled as upstream quiesces threads: before freezing, every
+loaded cell is unapplied (its `:stop` runs, its fibers end) and after it
+re-applied (its `:start` runs again); a value that still cannot be frozen
+is left out and *reported*, in the answer to `snapshot`, in the manifest's
+`unsaved` list and in the boot event, never silently dropped. Fibers that
+are dead are forgotten.
+
+`snapshot`, `snapshots` (list, `switch NAME|fresh`, `restore NAME`,
+`delete`, `rename`) and `/snapshot`, `/snapshots` keep upstream's names,
+layout (`~/.nodecode/snapshots/NAME/`, a manifest, the restore pointer),
+refusals and messages. Differences:
+- Upstream `exec`s the saved image; the port thaws in place. Taking a
+  snapshot keeps running the same process; `snapshots switch` (a CLI verb
+  standing in for the TUI picker) becomes the snapshot live, and `switch
+  fresh` resets to the folder, both without a restart.
+- Sizes are shown in KB as well as MB: a typical image is 5–150 KB,
+  not hundreds of MB.
+- The image is `organism.jimage`, a header line (format, length, sha256)
+  and the marshalled bytes; a torn file is refused as incomplete.
+
+The warm launch cache (`launch.janet`) follows upstream's design: after a
+launch loads the folder directly it spawns a detached `nodecode warm`
+builder, which runs `warm-dump PATH` (the folder loaded with no cell
+started, frozen) under a 120 s deadline, verifies the image by thawing it in
+a `trial` process that must answer its own key, then publishes it under
+`~/.cache/nodecode/warm/<folder>/<build>/<key>/`. The key is a digest over
+the cell directory, the binary's stat, the build, the stat of every
+visible file under every cell folder but a knowledge cell's, broken links,
+and the config's `cells` section. A failed marker stops use and rebuild
+until the key changes; a boot receipt whose process died poisons the key;
+prune keeps the newest two images and drops parts no folder owns after a
+day; a keeper in the serving organism looks every 5 s, backing off to 60 s
+while nothing moves. Differences: sha256 instead of FNV for the key; the
+image is thawed in place instead of `exec`ed; no prove-self step in the
+keeper (the verify at build time is the gate); a folder holding a value
+that cannot be frozen gets a failed marker rather than an image.
+
+Why the warm cache is ported, measured with `serve` to a published
+gateway port on a home with the guard and cron cells and N layer
+definitions (median of 11, on the benchmark machine below under load from
+other jobs):
+
+| Layer definitions | Folder load (cold) | Warm image | Image size |
+|---|---|---|---|
+| 0 | 21 ms | 26 ms (no benefit: an empty folder loads as fast as an image thaws) | 9 KB |
+| 50 | 39 ms | 26–28 ms | 15 KB |
+| 200 | 65–67 ms | 34–35 ms | 34 KB |
+
+Measured in-process, a folder load costs about 0.3 ms per definition
+(5.5 ms at 0, 15 ms at 50, 61 ms at 200, 182 ms at 1000) while reading and
+thawing the image costs 0.5–10 ms over the same range. The price is in the
+binary: sealing the dictionary at build time adds about 150 KB to the
+executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
+(7.3 → 9.1 ms median), the time to load the larger image.
 
 - **Import.** `nodecode import [WORLD] [--source PATH] [--only KINDS]
   [--dry-run] [--overwrite] [--keep-running] [--yes]` reads the same
@@ -256,7 +338,6 @@ than silently ignored.
 | `update`, `upgrade` | `organism/update.lisp`, `upgrade.lisp` | Release channel distributes SBCL images |
 | `web` | `gateway/files.lisp` web client | The browser UI's assets are not part of this port |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
-| `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
 | Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |
 

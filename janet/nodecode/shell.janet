@@ -51,6 +51,8 @@
 /remove NAME               remove a cell
 /generations               sealed generations
 /rollback N                restore generation N, live
+/snapshot                  take a snapshot now, under a dated name
+/snapshots [VERB]          the snapshots; switch NAME|fresh, rename NAME NEW, delete NAME
 /quit                      leave (Ctrl+D too)
 Any other /name runs a cell's command. A line typed while a turn runs steers it.``)
 
@@ -243,6 +245,8 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       "remove" (set pending-result (send {"type" "admin" "op" "remove" "args" args}))
       "generations" (set pending-result (send {"type" "admin" "op" "generations" "args" []}))
       "rollback" (set pending-result (send {"type" "admin" "op" "rollback" "args" args}))
+      "snapshot" (set pending-result (send {"type" "admin" "op" "image-save" "args" []}))
+      "snapshots" (set pending-result (send {"type" "admin" "op" "snapshots" "args" args}))
       (let [r (client/command conn {"type" "run_command" "name" cmd "args" (string/join args " ")} render)]
         (out (r "message") "\n"))))
   (def lines (stdin/lines (when (os/isatty stdin) "› ")))

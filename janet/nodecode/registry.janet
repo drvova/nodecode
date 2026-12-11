@@ -97,6 +97,12 @@
   (set-binding! (e :binding) v)
   v)
 
+(defn reinstall!
+  "Recompute ENTRY's live value from its base and hooks, after its fields
+  were set from outside (a snapshot's restore sets them whole)."
+  [e]
+  (install! e))
+
 (defn adopt
   "Register a shipped definition: NAME bound by BINDING (a var binding
   table). Called by `defl` at module load."

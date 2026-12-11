@@ -32,6 +32,13 @@
 (import ./sys)
 (import ./http)
 (import ./import/api :as import-api)
+(import ./freeze)
+(import ./launch)
+(import ./images)
+
+# Seal the shipped organism into the snapshot dictionary now: in the built
+# executable this runs at build time, so the dictionary ships in the image.
+(freeze/seal-shipped!)
 
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
@@ -40,7 +47,8 @@
 (def commands
   ["serve" "rpc" "mcp" "resume" "add" "remove" "cells" "profile" "profiles" "gateway"
    "generations" "rollback" "sessions" "help" "version" "worker" "update" "login" "logout"
-   "machine" "web" "import" "setup" "snapshot" "snapshots" "acp" "secrets" "sandbox" "doctor"])
+   "machine" "web" "import" "setup" "snapshot" "snapshots" "acp" "secrets" "sandbox" "doctor"
+   "trial" "warm" "warm-dump"])
 
 (def unsupported
   {"update" "updates come from a release feed the Janet port does not have yet: rebuild from source (jpm build) to update"
@@ -48,9 +56,7 @@
    "logout" "nodecode.ai account sign-in is not part of the Janet port"
    "machine" "nodecode.ai machine links are not part of the Janet port"
    "web" "the web cell is a Common Lisp cell; the Janet gateway speaks WebSocket at ws://127.0.0.1:PORT/ for a browser client of your own"
-   "setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"
-   "snapshot" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"
-   "snapshots" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"})
+   "setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"})
 
 (def usage
   ``Usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [-- PROMPT]
@@ -70,6 +76,9 @@ Commands:
   sessions                List this home's sessions.
   generations             List the sealed generations.
   rollback N              Restore generation N.
+  snapshot [NAME]         Take a snapshot: this home's running organism frozen whole, values and all.
+  snapshots [VERB]        List this home's snapshots, and switch between them:
+                          [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
   profile [list|use|create|delete] NAME
   gateway [status|stop]   The organism serving this home.
   secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
@@ -99,7 +108,15 @@ Options:
    "sandbox" ``nodecode sandbox review | release [--yes]
   Review what a sandboxed organism wrote, or release the home.
 
-  A home that has run under --sandbox is marked: a launch that would load its folder outside the jail refuses, since the jail could have written code into the layer or cells. review lists what cells/ gained since the mark -- new folders, new commits and the files they touch; release --yes lifts the mark after you have read it.``})
+  A home that has run under --sandbox is marked: a launch that would load its folder outside the jail refuses, since the jail could have written code into the layer or cells. review lists what cells/ gained since the mark -- new folders, new commits and the files they touch; release --yes lifts the mark after you have read it.``
+   "snapshot" ``nodecode snapshot [NAME]
+  Take a snapshot: this home's running organism frozen whole, values and all.
+
+  A snapshot is the running organism's state frozen as it stands -- its values, closures and definitions no file holds -- kept under ~/.nodecode/snapshots/NAME/ beside the folder, which loads, keeps and shares as before. It stops the organism's cells for a moment, keeps its state under NAME or a dated name, and runs straight on from that snapshot in place: the same process, the shells attached staying attached. A value that cannot be frozen (a socket, a running fiber, an OS handle) is named in the answer and left out. A snapshot holds whatever the organism held, its secrets among them, so it never leaves this machine: no profile export, clone or backup carries it.``
+   "snapshots" ``nodecode snapshots [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
+  List this home's snapshots, and switch between them.
+
+  Bare, it prints the list. switch NAME has the running organism become that snapshot in place, and switch fresh takes it back to fresh from files. restore NAME has the next launch that owns the organism boot that snapshot in place of the folder, once (with one running, it exits once no turn is in flight for it); delete removes one; rename gives one a new name. A snapshot boots only on the build that took it: one from another build is refused, naming it.``})
 
 (defn- answer-and-quit
   "Print TEXT -- on stdout for an :output answer, as a refusal on stderr
@@ -178,7 +195,9 @@ Options:
                    (error "a turn is running; roll back when it ends"))
                  (string/format "%m" (boot/rollback! n)))
     "import" (import-api/admin-op args (organism/store))
-    (error (string "no admin op " op))))
+    (if (index-of op images/admin-ops)
+      (images/admin-op op args)
+      (error (string "no admin op " op)))))
 
 (defn serve [store-path]
   (def lock (store/try-own store-path))
@@ -196,8 +215,11 @@ Options:
   (tasks/log "organism " (os/getpid) " serves " store-path " on 127.0.0.1:" port
              " · cells: " (string/join (util/lines (report :cells)) "; ")
              " · layer: " (length (get-in report [:layer :loaded])) " loaded, "
-             (length (get-in report [:layer :skipped])) " skipped")
+             (length (get-in report [:layer :skipped])) " skipped"
+             (if (report :snapshot) (string " · snapshot: " (report :snapshot)) "")
+             (if (report :warm) " · warm image" ""))
   (each s (get-in report [:layer :skipped]) (tasks/log "layer skipped " (s :file) ": " (s :reason)))
+  (launch/start-launch-image-keeper)
   (os/sigaction :term stop true)
   (os/sigaction :int stop true)
   (when auto-exit
@@ -277,6 +299,40 @@ Options:
           (each c changes (print c))
           (print "restored generation " n "; it loads at the next launch")
           0)))))
+
+(defn cmd-snapshot [o]
+  (when (> (length (o :rest)) 1) (refuse 2 "snapshot takes one NAME at most: nodecode snapshot [NAME]"))
+  (def name (or (get (o :rest) 0) (images/dated-image-name)))
+  (when-let [r (images/image-name-refusal name)] (refuse 2 r))
+  (with-organism (paths/store-path)
+    (fn [conn]
+      (if conn (admin-call conn "image-save" [name])
+        (refuse 1 "no organism runs in this home to snapshot: start one (nodecode), then take it")))))
+
+(defn cmd-snapshots [o]
+  (def words (o :rest))
+  (def verb (get words 0 "list"))
+  (def [_ name new] words)
+  (unless (case verb
+            "list" (<= (length words) 1)
+            "rename" (= (length words) 3)
+            (= (length words) 2))
+    (refuse 2 "snapshots takes switch NAME|fresh, restore NAME, delete NAME or rename NAME NEW: "
+            "nodecode snapshots [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]; bare, the list"))
+  (unless (index-of verb ["list" "switch" "restore" "delete" "rename"])
+    (refuse 2 "snapshots knows switch, restore, delete and rename, not \"" verb "\""))
+  (defn local [f] (print (string/trimr (try (f) ([e] (refuse 1 e))))) 0)
+  (with-organism (paths/store-path)
+    (fn [conn]
+      (case verb
+        "list" (if conn (admin-call conn "images" []) (do (prin (images/saved-images-text)) 0))
+        "switch" (if conn (admin-call conn "image-switch" [name])
+                   (refuse 1 "no organism runs in this home to switch: nodecode snapshots restore " name
+                           " has the next launch boot it"))
+        "restore" (if conn (admin-call conn "image-restore" [name])
+                    (local |(images/restore-image name :restart false)))
+        "delete" (if conn (admin-call conn "image-delete" [name]) (local |(images/delete-saved-image name)))
+        "rename" (if conn (admin-call conn "image-rename" [name new]) (local |(images/rename-saved-image name new)))))))
 
 (defn cmd-cells [o]
   (with-organism (paths/store-path)
@@ -405,7 +461,7 @@ Options:
     (refuse 2 "no command \"" cmd "\"." (if guess (string " Did you mean \"" guess "\"?") "")))
   (when (and (o :help) cmd) (print (get verb-help cmd usage)) (os/exit 0))
   (when (unsupported cmd) (refuse 1 (unsupported cmd)))
-  (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "import"]) (or (o :store) (o :ephemeral)))
+  (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "snapshot" "snapshots" "trial" "warm" "warm-dump" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
   # A home that has run sandboxed loads its folder in the jail only: what the
   # jail wrote into its layer or cells would otherwise run here, outside it.
@@ -443,6 +499,12 @@ Options:
       "sessions" (cmd-sessions (store-of o))
       "generations" (cmd-generations o)
       "rollback" (cmd-rollback o)
+      "snapshot" (cmd-snapshot o)
+      "snapshots" (cmd-snapshots o)
+      "trial" (launch/trial-main)
+      "warm" (launch/warm-main)
+      "warm-dump" (do (when (empty? (o :rest)) (refuse 2 "warm-dump writes one image: nodecode warm-dump PATH"))
+                    (launch/warm-dump-main (get (o :rest) 0)))
       "gateway" (cmd-gateway o (store-of o))
       "profile" (cmd-profile o)
       "profiles" (cmd-profile o)
