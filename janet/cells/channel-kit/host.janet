@@ -51,10 +51,14 @@
     :message-id-of (fn [body]) -> the posted message's id
     :address-of (fn [target message-id]) -> a key a reply finds its lane by
     :strip-mention (fn [text]) :where-text (fn [candidate])
-    :edit-spent? (fn [result]) -- an edit the platform refused for now."
+    :edit-spent? (fn [result]) -- an edit the platform refused for now.
+    :plan-respond (fn [candidate text &named private]) -- the candidate's own
+      return path (Slack's response_url), or nil where it has none: with
+      TEXT nil, the hold that opens it; PRIVATE, seen by the asker alone."
   [&named id name noun owner-label session-prefix contract-section text-limit
    typing-refresh-ms plan-message plan-edit plan-delete plan-typing plan-reaction
-   message-id-of address-of strip-mention where-text api-primer seams-primer edit-spent?]
+   message-id-of address-of strip-mention where-text api-primer seams-primer edit-spent?
+   plan-respond]
   @{:id id :name (or name id) :noun (or noun "room") :owner-label (or owner-label "user id")
     :session-prefix (or session-prefix id) :contract-section (or contract-section "channel-room")
     :text-limit (or text-limit 2000) :typing-refresh-ms (or typing-refresh-ms typing-refresh-ms-default)
@@ -63,7 +67,8 @@
     :address-of (or address-of (fn [target message-id] message-id))
     :strip-mention strip-mention :where-text (or where-text (fn [_] "unknown"))
     :api-primer (or api-primer "") :seams-primer (or seams-primer "")
-    :edit-spent? (or edit-spent? (fn [_] false))})
+    :edit-spent? (or edit-spent? (fn [_] false))
+    :plan-respond plan-respond})
 
 (defn- as-plans [x] (cond (nil? x) @[] (and (indexed? x) (not (dictionary? x))) x [x]))
 
@@ -661,29 +666,68 @@
   (def at (string/find "@" name))
   [(if at (string/slice name 0 at) name) (if sp (string/trim (string/slice body (inc sp))) "")])
 
+(defn respond-plan
+  "The platform's return path for CANDIDATE carrying TEXT (nil: the hold),
+  or nil where it offers none."
+  [host candidate text &named private]
+  (when-let [plan-respond (get-in host [:platform :plan-respond])]
+    (plan-respond candidate text :private private)))
+
+(defn respond
+  "Worker: answer CANDIDATE with what ANSWER, a function of no arguments,
+  returns: through the platform's own return path when it offers one for
+  this candidate, held open while ANSWER runs -- PRIVATE, seen by the
+  person who asked alone -- else as a reply to the message that asked,
+  pinging its author. A private answer's later chunks are not sent."
+  [host candidate answer &named private]
+  (def hold (respond-plan host candidate nil :private private))
+  (def held (and hold ((execute-plan (host :executor) hold) :ok)))
+  (def text (string (or (answer) "")))
+  (def chunks (split-text-chunks text (host :text-limit)))
+  (def tail (if private @[] (slice chunks 1)))
+  (def plan (and held (respond-plan host candidate ((first chunks) :text) :private private)))
+  (def rest (if plan tail chunks))
+  (when (and hold (not held))
+    (tasks/log (host :id) ": the command's answer could not be held open; it replies in the room"))
+  (when plan
+    (def r (execute-plan (host :executor) plan))
+    (note-delivery (host :id) (r :ok) (r :error) "command"))
+  (unless (empty? rest)
+    (def [delivered _ err] (host-post host (channel-target candidate) (string/join (map |($ :text) rest) "\n")
+                                      :reply-to (and (nil? plan) (source-field candidate "message_id"))
+                                      :ping (nil? plan) :what "command answer"))
+    (note-delivery (host :id) delivered err "command")))
+
+(defn refuse
+  "Worker: TEXT, a refusal, to the person CANDIDATE is -- to them alone
+  where the platform can -- and a word to the operator naming who was
+  refused WHAT, at most once in ten minutes a person."
+  [host candidate text what]
+  (def user (source-field candidate "user_id"))
+  (respond host candidate (fn [] text) :private true)
+  (def key (string (host :id) " " user))
+  (def last-told ((host :refusals) key))
+  (when (or (nil? last-told) (> (- (util/now-ms) last-told) 600000))
+    (put (host :refusals) key (util/now-ms))
+    (tell-operator (string (host :id) ": " (or (source-field candidate "user_name") "someone") " (" user ") was refused " what
+                           " in " (or (source-field candidate "channel_id") "a direct message"))
+                   :level :warning)))
+
 (defn command-message
   "Worker: answer the slash LINE CANDIDATE typed -- run, or refused."
   [host candidate line]
   (def [name args] (parse-slash line))
   (def user (source-field candidate "user_id"))
-  (def target (channel-target candidate))
-  (def reply-to (source-field candidate "message_id"))
   (if (command-allowed? host name user)
-    (let [room (room-session-id (get-in host [:platform :session-prefix]) candidate)
-          text (try (run-room-command host candidate name args room) ([e] (string "/" name ": " (refusal-text e))))
-          [delivered _ err] (host-post host target (if (util/blank? text) (string "/" name ": done") text)
-                                       :reply-to reply-to :ping true :what "command answer")]
-      (note-delivery (host :id) delivered err "command"))
-    (do
-      (host-post host target (string "🔒 Only this room's operators can run /" name ". Press Ask for access to send them a request, or send /help to see what you can use.")
-                 :reply-to reply-to :what "command refusal")
-      (def key (string (host :id) " " user))
-      (def last-told ((host :refusals) key))
-      (when (or (nil? last-told) (> (- (util/now-ms) last-told) 600000))
-        (put (host :refusals) key (util/now-ms))
-        (tell-operator (string (host :id) ": " (or (source-field candidate "user_name") "someone") " (" user ") was refused /" name
-                               " in " (or (source-field candidate "channel_id") "a direct message"))
-                       :level :warning)))))
+    (let [room (room-session-id (get-in host [:platform :session-prefix]) candidate)]
+      (respond host candidate
+               (fn [] (def text (try (run-room-command host candidate name args room)
+                                  ([e] (string "/" name ": " (refusal-text e)))))
+                      (if (util/blank? text) (string "/" name ": done") text))
+               :private (truthy? (index-of name private-commands))))
+    (refuse host candidate
+            (string "🔒 Only this room's operators can run /" name ". Press Ask for access to send them a request, or send /help to see what you can use.")
+            (string "/" name))))
 
 # ------------------------------------------------------------ inbound
 
@@ -723,7 +767,12 @@
     (def [action reason] (decide-inbound (host :policy) candidate))
     (case action
       :reject (do (set-channel-status (host :id) :last-rejection reason)
-                (when (pairing-candidate? host candidate reason)
+                (cond
+                  # A candidate with its own return path hears the refusal.
+                  (respond-plan host candidate reason)
+                  (enqueue host nil (fn [] (refuse host candidate (string "not allowed here: " reason)
+                                                   (string (candidate-said host candidate) " (" reason ")"))))
+                  (pairing-candidate? host candidate reason)
                   (enqueue host nil (fn [] (offer-pairing host candidate)))))
       :observe (observe-candidate host candidate)
       :answer (answer-message host candidate))
