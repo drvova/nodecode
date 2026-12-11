@@ -52,7 +52,7 @@ behaves differently or is not ported.
 | `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
 | `organism/update.lisp`, `tools/install/install.sh` (the layout) | `update.janet` | `update`: the channel's pointer, sha256-checked staging, `current` swapped with rollback, the hold, the poller and feed; see "Update" under Differences |
 | `gateway/observe.lisp` (request timings, usage rollups, turn spans, model history) | `usage.janet` | The same projections as an append-only journal; see "Usage" under Differences |
-| cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/` | Chat channels as shipped cells; see "Channels" under Differences |
+| cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack`, `-discord` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/`, `cells/channel-discord/` | Chat channels as shipped cells; see "Channels" under Differences |
 | `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell, and in the full-screen TUI (its words as notices, each typed line its reply) |
 
 ## How the guarantees carry over
@@ -315,9 +315,10 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
 (7.3 → 9.1 ms median), the time to load the larger image.
 
 - **Channels.** The cells hub's channel kit, Telegram cell (Bot API long
-  polling) and Slack cell (Socket Mode over `websocket.janet`) are shipped
-  cells: `channel-telegram` and `channel-slack` require `channel-kit`, and
-  installing one installs the kit. Same `channels.<platform>` keys and
+  polling), Slack cell (Socket Mode over `websocket.janet`) and Discord
+  cell (REST v10, and the Gateway over `websocket.janet`) are shipped
+  cells: `channel-telegram`, `channel-slack` and `channel-discord` require
+  `channel-kit`, and installing one installs the kit. Same `channels.<platform>` keys and
   defaults (secrets only as `<base>_env` or `<base>_file`, allowlists
   required, `require_mention`, `reactions`, `text_chunk_limit`), the same
   rooms, lanes, write-back, gate, digest cards, pairing, `/stop`, `/help`
@@ -330,13 +331,32 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
     modals or menus, so Slack interactive envelopes and Telegram callback
     queries are not acted on, and reaction events are not read.
   - Not ported: voice replies (TTS) and transcription of voice notes,
-    teams, boards (Slack's thread board), peers and multi-bot rooms, agent
-    and model pickers, file uploads and answer files, tables drawn as
-    images or Slack table blocks, forum topics and a thread per ask, the
+    teams, boards (Slack's and Discord's thread boards), peers and
+    multi-bot rooms, agent and model pickers, file uploads and answer
+    files, tables drawn as images or Slack table blocks, forum topics, the
     hand-off of queued asks across restarts, `/sethome` and a home chat.
-  - The paired list and Slack's catch-up mark (`<home>/channels/slack.heard`)
-    are files, not session state; chunk limits count bytes, not code
-    points; the line-mode setup echoes a token as it is typed.
+  - The paired list and the catch-up marks (`<home>/channels/slack.heard`,
+    `<home>/channels/discord.heard`) are files, not session state; chunk
+    limits count bytes, not code points; the line-mode setup echoes a
+    token as it is typed.
+  - Discord: one shard, `encoding=json`, no gateway compression, as
+    upstream. Identify, the beat and its 15 s ack grace, resume on the
+    `resume_gateway_url`, RECONNECT, INVALID_SESSION, the fatal and
+    resumable close tables, a 4014 that drops Message Content and runs
+    degraded, a four-hour silence resumed; REST 429s paced by the body's
+    `retry_after`. A thread per ask (`thread_behavior`, `flat_channels`)
+    with the kit's took-part record, the edit that adds a mention, the
+    stale copy that drops a thread's link written back, slash commands as
+    the application's global menu (answered through the interaction),
+    roles that address the bot, catch-up after a fresh READY, the
+    `discord_request` tool with its read-back, and the probe (which
+    switches the limited Message Content flag on and makes the invite
+    link). Not ported, beside the list above: voice (DAVE, voice lanes,
+    `voice_*`), Components V2 cards and every button, menu, modal and
+    press, the setup card, the card's application emojis, reaction
+    candidates, closing done threads (and the probe's "can close
+    threads" line), the thread opener's read-back, `agents`,
+    `answer_words`, `voice_replies` and `board_channel`.
 - **Import.** `nodecode import [WORLD] [--source PATH] [--only KINDS]
   [--dry-run] [--overwrite] [--keep-running] [--yes]` reads the same
   sixteen worlds (`import/worlds.janet`) with the same shape readers; TOML,
@@ -349,8 +369,7 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
     lacks it.
   - Bots land in `channels.<platform>` (token in `secrets/`, 0600) and
     their channel cell is installed or reloaded to read the section, as
-    upstream does. Discord's section waits in `config.jsonc`: this build
-    ships no Discord cell yet.
+    upstream does: Telegram, Slack and Discord alike.
   - A foreign gateway polling the same bot is detected (systemd unit or
     `/proc`). One running as its systemd user unit is stopped and disabled
     first (`systemctl --user`), unless `--keep-running`; a bot it still

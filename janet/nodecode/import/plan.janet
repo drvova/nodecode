@@ -964,7 +964,7 @@
     (let [file (paths/home "secrets" (string "channels." platform "." token-field))
           section @{token-field file}
           base (string (text/plural (length users) "user") ", " (text/plural (length chats) "chat") ", token in a 0600 file")
-          # Discord's cell is not in this build yet: its section waits for it.
+          # A platform whose cell this build does not ship: its section waits for it.
           waiting (if shipped "" (string "; this build ships no " cell " cell yet, so the section waits in config.jsonc"))
           tail (string waiting (string/join (map |(string "; " $) left)))]
       (unless (empty? users) (put section "allowed_users" users) (put section "owner" users))

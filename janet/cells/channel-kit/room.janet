@@ -360,6 +360,35 @@
   (put (book :ambient) room nil)
   (or held @[]))
 
+# ------------------------------------------------------------ threads taken part in
+# A thread the bot takes part in is one it said something in: an answer
+# that landed there, a command run there, or the thread itself, opened by
+# the bot for an ask. Kept in the thread's room, so it outlives the lane and
+# the process; a line there then needs no mention (mark-joined-thread).
+
+(def took-part-key
+  "The thread room's state key saying whether the bot takes part there."
+  "channel-took-part")
+
+(defn took-part
+  "What ROOM's state says of the bot taking part in its thread: :yes, :no
+  -- removed from it since -- or nil when it never said."
+  [room]
+  (when (and room (session-exists? room))
+    (case (store/state-get (organism/store) room took-part-key)
+      "true" :yes
+      "false" :no
+      nil)))
+
+(defn note-took-part
+  "Keep in ROOM, a thread's room, that the bot takes part there, or with
+  TAKING-PART false that it was removed from the thread."
+  [room taking-part]
+  (when (and room (session-exists? room)
+             (not= (took-part room) (if taking-part :yes :no)))
+    (try (store/state-put (organism/store) room took-part-key (if taking-part "true" "false"))
+      ([e] (eprint "that the bot " (if taking-part "takes part in " "left ") room " could not be kept: " e)))))
+
 (defn resolve-owners
   "The operator ids for this room: OWNERS, else a single allowed user, else
   none (with a warning)."

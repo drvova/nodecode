@@ -67,7 +67,7 @@
 /logout                    sign this machine out of nodecode.ai
 /account                   the nodecode.ai account's meter
 /usage [RANGE]             what every session spent: today, 7d, 30d or all
-/gateway setup [CHANNEL]   set a chat channel up step by step (telegram, slack)
+/gateway setup [CHANNEL]   set a chat channel up step by step (telegram, slack, discord)
 /quit                      leave (Ctrl+D too)
 Any other /name runs a cell's command. A line typed while a turn runs steers it.``)
 

@@ -54,11 +54,18 @@
     :edit-spent? (fn [result]) -- an edit the platform refused for now.
     :plan-respond (fn [candidate text &named private]) -- the candidate's own
       return path (Slack's response_url), or nil where it has none: with
-      TEXT nil, the hold that opens it; PRIVATE, seen by the asker alone."
+      TEXT nil, the hold that opens it; PRIVATE, seen by the asker alone.
+    :plan-thread (fn [target name &named message-id]) -- a thread opened off
+      the ask's own message (Discord); :thread-id-of (fn [body]) its id;
+      :thread-of-refusal (fn [result message-id]) the thread a refusal says
+      the message already carries.
+    :plan-commands (fn [entries]) -- the command menu, ENTRIES
+      [{:name :description} ...], published; nil while it cannot be yet.
+    :mention (fn [user-id]) -- how a post spells a mention that pings."
   [&named id name noun owner-label session-prefix contract-section text-limit
    typing-refresh-ms plan-message plan-edit plan-delete plan-typing plan-reaction
    message-id-of address-of strip-mention where-text api-primer seams-primer edit-spent?
-   plan-respond]
+   plan-respond plan-thread thread-id-of thread-of-refusal plan-commands mention]
   @{:id id :name (or name id) :noun (or noun "room") :owner-label (or owner-label "user id")
     :session-prefix (or session-prefix id) :contract-section (or contract-section "channel-room")
     :text-limit (or text-limit 2000) :typing-refresh-ms (or typing-refresh-ms typing-refresh-ms-default)
@@ -68,7 +75,9 @@
     :strip-mention strip-mention :where-text (or where-text (fn [_] "unknown"))
     :api-primer (or api-primer "") :seams-primer (or seams-primer "")
     :edit-spent? (or edit-spent? (fn [_] false))
-    :plan-respond plan-respond})
+    :plan-respond plan-respond :plan-thread plan-thread
+    :thread-id-of (or thread-id-of (fn [_] nil)) :thread-of-refusal thread-of-refusal
+    :plan-commands plan-commands :mention mention})
 
 (defn- as-plans [x] (cond (nil? x) @[] (and (indexed? x) (not (dictionary? x))) x [x]))
 
@@ -90,7 +99,10 @@
   "Chunked post of TEXT to TARGET: [DELIVERED MESSAGE-IDS ERROR]."
   [host target text &named reply-to ping mentions what]
   (def platform (host :platform))
-  (def chunks (split-text-chunks text (host :text-limit)))
+  # A mention that must ping is spelled ahead of the words before they are
+  # cut, so the first chunk carries it and the platform lets it through.
+  (def spelled (if (and mentions (platform :mention)) (filter truthy? (map (platform :mention) mentions)) @[]))
+  (def chunks (split-text-chunks (string/join [;spelled text] " ") (host :text-limit)))
   (def plans (array/concat @[] ;(map |(as-plans ((platform :plan-message) target $ :reply-to reply-to :ping ping :mentions mentions)) chunks)))
   (def [delivered results err] (execute-delivery plans (host :executor)))
   (unless (or delivered (nil? what)) (tasks/log (host :id) " " what " failed: " err))
@@ -115,6 +127,30 @@
       (ev/give (workers i) thunk))))
 
 (defn find-lane [host sid] ((host :lanes) sid))
+
+(defn lane-reference
+  "MESSAGE-ID as the message a post from LANE may reference, or nil: a lane
+  the kit opened a thread for answers from there, and its ask lives in the
+  parent channel, a message the thread does not hold."
+  [lane message-id]
+  (if (lane :origin) nil message-id))
+
+(defn lane-thread-origin
+  "The origin a lane still owes its asker's first answer for: the thread
+  the kit opened for its ask, until an answer landed there."
+  [lane]
+  (def origin (lane :origin))
+  (and origin (not (origin :landed)) origin))
+
+(defn message-target
+  "The target a call about MESSAGE-ID needs: the lane's own, except for the
+  ask a lane opened its thread for -- that message lives in the parent
+  channel."
+  [lane message-id]
+  (def origin (lane :origin))
+  (if (and origin (= message-id (origin :message-id)))
+    @{:channel-id (origin :channel-id)}
+    (lane :target)))
 
 (defn lane-for-address [host address]
   (when address (when-let [sid ((host :addresses) address)] (find-lane host sid))))
@@ -177,7 +213,7 @@
     (def previous ((lane :reactions) message-id))
     (unless (= previous emoji)
       (put (lane :reactions) message-id emoji)
-      (def target (lane :target))
+      (def target (message-target lane message-id))
       (enqueue host (lane :session-id)
                (fn [] (each p (as-plans (plan-reaction target message-id emoji previous))
                         (run-plan host "reaction" p)))))))
@@ -194,7 +230,7 @@
   (def digest (lane :digest))
   (def plan (first (as-plans ((get-in host [:platform :plan-message]) target
                                  @{:text (card-text card) :index 1 :total 1}
-                                 :reply-to (or (digest :ask-id) (lane :trigger-message-id)) :ping false))))
+                                 :reply-to (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))) :ping false))))
   (run-plan host "card post" plan))
 
 (defn- edit-card [host lane status-id card what]
@@ -263,7 +299,10 @@
   (def text (or (digest-final-text digest)
                 (let [t (turn/final-text (lane :session-id) (digest :turn-id))] (unless (util/blank? t) t))))
   (def status-id (digest :status-id))
-  (def reply-to (or (digest :ask-id) (lane :trigger-message-id)))
+  (def reply-to (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))))
+  # The first answer in a thread the kit opened names its asker: there is no
+  # reply to ping them by.
+  (def origin (lane-thread-origin lane))
   (when (and text (nil? (digest :answer))) (put digest :answer text))
   (cond
     (silent-answer? text)
@@ -274,9 +313,14 @@
                  :reply-to reply-to :ping false :what (string "no-answer notice for " (digest :turn-id)))
       (retire-chrome host lane digest)
       [nil false])
-    (let [[delivered ids err] (try (host-post host (lane :target) text :reply-to reply-to :ping true)
+    (let [[delivered ids err] (try (host-post host (lane :target) text :reply-to reply-to :ping (nil? origin)
+                                              :mentions (and origin (lane :owner-id) [(lane :owner-id)]))
                                 ([e] [false @[] (string e)]))]
       (bind-addresses host lane (lane :target) ids)
+      # An answer that landed in a thread takes part in it.
+      (when (and delivered (get-in lane [:target :thread-id]))
+        (note-took-part (lane :room) true))
+      (when (and delivered origin) (put origin :landed true))
       (note-delivery (host :id) delivered err (lane :session-id))
       (if delivered (settle-card host lane digest) (settle-unposted-answer host lane digest reply-to err))
       [text delivered])))
@@ -489,11 +533,13 @@
   [(string out) images])
 
 (defn build-ask
-  "The ask CANDIDATE opens under LANE-ID."
-  [host candidate lane-id continuing]
+  "The ask CANDIDATE opens under LANE-ID; AMBIENT-ROOM, the room whose held
+  chatter rides with it, when that is not its own (a thread the kit opened
+  carries the chatter of the channel the ask was typed in)."
+  [host candidate lane-id continuing &opt ambient-room]
   (def platform (host :platform))
   (def room (room-session-id (platform :session-prefix) candidate))
-  (def ambient (drain-ambient (host :book) room))
+  (def ambient (drain-ambient (host :book) (or ambient-room room)))
   (def [ask-line line-anchors] (host-speaker-line host candidate :attachments (candidate-attachments candidate)
                                                   :reply-context true :ask true))
   (def [prompt anchors] (compose-prompt ambient (or ask-line "") line-anchors))
@@ -521,7 +567,8 @@
       (let [lane @{:session-id (ask :lane) :room (ask :room) :target (ask :target)
                    :trigger-message-id (ask :message-id) :owner-id (ask :owner-id)
                    :last-active-ms (util/now-ms) :prompt (ask :prompt) :active-turn-id nil
-                   :digest nil :reactions @{} :ended-turn-ids @[] :where (ask :where)}]
+                   :digest nil :reactions @{} :ended-turn-ids @[] :where (ask :where)
+                   :origin (ask :origin)}]
         (put (host :lanes) (ask :lane) lane)
         lane)))
 
@@ -535,7 +582,7 @@
            (fn []
              (if (d :status-id) (flush-card host lane)
                (host-post host (lane :target) (string "the ask could not start: " message)
-                          :reply-to (lane :trigger-message-id) :what "ask failure notice"))
+                          :reply-to (lane-reference lane (lane :trigger-message-id)) :what "ask failure notice"))
              (settle-terminal-reactions host lane reaction-failed)
              (promote-next host (lane :owner-id)))))
 
@@ -720,6 +767,7 @@
   (def user (source-field candidate "user_id"))
   (if (command-allowed? host name user)
     (let [room (room-session-id (get-in host [:platform :session-prefix]) candidate)]
+      (when (source-field candidate "thread_id") (note-took-part room true))
       (respond host candidate
                (fn [] (def text (try (run-room-command host candidate name args room)
                                   ([e] (string "/" name ": " (refusal-text e)))))
@@ -728,6 +776,103 @@
     (refuse host candidate
             (string "🔒 Only this room's operators can run /" name ". Press Ask for access to send them a request, or send /help to see what you can use.")
             (string "/" name))))
+
+# ------------------------------------------------------------ a thread per ask
+# With channels.<id>.thread_behavior create_per_message (the default where
+# the platform opens threads: Discord), an ask typed in a plain channel
+# opens a thread hung off its own message, named from its first words, and
+# is answered inside it. Every way the thread can fail to appear admits the
+# ask flat in the room it was typed in: a question never lands nowhere.
+
+(def thread-title-length
+  "Characters the name an ask's thread opens with keeps: Discord allows 100,
+  and the margin is for a word that would be cut in half."
+  80)
+
+(defn section-thread-behavior
+  "SECTION's thread_behavior as :create-per-message (the default),
+  :reply-in-place or :disabled."
+  [section]
+  (keyword (string/replace-all "_" "-" (config-enum section "thread_behavior" "create_per_message"
+                                                   ["create_per_message" "reply_in_place" "disabled"]))))
+
+(defn thread-title
+  "The name an ask's thread opens with: the ask's first five words, our
+  mention stripped, cut to thread-title-length."
+  [host candidate]
+  (def words (filter |(not (empty? $)) (string/split " " (room-line (candidate-said host candidate)))))
+  (def name (string/join (slice words 0 (min 5 (length words))) " "))
+  (if (empty? name) "a question"
+    (string/trimr (if (> (length name) thread-title-length)
+                    (string/slice name 0 (do (var i thread-title-length)
+                                           (while (and (> i 0) (= 0x80 (band (name i) 0xC0))) (-- i)) i))
+                    name)
+                  " ")))
+
+(defn thread-candidate?
+  "Whether CANDIDATE's ask opens a thread of its own: the host opens them,
+  it was typed in a plain channel, and that channel is not one
+  flat_channels keeps flat."
+  [host candidate]
+  (truthy? (and (host :threads) (get-in host [:platform :plan-thread])
+                (source-field candidate "message_id")
+                (index-of (source-field candidate "chat_kind") ["channel" "group"])
+                (source-field candidate "channel_id")
+                (not (index-of (source-field candidate "channel_id") (host :flat-channels))))))
+
+(defn candidate-in-thread
+  "CANDIDATE as it would read had it arrived inside THREAD-ID, a thread of
+  PARENT: one the bot takes part in, since the kit opened it for this ask.
+  A copy."
+  [candidate thread-id parent]
+  (def copy (table/clone candidate))
+  (def source (table/clone (candidate-source candidate)))
+  (merge-into source @{"chat_kind" "thread" "channel_id" thread-id "parent_channel_id" parent
+                       "thread_id" thread-id "joined" (not (candidate-bot? candidate))})
+  (put copy "source" source)
+  copy)
+
+(defn mark-joined-thread
+  "CANDIDATE, marked source.joined when a person typed it inside a thread
+  HOST takes part in (took-part); nil stays nil. A bot's line is never
+  marked: two bots answering every line of a thread would answer each
+  other forever."
+  [host candidate]
+  (when (and candidate (source-field candidate "thread_id") (not (candidate-bot? candidate))
+             (= :yes (took-part (room-session-id (get-in host [:platform :session-prefix]) candidate))))
+    (put (candidate-source candidate) "joined" true))
+  candidate)
+
+(defn start-threaded-ask
+  "Worker: open a thread for CANDIDATE's ask off its own message and admit
+  the ask inside it; FLAT-LANE is the lane it opens when no thread
+  appears."
+  [host candidate flat-lane]
+  (def platform (host :platform))
+  (def message-id (source-field candidate "message_id"))
+  (def typed (source-field candidate "channel_id"))
+  (def parent-room (room-session-id (platform :session-prefix) candidate))
+  (defer (put (host :claims) message-id nil)
+    (def plan ((platform :plan-thread) @{:channel-id typed} (thread-title host candidate) :message-id message-id))
+    (def r (and plan (execute-plan (host :executor) plan)))
+    (def opened (and r (r :ok) ((platform :thread-id-of) (r :body))))
+    # Refused because the message carries a thread already: that one is
+    # this ask's too.
+    (def taken (and r (not (r :ok)) (platform :thread-of-refusal) ((platform :thread-of-refusal) r message-id)))
+    (def thread-id (or opened taken))
+    (if (nil? thread-id)
+      (do (tasks/log (host :id) ": ask " message-id " runs in the channel, no thread opened: "
+                     (cond (nil? r) "the platform opens none" (r :ok) "the response named no thread" (r :error)))
+        (gate-ask host (build-ask host candidate flat-lane false)))
+      (let [inside (candidate-in-thread candidate thread-id typed)
+            ask (build-ask host inside (lane-id (room-session-id (platform :session-prefix) inside) message-id)
+                           false parent-room)]
+        (put ask :origin @{:channel-id typed :message-id message-id :thread-id thread-id :room parent-room
+                           :taken (truthy? taken)})
+        # The thread's room forks the room the ask was typed in.
+        (ensure-room (ask :room) :parent parent-room :cwd (host :cwd))
+        (note-took-part (ask :room) true)
+        (gate-ask host ask)))))
 
 # ------------------------------------------------------------ inbound
 
@@ -749,8 +894,15 @@
     existing (do (continue-lane host existing (build-ask host candidate (existing :session-id) true)) :answer)
     message-id
     (let [lane (lane-id (room-session-id (platform :session-prefix) candidate) message-id)]
-      (unless (or (find-lane host lane) (lane-for-address host (address-of target message-id)))
-        (gate-ask host (build-ask host candidate lane false)))
+      (unless (or (find-lane host lane) (lane-for-address host (address-of target message-id))
+                  ((host :claims) message-id))
+        (if (thread-candidate? host candidate)
+          # Opening a thread is platform I/O: the worker does it. The claim
+          # covers the window in which no lane exists yet to catch a
+          # redelivery of the same message.
+          (do (put (host :claims) message-id true)
+            (enqueue host nil (fn [] (start-threaded-ask host candidate lane))))
+          (gate-ask host (build-ask host candidate lane false))))
       :answer)))
 
 (defn handle-candidate
@@ -835,8 +987,35 @@
         (put lane :stop-detail (string "the turn ran past its " minutes "-minute budget (channels." (host :id) ".turn_budget_minutes)"))
         (turn/cancel (lane :session-id) (lane :active-turn-id))))))
 
+(var room-command-catalog
+  "(fn []) -> the commands a room may run, [[name description] ...]; set by
+  the kit's cell file."
+  nil)
+
+(defn sync-commands
+  "Publish the room's command catalog as the platform's command menu when
+  its shape -- names and descriptions -- differs from the one last
+  published: at start, and again when a cell registers a command later.
+  The fingerprint is kept whether the call landed or not: a platform that
+  refuses the menu costs one warning per shape, never a loop."
+  [host]
+  (def plan-commands (get-in host [:platform :plan-commands]))
+  (when (and plan-commands room-command-catalog (not (host :commands-in-flight)))
+    (def entries (seq [[name description] :in (room-command-catalog)] @{:name name :description description}))
+    (def fingerprint (string/join (map |(string ($ :name) "=" ($ :description)) entries) "|"))
+    (unless (= fingerprint (host :commands-published))
+      (when-let [plans (plan-commands entries)]
+        (put host :commands-in-flight true)
+        (enqueue host nil
+                 (fn []
+                   (defer (put host :commands-in-flight false)
+                     (def [ok _ err] (execute-delivery (as-plans plans) (host :executor)))
+                     (unless ok (tasks/log (host :id) ": command menu not published: " err))
+                     (put host :commands-published fingerprint))))))))
+
 (defn host-tick [host]
   (typing-tick host)
+  (sync-commands host)
   (budget-tick host)
   (eachp [sid lane] (host :lanes)
     (def d (lane :digest))
@@ -868,6 +1047,9 @@
         :pairing (config-boolean section "pairing" true)
         :stream (config-boolean section "stream" true)
         :soul-path (soul-path section)
+        :threads (= :create-per-message (section-thread-behavior section))
+        :flat-channels (config-string-list section "flat_channels")
+        :claims @{} :commands-published nil :commands-in-flight false
         :lanes @{} :addresses @{} :book (make-room-book) :workers @[] :refusals @{}
         :reap-at (+ (util/now-ms) reap-every-ms)})
     (put host :post (fn [target text &named reply-to ping what] (host-post host target text :reply-to reply-to :ping ping :what what)))

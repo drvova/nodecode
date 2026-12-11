@@ -94,7 +94,7 @@ Commands:
                           [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
   profile [list|use|create|delete] NAME
   gateway [status|stop]   The organism serving this home.
-  gateway setup [CHANNEL] Set a chat channel (telegram, slack) up in the shell.
+  gateway setup [CHANNEL] Set a chat channel (telegram, slack, discord) up in the shell.
   secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
   sandbox [review | release]
                           Review what a sandboxed organism wrote, or release the home.

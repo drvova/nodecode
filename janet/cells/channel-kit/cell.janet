@@ -110,12 +110,20 @@
     "paired" (pairing-report)
     (string "channels: " (string/join words " ") " is not one of its choices")))
 
-(defn- room-help [host]
+(defn room-commands
+  "What a room may run, [[name description] ...]: the kit's own commands,
+  then every other cell's, by name. A platform's command menu is this list."
+  []
   (def own [["help" "what you can run here"] ["stop" "stop the turn running in this room"]
             ["channels" "the channel adapters and pairing"]])
   (def others (seq [[n c] :pairs (cells/state :commands) :when (not (index-of n ["channels" "stop" "help"]))]
                 [n (or (c :description) "")]))
-  (string/join (map (fn [[n d]] (string "/" n " — " d)) [;own ;(sort-by first others)]) "\n"))
+  [;own ;(sort-by first others)])
+
+(set room-command-catalog room-commands)
+
+(defn- room-help [host]
+  (string/join (map (fn [[n d]] (string "/" n " — " d)) (room-commands)) "\n"))
 
 (set run-room-command
   (fn [host candidate name args room]

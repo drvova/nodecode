@@ -66,12 +66,13 @@
   (check (= "Bot token variable" (cs/display-label "bot_token_env"))))
 
 (deftest "a channel not on offer is asked for"
-  (def setup (cs/new-setup call "discord"))
+  (def setup (cs/new-setup call "irc"))
   (cs/start setup)
   (check (= :channel (setup :step)) "the list of channels")
-  (check (= "No channel discord here; pick one." (get-in setup [:said 0])))
-  (check (deep= @["slack" "telegram"] (map first (setup :cells))))
-  (check (string/find "2. Telegram  not installed" (cs/view setup))))
+  (check (= "No channel irc here; pick one." (get-in setup [:said 0])))
+  (check (deep= @["discord" "slack" "telegram"] (map first (setup :cells))))
+  (check (string/find "1. Discord  not installed" (cs/view setup)))
+  (check (string/find "3. Telegram  not installed" (cs/view setup))))
 
 (deftest "Telegram set up from nothing, line by line"
   (def script @[token "" "1" "" "1"])

@@ -1,0 +1,7 @@
+{:name "channel-discord"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Discord for the channel kit: REST v10, and the Gateway over a WebSocket"
+ :nodecode ">=0.9.0"
+ :requires {"channel-kit" ">=0.1.0"}
+ :entry ["gateway.janet" "rest.janet" "adapter.janet" "probe.janet" "cell.janet"]}

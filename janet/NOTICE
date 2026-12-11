@@ -67,9 +67,10 @@ Derived code in janet/cells/ (each cell.janet's header names its source):
 - cells/web/page/ carries the Geist, Geist Mono and Martian Mono fonts,
   SIL Open Font License 1.1; cells/web/NOTICE holds their notices and the
   license text.
-- channel-kit, channel-telegram and channel-slack port the cells
-  rooms/nodecode-channel-kit, rooms/nodecode-channel-telegram and
-  rooms/nodecode-channel-slack of the Nodecode cells hub
+- channel-kit, channel-telegram, channel-slack and channel-discord port
+  the cells rooms/nodecode-channel-kit, rooms/nodecode-channel-telegram,
+  rooms/nodecode-channel-slack and rooms/nodecode-channel-discord of the
+  Nodecode cells hub
   (https://github.com/nodecode-ai/cells, at the commit
   f4d1cbf7d2e8377c4cce57a40179509298472fc8 that ../cells/bundle.json pins),
   and their tests port the hub's tests of those cells. MIT License,

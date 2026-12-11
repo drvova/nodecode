@@ -109,7 +109,8 @@ commands, providers and hooks, and are loaded and unloaded live:
 ```sh
 nodecode add ./my-cell      # or a git URL, or a bundled name: guard, cron, mcp,
                             # web, link, channel-kit, channel-telegram,
-                            # channel-slack, board, goal, qa, team,
+                            # channel-slack, channel-discord, board, goal,
+                            # qa, team,
                             # experience, prs, template, websearch,
                             # cyber-security, chrome
 nodecode cells

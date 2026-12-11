@@ -1,7 +1,8 @@
 # channel-mock.janet -- loopback mocks of chat platforms for the channel
 # tests: a JSON-over-HTTP server whose answers a handler computes (the
-# Telegram Bot API, Slack's Web API), and beside it a WebSocket endpoint a
-# test drives frame by frame (Slack's Socket Mode).
+# Telegram Bot API, Slack's Web API, Discord's REST), and beside it a
+# WebSocket endpoint a test drives frame by frame (Slack's Socket Mode,
+# Discord's Gateway).
 #
 # SPDX-License-Identifier: MIT
 
@@ -28,8 +29,10 @@
 
 (defn- serve-socket
   "Upgrade STREAM and hand the test a socket: :send pushes a JSON frame to
-  the client, :frames collects what the client sends, :close drops it."
-  [m stream buf key]
+  the client, :frames collects what the client sends, :close drops it,
+  :close-with sends a close frame carrying a code first; :request is the
+  upgrade request (its :path and :query)."
+  [m stream buf key req]
   (net/write stream (string "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                             "Sec-WebSocket-Accept: " (websocket/accept-key key) "\r\n\r\n"))
   (net/flush stream)
@@ -40,7 +43,12 @@
     (defer (ev/give lock true) (net/write stream bytes) (net/flush stream)))
   (def sock @{:frames @[] :open true
               :send (fn [obj] (try (write (websocket/encode-frame :text (json/encode obj))) ([_] nil)))
-              :close (fn [] (try (net/close stream) ([_] nil)))})
+              :close (fn [] (try (net/close stream) ([_] nil)))
+              :close-with (fn [code]
+                            (try (write (websocket/encode-frame :close (buffer/push-byte @"" (brshift code 8) (band code 255))))
+                              ([_] nil))
+                            (try (net/close stream) ([_] nil)))
+              :request req})
   (array/push (m :sockets) sock)
   (when-let [f (m :on-socket)] (f sock))
   (def next-message (websocket/message-reader (fn [b] (net/read stream 65536 b)) write buf))
@@ -65,7 +73,7 @@
       (def buf @"")
       (when-let [req (read-request stream buf)]
         (if-let [key ((req :headers) "sec-websocket-key")]
-          (serve-socket m stream buf key)
+          (serve-socket m stream buf key req)
           (do
             (def len (or (scan-number (or ((req :headers) "content-length") "0")) 0))
             (while (< (length buf) len) (unless (net/read stream 65536 buf) (break)))
