@@ -12,6 +12,7 @@
 (import /nodecode/config)
 (import /nodecode/provider)
 (import /nodecode/tasks)
+(import /nodecode/replay)
 (import /test/mock)
 
 (def home (scratch-home "turn"))
@@ -212,17 +213,20 @@
 # turn started, its eval called and never answered) is opened again, as the
 # next boot does, and the turn runs on under its own id.
 (defn cut-off-log
-  "Run a turn on SID to its first tool call, take a copy of the log as it
-  stands then, and end the turn: => [turn-id copy-path]."
-  [sid text]
+  "Run a turn on SID to its first tool call, QUEUED (texts) submitted behind
+  it, take a copy of the log as it stands then, and end the turn: =>
+  [turn-id copy-path queued-ids]."
+  [sid text &named queued]
   (array/push (m :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 30)" "yield_time_ms" 60000}}]})
   (def r (turn/submit sid (turn/content-of text)))
   (wait-until |(not (empty? (events-of sid "turn.tool_call_started"))))
+  (def ids (seq [q :in (or queued [])] ((turn/submit sid (turn/content-of q)) :turn_id)))
   (def copy (util/path-join home (string "cut-" (r :turn_id) ".jsonl")))
   (spit copy (slurp ((organism/store) :path)))
+  (each id ids (turn/withdraw sid id))
   (turn/cancel sid (r :turn_id))
   (turn/await-turn sid (r :turn_id) 5)
-  [(r :turn_id) copy])
+  [(r :turn_id) copy ids])
 
 (defn boot-on
   "Open the log at PATH as a boot does: the store, the recovery pass, the
@@ -232,7 +236,9 @@
   (put organism/state :store (store/open path))
   (table/clear turn/runtime)
   (turn/recover-interrupted-turns (organism/store))
-  (turn/hold-resumable (turn/recoverable-interrupted-turns (organism/store))))
+  (def held (turn/hold-resumable (turn/recoverable-interrupted-turns (organism/store))))
+  (turn/restore-queues (organism/store))
+  held)
 
 (deftest "a turn a restart cut off resumes at the next boot"
   (use-dialect "anthropic")
@@ -266,6 +272,70 @@
   (check (= "turn.completed" ((turn/await-turn sid (later :turn_id) 10) "type")) "the prompt behind it runs after")
   (check (= 2 (get-in end ["payload" "rounds"])) "its rounds go on from the one it completed")
   (array/clear (m :script)))
+
+(deftest "the prompts queued behind a cut-off turn wait again, and run after it"
+  (use-dialect "anthropic")
+  (array/clear (m :requests))
+  (def sid (turn/new-session :cwd home))
+  (def [tid copy queued] (cut-off-log sid "the long one" :queued ["first after" "second after"]))
+  (def resumable (boot-on copy))
+  (def snap (last (events-of sid "session_input_queue_snapshot_updated")))
+  (check (= 2 (get-in snap ["payload" "snapshot" "count"])) "the queue was written down as it stood")
+  (check (= tid (get-in snap ["payload" "snapshot" "active_turn"])) "behind the running turn")
+  (check (deep= (array ;queued) (map |($ :id) (turn/queued-turns sid))) "both wait again, in order, under their ids")
+  (check (= "active" ((turn/state-of sid) "admission_state")) "held until the boot dispatches")
+  (array/push (m :script) {:text "long one done"})
+  (array/push (m :script) {:text "first done"})
+  (array/push (m :script) {:text "second done"})
+  (turn/start-recovery resumable)
+  (check (= "turn.completed" ((turn/await-turn sid (queued 1) 15) "type")) "the last of them runs")
+  (check (= "long one done" (turn/final-text sid tid)) "the resumed turn first")
+  (check (= "first done" (turn/final-text sid (queued 0))))
+  (check (= "second done" (turn/final-text sid (queued 1))))
+  (check (= 0 (get-in (last (events-of sid "session_input_queue_snapshot_updated")) ["payload" "snapshot" "count"]))
+         "and the queue written down empty")
+  (check (empty? (turn/restore-queues (organism/store))) "nothing waits at the next boot"))
+
+(deftest "a read-only snippet the restart cut off runs again before the provider is asked"
+  (use-dialect "anthropic")
+  (array/clear (m :requests))
+  (def sid (turn/new-session :cwd home))
+  (def [tid copy] (cut-off-log sid "what is six times seven"))
+  # The cut-off snippet only reads: the log as if the model had asked that.
+  (spit copy (string/replace-all "(ev/sleep 30)" "(* 6 7)" (slurp copy)))
+  (def resumable (boot-on copy))
+  (array/clear (m :requests))
+  (array/push (m :script) {:text "It is 42."})
+  (turn/start-recovery resumable @{tid "A restart cut this turn off."})
+  (check (= "turn.completed" ((turn/await-turn sid tid 10) "type")))
+  (def answered (filter |(= tid ($ "turn_id")) (events-of sid "turn.tool_result")))
+  (check (= "interrupted by process restart" (get-in answered [0 "payload" "result"])) "the cut-off call stays closed")
+  (check (= "42" (get-in (last answered) ["payload" "result"])) "and the read ran again")
+  (check (= 1 (length (m :requests))) "in a round of the harness's own: no provider was asked for it")
+  (check (string/find "42" ((first (m :requests)) :body)) "the resumed provider is asked with its value in hand")
+  (check (= "It is 42." (turn/final-text sid tid))))
+
+(deftest "a snippet that acts is not run again: the model decides"
+  (use-dialect "anthropic")
+  (def sid (turn/new-session :cwd home))
+  (def [tid copy] (cut-off-log sid "sleep then"))
+  (def resumable (boot-on copy))
+  (array/clear (m :requests))
+  (array/push (m :script) {:text "The sleep was cut off; moving on."})
+  (turn/start-recovery resumable)
+  (check (= "turn.completed" ((turn/await-turn sid tid 10) "type")))
+  (check (= 1 (length (filter |(= tid ($ "turn_id")) (events-of sid "turn.tool_result")))) "no second run of (ev/sleep 30)")
+  (check (= 1 (length (m :requests)))))
+
+(deftest "the replay classifier: what only reads, and what does not"
+  (each [form want] [["(+ 1 2)" true] ["(map inc [1 2])" true] ["(help)" true] ["(string/format \"%d\" 1)\n(length [1])" true]
+                     ["(let [a 1 b (inc a)] (string a b))" true] ["(each x [1 2] (print x))" true]
+                     ["(loop [i :range [0 3] :when (odd? i)] (print i))" true] ["'(spit 1)" true]
+                     ["(try (error 1) ([e] (string e)))" true] ["(case 1 1 :a :b)" true] ["|(+ $ 1)" true]
+                     ["(spit \"x\" 1)" false] ["(sh \"ls\")" false] ["(def x 1)" false] ["(os/execute [\"ls\"])" false]
+                     ["(map spit [1])" false] ["(array/push @[] 1)" false] ["(ev/sleep 30)" false] ["(read-file \"x\")" false]
+                     ["~(a ,(spit 1))" false] ["(fn [x] (put x 1 2))" false] ["(eval-status 3)" false] ["(" false]]
+    (check (= want (replay/replay-safe-snippet? {"form" form})) form)))
 
 (deftest "a turn whose resume keeps dying fails after three boots"
   (use-dialect "anthropic")

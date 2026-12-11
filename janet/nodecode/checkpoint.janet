@@ -41,7 +41,8 @@
 (def terminal-kinds ["turn.completed" "turn.failed" "turn.cancelled"])
 (def replay-suppressed
   "Evidence kinds: durable, never a transcript row, so never replayed or streamed."
-  {kind-head-moved true kind-captured true "turn.suspended" true "turn.resume_claimed" true})
+  {kind-head-moved true kind-captured true "turn.suspended" true "turn.resume_claimed" true
+   "session_input_queue_snapshot_updated" true})
 
 # ------------------------------------------------------------- reading
 

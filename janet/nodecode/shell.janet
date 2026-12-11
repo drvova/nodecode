@@ -315,6 +315,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (var gateway-setup-fn nil) # /gateway setup, once the line reader runs
   (var questions @[])      # the open questions the organism asks, oldest first
   (def asked @{})          # question ids already shown
+  (def notes-shown @[])    # organism.note texts already shown
   (defn show-question [q]
     (out (bold (yellow (string "? " (q "title"))))
          (if (= (q "session_id") sid) "" (dim (string "  (session " (q "session_id") ")")))
@@ -399,6 +400,12 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
             (put asked (q "question_id") true)
             (show-question q))))
       "organism.notice" (out (yellow (string "notice: " (p "text"))) "\n")
+      # A note the organism says once, in the model's words (a boot that is
+      # back), once per text: it comes again with every attach while fresh.
+      "organism.note" (let [t (string (p "text"))]
+                        (unless (index-of t notes-shown)
+                          (array/push notes-shown t)
+                          (out t "\n")))
       "session_resync_required" (subscribe)
       "sync_protocol_error" (out (red (string "protocol: " (p "message"))) "\n")
       nil))

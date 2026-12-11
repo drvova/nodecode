@@ -286,7 +286,8 @@ Options:
   (put gateway/get-routes "/api/gateway/usage" (fn [q] [200 (usage/usage-json (or (q "range") "7d"))]))
   (put gateway/get-routes "/api/gateway/models/frequent" (fn [_] [200 (usage/frequent-models-json)]))
   (put gateway/get-routes "/api/gateway/release" (fn [_] [200 (update/release-json)]))
-  (update/take-release)
+  # The note on a release this home runs for the first time, said with the boot's.
+  (def release (try (update/take-release) ([e] (tasks/log "release note: " e) nil)))
   (update/start-update-poller)
   # The port this store's gateway had last, when it is free: a client of
   # the organism before (an update's restart, a crash) finds this one there.
@@ -299,7 +300,7 @@ Options:
   (restart/after-boot)
   # The turns the process before left running run on, now that the cells
   # are up and the gateway listens (restart.janet, turn.janet's recovery).
-  (restart/pick-up)
+  (restart/pick-up release)
   # The watch over any bot an earlier import held for a foreign gateway
   # still running: it hands the bots over once that gateway stops.
   (import-takeover/start-watch :serving true)
