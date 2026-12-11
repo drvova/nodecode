@@ -38,6 +38,13 @@ its own license and attribution):
   Copyright (C) 2025 Anthony Green. The derivation record and the full
   license text sit in ../src/term/NOTICE.
 
+Derived code in janet/cells/ (each cell.janet's header names its source):
+- guard, board, goal, qa, team, experience and prs are ported from the
+  Nodecode cells hub (https://github.com/nodecode-ai/cells, tools/
+  nodecode-<name>), and template from its template/ folder; qa's
+  report.schema.json is copied from it. MIT License, Copyright (c)
+  2025-2026 Nodecode AI.
+
 The other upstream components credited in ../NOTICE (cl-tuition's terminal
 core beyond its images) are not ported: this port contains no code derived from them. See PORTING.md for
 what was left out and why.

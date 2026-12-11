@@ -295,7 +295,7 @@
   (def c ((cell-fn 'cursor)))
   (check (nil? (c "nonce")) "the nonce is spent")
   (check (= (store/cursor (organism/store)) (c "position")))
-  (check (= ((post-body 0) "until") (c "since")))
+  (check (= ((post-body 1) "until") (c "since")) "the cursor starts where the page sent ends")
   (check (nil? ((sender) :last-error)))
   (check (empty? ((page-now) "rounds")) "the next page is empty")
   (check (week-away? ((cell-fn 'status-line))) "the next page is a week away"))

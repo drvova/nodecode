@@ -245,6 +245,70 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     stream, key verification, the setup walk's import screen, and the
     `/import --sources` / `--remove` listing of fetched repositories.
 
+## Hub cells
+
+`janet/cells/` carries faithful ports of the cells hub's guard, board, goal,
+qa, team, experience and prs (`tools/nodecode-<name>`), and of its
+`template/`. Each keeps upstream's config keys, defaults and messages. Its
+verbs are `name/verb` (`goal/start`, `prs/rank`) where upstream has
+`name:verb`. Upstream offers template only as a starting folder; here it
+is installable like the rest.
+
+What `define-cell` gained for them, all generic (`nodecode/cells.janet`):
+
+- `:help [topic line text]`: a topic for `(help :topic)` and a line in the
+  system prompt.
+- `:verb [name f doc]`: binds a symbol in the eval environment and puts back
+  the earlier binding at stop.
+- `"enabled": false` in a cell's section vetoes it.
+- Dialogs (`list-dialog`, `run-row`, `ask-row`, rendered as text rows by
+  `dialog-text`).
+- `section-value`, a checked config read.
+- `run-bounded`: a process with a deadline that kills its whole tree.
+- `log-key`.
+- `http-request`, `json-encode`/`json-decode`, `base64-encode`,
+  `release-version`/`release-platform`.
+- `snippet-forms`: an eval snippet read as the eval tool reads it.
+- The organism as cells reach it: `record-fact`, `facts-of-type`,
+  `session-facts`, `on-fact`, `session-info`, `session-state-get`/`put`,
+  `create-session`, `submit-turn`, `running-turn-id`, `queued-turns`,
+  `withdraw-turn`, `cancel-turn`, `turn-answer`, `record-exchange`,
+  `home-path`.
+
+Hook points the cells use, made `registry/defl` where they were not:
+
+- `tool-call` (upstream's `:tool`);
+- `turn-budget` (the meter);
+- `turn-round`;
+- `name-session`;
+- `may-keep?` (upstream's record-definitions point).
+
+Where the ports differ:
+
+- **guard** asks through the question board (`questions.janet`), which the
+  gateway, the line shell and ACP's `session/request_permission` answer.
+- **board** has no channel lanes, since this port has no channels.
+- **qa**:
+  - its report always carries an empty `crashes` (no stdio crash log here);
+  - a failed turn's class is `error`;
+  - there is no time-to-first-token unless the log carries one;
+  - "unanswered" names `config.jsonc` rather than `/settings`.
+- **team** writes `team.jdn` (Janet data) where upstream writes `team.sexp`.
+- **experience** records sightings in `usage.jsonl` in upstream's line shape:
+  - this port's `(index)` does not rank by that ledger, so a sighting is
+    kept and read back (`experience/sightings`, `/experience`) but moves no
+    rank;
+  - Janet's `help` writes no view lines, so a reflection's request names no
+    definitions the turn read;
+  - a marked recap reaches the operator as a notice, since there is no
+    room to post it in;
+  - the recap's exchange carries no usage facts.
+- **prs**:
+  - reaches GitHub through one `:http` seam;
+  - honours `NODECODE_GITHUB_API_URL` for the API's address, so tests stay
+    hermetic;
+  - keeps its scratch clone under `<home>/cache/prs/`.
+
 ## Not ported
 
 These upstream features are absent. Each is refused with a message rather
@@ -258,6 +322,7 @@ than silently ignored.
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
+| The hub's `context` cell | `tools/nodecode-context` | Its whole content is a skill for upstream's working-context editor (`(context :drop/:keep/:note)` over `[seq N]`-numbered tool results); this port evicts whole turns only (`evict`, `recall-entry`), so the skill would name a helper that does not exist |
 | Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |
 
 ## Native code
