@@ -153,8 +153,10 @@
   "Append one fact. Returns the event as written (a table). SCHEMA-VERSION,
   when given, rides the envelope (turn.started is 2 since the turn tree).
   OCCURRED-AT, when given, is when the fact happened (UTC ISO-8601): a
-  recorder folding in what happened elsewhere, earlier, keeps that clock."
-  [store session-id type payload &named turn-id command-id schema-version occurred-at]
+  recorder folding in what happened elsewhere, earlier, keeps that clock.
+  EVENT-ID, when given, is the fact's id (a session file brought back keeps
+  the ids its payloads name)."
+  [store session-id type payload &named turn-id command-id schema-version occurred-at event-id]
   (def q (inc (store :seq)))
   (def ev @{"seq" q
             "session_id" session-id
@@ -162,7 +164,7 @@
             "command_id" command-id
             "type" type
             "payload" (or payload @{})
-            "event_id" (util/random-id "e-" 10)
+            "event_id" (or event-id (util/random-id "e-" 10))
             "occurred_at" (or occurred-at (util/iso-time))})
   (when schema-version (put ev "schema_version" schema-version))
   (def line (string (json/encode ev) "\n"))

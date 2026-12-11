@@ -16,6 +16,8 @@
 #   /api/gateway/generations/edits POST {name, action}: keep or discard a
 #                                  folder's uncommitted edits
 #   /api/gateway/index             GET the kept definitions, ranked; POST save, forget
+#   /api/gateway/sessions/import   POST a session file (application/x-ndjson)
+#   backup.janet: backups, profiles; hub.janet: /api/gateway/cells/hub
 # Each route is a shell over its owner and keeps nothing of its own.
 
 (import ./util)
@@ -297,3 +299,105 @@
                (put o "text" (or (util/slurp-or (e :path)) ""))
                @{"definition" o})
              (knowledge/index-json)))))
+
+# ------------------------------------------------------------ session import
+# Upstream store/sessions.lisp IMPORT-SESSIONS and the gateway's
+# /sessions/import.  A session file EXPORT-SESSIONS (api.janet) wrote, or
+# several run together, recreated: every fact lands again in the order it
+# had, keeping its event and turn ids, its clock and its envelope, under a
+# new log position.  The positions a payload names -- a fork's
+# `fork_cursor` into the parent it names (moved only when that parent comes
+# in with it) and a capture's `anchor-position` -- move with the rows: a
+# position lands where the newest row at or below it landed, so every row a
+# watermark covered stays under it.  A composed ancestor the store already
+# holds keeps its rows and positions and is composed in place.  Everything
+# is checked before the first fact is written; a session the store holds
+# already refuses the whole file.
+
+(def sessions-file-format "The header word of a session file this port writes." "nodecode-janet-sessions")
+(def session-import-bytes "The largest session file an import reads." (* 128 1024 1024))
+(def- position-keys "The payload keys whose integer is a log position." ["fork_cursor" "anchor-position"])
+
+(defn- file-refusal [& parts] (refuse 400 "invalid_file" (string ;parts)))
+
+(defn read-session-file
+  "TEXT, a session file or several run together: [named ancestors rows],
+  the sessions its headers name in their order, the composed ancestors
+  beside them, its facts by event id (a fact seen twice kept once)."
+  [text]
+  (def headers @[])
+  (def rows @{})
+  (var line 0)
+  (each l (string/split "\n" text)
+    (++ line)
+    (unless (util/blank? l)
+      (def o (try (json/decode l) ([_] nil)))
+      (unless (dictionary? o) (file-refusal "line " line " is not a JSON object"))
+      (cond
+        (o "format")
+        (do (unless (and (= sessions-file-format (o "format")) (= 1 (o "version")))
+              (file-refusal "the header says " (o "format") " version " (o "version")))
+          (array/push headers o))
+        (dictionary? (o "events"))
+        (let [e (o "events")]
+          (unless (and (int? (e "seq")) (string? (e "event_id")) (string? (e "session_id")) (string? (e "type")))
+            (file-refusal "a log row has no position, event id or session"))
+          (put rows (e "event_id") e))
+        (file-refusal "a line is neither a header nor a row"))))
+  (defn listed [k] (distinct (mapcat |(let [v (get $ k)] (if (indexed? v) v [])) headers)))
+  (def named (listed "sessions"))
+  (def ancestors (filter |(not (index-of $ named)) (listed "ancestors")))
+  (unless (and (not (empty? named)) (all string? [;named ;ancestors]))
+    (file-refusal "no header names its sessions"))
+  [named ancestors rows])
+
+(defn import-sessions
+  "Recreate the sessions of TEXT, a session file: {sessions kept events}."
+  [st text]
+  (def [named ancestors rows] (read-session-file text))
+  (defn exists? [id] (truthy? (store/session st id)))
+  (def kept (filter exists? ancestors))
+  (def incoming (filter |(not (index-of $ kept)) [;named ;ancestors]))
+  (def present (filter exists? named))
+  (unless (empty? present)
+    (refuse 409 "session_exists" (string "this store holds " (string/join present ", ") " already")))
+  (def log (sort-by |($ "seq") (filter |(not (index-of ($ "session_id") kept)) (values rows))))
+  (each r log
+    (unless (index-of (r "session_id") incoming)
+      (file-refusal "a row of " (r "session_id") ", which no header names")))
+  (each id incoming
+    (unless (find |(and (= id ($ "session_id")) (= "session.created" ($ "type"))) log)
+      (file-refusal id " has no created fact")))
+  (def landed @[])
+  (defn here [old]
+    (if (and (int? old) (pos? old))
+      (do (var at 0)
+        (each [o n] landed (when (<= o old) (set at n)))
+        at)
+      old))
+  (each r log
+    (def payload (if (dictionary? (r "payload")) (table ;(kvs (r "payload"))) @{}))
+    (each k position-keys
+      (def old (payload k))
+      (when (and (int? old) (or (not= k "fork_cursor") (index-of (payload "parent") incoming)))
+        (put payload k (here old))))
+    (def e (store/append st (r "session_id") (r "type") payload
+                         :turn-id (r "turn_id") :command-id (r "command_id")
+                         :schema-version (r "schema_version") :occurred-at (r "occurred_at")
+                         :event-id (r "event_id")))
+    (array/push landed [(r "seq") (e "seq")]))
+  @{"sessions" incoming "kept" kept "events" (length landed)})
+
+(route "/api/gateway/sessions/import"
+       (fn [req]
+         (unless (= "POST" (req :method)) (refuse 405 "method_not_allowed" "import is a POST"))
+         (def media (string/ascii-lower (util/trim (first (string/split ";" (or (get-in req [:headers "content-type"]) ""))))))
+         (def body (or (req :body) ""))
+         (cond
+           (not= media "application/x-ndjson")
+           (error-response 415 "unsupported_media_type" "a session file is application/x-ndjson")
+           (empty? body) (error-response 400 "invalid_file" "the body is empty")
+           (> (length body) session-import-bytes)
+           (error-response 413 "request_too_large"
+                           (string "a session file this route reads is at most " (div session-import-bytes (* 1024 1024)) " MiB"))
+           (import-sessions (st) body))))

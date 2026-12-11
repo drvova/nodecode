@@ -930,7 +930,7 @@
   (def slug (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (capture (some (+ (range "az") (range "09")))) 1)) title)) "-"))
   (string (if (empty? slug) (string/replace-all ":" "-" sid) (string/trimr (clip slug 60) "-")) ".md"))
 
-(def sessions-file-format "The header word of a session file this port writes." "nodecode-janet-sessions")
+(def sessions-file-format "The header word of a session file this port writes." control/sessions-file-format)
 
 (defn export-sessions
   "SID, every session under it and the sessions it composes, as one file of
