@@ -96,10 +96,31 @@
     (let [cut (do (var i (- limit 3)) (while (and (> i 0) (= 0x80 (band (text i) 0xC0))) (-- i)) i)]
       (string (string/slice text 0 cut) "…"))))
 
-(defn notification-text
-  "TEXT as the notification's words: one line, at most 1000 characters."
+# A line under a message's words drawn small and grey -- what the thread
+# board says under its sections -- rides the text after this private-use
+# character, which message-blocks draws as a context block.
+(def footer-mark "Where a text's words end and its small grey footer starts." "\uE000")
+
+(defn slack-answer-body
+  "TEXT, FOOTER under it as small grey words."
+  [text footer]
+  (string text footer-mark footer))
+
+(defn split-footer
+  "[WORDS FOOTER]: TEXT before and after its footer mark, FOOTER nil when
+  it carries none."
   [text]
-  (clip (one-line text) 1000))
+  (def text (or text ""))
+  (if-let [at (string/find footer-mark text)]
+    [(string/slice text 0 at) (string/slice text (+ at (length footer-mark)))]
+    [text nil]))
+
+(defn notification-text
+  "TEXT as the notification's words: one line, its footer a sentence after
+  it, at most 1000 characters."
+  [text]
+  (def [words footer] (split-footer text))
+  (clip (one-line (if footer (string words " " footer) words)) 1000))
 
 (defn plain-text
   "TEXT as a Block Kit plain_text object, cut to LIMIT characters: Slack
@@ -165,9 +186,13 @@
   (array/slice blocks 0 (min 48 (length blocks))))
 
 (defn message-blocks
-  "TEXT as one markdown block, none for blank text, CONTROLS' blocks after it."
+  "TEXT as one markdown block, none for blank text -- its footer, when it
+  carries one, a context block under it -- CONTROLS' blocks after it."
   [text &opt controls]
-  @[;(if (util/blank? text) [] [@{"type" "markdown" "text" text}]) ;(control-blocks controls)])
+  (def [words footer] (split-footer text))
+  @[;(if (util/blank? words) [] [@{"type" "markdown" "text" words}])
+    ;(if footer [@{"type" "context" "elements" [@{"type" "mrkdwn" "text" (clip (mrkdwn-escape footer) 2999)}]}] [])
+    ;(control-blocks controls)])
 
 (defn message-body
   "The members every post and edit carry: the channel, the blocks, and the

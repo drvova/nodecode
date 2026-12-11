@@ -107,6 +107,8 @@
         (put names user-id name)
         name))))
 
+(set board-user-name slack-user-name)
+
 (defn slack-file-fetcher
   "A thunk that returns the bytes at URL, fetched with the bot TOKEN, or
   raises with the whole truth in its message -- never the token. Called
@@ -177,6 +179,9 @@
   (def edited (slack-edited-message event))
   (def message (or edited event))
   (def text (message "text"))
+  # What it says of the bot's threads reaches the thread board first.
+  (try (note-slack-message adapter event)
+    ([e] (tasks/log "slack: the board could not note a message: " e)))
   (note-thread-message threads (message "channel") (message "ts") (message "thread_ts"))
   (when-let [candidate (and (or (nil? edited) (mention-involves? (host :policy) text))
                             (slack-message-candidate
@@ -340,6 +345,8 @@
       candidate)
     (= type "interactive")
     (when-let [press (slack-control-press payload)]
+      # The thread board's own buttons are the board's (board.janet).
+      (when (slack-board-pressed adapter press) (break press))
       (def host (adapter :host))
       (def line (said-line (press :data)))
       (def candidate (and line (slack-press-candidate payload line)))
@@ -484,7 +491,9 @@
       (set team-id (get-in me [:body "team_id"])))
     (eprint "slack: auth.test failed (" (me :error) "); mention-gated channels reject every ask until the lane restarts"))
   (def host (make-host (slack-platform :bot-user-id bot-user-id :threads threads) section
-                       :executor bot :owners owners
+                       # Every write the host makes is told to the thread
+                       # board: the threads it answers in and what it says there.
+                       :executor (board-noting-executor bot) :owners owners
                        :policy (slack-inbound-policy
                                  :allowed-workspaces (config-string-list section "allowed_workspaces")
                                  :allowed-channels allowed-channels
@@ -505,6 +514,9 @@
                  :catch-up-minutes (config-integer section "catch_up_minutes" 60 :min 0)
                  :heard-until-ms nil :heard-saved-ms 0
                  :debug-reconnects (config-boolean section "debug_reconnects" false)})
+  (var stop-board nil)
   (run-host host "socket" (fn [stop?] (slack-socket-lap adapter stop?))
-            :on-start (fn [] (set slack-adapter adapter))
-            :on-stop (fn [] (when (= slack-adapter adapter) (set slack-adapter nil)))))
+            :on-start (fn [] (set slack-adapter adapter) (set stop-board (start-slack-board adapter section)))
+            :on-stop (fn []
+                       (when stop-board (try (stop-board) ([_] nil)) (set stop-board nil))
+                       (when (= slack-adapter adapter) (set slack-adapter nil)))))

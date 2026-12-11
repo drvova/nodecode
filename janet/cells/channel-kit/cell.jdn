@@ -4,4 +4,4 @@
  :description "The shared channel framework: rooms, lanes, admission, delivery, pairing, /channels"
  :nodecode ">=0.9.0"
  :entry ["config.janet" "status.janet" "admission.janet" "outbound.janet" "digest.janet"
-         "room.janet" "controls.janet" "operator.janet" "typeface.janet" "answers.janet" "speech.janet" "owner.janet" "home.janet" "agents.janet" "models.janet" "dialogs.janet" "asks.janet" "host.janet" "presses.janet" "cell.janet"]}
+         "room.janet" "controls.janet" "operator.janet" "typeface.janet" "answers.janet" "speech.janet" "owner.janet" "home.janet" "agents.janet" "models.janet" "dialogs.janet" "asks.janet" "host.janet" "board.janet" "presses.janet" "cell.janet"]}

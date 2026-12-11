@@ -282,6 +282,8 @@
             "Make this channel the bot's home: restarts, pairing requests and refusals are said here"]
   :command ["agent" (fn [args sid] (agent-command args sid (command-source)))
             "Which agent answers here, and handing this room to another"]
+  :command ["threads" (fn [args sid] (board-command args sid))
+            "Every open thread, by who moves next"]
   :command ["voice" (fn [args sid] (voice-command args sid))
             "Voice: how this room's answers come back -- words, or voice messages too"]
   :route ["GET" "/api/channels" channels-route-get]
