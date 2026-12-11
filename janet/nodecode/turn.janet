@@ -873,7 +873,7 @@
   (upstream's record-exchange-turn: a cell's note, which a room posts).
   SOURCE rides turn.started as a submit's does.  => the turn id, or nil."
   [sid input answer &named command-id source]
-  (unless (or (running-turn sid) (get (rt sid) :navigating))
+  (unless (or (running-turn sid) (get (rt sid) :navigating) (get (rt sid) :resuming))
     (def st (organism/store))
     (def tid (util/random-id "t-" 8))
     (def parent (checkpoint/head-turn-id st sid))
@@ -908,7 +908,7 @@
   (def plan (checkpoint/plan-navigation st sid req))
   (cond
     (plan :reject) {:status "rejected" :code ((plan :reject) 0) :message ((plan :reject) 1)}
-    (r :turn) {:status "rejected" :code "turn_active" :message "a turn is in flight; cancel or await it first"}
+    (or (r :turn) (r :resuming)) {:status "rejected" :code "turn_active" :message "a turn is in flight; cancel or await it first"}
     (r :navigating) {:status "rejected" :code "turn_active" :message "session worker latch is busy"}
     (do
       (put r :navigating true)
