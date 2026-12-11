@@ -22,10 +22,12 @@
 #   /api/gateway/sessions/prune|search
 #   /api/gateway/target, models, model, slash, folder, identity, logs, cells
 # A route answers JSON, or the gateway's refusal {error: {code, message}}.
-# Routes upstream serves for subsystems this port has not (the account, the
-# service unit, backups, profiles' souls, the index, channels, transcribe,
-# usage and activity charts, the cell hub, session file import) are not
-# registered: they answer 404, which the page reads as "not here".
+# control.janet adds the timeline, /request, activity, service, the
+# generations' plan and edits, the index and session file import;
+# backup.janet the backups and profiles; hub.janet the cells hub;
+# import/route.janet /api/import.  Routes upstream serves for what this port
+# has not (transcription, which is the channel kit's) are not registered:
+# they answer 404, which the page reads as "not here".
 #
 # Retention: none of its own.  Deletion appends a session.deleted fact
 # naming the sessions; the store's index drops them, their lines stay in
