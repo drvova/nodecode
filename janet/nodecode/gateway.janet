@@ -349,7 +349,10 @@
                (def text (mailbox/take! (client :outbox)))
                (if (nil? text)
                  (set going false)
-                 (unless (try (do (net/write stream (if ws (ws-frame text) (string text "\n"))) true)
+                 (unless (try (do (net/write stream (if ws (ws-frame text) (string text "\n")))
+                                     # Frames are small: send each now, not after a delayed ACK.
+                                     (net/flush stream)
+                                     true)
                            ([_] false))
                    (set going false)))))))
   (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)

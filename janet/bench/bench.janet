@@ -29,15 +29,20 @@
     (when l (scan-number (first (string/split " " (string/trim (string/slice l (inc (length lbl)))))))))
   {:rss (field "VmRSS") :hwm (field "VmHWM")})
 
-(defn pids-of
-  "Every process whose executable is BIN."
-  [bin]
-  (def real (util/trim ((util/run ["readlink" "-f" bin]) :out)))
-  (seq [d :in (os/dir "/proc")
-        :when (scan-number d)
-        :let [exe (try (util/trim ((util/run ["readlink" (string "/proc/" d "/exe")]) :out)) ([_] ""))]
-        :when (= exe real)]
-    (scan-number d)))
+(defn organism-of
+  "The organism serving HOME: the process running `serve --store HOME/...`.
+  Matched by its command line, not its executable: upstream re-executes
+  itself from a warm heap image under ~/.cache/nodecode, under a `setsid`
+  wrapper whose command line matches too -- the organism is the largest."
+  [home]
+  (def matches
+    (seq [d :in (os/dir "/proc") :when (scan-number d)
+          :let [pid (scan-number d)
+                argv (string/split "\0" (util/slurp-or (string "/proc/" pid "/cmdline") ""))]
+          :when (and (index-of "serve" argv)
+                     (some |(string/has-prefix? (string home "/") $) argv))]
+      pid))
+  (last (sort-by |(or ((proc-status $) :rss) 0) matches)))
 
 # ------------------------------------------------------------ an rpc client
 
@@ -137,8 +142,7 @@
   (take-until c |(= "session_stream_resumed" (ftype $)) 120)
   (put out "rpc_first_frame_ms" (ms (- (now) t0)))
   (ev/sleep 3)
-  (def rpc-pid (get-in c [:proc :pid]))
-  (def organism (first (filter |(not= $ rpc-pid) (pids-of bin))))
+  (def organism (organism-of home))
   (put out "organism_pid_found" (truthy? organism))
   (when organism (put out "idle_rss_kib" ((proc-status organism) :rss)))
 

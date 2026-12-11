@@ -76,7 +76,7 @@
 
 (defn- plain-transport [sock]
   @{:read (fn [buf] (net/read sock 65536 buf))
-    :write (fn [data] (net/write sock data))
+    :write (fn [data] (net/write sock data) (net/flush sock))
     :close (fn [] (net/close sock))
     :sock sock})
 
@@ -85,7 +85,7 @@
   [sock host]
   (def conn (sys/tls-client (ctx) host))
   (defn flush []
-    (when-let [out (sys/tls-take conn)] (net/write sock out)))
+    (when-let [out (sys/tls-take conn)] (net/write sock out) (net/flush sock)))
   (defn pump []
     (def chunk (net/read sock 65536))
     (if chunk (sys/tls-feed conn chunk) (sys/tls-eof conn))

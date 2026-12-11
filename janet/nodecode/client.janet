@@ -67,7 +67,7 @@
     (when line
       (try (json/decode line)
         ([e] (error (string e " in a frame of " (length line) " bytes: " (util/truncate line 400)))))))
-  (defn send [obj] (net/write stream (string (json/encode obj) "\n")))
+  (defn send [obj] (net/write stream (string (json/encode obj) "\n")) (net/flush stream))
   (def challenge (recv))
   (unless (and challenge (= "gateway_connect_challenge" (challenge "type")))
     (error "the gateway sent no challenge"))

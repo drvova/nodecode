@@ -27,6 +27,9 @@
         (and (>= c 65) (<= c 70)) (- c 55)
         (error "bad hex digit")))
 
+(def- string-stop (peg/compile '(set "\"\\")))
+(def- needs-escape (peg/compile '(+ (range "\x00\x1f") (set "\"\\"))))
+
 (defn decode
   "Parse one JSON value from TEXT. Errors name the byte where parsing failed."
   [text &opt keep-null]
@@ -45,9 +48,9 @@
     (var done false)
     (while (not done)
       (when (>= i n) (fail "unterminated string"))
-      (def j (or (string/find "\"" s i) (fail "unterminated string")))
-      (def k (string/find "\\" s i))
-      (if (and k (< k j))
+      # The next quote or backslash, whichever comes first.
+      (def k (or (peg/find string-stop s i) (fail "unterminated string")))
+      (if (= 92 (get s k))
         (do
           (buffer/push-string buf (string/slice s i k))
           (set i (inc k))
@@ -77,8 +80,8 @@
               (utf8-push buf cp))
             (fail (string "bad escape \\" (string/from-bytes c)))))
         (do
-          (buffer/push-string buf (string/slice s i j))
-          (set i (inc j))
+          (buffer/push-string buf (string/slice s i k))
+          (set i (inc k))
           (set done true))))
     (string buf))
   (defn read-number []
@@ -156,72 +159,80 @@
   (buffer/push-byte buf 34)
   (var start 0)
   (def n (length s))
-  (for i 0 n
+  # Jump from one character that needs escaping to the next.
+  (var i (peg/find needs-escape s 0))
+  (while i
     (def c (get s i))
-    (when (or (< c 32) (= c 34) (= c 92))
-      (buffer/push-string buf (string/slice s start i))
-      (set start (inc i))
-      (case c
-        34 (buffer/push-string buf "\\\"")
-        92 (buffer/push-string buf "\\\\")
-        10 (buffer/push-string buf "\\n")
-        13 (buffer/push-string buf "\\r")
-        9 (buffer/push-string buf "\\t")
-        (buffer/push-string buf (string/format "\\u%04x" c)))))
+    (buffer/push-string buf (string/slice s start i))
+    (set start (inc i))
+    (case c
+      34 (buffer/push-string buf "\\\"")
+      92 (buffer/push-string buf "\\\\")
+      10 (buffer/push-string buf "\\n")
+      13 (buffer/push-string buf "\\r")
+      9 (buffer/push-string buf "\\t")
+      (buffer/push-string buf (string/format "\\u%04x" c)))
+    (set i (peg/find needs-escape s start)))
   (buffer/push-string buf (string/slice s start n))
   (buffer/push-byte buf 34))
 
 (defn- key-string [k]
-  (if (or (string? k) (buffer? k) (keyword? k) (symbol? k)) (string k) (string/format "%j" k)))
+  (cond (string? k) k
+        (or (buffer? k) (keyword? k) (symbol? k)) (string k)
+        (string/format "%j" k)))
 
 (defn encode-into [buf x &opt indent depth]
-  (default depth 0)
   (defn nl [d]
     (when indent
       (buffer/push-byte buf 10)
       (for _ 0 (* d indent) (buffer/push-byte buf 32))))
-  (cond
-    (or (nil? x) (= x :null)) (buffer/push-string buf "null")
-    (= x true) (buffer/push-string buf "true")
-    (= x false) (buffer/push-string buf "false")
-    (number? x)
+  (defn enc [x depth]
     (cond
-      (not= x x) (buffer/push-string buf "null")
-      (or (= x math/inf) (= x math/-inf)) (buffer/push-string buf "null")
-      (and (= x (math/floor x)) (< (math/abs x) 1e15)) (buffer/push-string buf (string/format "%d" x))
-      (buffer/push-string buf (string/format "%.17g" x)))
-    (or (string? x) (buffer? x) (symbol? x) (keyword? x)) (escape-into buf (string x))
-    (or (array? x) (tuple? x))
-    (if (empty? x) (buffer/push-string buf "[]")
-      (do
-        (buffer/push-byte buf 91)
-        (var first true)
-        (each v x
-          (unless first (buffer/push-byte buf 44))
-          (set first false)
-          (nl (inc depth))
-          (encode-into buf v indent (inc depth)))
-        (nl depth)
-        (buffer/push-byte buf 93)))
-    (dictionary? x)
-    (let [ks (sort (map key-string (filter |(not (nil? (get x $))) (keys x))))
-          lookup @{}]
-      (eachp [k v] x (put lookup (key-string k) v))
-      (if (empty? ks) (buffer/push-string buf "{}")
+      (string? x) (escape-into buf x)
+      (or (nil? x) (= x :null)) (buffer/push-string buf "null")
+      (= x true) (buffer/push-string buf "true")
+      (= x false) (buffer/push-string buf "false")
+      (number? x)
+      (cond
+        (not= x x) (buffer/push-string buf "null")
+        (or (= x math/inf) (= x math/-inf)) (buffer/push-string buf "null")
+        (and (= x (math/floor x)) (< (math/abs x) 1e15)) (buffer/push-string buf (string/format "%d" x))
+        (buffer/push-string buf (string/format "%.17g" x)))
+      (or (buffer? x) (symbol? x) (keyword? x)) (escape-into buf (string x))
+      (indexed? x)
+      (if (empty? x) (buffer/push-string buf "[]")
         (do
-          (buffer/push-byte buf 123)
+          (buffer/push-byte buf 91)
           (var first true)
-          (each k ks
+          (each v x
             (unless first (buffer/push-byte buf 44))
             (set first false)
             (nl (inc depth))
-            (escape-into buf k)
-            (buffer/push-byte buf 58)
-            (when indent (buffer/push-byte buf 32))
-            (encode-into buf (get lookup k) indent (inc depth)))
+            (enc v (inc depth)))
           (nl depth)
-          (buffer/push-byte buf 125))))
-    (escape-into buf (string/format "%q" x)))
+          (buffer/push-byte buf 93)))
+      (dictionary? x)
+      (do
+        # [key value] tuples sort by key in C; keys are distinct.
+        (def pairs @[])
+        (eachp [k v] x (unless (nil? v) (array/push pairs [(key-string k) v])))
+        (if (empty? pairs) (buffer/push-string buf "{}")
+          (do
+            (sort pairs)
+            (buffer/push-byte buf 123)
+            (var first true)
+            (each [k v] pairs
+              (unless first (buffer/push-byte buf 44))
+              (set first false)
+              (nl (inc depth))
+              (escape-into buf k)
+              (buffer/push-byte buf 58)
+              (when indent (buffer/push-byte buf 32))
+              (enc v (inc depth)))
+            (nl depth)
+            (buffer/push-byte buf 125))))
+      (escape-into buf (string/format "%q" x))))
+  (enc x (or depth 0))
   buf)
 
 (defn encode

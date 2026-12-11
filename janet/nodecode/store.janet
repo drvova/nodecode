@@ -98,7 +98,7 @@
   "Open (creating) the log at PATH."
   [path]
   (util/mkdirp (util/dirname path))
-  (def store @{:path path :seq 0 :offsets @{} :sessions @{} :listeners @[]})
+  (def store @{:path path :seq 0 :offsets @{} :sessions @{} :listeners @[] :decoded @{}})
   (def good (scan path store))
   (when (and (util/file? path) (< good (os/stat path :size)))
     # Cut a torn final line so the next append starts on a line boundary.
@@ -112,10 +112,20 @@
   (when (store :out) (file/close (store :out)) (put store :out nil))
   (when (store :in) (file/close (store :in)) (put store :in nil)))
 
+# Decoded events, by log position: an event is immutable once written, and
+# a turn reads its session several times, so each is decoded once.  The
+# cache starts over when it holds more than this many events.
+(def- cache-limit 50000)
+
 (defn- read-at [store q]
-  (when-let [[off len] (get-in store [:offsets q])]
-    (file/seek (store :in) :set off)
-    (json/decode (file/read (store :in) len))))
+  (def cache (store :decoded))
+  (or (get cache q)
+      (when-let [[off len] (get-in store [:offsets q])]
+        (file/seek (store :in) :set off)
+        (def e (json/decode (file/read (store :in) len)))
+        (when (>= (length cache) cache-limit) (table/clear cache))
+        (put cache q e)
+        e)))
 
 (defn listen
   "Call F with every event appended from now on. Returns an unlisten thunk."

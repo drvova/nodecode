@@ -87,9 +87,9 @@
     @[]))
 
 (defn- write-chunk [stream data]
-  (net/write stream (string/format "%x\r\n" (length data)))
-  (net/write stream data)
-  (net/write stream "\r\n"))
+  # One write per chunk, sent at once, as a real provider's stream arrives.
+  (net/write stream (string (string/format "%x\r\n" (length data)) data "\r\n"))
+  (net/flush stream))
 
 (defn- read-request [stream]
   (def buf @"")

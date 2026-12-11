@@ -214,8 +214,64 @@ The port deals with it in two ways:
 like values lost in `ev/give`. It stays because it is the right shape for an
 outbox: the producer never blocks, and the gateway bounds it per client.
 
-<!-- STRESS-RESULTS -->
+### Stress results
+
+`bench/bench.janet` drives 8 concurrent clients, each streaming 5 turns of
+40 chunks. One run = the full bench at `--runs 5`, on the release binary.
+
+| Runtime | Runs | Outcome |
+|---|---|---|
+| Janet 1.43.1 as released | 20 | 2 runs hung: the organism segfaulted in `janet_mark_fiber` |
+| Same, looping until a core dump | until the first crash | Segfault, same site; the core shows the task queue marked past its tail |
+| Same, AddressSanitizer build | 16 (stopped at the fault) | 1 hang, then the heap-use-after-free traced above |
+| Patched runtime and `util/connect` | 30 | 0 hangs, 0 failures, 0 segfaults |
+
+The guard alone, on an unpatched runtime, was not stress-tested separately.
+
 
 ## Benchmarks
 
-<!-- BENCH-RESULTS -->
+Every number below was measured by `bench/bench.janet` on one machine:
+- Intel Xeon @ 2.10 GHz, 4 vCPU, 16 GB, Linux 6.18, otherwise idle.
+- The Janet port as built here, against upstream 0.1.23 built with SBCL 2.6.8
+  (`../src`, built from this checkout).
+
+Both builds are driven the same way:
+- Through `nodecode rpc`, the JSON-lines protocol both speak.
+- Against a local mock provider (`test/mock.janet`, Anthropic dialect) that
+  answers at once, so model time is zero and the numbers are the agent's
+  own overhead.
+- Answers never repeat a passage, because upstream's loop guard voids and
+  retries a stream that does.
+
+Upstream re-executes its organism from a warm heap image cached under
+`~/.cache/nodecode/warm` once it has built one, so it is measured twice:
+with that image present (its normal state) and cold (the cache removed
+before the run).
+
+The three configurations alternate, three rounds each, `--runs 20`. Each
+cell is the median of the three rounds, with the range in brackets.
+
+<!-- BENCH-TABLE -->
+
+How each number is taken:
+- **Cold start**: `--version` ten times. The first rpc frame times a fresh
+  home: rpc starts the organism, which boots and answers.
+- **Idle RSS**: `/proc/PID/status` of the organism, three seconds after its
+  first frame. Peak RSS is `VmHWM` after the concurrent phase.
+- **Turns**:
+  - A text turn runs from sending `start_turn` to `turn.completed`, two
+    warm-up turns discarded.
+  - First delta is the first `item_delta`.
+  - An eval turn is two model requests around one `(+ 1 2)` evaluation.
+- **Concurrent**: 8 clients run 5 turns each at once. Each answer streams
+  40 chunks 5 ms apart, so a turn streams for at least 200 ms and 40 turns
+  serialized would take 8 s.
+- **GC**: a full collection timed inside the organism by its own eval
+  (`(gccollect)` in Janet, `(sb-ext:gc :full t)` in SBCL), then RSS.
+
+Reproduce with:
+
+    janet bench/bench.janet --name janet --bin build/nodecode --runs 20
+    janet bench/bench.janet --name lisp --bin PATH/TO/nodecode --lang lisp --runs 20
+
