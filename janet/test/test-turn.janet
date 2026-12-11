@@ -19,8 +19,8 @@
 
 (defn use-dialect [dialect &opt extra]
   (mock-config home (m :url) dialect
-               (merge {"providers" {"mock" {"dialect" dialect "base_url" (m :url) "api_key" "k"}
-                                    "mock2" {"dialect" "anthropic" "base_url" (m2 :url) "api_key" "k2"}}}
+               (merge {"providers" {"mock" {"sdk" dialect "base_url" (m :url) "api_key" "k"}
+                                    "mock2" {"sdk" "anthropic" "base_url" (m2 :url) "api_key" "k2"}}}
                       (or extra {})))
   (config/invalidate))
 
@@ -73,7 +73,7 @@
   (check (= "after retries" (turn/final-text sid tid))))
 
 (deftest "a refusing provider falls back to the backup model"
-  (use-dialect "anthropic" {"backup" [{"provider" "mock2" "model" "m2"}]})
+  (use-dialect "anthropic" {"failover" {"chain" [{"provider" "mock2" "model" "m2"}]}})
   (array/clear (m2 :requests))
   (array/push (m :script) {:status 400 :body `{"error":{"message":"bad request"}}`})
   (array/push (m2 :script) {:text "from the backup"})
@@ -182,7 +182,7 @@
   (check (and (string/find "Q-ONE" body) (string/find "first answer" body) (string/find "Q-TWO" body))))
 
 (deftest "an unconfigured model fails the turn with guidance"
-  (write-config home {"provider" "nope" "model" "x"})
+  (write-config home {"general" {"default_model" {"provider" "nope" "model" "x"}}})
   (config/invalidate)
   (def [sid tid end] (run-prompt "hello"))
   (check (= "turn.failed" (end "type")))

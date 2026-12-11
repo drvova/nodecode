@@ -27,21 +27,25 @@
 
 # ----------------------------------------------------------- providers
 
+# The dialects and the endpoint each defaults to (base_url includes the
+# version segment; the dialect appends its own path).
+(def default-endpoints
+  {"anthropic" "https://api.anthropic.com/v1"
+   "openai-completions" "https://opencode.ai/zen/v1"
+   "openai-responses" "https://api.openai.com/v1"
+   "google" "https://generativelanguage.googleapis.com/v1beta"})
+
 (def builtin-providers
-  @{"anthropic" {"dialect" "anthropic" "base_url" "https://api.anthropic.com"
-                 "api_key_env" "ANTHROPIC_API_KEY"
-                 "models" ["claude-opus-5-5" "claude-sonnet-5-5" "claude-haiku-5-5"]}
-    "openai" {"dialect" "openai-responses" "base_url" "https://api.openai.com/v1"
-              "api_key_env" "OPENAI_API_KEY" "models" ["gpt-5" "gpt-5-mini"]}
-    "google" {"dialect" "google" "base_url" "https://generativelanguage.googleapis.com"
-              "api_key_env" "GEMINI_API_KEY" "models" ["gemini-2.5-pro" "gemini-2.5-flash"]}
-    "openrouter" {"dialect" "openai-completions" "base_url" "https://openrouter.ai/api/v1"
-                  "api_key_env" "OPENROUTER_API_KEY" "models" []}})
+  @{"anthropic" {"sdk" "anthropic" "models" [{"id" "claude-opus-5-5"} {"id" "claude-sonnet-5-5"} {"id" "claude-haiku-5-5"}]}
+    "openai" {"sdk" "openai-responses"}
+    "google" {"sdk" "google"}
+    "openrouter" {"sdk" "openai-completions" "base_url" "https://openrouter.ai/api/v1"}
+    "ollama" {"sdk" "openai-completions" "base_url" "http://127.0.0.1:11434/v1"}})
 
 (def registered-providers @{})
 
 (defn register-provider
-  "Add or replace a provider NAME (a cell's seam): {\"dialect\" \"base_url\" \"api_key_env\" \"models\" \"headers\"}."
+  "Add or replace a provider NAME (a cell's seam): {\"sdk\" \"base_url\" \"api_key\" \"models\" \"headers\"}."
   [name spec]
   (put registered-providers (string name) spec))
 
@@ -55,25 +59,67 @@
     (put out k (if (out k) (util/deep-merge (out k) v) v)))
   out)
 
+(defn dialect-of
+  "The wire dialect of provider NAME's SPEC for MODEL: models[].sdk, the
+  provider's sdk (\"dialect\" is read too), or the id when it names one."
+  [name spec &opt model]
+  (def per-model (when model (find |(= model (get $ "id")) (or (get spec "models") []))))
+  (or (get per-model "sdk") (get spec "sdk") (get spec "dialect")
+      (when (default-endpoints name) name)
+      (when (= name "openai") "openai-responses")))
+
+(defn- key-command
+  "A key that starts with ! is a shell command whose trimmed output is the key."
+  [k]
+  (if (and (string? k) (string/has-prefix? "!" k))
+    (let [r (util/run ["sh" "-lc" (string/slice k 1)])]
+      (def out (util/trim (r :out)))
+      (if (and (zero? (r :code)) (not (util/blank? out))) out
+        (error {:provider-error (string "the key command for this provider failed (exit " (r :code) ")") :retryable false})))
+    k))
+
 (defn credential
-  "The key for provider NAME: the config's env var, auth.json, the default env var."
+  "The key for provider NAME, in upstream's order: NODECODE_API_KEY, the
+  config's api_key, auth.json, <ID>_API_KEY, the dialect's usual variable,
+  ANTHROPIC_AUTH_TOKEN (anthropic only), else \"public\"."
   [name spec]
-  (def env-name (get spec "api_key_env"))
-  (or (when env-name (let [v (os/getenv env-name)] (unless (util/blank? v) v)))
-      (get-in (config/auth) [name "key"])
-      (get spec "api_key")))
+  (defn env [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
+  (def d (dialect-of name spec))
+  (def a (config/auth))
+  (or (key-command (env "NODECODE_API_KEY"))
+      (key-command (get spec "api_key"))
+      (get-in a ["api_keys" name "key"])
+      (get-in a [name "key"])
+      (when-let [v (get spec "api_key_env")] (env v))
+      (env (string (string/ascii-upper (string/replace-all "-" "_" name)) "_API_KEY"))
+      (case d
+        "anthropic" (env "ANTHROPIC_API_KEY")
+        "google" (or (env "GOOGLE_API_KEY") (env "GEMINI_API_KEY"))
+        (env "OPENAI_API_KEY"))
+      (when (= name "anthropic") (env "ANTHROPIC_AUTH_TOKEN"))
+      "public"))
+
+(defn- env-or [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
 
 (defn target
-  "The provider, model and effort a turn runs on: OVERRIDES over the config."
+  "The provider, model and effort a turn runs on: OVERRIDES, then the
+  NODECODE_* variables, then general.default_model (top-level provider/model
+  are read too)."
   [&opt overrides]
   (def o (or overrides {}))
   (def c (config/load))
-  (def name (or (get o "provider") (get c "provider")))
-  (def model (or (get o "model") (get c "model")))
-  (def effort (or (get o "effort") (get c "effort") "medium"))
-  (def spec (when name (get (providers) name)))
+  (def dm (or (get-in c ["general" "default_model"]) {}))
+  (def name (or (get o "provider") (env-or "NODECODE_PROVIDER") (dm "provider") (get c "provider")))
+  (def model (or (get o "model") (env-or "NODECODE_MODEL") (dm "model") (get c "model")))
+  (def effort (or (get o "effort") (env-or "NODECODE_REASONING_EFFORT") (dm "effort") (get c "effort") "medium"))
+  (def spec0 (when name (get (providers) name (when (default-endpoints name) {}))))
+  (def d (when spec0 (dialect-of name spec0 model)))
+  (def spec (when (and spec0 d)
+              (merge spec0 {"sdk" d
+                            "base_url" (or (spec0 "base_url") (default-endpoints d))
+                            "endpoint" (env-or "NODECODE_ENDPOINT")})))
   @{"provider" name "model" model "effort" effort "spec" spec
-    "unconfigured" (or (nil? name) (nil? model) (nil? spec))})
+    "unconfigured" (or (nil? name) (nil? model) (nil? spec) (nil? (spec "base_url")))})
 
 # --------------------------------------------------------- helper shapes
 
@@ -96,6 +142,11 @@
 (defn- data-url [b] (string "data:" (b "media_type") ";base64," (b "data")))
 
 (defn- base [spec] (string/trimr (or (spec "base_url") "") "/"))
+
+(defn- endpoint
+  "SPEC's URL for PATH: NODECODE_ENDPOINT whole when set, else base_url + PATH."
+  [spec path]
+  (or (spec "endpoint") (string (base spec) path)))
 
 # ------------------------------------------------------------- anthropic
 
@@ -134,7 +185,7 @@
   (unless (empty? tools)
     (put body "tools" (map (fn [x] {"name" (x "name") "description" (x "description") "input_schema" (x "input_schema")}) tools)))
   (when budget (put body "thinking" {"type" "enabled" "budget_tokens" budget}))
-  {:url (string (base spec) "/v1/messages")
+  {:url (endpoint spec "/messages")
    :headers (merge {"content-type" "application/json"
                     "anthropic-version" "2023-06-01"
                     "x-api-key" (t "key")}
@@ -224,7 +275,7 @@
   (def effort (t "effort"))
   (when (and effort (not= effort "off") (spec "reasoning"))
     (put body "reasoning_effort" (case effort "minimal" "minimal" "xhigh" "high" "max" "high" effort)))
-  {:url (string (base spec) "/chat/completions")
+  {:url (endpoint spec "/chat/completions")
    :headers (merge {"content-type" "application/json" "authorization" (string "Bearer " (t "key"))}
                    (or (spec "headers") {}))
    :body (json/encode body)})
@@ -303,7 +354,7 @@
   (when (and effort (not= effort "off"))
     (put body "reasoning" {"effort" (case effort "xhigh" "high" "max" "high" effort)})
     (put body "include" ["reasoning.encrypted_content"]))
-  {:url (string (base spec) "/responses")
+  {:url (endpoint spec "/responses")
    :headers (merge {"content-type" "application/json" "authorization" (string "Bearer " (t "key"))}
                    (or (spec "headers") {}))
    :body (json/encode body)})
@@ -383,7 +434,7 @@
                                       "parameters" (strip-schema (x "input_schema"))}) tools)}]))
   (def budget (get thinking-budgets (t "effort")))
   (when budget (put body "generationConfig" {"thinkingConfig" {"thinkingBudget" (min budget 32768) "includeThoughts" true}}))
-  {:url (string (base spec) "/v1beta/models/" (t "model") ":streamGenerateContent?alt=sse")
+  {:url (endpoint spec (string "/models/" (t "model") ":streamGenerateContent?alt=sse"))
    :headers (merge {"content-type" "application/json" "x-goog-api-key" (t "key")} (or (spec "headers") {}))
    :body (json/encode body)})
 
@@ -448,8 +499,8 @@
   "One request to target T. Returns the assistant message, or raises
   {:provider-error text :status n :retryable bool :retry-after s}."
   [t system messages tools on-delta &named idle-seconds total-seconds]
-  (def d (or (dialects ((t "spec") "dialect"))
-             (error {:provider-error (string "unknown dialect " ((t "spec") "dialect")) :retryable false})))
+  (def d (or (dialects ((t "spec") "sdk"))
+             (error {:provider-error (string "unknown dialect " ((t "spec") "sdk")) :retryable false})))
   (def req ((d :request) system messages tools t))
   (def folder ((d :folder) on-delta))
   (def me (fiber/current))
@@ -487,9 +538,8 @@
   {:kind :retry|:fallback ...} for each step so the turn can log it."
   [t system messages tools on-delta &named on-event]
   (def on-event (or on-event (fn [_])))
-  (def ladder [1 2 4 8])
   (def targets @[t])
-  (each b (or (config/get-in ["backup"]) [])
+  (each b (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) [])
     (def bt (target {"provider" (b "provider") "model" (b "model") "effort" (t "effort")}))
     (unless (bt "unconfigured") (array/push targets bt)))
   (var result nil)
@@ -498,12 +548,16 @@
   (while (and (nil? result) (< ti (length targets)))
     (def tt (targets ti))
     (put tt "key" (credential (tt "provider") (tt "spec")))
+    # request_max_retries (default 4) rungs of 1, 2, 4, 8 ... seconds.
+    (def retries (or (get-in tt ["spec" "request_max_retries"]) 4))
+    (def ladder (seq [i :range [0 retries]] (math/pow 2 i)))
+    (def idle (/ (or (get-in tt ["spec" "stream_idle_timeout_ms"]) 120000) 1000))
     (when (> ti 0)
       (on-event {:kind :fallback :provider (tt "provider") :model (tt "model") :reason (get last-err :provider-error)}))
     (var attempt 0)
     (var going true)
     (while (and going (nil? result))
-      (def [ok v] (try [true (stream-once tt system messages tools on-delta)]
+      (def [ok v] (try [true (stream-once tt system messages tools on-delta :idle-seconds idle)]
                     ([e] [false (normalize-error e)])))
       (cond
         ok (set result (merge v {"provider" (tt "provider") "model" (tt "model")}))

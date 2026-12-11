@@ -15,6 +15,7 @@
 (import ./paths)
 (import ./stdin)
 (import ./organism)
+(import ./provider)
 
 (def- tty (os/isatty stdout))
 (defn- c [code s] (if tty (string "\e[" code "m" s "\e[0m") s))
@@ -70,9 +71,9 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (defn subscribe []
     ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}}))
   (subscribe)
-  (def cfg (config/load))
+  (def tgt (provider/target))
   (out (bold "nodecode") " " organism/version (dim (string " · " (paths/home) " · "
-                                                          (or (cfg "provider") "no provider") "/" (or (cfg "model") "no model")
+                                                          (or (tgt "provider") "no provider") "/" (or (tgt "model") "no model")
                                                           " · " sid "\n"))
        (dim "/help lists the commands. Ctrl+C stops a turn, Ctrl+D leaves.\n"))
   (var running nil)        # the running turn's id

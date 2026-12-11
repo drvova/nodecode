@@ -18,7 +18,7 @@
 (import /nodecode/sys)
 
 (def home (scratch-home "cells"))
-(write-config home {"provider" "none" "model" "none"})
+(write-config home {"general" {"default_model" {"provider" "none" "model" "none"}}})
 (def store-path (util/path-join home "history.jsonl"))
 (def lock (store/try-own store-path))
 (boot/start store-path)

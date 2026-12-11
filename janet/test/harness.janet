@@ -23,8 +23,8 @@
   (spit (util/path-join home "config.jsonc") (json/encode cfg 2)))
 
 (defn mock-config [home url &opt dialect extra]
-  (write-config home (merge {"provider" "mock" "model" "m1" "effort" "off"
-                             "providers" {"mock" {"dialect" (or dialect "anthropic") "base_url" url "api_key" "k"}}}
+  (write-config home (merge {"general" {"default_model" {"provider" "mock" "model" "m1" "effort" "off"}}
+                             "providers" {"mock" {"sdk" (or dialect "anthropic") "base_url" url "api_key" "k"}}}
                             (or extra {}))))
 
 (defmacro check

@@ -13,10 +13,7 @@
 (import ./paths)
 
 (def default-config
-  {"provider" nil
-   "model" nil
-   "effort" "medium"
-   "backup" []
+  {"general" {}
    "eval" {"isolation" "in-process" "yield_time_ms" 30000 "max_result_chars" 32000}
    "turn" {"max_rounds" 64 "max_tokens" 16000}
    "gateway" {"host" "127.0.0.1"}

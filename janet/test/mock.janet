@@ -19,7 +19,7 @@
     (seq [i :range [0 (length s) n]] (string/slice s i (min (length s) (+ i n))))))
 
 (defn- dialect-of [path]
-  (cond (string/find "/v1/messages" path) "anthropic"
+  (cond (string/find "/messages" path) "anthropic"
         (string/find "/chat/completions" path) "openai-completions"
         (string/find "/responses" path) "openai-responses"
         (string/find "streamGenerateContent" path) "google"
