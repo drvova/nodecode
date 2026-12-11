@@ -23,7 +23,10 @@
   (def fib
     (ev/go
       (fn []
-        (def [ok v fib] (try [true (f) nil] ([e fib] [false e fib])))
+        # A cancel that came before the fiber first ran waits in :pending
+        # and is raised here, inside the try, so it ends as every cancel does.
+        (put task :begun true)
+        (def [ok v fib] (try [true (if-let [why (task :pending)] (error why) (f)) nil] ([e fib] [false e fib])))
         (put task :finished (util/now-ms))
         (put-in state [:tasks id] nil)
         (if ok
@@ -40,9 +43,16 @@
   (put task :fiber fib)
   task)
 
-(defn cancel [task &opt why]
+(defn cancel
+  "Cancel TASK with WHY (default :nodecode/cancelled). A task whose fiber
+  has not run yet is cancelled as it starts: a fiber cancelled before its
+  first resume would raise outside its own handler, ending unreported."
+  [task &opt why]
   (when (and task (= :running (task :status)))
-    (ev/cancel (task :fiber) (or why :nodecode/cancelled))
+    (def why (or why :nodecode/cancelled))
+    (if (task :begun)
+      (ev/cancel (task :fiber) why)
+      (unless (task :pending) (put task :pending why)))
     true))
 
 (defn running []

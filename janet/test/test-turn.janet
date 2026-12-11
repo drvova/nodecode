@@ -11,6 +11,7 @@
 (import /nodecode/turn)
 (import /nodecode/config)
 (import /nodecode/provider)
+(import /nodecode/tasks)
 (import /test/mock)
 
 (def home (scratch-home "turn"))
@@ -130,6 +131,25 @@
   (check (= "turn.cancelled" (end "type")))
   (check (< (- (os/clock :monotonic) t0) 2) "promptly")
   (check (nil? (turn/running-turn sid))))
+
+(deftest "a turn cancelled before it starts ends cancelled, not running"
+  (use-dialect "anthropic")
+  (array/push (m :script) {:text "never"})
+  (array/push (m :script) {:text "after"})
+  (def sid (turn/new-session :cwd home))
+  (def r (turn/submit sid (turn/content-of "go")))
+  # The same tick: the turn's fiber is spawned but has not run yet.
+  (check (= "accepted" ((turn/cancel sid (r :turn_id)) :status)))
+  (def end (turn/await-turn sid (r :turn_id) 5))
+  (check (= "turn.cancelled" (get end "type")) "the turn ends cancelled")
+  (check (nil? (turn/running-turn sid)) "and is no longer reported as running")
+  (check (not (find |(= (string "turn " (r :turn_id)) ($ :name)) (tasks/running))) "its task ended")
+  (check (empty? (events-of sid "turn.failed")) "it did not fail")
+  (array/remove (m :script) 0)
+  (def r2 (turn/submit sid (turn/content-of "again")))
+  (check (= "accepted" (r2 :status)) "the session takes the next turn at once")
+  (check (= "turn.completed" ((turn/await-turn sid (r2 :turn_id) 10) "type")))
+  (array/clear (m :script)))
 
 (deftest "cancel interrupts a running eval"
   (use-dialect "anthropic")
