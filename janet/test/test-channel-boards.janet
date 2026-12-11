@@ -262,6 +262,99 @@
   (check (string/find "No topic is open." (tg-board-text)) "and off the board")
   (check (store/state-get (organism/store) "channel-telegram-topics" "-100123:55") "the store keeps the topic"))
 
+# ------------------------------------------------------------ Discord's board
+
+(def denv (do (cells/install "channel-discord") (get-in cells/state [:cells "channel-discord" :env])))
+(defn d [sym] (get-in denv [sym :value] (get-in denv [sym :ref 0])))
+
+# A REST stand-in: the board's channel, the guild's open threads, each
+# thread's newest messages, and the board's own message.
+(def d-calls @[])
+(def d-threads @[])
+(def d-messages @{})
+(def d-executor
+  @{:run (fn [plan]
+           (array/push d-calls plan)
+           (def path (plan :path))
+           (def body
+             (cond (= path "/channels/CB") @{"id" "CB" "guild_id" "G"}
+                   (= path "/guilds/G/threads/active") @{"threads" d-threads}
+                   (string/has-suffix? "/messages?limit=10" path)
+                   (get d-messages (get (string/split "/" path) 2) @[])
+                   (= "POST" (plan :method)) @{"id" "M1"}
+                   @{}))
+           @{:ok true :status 200 :body body})})
+(def d-host @{:id "discord" :lanes @{} :executor d-executor :owners ["U1"]})
+(def d-adapter @{:host d-host :bot-user-id "B"})
+(defn snowflake [ago-ms] ((d 'ms-snowflake) (- (util/now-ms) ago-ms)))
+
+(deftest "Discord: the board reads the guild's open threads the bot started"
+  (array/push d-threads @{"id" "T1" "owner_id" "B" "last_message_id" (snowflake 60000)})
+  (array/push d-threads @{"id" "T2" "owner_id" "B" "last_message_id" (snowflake 120000)})
+  (array/push d-threads @{"id" "T3" "owner_id" "someone" "last_message_id" (snowflake 1000)})
+  (array/push d-threads @{"id" "T4" "owner_id" "B" "last_message_id" (snowflake (* 8 24 3600000))})
+  (put d-messages "T1" @[@{"id" "m2" "type" 0 "content" "" "author" @{"id" "B"}}
+                         @{"id" "m1" "type" 0 "content" "Deployed.\nShip prod too?" "author" @{"id" "B"}}])
+  (put d-messages "T2" @[@{"id" "m3" "type" 0 "content" "thanks!" "author" @{"id" "U9"}}])
+  ((d 'note-answer-waiting) d-host "T1" ["m1"] nil)
+  (def stop ((d 'start-discord-board) d-adapter @{"board_channel" "CB"}))
+  (check (wait-until |(find |(and (= "POST" ($ :method)) (= "/channels/CB/messages" ($ :path))) d-calls) 5)
+         "the board's message is posted in board_channel")
+  (def posted (find |(and (= "POST" ($ :method)) (= "/channels/CB/messages" ($ :path))) d-calls))
+  (def body (json/encode (posted :body)))
+  (check (= 32768 (get-in posted [:body "flags"])) "Components V2")
+  (check (string/find "### Threads" body))
+  (check (string/find "**Needs you** · 1\\n<#T1> · 1m\\n-# Ship prod too?" body) "a waiting answer, its question in small print")
+  (check (string/find "**No answer** · 1\\n<#T2> · 2m" body) "someone else spoke last")
+  (check (not (string/find "T3" body)) "a thread someone else started is not the bot's")
+  (check (string/find (string/format "%d" 0xFA8B3E) body) "Needs you wears its accent")
+  (check (find |(and (= "PATCH" ($ :method)) (= "/channels/T4" ($ :path)) (= true (get-in $ [:body "archived"]))) d-calls)
+         "a thread quiet past 7 days is closed")
+  (check (string/find "-# 2 open · done threads close after 48 h quiet, any after 7 days" body))
+  (check (= "M1" (store/state-get (organism/store) "channel-board" "CB")) "the store keeps the message's id")
+  (check (string/find "<#T1> · 1m — Ship prod too?" (cells/run-command "threads" "" "s")) "/threads lists it")
+  (def board (d 'discord-board))
+  (def reads (length (filter |(= "/channels/T1/messages?limit=10" ($ :path)) d-calls)))
+  ((d 'discord-board-pass) board)
+  (check (= reads (length (filter |(= "/channels/T1/messages?limit=10" ($ :path)) d-calls)))
+         "a thread whose newest message did not move is not read again")
+  (check (not (find |(= "PATCH" ($ :method)) (filter |(string/has-prefix? "/channels/CB/messages/" ($ :path)) d-calls)))
+         "a pass that changes nothing edits nothing")
+  (put d-messages "T2" @[@{"id" "m4" "type" 0 "content" "Done: merged." "author" @{"id" "B"}}])
+  (put (d-threads 1) "last_message_id" (snowflake 1000))
+  ((d 'discord-board-pass) board)
+  (def edit (last (filter |(= "/channels/CB/messages/M1" ($ :path)) d-calls)))
+  (check (and edit (string/find "**Done** · 1\\n<#T2>" (json/encode (edit :body)))) "edited in place: done")
+  (check (string/find "ncd:board:done" (json/encode (edit :body))) "Close all done while any is done")
+  (defn press [data user]
+    (array/clear d-calls)
+    ((d 'discord-board-pressed) @{:id "i1" :token "tok" :data data :user-id user})
+    (wait-until |(find |(string/has-prefix? "/interactions/" ($ :path)) d-calls) 5)
+    (get-in (find |(string/has-prefix? "/interactions/" ($ :path)) d-calls) [:body "data" "content"]))
+  (check (string/find "<#T1>" (press "ncd:board:all" "U9")) "Show all lists every thread")
+  (check (= "<#T2> · 1m" (string/slice (press "ncd:board:all:done" "U9") (inc (length "**Done** · 1")))) "a section's own Show all")
+  (check (= "No thread is under Running now." (press "ncd:board:all:running" "U9")))
+  (check (= "Only the room's operators can close threads from the board." (press "ncd:board:done" "U9")))
+  (check (= "Closing 1 done thread." (press "ncd:board:done" "U1")))
+  (check (wait-until |(find |(and (= "PATCH" ($ :method)) (= "/channels/T2" ($ :path))) d-calls) 5) "the done thread is closed")
+  (stop)
+  (check (nil? (d 'discord-board)) "stopped"))
+
+(deftest "Discord: the probe says whether the bot may close threads"
+  (defn fetch-with [perms]
+    (fn [path &opt method body]
+      (cond (string/has-prefix? "/guilds/G/members/" path) @{:ok true :body @{"roles" ["R1"]}}
+            (= path "/guilds/G/roles") @{:ok true :body @[@{"id" "G" "permissions" "0"} @{"id" "R1" "permissions" perms}
+                                                          @{"id" "R2" "permissions" "8"}]}
+            @{:ok false})))
+  (check (deep= ["threads: can close them in \"Acme\"" true]
+                (tuple/slice ((d 'guild-threads-line) "G" "Acme" "B" (fetch-with "17179869184")))) "Manage Threads")
+  (check (deep= ["threads: can close them in \"Acme\"" true]
+                (tuple/slice ((d 'guild-threads-line) "G" "Acme" "B" (fetch-with "8")))) "Administrator")
+  (check (deep= ["threads: cannot close them in \"Acme\" - give its role Manage Threads, or invite it again with the link above" false]
+                (tuple/slice ((d 'guild-threads-line) "G" "Acme" "B" (fetch-with "2048")))) "a role without either")
+  (check (nil? ((d 'guild-threads-line) "G" "Acme" "B" (fn [&] @{:ok false}))) "unread roles say nothing"))
+
 ((provider :close))
 ((slack :close))
 ((tg :close))

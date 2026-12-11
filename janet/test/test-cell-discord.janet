@@ -61,7 +61,7 @@
       (= path "/guilds/G1/channels") [200 @[@{"id" "100" "name" "general" "type" 0}
                                             @{"id" "101" "name" "Voice" "type" 2}]]
       (= path "/guilds/G1/roles") [200 @[@{"id" "G1" "name" "@everyone"} @{"id" "R1" "name" "crew"}
-                                         @{"id" "R9" "name" "nodebot" "managed" true}]]
+                                         @{"id" "R9" "name" "nodebot" "managed" true "permissions" "17179869184"}]]
       (= path "/applications/@me")
       (if (= method "PATCH")
         [200 @{"id" "APP" "flags" (get-in req [:json "flags"])}]
@@ -704,7 +704,8 @@
   (check (string/find "guild \"Acme\" (id G1): #general 100" text) "text channels by name")
   (check (not (string/find "Voice" text)) "a voice room is no text channel")
   (check (not (string/find token text)))
-  (check (= "nodebot, made by ada · message content switched on · in Acme" summary) summary)
+  (check (string/find "threads: can close them in \"Acme\"" text) "its role holds Manage Threads")
+  (check (= "nodebot, made by ada · message content switched on · in Acme · can close threads" summary) summary)
   (spit (util/path-join home "wrong-token") "nope")
   (def [bad] ((d 'probe-channel) (section "bot_token_file" (util/path-join home "wrong-token"))))
   (check (string/find "token: unauthorized (401): the token is wrong or revoked" bad) bad)

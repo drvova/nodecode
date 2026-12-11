@@ -221,7 +221,8 @@
                            (route-discord-interaction payload))]
       (do (handle-candidate host candidate) candidate)
       (if-let [press (route-discord-control payload)]
-        (do (control-pressed host press) press)
+        # The thread board's own buttons are the board's (board.janet).
+        (do (or (discord-board-pressed press) (control-pressed host press)) press)
         (when-let [reaction (route-discord-reaction payload :bot-user-id bot)]
           (reaction-noticed host reaction)
           reaction)))))
@@ -533,6 +534,9 @@
                  :heartbeat-interval-ms nil :last-heartbeat-ms 0 :application-id nil
                  :catch-up-minutes (config-integer section "catch_up_minutes" 60 :min 0)
                  :heard-until-ms nil :heard-saved-ms 0})
+  (var stop-board nil)
   (run-host host "ws" (fn [stop?] (discord-ws-lap adapter stop?))
-            :on-start (fn [] (set discord-adapter adapter))
-            :on-stop (fn [] (when (= discord-adapter adapter) (set discord-adapter nil)))))
+            :on-start (fn [] (set discord-adapter adapter) (set stop-board (start-discord-board adapter section)))
+            :on-stop (fn []
+                       (when stop-board (try (stop-board) ([_] nil)) (set stop-board nil))
+                       (when (= discord-adapter adapter) (set discord-adapter nil)))))
