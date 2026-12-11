@@ -172,8 +172,9 @@
 (def home-notes "Host id -> the organism's note its home channel last heard." @{})
 
 (defn say-note-home
-  "TEXT, a note the organism said once (a release it runs for the first
-  time), in HOST's home channel once."
+  "TEXT, a note the organism said once in the model's words (a boot that
+  is back, a release it runs for the first time: restart.janet's
+  say-note), in HOST's home channel once."
   [host text]
   (unless (= text (home-notes (host :id)))
     (put home-notes (host :id) text)
@@ -226,18 +227,14 @@
           "this is the home channel now: restart notices, new releases, pairing requests and refused commands come here")))))
 
 (defn watch-home-notes
-  "Have HOST's home channel hear the organism's once-said notes -- the
-  release it runs for the first time -- as they are said and, at its start,
-  the one standing. The unwatch thunk."
+  "Have HOST's home channel hear the organism's note -- a boot that is
+  back, in the model's words -- as it is said (an organism.note frame) and,
+  at its start, the one still fresh. The unwatch thunk."
   [host]
-  (def kinds ["release"])
-  (each k kinds
-    (when-let [n (get-in organism/state [:notices k])]
-      (when (n :text) (say-note-home host (n :text)))))
+  (when-let [words (organism/note)] (say-note-home host words))
   (organism/on-live
     (fn [frame & _]
-      (when (and (dictionary? frame) (= "organism.notice" (frame "type"))
-                 (index-of (frame "key") kinds) (string? (frame "text")))
+      (when (and (dictionary? frame) (= "organism.note" (frame "type")) (string? (frame "text")))
         (say-note-home host (frame "text"))))))
 
 (set home-teller say-home)

@@ -869,15 +869,54 @@ same dictionary lets the image carry the full-screen TUI packed (see
     stop `stopped` and `why`: "quit" for a shell's organism its shell
     left, "a restart", "an update"): "nodecode is running again after 5m
     away: it restarted for a restart. It picks up the turn the stop cut
-    off." A client that reattaches sees the same turn go on. Not ported:
-    the welcome brief upstream says of that note at every boot (a side
-    call's words as an `organism.note` row and in each channel's home
-    room); the rerun of a cut-off read-only snippet before the resumed
-    provider round (upstream's `replay-safe-snippet-p` classifies Common
-    Lisp forms; a Janet snippet's calls have no such table, so the model,
-    resumed, reads the interrupted result and decides); and the queue
-    behind a cut-off turn, which lives in the organism's memory here and
-    goes with the process (upstream's is durable).
+    off." A client that reattaches sees the same turn go on.
+  - A read the restart cut off runs again before the resumed provider is
+    asked (upstream's `claim-turn-replays`, `replay-safe-form-p`), in a
+    round of the harness's own: one eval call per cut-off read, with the
+    arguments the model wrote, recorded and run as a provider's calls are
+    (no provider request, no spend), once per turn per boot. A read is an
+    eval call closed by the restart after the turn's newest assistant
+    message whose every toplevel form only reads (`replay.janet`):
+    upstream's policy over Common Lisp forms translated to Janet's --
+    every operator is the core's (`root-env`) and none that assigns or
+    destroys what it is handed (`set`, `put`, `update`, `array/push`,
+    `sort`, `++`, ...), reaches the file system, the process, a fiber or
+    the network (`file/`, `os/`, `ev/`, `net/`, `fiber/`, `buffer/`,
+    `spit`, `slurp`, ...), loads, evaluates or calls what the form does
+    not name (`eval`, `require`, `apply`, `resume`, quasiquote, `match`),
+    or defines (upstream's DEF prefix: `def...`, `var`); or it is one of
+    the organism's readers (`help`, `index`, `recall-entry`, `list-evals`,
+    `$`; this port has no `recall-log`). A name passed as a value is held
+    to the same rule; quoted data is data and the names a binding form
+    binds are no calls; a helper or layer definition the eval environment
+    binds beyond the core, or a form the walk has no rule for, is refused.
+  - The prompts queued behind a turn are durable (upstream's queue
+    snapshot): every move of a session's queue writes a
+    `session_input_queue_snapshot_updated` fact (evidence; `snapshot`:
+    `count`, `active_turn`, `active_turn_steerable`, `pending_prompts`
+    each with `prompt_id`, `command_id`, `content`, `sequence` and the
+    turn's kind, target and source). The boot queues the newest
+    snapshot's prompts again under their ids, behind the turn it resumes,
+    its session held until the dispatch. Difference: the queue a running
+    organism reads is the one in its memory, the snapshot what survives
+    it; a follow-up writes no `turn.input_committed` (disposition
+    `follow-up`) at admission, the transcript showing its prompt when it
+    starts.
+  - The boot's note, in the model's words (upstream's `say-note`): what
+    the boot has to tell -- the back note above, and the note on a
+    release it runs for the first time -- goes to the model in one side
+    call (no tools, no history) under upstream's instruction, purpose
+    `note`, on a fiber of its own; the words are said as an
+    `organism.note` frame to every attached client, to a client that
+    attaches within 10 minutes (once each), and posted in each channel
+    host's home room (once; a host that starts later posts the fresh one),
+    where the release's note went before. `welcome.note` false in
+    config.jsonc says nothing and asks no model. The line shell prints it
+    once per text. Differences: the side call has no 1024-token cap (this
+    port's side call takes the turn's output cap); upstream's restored
+    generation line has no counterpart here; and the full-screen TUI does
+    not draw the note yet (upstream: a bare row in a chat that has begun,
+    none on the landing screen).
   - The gateway binds the port the store's gateway had last when it is
     free (upstream's remembered port, kept in the store's `gateway` state),
     so a client finds the successor -- or any organism started again --

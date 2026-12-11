@@ -48,6 +48,8 @@
 (import ./usage)
 (import ./client)
 (import ./update)
+(import ./side)
+(import ./config)
 
 (def idle-poll-seconds
   "How often a restart waiting for an idle moment asks whether a turn is in
@@ -145,27 +147,73 @@
 
 (defn note-back
   "This boot's note, from the `run' stamp the gateway before it left and
-  RESUMABLE, the turns it picks up: => turn id -> what each is told at its
-  next round. This boot's own stamp replaces the one it read."
+  RESUMABLE, the turns it picks up: => [NOTE TOLD], NOTE what the boot has
+  to tell (nil at a home's first boot) and TOLD turn id -> what each turn
+  picked up is told at its next round. This boot's own stamp replaces the
+  one it read. The note carries nothing the organism keeps -- no memory,
+  skill or session title: the words the model writes of it are posted in
+  every channel's home room, where others read them (say-note); a turn
+  picked up knows its own work."
   [resumable]
   (def st (organism/store))
   (def run (store/state-get st "gateway" "run"))
   (note-run @{"started" (os/time)})
   (def note (back-note run (length resumable)))
-  (tabseq [entry :in resumable :when note]
-    (entry :turn-id)
-    (string "A restart cut this turn off, and it resumes where it stopped. " note
-            " Open your next message with one short sentence telling the user you are back and what you were doing, then carry on.")))
+  [note
+   (tabseq [entry :in resumable :when note]
+     (entry :turn-id)
+     (string "A restart cut this turn off, and it resumes where it stopped. " note
+             " Open your next message with one short sentence telling the user you are back and what you were doing, then carry on."))])
+
+# --------------------------------------------------- the note it says
+# Upstream: gateway.lisp (SAY-NOTE, ORGANISM-NOTE, +NOTE-INSTRUCTION+, the
+# `welcome' section).  A boot briefs the user that it is back, in the
+# model's words: the note -- how long it was gone, why, the turns it picks
+# up, a release it runs for the first time -- goes to the model in one side
+# call, and what it writes is said as an organism.note: a row on every
+# shell whose chat has begun and on one that attaches while it is fresh,
+# and a post in each channel host's home room.
+
+(def note-instruction
+  "The side call's whole instruction for a note the organism says (say-note).
+  Its words are posted in shared channel rooms, so it says what the note
+  says and nothing the organism keeps."
+  "You are nodecode, the user's agent. The message is a note your own runtime wrote about you: that you are running again after a stop, how long you were gone and whether an update restarted you, maybe a release you now run and what changed in it, or how many turns the stop cut off that you pick up. What you write is posted where other people read it, a channel's shared room among them. Brief the user, in your own words and as yourself, that you are back: one or two short sentences. It always carries humor: one dry, warm, wry line -- about being back or the time away -- never at the user's expense; a brief with no joke in it is not done. It is a brief, not a pitch: never offer, ask or suggest to continue, resume, pick up where you left off or carry anything on, and end without a question. Never claim work is running or left running. Never say why or how you stopped -- a quit, a kill, a crash, a service, from outside or from within: only that you are back. Say how long you were gone only broadly -- a moment, a few minutes, a while, overnight -- never an exact figure. Say that you were updated only when the note says so, never with a version number. Of a list of changes, name the few that matter to a user, each one meaning exactly what its line says: never turn one around. Plain text; no greeting, heading or emoji. Do not copy the note's sentences, and add nothing it does not say.")
+
+(defn welcome-note?
+  "Whether the organism says its note (say-note): config.jsonc's
+  `welcome.note', on unless it says false."
+  []
+  (not= false (config/get-in ["welcome" "note"])))
+
+(defn say-note
+  "Hand NOTE -- what the organism has to tell about itself -- to the model,
+  and say the words it writes as an organism.note to every attached client
+  (the channel hosts post it in their home rooms). => the words, or nil:
+  NOTE empty, the operator's `welcome.note' off, or no model answered."
+  [note]
+  (def words (when (and (string? note) (not (util/blank? note)) (welcome-note?))
+               (try (let [w (side/complete note-instruction note :purpose "note")]
+                      (when (string? w) (string/trim w)))
+                 ([e] (tasks/log "the organism's note went unsaid: " e) nil))))
+  (when (and words (not (empty? words)))
+    (put organism/state :note [words (os/time)])
+    (organism/publish @{"type" "organism.note" "text" words})
+    words))
 
 (defn pick-up
   "Dispatch the turns this boot found cut off (boot.janet held them): each
-  told of it at its first round. => the turn ids resumed."
-  []
+  told of it at its first round. The note the boot has to tell -- how it
+  came back, and RELEASE, the note on a release it runs for the first time
+  -- is said behind them, on a fiber of its own. => the turn ids resumed."
+  [&opt release]
   (def resumable (or (organism/state :resumable) @[]))
   (put organism/state :resumable nil)
-  (def notes (try (note-back resumable) ([e] (tasks/log "restart: the note went unwritten: " e) @{})))
+  (def [back notes] (try (note-back resumable) ([e] (tasks/log "restart: the note went unwritten: " e) [nil @{}])))
   (def ids (turn/start-recovery resumable notes))
   (unless (empty? ids) (tasks/log "restart: picked up " (length ids) " turn(s) a stop cut off: " (string/join ids " ")))
+  (def note (string/join (filter |(and (string? $) (not (util/blank? $))) [back release]) "\n\n"))
+  (unless (empty? note) (tasks/spawn "boot-note" (fn [] (say-note note))))
   ids)
 
 # ------------------------------------------------------------- the handover

@@ -254,7 +254,19 @@
   (check (string/find "It picks up the turn the stop cut off." body) "and that it picks the turn up")
   (check (= "Back again; the count is done."
             (get-in (last (filter |(= tid ($ "turn_id")) (facts "turn.assistant_message_completed"))) ["payload" "blocks" 0 "text"]))
-         "its answer is the resumed round's"))
+         "its answer is the resumed round's")
+  # The boot briefs the user it is back, in the model's words: one side call
+  # on the note, its words said to every client and to one that attaches.
+  (check (wait-until |(find |(string/find "It picks up the turn the stop cut off." ($ :body)) (m :notes)) 20)
+         "the note goes to the model")
+  (def note-req (find |(string/find "It picks up the turn the stop cut off." ($ :body)) (m :notes)))
+  (check (string/find "Brief the user, in your own words and as yourself, that you are back" (note-req :body))
+         "under upstream's instruction")
+  (def fresh (client/connect port :token (token)))
+  ((fresh :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}})
+  (def said (wait-frame fresh |(= "organism.note" (ptype $)) 20))
+  (check (= "Back on my feet, none the worse for the nap." (get-in said ["payload" "text"])) "a client that attaches hears it")
+  ((fresh :close)))
 
 (deftest "a client never starts an organism while one hands over"
   (spit (store/owner-path (util/path-join home "other.jsonl"))

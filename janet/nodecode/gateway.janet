@@ -230,7 +230,12 @@
             (each payload (execs/session-snapshots sid) (send! client payload sid)))))
       (send! client @{"type" "sync_protocol_error" "message" (string "no session " sid)})))
   # What was already running before this client attached.
-  (send! client (activity-payload)))
+  (send! client (activity-payload))
+  # And the note the organism last said while it is fresh (a boot's, in
+  # the model's words), once to each client.
+  (when-let [words (and (not (client :note-sent)) (organism/note))]
+    (put client :note-sent true)
+    (send! client @{"type" "organism.note" "text" words})))
 
 (defn materialize-standby
   "Make the session SID minted standing by durable, as its first prompt
