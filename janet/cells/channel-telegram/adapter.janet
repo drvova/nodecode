@@ -371,6 +371,8 @@
   (def line (said-line data))
   (def candidate (and line (map-telegram-press callback line)))
   (cond
+    # The thread board's own buttons are the board's (board.janet).
+    (telegram-board-pressed adapter callback) true
     candidate (do (handle-candidate (adapter :host) candidate) candidate)
     (and (dictionary? (callback "from")) (dictionary? (get-in callback ["message" "chat"])) (string? data))
     (let [chat (number-string (get-in callback ["message" "chat" "id"]))
@@ -395,6 +397,9 @@
   (def edited (update "edited_message"))
   (def reaction (update "message_reaction"))
   (def callback (update "callback_query"))
+  # What it says of the bot's topics reaches the thread board first.
+  (try (note-telegram-update adapter update)
+    ([e] (tasks/log "telegram: the board could not note an update: " e)))
   (cond
     (dictionary? message) (when-let [c (telegram-arrival adapter message)] (handle-candidate (adapter :host) c) c)
     (dictionary? edited) (telegram-handle-edit adapter edited)
@@ -458,7 +463,9 @@
         (set bot-user-id (number-string (get-in r [:body "result" "id"]))))
       (eprint "telegram: could not hydrate bot username (" (r :error) "); with require_mention every group message will be rejected until channels.telegram.bot_username is set")))
   (def host (make-host (telegram-platform :bot-username bot-username :bot-user-id bot-user-id) section
-                       :executor executor :owners owners
+                       # Every write the host makes is told to the thread board:
+                       # the topics it opens and what it says in them.
+                       :executor (board-noting-executor executor) :owners owners
                        :policy (telegram-inbound-policy
                                  :allowed-chats allowed-chats
                                  :allowed-threads (config-string-list section "allowed_threads")
@@ -480,9 +487,12 @@
                  :roles (not (empty? allowed-roles))
                  :bot-username bot-username :bot-user-id bot-user-id :offset nil :admins @{}
                  :file-root (string (string/trimr api-base "/") "/file/bot" token)})
+  (var stop-board nil)
   (run-host host "poll" (fn [stop?] (telegram-poll-lap adapter stop?))
-            :on-start (fn [] (set telegram-adapter adapter))
-            :on-stop (fn [] (when (= telegram-adapter adapter) (set telegram-adapter nil)))))
+            :on-start (fn [] (set telegram-adapter adapter) (set stop-board (start-telegram-board adapter section)))
+            :on-stop (fn []
+                       (when stop-board (try (stop-board) ([_] nil)) (set stop-board nil))
+                       (when (= telegram-adapter adapter) (set telegram-adapter nil)))))
 
 (defn telegram-request
   "The telegram_request tool: one Bot API call as the bot."

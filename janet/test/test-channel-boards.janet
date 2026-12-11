@@ -59,7 +59,31 @@
     "allowed_users" ["U42" "U77"] "owner" ["U42"] "api_base" (slack :url) "board_channel" "CB"
     "catch_up_minutes" 0})
 
-(mock-config home (provider :url) "anthropic" {"channels" {"slack" section}})
+# Telegram: a forum group the bot opens a topic per ask in, a board chat.
+(def tg-updates @[])
+(var tg-n 500)
+(def tg
+  (channel-mock/start
+    (fn [req]
+      (def path (req :path))
+      (cond
+        (string/has-suffix? "/getMe" path) [200 @{"ok" true "result" @{"id" 777 "username" "nodecode_bot" "is_bot" true}}]
+        (string/has-suffix? "/getUpdates" path)
+        (do (def out (array/slice tg-updates)) (array/clear tg-updates)
+          (when (empty? out) (ev/sleep 0.05))
+          [200 @{"ok" true "result" out}])
+        (string/has-suffix? "/createForumTopic" path)
+        [200 @{"ok" true "result" @{"message_thread_id" 55 "name" (get-in req [:json "name"])}}]
+        (or (string/has-suffix? "/sendRichMessage" path) (string/has-suffix? "/editMessageText" path))
+        [200 @{"ok" true "result" @{"message_id" (++ tg-n)}}]
+        [200 @{"ok" true "result" true}]))))
+(def tg-token-file (util/path-join home "tg-token"))
+(spit tg-token-file "123456:SECRET-token-value")
+(def tg-section
+  @{"token_file" tg-token-file "allowed_users" ["42"] "owner" ["42"] "api_base" (tg :url)
+    "get_updates_timeout_seconds" 0 "poll_interval_ms" 25 "board_chat" "-100999"})
+
+(mock-config home (provider :url) "anthropic" {"channels" {"slack" section "telegram" tg-section}})
 (def store-path (util/path-join home "history.jsonl"))
 (store/try-own store-path)
 (boot/start store-path)
@@ -196,6 +220,49 @@
   (check (= "No board here: channels.slack names no place to keep one." (cells/run-command "threads" "" "slack-C1")))
   (check (= "No board is running." (cells/run-command "threads" "" "s"))))
 
+# ------------------------------------------------------------ Telegram's board
+
+(def tenv (do (cells/install "channel-telegram") (get-in cells/state [:cells "channel-telegram" :env])))
+(defn t [sym] (get-in tenv [sym :value] (get-in tenv [sym :ref 0])))
+(var tg-update 1)
+(defn tg-push [u] (array/push tg-updates (merge-into @{"update_id" (++ tg-update)} u)))
+(defn tg-board [] (or (last (filter |(= "-100999" (get-in $ [:json "chat_id"])) (channel-mock/calls tg "/editMessageText")))
+                      (last (filter |(= "-100999" (get-in $ [:json "chat_id"])) (channel-mock/calls tg "/sendRichMessage")))))
+(defn tg-board-text [] (if-let [b (tg-board)] (get-in b [:json "rich_message" "markdown"] "") ""))
+
+(deftest "Telegram: the topic an ask opens is on the board, done, then closed when quiet"
+  (check (wait-until |(string/find "No topic is open." (tg-board-text)) 10) "the board posts in board_chat")
+  (check (string/find "_0 open · done topics close after 48 h quiet, any after 7 days_" (tg-board-text)))
+  (array/push (provider :script) {:text "Staging is deployed."})
+  (tg-push @{"message" @{"message_id" 7 "text" "@nodecode_bot deploy staging now" "date" (math/floor (os/time))
+                         "chat" @{"id" -100123 "type" "supergroup" "is_forum" true "title" "Team"}
+                         "from" @{"id" 42 "username" "ada" "is_bot" false}}})
+  (check (wait-until |(string/find "**Done** · 1" (tg-board-text)) 15) "the topic it opened is done once answered")
+  (check (string/find "[deploy staging now](https://t.me/c/123/55) · " (tg-board-text)) "named and linked")
+  (check (string/find "Close all done (1)" (json/encode (get-in (tg-board) [:json]))) "Close all done counts it")
+  (tg-push @{"message" @{"message_id" 9 "message_thread_id" 55 "text" "thanks" "date" (math/floor (os/time))
+                         "chat" @{"id" -100123 "type" "supergroup" "is_forum" true}
+                         "from" @{"id" 43 "username" "bob" "is_bot" false}}})
+  (check (wait-until |(string/find "**No answer** · 1" (tg-board-text)) 10) "someone else spoke last")
+  (check (string/find "**Telegram**\n" (cells/run-command "threads" "" "s")))
+  (tg-push @{"callback_query" @{"id" "cq1" "data" "nct:board:all" "from" @{"id" 42 "username" "ada"}
+                                "message" @{"message_id" 501 "chat" @{"id" -100999 "type" "supergroup"}}}})
+  (check (wait-until |(find |(= "Every open topic is in your chat with the bot." (get-in $ [:json "text"]))
+                            (channel-mock/calls tg "/answerCallbackQuery")) 5)
+         "Show all goes to the presser's own chat")
+  (check (find |(and (= "42" (get-in $ [:json "chat_id"])) (string/find "No answer" (get-in $ [:json "rich_message" "markdown"] "")))
+               (channel-mock/calls tg "/sendRichMessage")))
+  (def board (t 'telegram-board))
+  (put-in board [:topics "-100123:55" :said] (- (util/now-ms) (* 8 24 3600000)))
+  (put-in board [:topics "-100123:55" :opened] (- (util/now-ms) (* 8 24 3600000)))
+  ((t 'telegram-board-pass) board)
+  (check (find |(= 55 (get-in $ [:json "message_thread_id"])) (channel-mock/calls tg "/closeForumTopic"))
+         "a topic quiet past 7 days is closed")
+  (check (get-in board [:topics "-100123:55" :closed]) "and kept as closed")
+  (check (string/find "No topic is open." (tg-board-text)) "and off the board")
+  (check (store/state-get (organism/store) "channel-telegram-topics" "-100123:55") "the store keeps the topic"))
+
 ((provider :close))
 ((slack :close))
+((tg :close))
 (finish)
