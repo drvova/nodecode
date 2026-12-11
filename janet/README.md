@@ -114,7 +114,7 @@ nodecode remove my-cell
 ## Tests and benchmarks
 
 ```sh
-janet test/run.janet              # the whole suite (291 checks)
+janet test/run.janet              # the whole suite
 janet test/run.janet turn cli     # some of it
 janet bench/bench.janet --name janet --bin build/nodecode --runs 20
 ```
