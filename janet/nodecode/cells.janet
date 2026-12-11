@@ -323,7 +323,10 @@
   (unless c (error (string "no command /" name)))
   ((c :fn) args session-id))
 
-(evolve/expose 'define-cell define-cell "Declare what a cell adds.")
+(evolve/expose 'define-cell* define-cell "Declare what a cell adds; NAME evaluated.")
+(evolve/expose-macro 'define-cell
+                     (fn [name & clauses] ~(define-cell* ,(string name) ,;clauses))
+                     "(define-cell name :hook [...] :tool [...] ...): declare what a cell adds.")
 (evolve/expose 'cells report "Every cell folder and its state.")
 (evolve/expose 'restart-cells restart-cells "Restart cells from the config as it is now.")
 (evolve/expose 'reload-cell reload-cell "Hot-reload one cell from its folder.")

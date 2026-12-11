@@ -44,10 +44,21 @@
 
 (defn unregister-tool [name] (put tools (string name) nil))
 
+(defn guest? [session] (= "guest" (get session "kind")))
+
+(defn- guest-tools
+  "The registered tools a guest session may call: only those the operator
+  lists in gateway.guest_tools. They run in this process, with its authority."
+  []
+  (or (config/get-in ["gateway" "guest_tools"]) []))
+
 (registry/defl tool-specs
   "The tools offered to the model this round."
   [session]
-  [exec/tool-spec ;(map |($ :spec) (values tools))])
+  (def offered (if (guest? session)
+                 (filter |(index-of ($ 0) (guest-tools)) (pairs tools))
+                 (pairs tools)))
+  [exec/tool-spec ;(map |(get-in $ [1 :spec]) (sort-by first offered))])
 
 # ------------------------------------------------------------ sessions
 
@@ -57,11 +68,11 @@
 
 (defn new-session
   "Make a session. Returns its id."
-  [&named cwd parent kind fork-cursor target]
+  [&named cwd parent kind fork-cursor target owner]
   (def sid (util/random-id "s-" 8))
   (def t (or target {}))
   (store/append (organism/store) sid "session.created"
-                @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell")
+                @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell") "owner" owner
                   "fork_cursor" fork-cursor
                   "provider" (t "provider") "model" (t "model") "effort" (t "effort")})
   sid)
@@ -104,13 +115,18 @@
   (def name (call "name"))
   (def input (or (call "input") @{}))
   (def s (session sid))
-  (def isolation (if (= "guest" (s "kind")) "worker" (config/get-in ["eval" "isolation"] "in-process")))
+  (def guest (guest? s))
+  (def isolation (if guest "worker" (config/get-in ["eval" "isolation"] "in-process")))
   (cond
+    (and guest (not= name "eval") (not (index-of name (guest-tools))))
+    [(string "no tool named " name " is offered to this session") true]
     (and (= name "eval") (= isolation "worker"))
     (if (not (string? (input "form")))
       ["eval needs `form`: one or more Janet forms as a string" true]
       (sandbox/run (client/self) (input "form") :strings (input "strings")
-                   :policy (config/get-in ["eval" "policy"] "readonly")
+                   :policy (if guest
+                             (config/get-in ["gateway" "guest_policy"] "pure")
+                             (config/get-in ["eval" "policy"] "readonly"))
                    :seconds (/ (or (input "yield_time_ms") 30000) 1000)
                    :memory-mb (config/get-in ["eval" "memory_mb"] 1024)
                    :cwd (s "cwd")))
@@ -154,7 +170,7 @@
     (def title (util/first-line (text-of (turn :content))))
     (unless (util/blank? title)
       (append sid "session.titled" @{"title" (string/slice title 0 (min 80 (length title)))})))
-  (def pre (if first-turn (context/preamble (s "cwd")) ""))
+  (def pre (if (and first-turn (not (guest? s))) (context/preamble (s "cwd")) ""))
   (def content (if (util/blank? pre) (turn :content)
                  @[@{"type" "text" "text" pre} ;(turn :content)]))
   (append sid "turn.input_committed" @{"content" content} tid)

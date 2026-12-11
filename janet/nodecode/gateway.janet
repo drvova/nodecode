@@ -47,7 +47,7 @@
 # ------------------------------------------------------------- framing
 
 (defn- ws-accept-key [key]
-  (util/base64-encode (sys/sha1 (string key "258EAFA5-E914-47DA-95CA-C5AB0DC11B65"))))
+  (util/base64-encode (sys/sha1 (string key "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))))
 
 (defn- ws-frame [text]
   (def n (length text))
@@ -142,12 +142,19 @@
   (when resume (put payload "resumed_after" cursor))
   (send! client payload sid @{"cursor" head-cursor}))
 
+(defn- may-touch?
+  "Whether CLIENT may read or drive session SID. A guest reaches only the
+  sessions its own token created; the operator reaches every session."
+  [client sid]
+  (def s (and sid (store/session (organism/store) sid)))
+  (and s (or (not (client :untrusted)) (= (client :owner) (s "owner")))))
+
 (defn- subscribe! [client subs]
   (put client :subs @{})
   (each s subs
     (def sid (if (string? s) s (s "session_id")))
     (def st (organism/store))
-    (if (store/session st sid)
+    (if (may-touch? client sid)
       (do
         (put-in client [:subs sid] true)
         (unless (and (dictionary? s) (s "live_only"))
@@ -156,13 +163,20 @@
 
 (defn- can-write? [client] (index-of "sync.write" (client :scopes)))
 
+(defn- create-session [client cwd &opt kind]
+  (if (client :untrusted)
+    # A guest works in a folder of its own, never one it names.
+    (let [d (paths/home "guests" (string/slice (client :owner) 6 18))]
+      (util/mkdirp d)
+      (turn/new-session :cwd d :kind "guest" :owner (client :owner)))
+    (turn/new-session :cwd cwd :kind (or kind "client"))))
+
 (defn- ensure-session [client cmd]
   (def sid (cmd "session_id"))
   (cond
-    (and sid (store/session (organism/store) sid)) sid
+    (and sid (may-touch? client sid)) sid
     sid nil
-    (let [new (turn/new-session :cwd (get-in cmd ["request" "cwd"]) :kind (if (client :untrusted) "guest" "client"))]
-      new)))
+    (create-session client (get-in cmd ["request" "cwd"]))))
 
 (defn- handle-command [client cmd]
   (def kind (cmd "type"))
@@ -174,15 +188,18 @@
       (send! client @{"type" "sync_protocol_error" "message" "subscriptions must be an array"}))
     (= kind "get_state")
     (let [sid (cmd "session_id")]
-      (if (and sid (store/session (organism/store) sid))
+      (if (may-touch? client sid)
         (result! client cmd "accepted" :response (turn/state-of sid))
         (result! client cmd "rejected" :code "no_session" :message (string "no session " sid))))
-    (and (client :untrusted) (index-of kind ["admin" "shutdown" "run_command"]))
+    (and (client :untrusted) (index-of kind ["admin" "shutdown" "run_command" "interrupt_exec" "organism_report"]))
     (result! client cmd "rejected" :code "scope" :message "a guest connection may not administer the organism")
     (and (not (can-write? client)) (index-of kind ["start_turn" "steer_turn" "cancel_turn" "withdraw_prompt" "interrupt_exec" "navigate_checkpoint" "create_session" "run_command" "admin" "shutdown"]))
     (result! client cmd "rejected" :code "scope" :message "this connection may read, not write")
+    (and (client :untrusted) (index-of kind ["steer_turn" "cancel_turn" "withdraw_prompt" "navigate_checkpoint"])
+         (not (may-touch? client (cmd "session_id"))))
+    (result! client cmd "rejected" :code "no_session" :message (string "no session " (cmd "session_id")))
     (= kind "create_session")
-    (let [sid (turn/new-session :cwd (get-in cmd ["request" "cwd"]) :kind (if (client :untrusted) "guest" (or (get-in cmd ["request" "kind"]) "client")))]
+    (let [sid (create-session client (get-in cmd ["request" "cwd"]) (get-in cmd ["request" "kind"]))]
       (result! client (merge cmd {"session_id" sid}) "accepted" :response @{"session_id" sid}))
     (= kind "start_turn")
     (let [req (cmd "request")]
@@ -228,7 +245,7 @@
               (send! c @{"type" "session_resync_required" "session_id" sid} sid))))))
     (= kind "list_sessions")
     (result! client cmd "accepted"
-             :response @{"sessions" (seq [s :in (take 200 (store/sessions (organism/store)))]
+             :response @{"sessions" (seq [s :in (take 200 (filter |(may-touch? client ($ :id)) (store/sessions (organism/store))))]
                                       @{"session_id" (s :id) "title" (s "title") "cwd" (s "cwd")
                                         "kind" (s "kind") "created_at" (s :created-at)
                                         "cursor" (last (s :seqs))})})
@@ -270,6 +287,7 @@
                                "accepted_scopes" (client :scopes) "version" organism/version}))
           (and token (index-of token guests))
           (do (put client :authed true) (put client :untrusted true)
+            (put client :owner (string "guest:" (util/sha256-hex token)))
             (put client :scopes (filter |(index-of $ ["sync.read" "sync.write"]) (or (msg "requested_scopes") ["sync.read"])))
             (send-raw! client {"type" "gateway_connect_ack" "protocol_version" protocol-version
                                "accepted_scopes" (client :scopes) "version" organism/version "untrusted" true}))

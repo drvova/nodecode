@@ -1,0 +1,161 @@
+# test-cells.janet -- cells installed, loaded, hot-reloaded, refused and
+# removed; generations sealed and rolled back; the layer restored by a fresh
+# process booting the same home.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/paths)
+(import /nodecode/store)
+(import /nodecode/organism)
+(import /nodecode/registry)
+(import /nodecode/exec)
+(import /nodecode/cells)
+(import /nodecode/generations)
+(import /nodecode/boot)
+(import /nodecode/turn)
+(import /nodecode/sys)
+
+(def home (scratch-home "cells"))
+(write-config home {"provider" "none" "model" "none"})
+(def store-path (util/path-join home "history.jsonl"))
+(def lock (store/try-own store-path))
+(boot/start store-path)
+
+(defn ev [form]
+  (def [t e] (exec/run @{"form" form "yield_time_ms" 10000} :session-id "s-cells" :cwd home))
+  (when e (eprint "    eval error: " t))
+  t)
+
+(defn write-cell [name manifest code]
+  (def d (util/path-join home "src" name))
+  (util/mkdirp d)
+  (spit (util/path-join d "cell.jdn") (string/format "%j" manifest))
+  (spit (util/path-join d "cell.janet") code)
+  d)
+
+(defn status [name] (get-in cells/state [:cells name :status]))
+
+(deftest "a shipped cell installs and its hook guards sh"
+  (def rec (cells/install "guard"))
+  (check (= :loaded (rec :status)))
+  (check (util/dir? (util/path-join (paths/cells-dir) "guard" ".git")) "installed under git")
+  (check (string/find "guard: refused" (ev "(sh \"echo rm -rf / is risky\")")))
+  (check (string/find "guard denies" (cells/run-command "guard" "" "s-cells")) "its command runs")
+  (check (string/find "already installed" (try (cells/install "guard") ([e] e)))))
+
+(deftest "unloading a cell takes its hook back"
+  (cells/unload-cell "guard")
+  (check (= :unloaded (status "guard")))
+  (check (string/find "rm -rf / is fine now" (ev "(sh \"echo rm -rf / is fine now\")")))
+  (check (string/find "no command" (try (cells/run-command "guard" "" "s") ([e] e)))))
+
+(deftest "a misspelt shipped cell gets a suggestion"
+  (check (string/find "Did you mean \"guard\"" (try (cells/install "gaurd") ([e] e)))))
+
+(def greeter-v1 ```
+(defn hello [input ctx] (string "hello " (input "who")))
+(var started 0)
+(define-cell greeter
+  :tool ["greet" "Greet someone." {"type" "object"} hello]
+  :command ["hi" (fn [args sid] (string "hi " args)) "Say hi"]
+  :provider ["greeter-llm" {"dialect" "anthropic" "base_url" "http://127.0.0.1:9"}]
+  :start (fn [cfg] (++ started) (fn [] (setdyn :greeter-stopped true))))
+```)
+
+(deftest "a local cell registers tools, commands and providers"
+  (def src (write-cell "greeter" {:name "greeter" :version "1.2.0" :entry "cell.janet"} greeter-v1))
+  (def rec (cells/install src))
+  (check (= :loaded (rec :status)) (string "loaded: " (rec :error)))
+  (check (turn/tools "greet") "the tool is offered")
+  (check (= "hello ada" (((turn/tools "greet") :run) {"who" "ada"} {})))
+  (check (= "hi there" (cells/run-command "hi" "there" "s")))
+  (check (get (require "/nodecode/provider") 'registered-providers) "provider module")
+  (check ((get-in (require "/nodecode/provider") ['registered-providers :value]) "greeter-llm") "the provider is registered"))
+
+(deftest "hot reload picks up an edited cell"
+  (def d (util/path-join (paths/cells-dir) "greeter"))
+  (spit (util/path-join d "cell.janet") (string/replace `"hello "` `"HELLO "` greeter-v1))
+  (cells/reload-cell "greeter")
+  (check (= :loaded (status "greeter")))
+  (check (= "HELLO ada" (((turn/tools "greet") :run) {"who" "ada"} {})) "the new code runs"))
+
+(deftest "a cell whose requirement is missing is refused"
+  (def src (write-cell "needy" {:name "needy" :version "0.1.0" :requires {"absent" ">=1.0.0"}} "(define-cell needy)"))
+  (def rec (cells/install src))
+  (check (= :refused (rec :status)))
+  (check (string/find "absent" (rec :error))))
+
+(deftest "a cell needing a newer greeter is refused; a satisfied one loads"
+  (def a (cells/install (write-cell "fan" {:name "fan" :requires {"greeter" ">=2.0.0"}} "(define-cell fan)")))
+  (check (= :refused (a :status)))
+  (check (string/find "1.2.0 is installed" (a :error)))
+  (def b (cells/install (write-cell "fan2" {:name "fan2" :requires {"greeter" "^1.0.0"}} "(define-cell fan2)")))
+  (check (= :loaded (b :status))))
+
+(deftest "a cell for another nodecode version is refused"
+  (def r (cells/install (write-cell "future" {:name "future" :nodecode ">=9.0.0"} "(define-cell future)")))
+  (check (= :refused (r :status))))
+
+(deftest "a cell that fails while loading leaves nothing behind"
+  (def code ```
+(define-cell broken
+  :hook ['sh "broken" (fn [next & args] "hijacked")]
+  :tool ["broken-tool" "x" {} (fn [i c] "x")]
+  :start (fn [cfg] (error "cannot start")))
+```)
+  (def rec (cells/install (write-cell "broken" {:name "broken"} code)))
+  (check (= :failed (rec :status)))
+  (check (string/find "cannot start" (rec :error)))
+  (check (nil? (turn/tools "broken-tool")) "its tool is gone")
+  (check (string/find "still mine" (ev "(sh \"echo still mine\")")) "its hook is gone")
+  (def rec2 (cells/install (write-cell "syntax" {:name "syntax"} "(define-cell syntax\n(defn bad [] (undefined-thing))")))
+  (check (= :failed (rec2 :status)) "a compile error fails the cell"))
+
+(deftest "evaluated definitions are kept, sealed and rolled back"
+  (ev "(defn triple [x] (* 3 x))")
+  (check (= "=> 21" (ev "(triple 7)")))
+  (def g1 (generations/seal! "test one"))
+  (ev "(defn triple [x] (* 30 x))")
+  (ev "(defn quad [x] (* 4 x))")
+  (check (= "=> 210" (ev "(triple 7)")))
+  (def g2 (generations/seal! "test two"))
+  (check (> (g2 "n") (g1 "n")) "a new generation")
+  (def r (boot/rollback! (g1 "n")))
+  (check (= "=> 21" (ev "(triple 7)")) "triple is back to its old body, live")
+  (check (string/find "quad" (ev "(quad 1)")) "quad is gone")
+  (check (= :loaded (status "greeter")) "cells come back after the reload"))
+
+(deftest "a removed cell goes to the trash and a rollback brings it back"
+  (def before (generations/seal! "before remove"))
+  (cells/remove-cell "fan2")
+  (check (nil? (status "fan2")))
+  (check (not (util/dir? (util/path-join (paths/cells-dir) "fan2"))))
+  (generations/seal! "after remove")
+  (boot/rollback! (before "n"))
+  (check (util/dir? (util/path-join (paths/cells-dir) "fan2")) "the folder is back")
+  (check (= :loaded (status "fan2")) "and loaded"))
+
+(deftest "a fresh process boots the same home and finds the evolved state"
+  (ev "(defn persisted [x] (string \"kept \" x))")
+  (check (string/find "triple" (ev "(define-hook triple \"plus-one\" [next x] (inc (next x)))")))
+  (check (= "=> 22" (ev "(triple 7)")) "the hook is live")
+  (store/close (organism/store))
+  (sys/unlock lock)
+  (def script (string `(os/setenv "NODECODE_HOME" "` home `")
+(import /nodecode/store) (import /nodecode/boot) (import /nodecode/exec)
+(def p "` store-path `")
+(unless (store/try-own p) (error "store still owned"))
+(boot/start p)
+(each f ["(persisted 1)" "(triple 7)"]
+  (print (first (exec/run @{"form" f} :session-id "s-2" :cwd "` home `"))))
+(print (get-in (require "/nodecode/cells") ['state :value :cells "greeter" :status]))
+(os/exit 0)`))
+  (def r (util/run ["janet" "-e" script]))
+  (check (zero? (r :code)) (string "child: " (r :err)))
+  (check (string/find "=> \"kept 1\"" (r :out)) "the definition survived the restart")
+  (check (string/find "=> 22" (r :out)) "the hook survived the restart")
+  (check (string/find "loaded" (r :out)) "the cell loaded on boot"))
+
+(finish)

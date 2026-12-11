@@ -32,8 +32,9 @@
             (put task :status (if (= v :nodecode/cancelled) :cancelled :failed))
             (put task :error v)
             (unless (= v :nodecode/cancelled)
-              (log "task " name " failed: " (string v))
-              (when fib (debug/stacktrace fib v "  ")))
+              (log "task " name " failed: "
+                   (if (and (dictionary? v) (v :provider-error)) (v :provider-error) (string/format "%s" v)))
+              (when (and fib (os/getenv "NODECODE_DEBUG")) (debug/stacktrace fib v "  ")))
             (when on-error (try (on-error v) ([e] (log "on-error of " name ": " e))))))
         (when on-exit (try (on-exit task) ([e] (log "on-exit of " name ": " e)))))))
   (put task :fiber fib)

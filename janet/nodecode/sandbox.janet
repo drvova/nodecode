@@ -48,9 +48,11 @@
   (def cs (caps policy))
   # Read the whole request before dropping capabilities: stdin stays usable.
   (def line (file/read stdin :line))
+  (def req (when line (json/decode line)))
+  # Move to the session's folder while that is still allowed.
+  (when-let [d (and req (req "cwd"))] (os/cd d))
   (unless (empty? cs) (sandbox ;cs))
-  (when line
-    (def req (json/decode line))
+  (when req
     (table/clear strings)
     (eachp [k v] (or (req "strings") {}) (put strings k v))
     (def out @"")
@@ -85,13 +87,17 @@
                  argv))
   (def env @{"PATH" (or (os/getenv "PATH") "") "HOME" (or (os/getenv "HOME") "")
              "NODECODE_WORKER" "1"})
-  (def proc (os/spawn limited :pe (merge env {:in :pipe :out :pipe :err :pipe :cd (or cwd (os/cwd))})))
+  # Run from source, the program finds its modules relative to its root;
+  # the worker moves to CWD itself once loaded.
+  (def script (find |(string/has-suffix? ".janet" $) self))
+  (def root (if script (util/dirname (util/dirname (util/resolve-path script))) (or cwd (os/cwd))))
+  (def proc (os/spawn limited :pe (merge env {:in :pipe :out :pipe :err :pipe :cd root})))
   (def out @"")
   (def errb @"")
   (def [ok v]
     (try
       (ev/with-deadline (or seconds 30)
-        (ev/write (proc :in) (string (json/encode {"form" form "strings" (or strings {})}) "\n"))
+        (ev/write (proc :in) (string (json/encode {"form" form "strings" (or strings {}) "cwd" (util/resolve-path (or cwd (os/cwd)))}) "\n"))
         (ev/close (proc :in))
         (ev/gather (ev/read (proc :out) :all out) (ev/read (proc :err) :all errb))
         [true (os/proc-wait proc)])

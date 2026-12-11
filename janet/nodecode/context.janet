@@ -59,12 +59,14 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   "The whole system message for SESSION (a session table)."
   [session &opt extra]
   (def cwd (or (get session "cwd") (os/cwd)))
-  (def knowledge (layer/knowledge))
+  # A guest sees none of the operator's kept memories, skills or home.
+  (def guest (= "guest" (get session "kind")))
+  (def knowledge (if guest [] (layer/knowledge)))
   (string (system-prompt)
           "\n\n<harness>\nSession folder: " cwd
           "\nSession: " (get session :id)
           "\nToday: " (string/slice (util/iso-time) 0 10)
-          "\nHome: " (paths/home)
+          (if guest "\nThis is a guest session: eval runs in an isolated worker and nothing is kept." (string "\nHome: " (paths/home)))
           (if (empty? knowledge) ""
             (string "\n\nindex (kept memories and skills; (help 'name) reads one):\n"
                     (string/join (map |(string "- " ($ :name) " [" ($ :kind) (if ($ :type) (string " " ($ :type)) "") "]: " ($ :summary)) knowledge) "\n")))
