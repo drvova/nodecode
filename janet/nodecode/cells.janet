@@ -35,6 +35,7 @@
 (import ./store)
 (import ./textrules)
 (import ./questions)
+(import ./http)
 
 (def state @{:cells @{} :commands @{} :help @{}})   # name -> record ; slash command -> {:fn :description :cell} ; help key -> {:line :primer :cell}
 
@@ -521,3 +522,16 @@
 
 (evolve/expose 'run-bounded run-bounded
                "(run-bounded argv :seconds n :directory d :env {...}): => @{:code :out :err}; :code :timeout past SECONDS.")
+
+(evolve/expose 'http-request
+               (fn [req]
+                 (def r (http/request (merge {:timeout 20} req)))
+                 @{:status (r :status) :headers (r :headers) :body (r :body)})
+               "(http-request {:method \"POST\" :url :headers {...} :body :timeout}): => @{:status :headers :body}.")
+(evolve/expose 'release-version (fn [] organism/version) "This build's version, as nodecode --version prints it.")
+(evolve/expose 'release-platform
+               (fn [] (string (case (os/arch) :x64 "x86_64" :x86 "i686" :aarch64 "arm64" :arm "arm" (string (os/arch)))
+                              "-" (case (os/which) :macos "darwin" (string (os/which)))))
+               "arch-os as a release names itself: x86_64-linux, arm64-darwin.")
+(evolve/expose 'json-encode (fn [x &opt indent] (json/encode x indent)) "(json-encode x): X as JSON text.")
+(evolve/expose 'json-decode (fn [text] (json/decode text)) "(json-decode text): JSON TEXT as Janet values (objects are tables).")

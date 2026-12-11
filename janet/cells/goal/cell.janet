@@ -1104,11 +1104,13 @@ note says so. The operator sets, reads and ends one from /goal.``)
            (def ch (ev/chan 1))
            (put worker :chan ch)
            (def unlisten (on-fact observe))
-           (def fib (ev/go (fn [] (try
-                             (forever
-                               (try (tick) ([e] (eprint "goal: " e)))
-                               (try (ev/with-deadline 30 (ev/take ch)) ([_] nil))) ([_] nil)))))
+           (def state @{:going true})
+           (ev/go (fn []
+                    (while (state :going)
+                      (try (tick) ([e] (eprint "goal: " e)))
+                      (try (ev/with-deadline 30 (ev/take ch)) ([_] nil)))))
            (fn []
              (unlisten)
+             (put state :going false)
              (put worker :chan nil)
-             (ev/cancel fib "the goal cell stopped"))))
+             (when (zero? (ev/count ch)) (ev/give ch :stop)))))
