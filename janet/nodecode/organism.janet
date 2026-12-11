@@ -19,6 +19,18 @@
 
 (defn store [] (or (state :store) (error "the organism's store is not open")))
 
+(def note-seconds
+  "How long the note the organism last said is said to a client that
+  attaches (upstream's *organism-note-seconds*)."
+  600)
+
+(defn note
+  "The words the organism last said of itself (restart.janet's say-note)
+  while they are fresh, else nil."
+  []
+  (when-let [[words at] (state :note)]
+    (when (< (- (os/time) at) note-seconds) words)))
+
 (defn on-live [f] (array/push (state :live) f) (fn [] (put state :live (filter |(not= $ f) (state :live)))))
 
 (defn publish

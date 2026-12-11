@@ -31,6 +31,7 @@
 (import ./catalog)
 (import ./observe)
 (import ./image/facts)
+(import ./replay)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -482,21 +483,33 @@
               (committed turn (string "[" receipt "]") @[@{"type" "text" "text" (string "[" receipt "]")}]
                          "attached" {"attachment" true "kind" "context"}) tid))
     (var msgs (context/messages st sid))
-    (var result (stream-round msgs))
+    # A read the restart cut off runs again first, in a round of the
+    # harness's own -- one eval call per cut-off read, the arguments the
+    # model wrote -- so the resumed provider is asked with its value in hand
+    # (replay.janet). Once per turn per boot, at its first boundary.
+    (def prefill
+      (when (and resumed (not (resumed :replayed)))
+        (put resumed :replayed true)
+        (def inputs (try (replay/turn-replay-inputs (store/session-events st sid) tid)
+                      ([e] (tasks/log "the cut-off reads of " tid " were not looked for: " e) @[])))
+        (unless (empty? inputs)
+          @{"content" (seq [i :in inputs] @{"type" "tool_call" "id" (util/random-id "call-" 10) "name" "eval" "input" i})
+            "stop_reason" "tool_use" "usage" @{}})))
+    (var result (or prefill (stream-round msgs)))
     # A context-edge length cut is a failed attempt, not history: the cut
     # message is sealed as voided, its spend bills as a voided usage fact,
     # one recovery eviction re-aims the window, and the round re-streams.
     # Once per round: a second cut means the cause is not the window.
-    (when-let [step (context-edge-cut-recovery st sid tid t result)]
+    (when-let [step (and (not prefill) (context-edge-cut-recovery st sid tid t result))]
       (set msgs (context/messages st sid))
       (set result (stream-round msgs)))
     # The cache entry this request wrote or read lives minutes: keep it
     # alive until the next round comes.
-    (cache-warming/arm-cache-warming
+    (unless prefill (cache-warming/arm-cache-warming
       :session-id sid :open? (fn [] (= turn (get (rt sid) :turn)))
       :selection (fn [] (let [x (session-target sid)] [(x "provider") (x "model")]))
       :request (result :request) :dialect (result :dialect)
-      :usage (result "usage") :provider (result "provider") :model (result "model") :sent-at (result :sent-at))
+      :usage (result "usage") :provider (result "provider") :model (result "model") :sent-at (result :sent-at)))
     (def calls (filter |(= "tool_call" ($ "type")) (result "content")))
     # The pictures the answer names, read once as it completes.
     (def images (facts/answer-images (text-of (result "content")) (get (session sid) "cwd")))
@@ -507,24 +520,26 @@
     (def u (or (result "usage") {}))
     (def ms (fn [a b] (when (and a b) (math/round (* 1000 (- b a))))))
     (def body (get-in result [:request :body]))
-    (append sid "turn.provider_request"
-            (merge (if body (observe/request-fact-fields sid tid (live :rounds) body (turn :previous-body) (length msgs)) {})
-                   (tabseq [[k v] :in [["provider" (result "provider")] ["model" (result "model")]
-                                       ["ttft-ms" (ms (result :sent-at) (clock :first))]
-                                       ["stream-duration-ms" (ms (clock :first) (clock :last))]]
-                            :when (not (nil? v))]
-                     k v)) tid)
-    (put turn :previous-body body)
-    (def cost (catalog/round-cost (try (catalog/price (result "model") (result "provider")) ([_] nil))
-                                  :input-tokens (u "input_tokens") :output-tokens (u "output_tokens")
-                                  :cached-input-tokens (u "cache_read") :cache-write-tokens (u "cache_write")))
-    (append sid "turn.usage"
-            @{"input-tokens" (or (u "input_tokens") 0) "output-tokens" (or (u "output_tokens") 0)
-              "cached-input-tokens" (or (u "cache_read") 0) "cache-write-tokens" (or (u "cache_write") 0)
-              "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))
-              "cost_known" (not (nil? cost)) "cost_usd" (or cost 0) "finish-reason" (if (empty? calls) "stop" "tool_calls")
-              "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
-              "voided" false "estimated" false "usage" u} tid)
+    # A round of the harness's own asked no provider: no request, no spend.
+    (unless prefill
+      (append sid "turn.provider_request"
+              (merge (if body (observe/request-fact-fields sid tid (live :rounds) body (turn :previous-body) (length msgs)) {})
+                     (tabseq [[k v] :in [["provider" (result "provider")] ["model" (result "model")]
+                                         ["ttft-ms" (ms (result :sent-at) (clock :first))]
+                                         ["stream-duration-ms" (ms (clock :first) (clock :last))]]
+                              :when (not (nil? v))]
+                       k v)) tid)
+      (put turn :previous-body body)
+      (def cost (catalog/round-cost (try (catalog/price (result "model") (result "provider")) ([_] nil))
+                                    :input-tokens (u "input_tokens") :output-tokens (u "output_tokens")
+                                    :cached-input-tokens (u "cache_read") :cache-write-tokens (u "cache_write")))
+      (append sid "turn.usage"
+              @{"input-tokens" (or (u "input_tokens") 0) "output-tokens" (or (u "output_tokens") 0)
+                "cached-input-tokens" (or (u "cache_read") 0) "cache-write-tokens" (or (u "cache_write") 0)
+                "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))
+                "cost_known" (not (nil? cost)) "cost_usd" (or cost 0) "finish-reason" (if (empty? calls) "stop" "tool_calls")
+                "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
+                "voided" false "estimated" false "usage" u} tid))
     (round-usage totals u)
     (++ (live :rounds))
     (put live :input (+ (live :input) (or (u "input_tokens") 0)))
@@ -594,6 +609,50 @@
 
 (var- pump nil)
 
+# ------------------------------------------------------- the durable queue
+# Upstream: session/lifecycle.lisp (ADMIT-ACTIVE-TURN-INPUT's queue
+# snapshot, DEQUEUE-NEXT-TURN, SESSIONS-WITH-PENDING-PROMPTS) and
+# gateway.lisp (START-GATEWAY-RECOVERY's drain).  The prompts waiting
+# behind a session's running turn are written down as they move -- one
+# session_input_queue_snapshot_updated fact (evidence, never a transcript
+# row) each time the queue changes -- so a process that ends with prompts
+# waiting leaves them in the log, and the boot after queues them again
+# behind whatever turn it resumes (restore-queues).  The queue a running
+# organism reads is still the one in its memory; the newest snapshot is
+# what survives it.
+
+(def queue-snapshot-kind "session_input_queue_snapshot_updated")
+
+(defn- prompt-json
+  "Queued turn Q, the Ith waiting, as a snapshot's pending prompt."
+  [q i]
+  @{"prompt_id" (q :id) "command_id" (q :command-id) "content" (q :content) "sequence" (inc i)
+    "kind" (q :kind) "target" (q :target) "source" (q :source) "no_keep" (q :no-keep)})
+
+(defn- queue-key
+  "SID's waiting prompts (a resumed turn is no prompt) as [KEY PROMPTS]."
+  [r]
+  (def waiting (filter |(not ($ :resumed)) (r :queue)))
+  (def prompts (seq [i :range [0 (length waiting)]] (prompt-json (waiting i) i)))
+  [(json/encode prompts) prompts])
+
+(defn- save-queue
+  "Write SID's waiting prompts down when they moved since the last write:
+  a queue snapshot fact under the running turn."
+  [sid]
+  (def r (rt sid))
+  (def [key prompts] (queue-key r))
+  (unless (= key (or (r :saved-queue) "[]"))
+    (put r :saved-queue key)
+    (when-let [st (organism/state :store)]
+      (def running (get (r :turn) :id))
+      (try (store/append st sid queue-snapshot-kind
+                         @{"session_id" sid
+                           "snapshot" @{"count" (length prompts) "active_turn" running
+                                        "active_turn_steerable" true "pending_prompts" prompts}}
+                         :turn-id running)
+        ([e] (tasks/log "the queue of " sid " was not written down: " e))))))
+
 (defn- retract-if-asked
   "A cancel that asked for retraction takes the turn off the chain when it
   produced nothing, no input waits behind it, and it is still the head: the
@@ -629,6 +688,7 @@
       (def turn (first (r :queue)))
       (array/remove (r :queue) 0)
       (put r :turn turn)
+      (save-queue sid)
       (put r :task
            (tasks/spawn (string "turn " (turn :id))
                         (fn []
@@ -666,6 +726,7 @@
   (def busy (truthy? (or (r :turn) (r :navigating) (r :resuming))))
   (array/push (r :queue) turn)
   (pump sid)
+  (save-queue sid)
   {:status (if busy "queued" "accepted") :turn_id (turn :id) :queue_depth (length (r :queue)) :turn turn})
 
 (defn wake
@@ -702,13 +763,14 @@
         # A turn a restart cut off was admitted: its cancel is its end.
         (when (queued :resumed)
           (append sid "turn.cancelled" @{"retracted" false "reason" "cancelled before it resumed"} turn-id))
+        (save-queue sid)
         {:status "accepted" :turn_id turn-id})
       {:status "rejected" :code "no_turn" :message (string "no turn " turn-id " is running or queued")})))
 
 (defn withdraw [sid prompt-id]
   (def r (rt sid))
   (if-let [i (find-index |(= prompt-id ($ :id)) (r :queue))]
-    (do (array/remove (r :queue) i) {:status "accepted"})
+    (do (array/remove (r :queue) i) (save-queue sid) {:status "accepted"})
     {:status "rejected" :code "no_prompt" :message (string "no queued prompt " prompt-id)}))
 
 (defn running-turn [sid] (get (rt sid) :turn))
@@ -727,10 +789,7 @@
 # prompt behind it.  A turn whose resume keeps dying is failed after three
 # boots rather than wedging its session.
 
-(def restart-tool-result
-  "The result boot recovery records for a tool call the dead process never
-  answered."
-  "interrupted by process restart")
+(def restart-tool-result replay/restart-tool-result)
 
 (def max-turn-resume-attempts
   "Boots that may claim one suspended turn before it is failed as unrecoverable."
@@ -839,6 +898,29 @@
   (put turn :resumed @{:rounds (turn-assistant-round-count st sid tid) :note note})
   turn)
 
+(defn restore-queues
+  "The boot's half of the durable queue: every session of ST whose newest
+  queue snapshot still holds prompts has them queued again, oldest first,
+  and is held until start-recovery lets it go. => those sessions."
+  [st]
+  (def newest @{})
+  (each e (store/events-of-type st queue-snapshot-kind) (put newest (e "session_id") e))
+  (def started @{})
+  (each e (store/events-of-type st "turn.started") (put started (e "turn_id") true))
+  (seq [[sid e] :pairs newest
+        :let [prompts (filter |(and (dictionary? $) (string? ($ "prompt_id")) (not (started ($ "prompt_id"))))
+                              (or (get-in e ["payload" "snapshot" "pending_prompts"]) []))]
+        :when (and (store/session st sid) (not (empty? prompts)))]
+    (def r (rt sid))
+    (each p prompts
+      (def q (make-turn sid (or (p "content") @[]) :command-id (p "command_id") :kind (p "kind")
+                        :target (p "target") :source (p "source") :no-keep (p "no_keep")))
+      (put q :id (p "prompt_id"))
+      (array/push (r :queue) q))
+    (put r :saved-queue ((queue-key r) 0))
+    (put r :resuming true)
+    sid))
+
 (defn start-recovery
   "Dispatch RESUMABLE (recoverable-interrupted-turns), once the cells are
   up: each claimed for this boot runs on ahead of anything its session
@@ -855,11 +937,12 @@
         (array/insert ((rt sid) :queue) 0 (resume-turn st entry (get (or notes {}) tid)))
         (array/push out tid))
       ([e] (tasks/log "the turn " tid " of " sid " was not resumed: " e))))
-  (each entry resumable
-    (def r (rt (entry :session-id)))
+  # Every held session goes on: the resumed turn first, then the prompts
+  # its queue kept (restore-queues).
+  (eachp [sid r] runtime
     (when (r :resuming)
       (put r :resuming nil)
-      (pump (entry :session-id))))
+      (pump sid)))
   out)
 
 (defn queued-turns

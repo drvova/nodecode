@@ -19,6 +19,7 @@
 (import /nodecode/boot)
 (import /nodecode/config)
 (import /nodecode/turn)
+(import /nodecode/restart)
 (import /test/mock)
 (import /test/channel-mock)
 
@@ -109,6 +110,31 @@
   (check (wait-until |(said "someone asks to be let in") 10) "the operator's word is said in the home channel")
   (check (string/find "this is the home channel" (((k 'sethome-command) "" room) 0)) "bare /sethome there says so")
   (check (string/find "telegram: home is channel 42" ((k 'sethome-command) "" "shell-session")) "a shell hears every home"))
+
+(deftest "the boot's note: the model's words of it, said in the home channel"
+  (check (nil? (restart/back-note nil 1)) "a home's first boot has nothing to come back from")
+  (def now (os/time))
+  (check (= "nodecode is running again after 5m away: it restarted for an update. It picks up the turn the stop cut off."
+            (restart/back-note @{"started" 1 "stopped" (- now 300) "why" "an update"} 1 now)))
+  (check (= "nodecode is running again after 2h away. It picks up 3 turns the stop cut off."
+            (restart/back-note @{"started" 1 "stopped" (- now 7300) "why" "quit"} 3 now)) "a quit is not told")
+  (check (= "nodecode is running again." (restart/back-note @{"started" 1} 0 now)) "a run that died left no gap")
+  (array/clear (provider :notes))
+  (def words (restart/say-note "nodecode is running again after 5m away."))
+  (check (= "Back on my feet, none the worse for the nap." words) "the model's words")
+  (check (string/find "nodecode is running again after 5m away." ((last (provider :notes)) :body)) "of the note")
+  (check (= words (organism/note)) "fresh for a client that attaches")
+  (check (wait-until |(said "Back on my feet, none the worse for the nap.") 10) "and said in the home channel")
+  (def posts-before (length (posts)))
+  (put organism/state :note nil)
+  (restart/say-note "nodecode is running again after 5m away.")
+  (ev/sleep 0.3)
+  (check (= posts-before (length (posts))) "the same words are said there once")
+  (config/set-in! ["welcome" "note"] false)
+  (def calls (length (provider :notes)))
+  (check (nil? (restart/say-note "nodecode is running again.")) "welcome.note off: nothing is said")
+  (check (= calls (length (provider :notes))) "and no model is asked")
+  (config/set-in! ["welcome" "note"] nil))
 
 (deftest "/voice: a room's voice messages"
   (check (= "voice: every answer here comes with a voice message too, below the words." ((k 'set-voice-replies) room "tts")))

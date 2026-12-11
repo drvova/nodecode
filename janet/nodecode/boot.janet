@@ -80,6 +80,8 @@
   (turn/recover-interrupted-turns (organism/store))
   (put organism/state :resumable
        (turn/hold-resumable (turn/recoverable-interrupted-turns (organism/store))))
+  # And the prompts their queues kept wait again behind them.
+  (turn/restore-queues (organism/store))
   (put evolve/state :pristine (pristine?))
   (put evolve/state :keep-hook
        (fn [info] (store/append (organism/store) (info :session) "organism.definition_recorded"
