@@ -22,6 +22,7 @@
 (import ./toast)
 (import ./sheet)
 (import ./timestamps)
+(import ./images)
 
 (defn shell-window-title "The terminal window's title." [model]
   (def title (or (model :session-title) ""))
@@ -39,6 +40,7 @@
   (msg/make-view rows
                  :alt-screen true :mouse-mode :all-motion :keyboard-enhancements true
                  :cursor (model :parked-cursor) :title (shell-window-title model)
+                 :images (or (images/image-placements model) @[])
                  :overlay (when (or wash lifted clock (not (empty? placed)))
                             (fn [buf]
                               (when lifted (lifted buf))

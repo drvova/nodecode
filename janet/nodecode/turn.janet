@@ -27,6 +27,7 @@
 (import ./cache-warming)
 (import ./checkpoint)
 (import ./catalog)
+(import ./image/facts)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -149,8 +150,10 @@
   "turn.input_committed's payload: the protocol's fields, and the content
   blocks the context is rebuilt from."
   [turn text content disposition &opt extra]
+  (def images (facts/prompt-images content))
   (merge @{"role" "user" "message" text "prompt-id" (or (turn :command-id) (turn :id))
            "sequence" (++ prompt-sequence) "disposition" disposition "content" content}
+         (if images {"metadata" @{"images" images}} {})
          (or extra {})))
 
 (defn- run-tool
@@ -416,9 +419,12 @@
       :request (result :request) :dialect (result :dialect)
       :usage (result "usage") :provider (result "provider") :model (result "model") :sent-at (result :sent-at))
     (def calls (filter |(= "tool_call" ($ "type")) (result "content")))
+    # The pictures the answer names, read once as it completes.
+    (def images (facts/answer-images (text-of (result "content")) (get (session sid) "cwd")))
     (append sid "turn.assistant_message_completed"
-            @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
-              "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")} tid)
+            (merge @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
+                     "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")}
+                   (if images {"metadata" @{"images" images}} {})) tid)
     (def u (or (result "usage") {}))
     (def ms (fn [a b] (when (and a b) (math/round (* 1000 (- b a))))))
     (append sid "turn.provider_request"

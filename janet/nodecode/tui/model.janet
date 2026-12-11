@@ -298,7 +298,7 @@
     :pending-command-id nil
     :follow-bottom true :tool-detail :standard :expanded-tool-call nil
     :keymap (keys/resolve-keybinds)
-    :pastes @[] :paste-counter 0
+    :pastes @[] :paste-counter 0 :pending-images @[]
     :prompt-history @[] :history-loaded false :history-index nil :history-stash ""
     :hover-row nil :hover-target nil :rail-hover false
     :selection nil :selection-anchor nil :selection-dragged false

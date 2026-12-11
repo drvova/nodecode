@@ -24,10 +24,12 @@
 (import ./markdown :as md)
 (import ./ingest :as ig)
 (import ./activity)
+(import ./pictures)
 (import ../../json)
 
 (def scope
-  "Render-scope state: :detail, :expanded, :hover-row, :hover-target."
+  "Render-scope state: :detail, :expanded, :hover-row, :hover-target,
+  :image-protocol (how the terminal takes a picture, which reserves bands)."
   @{:detail :standard :expanded nil :hover-row nil :hover-target nil})
 
 (def lline md/lline)
@@ -658,10 +660,13 @@
     (def lines
       (case (row :kind)
         :text
-        (cond (= (row :role) "assistant") (row-markdown-llines row text :width width)
+        (cond (= (row :role) "assistant")
+              (pictures/answer-llines row (row-markdown-llines row text :width width) width (scope :image-protocol))
               (= (row :role) "user")
-              (map |(lline :text $ :tone :user-block :fill :user-block)
-                   (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t))))
+              (pictures/prompt-llines row
+                                      (map |(lline :text $ :tone :user-block :fill :user-block)
+                                           (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t))))
+                                      width (scope :image-protocol))
               (system-notice-llines (string/trim text) nil))
         :reasoning
         (let [open (detail-open? [:thought row])
@@ -782,7 +787,8 @@
   (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
             (= row (scope :hover-row)) (scope :hover-target) (row :kind) (row :role) (row :text) (row :text-rev)
             (row :tool-name) (row :tool-args) (row :tool-status) (row :metadata) (row :hydrated)
-            (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms) (row :reasoning-tokens)])
+            (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms) (row :reasoning-tokens)
+            (scope :image-protocol)])
   (def hit (block-cache row))
   (if (and hit (deep= (hit 0) key))
     (hit 1)
@@ -792,9 +798,11 @@
                        (some |(or ($ :rule) (not (blank? ($ :text)))) body)
                        [(block-pad-lline fill) ;body (block-pad-lline fill)]
                        @[])
-          [lines plains] (llines-rows (row-hover-llines row llines) width)
+          shown (row-hover-llines row llines)
+          [lines plains] (llines-rows shown width)
+          images (pictures/band-offsets shown |(length ((lline-render $ width) 0)))
           b (display-block :retention (row :retention) :kind (row :kind) :row row :fill fill
-                           :lines lines :plain-lines plains)]
+                           :lines lines :plain-lines plains :images images)]
       (put block-cache row [key b])
       b)))
 
@@ -911,10 +919,11 @@
 
 (defn transcript-line-table
   "Flatten BLOCKS into parallel paint, copy and hit-test lanes: [lines
-  plains refs].  Blocks stand one canvas row apart: two touching canvas pads
+  plains refs bands], BANDS the picture bands as [LINE IMAGE] each, LINE
+  the content index the band opens on.  Blocks stand one canvas row apart: two touching canvas pads
   share one row, and a user or filled block with none gets an unowned one."
   [blocks]
-  (def lines @[]) (def plains @[]) (def refs @[])
+  (def lines @[]) (def plains @[]) (def refs @[]) (def bands @[])
   (var previous-fill nil) (var previous-heavy nil)
   (defn emit [p pl r] (array/push lines p) (array/push plains pl) (array/push refs r))
   (defn canvas-pad? [plain owner]
@@ -932,8 +941,10 @@
         (cond (and closing-pad opening-pad) (do (array/pop lines) (array/pop plains) (array/pop refs))
               (or closing-pad opening-pad) nil
               (or (and previous-fill fill) previous-heavy heavy) (emit "" "" nil)))
+      (def base (length lines))
+      (each [at image] (or (b :images) []) (array/push bands [(+ base at) image]))
       (eachp [i l] (b :lines)
         (emit l (get (b :plain-lines) i "") (if (b :refs) ((b :refs) i) row)))
       (set previous-fill fill)
       (set previous-heavy heavy)))
-  [lines plains refs])
+  [lines plains refs bands])

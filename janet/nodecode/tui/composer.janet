@@ -8,13 +8,17 @@
 # dropdown) and frame.lisp's composer-rows (the boxed composer, its steer
 # rail and key chips, the single-line mode of short windows).
 #
-# The dropdown carries two lanes (composer.lisp composer-suggestions-for):
-# the slash catalog (tui/slash.janet) owns a `/` draft, the @ workspace
-# path lane takes the rest.  Narrowed: cell-offered sigil lanes (composer-lanes.lisp)
-# need gateway lane catalogs the Janet organism does not publish, so only
-# the built-in @ file lane is offered; image pastes are not staged (the
-# Janet start_turn takes text).
+# The dropdown carries the lanes (composer.lisp composer-suggestions-for):
+# the slash catalog (tui/slash.janet) owns a `/` draft, a cell's sigil lane
+# (tui/composer-lanes.janet) its own sigil, the @ workspace path lane the
+# rest.  An image pasted -- the clipboard's picture on an empty paste or
+# the paste-image key, or a paste that is only an image file's path -- is
+# staged behind an `[Image #N] ' marker and goes with the next submit as
+# start_turn's image content.
 
+(import ../util)
+(import ../term/program)
+(import ../image/facts)
 (import ./theme)
 (import ./editor)
 (import ./keys)
@@ -140,8 +144,94 @@
                                     (<- 1))))))
   (in (peg/match peg text) 0))
 
-(defn clear-composer-attachments "Drop stored pastes after a submit." [model]
-  (array/clear (model :pastes)))
+(defn clear-composer-attachments "Drop stored pastes and staged images after a submit consumed them." [model]
+  (array/clear (model :pastes))
+  (array/clear (or (model :pending-images) @[])))
+
+# --------------------------------------------------------------- images
+
+(def image-media-types
+  "The picture types the clipboard is asked for, in order (Zig image_media_types)."
+  ["image/png" "image/jpeg" "image/webp" "image/gif"])
+
+(def image-max-bytes "The bytes one pasted picture may take: a provider's ceiling." (* 5 1024 1024))
+
+(def mac-clipboard-png
+  "The Mac pasteboard's image as base64 PNG, through osascript's JavaScript:
+  a screenshot lands there as PNG, an image copied from Preview or a page
+  as TIFF, which is re-encoded."
+  `ObjC.import('AppKit'); var p = $.NSPasteboard.generalPasteboard; var d = p.dataForType('public.png');
+if (d.isNil()) { var t = p.dataForType('public.tiff');
+  if (!t.isNil()) d = $.NSBitmapImageRep.imageRepWithData(t).representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({})); }
+d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
+
+(defn- command-output
+  "The output of the first of ARGVS that exits 0 with some, trimmed; nil."
+  [argvs]
+  (var out nil)
+  (each argv argvs
+    (unless out
+      (def r (try (util/run argv) ([_] nil)))
+      (when (and r (zero? (r :code)))
+        (def text (string/trim (string (r :out))))
+        (unless (empty? text) (set out text)))))
+  out)
+
+(defn read-clipboard-image-base64
+  "[MEDIA-TYPE BASE64] for the system clipboard's picture, or nil: a Mac
+  answers PNG from its pasteboard; elsewhere wl-paste, then xclip, are
+  asked for each type in turn, captured through base64."
+  []
+  (var found nil)
+  (each media-type image-media-types
+    (unless found
+      (when-let [out (if (= :macos (os/which))
+                       (and (= media-type "image/png")
+                            (command-output [["osascript" "-l" "JavaScript" "-e" mac-clipboard-png]]))
+                       (command-output [["sh" "-c" (string "wl-paste --type " media-type " 2>/dev/null | base64 -w0")]
+                                        ["sh" "-c" (string "xclip -selection clipboard -t " media-type " -o 2>/dev/null | base64 -w0")]]))]
+        (set found [media-type out]))))
+  found)
+
+(defn stage-composer-image
+  "Stage one picture as a pending attachment of MODEL's next submit, behind
+  an `[Image #N] ' marker typed where the caret is.  True."
+  [model media-type base64]
+  (unless (model :pending-images) (put model :pending-images @[]))
+  (editor/insert (model :editor) (string "[Image #" (inc (length (model :pending-images))) "] "))
+  (array/push (model :pending-images) [media-type base64])
+  true)
+
+(defn paste-clipboard-image
+  "Stage the system clipboard's picture in MODEL's composer, read off the
+  loop (a model no loop runs reads it at once); says so when there is none."
+  [model]
+  (def then (fn [model found]
+              (if (and (indexed? found) (= 2 (length found)))
+                (stage-composer-image model ;found)
+                (show-status model "No image on the clipboard"))
+              [model nil]))
+  (if-let [prog (model :program)]
+    (ev/go (fn [] (program/send prog @{:type :off-loop :then then
+                                       :value (try (read-clipboard-image-base64) ([_] nil))})))
+    (then model (read-clipboard-image-base64)))
+  true)
+
+(defn pasted-image-file
+  "TEXT, a paste, when it is nothing but the path of an image file:
+  [MEDIA-TYPE BASE64], else nil (image/facts's pasted-image-file)."
+  [text]
+  (facts/pasted-image-file text image-max-bytes))
+
+(defn composer-content
+  "The start_turn content for TEXT with MODEL's staged pictures: the text
+  item, then an image item each; nil while none is staged."
+  [model text]
+  (def images (or (model :pending-images) []))
+  (unless (empty? images)
+    @[@{"type" "text" "text" text}
+      ;(map (fn [[media-type data]] @{"type" "image" "source" @{"type" "base64" "media_type" media-type "data" data}})
+            images)]))
 
 # ---------------------------------------------------------- the @ file lane
 

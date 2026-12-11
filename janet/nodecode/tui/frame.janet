@@ -35,6 +35,7 @@
 (import ./composer)
 (import ./composer-lanes :as lanes)
 (import ./select)
+(import ./images)
 (import ./connection)
 (import ./toast)
 (import ./dialog)
@@ -57,6 +58,7 @@
   (put lay/scope :expanded (model :expanded-tool-call))
   (put lay/scope :hover-row (model :hover-row))
   (put lay/scope :hover-target (model :hover-target))
+  (put lay/scope :image-protocol (images/image-protocol model))
   (f))
 
 # --------------------------------------------------------- the live block
@@ -135,14 +137,16 @@
   (composer/note-status-rows model)
   (m/sync-viewport-geometry model)
   (def width (m/transcript-text-width (model :term-width)))
-  (def [lines plains refs]
+  (def [lines plains refs bands]
     (with-scope model |(lay/transcript-line-table (lay/project-state (model :state) :width width))))
   (def band (model :band))
   (put band :width width)
+  (put band :image-bands bands)
   (var lines lines) (var plains plains) (var refs refs)
   (when (and (empty? lines) (paint/home-screen? model))
     (when-let [[hl hp] (paint/home-band-lines model width (band :height))]
-      (set lines hl) (set plains hp) (set refs (array/new-filled (length hl) nil))))
+      (set lines hl) (set plains hp) (set refs (array/new-filled (length hl) nil))
+      (put band :image-bands @[])))
   (def [tl tp tr] (compose-status-block model width (last-blank? lines)))
   (put model :status-key (status-chrome-key model))
   (put model :transcript-dirty false)
@@ -321,6 +325,7 @@
       (composer/show-status model nil)
       (run-slash model (string/trim text)))
     (let [text-out (composer/expand-composer-pastes model text)
+          content (composer/composer-content model text-out)
           lane (model :client)
           running (model :turn-in-flight)
           id (util/random-id "c-" 10)]
@@ -331,14 +336,16 @@
       (pin-transcript-bottom model)
       (if (and running (not queue))
         [model (fn [] (when lane (gw/send-command lane {"type" "steer_turn" "command_id" id
-                                                         "request" {"prompt" text-out "expected_turn_id" running}})) nil)]
+                                                         "request" (merge {"prompt" text-out "expected_turn_id" running}
+                                                                          (if content {"content" content} {}))})) nil)]
         (do (unless running
               (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
               (put model :pending-command-id id))
           (render-state model)
           [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id
-                                                           "request" {"prompt" text-out
-                                                                      "sigils" (lanes/composer-sigils-json model)}})) nil)])))))
+                                                           "request" (merge {"prompt" text-out
+                                                                             "sigils" (lanes/composer-sigils-json model)}
+                                                                            (if content {"content" content} {}))})) nil)])))))
 
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def next (or next (if (= :developer (model :tool-detail)) :standard :developer)))
@@ -545,6 +552,7 @@
           (composer/active-status model) (composer/show-status model nil))
     (matches :copy-selection) (when-let [t (or (select/mark-text model) (model :selection-text))] (set cmd (copy-command t)))
     (matches :toggle-viewport) (do (toggle-tool-detail model) (render-state model))
+    (matches :paste-image) (composer/paste-clipboard-image model)
     (matches :insert-newline) (editor/insert ed "\n")
     (and (composer/composer-suggestions model)
          (let [dk (cond (matches :history-previous) :up
@@ -600,7 +608,14 @@
     (let [r (or (and (model :dialog) (do (dialog/picker-dialog-paste model (m :text)) [model nil]))
                 (and overlay (overlay :key) ((overlay :key) model m)))]
       (if r (set cmd (get r 1))
-        (do (composer/attach-composer-paste model (m :text))
+        (let [text (or (m :text) "")]
+          # An empty paste is the terminal's word for a picture on the
+          # clipboard; a paste that is only an image file's path stages it.
+          (cond (empty? text) (composer/paste-clipboard-image model)
+                (when-let [[media-type data] (composer/pasted-image-file text)]
+                  (composer/stage-composer-image model media-type data))
+                nil
+                (composer/attach-composer-paste model text))
           (history/reset-history-navigation model))))
     :window-size
     (do (put model :term-width (m :width))
@@ -635,6 +650,8 @@
                 (when (and (indexed? r) (function? (get r 1))) (set cmd (r 1))))
     :session-switched (set cmd ((switch-session model (m :session-id) (m :position)) 1))
     :connection-checked (set quiet false)
+    (:kitty-graphics :device-attributes :terminal-version :cell-size)
+    (do (images/fold-terminal-answer model m) (render-state model))
     :quit-request (set cmd (msg/quit-cmd)))
   (unless (index-of (m :type) [:tick :gateway-frame])
     (composer/note-status-rows model)

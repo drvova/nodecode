@@ -16,7 +16,9 @@
 #
 # A placement is a table {:image :x :y :rows :columns :placement-id :crop-y
 # :crop-height}, :image one of image/term's pictures ({:protocol :kitty :id
-# ...}, {:protocol :sixel :data ...}, {:protocol :blocks :data GRID}).
+# ...}, {:protocol :sixel :data ...}, {:protocol :blocks :data GRID}).  A
+# kitty picture not yet sent carries its transmission under :transmit,
+# written ahead of its first placement and then dropped.
 
 (import ./screen)
 (import ./terminal)
@@ -96,6 +98,10 @@
   (def placed (filter |(not= :blocks (protocol $))
                       (if force new (array/concat (filter |(not (member? $ old)) new) (or damaged @[])))))
   (each p placed
+    # A kitty picture's transmission rides its first placement.
+    (when-let [t (get-in p [:image :transmit])]
+      (buffer/push out t)
+      (put (p :image) :transmit nil))
     (buffer/push out (picture/place-image (p :image) (p :x) (p :y) :rows (p :rows) :columns (p :columns)
                                           :placement-id (p :placement-id) :crop-y (p :crop-y)
                                           :crop-height (p :crop-height))))
