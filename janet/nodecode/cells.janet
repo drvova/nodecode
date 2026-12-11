@@ -60,6 +60,7 @@
 (import ./textrules)
 (import ./questions)
 (import ./regex)
+(import ./image/zlib)
 
 (def state @{:cells @{} :commands @{} :routes @{} :no-start false :api nil})
 # :cells name -> record; :commands slash command -> {:fn :description :cell};
@@ -112,16 +113,41 @@
   (let [here (dyn :current-file)]
     (util/path-join (util/dirname (util/dirname (or here "nodecode/cells.janet"))) "cells")))
 
-(def shipped
-  "The cells this binary carries, read when the binary was built: name -> {path text}."
+# The cells this binary carries are read when it is built.  Their files --
+# megabytes of code, page assets and data -- are wanted only when one is
+# installed, so in the built executable each cell's files ride the image as
+# one deflated pack and only its manifest is held as text: every launch
+# would otherwise copy them all into memory and keep them there.  Run from
+# source, nothing is packed.
+(def- shipped-packs
+  "Shipped cell name -> its files (path -> text), or, in the built
+  executable, [size bytes]: them marshalled and deflated, SIZE the
+  marshalled length."
   (let [out @{}]
     (each name (util/list-dir shipped-root)
       (def d (util/path-join shipped-root name))
       (when (util/file? (util/path-join d "cell.jdn"))
         (def files @{})
-        (each f (util/walk-files d) (put files f (string (slurp (util/path-join d f)))))
-        (put out name files)))
+        (each f (sort (util/walk-files d)) (put files f (string (slurp (util/path-join d f)))))
+        (put out name (if (util/building?)
+                        (let [raw (marshal files)] [(length raw) (string (zlib/deflate raw))])
+                        files))))
     out))
+
+(defn shipped-files
+  "Every file shipped cell NAME carries, path -> text, or nil when this
+  binary ships no such cell."
+  [name]
+  (def pack (shipped-packs name))
+  (if (tuple? pack)
+    (let [[size bytes] pack] (unmarshal (zlib/inflate bytes size)))
+    pack))
+
+(def shipped
+  "The cells this binary carries: name -> {\"cell.jdn\" its manifest's text}.
+  `shipped-files` gives all of a cell's files."
+  (tabseq [name :keys shipped-packs]
+    name @{"cell.jdn" ((shipped-files name) "cell.jdn")}))
 
 # ---------------------------------------------------------------- manifest
 
@@ -537,7 +563,7 @@
   (when (shipped bare) (each dep (shipped-requirements bare) (install dep)))
   (def dir
     (cond
-      (shipped bare) (install-files bare (shipped bare))
+      (shipped bare) (install-files bare (shipped-files bare))
       (util/dir? (util/resolve-path source))
       (let [src (util/resolve-path source)
             m (or (read-manifest src) (error (string source " has no cell.jdn")))

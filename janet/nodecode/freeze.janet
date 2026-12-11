@@ -72,27 +72,75 @@
   (def base (util/basename (string path)))
   (string/slice base 0 (or (string/find "." base) (length base))))
 
+(defn- slashed [p] (string/replace-all "\\" "/" (util/resolve-path (string p))))
+
+(def- modules-root
+  "This build's module directory, absolute, with forward slashes."
+  (slashed (util/dirname (or (dyn :current-file) "nodecode/freeze.janet"))))
+
+(defn- module-name
+  "PATH's name under this build's module directory without its extension
+  (\"turn\", \"tui/app\"), or nil when PATH is not a module of this build."
+  [path]
+  (def p (slashed path))
+  (def root (string modules-root "/"))
+  (when (and (string/has-prefix? root p) (string/has-suffix? ".janet" p))
+    (string/slice p (length root) -7)))
+
 (defn- shipped-modules
-  "This build's modules by name, as the module cache holds them."
+  "This build's modules by name, as the module cache holds them: every module
+  under nodecode/, its subdirectories' by their relative path (\"tui/slash\")."
   []
   (def out @{})
   (eachp [path env] module/cache
-    (def stem (module-stem path))
-    (when (and (table? env) (not= stem "main")
-               (or (= "nodecode" (util/basename (util/dirname (string path)))) (= stem "ncsys")))
-      (put out stem env)))
+    (def name (module-name path))
+    (when (and (table? env) (not= name "main"))
+      (cond name (put out name env)
+            (= "ncsys" (module-stem path)) (put out "ncsys" env))))
   out)
+
+(defn mutable?
+  "Whether X is a table, array, buffer, function or fiber: a value whose
+  identity matters."
+  [x]
+  (index-of (type x) [:table :array :buffer :function :fiber]))
+
+(defn reachable
+  "Every table, array, buffer, function and fiber reachable from ROOTS, past
+  what NAMED names: object -> true.  A function is followed into its
+  constants (closure upvalues are not visible from Janet)."
+  [roots named]
+  (def seen @{})
+  (def stack (array ;roots))
+  (defn visit-def [d]
+    (each c (or (d :constants) []) (array/push stack c))
+    (each sub (or (d :defs) []) (visit-def sub)))
+  (while (not (empty? stack))
+    (def x (array/pop stack))
+    (unless (or (nil? x) (number? x) (boolean? x) (keyword? x) (symbol? x) (string? x)
+                (named x) (seen x))
+      (put seen x true)
+      (case (type x)
+        :table (do (eachp [k v] x (array/push stack k v))
+                 (when-let [p (table/getproto x)] (array/push stack p)))
+        :struct (do (eachp [k v] x (array/push stack k v))
+                  (when-let [p (struct/getproto x)] (array/push stack p)))
+        :array (array/concat stack x)
+        :tuple (array/concat stack x)
+        :function (visit-def (disasm x))
+        nil)))
+  seen)
 
 (defn sealed? [] (truthy? (state :forward)))
 
 (defn seal-shipped!
   "Name every value the binary ships, once every module has loaded and
-  before anything evolved: each module's environment and its bindings'
-  values and refs, the eval environment and its bindings, every shipped
-  definition's binding and original value. The names are paths, given in
-  sorted order, the same in every process of this build. main.janet seals
-  as it loads -- in a built executable, when it is built, so a launch pays
-  nothing; a boot seals when nothing did."
+  before anything evolved: each module's bindings' values and refs (and its
+  environment, when the cells' kit hands it out), the eval environment and
+  its bindings, every shipped definition's binding and original value. The
+  names are paths, given in sorted order, the same in every process of this
+  build. main.janet seals as it loads -- in a built executable, when it is
+  built, so a launch pays nothing; a boot seals when nothing did."
   []
   (unless (sealed?)
     (def shipped-env (let [t @{}] (eachp [k v] (evolve/env) (put t k v)) t))
@@ -109,9 +157,14 @@
         (add (string k "@") (b :ref))
         (add (string k "=") (b :value))))
     (def modules (shipped-modules))
+    # A module's environment is held at runtime only where the cells' kit
+    # hands it out; the rest are not in the image at all unless named here,
+    # and naming them would carry every one -- its private bindings, its
+    # docstrings -- into every launch.  Their values and refs are named.
+    (def held (tabseq [e :in (values cells/kit-modules)] e true))
     (each m (sort (keys modules))
       (def env (modules m))
-      (add m env)
+      (when (held env) (add m env))
       (each sym (sort (keys env)) (add-binding (string m "/" sym) (env sym) false)))
     (add "eval-env" (evolve/env))
     (each sym (sort (keys shipped-env)) (add-binding (string "env/" sym) (shipped-env sym) true))
@@ -141,7 +194,7 @@
     (string (manifest "build") "+" (string/slice (string (or (manifest "stamp") "")) 0 8))
     (string organism/version "+" (string/slice (build-stamp) 0 8))))
 
-(defn- dicts
+(defn dicts
   "[forward reverse] for unmarshal and marshal: Janet's core by its own names
   first (as `make-image-dict' does), then what this build ships."
   []

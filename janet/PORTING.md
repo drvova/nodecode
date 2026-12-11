@@ -37,6 +37,7 @@ behaves differently or is not ported.
 | `session/checkpoint.lisp`, the turn tree of `session/lifecycle.lisp`, the gateway's navigation | `checkpoint.janet` | Turn tree, movable head, undo/redo/rewind, captures, the `/checkpoints` routes |
 | `organism/heap-image.lisp`, `image-save.lisp`, `images.lisp` | `freeze.janet`, `images.janet` | Snapshots: the organism's state frozen with `marshal` against a dictionary of the shipped program; see "Snapshots and warm images" |
 | `organism/launch.lisp` | `launch.janet` | `trial`, and the warm launch cache (`warm`, `warm-dump`) |
+| (none) | `lazy.janet` | Code the built image carries packed and unpacks on first use: the full-screen TUI; see "Launch cost" under Benchmarks |
 | `session/snapshot.lisp` | `snapshot.janet` | Shadow-git workspace store: capture, anchor, hash-guarded restore, diff documents |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
 | `gateway/sandbox.lisp` | `home-sandbox.janet` | The sandboxed home's mark (`<home>/sandbox/jailed.json`), the unjailed launches it refuses, `sandbox review` and `sandbox release` |
@@ -249,10 +250,13 @@ matters: `marshal` serializes any graph of values, closures and their
 captured vars included, against a *dictionary* that maps values which must
 not be copied to names. `freeze.janet` builds that dictionary once per build
 from the shipped program: `make-image-dict` (the core library), every
-binding of every `nodecode/` module (its value and its late-binding ref
-array), and the eval environment's shipped bindings and registry entries.
-In the built executable this runs at build time (`main.janet` seals at top
-level), so it ships inside the binary's own image.
+binding of every module under `nodecode/`, its subdirectories' included
+(its value and its late-binding ref array), the environments of the modules
+the cells' kit hands out (no other module environment is held at runtime,
+so naming one would only carry its private bindings and docstrings into
+every launch), and the eval environment's shipped bindings and registry
+entries. In the built executable this runs at build time (`main.janet`
+seals at top level), so it ships inside the binary's own image.
 
 What is frozen is the evolvable state: the registry's agent definitions
 whole (history, hooks, probation), the fields of shipped definitions an agent
@@ -316,9 +320,11 @@ other jobs):
 Measured in-process, a folder load costs about 0.3 ms per definition
 (5.5 ms at 0, 15 ms at 50, 61 ms at 200, 182 ms at 1000) while reading and
 thawing the image costs 0.5–10 ms over the same range. The price is in the
-binary: sealing the dictionary at build time adds about 150 KB to the
-executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
-(7.3 → 9.1 ms median), the time to load the larger image.
+binary: when it was added, sealing the dictionary at build time added about
+150 KB to the executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to
+`--version` (7.3 → 9.1 ms median), the time to load the larger image. The
+same dictionary lets the image carry the full-screen TUI packed (see
+"Launch cost" under Benchmarks).
 
 - **Channels.** The cells hub's channel kit, Telegram cell (Bot API long
   polling), Slack cell (Socket Mode over `websocket.janet`) and Discord
@@ -928,26 +934,47 @@ Upstream re-executes its organism from a warm heap image cached under
 with that image present (its normal state) and cold (the cache removed
 before the run).
 
-The three configurations alternate, three rounds each, `--runs 20`. Each
-cell is the median of the three rounds, with the range in brackets.
+The Janet column is three rounds of the port as built now (2026-12-11, with
+the full-screen TUI, snapshots, the shipped cells and the rest); the upstream
+columns are the earlier pass, three rounds of each configuration alternating.
+All rounds `--runs 20`. Each cell is the median of the three rounds, with the
+range in brackets.
 
 | Metric | Janet port | SBCL upstream, warm image | SBCL upstream, cold |
 |---|---|---|---|
-| Executable size (bytes) | 8,963,000 (8,963,000–8,963,000) | 96,613,672 (96,613,672–96,613,672) | 96,613,672 (96,613,672–96,613,672) |
-| `--version` cold start, median of 10 (ms) | 7.9 (7.3–9.0) | 24.0 (20.6–24.7) | 23.2 (21.5–23.7) |
-| Cold start to first rpc frame, organism boot included (ms) | 313 (310–314) | 405 (343–434) | 404 (337–421) |
-| Idle organism RSS (KiB) | 9,860 (9,728–9,948) | 60,252 (59,264–61,060) | 60,904 (59,460–61,144) |
-| Text turn, median of 20 (ms) | 15.8 (15.3–17.6) | 37.6 (32.8–40.0) | 36.3 (35.0–37.8) |
-| Text turn, p95 (ms) | 30.1 (26.9–31.9) | 56.5 (54.2–78.9) | 61.0 (45.8–61.7) |
-| Prompt to first streamed delta, median (ms) | 5.3 (5.0–5.7) | 23.7 (20.4–27.2) | 22.5 (20.1–22.6) |
-| Turn with one eval round trip, median (ms) | 29.9 (29.3–30.4) | 81.3 (71.9–97.0) | 74.9 (73.8–90.0) |
-| Concurrent throughput, 8 clients x 5 turns (turns/s) | 27.2 (27.1–27.5) | 18.5 (17.9–19.4) | 17.9 (16.4–18.7) |
-| Concurrent wall time (ms) | 1,470 (1,456–1,475) | 2,165 (2,064–2,240) | 2,229 (2,140–2,439) |
-| Peak organism RSS (KiB) | 18,256 (18,232–18,556) | 137,464 (137,148–142,552) | 137,364 (135,240–137,924) |
-| Full GC inside the organism (µs) | 9,243 (6,302–13,631) | 24,000 (20,000–24,000) | 24,000 (20,000–36,001) |
-| RSS after full GC (KiB) | 18,272 (18,248–18,400) | 83,492 (81,156–86,116) | 84,188 (83,800–84,316) |
+| Executable size (bytes) | 12,067,768 (12,067,768–12,067,768) | 96,613,672 (96,613,672–96,613,672) | 96,613,672 (96,613,672–96,613,672) |
+| `--version` cold start, median of 10 (ms) | 21.1 (20.7–22.2) | 24.0 (20.6–24.7) | 23.2 (21.5–23.7) |
+| Cold start to first rpc frame, organism boot included (ms) | 323 (322–323) | 405 (343–434) | 404 (337–421) |
+| Idle organism RSS (KiB) | 20,228 (20,000–20,528) | 60,252 (59,264–61,060) | 60,904 (59,460–61,144) |
+| Text turn, median of 20 (ms) | 21.5 (21.0–22.8) | 37.6 (32.8–40.0) | 36.3 (35.0–37.8) |
+| Text turn, p95 (ms) | 33.3 (32.9–33.4) | 56.5 (54.2–78.9) | 61.0 (45.8–61.7) |
+| Prompt to first streamed delta, median (ms) | 10.6 (8.1–11.4) | 23.7 (20.4–27.2) | 22.5 (20.1–22.6) |
+| Turn with one eval round trip, median (ms) | 38.1 (38.0–42.0) | 81.3 (71.9–97.0) | 74.9 (73.8–90.0) |
+| Concurrent throughput, 8 clients x 5 turns (turns/s) | 25.9 (25.8–26.0) | 18.5 (17.9–19.4) | 17.9 (16.4–18.7) |
+| Concurrent wall time (ms) | 1,542 (1,539–1,549) | 2,165 (2,064–2,240) | 2,229 (2,140–2,439) |
+| Peak organism RSS (KiB) | 41,420 (41,420–41,948) | 137,464 (137,148–142,552) | 137,364 (135,240–137,924) |
+| Full GC inside the organism (µs) | 5,536 (5,495–5,725) | 24,000 (20,000–24,000) | 24,000 (20,000–36,001) |
+| RSS after full GC (KiB) | 37,448 (36,948–37,856) | 83,492 (81,156–86,116) | 84,188 (83,800–84,316) |
 
 Notes on these results:
+- Upstream was checked again on 2026-12-11, one round with its warm image
+  present, on the same idle machine right after the Janet rounds. Most
+  numbers match the table within its ranges: text turn 28.4 ms (p95 43.7),
+  first delta 19.1 ms, eval turn 70.8 ms, 21.0 turns/s, full GC 20 ms.
+  These differ materially:
+  - `--version` 17.7 ms;
+  - idle organism RSS 18,240 KiB (a second run read 17,968);
+  - peak RSS 106,492 KiB (the second run 134,604);
+  - RSS after GC 73,100 KiB;
+  - first rpc frame 1,524 ms (the second run 358).
+- The workspace capture costs the Janet turn about 5 ms. Since turn
+  checkpoints landed, every turn captures the workspace (the bench runs in
+  `janet/`, a git checkout) as upstream does: one `git add -A --dry-run`
+  walk per boundary, and an eval turn brackets its tool call with two more.
+  With `workspace.captures` off, the same build measured a text turn of
+  15.9 ms, p95 30.6 ms, first delta 5.5 ms, eval turn 32.3 ms and
+  27.1 turns/s: the 8,963,000-byte build's numbers (15.8, 30.1, 5.3, 29.9,
+  27.2), which had no captures.
 - The upstream rounds were re-run after the Janet rounds, because the
   first pass measured upstream's `setsid` wrapper instead of its organism.
   Same machine and session; the three upstream configurations alternate.
@@ -961,7 +988,6 @@ Notes on these results:
 - The Janet port's turn latency depends on flushing each small frame
   (`net/flush`). Without it, frames waited on delayed ACKs: the text turn
   took 66 ms and the first delta 61 ms.
-
 
 How each number is taken:
 - **Cold start**: `--version` ten times. The first rpc frame times a fresh
@@ -983,4 +1009,96 @@ Reproduce with:
 
     janet bench/bench.janet --name janet --bin build/nodecode --runs 20
     janet bench/bench.janet --name lisp --bin PATH/TO/nodecode --lang lisp --runs 20
+
+### Launch cost and memory
+
+Between the 8,963,000-byte build (70d0e74) and 25116ae, as subsystems
+landed, the port had grown slower and larger. Measured with this bench, three
+rounds:
+- `--version`: 7.9 → 29.5 ms.
+- Idle organism RSS: 9.9 → 25 MB.
+- Peak RSS: 18 → 145 MB; RSS after a full GC: 18 → 142 MB.
+- Full GC: 9 → 140 ms.
+- Text turn: p95 30 → 360 ms (median 20 ms).
+
+The causes, each fix's effect (single runs unless marked), and what is
+left:
+
+1. **The models.dev catalog, decoded whole and kept.** The first turn's
+   price (`turn.janet`) and the loop guard's family read
+   `~/.cache/nodecode/models.dev/api.json`. That is 6.9 MB, some 10,000
+   models across 330 providers. It was decoded in full by the pure-Janet
+   JSON reader (2.2 s on the first turn) and kept memoized: about 90 MB of
+   tables that lived for good and that every collection walked.
+   - The fix: `catalog.janet` now reads the file through one compiled PEG.
+     The PEG checks the whole document is well-formed JSON, passes over
+     everything else, and captures only the provider ids and, for the
+     model ids asked, the raw text of the `family` and `cost` members,
+     which are then decoded alone. What it finds is kept per id until the
+     file changes. Past eight ids, one read answers them all (a usage
+     report across many models).
+   - The first lookup takes about 150 ms and the RSS barely moves (7.8 →
+     8.1 MB in a bare process). Answers are the same as decoding the
+     whole document: checked on 1,705 of its ids, and in
+     `test/test-footprint.janet`.
+   - Bench after this fix alone: peak RSS 145 → 49 MB, RSS after GC 142 →
+     45 MB, full GC 149 → 15 ms, p95 363 → 60 ms. The p95 spikes were
+     collections over that heap.
+2. **The shipped cells' files in the image.** `cells/shipped` held every
+   shipped cell's files as text: 2.73 MB, the web page's assets among
+   them. Every launch copied them into memory and every process kept
+   them.
+   - The fix: the build deflates each cell's files into one pack
+     (`image/zlib.janet`); only the manifests stay as text, and installing
+     a cell inflates its pack (the web cell's in 0.18 s).
+   - Executable 13,878,200 → 12,223,416 bytes; `--version` 29.4 → 27.7 ms
+     (median of 40); idle RSS 25.5 → 21.6 MB.
+3. **The full-screen TUI in every process.** The TUI is 38 modules
+   (`tui/*`, the `term/` painter and its width tables, the theme catalog),
+   about 0.6 MB of the image, and only a client's shell runs it.
+   - The fix: `lazy.janet` packs it at build time. The image carries the
+     TUI marshalled through the snapshot dictionary, so the packed code
+     refers to the eager modules' values by name, and main unpacks it
+     when a shell opens. The slash catalog, an evolvable definition, stays
+     eager.
+   - The build refuses a pack whose loading changed eager state, or that
+     would copy an eager object the dictionary does not name. For that,
+     the dictionary now names the modules in `nodecode/`'s subdirectories
+     too.
+   - `--version` 27.7 → 25.1 ms (median of 40); idle RSS 21.6 → 21.1 MB.
+4. **The snapshot dictionary carried every module's environment.** It
+   named each module's environment table: every private binding, every
+   docstring and source map. Most of these the image held only because
+   of the dictionary.
+   - The fix: only environments the cells' kit hands out are named. No
+     other is held at runtime, so evolved state can never refer to one.
+     Every binding's value and ref is still named.
+   - Image 3,708,000 → 3,423,000 bytes; `--version` 25.1 → 20.5 ms
+     (median of 40); idle RSS 21.1 → 19.9 MB.
+
+Together, with the bench's three rounds above: `--version` 29.5 → 21.1 ms,
+idle RSS 25 → 20 MB, peak 145 → 41 MB, RSS after GC 142 → 37 MB, full GC
+140 → 5.5 ms, p95 360 → 33 ms, 18–21 → 25.9 turns/s.
+
+What remains, and why:
+- **Startup is unmarshalling the eager code.**
+  - The image is 3.4 MB, against 0.35 MB at 70d0e74. About 1.7 MB of it is
+    code the organism runs: the gateway and its HTTP API, cells, turns,
+    checkpoints, snapshots, usage, import, the image decoders. Executing
+    `--version` is 80 M instructions (was 113 M): 72% unmarshalling, 17%
+    freeing the heap at exit (Janet's `os/exit` always runs
+    `janet_deinit`), 8% the one collection that follows.
+  - The packs (the TUI, 0.6 MB; the cells, 1.06 MB) are strings, cheap to
+    copy.
+- **Idle RSS is the image twice.** Its bytes are mapped from the executable
+  and touched as they are read; the heap holds what they unmarshal to.
+- **The rest of the peak is per-session state.** The peak's distance from
+  idle (21 MB against 8 MB at 70d0e74) comes from sessions holding more
+  state than they did: the turn tree, the capture index, the cache warmer
+  with its last request, the usage journal. Rounds of 8 new sessions grow
+  the organism by 2.2 MB each, against 1.0 MB at 70d0e74. Turns themselves
+  leave nothing behind: in-process, 60 turns after the first five grew RSS
+  by 0 KiB (`test/test-footprint.janet` allows 8 MiB).
+- **The turn's extra milliseconds are the workspace capture** (see the
+  notes above).
 

@@ -5,6 +5,13 @@
 (import ./sys)
 
 (def windows? (= :windows (os/which)))
+
+(defn building?
+  "Whether this code is being loaded to build the executable (jpm sets
+  :build-dir in the root environment while it does), not run from source.
+  What only the built image needs packed for it is packed then."
+  []
+  (truthy? (dyn :build-dir)))
 (def sep (if windows? "\\" "/"))
 
 # ------------------------------------------------------------------ strings

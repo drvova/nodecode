@@ -30,7 +30,7 @@
 (import ./mcp)
 (import ./acp)
 (import ./shell)
-(import ./tui/app :as tui)
+(import ./tui/slash)
 (import ./term/terminal)
 (import ./sys)
 (import ./http)
@@ -38,14 +38,22 @@
 (import ./freeze)
 (import ./launch)
 (import ./images)
-
-# Seal the shipped organism into the snapshot dictionary now: in the built
-# executable this runs at build time, so the dictionary ships in the image.
-(freeze/seal-shipped!)
 (import ./account)
 (import ./update)
 (import ./usage)
 (import ./import/takeover :as import-takeover)
+(import ./lazy)
+
+# Seal the shipped organism into the snapshot dictionary now: in the built
+# executable this runs at build time, so the dictionary ships in the image.
+(freeze/seal-shipped!)
+
+# The full-screen TUI is a client's alone: the built image carries it packed
+# (lazy.janet), unpacked when a shell opens, so no other command -- and no
+# organism -- loads it.  Its slash catalog is an evolvable definition, so it
+# loads eagerly above.
+(def- tui (lazy/pack "./tui/app" ['run]))
+(defn- tui-run [& args] ((lazy/resolve tui 'run) ;args))
 
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
@@ -661,7 +669,7 @@ Options:
   (def code
     (case cmd
       nil (if (full-screen?)
-            (tui/run (store-of o) :first-prompt (o :prompt) :continue (o :continue))
+            (tui-run (store-of o) :first-prompt (o :prompt) :continue (o :continue))
             (shell/main (store-of o) :first-prompt (o :prompt) :continue (o :continue)))
       # The shell with the setup walk on its first frame: the full-screen
       # shell only, as upstream's verb that says TERMINAL.
@@ -669,13 +677,13 @@ Options:
                 (unless (full-screen?)
                   (eprint "nodecode setup needs a terminal (no controlling tty); run it in one.")
                   (os/exit 2))
-                (tui/run (store-of o) :setup true))
+                (tui-run (store-of o) :setup true))
       "resume" (do (when (o :ephemeral) (refuse 2 "--ephemeral cannot resume: a fresh store has no session; resume one with --store PATH"))
                  (when (and (o :continue) (not (empty? (o :rest)))) (refuse 2 "a launch opens one session: nodecode resume [SESSION-ID], or nodecode -c"))
                  (when (and (o :prompt) (empty? (o :rest)))
                    (refuse 2 "a bare resume opens the picker, and a first prompt needs its session: nodecode resume SESSION-ID -- PROMPT, or nodecode -c -- PROMPT"))
                  (if (full-screen?)
-                   (tui/run (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))
+                   (tui-run (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))
                    (shell/main (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))))
       "serve" (do (when (o :ephemeral) (refuse 2 "--ephemeral is a shell's flag: a headless owner names its store with --store PATH"))
                 (serve (store-of o)))

@@ -30,7 +30,7 @@
                       "nodecode" "models.dev" "api.json")))
 
 (def- max-bytes (* 8 1024 1024))
-(var- memo nil)   # [path mtime size root index]
+(var- memo nil)   # [path mtime size rows-by-id every-id-read], rows-by-id false when unparseable
 
 (def ttl-seconds "How old the cache may grow before a read refetches it." 3600)
 (def retry-seconds "How long a started fetch holds off the next." 300)
@@ -96,49 +96,124 @@
              (or (nil? started) (>= (- now started) retry-seconds)))
     (refresh)))
 
-(defn- index-of-root
-  "Per model id, every (provider-id entry) row carrying it, provider-id order."
-  [root]
-  (def index @{})
-  (each pid (sort (keys root))
-    (def models (get-in root [pid "models"]))
-    (when (dictionary? models)
-      (eachp [id entry] models
-        (when (dictionary? entry)
-          (unless (index id) (put index id @[]))
-          (array/push (index id) [pid entry])))))
-  index)
+# The catalog runs to megabytes (some 10,000 models across 330 providers),
+# and its readers ask two facts of one model at a time: its family and its
+# cost.  Decoded whole, the document is a hundred megabytes of tables, built
+# in seconds of interpreted parsing on the first turn and walked by every
+# collection after.  So a compiled PEG reads it instead, per model id asked:
+# it checks the whole document is well-formed JSON, passes over everything
+# else, and captures each provider's id and, for the rows carrying the id,
+# the raw text of those two members, which are then decoded alone.  What a
+# read found is kept per id until the file changes.
+(def- facts
+  "The members of a catalog row its readers ask."
+  ["family" "cost"])
 
-(defn catalog-index
-  "The parsed catalog's per-model-id row index, memoized on the file's
-  identity; nil when the cache is absent, oversized or unparseable."
-  []
+(defn- json-string [raw]
+  (if (string/find "\\" raw) (json/decode raw) (string/slice raw 1 -2)))
+
+(defn- rows-peg
+  "The grammar capturing, per provider, its id and the rows whose model id
+  WANTED? accepts: [pid [[id [name raw-value ...]] ...]] ..."
+  [wanted?]
+  (peg/compile
+    ~{:ws (any (set " \t\r\n"))
+      :string (* "\"" (any (+ (some (if-not (set "\"\\") 1)) (* "\\" 1))) "\"")
+      :number (* (? "-") (+ "0" (* (range "19") (any (range "09"))))
+                 (? (* "." (some (range "09")))) (? (* (set "eE") (? (set "+-")) (some (range "09")))))
+      :member (* :ws :string :ws ":" :value)
+      :object (* "{" :ws (? (* :member (any (* "," :member)))) "}")
+      :array (* "[" :ws (? (* :value (any (* "," :value)))) "]")
+      :value (* :ws (+ :object :array :string :number "true" "false" "null") :ws)
+      # A row: the raw text of the members its readers ask, others passed over.
+      :fact (+ (* :ws (<- (+ ,;(map |(string "\"" $ "\"") facts))) :ws ":" (<- :value)) :member)
+      :row-object (group (* "{" :ws (? (* :fact (any (* "," :fact)))) "}"))
+      :id (cmt (<- :string) ,(fn [raw] (let [id (json-string raw)] (when (wanted? id) id))))
+      :row (+ (group (* :ws :id :ws ":" :ws :row-object :ws)) :member)
+      :models (* "{" :ws (? (* :row (any (* "," :row)))) "}")
+      :pfield (+ (* :ws "\"models\"" :ws ":" :ws (group :models) :ws) :member)
+      :provider (* "{" :ws (? (* :pfield (any (* "," :pfield)))) "}")
+      :pmember (+ (group (* :ws (<- :string) :ws ":" :ws :provider :ws)) :member)
+      :main (* :ws "{" :ws (? (* :pmember (any (* "," :pmember)))) "}" :ws -1)}))
+
+(defn- read-rows
+  "Per model id in IDS (every id when IDS is :all), every (provider-id entry)
+  row carrying it in TEXT, provider-id order; ENTRY holds the members of the
+  row its readers ask (`facts`).  nil when TEXT is not one well-formed JSON
+  object."
+  [text ids]
+  (def wanted? (if (= ids :all) (fn [_] true) |(index-of $ ids)))
+  (when-let [providers (peg/match (rows-peg wanted?) text)]
+    # A provider or a row named twice is its last object, as a decoded
+    # table keeps it.  Rows share a value whose text repeats (most prices
+    # do): read-only facts.
+    (def seen @{})
+    (defn value [raw] (or (seen raw) (let [x (json/decode raw)] (put seen raw x) x)))
+    (def by-pid @{})
+    (each [pid & groups] providers
+      (def models (last groups))
+      (put by-pid (json-string pid)
+           (when models
+             (def t @{})
+             (each [id members] models
+               (def e @{})
+               (each [k v] (partition 2 members)
+                 (def x (value v))
+                 (unless (nil? x) (put e (json-string k) x)))
+               (put t id e))
+             t)))
+    (def out (if (= ids :all) @{} (tabseq [id :in ids] id @[])))
+    (each pid (sort (keys by-pid))
+      (eachp [id entry] (or (by-pid pid) {})
+        (unless (out id) (put out id @[]))
+        (array/push (out id) [pid entry])))
+    out))
+
+(def- few-ids
+  "How many model ids are read one at a time before a miss reads them all:
+  a turn asks one or two, a usage report across many models every one."
+  8)
+
+(defn- catalog-rows
+  "Every [provider-id entry] carrying exactly model ID (empty when none
+  does), memoized on the file's identity; nil when the cache is absent,
+  oversized or unparseable.  ALSO is read along with ID on a miss."
+  [id &opt also]
   (def p (catalog-path))
   (def st (os/stat p))
   (maybe-refresh (when st (st :modified)))
+  (unless (and memo st (= p (memo 0)) (= (st :modified) (memo 1)) (= (st :size) (memo 2)))
+    (set memo nil))
   (cond
     (or (nil? st) (not= :file (st :mode)) (> (st :size) max-bytes)) (do (set memo nil) nil)
-    (and memo (= p (memo 0)) (= (st :modified) (memo 1)) (= (st :size) (memo 2))) (memo 4)
-    (let [root (try (json/decode (slurp p)) ([_] nil))]
-      (if (dictionary? root)
-        (let [index (index-of-root root)]
-          (set memo [p (st :modified) (st :size) root index])
-          index)
-        (do (set memo nil) nil)))))
+    (and memo (= false (memo 3))) nil
+    (and memo (get (memo 3) id)) (get (memo 3) id)
+    (and memo (memo 4)) @[]
+    (let [all (and memo (>= (length (memo 3)) few-ids))
+          found (try (read-rows (slurp p) (if all :all (distinct (filter identity [id also])))) ([_] nil))]
+      (cond
+        (nil? found) (do (set memo [p (st :modified) (st :size) false false]) nil)
+        all (do (set memo [p (st :modified) (st :size) found true]) (get found id @[]))
+        (do (unless memo (set memo [p (st :modified) (st :size) @{} false]))
+          (merge-into (memo 3) found)
+          (found id))))))
 
 (defn rows
   "Every [provider-id entry] carrying MODEL-ID, in provider-id order: the
   exact id first, then the id after a reseller prefix (\"kr/claude-x\")."
   [model-id]
-  (def index (catalog-index))
   (def id (or model-id ""))
-  (when index
-    (or (index id)
-        (when-let [slash (string/find "/" id)]
-          (when (< (inc slash) (length id)) (index (string/slice id (inc slash))))))))
+  (def bare (when-let [slash (string/find "/" id)]
+              (when (< (inc slash) (length id)) (string/slice id (inc slash)))))
+  (def exact (catalog-rows id bare))
+  (cond
+    (nil? exact) nil
+    (not (empty? exact)) exact
+    bare (let [r (catalog-rows bare)] (when (and r (not (empty? r))) r))))
 
 (defn entry
-  "The catalog row for MODEL-ID: PROVIDER's own, else the first in id order."
+  "The catalog row for MODEL-ID: PROVIDER's own, else the first in id order.
+  A row holds the members its readers ask: \"family\" and \"cost\"."
   [model-id &opt provider]
   (def rs (rows model-id))
   (when rs
