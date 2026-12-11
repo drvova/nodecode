@@ -427,6 +427,91 @@
         (post-voice-reply host (lane :target) text reply-to))
       [text delivered])))
 
+# ------------------------------------------------------------ the asks a stop leaves waiting
+# Ported from rooms/nodecode-channel-kit (host.lisp: save-queued-asks,
+# take-back-queued, take-back-ask, ask-handoff, handoff-ask). An ask
+# waiting on the line when the host stops -- or dies -- waits again when it
+# is back, on the line (card) it had, and runs as slots free; one that
+# waited past queued-horizon is dropped, its line saying so, so a restart
+# never resurrects yesterday's backlog.
+
+(def queued-key "The state key a host keeps its waiting asks under (save-queued-asks)." "queued-asks")
+
+(def queued-horizon
+  "Seconds an ask may have waited, a downtime included, and still run when
+  its host is back."
+  1800)
+
+(def held-detail
+  "What a queued line says while its host is down: the ask waits on."
+  "the bot stopped before this ran; it runs when the bot is back")
+
+(def stale-detail
+  "What a queued line says when the next start finds it past queued-horizon."
+  "the bot was down too long for this to run: ask again")
+
+(defn- keyword-json
+  "A table of keyword keys as JSON members: nil for none."
+  [t]
+  (when (dictionary? t)
+    (tabseq [[k v] :pairs t :when (not (function? v))] (string k) v)))
+
+(defn- json-keyword
+  "JSON members back as a table of keyword keys."
+  [t]
+  (when (dictionary? t) (tabseq [[k v] :pairs t] (keyword k) v)))
+
+(defn- plain-attachment
+  "An attachment entry as the store can keep it: the adapter's table, the
+  fetch it carries left behind (a url to fetch at admission stays)."
+  [a]
+  (tabseq [[k v] :pairs a :when (not (function? v))] k v))
+
+(defn ask-handoff
+  "What the next start needs of the waiting ASK, whose line is the message
+  STATUS-ID, as a JSON object (handoff-ask reads it back)."
+  [ask status-id]
+  (def out @{"room" (ask :room) "lane" (ask :lane) "target" (keyword-json (ask :target))
+             "contract" (or (ask :contract) "") "prompt" (or (ask :prompt) "") "said" (or (ask :said) "")
+             "attachments" (seq [[at files] :in (or (ask :attachments) [])]
+                             @{"at" at "files" (map plain-attachment files)})})
+  (each [key field] [["owner" :owner-id] ["message" :message-id] ["where" :where] ["agent" :agent]
+                     ["soul" :soul] ["queued" :queued-since]]
+    (when (ask field) (put out key (ask field))))
+  (when (ask :continue) (put out "continue" true))
+  (when (ask :voice) (put out "voice" (string (ask :voice))))
+  (when (ask :origin) (put out "origin" (keyword-json (ask :origin))))
+  (when status-id (put out "status" status-id))
+  out)
+
+(defn handoff-ask
+  "The waiting ask ENTRY, an ask-handoff, describes, the time it first
+  waited back beside it (:queued-since)."
+  [entry]
+  (defn text [key] (let [v (entry key)] (when (and (string? v) (not (empty? v))) v)))
+  @{:room (text "room") :lane (text "lane") :owner-id (text "owner") :message-id (text "message")
+    :target (or (json-keyword (entry "target")) @{}) :contract (or (text "contract") "")
+    :prompt (or (text "prompt") "") :continue (= true (entry "continue"))
+    :attachments (seq [anchor :in (or (entry "attachments") [])] [(anchor "at") (or (anchor "files") @[])])
+    :where (text "where") :agent (text "agent") :soul (text "soul") :said (or (text "said") "")
+    :voice (when-let [v (text "voice")] (keyword v))
+    :origin (json-keyword (entry "origin"))
+    :queued-since (let [q (entry "queued")] (when (number? q) q))})
+
+(defn save-queued-asks
+  "Write HOST's waiting asks down, oldest first, each with the line it
+  shows: what the next start runs (take-back-queued). Called at every
+  change of the queue and at the stop, so a crash keeps them waiting as a
+  stop does."
+  [host]
+  (try
+    (let [entries (seq [ask :in (get-in host [:book :pending])
+                        :let [lane (find-lane host (ask :lane))]]
+                    (ask-handoff ask (and lane (lane :digest) ((lane :digest) :status-id))))]
+      (store/state-put (organism/store) (handoff-session host) queued-key
+                       (unless (empty? entries) (json/encode entries))))
+    ([e] (tasks/log (host :id) ": the waiting asks were not written down: " e))))
+
 (defn promote-next
   "Release OWNER-ID's slot and admit whoever the line lets through."
   [host owner-id]
@@ -434,7 +519,9 @@
   (each [i ask] (pairs pending)
     (when-let [lane (find-lane host (ask :lane))]
       (when-let [d (lane :digest)] (when (= :queued (d :phase)) (digest-note-queued d i)))))
-  (when next ((host :admit) next)))
+  (when next ((host :admit) next))
+  # The queue moved: what a stop or a crash would leave waiting.
+  (when (or next (not (empty? pending))) (save-queued-asks host)))
 
 (defn finish-turn
   "Worker: one turn's terminal delivery, then its reactions, the room
@@ -759,12 +846,70 @@
   (if admitted
     (admit-ask host ask)
     (let [lane (intern-ask-lane host ask)
-          d (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id))]
+          # A line already waiting -- the card an ask taken back across a
+          # restart had -- is the one noted.
+          d (or (and (lane :digest) (= :queued ((lane :digest) :phase)) (lane :digest))
+                (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id)))]
+      (unless (ask :queued-since) (put ask :queued-since (os/time)))
       (put d :ask-id (ask :message-id))
       (put lane :digest d)
       (digest-note-queued d position)
       (bind-addresses host lane (ask :target) (if (ask :message-id) [(ask :message-id)] []))
+      (save-queued-asks host)
       lane)))
+
+(defn take-back-ask
+  "One waiting ask from take-back-queued's ENTRY, at NOW (Unix seconds):
+  back at the gate on the line it had, or, stale, that line saying so.
+  Whether it waits again."
+  [host entry now]
+  (def ask (handoff-ask entry))
+  (def status-id (let [v (entry "status")] (when (string? v) v)))
+  (def fresh (<= (- now (or (ask :queued-since) now)) queued-horizon))
+  (def lane (intern-ask-lane host ask))
+  # The line is the queued digest the gate notes, so the card the stop left
+  # is the one edited, and admission keeps it.
+  (when status-id (bind-addresses host lane (ask :target) [status-id]))
+  (def d (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id)))
+  (put d :status-id status-id)
+  (put d :ask-id (ask :message-id))
+  (put lane :digest d)
+  (if fresh
+    (do (digest-note-queued d 0) (gate-ask host ask) true)
+    (do (digest-note-terminal d :cancelled stale-detail (util/now-ms))
+      (enqueue host (lane :session-id) (fn [] (flush-card host lane)))
+      false)))
+
+(defn take-back-queued
+  "Starting: the asks a stop or a crash left waiting (save-queued-asks) wait
+  again, oldest first, each on the line it had, and run as slots free; one
+  that waited past queued-horizon is dropped, its line saying so. How many
+  wait again."
+  [host]
+  (def session (handoff-session host))
+  (def json-text (try (store/state-get (organism/store) session queued-key) ([_] nil)))
+  (if (not (string? json-text))
+    0
+    (do
+      (store/state-put (organism/store) session queued-key nil)
+      (def now (os/time))
+      (var n 0)
+      (each entry (or (try (json/decode json-text) ([_] nil)) [])
+        (try (when (take-back-ask host entry now) (++ n))
+          ([e] (tasks/log (host :id) ": an ask a stop left waiting was not taken back: " e))))
+      n)))
+
+(defn hold-queued-lines
+  "Stopping: every line still waiting says the bot stopped before it ran,
+  and the asks are written down as they stand (save-queued-asks)."
+  [host]
+  (def now (util/now-ms))
+  (eachp [sid lane] (host :lanes)
+    (def d (lane :digest))
+    (when (and d (= :queued (d :phase)))
+      (digest-note-terminal d :paused held-detail now)
+      (try (flush-card host lane) ([e] (tasks/log (host :id) ": the held line of " sid " was not settled: " e)))))
+  (save-queued-asks host))
 
 (defn continue-lane
   "LANE's next turn from ASK: a steer of the running turn, or a new turn
@@ -1266,10 +1411,15 @@
   (put host :unhook [unlisten unlive unhome])
   (put hosts id host)
   (note-paired id (paired id))
+  # The asks a stop left waiting wait again.
+  (try (take-back-queued host)
+    ([e] (tasks/log id ": the asks a stop left waiting were not taken back: " e)))
   host)
 
 (defn stop-host [host]
   (put host :running false)
+  # The line as it stands, each waiting ask with its card settled.
+  (try (hold-queued-lines host) ([e] (tasks/log (host :id) ": the waiting asks were not handed on: " e)))
   (when (= host (hosts (host :id))) (put hosts (host :id) nil))
   (each u (or (host :unhook) []) (try (u) ([_] nil)))
   (each ch (host :workers) (try (ev/give ch :stop) ([_] nil)))

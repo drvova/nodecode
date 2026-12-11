@@ -53,6 +53,7 @@
       (if (and d (= :queued (d :phase)))
         (let [book (host :book)]
           (put book :pending (filter |(not= session-id ($ :lane)) (book :pending)))
+          (save-queued-asks host)
           (digest-note-terminal d :cancelled who (util/now-ms))
           (enqueue host session-id (fn [] (flush-card host lane))))
         (tasks/log (host :id) ": stop press found no active turn on " session-id)))
@@ -75,6 +76,7 @@
   (def refusal (try (do (config/set-in! key limit) nil) ([e] (refusal-text e))))
   (def admitted (claim-waiting (host :book) limit))
   (each ask admitted (admit-ask host ask))
+  (unless (empty? admitted) (save-queued-asks host))
   (eachp [i ask] (get-in host [:book :pending])
     (when-let [lane (find-lane host (ask :lane))]
       (when-let [d (lane :digest)] (when (= :queued (d :phase)) (digest-note-queued d i)))))

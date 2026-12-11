@@ -5,7 +5,8 @@
 # and routes with /agent, a command's dialog drawn as a card with a row
 # that asks for its text by force reply, answer_words cutting a long answer
 # down with the whole one riding as a file, and the waiting mark
-# (channel_answer_waits) written beside the answer's messages.
+# (channel_answer_waits) written beside the answer's messages; the asks a
+# stop leaves waiting, written down and taken back.
 #
 # SPDX-License-Identifier: MIT
 
@@ -227,9 +228,9 @@
   (array/push (provider :script) {:text "This answer goes on and on, far past the five words the room allows."})
   (deliver (message 50 "long one?"))
   (check (wait-until |(not (empty? (channel-mock/calls tg "/sendDocument"))) 15) "the whole answer rides as a file")
-  (def doc (last (channel-mock/calls tg "/sendDocument")))
-  (check (string/find "Short: it works." (string (channel-mock/part doc "caption") (md-of doc) (json/encode (or (doc :json) {}))
-                                                 (string/format "%j" (doc :parts))))
+  (def sent-doc (last (channel-mock/calls tg "/sendDocument")))
+  (check (string/find "Short: it works." (string (channel-mock/part sent-doc "caption") (md-of sent-doc) (json/encode (or (sent-doc :json) {}))
+                                                 (string/format "%j" (sent-doc :parts))))
          "the shortened answer posts with it")
   (check (string/find "far past the five words"
                       (get (channel-mock/part (last (channel-mock/calls tg "/sendDocument")) "document") :content ""))
@@ -245,6 +246,44 @@
   (def id (string next-id))
   (check (wait-until |(= "Ship it?" ((k 'answer-waiting) host "42" id)) 5) "the answer's message waits on its question")
   (check (nil? ((k 'answer-waiting) host "42" "1")) "another message waits on nobody"))
+
+(deftest "the asks a stop leaves waiting wait again when the host is back"
+  (def [host] ((k 'room-host) room))
+  (def was (host :max-concurrent-turns))
+  # No slot free: the ask waits on the line, written down as it waits.
+  (put host :max-concurrent-turns 0)
+  (deliver (message 70 "summarize the logs"))
+  (check (wait-until |(store/state-get (organism/store) "channel-telegram" "queued-asks") 10) "the waiting ask is written down")
+  (def kept (json/decode (store/state-get (organism/store) "channel-telegram" "queued-asks")))
+  (check (= 1 (length kept)))
+  (check (string/find "summarize the logs" (get-in kept [0 "prompt"])) "with its prompt")
+  (check (= "70" (get-in kept [0 "message"])) "and the message it answers")
+  (defn card-saying [words] (find |(string/find words (get-in $ [:json "rich_message" "html"] "")) (posts)))
+  (check (wait-until |(card-saying "Queued") 10) "its line is posted")
+  # The stop: the line says the ask waits on, and it stays written down
+  # with the line it shows.
+  ((k 'hold-queued-lines) host)
+  (def line (get-in (json/decode (store/state-get (organism/store) "channel-telegram" "queued-asks")) [0 "status"]))
+  (check line "the line it shows is written down")
+  (check (find |(and (= line (string (get-in $ [:json "message_id"]))) (string/find "the bot stopped before this ran" (get-in $ [:json "rich_message" "html"] "")))
+               (channel-mock/calls tg "/editMessageText"))
+         "the waiting line says the bot stopped before it ran")
+  (check (store/state-get (organism/store) "channel-telegram" "queued-asks") "still written down")
+  # Back: a stale ask beside it is dropped, its line saying so.
+  (def entries (json/decode (store/state-get (organism/store) "channel-telegram" "queued-asks")))
+  (array/push entries (merge (entries 0) @{"lane" "telegram-42-m71" "message" "71" "status" "9071" "prompt" "old one"
+                                           "queued" (- (os/time) 3600)}))
+  (store/state-put (organism/store) "channel-telegram" "queued-asks" (json/encode entries))
+  (put-in host [:book :pending] @[])
+  (eachp [sid lane] (host :lanes) (when (string/has-suffix? "-m70" sid) (put (host :lanes) sid nil)))
+  (put host :max-concurrent-turns was)
+  (array/push (provider :script) {:text "The logs say all is well."})
+  (check (= 1 ((k 'take-back-queued) host)) "one waits again")
+  (check (nil? (store/state-get (organism/store) "channel-telegram" "queued-asks")) "taken off the record")
+  (check (wait-until |(said "The logs say all is well.") 15) "the fresh one runs")
+  (check (find |(and (= 9071 (get-in $ [:json "message_id"])) (string/find "the bot was down too long for this to run: ask again" (get-in $ [:json "rich_message" "html"] "")))
+               (channel-mock/calls tg "/editMessageText"))
+         "the stale one's line says to ask again"))
 
 ((provider :close))
 ((tg :close))
