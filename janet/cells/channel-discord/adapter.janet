@@ -25,6 +25,12 @@
 
 (var discord-adapter "The live Discord adapter, or nil when the lane is stopped." nil)
 
+(var discord-voice
+  "Voice's hooks into the lane, set by voicelap.janet: :dispatch, (fn
+  [adapter payload]) true for a dispatch voice consumed, and :start, (fn
+  [section]) the thunk that undoes it."
+  nil)
+
 (def event-silence-ms
   "How long a connection may deliver no event before it is resumed: one
   that acknowledges every beat and delivers nothing for hours is one
@@ -205,16 +211,9 @@
     ((get-in adapter [:host :enqueue]) nil (fn [] (note-took-part room false)))
     thread))
 
-(defn discord-handle-dispatch
-  "Every gateway dispatch PAYLOAD the intents deliver, on the lap:
-  MESSAGE_CREATE routes to the room, a MESSAGE_UPDATE whose typed edit
-  involves the bot routes as the ask it just became, a slash
-  INTERACTION_CREATE as the command its name spells; everything else
-  falls through, after the thread set, the topics and the bot's roles
-  have read it. Returns the candidate handed on, or what it did."
-  [adapter payload]
-  (def host (adapter :host))
-  (def bot (adapter :bot-user-id))
+(defn- discord-route-dispatch
+  "PAYLOAD routed to the room once voice has passed it by."
+  [adapter host bot payload]
   (note-channel-dispatches payload)
   (note-self-dispatches payload bot)
   (when-let [restated (route-discord-thread-restatement payload :bot-user-id bot)]
@@ -233,6 +232,21 @@
         (when-let [reaction (route-discord-reaction payload :bot-user-id bot)]
           (reaction-noticed host reaction)
           reaction)))))
+
+(defn discord-handle-dispatch
+  "Every gateway dispatch PAYLOAD the intents deliver, on the lap:
+  MESSAGE_CREATE routes to the room, a MESSAGE_UPDATE whose typed edit
+  involves the bot routes as the ask it just became, a slash
+  INTERACTION_CREATE as the command its name spells; everything else
+  falls through, after the thread set, the topics and the bot's roles
+  have read it. Voice reads its dispatches first (route-voice-dispatch).
+  Returns the candidate handed on, or what it did."
+  [adapter payload]
+  (def host (adapter :host))
+  (def bot (adapter :bot-user-id))
+  (if (and discord-voice ((discord-voice :dispatch) adapter payload))
+    :voice
+    (discord-route-dispatch adapter host bot payload)))
 
 # ------------------------------------------------------------ catching up
 # A resume replays what a short drop missed; a new process -- a restart, a
@@ -430,6 +444,10 @@
                             ([e] (tasks/log "discord dispatch handling raised: " (refusal-text e)))))))
           (forever
             (when (stop?) (return :lap :stop))
+            # What another fiber has the gateway told (voice's op 4) goes
+            # out here, on the socket's one writer.
+            (while (pos? (ev/count (adapter :outbound)))
+              (perform session [[:send (ev/take (adapter :outbound))]]))
             (when-let [interval (adapter :heartbeat-interval-ms)]
               (when-let [[next action] (heartbeat-tick session (- (unix-ms) (adapter :last-heartbeat-ms)) interval)]
                 (when (= :send (action 0)) (put adapter :last-heartbeat-ms (unix-ms)))
@@ -555,10 +573,12 @@
                  :gw-session (initial-gateway-session) :resume-requested false
                  :heartbeat-interval-ms nil :last-heartbeat-ms 0 :application-id nil
                  :catch-up-minutes (config-integer section "catch_up_minutes" 60 :min 0)
-                 :heard-until-ms nil :heard-saved-ms 0})
+                 :heard-until-ms nil :heard-saved-ms 0 :outbound (ev/chan 64)})
   (var stop-board nil)
   (run-host host "ws" (fn [stop?] (discord-ws-lap adapter stop?))
-            :on-start (fn [] (set discord-adapter adapter) (set stop-board (start-discord-board adapter section)))
+            :on-start (fn [] (set discord-adapter adapter) (set stop-board (start-discord-board adapter section))
+                        (when discord-voice (put adapter :voice-undo ((discord-voice :start) section))))
             :on-stop (fn []
+                       (when-let [undo (adapter :voice-undo)] (put adapter :voice-undo nil) (try (undo) ([_] nil)))
                        (when stop-board (try (stop-board) ([_] nil)) (set stop-board nil))
                        (when (= discord-adapter adapter) (set discord-adapter nil)))))

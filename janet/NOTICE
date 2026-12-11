@@ -67,6 +67,23 @@ Derived code in janet/cells/ (each cell.janet's header names its source):
 - cells/web/page/ carries the Geist, Geist Mono and Martian Mono fonts,
   SIL Open Font License 1.1; cells/web/NOTICE holds their notices and the
   license text.
+- cells/channel-discord/dave.janet follows Discord's libdave
+  (https://github.com/discord/libdave, commit b5463c4: cpp/src/mls/session.cpp,
+  cpp/src/dave/encryptor.cpp, decryptor.cpp, cryptor_manager.cpp) for
+  how a DAVE session handles proposals, commits and welcomes and how
+  frames are sealed and opened. MIT License, Copyright (c) 2024 Discord.
+  The wire behaviour follows Discord's DAVE protocol description
+  (https://github.com/discord/dave-protocol, commit 1b2b706), whose text
+  is CC BY-NC-SA 4.0 and is not copied here.
+- cells/channel-discord/mls.janet implements a subset of MLS (RFC 9420)
+  with HPKE (RFC 9180) from the RFCs. The MLS working group's
+  interoperability test vectors (https://github.com/mlswg/mls-implementations,
+  test-vectors/, commit 66e31c515528f7e69c4ad440fcedb733f4b0bf33) are not
+  shipped -- that repository carries no license -- but fetched at test
+  time by test/fetch-mls-vectors.janet into the gitignored test/cache/.
+  test/test-crypto.janet carries the published test vectors of RFC 4231,
+  5869, 7748, 8032, 8439, 5903, 6979 and 9180 (Appendix A) and of the GCM
+  specification (McGrew and Viega), as test data with their citations.
 - channel-kit, channel-telegram, channel-slack and channel-discord port
   the cells rooms/nodecode-channel-kit, rooms/nodecode-channel-telegram,
   rooms/nodecode-channel-slack and rooms/nodecode-channel-discord of the

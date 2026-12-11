@@ -71,6 +71,7 @@ behaves differently or is not ported.
 | `store/sessions.lisp` (IMPORT-SESSIONS), `/api/gateway/sessions/import` | `control.janet` | A session file brought back, positions moved with its rows |
 | the crash marker of `cli/entry.lisp`'s stdio log | `crash.janet` | `<store>.stdio.log`: an error that ends `nodecode serve`, which qa counts |
 | cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack`, `-discord` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/`, `cells/channel-discord/` | Chat channels as shipped cells; see "Channels" under Differences |
+| cells hub `rooms/nodecode-channel-discord` `voice.lisp`, `voicelap.lisp`, `dave.lisp` (libdave) | `cells/channel-discord/voice.janet`, `voicelap.janet`, `dave.janet`, `mls.janet` | Discord voice: the voice gateway, RTP, DAVE over an MLS subset in Janet, `/voice`; see "Channels" under Differences and "Native code" |
 | `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell, and in the full-screen TUI as a panel of its own (`tui/channel-setup.janet`) |
 
 ## How the guarantees carry over
@@ -484,15 +485,43 @@ same dictionary lets the image carry the full-screen TUI packed (see
     roles that address the bot, catch-up after a fresh READY, the
     `discord_request` tool with its read-back, and the probe (which
     switches the limited Message Content flag on and makes the invite
-    link), Close thread archiving a thread (`PATCH archived`). Not
-    ported, beside the list above (voice being another port's): voice channels (voice lanes, `voice_*`,
-    `/voice`) and DAVE. DAVE is Discord's end-to-end encryption for voice:
-    it needs MLS (RFC 9420) group state with HPKE, X25519 and Ed25519
-    signatures, AES-128-GCM frame encryption, and an Opus encoder and
-    decoder for the audio itself; `native/ncsys.c` exposes only TLS,
-    SHA-1/SHA-256, random bytes and file locks from OpenSSL, and the
-    brief forbids new C, so neither the cryptography nor the codec can be
-    reached from pure Janet at a usable speed.
+    link), Close thread archiving a thread (`PATCH archived`).
+  - Discord voice (`voice.janet`, `voicelap.janet`, `dave.janet`,
+    `mls.janet`, after upstream's voice.lisp, voicelap.lisp and dave.lisp):
+    the voice gateway v8 (identify with `max_dave_protocol_version` 1,
+    IP discovery over UDP, select protocol `aead_aes256_gcm_rtpsize`, the
+    session description, heartbeats acking the last binary sequence,
+    speaking), RTP sealed and opened under AES-256-GCM, and DAVE v1 end to
+    end: the external sender, key packages, proposals committed (and a
+    welcome for the added), announced commits and welcomes, transitions
+    and epochs, each speaker's frames opened under their MLS-exported
+    ratchet and ours sealed under our own. An utterance (900 ms of
+    silence ends one; 400 ms the shortest, a minute the longest; 400 ms of
+    speech cuts the answer being said) is wrapped as Ogg Opus with no
+    codec -- Discord's frames as they arrive -- transcribed by the kit,
+    posted in the text room as `🎙 <@user>: ...`, and that message is the
+    ask through `handle-candidate`. An answer that lands in the room's
+    lanes is synthesized, encoded by ffmpeg to 20 ms Opus frames, and
+    played paced, with speaking announced and five frames of silence
+    after. Seating as upstream: `/voice join` beside whoever typed it,
+    `voice_autojoin` and `voice_follow`, `voice_idle_minutes`, the seat
+    Discord does not grant in ten seconds let go with the permissions and
+    invite that fix it, a lane dragged to another channel following, the
+    hearing that goes deaf for fifteen windows recovered once a minute.
+    `/voice` verbs join, leave, status (with its dialog), room, hear,
+    notes, say, hears and speaks, added to the kit's `voice-verbs` so
+    there is one `/voice` (its on, tts, off and replies are the kit's,
+    per room), and meeting notes handed to
+    the room as `meeting-transcript.txt` and an ask. The `voice_*` keys,
+    defaults and messages are upstream's. Differences: MLS and DAVE are
+    Janet, not libdave (no download); a commit or welcome that does not
+    apply is reported to the gateway (op 31) and the session starts over
+    with a new key package, as Discord's protocol asks; each speaker's
+    decryptor moves to the new epoch at every transition (the previous
+    ratchet kept ten seconds); the voice gateway is dialled afresh on a
+    dropped socket (upstream does not resume either); "Thinks with"
+    lists the default model and the failover chain, the models a room
+    can run on here.
 - **Import.** `nodecode import [WORLD] [--source PATH] [--only KINDS]
   [--dry-run] [--overwrite] [--keep-running] [--yes]` reads the same
   sixteen worlds (`import/worlds.janet`) with the same shape readers; TOML,
@@ -1104,7 +1133,8 @@ than silently ignored.
 
 ## Native code
 
-`native/ncsys.c` (about 470 lines) is the only C. Janet's core has TCP but no
+`native/ncsys.c` (about 470 lines, and 350 more for voice's crypto below)
+is the only C. Janet's core has TCP but no
 TLS, and every model provider needs HTTPS. Pure-Janet TLS would mean
 writing cryptography. OpenSSL is bound through memory BIOs, so all socket
 I/O stays on Janet's event loop: nonblocking, cancellable and under ev
@@ -1122,6 +1152,36 @@ X509 getters). The group name comes from `SSL_get0_group_name` on OpenSSL
 
 OpenSSL is linked statically, so the Linux binary depends only on libc and
 libm (`test-cli` checks this with `ldd`).
+
+Discord voice adds the smallest set of OpenSSL calls its end-to-end
+encryption (DAVE) needs, and nothing else: `hmac`, `hkdf-extract`,
+`hkdf-expand`, `aead-seal`/`aead-open` (AES-128-GCM with DAVE's 8-octet
+tag, AES-256-GCM for the RTP transport, ChaCha20-Poly1305 for MLS suite
+3), and `ec-generate`, `ec-public`, `ec-dh`, `ec-sign`, `ec-verify` on
+P-256, X25519 and Ed25519. Each is a thin wrapper over one EVP call, raw
+octets in and out. MLS itself (RFC 9420: the TLS codec, the ratchet tree,
+TreeKEM, the key schedule, HPKE base mode from RFC 9180, framing, commits,
+welcomes) and DAVE's frame format are Janet. The justification is speed
+and correctness: every voice frame is encrypted or decrypted (50 a second
+per speaker), and every MLS operation is a P-256 scalar multiplication or
+an ECDSA signature, which pure Janet would run in big-integer arithmetic
+at milliseconds per operation, with constant-time behaviour nobody could
+vouch for. Measured on this machine with the bindings: one 60-octet frame
+DAVE-encrypted and decrypted in 14-20 µs (about 0.1 % of a frame's 20 ms);
+two members forming a group (key packages, proposals, a commit with a
+welcome, both sides applying it) in about 6 ms. Opus is not linked: the
+frames that arrive are wrapped as Ogg Opus without decoding (the
+transcriber takes Ogg), and a spoken answer is encoded by ffmpeg, as the
+kit's voice messages already are (three seconds of speech in about 90 ms).
+Each binding is checked against its RFC's published vectors
+(`test/test-crypto.janet`: RFC 4231, 5869, the GCM specification's test
+cases, 8439, 7748, 8032, 5903, 6979, 9180), and MLS against the MLS
+working group's interop vectors (`test/test-mls.janet`). Those vectors
+carry no license, so they are not shipped: `janet
+test/fetch-mls-vectors.janet` fetches them from the pinned commit into the
+gitignored `test/cache/` (hash-checked), and test-mls runs them when they
+are there and prints a notice naming that command when they are not; its
+own-group test runs always.
 
 ## A Janet runtime defect, its fix and its guard
 
