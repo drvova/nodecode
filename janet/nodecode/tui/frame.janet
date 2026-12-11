@@ -201,11 +201,12 @@
   (seq [row :range [0 (w :height)]]
     (def entry (get visible row))
     (def line (if entry (entry 0) ""))
-    (def plain (if entry (entry 1) ""))
     (def thumb (and bar? (<= thumb-top row (+ thumb-top thumb-height -1))))
     (string inset
             (if (= "" line) (lay/blank-frame-row text-width bg)
-              (if bg line (lay/pad-frame-row line (theme/text-display-width plain) text-width nil)))
+              # Padding measures the painted text, never its plain twin: a
+              # prompt's fill row is wider than its words.
+              (if bg line (lay/pad-frame-row line (theme/text-display-width (lay/plain-frame-row line)) text-width nil)))
             gap (if thumb thumb-cell gap))))
 
 # ---------------------------------------------------------------- the frame
@@ -654,8 +655,10 @@
                 (when (and (indexed? r) (function? (get r 1))) (set cmd (r 1))))
     :session-switched (set cmd ((switch-session model (m :session-id) (m :position)) 1))
     :connection-checked (set quiet false)
-    (:kitty-graphics :device-attributes :terminal-version :cell-size)
-    (do (images/fold-terminal-answer model m) (render-state model))
+    :kitty-graphics (do (images/fold-terminal-answer model m) (render-state model))
+    :device-attributes (do (images/fold-terminal-answer model m) (render-state model))
+    :terminal-version (do (images/fold-terminal-answer model m) (render-state model))
+    :cell-size (do (images/fold-terminal-answer model m) (render-state model))
     :quit-request (set cmd (msg/quit-cmd)))
   (unless (index-of (m :type) [:tick :gateway-frame])
     (composer/note-status-rows model)

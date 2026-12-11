@@ -88,6 +88,27 @@
 (defn blank-frame-row "A full-WIDTH canvas row." [width bg]
   (if bg (theme/styled (spaces width) (theme/vstyle :bg bg)) (spaces width)))
 
+(defn plain-frame-row "ROW with its escape sequences removed: the characters a display
+  column indexes, and what a copy carries." [row]
+  (def out @"")
+  (var i 0)
+  (def n (length row))
+  (while (< i n)
+    (def b (in row i))
+    (if (= b 27)
+      (let [nb (get row (inc i))]
+        (cond
+          (= nb (chr "["))
+          (do (+= i 2) (while (and (< i n) (not (<= 64 (in row i) 126))) (++ i)) (++ i))
+          (= nb (chr "]"))
+          (do (+= i 2)
+            (while (and (< i n) (not= 7 (in row i)) (not (and (= 27 (in row i)) (= (chr "\\") (get row (inc i))))))
+              (++ i))
+            (if (and (< i n) (= 7 (in row i))) (++ i) (+= i 2)))
+          (+= i 2)))
+      (do (buffer/push-byte out b) (++ i))))
+  (string out))
+
 (defn pad-frame-row "CONTENT, USED columns wide, padded to WIDTH with canvas cells." [content used width bg]
   (def pad (- width used))
   (if (pos? pad) (string content (blank-frame-row pad bg)) content))

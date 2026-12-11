@@ -38,25 +38,7 @@
 (def wheel-rows "Transcript rows one wheel notch moves." 3)
 (def band-top "The frame row (0-based) the transcript band starts on." 3)
 
-(defn plain-frame-row "ROW with its escape sequences removed." [row]
-  (def out @"")
-  (var i 0)
-  (def n (length row))
-  (while (< i n)
-    (def b (in row i))
-    (if (= b 27)
-      (let [nb (get row (inc i))]
-        (cond
-          (= nb (chr "["))
-          (do (+= i 2) (while (and (< i n) (not (<= 64 (in row i) 126))) (++ i)) (++ i))
-          (= nb (chr "]"))
-          (do (+= i 2)
-            (while (and (< i n) (not= 7 (in row i)) (not (and (= 27 (in row i)) (= (chr "\\") (get row (inc i))))))
-              (++ i))
-            (if (and (< i n) (= 7 (in row i))) (++ i) (+= i 2)))
-          (+= i 2)))
-      (do (buffer/push-byte out b) (++ i))))
-  (string out))
+(def plain-frame-row "ROW with its escape sequences removed (layout.janet's)." lay/plain-frame-row)
 
 (defn band-line-at
   "The band content index under frame cell Y (1-based mouse row), or nil."
@@ -196,7 +178,7 @@
                 (do (put model :mark @{:anchor pos :point pos :pending true})
                   (put model :mark-dragging false))))
             (do (put model :mark nil)
-              (put model :selection [[(dec x) (dec y)] [(dec x) (dec y)]])))
+              (put model :selection @[[(dec x) (dec y)] [(dec x) (dec y)]])))
           [model nil false])))
     :motion
     (cond

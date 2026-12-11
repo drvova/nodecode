@@ -26,6 +26,7 @@
 (import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/shell)
 (import /test/mock)
+(import /nodecode/image/fit)
 
 (def home (scratch-home "tui"))
 (theme/set-color-profile! :none)
@@ -202,6 +203,22 @@
       (check (= h (length rows)) (string "rows at " w "x" h " " profile))
       (check (all |(= w (theme/text-display-width (mouse/plain-frame-row $))) rows)
              (string "widths at " w "x" h " " profile))))
+  # A conversation's rows under a canvas the terminal has not named (no
+  # ground of its own): a prompt's fill row pads by its painted width.
+  (def st (model :state))
+  (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                      "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}})
+  (ig/apply-event st {"type" "turn.assistant_message_completed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:01.000Z"}
+                      "payload" {"message" {"content" "Hello **world**"}}})
+  (def ground (theme/palette :background))
+  (put theme/palette :background @{})
+  (theme/set-color-profile! :ansi256)
+  (frame/update model (msg/window-size 100 30))
+  (frame/render-state model)
+  (def rows (frame/compose-frame model))
+  (check (all |(= 100 (theme/text-display-width (mouse/plain-frame-row $))) rows)
+         "a prompt's fill rows keep the window's width on the terminal's own ground")
+  (put theme/palette :background ground)
   (theme/set-color-profile! :none))
 
 (deftest "frame: gateway frames fold, typing lands in the composer, keys route"
@@ -400,6 +417,7 @@ if pid == 0:
     os.execvp(sys.argv[1], sys.argv[1:])
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', H, W, 0, 0))
 alive = True
+raw = []
 def pump(t):
     global alive
     end = time.time() + t
@@ -409,7 +427,18 @@ def pump(t):
             try: d = os.read(fd, 65536)
             except OSError: alive = False; return
             if not d: alive = False; return
+            raw.append(d)
+            # A kitty terminal's answers: the graphics query OK, its cell, DA1.
+            if b'a=q' in d: os.write(fd, b'\x1b_Gi=1;OK\x1b\\')
+            if b'\x1b[16t' in d: os.write(fd, b'\x1b[6;20;10t')
+            if b'\x1b[c' in d: os.write(fd, b'\x1b[?62;4c')
             scr.feed(d.decode('utf-8', 'replace'))
+def raw_text(): return b''.join(raw).decode('utf-8', 'replace')
+def at(text):
+    for y, row in enumerate(scr.text().split('\n')):
+        x = row.find(text)
+        if x >= 0: return (x + 1, y + 1)
+    return None
 def wait_for(text, t):
     end = time.time() + t
     while time.time() < end:
@@ -417,6 +446,13 @@ def wait_for(text, t):
         if not alive: return False
         pump(0.1)
     return text in scr.text()
+def wait_for_raw(text, t):
+    end = time.time() + t
+    while time.time() < end:
+        if text in raw_text(): return True
+        if not alive: return False
+        pump(0.1)
+    return text in raw_text()
 def wait_for_gone(text, t):
     end = time.time() + t
     while time.time() < end:
@@ -452,6 +488,27 @@ else:
     os.write(fd, b'\r')
     res['answer'] = wait_for('Hello world', 40)
     res['completed'] = wait_for('Completed', 10)
+    # A drag across the answer's words marks them; the release copies (OSC 52).
+    hw = at('Hello world')
+    if hw:
+        x, y = hw
+        before = len(raw_text())
+        os.write(fd, ('\x1b[<0;%d;%dM' % (x, y)).encode()); pump(0.2)
+        os.write(fd, ('\x1b[<32;%d;%dM' % (x + 10, y)).encode()); pump(0.2)
+        os.write(fd, ('\x1b[<0;%d;%dm' % (x + 10, y)).encode())
+        pump(1)
+        res['drag_copied'] = '\x1b]52;' in raw_text()[before:]
+        # A click without a drag lets the standing mark go.
+        os.write(fd, ('\x1b[<0;%d;%dM' % (x + 40, y)).encode()); pump(0.2)
+        os.write(fd, ('\x1b[<0;%d;%dm' % (x + 40, y)).encode()); pump(0.5)
+    # Ctrl+Y opens the keyboard selection; v, $ and y mark the line and copy it.
+    os.write(fd, b'\x19')
+    res['select_mode'] = wait_for('V  lines', 10)
+    before = len(raw_text())
+    os.write(fd, b'v'); pump(0.3); os.write(fd, b'$'); pump(0.3); os.write(fd, b'y')
+    pump(1)
+    res['select_copied'] = '\x1b]52;' in raw_text()[before:]
+    res['select_closed'] = wait_for_gone('V  lines', 10)
     os.write(fd, b'/se')
     res['dropdown'] = wait_for('/settings', 10) and wait_for('/setup', 5)
     os.write(fd, b'\x7f\x7f\x7f/cells\r')
@@ -459,6 +516,21 @@ else:
     os.write(fd, b'\x1b')
     res['sheet_closed'] = wait_for_gone('Type to search', 10)
     pump(0.5)
+    # A long answer naming a picture: the prompt stays pinned over its words,
+    # and the picture is drawn in its band (the kitty transmission).
+    os.write(fd, b'pinme\r')
+    res['long_answer'] = wait_for('row 40', 40)
+    pump(1)
+    top = scr.text().split('\n')[3:6]
+    res['pinned'] = any('pinme' in r for r in top) and 'row 1 ' not in scr.text()
+    res['image_band'] = wait_for_raw('\x1b_G', 10) and '\x1b_Ga=p' in raw_text()
+    # A pasted image file's path stages [Image #1]; the prompt carries it.
+    png = os.environ.get('DRIVE_PNG', '')
+    os.write(fd, b'\x1b[200~' + png.encode() + b'\x1b[201~')
+    res['pasted'] = wait_for('[Image #1]', 10)
+    os.write(fd, b'describe\r')
+    res['pasted_sent'] = wait_for('A picture.', 40)
+    pump(1)
 res['screen'] = scr.text()
 os.write(fd, b'\x11')
 pump(3)
@@ -477,13 +549,19 @@ print(json.dumps(res))
     (check false "python3 drives the pseudo-terminal")
     (let [tui-home (util/path-join home "pty")
           _ (util/mkdirp tui-home)
-          mk (mock/start @[{:text "Hello **world**"}])
+          png (util/path-join tui-home "shot.png")
+          _ (spit png (fit/pixels-png (let [px (fit/pixels 64 48 3)] (for i 0 (* 64 48 3) (put (px :data) i (% (* i 7) 256))) px)))
+          mk (mock/start @[{:text "Hello **world**"}
+                           {:text (string (string/join (seq [i :range [1 41]] (string "row " i " of the long answer")) "\n\n")
+                                          "\n\n![shot](" png ")")}
+                           {:text "A picture."}])
           script (util/path-join home "drive.py")]
       (mock-config tui-home (mk :url))
       (spit script driver)
       (def r (util/run ["python3" script ;(bin)]
                        :env (merge (os/environ) {"NODECODE_HOME" tui-home "NODECODE_MODELS_CATALOG_URL" ""
-                                                 "TERM" "xterm-256color" "NODECODE_LINE_SHELL" "0"})))
+                                                 "TERM" "xterm-256color" "NODECODE_LINE_SHELL" "0"
+                                                 "DRIVE_PNG" png "XDG_CACHE_HOME" (util/path-join tui-home "cache")})))
       (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
       (unless res (eprint (r :out) (r :err)))
       (check (and res (res "footer")) "the full-screen frame paints its footer")
@@ -494,7 +572,18 @@ print(json.dumps(res))
       (check (and res (res "dropdown")) "/se drops the matching commands under the composer")
       (check (and res (res "sheet")) "/cells opens its sheet")
       (check (and res (res "sheet_closed")) "Esc closes the sheet")
-      (when (and res (not (and (res "answer") (res "footer") (res "sheet")))) (eprint (res "first") "\n----\n" (res "screen")))
+      (check (and res (res "drag_copied")) "a drag across the answer marks it and the release copies")
+      (check (and res (res "select_mode")) "ctrl+y opens the keyboard selection")
+      (check (and res (res "select_copied")) "v $ y marks the line and copies it")
+      (check (and res (res "select_closed")) "the copy leaves the selection")
+      (check (and res (res "long_answer")) "a long answer streams in")
+      (check (and res (res "pinned")) "its prompt stays pinned over the words under it")
+      (check (and res (res "image_band")) "the picture it names is drawn in its band (kitty)")
+      (check (and res (res "pasted")) "a pasted image file's path stages [Image #1]")
+      (check (and res (res "pasted_sent")) "the prompt carrying it runs")
+      (check (some (fn [req] (string/find "\"image\"" (string (req :body)))) (mk :requests))
+             "the pasted picture reaches the provider as image content")
+      (when (and res (not (and (res "answer") (res "footer") (res "sheet") (res "pinned") (res "pasted")))) (eprint (res "first") "\n----\n" (res "screen")))
       (try (os/execute [;(bin) "gateway" "stop"] :pe (merge (os/environ) {"NODECODE_HOME" tui-home})) ([_] nil))
       ((mk :close)))))
 
