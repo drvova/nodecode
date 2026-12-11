@@ -207,7 +207,7 @@
                                      (file-part path) :caption content :reply-to reply-to))]
       @{:status (r :status) :body (r :body) :error (r :error)})))
 
-(defn- tool-room
+(defn tool-room
   "The room keys a tool's INPUT names, the session the tool runs in
   standing for the lane when it names none, and its host's id for the
   platform."

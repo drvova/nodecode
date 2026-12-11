@@ -115,8 +115,10 @@
   then every other cell's, by name. A platform's command menu is this list."
   []
   (def own [["help" "what you can run here"] ["stop" "stop the turn running in this room"]
-            ["channels" "the channel adapters and pairing"]])
-  (def others (seq [[n c] :pairs (cells/state :commands) :when (not (index-of n ["channels" "stop" "help"]))]
+            ["channels" "the channel adapters and pairing"]
+            ["models" "the model this room runs on, and picking one for it alone"]
+            ["think" "the reasoning effort this room's asks use"]])
+  (def others (seq [[n c] :pairs (cells/state :commands) :when (not (index-of n ["channels" "stop" "help" "models" "think"]))]
                 [n (or (c :description) "")]))
   [;own ;(sort-by first others)])
 
@@ -125,13 +127,67 @@
 (defn- room-help [host]
   (string/join (map (fn [[n d]] (string "/" n " — " d)) (room-commands)) "\n"))
 
+(defn command-source
+  "The source of the candidate whose slash command is running, or nil
+  outside a room: who typed it, where."
+  []
+  (dyn :nck/command-source))
+
+(defn slash-answer
+  "[TEXT DIALOG]: the command NAME a cell declared, run with ARGS in ROOM;
+  DIALOG nil when it answers words alone."
+  [name args room]
+  (def c (get-in cells/state [:commands name]))
+  (unless c (errorf "no command /%s" name))
+  (def v ((c :fn) args room))
+  (if (and (indexed? v) (not (string? v)) (= 2 (length v)) (or (nil? (v 1)) (and (dictionary? (v 1)) ((v 1) :dialog))))
+    [(string (or (v 0) "")) (v 1)]
+    [(if (nil? v) "" (string v)) nil]))
+
+(defn command-answer
+  "LINE (/NAME ARGS) run in ROOM for CANDIDATE: its words, or [TEXT
+  CONTROLS] -- where the platform's messages carry choices, the dialog it
+  answers a shell with drawn as a card on the view PRESS opens, and words
+  alone said over the card PRESS was on, read again."
+  [host candidate name args room press]
+  (def line (string "/" name (if (empty? args) "" (string " " args))))
+  (def [text dialog] (slash-answer name args room))
+  (def cards (get-in host [:platform :choices]))
+  (def back (and press (press "back")))
+  (cond
+    (and cards dialog)
+    (let [[card controls] (dialog-card dialog line :page (and press (press "page"))
+                                       :back back :back-page (and press (press "back_page")))]
+      [(if (util/blank? text) card (string text "\n\n" card)) controls])
+    (and cards back)
+    (let [[bname bargs] (let [body (string/slice back 1) sp (string/find " " body)]
+                          (if sp [(string/slice body 0 sp) (string/slice body (inc sp))] [body ""]))
+          under (try ((slash-answer bname bargs room) 1) ([_] nil))]
+      (if under
+        (let [[card controls] (dialog-card under back :page (press "back_page"))]
+          [(string text "\n\n" card) controls])
+        text))
+    (if dialog (cells/run-command name args room) text)))
+
 (set run-room-command
   (fn [host candidate name args room]
-    (case name
-      "help" (room-help host)
-      "stop" ((stop-room-turn room) 1)
-      "channels" (channels-command args room)
-      (cells/run-command name args room))))
+    (def target (channel-target candidate))
+    (def source (candidate-source candidate))
+    (def press (and (get-in host [:platform :choices]) (candidate-press candidate)))
+    (ensure-room room :parent (room-parent-session-id host target) :cwd (host :cwd))
+    (def agent (agent-of host ((agent-for host room target source) 0)))
+    # The room's own session names the model its lanes run on, so what a
+    # command reads of it is that model's before the room has run an ask.
+    (try (pin-room-model host room room target agent) ([_] nil))
+    (with-dyns [:nck/command-source source]
+      (cond
+        (and press (press "confirm")) (confirm-card (string "/" name (if (empty? args) "" (string " " args))) press)
+        (= name "help") (room-help host)
+        (= name "stop") ((stop-room-turn room) 1)
+        (= name "channels") (channels-command args room)
+        (= name "models") (room-models-command host room target agent args)
+        (index-of name ["think" "effort"]) (room-effort-command host room target agent args)
+        (command-answer host candidate name args room press)))))
 
 # ------------------------------------------------------------ routes
 
@@ -222,6 +278,12 @@
   :section ["channels"]
   :command ["channels" (fn [args sid] (channels-command args sid))
             "The channel adapters: status, setup, pair CODE, unpair USER, paired"]
+  :command ["sethome" (fn [args sid] (sethome-command args sid))
+            "Make this channel the bot's home: restarts, pairing requests and refusals are said here"]
+  :command ["agent" (fn [args sid] (agent-command args sid (command-source)))
+            "Which agent answers here, and handing this room to another"]
+  :command ["voice" (fn [args sid] (voice-command args sid))
+            "Voice: how this room's answers come back -- words, or voice messages too"]
   :route ["GET" "/api/channels" channels-route-get]
   :route ["POST" "/api/channels" channels-route-post]
   :route ["GET" "/api/gateway/config" (fn [req] (config-json))]
@@ -236,6 +298,10 @@
          {"type" "object" "properties" (merge {"labels" {"type" "array" "items" {"type" "string"}}} room-schema)
           "required" ["labels"]}
          answer-choices-tool]
+  :tool ["channel_answer_waits"
+         "Mark the answer this channel turn is about to deliver as waiting on the person it answers -- a question, a go or no-go, a call only they can make -- question the line that says on what (1 to 200 characters; the answer's own last line when omitted). Nothing posts now; the room's thread board lists the thread under needs you. Choices handed with channel_answer_choices mark it already; an answer nobody marked waits on nobody, whatever its words end on. A second call replaces the first."
+         {"type" "object" "properties" (merge {"question" {"type" "string"}} room-schema)}
+         answer-waits-tool]
   :tool ["channel_post_file"
          "Post one file (path) into a room as that room's bot, now, as its own message: platform (telegram, discord, slack), channel, optional thread, content (the caption) and reply_to. Answers {status, body[, error]}; status 0 when the platform carries no files."
          {"type" "object"
