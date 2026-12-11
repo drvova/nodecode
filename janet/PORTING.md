@@ -252,7 +252,37 @@ before the run).
 The three configurations alternate, three rounds each, `--runs 20`. Each
 cell is the median of the three rounds, with the range in brackets.
 
-<!-- BENCH-TABLE -->
+| Metric | Janet port | SBCL upstream, warm image | SBCL upstream, cold |
+|---|---|---|---|
+| Executable size (bytes) | 8,963,000 (8,963,000–8,963,000) | 96,613,672 (96,613,672–96,613,672) | 96,613,672 (96,613,672–96,613,672) |
+| `--version` cold start, median of 10 (ms) | 7.9 (7.3–9.0) | 24.0 (20.6–24.7) | 23.2 (21.5–23.7) |
+| Cold start to first rpc frame, organism boot included (ms) | 313 (310–314) | 405 (343–434) | 404 (337–421) |
+| Idle organism RSS (KiB) | 9,860 (9,728–9,948) | 60,252 (59,264–61,060) | 60,904 (59,460–61,144) |
+| Text turn, median of 20 (ms) | 15.8 (15.3–17.6) | 37.6 (32.8–40.0) | 36.3 (35.0–37.8) |
+| Text turn, p95 (ms) | 30.1 (26.9–31.9) | 56.5 (54.2–78.9) | 61.0 (45.8–61.7) |
+| Prompt to first streamed delta, median (ms) | 5.3 (5.0–5.7) | 23.7 (20.4–27.2) | 22.5 (20.1–22.6) |
+| Turn with one eval round trip, median (ms) | 29.9 (29.3–30.4) | 81.3 (71.9–97.0) | 74.9 (73.8–90.0) |
+| Concurrent throughput, 8 clients x 5 turns (turns/s) | 27.2 (27.1–27.5) | 18.5 (17.9–19.4) | 17.9 (16.4–18.7) |
+| Concurrent wall time (ms) | 1,470 (1,456–1,475) | 2,165 (2,064–2,240) | 2,229 (2,140–2,439) |
+| Peak organism RSS (KiB) | 18,256 (18,232–18,556) | 137,464 (137,148–142,552) | 137,364 (135,240–137,924) |
+| Full GC inside the organism (µs) | 9,243 (6,302–13,631) | 24,000 (20,000–24,000) | 24,000 (20,000–36,001) |
+| RSS after full GC (KiB) | 18,272 (18,248–18,400) | 83,492 (81,156–86,116) | 84,188 (83,800–84,316) |
+
+Notes on these results:
+- The upstream rounds were re-run after the Janet rounds, because the
+  first pass measured upstream's `setsid` wrapper instead of its organism.
+  Same machine and session; the three upstream configurations alternate.
+- Upstream with and without a cached warm image measured the same within
+  noise here: its organism did not start measurably faster from the
+  image on this machine.
+- SBCL's `get-internal-real-time` advances in 4 ms steps here, so its GC
+  times are quantized.
+- The mock answers in no time, so these are the agents' own overheads. A
+  real provider adds hundreds of milliseconds to every turn, for both.
+- The Janet port's turn latency depends on flushing each small frame
+  (`net/flush`). Without it, frames waited on delayed ACKs: the text turn
+  took 66 ms and the first delta 61 ms.
+
 
 How each number is taken:
 - **Cold start**: `--version` ten times. The first rpc frame times a fresh
