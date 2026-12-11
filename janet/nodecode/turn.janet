@@ -70,8 +70,9 @@
 
 (defn new-session
   "Make a session. Returns its id."
-  [&named cwd parent kind fork-cursor anchor-turn-id target owner]
-  (def sid (util/random-id "s-" 8))
+  [&named cwd parent kind fork-cursor anchor-turn-id target owner id]
+  (def sid (or id (util/random-id "s-" 8)))
+  (when (and id (store/session (organism/store) id)) (error (string "a session named " id " already exists")))
   (def t (or target {}))
   (store/append (organism/store) sid "session.created"
                 @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell") "owner" owner
@@ -191,6 +192,124 @@
     [(string name " is a helper inside eval, not a tool: call eval with a form such as (" name " ...)") true]
     [(string "no tool named " name "; the tools are: " (string/join ["eval" ;(keys tools)] ", ")) true]))
 
+(registry/defl tool-call
+  "The tool point (upstream's :tool hook point): every tool call of a turn
+  passes through here.  OP is @{:name :arguments :call-id :session-id
+  :turn-id}; the answer is [text is-error].  A hook (fn [next op]) observes
+  a call, rewrites it by passing another op to NEXT, or vetoes it by
+  answering without calling NEXT."
+  [op]
+  (run-tool (op :session-id) (op :turn)
+            @{"name" (op :name) "input" (op :arguments) "id" (op :call-id)}
+            (op :evals)))
+
+# ------------------------------------------------------------- the meter
+# A turn may run under a budget: seconds, tool calls, billable tokens.  The
+# owner of a session's turns says which by hooking turn-budget for its own
+# sessions; no turn is capped by default.  A call past the budget is
+# refused, a round that calls tools after a refusal ends the turn, and a
+# budgeted turn's results carry a spend line (upstream engine/meter.lisp).
+
+(registry/defl turn-budget
+  "The limits TURN -- @{:session-id :turn-id :parent} of a turn that is
+  opening -- runs under: @{:seconds N :calls N :tokens N}, each key
+  optional, or nil for none."
+  [turn]
+  nil)
+
+(def budget-nearly-spent "The share of a budget past which the spend line says to finish." 0.8)
+
+(defn- budget-limits [v]
+  (when (dictionary? v)
+    (def out @{})
+    (when (and (number? (v :seconds)) (pos? (v :seconds))) (put out :seconds (v :seconds)))
+    (when (and (int? (v :calls)) (>= (v :calls) 0)) (put out :calls (v :calls)))
+    (when (and (int? (v :tokens)) (pos? (v :tokens))) (put out :tokens (v :tokens)))
+    (unless (empty? out) out)))
+
+(defn duration-text
+  "SECONDS as the shortest honest reading: 45s, 13m, 2h 13m, 3d 4h."
+  [seconds]
+  (def s (max 0 (math/round seconds)))
+  (def d (div s 86400)) (def h (div (% s 86400) 3600)) (def m (div (% s 3600) 60))
+  (cond (pos? d) (string d "d " h "h") (pos? h) (string h "h " m "m") (pos? m) (string m "m") (string s "s")))
+
+(defn- billable [live] (+ (live :input) (live :output) (live :reasoning)))
+
+(defn- live-seconds [live] (/ (- (util/now-ms) (live :started)) 1000))
+
+(defn- budget-share [live]
+  (when-let [b (live :budget)]
+    (max (if (b :seconds) (/ (live-seconds live) (b :seconds)) 0)
+         (cond (nil? (b :calls)) 0 (zero? (b :calls)) 1 (/ (live :calls) (b :calls)))
+         (if (b :tokens) (/ (billable live) (b :tokens)) 0))))
+
+(defn- budget-text [live]
+  (def b (live :budget))
+  (string/join (filter identity
+                       [(when (b :seconds) (string (duration-text (live-seconds live)) " of " (duration-text (b :seconds))))
+                        (when (b :calls) (string (live :calls) " of " (b :calls) " calls"))
+                        (when (b :tokens) (string (billable live) " of " (b :tokens) " tokens"))])
+               ", "))
+
+(defn- meter-call
+  "Count one tool call of LIVE's turn, or refuse it: nil when it may run,
+  else the text it answers instead."
+  [live]
+  (def share (and live (budget-share live)))
+  (cond
+    (nil? live) nil
+    (and share (>= share 1))
+    (do (put live :closing true)
+      (string "ERROR: refused: this turn has spent its budget (" (budget-text live)
+              "). No tool call runs from here: answer now with what is done and what is left."))
+    (do (++ (live :calls)) nil)))
+
+(defn- spend-line [live]
+  (def b (live :budget))
+  (def share (budget-share live))
+  (string "[" (string/join (filter identity
+                                   [(string "turn " (duration-text (live-seconds live))
+                                            (if (b :seconds) (string " of " (duration-text (b :seconds))) ""))
+                                    (string (live :rounds) " round" (if (= 1 (live :rounds)) "" "s"))
+                                    (if (b :calls) (string (live :calls) " of " (b :calls) " calls")
+                                      (string (live :calls) " call" (if (= 1 (live :calls)) "" "s")))
+                                    (when (b :tokens) (string (billable live) " of " (b :tokens) " tokens"))])
+                           " · ")
+          (cond (>= share 1) "; the budget is spent: the next tool call is refused, so answer with what is done and what is left"
+                (>= share budget-nearly-spent) "; the budget is nearly spent: finish, then answer with what is done and what is left"
+                "")
+          "]"))
+
+# ------------------------------------------------------------ round point
+
+(registry/defl turn-round
+  "The round point (upstream's :round hook point): called as each model
+  request of a turn is about to be built.  OP is @{:session-id :turn-id
+  :turn :round}; a hook adds to the request with turn-context-prompt."
+  [op]
+  nil)
+
+(defn turn-context-prompt
+  "Put TEXT into the round about to be asked of OP's turn, as a user
+  message after its tool results (a reminder, not the operator's words)."
+  [op text]
+  (store/append (organism/store) (op :session-id) "turn.input_committed"
+                @{"role" "user" "message" text "disposition" "context" "kind" "context"
+                  "content" @[@{"type" "text" "text" text}]}
+                :turn-id (op :turn-id)))
+
+(registry/defl name-session
+  "Name SID from TEXT, its first prompt: the first line, at most 80
+  characters.  A hook answering without calling next leaves it unnamed."
+  [sid text]
+  (def title (util/first-line text))
+  (unless (util/blank? title)
+    (def short (string/slice title 0 (min 80 (length title))))
+    (store/append (organism/store) sid "session.titled" @{"title" short})
+    (organism/publish @{"type" "session_titled" "session_id" sid "title" short} nil)
+    short))
+
 (defn- round-usage [totals u]
   (each k ["input_tokens" "output_tokens" "cache_read" "cache_write"]
     (put totals k (+ (or (totals k) 0) (or (u k) 0)))))
@@ -213,15 +332,16 @@
   (def input (text-of (turn :content)))
   (append sid "turn.input_committed" (committed turn input content "started") tid (turn :command-id))
   (store/append st sid "turn.started"
-                @{"input" input "kind" (or (turn :kind) "prompt") "parent-turn-id" parent
-                  "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
+                (merge @{"input" input "kind" (or (turn :kind) "prompt") "parent-turn-id" parent
+                         "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
+                       (if (turn :source) {"source" (turn :source)} {}))
                 :turn-id tid :command-id (turn :command-id) :schema-version 2)
+  (def live @{:started (util/now-ms) :rounds 0 :calls 0 :input 0 :output 0 :reasoning 0 :closing false
+              :budget (budget-limits (try (turn-budget @{:session-id sid :turn-id tid :parent (s "parent")})
+                                       ([e] (tasks/log "the budget of " sid "'s turn is unreadable: " e) nil)))})
+  (put turn :live live)
   (when (and first-turn (not (s "title")))
-    (def title (util/first-line input))
-    (unless (util/blank? title)
-      (def short (string/slice title 0 (min 80 (length title))))
-      (append sid "session.titled" @{"title" short})
-      (organism/publish @{"type" "session_titled" "session_id" sid "title" short} nil)))
+    (name-session sid input))
   # The user_message checkpoint: the workspace as the prompt found it.
   (unless (checkpoint/turn-boundary-captured? st sid tid "user_message")
     (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "user_message"
@@ -249,6 +369,8 @@
               (committed turn "[attached by look]" (array/concat @[@{"type" "text" "text" "[attached by look]"}] (turn :attachments))
                          "attached" {"attachment" true}) tid)
       (array/clear (turn :attachments)))
+    (try (turn-round @{:session-id sid :turn-id tid :turn turn :round rounds})
+      ([e] (tasks/log "round point of " sid ": " e)))
     # Keep the context inside the window: whole turns leave, oldest first.
     (def budget (math/floor (* 0.8 (context/window))))
     (def msgs0 (context/messages st sid))
@@ -295,6 +417,11 @@
               "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
               "voided" false "estimated" false "usage" u} tid)
     (round-usage totals u)
+    (++ (live :rounds))
+    (put live :input (+ (live :input) (or (u "input_tokens") 0)))
+    (put live :output (+ (live :output) (or (u "output_tokens") 0)))
+    (put live :reasoning (+ (live :reasoning) (or (u "reasoning_tokens") 0)))
+    (def closing-before (live :closing))
     (if (empty? calls)
       (if (empty? (turn :steer)) (set done true))
       (do
@@ -308,7 +435,11 @@
           (tasks/gather-bounded parallel
             (map (fn [c] (fn []
                            (def t0 (util/now-ms))
-                           (def [text err] (run-tool sid turn c (turn :evals)))
+                           (def [text err]
+                             (if-let [refused (and (live :budget) (meter-call live))]
+                               [refused true]
+                               (tool-call @{:name (c "name") :arguments (or (c "input") @{}) :call-id (c "id")
+                                            :session-id sid :turn-id tid :turn turn :evals (turn :evals)})))
                            [text err (- (util/now-ms) t0)]))
                  calls)))
         (each r results
@@ -319,6 +450,7 @@
           (def [text err ms] (if (and (dictionary? r) (r :error))
                                [(string "ERROR: " (r :error)) true 0]
                                r))
+          (def text (if (live :budget) (string text "\n" (spend-line live)) text))
           (def payload @{"call-id" (c "id") "tool-name" (c "name") "result" text
                          "duration-ms" ms "failed" (truthy? err)})
           # A changed tree rides the round's last result as its workspace_diff.
@@ -328,6 +460,8 @@
             (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "tool_result"
                                          :tool-call-id (c "id") :pre-tree-sha (bracket 1) :tree-sha post-tree
                                          :store (bracket 0) :anchor-position (ev "seq"))))
+        # A round that called tools after the budget refused one ends the turn.
+        (when closing-before (set done true))
         (when (>= rounds max-rounds)
           (let [note (string "[the turn reached " max-rounds " rounds; answer now without calling a tool]")]
             (append sid "turn.input_committed"
@@ -387,17 +521,25 @@
                                                   (finish-turn sid turn :cancelled nil))
                                      :failed (finish-turn sid turn :failed (task :error)))))))))
 
-(defn- make-turn [sid content &named command-id kind target no-keep]
+(defn- make-turn [sid content &named command-id kind target no-keep source]
   @{:id (util/random-id "t-" 8) :sid sid :content content :command-id command-id
     :kind kind :target target :steer @[] :evals @[] :attachments @[] :no-keep no-keep
-    :queued-at (util/now-ms)})
+    :source source :queued-at (util/now-ms)})
 
 (defn submit
-  "Start a turn on SID, or queue it behind the running one.
-  Returns {:status \"accepted\"|\"queued\" :turn_id :queue_depth}."
-  [sid content &named command-id kind target no-keep]
+  "Start a turn on SID, or queue it behind the running one.  SOURCE,
+  {\"kind\" ... \"id\" ...}, says what started it (a cell's provenance) and
+  rides turn.started.  A COMMAND-ID already admitted on SID admits nothing
+  again.  Returns {:status \"accepted\"|\"queued\"|\"duplicate\" :turn_id :queue_depth}."
+  [sid content &named command-id kind target no-keep source]
   (def r (rt sid))
-  (def turn (make-turn sid content :command-id command-id :kind kind :target target :no-keep no-keep))
+  (when-let [dup (and command-id
+                      (or (find |(= command-id ($ :command-id)) (r :queue))
+                          (and (r :turn) (= command-id ((r :turn) :command-id)) (r :turn))
+                          (find |(and (= command-id ($ "command_id")) (= "turn.started" ($ "type")))
+                                (store/session-events (organism/store) sid))))]
+    (break {:status "duplicate" :turn_id (or (get dup :id) (get dup "turn_id")) :queue_depth (length (r :queue))}))
+  (def turn (make-turn sid content :command-id command-id :kind kind :target target :no-keep no-keep :source source))
   (def busy (truthy? (or (r :turn) (r :navigating))))
   (array/push (r :queue) turn)
   (pump sid)
@@ -442,6 +584,40 @@
     {:status "rejected" :code "no_prompt" :message (string "no queued prompt " prompt-id)}))
 
 (defn running-turn [sid] (get (rt sid) :turn))
+
+(defn queued-turns
+  "SID's turns waiting behind the running one: @[{:id :command-id :content}]."
+  [sid]
+  (get (rt sid) :queue))
+
+(defn record-exchange
+  "Record INPUT and ANSWER in SID as one settled exchange -- a turn that ran
+  no model: its input, its answer, its end -- only while SID runs no turn
+  (upstream's record-exchange-turn: a cell's note, which a room posts).
+  SOURCE rides turn.started as a submit's does.  => the turn id, or nil."
+  [sid input answer &named command-id source]
+  (unless (or (running-turn sid) (get (rt sid) :navigating))
+    (def st (organism/store))
+    (def tid (util/random-id "t-" 8))
+    (def parent (checkpoint/head-turn-id st sid))
+    (def content @[@{"type" "text" "text" input}])
+    (store/append st sid "turn.input_committed"
+                  @{"role" "user" "message" input "prompt-id" (or command-id tid) "sequence" (++ prompt-sequence)
+                    "disposition" "started" "content" content}
+                  :turn-id tid :command-id command-id)
+    (store/append st sid "turn.started"
+                  (merge @{"input" input "kind" "exchange" "parent-turn-id" parent}
+                         (if source {"source" source} {}))
+                  :turn-id tid :command-id command-id :schema-version 2)
+    (store/append st sid "turn.assistant_message_completed"
+                  @{"role" "assistant" "message" @{"role" "assistant" "content" answer}
+                    "blocks" @[@{"type" "text" "text" answer}] "stop_reason" "end_turn"}
+                  :turn-id tid)
+    (store/append st sid "turn.completed" @{"turn-number" (length (context/turn-order (store/session-events st sid)))
+                                            "message-count" (length (context/messages st sid))
+                                            "rounds" 0 "usage" @{} "exchange" true}
+                  :turn-id tid)
+    tid))
 
 (defn navigate
   "navigate_checkpoint on SID: REQ carries target_turn_id, boundary,
@@ -537,6 +713,7 @@
                         (store/append (organism/store) sid "context.evicted" @{"turns" turn-ids "reason" "asked"})
                         (string "evicted " (length turn-ids) " turns")) "Take whole turns out of the context.")
 (evolve/expose 'define-tool* register-tool "Offer the model a tool.")
+(evolve/expose 'turn-context-prompt turn-context-prompt "Put text into the round about to be asked of a turn (the round point's op).")
 (evolve/expose 'submit (fn [sid text] (get (submit sid (content-of text)) :turn_id)) "Start a turn on a session.")
 (evolve/expose 'new-session (fn [&named cwd] (new-session :cwd cwd)) "Make a session.")
 (evolve/expose 'session-id (fn [] (get (dyn :nc/ctx) :session-id)) "The calling session's id.")

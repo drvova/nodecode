@@ -180,9 +180,9 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
 - **ACP front end.** `nodecode acp` rides gateway connections where
   upstream also calls HTTP control routes: the model catalog and the cells'
   slash commands come from the gateway's `list_models` and
-  `list_commands`, a session's target from `get_state`. The organism has
-  no question board (upstream's guard ask), so no
-  `session/request_permission` is ever sent. A model or effort the client
+  `list_commands`, a session's target from `get_state`. A question the
+  organism asks (the guard's ask, `questions.janet`) goes out as
+  `session/request_permission`, as upstream's does. A model or effort the client
   picks rides every `start_turn` it sends, since sessions have no route
   that re-pins their model. A prompt whose turn the organism no longer
   holds (a queued turn cancelled, or a turn lost when the organism died)

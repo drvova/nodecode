@@ -78,6 +78,9 @@
             (def q (ev "seq"))
             (def sid (ev "session_id"))
             (put (store :offsets) q [pos (- nl pos)])
+            (when-let [t (ev "type")]
+              (unless (get-in store [:types t]) (put (store :types) t @[]))
+              (array/push (get-in store [:types t]) q))
             (set (store :seq) (max (store :seq) q))
             (when sid
               (unless (get-in store [:sessions sid])
@@ -97,7 +100,7 @@
   "Open (creating) the log at PATH."
   [path]
   (util/mkdirp (util/dirname path))
-  (def store @{:path path :seq 0 :offsets @{} :sessions @{} :listeners @[] :decoded @{}})
+  (def store @{:path path :seq 0 :offsets @{} :sessions @{} :types @{} :listeners @[] :decoded @{}})
   (def good (scan path store))
   (when (and (util/file? path) (< good (os/stat path :size)))
     # Cut a torn final line so the next append starts on a line boundary.
@@ -156,6 +159,8 @@
   (file/flush out)
   (set (store :seq) q)
   (put (store :offsets) q [off (dec (length line))])
+  (unless (get-in store [:types type]) (put (store :types) type @[]))
+  (array/push (get-in store [:types type]) q)
   (when session-id
     (unless (get-in store [:sessions session-id])
       (put (store :sessions) session-id @{:id session-id :seqs @[]}))
@@ -179,7 +184,44 @@
   (if (nil? s) @[]
     (seq [q :in (s :seqs) :when (> q after)] (read-at store q))))
 
+(defn events-of-type
+  "Every event of TYPES (a type or a list of them), in any session, past
+  AFTER (a log position), in log order: the cross-session read upstream's
+  event table answers by kind."
+  [store types &opt after]
+  (default after 0)
+  (def ts (if (indexed? types) types [types]))
+  (def qs (sort (seq [t :in ts q :in (get-in store [:types t] []) :when (> q after)] q)))
+  (seq [q :in qs] (read-at store q)))
+
 (defn session [store id] (get-in store [:sessions id]))
+
+# --------------------------------------------------------- session state
+# Upstream keeps a small key/value table per session beside the event log
+# (session_state); here it is one JSON file beside the log, written whole
+# on each change.  A cell's cursor, a counter, a pseudo session's rows.
+
+(defn- state-path [store] (string (store :path) ".state.json"))
+
+(defn- state-table [store]
+  (or (store :state)
+      (let [t (or (try (json/decode (util/slurp-or (state-path store) "{}")) ([_] nil)) @{})]
+        (put store :state t)
+        t)))
+
+(defn state-get
+  "The session state SESSION-ID keeps under KEY, or nil."
+  [store session-id key]
+  (get-in (state-table store) [session-id key]))
+
+(defn state-put
+  "Keep VALUE (nil removes) under KEY in SESSION-ID's state. Returns VALUE."
+  [store session-id key value]
+  (def t (state-table store))
+  (unless (t session-id) (put t session-id @{}))
+  (put-in t [session-id key] value)
+  (util/write-atomic (state-path store) (json/encode t))
+  value)
 
 (defn sessions
   "Every session's metadata, newest first."

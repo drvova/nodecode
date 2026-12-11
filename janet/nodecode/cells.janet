@@ -32,8 +32,11 @@
 (import ./organism)
 (import ./provider)
 (import ./turn)
+(import ./store)
+(import ./textrules)
+(import ./questions)
 
-(def state @{:cells @{} :commands @{}})   # name -> record ; slash command -> {:fn :description :cell}
+(def state @{:cells @{} :commands @{} :help @{}})   # name -> record ; slash command -> {:fn :description :cell} ; help key -> {:line :primer :cell}
 
 (def- shipped-root
   (let [here (dyn :current-file)]
@@ -114,10 +117,12 @@
     :provider [name spec]
     :command [name (fn [args session-id] ...) description]
     :start (fn [section-config] ... optional stop thunk)
-    :section [\"path\" \"in\" \"config\"]"
+    :section [\"path\" \"in\" \"config\"]
+    :help [key line primer]   (help key) answers PRIMER while the cell runs;
+                              every request's harness carries LINE"
   [name & clauses]
   (def rec (or (dyn :nc/cell) (error "define-cell runs while a cell loads")))
-  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :start nil :section nil})
+  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :helps @[] :start nil :section nil})
   (var i 0)
   (while (< i (length clauses))
     (def k (clauses i))
@@ -129,6 +134,7 @@
       :command (array/push (decl :commands) v)
       :start (put decl :start v)
       :section (put decl :section v)
+      :help (array/push (decl :helps) v)
       (error (string "define-cell: unknown clause " k)))
     (+= i 2))
   (put rec :decl decl)
@@ -145,6 +151,10 @@
   (def decl (rec :decl))
   (def undo @[])
   (put rec :undo undo)
+  # A present section is enabled; "enabled": false in it vetoes the cell.
+  (when (and decl (= false (get (section-of rec) "enabled")))
+    (put rec :vetoed true)
+    (break))
   (when decl
     (each [n key f] (decl :hooks)
       (registry/add-hook! n key f)
@@ -155,6 +165,19 @@
     (each [n spec] (decl :providers)
       (provider/register-provider n spec)
       (array/push undo (fn [] (put provider/registered-providers (string n) nil))))
+    # (help :key) answers the primer while the cell runs, and every
+    # request's harness carries the one line, as upstream's :help clause.
+    (each [k line primer] (decl :helps)
+      (def hk (string "cell-help:" k))
+      (put-in state [:help k] {:line line :primer primer :cell (rec :name)})
+      (registry/add-hook! 'help hk (fn [next &opt what] (if (= what k) primer (next what))))
+      (registry/add-hook! 'compose-system hk
+                          (fn [next session &opt extra]
+                            (next session (string (or extra "") "\n(help " k "): " line))))
+      (array/push undo (fn []
+                         (put-in state [:help k] nil)
+                         (try (registry/remove-hook! 'help hk) ([_] nil))
+                         (try (registry/remove-hook! 'compose-system hk) ([_] nil)))))
     (each [n f desc] (decl :commands)
       (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
@@ -196,7 +219,7 @@
                                (apply-decl! rec)))
                            [true nil])
                          ([e] [false e]))]
-          (if ok (put rec :status :loaded)
+          (if ok (put rec :status (if (rec :vetoed) :disabled :loaded))
             (do (unapply! rec)
               (put rec :status :failed)
               (put rec :error (string err))))))))
@@ -316,12 +339,51 @@
   (os/rename d dest)
   dest)
 
+# A command typed alone answers its text and a dialog: a row for each thing
+# it does (upstream's list-dialog, run-row and ask-row).  The line-mode
+# clients draw no dialog, so its rows are written under the text, each with
+# the line it runs.
+
+(defn run-row
+  "A dialog row that runs LINE: {:label :line :detail}."
+  [title line &named detail mark]
+  {:kind :run :label title :line line :detail detail :mark mark})
+
+(defn ask-row
+  "A dialog row that asks for WHAT (its PLACEHOLDER) and runs LINE with it."
+  [title what line &named placeholder verb detail]
+  {:kind :ask :label title :what what :line line :placeholder placeholder :detail detail})
+
+(defn list-dialog
+  "A dialog: TITLE, SUMMARY, ROWS."
+  [&named title summary rows]
+  {:dialog true :title title :summary summary :rows (or rows [])})
+
+(defn dialog-text
+  "DIALOG's rows as lines: each row's label, the line it runs, its detail."
+  [dialog]
+  (string/join
+    (seq [r :in (dialog :rows)]
+      (string "  " (if (r :mark) (string (r :mark) " ") "") (r :label) ": " (r :line)
+              (if (= :ask (r :kind)) (string " <" (or (r :placeholder) (r :what)) ">") "")
+              (if (r :detail) (string "  -- " (r :detail)) "")))
+    "\n"))
+
 (defn run-command
-  "Run the slash command NAME that a cell declared."
+  "Run the slash command NAME that a cell declared. A command answering
+  [text dialog] answers its text with the dialog's rows under it."
   [name args session-id]
   (def c (get-in state [:commands name]))
   (unless c (error (string "no command /" name)))
-  ((c :fn) args session-id))
+  (def v ((c :fn) args session-id))
+  (if (and (indexed? v) (= 2 (length v)) (dictionary? (v 1)) ((v 1) :dialog))
+    (let [rows (dialog-text (v 1))]
+      (if (empty? rows) (string (v 0)) (string (v 0) "\n" rows)))
+    v))
+
+(evolve/expose 'run-row run-row "(run-row label line :detail text): a dialog row that runs LINE.")
+(evolve/expose 'ask-row ask-row "(ask-row label what line :placeholder text): a dialog row that asks, then runs LINE.")
+(evolve/expose 'list-dialog list-dialog "(list-dialog :title :summary :rows [...]): what a command typed alone answers beside its text.")
 
 (evolve/expose 'define-cell* define-cell "Declare what a cell adds; NAME evaluated.")
 (evolve/expose-macro 'define-cell
@@ -333,3 +395,57 @@
 (evolve/expose 'install-cell install "Install a cell and load it live.")
 (evolve/expose 'remove-cell remove-cell "Unload a cell and move it to the trash.")
 (evolve/expose 'register-provider provider/register-provider "Add a model provider.")
+
+# ------------------------------------------- the organism, as cells reach it
+# A cell runs with the organism's authority, in an environment whose parent
+# is the eval environment.  These are the organism's parts a cell's own
+# bookkeeping needs -- the log, a session's turns, its state -- named as
+# upstream's kernel names them where it can.
+
+(defn- st [] (organism/store))
+
+(evolve/expose 'record-fact
+               (fn [sid type payload &named turn-id command-id]
+                 (store/append (st) sid type payload :turn-id turn-id :command-id command-id))
+               "(record-fact sid type payload): append one fact to SID's log; => the event.")
+(evolve/expose 'facts-of-type (fn [types &opt after] (store/events-of-type (st) types after))
+               "(facts-of-type type-or-types &opt after): every such fact in any session, in log order.")
+(evolve/expose 'session-facts (fn [sid &opt after] (store/session-events (st) sid after))
+               "(session-facts sid &opt after): SID's facts in log order.")
+(evolve/expose 'log-head (fn [] (store/cursor (st))) "The newest log position.")
+(evolve/expose 'session-info turn/session "(session-info sid): SID's metadata (cwd, parent, kind, title), or nil.")
+(evolve/expose 'session-state-get (fn [sid key] (store/state-get (st) sid key))
+               "(session-state-get sid key): the value SID's state keeps under KEY.")
+(evolve/expose 'session-state-put (fn [sid key value] (store/state-put (st) sid key value))
+               "(session-state-put sid key value): keep VALUE under KEY in SID's state.")
+(evolve/expose 'create-session
+               (fn [&named id cwd parent kind fork-cursor anchor-turn-id target]
+                 (turn/new-session :id id :cwd cwd :parent parent :kind kind :fork-cursor fork-cursor
+                                   :anchor-turn-id anchor-turn-id :target target))
+               "(create-session :id :cwd :parent :kind :fork-cursor :anchor-turn-id): make a session; => its id.")
+(evolve/expose 'submit-turn
+               (fn [sid text &named command-id source steer]
+                 (if steer
+                   (let [r (turn/steer sid steer (turn/content-of text) :command-id command-id)]
+                     (if (= "accepted" (r :status)) r
+                       (turn/submit sid (turn/content-of text) :command-id command-id :source source)))
+                   (turn/submit sid (turn/content-of text) :command-id command-id :source source)))
+               "(submit-turn sid text :command-id :source {\"kind\" \"id\"} :steer turn-id): start, queue or steer a turn.")
+(evolve/expose 'running-turn-id (fn [sid] (when-let [t (turn/running-turn sid)] (t :id)))
+               "(running-turn-id sid): the id of SID's running turn, or nil.")
+(evolve/expose 'running-turn-command (fn [sid] (when-let [t (turn/running-turn sid)] (t :command-id)))
+               "(running-turn-command sid): the command id of SID's running turn, or nil.")
+(evolve/expose 'queued-turns (fn [sid] (seq [t :in (turn/queued-turns sid)] {:id (t :id) :command-id (t :command-id)}))
+               "(queued-turns sid): the turns waiting behind SID's running one.")
+(evolve/expose 'withdraw-turn (fn [sid id] (= "accepted" ((turn/withdraw sid id) :status)))
+               "(withdraw-turn sid turn-id): take a queued turn back out of SID's queue.")
+(evolve/expose 'cancel-turn (fn [sid id] (= "accepted" ((turn/cancel sid id) :status)))
+               "(cancel-turn sid turn-id): stop SID's running turn.")
+(evolve/expose 'turn-answer turn/final-text "(turn-answer sid turn-id): the turn's last assistant text.")
+(evolve/expose 'record-exchange
+               (fn [sid input answer &named command-id source]
+                 (turn/record-exchange sid input answer :command-id command-id :source source))
+               "(record-exchange sid input answer): one settled exchange in an idle SID; => its turn id, or nil.")
+(evolve/expose 'home-path (fn [& parts] (paths/home ;parts)) "(home-path & parts): a path under the home.")
+(evolve/expose 'on-fact (fn [f] (store/listen (st) f))
+               "(on-fact f): call F with every fact appended from now on; => the unlisten thunk.")
