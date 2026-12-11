@@ -93,7 +93,7 @@
                   ["context" (require "./context")] ["evolve" (require "./evolve")]
                   ["textrules" (require "./textrules")] ["questions" (require "./questions")]
                   ["regex" (require "./regex")] ["usage" (require "./usage")]
-                  ["catalog" (require "./catalog")]]
+                  ["catalog" (require "./catalog")] ["image" (require "./image/fit")]]
   (provide prefix m))
 
 (defn kit

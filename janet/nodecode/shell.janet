@@ -383,7 +383,8 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
     (def read-line (fn [&opt seconds]
                      (if seconds (try (ev/with-deadline seconds (ev/take lines)) ([_] nil)) (ev/take lines))))
     (def last-line (channel-setup/run (channel-setup/new-setup (setup-call conn render) channel)
-                                      (fn [text] (out text "\n")) read-line))
+                                      (fn [text] (out text "\n")) read-line
+                                      (when (os/isatty stdin) channel-setup/tty-echo)))
     (when last-line (out (if (last-line 1) (dim (last-line 0)) (red (last-line 0))) "\n")))
   (set gateway-setup-fn gateway-setup)
   (os/sigaction :int (fn [] (if running (send {"type" "cancel_turn" "turn_id" running})

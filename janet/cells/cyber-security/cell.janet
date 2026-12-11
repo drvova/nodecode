@@ -889,14 +889,38 @@
   (unless key (error "no deepseek key"))
   (messages-search "DeepSeek" (urls "deepseek-search") key deepseek-search-model query since))
 
+(var exa-seam "The eval binding the mcp cell gives Exa's advanced search, an MCP server named exa." 'mcp/exa/web-search-advanced-exa)
+
+(defn exa-function
+  "Exa's advanced web search as the mcp cell binds it, or nil when no exa
+  server's catalog offers it here."
+  []
+  (def b (get (evolve/env) exa-seam))
+  (def f (when (dictionary? b) (or (b :value) (get-in b [:ref 0]))))
+  (when (function? f) f))
+
+(defn exa-search
+  "News about QUERY since SINCE through Exa's search, when this organism has
+  it through MCP."
+  [query since]
+  (def f (or (exa-function) (error "no exa search")))
+  (def text (f :query query :category "news" :num-results 10 :text-max-characters 1200
+               :limit 200000 :start-published-date (day since)))
+  (def obj (try (json/decode text) ([_] nil)))
+  (unless (dictionary? obj)
+    (error (string "the news search answered no results list: " (clip (string text) 120))))
+  (seq [r :in (or (obj "results") []) :when (dictionary? r) :let [url (r "url")] :when (string? url)]
+    {:url url :title (or (r "title") url) :date (or (r "publishedDate") "") :text (or (r "text") "")}))
+
 (defn news-searches
   "Every news search this machine has, best first, as [[f name] ...]:
   Claude's own web search when an Anthropic API key resolves, DeepSeek's when
-  a DeepSeek search key or API key does. (Exa's news search rides upstream's
-  MCP client, which this port does not have.)"
+  a DeepSeek search key or API key does, Exa's when this organism has it
+  through MCP (the mcp cell's exa server)."
   []
   [;(if (claude-key) [[claude-search "claude"]] [])
-   ;(if (deepseek-key) [[deepseek-search "deepseek"]] [])])
+   ;(if (deepseek-key) [[deepseek-search "deepseek"]] [])
+   ;(if (exa-function) [[exa-search "exa"]] [])])
 
 (defn news-search
   "The news search this machine has => [f name fallbacks], or nil."

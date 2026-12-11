@@ -472,11 +472,32 @@
       :done :closed
       nil)))
 
+(defn tty-echo
+  "Turn the terminal's echo ON or off (stty on /dev/tty): while a token is
+  pasted at the :token step the line shell types nothing back. Answers
+  whether stty took it."
+  [on]
+  (try
+    (with [tty (file/open "/dev/tty" :r+)]
+      (def proc (os/spawn ["stty" (if on "echo" "-echo")] :p {:in tty :out :pipe :err :pipe}))
+      (ev/gather (ev/read (proc :out) :all) (ev/read (proc :err) :all))
+      (def code (os/proc-wait proc))
+      (os/proc-close proc)
+      (zero? code))
+    ([_] false)))
+
+(defn masked
+  "TEXT as the line shell shows a pasted secret: a dot a character."
+  [text]
+  (string/repeat "•" (length (string/trim (string text)))))
+
 (defn run
   "Drive SETUP in line mode: OUT prints text; READ-LINE, (fn [&opt
-  timeout-seconds]) => a line, :eof, or nil once the timeout passed.
-  Returns the last folded line, [text ok], or nil."
-  [setup out read-line]
+  timeout-seconds]) => a line, :eof, or nil once the timeout passed. ECHO,
+  (fn [on]) => whether the terminal took it, turns the terminal's echo off
+  while the :token step reads, so a pasted token is never shown: the line
+  then reads back as dots. Returns the last folded line, [text ok], or nil."
+  [setup out read-line &opt echo]
   (out (string "Set up " (channel-label setup)))
   (start setup)
   (var shown 0)
@@ -495,7 +516,9 @@
           (cond (= l :eof) (return :end nil)
                 (and (string? l) (= "q" (string/trim l))) (return :end nil)
                 (offer setup true)))
-        (let [l (read-line)]
+        (let [secret (and echo (= :token (setup :step)) (echo false))
+              l (if secret (defer (echo true) (read-line)) (read-line))]
+          (when (and secret (string? l)) (out (masked l)))
           (when (= l :eof) (return :end nil))
           (when (= :closed (reply setup l)) (return :end nil))))))
   (last (setup :done)))
