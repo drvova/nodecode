@@ -778,6 +778,58 @@
   (check (= "/channels/c1/messages/m1" (((d 'message-read-plan) "c1" "m1") :path)))
   (check (= 0 (get-in ((d 'message-restate-plan) "c1" "m1" 32) [:body "flags"])) "the restatement writes flags as they stand"))
 
+(deftest "plans: a card's pictures are a gallery, uploaded once, kept by id after"
+  (def shots (util/path-join home "shots"))
+  (os/mkdir shots)
+  (def a (util/path-join shots "a.png"))
+  (def b (util/path-join shots "b.jpg"))
+  (spit a "PNG-A")
+  (spit b "JPG-B")
+  (def card @{:state :working :task "Draw" :elapsed "3s" :headline "Drawing"
+              :images @[["step-1.png" a "the chart"] ["step-2.jpg" b nil] ["step-3.png" (util/path-join shots "gone.png") nil]]})
+  (def post ((d 'discord-message-plan) @{:channel-id "c1"} @{:text "" :index 1 :total 1} :card card))
+  (check (= "send_file" (post :audit-label)) "a card with pictures posts as an upload")
+  (def payload (json/decode (get-in post [:body :multipart 0 1])))
+  (check (deep= @[@{"id" 0 "filename" "step-1.png"} @{"id" 1 "filename" "step-2.jpg"}] (payload "attachments"))
+         "new pictures by index; one whose file is gone is left out")
+  (check (deep= @["files[0]" "files[1]"] (map |($ 0) (array/slice (get-in post [:body :multipart]) 1))))
+  (check (= "image/jpeg" (get-in post [:body :multipart 2 1 :type])))
+  (check (= "PNG-A" (string (get-in post [:body :multipart 1 1 :content]))))
+  (def gallery (find |(= 12 ($ "type")) (get-in payload ["components" 0 "components"])))
+  (check (deep= @["attachment://step-1.png" "attachment://step-2.jpg"] (map |(get-in $ ["media" "url"]) (gallery "items"))))
+  (check (= "the chart" (get-in gallery ["items" 0 "description"])))
+  # What Discord answered: the message's components, the gallery's items resolved.
+  (def answered @{"id" "M1" "components"
+                  @[@{"type" 17 "components"
+                      @[@{"type" 12 "items" @[@{"media" @{"url" "https://cdn.discordapp.com/attachments/1/A1/step-1.png?ex=1" "attachment_id" "A1"}}
+                                               @{"media" @{"url" "https://cdn.discordapp.com/attachments/1/A2/step-2.jpg" "attachment_id" "A2"}}]}]}]})
+  (def media ((d 'message-media) answered))
+  (check (deep= @[["step-1.png" "A1"] ["step-2.jpg" "A2"]] media) "the pictures a message carries, by name and id")
+  (spit (util/path-join shots "c.png") "PNG-C")
+  (array/push (card :images) ["step-4.png" (util/path-join shots "c.png") nil])
+  (def edit ((d 'edit-message-plan) @{:channel-id "c1"} "M1" nil :card card :media media))
+  (def edit-payload (json/decode (get-in edit [:body :multipart 0 1])))
+  (check (deep= @[@{"id" "A1" "filename" "step-1.png"} @{"id" "A2" "filename" "step-2.jpg"} @{"id" 0 "filename" "step-4.png"}]
+                (edit-payload "attachments")) "an edit keeps what the message holds and uploads only the new")
+  (check (= 2 (length (get-in edit [:body :multipart]))) "one file sent")
+  (check (edit :upload-fallback))
+  (def held ((d 'edit-message-plan) @{:channel-id "c1"} "M1" nil :card card :media media :hold true))
+  (check (nil? (get-in held [:body :multipart])) "a held edit is plain JSON")
+  (check (= 2 (length (get-in held [:body "attachments"]))) "a held edit keeps its pictures and gains none")
+  (check (nil? (held :upload-fallback)))
+  (def none ((d 'edit-message-plan) @{:channel-id "c1"} "M1" nil :card @{:state :done :task "x" :elapsed "1s"}))
+  (check (nil? (get-in none [:body "attachments"])) "a card that never had pictures says nothing of them")
+  (def rec ((k 'make-recording-executor) :responses @[[429 @{"code" 400009 "retry_after" 2}]]))
+  (def ex ((d 'hold-refused-uploads) rec))
+  (def r ((k 'execute-plan) ex edit))
+  (check (r :ok) "the refused upload went again without it")
+  (check (= 2 (length (rec :plans))))
+  (check (nil? (get-in (rec :plans) [1 :body :multipart])) "the second try uploads nothing")
+  (check ((d 'edit-uploads-held?) "c1") "the channel's edits hold new pictures for Discord's pause")
+  (check (nil? (((d 'edit-message-plan) @{:channel-id "c1"} "M1" nil :card card :media media) :upload-fallback))
+         "the next edit in the channel uploads none")
+  (put (d 'edit-upload-holds) "c1" nil))
+
 (deftest "plans: the command menu, the interaction's answer, read-backs, failures"
   (def plan ((d 'commands-plan) "app1" [{:name "help" :description "Show commands"}
                                         {:name "models" :description (string/repeat "d" 150)}

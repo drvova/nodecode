@@ -227,6 +227,28 @@
   (check (string/has-prefix? "Done in " text))
   (check (string/find "✓ Read file src/main.lisp" text) "the step settled"))
 
+(deftest "the digest card keeps the pictures its turn looked at, the newest four"
+  (def d ((k 'make-turn-digest) :started-at-ms 1000 :session-id "s" :turn-id "t"))
+  (for i 1 7
+    ((k 'digest-note-call-start) d (string "c" i) "eval" "{}" (+ 1000 i))
+    ((k 'digest-note-call-result) d (string "c" i) (+ 1100 i) :output "[image: ...]"
+      :metadata (if (= i 3) @{"calls" @[]}
+                  @{"image" @{"source" "look" "path" (string "/tmp/shots/p" i ".png") "media_type" "image/png"}})))
+  (def card ((k 'digest-card) d 3000))
+  (check (deep= @[["step-4.png" "/tmp/shots/p4.png" "p4.png"] ["step-5.png" "/tmp/shots/p5.png" "p5.png"]
+                  ["step-6.png" "/tmp/shots/p6.png" "p6.png"]
+                  ]
+                (array/slice (card :images) 1)) "oldest first, named by the step that looked")
+  (check (= 4 (length (card :images))) "the newest four")
+  (check (nil? ((k 'step-image) @{"image" @{"source" "answer" "path" "/x.png" "media_type" "image/png"}} 1))
+         "only what LOOK showed")
+  (check (nil? ((k 'step-image) @{"image" @{"source" "look" "path" "/x.pdf" "media_type" "application/pdf"}} 1)))
+  (check (not (string/find "p6" ((k 'card-text) card))) "a card's words never name its pictures")
+  ((k 'digest-status-delivered) d card "M1" @[["step-6.png" "A6"]])
+  (check (deep= @[["step-6.png" "A6"]] (d :posted-media)) "the media a message keeps")
+  ((k 'digest-status-delivered) d card)
+  (check (deep= @[["step-6.png" "A6"]] (d :posted-media)) "a platform that names none leaves it be"))
+
 (deftest "speaker lines and the handle tag"
   (def c (candidate :text "what is\nthis?" :user "42"))
   (put (c "source") "user_name" "ada")

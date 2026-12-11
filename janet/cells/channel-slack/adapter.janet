@@ -66,7 +66,7 @@
     :plan-message (fn [target chunk &named reply-to ping mentions controls files card]
                     (message-plan threads target chunk :reply-to reply-to :ping ping :mentions mentions
                                   :controls controls :files files :card card))
-    :plan-edit (fn [target id text &named controls card] (edit-plan target id text :retry true :controls controls))
+    :plan-edit (fn [target id text &named controls card] (edit-plan target id text :retry true :controls controls :card card))
     :choices true
     # Its markdown block draws a table as a table block up to 100 rows, the
     # header among them, and 20 columns, and refuses a message whose tables

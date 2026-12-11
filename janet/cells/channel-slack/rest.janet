@@ -204,6 +204,106 @@
 
 (def upload-method "The method of a plan the Slack executor runs as Slack's upload steps." "UPLOAD")
 
+# ------------------------------------------------------------ a card's pictures
+# A turn's card shows the newest pictures the turn looked at (its :images)
+# as image blocks under its words. Slack draws a block's picture from a
+# file it holds, so each is uploaded once -- shared nowhere, the bot's own
+# -- and named by its id on every post and edit after: a card edits every
+# few seconds, and a picture sent again would be a new file each time. The
+# pictures ride the plan's body under pictures-key, which the Slack
+# executor turns into blocks (run-with-pictures) and never sends. Needs
+# files:write; a picture that will not upload is left out.
+
+(def pictures-key
+  "The body member a card's post or edit carries its pictures in,
+  [NAME PATH DESCRIPTION] each."
+  "nodecode_pictures")
+
+(def card-pictures-cap "Pictures the upload memory holds before it starts over." 500)
+(def picture-strikes "Times Slack may refuse to draw a picture before it is left out." 3)
+
+(def card-pictures
+  "A card picture's path -> @{:id FILE-ID :strikes N}, the file Slack holds
+  it as and the times Slack refused to draw it, or :refused for one left out."
+  @{})
+
+(defn note-pictures
+  "BODY carrying CARD's pictures for the Slack executor to draw, when it has
+  any. BODY."
+  [body card]
+  (when-let [images (and (dictionary? card) (card :images))]
+    (unless (empty? images) (put body pictures-key images)))
+  body)
+
+(defn upload-private
+  "Upload BYTES as NAME through RUN, shared nowhere: the bot's own, for a
+  block to draw. Its id, or nil when a step failed."
+  [run bytes name timeout]
+  (def minted (run (api-plan "files.getUploadURLExternal" @{"filename" name "length" (length bytes)}
+                             "picture_url" :timeout-seconds timeout)))
+  (when (minted :ok)
+    (def id (get (minted :body) "file_id"))
+    (def url (get (minted :body) "upload_url"))
+    (and id url
+         ((run (rest-plan "POST" url "picture_bytes" true timeout
+                          @{:multipart [["file" @{:filename name :content bytes :type "application/octet-stream"}]]})) :ok)
+         ((run (api-plan "files.completeUploadExternal" @{"files" [@{"id" id "title" name}]}
+                         "picture_share" :timeout-seconds timeout)) :ok)
+         id)))
+
+(defn upload-picture
+  "The id of the file Slack holds the picture at PATH as -- uploaded now,
+  as NAME, when it holds none -- or nil for a picture left out: one whose
+  file is gone, that would not upload, or that Slack would not draw."
+  [run path name timeout]
+  (def known (card-pictures path))
+  (cond (= known :refused) nil
+        known (known :id)
+        (let [bytes (and path (util/file? path) (try (slurp path) ([_] nil)))
+              id (and bytes (upload-private run (string bytes) name timeout))]
+          (when (>= (length card-pictures) card-pictures-cap) (table/clear card-pictures))
+          (put card-pictures path (if id @{:id id :strikes 0} :refused))
+          id)))
+
+(defn strike-picture
+  "Slack refused once more to draw the picture at PATH: left out from the
+  picture-strikes-th time."
+  [path]
+  (def known (card-pictures path))
+  (when (dictionary? known)
+    (put card-pictures path (if (>= (inc (known :strikes)) picture-strikes)
+                              :refused
+                              @{:id (known :id) :strikes (inc (known :strikes))}))))
+
+(defn plan-with-pictures
+  "PLAN's request with SHOWN -- [PATH ID ALT] each -- as image blocks under
+  its words and above its buttons, its pictures member gone."
+  [plan shown]
+  (def body (tabseq [[k v] :pairs (plan :body) :unless (= k pictures-key)] k v))
+  (def blocks (or (body "blocks") @[]))
+  (def at (or (find-index |(not (index-of ($ "type") ["markdown" "context"])) blocks) (length blocks)))
+  (def images (seq [[_ id alt] :in shown]
+                @{"type" "image" "slack_file" @{"id" id} "alt_text" (clip alt 1999)}))
+  (put body "blocks" @[;(slice blocks 0 at) ;images ;(slice blocks at)])
+  (merge plan @{:body body}))
+
+(defn run-with-pictures
+  "Run PLAN, a card's post or edit carrying its pictures, through RUN: each
+  picture uploaded once (upload-picture) and drawn under the card's words.
+  Refused for its pictures (invalid_blocks: a file not ready yet, or not
+  one Slack draws), the card goes again without them, and a picture
+  refused picture-strikes times is left out from then on."
+  [run plan]
+  (def timeout (plan :timeout-seconds))
+  (def shown (seq [[name path description] :in ((plan :body) pictures-key)
+                   :let [id (upload-picture run path name timeout)] :when id]
+               [path id (or description name)]))
+  (def result (run (plan-with-pictures plan shown)))
+  (if (and (not (empty? shown)) (not (result :ok)) (string/find "invalid_blocks" (or (result :error) "")))
+    (do (each picture shown (strike-picture (picture 0)))
+      (run (plan-with-pictures plan [])))
+    result))
+
 (defn upload-plan
   "The plan that shares FILES ({:name :content :type}) where TARGET is --
   in THREAD when given -- COMMENT the words above them; MESSAGE, a
@@ -228,7 +328,7 @@
   (def thread (reply-thread book target reply-to))
   (def channel (target :channel-id))
   (when thread (book-note (book :spoken) (book-key channel thread) true))
-  (def body (message-body target (chunk :text) :thread thread :controls controls))
+  (def body (note-pictures (message-body target (chunk :text) :thread thread :controls controls) card))
   (def label (cond card "send_card"
                    (> (chunk :total) 1) (string "send_message_chunk_" (chunk :index) "_of_" (chunk :total))
                    "send_message"))
@@ -249,8 +349,10 @@
 (defn edit-plan
   "chat.update: the status line settled in place, its buttons with it.
   RETRY opts into 5xx/429 retries."
-  [target message-id text &named retry timeout-seconds controls]
-  (def body (message-body target text :controls controls))
+  [target message-id text &named retry timeout-seconds controls card]
+  # A CARD goes as its words and its pictures, every one named again
+  # (run-with-pictures): what the message held is the executor's to know.
+  (def body (note-pictures (message-body target text :controls controls) card))
   (put body "ts" message-id)
   (api-plan "chat.update" body "edit_message" :retry (truthy? retry) :timeout-seconds timeout-seconds))
 
@@ -405,6 +507,7 @@
     (cond
       (or (nil? plan) (= plan socket-hold)) @{:ok true :status 200 :attempts 0 :retry-delays @[]}
       (= upload-method (plan :method)) (run-upload run plan)
+      (and (dictionary? (plan :body)) ((plan :body) pictures-key)) (run-with-pictures run plan)
       (let [result (execute-plan inner plan)
             body (result :body)
             code (and (dictionary? body) (= false (get body "ok"))

@@ -33,6 +33,17 @@
 (def step-output-chars "Characters of a call's answer a step keeps for its Output press." 1500)
 (def steps-with-output "The newest steps that keep step-output-chars." 8)
 (def step-press-prefix "What a step's Output press data begins with." "nck:step:")
+(def card-images "Pictures a card shows: the newest the turn looked at." 4)
+
+(def board-card-lines
+  "A lane's session id -> the score row its card shows while it works on a
+  team's board (team.janet's board-verify writes it)."
+  @{})
+
+(defn board-card-line
+  "The score row SESSION-ID's card carries, or nil."
+  [session-id]
+  (and session-id (board-card-lines session-id)))
 
 (defn step-press
   "The data a step's Output press carries: its card's room and its number."
@@ -45,7 +56,7 @@
   @{:turn-id turn-id :session-id session-id :started-at-ms (or started-at-ms 0)
     :tool-calls 0 :answer nil :thinking nil :phase :running :queue-position 0
     :detail nil :ended-at-ms 0 :status-id nil :posted-card nil :posted-at-ms 0
-    :refused-state nil :edit-held-until-ms 0 :edit-hold-ms 0 :ask-id nil
+    :refused-state nil :edit-held-until-ms 0 :edit-hold-ms 0 :ask-id nil :posted-media @[]
     :pending @[] :pending-changed false :steps @[] :visible-at-ms 0 :usage @{}
     :task nil :fallback-text nil :said @[] :writing nil :evicted 0 :evicted-to-fit false
     :round @{}})
@@ -226,13 +237,28 @@
     (put d :visible-at-ms now))
   d)
 
-(defn digest-note-call-result [d call-id now &named output failed stopped]
+(defn step-image
+  "The picture a call numbered NUMBER looked at, by its result's METADATA --
+  [NAME PATH DESCRIPTION], NAME the file a platform calls it -- or nil: the
+  image fact LOOK leaves, a file on this machine the platform reads when the
+  card first carries it."
+  [metadata number]
+  (def image (and (dictionary? metadata) (metadata "image")))
+  (def path (and (dictionary? image) (= "look" (image "source")) (image "path")))
+  (def type (and path (image "media_type")))
+  (when (and (string? path) (string? type) (string/has-prefix? "image/" type))
+    [(string "step-" number "." (string/slice type (length "image/")))
+     path
+     (string/slice path (inc (or (last (string/find-all "/" path)) -1)))]))
+
+(defn digest-note-call-result [d call-id now &named output failed stopped metadata]
   (when-let [call (find |(= call-id ($ :call-id)) (d :steps))]
     (put call :outcome (cond stopped :stopped failed :failed :done))
     (put call :settled (call :running))
     (put call :ended-ms (max now 1))
     (def newest (array/slice (d :steps) (max 0 (- (length (d :steps)) steps-with-output))))
-    (put call :output (if (index-of call newest) (text-end output step-output-chars) (output-tail output))))
+    (put call :output (if (index-of call newest) (text-end output step-output-chars) (output-tail output)))
+    (put call :image (step-image metadata (call :number))))
   (put d :visible-at-ms now)
   d)
 
@@ -338,8 +364,9 @@
 
 (defn digest-card
   "The card for the digest at NOW: a table {:state :elapsed :task :headline
-  :thought :said :steps :earlier :note :meta :pending}, or nil for a turn a
-  steer cut short."
+  :thought :said :steps :earlier :note :meta :pending :images}, or nil for a
+  turn a steer cut short. :images are the newest pictures it looked at,
+  oldest first, each [NAME PATH DESCRIPTION]; card-text leaves them out."
   [d now]
   (def phase (d :phase))
   (def open (digest-open-step d))
@@ -356,7 +383,9 @@
                     (and (pos? ($ :ended-ms)) ($ :output) (d :session-id) (step-press (d :session-id) ($ :number)))]
                   steps)
       :earlier (- (length all-steps) (length steps))
-      :note note :meta (digest-meta d) :pending (or pending @[])})
+      :note note :meta (digest-meta d) :pending (or pending @[])
+      :images (let [all (seq [s :in all-steps :when (s :image)] (s :image))]
+                (array/slice all (max 0 (- (length all) card-images))))})
   (case phase
     :queued (card :queued (string "Queued" (if (pos? (d :queue-position)) (string " · " (d :queue-position) " ahead") "")))
     :running (card :working
@@ -366,7 +395,9 @@
                          (d :thinking) (flowing-headline "Thinking" d now)
                          (flowing-headline "Working" d now))
                    :thought (thought-headline (d :thinking))
-                   :note (note-join (d :fallback-text) (digest-evicted-line d))
+                   # On a team's board the card is the bot's score row (team.janet).
+                   :note (or (note-join (d :fallback-text) (digest-evicted-line d))
+                             (board-card-line (d :session-id)))
                    :pending (pending-lines d)
                    :said (if (empty? writing) said (string (text-end writing card-said-cap) digest-writing-cursor)))
     :completed (card :done (string "Done in " elapsed) :note (note-join (d :fallback-text) (digest-evicted-line d)))
@@ -494,9 +525,13 @@
   (put d :edit-hold-ms (if (pos? (d :edit-hold-ms)) (min (* 2 (d :edit-hold-ms)) edit-hold-max-ms) edit-hold-first-ms))
   (put d :edit-held-until-ms (+ now (d :edit-hold-ms)))
   d)
-(defn digest-status-delivered [d card &opt message-id]
+(defn digest-status-delivered
+  "Record a delivered CARD; MESSAGE-ID on the creating post, MEDIA what its
+  message now holds of its pictures (the platform's :media-of), when given."
+  [d card &opt message-id media]
   (put d :posted-card card) (put d :edit-hold-ms 0) (put d :edit-held-until-ms 0)
   (when message-id (put d :status-id message-id))
+  (unless (nil? media) (put d :posted-media media))
   d)
 
 (defn digest-final-text [d] (and (= :completed (d :phase)) (d :answer)))

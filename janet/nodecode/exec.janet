@@ -17,6 +17,7 @@
 (import ./paths)
 (import ./image/media)
 (import ./image/fit)
+(import ./image/facts)
 
 (def limits
   @{:result-chars 32000
@@ -160,6 +161,9 @@
   (def c (ctx))
   (unless (c :attachments) (put c :attachments @[]))
   (array/push (c :attachments) {:type "image" :media_type sent-type :data (util/base64-encode sent)})
+  # The picture's fact rides the call's result as its "image" (upstream's
+  # display-fact): a channel card shows the pictures its turn looked at.
+  (put c :image (facts/image-fact p b))
   (def dims (media/dimensions b))
   (string "[image: " p ", " media (if dims (string " " (dims 0) "x" (dims 1)) "") ", "
           (fit/commas (length b)) " bytes"

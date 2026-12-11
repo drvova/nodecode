@@ -196,7 +196,7 @@
         (array/push turn-evals (ev :id))
         (each a (get-in ev [:ctx :attachments] []) (array/push (turn :attachments) a)))
       # The verbs' receipts ride the result for the transcript's words.
-      [text err (get-in ev [:ctx :calls])])
+      [text err (get-in ev [:ctx :calls]) (get-in ev [:ctx :image])])
     (tools name)
     (let [[ok v] (try [true ((get-in tools [name :run]) input @{:session-id sid :turn-id (turn :id)})]
                    ([e] [false (string "ERROR: " e)]))]
@@ -532,16 +532,16 @@
             (map (fn [c refusal] (fn []
                                    (if refusal [refusal true 0]
                                      (let [t0 (util/now-ms)
-                                           [text err calls] (tool-call @{:name (c "name") :arguments (or (c "input") @{}) :call-id (c "id")
-                                                                         :session-id sid :turn-id tid :turn turn :evals (turn :evals)})]
-                                       [text err (- (util/now-ms) t0) calls]))))
+                                           [text err calls image] (tool-call @{:name (c "name") :arguments (or (c "input") @{}) :call-id (c "id")
+                                                                               :session-id sid :turn-id tid :turn turn :evals (turn :evals)})]
+                                       [text err (- (util/now-ms) t0) calls image]))))
                  calls refusals)))
         (each r results
           (when (and (dictionary? r) (= (r :error) registry/cancel-signal)) (error registry/cancel-signal)))
         (def [post-tree diff] (if bracket (checkpoint/close-bracket ;bracket) [nil nil]))
         (eachp [i c] calls
           (def r (results i))
-          (def [text err ms stamps] (if (and (dictionary? r) (r :error))
+          (def [text err ms stamps image] (if (and (dictionary? r) (r :error))
                                       [(string "ERROR: " (r :error)) true 0 nil]
                                       r))
           (def text (if (live :budget) (string text "\n" (spend-line live)) text))
@@ -555,6 +555,9 @@
           # What the snippet's verbs did, stamped by them (exec/receipt).
           (when (and (indexed? stamps) (not (empty? stamps)))
             (put payload "metadata" (merge (or (payload "metadata") @{}) @{"calls" (array/slice stamps)})))
+          # The picture LOOK showed, as its fact: what a channel card's gallery shows.
+          (when (dictionary? image)
+            (put payload "metadata" (merge (or (payload "metadata") @{}) @{"image" image})))
           (def ev (append sid "turn.tool_result" payload tid))
           (when (and bracket (not (util/blank? (c "id"))))
             (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "tool_result"

@@ -165,16 +165,74 @@
                   @{"type" 1 "components" (array ;inner)})]
       (if v2 parts (array/slice parts 0 (min 5 (length parts)))))))
 
+(def card-gallery-max "Pictures one gallery holds, Discord's cap." 10)
+
+(defn- picture-type
+  "The media type a picture named NAME uploads as, by its extension."
+  [name]
+  (def dot (last (string/find-all "." name)))
+  (def ext (and dot (string/ascii-lower (string/slice name (inc dot)))))
+  (case ext "jpg" "image/jpeg" "jpeg" "image/jpeg" nil "application/octet-stream" (string "image/" ext)))
+
+(defn card-pictures
+  "The gallery IMAGES make -- a card's pictures, [NAME PATH DESCRIPTION]
+  each, oldest first -- on a message that holds MEDIA, [NAME ATTACHMENT-ID]
+  per picture it carries already; HOLD leaves out every picture it would
+  gain. [ITEMS UPLOADS ATTACHMENTS]: the gallery's items, the files this
+  request sends (files[i], in order, {:name :content :type}), and the
+  attachments array: what the message keeps, by id, and what it gains, by
+  index. A picture the message carries is kept, never sent again; a new
+  one whose file is gone is left out. Every item names its file
+  attachment://NAME, so a request that touches pictures lists every one it
+  keeps: Discord resolves the names against that list."
+  [images media &named hold]
+  (def items @[])
+  (def uploads @[])
+  (def attachments @[])
+  (def shown (array/slice (or images []) (max 0 (- (length (or images [])) card-gallery-max))))
+  (each [name path description] shown
+    (def kept (get (find |(= name ($ 0)) (or media [])) 1))
+    (def bytes (and (not kept) (not hold) path (util/file? path) (try (slurp path) ([_] nil))))
+    (when (or kept bytes)
+      (array/push attachments @{"id" (or kept (length uploads)) "filename" name})
+      (unless kept (array/push uploads @{:name name :content bytes :type (picture-type name)}))
+      (def item @{"media" @{"url" (string "attachment://" name)}})
+      (when description (put item "description" (clip-cp description 1024)))
+      (array/push items item)))
+  [items uploads attachments])
+
+(defn message-media
+  "The pictures the message BODY describes carries: [FILENAME ID] per
+  picture its components show, the MEDIA a card's next edit keeps them by.
+  A Components V2 message lists no attachments of its own: a file it
+  carries is the media item showing it, its attachment_id and its name the
+  URL's last segment."
+  [body]
+  (def out @[])
+  (defn walk [part]
+    (when (dictionary? part)
+      (def media (part "media"))
+      (def id (and (dictionary? media) (media "attachment_id")))
+      (def url (and (dictionary? media) (media "url")))
+      (def path (and (string? url) (string/slice url 0 (or (string/find "?" url) (length url)))))
+      (def name (and path (string/slice path (inc (or (last (string/find-all "/" path)) -1)))))
+      (when (and id name (not (empty? name))) (array/push out [name (string id)]))
+      (each item (or (part "items") []) (walk item))
+      (each child (or (part "components") []) (walk child))))
+  (when (dictionary? body) (each part (or (body "components") []) (walk part)))
+  out)
+
 (defn card-components
   "CARD (the kit's digest-card) and its CONTROLS as a Components V2
   message: one container, its accent the state; the state and the time in
   small type over the task as its heading; what the turn is doing, its
   thought in italics and its note; the words it says on its way; a row per
   step, with an Output button where the step has something to show; a
-  Waiting block; its numbers in small type under a rule; CONTROLS at its
-  foot. Discord's caps -- 40 components, 4000 characters -- are kept by
-  cutting each part."
-  [card controls]
+  Waiting block; its pictures as a gallery; its numbers in small type
+  under a rule; CONTROLS at its foot. Discord's caps -- 40 components, 4000
+  characters -- are kept by cutting each part. ITEMS is the gallery
+  (card-pictures)."
+  [card controls &opt items]
   (def state (card :state))
   (def working (= state :working))
   (def task (card :task))
@@ -203,6 +261,7 @@
                         row)))
   (unless (empty? (or (card :pending) []))
     (array/push parts (text-display (string "**Waiting**\n" (string/join (card :pending) "\n")) 550)))
+  (when (and items (not (empty? items))) (array/push parts @{"type" 12 "items" items}))
   (when (card :meta)
     (array/push parts @{"type" 14 "divider" true "spacing" 1})
     (array/push parts (text-display (string/join (map |(string "-# " $) (string/split "\n" (discord-escape (card :meta)))) "\n") 250)))
@@ -219,17 +278,23 @@
   @[@{"type" 17 "accent_color" (card-colours :working) "components" parts}])
 
 (defn card-body
-  "CARD and its CONTROLS as one Components V2 message body on TARGET, a
-  silent reply to REPLY-TO; EDIT for a PATCH, which empties the words a
-  message posted before cards were components would still carry."
-  [target card controls &named reply-to edit]
-  (def body @{"flags" discord-components-v2 "components" (card-components card controls)
+  "[BODY UPLOADS]: CARD and its CONTROLS as one Components V2 message body
+  on TARGET, a silent reply to REPLY-TO; EDIT for a PATCH, which empties
+  the words a message posted before cards were components would still
+  carry; MEDIA what the message holds of its pictures, HOLD to upload no
+  picture (card-pictures)."
+  [target card controls &named reply-to edit media hold]
+  (def [items uploads attachments] (card-pictures (card :images) media :hold hold))
+  (def body @{"flags" discord-components-v2 "components" (card-components card controls items)
               "allowed_mentions" @{"parse" @[]}})
   (when edit (put body "content" :null) (put body "embeds" @[]))
   (when reply-to
     (put body "message_reference" @{"message_id" reply-to "channel_id" (target-rest-channel target)
                                     "fail_if_not_exists" false}))
-  body)
+  # Pictures touched or dropped: the list of what stays, possibly none.
+  (when (or (not (empty? attachments)) (not (empty? (or media []))))
+    (put body "attachments" attachments))
+  [body uploads])
 
 # ------------------------------------------------------------ messages
 
@@ -266,13 +331,16 @@
   quote-replies the ask on chunk 1 only -- later chunks read as its
   continuation -- and PING notifies its asker there; MENTIONS and FILES
   ride the first chunk. Retried: a post that fails is an answer lost."
-  [target chunk &named reply-to ping mentions timeout-seconds controls files card]
+  [target chunk &named reply-to ping mentions timeout-seconds controls files card media]
   (def first? (= 1 (chunk :index)))
-  (def files (and first? files (not (empty? files)) files))
-  (def body (if card
-              (card-body target card controls :reply-to (and first? reply-to))
-              (message-body target (chunk :text) :reply-to (and first? reply-to) :ping ping
-                            :mentions (and first? mentions) :controls controls :files files)))
+  (def [body files]
+    (if card
+      (let [[b uploads] (card-body target card controls :reply-to (and first? reply-to) :media media)]
+        [b (unless (empty? uploads) uploads)])
+      (let [files (and first? files (not (empty? files)) files)]
+        [(message-body target (chunk :text) :reply-to (and first? reply-to) :ping ping
+                       :mentions (and first? mentions) :controls controls :files files)
+         files])))
   (def kind (if files "send_file" "send_message"))
   (rest-plan "POST" (string "/channels/" (target-rest-channel target) "/messages")
              (if (> (chunk :total) 1) (string kind "_chunk_" (chunk :index) "_of_" (chunk :total)) kind)
@@ -298,19 +366,82 @@
              (if voice "send_voice" "send_file") true (max 60 (or timeout-seconds 0))
              (discord-file-parts payload [file])))
 
+(defn discord-retry-after-ms
+  "Discord's 429 pacing rides the body as {\"retry_after\": seconds}, a
+  float; the header carries it rounded, so the body wins when present."
+  [status body headers]
+  (def seconds (and (dictionary? body) (get body "retry_after")))
+  (when (number? seconds) (math/round (* 1000 (max 0 seconds)))))
+
+# A server's edit uploads, refused. Discord caps the files a server's
+# message edits may upload: past it, an edit that uploads one is refused
+# whole -- 429, code 400009 -- while the same edit keeping its pictures by
+# id and uploading none is taken. A refused edit goes again without the
+# pictures it would gain, and the channel's edits leave new pictures out
+# for the pause Discord named; the first edit after it carries them.
+
+(def edit-upload-holds
+  "Channel id -> the ms until which a card edit there uploads no picture."
+  @{})
+
+(defn edit-uploads-held?
+  "True while CHANNEL's card edits leave new pictures out."
+  [channel]
+  (def until (edit-upload-holds channel))
+  (cond (nil? until) false
+        (< (util/now-ms) until) true
+        (do (put edit-upload-holds channel nil) false)))
+
+(defn edit-uploads-refused-ms
+  "The pause Discord names, in ms, when it refused an edit for the
+  server's edit uploads: 429 code 400009. Nil for any other answer; a
+  second is the floor."
+  [status body]
+  (when (and (= 429 status) (dictionary? body) (= 400009 (get body "code")))
+    (max 1000 (or (discord-retry-after-ms status body nil) 0))))
+
 (defn edit-message-plan
   "PATCH one message -- a turn's CARD restated whole, its CONTROLS inside
-  it, or a message's words, CONTROLS its components. RETRY opts into
-  5xx/429 retries: a running update leaves it off (the next beat
-  supersedes it), the settle turns it on."
-  [target message-id text &named retry timeout-seconds controls card]
-  (rest-plan "PATCH" (string "/channels/" (target-rest-channel target) "/messages/" message-id)
-             "edit_message" retry timeout-seconds
-             (if card
-               (card-body target card controls :edit true)
-               (let [b @{"content" text "allowed_mentions" @{"parse" @[]}}]
-                 (when controls (put b "components" (controls-components controls)))
-                 b))))
+  it and the pictures it holds (MEDIA) kept, those it gains uploaded; or a
+  message's words, CONTROLS its components. HOLD uploads none of the card's
+  new pictures, as while the channel's edit uploads are refused. RETRY
+  opts into 5xx/429 retries: a running update leaves it off (the next beat
+  supersedes it), the settle turns it on. A plan that uploads carries
+  :upload-fallback [CHANNEL THUNK], the same edit uploading none."
+  [target message-id text &named retry timeout-seconds controls card media hold]
+  (def channel (target-rest-channel target))
+  (def hold (if (nil? hold) (edit-uploads-held? channel) hold))
+  (def [body files]
+    (if card
+      (card-body target card controls :edit true :media media :hold hold)
+      (let [b @{"content" text "allowed_mentions" @{"parse" @[]}}]
+        (when controls (put b "components" (controls-components controls)))
+        [b nil])))
+  (def files (and files (not (empty? files)) files))
+  (def plan (rest-plan "PATCH" (string "/channels/" channel "/messages/" message-id)
+                       "edit_message" retry timeout-seconds
+                       (if files (discord-file-parts body files) body)))
+  (when files
+    (put plan :upload-fallback
+         [channel (fn [] (edit-message-plan target message-id text :retry retry :timeout-seconds timeout-seconds
+                                            :controls controls :card card :media media :hold true))]))
+  plan)
+
+(defn hold-refused-uploads
+  "EXECUTOR, a card edit Discord refuses for its uploads going again
+  without them, and that channel's edits uploading none for the pause
+  Discord named. Words before pictures: a refusal of anything else is the
+  executor's answer as it was."
+  [executor]
+  (merge executor
+         @{:run (fn [plan]
+                  (def r (execute-plan executor plan))
+                  (def [channel fallback] (or (plan :upload-fallback) []))
+                  (def pause (and fallback (not (r :ok)) (edit-uploads-refused-ms (r :status) (r :body))))
+                  (if pause
+                    (do (put edit-upload-holds channel (+ (util/now-ms) pause))
+                      (execute-plan executor (fallback)))
+                    r))}))
 
 (defn delete-message-plan
   "DELETE one message: a status line retired once its answer landed.
@@ -552,13 +683,6 @@
             403 (string "forbidden; verify the bot's guild membership, channel permissions, and privileged intents (status 403: " detail ")")
             429 (string "rate limited; retry later (status 429: " detail ")")
             (string "failed with status " status ": " detail))))
-
-(defn discord-retry-after-ms
-  "Discord's 429 pacing rides the body as {\"retry_after\": seconds}, a
-  float; the header carries it rounded, so the body wins when present."
-  [status body headers]
-  (def seconds (and (dictionary? body) (get body "retry_after")))
-  (when (number? seconds) (math/round (* 1000 (max 0 seconds)))))
 
 (defn discord-edit-spent?
   "Whether Discord refused an edit because the message's edit budget is

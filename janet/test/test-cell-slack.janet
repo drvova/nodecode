@@ -264,6 +264,48 @@
   (check (= (s 'socket-hold) ((s 'respond-plan) @{"source" @{"response_url" "http://x/r"}} nil)) "the hold is the socket's ack")
   (check (nil? ((s 'respond-plan) @{"source" @{}} "words")) "no return path, no plan"))
 
+(deftest "a card's pictures: uploaded once, private, drawn as image blocks by id"
+  (def shots (util/path-join home "shots"))
+  (os/mkdir shots)
+  (def a (util/path-join shots "a.png"))
+  (spit a "PNG-A")
+  (def book ((s 'make-thread-book)))
+  (def card @{:state :working :images @[["step-1.png" a "the chart"] ["step-2.png" (util/path-join shots "gone.png") nil]]})
+  (def plan ((s 'message-plan) book @{:channel-id "D1"} @{:text "Drawing" :index 1 :total 1} :card card))
+  (def rec ((k 'make-recording-executor)
+             :responses @[[200 @{"ok" true "file_id" "F1" "upload_url" "http://files.example/up"}]
+                          [200 "OK"] [200 @{"ok" true}] [200 @{"ok" true "ts" "1.5"}]]))
+  (def ex ((s 'wrap-slack-executor) rec))
+  (def r ((k 'execute-plan) ex plan))
+  (check (r :ok) "the card posted")
+  (check (deep= @["/files.getUploadURLExternal" "http://files.example/up" "/files.completeUploadExternal" "/chat.postMessage"]
+                (map |($ :path) (rec :plans))) "the picture uploaded, then the card")
+  (check (nil? (get-in rec [:plans 2 :body "channel_id"])) "the picture is shared nowhere")
+  (def posted (get-in rec [:plans 3 :body]))
+  (check (nil? (posted (s 'pictures-key))) "the pictures member is never sent")
+  (def images (filter |(= "image" ($ "type")) (posted "blocks")))
+  (check (= 1 (length images)) "a picture whose file is gone is left out")
+  (check (= "F1" (get-in images [0 "slack_file" "id"])))
+  (check (= "the chart" (get-in images [0 "alt_text"])))
+  (def edit ((s 'edit-plan) @{:channel-id "D1"} "1.5" "Drawing more" :card card))
+  (array/clear (rec :plans))
+  ((k 'execute-plan) ex edit)
+  (check (deep= @["/chat.update"] (map |($ :path) (rec :plans))) "an edit names the picture by id, never sends it again")
+  (check (= "F1" (get-in (find |(= "image" ($ "type")) (get-in rec [:plans 0 :body "blocks"])) ["slack_file" "id"])))
+  # Slack refusing to draw it: the card goes without, and the third time it is left out.
+  (for i 0 3
+    (array/clear (rec :plans))
+    (array/push (rec :responses) [200 @{"ok" false "error" "invalid_blocks"}])
+    (def r2 ((k 'execute-plan) ex edit))
+    (check (r2 :ok) "the card goes again without its pictures")
+    (check (= 2 (length (rec :plans))))
+    (check (empty? (filter |(= "image" ($ "type")) (get-in rec [:plans 1 :body "blocks"])))))
+  (array/clear (rec :plans))
+  ((k 'execute-plan) ex edit)
+  (check (= 1 (length (rec :plans))) "a picture refused three times is left out")
+  (check (empty? (filter |(= "image" ($ "type")) (get-in rec [:plans 0 :body "blocks"]))))
+  (table/clear (s 'card-pictures)))
+
 (deftest "the executor reads Slack's envelope and never leaks a token"
   (def ex ((s 'make-slack-executor) :api-base (slack :url) :token "xoxb-WRONG-token"))
   (def r ((k 'execute-plan) ex ((s 'api-plan) "chat.postMessage" @{"channel" "C1"} "send_message")))

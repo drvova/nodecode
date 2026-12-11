@@ -286,7 +286,11 @@
   (def [t2 e2 ev2] (ev `(look "dot.png")`))
   (check (and (not e2) (string/find "image/png 1x1, 70 bytes;" t2) (not (string/find "shrunk" t2))) t2)
   (check (= one-pixel-png (string (util/base64-decode ((first (get-in ev2 [:ctx :attachments])) :data))))
-         "an image within both ceilings goes as its own bytes"))
+         "an image within both ceilings goes as its own bytes")
+  (def fact (get-in ev2 [:ctx :image]))
+  (check (and fact (= "look" (fact "source")) (= "image/png" (fact "media_type"))
+              (string/has-suffix? "dot.png" (fact "path")))
+         "the picture's fact rides the call, for a channel card's gallery"))
 
 (deftest "look refuses an image it cannot fit"
   (spit (util/path-join home "bomb.png") bomb)

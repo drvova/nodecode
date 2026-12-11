@@ -47,7 +47,11 @@
       -- CONTROLS (controls.janet) ride the last chunk, CARD the card data a
       platform may draw richer than its text, FILES the first chunk's
       attachments ({:name :content :type}).
-    :plan-edit (fn [target message-id text &named controls card])
+    :plan-edit (fn [target message-id text &named controls card media])
+      -- a CARD restates the whole message, MEDIA what it holds of the
+      card's pictures already (:media-of), kept rather than sent again.
+    :media-of (fn [body]) -- what a posted or edited card's message holds of
+      its pictures, in the platform's own words; nil where it draws none.
     :plan-delete (fn [target message-id])
     :plan-typing (fn [target])
     :plan-reaction (fn [target message-id emoji previous])
@@ -83,7 +87,7 @@
    message-id-of address-of strip-mention where-text api-primer seams-primer edit-spent?
    plan-respond plan-thread thread-id-of thread-of-refusal plan-commands mention
    plan-control-ack plan-control-followup plan-close-thread closed-note close-refusal
-   plan-file choices plan-thread-opening thread-opening-of plan-ask plan-delete-thread tables voice]
+   plan-file choices plan-thread-opening thread-opening-of plan-ask plan-delete-thread tables voice media-of]
   @{:id id :name (or name id) :noun (or noun "room") :owner-label (or owner-label "user id")
     :session-prefix (or session-prefix id) :contract-section (or contract-section "channel-room")
     :text-limit (or text-limit 2000) :typing-refresh-ms (or typing-refresh-ms typing-refresh-ms-default)
@@ -100,7 +104,7 @@
     :plan-close-thread plan-close-thread :closed-note closed-note :close-refusal close-refusal
     :plan-file plan-file :choices (truthy? choices) :plan-ask plan-ask :plan-delete-thread plan-delete-thread
     :plan-thread-opening plan-thread-opening :thread-opening-of thread-opening-of
-    :tables tables :voice (truthy? voice)})
+    :tables tables :voice (truthy? voice) :media-of (or media-of (fn [_] nil))})
 
 (defn- as-plans [x] (cond (nil? x) @[] (and (indexed? x) (not (dictionary? x))) x [x]))
 
@@ -287,12 +291,21 @@
   (def plan (first (as-plans ((get-in host [:platform :plan-message]) target
                                  @{:text (card-text card) :index 1 :total 1}
                                  :reply-to (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))) :ping false
-                                 :controls controls :card card))))
+                                 :controls controls :card card :media (digest :posted-media)))))
   (run-plan host "card post" plan))
 
-(defn- edit-card [host lane status-id card what &opt controls]
+(defn card-media
+  "What the card message R answered holds of its pictures (:media-of)."
+  [host r]
+  (or (and r (r :ok) ((get-in host [:platform :media-of]) (r :body))) @[]))
+
+(defn- edit-card
+  "Edit the card STATUS-ID in place, the pictures its message holds kept."
+  [host lane status-id card what &opt controls]
+  (def digest (lane :digest))
   (run-plan host what ((get-in host [:platform :plan-edit]) (lane :target) status-id (card-text card)
-                        :controls (or controls :clear) :card card)))
+                        :controls (or controls :clear) :card card
+                        :media (and digest (digest :posted-media)))))
 
 (def card-details "A settled card's address -> [OWNER-ID DETAILS]: what a later Details press shows." @{})
 (def card-details-order "The addresses card-details holds, oldest first." @[])
@@ -325,10 +338,10 @@
                     id (and r (r :ok) ((get-in host [:platform :message-id-of]) (r :body)))]
                 # The card is the lane's: a reply to it, or a reaction on it, finds the lane.
                 (when id (bind-addresses host lane (lane :target) [(string id)]))
-                (cond (and r (r :ok)) (digest-status-delivered digest card id)
+                (cond (and r (r :ok)) (digest-status-delivered digest card id (card-media host r))
                       (and r (< 0 (r :status) 500) (not= 429 (r :status))) (digest-status-refused digest card)))
         :edit (let [r (edit-card host lane (digest :status-id) card "card edit" controls)]
-                (cond (and r (r :ok)) (digest-status-delivered digest card)
+                (cond (and r (r :ok)) (digest-status-delivered digest card nil (card-media host r))
                       (and r ((get-in host [:platform :edit-spent?]) r)) (digest-status-edit-spent digest now)))))))
 
 (defn retire-chrome
@@ -345,7 +358,7 @@
   (def card (digest-card digest (util/now-ms)))
   (when (and status-id card)
     (def r (edit-card host lane status-id card "card settle" (line-controls lane digest)))
-    (when (and r (r :ok)) (digest-status-delivered digest card))
+    (when (and r (r :ok)) (digest-status-delivered digest card nil (card-media host r)))
     (keep-card-details host lane digest)))
 
 (defn settle-unposted-answer
@@ -594,7 +607,7 @@
         "turn.tool_call_started"
         (do (digest-note-tool-call d) (digest-note-call-start d (p "call-id") (p "tool-name") (p "arguments") now))
         "turn.tool_result"
-        (digest-note-call-result d (p "call-id") now :output (p "result") :failed (p "failed"))
+        (digest-note-call-result d (p "call-id") now :output (p "result") :failed (p "failed") :metadata (p "metadata"))
         "turn.usage"
         (digest-note-usage d @{:input (p "input-tokens") :output (p "output-tokens") :provider (p "provider")
                                :model (p "model") :finish-reason (p "finish-reason")})
@@ -966,6 +979,175 @@
       (digest-note-terminal d :paused held-detail now)
       (try (flush-card host lane) ([e] (tasks/log (host :id) ": the held line of " sid " was not settled: " e)))))
   (save-queued-asks host))
+
+# ------------------------------------------------------------ a stop in the middle of a turn
+# Ported from rooms/nodecode-channel-kit (host.lisp: hand-off-lanes,
+# save-running-lanes, take-back-lanes, take-back-lane, lane-handoff,
+# running-handoff, reconcile-terminal-digest). A lane lives in the cell: a
+# channel stopped while its turn runs -- a reload, a restart of the
+# channels -- would leave the turn's answer landing nowhere and its line
+# saying working for good. So a stopping host settles every live line --
+# a running one says it is paused and picks up when the bot is back -- and
+# writes the running lanes down in the store; the next start takes them
+# back, watching the turn, and the answer lands where it was asked, on the
+# line it had. The beat writes them down too, so a death no stop runs
+# under hands them on all the same.
+
+(def handoff-key "The state key a stopping host writes its running lanes under." "interrupted-lanes")
+
+(def paused-detail
+  "What a running line says while its host is down."
+  "the bot stopped; this picks up where it left off when it is back")
+
+(def lost-detail
+  "What a taken-back line says when the organism no longer runs its turn:
+  this port's organism does not resume a turn across its own restart."
+  "the bot restarted while this ran, and the turn did not survive it: ask again")
+
+(defn lane-handoff
+  "What the next start needs of LANE, whose turn DIGEST watches, as JSON."
+  [lane digest]
+  (def out @{"session" (lane :session-id) "turn" (digest :turn-id) "target" (keyword-json (lane :target))
+             "room" (lane :room) "prompt" (or (lane :prompt) "") "calls" (digest :tool-calls)
+             # The start on the wall clock, not the time run so far.
+             "started_at" (digest :started-at-ms)
+             "reactions" (seq [[id emoji] :pairs (lane :reactions)] [id emoji])})
+  (each [key value] [["trigger" (lane :trigger-message-id)] ["owner" (lane :owner-id)] ["where" (lane :where)]
+                     ["status" (digest :status-id)] ["ask" (digest :ask-id)] ["task" (digest :task)]]
+    (when value (put out key value)))
+  (when (lane :voice) (put out "voice" (string (lane :voice))))
+  (when (lane :origin) (put out "origin" (keyword-json (lane :origin))))
+  out)
+
+(defn running-handoff
+  "LANE's hand-off when its turn is running, else nil."
+  [lane]
+  (def d (lane :digest))
+  (when (and d (= :running (d :phase)) (lane :active-turn-id) (= (d :turn-id) (lane :active-turn-id)))
+    (lane-handoff lane d)))
+
+(defn save-running-lanes
+  "Write HOST's running lanes down as a stop does (hand-off-lanes), so a
+  death no stop runs under hands them on all the same. PREVIOUS is what the
+  last call wrote; the same text is not written twice. The text this call
+  stands on, nil for no running lane."
+  [host previous]
+  (def entries (sort-by |($ "turn") (seq [[_ lane] :pairs (host :lanes) :let [e (running-handoff lane)] :when e] e)))
+  (def text (unless (empty? entries) (json/encode entries)))
+  (cond (= text previous) previous
+        (do (store/state-put (organism/store) (handoff-session host) handoff-key text) text)))
+
+(defn hand-off-lanes
+  "Stopping: settle every live line of HOST -- a running one paused, a
+  queued one held -- and write down the lanes whose turns run on, and the
+  asks still waiting (save-queued-asks)."
+  [host]
+  (def now (util/now-ms))
+  (def entries @[])
+  (eachp [sid lane] (host :lanes)
+    (def d (lane :digest))
+    (when d
+      (def phase (d :phase))
+      (cond
+        (= :running phase)
+        (when-let [entry (running-handoff lane)]
+          (array/push entries entry)
+          (digest-note-terminal d :paused paused-detail now))
+        (= :queued phase) (digest-note-terminal d :paused held-detail now))
+      (when (index-of phase [:running :queued])
+        (try (flush-card host lane) ([e] (tasks/log (host :id) ": the paused line of " sid " was not settled: " e))))))
+  (store/state-put (organism/store) (handoff-session host) handoff-key
+                   (unless (empty? entries) (json/encode entries)))
+  (save-queued-asks host))
+
+(defn take-back-lane
+  "One lane from hand-off-lanes' ENTRY: its line, its marks and its slot,
+  watching the turn it ran. The beat does the rest: the turn's facts fold
+  into the digest as they come, and one that ended while nothing watched is
+  found in the log (reconcile-terminal-digest) and answered."
+  [host entry]
+  (defn text [key] (let [v (entry key)] (when (and (string? v) (not (empty? v))) v)))
+  (def turn (text "turn"))
+  (def sid (text "session"))
+  (when (and turn sid)
+    (def target (or (json-keyword (entry "target")) @{}))
+    (def lane @{:session-id sid :room (text "room") :target target
+                :trigger-message-id (text "trigger") :owner-id (text "owner")
+                :last-active-ms (util/now-ms) :prompt (or (text "prompt") "") :active-turn-id turn
+                :digest nil :reactions @{} :ended-turn-ids @[] :where (text "where")
+                :origin (json-keyword (entry "origin")) :voice (when-let [v (text "voice")] (keyword v))
+                # Watched by the beat until its turn's end is folded.
+                :taken-back true})
+    (each [id emoji] (or (entry "reactions") []) (put (lane :reactions) id emoji))
+    (def started (let [v (entry "started_at")] (if (number? v) v (util/now-ms))))
+    (def d (make-turn-digest :started-at-ms started :session-id sid :turn-id turn))
+    (put d :status-id (text "status"))
+    (put d :ask-id (text "ask"))
+    (put d :task (text "task"))
+    (put d :tool-calls (or (entry "calls") 0))
+    (put lane :digest d)
+    (put (host :lanes) sid lane)
+    (bind-addresses host lane target (filter truthy? [(text "trigger") (text "status")]))
+    (take-slot (host :book) @{:owner-id (text "owner")})
+    lane))
+
+(defn take-back-lanes
+  "Starting: take back the lanes a stop wrote down (hand-off-lanes), each
+  watching the turn it ran. How many were taken back."
+  [host]
+  (def session (handoff-session host))
+  (def json-text (try (store/state-get (organism/store) session handoff-key) ([_] nil)))
+  (if (not (string? json-text))
+    0
+    (do
+      (store/state-put (organism/store) session handoff-key nil)
+      (var n 0)
+      (each entry (or (try (json/decode json-text) ([_] nil)) [])
+        (try (when (take-back-lane host entry) (++ n))
+          ([e] (tasks/log (host :id) ": a lane a stop handed on was not taken back: " e))))
+      n)))
+
+(defn turn-terminal-facts
+  "The facts SID holds of TURN-ID's end, or nil while it holds none:
+  @[LAST-ANSWER TERMINAL] -- the turn's last assistant message, nil when it
+  wrote none, then its terminal fact."
+  [sid turn-id]
+  (def events (try (store/session-events (organism/store) sid) ([_] @[])))
+  (def own (filter |(= turn-id ($ "turn_id")) events))
+  (when-let [terminal (find |(index-of ($ "type") ["turn.completed" "turn.failed" "turn.cancelled"]) (reverse own))]
+    @[(find |(= "turn.assistant_message_completed" ($ "type")) (reverse own)) terminal]))
+
+(defn reconcile-terminal-digest
+  "Fold a terminal fact the store's listener never handed this host -- the
+  turn of a lane taken back across a stop, ended while nothing watched --
+  and, for such a turn the organism neither runs nor holds queued and that
+  never ended, settle its line as lost: this port's organism resumes no
+  turn across its own restart. True when it settled the digest."
+  [host lane]
+  (def d (lane :digest))
+  (def turn-id (and d (d :turn-id)))
+  (when (and (lane :taken-back) d (= :running (d :phase)) turn-id (= turn-id (lane :active-turn-id)))
+    (def sid (lane :session-id))
+    (def facts (turn-terminal-facts sid turn-id))
+    (cond
+      # Its answer too, when no live fact brought it: the words it posts.
+      facts (let [[said terminal] facts]
+              (put lane :taken-back nil)
+              (when (and said (nil? (d :answer))) (fold-fact host lane said))
+              (fold-fact host lane terminal)
+              true)
+      (and (not= turn-id (get (turn/running-turn sid) :id))
+           (not (find |(= turn-id ($ :id)) (or (turn/queued-turns sid) []))))
+      (do (put lane :taken-back nil)
+        (digest-note-terminal d :cancelled lost-detail (util/now-ms))
+        (put lane :active-turn-id nil)
+        (note-turn-ended lane turn-id)
+        (enqueue host (lane :session-id)
+                 (fn []
+                   (defer (do (put lane :last-active-ms (util/now-ms)) (promote-next host (lane :owner-id)))
+                     (flush-card host lane)
+                     (keep-card-details host lane d))))
+        true))))
 
 (defn continue-lane
   "LANE's next turn from ASK: a steer of the running turn, or a new turn
@@ -1408,11 +1590,18 @@
   (eachp [sid lane] (host :lanes)
     (def d (lane :digest))
     (when (and d (index-of (d :phase) [:queued :running]))
-      (enqueue host sid (fn [] (flush-card host lane)))))
+      (unless (try (reconcile-terminal-digest host lane)
+                ([e] (tasks/log (host :id) " reconcile " sid ": " e) nil))
+        (enqueue host sid (fn [] (flush-card host lane))))))
   (def now (util/now-ms))
   (when (>= now (host :reap-at))
     (put host :reap-at (+ now reap-every-ms))
     (reap-lanes host))
+  # Once the start took back what the last run left, the running lanes are
+  # written down as they stand: what a death would hand on.
+  (when (host :taken-back)
+    (try (put host :handed (save-running-lanes host (host :handed)))
+      ([e] (tasks/log (host :id) ": the running lanes were not written down: " e))))
   (set-channel-status (host :id) :sessions (length (host :lanes))))
 
 # ------------------------------------------------------------ start, stop, run
@@ -1481,15 +1670,22 @@
   (put host :unhook [unlisten unlive unhome])
   (put hosts id host)
   (note-paired id (paired id))
-  # The asks a stop left waiting wait again.
+  # The lanes a stop handed on run again, holding their slots; behind them
+  # the asks a stop left waiting wait again.
+  (try (take-back-lanes host)
+    ([e] (tasks/log id ": the lanes a stop handed on were not taken back: " e)))
   (try (take-back-queued host)
     ([e] (tasks/log id ": the asks a stop left waiting were not taken back: " e)))
+  (put host :handed :unwritten)
+  (put host :taken-back true)
   host)
 
 (defn stop-host [host]
   (put host :running false)
-  # The line as it stands, each waiting ask with its card settled.
-  (try (hold-queued-lines host) ([e] (tasks/log (host :id) ": the waiting asks were not handed on: " e)))
+  # Every live line settled -- a running one paused, a waiting one held --
+  # and the running lanes and the waiting asks written down for the next start.
+  (put host :taken-back false)
+  (try (hand-off-lanes host) ([e] (tasks/log (host :id) ": the running lanes were not handed on: " e)))
   (when (= host (hosts (host :id))) (put hosts (host :id) nil))
   (each u (or (host :unhook) []) (try (u) ([_] nil)))
   (each ch (host :workers) (try (ev/give ch :stop) ([_] nil)))

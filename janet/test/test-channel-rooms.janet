@@ -285,6 +285,39 @@
                (channel-mock/calls tg "/editMessageText"))
          "the stale one's line says to ask again"))
 
+(deftest "a turn a restart of the channels cuts short is handed on: its line pauses, then its answer lands"
+  (defn kit-now [sym] (let [env (get-in cells/state [:cells "channel-kit" :env])]
+                        (get-in env [sym :value] (get-in env [sym :ref 0]))))
+  (defn running-lane []
+    (when-let [[host] ((kit-now 'room-host) room)]
+      (find |(and ($ :active-turn-id) (get-in $ [:digest :status-id])) (values (host :lanes)))))
+  (defn edited [id words]
+    (find |(and (= (string id) (string (get-in $ [:json "message_id"])))
+                (string/find words (string (get-in $ [:json "rich_message" "html"] "") (md-of $))))
+          (channel-mock/calls tg "/editMessageText")))
+  (array/push (provider :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 2)"}}]})
+  (array/push (provider :script) {:text "Counted to three, slowly."})
+  (deliver (message 80 "count slowly"))
+  (check (wait-until running-lane 15) "the turn runs, its line posted")
+  (def status (get-in (running-lane) [:digest :status-id]))
+  (cells/restart-cells "channel-kit")
+  (check (edited status "the bot stopped; this picks up where it left off") "the stop pauses the running line")
+  (check (wait-until |(said "Counted to three, slowly.") 20) "the answer lands after the restart")
+  (check (wait-until |(edited status "Done in") 10) "on the line it had, settled")
+  (check (wait-until |(nil? (store/state-get (organism/store) "channel-telegram" "interrupted-lanes")) 5)
+         "nothing is left written down")
+  # A turn the organism no longer has: its line says so.
+  (def [host] ((kit-now 'room-host) room))
+  (def session ((kit-now 'handoff-session) host))
+  (store/state-put (organism/store) session "interrupted-lanes"
+                   (json/encode [@{"session" room "turn" "t-gone" "target" @{"channel-id" "42"} "room" room
+                                   "prompt" "old" "calls" 0 "started_at" (util/now-ms) "reactions" @[]
+                                   "status" "9080" "trigger" "81" "owner" "42"}]))
+  # As a start finds it (a stop writes its own down first, so it is put here).
+  (check (= 1 ((kit-now 'take-back-lanes) host)) "the lane is taken back")
+  (check (wait-until |(edited "9080" "the turn did not survive it: ask again") 15)
+         "a turn gone with the organism is said to be gone"))
+
 ((provider :close))
 ((tg :close))
 (finish)

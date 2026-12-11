@@ -116,10 +116,13 @@
     :id "discord" :name "Discord" :noun "room" :owner-label "Discord user id"
     :session-prefix "discord" :contract-section "discord-room"
     :text-limit discord-message-content-limit :typing-refresh-ms 8000
-    :plan-message (fn [target chunk &named reply-to ping mentions controls files card]
+    :plan-message (fn [target chunk &named reply-to ping mentions controls files card media]
                     (discord-message-plan target chunk :reply-to reply-to :ping ping :mentions mentions
-                                          :controls controls :files files :card card))
-    :plan-edit (fn [target id text &named controls card] (edit-message-plan target id text :controls controls :card card))
+                                          :controls controls :files files :card card :media media))
+    :plan-edit (fn [target id text &named controls card media]
+                 (edit-message-plan target id text :controls controls :card card :media media))
+    # A card's pictures are a gallery its next edit keeps by id.
+    :media-of message-media
     :choices true
     :plan-control-ack interaction-ack-plans
     :plan-control-followup interaction-followup-plans
@@ -522,7 +525,8 @@
   (set-other-addressees "discord" (config-string-list section "other_addressees"))
   # Files come from Discord's own hosts, or from the stand-in api_base names.
   (set file-hosts (distinct [;discord-file-hosts ;(if-let [h (url-host api-base)] [h] [])]))
-  (def executor (or executor-override (make-discord-executor :api-base api-base :token token)))
+  # A card edit refused for the pictures it would gain goes again without them.
+  (def executor (hold-refused-uploads (or executor-override (make-discord-executor :api-base api-base :token token))))
   # The bot's own user id, read over REST when the config does not pin one:
   # the mention, a reply to the bot and its own messages are known by it. A
   # failed read is loud: every mention-gated channel would reject its asks.
