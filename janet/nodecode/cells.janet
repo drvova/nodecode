@@ -119,10 +119,13 @@
     :start (fn [section-config] ... optional stop thunk)
     :section [\"path\" \"in\" \"config\"]
     :help [key line primer]   (help key) answers PRIMER while the cell runs;
-                              every request's harness carries LINE"
+                              every request's harness carries LINE
+    :verb [name f doc]        NAME (a symbol such as board/join) calls F in
+                              eval while the cell runs (upstream's verbs in a
+                              cell's package)"
   [name & clauses]
   (def rec (or (dyn :nc/cell) (error "define-cell runs while a cell loads")))
-  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :helps @[] :start nil :section nil})
+  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :helps @[] :verbs @[] :start nil :section nil})
   (var i 0)
   (while (< i (length clauses))
     (def k (clauses i))
@@ -135,6 +138,7 @@
       :start (put decl :start v)
       :section (put decl :section v)
       :help (array/push (decl :helps) v)
+      :verb (array/push (decl :verbs) v)
       (error (string "define-cell: unknown clause " k)))
     (+= i 2))
   (put rec :decl decl)
@@ -178,6 +182,14 @@
                          (put-in state [:help k] nil)
                          (try (registry/remove-hook! 'help hk) ([_] nil))
                          (try (registry/remove-hook! 'compose-system hk) ([_] nil)))))
+    # A verb is bound in the eval environment while the cell runs; stop puts
+    # back whatever the name meant before.
+    (each [n f text] (decl :verbs)
+      (def sym (symbol n))
+      (def env (evolve/env))
+      (def before (in env sym))
+      (put env sym @{:value f :doc text :nc/verb (rec :name)})
+      (array/push undo (fn [] (put env sym before))))
     (each [n f desc] (decl :commands)
       (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
@@ -446,6 +458,66 @@
                (fn [sid input answer &named command-id source]
                  (turn/record-exchange sid input answer :command-id command-id :source source))
                "(record-exchange sid input answer): one settled exchange in an idle SID; => its turn id, or nil.")
+(evolve/expose 'log-key (fn [] (string/slice (util/sha256-hex (get (st) :path "")) 0 12))
+               "(log-key): twelve hex digits naming the open log, so a copy never writes the live one's files.")
 (evolve/expose 'home-path (fn [& parts] (paths/home ;parts)) "(home-path & parts): a path under the home.")
 (evolve/expose 'on-fact (fn [f] (store/listen (st) f))
                "(on-fact f): call F with every fact appended from now on; => the unlisten thunk.")
+
+(defn section-value
+  "KEY of a cell's config section CFG (named SECTION in messages), checked:
+  TYPE is :integer :number :string :boolean or :array; absent is FALLBACK;
+  a value of the wrong type, or under MIN, or over MAX, is an error that
+  refuses the cell's start, as upstream's typed section keys are."
+  [cfg section key type &named fallback min max]
+  (def v (get cfg key))
+  (if (nil? v) fallback
+    (do
+      (def ok (case type
+                :integer (int? v)
+                :number (number? v)
+                :string (string? v)
+                :boolean (boolean? v)
+                :array (indexed? v)
+                true))
+      (defn bad [why] (error (string section "." key " is " (string/format "%j" v) "; " why)))
+      (unless ok (bad (string "it is " (case type :integer "a whole number" :number "a number" :string "text" :boolean "true or false" :array "a list" (string type)))))
+      (when (and min (< v min)) (bad (string "at least " min)))
+      (when (and max (> v max)) (bad (string "at most " max)))
+      v)))
+
+(evolve/expose 'section-value section-value
+               "(section-value cfg \"section\" \"key\" :integer :fallback 4 :min 0): a checked config value for a cell's :start.")
+
+(defn run-bounded
+  "Run ARGV to its end or for at most SECONDS, in DIRECTORY, with ENV (a
+  table of NAME VALUE) laid over this process's.  => @{:code N :out :err},
+  :code :timeout when it ran past SECONDS and was killed (it and every
+  process it started), nil when it could not start.  Upstream's
+  run-bounded."
+  [argv &named seconds directory env]
+  (def opts @{:out :pipe :err :pipe :in :pipe})
+  (when directory (put opts :cd directory))
+  (when env (merge-into opts (os/environ) env))
+  (def proc (try (os/spawn argv (if env :pe :p) opts) ([e] e)))
+  (if (not= :core/process (type proc))
+    @{:code nil :out "" :err (string proc)}
+    (do
+      (ev/close (proc :in))
+      (def out @"")
+      (def err @"")
+      (var code nil)
+      (def r (try
+               (ev/with-deadline (or seconds 600)
+                 (ev/gather (ev/read (proc :out) :all out) (ev/read (proc :err) :all err))
+                 (set code (os/proc-wait proc))
+                 :done)
+               ([e] :timeout)))
+      (when (= r :timeout)
+        (util/kill-tree proc)
+        (set code :timeout))
+      (try (os/proc-close proc) ([_] nil))
+      @{:code code :out (string out) :err (string err)})))
+
+(evolve/expose 'run-bounded run-bounded
+               "(run-bounded argv :seconds n :directory d :env {...}): => @{:code :out :err}; :code :timeout past SECONDS.")

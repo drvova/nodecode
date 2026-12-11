@@ -1,0 +1,6 @@
+{:name "goal"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "A session keeps taking turns until its goal's check passes: a command that exits 0, or a judge that answers MET; tried one way or several and the best kept."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}
