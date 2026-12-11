@@ -35,6 +35,7 @@
 (import ./registry)
 (import ./backup)
 (import ./hub)
+(import ./import/route :as import-route)
 
 (def- route gateway/route)
 (def- response gateway/response)

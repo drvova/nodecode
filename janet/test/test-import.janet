@@ -923,4 +923,100 @@ mcp_servers:
   (def help (nodecode home box "import" "--help"))
   (check (has? (help :out) "--keep-running")))
 
+
+# --- the use ledger, the sources, the route --------------------------------------------
+
+(import /nodecode/knowledge)
+(import /nodecode/organism)
+(import /nodecode/gateway)
+(import /nodecode/import/sources)
+(import /nodecode/import/route :as import-route)
+
+(defn usage-home [box]
+  (def r (util/path-join box "agent"))
+  (write-file r "skills/usage.jsonl"
+              (string (json/encode {"at" "2026-11-01T10:00:00Z" "name" "deploy" "kind" "view" "session" "s1"}) "\n"
+                      (json/encode {"at" "2026-11-02T10:00:00Z" "name" "deploy" "kind" "keep"}) "\n"))
+  (write-file r "sightings.jsonl"
+              (string (json/encode {"at" "2026-11-03T10:00:00Z" "kind" "helped" "line" "style"}) "\n"
+                      (json/encode {"at" "2026-11-03T11:00:00Z" "kind" "tool" "tool" "grep"}) "\n"
+                      (json/encode {"at" "2026-11-03T12:00:00Z" "kind" "noise"}) "\n"))
+  (write-file r "usage.jsonl" (string (json/encode {"name" "style" "kind" "harm"}) "\n"))
+  r)
+
+(deftest "usage: a home's ledgers land in the use ledger once"
+  (def [home box] (fresh))
+  (def r (usage-home box))
+  (def p (plan/make-plan (api/settings) :src r :only "usage"))
+  (def item (first (items p "usage")))
+  (check (= "imported" (item :status)))
+  (check (has? (item :reason) "5 lines of use") (item :reason))
+  (def phases @[])
+  (plan/apply-plan p (fn [phase i] (array/push phases [phase (i :kind)])))
+  (check (deep= @[["importing" "usage"] ["finished" "usage"]] phases) "progress names each item as it starts and ends")
+  (def lines (map json/decode (filter |(not (empty? $)) (string/split "\n" (slurp (knowledge/ledger-path))))))
+  (check (= 5 (length lines)))
+  (check (= "call" ((find |(= "grep" ($ "name")) lines) "kind")) "a tool sighting is a call")
+  (check (all |($ "imported") lines) "each line says where it came from")
+  (check (= "2026-11-01T10:00:00Z" ((find |(= "view" ($ "kind")) lines) "at")) "and keeps its clock")
+  (def again (plan/make-plan (api/settings) :src r :only "usage"))
+  (check (= "skipped" ((first (items again "usage")) :status)) "a second import finds it here"))
+
+(defn source-repo
+  "A repository on this box with a skill and an MCP server: its folder."
+  [box]
+  (def r (util/path-join box "repo"))
+  (write-file r "skills/lint/SKILL.md" "---\nname: lint\ndescription: lint it\n---\nRun the linter.\n")
+  (write-file r ".mcp.json" (json/encode {"mcpServers" {"docs" {"command" "sh" "args" ["-c" "true"]}}}))
+  (defn git [& args] (util/run ["git" "-C" r "-c" "user.name=t" "-c" "user.email=t@t" ;args]))
+  (git "init" "-q") (git "add" "-A") (git "commit" "-q" "-m" "one")
+  r)
+
+(deftest "sources: a repository held is listed, and taken back"
+  (def [home box] (fresh))
+  (def r (source-repo box))
+  (def p (plan/make-plan (api/settings) :src (string "file://" r)))
+  (plan/apply-plan p)
+  (check (zero? (count |(= "error" ($ :status)) (p :items)))
+         (string/join (map |(string ($ :kind) " " ($ :reason)) (filter |(= "error" ($ :status)) (p :items))) "; "))
+  (def listed (sources/sources (api/settings)))
+  (check (has? listed "local/box-") listed)
+  (check (has? listed "1 skill (lint)") listed)
+  (check (has? listed "1 server (docs)") listed)
+  (def label (first (string/split ":" listed)))
+  (def gone (sources/remove-source label (api/settings)))
+  (check (has? gone "removed: 1 skill (lint), 1 server (docs), and its folder") gone)
+  (check (nil? (config/get-in ["mcp" "servers" "docs"])) "its server is out of the config")
+  (check (has? (sources/sources (api/settings)) "no repository source here"))
+  (check (has? (try (sources/remove-source "nope" (api/settings)) ([e] (string e))) "no source nope here"))
+  (def listing (nodecode home box "import" "--sources"))
+  (check (has? (listing :out) "no repository source here") (string (listing :err))))
+
+(deftest "the route: plan, a streamed apply, and verify"
+  (def [home box] (fresh))
+  (usage-home box)
+  (def st (store/open (paths/store-path)))
+  (put organism/state :store st)
+  (def planned (gateway/api "POST" "/api/import" {"method" "plan" "source" (util/path-join box "agent") "only" "usage"}))
+  (check (= 1 (get-in planned ["summary" "imported"])))
+  (check (= false (planned "applied")))
+  (check (= "usage" (get-in planned ["items" 0 "kind"])))
+  (check (has? (planned "report") "dry run"))
+  (def r (gateway/dispatch @{:method "POST" :path "/api/import" :query @{} :headers @{}
+                             :body (json/encode {"method" "apply" "source" (util/path-join box "agent") "only" "usage" "stream" true})} true))
+  (def out @"")
+  ((r :stream) (fn [t] (buffer/push out t)))
+  (check (= "text/event-stream" (get-in r [:headers "content-type"])))
+  (def events (seq [l :in (string/split "\n" out) :when (string/has-prefix? "data: " l)] (json/decode (string/slice l 6))))
+  (check (deep= @["item" "item" "result"] (map |($ "type") events)))
+  (check (= "importing" ((first events) "phase")))
+  (check (= true (get-in (last events) ["result" "applied"])))
+  (def bad (gateway/api "POST" "/api/import" {"method" "plan" "source" "bogus-world-here"}))
+  (check (bad "error") "a failed plan answers its error")
+  (set import-route/verify-target (fn [] @{"ok" false "reason" "HTTP 401: bad key"}))
+  (check (= "HTTP 401: bad key" ((gateway/api "POST" "/api/import" {"method" "verify"}) "reason")))
+  (check (= "x [redacted] y" (import-route/redact-secrets "x sk-abcdef123456 y" ["sk-abcdef123456"])))
+  (check (= "head [redacted] tail" (import-route/redact-secrets "head sk-abcdef12 tail" ["sk-abcdef123456"])) "a piece of a key goes too")
+  (check (string/find "no method" (try (gateway/api "POST" "/api/import" {"method" "x"}) ([e] e)))))
+
 (finish)

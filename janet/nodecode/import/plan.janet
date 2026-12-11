@@ -43,6 +43,7 @@
 (import ../store)
 (import ../cells)
 (import ../provider)
+(import ../knowledge)
 (import ./text)
 (import ./shape)
 (import ./catalog)
@@ -54,9 +55,9 @@
 
 (def kinds
   "The pieces, in the order they are planned and applied: what later ones
-  stand on comes first. Upstream's `usage' and `standing' are absent: this
-  build keeps no knowledge-use ledger and no pinned harness sections."
-  ["providers" "instructions" "memory" "skills" "mcp" "channels" "cron" "sessions" "profiles"])
+  stand on comes first. Upstream's `standing' is absent: this build pins no
+  harness sections, so no retired carrier's pin is left to take off."
+  ["providers" "instructions" "memory" "skills" "usage" "mcp" "channels" "cron" "sessions" "profiles"])
 
 (defn kind-list [s] (source/kind-list s))
 
@@ -1159,11 +1160,35 @@
                           (unless st (text/fail "no store is open to record sessions into"))
                           (record-session! st id r))))))
 
+# --- usage -------------------------------------------------------------------------
+
+(defn plan-usage
+  "The use a home's ledgers record, into this organism's use ledger as it
+  happened -- views, keeps, sightings -- once: lines already brought from a
+  world are not brought again."
+  [plan]
+  (def facts (plan-facts plan :usage))
+  (unless (empty? facts)
+    (def worlds-of (text/distinct-list (map |($ :world) facts)))
+    (def here (seq [l :in (string/split "\n" (or (util/slurp-or (knowledge/ledger-path)) ""))
+                    :let [line (try (json/decode l) ([_] nil))]
+                    :when (dictionary? line)]
+                line))
+    (if (some |(index-of ($ "imported") worlds-of) here)
+      (add-item plan "usage" "skipped" :reason "already here" :destination "usage.jsonl")
+      (add-item plan "usage" "imported" :destination "usage.jsonl"
+                :reason (string (text/plural (length facts) "line") " of use: views, keeps and sightings")
+                :action (fn []
+                          (each f facts
+                            (def value (f :value))
+                            (knowledge/note-use (value :name) (value :kind) :session (value :session)
+                                                :at (value :at) :extra {"imported" (f :world)})))))))
+
 # --- the plan ------------------------------------------------------------------------
 
 (def planners
   {"providers" plan-providers "instructions" plan-instructions "memory" plan-memory "skills" plan-skills
-   "mcp" plan-mcp "channels" plan-channels "cron" plan-cron "sessions" plan-sessions "profiles" plan-profiles})
+   "usage" plan-usage "mcp" plan-mcp "channels" plan-channels "cron" plan-cron "sessions" plan-sessions "profiles" plan-profiles})
 
 (defn make-plan
   "The plan for SOURCE -- a world name, a path, a repository (its skills
@@ -1187,7 +1212,7 @@
               :takeover (not keep-running) :stopped false})
   (home/read-homes homes
                    :sessions (kind-wanted? plan "sessions")
-                   :read-text (truthy? (some |(kind-wanted? plan $) ["instructions" "memory" "skills"]))
+                   :read-text (truthy? (some |(kind-wanted? plan $) ["instructions" "memory" "skills" "usage"]))
                    :tally (kind-wanted? plan "providers")
                    :budget (settings :session-budget))
   # Only a plan that brings bots over asks after a foreign gateway.
@@ -1229,18 +1254,29 @@
 (defn apply-plan
   "Run every imported item's action, in order; a failure is that item's
   error and the next item still runs. A run of knowledge files is written
-  and committed together before the next action runs."
-  [plan]
+  and committed together before the next action runs. PROGRESS, when given,
+  is called with \"importing\" and the item as each starts, and with
+  \"finished\" once it is done (a knowledge file once its run is
+  committed)."
+  [plan &opt progress]
   (def run @[])
+  (defn notify [phase item] (when progress (progress phase item)))
+  (defn finish-run []
+    (def kept (array/slice run))
+    (keep-run! run)
+    (each item kept (notify "finished" item)))
   (each item (plan :items)
     (when (= "imported" (item :status))
+      (unless (item :keep) (finish-run))
+      (notify "importing" item)
       (if (item :keep)
         (array/push run item)
-        (do (keep-run! run)
+        (do
           (when (item :action)
             (try ((item :action))
-              ([e] (put item :status "error") (put item :reason (text/error-text e)))))))))
-  (keep-run! run)
+              ([e] (put item :status "error") (put item :reason (text/error-text e)))))
+          (notify "finished" item)))))
+  (finish-run)
   (put plan :applied true)
   plan)
 
@@ -1283,3 +1319,31 @@
   (when (plan :report-path)
     (buffer/push out "report: " (text/home-abbreviated (plan :report-path)) "\n"))
   (string out))
+
+# --- as JSON ---------------------------------------------------------------------------
+
+(defn item-json
+  "ITEM as the import's route answers it."
+  [item]
+  @{"kind" (item :kind) "status" (item :status) "reason" (or (item :reason) "")
+    "source" (or (item :source) "") "destination" (or (item :destination) "") "world" (or (item :world) "")})
+
+(defn plan-json
+  "The plan as the import's route answers it: the summary counts, the items,
+  the worlds read, what says a foreign gateway runs, the bots it also polls,
+  the unit a takeover stops, the unmapped files, the worlds whose sign-in is
+  a grant this organism cannot reuse, and the report."
+  [plan]
+  @{"summary" (tabseq [[k n] :in (summary-counts plan)] k n)
+    "applied" (truthy? (plan :applied))
+    "worlds" (map home/home-world-name (plan :homes))
+    "items" (map item-json (plan :items))
+    "running" (plan :running)
+    "bots" (seq [i :in (plan :items) :when (get-in i [:detail :bot])] (i :destination))
+    "takeover" (or (plan-takeover-unit plan) :null)
+    "unmapped" (mapcat |($ :unmapped) (plan :homes))
+    "grants" (text/distinct-list (seq [h :in (plan :homes) :when (find |(= :oauth ($ :kind)) (h :facts))] (h :name)))
+    "sessions_left" false
+    "report" (report-text plan)
+    "report_path" (or (plan :report-path) :null)
+    "status_text" (summary-line plan)})

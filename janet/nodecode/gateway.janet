@@ -626,6 +626,22 @@
   [status path &opt headers]
   @{:response true :status status :file path :headers (or headers @{})})
 
+(defn stream-response
+  "An answer written as it is made: F is called with a function that writes
+  text to the client, and the connection closes when F returns (server-sent
+  events, HEADERS saying so)."
+  [status f &opt headers]
+  @{:response true :status status :stream f :headers (or headers @{})})
+
+(defn- stream-head
+  "A streamed answer's head: no length, the connection closing after it."
+  [resp]
+  (def out @"")
+  (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get reasons (resp :status) "Status") "\r\n")
+  (eachp [k v] (resp :headers) (buffer/push out (string k) ": " (string v) "\r\n"))
+  (buffer/push out "connection: close\r\n\r\n")
+  out)
+
 (defn- send-file
   "Write the file at PATH to STREAM in 1 MiB pieces."
   [stream path]
@@ -734,9 +750,15 @@
             (def rest (buffer/slice buf (min body-length (length buf))))
             (buffer/clear buf) (buffer/push buf rest)
             (def resp (try (answer-http req) ([e] (error-response 500 "route_failed" (string e)))))
-            (net/write stream (response-bytes resp (= "HEAD" (req :method)) keep))
-            (when (and (resp :file) (not= "HEAD" (req :method))) (send-file stream (resp :file)))
-            (unless keep (set going false)))))))
+            (if (resp :stream)
+              # A streamed answer: its head, then whatever its function writes,
+              # the connection closing when it returns.
+              (do (net/write stream (stream-head resp))
+                (try ((resp :stream) (fn [text] (net/write stream text))) ([e] nil))
+                (set going false))
+              (do (net/write stream (response-bytes resp (= "HEAD" (req :method)) keep))
+                (when (and (resp :file) (not= "HEAD" (req :method))) (send-file stream (resp :file)))
+                (unless keep (set going false)))))))))
   (try (net/close stream) ([_] nil)))
 
 (defn- serve-client [stream]

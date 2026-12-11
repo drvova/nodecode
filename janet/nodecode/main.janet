@@ -37,6 +37,7 @@
 (import ./sys)
 (import ./http)
 (import ./import/api :as import-api)
+(import ./import/sources :as import-sources)
 (import ./freeze)
 (import ./launch)
 (import ./images)
@@ -110,6 +111,8 @@ Commands:
                           Review what a sandboxed organism wrote, or release the home.
   import [WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]
                           Read another coding agent's home into this one; a preview until --yes.
+  import --sources | --remove LABEL
+                          The repositories an import holds skills and MCP servers from; take one back.
   web [--print]           Open this home's organism in a browser tab (the web cell).
   login [--api]           Sign in to your nodecode.ai account, to run on its API credit.
   logout                  Sign this machine out of your nodecode.ai account.
@@ -212,6 +215,8 @@ Options:
       (= a "--overwrite") (do (put o :overwrite true) (++ i))
       (= a "--keep-running") (do (put o :keep-running true) (++ i))
       (= a "--dry-run") (do (put o :dry-run true) (++ i))
+      (= a "--sources") (do (put o :sources true) (++ i))
+      (= a "--remove") (do (put o :remove (or (get args (inc i)) (refuse 2 "--remove needs a source's label"))) (+= i 2))
       (index-of a ["-h" "--help"]) (do (put o :help true) (++ i))
       (= a "--version") (do (put o :version true) (++ i))
       (string/has-prefix? "-" a) (refuse 2 "no option " a)
@@ -531,6 +536,13 @@ Options:
   store's lock is held here for the length of it."
   [o]
   (when (o :help) (print import-api/help) (os/exit 0))
+  # The repositories an import holds, listed or one taken back: files and
+  # config alone, no store.
+  (when (or (o :sources) (o :remove))
+    (def settings (import-api/settings))
+    (print (try (if (o :sources) (import-sources/sources settings) (import-sources/remove-source (o :remove) settings))
+             ([e] (refuse 1 "import: " e))))
+    (os/exit 0))
   (def request (try (import-api/request-of (o :rest) o) ([e] (refuse 2 e))))
   (def store-path (paths/store-path))
   (def ask (when (and (os/isatty stdin) (os/isatty stdout))
