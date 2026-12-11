@@ -12,6 +12,11 @@
 # kit re-asserts. Rate limits: a 429 carries {"retry_after": seconds} in
 # its body, which the kit's retry loop waits out (discord-retry-after-ms);
 # a 429 code 30046 is an old message's spent edits, held off, not retried.
+# A turn's card is a Components V2 message (card-components): one
+# container, its accent the state, a row per step with an Output button
+# where the step has something to show, the kit's controls at its foot; any
+# other message's controls are its components (controls-components); a
+# press is answered through its interaction (interaction-ack-plans).
 
 (def discord-rest-api-base "https://discord.com/api/v10")
 (def discord-message-content-limit 2000)
@@ -57,14 +62,170 @@
       (buffer/push out (string/format "%%%02X" c))))
   (string out))
 
+# ------------------------------------------------------------ cards and controls
+
+(def discord-components-v2 "The IS_COMPONENTS_V2 flag: the message is its components alone." 32768)
+(def discord-voice-message "The IS_VOICE_MESSAGE flag: the one attachment plays as a voice message." 8192)
+
+(def card-colours
+  "The accent a card wears for each state."
+  {:working 0x5865F2 :queued 0x80848E :done 0x23A55A :stopped 0x80848E :failed 0xDA373C :paused 0xF0B232})
+
+(defn- clip-cp
+  "TEXT cut at CAP code points, the cut's mark counted."
+  [text cap]
+  (if (<= (code-point-count text) cap) text
+    (string (string/slice text 0 (code-point-offset text 0 (dec cap))) "…")))
+
+(defn discord-escape
+  "TEXT with Discord's markdown characters escaped."
+  [text]
+  (def out @"")
+  (each c (string text)
+    (when (index-of c [42 95 126 96 124 92]) (buffer/push out "\\"))
+    (buffer/push-byte out c))
+  (string out))
+
+(defn text-display
+  "TEXT as one text display, cut at CAP characters."
+  [text cap]
+  @{"type" 10 "content" (clip-cp text cap)})
+
+(defn control-style
+  "A kit button's style as Discord's: danger red, primary blurple, else grey."
+  [style]
+  (case style :danger 4 :primary 1 :success 3 2))
+
+(defn control-button
+  "One kit button [LABEL DATA STYLE DISABLED] as a Discord button: its
+  custom_id carries DATA back verbatim on a press."
+  [[label data style disabled]]
+  (def b @{"type" 2 "style" (control-style style) "label" (clip-cp label 79) "custom_id" data})
+  (when disabled (put b "disabled" true))
+  b)
+
+(defn control-menu
+  "One kit menu [:menu PLACEHOLDER OPTIONS] as a string select, the INDEXth
+  on its message; an option whose data runs past 100 is left out. Nil for
+  a menu with no option Discord would take."
+  [menu index]
+  (def options (seq [[label data description current] :in (menu 2) :when (<= 1 (length data) 100)]
+                 (def o @{"label" (clip-cp label 99) "value" data})
+                 (when description (put o "description" (clip-cp description 99)))
+                 (when current (put o "default" true))
+                 o))
+  (unless (empty? options)
+    @{"type" 3 "custom_id" (string "nck:menu:" index) "placeholder" (clip-cp (or (menu 1) "") 149)
+      "options" (array/slice options 0 (min 25 (length options)))}))
+
+(def picker-component-types "A kit picker's kind as Discord's own select." {:user 5 :role 6 :channel 8})
+
+(defn control-picker
+  "One kit picker [:pick KIND PLACEHOLDER DATA CURRENT MAX] as Discord's
+  own select of KIND, DATA its custom_id, a pick of none allowed."
+  [[_ kind placeholder data current most]]
+  (def most (max 1 (min 25 (or most 25))))
+  (def p @{"type" (picker-component-types kind) "custom_id" data "placeholder" (clip-cp (or placeholder "") 149)
+           "min_values" 0 "max_values" most})
+  (when (= kind :channel) (put p "channel_types" @[0 5]))
+  (when current
+    (put p "default_values" (seq [id :in (array/slice current 0 (min most (length current)))]
+                              @{"id" id "type" (string kind)})))
+  p)
+
+(defn controls-components
+  "CONTROLS as Discord's components array: an action row each, in order --
+  a lone button alone, a row's buttons side by side (five at most), a menu
+  its select, a picker its own select; :clear the empty array; five rows
+  at most outside a Components V2 message (V2)."
+  [controls &named v2]
+  (cond
+    (= controls :clear) @[]
+    (nil? controls) nil
+    (let [parts (seq [i :range [0 (length controls)]
+                      :let [c (controls i)
+                            inner (cond (= :menu (first c)) (when-let [m (control-menu c i)] [m])
+                                        (= :pick (first c)) [(control-picker c)]
+                                        (keyword? (first c)) nil
+                                        (string? (first c)) [(control-button c)]
+                                        (map control-button (slice c 0 (min 5 (length c)))))]
+                      :when inner]
+                  @{"type" 1 "components" (array ;inner)})]
+      (if v2 parts (array/slice parts 0 (min 5 (length parts)))))))
+
+(defn card-components
+  "CARD (the kit's digest-card) and its CONTROLS as a Components V2
+  message: one container, its accent the state; the state and the time in
+  small type over the task as its heading; what the turn is doing, its
+  thought in italics and its note; the words it says on its way; a row per
+  step, with an Output button where the step has something to show; a
+  Waiting block; its numbers in small type under a rule; CONTROLS at its
+  foot. Discord's caps -- 40 components, 4000 characters -- are kept by
+  cutting each part."
+  [card controls]
+  (def state (card :state))
+  (def working (= state :working))
+  (def task (card :task))
+  (def steps (or (card :steps) []))
+  (def now (and task working (not (find |(= :running (first $)) steps)) (card :headline)))
+  (def thought (card :thought))
+  (def opening (string/join (filter truthy? [(and now (discord-escape now)) (and now thought "·")
+                                             (and thought (string "*" (discord-escape thought) "*"))]) " "))
+  (def note-lines (if (card :note) (map |(string "> " (discord-escape $)) (digest-note-lines (card :note))) []))
+  (def description (string/join (filter |(not (empty? $)) [opening ;note-lines]) "\n"))
+  (def description-cap (min 1100 (max 500 (code-point-count description))))
+  (def parts @[(text-display (string "-# " state
+                                     (if (or working (and task (not= state :queued))) (string " · " (card :elapsed)) "")
+                                     "\n### " (clip-cp (discord-escape (or task (card :headline))) 200))
+                             300)])
+  (unless (empty? description) (array/push parts (text-display description description-cap)))
+  (when (card :said) (array/push parts (text-display (card :said) (- 1300 (- description-cap 500)))))
+  (when (and (card :earlier) (pos? (card :earlier)))
+    (array/push parts (text-display (string "-# +" (card :earlier) " earlier") 40)))
+  (each [mark words time press] steps
+    (def row (text-display (string (step-mark mark) " " (discord-escape words) " · " time) 200))
+    (array/push parts (if press
+                        @{"type" 9 "components" @[row]
+                          "accessory" @{"type" 2 "style" 2 "label" "Output" "custom_id" press}}
+                        row)))
+  (unless (empty? (or (card :pending) []))
+    (array/push parts (text-display (string "**Waiting**\n" (string/join (card :pending) "\n")) 550)))
+  (when (card :meta)
+    (array/push parts @{"type" 14 "divider" true "spacing" 1})
+    (array/push parts (text-display (string/join (map |(string "-# " $) (string/split "\n" (discord-escape (card :meta)))) "\n") 250)))
+  (when (and controls (not= controls :clear))
+    (array/concat parts (controls-components controls :v2 true)))
+  @[@{"type" 17 "accent_color" (or (card-colours state) (card-colours :working)) "components" parts}])
+
+(defn panel-components
+  "Words answering a press on a message of components, with CONTROLS, as
+  one Components V2 container: a message of components stays one."
+  [text controls]
+  (def parts @[(text-display text 1500)])
+  (when (and controls (not= controls :clear)) (array/concat parts (controls-components controls :v2 true)))
+  @[@{"type" 17 "accent_color" (card-colours :working) "components" parts}])
+
+(defn card-body
+  "CARD and its CONTROLS as one Components V2 message body on TARGET, a
+  silent reply to REPLY-TO; EDIT for a PATCH, which empties the words a
+  message posted before cards were components would still carry."
+  [target card controls &named reply-to edit]
+  (def body @{"flags" discord-components-v2 "components" (card-components card controls)
+              "allowed_mentions" @{"parse" @[]}})
+  (when edit (put body "content" :null) (put body "embeds" @[]))
+  (when reply-to
+    (put body "message_reference" @{"message_id" reply-to "channel_id" (target-rest-channel target)
+                                    "fail_if_not_exists" false}))
+  body)
+
 # ------------------------------------------------------------ messages
 
 (defn message-body
   "One message's JSON body: CONTENT, flagged SUPPRESS_EMBEDS, pinging only
   MENTIONS and -- with PING -- the author of REPLY-TO, quote-replying
   REPLY-TO in the channel the POST lands in (Discord refuses a reference to
-  another channel)."
-  [target content &named reply-to ping mentions]
+  another channel), CONTROLS as its components, FILES attached."
+  [target content &named reply-to ping mentions controls files]
   (def allowed @{"parse" @[]})
   (when (and mentions (not (empty? mentions))) (put allowed "users" (array ;mentions)))
   (when (and reply-to ping) (put allowed "replied_user" true))
@@ -72,31 +233,71 @@
   (when reply-to
     (put body "message_reference" @{"message_id" reply-to "channel_id" (target-rest-channel target)
                                     "fail_if_not_exists" false}))
+  (when controls (put body "components" (controls-components controls)))
+  (when (and files (not (empty? files)))
+    (put body "attachments" (seq [i :range [0 (length files)]] @{"id" i "filename" (or ((files i) :name) "file")})))
   body)
 
+(defn discord-file-parts
+  "PAYLOAD as the payload_json multipart part, plus one files[i] part per
+  FILE {:name :content :type}, in order -- the body every upload speaks."
+  [payload files]
+  @{:multipart @[["payload_json" (json/encode payload)]
+                 ;(seq [i :range [0 (length files)] :let [f (files i)]]
+                    [(string "files[" i "]") @{:filename (or (f :name) "file") :content (f :content)
+                                               :type (or (f :type) "application/octet-stream")}])]})
+
 (defn discord-message-plan
-  "One chunk posted: REPLY-TO quote-replies the ask on chunk 1 only -- later
-  chunks read as its continuation -- and PING notifies its asker there;
-  MENTIONS ride the first chunk, where the kit spelled them. Retried: a post
-  that fails is an answer lost."
-  [target chunk &named reply-to ping mentions timeout-seconds]
+  "One chunk posted -- a turn's CARD drawn as its components, CONTROLS
+  inside it, or the chunk's words, CONTROLS its components: REPLY-TO
+  quote-replies the ask on chunk 1 only -- later chunks read as its
+  continuation -- and PING notifies its asker there; MENTIONS and FILES
+  ride the first chunk. Retried: a post that fails is an answer lost."
+  [target chunk &named reply-to ping mentions timeout-seconds controls files card]
   (def first? (= 1 (chunk :index)))
+  (def files (and first? files (not (empty? files)) files))
+  (def body (if card
+              (card-body target card controls :reply-to (and first? reply-to))
+              (message-body target (chunk :text) :reply-to (and first? reply-to) :ping ping
+                            :mentions (and first? mentions) :controls controls :files files)))
+  (def kind (if files "send_file" "send_message"))
   (rest-plan "POST" (string "/channels/" (target-rest-channel target) "/messages")
-             (if (> (chunk :total) 1)
-               (string "send_message_chunk_" (chunk :index) "_of_" (chunk :total))
-               "send_message")
+             (if (> (chunk :total) 1) (string kind "_chunk_" (chunk :index) "_of_" (chunk :total)) kind)
              true timeout-seconds
-             (message-body target (chunk :text) :reply-to (and first? reply-to) :ping ping
-                           :mentions (and first? mentions))))
+             (if files (discord-file-parts body files) body)))
+
+(defn discord-file-message-plan
+  "One multipart file upload, CONTENT its caption, REPLY-TO quote-replied;
+  VOICE {:seconds :waveform} makes the Ogg Opus FILE a voice message,
+  flagged IS_VOICE_MESSAGE, with no words. A minute is the floor."
+  [target file &named content reply-to voice timeout-seconds]
+  (def reply-to (and reply-to (not (empty? (string reply-to))) reply-to))
+  (def payload
+    (if voice
+      (let [b @{"flags" discord-voice-message "allowed_mentions" @{"parse" @[]}
+                "attachments" @[@{"id" 0 "filename" (or (file :name) "voice.ogg") "duration_secs" (voice :seconds)
+                                  "waveform" (util/base64-encode (or (voice :waveform) ""))}]}]
+        (when reply-to (put b "message_reference" @{"message_id" reply-to "channel_id" (target-rest-channel target)
+                                                    "fail_if_not_exists" false}))
+        b)
+      (message-body target (or content "") :reply-to reply-to :files [file])))
+  (rest-plan "POST" (string "/channels/" (target-rest-channel target) "/messages")
+             (if voice "send_voice" "send_file") true (max 60 (or timeout-seconds 0))
+             (discord-file-parts payload [file])))
 
 (defn edit-message-plan
-  "PATCH one message's words: a status line settling in place. RETRY opts
-  into 5xx/429 retries: a running update leaves it off (the next beat
+  "PATCH one message -- a turn's CARD restated whole, its CONTROLS inside
+  it, or a message's words, CONTROLS its components. RETRY opts into
+  5xx/429 retries: a running update leaves it off (the next beat
   supersedes it), the settle turns it on."
-  [target message-id text &named retry timeout-seconds]
+  [target message-id text &named retry timeout-seconds controls card]
   (rest-plan "PATCH" (string "/channels/" (target-rest-channel target) "/messages/" message-id)
              "edit_message" retry timeout-seconds
-             @{"content" text "allowed_mentions" @{"parse" @[]}}))
+             (if card
+               (card-body target card controls :edit true)
+               (let [b @{"content" text "allowed_mentions" @{"parse" @[]}}]
+                 (when controls (put b "components" (controls-components controls)))
+                 b))))
 
 (defn delete-message-plan
   "DELETE one message: a status line retired once its answer landed.
@@ -124,6 +325,17 @@
     (rest-plan "POST" (string "/channels/" (target :channel-id) (if message-id (string "/messages/" message-id) "") "/threads")
                "create_thread" false timeout-seconds
                (if message-id @{"name" name} @{"name" name "type" discord-public-thread-type}))))
+
+(defn thread-close-plan
+  "PATCH /channels/<thread> {archived: true}: the thread put away, kept and
+  searchable, open again once anyone writes in it. Retried."
+  [thread-id &named timeout-seconds]
+  (rest-plan "PATCH" (string "/channels/" thread-id) "close_thread" true timeout-seconds @{"archived" true}))
+
+(defn thread-delete-plan
+  "DELETE /channels/<thread>: the bot that opened a thread may remove it. Retried."
+  [thread-id &named timeout-seconds]
+  (rest-plan "DELETE" (string "/channels/" thread-id) "delete_thread" true timeout-seconds))
 
 (def discord-thread-exists "Discord's code for a thread asked of a message that already has one." 160004)
 
@@ -172,9 +384,10 @@
   (truthy? (and (string? name) (<= 1 (length name) 32)
                 (all |(or (<= 97 $ 122) (<= 48 $ 57) (= $ 45) (= $ 95)) name))))
 
-(defn- clip-bytes [text limit]
-  (if (<= (length text) limit) text
-    (string/slice text 0 (do (var i limit) (while (and (> i 0) (= 0x80 (band (text i) 0xC0))) (-- i)) i))))
+(defn- clip-bytes
+  "TEXT cut to LIMIT code points, as Discord counts them."
+  [text limit]
+  (string/slice text 0 (code-point-offset text 0 limit)))
 
 (defn commands-plan
   "PUT /applications/<id>/commands: the bulk overwrite that makes ENTRIES
@@ -199,19 +412,70 @@
   callback (type 5) -- the person sees the bot thinking and the
   interaction stays open fifteen minutes -- PRIVATE flagging it ephemeral,
   their answer alone; with TEXT, PATCH of the held response's @original
-  into the answer. Nil for a CANDIDATE that is no interaction."
-  [candidate text &named private timeout-seconds]
+  into the answer, CONTROLS its components. A press on a message's choice
+  is held with type 6 instead, unless PRIVATE: the answer then edits the
+  message pressed, in place -- a message of components answered as a
+  panel of the words. Nil for a CANDIDATE that is no interaction."
+  [candidate text &named private timeout-seconds controls]
   (def id (source-field candidate "interaction_id"))
   (def token (source-field candidate "interaction_token"))
   (def application (source-field candidate "application_id"))
+  (def pressed (candidate-pressed? candidate))
+  (def flags (get (candidate-source candidate) "card_flags"))
+  (def panel (and text pressed (not private) (int? flags) (not (zero? (band flags discord-components-v2)))))
   (cond
     (not (and id token)) nil
     (nil? text) (interaction-callback-plan id token
-                                           (if private @{"type" 5 "data" @{"flags" discord-ephemeral}} @{"type" 5})
+                                           (cond (and pressed (not private)) @{"type" 6}
+                                                 private @{"type" 5 "data" @{"flags" discord-ephemeral}}
+                                                 @{"type" 5})
                                            "interaction_defer" timeout-seconds)
     application (rest-plan "PATCH" (string "/webhooks/" application "/" token "/messages/@original")
                            "interaction_response" true timeout-seconds
-                           @{"content" text "embeds" @[] "allowed_mentions" @{"parse" @[]}})))
+                           (if panel
+                             @{"flags" discord-components-v2 "content" :null "embeds" @[]
+                               "allowed_mentions" @{"parse" @[]}
+                               "components" (panel-components text (and (indexed? controls) controls))}
+                             (let [b @{"content" text "embeds" @[] "allowed_mentions" @{"parse" @[]}}]
+                               (when controls (put b "components" (controls-components controls)))
+                               b)))))
+
+(defn private-message
+  "CONTENT as a message the presser alone sees, mentioning nobody."
+  [content]
+  @{"content" content "flags" discord-ephemeral "allowed_mentions" @{"parse" @[]}})
+
+(defn private-followup-plans
+  "POST /webhooks/<application>/<token>, ephemeral, once for each of
+  MESSAGES: words to the presser after the press was answered. Not retried."
+  [press messages &opt timeout-seconds]
+  (seq [content :in messages]
+    (rest-plan "POST" (string "/webhooks/" (press :application-id) "/" (press :token))
+               "interaction_private_followup" false timeout-seconds (private-message content))))
+
+(defn interaction-ack-plans
+  "The one answer a control press takes: type 6 (deferred update) -- the
+  spinner stops and the message stays as it is -- or, with TEXT, type 4
+  flagged ephemeral: TEXT answers the presser alone, clipped to one
+  message; WHOLE answers every word, each further message a follow-up."
+  [press &named text whole alert timeout-seconds]
+  (def limit (dec discord-message-content-limit))
+  (def messages (cond (nil? text) @[]
+                      whole (map |($ :text) (split-text-chunks text limit))
+                      @[(clip-cp text limit)]))
+  @[(interaction-callback-plan (press :id) (press :token)
+                               (if (empty? messages) @{"type" 6} @{"type" 4 "data" (private-message (first messages))})
+                               (if text "interaction_private_answer" "interaction_ack") timeout-seconds)
+    ;(if (and (> (length messages) 1) (press :application-id))
+       (private-followup-plans press (slice messages 1) timeout-seconds) [])])
+
+(defn interaction-followup-plans
+  "TEXT told to the presser alone after the press was answered: ephemeral
+  follow-ups, or nil where the press names no application."
+  [press &named text timeout-seconds]
+  (when (and text (press :application-id) (press :token))
+    (private-followup-plans press (map |($ :text) (split-text-chunks text (dec discord-message-content-limit)))
+                            timeout-seconds)))
 
 # ------------------------------------------------------------ the roles the bot holds
 

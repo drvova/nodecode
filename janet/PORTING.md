@@ -348,18 +348,65 @@ same dictionary lets the image carry the full-screen TUI packed (see
   [CHANNEL]` walks the same steps as upstream's setup screen over those
   routes, one line at a time; `nodecode gateway setup [CHANNEL]` opens the
   shell on it. Differences:
-  - Cards (digest, status, pairing) are plain text; no buttons, presses,
-    modals or menus, so Slack interactive envelopes and Telegram callback
-    queries are not acted on, and reaction events are not read.
-  - Not ported: voice replies (TTS) and transcription of voice notes,
-    teams, boards (Slack's and Discord's thread boards), peers and
-    multi-bot rooms, agent and model pickers, file uploads and answer
-    files, tables drawn as images or Slack table blocks, forum topics, the
-    hand-off of queued asks across restarts, `/sethome` and a home chat.
+  - Cards and controls, as upstream: a turn's card carries Stop (Raise
+    limit while queued) and Details, a step's Output press, an answer's
+    choices (`channel_answer_choices`) and, in a thread, Close thread; a
+    refused command offers Ask for access and the request Make operator.
+    Telegram draws them as rich-message HTML with an inline keyboard and
+    reads `callback_query` (answered with `answerCallbackQuery`); Slack as
+    Block Kit (`markdown` and `actions` blocks) and reads `interactive`
+    envelopes (`block_actions`, answered ephemerally); Discord as
+    Components V2 containers and reads component interactions (type 3).
+    A press that says a line carries a press token (`nck:p:` and 12 hex of
+    its line's sha256), kept in the store under `channel-presses` (the 500
+    newest). Reactions from people (`message_reaction`, `reaction_added`/
+    `removed`, `MESSAGE_REACTION_ADD`/`REMOVE`) are room lines the next ask
+    reads.
+  - Files: `channel_answer_file` hands a file to the running answer (10
+    files, 8 MiB each), `channel_post_file` posts one now; Telegram
+    uploads as `sendPhoto`/`sendDocument`/`sendMediaGroup` (the caption
+    cut at 1024 UTF-16 units, the rest after), Slack through
+    `files.getUploadURLExternal` and `files.completeUploadExternal`,
+    Discord as multipart attachments. An answer's GitHub-style tables are
+    drawn as PNG pictures that ride it (60 rows, 14 columns, 200
+    characters a cell, else a fenced block); Slack keeps a table its
+    markdown block draws (100 rows, 20 columns, 10,000 characters).
+    Upstream draws the picture with Pillow and DejaVu Sans Mono through
+    `tools/table-png.py`; here the same card (its colours, paddings, gap,
+    rule, rounded corners, numbers set right) is drawn in Janet with the
+    classic 5x7 character-generator glyphs, scaled, and written by
+    `image/fit`'s PNG encoder, so a cell outside printable ASCII draws as
+    `?` in the picture.
+  - Voice: the `speech` and `transcription` sections, keys and defaults as
+    upstream. `voice_replies` (Telegram, Discord: off, on, tts) adds a
+    voice message under an answer (`sendVoice`; Discord's
+    IS_VOICE_MESSAGE attachment with its 256-point waveform), synthesized
+    by a hosted OpenAI-compatible `/audio/speech` or the local sherpa-onnx
+    Piper voice, encoded by ffmpeg as Ogg Opus. A recording an ask
+    carries is transcribed (hosted `/audio/transcriptions`, or the local
+    sherpa-onnx Parakeet model through ffmpeg) into
+    `[Audio #N, length, transcribed] "..."`. The local engines are
+    fetched by the `channel_install_speaker` and
+    `channel_install_transcriber` tools (upstream's
+    `nck:install-speaker`, `nck:install-transcriber`) from the same pinned
+    archives and sha256 digests, unpacked with `tar`. There is no `/voice`
+    room command (upstream's lives in Discord's voice lane).
+  - Telegram forum groups open a topic per ask (`createForumTopic`), and
+    Close thread locks it (`closeForumTopic`).
+  - Not ported: teams and boards (Slack's thread board, Discord's
+    `board_channel`), peers and multi-bot rooms and rosters, `agents` and
+    the agent and model pickers (and every other dialog card, menu and
+    modal they open), the waiting mark on an answer (`answer-waits`), the
+    hand-off of queued asks across restarts, `/sethome` and a home chat,
+    `answer_words`, the thread opener's read-back, the Discord setup card
+    and the card's application emojis, and card pictures. Each is a
+    subsystem of its own upstream (the team, roster and board files, the
+    panels, the session-state hand-off) that this port's kit does not
+    carry yet.
   - The paired list and the catch-up marks (`<home>/channels/slack.heard`,
-    `<home>/channels/discord.heard`) are files, not session state; chunk
-    limits count bytes, not code points; the line-mode setup echoes a
-    token as it is typed.
+    `<home>/channels/discord.heard`) are files, not session state. Chunk
+    limits count code points, as upstream; the line-mode setup reads a
+    token without echoing it (masked) at a terminal.
   - Discord: one shard, `encoding=json`, no gateway compression, as
     upstream. Identify, the beat and its 15 s ack grace, resume on the
     `resume_gateway_url`, RECONNECT, INVALID_SESSION, the fatal and
@@ -372,12 +419,15 @@ same dictionary lets the image carry the full-screen TUI packed (see
     roles that address the bot, catch-up after a fresh READY, the
     `discord_request` tool with its read-back, and the probe (which
     switches the limited Message Content flag on and makes the invite
-    link). Not ported, beside the list above: voice (DAVE, voice lanes,
-    `voice_*`), Components V2 cards and every button, menu, modal and
-    press, the setup card, the card's application emojis, reaction
-    candidates, closing done threads (and the probe's "can close
-    threads" line), the thread opener's read-back, `agents`,
-    `answer_words`, `voice_replies` and `board_channel`.
+    link), Close thread archiving a thread (`PATCH archived`). Not
+    ported, beside the list above: voice channels (voice lanes, `voice_*`,
+    `/voice`) and DAVE. DAVE is Discord's end-to-end encryption for voice:
+    it needs MLS (RFC 9420) group state with HPKE, X25519 and Ed25519
+    signatures, AES-128-GCM frame encryption, and an Opus encoder and
+    decoder for the audio itself; `native/ncsys.c` exposes only TLS,
+    SHA-1/SHA-256, random bytes and file locks from OpenSSL, and the
+    brief forbids new C, so neither the cryptography nor the codec can be
+    reached from pure Janet at a usable speed.
 - **Import.** `nodecode import [WORLD] [--source PATH] [--only KINDS]
   [--dry-run] [--overwrite] [--keep-running] [--yes]` reads the same
   sixteen worlds (`import/worlds.janet`) with the same shape readers; TOML,
@@ -440,7 +490,10 @@ same dictionary lets the image carry the full-screen TUI packed (see
   - cyber-security: a check's `match` regex runs on the organism's own
     engine (`regex.janet`, the cl-ppcre subset upstream's patterns use; a
     leading PCRE `(?i)` selects its case-insensitive mode). The scan's news
-    search has no Exa source (upstream's rides its MCP client). Decide v1
+    search finds Exa's through the mcp cell (an MCP server named `exa`,
+    its `web_search_advanced_exa` tool bound as
+    `mcp/exa/web-search-advanced-exa`), after Claude's and DeepSeek's, as
+    upstream. Decide v1
     needs the key provider `nodecode` holds (`nodecode login` lands it, or
     `providers.nodecode`, or `NODECODE_API_KEY`).
   - chrome: a session's `/chrome background` choice is kept in

@@ -202,6 +202,78 @@
 
 # ------------------------------------------------------------ the policy
 
+(defn slack-reaction-candidate
+  "A reaction_added or reaction_removed EVENT as the shared candidate -- the
+  emoji :name: its words, the message it was left on its reply gesture --
+  or nil for the bot's own and for one left on anything but a message.
+  ROOT-OF answers the thread a (CHANNEL TS) message lives in, when known."
+  [event &named team-id bot-user-id root-of]
+  (def type (event "type"))
+  (def added (= type "reaction_added"))
+  (def item (or (event "item") @{}))
+  (def channel (item "channel"))
+  (def ts (item "ts"))
+  (def user (event "user"))
+  (def name (event "reaction"))
+  (when (and (or added (= type "reaction_removed")) (= "message" (item "type"))
+             channel ts user name (not= user bot-user-id))
+    (def kind (slack-chat-kind nil channel))
+    (def root (and root-of (root-of channel ts)))
+    @{"text" (string ":" name ":")
+      "source" @{"platform" "slack"
+                 "chat_kind" (if (and root (not= kind "direct_message")) "thread" kind)
+                 "workspace_id" (or (event "user_team") team-id)
+                 "channel_id" channel "user_id" user
+                 "reply_to_message_id" ts "reaction" (if added "add" "remove")
+                 "addressed" (truthy? (and bot-user-id (= bot-user-id (event "item_user"))))
+                 "is_bot" false}}))
+
+(defn slack-press-value
+  "The data one ACTION of a block_actions payload carries: a button's value,
+  or the value of the option a select was set to."
+  [action]
+  (or (action "value") (get-in action ["selected_option" "value"])))
+
+(defn slack-control-press
+  "A block_actions PAYLOAD -- a press on a button a lane posted, or a pick
+  from its menu -- as the kit's normal control press, or nil for any other
+  interaction."
+  [payload]
+  (def action (and (= "block_actions" (payload "type"))
+                   (find dictionary? (or (payload "actions") []))))
+  (when (and action (slack-press-value action))
+    @{:id (or (action "action_ts") (payload "trigger_id"))
+      :data (slack-press-value action)
+      :user-id (get-in payload ["user" "id"])
+      :user-name (or (get-in payload ["user" "username"]) (get-in payload ["user" "name"]))
+      :message-id (or (get-in payload ["container" "message_ts"]) (get-in payload ["message" "ts"]))
+      :channel-id (or (get-in payload ["container" "channel_id"]) (get-in payload ["channel" "id"]))
+      :thread-id (or (get-in payload ["container" "thread_ts"]) (get-in payload ["message" "thread_ts"]))}))
+
+(defn slack-press-candidate
+  "The candidate a press on a choice is -- PAYLOAD the block_actions Slack
+  sent, LINE what the choice says: the presser saying LINE where the
+  message pressed is, its answer through the response_url the message
+  pressed -- or nil without a channel or someone who pressed."
+  [payload line]
+  (def press (slack-control-press payload))
+  (def channel (and press (press :channel-id)))
+  (def user (and press (press :user-id)))
+  (when (and channel user)
+    (def kind (slack-chat-kind nil channel))
+    @{"text" line
+      "source" @{"platform" "slack"
+                 "chat_kind" (if (and (press :thread-id) (not= kind "direct_message")) "thread" kind)
+                 "workspace_id" (or (get-in payload ["team" "id"]) (get-in payload ["user" "team_id"]))
+                 "channel_id" channel "user_id" user "user_name" (press :user-name)
+                 "pressed" true "press_data" (press :data)
+                 "response_url" (payload "response_url")
+                 "trigger_id" (payload "trigger_id")
+                 "card_ephemeral" (= true (get-in payload ["container" "is_ephemeral"]))
+                 "reply_to_message_id" (press :message-id)
+                 "card_text" (get-in payload ["message" "text"])
+                 "addressed" true "is_bot" false}}))
+
 (defn slack-group-mention?
   "Whether TEXT mentions one of GROUPS, user group ids: Slack writes a group
   mention as <!subteam^S...>."

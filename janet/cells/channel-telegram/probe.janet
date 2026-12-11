@@ -101,6 +101,8 @@
     ["ignored_chats" :list :choices probe-chat-choices :doc "chat ids the bot reads neither as asks nor as context"]
     ["mention_patterns" :list :doc "case-insensitive wake words that address the bot as its @handle does, anywhere in a line"]
     ["other_addressees" :list :doc "names other than the bot's that a line may open by addressing (\"ada, ...\"); such a line is observed, never answered"]
+    ["thread_behavior" :choice :options ["create_per_message" "reply_in_place" "disabled"] :default "create_per_message" :doc "in a forum group where the bot may manage topics, an ask opens a topic of its own named from its first words (create_per_message); reply_in_place and disabled answer where it was typed; groups that are no forum and private chats always answer in place"]
+    ["flat_channels" :list :choices probe-chat-choices :doc "forum chat ids where asks are answered in place even with create_per_message"]
     ["catch_up_minutes" :integer :default 60 :doc "after the bot was away — a restart, a machine that was off — answer the asks Telegram kept from the last this-many minutes, each marked as late, and skip older ones; 0 answers none of them"]
     ["max_concurrent_turns" :integer :default 4 :doc "turns that may run at once across every chat; more wait their turn"]
     ["status_update_ms" :integer :default 2000 :doc "how often a running turn's card is edited, in ms"]
@@ -109,7 +111,7 @@
     ["bot_username" :string :doc "hydrated from getMe when unset"]
     ["reactions" :boolean :default false :doc "mark each ask on the message itself: 👀 from admission through the working turn, then 👍 when its answer lands, 👎 when it fails"]
     ["stream" :boolean :default true :doc "the model's words show on the turn's card as it writes them; the answer still posts fresh, notifying its asker"]
-    ["voice_replies" :choice :options ["off" "on" "tts"] :default "off" :doc "voice answers; this build carries no speech, so anything but off is noted at start and answers stay text"]
+    ["voice_replies" :choice :options ["off" "on" "tts"] :default "off" :doc "an answer comes as a voice message too, below its words: on, to an ask said in a voice message; tts, to every ask; off, never"]
     ["turn_budget_minutes" :integer :default 0 :doc "minutes an ask's turn may run: past them it is stopped and says so; 0, the default, caps nothing"]
     ["room_tokens" :integer :default 40000 :doc "the most history the chat keeps, in estimated tokens; past it the older half is evicted, so every ask opens on at most this much; 0 keeps everything"]
     ["soul_file" :path :doc "a SOUL.md whose text is the chat's standing persona"]]})

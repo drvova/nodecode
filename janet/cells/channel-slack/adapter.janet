@@ -63,13 +63,23 @@
     :id "slack" :name "Slack" :noun "channel" :owner-label "Slack user id"
     :session-prefix "slack" :contract-section "slack-channel"
     :text-limit slack-text-limit :typing-refresh-ms 20000
-    :plan-message (fn [target chunk &named reply-to ping mentions]
-                    (message-plan threads target chunk :reply-to reply-to :ping ping :mentions mentions))
-    :plan-edit (fn [target id text] (edit-plan target id text :retry true))
+    :plan-message (fn [target chunk &named reply-to ping mentions controls files card]
+                    (message-plan threads target chunk :reply-to reply-to :ping ping :mentions mentions
+                                  :controls controls :files files :card card))
+    :plan-edit (fn [target id text &named controls card] (edit-plan target id text :retry true :controls controls))
+    :choices true
+    # Its markdown block draws a table as a table block up to 100 rows, the
+    # header among them, and 20 columns, and refuses a message whose tables
+    # pass 10,000 characters: within them an answer's table posts as
+    # Slack's own.
+    :tables {:rows 100 :columns 20 :characters 10000}
+    :plan-control-ack (fn [press &named text alert] (ack-plan press :text text))
+    :plan-file (fn [target file &named caption reply-to voice]
+                 (file-plan threads target file :content caption :reply-to reply-to :voice voice))
     :plan-delete (fn [target id] (delete-plan target id))
     :plan-typing (fn [target] (typing-plan threads target))
     :plan-reaction (fn [target id emoji previous] (reaction-plans target id emoji previous))
-    :plan-respond (fn [candidate text &named private] (respond-plan candidate text :private private))
+    :plan-respond (fn [candidate text &named private controls] (respond-plan candidate text :private private :controls controls))
     :message-id-of slack-message-id
     :address-of slack-address
     :strip-mention (fn [text] (slack-strip-mention text bot-user-id))
@@ -156,6 +166,12 @@
   [adapter event &opt team-id]
   (def threads (adapter :threads))
   (def host (adapter :host))
+  (when (index-of (event "type") ["reaction_added" "reaction_removed"])
+    (when-let [candidate (slack-reaction-candidate event :team-id team-id :bot-user-id (adapter :bot-user-id)
+                                                   :root-of (fn [channel ts] (thread-root threads channel ts)))]
+      (put (candidate-source candidate) "user_name" (slack-user-name adapter (source-field candidate "user_id")))
+      (reaction-noticed host candidate))
+    (break nil))
   (def edited (slack-edited-message event))
   (def message (or edited event))
   (def text (message "text"))
@@ -312,7 +328,20 @@
     (= type "slash_commands")
     (when-let [candidate (slack-command-candidate payload)]
       (handle-candidate (adapter :host) candidate)
-      candidate)))
+      candidate)
+    (= type "interactive")
+    (when-let [press (slack-control-press payload)]
+      (def host (adapter :host))
+      (def line (said-line (press :data)))
+      (def candidate (and line (slack-press-candidate payload line)))
+      # The message pressed lives in its thread: what answers the press goes there.
+      (note-thread-message (adapter :threads) (press :channel-id) (press :message-id) (press :thread-id))
+      (if candidate
+        (do (put (candidate-source candidate) "user_name"
+                 (or (slack-user-name adapter (press :user-id)) (press :user-name)))
+          (handle-candidate host candidate)
+          candidate)
+        (do (control-pressed host press) press)))))
 
 # ------------------------------------------------------------ the socket lap
 

@@ -43,8 +43,11 @@
 (defn make-platform
   "What one platform contributes to the host. Planners return a plan, a
   list of plans, or nil:
-    :plan-message (fn [target chunk &named reply-to ping mentions])
-    :plan-edit (fn [target message-id text])
+    :plan-message (fn [target chunk &named reply-to ping mentions controls card files])
+      -- CONTROLS (controls.janet) ride the last chunk, CARD the card data a
+      platform may draw richer than its text, FILES the first chunk's
+      attachments ({:name :content :type}).
+    :plan-edit (fn [target message-id text &named controls card])
     :plan-delete (fn [target message-id])
     :plan-typing (fn [target])
     :plan-reaction (fn [target message-id emoji previous])
@@ -61,11 +64,26 @@
       the message already carries.
     :plan-commands (fn [entries]) -- the command menu, ENTRIES
       [{:name :description} ...], published; nil while it cannot be yet.
-    :mention (fn [user-id]) -- how a post spells a mention that pings."
+    :mention (fn [user-id]) -- how a post spells a mention that pings.
+    :plan-control-ack (fn [press &named text alert]) -- the answer to a
+      press, seen by the presser alone; TEXT nil only stops the spinner.
+    :plan-control-followup (fn [press &named text]) -- a word to the presser
+      after the press was answered, where the platform answers first.
+    :plan-close-thread (fn [thread-id]) -- puts a thread away; nil where
+      this bot cannot. :closed-note, :close-refusal (fn [thread-id]) its words.
+    :plan-file (fn [target file &named caption reply-to]) -- one file posted.
+    :choices -- whether an answer's choices are drawn as buttons.
+    :tables -- {:rows :columns :characters} of a GitHub-style table the
+      platform's messages draw themselves; nil: every table is drawn here.
+    :voice -- whether its file plans take :voice {:seconds :waveform}.
+    :plan-thread-opening (fn [thread-id message-id]) and :thread-opening-of
+      (fn [body]) -- read back what a thread held before a message."
   [&named id name noun owner-label session-prefix contract-section text-limit
    typing-refresh-ms plan-message plan-edit plan-delete plan-typing plan-reaction
    message-id-of address-of strip-mention where-text api-primer seams-primer edit-spent?
-   plan-respond plan-thread thread-id-of thread-of-refusal plan-commands mention]
+   plan-respond plan-thread thread-id-of thread-of-refusal plan-commands mention
+   plan-control-ack plan-control-followup plan-close-thread closed-note close-refusal
+   plan-file choices plan-thread-opening thread-opening-of plan-ask plan-delete-thread tables voice]
   @{:id id :name (or name id) :noun (or noun "room") :owner-label (or owner-label "user id")
     :session-prefix (or session-prefix id) :contract-section (or contract-section "channel-room")
     :text-limit (or text-limit 2000) :typing-refresh-ms (or typing-refresh-ms typing-refresh-ms-default)
@@ -77,7 +95,12 @@
     :edit-spent? (or edit-spent? (fn [_] false))
     :plan-respond plan-respond :plan-thread plan-thread
     :thread-id-of (or thread-id-of (fn [_] nil)) :thread-of-refusal thread-of-refusal
-    :plan-commands plan-commands :mention mention})
+    :plan-commands plan-commands :mention mention
+    :plan-control-ack plan-control-ack :plan-control-followup plan-control-followup
+    :plan-close-thread plan-close-thread :closed-note closed-note :close-refusal close-refusal
+    :plan-file plan-file :choices (truthy? choices) :plan-ask plan-ask :plan-delete-thread plan-delete-thread
+    :plan-thread-opening plan-thread-opening :thread-opening-of thread-opening-of
+    :tables tables :voice (truthy? voice)})
 
 (defn- as-plans [x] (cond (nil? x) @[] (and (indexed? x) (not (dictionary? x))) x [x]))
 
@@ -97,18 +120,40 @@
 
 (defn host-post
   "Chunked post of TEXT to TARGET: [DELIVERED MESSAGE-IDS ERROR]."
-  [host target text &named reply-to ping mentions what]
+  [host target text &named reply-to ping mentions what controls files]
   (def platform (host :platform))
   # A mention that must ping is spelled ahead of the words before they are
   # cut, so the first chunk carries it and the platform lets it through.
   (def spelled (if (and mentions (platform :mention)) (filter truthy? (map (platform :mention) mentions)) @[]))
   (def chunks (split-text-chunks (string/join [;spelled text] " ") (host :text-limit)))
-  (def plans (array/concat @[] ;(map |(as-plans ((platform :plan-message) target $ :reply-to reply-to :ping ping :mentions mentions)) chunks)))
+  # Files ride the first chunk, controls the last.
+  (def plans (array/concat @[] ;(map |(as-plans ((platform :plan-message) target $ :reply-to reply-to :ping ping :mentions mentions
+                                                  :controls (and (= ($ :index) ($ :total)) controls)
+                                                  :files (and (= 1 ($ :index)) files)))
+                                     chunks)))
   (def [delivered results err] (execute-delivery plans (host :executor)))
   (unless (or delivered (nil? what)) (tasks/log (host :id) " " what " failed: " err))
   [delivered
    (seq [r :in results :when (r :ok) :let [id ((platform :message-id-of) (r :body))] :when id] (string id))
    err])
+
+(defn post-voice-reply
+  "Worker: TEXT, an answer that stands in words on TARGET, said as a voice
+  message there too, a reply to REPLY-TO. A voice that cannot speak costs
+  one line that says why, never the answer."
+  [host target text reply-to]
+  (try
+    (call-with-scratch-directory
+      (fn [dir]
+        (def [path seconds waveform] (voice-message text dir))
+        (def plan-file (get-in host [:platform :plan-file]))
+        (unless plan-file (errorf "%s carries no files" (get-in host [:platform :name])))
+        (def r (execute-plan (host :executor)
+                             (plan-file target @{:name "voice-message.ogg" :content (slurp path) :type "audio/ogg"}
+                                        :reply-to reply-to :voice @{:seconds seconds :waveform waveform})))
+        (unless (r :ok) (errorf "%s refused it: %s" (get-in host [:platform :name]) (r :error)))))
+    ([e] (host-post host target (string "voice: no voice message (" e "). The answer above is the answer.")
+                    :what "voice message notice"))))
 
 (defn- run-plan [host what plan]
   (when plan
@@ -225,16 +270,34 @@
 
 # ------------------------------------------------------------ cards
 
-(defn- post-card [host lane card]
+(defn- post-card [host lane card controls]
   (def target (lane :target))
   (def digest (lane :digest))
   (def plan (first (as-plans ((get-in host [:platform :plan-message]) target
                                  @{:text (card-text card) :index 1 :total 1}
-                                 :reply-to (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))) :ping false))))
+                                 :reply-to (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))) :ping false
+                                 :controls controls :card card))))
   (run-plan host "card post" plan))
 
-(defn- edit-card [host lane status-id card what]
-  (run-plan host what ((get-in host [:platform :plan-edit]) (lane :target) status-id (card-text card))))
+(defn- edit-card [host lane status-id card what &opt controls]
+  (run-plan host what ((get-in host [:platform :plan-edit]) (lane :target) status-id (card-text card)
+                        :controls (or controls :clear) :card card)))
+
+(def card-details "A settled card's address -> [OWNER-ID DETAILS]: what a later Details press shows." @{})
+(def card-details-order "The addresses card-details holds, oldest first." @[])
+(def card-details-kept "Settled cards whose details a press can still show." 500)
+
+(defn keep-card-details
+  "Worker: DIGEST's turn settled its card -- keep what a later Details
+  press on it shows."
+  [host lane digest]
+  (when-let [status-id (digest :status-id)]
+    (def address ((get-in host [:platform :address-of]) (lane :target) status-id))
+    (unless (card-details address) (array/push card-details-order address))
+    (put card-details address [(lane :owner-id) (digest-details digest (util/now-ms))])
+    (while (> (length card-details-order) card-details-kept)
+      (put card-details (first card-details-order) nil)
+      (array/remove card-details-order 0))))
 
 (defn flush-card
   "Worker: deliver the card the digest's plan asks for now, if any."
@@ -242,14 +305,18 @@
   (def digest (lane :digest))
   (when digest
     (def now (util/now-ms))
-    (def [kind card] (digest-status-plan digest now :min-update-ms (host :status-update-ms)))
+    (def controls (line-controls lane digest))
+    (def [kind card] (digest-status-plan digest now :min-update-ms (host :status-update-ms) :controls controls))
     (unless (= kind :skip)
-      (digest-status-attempted digest now)
+      (digest-status-attempted digest now :controls controls)
       (case kind
-        :post (let [r (post-card host lane card)]
-                (cond (and r (r :ok)) (digest-status-delivered digest card ((get-in host [:platform :message-id-of]) (r :body)))
+        :post (let [r (post-card host lane card controls)
+                    id (and r (r :ok) ((get-in host [:platform :message-id-of]) (r :body)))]
+                # The card is the lane's: a reply to it, or a reaction on it, finds the lane.
+                (when id (bind-addresses host lane (lane :target) [(string id)]))
+                (cond (and r (r :ok)) (digest-status-delivered digest card id)
                       (and r (< 0 (r :status) 500) (not= 429 (r :status))) (digest-status-refused digest card)))
-        :edit (let [r (edit-card host lane (digest :status-id) card "card edit")]
+        :edit (let [r (edit-card host lane (digest :status-id) card "card edit" controls)]
                 (cond (and r (r :ok)) (digest-status-delivered digest card)
                       (and r ((get-in host [:platform :edit-spent?]) r)) (digest-status-edit-spent digest now)))))))
 
@@ -266,8 +333,9 @@
   (def status-id (digest :status-id))
   (def card (digest-card digest (util/now-ms)))
   (when (and status-id card)
-    (def r (edit-card host lane status-id card "card settle"))
-    (when (and r (r :ok)) (digest-status-delivered digest card))))
+    (def r (edit-card host lane status-id card "card settle" (line-controls lane digest)))
+    (when (and r (r :ok)) (digest-status-delivered digest card))
+    (keep-card-details host lane digest)))
 
 (defn settle-unposted-answer
   "The room refused a turn's answer: the card settles failed and says so,
@@ -296,8 +364,13 @@
   chunk as an address for the lane, then settle the card above it.
   [ANSWER POSTED]."
   [host lane digest]
-  (def text (or (digest-final-text digest)
+  (def said (or (digest-final-text digest)
                 (let [t (turn/final-text (lane :session-id) (digest :turn-id))] (unless (util/blank? t) t))))
+  # Its tables drawn as pictures that join the files its turn handed; the
+  # choices it handed and, in a thread, Close thread ride it as buttons.
+  (def text (if (silent-answer? said) said (answer-tables-into-files host lane digest said)))
+  (def files (collect-answer-files host lane (digest :turn-id)))
+  (def controls (answer-controls host lane (take-answer-choices lane (digest :turn-id))))
   (def status-id (digest :status-id))
   (def reply-to (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))))
   # The first answer in a thread the kit opened names its asker: there is no
@@ -314,7 +387,8 @@
       (retire-chrome host lane digest)
       [nil false])
     (let [[delivered ids err] (try (host-post host (lane :target) text :reply-to reply-to :ping (nil? origin)
-                                              :mentions (and origin (lane :owner-id) [(lane :owner-id)]))
+                                              :mentions (and origin (lane :owner-id) [(lane :owner-id)])
+                                              :files (unless (empty? files) files) :controls controls)
                                 ([e] [false @[] (string e)]))]
       (bind-addresses host lane (lane :target) ids)
       # An answer that landed in a thread takes part in it.
@@ -323,6 +397,9 @@
       (when (and delivered origin) (put origin :landed true))
       (note-delivery (host :id) delivered err (lane :session-id))
       (if delivered (settle-card host lane digest) (settle-unposted-answer host lane digest reply-to err))
+      # The words are the answer; the voice message under them is a copy.
+      (when (and delivered (voice-reply-due? (host :voice-replies) (lane :voice)))
+        (post-voice-reply host (lane :target) text reply-to))
       [text delivered])))
 
 (defn promote-next
@@ -352,6 +429,7 @@
           (write-back (lane :room) (lane :prompt) (or said answer) :budget (host :room-tokens))))
       (do
         (flush-card host lane)
+        (keep-card-details host lane digest)
         (when (= :failed (digest :phase)) (set outcome reaction-failed))
         (when-let [card (digest-card digest (util/now-ms))]
           (write-back (lane :room) (lane :prompt) (card-text card) :budget (host :room-tokens))))))
@@ -508,12 +586,30 @@
   (def images @[])
   (def out @"")
   (var cursor 0)
+  (var recordings 0)
+  (defn heard
+    # A recording whose declared length is refused is noted before it is
+    # fetched; past the ask's share, it is not transcribed at all.
+    [a name]
+    (def refusal (transcription-refusal (a "seconds")))
+    (cond
+      refusal (string "[the recording " (if name (string "\"" name "\" ") "") "could not be transcribed: " refusal "]")
+      (>= recordings ask-recordings-taken)
+      (string "[the recording " (if name (string "\"" name "\" ") "") "was not transcribed: "
+              ask-recordings-taken " already were for this ask]")
+      (let [octets (try (cond (a "url") (url-octets (a "url"))
+                              (function? (a "fetch")) ((a "fetch"))
+                              (error "the attachment carries nothing to fetch"))
+                     ([e] e))]
+        (if (or (string? octets) (buffer? octets))
+          (recording-text name (string octets) (++ recordings) (a "seconds"))
+          (string "[the recording " (if name (string "\"" name "\" ") "") "could not be transcribed: " octets "]")))))
   (defn texts [attachments]
     (def taken (min (length attachments) ask-attachments-taken))
     (def lines
       (seq [a :in (array/slice attachments 0 taken) :let [name (attachment-name a)]]
         (if (recording-attachment? a)
-          (string "[the recording " (if name (string "\"" name "\" ") "") "could not be transcribed: this build carries no speech-to-text]")
+          (heard a name)
           (let [[kind data note] (read-attachment a)]
             (case kind
               :image (do (array/push images @{"type" "image" "source" @{"media_type" (data 0) "data" (data 1)}})
@@ -553,7 +649,9 @@
     :soul soul
     :where ((platform :where-text) candidate)
     :prompt prompt :continue continuing
-    :said (candidate-said host candidate)})
+    :said (candidate-said host candidate)
+    # An ask said in a voice message may be answered in one too.
+    :voice (when (find recording-attachment? (or (candidate-attachments candidate) [])) :note)})
 
 (defn lane-section-text
   "The harness text a lane runs under: its contract, its persona, where it is."
@@ -568,7 +666,7 @@
                    :trigger-message-id (ask :message-id) :owner-id (ask :owner-id)
                    :last-active-ms (util/now-ms) :prompt (ask :prompt) :active-turn-id nil
                    :digest nil :reactions @{} :ended-turn-ids @[] :where (ask :where)
-                   :origin (ask :origin)}]
+                   :origin (ask :origin) :voice (ask :voice)}]
         (put (host :lanes) (ask :lane) lane)
         lane)))
 
@@ -594,6 +692,7 @@
   (put lane :target (ask :target))
   (put lane :last-active-ms (util/now-ms))
   (put lane :prompt (ask :prompt))
+  (put lane :voice (ask :voice))
   (when (ask :message-id) (put lane :trigger-message-id (ask :message-id)))
   (def d (or (and (lane :digest) (= :queued ((lane :digest) :phase)) (lane :digest))
              (let [fresh (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id))]
@@ -716,9 +815,9 @@
 (defn respond-plan
   "The platform's return path for CANDIDATE carrying TEXT (nil: the hold),
   or nil where it offers none."
-  [host candidate text &named private]
+  [host candidate text &named private controls]
   (when-let [plan-respond (get-in host [:platform :plan-respond])]
-    (plan-respond candidate text :private private)))
+    (plan-respond candidate text :private private :controls controls)))
 
 (defn respond
   "Worker: answer CANDIDATE with what ANSWER, a function of no arguments,
@@ -726,13 +825,14 @@
   this candidate, held open while ANSWER runs -- PRIVATE, seen by the
   person who asked alone -- else as a reply to the message that asked,
   pinging its author. A private answer's later chunks are not sent."
-  [host candidate answer &named private]
+  [host candidate answer &named private controls]
   (def hold (respond-plan host candidate nil :private private))
   (def held (and hold ((execute-plan (host :executor) hold) :ok)))
   (def text (string (or (answer) "")))
   (def chunks (split-text-chunks text (host :text-limit)))
   (def tail (if private @[] (slice chunks 1)))
-  (def plan (and held (respond-plan host candidate ((first chunks) :text) :private private)))
+  (def plan (and held (respond-plan host candidate ((first chunks) :text) :private private
+                                    :controls (and (= 1 (length chunks)) controls))))
   (def rest (if plan tail chunks))
   (when (and hold (not held))
     (tasks/log (host :id) ": the command's answer could not be held open; it replies in the room"))
@@ -742,16 +842,16 @@
   (unless (empty? rest)
     (def [delivered _ err] (host-post host (channel-target candidate) (string/join (map |($ :text) rest) "\n")
                                       :reply-to (and (nil? plan) (source-field candidate "message_id"))
-                                      :ping (nil? plan) :what "command answer"))
+                                      :ping (nil? plan) :what "command answer" :controls controls))
     (note-delivery (host :id) delivered err "command")))
 
 (defn refuse
   "Worker: TEXT, a refusal, to the person CANDIDATE is -- to them alone
   where the platform can -- and a word to the operator naming who was
   refused WHAT, at most once in ten minutes a person."
-  [host candidate text what]
+  [host candidate text what &named controls]
   (def user (source-field candidate "user_id"))
-  (respond host candidate (fn [] text) :private true)
+  (respond host candidate (fn [] text) :private true :controls controls)
   (def key (string (host :id) " " user))
   (def last-told ((host :refusals) key))
   (when (or (nil? last-told) (> (- (util/now-ms) last-told) 600000))
@@ -775,7 +875,8 @@
                :private (truthy? (index-of name private-commands))))
     (refuse host candidate
             (string "🔒 Only this room's operators can run /" name ". Press Ask for access to send them a request, or send /help to see what you can use.")
-            (string "/" name))))
+            (string "/" name)
+            :controls [[["Ask for access" (string "nck:access:" name) :primary]]])))
 
 # ------------------------------------------------------------ a thread per ask
 # With channels.<id>.thread_behavior create_per_message (the default where
@@ -861,8 +962,9 @@
     (def taken (and r (not (r :ok)) (platform :thread-of-refusal) ((platform :thread-of-refusal) r message-id)))
     (def thread-id (or opened taken))
     (if (nil? thread-id)
-      (do (tasks/log (host :id) ": ask " message-id " runs in the channel, no thread opened: "
-                     (cond (nil? r) "the platform opens none" (r :ok) "the response named no thread" (r :error)))
+      (do (when r
+            (tasks/log (host :id) ": ask " message-id " runs in the channel, no thread opened: "
+                       (if (r :ok) "the response named no thread" (r :error))))
         (gate-ask host (build-ask host candidate flat-lane false)))
       (let [inside (candidate-in-thread candidate thread-id typed)
             ask (build-ask host inside (lane-id (room-session-id (platform :session-prefix) inside) message-id)
@@ -904,6 +1006,29 @@
             (enqueue host nil (fn [] (start-threaded-ask host candidate lane))))
           (gate-ask host (build-ask host candidate lane false))))
       :answer)))
+
+(defn reaction-noticed
+  "One reaction CANDIDATE -- the emoji its text, the message it was left on
+  its reply gesture, source.reaction saying whether it was added or taken
+  back -- becomes one line of room chatter, carried into whatever that room
+  asks next. It posts nothing and pings nobody, and it opens no turn and
+  steers none. Only ever on a message the kit posted and still holds an
+  address for. :observe, :reject, or nil for a reaction on nothing of ours."
+  [host candidate]
+  (def emoji (string/trim (or (get candidate "text") "")))
+  (def added (= "add" (source-field candidate "reaction")))
+  (def message-id (source-field candidate "reply_to_message_id"))
+  (def lane (and (not (empty? emoji)) message-id
+                 (lane-for-address host ((get-in host [:platform :address-of]) (channel-target candidate) message-id))))
+  (when lane
+    (def [action reason] (decide-inbound (host :policy) candidate))
+    (if (= action :reject)
+      (do (set-channel-status (host :id) :last-rejection reason) :reject)
+      (do
+        (put candidate "text" (string (if added "reacted" "took back") " " emoji))
+        (stamp-sent-at candidate)
+        (observe-candidate host candidate)
+        :observe))))
 
 (defn handle-candidate
   "One normalized inbound CANDIDATE: admitted through the policy, then
@@ -1049,6 +1174,9 @@
         :soul-path (soul-path section)
         :threads (= :create-per-message (section-thread-behavior section))
         :flat-channels (config-string-list section "flat_channels")
+        :voice-replies (if (platform :voice)
+                         (config-enum section "voice_replies" "off" (map first voice-replies))
+                         "off")
         :claims @{} :commands-published nil :commands-in-flight false
         :lanes @{} :addresses @{} :book (make-room-book) :workers @[] :refusals @{}
         :reap-at (+ (util/now-ms) reap-every-ms)})

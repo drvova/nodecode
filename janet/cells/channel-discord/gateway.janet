@@ -494,28 +494,109 @@
   (or (thread-channel-parent channel-id)
       (and (index-of (json-integer data "channel" "type") [10 11 12]) (json-string data "channel" "parent_id"))))
 
+(defn press-data
+  "What a component press in the INTERACTION_CREATE object DATA carries
+  back: the picked option's value for a select, the custom_id for a button."
+  [data]
+  (if (= 3 (json-integer data "data" "component_type"))
+    (let [values (json-array data "data" "values")]
+      (and values (not (empty? values)) (string? (first values)) (first values)))
+    (json-string data "data" "custom_id")))
+
+(def native-select-types "USER, ROLE, MENTIONABLE and CHANNEL selects: Discord's own pickers." [5 6 7 8])
+
+(defn picked-line
+  "The line a press in DATA says (said-line), or nil for no choice's: after
+  it, a native picker's picked ids, a word each."
+  [data]
+  (when-let [line (said-line (press-data data))]
+    (if (index-of (json-integer data "data" "component_type") native-select-types)
+      (string/join [line ;(filter |(and (string? $) (all |(<= 48 $ 57) $)) (or (json-array data "data" "values") []))] " ")
+      line)))
+
 (defn route-discord-interaction
-  "The candidate for an INTERACTION_CREATE that is an application command:
-  its text the slash line the command's name spells, placed as a message
-  typed where it was run is, addressed by construction, carrying the
+  "The candidate for an INTERACTION_CREATE that is an application command
+  -- its text the slash line the command's name spells -- or a press on a
+  choice a message carries -- its text the line the choice says, pressed,
+  its answer an edit of the message pressed: placed as a message typed
+  where it was run is, addressed by construction, carrying the
   interaction's id, token and application -- the return path its answer
   goes through. Nil for every other payload."
   [payload]
   (def data (dispatch-data payload "INTERACTION_CREATE"))
-  (def name (and data (= 2 (json-integer data "type")) (json-string data "data" "name")))
+  (def kind (and data (json-integer data "type")))
+  (def pressed (and (= kind 3) (picked-line data)))
+  (def name (and (= kind 2) (json-string data "data" "name")))
   (def channel-id (and data (json-string data "channel_id")))
-  (when (and name channel-id)
+  (when (and (or name pressed) channel-id)
     (def parent (interaction-thread-parent data))
     (def guild (json-string data "guild_id"))
     (def user (or (get-in data ["member" "user"]) (data "user")))
-    @{"text" (string "/" name)
-      "source" @{"platform" "discord" "chat_kind" (cond parent "thread" guild "channel" "direct_message")
-                 "workspace_id" guild "channel_id" channel-id "parent_channel_id" parent
-                 "thread_id" (and parent channel-id)
-                 "user_id" (json-string user "id") "user_name" (json-string user "username")
-                 "interaction_id" (json-string data "id") "interaction_token" (json-string data "token")
-                 "application_id" (json-string data "application_id")
-                 "addressed" true "is_bot" (= true (get user "bot"))
+    (def source @{"platform" "discord" "chat_kind" (cond parent "thread" guild "channel" "direct_message")
+                  "workspace_id" guild "channel_id" channel-id "parent_channel_id" parent
+                  "thread_id" (and parent channel-id)
+                  "user_id" (json-string user "id") "user_name" (json-string user "username")
+                  "interaction_id" (json-string data "id") "interaction_token" (json-string data "token")
+                  "application_id" (json-string data "application_id")
+                  "addressed" true "is_bot" (= true (get user "bot"))
+                  "role_ids" (let [r (get-in data ["member" "roles"])] (when (indexed? r) r))})
+    (when pressed
+      (put source "pressed" true)
+      (put source "press_data" (press-data data))
+      (put source "reply_to_message_id" (json-string data "message" "id"))
+      (put source "card_text" (json-string data "message" "content"))
+      (put source "card_flags" (json-integer data "message" "flags")))
+    @{"text" (or pressed (string "/" name)) "source" source}))
+
+(defn route-discord-control
+  "The kit's normal control press for an INTERACTION_CREATE that is a press
+  on a message's component, or nil for every other payload. A press on a
+  choice routes as the line it says (route-discord-interaction), tried
+  first."
+  [payload]
+  (def data (dispatch-data payload "INTERACTION_CREATE"))
+  (def pressed (and data (press-data data)))
+  (def user (and data (or (get-in data ["member" "user"]) (data "user"))))
+  (when (and (= 3 (json-integer data "type")) pressed)
+    @{:id (json-string data "id") :token (json-string data "token")
+      :application-id (json-string data "application_id") :data pressed
+      :user-id (json-string user "id")
+      :user-name (or (json-string user "global_name") (json-string user "username"))
+      :message-id (json-string data "message" "id")
+      :channel-id (json-string data "channel_id")}))
+
+(defn reaction-emoji-text
+  "The emoji a reaction dispatch carries as the room reads it: the
+  character for a unicode reaction, :name: for a guild's own."
+  [data]
+  (def name (json-string data "emoji" "name"))
+  (def id (json-string data "emoji" "id"))
+  (if id (string ":" (or name id) ":") name))
+
+(defn route-discord-reaction
+  "The candidate for a MESSAGE_REACTION_ADD or MESSAGE_REACTION_REMOVE
+  dispatch -- the emoji its text, the message it was left on its reply
+  gesture -- or nil: the bot's own, another bot's, any other payload."
+  [payload &named bot-user-id]
+  (def added (dispatch-data payload "MESSAGE_REACTION_ADD"))
+  (def data (or added (dispatch-data payload "MESSAGE_REACTION_REMOVE")))
+  (def user-id (and data (json-string data "user_id")))
+  (def message-id (and data (json-string data "message_id")))
+  (def channel-id (and data (json-string data "channel_id")))
+  (def emoji (and data (reaction-emoji-text data)))
+  (def bot? (and data (= true (get-in data ["member" "user" "bot"]))))
+  (when (and user-id message-id channel-id emoji (not= user-id bot-user-id) (not bot?))
+    (def parent (thread-channel-parent channel-id))
+    (def thread (and parent channel-id))
+    (def guild (json-string data "guild_id"))
+    @{"text" emoji
+      "source" @{"platform" "discord" "chat_kind" (cond thread "thread" guild "channel" "direct_message")
+                 "workspace_id" guild "channel_id" channel-id "parent_channel_id" (and thread parent)
+                 "thread_id" thread "user_id" user-id
+                 "user_name" (json-string data "member" "user" "username")
+                 "reply_to_message_id" message-id "reaction" (if added "add" "remove")
+                 "addressed" (truthy? (and bot-user-id (= bot-user-id (json-string data "message_author_id"))))
+                 "is_bot" bot?
                  "role_ids" (let [r (get-in data ["member" "roles"])] (when (indexed? r) r))}}))
 
 # ------------------------------------------------------------ the policy

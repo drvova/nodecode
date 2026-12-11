@@ -276,6 +276,7 @@
     ["flat_channels" :list :choices probe-channel-choices :doc "channel ids that keep the flat surface even with threads on; a thread's parent matches"]
     ["reactions" :boolean :default false :doc "mark each ask on the message itself: 👀 from admission through the working turn, then ✅ when its answer lands or ❌ when it fails; needs Add Reactions"]
     ["stream" :boolean :default true :doc "the model's words reach the room as it writes them, a message edited as it grows; the answer still posts fresh, pinging its asker, and its draft goes; false, each round's words arrive whole"]
+    ["voice_replies" :choice :options ["off" "on" "tts"] :default "off" :doc "an answer comes as a voice message too, below its words: on, to an ask said in a voice message; tts, to every ask; off, never"]
     ["turn_budget_minutes" :integer :default 0 :doc "minutes an ask's turn may run: past them its tool calls are refused and it answers with what it has; 0, the default, caps nothing"]
     ["room_tokens" :integer :default 40000 :doc "the most history the room keeps, in estimated tokens (the provider counts about a quarter more); past it the older half is evicted, so every ask opens on at most this much; 0 keeps everything"]
     ["catch_up_minutes" :integer :default 60 :doc "after the bot was away — a restart, a machine that was off — read what the channels said in the last this-many minutes of it and answer the asks it missed, each marked as late; 0 never"]

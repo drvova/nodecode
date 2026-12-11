@@ -6,8 +6,10 @@
 # lane's turn as its facts and deltas arrive -- phase, steps (one per tool
 # call), thinking, the words said on the way, the answer -- and decides,
 # purely, when the room's status card is posted, edited or left alone
-# (digest-status-plan). Cards are drawn as plain text (card-text): the rich
-# per-platform card bodies, its pictures and its buttons are not ported.
+# (digest-status-plan). A card is data (digest-card) each platform draws
+# its own way -- Telegram's rich HTML, Slack's blocks, Discord's components
+# -- with card-text the plain lines every platform can fall back on; its
+# Details and a step's Output press answer from digest-details.
 
 (def digest-status-refresh-ms "Minimum interval between card deliveries for a running turn." 2000)
 (def digest-earn-ms "How long a turn that has called no tool thinks or writes before it earns a card." 8000)
@@ -28,6 +30,14 @@
 (def ended-turns-kept 16)
 (def edit-hold-first-ms 30000)
 (def edit-hold-max-ms 600000)
+(def step-output-chars "Characters of a call's answer a step keeps for its Output press." 1500)
+(def steps-with-output "The newest steps that keep step-output-chars." 8)
+(def step-press-prefix "What a step's Output press data begins with." "nck:step:")
+
+(defn step-press
+  "The data a step's Output press carries: its card's room and its number."
+  [session-id number]
+  (string step-press-prefix session-id ":" number))
 
 (defn make-turn-digest
   "A fresh digest: the delivery state of one turn on one lane."
@@ -183,7 +193,7 @@
 
 (defn digest-note-visible [d now] (put d :visible-at-ms now) d)
 
-(defn- output-tail [text]
+(defn output-tail [text]
   (when (string? text)
     (def lines (filter |(not (util/blank? $)) (string/split "\n" text)))
     (unless (empty? lines)
@@ -208,6 +218,10 @@
     (array/push steps @{:call-id call-id :name name :arguments arguments
                         :running (step-words name arguments) :settled nil :started-ms now :ended-ms 0
                         :number (inc (if newest (newest :number) 0)) :output nil :outcome nil})
+    # The step this one pushed past the newest keeps its details' lines alone.
+    (when (> (length steps) steps-with-output)
+      (def older (steps (- (length steps) 1 steps-with-output)))
+      (put older :output (output-tail (older :output))))
     (put d :steps (array/slice steps (max 0 (- (length steps) digest-steps-kept))))
     (put d :visible-at-ms now))
   d)
@@ -217,7 +231,8 @@
     (put call :outcome (cond stopped :stopped failed :failed :done))
     (put call :settled (call :running))
     (put call :ended-ms (max now 1))
-    (put call :output (output-tail output)))
+    (def newest (array/slice (d :steps) (max 0 (- (length (d :steps)) steps-with-output))))
+    (put call :output (if (index-of call newest) (text-end output step-output-chars) (output-tail output))))
   (put d :visible-at-ms now)
   d)
 
@@ -336,7 +351,11 @@
   (def said (text-end (last (d :said)) card-said-cap))
   (defn card [state headline &named thought note pending said]
     @{:state state :elapsed elapsed :task (d :task) :headline headline :thought thought :said said
-      :steps (map |(step-row $ now end-mark) steps) :earlier (- (length all-steps) (length steps))
+      # A step that landed with something to show carries its press.
+      :steps (map |[;(step-row $ now end-mark)
+                    (and (pos? ($ :ended-ms)) ($ :output) (d :session-id) (step-press (d :session-id) ($ :number)))]
+                  steps)
+      :earlier (- (length all-steps) (length steps))
       :note note :meta (digest-meta d) :pending (or pending @[])})
   (case phase
     :queued (card :queued (string "Queued" (if (pos? (d :queue-position)) (string " · " (d :queue-position) " ahead") "")))
@@ -353,6 +372,7 @@
     :completed (card :done (string "Done in " elapsed) :note (note-join (d :fallback-text) (digest-evicted-line d)))
     :cancelled (card :stopped (string "Stopped at " elapsed) :note (settled-note d) :said said)
     :failed (card :failed (string "Failed at " elapsed) :note (settled-note d) :said said)
+    :paused (card :paused (string "Paused at " elapsed) :note (settled-note d) :said said)
     :steered nil))
 
 (defn step-mark [mark] (case mark :done "✓" :failed "❌" :running "›" :stopped "×"))
@@ -374,9 +394,76 @@
   (each line (card :pending) (buffer/push out "\n" line))
   (string out))
 
+# ------------------------------------------------------------ the details
+
+(defn digest-details
+  "Everything D's card leaves out, what its Details press shows: {:steps
+  [[mark words time output number] ...] :dropped :thought :said}."
+  [d now]
+  (def end-mark (if (= :running (d :phase)) :done :stopped))
+  @{:steps (map |[;(step-row $ now end-mark) ($ :output) ($ :number)] (d :steps))
+    :said (array/slice (d :said))
+    :dropped (if (>= (length (d :steps)) digest-steps-kept) (max 0 (- (d :tool-calls) (length (d :steps)))) 0)
+    :thought (let [s (whole-sentences (d :thinking))] (when (and s (not (empty? s))) (string/join s " ")))})
+
+(defn details-text
+  "DETAILS (digest-details) as one message of at most LIMIT characters: the
+  numbered steps, the end of each one's answer under it, what the turn said
+  on its way and the thought. When it is long the outputs go first, then
+  what it said and the thought take what room is left, then the oldest
+  steps go."
+  [details limit]
+  (def {:steps steps :dropped dropped :thought thought :said said} details)
+  (defn render [steps outputs skipped thought said]
+    (def out @"")
+    (buffer/push out "**Steps**" (if (or (not (empty? steps)) (pos? skipped))
+                                   (string " · " (+ (length steps) skipped)) " · none yet"))
+    (when (pos? skipped) (buffer/push out "\n… " skipped " earlier"))
+    (eachp [i [mark words time output number]] steps
+      (buffer/push out "\n" (or number (+ i 1 skipped)) ". " (step-mark mark) " " words " · " time)
+      (when (and outputs output)
+        (buffer/push out "\n```\n" (string/replace-all "`" "" (output-tail output)) "\n```")))
+    (when said (buffer/push out "\n**Said**\n" said))
+    (when thought (buffer/push out "\n**Thinking**\n> " thought))
+    (string out))
+  (defn fits [text] (and (<= (code-point-count text) limit) text))
+  (def thought (and thought (clip-at-word (one-line thought) 900)))
+  (def said (and said (not (empty? said)) (string/join said "\n\n")))
+  (or (fits (render steps true dropped thought said))
+      (fits (render steps false dropped thought said))
+      (when-let [bare (fits (render steps false dropped nil nil))]
+        (def room (- limit (code-point-count bare)))
+        (def said2 (and said (> room 50) (text-end said (- room 12))))
+        (def room2 (- room (if said2 (+ 10 (code-point-count said2)) 0) 17))
+        (def thought2 (and thought (> room2 20) (clip-at-word thought room2)))
+        (or (fits (render steps false dropped thought2 said2)) bare))
+      (do (var found nil)
+        (loop [keep :down-to [(dec (length steps)) 0] :until found]
+          (set found (fits (render (array/slice steps (- (length steps) keep)) false
+                                   (+ dropped (- (length steps) keep)) nil nil))))
+        found)
+      (clip (render @[] false (+ dropped (length steps)) nil nil) (dec limit))))
+
+(defn step-text
+  "STEP, a details row, as the one message its Output press answers, at most
+  LIMIT characters: the step, then the end of what it answered in a block."
+  [step limit]
+  (def [mark words time output number] step)
+  (def head (string "**" (if number (string number ". ") "") (step-mark mark) " " words " · " time "**"))
+  (if (nil? output)
+    (string head "\nIt answered nothing to show.")
+    (let [body (string/replace-all "`" "" output)
+          room (max 1 (- limit (code-point-count head) 9))
+          n (code-point-count body)]
+      (string head "\n```\n"
+              (if (> n room) (string "…" (string/slice body (code-point-offset body 0 (- n (dec room))))) body)
+              "\n```"))))
+
 (defn digest-status-plan
-  "[KIND CARD]: :skip, :post or :edit -- the one card delivery decision."
-  [d now &named min-update-ms]
+  "[KIND CARD]: :skip, :post or :edit -- the one card delivery decision.
+  CONTROLS is the control set the card would carry; a set that differs from
+  the last attempted delivery is itself a delivery."
+  [d now &named min-update-ms controls]
   (def min-update-ms (or min-update-ms digest-status-refresh-ms))
   (def phase (d :phase))
   (def live (or (= phase :queued) (= phase :running)))
@@ -388,16 +475,20 @@
                        (pos? (d :evicted)) status-id
                        (>= (- now (d :started-at-ms)) (if (or (d :thinking) (d :writing)) digest-earn-ms digest-stall-ms)))))
     [:skip nil]
-    (let [card (digest-card d now)]
+    (let [card (digest-card d now)
+          moved (not (deep= controls (d :controls)))]
       (cond
-        (deep= card (d :posted-card)) [:skip nil]
-        (and live (not (d :pending-changed)) (pos? (d :posted-at-ms)) (< (- now (d :posted-at-ms)) min-update-ms)) [:skip nil]
+        (and (deep= card (d :posted-card)) (not moved)) [:skip nil]
+        (and live (not moved) (not (d :pending-changed)) (pos? (d :posted-at-ms)) (< (- now (d :posted-at-ms)) min-update-ms)) [:skip nil]
         (and (nil? status-id) (= (card :state) (d :refused-state))) [:skip nil]
         (and live status-id (< now (d :edit-held-until-ms))) [:skip nil]
         (nil? status-id) [:post card]
         [:edit card]))))
 
-(defn digest-status-attempted [d now] (put d :posted-at-ms now) (put d :pending-changed false) d)
+(defn digest-status-attempted [d now &named controls]
+  (put d :posted-at-ms now) (put d :pending-changed false)
+  (when controls (put d :controls controls))
+  d)
 (defn digest-status-refused [d card] (put d :refused-state (card :state)) d)
 (defn digest-status-edit-spent [d now]
   (put d :edit-hold-ms (if (pos? (d :edit-hold-ms)) (min (* 2 (d :edit-hold-ms)) edit-hold-max-ms) edit-hold-first-ms))

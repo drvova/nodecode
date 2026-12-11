@@ -12,7 +12,10 @@
 #
 # A message is posted as one markdown block, which renders the standard
 # Markdown a model writes; `text' rides beside the blocks as the
-# notification's words.
+# notification's words. The kit's controls ride under it as Block Kit
+# blocks (control-blocks) whose press comes back as a block_actions
+# envelope; a file goes in Slack's three upload steps, which the executor
+# runs for an UPLOAD plan (run-upload).
 
 (use-cell "channel-kit")
 (use-organ "util")
@@ -98,41 +101,144 @@
   [text]
   (clip (one-line text) 1000))
 
-(defn message-blocks
-  "TEXT as one markdown block, none for blank text."
+(defn plain-text
+  "TEXT as a Block Kit plain_text object, cut to LIMIT characters: Slack
+  refuses a whole message over one that runs longer."
+  [text limit]
+  @{"type" "plain_text"
+    "text" (if (<= (code-point-count text) (dec limit)) text
+             (string (string/slice text 0 (code-point-offset text 0 (- limit 2))) "…"))})
+
+(defn mrkdwn-escape
+  "TEXT with the three characters Slack's mrkdwn reads as markup escaped."
   [text]
-  (if (util/blank? text) @[] @[@{"type" "markdown" "text" text}]))
+  (->> (or text "") (string/replace-all "&" "&amp;") (string/replace-all "<" "&lt;") (string/replace-all ">" "&gt;")))
+
+(defn control-button
+  "One kit button [LABEL DATA STYLE DISABLED] as a Block Kit button whose
+  value carries DATA back on a press; INDEX tells it from the other
+  elements on its message."
+  [[label data style] index]
+  (def b @{"type" "button" "action_id" (string "nodecode-" index) "text" (plain-text label 75) "value" data})
+  (when (index-of style [:danger :primary]) (put b "style" (string style)))
+  b)
+
+(defn control-menu
+  "One kit menu [:menu PLACEHOLDER OPTIONS] as a Block Kit static select:
+  each option carries its data back as the picked value, the current one
+  shown picked; an option whose data runs past 150 is left out. Nil for a
+  menu with no option Slack would take."
+  [menu index]
+  (def options (seq [[label data description current] :in (menu 2) :when (<= 1 (length data) 150)]
+                 (def o @{"text" (plain-text (if (empty? (or label "")) data label) 75) "value" data})
+                 (when (and description (not (empty? description))) (put o "description" (plain-text description 75)))
+                 [current o]))
+  (unless (empty? options)
+    (def kept (array/slice options 0 (min 100 (length options))))
+    (def m @{"type" "static_select" "action_id" (string "nodecode-" index)
+             "placeholder" (plain-text (or (menu 1) "Pick one") 150) "options" (map last kept)})
+    (when-let [current (find first kept)] (put m "initial_option" (current 1)))
+    m))
+
+(defn actions-block
+  "ELEMENTS side by side in one actions block, nil for none: Slack takes 25."
+  [elements]
+  (unless (empty? elements)
+    @{"type" "actions" "elements" (array/slice elements 0 (min 25 (length elements)))}))
+
+(defn control-blocks
+  "CONTROLS as Block Kit blocks in order: a lone button or a row of them an
+  actions block, a menu its static select in one; :clear or nil none. A
+  disabled button is left out (Block Kit draws none); 48 blocks at most."
+  [controls]
+  (var index 0)
+  (def blocks @[])
+  (unless (= controls :clear)
+    (each control (or controls [])
+      (def block
+        (cond
+          (= :menu (first control)) (when-let [m (control-menu control (++ index))] (actions-block [m]))
+          (keyword? (first control)) nil
+          (actions-block (seq [b :in (if (string? (first control)) [control] control) :unless (get b 3)]
+                           (control-button b (++ index))))))
+      (when block (array/push blocks block))))
+  (array/slice blocks 0 (min 48 (length blocks))))
+
+(defn message-blocks
+  "TEXT as one markdown block, none for blank text, CONTROLS' blocks after it."
+  [text &opt controls]
+  @[;(if (util/blank? text) [] [@{"type" "markdown" "text" text}]) ;(control-blocks controls)])
 
 (defn message-body
   "The members every post and edit carry: the channel, the blocks, and the
   notification's words."
-  [target text &named thread]
-  (def body @{"channel" (target :channel-id) "text" (notification-text text) "blocks" (message-blocks text)})
+  [target text &named thread controls]
+  (def body @{"channel" (target :channel-id) "text" (notification-text text) "blocks" (message-blocks text controls)})
   (when thread (put body "thread_ts" thread))
   body)
 
+(def upload-method "The method of a plan the Slack executor runs as Slack's upload steps." "UPLOAD")
+
+(defn upload-plan
+  "The plan that shares FILES ({:name :content :type}) where TARGET is --
+  in THREAD when given -- COMMENT the words above them; MESSAGE, a
+  chat.postMessage body, is posted first and the files go under it.
+  Retried step by step."
+  [target files &named thread comment message label timeout-seconds]
+  (def body @{"channel_id" (target :channel-id) "files" files})
+  (when thread (put body "thread_ts" thread))
+  (when comment (put body "initial_comment" comment))
+  (when message (put body "message" message))
+  @{:method upload-method :path "/files.completeUploadExternal" :body body :headers {}
+    :timeout-seconds (or timeout-seconds 60) :retry-server-errors true :audit-label (or label "send_file")})
+
 (defn message-plan
   "One chat.postMessage of CHUNK, in the thread REPLY-TO lives in or starts
-  (reply-thread); every chunk of one post goes in the same thread. Slack
-  has no silent message, so PING changes nothing. Posting in a thread notes
-  that the bot speaks there. Retried: a post that fails is an answer lost."
-  [book target chunk &named reply-to ping mentions timeout-seconds]
+  (reply-thread); every chunk of one post goes in the same thread, CONTROLS
+  under the words they ride, FILES uploaded under the first chunk. A turn's
+  CARD goes as its words, labelled send_card. Slack has no silent message,
+  so PING changes nothing. Posting in a thread notes that the bot speaks
+  there. Retried: a post that fails is an answer lost."
+  [book target chunk &named reply-to ping mentions timeout-seconds controls files card]
   (def thread (reply-thread book target reply-to))
   (def channel (target :channel-id))
   (when thread (book-note (book :spoken) (book-key channel thread) true))
-  (api-plan "chat.postMessage" (message-body target (chunk :text) :thread thread)
-            (if (> (chunk :total) 1)
-              (string "send_message_chunk_" (chunk :index) "_of_" (chunk :total))
-              "send_message")
-            :retry true :timeout-seconds timeout-seconds))
+  (def body (message-body target (chunk :text) :thread thread :controls controls))
+  (def label (cond card "send_card"
+                   (> (chunk :total) 1) (string "send_message_chunk_" (chunk :index) "_of_" (chunk :total))
+                   "send_message"))
+  (if (and files (not (empty? files)))
+    (upload-plan target files :thread thread :message body :label label :timeout-seconds (max 60 (or timeout-seconds 0)))
+    (api-plan "chat.postMessage" body label :retry true :timeout-seconds timeout-seconds)))
+
+(defn file-plan
+  "One file shared where TARGET is, in the thread REPLY-TO lives in or
+  starts, CONTENT the words above it. A voice reply's Ogg Opus is shared as
+  the audio file it is: Slack has no voice message a bot can send."
+  [book target file &named content reply-to voice timeout-seconds]
+  (def thread (reply-thread book target reply-to))
+  (when thread (book-note (book :spoken) (book-key (target :channel-id) thread) true))
+  (upload-plan target [file] :thread thread :comment (and content (not (empty? content)) content)
+               :label (if voice "send_voice" "send_file") :timeout-seconds (max 60 (or timeout-seconds 0))))
 
 (defn edit-plan
-  "chat.update: the status line settled in place. RETRY opts into 5xx/429
-  retries."
-  [target message-id text &named retry timeout-seconds]
-  (def body (message-body target text))
+  "chat.update: the status line settled in place, its buttons with it.
+  RETRY opts into 5xx/429 retries."
+  [target message-id text &named retry timeout-seconds controls]
+  (def body (message-body target text :controls controls))
   (put body "ts" message-id)
   (api-plan "chat.update" body "edit_message" :retry (truthy? retry) :timeout-seconds timeout-seconds))
+
+(defn ack-plan
+  "A control PRESS's answer to the presser alone: TEXT as an ephemeral
+  message where the press was made (chat.postEphemeral); nothing without
+  TEXT, the socket's acknowledgement having answered the press. Not retried."
+  [press &named text timeout-seconds]
+  (when text
+    (def body @{"channel" (press :channel-id) "user" (press :user-id)
+                "text" (clip (one-line text) 1000) "blocks" (message-blocks text)})
+    (when (press :thread-id) (put body "thread_ts" (press :thread-id)))
+    [(api-plan "chat.postEphemeral" body "control_ack" :timeout-seconds timeout-seconds)]))
 
 (defn delete-plan
   "chat.delete -- retiring a status line once the answer it stood in for has
@@ -181,19 +287,24 @@
   (rest-plan "POST" "/" "respond_hold" false 30))
 
 (defn respond-plan
-  "The answer to a slash command through the response_url it arrived with:
-  in the channel for everyone to read, or, PRIVATE, to the person who asked
-  alone (ephemeral). With TEXT nil, the hold the kit asks for first, which
-  the socket's acknowledgement already is. Nil for anything else, which is
-  answered as a reply."
-  [candidate text &named private timeout-seconds]
+  "The answer to a slash command or a press, through the response_url it
+  arrived with. A command's answer goes in the channel for everyone to
+  read, or, PRIVATE, to the person who asked alone (ephemeral); a press's
+  answer becomes the message pressed -- unless it is PRIVATE and that
+  message is the channel's. CONTROLS ride under it. With TEXT nil, the
+  hold the kit asks for first, which the socket's acknowledgement already
+  is. Nil for anything else, which is answered as a reply."
+  [candidate text &named private timeout-seconds controls]
   (def url (source-field candidate "response_url"))
+  (def pressed (candidate-pressed? candidate))
+  (def seen-by-one (= true (get (candidate-source candidate) "card_ephemeral")))
   (cond (nil? url) nil
         (nil? text) socket-hold
-        (rest-plan "POST" url "respond" true (or timeout-seconds 30)
-                   @{"response_type" (if private "ephemeral" "in_channel")
+        (let [body @{"response_type" (if private "ephemeral" "in_channel")
                      "text" (notification-text text)
-                     "blocks" (message-blocks text)})))
+                     "blocks" (message-blocks text controls)}]
+          (when (and pressed (or seen-by-one (not private))) (put body "replace_original" true))
+          (rest-plan "POST" url "respond" true (or timeout-seconds 30) body))))
 
 (defn slack-message-id
   "The ts of the message a chat.postMessage execution created."
@@ -218,26 +329,69 @@
   [plan status detail]
   (string "slack " (plan :audit-label) " failed with status " status ": " detail))
 
+(defn run-upload
+  "Run an UPLOAD plan through RUN, the Slack executor's own: the message it
+  carries posted first; then, file by file, a link minted
+  (files.getUploadURLExternal) and the bytes sent to it; then one share of
+  them all (files.completeUploadExternal), under the message, in its
+  thread. The message's execution when the plan carries one, else the
+  share's; the first failure when a step fails."
+  [run plan]
+  (def body (plan :body))
+  (def timeout (plan :timeout-seconds))
+  (def message (body "message"))
+  (def posted (and message (run (api-plan "chat.postMessage" message (plan :audit-label) :retry true :timeout-seconds timeout))))
+  (if (and posted (not (posted :ok)))
+    posted
+    (do
+      (var failed nil)
+      (def shared-files @[])
+      (each file (body "files")
+        (unless failed
+          (def content (string (file :content)))
+          (def minted (run (api-plan "files.getUploadURLExternal"
+                                     @{"filename" (or (file :name) "file") "length" (length content)}
+                                     "upload_url" :retry true :timeout-seconds timeout)))
+          (if (not (minted :ok))
+            (set failed minted)
+            (let [sent (run (rest-plan "POST" (get (minted :body) "upload_url") "upload_bytes" true timeout
+                                       @{:multipart [["file" @{:filename (or (file :name) "file") :content content
+                                                               :type (or (file :type) "application/octet-stream")}]]}))]
+              (if (not (sent :ok))
+                (set failed sent)
+                (array/push shared-files @{"id" (get (minted :body) "file_id") "title" (or (file :name) "file")}))))))
+      (or failed
+          (let [share @{"files" shared-files "channel_id" (body "channel_id")}
+                thread (or (and message (message "thread_ts")) (body "thread_ts"))]
+            (when thread (put share "thread_ts" thread))
+            (when (body "initial_comment") (put share "initial_comment" (body "initial_comment")))
+            (def shared (run (api-plan "files.completeUploadExternal" share "share_files" :retry true :timeout-seconds timeout)))
+            (if (and posted (shared :ok)) posted shared))))))
+
 (defn wrap-slack-executor
   "An executor speaking Slack's envelope in the kit's terms: a 200 that says
   ok false fails with Slack's error, the errors that mean `already so'
-  succeed, and a plan that is nil -- a typing beat Slack cannot show -- or
-  the socket's hold on a command's answer is done."
+  succeed, a plan that is nil -- a typing beat Slack cannot show -- or the
+  socket's hold on a command's answer is done, and an UPLOAD plan runs as
+  Slack's upload steps."
   [inner]
-  @{:inner inner
-    :run (fn [plan]
-           (if (or (nil? plan) (= plan socket-hold))
-             @{:ok true :status 200 :attempts 0 :retry-delays @[]}
-             (let [result (execute-plan inner plan)
-                   body (result :body)
-                   code (and (dictionary? body) (= false (get body "ok"))
-                             (let [e (body "error")] (if (string? e) e "error")))]
-               (when (and (result :ok) code)
-                 (if (index-of code settled-errors)
-                   (put result :body nil)
-                   (do (put result :ok false)
-                     (put result :error (slack-failure-message plan (result :status) code)))))
-               result)))})
+  (def wrapped @{:inner inner})
+  (defn run [plan]
+    (cond
+      (or (nil? plan) (= plan socket-hold)) @{:ok true :status 200 :attempts 0 :retry-delays @[]}
+      (= upload-method (plan :method)) (run-upload run plan)
+      (let [result (execute-plan inner plan)
+            body (result :body)
+            code (and (dictionary? body) (= false (get body "ok"))
+                      (let [e (body "error")] (if (string? e) e "error")))]
+        (when (and (result :ok) code)
+          (if (index-of code settled-errors)
+            (put result :body nil)
+            (do (put result :ok false)
+              (put result :error (slack-failure-message plan (result :status) code)))))
+        result)))
+  (put wrapped :run run)
+  wrapped)
 
 (defn make-slack-executor
   "The live executor: the Web API under API-BASE with TOKEN as the bearer,

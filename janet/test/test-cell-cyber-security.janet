@@ -552,6 +552,26 @@
   (set-var "news-search-seam" (fn [] [(fn [q s] (error "down")) "claude" @[]]))
   (check (has? (try ((cell-fn "news-items") "2026-10-20T00:00:00Z") ([e] (string e))) "every news query failed")))
 
+(deftest "cyber-security: Exa's news search through the mcp cell's exa server"
+  (def calls @[])
+  (put (evolve/env) 'mcp/test-exa
+       @{:value (fn [& args] (array/push calls (table ;args))
+                  (json/encode {"results" [{"url" "https://e.example/a" "title" "A breach" "publishedDate" "2026-10-22T00:00:00Z" "text" "patch now"}
+                                           {"title" "no url"}]}))})
+  (set-var "exa-seam" 'mcp/test-exa)
+  (check (find |(= "exa" ($ 1)) ((cell-fn "news-searches"))) "listed when the binding is there")
+  (def items ((cell-fn "exa-search") "npm worm" "2026-10-20T00:00:00Z"))
+  (check (= 1 (length items)) "a result without a URL is dropped")
+  (check (= "https://e.example/a" ((first items) :url)))
+  (check (= "2026-10-22T00:00:00Z" ((first items) :date)))
+  (check (= "news" ((first calls) :category)))
+  (check (= "2026-10-20" ((first calls) :start-published-date)))
+  (check (= 10 ((first calls) :num-results)))
+  (put (evolve/env) 'mcp/test-exa @{:value (fn [& args] "not json")})
+  (check (has? (try ((cell-fn "exa-search") "q" "2026-10-20T00:00:00Z") ([e] (string e))) "answered no results list"))
+  (put (evolve/env) 'mcp/test-exa nil)
+  (check (not (find |(= "exa" ($ 1)) ((cell-fn "news-searches")))) "gone with the server"))
+
 (cells/unload-cell "cyber-security")
 ((server :stop))
 (finish)

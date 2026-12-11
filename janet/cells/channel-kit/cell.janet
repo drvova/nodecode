@@ -227,6 +227,30 @@
   :route ["GET" "/api/gateway/config" (fn [req] (config-json))]
   :route ["POST" "/api/gateway/config" config-route-post]
   :route ["POST" "/api/gateway/config/probe" config-probe-post]
+  :tool ["channel_answer_file"
+         "Hand one file (path) to the answer this channel turn is about to deliver: it rides the answer's own message, so a picture shows where the answer shows. Nothing posts now. Up to 10 files of at most 8 MiB each; a larger one goes through channel_post_file. The room defaults to this session's lane."
+         {"type" "object" "properties" (merge {"path" {"type" "string"}} room-schema) "required" ["path"]}
+         answer-file-tool]
+  :tool ["channel_answer_choices"
+         "Hand the answer this channel turn is about to deliver 2 to 5 distinct choices (labels of 1 to 80 characters): they ride the answer as one row of buttons, and a press is the presser's reply, its words the label. A second call replaces the first."
+         {"type" "object" "properties" (merge {"labels" {"type" "array" "items" {"type" "string"}}} room-schema)
+          "required" ["labels"]}
+         answer-choices-tool]
+  :tool ["channel_post_file"
+         "Post one file (path) into a room as that room's bot, now, as its own message: platform (telegram, discord, slack), channel, optional thread, content (the caption) and reply_to. Answers {status, body[, error]}; status 0 when the platform carries no files."
+         {"type" "object"
+          "properties" {"path" {"type" "string"} "platform" {"type" "string"} "channel" {"type" "string"}
+                        "thread" {"type" "string"} "content" {"type" "string"} "reply_to" {"type" "string"}}
+          "required" ["path" "platform" "channel"]}
+         post-file-tool]
+  :tool ["channel_install_speaker"
+         "Fetch the local speaker the channels' voice replies speak with, once: the sherpa-onnx engine built for this machine and Piper's en_US lessac medium voice (about 95 MB), each checked against its pinned sha256, into the cache. Blocks for the download."
+         {"type" "object" "properties" {}}
+         (fn [input ctx] (install-speaker))]
+  :tool ["channel_install_transcriber"
+         "Fetch the local transcriber the channels hear voice messages with, once: the sherpa-onnx engine built for this machine and NVIDIA Parakeet TDT 0.6B v3 (about 510 MB), each checked against its pinned sha256, into the cache; it decodes with ffmpeg. Blocks for the download."
+         {"type" "object" "properties" {}}
+         (fn [input ctx] (install-transcriber))]
   :hook ['compose-system "channel-kit"
          (fn [next session &opt extra]
            (def text (lane-sections (get session :id)))

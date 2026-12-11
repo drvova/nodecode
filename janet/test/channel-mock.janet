@@ -57,6 +57,29 @@
     (when frame (array/push (sock :frames) frame)))
   (put sock :open false))
 
+(defn multipart-parts
+  "BODY, a multipart/form-data body under CONTENT-TYPE, as its parts in
+  order: [NAME VALUE], VALUE the text of a field or {:filename :type
+  :content} of a file; nil for any other body."
+  [content-type body]
+  (when-let [at (and (string? content-type) (string/find "boundary=" content-type))]
+    (def boundary (string "--" (string/slice content-type (+ at 9))))
+    (def out @[])
+    (each piece (slice (string/split boundary body) 1)
+      (when-let [split (string/find "\r\n\r\n" piece)]
+        (def head (string/slice piece 0 split))
+        (def content (string/slice piece (+ split 4) (max (+ split 4) (- (length piece) 2))))
+        (def name (when-let [i (string/find "name=\"" head)] (string/slice head (+ i 6) (string/find "\"" head (+ i 6)))))
+        (def filename (when-let [i (string/find "filename=\"" head)] (string/slice head (+ i 10) (string/find "\"" head (+ i 10)))))
+        (def type (when-let [i (string/find "Content-Type: " head)] (string/trim (string/slice head (+ i 14)))))
+        (when name (array/push out [name (if filename @{:filename filename :type type :content content} content)]))))
+    out))
+
+(defn part
+  "The value of REQ's multipart part NAME, or nil."
+  [req name]
+  (when-let [p (find |(= name ($ 0)) (or (req :parts) []))] (p 1)))
+
 (defn start
   "Start a mock on 127.0.0.1. HANDLER, (fn [req] [status body headers]),
   answers every HTTP request -- REQ carries :method :path :query :headers
@@ -79,6 +102,7 @@
             (while (< (length buf) len) (unless (net/read stream 65536 buf) (break)))
             (put req :body (string buf))
             (put req :json (try (json/decode (string buf)) ([_] nil)))
+            (put req :parts (multipart-parts ((req :headers) "content-type") (string buf)))
             (array/push (m :requests) req)
             (def [status body headers] (try (handler req) ([e] [500 @{"error" (string e)}])))
             (def text (if (or (string? body) (buffer? body)) (string body) (json/encode body)))
