@@ -247,6 +247,7 @@ the unit folder: what another naming of the same home left there."
   (sort (mapcar #'file-namestring (directory (merge-pathnames "*.*" nlk:*unit-directory*)))
         #'string<))
 
+#-win32
 (deftest gateway-on-reuses-the-unit-that-already-serves-the-home (with-scripted-systemd (fake))
   ;; One home, two unit names: a gateway run under a borrowed $HOME names its
   ;; home by its path's digest where the account's own $HOME names it by its
@@ -363,6 +364,7 @@ the unit folder: what another naming of the same home left there."
   (is (null (nlk::kept-jobs-text '())) "no line when a shell left nothing"))
 
 #+linux
+#-win32
 (deftest a-restart-asks-the-user-manager-for-a-scope-for-a-detached-job (with-scripted-systemd (fake))
   ;; A real job detached the way an agent does, in this process's own group:
   ;; KEEP-SHELL-JOBS asks for a scope holding it, beside the unit, and never

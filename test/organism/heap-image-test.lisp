@@ -52,6 +52,7 @@
     (is (null (nlk::adopt-handed-lease)) "nothing handed, nothing adopted")
     (is (zerop (hash-table-count nlk::*held-locks*)) "the remembered lock is forgotten")))
 
+#-win32
 (deftest a-lease-handed-across-an-exec-is-adopted-and-a-forged-one-is-not (with-temp-store (store))
   #+win32 (is nil "cannot exist on Windows: no exec there, so HAND-LEASE-ACROSS-EXEC hands nothing")
   #-win32
@@ -82,6 +83,7 @@
         (is (null (sb-posix:getenv variable)) "no child or successor is told of it")))))
 
 #+linux
+#-win32
 (deftest a-handed-lease-reads-as-held-while-other-locks-come-and-go (with-temp-store (store))
   ;; Read off /proc/locks, the machine's whole lock list taken a page per
   ;; read, a held lease now and then read as not held: a lock dropped between

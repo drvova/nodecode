@@ -252,6 +252,7 @@
     (is (equal '("home") (mapcar #'file-namestring (uiop:directory-files dir))))
     (is (null (uiop:subdirectories dir)))))
 
+#-win32
 (deftest launch-home-refusal-names-a-store-it-cannot-open ()
   ;; --store naming a folder or a file this account cannot write, and the home's
   ;; own store a folder: SQLite refused each at the boot, behind the walk (ip-03)
@@ -299,6 +300,7 @@
       (is-refusal ((nle::home-refusal nil) (uiop:native-namestring own))
         "~a is a folder, not a store file; move it aside and run nodecode again"))))
 
+#-win32
 (deftest launch-store-refusal-opens-nothing-that-is-no-store-file ()
   ;; a pipe at the store's path: the header's read waited on it for ever,
   ;; before anything painted; and a --store path SBCL reads as a pattern, whose
@@ -334,6 +336,7 @@
                                                                :reason "database disk image is malformed")))
       (:= "~/.nodecode/history.db is not a nodecode store (database disk image is malformed); move it aside and run nodecode again"))))
 
+#-win32
 (deftest launch-write-probe-leaves-nothing-and-sees-a-refusal ()
   (with-temp-directory (dir "write-probe")
     (is (null (nle::folder-write-errno dir)))

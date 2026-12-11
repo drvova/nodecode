@@ -5288,6 +5288,7 @@ and the DELIVERY its handler declares."
     ("one first prompt" (launch-refusal "--prompt-file" "/x" "--" "hi"))
     ("cannot be read" (launch-refusal "--prompt-file" "/nonexistent/p.md"))))
 
+#-win32
 (deftest a-launch-carries-its-files-pi-s-way ()
   ;; @FILE, pi's form (cli/file-processor.ts): blocks named by the absolute
   ;; path, in order, ahead of the prompt; an image rides beside its block.

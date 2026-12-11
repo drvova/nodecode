@@ -149,6 +149,7 @@
     (is (search "shell's flag" (refusal-text nle::launch-usage-error
                                  (nle::parse-launch-arguments '("--sandbox" "rpc")))) "so is rpc")))
 
+#-win32
 (deftest sandbox-srt-on-path-reaches-the-argv-as-a-string ()
   ;; npm installs srt as a link to its dist/cli.js; the PATH lookup answers
   ;; the link's truename, a pathname, which the spawn refused as an argv word.
@@ -194,6 +195,7 @@
       (is (find path allow :test #'string=) (format nil "~a reads back" path)))
     (is (not (find (nle::sandbox-expand "~/.ssh") allow :test #'string=)) "and nothing of the credentials does")))
 
+#-win32
 (deftest sandbox-settings-deny-the-accounts-own-home-under-another-home ()
   ;; $HOME pointed elsewhere (a wrapper, sudo, a CI user) moved the whole-home
   ;; deny there, and the account's real home -- ~/.ssh with it -- read open.

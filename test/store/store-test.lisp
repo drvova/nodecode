@@ -334,6 +334,7 @@ carrying INPUT, then BINDINGS, LET* bindings that may name TURN."
 
 ;;; --- the fork hazard ----------------------------------------------------
 
+#-win32
 (deftest closing-in-a-child-does-not-close-the-parents-handle (with-temp-store (store))
   (finish-output)
   (let ((pid (sb-posix:fork)))

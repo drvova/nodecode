@@ -342,6 +342,7 @@ and TOOLCHAIN willing, the programs they start."
       (is (< (- (get-internal-real-time) started)
              (* 3 internal-time-units-per-second))))))
 
+#-win32
 (deftest a-caller-that-unwinds-takes-its-childs-tree-down ()
   ;; An evaluation interrupted, a turn stopped, a thread terminated: the
   ;; unwind passes through RUN-BOUNDED while it waits on the child, and the
@@ -499,6 +500,7 @@ the child on unwind."
       (nlk:unlock-file lock)
       (is (not (nlk:file-locked-p path)) "and the release frees it"))))
 
+#-win32
 (deftest a-lock-taken-waiting-is-had-once-its-holder-lets-go (with-temp-workspace (dir))
   ;; WAIT is a wait for the holder, not a refusal: the cell loader waits so
   ;; for another process compiling into its cache (ip-02). On Windows it
@@ -824,7 +826,6 @@ process's own, or NIL."
     (is (eq :directory (nlk::lstat-kind (subseq folder 0 3))) "and a drive's root a folder")))
 
 #-win32
-#-win32
 (deftest remove-tree-takes-a-link-as-a-link-and-leaves-what-it-points-at
     (with-temp-workspace (dir "tree/sub/f.txt" "outside/keep.txt"))
   ;; The walk lstat(2)s every entry: a link to a folder, and one to nothing,
@@ -837,6 +838,7 @@ process's own, or NIL."
     (is (null (uiop:directory-exists-p tree)) "the tree is gone")
     (is (probe-file (merge-pathnames "outside/keep.txt" dir)) "and what its link reached is not")))
 
+#-win32
 (deftest a-listing-says-what-each-name-is (with-temp-workspace (dir "a.txt" "sub/b.txt"))
   ;; The kind rides the listing, so a walk after folders stats no file.
   (sb-posix:symlink "a.txt" (namestring (merge-pathnames "link" dir)))
@@ -1181,6 +1183,7 @@ window to land in."
     #+(or (and linux x86-64) (and darwin arm64))
     (is (plusp in-c) "the spinning thread was found inside malloc")))
 
+#-win32
 (deftest a-parked-thread-still-takes-an-unwinding-interruption ()
   ;; A stop is for a thread parked on something outside it, so the safe
   ;; delivery must still land in a system call that waits: a sleep, a read

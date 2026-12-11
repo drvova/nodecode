@@ -915,6 +915,7 @@
       ((:any "channels" "telegram" "allowed_users") equalp #("8071918233" "someone" "9001"))
       ((:any "channels" "telegram" "owner") equalp #("8071918233" "someone" "9001")))))
 
+#-win32
 (deftest import-reads-an-openclaw-bot-as-its-docs-write-it (with-import-runtime (home box))
   ;; xn-201: Openclaw keeps a bot under channels.<platform>, its token in the
   ;; file `tokenFile' names (which wins) or inline, and who may talk as

@@ -634,6 +634,7 @@ exit 0
 ;;; in use -- the installer keeps every release a process runs from or holds
 ;;; open (install.sh, prune_releases) -- only through the stream HOLD-ORIGIN
 ;;; keeps open on the origin executable.
+#-win32
 (deftest a-warm-image-holds-its-origin-open ()
   (with-temp-trees ((dir "warm-origin"))
     (let* ((origin (merge-pathnames "nodecode" dir))

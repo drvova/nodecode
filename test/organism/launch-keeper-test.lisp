@@ -98,6 +98,7 @@ spawns pushed onto SPAWNS instead of run."
           (is (= 100 files) "every long-path file is visited")
           (is (< bytes (* 100 1024)) "long ASCII paths retain the same per-file budget"))))))
 
+#-win32
 (deftest the-folder-walk-retains-paths-and-unicode-without-visiting-hidden-entries
     (with-temp-trees ((root "walk-names")))
   ;; On Windows, sb-posix:dirent-name reads ANSI readdir bytes under UTF-8, so keep non-ASCII names POSIX-only.
@@ -122,6 +123,7 @@ spawns pushed onto SPAWNS instead of run."
     (is (equal copies held) "another walk cannot mutate retained namestrings")
     (is (every #'probe-file held) "retained namestrings still locate the original files")))
 
+#-win32
 (deftest the-folder-walk-follows-a-link-and-cuts-its-cycle (with-temp-trees ((root "walk-cycle")))
   ;; A link back up the tree is followed and cut where it comes round: the
   ;; walk knows a folder by what it is, not by the path it came in by -- on

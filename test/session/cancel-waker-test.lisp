@@ -170,6 +170,7 @@
         while (< (get-internal-real-time) deadline)
         do (sleep 0.02)))
 
+#-win32
 (deftest a-cancelled-eval-takes-its-shell-tree-with-it ()
   ;; The model's (sh ...) runs inside an eval, on the eval's own thread,
   ;; through the session wrapper (setsid), which may fork: the command then

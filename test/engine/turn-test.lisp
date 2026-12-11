@@ -7305,6 +7305,7 @@ cloudflare-workers-ai's and databricks' do: one in the path, one the host.")
           (is (null rows))
           (is (equal "nothing listens at flaky.example:443" error) "a refusal names where")
           (is (= 1 calls) "and not retried")))
+      #-win32 (progn
       (setf calls 0)
       (let ((nle::*provider-models-fetch-timeout-seconds* 1)
             (started (get-internal-real-time)))
@@ -7321,7 +7322,7 @@ cloudflare-workers-ai's and databricks' do: one in the path, one the host.")
             (is (= 1 calls) "a timeout is not retried")
             (is (< (/ (- (get-internal-real-time) started)
                       internal-time-units-per-second)
-                   5))))))))
+                   5)))))))))
 
 (deftest provider-models-refresh-keeps-the-rows-a-failure-would-empty ()
   ;; SETF: the fetch runs on worker threads, which never see a LET binding

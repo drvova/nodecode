@@ -325,6 +325,7 @@ as a window title, the empty string included."
 
 (defconstant +tiocswinsz+ #+linux #x5414 #+darwin #x80087467 #-(or linux darwin) #x5414)
 
+#-win32
 (deftest terminal-size-reads-both-dimensions-off-a-real-terminal ()
   #+win32 (is nil "cannot exist on Windows: no pseudo-terminal takes TIOCSWINSZ there; the console's size is read through GetConsoleScreenBufferInfo")
   #-win32

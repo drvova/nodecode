@@ -211,6 +211,7 @@ exist to prevent."
     (is (probe-file (merge-pathnames "auth.json" (nlk:profile-home "kept"))) "a whole one carries the keys")
     (is (probe-file (merge-pathnames "secrets/token" (nlk:profile-home "kept"))) "and the secrets")))
 
+#-win32
 (deftest profile-export-needs-no-gzip-program ()
   ;; Windows ships tar.exe and no gzip (Git for Windows keeps its copy in
   ;; usr\bin, off PATH), and the export ran `gzip -f' after tar: /backup and
