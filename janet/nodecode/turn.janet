@@ -279,11 +279,14 @@
     (unless (empty? out) out)))
 
 (defn duration-text
-  "SECONDS as the shortest honest reading: 45s, 13m, 2h 13m, 3d 4h."
-  [seconds]
+  "SECONDS as the shortest honest reading: 45s, 13m, 2h 13m, 3d 4h -- or,
+  under COARSE, its largest unit alone: 2h, 3d."
+  [seconds &named coarse]
   (def s (max 0 (math/round seconds)))
   (def d (div s 86400)) (def h (div (% s 86400) 3600)) (def m (div (% s 3600) 60))
-  (cond (pos? d) (string d "d " h "h") (pos? h) (string h "h " m "m") (pos? m) (string m "m") (string s "s")))
+  (cond (pos? d) (string d "d" (if coarse "" (string " " h "h")))
+        (pos? h) (string h "h" (if coarse "" (string " " m "m")))
+        (pos? m) (string m "m") (string s "s")))
 
 (defn- billable [live] (+ (live :input) (live :output) (live :reasoning)))
 
@@ -381,21 +384,26 @@
   (def content (if (util/blank? pre) (turn :content)
                  @[@{"type" "text" "text" pre} ;(turn :content)]))
   (def input (text-of (turn :content)))
+  # A turn a restart cut off and this boot picked up (resume-turn) was
+  # admitted before it: its input, its start and its name stand in the log,
+  # and its rounds go on from the ones it completed.
+  (def resumed (turn :resumed))
   # auto is the decider's to resolve, before the first round freezes what
   # it sends: the rung it picks binds the whole turn (side/route-turn-effort).
   (when (side/auto-effort? (t "effort"))
     (put t "effort" ((side/route-turn-effort input ((provider/target) "effort")) 0)))
-  (append sid "turn.input_committed" (committed turn input content "started") tid (turn :command-id))
-  (store/append st sid "turn.started"
-                (merge @{"input" input "kind" (or (turn :kind) "prompt") "parent-turn-id" parent
-                         "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
-                       (if (turn :source) {"source" (turn :source)} {}))
-                :turn-id tid :command-id (turn :command-id) :schema-version 2)
-  (def live @{:started (util/now-ms) :rounds 0 :calls 0 :input 0 :output 0 :reasoning 0 :closing false
+  (unless resumed
+    (append sid "turn.input_committed" (committed turn input content "started") tid (turn :command-id))
+    (store/append st sid "turn.started"
+                  (merge @{"input" input "kind" (or (turn :kind) "prompt") "parent-turn-id" parent
+                           "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
+                         (if (turn :source) {"source" (turn :source)} {}))
+                  :turn-id tid :command-id (turn :command-id) :schema-version 2))
+  (def live @{:started (util/now-ms) :rounds (if resumed (resumed :rounds) 0) :calls 0 :input 0 :output 0 :reasoning 0 :closing false
               :budget (budget-limits (try (turn-budget @{:session-id sid :turn-id tid :parent (s "parent")})
                                        ([e] (tasks/log "the budget of " sid "'s turn is unreadable: " e) nil)))})
   (put turn :live live)
-  (when (and first-turn (not (s "title")))
+  (when (and first-turn (not resumed) (not (s "title")))
     (name-session sid input))
   # The user_message checkpoint: the workspace as the prompt found it.
   (unless (checkpoint/turn-boundary-captured? st sid tid "user_message")
@@ -407,10 +415,17 @@
   (def max-rounds (or (config/get-in ["turn" "max_rounds"]) 64))
   (def parallel (or (config/get-in ["turn" "parallel_tools"]) 4))
   (def totals @{})
-  (var rounds 0)
+  (var rounds (if resumed (resumed :rounds) 0))
   (var done false)
   (while (not done)
     (++ rounds)
+    # A resumed turn is told, at the round it resumes at, that a restart
+    # cut it off (upstream's `resumed' live section): not a transcript row.
+    (when-let [note (and resumed (resumed :note))]
+      (put resumed :note nil)
+      (def text (string "<harness name=\"resumed\">\n" note "\n</harness>"))
+      (append sid "turn.input_committed"
+              (committed turn text @[@{"type" "text" "text" text}] "attached" {"attachment" true "kind" "resumed"}) tid))
     # Steers and wakes join at the round boundary.
     (def steer (turn :steer))
     (while (not (empty? steer))
@@ -610,7 +625,7 @@
 (set pump
   (fn [sid]
     (def r (rt sid))
-    (when (and (nil? (r :turn)) (not (r :navigating)) (not (empty? (r :queue))))
+    (when (and (nil? (r :turn)) (not (r :navigating)) (not (r :resuming)) (not (empty? (r :queue))))
       (def turn (first (r :queue)))
       (array/remove (r :queue) 0)
       (put r :turn turn)
@@ -648,7 +663,7 @@
     (break {:status "duplicate" :turn_id (or (get dup :id) (get dup "turn_id")) :queue_depth (length (r :queue))}))
   (def turn (make-turn sid content :command-id command-id :kind kind :target target :no-keep no-keep :source source))
   (when sigils (put turn :sigils sigils))
-  (def busy (truthy? (or (r :turn) (r :navigating))))
+  (def busy (truthy? (or (r :turn) (r :navigating) (r :resuming))))
   (array/push (r :queue) turn)
   (pump sid)
   {:status (if busy "queued" "accepted") :turn_id (turn :id) :queue_depth (length (r :queue)) :turn turn})
@@ -682,7 +697,12 @@
       (tasks/cancel (r :task) registry/cancel-signal)
       {:status "accepted" :turn_id (turn :id)})
     (if-let [i (find-index |(= turn-id ($ :id)) (r :queue))]
-      (do (array/remove (r :queue) i) {:status "accepted" :turn_id turn-id})
+      (let [queued ((r :queue) i)]
+        (array/remove (r :queue) i)
+        # A turn a restart cut off was admitted: its cancel is its end.
+        (when (queued :resumed)
+          (append sid "turn.cancelled" @{"retracted" false "reason" "cancelled before it resumed"} turn-id))
+        {:status "accepted" :turn_id turn-id})
       {:status "rejected" :code "no_turn" :message (string "no turn " turn-id " is running or queued")})))
 
 (defn withdraw [sid prompt-id]
@@ -692,6 +712,155 @@
     {:status "rejected" :code "no_prompt" :message (string "no queued prompt " prompt-id)}))
 
 (defn running-turn [sid] (get (rt sid) :turn))
+
+# ------------------------------------------------- turns a restart cut off
+# Upstream: session/lifecycle.lisp (RECOVER-INTERRUPTED-TURNS,
+# RECOVERABLE-INTERRUPTED-TURNS, CLAIM-TURN-RESUMPTION,
+# TURN-ASSISTANT-ROUND-COUNT) and gateway.lisp (START-GATEWAY-RECOVERY).
+# A process that ends while a turn runs -- a restart, an update, a crash, a
+# kill -- leaves that turn started and never ended.  The boot that opens
+# the store again closes each such turn's unanswered tool calls (a round of
+# calls with no results is refused by every provider) and marks it
+# suspended; once the cells are up, each is claimed for this boot and runs
+# on from the rounds it completed, under its own id, so a client that
+# reattaches sees the same turn go on.  Meanwhile its session holds a
+# prompt behind it.  A turn whose resume keeps dying is failed after three
+# boots rather than wedging its session.
+
+(def restart-tool-result
+  "The result boot recovery records for a tool call the dead process never
+  answered."
+  "interrupted by process restart")
+
+(def max-turn-resume-attempts
+  "Boots that may claim one suspended turn before it is failed as unrecoverable."
+  3)
+
+(def terminal-kinds ["turn.completed" "turn.failed" "turn.cancelled"])
+
+(defn- open-turn-starts
+  "The turn.started facts of ST no terminal fact answers, in log order, of
+  sessions still in the store."
+  [st]
+  (def ended @{})
+  (each e (store/events-of-type st terminal-kinds) (put ended (e "turn_id") true))
+  (seq [e :in (store/events-of-type st "turn.started")
+        :when (and (e "turn_id") (not (ended (e "turn_id"))) (store/session st (e "session_id")))]
+    e))
+
+(defn- turn-facts [st sid tid]
+  (filter |(= tid ($ "turn_id")) (store/session-events st sid)))
+
+(defn recover-interrupted-turns
+  "Mark ST's orphaned turns resumable: every open tool call of each closes
+  with restart-tool-result, then one turn.suspended fact (once). Run as the
+  store opens, before anything starts a turn. => how many it marked."
+  [st]
+  (var n 0)
+  (each start (open-turn-starts st)
+    (def sid (start "session_id"))
+    (def tid (start "turn_id"))
+    (def facts (turn-facts st sid tid))
+    (def answered @{})
+    (each e facts (when (= "turn.tool_result" (e "type")) (put answered (get-in e ["payload" "call-id"]) true)))
+    (each e facts
+      (def call-id (get-in e ["payload" "call-id"]))
+      (when (and (= "turn.tool_call_started" (e "type")) (string? call-id) (not (answered call-id)))
+        (put answered call-id true)
+        (store/append st sid "turn.tool_result"
+                      @{"call-id" call-id "tool-name" (or (get-in e ["payload" "tool-name"]) "unknown")
+                        "result" restart-tool-result "failed" true}
+                      :turn-id tid)))
+    (unless (find |(= "turn.suspended" ($ "type")) facts)
+      (store/append st sid "turn.suspended" @{"reason" "process restart" "resumable" true} :turn-id tid)
+      (++ n)))
+  n)
+
+(defn recoverable-interrupted-turns
+  "ST's turns the recovery pass marked for resume: @[{:session-id :turn-id
+  :started}], STARTED their turn.started fact."
+  [st]
+  (seq [start :in (open-turn-starts st)
+        :when (find |(= "turn.suspended" ($ "type")) (turn-facts st (start "session_id") (start "turn_id")))]
+    @{:session-id (start "session_id") :turn-id (start "turn_id") :started start}))
+
+(defn hold-resumable
+  "Hold the sessions of RESUMABLE (recoverable-interrupted-turns) until
+  their turns are dispatched (start-recovery): a prompt that lands first
+  queues behind, as upstream's durably active session does."
+  [resumable]
+  (each entry resumable (put (rt (entry :session-id)) :resuming true))
+  resumable)
+
+(var- recovery-boot-id nil)
+
+(defn claim-turn-resumption
+  "Claim the suspended turn TID of SID for this boot, at most once: a
+  turn.resume_claimed fact, true. Nil when it ended or this boot claimed it;
+  past max-turn-resume-attempts claims it is failed instead (:exhausted)."
+  [st sid tid]
+  (default recovery-boot-id (util/random-id "boot-" 12))
+  (def facts (turn-facts st sid tid))
+  (def claims (reverse (filter |(= "turn.resume_claimed" ($ "type")) facts)))
+  (cond
+    (find |(index-of ($ "type") terminal-kinds) facts) nil
+    (and (not (empty? claims)) (= recovery-boot-id (get-in claims [0 "payload" "boot_id"]))) nil
+    (>= (length claims) max-turn-resume-attempts)
+    (let [detail (string "turn was not resumed after " (length claims) " boots")]
+      (store/append st sid "turn.failed" @{"condition-type" "turn-resume-exhausted" "detail" detail "error" detail}
+                    :turn-id tid)
+      :exhausted)
+    (do (store/append st sid "turn.resume_claimed"
+                      @{"boot_id" recovery-boot-id "attempt" (inc (length claims)) "claim_token" recovery-boot-id}
+                      :turn-id tid)
+      true)))
+
+(defn turn-assistant-round-count
+  "Count of TID's durable assistant closures: a resumed turn's starting round."
+  [st sid tid]
+  (count |(= "turn.assistant_message_completed" ($ "type")) (turn-facts st sid tid)))
+
+(defn- resume-turn
+  "ENTRY's turn as the loop takes it again: its id, input, target and
+  source from its admission, its rounds from those it completed, NOTE what
+  its first round is told. => the turn table."
+  [st entry note]
+  (def sid (entry :session-id))
+  (def tid (entry :turn-id))
+  (def start (entry :started))
+  (def p (or (start "payload") {}))
+  (def facts (turn-facts st sid tid))
+  (def admitted (find |(and (= "turn.input_committed" ($ "type")) (= "started" (get-in $ ["payload" "disposition"]))) facts))
+  (def content (or (get-in admitted ["payload" "content"]) (content-of (or (p "input") ""))))
+  (def target (tabseq [k :in ["provider" "model" "effort"] :when (p k)] k (p k)))
+  (def turn (make-turn sid content :command-id (start "command_id") :kind (p "kind")
+                       :target (unless (empty? target) target) :source (p "source")))
+  (put turn :id tid)
+  (put turn :resumed @{:rounds (turn-assistant-round-count st sid tid) :note note})
+  turn)
+
+(defn start-recovery
+  "Dispatch RESUMABLE (recoverable-interrupted-turns), once the cells are
+  up: each claimed for this boot runs on ahead of anything its session
+  queued, NOTES (turn id -> text) telling it at its first round; then every
+  held session is let go. => the turn ids resumed."
+  [resumable &opt notes]
+  (def st (organism/store))
+  (def out @[])
+  (each entry resumable
+    (def sid (entry :session-id))
+    (def tid (entry :turn-id))
+    (try
+      (when (= true (claim-turn-resumption st sid tid))
+        (array/insert ((rt sid) :queue) 0 (resume-turn st entry (get (or notes {}) tid)))
+        (array/push out tid))
+      ([e] (tasks/log "the turn " tid " of " sid " was not resumed: " e))))
+  (each entry resumable
+    (def r (rt (entry :session-id)))
+    (when (r :resuming)
+      (put r :resuming nil)
+      (pump (entry :session-id))))
+  out)
 
 (defn queued-turns
   "SID's turns waiting behind the running one: @[{:id :command-id :content}]."
@@ -783,7 +952,7 @@
              "session" @{"session_id" sid "cwd" (s "cwd") "parent" (or (s "parent") false)
                          "created_at" (s :created-at)}
              "title" (s "title")
-             "admission_state" (if (r :turn) "active" "ready")
+             "admission_state" (if (or (r :turn) (r :resuming)) "active" "ready")
              "cursor" (store/session-cursor (organism/store) sid)
              "target" @{"provider" (t "provider") "model" (t "model") "effort" (t "effort")
                         "efforts" provider/efforts "unconfigured" (t "unconfigured")}

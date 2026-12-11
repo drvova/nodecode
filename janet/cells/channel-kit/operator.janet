@@ -11,6 +11,23 @@
 
 (def hosts "Channel id -> its started host." @{})
 
+(defn note-thread-spoken
+  "Something the room can read reached the thread THREAD-ID: a line
+  somebody typed or reacted with, a post on its board. Whatever lane the
+  kit opened that thread for holds something now, and a silent answer never
+  takes it away (lane-empty-thread): the alternative deletes what the room
+  already read. Keyed on the thread, not a lane: a line typed in a thread
+  opens a lane of its own, never the lane that owns the thread."
+  [thread-id]
+  (when thread-id
+    (each host (values hosts)
+      (each lane (values (or (host :lanes) {}))
+        (def origin (lane :origin))
+        (when (and (dictionary? origin) (not (origin :spoken)) (origin :thread-id)
+                   (= (string thread-id) (string (origin :thread-id))))
+          (put origin :spoken true)))))
+  nil)
+
 (def pairing-alphabet "ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
 (def pairing-code-ms "How long a pairing code stands." 3600000)
 (def pairing-ask-ms "How often one person is offered a code." 600000)

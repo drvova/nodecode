@@ -63,7 +63,7 @@
 (def state
   "What this process serves (main.janet's serve says it), and the one wait
   for an idle moment."
-  @{:serving nil :wait nil :reason nil})
+  @{:serving nil :wait nil :reason nil :stop-reason nil})
 
 (defn serving!
   "Say that this process serves STORE-PATH headless: AUTO-EXIT when a
@@ -98,6 +98,76 @@
     (some |(= :running ($ :status)) (exec/list-evals))
     "a background eval runs"))
 
+# ------------------------------------------------- what a boot picks up
+# Upstream: gateway.lisp (NOTE-RUN, NOTE-STOPPED, BACK-NOTE, NOTE-BACK,
+# START-GATEWAY-RECOVERY).  A restart -- an update's, a crash, a stop --
+# cuts off the turns it ran; the boot after picks them up (turn.janet's
+# recovery), and each is told at the round it resumes at that it is back
+# and how long it was away, read off the gateway's `run' stamp: when it
+# started, and -- written at a clean stop -- when it stopped and why.  A
+# stamp with no stop is a run that died; no stamp is a home's first boot,
+# which has nothing to come back from.
+
+(defn note-run
+  "Make STAMP (started, stopped, why) the gateway's `run' stamp."
+  [stamp]
+  (when-let [st (organism/state :store)]
+    (store/state-put st "gateway" "run" stamp)))
+
+(defn note-stopped
+  "Keep when and why this gateway stops in its `run' stamp, for the next
+  boot: WHY \"quit\" for a shell's organism its shell left, \"an update\"
+  or \"a restart\" for those, nil for anything else."
+  [&opt why]
+  (when-let [st (organism/state :store)]
+    (def run (store/state-get st "gateway" "run"))
+    (note-run (merge @{"started" (when (dictionary? run) (run "started")) "stopped" (os/time)}
+                     (if why {"why" why} {})))))
+
+(defn back-note
+  "What a boot has to tell, from RUN -- the `run' stamp the gateway before
+  it left, nil at a home's first boot -- and TURNS, how many turns it picks
+  up; nil when it has nothing to tell."
+  [run turns &opt now]
+  (default now (os/time))
+  (when (dictionary? run)
+    (def stopped (let [v (run "stopped")] (when (number? v) v)))
+    (def why (let [v (run "why")] (when (string? v) v)))
+    (def gone (when (and stopped (pos? (- now stopped))) (turn/duration-text (- now stopped) :coarse true)))
+    (string "nodecode is running again"
+            (if gone (string " after " gone " away") "")
+            (if (and why (not= why "quit")) (string ": it restarted for " why) "")
+            "."
+            (case turns
+              0 ""
+              1 " It picks up the turn the stop cut off."
+              (string " It picks up " turns " turns the stop cut off.")))))
+
+(defn note-back
+  "This boot's note, from the `run' stamp the gateway before it left and
+  RESUMABLE, the turns it picks up: => turn id -> what each is told at its
+  next round. This boot's own stamp replaces the one it read."
+  [resumable]
+  (def st (organism/store))
+  (def run (store/state-get st "gateway" "run"))
+  (note-run @{"started" (os/time)})
+  (def note (back-note run (length resumable)))
+  (tabseq [entry :in resumable :when note]
+    (entry :turn-id)
+    (string "A restart cut this turn off, and it resumes where it stopped. " note
+            " Open your next message with one short sentence telling the user you are back and what you were doing, then carry on.")))
+
+(defn pick-up
+  "Dispatch the turns this boot found cut off (boot.janet held them): each
+  told of it at its first round. => the turn ids resumed."
+  []
+  (def resumable (or (organism/state :resumable) @[]))
+  (put organism/state :resumable nil)
+  (def notes (try (note-back resumable) ([e] (tasks/log "restart: the note went unwritten: " e) @{})))
+  (def ids (turn/start-recovery resumable notes))
+  (unless (empty? ids) (tasks/log "restart: picked up " (length ids) " turn(s) a stop cut off: " (string/join ids " ")))
+  ids)
+
 # ------------------------------------------------------------- the handover
 
 (defn- mark-handover
@@ -108,8 +178,9 @@
 
 (defn- let-go
   "Stop serving PATH: cells, poller, listener, connections, usage, store,
-  lock; the .owner says the handover to TO."
+  lock; the .owner says the handover to TO. The `run' stamp says why."
   [path to]
+  (try (note-stopped (or (state :stop-reason) "a restart")) ([e] (tasks/log "restart: run stamp: " e)))
   (try (update/stop-update-poller) ([e] (tasks/log "restart: update poller: " e)))
   (try (cells/quiesce!) ([e] (tasks/log "restart: cells: " e)))
   (try (gateway/stop) ([e] (tasks/log "restart: gateway: " e)))
@@ -166,6 +237,7 @@
   (def path (get-in state [:serving :store-path]))
   (def from (update/effective-label))
   (def exe (current-binary))
+  (put state :stop-reason (or (state :reason) "an update"))
   (tasks/log "restart: " to " runs now; handing this home to " exe)
   (let-go path to)
   (def env (merge (os/environ) {"NODECODE_HOME" (paths/home)}))
@@ -205,6 +277,7 @@
   (def serving (state :serving))
   (def path (serving :store-path))
   (def own (update/effective-label))
+  (put state :stop-reason (or (state :reason) "a restart"))
   (tasks/log "restart: pid " (os/getpid) " lets " path " go and runs itself again")
   (let-go path own)
   (flush) (eflush)

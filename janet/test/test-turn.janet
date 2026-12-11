@@ -208,6 +208,93 @@
   (check (= "turn.failed" (end "type")))
   (check (string/find "config" (get-in end ["payload" "error"]))))
 
+# A restart that cuts a turn off: the log as the dead process left it (the
+# turn started, its eval called and never answered) is opened again, as the
+# next boot does, and the turn runs on under its own id.
+(defn cut-off-log
+  "Run a turn on SID to its first tool call, take a copy of the log as it
+  stands then, and end the turn: => [turn-id copy-path]."
+  [sid text]
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 30)" "yield_time_ms" 60000}}]})
+  (def r (turn/submit sid (turn/content-of text)))
+  (wait-until |(not (empty? (events-of sid "turn.tool_call_started"))))
+  (def copy (util/path-join home (string "cut-" (r :turn_id) ".jsonl")))
+  (spit copy (slurp ((organism/store) :path)))
+  (turn/cancel sid (r :turn_id))
+  (turn/await-turn sid (r :turn_id) 5)
+  [(r :turn_id) copy])
+
+(defn boot-on
+  "Open the log at PATH as a boot does: the store, the recovery pass, the
+  sessions of the turns it picks up held. => the resumable turns."
+  [path]
+  (store/close (organism/store))
+  (put organism/state :store (store/open path))
+  (table/clear turn/runtime)
+  (turn/recover-interrupted-turns (organism/store))
+  (turn/hold-resumable (turn/recoverable-interrupted-turns (organism/store))))
+
+(deftest "a turn a restart cut off resumes at the next boot"
+  (use-dialect "anthropic")
+  (array/clear (m :requests))
+  (def sid (turn/new-session :cwd home))
+  (def [tid copy] (cut-off-log sid "count the files slowly"))
+  (def resumable (boot-on copy))
+  (check (= 1 (length resumable)) "the open turn is found")
+  (check (= tid (get-in resumable [0 :turn-id])))
+  (def closed (find |(= tid ($ "turn_id")) (events-of sid "turn.tool_result")))
+  (check (= "interrupted by process restart" (get-in closed ["payload" "result"])) "its unanswered call is closed")
+  (check (= 1 (length (events-of sid "turn.suspended"))) "and the turn marked suspended")
+  (check (= 0 (turn/recover-interrupted-turns (organism/store))) "once")
+  # A prompt landing before the turn is dispatched queues behind it.
+  (def later (turn/submit sid (turn/content-of "and then?")))
+  (check (= "queued" (later :status)) "a prompt waits behind the held turn")
+  (check (= "active" ((turn/state-of sid) "admission_state")))
+  (array/push (m :script) {:text "Back; there are four files."})
+  (array/push (m :script) {:text "then nothing"})
+  (def ids (turn/start-recovery resumable @{tid "A restart cut this turn off, and it resumes where it stopped."}))
+  (check (= [tid] (tuple ;ids)) "the turn is picked up")
+  (def end (turn/await-turn sid tid 10))
+  (check (= "turn.completed" (end "type")) "and completes under its own id")
+  (check (= "Back; there are four files." (turn/final-text sid tid)))
+  (check (= 1 (length (filter |(= tid ($ "turn_id")) (events-of sid "turn.started")))) "never started twice")
+  (check (= 1 (length (events-of sid "turn.resume_claimed"))) "its claim is on the record")
+  (def body (((m :requests) 1) :body))
+  (check (string/find "interrupted by process restart" body) "the model sees its cut-off call")
+  (check (string/find "A restart cut this turn off" body) "and is told it resumes")
+  (check (string/find "count the files slowly" body) "with the prompt it was asked")
+  (check (= "turn.completed" ((turn/await-turn sid (later :turn_id) 10) "type")) "the prompt behind it runs after")
+  (check (= 2 (get-in end ["payload" "rounds"])) "its rounds go on from the one it completed")
+  (array/clear (m :script)))
+
+(deftest "a turn whose resume keeps dying fails after three boots"
+  (use-dialect "anthropic")
+  (def sid (turn/new-session :cwd home))
+  (def [tid copy] (cut-off-log sid "never finishes"))
+  (def resumable (boot-on copy))
+  (each n [1 2 3]
+    (store/append (organism/store) sid "turn.resume_claimed" @{"boot_id" (string "boot-old" n) "attempt" n} :turn-id tid))
+  (check (empty? (turn/start-recovery resumable)) "nothing is resumed")
+  (def failed (find |(= tid ($ "turn_id")) (events-of sid "turn.failed")))
+  (check failed "the turn is failed")
+  (check (= "turn-resume-exhausted" (get-in failed ["payload" "condition-type"])))
+  (check (= "turn was not resumed after 3 boots" (get-in failed ["payload" "detail"])))
+  (check (empty? (turn/recoverable-interrupted-turns (organism/store))) "and no longer open")
+  (check (= "ready" ((turn/state-of sid) "admission_state")) "its session takes prompts again"))
+
+(deftest "a held turn cancelled before it resumes ends"
+  (use-dialect "anthropic")
+  (def sid (turn/new-session :cwd home))
+  (def [tid copy] (cut-off-log sid "cancel me"))
+  (def resumable (boot-on copy))
+  (def r (turn/runtime sid))
+  (put r :resuming nil)
+  (array/insert (r :queue) 0 @{:id tid :resumed @{:rounds 1}})
+  (put r :resuming true)
+  (check (= "accepted" ((turn/cancel sid tid) :status)))
+  (check (find |(= tid ($ "turn_id")) (events-of sid "turn.cancelled")) "its end is on the record")
+  (check (empty? (turn/start-recovery resumable)) "and it is not picked up"))
+
 ((m :close))
 ((m2 :close))
 (finish)

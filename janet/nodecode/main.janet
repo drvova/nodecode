@@ -297,6 +297,9 @@ Options:
   (store/publish-endpoint store-path port)
   (restart/serving! store-path :auto-exit auto-exit)
   (restart/after-boot)
+  # The turns the process before left running run on, now that the cells
+  # are up and the gateway listens (restart.janet, turn.janet's recovery).
+  (restart/pick-up)
   # The watch over any bot an earlier import held for a foreign gateway
   # still running: it hands the bots over once that gateway stops.
   (import-takeover/start-watch :serving true)
@@ -321,9 +324,10 @@ Options:
                      (if (and (zero? (gateway/attached-count))
                               (not (some |(turn/running-turn $) (keys turn/runtime))))
                        (+= idle 0.5) (set idle 0))
-                     (when (>= idle 2) (stop) (break))))))
+                     (when (>= idle 2) (put restart/state :stop-reason "quit") (stop) (break))))))
   (ev/take done)
   (tasks/log "organism " (os/getpid) " stopping")
+  (try (restart/note-stopped (restart/state :stop-reason)) ([e] (tasks/log "run stamp: " e)))
   (update/stop-update-poller)
   (usage/detach)
   (gateway/stop)

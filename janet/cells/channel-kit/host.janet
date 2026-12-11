@@ -352,6 +352,34 @@
                 (cond (and r (r :ok)) (digest-status-delivered digest card nil (card-media host r))
                       (and r ((get-in host [:platform :edit-spent?]) r)) (digest-status-edit-spent digest now)))))))
 
+(defn lane-empty-thread
+  "The origin of a thread the kit opened for LANE's ask that nothing but
+  chrome ever went into, or nil: a thread carrying a landed answer, or a
+  line somebody typed (note-thread-spoken), is not empty; neither is one the
+  lane took rather than opened (:taken), its opener's, nor a lane the kit
+  never opened a thread for."
+  [lane]
+  (def origin (lane :origin))
+  (and origin (not (origin :landed)) (not (origin :spoken)) (not (origin :taken)) (origin :thread-id) origin))
+
+(defn retire-thread
+  "Worker: remove the thread the kit opened for an ask whose turn answered
+  in silence, and take the lane with it. A silent answer posts nothing, so
+  the thread it opened to work in would stand empty in the room, named
+  after a question nobody was told the fate of. The working line lives
+  inside the thread, so a removed thread takes its chrome with it; a
+  refused removal leaves both where they are. True when the thread is gone."
+  [host lane]
+  (def origin (lane-empty-thread lane))
+  (def planner (get-in host [:platform :plan-delete-thread]))
+  (def plan (and origin planner (planner (origin :thread-id))))
+  (def r (and plan (run-plan host "thread delete" plan)))
+  (when (and r (r :ok))
+    # The room the lane lived in is gone: a later reply to the ask opens a
+    # lane of its own rather than post into a deleted channel.
+    (put (host :lanes) (lane :session-id) nil)
+    true))
+
 (defn retire-chrome
   "Delete the status card the answer replaced."
   [host lane digest]
@@ -442,16 +470,25 @@
     # for -- the leader's answer is the task's.
     (do (put digest :answer nil) (settle-folded-card host lane digest folded) [nil false])
     (silent-answer? text)
-    (do (put digest :answer nil) (retire-chrome host lane digest)
+    # The thread goes first: an empty one the kit opened for this ask is
+    # removed whole, and the working line inside it goes with it.
+    (do (put digest :answer nil)
+      (unless (retire-thread host lane) (retire-chrome host lane digest))
       # Silence on a peer's wake would leave its talk without an end: the
       # bot writes the final answer instead (ask-for-final-answer).
       (ask-for-final-answer host lane (or heard (digest :ask-id)))
       [nil false])
+    # A completion that spoke and left no words the room can show is a
+    # failure, and one line says so (the thread stays: the notice is its
+    # content now); one that never spoke keeps the absence.
     (nil? text)
     (do
-      (host-post host (lane :target) "the turn ended without an answer — nothing was posted."
-                 :reply-to reply-to :ping false :what (string "no-answer notice for " (digest :turn-id)))
-      (retire-chrome host lane digest)
+      (if (find |(and (= (digest :turn-id) ($ "turn_id")) (= "turn.assistant_message_completed" ($ "type")))
+                (try (store/session-events (organism/store) (lane :session-id)) ([_] @[])))
+        (do (host-post host (lane :target) "the turn ended without an answer — nothing was posted."
+                       :reply-to reply-to :ping false :what (string "no-answer notice for " (digest :turn-id)))
+          (retire-chrome host lane digest))
+        (unless (retire-thread host lane) (retire-chrome host lane digest)))
       [nil false])
     # Past the room's answer_words the answer posts cut down by its own
     # model, the whole one riding along as a file; the record keeps it whole.
@@ -1031,26 +1068,23 @@
 # ------------------------------------------------------------ a stop in the middle of a turn
 # Ported from rooms/nodecode-channel-kit (host.lisp: hand-off-lanes,
 # save-running-lanes, take-back-lanes, take-back-lane, lane-handoff,
-# running-handoff, reconcile-terminal-digest). A lane lives in the cell: a
-# channel stopped while its turn runs -- a reload, a restart of the
-# channels -- would leave the turn's answer landing nowhere and its line
-# saying working for good. So a stopping host settles every live line --
-# a running one says it is paused and picks up when the bot is back -- and
-# writes the running lanes down in the store; the next start takes them
-# back, watching the turn, and the answer lands where it was asked, on the
-# line it had. The beat writes them down too, so a death no stop runs
-# under hands them on all the same.
+# running-handoff, reconcile-terminal-digest). The organism resumes a turn
+# a stop cut off when it boots again (turn.janet's recovery), but a lane
+# lives in the cell: the resumed turn would find no lane, its answer land
+# nowhere and its line say working for good. So a stopping host settles
+# every live line -- a running one says it is paused and picks up when the
+# bot is back -- and writes the running lanes down in the store; the next
+# start takes them back, watching the turn, and the resumed turn answers
+# where it was asked, on the line it had. A restart of the channels alone
+# finds the turns still running and picks them straight up. The beat
+# writes them down too, so a death no stop runs under hands them on all
+# the same.
 
 (def handoff-key "The state key a stopping host writes its running lanes under." "interrupted-lanes")
 
 (def paused-detail
   "What a running line says while its host is down."
   "the bot stopped; this picks up where it left off when it is back")
-
-(def lost-detail
-  "What a taken-back line says when the organism no longer runs its turn:
-  this port's organism does not resume a turn across its own restart."
-  "the bot restarted while this ran, and the turn did not survive it: ask again")
 
 (defn lane-handoff
   "What the next start needs of LANE, whose turn DIGEST watches, as JSON."
@@ -1167,35 +1201,21 @@
 
 (defn reconcile-terminal-digest
   "Fold a terminal fact the store's listener never handed this host -- the
-  turn of a lane taken back across a stop, ended while nothing watched --
-  and, for such a turn the organism neither runs nor holds queued and that
-  never ended, settle its line as lost: this port's organism resumes no
-  turn across its own restart. True when it settled the digest."
+  turn of a lane taken back across a stop, ended while nothing watched. A
+  turn that has not ended is watched on: the organism resumes it (or runs
+  it still), and its facts fold as they come. True when it settled the
+  digest."
   [host lane]
   (def d (lane :digest))
   (def turn-id (and d (d :turn-id)))
   (when (and (lane :taken-back) d (= :running (d :phase)) turn-id (= turn-id (lane :active-turn-id)))
     (def sid (lane :session-id))
-    (def facts (turn-terminal-facts sid turn-id))
-    (cond
+    (when-let [[said terminal] (turn-terminal-facts sid turn-id)]
+      (put lane :taken-back nil)
       # Its answer too, when no live fact brought it: the words it posts.
-      facts (let [[said terminal] facts]
-              (put lane :taken-back nil)
-              (when (and said (nil? (d :answer))) (fold-fact host lane said))
-              (fold-fact host lane terminal)
-              true)
-      (and (not= turn-id (get (turn/running-turn sid) :id))
-           (not (find |(= turn-id ($ :id)) (or (turn/queued-turns sid) []))))
-      (do (put lane :taken-back nil)
-        (digest-note-terminal d :cancelled lost-detail (util/now-ms))
-        (put lane :active-turn-id nil)
-        (note-turn-ended lane turn-id)
-        (enqueue host (lane :session-id)
-                 (fn []
-                   (defer (do (put lane :last-active-ms (util/now-ms)) (promote-next host (lane :owner-id)))
-                     (flush-card host lane)
-                     (keep-card-details host lane d))))
-        true))))
+      (when (and said (nil? (d :answer))) (fold-fact host lane said))
+      (fold-fact host lane terminal)
+      true)))
 
 (defn continue-lane
   "LANE's next turn from ASK: a steer of the running turn, or a new turn
@@ -1538,6 +1558,9 @@
     (if (= action :reject)
       (do (set-channel-status (host :id) :last-rejection reason) :reject)
       (do
+        # Somebody acted inside the thread the kit opened for an ask: no
+        # silent answer may take that thread back with them in it.
+        (note-thread-spoken (source-field candidate "thread_id"))
         (put candidate "text" (string (if added "reacted" "took back") " " emoji))
         (stamp-sent-at candidate)
         (observe-candidate host candidate)
@@ -1561,7 +1584,11 @@
     # thread's run of peer asks after (peer-run).
     (var [action reason] (peer-run host candidate ;(decide-inbound (host :policy) (mark-peer host candidate))))
     # A post on a team's board is kept whatever it asks (team.janet).
-    (unless (= action :reject) (note-board-post host candidate))
+    # Typed inside a thread the kit opened for an ask: that thread holds a
+    # line of somebody's own now, and no silent answer may take it.
+    (unless (= action :reject)
+      (note-thread-spoken (source-field candidate "thread_id"))
+      (note-board-post host candidate))
     (case action
       :reject (do (set-channel-status (host :id) :last-rejection reason)
                 (cond

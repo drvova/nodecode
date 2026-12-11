@@ -199,6 +199,7 @@
   (def moved
     (case (ev "type")
       "turn.started" (do (put-in state [:running sid] (ev "occurred_at")) true)
+      "turn.resume_claimed" (do (put-in state [:running sid] (ev "occurred_at")) true)
       "turn.completed" (when (get-in state [:running sid]) (put-in state [:running sid] nil) true)
       "turn.failed" (when (get-in state [:running sid]) (put-in state [:running sid] nil) true)
       "turn.cancelled" (when (get-in state [:running sid]) (put-in state [:running sid] nil) true)
@@ -804,8 +805,9 @@
                @{"cursor" (ev "seq") "durable" true}))
       (when-let [view (get-in c [:rows sid])]
         (rows/fold-event! view ev)
-        (send-rows! c sid)))
-    (note-activity! ev)))
+        (send-rows! c sid))))
+  # A turn a boot resumed runs again: its claim, evidence, is no frame.
+  (when sid (note-activity! ev)))
 
 (defn- on-live [payload sid]
   (eachp [_ c] (state :clients)

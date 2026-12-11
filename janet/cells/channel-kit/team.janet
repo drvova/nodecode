@@ -640,6 +640,7 @@
   (def [posted ids failure] (host-call :host-post host target line :ping false
                                        :what (string (string/ascii-lower kind) " post on " thread-id "'s board")))
   (when posted
+    (note-thread-spoken thread-id)
     (record-board-post host thread-id @{:kind kind :slot slot :user (host-self-id host)
                                         :score score :value (score-value score)
                                         :text (get (parse-board-line line) 3) :scorer scorer
@@ -869,7 +870,8 @@ echo "promoted $5 $6 $4"
                  (defer (set board-since was) (board-leaders host thread))))
   (if (or (empty? (or leaders [])) (find |(= self ($ :user)) leaders))
     [text nil]
-    ["SILENT" (first leaders)]))
+    (do (note-thread-spoken thread)
+      ["SILENT" (first leaders)])))
 
 (defn folded-line
   "The one line a card settles to when its answer folded under LEADER, a
