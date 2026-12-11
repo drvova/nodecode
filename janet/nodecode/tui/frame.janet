@@ -236,9 +236,13 @@
   (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   (def composer-part (or panel (composer/composer-rows model width height bg)))
   (def head @[blank header blank])
-  (def origin-row (+ 3 (length band) 1 (if (m/shell-footer? height) 1 0)))
+  # A short window drops the band's top (below), so the draft's first text
+  # cell moves up by what is cut.
+  (def cut-rows (max 0 (- (+ (length head) (length band) 1 (length composer-part) (length dropdown) (if foot 3 2)) height)))
+  (def origin-row (- (+ 3 (length band) 1 (if (m/shell-footer? height) 1 0)) cut-rows))
   (def origin-col (+ (m/composer-left-margin height) (m/composer-text-indent height)))
-  (put model :composer-origin [origin-row origin-col])
+  # The pointer's place in the draft (tui/mouse.janet): none under a panel.
+  (put model :composer-origin (unless panel [origin-row origin-col]))
   (put model :parked-cursor
        (cond
          # The keyboard selection parks the cursor on its cell.

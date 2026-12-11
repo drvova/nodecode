@@ -20,8 +20,12 @@
 # a panel -- a drag marks frame cells as before.  Hovering a message's
 # clock shows its tooltip (./timestamps).
 #
-# Narrowed, said here: the composer's own pointer marks (a press placing
-# the caret, a drag marking the draft) are not ported.
+# The draft marks under the pointer as the transcript's words do: a press
+# on its text puts the caret there, a drag marks from the press to the
+# pointer (both ends inclusive), a double click marks the word, and the
+# release copies what is marked.  The mark is the editor's own, so the
+# Shift keys go on from it and typing replaces it; it washes as a drag's
+# does, and so does a mark the keys made.
 
 (import ../term/message :as msg)
 (import ../term/screen)
@@ -34,6 +38,7 @@
 (import ./select)
 (import ./paint)
 (import ./timestamps)
+(import ./editor)
 
 (def wheel-rows "Transcript rows one wheel notch moves." 3)
 (def band-top "The frame row (0-based) the transcript band starts on." 3)
@@ -120,15 +125,74 @@
       (array/push out (string/trimr (string/slice plain a (max a b)))))
     (string/join out "\n")))
 
+# ------------------------------------------------------- the draft's mark
+
+(defn composer-place-at
+  "The draft place [row col] under frame cell X, Y (1-based), or nil off the
+  draft's rows -- unless CLAMP, which takes the nearest."
+  [model x y &opt clamp]
+  (when-let [[orow ocol] (model :composer-origin)]
+    (def e (model :editor))
+    (def row (- (dec y) orow))
+    (when (or clamp
+              (and (not (editor/empty-editor? e))
+                   (< -1 row (min (editor/height e) (m/composer-visible-rows model)))))
+      (editor/position-at e (max 0 (- (dec x) ocol)) row))))
+
+(defn composer-press
+  "A left press on the draft at X, Y puts the caret there and arms a drag
+  from it; the second click of a double click marks the word there instead.
+  DOUBLE says the press is one.  Whether the press was the draft's."
+  [model x y double]
+  (when-let [place (composer-place-at model x y)]
+    (def e (model :editor))
+    (if-let [[from to] (and double (editor/word-at e place))]
+      (editor/select e from to)
+      (do (put e :row (place 0)) (put e :col (place 1))))
+    (put model :composer-drag place)
+    true))
+
+(defn composer-drag-to
+  "The press on the draft held and moved to X, Y: mark from the press to
+  the place under the pointer, both inclusive, the caret at the pointer's
+  end.  Whether the mark moved."
+  [model x y]
+  (def e (model :editor))
+  (def from (model :composer-drag))
+  (defn past [[row col]]
+    # The place after PLACE's character, its line's end the last.
+    (def line ((e :lines) row))
+    [row (if (< col (length line)) (+ col (max 1 ((theme/char-width-at line col) 1))) (length line))])
+  (defn before? [a b] (or (< (a 0) (b 0)) (and (= (a 0) (b 0)) (< (a 1) (b 1)))))
+  (def to (composer-place-at model x y true))
+  (def was [(e :mark) (e :row) (e :col)])
+  # A press that has not left its character is not yet a drag.
+  (when (and to (or (e :mark) (not (deep= to from))))
+    (if (before? to from)
+      (editor/select e (past from) to)
+      (editor/select e from (past to)))
+    (not (deep= was [(e :mark) (e :row) (e :col)]))))
+
+(defn composer-mark-cells
+  "[[row first last] ...]: the frame cells the draft's mark washes."
+  [model]
+  (when-let [[orow ocol] (model :composer-origin)]
+    (def shown (m/composer-visible-rows model))
+    (seq [[y first last] :in (or (editor/visible-marks (model :editor)) []) :when (< y shown)]
+      [(+ orow y) (+ ocol first) (+ ocol last)])))
+
 (defn selection-overlay
   "The frame overlay washing the marked cells -- the transcript's mark held
-  on its points, or a frame mark dragged elsewhere -- or nil."
+  on its points, or a frame mark dragged elsewhere -- and the draft's mark;
+  or nil."
   [model]
-  (def cells (or (select/mark-cells model)
-                 (when-let [[anchor point] (and (model :selection-dragged) (model :selection))]
-                   (def [[x1 y1] [x2 y2]] (ordered anchor point))
-                   (seq [y :range [y1 (inc y2)]] [y (if (= y y1) x1 0) (if (= y y2) x2 (dec (model :term-width)))]))))
-  (when (and cells (not (empty? cells))) (select/wash-cells cells)))
+  (def cells @[;(or (select/mark-cells model)
+                    (when-let [[anchor point] (and (model :selection-dragged) (model :selection))]
+                      (def [[x1 y1] [x2 y2]] (ordered anchor point))
+                      (seq [y :range [y1 (inc y2)]] [y (if (= y y1) x1 0) (if (= y y2) x2 (dec (model :term-width)))]))
+                    [])
+               ;(or (composer-mark-cells model) [])])
+  (when (not (empty? cells)) (select/wash-cells cells)))
 
 # --------------------------------------------------------------- handlers
 
@@ -158,13 +222,21 @@
         (let [pos (select/transcript-position model x y)
               last-press (model :last-press)
               now (select/now-ms)
-              double (and pos last-press (= [x y] (last-press 0)) (< (- now (last-press 1)) select/double-click-ms))]
+              again (and last-press (= [x y] (last-press 0)) (< (- now (last-press 1)) select/double-click-ms))
+              double (and pos again)]
           (put model :last-press [[x y] now])
+          # Every left press lets the draft's mark go; one on the draft's
+          # own text marks it anew.
+          (editor/forget-mark (model :editor))
           (put model :select nil)
           (put model :pressed-link (link-at model x y))
           (put model :pressed-row (item-at model y))
           (put model :selection nil) (put model :selection-dragged false)
-          (if pos
+          (cond
+            (composer-press model x y again)
+            (do (put model :mark nil) (put model :pressed-link nil) (put model :pressed-row nil)
+              (frame/render-state model))
+            pos
             # A press on the transcript's words anchors a mark on its points; a
             # second press on the cell within 400 ms marks the word.
             (let [text (select/line-text model (pos 0))
@@ -184,6 +256,8 @@
     (cond
       (and (model :scrollbar-drag) (= :left (mm :button)))
       (do (scroll-to-rail model y) [model nil false])
+      (and (model :composer-drag) (= :left (mm :button)))
+      (if (composer-drag-to model x y) (do (frame/render-state model) [model nil false]) [model nil true])
       (and (model :mark) (= :left (mm :button)))
       (do (select/extend-mark-to model x y)
         (put (model :mark) :pending nil)
@@ -210,6 +284,12 @@
     :release
     (cond
       (model :scrollbar-drag) (do (put model :scrollbar-drag nil) [model nil false])
+      # A press on the draft let go: what it marked is copied.
+      (model :composer-drag)
+      (let [text (editor/selected-text (model :editor))]
+        (put model :composer-drag nil)
+        (when text (put model :selection-text text))
+        [model (and text (pos? (length text)) (frame/copy-command text)) false])
       (and (model :mark) (model :mark-dragging))
       # The release copies what the drag marked; the wash stays on it.
       (let [text (select/mark-text model)]

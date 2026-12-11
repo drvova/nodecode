@@ -1004,13 +1004,16 @@ How it differs:
   when first seen and on each line its background exec writes, then
   breathes. Narrowed: a thought fades in as a standalone reasoning block
   only.
+- **The draft under the pointer.** A press on the composer's text puts
+  the caret there, a drag marks from the press to the pointer, a double
+  click marks the word, the release copies it; the draft's mark (a drag's
+  or the Shift keys') washes as the transcript's does (`tui/mouse.janet`).
 - **TLS facts.** The connection check reports the handshake's protocol,
   key-exchange group and the peer certificate (subject, issuer, validity,
   SHA-256 fingerprint) through `tls/peer-facts` (see Native code).
 
 Not ported, with the reason:
 
-- Pointer marks in the composer (documented in `tui/mouse.janet`).
 - The Windows console. The terminal layer drives stty(1); it is untestable
   here.
 
