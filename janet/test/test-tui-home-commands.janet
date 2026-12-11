@@ -1,0 +1,400 @@
+# test-tui-home-commands.janet -- the slash commands about this home and
+# this shell (tui/home-commands.janet, tui/execs.janet, tui/gc-report.janet)
+# over a stubbed control surface: the catalog entries, /fork, /context and
+# its part views, /evict's argument forms, /doctor, /backup's job, the
+# /profile roster, /web, /import, /gc, and the pending-exec band and
+# /execs; the organism's /context answer over a real store; and a
+# pseudo-terminal run where a backgrounded eval shows on the band, /execs
+# opens it live and Ctrl+X stops it.  Cases follow upstream
+# test/tui/slash-test.lisp, bare-sheets-test.lisp and
+# test/gateway/background-test.lisp where the Janet port carries the claim.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/paths)
+(import /nodecode/store)
+(import /nodecode/context)
+(import /nodecode/term/message :as msg)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/history)
+(import /nodecode/tui/editor)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/dialog)
+(import /nodecode/tui/slash)
+(import /nodecode/tui/commands)
+(import /nodecode/tui/home-commands :as home)
+(import /nodecode/tui/execs :as tui-execs)
+(import /nodecode/tui/gc-report)
+(import /test/mock)
+
+(def home-dir (scratch-home "tui-home-commands"))
+(os/setenv "HOME" home-dir)
+(theme/set-color-profile! :none)
+(history/set-composer-history-path! nil)
+(commands/put-handlers)
+
+(def sent @[])
+(defn frame-model [&opt w h]
+  (def model (m/make-model :session-id "s-home"
+                           :client @{:session-id "s-home" :conn @{:send (fn [f] (array/push sent f))}}))
+  (frame/update model (msg/window-size (or w 100) (or h 30)))
+  model)
+(defn press [model code] (frame/update model (msg/key code :text (if (bytes? code) code ""))))
+(defn type-string [model text] (each c text (press model (string/from-bytes c))))
+(defn run-line [model line] (press model "/") (type-string model (string/slice line 1)) (press model :enter))
+(defn status-said [model] (get-in model [:composer-status :text] ""))
+(defn labels [model] (map |($ :label) (or (get (dialog/current model) :rows) [])))
+
+(def calls @[])
+(var answers @{})
+(defn stub [] (array/clear calls)
+  (set home/api-call (fn [model method path body then]
+                       (array/push calls [method path body])
+                       (then model (let [a (answers [method path])] (if (function? a) (a body) (or a @{}))))))
+  )
+(stub)
+
+# ------------------------------------------------------------ the catalog
+
+(deftest "catalog: the nine commands are offered, /profiles an alias"
+  (each n ["execs" "fork" "context" "doctor" "backup" "profile" "web" "import" "gc"]
+    (check (slash/find-builtin n) n)
+    (check (commands/handlers n) (string n " has a handler")))
+  (check (= "profile" ((slash/find-command "profiles") :name))))
+
+# ------------------------------------------------------------ /fork
+
+(deftest "/fork mints a session at the head of this one and switches to it"
+  (stub)
+  (var switched nil)
+  (set home/switch-to (fn [model sid] (set switched sid)))
+  (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
+  (def model (frame-model))
+  (run-line model "/fork")
+  (def [method path body] (last calls))
+  (check (= "s-home" (body "parent")) "the fork names this session its parent")
+  (check (nil? (body "cwd")) "and no folder: it works where its parent does")
+  (check (= switched (body "session_id")) "the shell switches to it")
+  (check (= "Forked from s-home" (status-said model)))
+  (run-line model "/fork now")
+  (check (string/find "does not take arguments" (status-said model))))
+
+# ------------------------------------------------------------ /context
+
+(def context-data
+  @{"total" 50000 "estimated" false "window" 200000 "grade" "default" "summary" "mock/m1 · default window · evicts at 80% (160k)"
+    "summary_tone" "muted" "rounds" 3 "evictions" 1
+    "parts" @[@{"key" "prompt" "label" "standing prompt" "tone" "context-prompt" "tokens" 8000 "items" @[@{"text" "standing prompt" "tokens" 8000}]}
+              @{"key" "tools" "label" "tools" "tone" "context-tools" "tokens" 2000 "items" @[@{"text" "eval" "tokens" 2000}]}
+              @{"key" "history" "label" "history" "tone" "thought" "tokens" 40000
+                "items" @[@{"text" "first ask" "tokens" 10000} @{"text" "second ask" "tokens" 30000}]}]
+    "units" @[@{"turn_id" "t-1" "number" 1 "tokens" 10000 "prompt" "first ask" "terminal" true}
+              @{"turn_id" "t-2" "number" 2 "tokens" 30000 "prompt" "second ask" "terminal" true}]})
+
+(deftest "/context: the parts as rows, history opens to its turns, Enter evicts through one"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] (case (body "line")
+                              "/context" @{"text" "context" "context" context-data}
+                              "/context history" @{"text" "history" "context" context-data "part" "history"}
+                              "/context time" @{"text" "3 rounds · peak 60k · now 50k · 1 eviction"}))
+                 ["POST" "/api/gateway/sessions/s-home/evict"] @{"evicted_turn_count" 1}})
+  (def model (frame-model))
+  (run-line model "/context")
+  (def d (dialog/current model))
+  (check (= "Context" (d :title)))
+  (check (= " 50k of 200k · 25.0%" (d :context)) (d :context))
+  (check (deep= @["standing prompt" "tools · 1" "history · 2 turns" "free" "over time"] (labels model)) (labels model))
+  (check (= ["POST" "/api/gateway/slash" {"line" "/context" "session_id" "s-home"}] (first calls)) "the organism answers it")
+  (press model :down) (press model :down) (press model :enter)
+  (check (= "Context / history" ((dialog/current model) :title)) "history opens to its turns")
+  (check (deep= @["first ask" "second ask"] (labels model)))
+  (check (string/find "−10k" ((first ((dialog/current model) :rows)) :suffix)) "the first turn says what it frees")
+  (check (string/find "kept: newest" ((last ((dialog/current model) :rows)) :suffix)) "the newest stays")
+  (press model :enter)
+  (check (deep= ["POST" "/api/gateway/sessions/s-home/evict" {"through" "t-1"}] (last calls)) "Enter evicts through it")
+  (check (= "Evicted 1 turns from the context" (status-said model)))
+  (run-line model "/context history")
+  (check (= "Context / history" ((dialog/current model) :title)) "/context history opens the view at once")
+  (press model :escape)
+  (check (= "Context" ((dialog/current model) :title)) "Esc goes back to the parts")
+  (press model :escape))
+
+(deftest "/evict: a percent, `through TURN', and what it does not offer"
+  (stub)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/evict"] @{"evicted_turn_count" 2}})
+  (def model (frame-model))
+  (run-line model "/evict 40%")
+  (check (deep= ["POST" "/api/gateway/sessions/s-home/evict" {"percent" 40}] (last calls)))
+  (run-line model "/evict through t-9")
+  (check (deep= ["POST" "/api/gateway/sessions/s-home/evict" {"through" "t-9"}] (last calls)))
+  (def n (length calls))
+  (run-line model "/evict 0")
+  (check (= n (length calls)) "0 is no percent")
+  (check (string/find "offers no such choice" (status-said model)))
+  (run-line model "/evict")
+  (check (index-of "Through a turn you pick" (labels model)) "the dialog offers a turn picked from /context")
+  (press model :escape))
+
+(deftest "organism: /context's answer over a real store"
+  (def st (store/open (util/path-join home-dir "ctx.jsonl")))
+  (def sid "s-ctx")
+  (store/append st sid "session.created" @{"cwd" home-dir})
+  (each [t ask] [["t-a" "first"] ["t-b" "second"]]
+    (store/append st sid "turn.started" @{"input" ask} :turn-id t)
+    (store/append st sid "turn.input_committed" @{"role" "user" "content" [@{"type" "text" "text" (string/repeat "x" 4000)}]} :turn-id t)
+    (store/append st sid "turn.completed" @{} :turn-id t))
+  (def a (context/context-answer st sid "" :system (string/repeat "s" 400) :tools [{"name" "eval" "description" "d"}] :about "mock/m1"))
+  (def data (a "context"))
+  (check (data "estimated") "no round yet: the record's estimate")
+  (check (string/find "occupancy: ~" (a "text")) (a "text"))
+  (check (string/find "evictable: 1 turns" (a "text")) "every turn but the newest may go")
+  (check (deep= @["first" "second"] (map |($ "prompt") (data "units"))))
+  (store/append st sid "turn.usage" @{"input-tokens" 9000 "cached-input-tokens" 1000 "voided" false} :turn-id "t-b")
+  (def b ((context/context-answer st sid "" :system "s" :tools []) "context"))
+  (check (= 10000 (b "total")) "a measured round is the occupancy")
+  (check (not (b "estimated")))
+  (store/append st sid "context.evicted" @{"turns" ["t-a"] "reason" "asked"})
+  (def c ((context/context-answer st sid "" :system "s" :tools []) "context"))
+  (check (c "estimated") "a round measured before the newest eviction gives way to the estimate")
+  (check (= 1 (length (c "units"))) "the evicted turn is out")
+  (check (= "history" ((context/context-answer st sid "history" :system "s" :tools []) "part")))
+  (check (string/find "1 round" ((context/context-answer st sid "time") "text")))
+  (check (string/find "no part by that name" ((context/context-answer st sid "nonsense") "text")))
+  (store/close st))
+
+# ------------------------------------------------------------ /doctor, /backup
+
+(deftest "/doctor shows the facts, remedies on the problems"
+  (stub)
+  (set answers @{["POST" "/api/gateway/doctor"]
+                 @{"facts" @[@{"label" "default model" "detail" "mock/m1" "tone" "ok"}
+                             @{"label" "git" "detail" "missing" "tone" "warn" "remedy" "install git"}]}})
+  (def model (frame-model))
+  (run-line model "/doctor")
+  (def text (string (home/doctor-text ((answers ["POST" "/api/gateway/doctor"]) "facts"))))
+  (check (= "default model  mock/m1\ngit            missing — install git" text) text)
+  (check (string/find "install git" (string/format "%j" (model :composer-status))) "the answer lands"))
+
+(deftest "/backup starts the job and says where it went once done"
+  (stub)
+  (var reads 0)
+  (set answers @{["POST" "/api/gateway/backups"] @{"folder" "/b" "backups" @[] "job" @{"state" "running"}}
+                 ["GET" "/api/gateway/backups"]
+                 (fn [_] (++ reads)
+                   (if (< reads 2) @{"folder" "/b/" "job" @{"state" "running"}}
+                     @{"folder" "/b/" "job" @{"state" "done" "text" "home-2026.tar.gz · 3.1 MB"}}))})
+  (set home/backup-poll-seconds 0)
+  (def model (frame-model))
+  (run-line model "/backup")
+  (check (= ["POST" "/api/gateway/backups" {}] (first calls)) "it asks the organism's route")
+  (check (= 2 reads) "it reads the job until it is done")
+  (check (= "backed up to /b/home-2026.tar.gz (3.1 MB); it holds this home's keys, so keep it where you keep passwords"
+            (status-said model)) (status-said model))
+  (set answers @{["POST" "/api/gateway/backups"] @{:error "no such route"}})
+  (run-line model "/backup")
+  (check (= "backup: no such route" (status-said model)) "a gateway without backups says so"))
+
+# ------------------------------------------------------------ /profile
+
+(deftest "/profile: the roster, a new profile, boot by default, delete"
+  (def model (frame-model))
+  (run-line model "/profile")
+  (check (deep= @["default" "New profile"] (labels model)))
+  (press model :down) (press model :enter)
+  (type-string model "work") (press model :enter)
+  (check (util/dir? (paths/profile-home "work")) "the field makes the home")
+  (check (deep= @["default" "work" "New profile"] (labels model)) "the roster comes back with it")
+  (check (= "work" (dialog/picker-highlighted-value (dialog/current model))) "seated on the new row")
+  (press model :right)
+  (check (deep= @["Run it here, now" "Boot it by default" "Delete its whole home"] (labels model)))
+  (press model :down) (press model :enter)
+  (check (= "work" (paths/sticky-profile)) "it boots by default now")
+  (press model :right)
+  (check (index-of "Stop booting it by default" (labels model)))
+  (press model :escape)
+  (press model :delete)
+  (check (= "Delete profile" ((dialog/current model) :title)) "Delete asks first")
+  (press model :down) (press model :enter)
+  (check (not (util/dir? (paths/profile-home "work"))) "the home is gone")
+  (check (nil? (paths/sticky-profile)) "and the default boots again")
+  (press model :escape)
+  (run-line model "/profile create bad!name")
+  (check (string/find "not a profile name" (status-said model))))
+
+# ------------------------------------------------------------ /web, /import, /gc
+
+(deftest "/web: the link with its token, or why there is none"
+  (check (string/find "not running" ((home/web-text nil) 0)))
+  (check ((home/web-text nil) 1) "an error"))
+
+(deftest "/import: the homes found and a folder, then the preview, then Import"
+  (def ops @[])
+  (set home/admin-call (fn [model op args then] (array/push ops [op args]) (then model "would land: 2 skills" false)))
+  (def model (frame-model))
+  (run-line model "/import")
+  (check (= "A folder…" (last (labels model))))
+  (press model :up) (press model :enter)
+  (type-string model "/tmp/elsewhere") (press model :enter)
+  (check (deep= ["import" [{"source" "/tmp/elsewhere"} false]] (first ops)) "the preview reads the folder")
+  (check (deep= @["Import" "Not now"] (labels model)))
+  (press model :enter)
+  (check (deep= ["import" [{"source" "/tmp/elsewhere"} true]] (last ops)) "Import lands it"))
+
+(deftest "/gc: the dialog, the counters and a fresh window"
+  (def f (gc-report/timed (fn [x] :work) (fn [x] (+ x 1))))
+  (gc-report/reset)
+  (f 1) (f 2)
+  (gccollect)
+  (f 3)
+  (check (= 3 (gc-report/stats :spans)))
+  (check (<= 1 (gc-report/stats :collections)) "the forced collection is seen")
+  (def text (gc-report/gc-text "show"))
+  (check (string/has-prefix? "ui spans: 3" text) text)
+  (check (string/find "work: 3 spans" text))
+  (check (= "gc attribution window reset" (gc-report/gc-text "reset")))
+  (check (= 0 (gc-report/stats :spans)))
+  (def model (frame-model))
+  (run-line model "/gc")
+  (check (deep= @["Show the counters" "Restart the window"] (labels model)))
+  (press model :enter)
+  (check (string/find "ui spans" (string/format "%j" (model :composer-status))))
+  (run-line model "/gc bogus")
+  (check (string/find "offers no such choice" (status-said model))))
+
+# ------------------------------------------------------------ the band, /execs
+
+(defn frame-of [id status chunk offset &opt extra]
+  @{"type" "session_background_process_updated" "session_id" "s-home"
+    "process" (merge @{"shell_session_id" id "tool_call_id" (string "call-" id) "command" (string "(work " id ")")
+                       "status" status "output_b64" (util/base64-encode chunk) "offset" offset}
+                     (or extra {}))})
+
+(defn fold [model payload] (frame/fold-frame model @{"payload" payload}))
+
+(deftest "band: a running eval's output lands on its card, spliced by offset"
+  (def model (frame-model))
+  (def card @{:kind :tool-call :tool-call-id "call-7" :tool-name "eval" :text "" :text-rev 0 :tool-status "running"})
+  (array/push (get-in model [:state :tail-rows]) card)
+  (fold model (frame-of 7 "running" "one\ntwo\n" 0))
+  (fold model (frame-of 7 "running" "two\nthree\n" 4))
+  (check (= "one\ntwo\nthree" (card :text)) "an overlapping chunk is not doubled")
+  (def row (tui-execs/find-band-row (model :state) 7))
+  (check (= 3 ((tui-execs/row-output-lines row) 2)) "three lines written")
+  (fold model (frame-of 7 "running" (string/repeat "line\n" 2000) 14))
+  (def [lines omitted] (tui-execs/row-output-lines row))
+  (check (pos? omitted) "past the kept bounds, the omission is counted")
+  (check (find |(string/has-prefix? "⋮ +" $) lines) "and said in a line of its own")
+  (fold model (frame-of 7 "exited" "" 10014 {"exit_code" 130 "stopped" {"by" "operator"}}))
+  (check (nil? (tui-execs/find-band-row (model :state) 7)) "an ended exec leaves the band")
+  (check (= 7 ((first ((model :state) :ended-band-rows)) :id)) "and is listed among those that ended"))
+
+(deftest "/execs: one opens its view, live; Ctrl+X interrupts; more open a picker"
+  (array/clear sent)
+  (def model (frame-model))
+  (check (= "no exec has run here yet" (do (run-line model "/execs") (status-said model))))
+  (fold model (frame-of 1 "running" "tick 1\n" 0))
+  (run-line model "/execs")
+  (def d (dialog/current model))
+  (check (= "Exec 1" (d :title)))
+  (check (deep= @["tick 1"] (labels model)))
+  (check (string/find "running · 1 line" (d :context)) (d :context))
+  (fold model (frame-of 1 "running" "tick 2\n" 7))
+  ((d :on-tick) model d)
+  (check (deep= @["tick 1" "tick 2"] (labels model)) "the view follows the output live")
+  (frame/update model (msg/key "x" :mod msg/mod-ctrl))
+  (def cmd (get (last sent) "command"))
+  (check (and cmd (= "interrupt_exec" (cmd "type")) (= 1 (cmd "exec_id")) (= "s-home" (cmd "session_id"))) "Ctrl+X asks the gateway")
+  (fold model (frame-of 1 "exited" "" 14 {"exit_code" 1 "error" "boom"}))
+  ((d :on-tick) model d)
+  (check (= " failed " (d :context)) "once ended, how it ended")
+  (check (= "error: boom" (last (labels model))) "a failed exec ends on its report")
+  (check (nil? (d :on-delete)) "the interrupt gesture is gone")
+  (press model :escape)
+  (fold model (frame-of 2 "running" "busy\n" 0))
+  (run-line model "/execs")
+  (check (= "Execs (2)" ((dialog/current model) :title)) "more than one: a picker")
+  (check (deep= @["(work 2)" "(work 1)"] (labels model)) "running ones on top")
+  (check (string/find "exec 1 · failed" ((last ((dialog/current model) :rows)) :detail)))
+  (press model :enter)
+  (check (= "Exec 2" ((dialog/current model) :title)) "Enter opens one")
+  (press model :escape))
+
+# ------------------------------------------------------------ e2e
+
+(def driver-tail ``
+res = {}
+res['footer'] = wait_for('sessions', 40)
+os.write(fd, b'\x0f')
+pump(0.3)
+os.write(fd, b'go')
+pump(0.3)
+os.write(fd, b'\r')
+res['band'] = wait_for('tick', 30)
+os.write(fd, b'/execs')
+pump(0.5)
+os.write(fd, b'\r')
+res['view'] = wait_for('Exec 1', 15) and wait_for('running', 5)
+res['after_execs'] = scr.text()
+os.write(fd, b'\x18')
+res['stopped'] = wait_for('stopped', 20)
+res['screen1'] = scr.text()
+os.write(fd, b'\x1b')
+pump(0.5)
+os.write(fd, b'/gc\r')
+res['gc'] = wait_for('Show the counters', 10)
+os.write(fd, b'\r')
+res['gc_show'] = wait_for('ui spans', 10)
+pump(0.5)
+os.write(fd, b'/context\r')
+res['context'] = wait_for('standing prompt', 15)
+res['screen'] = scr.text()
+os.write(fd, b'\x1b')
+pump(0.3)
+os.write(fd, b'\x11')
+pump(3)
+done = False
+for _ in range(50):
+    p, status = os.waitpid(pid, os.WNOHANG)
+    if p: done = True; break
+    time.sleep(0.1)
+if not done: os.kill(pid, 9)
+res['exited'] = done
+print(json.dumps(res))
+``)
+
+(deftest "e2e: a backgrounded eval on the band, /execs live, Ctrl+X stops it, /gc and /context"
+  (if (not (util/which "python3"))
+    (check false "python3 drives the pseudo-terminal")
+    (let [tui-home (util/path-join home-dir "pty")
+          _ (util/mkdirp tui-home)
+          mk (mock/start @[{:tools [{:name "eval" :input {"form" "(for i 1 1000 (print \"tick \" i) (flush) (ev/sleep 0.2))"
+                                                          "yield_time_ms" 300}}]}
+                           {:text "it runs on"} {:text "it stopped"}])
+          script (util/path-join home-dir "drive.py")
+          src (slurp "test/test-tui.janet")
+          start (string/find "import pty" src)
+          stop (string/find "res = {}" src)]
+      (mock-config tui-home (mk :url))
+      (spit script (string (string/slice src start stop) driver-tail))
+      (def r (util/run ["python3" script ;(bin)]
+                       :env (merge (os/environ) {"NODECODE_HOME" tui-home "NODECODE_MODELS_CATALOG_URL" ""
+                                                 "TERM" "xterm-256color" "NODECODE_LINE_SHELL" "0"})))
+      (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
+      (unless res (eprint (r :out) (r :err)))
+      (check (and res (res "footer")) "the frame paints")
+      (check (and res (res "band")) "the running eval's output shows on its card")
+      (check (and res (res "view")) "/execs opens the exec, running")
+      (check (and res (res "stopped")) "Ctrl+X stops it")
+      (check (and res (res "gc_show")) "/gc shows the counters")
+      (check (and res (res "context")) "/context shows the parts")
+      (check (and res (res "exited")) "ctrl+q leaves")
+      (when (and res (not (and (res "stopped") (res "context")))) (eprint (res "after_execs") "\n----\n" (res "screen1") "\n----\n" (res "screen")))
+      (try (os/execute [;(bin) "gateway" "stop"] :pe (merge (os/environ) {"NODECODE_HOME" tui-home})) ([_] nil))
+      ((mk :close)))))
+
+(finish)

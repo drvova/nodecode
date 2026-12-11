@@ -355,7 +355,7 @@
                   (def d (dialog/open-picker-dialog
                            model "Reasoning effort"
                            @[(row :label "Default" :value :default :detail "The lightest it offers")
-                             ;(seq [e :in (v "efforts")] (row :label e :value e :badge (when (= e now) ["current" :success])))]
+                             ;(seq [e :in (v "efforts") :when (not= e "auto")] (row :label e :value e :badge (when (= e now) ["current" :success])))]
                            (fn [model effort]
                              (api-call model "POST" "/api/gateway/auxiliary-model"
                                        {"provider" p "model" mdl "effort" (if (= effort :default) :null effort)}
@@ -506,7 +506,8 @@
                     (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
                     (put d :rows @[(row :label "Default" :value :default :detail "the model's own")
                                    ;(seq [e :in (or (v "efforts") [])]
-                                      (row :label e :value e :badge (when (= e now) ["current" :success])))])
+                                      (row :label e :value e :badge (when (= e now) ["current" :success])
+                                           :detail (when (= e "auto") "the decider picks the rung per turn")))])
                     (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
                 (dialog/forget-visible-memo d))))
   nil)

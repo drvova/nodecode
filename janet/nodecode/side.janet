@@ -19,6 +19,13 @@
 # triage or a router asks.  general.decider_model pins one of the deciders
 # below; /models' Decider tab writes it.  providers.<id>.base_url moves a
 # decider's address the way it moves a chat provider's.
+#
+# An effort of auto (the default's, or a session's /think pick) is the
+# decider's to resolve: before a turn's first round, route-turn-effort asks
+# it one choice question about the ask over the rungs, and the rung it
+# answers binds the whole turn.  With no decider pinned, or one that fails,
+# the default effort binds -- the model's own reasoning when that is auto
+# too -- and the failure stands as a notice until a call succeeds.
 
 (import ./util)
 (import ./json)
@@ -29,6 +36,7 @@
 (import ./organism)
 (import ./catalog)
 (import ./evolve)
+(import ./registry)
 
 # ------------------------------------------------------- the auxiliary model
 
@@ -198,6 +206,80 @@
   (def answers (get (try (json/decode (string (r :body))) ([_] nil)) "answers"))
   (unless (dictionary? answers) (error (string "decider " (d :id) "/" (d :model) " answered no answers")))
   answers)
+
+# ----------------------------------------------------------- effort routing
+
+(def auto-effort "The effort that names no rung: the decider picks each turn's." "auto")
+
+(defn auto-effort?
+  "Whether VALUE is the auto effort, the decider's to resolve per turn."
+  [value]
+  (and (string? value) (= (string/ascii-lower value) auto-effort)))
+
+(defn effort-choices
+  "What an effort pick may name: the rungs, then auto while a decider is
+  pinned to resolve it."
+  []
+  (if (decider-model) [;provider/efforts auto-effort] provider/efforts))
+
+(defn effort-refusal
+  "Why EFFORT may not be picked, or nil: nil clears a pick, a rung is
+  taken, auto only while a decider is pinned (with AUTO false, never)."
+  [effort &named no-auto]
+  (cond
+    (nil? effort) nil
+    (and (auto-effort? effort) (not no-auto))
+    (unless (decider-model)
+      "auto lets the decider pick each turn's effort, and none is pinned: /models' Decider tab picks one (general.decider_model)")
+    (index-of effort provider/efforts) nil
+    (string (describe effort) " is not a reasoning effort; the ladder: "
+            (string/join (if no-auto provider/efforts (effort-choices)) " "))))
+
+(registry/defl effort-rubrics
+  "Each rung's rubric for the decider; a rung not here goes by its label alone."
+  :value {"minimal" "A greeting, a thanks, a yes or no: nothing to work out."
+   "low" "A quick routine ask with an obvious path: a lookup, a rename, a one-line fix, a short answer from what is at hand."
+   "medium" "Ordinary work of a few steps: a small feature, a script, an explanation that needs checking."
+   "high" "Work that needs care over many steps: debugging an unknown failure, a change across several files, a design choice with tradeoffs."
+   "xhigh" "Hard reasoning: a subtle concurrency or security bug, a proof, an architecture decision where a wrong call is expensive."
+   "max" "The hardest asks: open, research-grade problems where every step of reasoning counts."})
+
+(def effort-ask-chars "How much of a turn's ask the decider reads: its opening, where the ask is." 8000)
+
+(defn decider-effort
+  "The rung the pinned decider picks for ASK, a turn's text: never off,
+  which disables reasoning rather than sizing it. The rung, or an error
+  naming why there is none."
+  [ask]
+  (def rungs (filter |(not= "off" $) provider/efforts))
+  (def criteria @{})
+  (each r rungs (put criteria r (or (get effort-rubrics r) :null)))
+  (def answers (decider-ask (string/slice ask 0 (min (length ask) effort-ask-chars))
+                            {"effort" {"type" "choice"
+                                       "instructions" "How much reasoning does a coding agent need to answer this ask well? Pick the lightest level that is still enough."
+                                       "criteria" criteria}}))
+  (def choice (get-in answers ["effort" "choice"]))
+  (or (find |(= $ choice) rungs)
+      (error (string "the decider answered " (describe choice) ", no rung of the ladder"))))
+
+(defn- note-effort-routing [text]
+  (try (organism/notice text :level :warning :key "effort-auto") ([_] nil)))
+
+(defn route-turn-effort
+  "The effort a turn binds when its pick is auto: the rung the decider
+  picks for ASK, else FALLBACK, the default effort -- the model's own (nil)
+  when that is auto as well. => [EFFORT ROUTED?]."
+  [ask fallback]
+  (def fallback (unless (auto-effort? fallback) fallback))
+  (if (util/blank? ask)
+    [fallback false]
+    (try
+      (let [rung (decider-effort ask)]
+        (note-effort-routing nil)
+        [rung true])
+      ([e]
+        (note-effort-routing (string "effort auto fell back to " (or fallback "the model's own") ": " e))
+        [fallback false]))))
 
 (evolve/expose 'complete complete (get (dyn 'complete) :doc))
 (evolve/expose 'decider-ask decider-ask (get (dyn 'decider-ask) :doc))

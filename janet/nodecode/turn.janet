@@ -20,6 +20,7 @@
 (import ./context)
 (import ./exec)
 (import ./execs)
+(import ./side)
 (import ./evolve)
 (import ./tasks)
 (import ./organism)
@@ -375,6 +376,10 @@
   (def content (if (util/blank? pre) (turn :content)
                  @[@{"type" "text" "text" pre} ;(turn :content)]))
   (def input (text-of (turn :content)))
+  # auto is the decider's to resolve, before the first round freezes what
+  # it sends: the rung it picks binds the whole turn (side/route-turn-effort).
+  (when (side/auto-effort? (t "effort"))
+    (put t "effort" ((side/route-turn-effort input ((provider/target) "effort")) 0)))
   (append sid "turn.input_committed" (committed turn input content "started") tid (turn :command-id))
   (store/append st sid "turn.started"
                 (merge @{"input" input "kind" (or (turn :kind) "prompt") "parent-turn-id" parent

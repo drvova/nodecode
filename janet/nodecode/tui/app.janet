@@ -35,6 +35,9 @@
 (import ./setup)
 (import ./themes)
 (import ./dialog)
+(import ./gc-report)
+(import ./home-commands)
+(import ../client)
 
 (def frame-clock-seconds "The frame clock's period." (/ 1 30))
 
@@ -118,7 +121,10 @@
   [store-path &named session first-prompt continue setup]
   (def [lane proc notice] (gw/attach store-path :session session :continue continue))
   (def model (m/make-model :session-id (lane :session-id) :client lane))
-  (def prog (program/make-program model :init init :update frame/update :view view/view
+  # Each message's update and each paint are the spans /gc attributes.
+  (def prog (program/make-program model :init init
+                                  :update (gc-report/timed (fn [_ m] (if (dictionary? m) (m :type) m)) frame/update)
+                                  :view (gc-report/timed (fn [_] :paint) view/view)
                                   :log-path (paths/log-path)))
   (put model :program prog)
   (set m/slash-fallback (slash-fallback prog))
@@ -146,5 +152,8 @@
   (defer (do (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
            (try ((get-in lane [:conn :close])) ([_] nil)))
     (program/run prog))
+  # /profile's Enter: this shell again, in the home it picked.
+  (when-let [name home-commands/relaunch-profile]
+    (os/posix-exec [;(client/self) "-p" name] :p))
   (print "resume with: nodecode resume " (lane :session-id))
   0)

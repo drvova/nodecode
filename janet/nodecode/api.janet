@@ -219,6 +219,9 @@
     (refuse 404 "unknown_session" "session does not exist"))
   (when (and anchor (or (nil? parent) (not (checkpoint/known-turn? (st) parent anchor))))
     (refuse 400 "invalid_anchor" (string "turn " anchor " is not a turn of " (or parent "no parent"))))
+  # A fork that names no turn is anchored at its parent's current head
+  # (upstream's standby-session), so it carries the history it forks.
+  (def anchor (or anchor (when parent (checkpoint/head-turn-id (st) parent))))
   (def cwd
     (if (or (body "cwd") (nil? parent))
       (let [p (resolve-session-cwd (body "cwd"))]
@@ -230,8 +233,8 @@
     (unless (and (string? v) (not (empty? v)))
       (refuse 400 "invalid_request" "provider, model and effort are non-empty strings when given")))
   (when-let [why (target-refusal (target "provider"))] (refuse 400 "unknown_provider" why))
-  (when (and (target "effort") (not (index-of (target "effort") provider/efforts)))
-    (refuse 400 "effort_unsupported" (string "effort is one of " (string/join provider/efforts ", "))))
+  (when-let [why (side/effort-refusal (target "effort"))]
+    (refuse 400 "effort_unsupported" why))
   (put-in gateway/state [:standby id]
           @{:cwd cwd :parent parent :anchor anchor :kind "client"
             :pin (unless (empty? target)
@@ -356,7 +359,7 @@
     "pin" (if (or (pin "provider") (pin "model"))
             @{"provider" (or (pin "provider") :null) "model" (or (pin "model") :null)} :null)
     "effort" (or (t "effort") :null)
-    "efforts" (filter |(not= "off" $) provider/efforts)
+    "efforts" (filter |(not= "off" $) (side/effort-choices))
     "running" (if running @{"effort" (or (t "effort") :null)} :null)
     "refusal" (cond (nil? (t "provider")) "no provider is chosen: pick a model"
                     (nil? (t "spec")) (string "no provider named " (t "provider") " is configured")
@@ -411,8 +414,8 @@
          (def effort ((request-json req) "effort"))
          (unless (or (nil? effort) (string? effort))
            (refuse 400 "invalid_request" "effort must be a string or null"))
-         (when (and effort (not (index-of effort provider/efforts)))
-           (refuse 400 "effort_unsupported" (string "this target's rungs are " (string/join provider/efforts ", "))))
+         (when-let [why (side/effort-refusal effort)]
+           (refuse 400 "effort_unsupported" why))
          (def old (pin-of sid))
          (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
          (when effort (set-default! nil nil effort))
@@ -478,6 +481,21 @@
 
 # ------------------------------------------------------------- slash
 
+(defn context-slash-answer
+  "/context for SID with ARGS: the readout and the breakdown a shell draws
+  (context/context-answer), over the session's standing prompt, tools and
+  target."
+  [sid args]
+  (unless (and (string? sid) (store/session (st) sid))
+    (refuse 400 "invalid_request" "context needs a session: session_id names one"))
+  (def s (turn/session sid))
+  (def t (turn/session-target sid))
+  (context/context-answer (st) sid args
+                          :system (context/compose-system s) :tools (turn/tool-specs s)
+                          :running (turn/running-turn sid)
+                          :about (when (t "model") (string (t "provider") "/" (t "model")
+                                                           (if (t "effort") (string " · " (t "effort")) "")))))
+
 (route "/api/gateway/slash"
        (fn [req]
          (case (method req)
@@ -491,6 +509,10 @@
                     (def i (string/find " " text))
                     (def name (if i (string/slice text 0 i) text))
                     (def args (if i (util/trim (string/slice text (inc i))) ""))
+                    # /context is the organism's own (upstream's headless arm): its
+                    # estimate and the window read this store, which a shell holds not.
+                    (when (and (= name "context") (not (get-in cells/state [:commands name])))
+                      (break (context-slash-answer (body "session_id") args)))
                     (unless (get-in cells/state [:commands name])
                       (refuse 400 "unknown_command" (string "no command /" name)))
                     (def [ok v] (try [true (cells/run-command name args (body "session_id"))] ([e] [false e])))

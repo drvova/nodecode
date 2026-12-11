@@ -42,6 +42,7 @@
 (import ../shell)
 (import ./transcript/ingest :as ig)
 (import ./transcript/layout :as lay)
+(import ./execs :as tui-execs)
 
 (def seg lay/seg)
 
@@ -393,6 +394,8 @@
     "session_stream_event" (when-let [ev (get-in p ["frame" "event"])] (fold-event model ev))
     "item_delta" (fold-delta model (or (p "delta") {}) (p "turn_id"))
     "session_titled" (put model :session-title (p "title"))
+    # A running eval's output and end: the band's window and /execs.
+    "session_background_process_updated" (tui-execs/fold-process (model :state) p)
     "gateway_turn_command_result"
     (let [r (or (p "result") {})]
       (cond (= "rejected" (r "status"))

@@ -908,3 +908,182 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
     (export-context-file (organism/store) sid)))
 
 (evolve/expose 'context context (get (dyn 'context) :doc))
+
+# ------------------------------------------------------------ /context
+#
+# Port of src/tui/commands/context-view.lisp's breakdown and headless arm:
+# the window split into its parts -- the standing prompt, the tools, the
+# history -- each estimated from what the next request would carry and
+# scaled to the newest round's measured prompt when one stands (a round
+# measured before the newest eviction counts turns the window no longer
+# holds, so the estimate stands in until the next round reports).
+# Narrowed: this organism's prompt has no skills-and-memories index part
+# and no [[note]] part of its own (both are inside the standing prompt or
+# the history here), and the window is the configured one or the default
+# -- it learns none from provider refusals.
+
+(def eviction-trigger-ratio
+  "The share of the window past which a round evicts (turn.janet's budget)."
+  0.8)
+
+(def context-parts
+  "The parts /context splits the window into, as [key label tone]."
+  [[:prompt "standing prompt" "context-prompt"] [:tools "tools" "context-tools"] [:history "history" "thought"]])
+
+(defn- turn-units
+  "SID's retained turns, in the order they end, each @{:turn-id :number
+  :tokens :prompt :terminal}: the units an eviction takes, oldest first."
+  [st sid running]
+  (def events (store/session-events st sid))
+  (def evicted (evicted-turns events))
+  (def [visible _] (checkpoint/visible-turn-set st sid))
+  (def order (turn-order events))
+  (def sizes @{})
+  (def prompts @{})
+  (def ended @{})
+  (each e events
+    (when-let [t (e "turn_id")]
+      (when (visible t)
+        (put sizes t (+ (or (sizes t) 0) (estimate-tokens (e "payload"))))
+        (case (e "type")
+          "turn.started" (unless (prompts t) (put prompts t (let [i (get-in e ["payload" "input"])] (if (string? i) i ""))))
+          "turn.completed" (put ended t true)
+          "turn.failed" (put ended t true)
+          "turn.cancelled" (put ended t true)))))
+  (seq [[i t] :pairs order :when (and (visible t) (not (evicted t)))]
+    @{:turn-id t :number (inc i) :tokens (or (sizes t) 0) :prompt (or (prompts t) "")
+      :terminal (and (ended t) (not= t running))}))
+
+(defn- usage-occupancy [p]
+  (+ (or (p "input-tokens") 0) (or (p "cached-input-tokens") 0) (or (p "cache-write-tokens") 0)))
+
+(defn context-rounds
+  "SID's provider rounds, oldest first, each [tokens evicted-before]: the
+  prompt the round placed in the window and whether an eviction moved the
+  floor since the round before.  The second value: an eviction no round
+  has followed yet."
+  [st sid]
+  (def rounds @[])
+  (var pending false)
+  (each e (store/session-events st sid)
+    (case (e "type")
+      "context.evicted" (set pending true)
+      "turn.usage" (let [p (e "payload")]
+                     (unless (p "voided")
+                       (def tokens (usage-occupancy p))
+                       (when (pos? tokens) (array/push rounds [tokens pending]) (set pending false))))))
+  [rounds pending])
+
+(defn context-breakdown
+  "SID's window split into CONTEXT-PARTS: @{:total :estimated :parts
+  :units}, SYSTEM the standing prompt and TOOLS the specs the next request
+  carries, RUNNING the turn in flight.  nil when there is nothing to
+  estimate."
+  [st sid system tools &opt running]
+  (def units (turn-units st sid running))
+  (def standing (estimate-tokens (or system "")))
+  (def tool-sizes (seq [t :in (or tools [])] [(or (t "name") "tool") (estimate-tokens t)]))
+  (def tools-total (sum (map |($ 1) tool-sizes)))
+  (def history (sum (map |($ :tokens) units)))
+  (def estimate (+ standing tools-total history))
+  (when (pos? estimate)
+    (def events (store/session-events st sid))
+    (def newest (last (filter |(and (= "turn.usage" ($ "type")) (not (get-in $ ["payload" "voided"]))
+                                 (pos? (usage-occupancy ($ "payload")))) events)))
+    (def evicted-after (and newest (find |(and (= "context.evicted" ($ "type")) (> ($ "seq") (newest "seq"))) events)))
+    (def measured (and newest (not evicted-after) (usage-occupancy (newest "payload"))))
+    (def total (if measured measured estimate))
+    (def factor (/ total estimate))
+    (defn scaled [n] (math/round (* factor n)))
+    (def scaled-units (seq [u :in units] (merge u {:tokens (scaled (u :tokens))})))
+    (def prompt-s (scaled standing))
+    (def tools-s (scaled tools-total))
+    @{:total total :estimated (not measured) :units scaled-units
+      :parts @[@{:key :prompt :tokens prompt-s :items @[["standing prompt" prompt-s]]}
+               @{:key :tools :tokens tools-s :items (seq [[n k] :in tool-sizes] [n (scaled k)])}
+               @{:key :history :tokens (max 0 (- total prompt-s tools-s))
+                 :items (seq [u :in scaled-units] [(u :prompt) (u :tokens)])}]}))
+
+(defn context-window-view
+  "[window grade]: the window the next request is held to and where it
+  came from -- configured (context.window) or the default."
+  []
+  [(window) (if (config/get-in ["context" "window"]) "configured" "default")])
+
+(defn- tokens-text [v]
+  (def v (or v 0))
+  (defn tenths-of [unit suffix]
+    (def tenths (math/floor (/ (+ (* v 10) (math/floor (/ unit 2))) unit)))
+    (string (math/floor (/ tenths 10)) (if (pos? (% tenths 10)) (string "." (% tenths 10)) "") suffix))
+  (cond (< v 1000) (string/format "%d" v) (< v 999950) (tenths-of 1000 "k") (tenths-of 1000000 "M")))
+
+(defn- percent-text [n whole]
+  (if (and whole (pos? whole)) (string/format "%.1f%%" (* 100 (/ n whole))) "?"))
+
+(defn context-summary
+  "The line under /context's title => [text tone]: what it runs on, where
+  the window came from and where eviction starts -- or, in the danger
+  tone, that the next request evicts."
+  [about grade window total]
+  (def trigger (math/round (* 100 eviction-trigger-ratio)))
+  (if (>= total (* window eviction-trigger-ratio))
+    [(string "past the " trigger "% line: the next request evicts the oldest turns") :danger]
+    [(string (if about (string about " · ") "") grade " window · evicts at " trigger "% ("
+             (tokens-text (math/floor (* window eviction-trigger-ratio))) ")") :muted]))
+
+(defn context-answer
+  "/context's answer for SID => @{\"text\" ... \"context\" ...}: the
+  occupancy readout, and the breakdown a shell draws its picker from.
+  ARGS opens a part (prompt, tools, history) or `time', each round's
+  prompt from the log.  ABOUT names the target."
+  [st sid args &named system tools running about]
+  (def asked (string/ascii-lower (string/trim (or args ""))))
+  (def part (find |(= asked (string ($ 0))) context-parts))
+  (def [window grade] (context-window-view))
+  (def b (context-breakdown st sid system tools running))
+  (def [rounds trailing] (context-rounds st sid))
+  (def evictions (+ (count |($ 1) rounds) (if trailing 1 0)))
+  (cond
+    (not (or part (empty? asked) (= asked "time")))
+    @{"text" "context: no part by that name; /context alone shows them all"}
+    (= asked "time")
+    @{"text" (if (empty? rounds) "no provider round in the log yet"
+               (string (length rounds) " round" (if (= 1 (length rounds)) "" "s")
+                       " · peak " (tokens-text (max ;(map first rounds)))
+                       " · now " (tokens-text (if b (b :total) ((last rounds) 0)))
+                       " · " evictions " eviction" (if (= 1 evictions) "" "s")))}
+    (nil? b) @{"text" "nothing in the window yet"}
+    (let [parts-json (seq [p :in (b :parts)]
+                       @{"key" (string (p :key)) "label" ((find |(= (p :key) ($ 0)) context-parts) 1)
+                         "tone" ((find |(= (p :key) ($ 0)) context-parts) 2)
+                         "tokens" (p :tokens)
+                         "items" (seq [[t n] :in (p :items)] @{"text" t "tokens" n})})
+          units-json (seq [u :in (b :units)]
+                       @{"turn_id" (u :turn-id) "number" (u :number) "tokens" (u :tokens)
+                         "prompt" (u :prompt) "terminal" (truthy? (u :terminal))})
+          [summary tone] (context-summary about grade window (b :total))
+          mark (if (b :estimated) "~" "")
+          data @{"total" (b :total) "estimated" (b :estimated) "window" window "grade" grade
+                 "trigger_ratio" eviction-trigger-ratio "summary" summary "summary_tone" (string tone)
+                 "rounds" (length rounds) "evictions" evictions
+                 "parts" parts-json "units" units-json}]
+      (if part
+        (let [p (find |(= (string (part 0)) ($ "key")) parts-json)]
+          @{"text" (string/join [(string (part 1) " · " (tokens-text (p "tokens")) "  " (percent-text (p "tokens") window))
+                                 ;(seq [it :in (p "items")]
+                                    (string "  " (or (util/first-line (it "text")) "(empty)") "  " (tokens-text (it "tokens"))))]
+                                "\n")
+            "context" data "part" (p "key")})
+        (let [history (find |(= "history" ($ "key")) parts-json)
+              units (b :units)
+              cap (let [i (find-index |($ :terminal) (reverse units))] (if i (- (length units) i) 0))
+              evictable (max 0 (min (dec (length units)) cap))]
+          @{"text" (string "context" (if about (string " · " about) "") " · " sid "\n"
+                           "occupancy: " mark (tokens-text (b :total)) " / " (tokens-text window)
+                           " (" (percent-text (b :total) window) ") · free " (tokens-text (max 0 (- window (b :total))))
+                           " (" grade ")" (if (b :estimated) " · no provider round yet, estimated from the record" "") "\n"
+                           "parts: " (tokens-text (+ ((get (b :parts) 0) :tokens) ((get (b :parts) 1) :tokens))) " standing (prompt "
+                           (tokens-text ((get (b :parts) 0) :tokens)) " · tools " (tokens-text ((get (b :parts) 1) :tokens)) ") · "
+                           (tokens-text (history "tokens")) " history (" (length units) " turn" (if (= 1 (length units)) "" "s")
+                           " kept) · evictable: " (if (pos? evictable) (string evictable " turns") "none"))
+            "context" data})))))

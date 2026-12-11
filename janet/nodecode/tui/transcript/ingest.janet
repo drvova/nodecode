@@ -363,9 +363,14 @@
   # keeps the call's answer on the row and says how the eval ended.
   (def shell (and (dictionary? metadata) (metadata "background_shell")))
   (def exited (and (dictionary? shell) (= "exited" (shell "status"))))
-  (unless exited
-    (put row :text (if (bytes? result) (string result) (if (nil? result) "" (json/encode result))))
-    (put row :text-rev (inc (row :text-rev))))
+  (cond
+    (not exited)
+    (do (put row :text (if (bytes? result) (string result) (if (nil? result) "" (json/encode result))))
+      (put row :text-rev (inc (row :text-rev))))
+    # Its last lines close the card, live or replayed alike.
+    (bytes? (shell "tail"))
+    (do (put row :text (string (shell "tail")))
+      (put row :text-rev (inc (row :text-rev)))))
   (def error-p (or error-p (and exited (= 1 (shell "exit_code")))))
   (put row :tool-status (cond (and (dictionary? metadata) (dictionary? (metadata "stopped"))) "stopped"
                               (and exited (dictionary? (shell "stopped"))) "stopped"

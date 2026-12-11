@@ -21,6 +21,9 @@ behaves differently or is not ported.
 | `engine/loop-guard.lisp` | `loop-guard.janet` | Same three loop shapes and thresholds, `providers.<id>.loop_guard` |
 | `engine/cache-warming.lisp` | `cache-warming.janet` | Same policy and `cache_warming.mode`; prices from the models.dev disk cache (`catalog.janet`) |
 | `engine/exec.lisp`, `engine/shell.lisp` | `exec.janet` | The `eval` tool, `sh`, `edit`, `write-file`, `look`, background evals |
+| `gateway/gateway.lisp` (the background-exec seam), `session/lifecycle.lisp` `record-background-shell-exit` | `execs.janet` | An eval's live `session_background_process_updated` frames, the subscribe snapshot, the backgrounding handoff and the durable exit fact |
+| `engine/provider.lisp` (the auxiliary target, the deciders, effort routing) | `side.janet` | The auxiliary model (`general.auxiliary_model`), side calls (`side_call.usage`), the decider seat (`general.decider_model`), its `/v1/systemone` ask, and effort auto (the decider picks each turn's rung over the one ladder this port has; a failure falls back to the default and stands as the `effort-auto` notice) |
+| `organism/profile.lisp` (the roster and verbs) | `profiles.janet` | `nodecode profile` and `/profile`'s list, use, create, delete |
 | `engine/image/` (`image-fit.lisp`, `gif.lisp`, `webp.lisp`), the PNG and JPEG codecs upstream takes from chipz, salza2 and cl-jpeg | `image/fit.janet`, `image/zlib.janet`, `image/jpeg.janet`, `image/gif.janet`, `image/webp.janet`, `image/media.janet` | `look` fits an image to provider limits as upstream does. Inflate and deflate are Janet (deflate writes fixed Huffman, as salza2 does). JPEG is also decoded in Janet (baseline and progressive, libjpeg-exact), where upstream sends JPEGs it must shrink through a transcoder |
 | `term/image.lisp`, `term/raster.lisp`, the probe and choice in `tui/view.lisp`, `tui/frame.lisp` | `image/term.janet` | Kitty graphics, sixel, half blocks, sextants and octants; the line-mode shell draws a `look`'s image at the cursor |
 | `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
@@ -131,6 +134,15 @@ redefinition by the agent reaches shipped callers at once.
   `turn.provider_retry` carries upstream's keys (`attempt`, `scope`,
   `stream-attempt`, `request-retries-used`, `status`, `delay-seconds`,
   `detail`, `provider`, `model`).
+- A round cut by the context edge (a length finish with no output cap sent,
+  or one the stream stopped short of) is voided as upstream's: a
+  `turn.attempt_voided` (detail "context-edge length cut", disposition
+  "rerun"), its `turn.usage` voided with finish reason "length", one turn
+  evicted (`context.evicted` reason "provider_rejected"), and the round
+  streamed again; with nothing evictable the round records as it came.
+- The failover chain is climbed only on a failure whose trigger is on
+  (`failover.on`: rate_limit, outage, slow_start, broken_answer, refusal;
+  all by default); `POST /api/gateway/failover/test` asks each backup once.
 - Cache warming (`cache-warming.janet`) arms one warmer per session after
   each round that placed cache breakpoints; a timer fiber repeats the
   request with `max_tokens` 1 at nine tenths of the entry's lifetime when
@@ -209,9 +221,11 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   slash commands come from the gateway's `list_models` and
   `list_commands`, a session's target from `get_state`. A question the
   organism asks (the guard's ask, `questions.janet`) goes out as
-  `session/request_permission`, as upstream's does. A model or effort the client
-  picks rides every `start_turn` it sends, since sessions have no route
-  that re-pins their model. A prompt whose turn the organism no longer
+  `session/request_permission`, as upstream's does. A model or effort the
+  client picks for a session that has begun re-pins it over the session's
+  model and effort routes (`/api/gateway/sessions/ID/model`, `.../effort`),
+  as upstream's does; one picked before its first prompt rides that
+  `start_turn`. A prompt whose turn the organism no longer
   holds (a queued turn cancelled, or a turn lost when the organism died)
   is answered at once, since the Janet organism does not resume turns on
   boot. `session/list` has no `updatedAt`: the store keeps no update time,
@@ -236,10 +250,20 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     `ReadDirectoryChangesW` feed that lets an unmoved workspace skip its
     walk. Off Windows upstream has none either and every capture walks; the
     port walks everywhere (it would need Win32 overlapped I/O, i.e. C).
+  - A detached background eval's window closes at its exit as upstream's
+    shell's does (`checkpoint/close-detached-window`): the exit fact
+    carries the cumulative `workspace_diff` from the call's yield-time
+    baseline and the completion tree is recorded as the call's capture.
   - Not ported: the batched one-process diff of the files route (each tree
-    is diffed by its own git call, same answer), the repack lane, and the
-    closing of a detached background shell's window (Janet's background
-    evals carry no `background_shell` result metadata).
+    is diffed by its own git call, same answer) and the repack lane.
+- **Execs.** Upstream's backgrounded shell processes are this port's
+  background evals: an eval's id is the frame's `shell_session_id`, its
+  form text the `command`, and its exit codes upstream's (0 done, 1 failed,
+  130 stopped). The exit fact's tool name is `eval`, this port's tool,
+  where upstream's says `snippet`; it is kept out of the model's context
+  (the call was answered at the handoff, and the wake tells the model it
+  ended). No `shell_exit`: an eval's `(sh ...)` status is in its output,
+  not tracked apart.
 - **Heap images and warm start.** Ported as snapshots and warm images;
   see "Snapshots and warm images" below for how they differ.
 
@@ -625,12 +649,14 @@ How it differs:
   clear (new), sessions (agents), rename, tree (checkpoints), undo, redo,
   history, themes, settings, models, evict (compact), status, usage,
   account, privacy, login, logout, details, cells, generations, snapshot,
-  snapshots, gateway, setup, think (effort), exit (quit); the gateway's cell
-  commands join it from `/api/gateway/slash`. The dropdown, Tab, the
-  no-arguments gate and "unknown command /NAME" are upstream's. Left out of
-  the catalog, because the Janet organism has none of what they drive:
-  execs, fork, context, doctor, backup, profile, web, import and gc (`web`,
-  `import`, `doctor` and `profile` are verbs of `nodecode` itself).
+  snapshots, gateway, setup, think (effort), exit (quit), execs, fork,
+  context, doctor, backup, profile (profiles), web, import and gc
+  (`tui/home-commands.janet`); the gateway's cell commands join it from
+  `/api/gateway/slash`, which also answers `/context` itself. The
+  dropdown, Tab, the no-arguments gate and "unknown command /NAME" are
+  upstream's. `/backup` asks upstream's `/api/gateway/backups` route
+  (POST, then the job read until done); with no backup runtime there it
+  says the gateway's refusal.
   /add, /remove, /rollback, /resume, /answer, /channels and the line
   shell's other words run its handlers.
 - **Dialogs and sheets.** Every dialog waits on the organism off the loop
@@ -643,12 +669,25 @@ How it differs:
   - `/usage` and `/account` show the organism's text reports in tabs, and
     `/status` what the Janet organism reports (version, cells, tasks, the
     target, today's usage): there is no attention ranking or slab model.
-  - `/models` has Main and Backup tabs (the failover chain: Enter takes a
-    backup out, Add picks one that goes last, over `/api/gateway/failover`),
-    no Auxiliary or Decider tab and no models.dev fetch: the Janet organism
-    has no auxiliary or decider model setting and reads the config's model
-    lists; the Backup tab has no trigger rows or Test (this port's chain
-    is climbed on any failure the retry ladder outlasts).
+  - `/models` has upstream's four tabs: Main, Auxiliary (over
+    `/api/gateway/auxiliary-model`, Same as main giving it back), Decider
+    (`/api/gateway/decider-model`, None) and Backup (the chain, Add, Test
+    backups, and the triggers Enter switches, over
+    `/api/gateway/failover` and `/failover/test`); no models.dev fetch: the
+    Janet organism reads the config's model lists.
+  - `/context` lists the window's parts as rows marked in their tones, with
+    no grid picture, and has no skills-and-memories index or notes part
+    (this organism's prompt carries neither apart); the window is the
+    configured one or the default, never one learned from refusals.
+  - `/profile`'s roster offers what this port's profiles do (run it here,
+    boot it by default, a new profile, delete): no export, clone, pull,
+    archive or repository rows, which need a profile runtime this port
+    has not. `/import` reads the homes found here or a folder, not a
+    repository.
+  - `/gc` times the loop's spans (each update and paint) and sees a
+    collection by a weak-keyed sentinel: Janet reports no collector run
+    time, nursery or heap, so those lines are absent; the resident size
+    comes from /proc.
   - `/settings` lists what the port reads (theme, transcript view, default
     model, reasoning effort, providers, Telegram, Slack, account) and hands
     each to its dialog: the Janet organism declares no config schema for
@@ -690,9 +729,6 @@ Not ported, with the reason:
 - Pointer marks in the composer, the composer lanes and cell sigils: they
   need the cells to declare lanes and sigils, which the Janet cell clauses
   do not have.
-- The background-process band: upstream's band lists backgrounded shell
-  commands (`execs`), which the Janet organism does not run; an eval left
-  running in the background wakes its session when it exits instead.
 - The TLS facts in the connection check. Janet has no binding for the peer
   certificate, so the check reports the host, the scheme and Cloudflare's
   headers.
@@ -851,7 +887,6 @@ than silently ignored.
 |---|---|---|
 | Hot upgrade (`upgrade.lisp`), restart-when-idle | `organism/upgrade.lisp`, `update.lisp` | A Janet release is a whole executable: `update` links it for the next launch |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
-| The working-context file (`(context)` exporting `context.txt`, its edit taken at the next request, `context.receipt.txt`) | `engine/working-context.lisp` | This port edits by seq only: `(context :drop :keep :note)` writes the `context.edited` fact at once (the next request reads it), so there is no export to diff, no text or call-argument edit, no restore by header and no receipt file; a bare `(context)` is refused with the call to use |
 
 ## Native code
 

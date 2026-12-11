@@ -7,12 +7,9 @@
 #
 # Port of src/tui/slash.lisp's catalog half.  The entries carry upstream's
 # names, aliases, descriptions and help words; what each runs lives in
-# tui/commands.janet (`slash-handlers` there), the line shell's handlers
-# (shell/slash-command) answering what has no dialog.  Narrowed, said
-# here: the builtins whose backends the Janet organism does not have --
-# /execs, /fork, /context, /doctor, /backup, /profile, /web, /import and
-# /gc -- are not in the catalog (the CLI keeps `nodecode doctor`, `web`,
-# `import` and `profile`).
+# tui/commands.janet (`slash-handlers` there) and tui/home-commands.janet,
+# the line shell's handlers (shell/slash-command) answering what has no
+# dialog.
 
 (import ../registry)
 
@@ -31,9 +28,12 @@
     (entry "sessions" "Pick a session and switch to it" :aliases ["agents"] :keybind :sessions-dialog)
     (entry "rename" "Name this session, or show its name"
            :help-detail "The name /sessions and the web sidebar show: one line, at most 64 characters. It shows the name, asks for a new one, or gives back the name the first prompt makes. F2 on a row in /sessions renames that session")
+    (entry "execs" "Watch an exec's live output or how it ended, or interrupt it"
+           :help-detail "The band shows a pending exec in a five-line window; /execs opens the exec's retained output at panel height, live while it runs. Ctrl+X there interrupts it (the soft abort), Delete the same; Esc closes. The last execs that ended here stay listed with how each ended and its last lines. With more than one exec, a picker opens first, running ones on top, and Enter opens one")
     (entry "tree" "Browse the session tree: continue from a turn, or rewind" :aliases ["checkpoints"] :guarded true)
     (entry "undo" "Rewind the last turn" :guarded true)
     (entry "redo" "Return to the branch the last rewind left" :guarded true)
+    (entry "fork" "Fork a new session at the current head")
     (entry "history" "Pick a past prompt into the composer" :keybind :history-dialog :guarded true)
     (entry "themes" "List themes or switch the active theme")
     (entry "settings" "Browse and change settings" :guarded true
@@ -41,7 +41,9 @@
     (entry "models" "Show or change the main, auxiliary and decider models" :guarded true
            :help-detail "Opens on providers, each with its models; a provider not connected yet asks for its key first. Main is this session's model and the one new sessions start on; after choosing one, its reasoning effort view opens too")
     (entry "evict" "Drop the oldest turns from the provider context" :aliases ["compact"]
-           :help-detail "Force a context eviction on the active Gateway session: half, a quarter, three quarters or all of its retained history")
+           :help-detail "Force a context eviction on the active Gateway session: half, a quarter, three quarters or all of its retained history, or every retained turn through one picked from /context's history list")
+    (entry "context" "Show this session's context window and usage"
+           :help-detail "Occupancy (the newest provider round's prompt) over the effective window -- configured or the default -- split into its parts: the standing prompt, the tools and the history. A part opens to what it holds, history to its turns, where Enter evicts through one; over time charts each round's prompt from the log")
     (entry "status" "Nodecode right now: attention, runtime, services and today's usage" :guarded true
            :help-detail "A read-only overview of the serving organism: warnings first, version/profile/uptime, default model, active turns and today's API-equivalent usage across this store. Enter refreshes; Esc closes")
     (entry "usage" "What every session spent: today, this week, 30 days or all"
@@ -63,12 +65,24 @@
     (entry "snapshot" "Take a snapshot: this organism frozen whole, values and all" :guarded true)
     (entry "snapshots" "Your snapshots: switch between them, rename, delete" :guarded true
            :help-detail "The snapshots this machine keeps, newest first, and Fresh from files. Enter switches the organism to a row in place; F2 renames a snapshot; Delete removes one after a confirm")
+    (entry "doctor" "What this organism is missing, and what to do about it"
+           :help-detail "The model pin this shell will actually bind, every cell folder that failed and why; then it looks: the store read back whole, the build, git, config.jsonc -- each with the remedy where there is one")
+    (entry "backup" "Back this home up whole: sessions, config, keys, memory, skills, cells"
+           :help-detail "One archive under ~/.nodecode/backups/, readable by you alone: a copy of the store taken while it runs, config.jsonc, auth.json and secrets/, memory, skills, SOUL.md and the cell folders. It holds your keys; the web page's Settings pane lists, downloads and restores them")
+    (entry "profile" "Profiles: walk your homes and switch to one, or run a verb on them" :aliases ["profiles"]
+           :help-detail "A profile is a home of its own -- config, secrets, store, layer -- under ~/.nodecode/profiles/<name>/. /profile opens the roster: Enter relaunches this shell in the home you picked; Right on a home offers the rest -- run it here, boot it by default, delete it -- and the row under the homes makes another")
     (entry "gateway" "The gateway: this organism kept running in the background, and at login"
            :help-detail "Where it stands, and a chat channel -- Telegram, Slack -- set up step by step: the bot's token, the people it answers, a test message")
+    (entry "web" "Open this organism in a browser tab"
+           :help-detail "What `nodecode web' does: the page's link, opened where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")
     (entry "setup" "Set up the organism" :guarded true
            :help-detail "Connect a provider, pick a model and its reasoning effort")
+    (entry "import" "Bring another coding agent's home into this one: preview first, then apply"
+           :help-detail "Reads another harness's home -- providers, instructions, memory, skills, MCP servers, channels, cron, sessions -- and shows what would land before anything does. It asks where to read from first: every agent found here, or a folder; the preview then lands it as planned")
     (entry "think" "Open provider-native reasoning controls" :aliases ["effort"]
            :help-detail "The model's reasoning rungs: the one picked applies from the next turn, here and in every new session; Default picks the model's own")
+    (entry "gc" "Show collection cost and stall attribution"
+           :help-detail "The collection counters and the UI spans a collection stalled, or a fresh window to count them in")
     (entry "exit" "Exit the organism" :aliases ["quit"] :guarded true)])
 
 (var gateway-commands

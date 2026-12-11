@@ -1,8 +1,10 @@
 # commands.janet -- what a slash command does in the full-screen TUI: the
 # catalog's dispatch, the bare dialogs each command answers typed alone
 # (help, sessions, rename, tree, history, themes, details, think, evict,
-# status, usage, account, privacy, snapshots, gateway), the cell commands
-# the gateway serves, and the `?`, Ctrl+R and Ctrl+S chords.
+# status, usage, account, privacy, snapshots, gateway; /fork, /context,
+# /doctor, /backup, /profile, /web, /import, /gc and /execs are
+# tui/home-commands.janet's), the cell commands the gateway serves, and the
+# `?`, Ctrl+R and Ctrl+S chords.
 #
 # SPDX-License-Identifier: MIT
 #
@@ -50,6 +52,8 @@
 (import ./cells-sheet)
 (import ./cell-panels)
 (import ./settings-sheet)
+(import ./home-commands :as home)
+(import ./gc-report)
 
 (def seg lay/seg)
 (def row dialog/picker-row)
@@ -369,7 +373,8 @@
                     (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
                     (put d :rows (array (row :label "Default" :value :default :detail "the model's own")
                                         ;(seq [e :in (or (v "efforts") [])]
-                                           (row :label e :value e :badge (when (= e now) ["current" :success])))))
+                                           (row :label e :value e :badge (when (= e now) ["current" :success])
+                                                :detail (when (= e "auto") "the decider picks the rung per turn")))))
                     (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
                 (dialog/forget-visible-memo d))))
   nil)
@@ -382,11 +387,13 @@
     model "Evict context"
     [(row :label "Half" :value 50 :detail "the older half of the retained turns")
      (row :label "A quarter" :value 25) (row :label "Three quarters" :value 75)
-     (row :label "All" :value 100 :detail "every retained turn but the newest")]
+     (row :label "All" :value 100 :detail "every retained turn but the newest")
+     (row :label "Through a turn you pick" :value :through :detail "the retained turns, each with what evicting through it frees")]
     (fn [model percent]
+      (when (= percent :through) (home/open-context model "history") (break nil))
       (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"percent" percent}
                 (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                (show model (string "Evicted " (length (or (v "turns") [])) " turns from the context")))))
+                                (show model (string "Evicted " (v "evicted_turn_count") " turns from the context")))))
       nil))
   nil)
 
@@ -630,7 +637,35 @@
                               (show model "Usage: /details [developer|standard]" :error-p true))
                             [model nil])
                 "think" (bare "think" open-effort-dialog)
-                "evict" (bare "evict" open-evict-dialog)
+                "evict" (fn [model args]
+                          # `40', `40%' or `through TURN' (the line /context's history list runs).
+                          (def t (string/trim args))
+                          (def through (when (string/has-prefix? "through " t) (string/trim (string/slice t 8))))
+                          (def percent (unless through (scan-number (string/trimr t "%"))))
+                          (cond
+                            (empty? t) (open-evict-dialog model)
+                            (or (and through (not (empty? through))) (and (int? percent) (< 0 percent 101)))
+                            (home/api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/evict")
+                                      (if through {"through" through} {"percent" percent})
+                                      (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                                      (show model (string "Evicted " (v "evicted_turn_count") " turns from the context")))))
+                            (show model (home/unoffered "evict") :error-p true))
+                          [model nil])
+                "execs" (bare "execs" home/run-execs)
+                "fork" (bare "fork" home/fork-session)
+                "context" (fn [model args] (home/open-context model (string/trim args)) [model nil])
+                "doctor" (bare "doctor" home/run-doctor)
+                "backup" (bare "backup" home/run-backup)
+                "profile" (fn [model args] (if (empty? (string/trim args)) (home/open-profiles model)
+                                             (home/profile-command model (string/trim args))) [model nil])
+                "web" (bare "web" home/run-web)
+                "import" (fn [model args]
+                           (if (empty? (string/trim args)) (home/open-import model)
+                             (home/import-preview model (string/trim args) (string/trim args)))
+                           [model nil])
+                "gc" (fn [model args] (if (empty? (string/trim args)) (home/open-gc model)
+                                        (show model (gc-report/gc-text args) :title (string "/gc " args)))
+                       [model nil])
                 "privacy" (bare "privacy" open-privacy-dialog)
                 "status" (bare "status" open-status-dialog)
                 "usage" (fn [model args] (if (empty? args) (open-usage-dialog model) (fallback model (string "/usage " args))) [model nil])
@@ -654,6 +689,9 @@
                               (and (= "setup" (words 0)) (<= (length words) 2))
                               (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
                               (fallback model (string "/gateway " args))))})
+  (set home/api-call api-call)
+  (set home/admin-call admin-call)
+  (set home/switch-to switch-to)
   (set models/api-call api-call)
   (set setup/admin-call admin-call)
   (set account-login/api-call api-call)
