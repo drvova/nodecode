@@ -1,0 +1,806 @@
+# test-import.janet -- `nodecode import': the readers, the plan over a box of
+# fixture homes, dry and applied, and the command line.
+#
+# SPDX-License-Identifier: MIT
+#
+# Every test runs over a scratch BOX -- a $HOME of its own (worlds/*agent-home*)
+# carrying one or more foreign homes -- and a scratch organism home.  The
+# fixtures are written from each harness's documentation, as upstream's are;
+# every secret in them is the literal string FAKE-not-a-key-<something>.  A
+# pinned models.dev catalog keeps the network out; no foreign gateway runs
+# unless a test says so.
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/paths)
+(import /nodecode/config)
+(import /nodecode/store)
+(import /nodecode/layer)
+(import /nodecode/import/text)
+(import /nodecode/import/toml)
+(import /nodecode/import/yaml)
+(import /nodecode/import/worlds)
+(import /nodecode/import/catalog)
+(import /nodecode/import/shape)
+(import /nodecode/import/home)
+(import /nodecode/import/transcripts)
+(import /nodecode/import/takeover)
+(import /nodecode/import/plan)
+(import /nodecode/import/api)
+
+(def root (scratch-home "import"))
+
+(def fixture-key "FAKE-not-a-key-0123456789abcdef")
+(def fixture-key-2 "FAKE-not-a-key-fedcba9876543210")
+(def fixture-token "FAKE-not-a-token-123456-abcdefgh")
+(def fixture-refresh "FAKE-not-a-refresh-token-abcdefgh")
+(def fixture-t0 1782252303)
+
+(def catalog-text
+  ``{"anthropic": {"id": "anthropic", "env": ["ANTHROPIC_API_KEY"], "npm": "@ai-sdk/anthropic", "api": null,
+     "models": {"claude-opus-5": {"id": "claude-opus-5", "tool_call": true, "release_date": "2026-07-24"},
+                "claude-opus-5-5": {"id": "claude-opus-5-5", "tool_call": true, "release_date": "2026-09-22"},
+                "claude-sonnet-5": {"id": "claude-sonnet-5", "tool_call": true, "release_date": "2026-06-29"}}},
+   "openai": {"id": "openai", "env": ["OPENAI_API_KEY"], "npm": "@ai-sdk/openai", "api": null,
+              "models": {"gpt-5.5": {"id": "gpt-5.5"}, "gpt-5.6": {"id": "gpt-5.6"}}},
+   "openrouter": {"id": "openrouter", "env": ["OPENROUTER_API_KEY"], "npm": "@ai-sdk/openai-compatible",
+                  "api": "https://openrouter.ai/api/v1",
+                  "models": {"anthropic/claude-opus-5-5": {"id": "anthropic/claude-opus-5-5", "tool_call": true, "release_date": "2026-09-22"}}}}``)
+
+(defn write-file
+  "TEXT into ROOT/RELATIVE, directories made. Answers the path."
+  [dir relative text]
+  (def p (util/path-join dir relative))
+  (util/mkdirp (util/dirname p))
+  (spit p text)
+  p)
+
+(var case-n 0)
+(var running @[])
+
+(defn fresh
+  "A fresh box and organism home: [home box]."
+  []
+  (++ case-n)
+  (def home (util/path-join root (string "home-" case-n)))
+  (def box (util/path-join root (string "box-" case-n)))
+  (util/mkdirp home)
+  (util/mkdirp box)
+  (paths/set-home! home)
+  (config/invalidate)
+  (set worlds/*agent-home* box)
+  # profiles land under the account home: the box, never the real one
+  (os/setenv "HOME" box)
+  (set running @[])
+  (os/setenv "NODECODE_MODELS_CATALOG" (write-file root "models.dev.json" catalog-text))
+  [home box])
+
+(set takeover/*running-probe* (fn [units] running))
+
+# --- the fixtures -------------------------------------------------------------------
+
+(defn sqlite-db
+  "A SQLite database at PATH from SQL statements, through python3."
+  [path statements]
+  (def script "import sqlite3,sys,json\nc=sqlite3.connect(sys.argv[1])\nfor s,a in json.load(sys.stdin): c.execute(s,a)\nc.commit()\n")
+  (def p (os/spawn ["python3" "-I" "-c" script path] :p {:in :pipe}))
+  (:write (p :in) (json/encode statements))
+  (:close (p :in))
+  (os/proc-wait p))
+
+(defn make-hermes [box]
+  (def r (util/path-join box ".hermes"))
+  (write-file r "config.yaml" (string ``model:
+  default: gpt-5.5
+  provider: custom:subrouter-1
+providers: {}
+toolsets:
+- hermes-cli
+telegram:
+  reactions: true
+discord:
+  require_mention: true
+  reactions: false
+custom_providers:
+- name: subrouter-1
+  base_url: https://ai.example.test/v1
+  api_key: `` fixture-key "\n" ``  api_mode: chat_completions
+  models:
+    gpt-5.5:
+      name: gpt-5.5
+mcp_servers:
+  github:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-github"]
+    env:
+      GITHUB_PERSONAL_ACCESS_TOKEN: FAKE-not-a-token-github
+      LOG_LEVEL: info
+    cwd: /tmp
+  docs:
+    url: https://docs.example.test/mcp
+    headers:
+      Authorization: Bearer FAKE-not-a-token-docs
+      X-Client: hermes
+``))
+  (write-file r ".env" (string "# keys\nOPENROUTER_API_KEY=" fixture-key-2 "\nTELEGRAM_BOT_TOKEN=" fixture-token
+                               "\nTELEGRAM_ALLOWED_USERS=8071918233,@someone\nTELEGRAM_HOME_CHANNEL=-100123:77\nexport DISCORD_BOT_TOKEN=\""
+                               fixture-token "\"\nDISCORD_ALLOWED_USERS=42\n"))
+  (write-file r "SOUL.md" "Speak plainly. Never flatter.")
+  (write-file r "memories/MEMORY.md" "Holographic is the memory provider; built-in memory remains active.\n§\nThe repo builds with `just build`; tests take a minute.\n")
+  (write-file r "memories/USER.md" "Prefers short answers.\n")
+  (write-file r "skills/productivity/notes/SKILL.md" "---\nname: notes\ndescription: Keeps notes.\n---\n\n# Notes\n")
+  (write-file r "skills/productivity/notes/scripts/run.py" "print('hi')")
+  (write-file r "skills/.archive/old/SKILL.md" "---\nname: old\n---\n")
+  (write-file r "profiles/coder/config.yaml" "model:\n  default: gpt-5.5\n")
+  (write-file r "profiles/.deleted/gone/config.yaml" "model: {}\n")
+  (write-file r "cron/jobs.json"
+              ``{"jobs": [
+ {"id": "morning", "name": "morning", "prompt": "Summarize overnight mail", "schedule": {"kind": "cron", "expr": "0 9 * * 1-5"}, "enabled": true, "model": "gpt-5.5"},
+ {"id": "tick", "name": "tick", "prompt": "Check the queue", "schedule": {"kind": "interval", "minutes": 30}, "enabled": false},
+ {"id": "script-only", "name": "script-only", "script": "echo hi", "schedule": {"kind": "cron", "expr": "* * * * *"}}
+]}``)
+  (def statements
+    @[["create table sessions (id text primary key, source text not null, title text, model text, started_at real not null, ended_at real, cwd text)" []]
+      ["create table messages (id integer primary key autoincrement, session_id text not null, role text not null, content text, tool_calls text, timestamp real not null)" []]])
+  (defn session [id src title model started & messages]
+    (array/push statements ["insert into sessions (id, source, title, model, started_at, cwd) values (?, ?, ?, ?, ?, ?)"
+                            [id src title model (+ fixture-t0 started 0.0) "/home/op/project"]])
+    (each [role content at tool-calls] messages
+      (array/push statements ["insert into messages (session_id, role, content, tool_calls, timestamp) values (?, ?, ?, ?, ?)"
+                              [id role content tool-calls (+ fixture-t0 at)]])))
+  (session "20260623_150503_55c2a9" "cli" "Casual Greeting" "gpt-5.5" 0
+           ["user" "[Note: model was just switched from  to gpt-5.5 via /model]" 0.5]
+           ["user" "yo" 1] ["assistant" "Hey! What's up?" 3]
+           ["user" "what memory options" 7] ["assistant" :null 8 "[{\"id\": \"c1\"}]"]
+           ["tool" "{\"success\": true}" 9] ["assistant" "You have two options." 12])
+  (session "20260623_151443_bacfba" "cli" :null "gpt-5.5" 600 ["user" "hello?" 601])
+  (session "20260623_151650_574118" "telegram" "One and the other" "claude-opus-5" 700
+           ["user" "a" 701] ["assistant" "b" 702])
+  (sqlite-db (util/path-join r "state.db") statements)
+  r)
+
+(defn make-openclaw [box &named token discord]
+  (def r (util/path-join box ".openclaw"))
+  (def channels @{"telegram" @{"enabled" true "botToken" (or token fixture-token) "dmPolicy" "allowlist"
+                               "allowFrom" ["tg:9001"]}})
+  (when discord
+    (put channels "discord" @{"enabled" true "token" discord "dmPolicy" "allowlist" "allowFrom" ["discord:9002"]}))
+  (write-file r "openclaw.json"
+              (json/encode
+                {"agents" {"main" {"model" "anthropic/claude-opus-5"
+                                   "auth" {"profiles" {"anthropic:default" {"type" "api" "key" fixture-key}
+                                                       "anthropic:max" {"type" "oauth" "refresh" fixture-refresh}}}}}
+                 "providers" {"acmerouter" {"baseUrl" "https://router.example.test/v1" "apiKey" fixture-key-2
+                                            "npm" "@ai-sdk/openai-compatible"}}
+                 "channels" channels
+                 "mcpServers" {"weather" {"command" "uvx" "args" ["weather-mcp"]}}}))
+  (write-file r "workspace/AGENTS.md" "# House rules\n\nAnswer in one paragraph.\n")
+  (write-file r "workspace/SOUL.md" "Dry, exact, no filler.\n")
+  (write-file r "workspace/IDENTITY.md" "You are the operator's second pair of hands.\n")
+  (write-file r "workspace/memory/2026-09-01.md" "The staging box reboots on Sundays.\n")
+  (write-file r "workspace/skills/weather-brief/SKILL.md" "---\nname: weather-brief\ndescription: A morning weather line.\n---\n\n# Weather brief\n")
+  r)
+
+(defn make-qwen [box &opt key-name]
+  (def key-name (or key-name "DASHSCOPE_API_KEY"))
+  (def r (util/path-join box ".qwen"))
+  (write-file r "settings.json"
+              (string ``{
+  "modelProviders": {"openai": [
+    {"id": "qwen3-coder-plus", "name": "Qwen", "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1", "envKey": "`` key-name ``"},
+    {"id": "llama3", "name": "Local", "baseUrl": "http://localhost:11434/v1", "envKey": "OLLAMA_KEY"}]},
+  "env": {"`` key-name ``": "`` fixture-key ``", "OLLAMA_KEY": "ollama-local-1"},
+  "security": {"auth": {"selectedType": "openai"}},
+  "model": {"name": "qwen3-coder-plus"}
+}
+``))
+  r)
+
+(defn make-commandcode [box]
+  (def r (util/path-join box ".commandcode"))
+  (write-file r "auth.json" (string "{\"commandcode\": {\"type\": \"api\", \"key\": \"" fixture-key "\"}}\n"))
+  r)
+
+(defn make-windsurf [box]
+  (def r (util/path-join box ".codeium/windsurf"))
+  (write-file r "memories/global_rules.md" "Always run the linter before committing.\n")
+  (write-file r "memories/2026-08-30-deploys.md" "Deploys go out at 16:00 UTC.\n")
+  r)
+
+(defn make-codex [box]
+  (def r (util/path-join box ".codex"))
+  (write-file r "config.toml"
+              "model = \"gpt-5.6\"\nmodel_provider = \"acmeprivate\"\n\n[model_providers.acmeprivate]\nname = \"Acme Private\"\nbase_url = \"https://private.example.test/v1\"\nenv_key = \"ACMEPRIVATE_API_KEY\"\nwire_api = \"chat\"\n\n[mcp_servers.docs]\ncommand = \"uvx\"\nargs = [\"docs-mcp\"]\n")
+  (write-file r "auth.json" (string "{\"ACMEPRIVATE_API_KEY\": \"" fixture-key "\", \"auth_mode\": \"apikey\"}\n"))
+  (write-file r "AGENTS.md" "# Codex rules\n\nSmall diffs.\n")
+  r)
+
+# --- reading a plan back --------------------------------------------------------------
+
+(defn hermes-plan [&named overwrite only without]
+  (plan/make-plan (api/settings) :src "hermes" :overwrite overwrite :only only :without without))
+
+(defn items [p kind] (filter |(= kind ($ :kind)) (p :items)))
+(defn statuses [p kind] (map |($ :status) (items p kind)))
+(defn sorted [xs] (sort (array ;xs)))
+(defn item [p kind needle]
+  (find |(or (string/find needle (or ($ :destination) "")) (string/find needle (or ($ :source) ""))) (items p kind)))
+(defn reason [p kind needle] (or (get (item p kind needle) :reason) ""))
+(defn has? [hay needle] (truthy? (string/find needle (string hay))))
+
+(defn home-facts [src]
+  (def h (home/open-home src (api/settings)))
+  (home/read-homes [h] :sessions false :read-text true :tally true :budget 200)
+  (h :facts))
+
+(defn fact-ids [facts kind]
+  (sorted (map |($ :id) (filter |(= kind ($ :kind)) facts))))
+
+(defn cfg [& path] (config/invalidate) (config/get-in path))
+(defn auth-key [id] (get-in (config/auth) ["api_keys" id "key"]))
+
+# --- the readers ------------------------------------------------------------------------
+
+(deftest "toml: a codex config reads into the JSON shape"
+  (def c (toml/read-toml "model = \"gpt-5.6\"\n[model_providers.acme]\nname = \"Acme\"\nbase_url = \"https://a.test/v1\"\n\n[[profiles]]\nname = \"one\"\n[[profiles]]\nname = \"two\"\n"))
+  (check (= "gpt-5.6" (c "model")))
+  (check (= "https://a.test/v1" (get-in c ["model_providers" "acme" "base_url"])))
+  (check (= 2 (length (c "profiles"))) "an array of tables")
+  (check (= "two" (get-in c ["profiles" 1 "name"]))))
+
+(deftest "toml: every scalar form"
+  (def c (toml/read-toml "int = 42\nneg = -7\nunder = 1_000\nhex = 0xff\nflt = 3.5\nexp = 1e3\nyes = true\nno = false\nbasic = \"a\\tb\\u00e9\"\nlit = 'C:\\path'\nml = \"\"\"\nline one\nline two\"\"\"\narr = [1, 2,\n  3]\ninline = { a = 1, b = \"x\" }\ndotted.key = \"v\"\n\"quoted key\" = 1\n"))
+  (check (= 42 (c "int")))
+  (check (= -7 (c "neg")))
+  (check (= 1000 (c "under")))
+  (check (= 255 (c "hex")))
+  (check (= 3.5 (c "flt")))
+  (check (= 1000 (c "exp")))
+  (check (= true (c "yes")))
+  (check (= false (c "no")) "false is a value, not absent")
+  (check (= "a\tb\xc3\xa9" (c "basic")))
+  (check (= "C:\\path" (c "lit")))
+  (check (= "line one\nline two" (c "ml")))
+  (check (deep= @[1 2 3] (c "arr")))
+  (check (= "x" (get-in c ["inline" "b"])))
+  (check (= "v" (get-in c ["dotted" "key"])))
+  (check (= 1 (c "quoted key"))))
+
+(deftest "toml: a refusal names its line"
+  (check (= "line 2: a key with no =" (try (toml/read-toml "a = 1\nb\n") ([e] (text/error-text e)))))
+  (check (= "line 2: a is set twice" (try (toml/read-toml "a = 1\na = 2\n") ([e] (text/error-text e)))))
+  (check (deep= @{} (toml/read-toml ""))))
+
+(deftest "yaml: the block dialect"
+  (def [c refusals] (yaml/read-yaml "# top\nmodel:\n  default: gpt-5.5  # trailing\n  provider: \"custom:x\"\nlist:\n- a\n- b: 1\n  c: two\nflow: [1, \"x y\", true]\nmap: {a: 1, b: null}\nempty: {}\nn: ~\nblock: |\n  one\n  two\nfolded: >\n  one\n  two\nquoted: 'it''s'\n"))
+  (check (empty? refusals))
+  (check (= "gpt-5.5" (get-in c ["model" "default"])))
+  (check (= "custom:x" (get-in c ["model" "provider"])))
+  (check (= "a" (get-in c ["list" 0])))
+  (check (= "two" (get-in c ["list" 1 "c"])))
+  (check (deep= @[1 "x y" true] (c "flow")))
+  (check (= 1 (get-in c ["map" "a"])))
+  (check (= :null (c "n")))
+  (check (= "one\ntwo\n" (c "block")))
+  (check (= "one two\n" (c "folded")))
+  (check (= "it's" (c "quoted")))
+  (check (deep= [@{} @[]] (yaml/read-yaml ""))))
+
+(deftest "yaml: a section it cannot read costs that section alone"
+  (def [c refusals] (yaml/read-yaml "providers:\n  openai:\n    api_key: kept\ndisplay:\n  personalities:\n    a line that is no key and no item\nmodel:\n  default: gpt-5.5\n"))
+  (check (= "kept" (get-in c ["providers" "openai" "api_key"])) "the sections around it read")
+  (check (= "gpt-5.5" (get-in c ["model" "default"])))
+  (check (nil? (c "display")) "the broken one does not")
+  (check (deep= @["display"] (map first refusals)))
+  (check (has? (get-in refusals [0 1]) "no key") "and the refusal says why")
+  (check (has? (text/error-text (try (yaml/read-yaml "good: 1\nbad: *ref\nafter: 2") ([e] e))) "anchors")
+         "an alias costs the document"))
+
+(deftest "yaml: a wrapped plain scalar folds"
+  (def [c] (yaml/read-yaml "description: a long\n  line wrapped\n  twice\nnext: 1\n"))
+  (check (= "a long line wrapped twice" (c "description")))
+  (check (= 1 (c "next"))))
+
+(deftest "env file: names and values, the later line winning"
+  (def env (yaml/read-env-file "# keys\nOPENROUTER_API_KEY=or-1\nexport DISCORD_BOT_TOKEN=\"disc-1\"\nTELEGRAM_ALLOWED_USERS='1,2'\nEMPTY=\nBROKEN LINE\nOPENROUTER_API_KEY=or-2\n"))
+  (check (deep= [["DISCORD_BOT_TOKEN" "disc-1"] ["TELEGRAM_ALLOWED_USERS" "1,2"] ["EMPTY" ""] ["OPENROUTER_API_KEY" "or-2"]]
+                (tuple ;(map |(tuple ;$) env)))
+         (string/format "%j" env)))
+
+(deftest "the clock reads seconds as UTC"
+  (check (= "1970-01-01T00:00:00.000Z" (text/iso-time 0)))
+  (check (= "2026-06-23T22:05:07.000Z" (text/iso-time 1782252307)))
+  (check (= "2026-06-23T22:05:07.250Z" (text/iso-time 1782252307.25)))
+  (check (= "2026-06-23T22:05:07.000Z" (transcripts/iso-from-any "2026-06-23T22:05:07")))
+  (check (= "2026-06-23T22:05:07.000Z" (transcripts/iso-from-any 1782252307000)))
+  (check (nil? (transcripts/iso-from-any "soon"))))
+
+(deftest "worlds: the manifest is data, detection a stat over the box"
+  (fresh)
+  (check (every? (map |(and (string? ($ :name)) (indexed? ($ :roots)) (indexed? ($ :evidence))) worlds/agent-worlds)))
+  (check (empty? (worlds/detect)) "an empty box holds no world")
+  (make-codex worlds/*agent-home*)
+  (make-commandcode worlds/*agent-home*)
+  (def found (map |(get-in $ [:world :name]) (worlds/detect)))
+  (check (deep= @["codex" "commandcode"] (sorted found)))
+  (os/touch (util/path-join worlds/*agent-home* ".commandcode/auth.json") 100 100)
+  (write-file worlds/*agent-home* ".codex/history.jsonl" "{}\n")
+  (check (= "codex" (get-in (first (worlds/detect)) [:world :name])) "the most recently used first"))
+
+(deftest "a gateway is known by its command, not a word in it"
+  (def code (string "import os, sys, runpy; os.environ.pop('PYTHONHOME', None); "
+                    "sys.path.insert(0, '/home/op/.hermes/hermes-agent'); import hermes_bootstrap; "
+                    "runpy.run_module('hermes_cli.main', run_name='__main__', alter_sys=True)"))
+  (def store-argv ["/home/op/.hermes/store/bin/python3" "-I" "-c" code "gateway" "run" "--replace"])
+  (def chat ["/home/op/.hermes/store/bin/python3" "-I" "-c" code "chat" "-q" "is the gateway up"])
+  (defn gateway? [argv unit &opt comm] (truthy? (takeover/gateway-command? argv (string unit "-gateway.service") comm)))
+  (each argv ["openclaw gateway --port 18789" "openclaw --profile work gateway run"
+              "node /usr/local/bin/openclaw gateway --port 18789"
+              "/usr/bin/node --max-old-space-size=4096 /usr/lib/node_modules/openclaw/dist/index.js gateway"
+              "openclaw-gateway"]
+    (check (gateway? argv "openclaw") argv))
+  (check (gateway? ["openclaw"] "openclaw" "openclaw-gatewa") "the title, as the kernel keeps 15 characters of it")
+  (each argv ["/home/op/.hermes/hermes-agent/venv/bin/python -m hermes_cli.main gateway run"
+              "python -X dev -m hermes_cli.main gateway run"
+              "python3 /home/op/.local/bin/hermes gateway run --replace"
+              "hermes -p work gateway" "python3 /opt/hermes-agent/gateway/run.py" "hermes-gateway"
+              store-argv (string/join store-argv " ")]
+    (check (gateway? argv "hermes") (string/format "%j" argv)))
+  (check (gateway? ["/usr/bin/python3" "-I" "-c" "exec(a_launcher_this_reader_does_not_know)" "gateway" "run"] "hermes" "hermes"))
+  (each argv ["journalctl --user -fu openclaw-gateway" "journalctl --user -fu hermes-gateway.service"
+              "tail -f /home/op/.openclaw/logs/gateway.log" "vim /home/op/.hermes/gateway.json"
+              "bash drive.sh openclaw gateway" "openclaw logs --follow" "openclaw gateway status"
+              "hermes chat -q restart the gateway please"
+              "/home/op/.hermes/hermes-agent/venv/bin/python -m hermes_cli.main chat"
+              chat (string/join chat " ")]
+    (check (not (some |(gateway? argv $ "hermes") ["openclaw" "hermes"])) (string/format "%j" argv))))
+
+(deftest "an MCP server's line masks what may be a secret"
+  (each [command args line]
+        [["npx" ["-y" "mcp-remote" "https://mcp.example/sse" "--header" "Authorization: Bearer sk-live-SECRET123"]
+          "npx -y mcp-remote and 3 more arguments (fetched from npm)"]
+         ["docker" ["run" "-i" "--rm" "-e" "GITHUB_PERSONAL_ACCESS_TOKEN=ghp_SECRET0123456789" "ghcr.io/github/github-mcp-server"]
+          "docker run and 5 more arguments (fetched from a container registry)"]
+         ["mcp-server-postgres" ["postgresql://admin:SECRETPW@db.internal/prod"] "mcp-server-postgres with 1 argument"]
+         ["uvx" ["--from" "git+https://bot:SECRETPW@git.example/mcp.git" "mcp-git"]
+          "uvx --from git+https://[set]@git.example/mcp.git and 1 more argument (fetched from PyPI)"]
+         ["uvx" ["--api-key" "SECRET-sk-proj-0123456789" "--token=SECRET" "pkg"]
+          "uvx --api-key [set] and 2 more arguments (fetched from PyPI)"]
+         ["uvx" ["--token=SECRET" "-y" "pkg" "sk-proj-SECRET0123456789"]
+          "uvx --token=[set] -y pkg and 1 more argument (fetched from PyPI)"]
+         ["cmd" ["/c" "npx" "-y" "@upstash/context7-mcp"] "cmd /c npx -y @upstash/context7-mcp (fetched from npm)"]]
+    (check (= line (plan/server-line @{"command" command "args" args})) line))
+  (check (= "https://[set]@mcp.example/sse?token=[set]"
+            (plan/server-line @{"url" "https://bot:SECRETPW@mcp.example/sse?token=SECRET"}))))
+
+(deftest "frontmatter: the block alone"
+  (each [txt fields body]
+        [["---\nname: a\n---\nbody\n\n" [["name" "a"]] "body"]
+         ["---\r\nname: a\r\n---\r\nx\r\ny\r\n" [["name" "a"]] "x\ny"]
+         ["---\nname: a\n---" [["name" "a"]] ""]
+         ["---\nmetadata:\n  type: user\n---\n\nhi" [["metadata.type" "user"]] "\nhi"]
+         ["---\nname: a\n" nil "---\nname: a\n"]
+         ["no block" nil "no block"]]
+    (def [got-fields got-body] (home/frontmatter txt))
+    (check (deep= (map |(tuple ;$) (or fields [])) (map |(tuple ;$) (or got-fields []))) (string/format "fields of %j: %j" txt got-fields))
+    (check (= body (string got-body)) (string/format "body of %j: %j" txt got-body)))
+  (check (= "hello world" (text/one-line-of "\n  \n-- \n  hello   world \nnext" 80)))
+  (check (= "" (text/one-line-of nil 80))))
+
+# --- the shape readers ------------------------------------------------------------------
+
+(import /nodecode/import/tally)
+
+(defn classify [txt &opt src]
+  (shape/classify-tree (json/decode txt) (or src "settings.json") "test"))
+
+(deftest "shape: a credential under any spelling and any depth"
+  (fresh)
+  (check (deep= @["anthropic" "openai"]
+                (fact-ids (classify (string "{\"agents\": {\"main\": {\"auth\": {\"profiles\": {\"anthropic:default\": {\"type\": \"api\", \"key\": \""
+                                            fixture-key "\"}, \"openai\": {\"apiKey\": \"" fixture-key-2 "\"}}}}}}")) :provider))))
+
+(deftest "shape: a grant is kept out and named"
+  (def facts (classify (string "{\"claudeAiOauth\": {\"accessToken\": \"" fixture-key "\", \"refreshToken\": \"" fixture-refresh "\", \"expiresAt\": 1}}")))
+  (check (empty? (fact-ids facts :provider)) "a grant is never a key")
+  (check (deep= @["claudeaioauth"] (fact-ids facts :oauth)) (string/format "%j" (fact-ids facts :oauth)))
+  (check (deep= @["anthropic"] (fact-ids (classify (string "{\"profiles\": {\"anthropic:max\": {\"type\": \"oauth\", \"refresh\": \"" fixture-refresh "\"}}}")) :oauth))
+         "an explicit type says so too"))
+
+(deftest "shape: a settings value that only looks like a key is no key"
+  (check (empty? (fact-ids (classify "{\"cachedUsageUtilization\": {\"utilization\": {\"seven_day_breakdown\": {\"rows\": [{\"key\": \"seven_day\", \"value\": 12}]}}}}") :provider)))
+  (check (empty? (fact-ids (classify (string "{\"settings\": {\"key\": \"" fixture-key "\"}}")) :provider)))
+  (check (deep= @["anthropic"] (fact-ids (classify (string "{\"anthropic\": {\"type\": \"api\", \"key\": \"" fixture-key "\"}}") "auth.json") :provider)))
+  (def perms (classify "{\"permissions\": {\"contents\": \"read\", \"id-token\": \"write\"}}"))
+  (check (empty? (fact-ids perms :oauth)) "`write' is not a token")
+  (check (empty? (fact-ids perms :provider))))
+
+(deftest "shape: an environment name map"
+  (check (deep= @["acmerouter"] (fact-ids (classify (string "{\"ACMEROUTER_API_KEY\": \"" fixture-key "\", \"auth_mode\": \"apikey\"}") "auth.json") :provider)))
+  (check (empty? (fact-ids (classify (string "{\"TELEGRAM_BOT_TOKEN\": \"" fixture-token "\"}") ".env") :provider))))
+
+(deftest "shape: an MCP map is strict about what a server is"
+  (check (deep= @["weather"] (fact-ids (classify "{\"mcpServers\": {\"weather\": {\"command\": \"uvx\", \"args\": [\"weather-mcp\"]}}}") :mcp)))
+  (def facts (classify "{\"mcp\": {\"docs\": {\"type\": \"local\", \"command\": [\"opencode\", \"x\", \"mcp\"], \"enabled\": true}}}"))
+  (check (deep= @["docs"] (fact-ids facts :mcp)) "a command written as a list is a command")
+  (def object (get-in (find |(= :mcp ($ :kind)) facts) [:value :object]))
+  (check (= "opencode" (get object "command")) "its head is the program")
+  (check (deep= @["x" "mcp"] (get object "args")) "and the rest are the arguments")
+  (check (empty? (fact-ids (classify "{\"validation_lanes\": {\"one\": {\"command\": \"just test\", \"owner\": \"me\"}, \"two\": {\"command\": \"just lint\", \"owner\": \"me\"}}}") :mcp)))
+  (check (empty? (fact-ids (classify "{\"connection\": {\"host\": \"db.example.test\", \"port\": 5432}}") :mcp))))
+
+(deftest "shape: a model pick however it is written"
+  (defn pick [txt]
+    (when-let [f (find |(= :model ($ :kind)) (classify txt))]
+      [(get-in f [:value :provider]) (get-in f [:value :model])]))
+  (check (= ["anthropic" "claude-opus-5"] (pick "{\"model\": \"anthropic/claude-opus-5\"}")))
+  (check (= ["acmeprivate" "gpt-5.6"] (pick "{\"model\": \"gpt-5.6\", \"model_provider\": \"acmeprivate\"}")))
+  (check (= ["subrouter-1" "gpt-5.5"] (pick "{\"model\": {\"default\": \"gpt-5.5\", \"provider\": \"custom:subrouter-1\"}}")))
+  (check (= [nil "gpt-5.5"] (pick "{\"defaultModel\": \"gpt-5.5\"}")))
+  (check (= ["openrouter" "anthropic/claude-sonnet-4.5"] (pick "{\"model\": {\"default\": \"anthropic/claude-sonnet-4.5\", \"provider\": \"openrouter\"}}")))
+  (check (= ["openrouter" "anthropic/claude-sonnet-4.5"] (pick "{\"model\": {\"default\": \"openrouter/anthropic/claude-sonnet-4.5\", \"provider\": \"openrouter\"}}")))
+  (check (= ["ollama" "llama3:8b"] (pick "{\"model\": \"llama3:8b\", \"model_provider\": \"ollama\"}"))))
+
+(deftest "shape: a cron job by its schedule and prompt"
+  (def facts (classify ``{"jobs": [
+  {"name": "morning", "prompt": "Summarize mail", "schedule": {"kind": "cron", "expr": "0 9 * * 1-5"}},
+  {"name": "tick", "prompt": "Check the queue", "schedule": {"kind": "interval", "minutes": 30}},
+  {"name": "script-only", "script": "echo hi", "schedule": {"kind": "cron", "expr": "* * * * *"}}]}``))
+  (defn job [id] (find |(and (= :cron ($ :kind)) (= id ($ :id))) facts))
+  (check (deep= @["morning" "script-only" "tick"] (fact-ids facts :cron)))
+  (check (nil? (get-in (job "script-only") [:value :prompt])))
+  (check (= "every 30m" (get-in (job "tick") [:value :schedule]))))
+
+(deftest "tally: a day of work, halved every fortnight"
+  (def now 1792000000)
+  (def day 86400)
+  (set tally/*now* now)
+  (def scores (tally/tally-scores [[now "p" "a" 400 "high"] [now "p" "b" 100 "low"]
+                                   [(- now (* 14 day)) "p" "b" 50 "xhigh"] [(- now day) "p" "a" 10 "xhigh"]
+                                   [now "p" "c" 0 nil] [(- now (* 91 day)) "p" "d" 1000 nil]]))
+  (set tally/*now* nil)
+  (check (deep= @["a" "b"] (map |($ :model) scores)))
+  (check (< (math/abs (- (+ 0.8 (math/pow 0.5 (/ 1 14))) ((first scores) :score))) 1e-9))
+  (check (< (math/abs (- 0.7 ((scores 1) :score))) 1e-9))
+  (check (= [2 150 "low"] [((scores 1) :days) ((scores 1) :tokens) ((scores 1) :effort)]))
+  (check (= "high" ((first scores) :effort))))
+
+# --- the plan over a box --------------------------------------------------------------
+
+(deftest "a dry plan names every piece and writes nothing"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (def p (hermes-plan))
+  (check (deep= @["auth.json api_keys.openrouter" "auth.json api_keys.subrouter-1" "general.default_model" "providers.subrouter-1"]
+                (sorted (map |($ :destination) (items p "providers")))))
+  (check (every? (map |(= "imported" $) (statuses p "providers"))))
+  (check (has? (reason p "providers" "general.default_model") "gpt-5.5 on subrouter-1"))
+  (check (deep= @["imported"] (statuses p "instructions")) "one persona")
+  (check (deep= @["imported" "imported" "imported"] (statuses p "memory")))
+  (check (deep= @["imported"] (statuses p "skills")) "one library")
+  (check (nil? (item p "skills" ".archive")) "a hidden folder is not walked")
+  (check (deep= @["imported"] (statuses p "profiles")))
+  (check (has? (reason p "profiles" "profiles/coder") "nodecode -p coder import hermes --source"))
+  (check (deep= @["imported" "imported" "skipped" "skipped"] (sorted (statuses p "mcp"))))
+  (check (has? (reason p "mcp" "github") "cwd dropped"))
+  (check (deep= @["imported" "imported"] (statuses p "channels")) "telegram and discord")
+  (check (has? (reason p "channels" "channels.telegram") "token in a 0600 file"))
+  (check (deep= @["skipped" "skipped" "skipped"] (statuses p "cron")) "a cron expression, a paused job, a script")
+  (check (= 2 (count |(= "imported" $) (statuses p "sessions"))))
+  (def report (plan/report-text p))
+  (check (has? report "dry run"))
+  (each secret [fixture-key fixture-key-2 fixture-token "FAKE-not-a-token-github" "FAKE-not-a-token-docs"]
+    (check (not (has? report secret)) "no key or token is ever printed"))
+  (check (not (util/exists? (util/path-join home "auth.json"))) "nothing written")
+  (check (not (util/exists? (util/path-join home "SOUL.md"))))
+  (check (not (util/exists? (util/path-join home "config.jsonc"))))
+  (check (not (util/exists? (util/path-join home "cells"))) "no knowledge cell either"))
+
+(deftest "applied, each piece lands where it belongs"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (def st (store/open (paths/store-path)))
+  (def p (plan/make-plan (api/settings st) :src "hermes" :without "cron"))
+  (plan/apply-plan p)
+  (plan/write-report p plan/report-text)
+  (check (zero? (count |(= "error" ($ :status)) (p :items)))
+         (string/join (map |(string ($ :kind) " " ($ :reason)) (filter |(= "error" ($ :status)) (p :items))) "; "))
+  (check (= "https://ai.example.test/v1" (cfg "providers" "subrouter-1" "base_url")))
+  (check (= "openai-completions" (cfg "providers" "subrouter-1" "sdk")))
+  (check (= "subrouter-1" (cfg "general" "default_model" "provider")))
+  (check (= "gpt-5.5" (cfg "general" "default_model" "model")))
+  (check (= "npx" (cfg "mcp" "servers" "github" "command")))
+  (check (= "info" (cfg "mcp" "servers" "github" "env" "LOG_LEVEL")))
+  (check (= false (cfg "mcp" "servers" "github" "enabled")) "a server lands off")
+  (check (deep= @["8071918233" "someone"] (cfg "channels" "telegram" "allowed_users")))
+  (check (= true (cfg "channels" "telegram" "reactions")))
+  (check (= fixture-key (auth-key "subrouter-1")))
+  (check (= fixture-key-2 (auth-key "openrouter")))
+  (check (= 8r600 (os/stat (paths/auth-path) :int-permissions)) "auth.json is the operator's alone")
+  (check (= "## hermes — SOUL.md\n\nSpeak plainly. Never flatter.\n" (string (slurp (util/path-join home "SOUL.md")))) (string/format "%j" (slurp (util/path-join home "SOUL.md"))))
+  (def secret (util/path-join home "secrets/channels.telegram.token_file"))
+  (check (= fixture-token (string/trim (or (util/slurp-or secret) ""))) "the bot token is a file of its own")
+  (check (= 8r600 (os/stat secret :int-permissions)))
+  (def config-text (slurp (paths/config-path)))
+  (each s [fixture-key fixture-token "FAKE-not-a-token-github" "FAKE-not-a-token-docs"]
+    (check (not (has? config-text s)) "no secret in config.jsonc"))
+  (def known (layer/knowledge))
+  (check (= 3 (count |(string/has-prefix? "hermes-" (or ($ :name) "")) known)) "three memories, kept")
+  (def notes (find |(= "notes" ($ :name)) known))
+  (check notes "the skill is read where it is, through its link")
+  (check (and notes (has? (notes :body) "# Notes")))
+  (check (= :link (os/lstat (util/path-join home "cells/linked-skills/hermes-skills-productivity") :mode)) "a link, not a copy")
+  (check (store/session st "hermes-20260623_150503_55c2a9") "the conversation is a session here")
+  (def evs (store/session-events st "hermes-20260623_150503_55c2a9"))
+  (check (= "2026-06-23T22:05:03.000Z" ((first evs) "occurred_at")) "on its own clock")
+  (check (= 2 (count |(= "turn.completed" ($ "type")) evs)) "two exchanges, the aside and the tool round folded")
+  (check (util/dir? (paths/profile-home "coder")) "the profile is a home")
+  (check (util/file? (p :report-path)) "the report is on disk")
+  (check (has? (slurp (p :report-path)) "imported"))
+  (check (string/has-prefix? box (paths/profile-home "coder")))
+  (store/close st))
+
+(deftest "a dry plan applied twice: the second run finds it all here"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (def st (store/open (paths/store-path)))
+  (plan/apply-plan (plan/make-plan (api/settings st) :src "hermes" :without "profiles"))
+  (def again (plan/make-plan (api/settings st) :src "hermes" :without "profiles"))
+  (check (= "skipped" (get (item again "sessions" "hermes-20260623_150503_55c2a9") :status)) "a session already here")
+  (check (not= "imported" (get (item again "providers" "providers.subrouter-1") :status)))
+  (check (not= "imported" (get (item again "instructions" "SOUL.md") :status)) "the persona is not added twice")
+  (check (not= "imported" (get (item again "channels" "channels.telegram") :status)))
+  (plan/apply-plan again)
+  (check (= 1 (length (string/find-all "Speak plainly" (slurp (util/path-join home "SOUL.md"))))))
+  (store/close st))
+
+(deftest "an MCP server's secrets stay where they are"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (def p (hermes-plan :only "mcp"))
+  (def left (filter |(= "skipped" ($ :status)) (items p "mcp")))
+  (def github (find |(= "mcp.servers.github" ($ :destination)) left))
+  (def docs (find |(= "mcp.servers.docs" ($ :destination)) left))
+  (check (has? (github :reason) "env GITHUB_PERSONAL_ACCESS_TOKEN") "the variable, by name")
+  (check (has? (docs :reason) "headers Authorization") "the header, by name")
+  (check (not (has? (github :reason) "LOG_LEVEL")) "and only the secrets")
+  (check (has? (github :reason) "config.jsonc") "and where to add it by hand")
+  (check (has? (reason p "mcp" "mcp.servers.github") "npx -y @modelcontextprotocol/server-github (fetched from npm)"))
+  (plan/apply-plan p)
+  (plan/write-report p plan/report-text)
+  (check (= "https://docs.example.test/mcp" (cfg "mcp" "servers" "docs" "url")))
+  (check (= "hermes" (cfg "mcp" "servers" "docs" "headers" "X-Client")))
+  (check (nil? (cfg "mcp" "servers" "docs" "headers" "Authorization")))
+  (def report (slurp (p :report-path)))
+  (each s ["FAKE-not-a-token-github" "FAKE-not-a-token-docs"]
+    (check (not (has? (slurp (paths/config-path)) s)))
+    (check (not (has? report s)))))
+
+(deftest "a world nobody here has reads by shape (openclaw)"
+  (def [home box] (fresh))
+  (make-openclaw box)
+  (def facts (home-facts "openclaw"))
+  (check (deep= @["acmerouter" "anthropic"] (sorted (distinct (fact-ids facts :provider)))) (string/format "%j" (fact-ids facts :provider)))
+  (check (deep= @["anthropic"] (fact-ids facts :oauth)) "the grant is named and left")
+  (check (deep= @["weather"] (fact-ids facts :mcp)))
+  (check (deep= @["weather-brief"] (fact-ids facts :skill)))
+  (check (deep= @["AGENTS" "IDENTITY" "SOUL"] (fact-ids facts :instructions)))
+  (check (= 1 (length (fact-ids facts :memory))) "and its memory day file")
+  (check (deep= @["telegram"] (fact-ids facts :channel)))
+  (def model (find |(= :model ($ :kind)) facts))
+  (check (and model (= "anthropic" (get-in model [:value :provider])) (= "claude-opus-5" (get-in model [:value :model])))))
+
+(deftest "command code and windsurf"
+  (def [home box] (fresh))
+  (make-commandcode box)
+  (make-windsurf box)
+  (check (deep= @["commandcode"] (fact-ids (home-facts "commandcode") :provider)))
+  (def facts (home-facts "windsurf"))
+  (check (= 1 (length (fact-ids facts :memory))) "the dated memory file")
+  (check (deep= @["GLOBAL_RULES"] (fact-ids facts :instructions)) "the rules are instructions"))
+
+(deftest "rules land in AGENTS.md, a persona in SOUL.md"
+  (def [home box] (fresh))
+  (write-file box ".claude/settings.json" "{}")
+  (write-file box ".claude/CLAUDE.md" "# House rules\n\nUse just.\n")
+  (make-codex box)
+  (make-windsurf box)
+  (make-openclaw box)
+  (def rules (util/path-join home "AGENTS.md"))
+  (def soul (util/path-join home "SOUL.md"))
+  (def p (plan/make-plan (api/settings) :only "instructions"))
+  (def its (items p "instructions"))
+  (check (deep= @[rules soul] (text/distinct-list (map |($ :destination) its))))
+  (check (every? (map |(= "imported" ($ :status)) its)))
+  (check (has? (reason p "instructions" "SOUL") "a terminal session does not read SOUL.md"))
+  (plan/apply-plan p)
+  (def r (slurp rules))
+  (each s ["Use just." "Small diffs." "Always run the linter" "Answer in one paragraph." "## claude — CLAUDE.md"]
+    (check (has? r s) s))
+  (check (not (has? r "Dry, exact")) "no persona among the rules")
+  (def v (slurp soul))
+  (check (has? v "Dry, exact"))
+  (check (has? v "second pair of hands"))
+  (check (not (has? v "Use just.")) "no rules in the voice")
+  # An AGENTS.md already here is the operator's: it stays, first.
+  (def [home2] (fresh))
+  (write-file box ".claude/CLAUDE.md" "# House rules\n\nUse just.\n")
+  (set worlds/*agent-home* box)
+  (write-file home2 "AGENTS.md" "mine")
+  (plan/apply-plan (plan/make-plan (api/settings) :only "instructions"))
+  (def mine (slurp (util/path-join home2 "AGENTS.md")))
+  (check (string/has-prefix? "mine" mine) "what was here stays, first")
+  (check (has? mine "## codex — AGENTS.md")))
+
+(deftest "a home written in TOML (codex)"
+  (def [home box] (fresh))
+  (make-codex box)
+  (def facts (home-facts "codex"))
+  (check (deep= @["acmeprivate"] (distinct (fact-ids facts :provider))))
+  (check (deep= @["docs"] (fact-ids facts :mcp)))
+  (check (deep= @["AGENTS"] (fact-ids facts :instructions)))
+  (plan/apply-plan (plan/make-plan (api/settings) :src "codex"))
+  (check (= "https://private.example.test/v1" (cfg "providers" "acmeprivate" "base_url")))
+  (check (= "acmeprivate" (cfg "general" "default_model" "provider")))
+  (check (= fixture-key (auth-key "acmeprivate"))))
+
+(deftest "naming no world merges every home, newest first"
+  (def [home box] (fresh))
+  (make-commandcode box)
+  (make-openclaw box)
+  (def p (plan/make-plan (api/settings)))
+  (check (< 1 (length (p :homes))) "both homes are read")
+  (def ks (filter |(has? (or ($ :destination) "") "auth.json api_keys.") (items p "providers")))
+  (check (= 3 (length ks)) (string/format "%j" (map |($ :destination) ks)))
+  (each id ["acmerouter" "anthropic" "commandcode"]
+    (check (find |(has? ($ :destination) id) ks) (string id "'s key lands")))
+  (check (has? (plan/plan-source-line p) "Openclaw")))
+
+(deftest "a fact already here is never clobbered"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (spit (paths/config-path) ``{"providers": {"subrouter-1": {"sdk": "anthropic"}},
+    "general": {"default_model": {"provider": "x", "model": "y"}},
+    "mcp": {"servers": {"github": {"command": "mine"}}},
+    "channels": {"telegram": {"enabled": true}}}``)
+  (config/invalidate)
+  (spit (util/path-join home "SOUL.md") "mine")
+  (def p (hermes-plan))
+  (each [kind needle] [["providers" "providers.subrouter-1"] ["providers" "general.default_model"]
+                       ["mcp" "mcp.servers.github"] ["channels" "channels.telegram"]]
+    (check (= "conflict" (get (item p kind needle) :status)) needle))
+  (check (= "conflict" ((first (items p "instructions")) :status)))
+  (check (has? ((first (items p "instructions")) :reason) "--overwrite puts this one in its place"))
+  (check (has? (reason p "mcp" "mcp.servers.github") "--overwrite"))
+  (def over (hermes-plan :overwrite true))
+  (check (= "imported" (get (item over "mcp" "mcp.servers.github") :status)))
+  (check (has? ((first (items over "instructions")) :reason) "in place of your own"))
+  (plan/apply-plan over)
+  (check (= "npx" (cfg "mcp" "servers" "github" "command")) "--overwrite replaces it"))
+
+(deftest "a bot another gateway polls lands off"
+  (def [home box] (fresh))
+  (make-openclaw box)
+  (set takeover/*running-probe*
+       (fn [units] (if (index-of "openclaw-gateway.service" units) @["pid 4242: openclaw gateway --port 18789"] @[])))
+  (def p (plan/make-plan (api/settings) :src "openclaw"))
+  (plan/apply-plan p)
+  (set takeover/*running-probe* (fn [units] running))
+  (check (= false (cfg "channels" "telegram" "enabled")) "off while the other gateway polls its token")
+  (check (has? (reason p "channels" "channels.telegram") "this build does not stop it"))
+  (check (has? (plan/report-text p) "another gateway: running — pid 4242: openclaw gateway --port 18789"))
+  (check (= fixture-token (string/trim (slurp (util/path-join home "secrets/channels.telegram.token_file"))))))
+
+(deftest "one bot per token: the newest home's kept, the other named"
+  (def [home box] (fresh))
+  (make-openclaw box :token "FAKE-not-a-token-openclaw-987654" :discord "FAKE-not-a-token-openclaw-discord")
+  (make-hermes box)
+  (os/touch (util/path-join box ".hermes/state.db"))
+  (os/touch (util/path-join box ".openclaw/openclaw.json") 1000 1000)
+  (defn bots [p platform] (filter |(= (string "channels." platform) ($ :destination)) (items p "channels")))
+  (def p (plan/make-plan (api/settings) :only "channels"))
+  (each platform ["telegram" "discord"]
+    (check (deep= @["conflict" "imported"] (sorted (map |($ :status) (bots p platform)))) platform))
+  (check (find |(= "hermes and openclaw both have a Telegram bot; kept hermes, left openclaw's out" ($ :reason)) (bots p "telegram"))
+         (string/format "%j" (map |($ :reason) (bots p "telegram"))))
+  (plan/apply-plan p)
+  (check (deep= @["8071918233" "someone"] (cfg "channels" "telegram" "allowed_users")))
+  (check (deep= @["42"] (cfg "channels" "discord" "allowed_users")))
+  (check (= fixture-token (string/trim (slurp (util/path-join home "secrets/channels.telegram.token_file")))) "the token is the kept bot's")
+  (check (not (has? (slurp (paths/config-path)) "9001")) "and nobody from the other bot is on it")
+  (spit (paths/config-path) "{\"channels\": {\"telegram\": {\"enabled\": true}}}")
+  (config/invalidate)
+  (def again (plan/make-plan (api/settings) :only "channels"))
+  (check (deep= @["conflict" "conflict"] (map |($ :status) (bots again "telegram"))))
+  (check (every? (map |(has? ($ :reason) "section already here") (bots again "telegram")))))
+
+(deftest "a bot two homes share is one section, its allowlist their union"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (make-openclaw box)
+  # Hermes the newer home, however slowly the fixtures were laid down.
+  (os/touch (util/path-join box ".openclaw/openclaw.json") 1000 1000)
+  (def p (plan/make-plan (api/settings) :only "channels"))
+  (check (deep= @["imported"] (map |($ :status) (filter |(= "channels.telegram" ($ :destination)) (items p "channels")))))
+  (plan/apply-plan p)
+  (check (deep= @["8071918233" "someone" "9001"] (cfg "channels" "telegram" "allowed_users"))
+         (string/format "%j" (cfg "channels" "telegram" "allowed_users"))))
+
+(deftest "a built-in provider is never repointed (qwen)"
+  (def [home box] (fresh))
+  (make-qwen box)
+  (def p (plan/make-plan (api/settings) :src "qwen"))
+  (check (nil? (item p "providers" "providers.openai")) "the wire name is not a provider here")
+  (check (find |(has? (or ($ :destination) "") "auth.json api_keys.") (items p "providers")) "the hosted key comes over")
+  (each i (items p "providers")
+    (check (not (has? (or (i :reason) "") fixture-key)) "no key in a reason")))
+
+(deftest "a claude session import takes the conversation, not its subagents"
+  (def [home box] (fresh))
+  (write-file box ".claude/settings.json" "{}")
+  (write-file box ".claude.json" "{}")
+  (def lines
+    [{"type" "user" "sessionId" "abc" "cwd" "/tmp/proj" "timestamp" "2026-09-01T10:00:00.000Z"
+      "message" {"role" "user" "content" "fix the build"}}
+     {"type" "assistant" "sessionId" "abc" "timestamp" "2026-09-01T10:00:05.000Z" "isSidechain" true
+      "message" {"role" "assistant" "content" [{"type" "text" "text" "SUBAGENT CHATTER"}]}}
+     {"type" "assistant" "sessionId" "abc" "timestamp" "2026-09-01T10:00:09.000Z"
+      "message" {"role" "assistant" "model" "claude-opus-5" "content" [{"type" "text" "text" "Fixed: a missing import."}]}}])
+  (write-file box ".claude/projects/-tmp-proj/abc.jsonl" (string/join (map json/encode lines) "\n"))
+  (def st (store/open (paths/store-path)))
+  (def p (plan/make-plan (api/settings st) :src "claude" :only "sessions"))
+  (check (= 1 (length (items p "sessions"))) (plan/report-text p))
+  (plan/apply-plan p)
+  (def sid (get (first (items p "sessions")) :destination))
+  (def evs (store/session-events st sid))
+  (def done (find |(= "turn.assistant_message_completed" ($ "type")) evs))
+  (check (and done (= "Fixed: a missing import." (get-in done ["payload" "message" "content"]))))
+  (check (not (some |(has? (json/encode $) "SUBAGENT CHATTER") evs)) "the subagent's turns stay out")
+  (store/close st))
+
+(deftest "--only narrows the kinds; an unknown world is refused"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (def p (hermes-plan :only "providers,skills"))
+  (check (deep= @["providers" "skills"] (sorted (distinct (map |($ :kind) (p :items))))))
+  (check (has? (try (api/request-of ["bogus"] @{}) ([e] e)) "is not a world this build reads"))
+  (check (= "/x" ((api/request-of ["bogus"] @{:source "/x"}) :source)) "--source wins over WORLD"))
+
+# --- the command line --------------------------------------------------------------------
+
+(defn nodecode [home box & args]
+  (def env (merge (os/environ) {"NODECODE_HOME" home "HOME" box "NODECODE_MODELS_CATALOG" (util/path-join root "models.dev.json")}))
+  (def r (util/run [;(bin) ;args] :env env))
+  r)
+
+(deftest "nodecode import previews, --yes lands, a second --yes finds it here"
+  (def [home box] (fresh))
+  (make-codex box)
+  (def preview (nodecode home box "import" "codex"))
+  (check (= 0 (preview :code)) (string (preview :err)))
+  (check (has? (preview :out) "import: Codex (dry run — nothing written)") (preview :out))
+  (check (has? (preview :out) "would import"))
+  (check (has? (preview :out) "--yes"))
+  (check (not (util/exists? (util/path-join home "auth.json"))) "a preview writes nothing")
+  (check (not (has? (preview :out) fixture-key)))
+  (def landed (nodecode home box "import" "codex" "--yes"))
+  (check (= 0 (landed :code)) (string (landed :err)))
+  (check (has? (landed :out) "summary: ") (landed :out))
+  (check (has? (landed :out) " imported · "))
+  (check (= fixture-key (get-in (json/decode (slurp (util/path-join home "auth.json"))) ["api_keys" "acmeprivate" "key"])))
+  (check (has? (slurp (util/path-join home "AGENTS.md")) "Small diffs."))
+  (def again (nodecode home box "import" "codex" "--yes"))
+  (check (has? (again :out) "summary: 0 imported") (again :out))
+  (check (= 1 (length (string/find-all "Small diffs." (slurp (util/path-join home "AGENTS.md"))))))
+  (def dry (nodecode home box "import" "--source" (util/path-join box ".codex") "--only" "providers" "--dry-run" "--overwrite"))
+  (check (= 0 (dry :code)) (string (dry :err)))
+  (check (has? (dry :out) "dry run"))
+  (check (not (has? (dry :out) "[instructions]")) "--only narrows")
+  (def bad (nodecode home box "import" "bogus"))
+  (check (= 2 (bad :code)))
+  (check (has? (bad :err) "\"bogus\" is not a world this build reads"))
+  (def help (nodecode home box "import" "--help"))
+  (check (has? (help :out) "--keep-running")))
+
+(finish)

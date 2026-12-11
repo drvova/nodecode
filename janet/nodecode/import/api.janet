@@ -1,0 +1,140 @@
+# api.janet -- `nodecode import': read another coding agent's home into this one.
+#
+# SPDX-License-Identifier: MIT
+#
+#   nodecode import [WORLD] [--source PATH] [--only KINDS] [--dry-run]
+#                   [--overwrite] [--keep-running] [--yes]
+#
+# The verbs are plain functions answering a string: `worlds' lists the homes
+# on the box, `scan' is the dry run's report, `run-import' plans and, asked
+# to, applies.  The command prints the plan as its report and lands it on
+# --yes, or when the operator says so at the terminal; --dry-run never
+# lands.  Naming no world reads every world the box carries and merges them.
+#
+# The import writes this home's config, auth.json, knowledge cells and
+# store.  With an organism serving the home, the command asks it to run the
+# import (the admin op `import'), so its store and its config cache stay its
+# own; with none, the command takes the store's lock for the length of the
+# import.
+
+(import ../util)
+(import ../paths)
+(import ../config)
+(import ./text)
+(import ./worlds)
+(import ./plan)
+
+(def usage-line "[WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]")
+
+(def help
+  (string
+    "nodecode import " usage-line "\n\n"
+    "Read another coding agent's home into this one; a preview until --yes.\n\n"
+    "Providers, standing instructions, memory, skills, MCP servers, channels, cron jobs, sessions and profiles, "
+    "each through the module that owns it, keys and tokens with them. WORLD names one harness to read ("
+    (string/join (worlds/world-names) ", ") "); naming none reads every coding-agent home on this box and "
+    "merges them, newest first, with an existing fact here always winning. --source reads a home at a path "
+    "instead, or a repository's skills and MCP servers (OWNER/REPO, an https URL, #REF pinning a branch, tag "
+    "or commit); --only names the kinds, comma-separated; --overwrite replaces what is already here. Skills are "
+    "linked, each folder of them one link in the linked-skills cell, so each SKILL.md is read where it is and an "
+    "edit in the other harness shows here at once. A foreign gateway polling the same bots is never stopped "
+    "from here: its bots land off (--keep-running is what this build always does). --dry-run prints the "
+    "preview and writes nothing but the report; --yes applies it without asking."))
+
+(defn settings
+  "The settings an import runs on: this home, the `import' section's
+  session_budget (how many conversations one plan carries, newest first),
+  and the store the sessions land in."
+  [&opt st]
+  (def budget (config/get-in ["import" "session_budget"]))
+  {:home (paths/home)
+   :session-budget (if (and (int? budget) (>= budget 1)) budget 200)
+   :store st})
+
+(defn run-import
+  "The plan for SRC, applied when APPLY; the report written. Answers the plan."
+  [&named src overwrite only without apply store]
+  (def p (plan/make-plan (settings store) :src src :overwrite overwrite :only only :without without))
+  (when apply (plan/apply-plan p))
+  (plan/write-report p plan/report-text)
+  p)
+
+(defn worlds
+  "Every coding-agent home on this box, most recently used first, one line each."
+  []
+  (def found (worlds/detect))
+  (if (empty? found)
+    "no coding-agent home found on this box"
+    (string/join (seq [row :in found]
+                   (string/format "%-30s%-30s%s" ((row :world) :name) (row :root)
+                                  (if (row :last-used) (text/iso-time (row :last-used)) "")))
+                 "\n")))
+
+(defn scan
+  "What an import of SRC would do, as the report; nothing is written but it."
+  [&named src only]
+  (plan/report-text (run-import :src src :only only)))
+
+# --- the command line -----------------------------------------------------------
+
+(defn request-of
+  "The command line's WORDS (after `import') and FLAGS (a table holding
+  :source :only :dry-run :overwrite :keep-running :yes) as a request, or an
+  error carrying the usage refusal."
+  [words flags]
+  (when (> (length words) 1)
+    (error (string "import reads one world: nodecode import " usage-line)))
+  (def named (get words 0))
+  (when (and named (not (flags :source)) (not (worlds/find-world named)))
+    (error (string/format "%j is not a world this build reads (%s); name a home at a path with --source: nodecode import %s"
+                          named (string/join (worlds/world-names) ", ") usage-line)))
+  # --source names the home; it wins over WORLD.
+  @{:source (or (flags :source) named)
+    :only (flags :only)
+    :dry-run (truthy? (flags :dry-run))
+    :overwrite (truthy? (flags :overwrite))
+    :keep-running (truthy? (flags :keep-running))
+    :yes (truthy? (flags :yes))})
+
+(defn run-request
+  "Run REQUEST (string keys over the wire, or keywords) on store ST, nil
+  when none is open; APPLY lands it. Answers the report text; an error
+  answers `import: ' and why."
+  [request st apply]
+  (defn field [k] (or (get request k) (get request (string k))))
+  (def p (run-import :src (field :source) :overwrite (truthy? (field :overwrite))
+                     :only (field :only) :apply apply :store st))
+  (plan/report-text p))
+
+(defn wire-request
+  "REQUEST as the admin op's JSON argument."
+  [request]
+  @{"source" (request :source) "only" (request :only) "overwrite" (request :overwrite)})
+
+(defn admin-op
+  "The organism's side of `nodecode import': ARGS is [request apply?]; the
+  import runs on the organism's store, ST."
+  [args st]
+  (try (run-request (get args 0 {}) st (truthy? (get args 1)))
+    ([e] (error (text/error-text e)))))
+
+(defn command
+  "Run REQUEST from the command line. CALL runs the admin op [request
+  apply?] on the organism serving this home and answers [ok text], or is nil
+  when none runs; LOCAL runs it here and answers the same. ASK asks the
+  operator whether to land the preview: true, false, or nil when there is no
+  terminal. Answers [exit-code text]."
+  [request &named call local ask]
+  (def runner (or call local))
+  (defn run [apply]
+    (runner [(wire-request request) apply]))
+  (cond
+    (request :dry-run) (let [[ok t] (run false)] [(if ok 0 1) t])
+    (request :yes) (let [[ok t] (run true)] [(if ok 0 1) t])
+    (let [[ok t] (run false)]
+      (if (not ok) [1 t]
+        (do (print t) (flush)
+          (case (and ask (ask))
+            true (let [[ok2 t2] (run true)] [(if ok2 0 1) t2])
+            false [0 "nothing was imported"]
+            [0 "a preview: nothing was imported; run it again with --yes to bring it over"]))))))

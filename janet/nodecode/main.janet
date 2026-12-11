@@ -31,6 +31,7 @@
 (import ./shell)
 (import ./sys)
 (import ./http)
+(import ./import/api :as import-api)
 
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
@@ -47,7 +48,6 @@
    "logout" "nodecode.ai account sign-in is not part of the Janet port"
    "machine" "nodecode.ai machine links are not part of the Janet port"
    "web" "the web cell is a Common Lisp cell; the Janet gateway speaks WebSocket at ws://127.0.0.1:PORT/ for a browser client of your own"
-   "import" "importing another agent's home is not part of the Janet port yet"
    "setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"
    "snapshot" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"
    "snapshots" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"})
@@ -75,6 +75,8 @@ Commands:
   secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
   sandbox [review | release]
                           Review what a sandboxed organism wrote, or release the home.
+  import [WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]
+                          Read another coding agent's home into this one; a preview until --yes.
   doctor                  Check the build: TLS, git, the home.
   help [COMMAND]          This help.
 
@@ -89,7 +91,8 @@ Options:
 
 (def verb-help
   "help VERB for the verbs that take their own words."
-  {"secrets" ``nodecode secrets split [--dry-run] | list
+  {"import" import-api/help
+   "secrets" ``nodecode secrets split [--dry-run] | list
   Keep each API key in a file of its own, out of auth.json.
 
   split moves every api_keys entry of auth.json into secrets/providers.<id>.api_key, one 0600 file per key, and leaves the rest of auth.json (sign-in tokens) where it is; --dry-run says what would move. list names the files, never a value. --sandbox needs it: a key in a file of its own is a stand-in inside the jail, and the real one is put back only on its way to that provider.``
@@ -136,6 +139,11 @@ Options:
       (= a "--ephemeral") (do (put o :ephemeral true) (++ i))
       (= a "--pristine") (do (put o :pristine true) (++ i))
       (= a "--yes") (do (put o :yes true) (++ i))
+      (= a "--source") (do (put o :source (or (get args (inc i)) (refuse 2 "--source needs a PATH"))) (+= i 2))
+      (= a "--only") (do (put o :only (or (get args (inc i)) (refuse 2 "--only needs KINDS, comma-separated"))) (+= i 2))
+      (= a "--overwrite") (do (put o :overwrite true) (++ i))
+      (= a "--keep-running") (do (put o :keep-running true) (++ i))
+      (= a "--dry-run") (do (put o :dry-run true) (++ i))
       (index-of a ["-h" "--help"]) (do (put o :help true) (++ i))
       (= a "--version") (do (put o :version true) (++ i))
       (string/has-prefix? "-" a) (refuse 2 "no option " a)
@@ -169,6 +177,7 @@ Options:
                  (when (some |(turn/running-turn $) (keys turn/runtime))
                    (error "a turn is running; roll back when it ends"))
                  (string/format "%m" (boot/rollback! n)))
+    "import" (import-api/admin-op args (organism/store))
     (error (string "no admin op " op))))
 
 (defn serve [store-path]
@@ -325,6 +334,39 @@ Options:
                (util/rm-rf (paths/profile-home name)) (print "deleted " name) 0)
     (refuse 2 "profile takes list, use, create or delete")))
 
+(defn cmd-import
+  "nodecode import: the preview, landed on --yes or when the operator says
+  so. With an organism serving this home it runs the import; with none the
+  store's lock is held here for the length of it."
+  [o]
+  (when (o :help) (print import-api/help) (os/exit 0))
+  (def request (try (import-api/request-of (o :rest) o) ([e] (refuse 2 e))))
+  (def store-path (paths/store-path))
+  (def ask (when (and (os/isatty stdin) (os/isatty stdout))
+             (fn [] (prin "Bring it over? [y/N] ") (flush)
+               (string/has-prefix? "y" (string/ascii-lower (string/trim (string (or (file/read stdin :line) ""))))))))
+  (defn local [args]
+    (def lock (store/try-own store-path))
+    (unless lock (break [false "import: the organism serving this home started meanwhile; run the import again"]))
+    (def st (store/open store-path))
+    (def r (try [true (import-api/admin-op args st)] ([e] [false (string "import: " e)])))
+    (store/close st)
+    (store/release store-path)
+    r)
+  (def [code text]
+    (with-organism store-path
+      (fn [conn]
+        (import-api/command request :ask ask
+                            :call (when conn
+                                    (fn [args]
+                                      (def r (client/command conn {"type" "admin" "op" "import" "args" args}))
+                                      (if (= "accepted" (r "status"))
+                                        [true (get-in r ["response" "value"] (r "message"))]
+                                        [false (string "import: " (r "message"))])))
+                            :local local))))
+  (if (zero? code) (print (string/trimr text "\n")) (eprint "nodecode: " (string/trimr text "\n")))
+  code)
+
 (defn cmd-doctor []
   (print "nodecode " organism/version " (Janet " janet/version ")")
   (print "openssl: " (sys/openssl-version))
@@ -363,7 +405,7 @@ Options:
     (refuse 2 "no command \"" cmd "\"." (if guess (string " Did you mean \"" guess "\"?") "")))
   (when (and (o :help) cmd) (print (get verb-help cmd usage)) (os/exit 0))
   (when (unsupported cmd) (refuse 1 (unsupported cmd)))
-  (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox"]) (or (o :store) (o :ephemeral)))
+  (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
   # A home that has run sandboxed loads its folder in the jail only: what the
   # jail wrote into its layer or cells would otherwise run here, outside it.
@@ -404,6 +446,7 @@ Options:
       "gateway" (cmd-gateway o (store-of o))
       "profile" (cmd-profile o)
       "profiles" (cmd-profile o)
+      "import" (cmd-import o)
       "doctor" (cmd-doctor)
       "secrets" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "secrets") 0 :output]
                                    (secrets/answer (o :words))))
