@@ -6,13 +6,17 @@
 # Upstream (src/engine/provider.lisp) keeps a disk cache of models.dev's
 # api.json and reads it for families, prices, limits and effort ladders.
 # This port reads the same disk cache, at the same path, for the two facts
-# its readers ask: the loop guard's family and cache warming's price. It
-# does not fetch the catalog itself: a home whose cache is absent answers
-# no family (the model id speaks) and no price (a warmer stands down as
-# unprofitable). NODECODE_MODELS_CATALOG names another file, as upstream.
+# its readers ask: the loop guard's family and cache warming's price.  As
+# upstream, a read that finds the cache absent or older than an hour answers
+# what is there and starts a fetch behind itself, at most once per five
+# minutes; the file moves only by an atomic rename, so a failed fetch leaves
+# the old copy serving.  NODECODE_MODELS_CATALOG names another file, as
+# upstream; NODECODE_MODELS_CATALOG_URL another source, empty for none (the
+# hermetic posture tests take).
 
 (import ./util)
 (import ./json)
+(import ./http)
 
 (defn catalog-path
   "Where the models.dev api.json disk cache lives: NODECODE_MODELS_CATALOG,
@@ -27,6 +31,70 @@
 
 (def- max-bytes (* 8 1024 1024))
 (var- memo nil)   # [path mtime size root index]
+
+(def ttl-seconds "How old the cache may grow before a read refetches it." 3600)
+(def retry-seconds "How long a started fetch holds off the next." 300)
+
+(defn catalog-url
+  "Where the catalog is fetched from; nil fetches nothing."
+  []
+  (def v (os/getenv "NODECODE_MODELS_CATALOG_URL"))
+  (cond (nil? v) "https://models.dev/api.json"
+        (util/blank? v) nil
+        v))
+
+(def fetch-state "The last fetch: :fiber, :started (epoch s), :failure."
+  @{})
+
+(defn fetch
+  "Fetch the catalog into PATH atomically. Returns PATH; raises on any
+  failure, and nothing is written then: a body that does not open a JSON
+  object (a captive portal's page) never replaces a catalog."
+  [&opt path url]
+  (def path (or path (catalog-path)))
+  (def url (or url (catalog-url) (error "no models.dev source is configured")))
+  (def r (http/request {:url url :timeout 30 :headers {"accept" "application/json"}}))
+  (unless (= 200 (r :status)) (error (string "models.dev answered HTTP " (r :status))))
+  (def body (r :body))
+  (when (or (nil? body) (empty? body)) (error "models.dev answered an empty body"))
+  (unless (= 123 (get (string/trim body) 0))
+    (error "models.dev answered a body that is not a JSON object"))
+  (util/mkdirp (util/dirname path))
+  (def tmp (string path ".part-" (util/token 4)))
+  (spit tmp body)
+  (os/rename tmp path)
+  (set memo nil)
+  path)
+
+(defn refresh
+  "Fetch the catalog behind the caller unless a fetch is running. Returns
+  the fetching fiber, or nil when there is no path or no source."
+  []
+  (def path (catalog-path))
+  (def url (catalog-url))
+  (when (and path url)
+    (def running (fetch-state :fiber))
+    (if (and running (not (has-value? [:dead :error] (fiber/status running))))
+      running
+      (do
+        (put fetch-state :started (os/time))
+        (put fetch-state :failure nil)
+        (put fetch-state :fiber
+             (ev/go (fn []
+                      (try (fetch path url)
+                        ([e] (put fetch-state :failure (string e)))))))))))
+
+(defn fetch-failure
+  "Why the last finished fetch failed, or nil."
+  []
+  (fetch-state :failure))
+
+(defn- maybe-refresh [mtime]
+  (def now (os/time))
+  (def started (fetch-state :started))
+  (when (and (or (nil? mtime) (> (- now mtime) ttl-seconds))
+             (or (nil? started) (>= (- now started) retry-seconds)))
+    (refresh)))
 
 (defn- index-of-root
   "Per model id, every (provider-id entry) row carrying it, provider-id order."
@@ -47,6 +115,7 @@
   []
   (def p (catalog-path))
   (def st (os/stat p))
+  (maybe-refresh (when st (st :modified)))
   (cond
     (or (nil? st) (not= :file (st :mode)) (> (st :size) max-bytes)) (do (set memo nil) nil)
     (and memo (= p (memo 0)) (= (st :modified) (memo 1)) (= (st :size) (memo 2))) (memo 4)

@@ -25,7 +25,7 @@
   (write-config home {})
   (config/invalidate))
 
-(defn nc [& args] (util/run [;(bin) ;args] :env {"NODECODE_HOME" home}))
+(defn nc [& args] (util/run [;(bin) ;args] :env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""}))
 
 (deftest "a provider's file is providers.<id>.api_key under secrets/"
   (check (= (util/path-join sdir "providers.openai.api_key") (secrets/provider-secret-file "openai")))

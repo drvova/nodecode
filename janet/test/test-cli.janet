@@ -18,7 +18,7 @@
 (def self (bin))
 (def store-path (util/path-join home "history.jsonl"))
 (mock-config home (m :url) "anthropic" {"gateway" {"guest_tokens" ["guest-secret"]}})
-(def env {"NODECODE_HOME" home})
+(def env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""})
 
 (defn nc [& args] (util/run [;self ;args] :env env))
 (defn nc-in [input & args] (util/run [;self ;args] :env env :input input))

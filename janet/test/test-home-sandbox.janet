@@ -12,7 +12,7 @@
 (def home (scratch-home "home-sandbox"))
 (os/setenv "NODECODE_SANDBOXED" nil)
 (def cells (util/path-join home "cells"))
-(def env {"NODECODE_HOME" home "NODECODE_SANDBOXED" ""})
+(def env {"NODECODE_HOME" home "NODECODE_SANDBOXED" "" "NODECODE_MODELS_CATALOG_URL" ""})
 (defn nc [& args] (util/run [;(bin) ;args] :env env))
 
 (defn git [dir & args]

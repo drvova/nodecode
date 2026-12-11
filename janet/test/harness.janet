@@ -17,6 +17,8 @@
   (util/rm-rf h)
   (util/mkdirp h)
   (os/setenv "NODECODE_HOME" h)
+  # Hermetic: no models.dev fetch from tests.
+  (os/setenv "NODECODE_MODELS_CATALOG_URL" "")
   h)
 
 (defn write-config [home cfg]

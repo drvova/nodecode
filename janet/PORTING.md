@@ -105,12 +105,15 @@ redefinition by the agent reaches shipped callers at once.
   each round that placed cache breakpoints; a timer fiber repeats the
   request with `max_tokens` 1 at nine tenths of the entry's lifetime when
   the expected saving is at least five cents, and records the refresh as a
-  `side_call.usage` fact, purpose `cache_warming`. Upstream fetches the
-  models.dev catalog for the price and the loop guard's model family; this
-  port reads the same disk cache (`NODECODE_MODELS_CATALOG`, else
-  `~/.cache/nodecode/models.dev/api.json`) but does not fetch it. Without
-  it a warmer stands down as unprofitable and the family comes from the
-  model id.
+  `side_call.usage` fact, purpose `cache_warming`. The price and the loop
+  guard's model family come from the models.dev catalog, kept as upstream
+  keeps it: a disk cache (`NODECODE_MODELS_CATALOG`, else
+  `~/.cache/nodecode/models.dev/api.json`) that a read finds absent or
+  older than an hour refreshes in a background fiber, at most once per five
+  minutes, replaced only by an atomic rename of a body that parses as a
+  JSON object. `NODECODE_MODELS_CATALOG_URL` names another source; empty
+  disables the fetch. Until a copy exists a warmer stands down as
+  unprofitable and the family comes from the model id.
 - Blocking work runs in child processes: `sh`, git, and the sandbox worker.
   A tty's stdin is read on an OS thread.
 - Backpressure: each client's outbox is bounded and drops a slow client

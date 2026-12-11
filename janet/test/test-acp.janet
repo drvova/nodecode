@@ -18,7 +18,7 @@
 (def self (bin))
 (def store-path (util/path-join home "history.jsonl"))
 (mock-config home (m :url))
-(def env {"NODECODE_HOME" home})
+(def env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""})
 (def cwd (util/path-join home "work"))
 (util/mkdirp cwd)
 

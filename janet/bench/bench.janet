@@ -126,7 +126,7 @@
                       "providers" {"mock" {"sdk" "anthropic" "base_url" (m :url) "api_key" "k"}}
                       "update" {"mode" "off"}
                       "cache_warming" {"mode" "off"}}))
-  (def env {"NODECODE_HOME" home "NODECODE_UPDATE" "off"})
+  (def env {"NODECODE_HOME" home "NODECODE_UPDATE" "off" "NODECODE_MODELS_CATALOG_URL" ""})
   (def out @{"name" (o :name) "binary" bin "binary_bytes" (os/stat bin :size)})
 
   # Cold start of the executable itself.
