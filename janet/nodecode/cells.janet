@@ -535,5 +535,6 @@
                (fn [] (string (case (os/arch) :x64 "x86_64" :x86 "i686" :aarch64 "arm64" :arm "arm" (string (os/arch)))
                               "-" (case (os/which) :macos "darwin" (string (os/which)))))
                "arch-os as a release names itself: x86_64-linux, arm64-darwin.")
+(evolve/expose 'base64-encode util/base64-encode "(base64-encode bytes): BYTES as standard base64 text.")
 (evolve/expose 'json-encode (fn [x &opt indent] (json/encode x indent)) "(json-encode x): X as JSON text.")
 (evolve/expose 'json-decode (fn [text] (json/decode text)) "(json-decode text): JSON TEXT as Janet values (objects are tables).")

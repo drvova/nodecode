@@ -1,0 +1,6 @@
+{:name "prs"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "GitHub pull request triage: a watch gives each new head one rank turn; ranks are one COMMENT review and a label, closes cite their reason; prep rebases in a clone that cannot push."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}
