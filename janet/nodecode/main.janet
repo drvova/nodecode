@@ -40,6 +40,7 @@
 (import ./images)
 (import ./account)
 (import ./update)
+(import ./restart)
 (import ./usage)
 (import ./import/takeover :as import-takeover)
 (import ./lazy)
@@ -271,9 +272,15 @@ Options:
   (put gateway/get-routes "/api/gateway/release" (fn [_] [200 (update/release-json)]))
   (update/take-release)
   (update/start-update-poller)
-  (def port (gateway/start :on-stop stop))
+  # The port this store's gateway had last, when it is free: a client of
+  # the organism before (an update's restart, a crash) finds this one there.
+  (def port (gateway/start :on-stop stop :port (store/state-get (organism/store) "gateway" "port")))
+  (unless (= port (store/state-get (organism/store) "gateway" "port"))
+    (store/state-put (organism/store) "gateway" "port" port))
   (put gateway/state :admin admin)
   (store/publish-endpoint store-path port)
+  (restart/serving! store-path :auto-exit auto-exit)
+  (restart/after-boot)
   # The watch over any bot an earlier import held for a foreign gateway
   # still running: it hands the bots over once that gateway stops.
   (import-takeover/start-watch :serving true)

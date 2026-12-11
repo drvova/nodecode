@@ -774,11 +774,22 @@
   (eachp [_ c] (state :clients)
     (when (and (c :authed) (c :answers)) (send! c payload))))
 
+(defn- listen
+  "A listener on HOST at PORT when that port is free -- nothing answers
+  there, and it binds -- else on a port the kernel picks."
+  [host port]
+  (or (when (and (int? port) (< 0 port 65536)
+                 (not (try (do (net/close (net/connect host port)) true) ([_] false))))
+        (try (net/listen host port) ([_] nil)))
+      (net/listen host 0)))
+
 (defn start
-  "Listen on 127.0.0.1 and serve clients. Returns the port."
+  "Listen on 127.0.0.1 and serve clients: on PORT when it is free (the port
+  this store's gateway had last, so a client finds a restarted organism
+  where it was), else on one the kernel picks. Returns the port."
   [&named port on-stop]
   (operator-token)
-  (def server (net/listen (or (config/get-in ["gateway" "host"]) "127.0.0.1") (or port 0)))
+  (def server (listen (or (config/get-in ["gateway" "host"]) "127.0.0.1") port))
   (def [_ p] (net/localname server))
   (put state :server server)
   (put state :port p)

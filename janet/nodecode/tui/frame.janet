@@ -565,6 +565,17 @@
     (do (put model :disconnected true)
       (put model :turn-in-flight nil)
       (composer/show-status model "the organism went away" :error-p true))
+    # The reconnect ladder (tui/gateway.janet): the stream ended and is
+    # walked back; once on again the session folds afresh from its replay.
+    :gateway-lost
+    (do (put model :disconnected true)
+      (put model :turn-in-flight nil)
+      (put model :stopping nil)
+      (composer/show-status model "the organism went away; reconnecting"))
+    :gateway-reattached
+    (do (put model :disconnected nil)
+      (set cmd ((switch-session model (model :session-id)) 1))
+      (composer/show-status model "reconnected"))
     :status (composer/show-status model (m :text) :error-p (m :error-p))
     :slash-output (do (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))
     :off-loop (let [r ((m :then) model (m :value))]

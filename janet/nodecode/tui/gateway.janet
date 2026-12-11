@@ -9,8 +9,12 @@
 # subscribe, start_turn, steer_turn, cancel_turn, and an awaited command for
 # the slash handlers.  The wire is client.janet's NDJSON protocol.
 #
-# Frames reach the program as {:type :gateway-frame :frame F}; the end of
-# the connection as {:type :gateway-closed}.
+# Frames reach the program as {:type :gateway-frame :frame F}.  A lane that
+# knows its store walks the reconnect ladder (client.janet) when its stream
+# ends -- an update's restart handing the home to the next release, a crash:
+# {:type :gateway-lost}, a {:type :status} per rung, then
+# {:type :gateway-reattached} on the new connection.  A lane that does not
+# ends with {:type :gateway-closed}.
 
 (import ../util)
 (import ../client)
@@ -61,23 +65,47 @@
 (defn cancel-turn "Cancel TURN-ID." [lane turn-id]
   (send-command lane {"type" "cancel_turn" "turn_id" turn-id}))
 
+(def failed-after-seconds
+  "How long an outage lasts before the status says the organism cannot be
+  reached (the ladder keeps trying)."
+  30)
+
+(defn- reattach!
+  "Walk the ladder for LANE until an organism serves its store again, its
+  rungs said through POST; the lane rides the new connection."
+  [lane post]
+  (def conn (client/reattach (lane :store-path) :client-id "nodecode-tui"
+                             :extra-env {"NODECODE_AUTO_EXIT" "1"}
+                             :on-attempt (fn [n elapsed]
+                                           (when (>= n 3)
+                                             (post @{:type :status :error-p (>= elapsed failed-after-seconds)
+                                                     :text (if (>= elapsed failed-after-seconds)
+                                                             (string "the organism cannot be reached (" (math/floor elapsed) " s); still trying")
+                                                             (string "reconnecting to the organism (attempt " n ")"))})))))
+  (put lane :conn conn)
+  (put lane :closed false)
+  (post @{:type :gateway-reattached}))
+
 (defn read-loop
   "Read frames until the connection ends, handing awaited results to their
-  waiters and every frame to POST (fn [message])."
+  waiters and every frame to POST (fn [message]); a lane with a store
+  reconnects and reads on."
   [lane post]
-  (def recv (get-in lane [:conn :recv]))
   (forever
-    (def f (try (recv) ([_] nil)))
+    (def f (try ((get-in lane [:conn :recv])) ([_] nil)))
     (when (nil? f)
       (put lane :closed true)
-      (post @{:type :gateway-closed})
-      (break))
-    (when (= "gateway_turn_command_result" (get-in f ["payload" "type"]))
+      (unless (lane :store-path)
+        (post @{:type :gateway-closed})
+        (break))
+      (post @{:type :gateway-lost})
+      (reattach! lane post))
+    (when (and f (= "gateway_turn_command_result" (get-in f ["payload" "type"])))
       (def r (get-in f ["payload" "result"]))
       (when-let [ch (get (lane :awaiting) (get r "command_id"))]
         (put (lane :awaiting) (get r "command_id") nil)
         (ev/give ch r)))
-    (post @{:type :gateway-frame :frame f})))
+    (when f (post @{:type :gateway-frame :frame f}))))
 
 (defn attach
   "Find or start the organism serving STORE-PATH, connect, and settle the
@@ -97,4 +125,4 @@
   (unless sid
     (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}})
                      ["response" "session_id"])))
-  [(make-lane conn sid port) proc notice])
+  [(put (make-lane conn sid port) :store-path store-path) proc notice])

@@ -58,6 +58,7 @@ behaves differently or is not ported.
 | cells hub `rooms/nodecode-link` (`package`, `pair`, `line`, `proxy`, `qr`, `cell.lisp`, `page/`) | `cells/link/` | This machine's page through a relay |
 | `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet`, `tui/account-login.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
 | `organism/update.lisp`, `tools/install/install.sh` (the layout) | `update.janet` | `update`: the channel's pointer, sha256-checked staging, `current` swapped with rollback, the hold, the poller and feed; see "Update" under Differences |
+| `organism/upgrade.lisp`, the idle exit of `gateway/gateway.lisp` (`restart-way`, `restart-when-idle`, `exit-for-restart`), `serve-next :restart` in `client/client-session.lisp`, the reconnect ladder of `client/client-update.lisp` | `restart.janet`, `client.janet` | An applied update's restart: once idle the organism hands its home to the release `current` names, verifies it answers, and serves again on its own build when it does not; clients reconnect. See "Update" under Differences |
 | `gateway/observe.lisp` (request timings, usage rollups, turn spans, model history) | `usage.janet` | The same projections as an append-only journal; see "Usage" under Differences |
 | cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack`, `-discord` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/`, `cells/channel-discord/` | Chat channels as shipped cells; see "Channels" under Differences |
 | `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell, and in the full-screen TUI as a panel of its own (`tui/channel-setup.janet`) |
@@ -573,15 +574,71 @@ same dictionary lets the image carry the full-screen TUI packed (see
     is `<home>/release-pin`; `nodecode update VERSION` sets it, a bare
     `update` lifts it.
   - Nothing goes live in a running organism: a Janet executable has no
-    definitions to load into one, so an update always runs at the next
-    launch. The release this home last said lives in `<home>/release.json`
+    definitions to load into one, so upstream's classifier and converge
+    (`upgrade.lisp`: hot, hot+ and restart verdicts, the undo log) have
+    nothing to classify, and every update a running organism applies is
+    what upstream calls a restart: `current` moves, an `organism.upgraded`
+    fact records it (`from`, `to`, `mode` "restart", `line`, `held`), and the
+    update's standing note says when it runs. The release this home last said lives in `<home>/release.json`
     (upstream keeps it in the store's `gateway` session state), and `GET /api/gateway/release` reads
     it. The organism's update is the admin op `update` (upstream's
     `POST /api/gateway/update`).
   - The poller and the release feed
     (`<host>/api/release/feed?pointer=...`, server-sent events) run as
-    upstream's. Not ported: restart-when-idle (there is no hot image to
-    restart into), Windows junctions, and hub cells' installs.
+    upstream's. Not ported: Windows junctions, and hub cells' installs.
+  - Restart when idle (`restart.janet`), as upstream's `restart-way`: an
+    organism serving headless (`nodecode serve`, `gateway run`) from an
+    installed layout starts again on `current` by itself; a shell's
+    organism (one a client started, which ends with its clients) leaves
+    the release to the shell's next launch, as upstream's does. The wait
+    is upstream's: one at a time, asked every 5 s from a first 5 s wait
+    (`idle-poll-seconds`), until no turn runs or waits in a queue; it also
+    waits for running background evals, which live in the organism's
+    process here (upstream kills its background shells at a restart).
+  - The swap. Upstream execs `current` in its own place and cannot fall
+    back if the new build does not come up. Here the organism lets go --
+    its cells quiesced, the poller, listener and connections stopped, the
+    store closed and its lock released, its `.owner` saying it hands over
+    (`{"pid", "handover"}`) so no client starts an organism of its own in
+    the gap -- then spawns `current serve --store PATH` with its own stdio
+    and environment, detached, and waits up to 60 s (`handover-seconds`)
+    for it to hold the store, publish its port and answer
+    `/api/gateway/release`, with the operator's token, as the release it
+    was asked to be. Then it exits 0. A successor that exits, does not
+    answer, or answers as another release is stopped, `current` is
+    pointed back at the release this process runs, and the process runs
+    its own executable again in its place (`exec`: same pid and stdio),
+    which records an `organism.upgraded` fact with `mode` "rollback",
+    says why as the update's standing warning, and leaves that release be
+    (as `*refused-release*`) until an update names it again. The
+    difference: a successful swap ends in a new pid (upstream's exec
+    keeps one); a supervisor that follows the main pid sees the old one
+    exit 0 and may start `current` itself, which runs the same release.
+  - What carries over is what a launch reads: the store (sessions, turns,
+    history), the layer, the cells and their state, the generations, the
+    config and the operator token. A snapshot does not: `freeze.janet`'s
+    images name the shipped program by build stamp, and another build
+    refuses them, as upstream's heap images belong to the binary that
+    saved them; so the successor boots the folder (or its own warm image),
+    as upstream's restart boots `current`. Nothing runs in the gap: the
+    wait was for idle.
+  - The gateway binds the port the store's gateway had last when it is
+    free (upstream's remembered port, kept in the store's `gateway` state),
+    so a client finds the successor -- or any organism started again --
+    where the one before was: the web page's socket reconnects to its own
+    origin. A port something else answers on is not taken; the kernel
+    picks one, and `.owner` names it.
+  - Clients walk upstream's reconnect ladder (`client/reattach`): quiet
+    retries from 0.25 s, doubling to 2 s, reading `.owner` again at every
+    rung; never starting an organism while one hands over; starting one
+    when the owner is gone (the resurrection, at most 3 per outage, 30 s
+    apart, through the executable `current` names, as upstream's
+    `serve-command`). The line shell says "the organism went away;
+    reconnecting" and "reconnected", and re-subscribes; the full-screen
+    TUI shows each rung on its status line (unreachable after 30 s, still
+    trying), then folds the session afresh from its replay; `nodecode acp`
+    re-attaches its sessions as before, now waiting out a handover.
+    `rpc` and `mcp` end with their connection, as before.
 - **Usage.** Upstream projects the log into SQLite tables
   (`request_timings`, `usage_rollup`, `turn_spans`, model history). Here
   the same rows live in `<store>.usage.jsonl`: a schema line, then one line
@@ -849,7 +906,6 @@ than silently ignored.
 
 | Feature | Upstream | Why |
 |---|---|---|
-| Hot upgrade (`upgrade.lisp`), restart-when-idle | `organism/upgrade.lisp`, `update.lisp` | A Janet release is a whole executable: `update` links it for the next launch |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 | The working-context file (`(context)` exporting `context.txt`, its edit taken at the next request, `context.receipt.txt`) | `engine/working-context.lisp` | This port edits by seq only: `(context :drop :keep :note)` writes the `context.edited` fact at once (the next request reads it), so there is no export to diff, no text or call-argument edit, no restore by header and no receipt file; a bare `(context)` is refused with the call to use |
 

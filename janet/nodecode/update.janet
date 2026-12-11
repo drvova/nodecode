@@ -25,7 +25,8 @@
 # carries a `-janet' flavour so its pointers and archives never name an SBCL
 # build, the archive holds nodecode-<label>-<platform>/nodecode, and nothing
 # goes live in a running process -- a release runs whole, from the next
-# launch.  PORTING.md lists the mapping.
+# launch, which a headless organism makes for itself once idle (its restart,
+# restart.janet).  PORTING.md lists the mapping.
 #
 # Who triggers: the poller (config `update': auto stages and links, ask
 # stages and says so, off never looks), the release feed beside the release
@@ -37,6 +38,7 @@
 (import ./paths)
 (import ./config)
 (import ./organism)
+(import ./store)
 (import ./tasks)
 (import ./client)
 (import ./registry)
@@ -115,7 +117,8 @@
   replaces whole)."
   [lbl]
   (and (bytes? lbl) (< 0 (length lbl) 64) (not (string/has-prefix? "." lbl))
-       (truthy? (peg/match ~(* (some (+ :w (set "._-+"))) -1) lbl))))
+       # Ranges, not :w: a gateway connection's fiber has no default grammar.
+       (truthy? (peg/match ~(* (some (+ (range "az" "AZ" "09") (set "._-+"))) -1) lbl))))
 
 (defn release-version-directory [lbl] (util/path-join (release-directory) lbl))
 
@@ -537,8 +540,10 @@
 
 (def state
   "One update at a time, and the release this process linked for its next
-  launch (the poller leaves it be rather than take it again)."
-  @{:lock nil :refused nil :refused-text nil})
+  launch (the poller leaves it be rather than take it again).  :restart-way
+  and :restart-when-idle are restart.janet's, asked once a release is
+  linked: how this organism starts again on it, and the wait for idle."
+  @{:lock nil :refused nil :refused-text nil :restart-way nil :restart-when-idle nil})
 
 (defn- update-lock
   "The lock one update at a time takes, made at its first use: a lock is
@@ -601,10 +606,20 @@
             {:from from :to to :line whole-line :applied :staged})
           (do
             (link-release to)
-            (def text (string to " runs at the next launch: no definition of it can go live here (" whole-line ")"))
+            # The process starts again on `current' by itself where it can:
+            # a headless organism hands its home over once idle.
+            (def restarts (when-let [way (state :restart-way)] (way)))
+            (def text (string to " runs at " (if restarts "the gateway's restart, once no turn is running" "the next launch")
+                              ": no definition of it can go live here (" whole-line ")"))
             (put state :refused to)
             (put state :refused-text text)
             (update-note :info text)
+            (when (organism/state :store)
+              (try (store/append (organism/store) nil "organism.upgraded"
+                                 @{"from" from "to" to "mode" "restart" "line" whole-line
+                                   "held" @[(string "refused live — " whole-line)]})
+                ([_] nil)))
+            (when restarts ((state :restart-when-idle) to))
             {:from from :to to :line text :applied :live}))))))
 
 (registry/defl check-for-update
@@ -777,7 +792,7 @@
   ``nodecode update [VERSION] [--check]
   Move this home to the latest release, or to VERSION.
 
-  The release is fetched beside the running build, checked against the sha256 its release publishes, unpacked and probed where it lies; then `current' moves to it and the next launch runs it. A Janet release is one executable, so nothing goes live in a running organism: it keeps its build until it restarts. --check stages without linking. Naming a VERSION holds this home there -- the way back after an update -- until a bare `update' lifts it. The organism also looks at the release channel by itself: `update.mode' in the config sets auto (the default for an installed build), ask, or off.``)
+  The release is fetched beside the running build, checked against the sha256 its release publishes, unpacked and probed where it lies; then `current' moves to it and the next launch runs it. A Janet release is one executable, so nothing goes live in a running organism: one serving headless (nodecode serve) hands this home to it once no turn is in flight, and a shell's organism keeps its build until the shell's next launch. --check stages without linking. Naming a VERSION holds this home there -- the way back after an update -- until a bare `update' lifts it. The organism also looks at the release channel by itself: `update.mode' in the config sets auto (the default for an installed build), ask, or off.``)
 
 (defn organism-update
   "The organism's update, applied: the admin op `nodecode update` calls when

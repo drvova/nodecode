@@ -229,7 +229,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   line; SETUP opens it on a channel's setup (true, or the channel's name)."
   [store-path &named session first-prompt continue setup]
   (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
-  (def conn (client/connect port :client-id "nodecode-shell"))
+  (var conn (client/connect port :client-id "nodecode-shell"))
   (var sid session)
   (when (and (nil? sid) continue)
     (def r (client/command conn {"type" "list_sessions"}))
@@ -239,15 +239,26 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (unless sid
     (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}) ["response" "session_id"])))
   (def frames (mailbox/new))
-  (ev/go (fn [] (forever (def f (try ((conn :recv)) ([_] nil))) (mailbox/post! frames (or f :closed)) (unless f (break)))))
+  # A stream that ends -- an update's restart handing the home to the next
+  # release, a crash -- is walked back by the reconnect ladder (client.janet):
+  # :lost, then :reattached once an organism serves this home again.
+  (ev/go (fn []
+           (forever
+             (def f (try ((conn :recv)) ([_] nil)))
+             (if f (mailbox/post! frames f)
+               (do (mailbox/post! frames :lost)
+                 (set conn (client/reattach store-path :client-id "nodecode-shell" :extra-env {"NODECODE_AUTO_EXIT" "1"}))
+                 (mailbox/post! frames :reattached))))))
   (defn send [cmd]
     (def id (util/random-id "c-" 10))
-    ((conn :send) {"type" "client_command" "command" (merge {"session_id" sid} cmd {"command_id" id "correlation_id" id})})
+    (try ((conn :send) {"type" "client_command" "command" (merge {"session_id" sid} cmd {"command_id" id "correlation_id" id})})
+      ([_] (out (red "not connected to the organism; the line was not sent\n"))))
     id)
   (defn subscribe []
-    ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]
-                                                    # this shell shows the organism's questions and takes their answers
-                                                    "answers" true}}))
+    (try ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]
+                                                         # this shell shows the organism's questions and takes their answers
+                                                         "answers" true}})
+      ([_] nil)))
   (subscribe)
   (def tgt (provider/target))
   (out (bold "nodecode") " " organism/version (dim (string " · " (paths/home) " · "
@@ -398,8 +409,11 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       (= ch (frames :wake))
       (while (and going (pos? (mailbox/depth frames)))
         (def f (mailbox/take! frames))
-        (if (= f :closed)
-          (do (out (red "the organism went away\n")) (set going false))
+        (case f
+          :lost (do (when in-text (out "\n") (set in-text false))
+                  (set running nil)
+                  (out (yellow "the organism went away; reconnecting\n")))
+          :reattached (do (set replaying true) (subscribe) (out (dim "reconnected\n")))
           (render f)))
       (= v :eof) (set going false)
       (util/blank? v) nil
