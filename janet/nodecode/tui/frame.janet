@@ -239,6 +239,11 @@
   (def ed (model :editor))
   (def text (editor/value ed))
   (cond
+    # A setup reading lines (/gateway setup) takes the line as its reply.
+    (model :line-reader)
+    (do (editor/reset ed)
+      (composer/show-status model nil)
+      [model (let [ch (model :line-reader)] (fn [] (ev/give ch (string/trim text)) nil))])
     (util/blank? text) [model nil]
     (string/has-prefix? "/" (string/triml text))
     (do (history/note-submitted-prompt model text)

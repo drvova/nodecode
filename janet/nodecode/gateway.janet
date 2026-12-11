@@ -507,18 +507,6 @@
                 (first (string/split ":" host))))
     (index-of (string/ascii-lower name) ["127.0.0.1" "localhost"])))
 
-(defn- cell-route
-  "The cell route for PATH, {:fn :public}: its exact path's, else the
-  longest directory's (a path ending in /) PATH lies under."
-  [path]
-  (def routes (cells/state :routes))
-  (or (routes path)
-      (do (var best nil) (var best-length 0)
-        (eachp [p entry] routes
-          (when (and (string/has-suffix? "/" p) (> (length p) best-length) (string/has-prefix? p path))
-            (set best entry) (set best-length (length p))))
-        best)))
-
 (defn- call-route [f req & args]
   (def [ok v] (try [true (f req ;args)] ([e] [false e])))
   (cond
@@ -527,9 +515,10 @@
     (and (dictionary? v) (v :refusal)) (v :refusal)
     (error-response 500 "route_failed" (string v))))
 
-(defn answer-http
-  "The answer to REQ, a plain HTTP request (not an upgrade)."
-  [req]
+(defn dispatch
+  "The answer to REQ from the routes: the gateway's own, then the cells'.
+  TRUSTED (an in-process call, `api`) skips the host and Bearer checks."
+  [req &opt trusted]
   (def path (req :path))
   (def parts (filter |(not (empty? $)) (string/split "/" path)))
   (def session-route (and (>= (length parts) 4) (deep= @["api" "gateway" "sessions"] (array/slice parts 0 3))))
@@ -537,8 +526,10 @@
   (def op (when (and session-route (> (length parts) 4))
             (string/join [(parts 4) ;(if (> (length parts) 5) ["*"] []) ;(if (> (length parts) 6) (slice parts 6) [])] "/")))
   (def routes (state :routes))
+  (def authorized? (if trusted (fn [_] true) authorized?))
+  (def cell-route (cells/find-route (req :method) path))
   (cond
-    (not (loopback-host? (get-in req [:headers "host"])))
+    (and (not trusted) (not (loopback-host? (get-in req [:headers "host"]))))
     (error-response 403 "host_refused" "this gateway answers only at 127.0.0.1 or localhost")
     (= path "/healthz") (response 200 @{"ok" true "component" "gateway"})
     (get-routes path)
@@ -557,12 +548,37 @@
       (not (or (store/session (organism/store) sid) (get-in state [:standby sid])))
       (error-response 404 "unknown_session" "session does not exist")
       (call-route (routes op) req sid ;(if (> (length parts) 5) [(url-decode (parts 5))] [])))
-    (cell-route path)
-    (let [r (cell-route path)]
-      (if (or (r :public) (authorized? req)) (call-route (r :fn) req)
-        (error-response 401 "operator_auth_failed" "valid Bearer token required")))
+    cell-route
+    (if (or (cell-route :public) (authorized? req))
+      (call-route (cell-route :fn) (merge req {:data (cells/request-data req)}))
+      (error-response 401 "operator_auth_failed" "valid Bearer token required"))
     # Unknown routes 404 uniformly, authenticated or not.
     (error-response 404 "not_found" "unknown route")))
+
+(defn answer-http
+  "The answer to REQ, a plain HTTP request (not an upgrade)."
+  [req]
+  (dispatch req))
+
+(defn api
+  "Call the control surface in process, as the operator (cells/api): METHOD
+  on TARGET, a path with an optional ?query, BODY a JSON value or nil.
+  Answers the JSON value a 2xx carries; any other answer raises its
+  message."
+  [method target &opt body]
+  (def target (string target))
+  (def q (string/find "?" target))
+  (def req @{:method (string/ascii-upper (string method)) :target target
+             :path (if q (string/slice target 0 q) target)
+             :raw-query (if q (string/slice target (inc q)) "")
+             :query (parse-query (if q (string/slice target (inc q)) ""))
+             :headers @{} :body (if (nil? body) "" (json/encode body))})
+  (def r (dispatch req true))
+  (def v (r :body))
+  (if (< (r :status) 300) v
+    (error (or (and (dictionary? v) (get-in v ["error" "message"])) (string "HTTP " (r :status))))))
+
+(put cells/state :api api)
 
 (defn- response-bytes
   "RESP as the bytes on the wire: its head, and its body unless HEAD."

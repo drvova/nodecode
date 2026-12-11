@@ -45,6 +45,7 @@
 (import ./account)
 (import ./update)
 (import ./usage)
+(import ./import/takeover :as import-takeover)
 
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
@@ -93,6 +94,7 @@ Commands:
                           [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
   profile [list|use|create|delete] NAME
   gateway [status|stop]   The organism serving this home.
+  gateway setup [CHANNEL] Set a chat channel (telegram, slack) up in the shell.
   secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
   sandbox [review | release]
                           Review what a sandboxed organism wrote, or release the home.
@@ -235,6 +237,9 @@ Options:
     "account-logout" ((account/organism-logout) "logout")
     "update" (update/organism-update (let [v (get args 0)] (when (string? v) v)) (truthy? (get args 1)))
     "usage" (usage/headless-usage (string/join (filter string? args) " "))
+    # The control surface (the channel kit's routes among it), as
+    # /gateway setup calls it: [METHOD PATH BODY] -> the answer as JSON.
+    "api" (json/encode (cells/api (get args 0) (get args 1) (get args 2)))
     (if (index-of op images/admin-ops)
       (images/admin-op op args)
       (error (string "no admin op " op)))))
@@ -259,6 +264,9 @@ Options:
   (def port (gateway/start :on-stop stop))
   (put gateway/state :admin admin)
   (store/publish-endpoint store-path port)
+  # The watch over any bot an earlier import held for a foreign gateway
+  # still running: it hands the bots over once that gateway stops.
+  (import-takeover/start-watch :serving true)
   (tasks/log "organism " (os/getpid) " serves " store-path " on 127.0.0.1:" port
              " · cells: " (string/join (util/lines (report :cells)) "; ")
              " · layer: " (length (get-in report [:layer :loaded])) " loaded, "
@@ -408,9 +416,14 @@ Options:
     "stop" (with-organism store-path
              (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
                           (do (print "not running") 0))))
+    "setup" (do (when (> (length (o :rest)) 2)
+                  (refuse 2 "gateway setup takes one CHANNEL: nodecode gateway setup discord"))
+              (unless (and (os/isatty stdin) (os/isatty stdout))
+                (refuse 2 "nodecode gateway setup needs a terminal (no controlling tty); run it in one."))
+              (shell/main store-path :setup (or (get (o :rest) 1) true)))
     "on" (refuse 1 "the Janet port installs no service unit: run `nodecode serve` under systemd, launchd or a terminal you leave open")
     "off" (refuse 1 "the Janet port installs no service unit: stop it with `nodecode gateway stop`")
-    (refuse 2 "gateway takes status, run or stop")))
+    (refuse 2 "gateway takes status, run, stop or setup [CHANNEL]")))
 
 (defn- head-status
   "The status a HEAD of PATH on 127.0.0.1:PORT answers, or nil."
@@ -642,7 +655,7 @@ Options:
                        (paths/home)
                        :sandboxed (home-sandbox/sandboxed-process?)
                        :loads (or (index-of cmd [nil "resume" "serve" "rpc" "mcp"])
-                                  (and (= cmd "gateway") (= "run" (get (o :rest) 0)))))]
+                                  (and (= cmd "gateway") (index-of (get (o :rest) 0) ["run" "setup"]))))]
     (answer-and-quit [refusal 1 :error]))
   (def code
     (case cmd

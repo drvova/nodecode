@@ -52,6 +52,8 @@ behaves differently or is not ported.
 | `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
 | `organism/update.lisp`, `tools/install/install.sh` (the layout) | `update.janet` | `update`: the channel's pointer, sha256-checked staging, `current` swapped with rollback, the hold, the poller and feed; see "Update" under Differences |
 | `gateway/observe.lisp` (request timings, usage rollups, turn spans, model history) | `usage.janet` | The same projections as an append-only journal; see "Usage" under Differences |
+| cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/` | Chat channels as shipped cells; see "Channels" under Differences |
+| `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell |
 
 ## How the guarantees carry over
 
@@ -312,6 +314,29 @@ binary: sealing the dictionary at build time adds about 150 KB to the
 executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
 (7.3 → 9.1 ms median), the time to load the larger image.
 
+- **Channels.** The cells hub's channel kit, Telegram cell (Bot API long
+  polling) and Slack cell (Socket Mode over `websocket.janet`) are shipped
+  cells: `channel-telegram` and `channel-slack` require `channel-kit`, and
+  installing one installs the kit. Same `channels.<platform>` keys and
+  defaults (secrets only as `<base>_env` or `<base>_file`, allowlists
+  required, `require_mention`, `reactions`, `text_chunk_limit`), the same
+  rooms, lanes, write-back, gate, digest cards, pairing, `/stop`, `/help`
+  and `/channels`, and the same control routes (`/api/channels`,
+  `/api/gateway/cells`, `/api/gateway/config`, its probe). `/gateway setup
+  [CHANNEL]` walks the same steps as upstream's setup screen over those
+  routes, one line at a time; `nodecode gateway setup [CHANNEL]` opens the
+  shell on it. Differences:
+  - Cards (digest, status, pairing) are plain text; no buttons, presses,
+    modals or menus, so Slack interactive envelopes and Telegram callback
+    queries are not acted on, and reaction events are not read.
+  - Not ported: voice replies (TTS) and transcription of voice notes,
+    teams, boards (Slack's thread board), peers and multi-bot rooms, agent
+    and model pickers, file uploads and answer files, tables drawn as
+    images or Slack table blocks, forum topics and a thread per ask, the
+    hand-off of queued asks across restarts, `/sethome` and a home chat.
+  - The paired list and Slack's catch-up mark (`<home>/channels/slack.heard`)
+    are files, not session state; chunk limits count bytes, not code
+    points; the line-mode setup echoes a token as it is typed.
 - **Import.** `nodecode import [WORLD] [--source PATH] [--only KINDS]
   [--dry-run] [--overwrite] [--keep-running] [--yes]` reads the same
   sixteen worlds (`import/worlds.janet`) with the same shape readers; TOML,
@@ -322,12 +347,16 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
   - MCP servers land in `mcp.servers` turned off, as upstream: `/mcp on
     NAME` starts one. Applying installs the `mcp` cell when the home
     lacks it.
-  - Bots land in `channels.<platform>` (token in `secrets/`, 0600), since
-    this build runs no channel adapter.
+  - Bots land in `channels.<platform>` (token in `secrets/`, 0600) and
+    their channel cell is installed or reloaded to read the section, as
+    upstream does. Discord's section waits in `config.jsonc`: this build
+    ships no Discord cell yet.
   - A foreign gateway polling the same bot is detected (systemd unit or
-    `/proc`) but never stopped: its bot lands off. `--keep-running` is
-    accepted and is what always happens; no takeover, no watch that hands
-    a held bot over.
+    `/proc`). One running as its systemd user unit is stopped and disabled
+    first (`systemctl --user`), unless `--keep-running`; a bot it still
+    polls lands off and goes on the held record (`<home>/import/held`).
+    The serving organism watches that record and turns the held sections
+    on, restarting their cells, once the gateway is gone for two looks.
   - Cron jobs land through the `cron` cell's own `add-job`, as upstream:
     every N, a cron expression or a one-time run, its model carried and a
     job off in its home paused. Applying installs the cell when the home
@@ -555,7 +584,6 @@ than silently ignored.
 |---|---|---|
 | Hot upgrade (`upgrade.lisp`), restart-when-idle | `organism/upgrade.lisp`, `update.lisp` | A Janet release is a whole executable: `update` links it for the next launch |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
-| Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
 | MCP over HTTP with OAuth | cells hub `nodecode-mcp/oauth.lisp` | Needs a browser sign-in flow and a token store; a 401/403 says to put a token in the server's `Authorization` header. A stdio command's own sign-in (mcp-remote style) is handed to its loopback listener as upstream |
 | The cron cell's wake sources (`wake`, `observe`, `wake-sources`, `wake-digest`) | cells hub `nodecode-cron` | Need a priced spend ledger and an observe-level tool gate the Janet organism does not have |
 | `/api/mcp`, `/api/cron/jobs` and the MCP and cron panels | cells hub `nodecode-mcp`, `nodecode-cron` | The Janet gateway has no HTTP control routes or web UI for them; the slash commands and `(mcp/...)`, `(cron/...)` verbs cover the same ground |

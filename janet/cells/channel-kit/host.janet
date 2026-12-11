@@ -1,0 +1,935 @@
+# channel-kit/host.janet -- the channel host: one started adapter's rooms,
+# lanes, gate, delivery pool, cards, answers and commands.
+#
+# SPDX-License-Identifier: MIT
+#
+# Ported from rooms/nodecode-channel-kit (host.lisp, delivery.lisp). An
+# adapter normalizes every inbound message into a candidate and hands it to
+# handle-candidate; the host admits it (admission.janet), answers it in a
+# lane forked from its room, watches the lane's turn through the store's
+# facts and the live deltas, keeps the room's status card, posts the answer
+# as a reply, writes the exchange back into the room and gives the
+# concurrency slot to the next ask on the line. Everything that talks to
+# the platform runs on the host's delivery workers, one lane always on the
+# same worker so its card, its answer and its reactions keep their order.
+
+(def reaction-seen "👀")
+(def reaction-done "✅")
+(def reaction-failed "❌")
+(def typing-refresh-ms-default 8000)
+(def typing-cap-ms "How long a surface's turn may show nothing before its typing beat stops." 300000)
+(def typing-call-cap-ms 3600000)
+(def tick-seconds "The delivery pool's beat." 0.25)
+(def reap-every-ms 30000)
+(def silence-spellings ["SILENT" "[SILENT]" "NO_REPLY" "NO REPLY"])
+(def ask-attachments-taken 4)
+(def ask-image-timeout-seconds 20)
+(def document-max-bytes (* 100 1024))
+(def file-max-bytes (* 32 1024 1024))
+(def image-max-bytes (* 5 1024 1024))
+(def private-commands ["stop" "channels" "models" "think" "effort" "threads"])
+
+(var attachment-directory
+  "Where an attached file the prompt cannot hold is saved; tests set a scratch folder."
+  nil)
+
+(def lane-sections
+  "Lane session id -> the harness text its contract, soul and where make:
+  what the compose-system hook appends for that session."
+  @{})
+
+# ------------------------------------------------------------ platforms
+
+(defn make-platform
+  "What one platform contributes to the host. Planners return a plan, a
+  list of plans, or nil:
+    :plan-message (fn [target chunk &named reply-to ping mentions])
+    :plan-edit (fn [target message-id text])
+    :plan-delete (fn [target message-id])
+    :plan-typing (fn [target])
+    :plan-reaction (fn [target message-id emoji previous])
+    :message-id-of (fn [body]) -> the posted message's id
+    :address-of (fn [target message-id]) -> a key a reply finds its lane by
+    :strip-mention (fn [text]) :where-text (fn [candidate])
+    :edit-spent? (fn [result]) -- an edit the platform refused for now.
+    :plan-respond (fn [candidate text &named private]) -- the candidate's own
+      return path (Slack's response_url), or nil where it has none: with
+      TEXT nil, the hold that opens it; PRIVATE, seen by the asker alone."
+  [&named id name noun owner-label session-prefix contract-section text-limit
+   typing-refresh-ms plan-message plan-edit plan-delete plan-typing plan-reaction
+   message-id-of address-of strip-mention where-text api-primer seams-primer edit-spent?
+   plan-respond]
+  @{:id id :name (or name id) :noun (or noun "room") :owner-label (or owner-label "user id")
+    :session-prefix (or session-prefix id) :contract-section (or contract-section "channel-room")
+    :text-limit (or text-limit 2000) :typing-refresh-ms (or typing-refresh-ms typing-refresh-ms-default)
+    :plan-message plan-message :plan-edit plan-edit :plan-delete plan-delete :plan-typing plan-typing
+    :plan-reaction plan-reaction :message-id-of (or message-id-of (fn [_] nil))
+    :address-of (or address-of (fn [target message-id] message-id))
+    :strip-mention strip-mention :where-text (or where-text (fn [_] "unknown"))
+    :api-primer (or api-primer "") :seams-primer (or seams-primer "")
+    :edit-spent? (or edit-spent? (fn [_] false))
+    :plan-respond plan-respond})
+
+(defn- as-plans [x] (cond (nil? x) @[] (and (indexed? x) (not (dictionary? x))) x [x]))
+
+(defn soul-path
+  "The SOUL.md path for one channel SECTION: its soul_file, else <home>/SOUL.md."
+  [section]
+  (if-let [p (config-string section "soul_file")] (util/expand-home p) (paths/home "SOUL.md")))
+
+(defn read-soul [path]
+  (def text (and path (util/file? path) (string/trim (slurp path))))
+  (when (and text (not (empty? text))) text))
+
+(defn soul-status [path]
+  (string path " (" (if (read-soul path) "present" "absent") ")"))
+
+# ------------------------------------------------------------ the host
+
+(defn host-post
+  "Chunked post of TEXT to TARGET: [DELIVERED MESSAGE-IDS ERROR]."
+  [host target text &named reply-to ping mentions what]
+  (def platform (host :platform))
+  (def chunks (split-text-chunks text (host :text-limit)))
+  (def plans (array/concat @[] ;(map |(as-plans ((platform :plan-message) target $ :reply-to reply-to :ping ping :mentions mentions)) chunks)))
+  (def [delivered results err] (execute-delivery plans (host :executor)))
+  (unless (or delivered (nil? what)) (tasks/log (host :id) " " what " failed: " err))
+  [delivered
+   (seq [r :in results :when (r :ok) :let [id ((platform :message-id-of) (r :body))] :when id] (string id))
+   err])
+
+(defn- run-plan [host what plan]
+  (when plan
+    (def r (execute-plan (host :executor) plan))
+    (unless (r :ok) (tasks/log (host :id) " " what " failed: " (r :error)))
+    r))
+
+(defn- enqueue
+  "Run THUNK on the delivery worker KEY maps to (a lane's session id keeps
+  one worker), or the first."
+  [host key thunk]
+  (def workers (host :workers))
+  (if (empty? workers)
+    (thunk)
+    (let [i (if key (mod (hash key) (length workers)) 0)]
+      (ev/give (workers i) thunk))))
+
+(defn find-lane [host sid] ((host :lanes) sid))
+
+(defn lane-for-address [host address]
+  (when address (when-let [sid ((host :addresses) address)] (find-lane host sid))))
+
+(defn bind-addresses [host lane target message-ids]
+  (each id (or message-ids [])
+    (put (host :addresses) ((get-in host [:platform :address-of]) target id) (lane :session-id))))
+
+(defn remove-lane [host sid]
+  (put (host :lanes) sid nil)
+  (put lane-sections sid nil)
+  (eachp [k v] (table/clone (host :addresses)) (when (= v sid) (put (host :addresses) k nil))))
+
+(defn operator? [host user-id]
+  (truthy? (and (string? user-id) (index-of user-id (host :owners)))))
+
+(defn candidate-operator? [host candidate] (operator? host (source-field candidate "user_id")))
+
+(defn candidate-said
+  "CANDIDATE's text as the model reads it: our own mention stripped, trimmed."
+  [host candidate]
+  (def strip (get-in host [:platform :strip-mention]))
+  (def raw (let [t (get candidate "text")] (if (string? t) t "")))
+  (string/trim (if strip (strip raw) raw)))
+
+(defn host-speaker-line
+  "[TEXT ANCHORS]: the candidate's room line, with the message it replies to
+  under it when REPLY-CONTEXT."
+  [host candidate &named cap attachments reply-context ask]
+  (def line (speaker-line candidate :cap cap :attachments attachments :ask ask
+                          :operator (candidate-operator? host candidate)
+                          :strip (get-in host [:platform :strip-mention])))
+  (def reply (and reply-context (candidate-reply candidate)))
+  (def context (and reply (reply-context-line reply :operator (operator? host (get reply "user_id")))))
+  (def text (if (and line context) (string line "\n" context) line))
+  (def answered (and line context (candidate-attachments reply)))
+  [text (filter truthy? [(when (and line attachments (not (empty? attachments))) [(length line) attachments])
+                         (when (and answered (not (empty? answered))) [(length text) answered])])])
+
+(defn ambient-entry [host candidate &opt cap]
+  (def recordings (filter recording-attachment? (candidate-attachments candidate)))
+  (def [line] (host-speaker-line host candidate :cap (or cap room-ambient-line-cap) :attachments recordings))
+  (if (and line (not (empty? recordings))) [line recordings] line))
+
+(defn observe-candidate
+  "Room chatter not addressed to us: held as context for the next ask."
+  [host candidate]
+  (note-ambient (host :book) (room-session-id (get-in host [:platform :session-prefix]) candidate)
+                (ambient-entry host candidate))
+  :observe)
+
+# ------------------------------------------------------------ reactions
+
+(defn schedule-reaction
+  "Put EMOJI on MESSAGE-ID for LANE, replacing the one the lane left there,
+  when the section turned reactions on."
+  [host lane message-id emoji]
+  (def plan-reaction (get-in host [:platform :plan-reaction]))
+  (when (and (host :reactions) plan-reaction message-id)
+    (def previous ((lane :reactions) message-id))
+    (unless (= previous emoji)
+      (put (lane :reactions) message-id emoji)
+      (def target (lane :target))
+      (enqueue host (lane :session-id)
+               (fn [] (each p (as-plans (plan-reaction target message-id emoji previous))
+                        (run-plan host "reaction" p)))))))
+
+(defn settle-terminal-reactions [host lane outcome]
+  (when outcome
+    (eachp [message-id emoji] (table/clone (lane :reactions))
+      (when (= emoji reaction-seen) (schedule-reaction host lane message-id outcome)))))
+
+# ------------------------------------------------------------ cards
+
+(defn- post-card [host lane card]
+  (def target (lane :target))
+  (def digest (lane :digest))
+  (def plan (first (as-plans ((get-in host [:platform :plan-message]) target
+                                 @{:text (card-text card) :index 1 :total 1}
+                                 :reply-to (or (digest :ask-id) (lane :trigger-message-id)) :ping false))))
+  (run-plan host "card post" plan))
+
+(defn- edit-card [host lane status-id card what]
+  (run-plan host what ((get-in host [:platform :plan-edit]) (lane :target) status-id (card-text card))))
+
+(defn flush-card
+  "Worker: deliver the card the digest's plan asks for now, if any."
+  [host lane]
+  (def digest (lane :digest))
+  (when digest
+    (def now (util/now-ms))
+    (def [kind card] (digest-status-plan digest now :min-update-ms (host :status-update-ms)))
+    (unless (= kind :skip)
+      (digest-status-attempted digest now)
+      (case kind
+        :post (let [r (post-card host lane card)]
+                (cond (and r (r :ok)) (digest-status-delivered digest card ((get-in host [:platform :message-id-of]) (r :body)))
+                      (and r (< 0 (r :status) 500) (not= 429 (r :status))) (digest-status-refused digest card)))
+        :edit (let [r (edit-card host lane (digest :status-id) card "card edit")]
+                (cond (and r (r :ok)) (digest-status-delivered digest card)
+                      (and r ((get-in host [:platform :edit-spent?]) r)) (digest-status-edit-spent digest now)))))))
+
+(defn retire-chrome
+  "Delete the status card the answer replaced."
+  [host lane digest]
+  (when-let [status-id (digest :status-id)]
+    (run-plan host "chrome delete" ((get-in host [:platform :plan-delete]) (lane :target) status-id))
+    (put digest :status-id nil)))
+
+(defn settle-card
+  "The turn answered: its card, when it earned one, settles above the answer."
+  [host lane digest]
+  (def status-id (digest :status-id))
+  (def card (digest-card digest (util/now-ms)))
+  (when (and status-id card)
+    (def r (edit-card host lane status-id card "card settle"))
+    (when (and r (r :ok)) (digest-status-delivered digest card))))
+
+(defn settle-unposted-answer
+  "The room refused a turn's answer: the card settles failed and says so,
+  or, for a turn that earned no card, one line says so."
+  [host lane digest reply-to err]
+  (def status-id (digest :status-id))
+  (if status-id
+    (let [card (merge (or (digest-card digest (util/now-ms)) @{})
+                      @{:state :failed :headline "The answer could not be posted"
+                        :note (room-line (util/first-line (or err "")) digest-note-cap)})]
+      (edit-card host lane status-id card "answer refusal settle")
+      (put digest :status-id nil))
+    (host-post host (lane :target)
+               (string "the answer could not be posted\n> " (room-line (util/first-line (or err "")) digest-note-cap))
+               :reply-to reply-to :what (string "answer refusal notice for " (lane :session-id)))))
+
+# ------------------------------------------------------------ answers
+
+(defn silent-answer?
+  "Whether TEXT is the channel's no-post sentinel."
+  [text]
+  (truthy? (and (string? text) (index-of (string/ascii-upper (string/trim text)) silence-spellings))))
+
+(defn deliver-answer
+  "Worker: post one turn's answer as a reply that pings its asker, bind every
+  chunk as an address for the lane, then settle the card above it.
+  [ANSWER POSTED]."
+  [host lane digest]
+  (def text (or (digest-final-text digest)
+                (let [t (turn/final-text (lane :session-id) (digest :turn-id))] (unless (util/blank? t) t))))
+  (def status-id (digest :status-id))
+  (def reply-to (or (digest :ask-id) (lane :trigger-message-id)))
+  (when (and text (nil? (digest :answer))) (put digest :answer text))
+  (cond
+    (silent-answer? text)
+    (do (put digest :answer nil) (retire-chrome host lane digest) [nil false])
+    (nil? text)
+    (do
+      (host-post host (lane :target) "the turn ended without an answer — nothing was posted."
+                 :reply-to reply-to :ping false :what (string "no-answer notice for " (digest :turn-id)))
+      (retire-chrome host lane digest)
+      [nil false])
+    (let [[delivered ids err] (try (host-post host (lane :target) text :reply-to reply-to :ping true)
+                                ([e] [false @[] (string e)]))]
+      (bind-addresses host lane (lane :target) ids)
+      (note-delivery (host :id) delivered err (lane :session-id))
+      (if delivered (settle-card host lane digest) (settle-unposted-answer host lane digest reply-to err))
+      [text delivered])))
+
+(defn promote-next
+  "Release OWNER-ID's slot and admit whoever the line lets through."
+  [host owner-id]
+  (def [next pending] (release-slot (host :book) owner-id))
+  (each [i ask] (pairs pending)
+    (when-let [lane (find-lane host (ask :lane))]
+      (when-let [d (lane :digest)] (when (= :queued (d :phase)) (digest-note-queued d i)))))
+  (when next ((host :admit) next)))
+
+(defn finish-turn
+  "Worker: one turn's terminal delivery, then its reactions, the room
+  write-back and the concurrency slot."
+  [host lane digest]
+  (var outcome nil)
+  (defer (do (put lane :last-active-ms (util/now-ms))
+           (put lane :active-turn-id nil)
+           (digest-forget-activity digest)
+           (promote-next host (lane :owner-id)))
+    (case (digest :phase)
+      :completed
+      (let [said (digest :answer)
+            [answer posted] (deliver-answer host lane digest)]
+        (when answer
+          (set outcome (if posted reaction-done reaction-failed))
+          (write-back (lane :room) (lane :prompt) (or said answer) :budget (host :room-tokens))))
+      (do
+        (flush-card host lane)
+        (when (= :failed (digest :phase)) (set outcome reaction-failed))
+        (when-let [card (digest-card digest (util/now-ms))]
+          (write-back (lane :room) (lane :prompt) (card-text card) :budget (host :room-tokens))))))
+  (settle-terminal-reactions host lane outcome))
+
+# ------------------------------------------------------------ the turn's facts
+
+(defn- lane-digest-for
+  "LANE's digest for TURN-ID: the open one adopts the turn, a different
+  turn replaces it, a turn the lane saw end answers nil."
+  [lane turn-id]
+  (def d (lane :digest))
+  (cond
+    (and d (= turn-id (d :turn-id))) d
+    (index-of turn-id (lane :ended-turn-ids)) nil
+    (and d (nil? (d :turn-id))) (do (put d :turn-id turn-id) d)
+    (let [fresh (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id) :turn-id turn-id)]
+      (put fresh :ask-id (lane :trigger-message-id))
+      (put lane :digest fresh)
+      fresh)))
+
+(defn- note-turn-ended [lane turn-id]
+  (def kept @[turn-id ;(filter |(not= $ turn-id) (lane :ended-turn-ids))])
+  (put lane :ended-turn-ids (array/slice kept 0 (min (length kept) ended-turns-kept))))
+
+(defn fold-fact
+  "One store fact of a lane's session folded into its digest; a terminal
+  fact hands the lane to its worker to finish."
+  [host lane e]
+  (def tid (e "turn_id"))
+  (def p (or (e "payload") @{}))
+  (def now (util/now-ms))
+  (def kind (e "type"))
+  (when tid
+    (def terminal (case kind "turn.completed" :completed "turn.failed" :failed "turn.cancelled" :cancelled))
+    (def d (lane-digest-for lane tid))
+    (when d
+      (case kind
+        "turn.started" (do (put lane :active-turn-id tid) (digest-note-visible d now))
+        "turn.assistant_message_completed"
+        (let [blocks (or (p "blocks") [])
+              text (string/join (seq [b :in blocks :when (= "text" (b "type"))] (b "text")) "")
+              reasoning (string/join (seq [b :in blocks :when (index-of (b "type") ["thinking" "reasoning"])] (or (b "text") "")) "")
+              called (truthy? (find |(= "tool_call" ($ "type")) blocks))]
+          (digest-note-written d text called)
+          (unless called (digest-note-round d text reasoning))
+          (when (and called (not (empty? reasoning))) (digest-note-round d nil reasoning))
+          (digest-note-round-over d)
+          (digest-note-visible d now))
+        "turn.tool_call_started"
+        (do (digest-note-tool-call d) (digest-note-call-start d (p "call-id") (p "tool-name") (p "arguments") now))
+        "turn.tool_result"
+        (digest-note-call-result d (p "call-id") now :output (p "result") :failed (p "failed"))
+        "turn.usage"
+        (digest-note-usage d @{:input (p "input-tokens") :output (p "output-tokens") :provider (p "provider")
+                               :model (p "model") :finish-reason (p "finish-reason")})
+        "turn.provider_fallback"
+        (put d :fallback-text (string "fell back to " (or (p "model") (p "provider")) (if (p "reason") (string " (" (p "reason") ")") "")))
+        nil)
+      (when terminal
+        (digest-note-terminal d terminal
+                              (case terminal
+                                :failed (let [err (p "error")] (if (string? err) err (string/format "%j" err)))
+                                :cancelled (or (lane :stop-detail) "stopped")
+                                nil)
+                              now)
+        (put lane :stop-detail nil)
+        (note-turn-ended lane tid)
+        (enqueue host (lane :session-id) (fn [] (finish-turn host lane d))))))
+  (when (and (= kind "context.evicted") (lane :digest) (not= "room_budget" (p "reason")))
+    (digest-note-evicted (lane :digest) (length (or (p "turns") [])) (p "reason"))))
+
+(defn fold-live
+  "One live delta of a lane's running turn: thinking, words, a call streaming."
+  [host lane frame]
+  (def d (lane :digest))
+  (def delta (frame "delta"))
+  (when (and d (= (frame "turn_id") (d :turn-id)) (dictionary? delta))
+    (def now (util/now-ms))
+    (case (delta "type")
+      "reasoning" (do (digest-note-thinking d (delta "text")) (digest-note-streamed d (length (or (delta "text") "")) now))
+      "text" (do (when (host :stream) (digest-note-writing d (delta "text")))
+               (digest-note-streamed d (length (or (delta "text") "")) now))
+      nil)
+    (digest-note-visible d now)))
+
+# ------------------------------------------------------------ asks
+
+(defn- media-type-of
+  "The image type OCTETS carry, sniffed from their first bytes, or nil."
+  [octets]
+  (def b (string octets))
+  (cond (string/has-prefix? "\x89PNG\r\n\x1a\n" b) "image/png"
+        (string/has-prefix? "\xff\xd8\xff" b) "image/jpeg"
+        (or (string/has-prefix? "GIF87a" b) (string/has-prefix? "GIF89a" b)) "image/gif"
+        (and (string/has-prefix? "RIFF" b) (= "WEBP" (string/slice b 8 (min 12 (length b))))) "image/webp"))
+
+(defn- attachment-name [a]
+  (def n (a "filename"))
+  (when (and (string? n) (not (util/blank? n))) (room-line n)))
+
+(defn- url-octets [url]
+  (def r (http-request {:method "GET" :url url :timeout ask-image-timeout-seconds}))
+  (unless (<= 200 (r :status) 299) (error (string "the file's fetch answered status " (r :status))))
+  (r :body))
+
+(defn- save-attachment [a octets]
+  (def dir (or attachment-directory (util/path-join (paths/cache-dir) "channel-files")))
+  (util/mkdirp dir)
+  (def safe (string/join (map |(if (or (<= 48 $ 57) (<= 65 $ 90) (<= 97 $ 122) (index-of $ [46 95 45])) (string/from-bytes $) "_")
+                              (or (attachment-name a) "file"))))
+  (def path (util/path-join dir (string (or (a "id") (util/token 5)) "-" (string/slice safe 0 (min 80 (length safe))))))
+  (spit path octets)
+  path)
+
+(defn- document-prompt-text [a text]
+  (var longest 0)
+  (var run 0)
+  (each c text (if (= c 96) (do (++ run) (set longest (max longest run))) (set run 0)))
+  (def fence (string/repeat "`" (max 3 (inc longest))))
+  (string "[File" (if-let [n (attachment-name a)] (string " \"" n "\"") "") "]\n" fence "\n" (string/trimr text "\n") "\n" fence))
+
+(defn read-attachment
+  "[KIND DATA NOTE]: :image [media-type base64], :text text, :file [path
+  bytes], or nil and why none."
+  [a]
+  (try
+    (do
+      (def size (a "size"))
+      (when (and (int? size) (> size file-max-bytes))
+        (error (string "the platform reports " size " bytes, over the " file-max-bytes "-byte ceiling a file may take")))
+      (def octets (cond (a "url") (url-octets (a "url"))
+                        (function? (a "fetch")) ((a "fetch"))
+                        (error "the attachment carries nothing to fetch")))
+      (if (not (or (string? octets) (buffer? octets)))
+        [nil nil "the platform did not answer with the file's bytes"]
+        (let [bytes (length octets)
+              media (media-type-of octets)
+              text (and (document-attachment? a) (<= bytes document-max-bytes)
+                        (not (string/find "\0" octets)) (string octets))]
+          (cond
+            (and media (<= bytes image-max-bytes)) [:image [media (util/base64-encode octets)] nil]
+            text [:text (if (string/has-prefix? "\xef\xbb\xbf" text) (string/slice text 3) text) nil]
+            (> bytes file-max-bytes) [nil nil (string bytes " bytes, over the " file-max-bytes "-byte ceiling a file may take")]
+            [:file [(save-attachment a octets) bytes] nil]))))
+    ([e] [nil nil (string e)])))
+
+(defn ask-prompt-and-images
+  "[PROMPT IMAGES]: the ask's prompt with each file read in at its anchor --
+  an [Image #N] marker, a text file fenced under its name, a note for
+  anything else -- and the image blocks the turn carries."
+  [ask]
+  (def prompt (ask :prompt))
+  (def images @[])
+  (def out @"")
+  (var cursor 0)
+  (defn texts [attachments]
+    (def taken (min (length attachments) ask-attachments-taken))
+    (def lines
+      (seq [a :in (array/slice attachments 0 taken) :let [name (attachment-name a)]]
+        (if (recording-attachment? a)
+          (string "[the recording " (if name (string "\"" name "\" ") "") "could not be transcribed: this build carries no speech-to-text]")
+          (let [[kind data note] (read-attachment a)]
+            (case kind
+              :image (do (array/push images @{"type" "image" "source" @{"media_type" (data 0) "data" (data 1)}})
+                       (string "[Image #" (length images) "]"))
+              :text (document-prompt-text a data)
+              :file (string "[File" (if name (string " \"" name "\"") "") " (" (if (a "media_type") (string (a "media_type") ", ") "")
+                            (data 1) " bytes) saved at " (data 0) ": not read in; open it with your tools]")
+              (string "[the attachment " (if name (string "\"" name "\" ") "") "could not be read: " note "]"))))))
+    (when (> (length attachments) taken)
+      (array/push lines (string "[" (- (length attachments) taken) " more attachments arrived and were not read]")))
+    lines)
+  (each [pos attachments] (ask :attachments)
+    (buffer/push out (string/slice prompt cursor pos))
+    (set cursor pos)
+    (each t (texts attachments) (buffer/push out " " t)))
+  (buffer/push out (string/slice prompt cursor))
+  [(string out) images])
+
+(defn build-ask
+  "The ask CANDIDATE opens under LANE-ID."
+  [host candidate lane-id continuing]
+  (def platform (host :platform))
+  (def room (room-session-id (platform :session-prefix) candidate))
+  (def ambient (drain-ambient (host :book) room))
+  (def [ask-line line-anchors] (host-speaker-line host candidate :attachments (candidate-attachments candidate)
+                                                  :reply-context true :ask true))
+  (def [prompt anchors] (compose-prompt ambient (or ask-line "") line-anchors))
+  (def soul (read-soul (host :soul-path)))
+  @{:room room :lane lane-id :owner-id (source-field candidate "user_id")
+    :message-id (source-field candidate "message_id") :target (channel-target candidate)
+    :attachments anchors
+    :contract (lane-contract :name (platform :name) :noun (platform :noun) :owner-label (platform :owner-label)
+                             :owners (host :owners) :speaks-freely (room-speaks-freely? (host :policy) candidate)
+                             :api-primer (platform :api-primer) :seams-primer (platform :seams-primer))
+    :soul soul
+    :where ((platform :where-text) candidate)
+    :prompt prompt :continue continuing
+    :said (candidate-said host candidate)})
+
+(defn lane-section-text
+  "The harness text a lane runs under: its contract, its persona, where it is."
+  [ask]
+  (string "\n\n<channel name=\"" (or (ask :contract-section) "channel-room") "\">\n" (ask :contract) "\n</channel>"
+          (if (ask :soul) (string "\n\n<soul>\n" (ask :soul) "\n</soul>") "")
+          (if (ask :where) (string "\n\nWhere you are: " (ask :where)) "")))
+
+(defn- intern-ask-lane [host ask]
+  (or (find-lane host (ask :lane))
+      (let [lane @{:session-id (ask :lane) :room (ask :room) :target (ask :target)
+                   :trigger-message-id (ask :message-id) :owner-id (ask :owner-id)
+                   :last-active-ms (util/now-ms) :prompt (ask :prompt) :active-turn-id nil
+                   :digest nil :reactions @{} :ended-turn-ids @[] :where (ask :where)}]
+        (put (host :lanes) (ask :lane) lane)
+        lane)))
+
+(defn- fail-lane
+  "The ask could not start: its card or one line says why, its slot goes back."
+  [host lane message]
+  (def d (or (lane :digest) (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id))))
+  (put lane :digest d)
+  (digest-note-terminal d :failed message (util/now-ms))
+  (enqueue host (lane :session-id)
+           (fn []
+             (if (d :status-id) (flush-card host lane)
+               (host-post host (lane :target) (string "the ask could not start: " message)
+                          :reply-to (lane :trigger-message-id) :what "ask failure notice"))
+             (settle-terminal-reactions host lane reaction-failed)
+             (promote-next host (lane :owner-id)))))
+
+(defn admit-ask
+  "The gate let ASK through: its lane forks from the room, carries its
+  contract, and its turn starts."
+  [host ask]
+  (def lane (intern-ask-lane host ask))
+  (put lane :target (ask :target))
+  (put lane :last-active-ms (util/now-ms))
+  (put lane :prompt (ask :prompt))
+  (when (ask :message-id) (put lane :trigger-message-id (ask :message-id)))
+  (def d (or (and (lane :digest) (= :queued ((lane :digest) :phase)) (lane :digest))
+             (let [fresh (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id))]
+               (put lane :digest fresh) fresh)))
+  (put d :ask-id (ask :message-id))
+  (put d :task (let [s (util/first-line (or (ask :said) ""))] (unless (util/blank? s) (clip-at-word s 80))))
+  (digest-note-admitted d (util/now-ms))
+  (bind-addresses host lane (ask :target) (if (ask :message-id) [(ask :message-id)] []))
+  (schedule-reaction host lane (ask :message-id) reaction-seen)
+  (put lane-sections (lane :session-id) (lane-section-text (merge ask {:contract-section (get-in host [:platform :contract-section])})))
+  (enqueue host (lane :session-id)
+           (fn []
+             (try
+               (do
+                 (ensure-room (ask :room) :cwd (host :cwd))
+                 (fork-lane-session (ask :room) (lane :session-id) :cwd (host :cwd))
+                 (def [prompt images] (ask-prompt-and-images ask))
+                 (def content @[@{"type" "text" "text" prompt} ;images])
+                 (def r (turn/submit (lane :session-id) (turn/content-of @{"content" content}) :kind "channel"))
+                 (put lane :active-turn-id (r :turn_id))
+                 (lane-digest-for lane (r :turn_id)))
+               ([e] (fail-lane host lane (string e))))))
+  lane)
+
+(defn gate-ask
+  "ASK through the concurrency gate: admitted now, or queued with a card
+  that says how many wait ahead."
+  [host ask]
+  (def [admitted position] (claim-slot (host :book) ask (host :max-concurrent-turns)))
+  (if admitted
+    (admit-ask host ask)
+    (let [lane (intern-ask-lane host ask)
+          d (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id))]
+      (put d :ask-id (ask :message-id))
+      (put lane :digest d)
+      (digest-note-queued d position)
+      (bind-addresses host lane (ask :target) (if (ask :message-id) [(ask :message-id)] []))
+      lane)))
+
+(defn continue-lane
+  "LANE's next turn from ASK: a steer of the running turn, or a new turn
+  through the gate once it settled."
+  [host lane ask]
+  (def active (lane :active-turn-id))
+  (if (nil? active)
+    (gate-ask host ask)
+    (do
+      (when (ask :message-id) (put lane :trigger-message-id (ask :message-id)))
+      (put lane :last-active-ms (util/now-ms))
+      (bind-addresses host lane (ask :target) (if (ask :message-id) [(ask :message-id)] []))
+      (schedule-reaction host lane (ask :message-id) reaction-seen)
+      (enqueue host (lane :session-id)
+               (fn []
+                 (def [prompt images] (ask-prompt-and-images ask))
+                 (def r (turn/steer (lane :session-id) active (turn/content-of @{"content" @[@{"type" "text" "text" prompt} ;images]})))
+                 (unless (= "accepted" (r :status))
+                   (put lane :active-turn-id nil)
+                   (gate-ask host ask)))))))
+
+(defn- surface-lane
+  "On a surface that is one conversation -- a direct message, a thread the
+  bot takes part in -- the lane running a turn there, else the one active
+  there last."
+  [host candidate]
+  (when (or (= "direct_message" (source-field candidate "chat_kind")) (candidate-joined? candidate))
+    (def target (channel-target candidate))
+    (var best nil)
+    (eachp [_ lane] (host :lanes)
+      (when (and (= (get-in lane [:target :channel-id]) (target :channel-id))
+                 (= (get-in lane [:target :thread-id]) (target :thread-id)))
+        (when (or (nil? best)
+                  (and (lane :active-turn-id) (not (best :active-turn-id)))
+                  (and (= (truthy? (lane :active-turn-id)) (truthy? (best :active-turn-id)))
+                       (> (lane :last-active-ms) (best :last-active-ms))))
+          (set best lane))))
+    best))
+
+# ------------------------------------------------------------ commands
+
+(defn slash-line? [text]
+  (and (string? text) (> (length text) 1) (= 47 (text 0))
+       (let [c (text 1)] (or (<= 65 c 90) (<= 97 c 122)))))
+
+(defn command-allowed?
+  "Whether USER-ID may run NAME here: with operators declared, every command
+  but /help is theirs."
+  [host name user-id]
+  (or (empty? (host :owners)) (= name "help") (operator? host user-id)))
+
+(defn stop-room-turn
+  "[STOPPED TEXT]: cancel the newest turn running among ROOM's lanes."
+  [room]
+  (def prefix (string room "-m"))
+  (var newest nil)
+  (var newest-host nil)
+  (eachp [_ host] hosts
+    (eachp [sid lane] (host :lanes)
+      (when (and (lane :active-turn-id) (string/has-prefix? prefix sid)
+                 (or (nil? newest) (> (lane :last-active-ms) (newest :last-active-ms))))
+        (set newest lane) (set newest-host host))))
+  (cond (nil? newest) [false "no turn is running in this room"]
+        (let [r (turn/cancel (newest :session-id) (newest :active-turn-id))]
+          (if (= "accepted" (r :status))
+            (do (put newest :stop-detail "stopped from the room") [true "stopping the running turn…"])
+            [false "the turn already settled"]))))
+
+(var run-room-command
+  "(fn [host candidate name args room]) -> the answer text of a slash
+  command typed in a room; set by the kit's cell file."
+  nil)
+
+(defn- parse-slash [line]
+  (def body (string/slice line 1))
+  (def sp (string/find " " body))
+  (def name (string/ascii-lower (if sp (string/slice body 0 sp) body)))
+  # Telegram addresses a command to one bot as /help@bot.
+  (def at (string/find "@" name))
+  [(if at (string/slice name 0 at) name) (if sp (string/trim (string/slice body (inc sp))) "")])
+
+(defn respond-plan
+  "The platform's return path for CANDIDATE carrying TEXT (nil: the hold),
+  or nil where it offers none."
+  [host candidate text &named private]
+  (when-let [plan-respond (get-in host [:platform :plan-respond])]
+    (plan-respond candidate text :private private)))
+
+(defn respond
+  "Worker: answer CANDIDATE with what ANSWER, a function of no arguments,
+  returns: through the platform's own return path when it offers one for
+  this candidate, held open while ANSWER runs -- PRIVATE, seen by the
+  person who asked alone -- else as a reply to the message that asked,
+  pinging its author. A private answer's later chunks are not sent."
+  [host candidate answer &named private]
+  (def hold (respond-plan host candidate nil :private private))
+  (def held (and hold ((execute-plan (host :executor) hold) :ok)))
+  (def text (string (or (answer) "")))
+  (def chunks (split-text-chunks text (host :text-limit)))
+  (def tail (if private @[] (slice chunks 1)))
+  (def plan (and held (respond-plan host candidate ((first chunks) :text) :private private)))
+  (def rest (if plan tail chunks))
+  (when (and hold (not held))
+    (tasks/log (host :id) ": the command's answer could not be held open; it replies in the room"))
+  (when plan
+    (def r (execute-plan (host :executor) plan))
+    (note-delivery (host :id) (r :ok) (r :error) "command"))
+  (unless (empty? rest)
+    (def [delivered _ err] (host-post host (channel-target candidate) (string/join (map |($ :text) rest) "\n")
+                                      :reply-to (and (nil? plan) (source-field candidate "message_id"))
+                                      :ping (nil? plan) :what "command answer"))
+    (note-delivery (host :id) delivered err "command")))
+
+(defn refuse
+  "Worker: TEXT, a refusal, to the person CANDIDATE is -- to them alone
+  where the platform can -- and a word to the operator naming who was
+  refused WHAT, at most once in ten minutes a person."
+  [host candidate text what]
+  (def user (source-field candidate "user_id"))
+  (respond host candidate (fn [] text) :private true)
+  (def key (string (host :id) " " user))
+  (def last-told ((host :refusals) key))
+  (when (or (nil? last-told) (> (- (util/now-ms) last-told) 600000))
+    (put (host :refusals) key (util/now-ms))
+    (tell-operator (string (host :id) ": " (or (source-field candidate "user_name") "someone") " (" user ") was refused " what
+                           " in " (or (source-field candidate "channel_id") "a direct message"))
+                   :level :warning)))
+
+(defn command-message
+  "Worker: answer the slash LINE CANDIDATE typed -- run, or refused."
+  [host candidate line]
+  (def [name args] (parse-slash line))
+  (def user (source-field candidate "user_id"))
+  (if (command-allowed? host name user)
+    (let [room (room-session-id (get-in host [:platform :session-prefix]) candidate)]
+      (respond host candidate
+               (fn [] (def text (try (run-room-command host candidate name args room)
+                                  ([e] (string "/" name ": " (refusal-text e)))))
+                      (if (util/blank? text) (string "/" name ": done") text))
+               :private (truthy? (index-of name private-commands))))
+    (refuse host candidate
+            (string "🔒 Only this room's operators can run /" name ". Press Ask for access to send them a request, or send /help to see what you can use.")
+            (string "/" name))))
+
+# ------------------------------------------------------------ inbound
+
+(defn answer-message
+  "An ask: a command, a steer or next turn of the lane it replies to, or a
+  new lane forked at the room's head."
+  [host candidate]
+  (def platform (host :platform))
+  (def reply-to (source-field candidate "reply_to_message_id"))
+  (def message-id (source-field candidate "message_id"))
+  (def target (channel-target candidate))
+  (def address-of (platform :address-of))
+  (def existing (or (and reply-to (lane-for-address host (address-of target reply-to)))
+                    (surface-lane host candidate)))
+  (def line (candidate-said host candidate))
+  (cond
+    (slash-line? line) (do (enqueue host nil (fn [] (command-message host candidate line))) :answer)
+    (and existing message-id (lane-for-address host (address-of target message-id))) nil
+    existing (do (continue-lane host existing (build-ask host candidate (existing :session-id) true)) :answer)
+    message-id
+    (let [lane (lane-id (room-session-id (platform :session-prefix) candidate) message-id)]
+      (unless (or (find-lane host lane) (lane-for-address host (address-of target message-id)))
+        (gate-ask host (build-ask host candidate lane false)))
+      :answer)))
+
+(defn handle-candidate
+  "One normalized inbound CANDIDATE: admitted through the policy, then
+  observed as room chatter, answered as an ask, or rejected with its reason
+  on the status surface. Returns the action taken, or nil for a message
+  carrying neither words nor an attachment."
+  [host candidate]
+  (def text (string/trim (let [t (get candidate "text")] (if (string? t) t ""))))
+  (def attachments (candidate-attachments candidate))
+  (when (or (not (empty? text)) (candidate-embed-text candidate) (not (empty? attachments)))
+    (set-channel-status (host :id) :last-event-at-ms (util/now-ms))
+    (stamp-sent-at candidate)
+    (def [action reason] (decide-inbound (host :policy) candidate))
+    (case action
+      :reject (do (set-channel-status (host :id) :last-rejection reason)
+                (cond
+                  # A candidate with its own return path hears the refusal.
+                  (respond-plan host candidate reason)
+                  (enqueue host nil (fn [] (refuse host candidate (string "not allowed here: " reason)
+                                                   (string (candidate-said host candidate) " (" reason ")"))))
+                  (pairing-candidate? host candidate reason)
+                  (enqueue host nil (fn [] (offer-pairing host candidate)))))
+      :observe (observe-candidate host candidate)
+      :answer (answer-message host candidate))
+    action))
+
+# ------------------------------------------------------------ the beat
+
+(defn typing-tick
+  "One typing beat per surface with a live lane, while its work keeps
+  showing something."
+  [host]
+  (def plan-typing (get-in host [:platform :plan-typing]))
+  (def refresh (get-in host [:platform :typing-refresh-ms]))
+  (def now (util/now-ms))
+  (def live @{})
+  (eachp [_ lane] (host :lanes)
+    (def d (lane :digest))
+    (when (and d (index-of (d :phase) [:queued :running]))
+      (def target (lane :target))
+      (def key (string (target :channel-id) (if (target :thread-id) (string ":" (target :thread-id)) "")))
+      (def open (digest-open-step d))
+      (def seen (if (and open (< (- now (open :started-ms)) typing-call-cap-ms)) now (digest-seen-ms d)))
+      (when (or (nil? (live key)) (> seen ((live key) 1)))
+        (put live key [target seen]))))
+  (def typing ((host :book) :typing))
+  (eachp [key [target seen]] live
+    (unless (typing key) (put typing key @{:active false :started 0 :sent 0}))
+    (def state (typing key))
+    (unless (state :active) (merge-into state {:active true :started now :sent 0}))
+    (when (and plan-typing
+               (< (- now (max (state :started) seen)) typing-cap-ms)
+               (or (zero? (state :sent)) (>= (- now (state :sent)) refresh)))
+      (put state :sent now)
+      (enqueue host key (fn [] (each p (as-plans (plan-typing target)) (execute-plan (host :executor) p))))))
+  (eachp [key state] typing (unless (live key) (put state :active false))))
+
+(defn reap-lanes
+  "Drop settled lanes nobody replied to in thirty minutes, and past 256
+  settled lanes the idlest."
+  [host]
+  (def now (util/now-ms))
+  (def settled (seq [[sid lane] :pairs (host :lanes)
+                     :when (not (and (lane :digest) (index-of ((lane :digest) :phase) [:queued :running])))
+                     :when (not (lane :active-turn-id))]
+                 lane))
+  (var doomed (filter |(>= (- now ($ :last-active-ms)) lane-idle-reap-ms) settled))
+  (def excess (- (length (host :lanes)) lane-cap))
+  (when (and (empty? doomed) (pos? excess))
+    (set doomed (array/slice (sort-by |($ :last-active-ms) settled) 0 (min (length settled) excess))))
+  (each lane doomed (remove-lane host (lane :session-id)))
+  (length doomed))
+
+(defn- budget-tick [host]
+  (def minutes (host :turn-budget-minutes))
+  (when (pos? minutes)
+    (def now (util/now-ms))
+    (eachp [_ lane] (host :lanes)
+      (def d (lane :digest))
+      (when (and d (lane :active-turn-id) (= :running (d :phase)) (> (- now (d :started-at-ms)) (* minutes 60000)))
+        (put lane :stop-detail (string "the turn ran past its " minutes "-minute budget (channels." (host :id) ".turn_budget_minutes)"))
+        (turn/cancel (lane :session-id) (lane :active-turn-id))))))
+
+(defn host-tick [host]
+  (typing-tick host)
+  (budget-tick host)
+  (eachp [sid lane] (host :lanes)
+    (def d (lane :digest))
+    (when (and d (index-of (d :phase) [:queued :running]))
+      (enqueue host sid (fn [] (flush-card host lane)))))
+  (def now (util/now-ms))
+  (when (>= now (host :reap-at))
+    (put host :reap-at (+ now reap-every-ms))
+    (reap-lanes host))
+  (set-channel-status (host :id) :sessions (length (host :lanes))))
+
+# ------------------------------------------------------------ start, stop, run
+
+(defn make-host
+    "A host for PLATFORM configured by SECTION: delivery through EXECUTOR,
+    admission under POLICY, OWNERS the operators."
+    [platform section &named executor policy owners]
+    (def id (platform :id))
+    (def host
+      @{:id id :platform platform :executor executor :policy policy :owners (or owners @[])
+        :cwd (config-string section "cwd")
+        :status-update-ms (config-integer section "status_update_ms" digest-status-refresh-ms :min 250)
+        :max-concurrent-turns (config-integer section "max_concurrent_turns" 4 :min 1)
+        :turn-budget-minutes (config-integer section "turn_budget_minutes" 0 :min 0)
+        :room-tokens (config-integer section "room_tokens" room-tokens-default :min 0)
+        :reactions (config-boolean section "reactions" false)
+        :delivery-workers (config-integer section "delivery_workers" 4 :min 1)
+        :text-limit (config-integer section "text_chunk_limit" (platform :text-limit) :min 1)
+        :pairing (config-boolean section "pairing" true)
+        :stream (config-boolean section "stream" true)
+        :soul-path (soul-path section)
+        :lanes @{} :addresses @{} :book (make-room-book) :workers @[] :refusals @{}
+        :reap-at (+ (util/now-ms) reap-every-ms)})
+    (put host :post (fn [target text &named reply-to ping what] (host-post host target text :reply-to reply-to :ping ping :what what)))
+    (put host :enqueue (fn [key thunk] (enqueue host key thunk)))
+    (put host :admit (fn [ask] (admit-ask host ask)))
+    host)
+
+(defn start-host
+  "Start the delivery pool and the beat, and watch the lanes' facts."
+  [host]
+  (def id (host :id))
+  (def workers (seq [i :range [0 (host :delivery-workers)]] (ev/chan 1024)))
+  (put host :workers workers)
+  (def fibers
+    (seq [ch :in workers]
+      (go-quiet id (fn []
+               (forever
+                 (def thunk (ev/take ch))
+                 (when (= thunk :stop) (break))
+                 (try (thunk) ([e f] (tasks/log id " delivery: " e) (debug/stacktrace f e ""))))))))
+  (put host :running true)
+  (def beat (go-quiet id (fn [] (while (host :running)
+                            (try (host-tick host) ([e] (tasks/log id " tick: " e)))
+                            (ev/sleep tick-seconds)))))
+  (def unlisten (store/listen (organism/store)
+                              (fn [e] (when-let [lane (find-lane host (e "session_id"))]
+                                        (try (fold-fact host lane e) ([err] (tasks/log id " fold: " err)))))))
+  (def unlive (organism/on-live
+                (fn [frame & _]
+                  (when (= "item_delta" (get frame "type"))
+                    (when-let [lane (find-lane host (frame "session_id"))]
+                      (try (fold-live host lane frame) ([err] (tasks/log id " live fold: " err))))))))
+  (put host :fibers [;fibers beat])
+  (put host :unhook [unlisten unlive])
+  (put hosts id host)
+  (note-paired id (paired id))
+  host)
+
+(defn stop-host [host]
+  (put host :running false)
+  (when (= host (hosts (host :id))) (put hosts (host :id) nil))
+  (each u (or (host :unhook) []) (try (u) ([_] nil)))
+  (each ch (host :workers) (try (ev/give ch :stop) ([_] nil)))
+  (each f (or (host :fibers) []) (try (ev/cancel f :stopped) ([_] nil)))
+  (eachp [sid _] (host :lanes) (put lane-sections sid nil))
+  true)
+
+(defn run-host
+  "Run HOST over the transport LAP, (fn [stop?] verdict), under
+  start-supervised: the channel reads :starting, ON-START runs, the host
+  starts, each raised lap leaves the channel disconnected. Returns the stop
+  thunk."
+  [host name lap &named on-start on-stop]
+  (def id (host :id))
+  (set-channel-status id :state :starting :connected false :soul (soul-status (host :soul-path)))
+  (when on-start (on-start))
+  (start-host host)
+  (def stop-lap (start-supervised (string "channel-" id "-" name) lap
+                                  :on-degraded (fn [e] (set-channel-status id :connected false :detail (refusal-text e)))))
+  (fn []
+    (stop-lap)
+    (stop-host host)
+    (when on-stop (on-stop))
+    (set-channel-status id :state :stopped :connected false)
+    true))

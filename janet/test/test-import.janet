@@ -27,6 +27,7 @@
 (import /nodecode/import/home)
 (import /nodecode/import/transcripts)
 (import /nodecode/import/takeover)
+(import /nodecode/cells)
 (import /nodecode/import/plan)
 (import /nodecode/import/api)
 
@@ -57,6 +58,14 @@
   (spit p text)
   p)
 
+# The channel cells an import starts, by name; no adapter runs here (the
+# channel cells have tests of their own), and no gateway is ever stopped.
+(var ensured @[])
+(set takeover/*ensure-cell* (fn [name] (array/push ensured name) @{:name name :status :loaded}))
+(var stopped @[])
+(set takeover/*gateway-stop* (fn [unit] (array/push stopped unit) (string unit " stopped and disabled")))
+(set takeover/*start-watch* (fn [&] nil))
+
 (var case-n 0)
 (var running @[])
 
@@ -74,10 +83,13 @@
   # profiles land under the account home: the box, never the real one
   (os/setenv "HOME" box)
   (set running @[])
+  (set ensured @[])
+  (set stopped @[])
   (os/setenv "NODECODE_MODELS_CATALOG" (write-file root "models.dev.json" catalog-text))
   [home box])
 
 (set takeover/*running-probe* (fn [units] running))
+
 
 # --- the fixtures -------------------------------------------------------------------
 
@@ -518,6 +530,9 @@ mcp_servers:
   (check (= false (cfg "mcp" "servers" "github" "enabled")) "a server lands off")
   (check (deep= @["8071918233" "someone"] (cfg "channels" "telegram" "allowed_users")))
   (check (= true (cfg "channels" "telegram" "reactions")))
+  (check (= true (cfg "channels" "telegram" "enabled")) "a bot nobody else polls lands live")
+  (check (deep= @["channel-telegram"] ensured) "and its channel cell starts afresh to read it")
+  (check (has? (reason p "channels" "channels.discord") "this build ships no channel-discord cell yet, so the section waits in config.jsonc"))
   (check (= fixture-key (auth-key "subrouter-1")))
   (check (= fixture-key-2 (auth-key "openrouter")))
   (check (= 8r600 (os/stat (paths/auth-path) :int-permissions)) "auth.json is the operator's alone")
@@ -692,7 +707,7 @@ mcp_servers:
   (plan/apply-plan over)
   (check (= "npx" (cfg "mcp" "servers" "github" "command")) "--overwrite replaces it"))
 
-(deftest "a bot another gateway polls lands off"
+(deftest "a bot a gateway outside its unit polls lands off, held"
   (def [home box] (fresh))
   (make-openclaw box)
   (set takeover/*running-probe*
@@ -701,9 +716,97 @@ mcp_servers:
   (plan/apply-plan p)
   (set takeover/*running-probe* (fn [units] running))
   (check (= false (cfg "channels" "telegram" "enabled")) "off while the other gateway polls its token")
-  (check (has? (reason p "channels" "channels.telegram") "this build does not stop it"))
+  (check (has? (reason p "channels" "channels.telegram") "it comes on by itself once that gateway stops"))
+  (def skip (find |(= "pid 4242: openclaw gateway --port 18789" ($ :source)) (p :items)))
+  (check (and skip (= "skipped" (skip :status))) "a process outside its unit is not stopped")
+  (check (and skip (has? (skip :reason) "is not stopped from here")))
+  (check (empty? stopped))
+  (check (deep= @["telegram"] (takeover/held-platforms)) "the bot is on the held record")
+  (check (deep= @["channel-telegram"] ensured) "its cell reads the section, off")
   (check (has? (plan/report-text p) "another gateway: running — pid 4242: openclaw gateway --port 18789"))
   (check (= fixture-token (string/trim (slurp (util/path-join home "secrets/channels.telegram.token_file"))))))
+
+(deftest "a gateway in its systemd unit is stopped first, and its bots land live"
+  (def [home box] (fresh))
+  (make-openclaw box)
+  (var up true)
+  (set takeover/*running-probe*
+       (fn [units] (if (and up (index-of "openclaw-gateway.service" units))
+                     @["systemd user unit openclaw-gateway.service is active"] @[])))
+  (set takeover/*gateway-stop* (fn [unit] (array/push stopped unit) (set up false) (string unit " stopped and disabled")))
+  (def p (plan/make-plan (api/settings) :src "openclaw"))
+  (def bot (item p "channels" "channels.telegram"))
+  (check (has? (bot :reason) "live once openclaw-gateway.service is stopped") (bot :reason))
+  (def stop (find |(= "openclaw-gateway.service" ($ :source)) (p :items)))
+  (check stop "the takeover is an item of its own")
+  (check (< (index-of stop (p :items)) (index-of bot (p :items))) "and runs ahead of the bots it frees")
+  (check (has? (stop :reason) "`systemctl --user enable --now openclaw-gateway.service' gives them back"))
+  (plan/apply-plan p)
+  (check (deep= @["openclaw-gateway.service"] stopped))
+  (check (= true (cfg "channels" "telegram" "enabled")) "live: nothing else polls it now")
+  (check (has? (stop :reason) "openclaw-gateway.service stopped and disabled; `systemctl --user enable --now openclaw-gateway.service' gives the bots back"))
+  (check (empty? (takeover/held-platforms)) "nothing held")
+  (check (deep= @["channel-telegram"] ensured))
+  (set takeover/*gateway-stop* (fn [unit] (array/push stopped unit) (string unit " stopped and disabled")))
+  (set takeover/*running-probe* (fn [units] running)))
+
+(deftest "a stop that leaves the gateway up lands the bots off, held"
+  (def [home box] (fresh))
+  (make-openclaw box)
+  (set takeover/*running-probe*
+       (fn [units] (if (index-of "openclaw-gateway.service" units)
+                     @["systemd user unit openclaw-gateway.service is active"] @[])))
+  (def p (plan/make-plan (api/settings) :src "openclaw"))
+  (plan/apply-plan p)
+  (set takeover/*running-probe* (fn [units] running))
+  (check (= false (cfg "channels" "telegram" "enabled")))
+  (check (has? (reason p "channels" "channels.telegram") "off: a foreign gateway still runs, so it comes on by itself once that gateway stops"))
+  (def stop (find |(= "openclaw-gateway.service" ($ :source)) (p :items)))
+  (check (has? (stop :reason) "still running: systemd user unit openclaw-gateway.service is active, so the bots come on by themselves once it stops"))
+  (check (deep= @["telegram"] (takeover/held-platforms))))
+
+(deftest "--keep-running leaves the gateway alone; the watch hands the bots over once it stops"
+  (def [home box] (fresh))
+  (make-openclaw box)
+  (var up true)
+  (set takeover/*running-probe*
+       (fn [units] (if (and up (index-of "openclaw-gateway.service" units))
+                     @["systemd user unit openclaw-gateway.service is active"] @[])))
+  (def p (plan/make-plan (api/settings) :src "openclaw" :keep-running true))
+  (check (nil? (find |(= "openclaw-gateway.service" ($ :source)) (p :items))) "no takeover offered")
+  (check (has? (reason p "channels" "channels.telegram") "off while the other harness runs this bot"))
+  (plan/apply-plan p)
+  (check (empty? stopped) "never stopped")
+  (check (= false (cfg "channels" "telegram" "enabled")))
+  (check (deep= @["telegram"] (takeover/held-platforms)))
+  (set ensured @[])
+  (check (= :waiting (takeover/watch-step)) "the gateway still up")
+  (set up false)
+  (check (= :gone (takeover/watch-step)) "one look is not enough: a restart passes through down")
+  (check (= false (cfg "channels" "telegram" "enabled")))
+  (check (= :handed (takeover/watch-step)))
+  (config/invalidate)
+  (check (= true (cfg "channels" "telegram" "enabled")) "the held section is on")
+  (check (deep= @["channel-telegram"] ensured) "and its cell restarted to read it")
+  (check (empty? (takeover/held-platforms)) "the record is gone")
+  (check (= :idle (takeover/watch-step)))
+  (set takeover/*running-probe* (fn [units] running)))
+
+(deftest "the seam installs a shipped channel cell and the kit it stands on, then reloads it"
+  (def [home box] (fresh))
+  (spit (paths/config-path) "{\"channels\": {\"telegram\": {\"enabled\": false}}}")
+  (config/invalidate)
+  (def rec (takeover/ensure-cell "channel-telegram"))
+  (check (= :loaded (rec :status)) (string/format "%j" (rec :error)))
+  (check (util/dir? (util/path-join home "cells/channel-kit")) "the kit came with it")
+  (check (= :loaded (get-in cells/state [:cells "channel-kit" :status])))
+  (check (= :loaded ((takeover/ensure-cell "channel-telegram") :status)) "installed already: reloaded")
+  (check (string/find "ships no channel-bogus" (try (takeover/ensure-cell "channel-bogus") ([e] (string e)))))
+  (each n ["channel-telegram" "channel-kit"] (cells/unload-cell n)))
+
+(deftest "--keep-running crosses the wire to the organism"
+  (check (= true ((api/wire-request (api/request-of [] @{:keep-running true})) "keep_running")))
+  (check (= false ((api/wire-request (api/request-of [] @{})) "keep_running"))))
 
 (deftest "one bot per token: the newest home's kept, the other named"
   (def [home box] (fresh))

@@ -21,6 +21,8 @@
 (import ../term/message :as msg)
 (import ../paths)
 (import ../shell)
+(import ../channel-setup)
+(import ../json)
 (import ./model :as m)
 (import ./frame)
 (import ./view)
@@ -36,6 +38,26 @@
   "The model's first command: none; the lane's fibers start in `run`."
   [model]
   nil)
+
+(defn- gateway-setup
+  "/gateway setup [CHANNEL] in the TUI: the line-mode setup, its words shown
+  as they come, each line typed into the composer its next reply while it
+  runs (the model's :line-reader)."
+  [prog ctx channel]
+  (def lines (ev/chan 8))
+  (put (prog :model) :line-reader lines)
+  (defer (put (prog :model) :line-reader nil)
+    (def show (fn [text] (program/send prog @{:type :slash-output :text (string text)})))
+    (def read-line (fn [&opt seconds]
+                     (if seconds (try (ev/with-deadline seconds (ev/take lines)) ([_] nil)) (ev/take lines))))
+    (def last-line (channel-setup/run (channel-setup/new-setup (fn [method path body]
+                                                                 (def r ((ctx :command) {"type" "admin" "op" "api" "args" [method path body]}))
+                                                                 (if (= "accepted" (r "status"))
+                                                                   (json/decode (get-in r ["response" "value"] "null"))
+                                                                   (error (string (r "message")))))
+                                                               channel)
+                                      show read-line))
+    (when last-line (program/send prog @{:type :slash-output :text (last-line 0) :error-p (not (last-line 1))}))))
 
 (defn- slash-fallback
   "Run LINE through the line shell's handlers in a fiber of its own, the
@@ -68,6 +90,7 @@
                :running (fn [] ((prog :model) :turn-in-flight))
                :port (and lane (lane :port))
                :tree-rows (or (model :tree-rows) (let [v @[]] (put model :tree-rows v) v))})
+           (put ctx :gateway-setup (fn [channel] (gateway-setup prog ctx channel)))
            (def r (try (do (set shell/plain-output true) (shell/slash-command ctx line))
                     ([e] (buffer/push buf (string e)) nil)))
            (if (= r :quit)

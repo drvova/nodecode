@@ -20,6 +20,7 @@
 (import ./provider)
 (import ./mailbox)
 (import ./image/term)
+(import ./channel-setup)
 
 (def- tty (os/isatty stdout))
 
@@ -65,6 +66,7 @@
 /logout                    sign this machine out of nodecode.ai
 /account                   the nodecode.ai account's meter
 /usage [RANGE]             what every session spent: today, 7d, 30d or all
+/gateway setup [CHANNEL]   set a chat channel up step by step (telegram, slack)
 /quit                      leave (Ctrl+D too)
 Any other /name runs a cell's command. A line typed while a turn runs steers it.``)
 
@@ -99,7 +101,8 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   :session (fn [] id), :set-session (fn [id replay]), :out (fn [& texts]),
   :command (fn [cmd] result) waiting for the answer, :send (fn [cmd] id),
   :show-result (fn [id]) printing that command's answer when it comes,
-  :running (fn [] turn-id), :port and :tree-rows.  The line shell and the
+  :running (fn [] turn-id), :port, :tree-rows and :gateway-setup (fn
+  [channel]) walking a chat channel's setup.  The line shell and the
   full-screen TUI both route here.  Answers :quit to leave."
   [ctx line]
   (def out (ctx :out))
@@ -164,6 +167,9 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
     "logout" ((ctx :show-result) (send {"type" "admin" "op" "account-logout" "args" []}))
     "account" ((ctx :show-result) (send {"type" "admin" "op" "account" "args" []}))
     "usage" ((ctx :show-result) (send {"type" "admin" "op" "usage" "args" args}))
+    "gateway" (cond (and (= "setup" (get args 0)) (<= (length args) 2)) ((ctx :gateway-setup) (get args 1))
+                    (= "setup" (get args 0)) (out "gateway setup takes one CHANNEL: /gateway setup slack\n")
+                    (out "/gateway setup [CHANNEL] sets a chat channel up; /channels shows them\n"))
     (let [r ((ctx :command) {"type" "run_command" "name" cmd "args" (string/join args " ")})]
       (out (r "message") "\n"))))
 
@@ -173,10 +179,21 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (cond (get-in r ["response" "value"]) (get-in r ["response" "value"])
         (r "response") (string/format "%m" (r "response"))
         (r "message")))
+(defn setup-call
+  "The control surface of the organism CONN reaches, as channel-setup's
+  CALL: one admin api call, its JSON answer decoded; a refusal raises its
+  text."
+  [conn &opt on-frame]
+  (fn [method path body]
+    (def r (client/command conn {"type" "admin" "op" "api" "args" [method path body]} on-frame))
+    (if (= "accepted" (r "status"))
+      (json/decode (get-in r ["response" "value"] "null"))
+      (error (string (r "message"))))))
 
 (defn main
-  "Run the shell on STORE-PATH. SESSION resumes one; PROMPT is the first line."
-  [store-path &named session first-prompt continue]
+  "Run the shell on STORE-PATH. SESSION resumes one; PROMPT is the first
+  line; SETUP opens it on a channel's setup (true, or the channel's name)."
+  [store-path &named session first-prompt continue setup]
   (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
   (def conn (client/connect port :client-id "nodecode-shell"))
   (var sid session)
@@ -218,6 +235,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (var in-text false)
   (var thinking-shown false)
   (var pending-result nil) # command id whose answer we print
+  (var gateway-setup-fn nil) # /gateway setup, once the line reader runs
   (defn render-event [frame]
     (def ev (frame "event"))
     (def p (ev "payload"))
@@ -294,12 +312,21 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       :show-result (fn [id] (set pending-result id))
       :running (fn [] running)
       :port port
-      :tree-rows @[]})
+      :tree-rows @[]
+      :gateway-setup (fn [channel] (gateway-setup-fn channel))})
   (defn slash [line] (slash-command ctx line))
   (def lines (stdin/lines (when (os/isatty stdin) "› ")))
+  (defn gateway-setup [channel]
+    (def read-line (fn [&opt seconds]
+                     (if seconds (try (ev/with-deadline seconds (ev/take lines)) ([_] nil)) (ev/take lines))))
+    (def last-line (channel-setup/run (channel-setup/new-setup (setup-call conn render) channel)
+                                      (fn [text] (out text "\n")) read-line))
+    (when last-line (out (if (last-line 1) (dim (last-line 0)) (red (last-line 0))) "\n")))
+  (set gateway-setup-fn gateway-setup)
   (os/sigaction :int (fn [] (if running (send {"type" "cancel_turn" "turn_id" running})
                               (do (out "\n") (os/exit 130))))
                 true)
+  (when setup (gateway-setup (if (string? setup) setup nil)))
   (when first-prompt (send {"type" "start_turn" "request" {"prompt" first-prompt}}))
   (var going true)
   (while going

@@ -1,0 +1,7 @@
+{:name "channel-slack"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Slack for the channel kit: the Web API, and Socket Mode over a WebSocket"
+ :nodecode ">=0.9.0"
+ :requires {"channel-kit" ">=0.1.0"}
+ :entry ["rest.janet" "events.janet" "socket.janet" "adapter.janet" "probe.janet" "cell.janet"]}

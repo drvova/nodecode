@@ -1,20 +1,32 @@
-# takeover.janet -- whether a foreign harness's gateway is running.
+# takeover.janet -- the one thing a foreign harness running is allowed to mean.
 #
 # SPDX-License-Identifier: MIT
 #
 # Everything else in the import reads files.  This reads the box: whether
 # the harness whose home is being imported runs its gateway -- its systemd
-# user unit up, or a process running it -- because two long-pollers on one
-# bot token fight.  The unit is a worlds-table field (:takeover-unit).
+# user unit up, or a process running it -- and, because two long-pollers on
+# one bot token fight, stopping it so its bots answer from here.  The unit is
+# a worlds-table field (:takeover-unit).
 #
-# Upstream also STOPS that gateway (systemctl --user disable --now) so its
-# bots answer from here, and watches for it to go to turn the held sections
-# on.  The Janet port runs no channel adapter, so it never stops another
-# harness: a bot found running lands off, as upstream's --keep-running
-# lands it, and the report says so.
+# Only a request somebody made stops it: `nodecode import WORLD' asks first,
+# --yes is the answer given ahead, and --keep-running leaves it running.
+#
+# The watch is the other half.  An import that leaves that gateway running
+# -- --keep-running, a process outside its unit, a stop that failed -- lands
+# each bot's section off and puts it on the held record (plan.janet); the
+# watch, in the serving organism, looks every few seconds, and once the
+# foreign gateway has been gone for two looks running turns the held
+# sections on and restarts their channel cells.  One way: the held record is
+# gone, and a harness started again later finds its bots taken.
 
 (import ../util)
+(import ../paths)
+(import ../config)
+(import ../cells)
+(import ../organism)
+(import ../tasks)
 (import ./text)
+(import ./worlds)
 
 (def unit-up-states
   "The `systemctl is-active' words for a unit that is up or on its way
@@ -130,6 +142,159 @@
   out)
 
 (var *running-probe*
-  "The function the plan asks whether a foreign gateway runs, called with
-  the units to look for; a test replaces it."
+  "The function the plan and the watch ask whether a foreign gateway runs,
+  called with the units to look for; a test replaces it."
   units-running)
+
+# --- stopping it ------------------------------------------------------------------
+
+(defn systemctl
+  "`systemctl --user ARGS' as [EXIT-CODE STDERR-OR-NIL]; a systemctl that
+  cannot run at all is a refusal."
+  [& args]
+  (def r (try (util/run ["systemctl" "--user" ;args])
+           ([e] (text/fail "could not run systemctl: " (text/error-text e)))))
+  (def err (string/trimr (or (r :err) "") "\n"))
+  [(r :code) (unless (empty? err) err)])
+
+(defn stop-unit
+  "Stop UNIT and check that it is down -- the bots are free now -- then
+  disable it, so nothing starts it again at the next login to fight for
+  them.  Answers one line saying what was done."
+  [unit]
+  (let [[code err] (systemctl "stop" unit)]
+    (unless (= code 0)
+      (text/fail "systemctl --user stop " unit " failed (" code ")" (if err (string ": " err) ""))))
+  (def state (systemd-unit-state unit))
+  (when (index-of state unit-up-states)
+    (text/fail unit " is still " state " after systemctl --user stop"))
+  (let [[code err] (systemctl "disable" unit)]
+    (if (= code 0)
+      (string unit " stopped and disabled")
+      (string unit " stopped, but disabling it failed (" code ")" (if err (string ": " err) "")
+              " — it may start again at the next login"))))
+
+(var *gateway-stop*
+  "The function a takeover calls to stop a foreign gateway, called with the
+  unit; a test replaces it."
+  stop-unit)
+
+# --- the channel cells ------------------------------------------------------------
+
+(defn ensure-cell
+  "The channel cell NAME installed, loaded and started afresh, so it reads
+  its section as just written: a shipped cell not yet installed is installed
+  (and the cells it requires with it), an installed one reloaded.  Answers
+  its record; a cell that does not load is a refusal."
+  [name]
+  (unless (cells/shipped name) (text/fail "this build ships no " name " cell"))
+  (def rec (if (util/dir? (util/path-join (paths/cells-dir) name))
+             (cells/reload-cell name)
+             (cells/install name)))
+  (unless (= :loaded (get rec :status))
+    (text/fail name " failed to load: " (util/first-line (string (or (get rec :error) (get rec :status))))))
+  rec)
+
+(var *ensure-cell*
+  "What an import and the watch call to start a channel cell, with its
+  name; a test replaces it."
+  ensure-cell)
+
+# --- the held record --------------------------------------------------------------
+# The bots an import left off because another harness's gateway ran them,
+# one platform per line under this home's import/ directory.  An import's
+# action writes it; the watch below reads it and hands the bots over.
+
+(defn held-path [] (paths/home "import" "held"))
+
+(defn held-platforms
+  "The platforms on the held record, oldest first."
+  []
+  (def text (util/slurp-or (held-path)))
+  (if text (filter |(not (empty? $)) (string/split "\n" (util/trim text))) @[]))
+
+(defn write-held
+  "PLATFORMS as the held record; none deletes it."
+  [platforms]
+  (def p (held-path))
+  (if (empty? platforms)
+    (when (util/exists? p) (os/rm p))
+    (util/write-atomic p (string (string/join platforms "\n") "\n")))
+  platforms)
+
+(defn set-held
+  "PLATFORM onto the held record when HELD, off it otherwise."
+  [platform held]
+  (def others (filter |(not= platform $) (held-platforms)))
+  (write-held (if held [;others platform] others)))
+
+# --- the watch --------------------------------------------------------------------
+
+(def absent-looks
+  "Looks in a row that must find no foreign gateway before the bots move."
+  2)
+
+(def watch-seconds "Seconds between the watch's looks." 5)
+
+(def watch-state @{:absent 0 :task nil :serving false})
+
+(defn- capitalized [s] (string (string/ascii-upper (string/slice s 0 1)) (string/slice s 1)))
+
+(defn watch-step
+  "One look at the held bots: none held -> :idle; the foreign gateway up ->
+  :waiting; gone for fewer than `absent-looks' looks in a row -> :gone; gone
+  that long -> every held section handed over -> :handed."
+  []
+  (cond
+    (empty? (held-platforms))
+    (do (put watch-state :absent 0) :idle)
+    # Every takeover unit this build knows: the record says a bot is held, not by whom.
+    (not (empty? (*running-probe* (filter truthy? (map |($ :takeover-unit) worlds/agent-worlds)))))
+    (do (put watch-state :absent 0) :waiting)
+    (< (get (put watch-state :absent (inc (watch-state :absent))) :absent) absent-looks) :gone
+    (do
+      (put watch-state :absent 0)
+      # Held sections on (one changed meanwhile left as it is), the record cleared.
+      (config/invalidate)
+      (def on (seq [platform :in (held-platforms)
+                    :let [section (config/get-in ["channels" platform])]
+                    :when (and (dictionary? section) (= false (get section "enabled")))]
+                (config/set-in! ["channels" platform "enabled"] true)
+                platform))
+      (write-held [])
+      (unless (empty? on)
+        (def names (string/join (map capitalized on) " and "))
+        (def many (> (length on) 1))
+        (try
+          (do (each platform on (*ensure-cell* (string "channel-" platform)))
+            (organism/notice (string "the other gateway stopped: the " names " bot" (if many "s" "")
+                                     " now answer" (if many "" "s") " from nodecode")))
+          ([e] (organism/notice (string "the other gateway stopped and the " names " bot" (if many "s are" " is")
+                                        " on in the config, but the channel cell did not restart: " (text/error-text e)
+                                        " — nodecode gateway setup " (first on) " tries again")
+                                :level :warning))))
+      :handed)))
+
+(defn start-watch
+  "Watch the held bots from this process.  SERVING marks the process as the
+  organism serving this home -- only it watches; nothing held, or a watch
+  already running, starts nothing.  The first look is at once: a gateway
+  stopped while nothing watched is owed its hand-over now.  Answers the
+  watch's task or nil."
+  [&named serving]
+  (when serving (put watch-state :serving true))
+  (def running (watch-state :task))
+  (when (and (watch-state :serving)
+             (not (empty? (held-platforms)))
+             (not (and running (= :running (running :status)))))
+    (put watch-state :absent 0)
+    (put watch-state :task
+         (tasks/spawn "import-watch"
+                      (fn []
+                        (forever
+                          (when (index-of (watch-step) [:idle :handed]) (break))
+                          (ev/sleep watch-seconds)))))))
+
+(var *start-watch*
+  "What an applied import calls to watch the held bots; a test replaces it."
+  start-watch)

@@ -71,7 +71,8 @@
 
 (defn new-session
   "Make a session. Returns its id: ID when one is given (a client that
-  minted it), else a fresh one."
+  minted it, or a name the caller keeps, as a channel room's), else a
+  fresh one."
   [&named id cwd parent kind fork-cursor anchor-turn-id target owner]
   (def sid (or id (util/random-id "s-" 8)))
   (def t (or target {}))

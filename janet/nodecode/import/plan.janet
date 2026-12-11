@@ -921,16 +921,35 @@
 
 # --- channels ---------------------------------------------------------------------
 
+(defn plan-takeover-units
+  "The systemd user units the plan's worlds declare, deduped."
+  [plan]
+  (text/distinct-list (seq [h :in (plan :homes) :let [w (h :world)] :when (and w (w :takeover-unit))]
+                        (w :takeover-unit))))
+
+(defn plan-takeover-unit
+  "The one unit a takeover stops: the first of the plan's units that
+  :running says is up, or nil when none is -- a gateway outside its unit is
+  not stopped from here."
+  [plan]
+  (find (fn [unit] (some |(string/find unit $) (plan :running))) (plan-takeover-units plan)))
+
 (defn plan-channel
   "One channels.<PLATFORM> section from what a home carries: the token in a
-  0600 file under this home's secrets/, the allowlists and the home chat.
-  This build runs no channel adapter, and never stops another harness's
-  gateway: a bot that gateway still polls lands off."
+  0600 file under this home's secrets/, the allowlists, the home chat, and
+  the platform's channel cell started afresh so it reads the section as
+  written."
   [plan fact]
   (def {:platform platform :token token :token-file token-file :users users :chats chats :left left
         :disabled disabled :token-env token-env :token-field token-field :chats-key chats-key} (fact :value))
   (def destination (string "channels." platform))
+  # A bot switched off in its home is not polled there: it lands off, and nothing holds it.
   (def running (and (not (empty? (plan :running))) (not disabled)))
+  (def unit (plan-takeover-unit plan))
+  (def takeover (truthy? (and running (plan :takeover) unit)))
+  (def held (and running (not takeover)))
+  (def cell (string "channel-" platform))
+  (def shipped (truthy? (cells/shipped cell)))
   (def refusal
     (cond (and (config-present? "channels" platform) (not (plan :overwrite)))
           ["conflict" "section already here (--overwrite replaces its members)"]
@@ -944,26 +963,36 @@
     (add-item plan "channels" (refusal 0) :fact fact :reason (refusal 1) :destination destination)
     (let [file (paths/home "secrets" (string "channels." platform "." token-field))
           section @{token-field file}
-          base (string (text/plural (length users) "user") ", " (text/plural (length chats) "chat") ", token in a 0600 file")]
+          base (string (text/plural (length users) "user") ", " (text/plural (length chats) "chat") ", token in a 0600 file")
+          # Discord's cell is not in this build yet: its section waits for it.
+          waiting (if shipped "" (string "; this build ships no " cell " cell yet, so the section waits in config.jsonc"))
+          tail (string waiting (string/join (map |(string "; " $) left)))]
       (unless (empty? users) (put section "allowed_users" users) (put section "owner" users))
       (unless (empty? chats) (put section chats-key chats))
       (each [k field] [[:require-mention "require_mention"] [:reactions "reactions"]]
         (def flag (v fact k))
         (unless (nil? flag) (put section field (not= flag false))))
-      (put section "enabled" (not (or disabled running)))
-      (add-item plan "channels" "imported" :fact fact :destination destination
-                :detail (if running @{:bot true :held true} @{})
-                :reason (string base
-                                (cond disabled (string "; off in " (fact :world) ", so it lands off")
-                                      running "; off while the other harness runs this bot — this build does not stop it, so turn the section on once that gateway stops"
-                                      "")
-                                "; this build runs no channel adapter, so the section waits in config.jsonc"
-                                (string/join (map |(string "; " $) left)))
-                :action (fn []
-                          (util/mkdirp (util/dirname file))
-                          (util/write-atomic file (string token "\n"))
-                          (os/chmod file 8r600)
-                          (config/set-in! ["channels" platform] section))))))
+      (var item nil)
+      (set item
+           (add-item plan "channels" "imported" :fact fact :destination destination
+                     :detail (merge (if running @{:bot true} @{}) (if held @{:held true} @{}))
+                     :reason (string base
+                                     (cond disabled (string "; off in " (fact :world) ", so it lands off")
+                                           held "; off while the other harness runs this bot — it comes on by itself once that gateway stops"
+                                           takeover (string "; live once " unit " is stopped")
+                                           "")
+                                     tail)
+                     :action (fn []
+                               (def off (truthy? (or disabled held (and takeover (not (plan :stopped))))))
+                               (when (and off (not held) (not disabled))
+                                 (put item :reason (string base "; off: a foreign gateway still runs, so it comes on by itself once that gateway stops" tail)))
+                               (put section "enabled" (not off))
+                               (util/mkdirp (util/dirname file))
+                               (util/write-atomic file (string token "\n"))
+                               (os/chmod file 8r600)
+                               (config/set-in! ["channels" platform] section)
+                               (takeover/set-held platform (and off (not disabled)))
+                               (when shipped (takeover/*ensure-cell* cell))))))))
 
 (def bot-merge [:fill [:token :token-file :disabled :require-mention :reactions] :union [:users :chats :left] :from-end false])
 
@@ -982,6 +1011,7 @@
 
 (defn plan-channels [plan]
   (def kept @{})
+  (def mark (length (plan :items)))
   (each group (bot-groups plan)
     (def f (merge-facts group ;bot-merge))
     (def platform (v f :platform))
@@ -993,7 +1023,31 @@
                                 (string/ascii-upper (string/slice platform 0 1)) (string/slice platform 1)
                                 " bot; kept " (string/join rival " and ") ", left " (string/join ws " and ") "'s out"))
       (do (when (v f :token) (put kept platform ws))
-        (plan-channel plan f)))))
+        (plan-channel plan f))))
+  # The takeover goes in ahead of the sections it frees, so it runs before
+  # them -- and only when one of them is a bot to free.  Two long-pollers on
+  # one bot token fight.
+  (def new (array/slice (plan :items) mark))
+  (def unit (plan-takeover-unit plan))
+  (when (and (not (empty? (plan-takeover-units plan))) (plan :takeover) (not (empty? (plan :running)))
+             (some |(get-in $ [:detail :bot]) new))
+    (def item
+      (if unit
+        (let [item @{:kind "channels" :status "imported" :source unit :detail @{}
+                     :reason (string "stop and disable it, so the bots answer from here; `systemctl --user enable --now "
+                                     unit "' gives them back")}]
+          (put item :action
+               (fn []
+                 (def done (takeover/*gateway-stop* unit))
+                 (def left (takeover/*running-probe* (plan-takeover-units plan)))
+                 (put plan :stopped (empty? left))
+                 (put item :reason (string done "; `systemctl --user enable --now " unit "' gives the bots back"
+                                           (if (empty? left) ""
+                                             (string "; still running: " (first left) ", so the bots come on by themselves once it stops"))))))
+          item)
+        @{:kind "channels" :status "skipped" :source (first (plan :running)) :detail @{}
+          :reason "a foreign gateway outside its systemd unit is not stopped from here; its bots land off and come on by themselves once it stops"}))
+    (array/insert (plan :items) mark item)))
 
 # --- cron -------------------------------------------------------------------------
 
@@ -1116,7 +1170,7 @@
   and MCP servers alone), or nil for every world on the box -- over every
   kind, or ONLY the named ones, leaving out WITHOUT's; OVERWRITE replaces
   what is already here. Nothing is written."
-  [settings &named src overwrite only without]
+  [settings &named src overwrite only without keep-running]
   (def repository (and (string? src) (not (worlds/find-world src)) (source/parse-source src)))
   (def homes
     (if (or (nil? src) (index-of (string/ascii-lower (string src)) ["" "all"]))
@@ -1128,7 +1182,9 @@
   (def plan @{:homes homes :settings settings :overwrite overwrite
               :only (if repository (source/narrowed-kinds only) (or (kind-list only) []))
               :without (or (kind-list without) [])
-              :items @[] :running @[] :notes @[]})
+              :items @[] :running @[] :notes @[]
+              # Stop a foreign gateway polling the bots, unless --keep-running.
+              :takeover (not keep-running) :stopped false})
   (home/read-homes homes
                    :sessions (kind-wanted? plan "sessions")
                    :read-text (truthy? (some |(kind-wanted? plan $) ["instructions" "memory" "skills"]))
@@ -1136,8 +1192,7 @@
                    :budget (settings :session-budget))
   # Only a plan that brings bots over asks after a foreign gateway.
   (when (kind-wanted? plan "channels")
-    (def units (text/distinct-list (seq [h :in homes :let [w (h :world)] :when (and w (w :takeover-unit))] (w :takeover-unit))))
-    (put plan :running (try (takeover/*running-probe* units) ([_] @[]))))
+    (put plan :running (try (takeover/*running-probe* (plan-takeover-units plan)) ([_] @[]))))
   (each kind kinds
     (when (kind-wanted? plan kind)
       (try ((planners kind) plan)
