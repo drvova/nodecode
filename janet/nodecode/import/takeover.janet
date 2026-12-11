@@ -185,13 +185,15 @@
   "The channel cell NAME installed, loaded and started afresh, so it reads
   its section as just written: a shipped cell not yet installed is installed
   (and the cells it requires with it), an installed one reloaded.  Answers
-  its record; a cell that does not load is a refusal."
+  its record; a cell that does not load is a refusal.  A section that lands
+  off (\"enabled\": false) leaves the cell loaded and vetoed (:disabled),
+  starting nothing, as upstream's vetoed section does."
   [name]
   (unless (cells/shipped name) (text/fail "this build ships no " name " cell"))
   (def rec (if (util/dir? (util/path-join (paths/cells-dir) name))
              (cells/reload-cell name)
              (cells/install name)))
-  (unless (= :loaded (get rec :status))
+  (unless (index-of (get rec :status) [:loaded :disabled])
     (text/fail name " failed to load: " (util/first-line (string (or (get rec :error) (get rec :status))))))
   rec)
 

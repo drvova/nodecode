@@ -24,6 +24,7 @@
 (import /nodecode/tui/transcript/markdown :as md)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/shell)
 (import /test/mock)
 
 (def home (scratch-home "tui"))
@@ -246,6 +247,56 @@
   (frame/update model (msg/key :enter))
   (check (= "pong x" ((composer/active-status model) :text)) "a registered slash command takes its line")
   (put m/slash-commands "ping" nil))
+
+(deftest "frame: the organism's questions show, and a typed choice answers"
+  (def sent @[])
+  (def lane @{:session-id "s-1" :conn @{:send (fn [m] (array/push sent m))}})
+  (def model (m/make-model :session-id "s-1" :client lane))
+  (frame/update model (msg/window-size 80 24))
+  (def q @{"question_id" "q1" "session_id" "s-2" "title" "Run rm -rf build?" "choices" @["Allow" "Deny"]
+           "expires_at" (+ (os/time) 60)})
+  (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "organism.questions" "questions" @[q]}}})
+  (def shown (string/join (map |(string ($ :text)) (ig/transcript-rows (model :state))) "\n"))
+  (def status (string (get (composer/active-status model) :text)))
+  (check (string/find "Run rm -rf build?" (string shown status)) "the question shows")
+  (check (string/find "2. Deny" (string shown status)) "with its numbered choices")
+  (editor/insert (model :editor) "2")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (check (function? cmd) "the answer goes out as a command")
+  (cmd)
+  (def c (get-in (last sent) ["command"]))
+  (check (= "answer_question" (c "type")))
+  (check (= "Deny" (c "answer")) "choice 2 by its number")
+  (check (= "s-2" (c "session_id")) "for the question's own session")
+  (check (= "answered: Deny" ((composer/active-status model) :text))))
+
+(deftest "frame: a setup reading lines takes the typed line as its reply"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (def ch (ev/chan 1))
+  (put model :line-reader ch)
+  (editor/insert (model :editor) "  123:abc  ")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (cmd)
+  (check (= "123:abc" (ev/take ch)) "the reply, trimmed")
+  (check (= "" (editor/value (model :editor))) "the composer is cleared"))
+
+(deftest "slash-command: /gateway setup and /answer route through the shell's table"
+  (def said @[])
+  (def calls @[])
+  (def ctx @{:session (fn [] "s-1") :out (fn [& xs] (array/push said (string ;xs)))
+             :send (fn [cmd] nil) :port 0 :tree-rows @[]
+             :gateway-setup (fn [channel] (array/push calls [:setup channel]))
+             :questions (fn [] [@{"choices" @["yes"]}])
+             :answer-question (fn [text] (array/push calls [:answer text]) (= text "1"))})
+  (shell/slash-command ctx "/gateway setup telegram")
+  (shell/slash-command ctx "/gateway setup")
+  (shell/slash-command ctx "/answer 1")
+  (shell/slash-command ctx "/answer 9")
+  (check (deep= @[[:setup "telegram"] [:setup nil] [:answer "1"] [:answer "9"]] calls) (string/format "%j" calls))
+  (check (string/find "not one of its choices" (string/join said)) "a choice that is not one says so")
+  (shell/slash-command ctx "/gateway setup a b")
+  (check (string/find "takes one CHANNEL" (string/join said))))
 
 (deftest "mouse: a click on a run opens it, a second closes it"
   (def model (m/make-model :session-id "s-1"))

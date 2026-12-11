@@ -53,7 +53,7 @@ behaves differently or is not ported.
 | `organism/update.lisp`, `tools/install/install.sh` (the layout) | `update.janet` | `update`: the channel's pointer, sha256-checked staging, `current` swapped with rollback, the hold, the poller and feed; see "Update" under Differences |
 | `gateway/observe.lisp` (request timings, usage rollups, turn spans, model history) | `usage.janet` | The same projections as an append-only journal; see "Usage" under Differences |
 | cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/` | Chat channels as shipped cells; see "Channels" under Differences |
-| `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell |
+| `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell, and in the full-screen TUI (its words as notices, each typed line its reply) |
 
 ## How the guarantees carry over
 
@@ -675,7 +675,8 @@ Hook points the cells use, made `registry/defl` where they were not:
 Where the ports differ:
 
 - **guard** asks through the question board (`questions.janet`), which the
-  gateway, the line shell and ACP's `session/request_permission` answer.
+  gateway, the line shell, the full-screen TUI (a typed choice or
+  `/answer N`) and ACP's `session/request_permission` answer.
 - **board** posts to no channel lanes: the channel kit's rooms carry no
   board lines.
 - **qa**:

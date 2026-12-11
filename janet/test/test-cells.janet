@@ -16,6 +16,7 @@
 (import /nodecode/boot)
 (import /nodecode/turn)
 (import /nodecode/sys)
+(import /nodecode/gateway)
 
 (def home (scratch-home "cells"))
 (write-config home {"general" {"default_model" {"provider" "none" "model" "none"}}})
@@ -158,5 +159,33 @@
   (check (string/find "\"kept 1\"\n" (r :out)) "the definition survived the restart")
   (check (string/find "\n22\n" (r :out)) "the hook survived the restart")
   (check (string/find "loaded" (r :out)) "the cell loaded on boot"))
+
+(def router-code ```
+(define-cell router
+  :route ["GET" "/api/router" (fn [req] @{"got" (get-in req [:query "q"])})]
+  :route ["POST" "/api/router" (fn [req] @{"posted" (get (req :data) "x")})]
+  :route ["/router/" (fn [req] (gateway/response 200 (string "page " (req :path)) @{"content-type" "text/plain"})) :public]
+  :route ["/api/router/boom" (fn [req] (error "no good"))])
+```)
+
+(deftest "routes: one clause, with or without a method, over HTTP and in process"
+  (def rec (cells/install (write-cell "router" {:name "router" :version "1.0.0"} router-code)))
+  (check (= :loaded (rec :status)) (string (rec :error)))
+  (check (deep= @{"got" "1"} (cells/api "GET" "/api/router?q=1")) "a method's route, in process, its query read")
+  (check (deep= @{"posted" 2} (cells/api "POST" "/api/router" {"x" 2})) "the body read as JSON (:data)")
+  (check (= "no good" (try (cells/api "GET" "/api/router/boom") ([e] e))) "a handler's error raises its message")
+  (defn http [method path &opt auth]
+    (gateway/answer-http @{:method method :path path :query @{} :body ""
+                           :headers (merge @{"host" "127.0.0.1"}
+                                           (if auth @{"authorization" (string "Bearer " (gateway/operator-token))} @{}))}))
+  (check (= 401 ((http "GET" "/api/router") :status)) "over HTTP a route takes the operator's Bearer")
+  (check (= 200 ((http "GET" "/api/router" true) :status)))
+  (check (= 404 ((http "PUT" "/api/router" true) :status)) "a method no clause names is not routed")
+  (def page (http "GET" "/router/a/b"))
+  (check (= 200 (page :status)) ":public answers without the token, everything under a path ending in /")
+  (check (= "page /router/a/b" (page :body)))
+  (check (= 200 ((http "HEAD" "/api/router" true) :status)) "a HEAD is a GET's")
+  (cells/unload-cell "router")
+  (check (string/find "unknown route" (try (cells/api "GET" "/api/router") ([e] e))) "unloading takes the routes back"))
 
 (finish)
