@@ -33,6 +33,7 @@
 (import ./model :as m)
 (import ./paint)
 (import ./composer)
+(import ./composer-lanes :as lanes)
 (import ./connection)
 (import ./toast)
 (import ./dialog)
@@ -306,7 +307,8 @@
               (put model :pending-command-id id))
           (render-state model)
           [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id
-                                                           "request" {"prompt" text-out}})) nil)])))))
+                                                           "request" {"prompt" text-out
+                                                                      "sigils" (lanes/composer-sigils-json model)}})) nil)])))))
 
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def next (or next (if (= :developer (model :tool-detail)) :standard :developer)))
@@ -388,7 +390,8 @@
   (var cmd nil)
   (case (p "type")
     "session_stream_resumed"
-    (do (put model :replaying true)
+    (do (unless (model :gateway-lanes) (lanes/refresh-gateway-lanes model))
+      (put model :replaying true)
       (each fr (or (p "accumulated_frames") [])
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (put model :replaying false)
@@ -396,6 +399,8 @@
     "session_stream_event" (when-let [ev (get-in p ["frame" "event"])] (fold-event model ev))
     "item_delta" (fold-delta model (or (p "delta") {}) (p "turn_id"))
     "session_titled" (put model :session-title (p "title"))
+    # A cell started or stopped: its lanes may have moved.
+    "commands_changed" (lanes/refresh-gateway-lanes model)
     "gateway_turn_command_result"
     (let [r (or (p "result") {})]
       (cond (= "rejected" (r "status"))

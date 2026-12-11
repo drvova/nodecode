@@ -556,8 +556,9 @@
   "Start a turn on SID, or queue it behind the running one.  SOURCE,
   {\"kind\" ... \"id\" ...}, says what started it (a cell's provenance) and
   rides turn.started.  A COMMAND-ID already admitted on SID admits nothing
-  again.  Returns {:status \"accepted\"|\"queued\"|\"duplicate\" :turn_id :queue_depth}."
-  [sid content &named command-id kind target no-keep source]
+  again.  SIGILS, the shell's lane name -> sigil table, rides the turn
+  (:sigils) for a cell's hook.  Returns {:status \"accepted\"|\"queued\"|\"duplicate\" :turn_id :queue_depth}."
+  [sid content &named command-id kind target no-keep source sigils]
   (def r (rt sid))
   (when-let [dup (and command-id
                       (or (find |(= command-id ($ :command-id)) (r :queue))
@@ -566,6 +567,7 @@
                                 (store/session-events (organism/store) sid))))]
     (break {:status "duplicate" :turn_id (or (get dup :id) (get dup "turn_id")) :queue_depth (length (r :queue))}))
   (def turn (make-turn sid content :command-id command-id :kind kind :target target :no-keep no-keep :source source))
+  (when sigils (put turn :sigils sigils))
   (def busy (truthy? (or (r :turn) (r :navigating))))
   (array/push (r :queue) turn)
   (pump sid)

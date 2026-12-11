@@ -20,6 +20,7 @@
 (import ./keys)
 (import ./model :as m)
 (import ./slash)
+(import ./composer-lanes :as lanes)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -153,7 +154,8 @@
   (def col (ed :col))
   (var s col)
   (while (and (pos? s) (not (theme/blank-byte? (in line (dec s))))) (-- s))
-  (when (and (< s col) (= (chr "@") (in line s)))
+  (def sigil (lanes/composer-sigil model "file"))
+  (when (and sigil (< s col) (= (sigil 0) (in line s)))
     [s (string/slice line (inc s) col)]))
 
 (defn file-suggestions
@@ -194,11 +196,14 @@
   (def text (composer-draft model))
   (unless (or (= (model :suggestion-dismissed) text) (model :dialog))
     (or (slash-suggestion-rows model text)
+        (when-let [[lane token] (and (editor-at-end? (model :editor)) (lanes/composer-active-lane model text))]
+          (def rows (lanes/lane-token-suggestions model lane token text))
+          (unless (empty? rows) (array/slice rows 0 (min (length rows) 64))))
         (when-let [[_ filter] (composer-token model)]
           (def rows (file-suggestions model filter))
           (unless (empty? rows)
             (seq [p :in rows]
-              @{:source :file :text (string "@" p) :path p :detail "" :alias ""
+              @{:source :file :text (string (lanes/composer-sigil model "file") p) :path p :detail "" :alias ""
                 :remainder (if (string/has-prefix? filter p) (string/slice p (length filter)) "")}))))))
 
 (defn selected-suggestion "The highlighted row of the live lane, else nil." [model]
@@ -212,8 +217,15 @@
   [model]
   (when-let [pick (selected-suggestion model)]
     (def ed (model :editor))
-    (if (= :slash (pick :source))
-      (do (editor/reset ed) (editor/insert ed (pick :text)))
+    (case (pick :source)
+      :slash (do (editor/reset ed) (editor/insert ed (pick :text)))
+      # A lane row replaces the token after its sigil with its text and a space.
+      :lane (let [line ((ed :lines) (ed :row))
+                  start (max 0 (- (ed :col) (length (pick :replace))))]
+              (put (ed :lines) (ed :row) (string (string/slice line 0 start) (string/slice line (ed :col))))
+              (put ed :col start)
+              (put ed :epoch (inc (ed :epoch)))
+              (editor/insert ed (string (pick :text) " ")))
       (when-let [[start _] (composer-token model)]
         (def line ((ed :lines) (ed :row)))
         (put (ed :lines) (ed :row) (string (string/slice line 0 (inc start)) (string/slice line (ed :col))))
@@ -352,6 +364,13 @@
   (def ghost (composer-ghost-remainder model))
   (def indent (m/composer-text-indent height))
   (defn run [line &opt run-tone] (seg :text (string (lay/spaces indent) line) :tone (or run-tone tone)))
+  # A lane token paints recognised or unresolved (composer-lanes.janet).
+  (def lane-spans (if (and (not status) (not (model :dialog))) (lanes/visible-lane-spans model ta-lines) []))
+  (defn text-run [i line]
+    (def spans (get lane-spans i []))
+    (if (empty? spans) [(run line)]
+      [(seg :text (lay/spaces indent) :tone tone)
+       ;(lanes/lane-span-segs line spans (fn [t tn] (seg :text t :tone (or tn tone))))]))
   (defn row [cols & segs]
     (def content (string/join (map |(lay/seg-render $ surface :force-bg true) (lay/clip-segs segs cols :mark "…")) ""))
     (lay/pad-frame-row content (min cols (lay/segs-display-width segs)) cols surface))
@@ -370,8 +389,8 @@
         (def line (get ta-lines i ""))
         (array/push rows
                     (cond (and status (not under)) [(run line hint-tone)]
-                          (and ghost (= i (dec visible-count))) [(run line) (seg :text ghost :tone :muted :dim true)]
-                          [(run line)])))
+                          (and ghost (= i (dec visible-count))) [;(text-run i line) (seg :text ghost :tone :muted :dim true)]
+                          (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
       (array/push rows (pad below "below"))
       (seq [[i segs] :pairs rows]

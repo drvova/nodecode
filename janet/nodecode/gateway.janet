@@ -253,6 +253,15 @@
       (turn/new-session :cwd d :kind "guest" :owner (client :owner)))
     (turn/new-session :cwd cwd :kind (or kind "client"))))
 
+(defn sigils-from-wire
+  "A start_turn's sigils -- the sending shell's table of lane name to the
+  one character that opened it -- as a struct; nil when it sent none, an
+  entry that is no one-character string dropped.  The turn keeps it
+  (:sigils) for a cell's hook to read which character opened which lane."
+  [object]
+  (when (dictionary? object)
+    (table/to-struct (tabseq [[k v] :pairs object :when (and (string? v) (= 1 (length v)))] k v))))
+
 (defn- ensure-session [client cmd]
   (def sid (cmd "session_id"))
   (cond
@@ -314,7 +323,8 @@
             (let [target (tabseq [k :in ["provider" "model" "effort"] :when (req k)] k (req k))
                   r (turn/submit sid (turn/content-of req) :command-id (cmd "command_id")
                                  :target (unless (empty? target) target)
-                                 :no-keep (client :untrusted))]
+                                 :no-keep (client :untrusted)
+                                 :sigils (sigils-from-wire (req "sigils")))]
               (result! client (merge cmd {"session_id" sid}) (r :status) :message (if (= "queued" (r :status)) "turn queued" "turn admitted")
                        :response @{"turn_id" (r :turn_id) "queue_depth" (r :queue_depth)}))))))
     (= kind "steer_turn")
