@@ -8,8 +8,9 @@
 # dropdown) and frame.lisp's composer-rows (the boxed composer, its steer
 # rail and key chips, the single-line mode of short windows).
 #
-# Narrowed: the slash dropdown (slash.lisp, the command catalog) belongs to
-# the second agent's port; cell-offered sigil lanes (composer-lanes.lisp)
+# The dropdown carries two lanes (composer.lisp composer-suggestions-for):
+# the slash catalog (tui/slash.janet) owns a `/` draft, the @ workspace
+# path lane takes the rest.  Narrowed: cell-offered sigil lanes (composer-lanes.lisp)
 # need gateway lane catalogs the Janet organism does not publish, so only
 # the built-in @ file lane is offered; image pastes are not staged (the
 # Janet start_turn takes text).
@@ -18,6 +19,7 @@
 (import ./editor)
 (import ./keys)
 (import ./model :as m)
+(import ./slash)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -33,18 +35,31 @@
   (mapcat |(let [w (theme/wrapped-lines $ (max 1 width))] (if (empty? w) @[""] w))
           (string/split "\n" text)))
 
+(var answer-list-hook
+  "(fn [model text title]) opening TEXT too tall for the composer as a list
+  (tui/dialog.janet's Answer picker)."
+  nil)
+
 (defn show-status
   "Say TEXT in the composer status (a failure with ERROR-P); nil or empty
   takes it down.  A failure or a several-line answer is held until the
   composer moves off the draft it was said over; news stands 5 seconds.
-  Text taller than the composer may grow is cut to what fits, the last line
-  saying how many lines were cut."
-  [model text &named error-p]
+  Text taller than the composer may grow opens as a searchable list titled
+  TITLE (the Answer picker) while no dialog is open; under one it is cut to
+  what fits, the last line saying how many lines were cut."
+  [model text &named error-p title]
   (def text (and (bytes? text) (string/trimr text)))
   (def width (m/composer-text-width (model :term-width)))
   (def lines (and text (pos? (length text)) (status-text-lines text width)))
-  (if (not lines)
+  (cond
+    (not lines)
     (put model :composer-status nil)
+    # Taller than the composer may grow, while no dialog is open: a list
+    # titled TITLE, the Answer picker.
+    (and answer-list-hook (nil? (model :dialog))
+         (> (length lines) (m/composer-max-rows (model :term-height))))
+    (do (put model :composer-status nil)
+      (answer-list-hook model text (or title "Answer")))
     (let [cap (max 1 (m/composer-max-rows (model :term-height)))
           shown (if (> (length lines) cap)
                   (string (string/join (array/slice lines 0 (dec cap)) "\n")
@@ -153,26 +168,58 @@
                 [s p]))
   (map |($ 1) (array/slice (sort-by |(- ($ 0)) scored) 0 (min dropdown-max-rows (length scored)))))
 
+(defn- editor-at-end? [ed]
+  (and (= (ed :row) (dec (length (ed :lines)))) (= (ed :col) (length (last (ed :lines))))))
+
+(defn slash-suggestion-rows
+  "The slash lane's rows for the composer's TEXT: one per catalog entry
+  whose name or alias the typed /prefix starts, nil when none."
+  [model text]
+  (when-let [entries (slash/suggestions text)]
+    (def typed (string/slice text 1))
+    (unless (empty? entries)
+      (seq [e :in entries]
+        (def alias (find |(string/has-prefix? (string/ascii-lower typed) $) (e :aliases)))
+        (def via (if (and alias (not (string/has-prefix? (string/ascii-lower typed) (e :name)))) alias nil))
+        @{:source :slash :entry e :text (slash/command-label e)
+          :alias (if (empty? (e :aliases)) "" (string/join (map |(string "/" $) (e :aliases)) ", "))
+          :detail (e :description)
+          :remainder (let [n (or via (e :name))]
+                       (if (string/has-prefix? (string/ascii-lower typed) n) (string/slice n (length typed)) ""))}))))
+
 (defn composer-suggestions
-  "The dropdown's rows for the composer's live text, or nil."
+  "The dropdown's rows for the composer's live text, or nil: the slash
+  catalog owns a `/` draft outright, the @ file lane takes the rest."
   [model]
-  (when-let [[_ filter] (and (not= (model :suggestion-dismissed) (composer-draft model)) (composer-token model))]
-    (def rows (file-suggestions model filter))
-    (unless (empty? rows) rows)))
+  (def text (composer-draft model))
+  (unless (or (= (model :suggestion-dismissed) text) (model :dialog))
+    (or (slash-suggestion-rows model text)
+        (when-let [[_ filter] (composer-token model)]
+          (def rows (file-suggestions model filter))
+          (unless (empty? rows)
+            (seq [p :in rows]
+              @{:source :file :text (string "@" p) :path p :detail "" :alias ""
+                :remainder (if (string/has-prefix? filter p) (string/slice p (length filter)) "")}))))))
+
+(defn selected-suggestion "The highlighted row of the live lane, else nil." [model]
+  (when-let [rows (composer-suggestions model)]
+    (rows (% (or (model :suggestion-selection) 0) (length rows)))))
 
 (defn accept-suggestion
-  "Replace the @ token with the selected path and a space.  True when one
-  was accepted."
+  "Complete the highlighted row: a slash row rewrites the composer with the
+  canonical /name alone, an @ row replaces the token with its path and a
+  space.  True when one was accepted."
   [model]
-  (when-let [rows (composer-suggestions model)
-             [start _] (composer-token model)]
-    (def pick (rows (% (or (model :suggestion-selection) 0) (length rows))))
+  (when-let [pick (selected-suggestion model)]
     (def ed (model :editor))
-    (def line ((ed :lines) (ed :row)))
-    (put (ed :lines) (ed :row) (string (string/slice line 0 (inc start)) (string/slice line (ed :col))))
-    (put ed :col (inc start))
-    (put ed :epoch (inc (ed :epoch)))
-    (editor/insert ed (string pick " "))
+    (if (= :slash (pick :source))
+      (do (editor/reset ed) (editor/insert ed (pick :text)))
+      (when-let [[start _] (composer-token model)]
+        (def line ((ed :lines) (ed :row)))
+        (put (ed :lines) (ed :row) (string (string/slice line 0 (inc start)) (string/slice line (ed :col))))
+        (put ed :col (inc start))
+        (put ed :epoch (inc (ed :epoch)))
+        (editor/insert ed (string (pick :path) " "))))
     (put model :suggestion-selection 0)
     true))
 
@@ -189,26 +236,79 @@
       :tab (accept-suggestion model))))
 
 (defn composer-ghost-remainder
-  "The selected suggestion's remainder past the typed filter, dim after the
-  caret, or nil."
+  "The selected row's remainder past the typed text, dim after the caret
+  while it sits at the end of the text, or nil."
   [model]
-  (when-let [rows (composer-suggestions model)
-             [_ filter] (composer-token model)]
-    (def pick (rows (% (or (model :suggestion-selection) 0) (length rows))))
-    (when (and (string/has-prefix? filter pick) (> (length pick) (length filter)))
-      (string/slice pick (length filter)))))
+  (def ed (model :editor))
+  (when (and (pos? (length (composer-draft model))) (editor-at-end? ed))
+    (when-let [pick (selected-suggestion model)]
+      (def r (pick :remainder))
+      (when (pos? (length r)) r))))
+
+(defn suggestion-hotkey
+  "The chord ROW's command also answers to, or nil."
+  [model row]
+  (when-let [e (row :entry)]
+    (or (when-let [action (e :keybind)
+                   chord (first (get (model :keymap) action []))]
+          (keys/key-chord-label chord))
+        (keys/keybind-line-label (model :keymap) (string "/" (e :name))))))
 
 (defn dropdown-rows
-  "The suggestion panel docked under the composer: one row per path, the
-  selected one lit."
+  "The suggestion panel docked under the composer: the windowed rows (eight
+  at most) on the composer's surface, the completion target in the
+  command-word tone, the selected row's description brightened, a hotkey
+  lane at the right, then one padding row."
   [model width bg]
   (when-let [rows (composer-suggestions model)]
-    (def sel (% (or (model :suggestion-selection) 0) (length rows)))
-    (def indent (+ (m/composer-left-margin (model :term-height)) (m/composer-text-indent (model :term-height))))
-    (seq [[i p] :pairs rows]
-      (lay/render-row [(seg :text (lay/spaces indent))]
-                      [(seg :text (string "@" p) :tone (if (= i sel) :accent :muted) :bold (= i sel))]
-                      bg width))))
+    (def height (model :term-height))
+    (def count (length rows))
+    (def room (max 0 (- height (m/shell-overhead height (m/composer-visible-rows model)) 1)))
+    (def panel (min (inc (min count dropdown-max-rows)) room))
+    (when (>= panel 2)
+      (def visible (dec panel))
+      (def sel (% (or (model :suggestion-selection) 0) count))
+      (def top (max 0 (min (- count visible) (inc (- sel visible)))))
+      (def window (array/slice rows top (+ top visible)))
+      (def margin (m/composer-left-margin height))
+      (def indent (m/composer-text-indent height))
+      (def box (m/composer-box-width width))
+      (def surface (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :user-block) :bg)))
+      (defn label-width [r] (+ (theme/text-display-width (r :text))
+                               (if (pos? (length (r :alias))) (+ 3 (theme/text-display-width (r :alias))) 0)))
+      (def widest (max 0 ;(map label-width window)))
+      (def hotkeys (map |(suggestion-hotkey model $) window))
+      (def key-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) hotkeys)))
+      (def bar (> count visible))
+      (def [thumb-top thumb-height] (if bar (theme/scrollbar-thumb visible visible count top) [0 0]))
+      (defn wrap [inner] (string (lay/blank-frame-row margin bg) inner (lay/blank-frame-row (max 0 (- width margin box)) bg)))
+      (defn panel-row [segs right bar-cell]
+        (def lane (if bar 5 0))
+        (def right-w (if right (lay/segs-display-width right) 0))
+        (def room (max 1 (- box lane right-w)))
+        (def clipped (lay/clip-segs segs room :mark "…"))
+        (def body (string/join (map |(lay/seg-render $ surface :force-bg true) clipped) ""))
+        (string (lay/pad-frame-row body (lay/segs-display-width clipped) room surface)
+                (if right (string/join (map |(lay/seg-render $ surface :force-bg true) right) "") "")
+                (if bar (string (lay/blank-frame-row 2 surface)
+                                (if bar-cell (lay/seg-render (seg :text "▐" :tone :muted) surface :force-bg true)
+                                  (lay/blank-frame-row 1 surface))
+                                (lay/blank-frame-row 2 surface))
+                  "")))
+      (array/concat
+        (seq [[i r] :pairs window]
+          (def selected (= (+ top i) sel))
+          (def target [:suggestion (+ top i)])
+          (def gap (+ 2 (- widest (label-width r))))
+          (wrap (panel-row [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if (and (nil? surface) selected) "> " "  ")) :tone :user-block :target target)
+                            (seg :text (r :text) :tone :syntax-command :target target)
+                            ;(if (pos? (length (r :alias))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
+                            (seg :text (lay/spaces gap) :tone :user-block :target target)
+                            (seg :text (r :detail) :tone (if selected :user-block :muted) :target target)]
+                           (when-let [h (get hotkeys i)]
+                             [(seg :text (string (lay/spaces (- key-width (theme/text-display-width h))) h) :tone :muted)])
+                           (and bar (<= thumb-top i (+ thumb-top thumb-height -1))))))
+        @[(wrap (panel-row [] nil false))]))))
 
 # ------------------------------------------------------------- the box
 

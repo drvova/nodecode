@@ -57,9 +57,6 @@
    "machine" "web" "import" "setup" "snapshot" "snapshots" "acp" "secrets" "sandbox" "doctor"
    "trial" "warm" "warm-dump"])
 
-(def unsupported
-  {"setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"})
-
 (defn full-screen?
   "Whether the shell is the full-screen TUI: stdin and stdout are terminals,
   /dev/tty opens, and NODECODE_LINE_SHELL is not set to 1.  Otherwise the
@@ -93,6 +90,7 @@ Commands:
   snapshots [VERB]        List this home's snapshots, and switch between them:
                           [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
   profile [list|use|create|delete] NAME
+  setup                   Open the setup walk on the first frame.
   gateway [status|stop]   The organism serving this home.
   gateway setup [CHANNEL] Set a chat channel (telegram, slack, discord) up in the shell.
   secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
@@ -126,6 +124,10 @@ Options:
   Sign in to your nodecode.ai account, to run on its API credit.
 
   Opens nodecode.ai in your browser with this machine's code in the page, and waits there for you to sign in with your nodecode.ai account and allow the machine; over ssh, open the printed page on any device. The key is saved locally and the account's meter printed. No terminal UI or session is opened. /login does the same from inside the shell; /models is for other providers.``
+   "setup" ``nodecode setup
+  Open the setup walk on the first frame.
+
+  Connect a provider, pick a model and its reasoning effort. /setup does the same from inside the shell.``
    "logout" ``nodecode logout
   Sign this machine out of your nodecode.ai account.
 
@@ -646,7 +648,6 @@ Options:
     (def guess (util/did-you-mean cmd commands))
     (refuse 2 "no command \"" cmd "\"." (if guess (string " Did you mean \"" guess "\"?") "")))
   (when (and (o :help) cmd) (print (get verb-help cmd usage)) (os/exit 0))
-  (when (unsupported cmd) (refuse 1 (unsupported cmd)))
   (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "snapshot" "snapshots" "trial" "warm" "warm-dump" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
   # A home that has run sandboxed loads its folder in the jail only: what the
@@ -654,7 +655,7 @@ Options:
   (when-let [refusal (home-sandbox/jailed-refusal
                        (paths/home)
                        :sandboxed (home-sandbox/sandboxed-process?)
-                       :loads (or (index-of cmd [nil "resume" "serve" "rpc" "mcp"])
+                       :loads (or (index-of cmd [nil "resume" "setup" "serve" "rpc" "mcp"])
                                   (and (= cmd "gateway") (index-of (get (o :rest) 0) ["run" "setup"]))))]
     (answer-and-quit [refusal 1 :error]))
   (def code
@@ -662,6 +663,13 @@ Options:
       nil (if (full-screen?)
             (tui/run (store-of o) :first-prompt (o :prompt) :continue (o :continue))
             (shell/main (store-of o) :first-prompt (o :prompt) :continue (o :continue)))
+      # The shell with the setup walk on its first frame: the full-screen
+      # shell only, as upstream's verb that says TERMINAL.
+      "setup" (do (unless (empty? (o :rest)) (refuse 2 "setup takes no arguments: nodecode setup"))
+                (unless (full-screen?)
+                  (eprint "nodecode setup needs a terminal (no controlling tty); run it in one.")
+                  (os/exit 2))
+                (tui/run (store-of o) :setup true))
       "resume" (do (when (o :ephemeral) (refuse 2 "--ephemeral cannot resume: a fresh store has no session; resume one with --store PATH"))
                  (when (and (o :continue) (not (empty? (o :rest)))) (refuse 2 "a launch opens one session: nodecode resume [SESSION-ID], or nodecode -c"))
                  (when (and (o :prompt) (empty? (o :rest)))

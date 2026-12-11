@@ -77,7 +77,9 @@
     (has term "color" "ansi" "xterm" "screen") :ansi
     :ansi256))
 
-(defn- rgb-to-ansi256 [r g b]
+(defn rgb-to-ansi256
+  "The nearest xterm-256 index to R G B: the 6x6x6 cube against the grey ramp."
+  [r g b]
   (defn cube [v] (cond (< v 48) 0 (< v 115) 1 (max 0 (min 5 (div (- v 35) 40)))))
   (def levels [0 0x5f 0x87 0xaf 0xd7 0xff])
   (def [cr cg cb] [(cube r) (cube g) (cube b)])
@@ -88,7 +90,8 @@
     (+ 16 (* 36 cr) (* 6 cg) cb)
     (+ 232 gray)))
 
-(def- ansi16
+(def ansi16
+  "The sixteen base colours as xterm paints them."
   [[0 0 0] [205 0 0] [0 205 0] [205 205 0] [0 0 205] [205 0 205] [0 205 205] [229 229 229]
    [127 127 127] [255 0 0] [0 255 0] [255 255 0] [92 92 255] [255 0 255] [0 255 255] [255 255 255]])
 

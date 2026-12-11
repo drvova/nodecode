@@ -6,6 +6,9 @@
 # Port of src/tui/view.lisp's shell-view and the window title; the toasts
 # are tui/toast.janet's.
 #
+# An open sheet (tui/sheet.janet) is painted over the frame, the rest of it
+# dimmed behind.
+#
 # Narrowed, said here: inline pictures in the transcript (the image bands
 # and their kitty/sixel placements -- the Janet transcript carries no image
 # rows), the fades, embers and glints (animation) and the timestamp
@@ -17,6 +20,7 @@
 (import ./frame)
 (import ./mouse)
 (import ./toast)
+(import ./sheet)
 
 (defn shell-window-title "The terminal window's title." [model]
   (def title (or (model :session-title) ""))
@@ -29,10 +33,12 @@
   (def rows (frame/compose-frame model))
   (def placed (toast/place-toasts model (model :term-width) (- (model :term-height) 6)))
   (def wash (mouse/selection-overlay model))
+  (def lifted (sheet/sheet-overlay model))
   (msg/make-view rows
                  :alt-screen true :mouse-mode :all-motion :keyboard-enhancements true
                  :cursor (model :parked-cursor) :title (shell-window-title model)
-                 :overlay (when (or wash (not (empty? placed)))
+                 :overlay (when (or wash lifted (not (empty? placed)))
                             (fn [buf]
+                              (when lifted (lifted buf))
                               (each [_ x y trows] placed (screen/paint-rows buf trows :x x :y y :width toast/toast-width))
                               (when wash (wash buf))))))

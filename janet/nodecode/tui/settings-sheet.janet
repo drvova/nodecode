@@ -1,0 +1,90 @@
+# settings-sheet.janet -- /settings: the settings this home's organism
+# reads, as a sheet in the middle of the window, each row saying its value
+# and Enter changing it through the dialog that owns it.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/settings-sheet.lisp, narrowed: upstream builds its pages
+# from the config route's schema (every section a cell or the core
+# declares, each field typed and probed); the Janet organism declares no
+# such schema, so this sheet lists what the Janet port reads -- General
+# (the theme, the transcript view), Models (the default model, the
+# reasoning effort, the providers with a saved key), Channels (the chat
+# channels /gateway setup walks) and Account -- and hands each change to
+# the dialog that writes it (/themes, /details, the models picker, the
+# effort ladder, the connect wizard, the channel walk, /login).  The pages
+# upstream draws from sections the Janet port does not have (reflections,
+# memory, team, schedules, web search, chrome, guard, voice, updates,
+# notifications, diagnostics, the background gateway unit) are not listed.
+
+(import ../provider)
+(import ../config)
+(import ../channel-setup :as cs)
+(import ./sheet)
+(import ./themes)
+
+(defn- target-text []
+  (def t (try (provider/target) ([_] nil)))
+  (if (and t (t "model")) (string (t "provider") " · " (t "model")) "Not set"))
+
+(defn- effort-text []
+  (def t (try (provider/target) ([_] nil)))
+  (or (and t (t "effort")) "Not set"))
+
+(defn- connected-providers []
+  (def all (try (provider/providers) ([_] @{})))
+  (seq [name :in (sort (keys all))
+        :let [k (try (provider/credential name (all name)) ([_] nil))]
+        :when (and (string? k) (not= k "public"))]
+    name))
+
+(defn settings-items
+  "The sheet's rows over MODEL: headings, then each setting with its value
+  as the badge and :act naming the action ACTIONS keeps for it."
+  [model]
+  (def theme (or (themes/saved-theme-selection) (themes/configured-theme-name)))
+  (def view (if (= :developer (model :tool-detail)) "Developer" "Standard"))
+  (def providers (connected-providers))
+  @[@{:label "General" :heading true}
+    @{:label "Theme" :badge [theme :muted] :act :theme
+      :doc "The palette every shell on this machine paints with. Enter picks one, previewed as you move."}
+    @{:label "Transcript view" :badge [view :muted] :act :details
+      :doc "Standard shows each call as its name and comment; Developer groups routine calls and previews what they wrote. Ctrl+O switches it too."}
+    @{:label "Models" :heading true}
+    @{:label "Default model" :badge [(target-text) :muted] :act :models
+      :doc "The model a new session starts on (general.default_model). Enter opens the models picker."}
+    @{:label "Reasoning effort" :badge [(effort-text) :muted] :act :effort
+      :doc "How hard the model thinks before it answers, on the target's own ladder."}
+    @{:label "Providers" :badge [(if (empty? providers) "None" (string (length providers) " connected")) :muted] :act :connect
+      :search (string/join providers " ")
+      :doc (string "Providers with a saved key: " (if (empty? providers) "none yet" (string/join providers ", "))
+                   ". Enter connects another, its key checked before it is saved.")}
+    @{:label "Channels" :heading true}
+    ;(seq [ch :in ["telegram" "slack"]]
+       @{:label (cs/display-label ch) :act [:channel ch]
+         :badge [(if (config/get-in ["channels" ch]) "Set" "Not set") :muted]
+         :doc (string "Talk to this organism from " (cs/display-label ch) ". Enter walks its setup: the token, the check, who may write.")})
+    @{:label "Account" :heading true}
+    @{:label "Sign in" :act :login :doc "Sign in to your nodecode account in the browser."}
+    @{:label "Sign out" :act :logout :doc "Sign this organism out of your nodecode account."}])
+
+(defn- detail [item]
+  [[(or (item :doc) "") :foreground]
+   ["" nil]
+   ;(if-let [b (item :badge)] [[(string "Now: " (b 0)) :muted]] [])])
+
+(defn open-settings-sheet
+  "/settings: every setting the Janet port reads.  ACTIONS maps each row's
+  :act (:theme :details :models :effort :connect :login :logout, and
+  :channel with the channel's name) to (fn [model &opt arg])."
+  [model actions]
+  (sheet/open-list-sheet
+    model "Settings" (settings-items model) detail
+    [["enter" "change"] ["esc" "close"]]
+    :on-enter (fn [model s item]
+                (unless (item :heading)
+                  (def act (item :act))
+                  (if (indexed? act)
+                    ((actions (act 0)) model (act 1))
+                    ((actions act) model)))))
+  nil)

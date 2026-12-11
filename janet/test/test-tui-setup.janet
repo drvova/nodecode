@@ -1,0 +1,289 @@
+# test-tui-setup.janet -- the full-screen TUI's setup walk, models picker,
+# connect wizard, sign-in panel and channel walk: when a first launch needs
+# the walk, the walk's steps (an agent home offered for import first, then
+# provider, model, effort and the last page) over a stubbed control
+# surface, the key check's request per dialect, and /gateway setup driven
+# on its panel against the organism and a loopback Bot API.  Cases follow
+# upstream test/tui/setup-test.lisp, account-login-test.lisp and
+# channel-setup-test.lisp where the Janet port carries the same claim.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/config)
+(import /nodecode/store)
+(import /nodecode/cells)
+(import /nodecode/api)
+(import /nodecode/boot)
+(import /nodecode/term/message :as msg)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/history)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/dialog)
+(import /nodecode/tui/commands)
+(import /nodecode/tui/models)
+(import /nodecode/tui/setup)
+(import /nodecode/tui/account-login)
+(import /nodecode/tui/channel-setup)
+(import /test/mock)
+(import /test/channel-mock)
+
+(def home (scratch-home "tui-setup"))
+(def account (util/path-join home "account"))
+(util/mkdirp account)
+(os/setenv "HOME" account)
+(each v ["ANTHROPIC_API_KEY" "OPENAI_API_KEY" "GOOGLE_API_KEY" "GEMINI_API_KEY" "ANTHROPIC_AUTH_TOKEN"
+         "NODECODE_API_KEY" "NODECODE_PROVIDER" "NODECODE_MODEL"]
+  (os/setenv v nil))
+(theme/set-color-profile! :none)
+(history/set-composer-history-path! nil)
+(commands/put-handlers)
+
+(defn frame-model [&opt w h]
+  (def model (m/make-model :session-id "s-setup"))
+  (frame/update model (msg/window-size (or w 100) (or h 30)))
+  model)
+(defn press [model code] (frame/update model (msg/key code :text (if (bytes? code) code ""))))
+(defn type-string [model text] (each c text (press model (string/from-bytes c))))
+(defn rows-carry? [rows text] (some |(string/find text $) rows))
+(defn frame-carries? [model text] (rows-carry? (frame/compose-frame model) text))
+(defn configure [cfg] (write-config home cfg) (config/invalidate))
+(defn context [model] (get (dialog/current model) :context ""))
+(defn choose [model text]
+  (def d (dialog/current model))
+  (def at (find-index |(= text ($ :label)) (dialog/picker-visible-rows d)))
+  (put d :selection at)
+  (press model :enter))
+
+# A control surface that answers what the walk asks, and remembers it.
+(def calls @[])
+(defn surface [model method path body then]
+  (array/push calls [method path body])
+  (then model (cond
+                (= path "/api/gateway/models")
+                @{"models" @[@{"provider" "loop" "model" "small"} @{"provider" "loop" "model" "large"}]}
+                (string/has-prefix? "/api/gateway/target" path)
+                @{"provider" "loop" "model" "large" "effort" "medium" "efforts" @["low" "medium" "high"]}
+                (= path "/api/gateway/model")
+                (do (config/set-in! ["general" "default_model"] @{"provider" (body "provider") "model" (body "model")})
+                  @{"provider" (body "provider") "model" (body "model")})
+                @{})))
+(set models/api-call surface)
+(def admin-ops @[])
+(set setup/admin-call (fn [model op args then]
+                        (array/push admin-ops [op args])
+                        (then model (if (= true (get args 1)) "imported 1 provider" "would import 1 provider") false)))
+
+# ------------------------------------------------------------ the need
+
+(deftest "setup: a first launch needs the walk without a provider or a default model"
+  (configure {})
+  (check (setup/setup-required?) "nothing configured")
+  (configure {"providers" {"loop" {"sdk" "openai" "base_url" "http://127.0.0.1:9/v1"}}})
+  (check (setup/provider-connected?) "a provider on this machine needs no key")
+  (check (setup/setup-required?) "but no default model yet")
+  (mock-config home "http://127.0.0.1:9") (config/invalidate)
+  (check (not (setup/setup-required?)) "a keyed provider and a default model need nothing"))
+
+(deftest "connect: the key check asks each dialect where it reads the key"
+  (def a (models/key-check-request "anthropic" {"sdk" "anthropic" "base_url" "https://a.test/v1"} "K"))
+  (check (= "https://a.test/v1/models" (a :url)))
+  (check (= "K" (get-in a [:headers "x-api-key"])) "anthropic reads x-api-key")
+  (def o (models/key-check-request "x" {"sdk" "openai" "base_url" "https://o.test/v1/"} "K"))
+  (check (= "https://o.test/v1/models" (o :url)) "a trailing slash goes")
+  (check (= "Bearer K" (get-in o [:headers "authorization"])))
+  (check (string/has-suffix? "?key=K" ((models/key-check-request "g" {"sdk" "google" "base_url" "https://g.test"} "K") :url))))
+
+(deftest "connect: a key the provider takes is saved; one it refuses says so"
+  (def answers @[200 401])
+  (def srv (channel-mock/start (fn [req] [(do (def s (answers 0)) (array/remove answers 0) s) @{"data" @[]}])))
+  (def spec {"sdk" "openai" "base_url" (string (srv :url) "/v1")})
+  (check (deep= [:ok] (models/check-key "keyed" spec "sk-good")) "a 200 takes the key")
+  (check (= :refused ((models/check-key "keyed" spec "sk-bad") 0)) "a 401 refuses it")
+  ((srv :close))
+  (def checked @[])
+  (set models/key-check (fn [name spec key] (array/push checked key) (if (= key "sk-good") [:ok] [:refused "HTTP 401: bad key"])))
+  (configure {"providers" {"keyed" {"sdk" "openai" "base_url" "https://keyed.invalid/v1"}}})
+  (def model (frame-model))
+  (var connected nil)
+  (models/open-connect-dialog model (fn [model p] (set connected p)))
+  (check (frame-carries? model "Search providers") "the providers, searchable")
+  (choose model "keyed")
+  (check (= "API key" ((dialog/current model) :input-label)) "a provider without a key asks for one")
+  (type-string model "sk-good")
+  (check (not (frame-carries? model "sk-good")) "the key is never shown")
+  (press model :enter)
+  (check (deep= @["sk-good"] checked) "the provider is asked")
+  (check (= "keyed" connected) "the provider took it")
+  (check (= "sk-good" (get-in (config/auth) ["keyed" "key"])) "kept in auth.json")
+  (models/open-connect-dialog model (fn [model p] (set connected p)))
+  (check (= "connected" (get-in (find |(= "keyed" ($ :value)) ((dialog/current model) :rows)) [:badge 0])) "now listed connected")
+  (config/auth-set! "keyed" nil)
+  (set connected nil)
+  (models/open-connect-dialog model (fn [model p] (set connected p)))
+  (choose model "keyed")
+  (type-string model "sk-bad")
+  (press model :enter)
+  (check (nil? connected) "a refused key connects nothing")
+  (check (frame-carries? model "keyed refused the key: HTTP 401: bad key") "the refusal is said")
+  (choose model "Back to providers")
+  (check (frame-carries? model "Search providers") "and the way back")
+  (set models/key-check models/check-key))
+
+# ------------------------------------------------------------ the walk
+
+(deftest "setup: the walk offers an agent home, then provider, model and effort"
+  (array/clear calls) (array/clear admin-ops)
+  (util/rm-rf (util/path-join home "import"))
+  (util/mkdirp (util/path-join account ".codex"))
+  (spit (util/path-join account ".codex" "config.toml") "model = \"gpt\"\n")
+  (configure {"providers" {"loop" {"sdk" "openai" "base_url" "http://127.0.0.1:9/v1"}}})
+  (def model (frame-model 100 30))
+  (frame/run-slash model "/setup")
+  (check (string/has-prefix? "Import" (context model)) "the walk opens on the import offer")
+  (check (frame-carries? model "Other coding agents live on this box"))
+  (def offer (find |(string/has-prefix? "Bring over" ($ :label)) ((dialog/current model) :rows)))
+  (check offer "the home found is offered")
+  (choose model (offer :label))
+  (check (= "import" (get-in admin-ops [0 0])) "a preview first")
+  (check (= false (get-in admin-ops [0 1 1])) "that lands nothing")
+  (check (frame-carries? model "would import 1 provider") "the preview is shown")
+  (choose model "Import")
+  (check (= true (get-in admin-ops [1 1 1])) "then the import itself")
+  (check (string/find "Step 1. Choose provider" (context model)) "step one")
+  (check (string/find "step 1/3" (context model)))
+  (choose model "loop")
+  (check (string/find "Step 2. Choose model" (context model)) "a local provider goes straight on")
+  (check (frame-carries? model "small"))
+  (choose model "large")
+  (check (deep= ["POST" "/api/gateway/model" {"provider" "loop" "model" "large"}]
+                (find |(= "/api/gateway/model" ($ 1)) calls)) "the default model lands")
+  (check (string/find "Step 3. Choose reasoning effort" (context model)))
+  (choose model "high")
+  (check (find |(and (string/has-suffix? "/effort" ($ 1)) (= "high" (get ($ 2) "effort"))) calls) "the effort lands")
+  (def d (dialog/current model))
+  (check (= "Setup" (d :title)) "the last page")
+  (check (= "Ready" (d :context)) "nothing holds it")
+  (check (frame-carries? model "loop/large") "it names the model")
+  (check (frame-carries? model "imported Codex") "and the import")
+  (choose model "Start")
+  (check (nil? (dialog/current model)) "Start closes the walk")
+  (frame/run-slash model "/setup")
+  (check (string/find "Step 1" (context model)) "an imported home is not offered again"))
+
+(deftest "setup: Not now remembers the home; arrows walk the steps; Esc ends on the caveats"
+  (util/rm-rf (util/path-join home "import"))
+  (configure {})
+  (def model (frame-model 100 30))
+  (frame/run-slash model "/setup")
+  (choose model "Not now")
+  (check (index-of "codex" (setup/declined-worlds)) "the skip is remembered")
+  (check (string/find "Step 1" (context model)))
+  (press model :right)
+  (check (string/find "Step 2" (context model)) "Right goes a step on")
+  (press model :left)
+  (check (string/find "Step 1" (context model)) "Left a step back")
+  (press model :escape)
+  (def d (dialog/current model))
+  (check (= "Setup" (d :title)) "Esc skips to the last page")
+  (check (string/find "issue" (d :context)) "which counts what holds it")
+  (check (frame-carries? model "no provider has a key yet"))
+  (check (find |(= "Change provider or key" ($ :label)) (d :rows)))
+  (frame/run-slash model "/setup")
+  (check (string/find "Step 1" (context model)) "a declined home is not offered again"))
+
+# ------------------------------------------------------------ /login
+
+(deftest "login: the panel shows the page and code, then the sign-in"
+  (def answers @[@{"login" @{"state" "waiting" "url" "https://nodecode.ai/link" "code" "WXYZ-1234" "opened" false}}
+                 @{"signed_in" true}])
+  (set account-login/admin-call (fn [model op args then] (then model "sign-in started" false)))
+  (set account-login/api-call (fn [model method path body then]
+                                (def a (answers 0)) (when (> (length answers) 1) (array/remove answers 0))
+                                (then model a)))
+  (set account-login/poll-seconds 0)
+  (def model (frame-model))
+  (frame/run-slash model "/login")
+  (check (frame-carries? model "WXYZ-1234") "the code")
+  (check (frame-carries? model "https://nodecode.ai/link") "the page")
+  (def d (dialog/current model))
+  ((d :on-tick) model d)
+  (check (nil? (dialog/current model)) "signed in, the panel closes")
+  (check (= "Signed in to nodecode.ai" (get-in model [:composer-status :text]))))
+
+(deftest "logout: asks first"
+  (def ops @[])
+  (set account-login/admin-call (fn [model op args then] (array/push ops op) (then model "signed out" false)))
+  (def model (frame-model))
+  (frame/run-slash model "/logout")
+  (press model :enter)
+  (check (empty? ops) "Stay signed in leads")
+  (frame/run-slash model "/logout")
+  (press model :down) (press model :enter)
+  (check (deep= @["account-logout"] ops)))
+
+# ------------------------------------------------------------ /gateway setup
+
+(def provider (mock/start @[]))
+(def token "424242:SETUP-token")
+(def tg
+  (channel-mock/start
+    (fn [req]
+      (def path (req :path))
+      (cond
+        (not (string/has-prefix? (string "/bot" token "/") path)) [401 @{"ok" false "description" "Unauthorized"}]
+        (string/has-suffix? "/getMe" path) [200 @{"ok" true "result" @{"id" 777 "username" "nodecode_bot"}}]
+        (string/has-suffix? "/getUpdates" path)
+        (if (get-in req [:json "limit"])
+          [200 @{"ok" true "result" @[@{"update_id" 1 "message" @{"message_id" 5 "text" "hi"
+                                                               "chat" @{"id" 42 "type" "private" "first_name" "Ada"}
+                                                               "from" @{"id" 42 "username" "ada"}}}]}]
+          (do (ev/sleep 0.05) [200 @{"ok" true "result" @[]}]))
+        [200 @{"ok" true "result" true}]))))
+
+(deftest "gateway setup: Telegram set up on its panel"
+  (mock-config home (provider :url) "anthropic"
+               {"channels" {"telegram" {"api_base" (tg :url) "get_updates_timeout_seconds" 0 "poll_interval_ms" 25}}})
+  (config/invalidate)
+  (def store-path (util/path-join home "history.jsonl"))
+  (store/try-own store-path)
+  (boot/start store-path)
+  (set channel-setup/make-call
+       (fn [model] (fn [method path body] (json/decode (json/encode (cells/api method path (and body (json/decode (json/encode body)))))))))
+  (def model (frame-model 100 30))
+  (frame/run-slash model "/gateway")
+  (choose model "Set up Telegram")
+  (def d (dialog/current model))
+  (check (= "Set up Telegram" (d :title)))
+  (check (d :input-secret) "the token is a secret field")
+  (type-string model token)
+  (press model :enter)
+  (check (= "What the token sees" (context model)) "the check")
+  (check (frame-carries? model "bot @nodecode_bot") "what the token sees")
+  (check (not (frame-carries? model token)) "the token is never shown")
+  (choose model "Go on")
+  # The checklists: Space ticks a row, Enter saves; then the rest as they are.
+  (var guard 0)
+  (while (and (= :channel-setup ((dialog/current model) :kind)) (not= "Done" (context model)) (< (++ guard) 12))
+    (def d (dialog/current model))
+    (cond
+      (find |(= "Keep it as it is" ($ :label)) (d :rows))
+      (if-let [at (and (string/find "chats" (context model))
+                       (find-index |(string/find "Ada" ($ :label)) (dialog/picker-visible-rows d)))]
+        (do (put d :selection at) (press model " ") (put d :selection 0)
+          (check (string/has-prefix? "[x]" ((dialog/picker-highlighted-row d) :label)) "Space ticks Ada; every row is ticked")
+          (press model :enter))
+        (choose model "Keep it as it is"))
+      (d :input-label) (press model :enter)
+      (empty? (d :rows)) (ev/sleep 0.1)
+      (press model :enter)))
+  (check (= "Done" (context model)) "the walk ends")
+  (check (get-in cells/state [:cells "channel-telegram"]) "the channel's cell is on")
+  (check (= token (string/trim (slurp (config/get-in ["channels" "telegram" "token_file"])))) "the token kept in its file"))
+
+((tg :close))
+((provider :close))
+(finish)

@@ -1,0 +1,282 @@
+# setup.janet -- the setup walk: /setup, `nodecode setup` and a first
+# launch that has no provider or no default model.  Other coding agents'
+# homes are offered for import first, then the walk's numbered steps:
+# 1. a provider (its key saved and checked), 2. the default model, 3. its
+# reasoning effort; it ends on a last page saying what it did and what to
+# check first.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/setup.lisp: the same stages and words ("Looking for
+# other coding agents…", "Step 1. Choose provider", "Step 2. Choose
+# model", "Step 3. Choose reasoning effort", the ready page's Start row and
+# its "type a task" line, the caveats that hold it), Left and Right moving
+# the walk a step.  The import offer reads this box's agent homes
+# (import/worlds) and lands one through the organism's import op, as
+# `nodecode import` does.
+#
+# Narrowed, said here: the import is offered whole (one row per home found,
+# a preview, then Import) rather than upstream's per-kind confirm and its
+# background rest-apply; nodecode.ai's sign-in is /login, not a row of the
+# provider step.
+
+(import ../util)
+(import ../paths)
+(import ../json)
+(import ../config)
+(import ../provider)
+(import ../import/worlds)
+(import ./dialog)
+(import ./composer)
+(import ./models)
+(import ./transcript/layout :as lay)
+
+(def seg lay/seg)
+(def row dialog/picker-row)
+
+(def setup-try-text
+  "Where to begin when nothing is missing: the last page's Start row."
+  "type a task, such as \"what is in this folder?\"")
+
+(var admin-call "(fn [model op args then]): tui/commands' admin call." nil)
+
+(defn make-run
+  "One walk's record: what it connected, picked and found, for the last page."
+  []
+  @{:providers @[] :model nil :notes @[] :caveats @[] :steps [:provider :model :effort] :ledger @[] :report nil})
+
+(defn note [run text] (array/push (run :notes) text))
+(defn caveat [run text] (array/push (run :caveats) text))
+
+(defn setup-context
+  "WORDS, a dialog's context label, then where STAGE sits in RUN's walk."
+  [run stage words]
+  (if-let [at (index-of stage (run :steps))]
+    (string words " · step " (inc at) "/" (length (run :steps)))
+    words))
+
+# ------------------------------------------------------------ the need
+
+(defn provider-connected?
+  "Whether the default provider resolves a key (or serves on this machine),
+  or any configured provider does (or serves on this machine)."
+  []
+  (def t (try (provider/target) ([_] @{})))
+  (def configured (or (config/get-in ["providers"]) {}))
+  (or (some (fn [[n s]] (let [spec (or (get (provider/providers) n) s)
+                              k (try (provider/credential n spec) ([_] nil))]
+                          (or (models/local-provider? spec) (and (string? k) (not= k "public")))))
+            (pairs configured))
+      (when-let [n (t "provider") spec (t "spec")]
+        (or (models/local-provider? spec)
+            (let [k (try (provider/credential n spec) ([_] nil))] (and (string? k) (not= k "public")))))))
+
+(defn default-model-configured?
+  "Whether the shared config names a default model."
+  []
+  (def t (try (provider/target) ([_] @{})))
+  (truthy? (and (t "provider") (t "model"))))
+
+(defn setup-required?
+  "Whether a first launch needs the walk: no provider, or no default model."
+  []
+  (not (and (provider-connected?) (default-model-configured?))))
+
+# ------------------------------------------------------------ the import offer
+
+(defn import-marker-path [] (paths/home "import" "imported"))
+
+(defn- marker [] (let [v (try (json/decode (or (util/slurp-or (import-marker-path)) "{}")) ([_] {}))]
+                   (if (dictionary? v) v {})))
+
+(defn- remember-worlds [key names]
+  (def m (merge (marker) {key [;(or ((marker) key) []) ;names]}))
+  (util/mkdirp (util/dirname (import-marker-path)))
+  (util/write-atomic (import-marker-path) (json/encode m)))
+
+(defn declined-worlds "The homes an operator said no to." [] (or ((marker) "declined") []))
+
+(defn imported-worlds "The homes the walk brought over." [] (or ((marker) "imported") []))
+
+(defn decline-worlds "Remember NAMES were declined, so the walk asks no more." [names]
+  (remember-worlds "declined" names))
+
+(defn offered-worlds "The coding-agent homes found on this box, not declined nor brought over." []
+  (def no [;(declined-worlds) ;(imported-worlds)])
+  (filter |(not (index-of (($ :world) :name) no)) (worlds/detect)))
+
+(var stage-provider nil)
+(var stage-finish nil)
+
+(defn- wait-panel
+  "A walk panel that waits, SUBTITLE under the title, a clock counting."
+  [model run subtitle]
+  (def since (os/clock :monotonic))
+  (dialog/open-picker-dialog model "Setup" @[] nil :kind :setup-wait :subtitle subtitle
+                             :context (setup-context run :import "Import") :empty-label "0.0s" :hint "esc skip"
+                             :on-cancel (fn [model] (stage-provider model run))
+                             :on-tick (fn [model d]
+                                        (def shown (string/format "%.1fs" (- (os/clock :monotonic) since)))
+                                        (unless (= shown (d :empty-label)) (put d :empty-label shown) true))))
+
+(defn- lines-rows [text] (seq [l :in (string/split "\n" (string/trimr (or text "")))] [(seg :text l :tone :muted)]))
+
+(defn import-offer
+  "The homes found: one row each to bring over, and Not now."
+  [model run found]
+  (dialog/open-picker-dialog
+    model "Setup"
+    [;(seq [f :in found] (row :label (string "Bring over " ((f :world) :label)) :value f :detail (dialog/home-abbreviated (f :root))))
+     (row :label "Not now" :value :skip)]
+    (fn [model f]
+      (if (= f :skip)
+        (do (decline-worlds (map |(($ :world) :name) found)) (stage-provider model run))
+        (let [request {"source" ((f :world) :name)}
+              panel (wait-panel model run "Loading the import folder and reading the home…")]
+          (admin-call model "import" [request false]
+                      (fn [model text error-p]
+                        (when (= panel (dialog/current model))
+                          (if error-p
+                            (do (caveat run (string "import: " text)) (stage-provider model run))
+                            (do (put run :report text)
+                              (dialog/open-picker-dialog
+                                model "Import"
+                                [(row :label "Import" :value true :detail "land it as planned") (row :label "Skip" :value false)]
+                                (fn [model yes]
+                                  (if yes
+                                    (let [panel (wait-panel model run "Importing…")]
+                                      (admin-call model "import" [request true]
+                                                  (fn [model text error-p]
+                                                    (when (= panel (dialog/current model))
+                                                      (if error-p (caveat run (string "import: " text))
+                                                        (do (put run :report text) (put run :migrated true)
+                                                          (remember-worlds "imported" [((f :world) :name)])
+                                                          (note run (string "imported " ((f :world) :label)))))
+                                                      (stage-provider model run)))))
+                                    (do (decline-worlds [((f :world) :name)]) (stage-provider model run)))
+                                  nil)
+                                :kind :setup-import :context (setup-context run :import "Import")
+                                :summary-rows (array/slice (lines-rows text) 0 (min 10 (length (lines-rows text))))
+                                :on-cancel (fn [model] (stage-provider model run))))))))))
+      nil)
+    :kind :setup-import :context (setup-context run :import "Import") :subtitle "Other coding agents live on this box: bring one's providers, memory and skills over?"
+    :on-cancel (fn [model] (stage-provider model run))))
+
+# ------------------------------------------------------------ the stages
+
+(defn- arrows
+  "STAGE's Left and Right: the walk's step before it or after it."
+  [run stage &named before after]
+  (fn [model dialog code]
+    (cond (and (= code :left) before) (do (before model) true)
+          (and (= code :right) after) (do (after model) true))))
+
+(var stage-model nil)
+(var stage-effort nil)
+
+(set stage-provider
+     (fn [model run]
+       (models/open-connect-dialog
+         model
+         (fn [model p]
+           (unless (index-of p (run :providers)) (array/push (run :providers) p))
+           (stage-model model run p))
+         :context (setup-context run :provider "Step 1. Choose provider")
+         :hint "enter select  esc skip  ←→ steps  ↑↓ navigate  type search"
+         :on-cancel (fn [model] (stage-finish model run)))
+       (when-let [d (dialog/current model)]
+         (put d :on-arrow (arrows run :provider :after (fn [model] (stage-model model run nil)))))))
+
+(set stage-model
+     (fn [model run chosen]
+       (models/open-models-picker
+         model :lands :default :provider chosen
+         :then (fn [model picked]
+                 (if picked
+                   (do (put run :model picked) (stage-effort model run))
+                   (stage-provider model run))))
+       (when-let [d (dialog/current model)]
+         (put d :context (setup-context run :model "Step 2. Choose model"))
+         (put d :hint "enter select  esc skip  ←→ steps  ↑↓ navigate  type search")
+         (put d :on-arrow (arrows run :model :before (fn [model] (stage-provider model run))
+                                  :after (fn [model] (stage-effort model run)))))))
+
+(set stage-effort
+     (fn [model run]
+       (defn finish [model] (stage-finish model run))
+       (models/open-effort-view
+         model
+         (fn [model effort]
+           (models/apply-effort model effort
+                                (fn [model ok]
+                                  (if ok (note run (string "reasoning effort: " (or effort "provider default")))
+                                    (caveat run "reasoning effort was not saved"))
+                                  (finish model))))
+         :context (setup-context run :effort "Step 3. Choose reasoning effort")
+         :hint "enter choose  esc keep current  ← back  ↑↓ navigate"
+         :on-cancel finish)
+       (when-let [d (dialog/current model)]
+         (put d :on-arrow (arrows run :effort :before (fn [model] (stage-model model run nil)))))))
+
+(defn setup-caveats
+  "What to check before trusting the walk: [label text] each."
+  [run]
+  [;(if (provider-connected?) [] [["provider" "no provider has a key yet"]])
+   ;(if (default-model-configured?) [] [["model" "no default model is configured"]])
+   ;(seq [c :in (run :caveats)] ["note" c])])
+
+(defn ready-lines
+  "The last page's lines: [mark label text] each, the caveats first."
+  [run caveats]
+  [;(seq [[what text] :in caveats] ["!" what text])
+   ;(if (empty? (run :providers)) [] [["✓" (if (> (length (run :providers)) 1) "providers" "provider") (string/join (run :providers) ", ")]])
+   ;(if-let [p (run :model)] [["✓" "model" (string (p 0) "/" (p 1))]] [])
+   ;(seq [n :in (run :notes)] ["·" "note" n])])
+
+(defn ready-page
+  "The walk's last page: what it did, what to check first, and Start --
+  over a caveat, the way back to the providers first."
+  [model run]
+  (def caveats (setup-caveats run))
+  (def lines (ready-lines run caveats))
+  (dialog/open-picker-dialog
+    model "Setup"
+    [;(if (empty? caveats)
+        [(row :label "Start" :detail setup-try-text :value :start)]
+        [(row :label "Change provider or key" :value :provider) (row :label "Start anyway" :value :start)])
+     ;(if (run :report) [(row :label "Details" :value :details)] [])]
+    (fn [model choice]
+      (case choice
+        :provider (stage-provider model run)
+        :details (dialog/open-picker-dialog model "Details" (seq [l :in (string/split "\n" (run :report))] (row :label l)) nil
+                                            :searchable true :on-cancel (fn [model] (ready-page model run)))
+        nil)
+      nil)
+    :kind :setup-ready :option-marker true :hint "enter select  esc start  ↑↓ navigate"
+    :context (if (empty? caveats) "Ready" (string (length caveats) " issue" (if (= 1 (length caveats)) "" "s")))
+    :summary-rows (seq [[mark what text] :in lines]
+                    [(seg :text (string mark " ") :tone (case mark "!" :danger "✓" :success :muted))
+                     (seg :text (string what "  ") :tone :muted) (seg :text text :tone :foreground)]))
+  (when (empty? caveats) (put (dialog/current model) :type-through true)))
+
+(set stage-finish
+     (fn [model run]
+       (put model :setup-walk nil)
+       (composer/show-status model nil)
+       (ready-page model run)))
+
+(defn open-setup
+  "/setup, `nodecode setup` and the first launch: look for other coding
+  agents' homes, then walk provider, model and effort."
+  [model]
+  (def run (make-run))
+  (put model :setup-walk run)
+  (def panel (wait-panel model run "Looking for other coding agents…"))
+  (dialog/off-loop model offered-worlds
+                   (fn [model found]
+                     (when (= panel (dialog/current model))
+                       (cond (dialog/off-loop-failure found)
+                             (do (caveat run (string "import: " (dialog/off-loop-failure found))) (stage-provider model run))
+                             (empty? found) (stage-provider model run)
+                             (import-offer model run found)))))
+  nil)

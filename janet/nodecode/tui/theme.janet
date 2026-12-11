@@ -12,10 +12,10 @@
 # markers, spans) is a byte offset on a codepoint boundary where upstream
 # counts characters.
 #
-# Not ported: the theme catalog (upstream's general.theme / themes.json
-# overlay and the per-theme derivations of the answer hues): the
-# compiled-in defaults below -- upstream's own fallback palette -- are the
-# whole palette here.
+# The compiled-in defaults below are upstream's own fallback palette; the
+# theme catalog (general.theme, the bundled and the operator's themes.json,
+# the per-theme answer hues) lives in themes.janet, which replaces
+# `palette' when a theme is engaged.
 
 (import ../term/width)
 (import ../image/term :as picture)
@@ -192,6 +192,18 @@
     (def c (blend-rgb foreground background p))
     (when (all |(>= (contrast-ratio-x100 c $) target) grounds) (set found c)))
   found)
+
+(defn rgb-to-ansi256 "The nearest xterm-256 index to RGB." [rgb]
+  (picture/rgb-to-ansi256 ;rgb))
+
+(defn ansi256-rgb
+  "The rgb xterm paints for 256-colour INDEX, nil out of range."
+  [index]
+  (def scale [0 0x5f 0x87 0xaf 0xd7 0xff])
+  (cond (or (not (int? index)) (neg? index) (> index 255)) nil
+        (< index 16) (tuple ;(picture/ansi16 index))
+        (< index 232) (let [i (- index 16)] [(scale (div i 36)) (scale (% (div i 6) 6)) (scale (% i 6))])
+        (let [v (+ 8 (* 10 (- index 232)))] [v v v])))
 
 (def text-grounds
   "The tones whose backgrounds text is painted on."
