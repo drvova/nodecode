@@ -33,7 +33,7 @@
 (import ./provider)
 (import ./turn)
 
-(def state @{:cells @{} :commands @{}})   # name -> record ; slash command -> {:fn :description :cell}
+(def state @{:cells @{} :commands @{} :no-start false})   # name -> record ; slash command -> {:fn :description :cell}
 
 (def- shipped-root
   (let [here (dyn :current-file)]
@@ -158,7 +158,10 @@
     (each [n f desc] (decl :commands)
       (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
-    (when-let [start (decl :start)]
+    # A process that only loads the folder to answer or freeze it (a trial,
+    # a warm image's dump) starts no cell: as upstream, peripherals start
+    # where an organism serves, and a thaw starts them by their :start.
+    (when-let [start (unless (state :no-start) (decl :start))]
       (def stop (start (section-of rec)))
       (when (function? stop) (array/push undo stop)))))
 
@@ -245,6 +248,29 @@
                               (string/ascii-upper (string (rec :status)))
                               (if (rec :error) (string ": " (util/first-line (rec :error))) ""))))
   (string/join lines "\n"))
+
+(defn quiesce!
+  "Stop every loaded cell and take back what its declaration added, newest
+  first, keeping its record (env, declaration) whole: what a snapshot does
+  before it freezes the organism, as upstream stops every thread before it
+  saves its heap. Returns the names stopped, for `revive!`."
+  []
+  (def names (sort (seq [[n r] :pairs (state :cells) :when (= :loaded (r :status))] n)))
+  (each n (reverse names) (unapply! (get-in state [:cells n])))
+  names)
+
+(defn revive!
+  "Make NAMES' declarations live again from their records -- hooks, tools,
+  providers, commands, and each :start run again -- as every boot does. A
+  cell whose declaration fails is marked :failed, as a failed load is."
+  [names]
+  (each n names
+    (when-let [rec (get-in state [:cells n])]
+      (def [ok err] (try (do (registry/transact (fn [] (apply-decl! rec))) [true nil])
+                      ([e] [false e])))
+      (if ok (put rec :status :loaded)
+        (do (unapply! rec) (put rec :status :failed) (put rec :error (string err))))))
+  names)
 
 (defn restart-cells
   "Stop the started cells newest-first, re-read the config, start them again."

@@ -20,6 +20,15 @@
 (import ./context)
 (import ./config)
 
+(def hooks
+  "Seams later modules fill, each (fn [] ...):
+    :seal     names what the binary ships, before anything evolves (freeze.janet);
+    :restore  boots a saved snapshot in place of the folder when one was
+              asked for, returning the boot report or nil (images.janet);
+    :warm     boots the folder's published launch image, the report or nil;
+              after a direct load, asks for one to be built (launch.janet)."
+  @{})
+
 (defn pristine? [] (= "1" (os/getenv "NODECODE_PRISTINE")))
 
 (defn- organism-event [type payload]
@@ -56,6 +65,8 @@
   (registry/lower-floor!)
   (reset-evolved!)
   (when floor (registry/engage-floor!))
+  # The folder is what runs now, not a snapshot.
+  (put organism/state :image nil)
   (load-evolved))
 
 (defn start
@@ -68,16 +79,22 @@
                                 @{"name" (info :name) "kind" (string (info :kind)) "path" (info :path)})))
   (util/mkdirp (paths/cells-dir))
   (evolve/env)
+  (when-let [f (hooks :seal)] (f))
   (registry/engage-floor!)
   (organism-event "organism.floor_engaged" @{"pid" (os/getpid)})
-  (def report (load-evolved))
+  # A restore asked for (nodecode snapshots restore NAME) outranks the
+  # folder: the saved organism is what the operator chose to boot.
+  (def report (or (unless (pristine?) (when-let [f (hooks :restore)] (f)))
+                  (unless (pristine?) (when-let [f (hooks :warm)] (f)))
+                  (load-evolved)))
   (def gen (unless (pristine?) (generations/seal! "boot")))
   (organism-event "organism.loaded"
                   @{"version" organism/version "pristine" (pristine?)
                     "cells" (report :cells)
                     "layer_loaded" (length (get-in report [:layer :loaded]))
                     "layer_skipped" (get-in report [:layer :skipped])
-                    "generation" (when gen (gen "n"))})
+                    "generation" (when gen (gen "n"))
+                    "snapshot" (report :snapshot)})
   report)
 
 # ------------------------------------------------------------- helpers

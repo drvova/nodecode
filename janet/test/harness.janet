@@ -17,6 +17,9 @@
   (util/rm-rf h)
   (util/mkdirp h)
   (os/setenv "NODECODE_HOME" h)
+  # The warm launch cache lives under the account's cache directory: a
+  # test's organisms keep theirs inside the scratch home.
+  (os/setenv "XDG_CACHE_HOME" (util/path-join h "cache"))
   # Hermetic: no models.dev fetch from tests.
   (os/setenv "NODECODE_MODELS_CATALOG_URL" "")
   h)
