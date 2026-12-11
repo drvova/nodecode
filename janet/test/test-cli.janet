@@ -268,7 +268,7 @@
   (check (string/find "Did you mean \"serve\"" (r :err)))
   (def v (nc "--version"))
   (check (string/find "0.9.0-janet" (v :out)))
-  (def l (nc "login"))
+  (def l (nc "setup"))
   (check (= 1 (l :code)) "an unsupported command says so and fails")
   (def g (nc "generations"))
   (check (zero? (g :code)))

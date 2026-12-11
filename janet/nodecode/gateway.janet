@@ -402,6 +402,11 @@
    409 "Conflict" 413 "Payload Too Large" 415 "Unsupported Media Type" 429 "Too Many Requests"
    500 "Internal Server Error" 502 "Bad Gateway" 503 "Service Unavailable" 504 "Gateway Timeout"})
 
+(def get-routes
+  "Further operator GET routes, PATH to (fn [query] [status body]); QUERY
+  maps each name to its value. Each takes the operator's Bearer token."
+  @{})
+
 (def- http-methods ["GET" "HEAD" "POST" "PUT" "DELETE" "PATCH" "OPTIONS"])
 
 (def max-body-bytes
@@ -536,6 +541,10 @@
     (not (loopback-host? (get-in req [:headers "host"])))
     (error-response 403 "host_refused" "this gateway answers only at 127.0.0.1 or localhost")
     (= path "/healthz") (response 200 @{"ok" true "component" "gateway"})
+    (get-routes path)
+    (if (authorized? req)
+      (let [[status body] ((get-routes path) (req :query))] (response status body))
+      (error-response 401 "operator_auth_failed" "valid Bearer token required"))
     (routes path)
     (if (authorized? req) (call-route (routes path) req)
       (error-response 401 "operator_auth_failed" "valid Bearer token required"))

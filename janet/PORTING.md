@@ -47,6 +47,9 @@ behaves differently or is not ported.
 | `gateway/files.lisp`, `rows.lisp`, `activity.lisp`, the HTTP routes of `control.lisp`, `settings.lisp` the web page calls | `api.janet`, `rows.janet`, `gateway.janet` | The gateway's HTTP routes for the web page; see "Web and link" under Differences |
 | cells hub `rooms/nodecode-web` (`cell.lisp`, `tasks.lisp`, `page/`), the `web` verb | `cells/web/`, `main.janet` | The browser page, verbatim, and its Board |
 | cells hub `rooms/nodecode-link` (`package`, `pair`, `line`, `proxy`, `qr`, `cell.lisp`, `page/`) | `cells/link/` | This machine's page through a relay |
+| `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
+| `organism/update.lisp`, `tools/install/install.sh` (the layout) | `update.janet` | `update`: the channel's pointer, sha256-checked staging, `current` swapped with rollback, the hold, the poller and feed; see "Update" under Differences |
+| `gateway/observe.lisp` (request timings, usage rollups, turn spans, model history) | `usage.janet` | The same projections as an append-only journal; see "Usage" under Differences |
 
 ## How the guarantees carry over
 
@@ -177,7 +180,8 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   (`history.db`) alongside request timings, usage rollups and spans. Janet
   has no SQLite binding, and adding one would be C beyond what TLS needs.
   Sessions, cursors and replay behave the same. The on-disk format differs,
-  and upstream homes are not read.
+  and upstream homes are not read. The timings, rollups and spans are a
+  journal beside the log (see "Usage").
 - **Gateway guests.**
   - A token that is neither the operator's nor read-only is a guest.
   - Guests see and touch only the sessions they own, in a folder of their
@@ -386,6 +390,77 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
     dialogs. Not ported: telling the nodecode.ai account the machine's
     name (`machine-update`, an account service), and keeping a gateway
     running in the background for the line (`nodecode serve` does that).
+- **Account.** `nodecode login [--api]`, `logout` and `machine link [CODE]`
+  speak upstream's protocol: `POST /api/link` (code, login, keys, host, os,
+  arch, release), the poll `GET /api/link/<id>` with the poll secret as
+  Bearer (linked, waiting, refused, expired, gone), `DELETE /api/link/<id>`
+  on sign-out, `POST /api/link/<id>` for the machine's facts. The grant
+  lands as upstream lands it: `auth.json` `api_keys.nodecode` and
+  `api_keys.nodecode-free` (or their secret files once split),
+  `machine_link`, `providers.nodecode` and `providers.nodecode-free`
+  (`openai-completions` at the grant's base) and, while none is chosen,
+  `general.default_model`. The refusals, the meter (`/usage` on the gate)
+  and the sentences are upstream's.
+  - `NODECODE_ACCOUNT_URL` names the account host (default
+    `https://nodecode.ai`), so tests and mirrors stand in for it. A grant's
+    API base must be https, or http on a loopback address (a local stand-in).
+  - The line-mode shell has `/login` (the page and code printed; a notice
+    when it lands), `/logout` and `/account` (the meter's lines) instead of
+    the TUI's dialogs and footer badge. They are admin ops (`account-login`,
+    `account-logout`, `account`); upstream's `POST /api/gateway/account/*`
+    routes are not HTTP here since the gateway's HTTP is GET only.
+    `GET /api/gateway/account[?fresh=1]` is served as upstream serves it.
+  - `nodecode logout` goes through the organism serving the home when one
+    runs, so its shells are told (`model_changed` with `account`), else
+    signs out here, as upstream.
+- **Update.** An upstream release is an SBCL image; a Janet release is the
+  `nodecode` executable. The mapping:
+  - The platform is `<arch>-<os>-janet` (`x86_64-linux-janet`), so a
+    channel's pointer `<url>/<channel>-<platform>` and archive
+    `nodecode-<label>-<platform>.tar.gz` (holding
+    `nodecode-<label>-<platform>/nodecode`) never meet an SBCL build's.
+  - The layout is install.sh's: `<root>/<label>/nodecode` with a `current`
+    symlink and `base-url`; a build outside it updates nothing and says
+    `jpm build` rebuilds it. `update.mode` (auto for an installed build,
+    else off), `update.channel`, `update.check_minutes`, `update.url`,
+    `update.feed` and `NODECODE_BASE_URL` are upstream's keys.
+  - Staging and linking are done in Janet where upstream runs install.sh
+    `--stage` / `--link`, by install.sh's rules. Staging checks the archive
+    against its `.sha256` sidecar (as upstream;
+    there is no signature, so no Ed25519 is needed) and refuses a release
+    with none; it unpacks with `tar`, probes `nodecode --version` where it
+    lies (install.sh probes `--help` for `usage: nodecode`), keeps the answer as `<label>/version`,
+    and takes away a release that does not answer. Linking renames a fresh
+    symlink over `current`, probes it, and points `current` back when it
+    does not answer; old releases are pruned by upstream's rules. The hold
+    is `<home>/release-pin`; `nodecode update VERSION` sets it, a bare
+    `update` lifts it.
+  - Nothing goes live in a running organism: a Janet executable has no
+    definitions to load into one, so an update always runs at the next
+    launch. The release this home last said lives in `<home>/release.json`
+    (upstream keeps it in the store's `gateway` session state), and `GET /api/gateway/release` reads
+    it. The organism's update is the admin op `update` (upstream's
+    `POST /api/gateway/update`).
+  - The poller and the release feed
+    (`<host>/api/release/feed?pointer=...`, server-sent events) run as
+    upstream's. Not ported: restart-when-idle (there is no hot image to
+    restart into), Windows junctions, and hub cells' installs.
+- **Usage.** Upstream projects the log into SQLite tables
+  (`request_timings`, `usage_rollup`, `turn_spans`, model history). Here
+  the same rows live in `<store>.usage.jsonl`: a schema line, then one line
+  per change (`rollup`, `timing`, `span`, `model`, `attempt`), replayed at
+  boot, folded forward from the log, compacted when it grows, and derived
+  again from the log when it is missing or another store's. The rollup key
+  is upstream's (bucket, session, model, provider, voided, priced, band,
+  side). Readers and routes are upstream's: `GET /api/gateway/usage?range=`
+  (`today`, `7d`, `30d`, `all`), `GET /api/gateway/models/frequent`, and
+  the shell's `/usage [RANGE]` prints the usage read as text.
+  - Each round records `turn.provider_request` (provider, model, `ttft-ms`,
+    `stream-duration-ms`) as upstream does, and `turn.usage` now carries
+    `cache-write-tokens` and a `cost_usd` priced from the models.dev
+    catalog (`cost_known` false without a price).
+  - Not ported: the activity and timeline reads of the dashboard (no
+    dashboard here), and the TUI's /usage dialog and footer meter.
 
 ## Not ported
 
@@ -394,14 +469,12 @@ than silently ignored.
 
 | Feature | Upstream | Why |
 |---|---|---|
-| `login`, `logout`, `machine`, hosted API credit | `cli/entry.lisp`, `tui/account-login.lisp` | Needs the nodecode.ai account service |
-| `update`, `upgrade` | `organism/update.lisp`, `upgrade.lisp` | Release channel distributes SBCL images |
+| Hot upgrade (`upgrade.lisp`), restart-when-idle | `organism/upgrade.lisp`, `update.lisp` | A Janet release is a whole executable: `update` links it for the next launch |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
 | MCP over HTTP with OAuth | cells hub `nodecode-mcp/oauth.lisp` | Needs a browser sign-in flow and a token store; a 401/403 says to put a token in the server's `Authorization` header. A stdio command's own sign-in (mcp-remote style) is handed to its loopback listener as upstream |
 | The cron cell's wake sources (`wake`, `observe`, `wake-sources`, `wake-digest`) | cells hub `nodecode-cron` | Need a priced spend ledger and an observe-level tool gate the Janet organism does not have |
 | `/api/mcp`, `/api/cron/jobs` and the MCP and cron panels | cells hub `nodecode-mcp`, `nodecode-cron` | The Janet gateway has no HTTP control routes or web UI for them; the slash commands and `(mcp/...)`, `(cron/...)` verbs cover the same ground |
-| Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |
 
 ## Native code
 

@@ -40,6 +40,9 @@
 # Seal the shipped organism into the snapshot dictionary now: in the built
 # executable this runs at build time, so the dictionary ships in the image.
 (freeze/seal-shipped!)
+(import ./account)
+(import ./update)
+(import ./usage)
 
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
@@ -52,11 +55,7 @@
    "trial" "warm" "warm-dump"])
 
 (def unsupported
-  {"update" "updates come from a release feed the Janet port does not have yet: rebuild from source (jpm build) to update"
-   "login" "nodecode.ai account sign-in is not part of the Janet port: set a provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY) or \"providers\" in config.jsonc"
-   "logout" "nodecode.ai account sign-in is not part of the Janet port"
-   "machine" "nodecode.ai machine links are not part of the Janet port"
-   "setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"})
+  {"setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"})
 
 (def usage
   ``Usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [-- PROMPT]
@@ -87,6 +86,11 @@ Commands:
   import [WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]
                           Read another coding agent's home into this one; a preview until --yes.
   web [--print]           Open this home's organism in a browser tab (the web cell).
+  login [--api]           Sign in to your nodecode.ai account, to run on its API credit.
+  logout                  Sign this machine out of your nodecode.ai account.
+  machine link [CODE]     Link this machine to your account with a code from its Machines page.
+  update [VERSION] [--check]
+                          Move this home to the latest release, or to VERSION.
   doctor                  Check the build: TLS, git, the home.
   help [COMMAND]          This help.
 
@@ -102,6 +106,19 @@ Options:
 (def verb-help
   "help VERB for the verbs that take their own words."
   {"import" import-api/help
+   "update" update/help
+   "login" ``nodecode login [--api]
+  Sign in to your nodecode.ai account, to run on its API credit.
+
+  Opens nodecode.ai in your browser with this machine's code in the page, and waits there for you to sign in with your nodecode.ai account and allow the machine; over ssh, open the printed page on any device. The key is saved locally and the account's meter printed. No terminal UI or session is opened. /login does the same from inside the shell; /models is for other providers.``
+   "logout" ``nodecode logout
+  Sign this machine out of your nodecode.ai account.
+
+  Takes the account's key out of this home's auth.json and forgets the machine link; the key stays on the account until you remove the machine at https://nodecode.ai/account/machines. No terminal UI or session is opened. /logout does the same from inside the shell; nodecode login signs in again.``
+   "machine" ``nodecode machine link [CODE]
+  Link this machine to your nodecode.ai account with a code from its Machines page.
+
+  Bring the code from https://nodecode.ai/account/machines, or omit CODE to get one to type there. Approve the machine on the account page; its key is saved locally. No terminal UI or session is opened. nodecode login signs in with a browser instead.``
    "secrets" ``nodecode secrets split [--dry-run] | list
   Keep each API key in a file of its own, out of auth.json.
 
@@ -170,7 +187,7 @@ Options:
       (= a "--version") (do (put o :version true) (++ i))
       (string/has-prefix? "-" a) (refuse 2 "no option " a)
       # The rest of the line is the verb's own: its flags are its to read.
-      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox" "web"]))
+      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox" "web" "login" "logout" "machine" "update"]))
       (do (array/push (o :positional) a) (put o :words (slice args (inc i))) (set i n))
       (do (array/push (o :positional) a) (++ i))))
   (def pos (o :positional))
@@ -200,6 +217,11 @@ Options:
                    (error "a turn is running; roll back when it ends"))
                  (string/format "%m" (boot/rollback! n)))
     "import" (import-api/admin-op args (organism/store))
+    "account" (account/account-text (account/account-json :fresh true))
+    "account-login" (account/login-text (account/login-start (let [m (get args 0)] (if (string? m) m "api"))))
+    "account-logout" ((account/organism-logout) "logout")
+    "update" (update/organism-update (let [v (get args 0)] (when (string? v) v)) (truthy? (get args 1)))
+    "usage" (usage/headless-usage (string/join (filter string? args) " "))
     (if (index-of op images/admin-ops)
       (images/admin-op op args)
       (error (string "no admin op " op)))))
@@ -214,6 +236,13 @@ Options:
   (def done (ev/chan 1))
   (def stop (fn [] (ev/give done :stop)))
   (def report (boot/start store-path))
+  (usage/attach store-path (organism/store))
+  (put gateway/get-routes "/api/gateway/account" (fn [q] [200 (account/account-json :fresh (= "1" (q "fresh")))]))
+  (put gateway/get-routes "/api/gateway/usage" (fn [q] [200 (usage/usage-json (or (q "range") "7d"))]))
+  (put gateway/get-routes "/api/gateway/models/frequent" (fn [_] [200 (usage/frequent-models-json)]))
+  (put gateway/get-routes "/api/gateway/release" (fn [_] [200 (update/release-json)]))
+  (update/take-release)
+  (update/start-update-poller)
   (def port (gateway/start :on-stop stop))
   (put gateway/state :admin admin)
   (store/publish-endpoint store-path port)
@@ -241,6 +270,8 @@ Options:
                      (when (>= idle 2) (stop) (break))))))
   (ev/take done)
   (tasks/log "organism " (os/getpid) " stopping")
+  (update/stop-update-poller)
+  (usage/detach)
   (gateway/stop)
   (store/close (organism/store))
   (sys/unlock lock)
@@ -482,6 +513,76 @@ Options:
   (if (zero? code) (print (string/trimr text "\n")) (eprint "nodecode: " (string/trimr text "\n")))
   code)
 
+(defn- verb-words
+  "WORDS with the verb's --help answered: the words, else exit."
+  [verb words]
+  (when (some |(index-of $ ["--help" "-h"]) words) (print (verb-help verb)) (os/exit 0))
+  (when-let [flag (find |(string/has-prefix? "-" $) words)] (refuse 2 "no option " flag))
+  words)
+
+(defn- account-run
+  "Run the sign-in F, its failure as a refusal: => 0."
+  [f]
+  (try (do (f) 0)
+    ([e] (eprint "nodecode: " (account/sign-in-text e)) 1)))
+
+(defn cmd-login
+  "nodecode login [--api]: the browser sign-in, with no store or shell."
+  [words]
+  (when (= "--subscription" (first words))
+    (unless (account/mode-offered? "subscription")
+      (refuse 2 "login signs in for API credit: no plan is sold now, so there is no --subscription")))
+  (def mode (when (index-of (first words) ["--api" "--subscription"]) (string/slice (first words) 2)))
+  (def rest (verb-words "login" (if mode (slice words 1) words)))
+  (unless (empty? rest)
+    (refuse 2 "login signs in with a browser and takes no CODE; a code from the Machines page is nodecode machine link " (first rest)))
+  (account-run |(account/login nil :mode (or mode (first account/offered-modes)))))
+
+(defn cmd-machine
+  "nodecode machine link [CODE]: the Machines-page link."
+  [words]
+  (def words (verb-words "machine" words))
+  (unless (= "link" (first words)) (refuse 2 "machine takes one verb: nodecode machine link [CODE]"))
+  (when (> (length words) 2) (refuse 2 "machine link takes at most one CODE"))
+  (account-run |(account/login (get words 1))))
+
+(defn cmd-logout
+  "nodecode logout: through the organism serving this home, so every shell
+  on it is told; with none, or one that does not answer, here."
+  [words store-path]
+  (unless (empty? (verb-words "logout" words)) (refuse 2 "logout takes no argument"))
+  (def text
+    (with-organism store-path
+      (fn [conn]
+        (if (nil? conn)
+          ((account/logout-json) "logout")
+          (let [[ok r] (try [true (client/command conn {"type" "admin" "op" "account-logout" "args" []})]
+                         ([e] [false e]))]
+            (if (and ok (= "accepted" (r "status")))
+              (get-in r ["response" "value"])
+              ((account/logout-json (string "the organism serving this home did not answer ("
+                                            (if ok (r "message") r)
+                                            "), so its open shells keep the account until it restarts"))
+                "logout")))))))
+  (print text)
+  0)
+
+(defn cmd-update
+  "nodecode update [VERSION] [--check]: through the organism serving this
+  home when one does, else here."
+  [words store-path]
+  (answer-and-quit
+    (with-organism store-path
+      (fn [conn]
+        (update/update-text
+          words
+          :call (when conn
+                  (fn [args]
+                    (def r (client/command conn {"type" "admin" "op" "update" "args" args}))
+                    (if (= "accepted" (r "status"))
+                      (get-in r ["response" "value"])
+                      (error (r "message"))))))))))
+
 (defn cmd-doctor []
   (print "nodecode " organism/version " (Janet " janet/version ")")
   (print "openssl: " (sys/openssl-version))
@@ -570,6 +671,10 @@ Options:
       "import" (cmd-import o)
       "doctor" (cmd-doctor)
       "web" (answer-and-quit (web-text (or (o :words) []) (store-of o)))
+      "login" (cmd-login (o :words))
+      "logout" (cmd-logout (o :words) (store-of o))
+      "machine" (cmd-machine (o :words))
+      "update" (cmd-update (o :words) (store-of o))
       "secrets" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "secrets") 0 :output]
                                    (secrets/answer (o :words))))
       "sandbox" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "sandbox") 0 :output]
