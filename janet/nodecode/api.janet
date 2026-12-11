@@ -51,6 +51,7 @@
 (import ./account)
 (import ./generations)
 (import ./boot)
+(import ./side)
 
 (def- route gateway/route)
 (def- response gateway/response)
@@ -424,7 +425,8 @@
     "endpoint" (or (endpoint-of t) :null)
     "refusal" (if (and (t "provider") (nil? (t "spec")))
                 (string "no provider named " (t "provider") " is configured") :null)
-    "auxiliary" :null})
+    "auxiliary" (let [[p m effort configured] (side/auxiliary-model)]
+                  (if configured @{"provider" p "model" m "effort" (or effort :null)} :null))})
 
 (route "/api/gateway/model"
        (fn [req]
@@ -1347,17 +1349,49 @@
          @{"text" (string "restored generation " n) "generations" (generations-json)}))
 
 # ------------------------------------------------------------ the failover
-# Upstream's /api/gateway/failover, as far as this port's provider layer
-# reads it: the backup chain (failover.chain) a failing turn climbs after
-# its retries, in order.  This port switches on any failure that outlasts
-# the retry ladder, so it has no triggers to list or switch.
+# Upstream's /api/gateway/failover: the backup chain (failover.chain) a
+# failing turn climbs after its retries, in order, each backup with what
+# history says of it, and the triggers (failover.on) that let a failure
+# walk off the selection.  /failover/test asks each backup once.
+
+(defn failover-record
+  "What history says of PROVIDER MODEL as a backup: {:answered-at :tried
+  :rescued} -- the time of the newest round it answered, the rounds a chain
+  moved to it, and how many of those it went on to answer."
+  [provider-name model]
+  (var answered nil)
+  (var tried 0)
+  (var rescued 0)
+  (def pending @{})
+  (each e (store/events-of-type (st) "turn.usage")
+    (def p (e "payload"))
+    (when (and (= provider-name (p "provider")) (= model (p "model")) (not= true (p "voided")))
+      (set answered (e "occurred_at"))))
+  (def moves (store/events-of-type (st) "turn.provider_fallback"))
+  (each f moves
+    (def p (f "payload"))
+    (when (and (= provider-name (p "provider")) (= model (p "model")))
+      (++ tried)
+      (when (find |(and (= (f "turn_id") ($ "turn_id")) (> ($ "seq") (f "seq"))
+                        (= provider-name (get-in $ ["payload" "provider"]))
+                        (= model (get-in $ ["payload" "model"]))
+                        (not= true (get-in $ ["payload" "voided"])))
+                  (store/events-of-type (st) "turn.usage"))
+        (++ rescued))))
+  {:answered-at answered :tried tried :rescued rescued})
 
 (defn failover-json
-  "The backup chain, in the order a failing turn tries it."
+  "The backup chain in the order a failing turn tries it, each backup with
+  what history says of it, and every trigger with whether it is on."
   [&opt said]
   (def chain (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) []))
-  (def out @{"chain" (seq [b :in chain :when (dictionary? b)] @{"provider" (b "provider") "model" (b "model")})
-             "triggers" @[]})
+  (def on (provider/failover-triggers))
+  (def out @{"chain" (seq [b :in chain :when (dictionary? b)
+                           :let [r (failover-record (b "provider") (b "model"))]]
+                       @{"provider" (b "provider") "model" (b "model")
+                         "answered_at" (or (r :answered-at) :null) "tried" (r :tried) "rescued" (r :rescued)})
+             "triggers" (seq [[id words] :in provider/failover-trigger-catalog]
+                          @{"id" id "label" words "on" (truthy? (index-of id on))})})
   (when said (put out "said" said))
   out)
 
@@ -1365,10 +1399,96 @@
        (fn [req]
          (case (method req)
            "GET" (failover-json)
-           "POST" (let [chain ((request-json req) "chain")]
-                    (unless (and (indexed? chain)
-                                 (all |(and (dictionary? $) (string? ($ "provider")) (string? ($ "model"))) chain))
-                      (refuse 400 "invalid_request" "chain must be an array of {provider, model}"))
-                    (config/set-in! ["failover" "chain"] (map |@{"provider" ($ "provider") "model" ($ "model")} chain))
+           "POST" (let [body (request-json req)
+                        chain (body "chain")
+                        on (body "on")
+                        ids (map first provider/failover-trigger-catalog)]
+                    (unless (or chain on) (refuse 400 "invalid_request" "chain or on is required"))
+                    (when chain
+                      (unless (and (indexed? chain)
+                                   (all |(and (dictionary? $)
+                                              (all (fn [k] (and (string? ($ k)) (not (util/blank? ($ k))))) ["provider" "model"]))
+                                        chain))
+                        (refuse 400 "invalid_request" "chain must be an array of {provider, model}")))
+                    (when on
+                      (unless (and (indexed? on) (all |(index-of $ ids) on))
+                        (refuse 400 "invalid_request" (string "on must be an array of trigger ids: " (string/join ids ", ")))))
+                    (when chain
+                      (config/set-in! ["failover" "chain"]
+                                      (map |@{"provider" (string/trim ($ "provider")) "model" (string/trim ($ "model"))} chain)))
+                    (when on
+                      (config/set-in! ["failover" "on"] (filter |(index-of $ on) ids)))
                     (failover-json))
            (error-response 405 "method_not_allowed" "failover is a GET or a POST"))))
+
+(route "/api/gateway/failover/test"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "failover test is a POST"))
+         (def chain (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) []))
+         @{"results" (seq [b :in chain :when (dictionary? b)
+                           :let [[ok reason seconds] (provider/probe-model (b "provider") (b "model"))]]
+                       @{"provider" (b "provider") "model" (b "model") "ok" ok
+                         "reason" (or reason :null) "seconds" seconds})}))
+
+# ------------------------------------------------- the auxiliary model, the decider
+
+(defn- names?
+  "Whether REQ's JSON body names KEY, a null included (decoded, a null is
+  no member at all)."
+  [req key]
+  (truthy? (string/find (string "\"" key "\"") (string (or (req :body) "")))))
+
+(defn auxiliary-json
+  "The auxiliary target as the wire says it: the configured pin with its
+  effort and the rungs it offers, or provider and model null when none is
+  configured -- side work then runs on each session's own target."
+  []
+  (def [p m effort configured] (side/auxiliary-model))
+  @{"provider" (if configured p :null) "model" (if configured m :null)
+    "effort" (if configured (or effort :null) :null)
+    "efforts" (if configured (filter |(not= "off" $) provider/efforts) @[])})
+
+(route "/api/gateway/auxiliary-model"
+       (fn [req]
+         (case (method req)
+           "GET" (auxiliary-json)
+           "POST" (let [body (request-json req)
+                        p (body "provider") m (body "model")]
+                    (each v [p m]
+                      (unless (or (nil? v) (and (string? v) (not (empty? v))))
+                        (refuse 400 "invalid_request" "provider and model must be non-empty strings")))
+                    (unless (names? req "model") (refuse 400 "invalid_request" "model is required"))
+                    (def effort (body "effort"))
+                    (unless (or (nil? effort) (string? effort))
+                      (refuse 400 "invalid_request" "effort must be a string or null"))
+                    (try (side/select-auxiliary-model m :provider p :effort effort :effort-given (names? req "effort"))
+                      ([e] (if (and (dictionary? e) (e :effort-refusal))
+                             (refuse 400 "effort_unsupported" (e :effort-refusal))
+                             (refuse 400 "unknown_provider" (string e)))))
+                    (auxiliary-json))
+           (error-response 405 "method_not_allowed" "auxiliary-model is a GET or a POST"))))
+
+(defn decider-json
+  "The decider general.decider_model picks, provider and model null when
+  none is, and every decider /models offers."
+  []
+  (def d (side/decider-model))
+  @{"provider" (if d (d :id) :null) "model" (if d (d :model) :null) "base_url" (if d (d :base) :null)
+    "deciders" (seq [c :in (side/decider-choices)]
+                 @{"id" (c :id) "name" (c :name) "model" (c :model) "base_url" (c :base)
+                   "local" (side/local-address? (c :base))})})
+
+(route "/api/gateway/decider-model"
+       (fn [req]
+         (case (method req)
+           "GET" (decider-json)
+           "POST" (let [body (request-json req)
+                        p (body "provider") m (body "model")]
+                    (each v [p m]
+                      (unless (or (nil? v) (and (string? v) (not (empty? v))))
+                        (refuse 400 "invalid_request" "provider and model must be non-empty strings")))
+                    (unless (names? req "provider") (refuse 400 "invalid_request" "provider is required"))
+                    (try (side/select-decider-model p :model m)
+                      ([e] (refuse 400 "unknown_provider" (string e))))
+                    (decider-json))
+           (error-response 405 "method_not_allowed" "decider-model is a GET or a POST"))))

@@ -1,0 +1,208 @@
+# side.janet -- the models side work runs on: the auxiliary model and its
+# side call, and the decider.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of upstream's engine/provider.lisp auxiliary target (auxiliary-model,
+# select-auxiliary-model, complete) and its deciders (decider-choices,
+# decider-model, select-decider-model, decider-ask).
+#
+# Side work -- a recap, a summary, a classification: anything a session did
+# not ask for in so many words -- runs on general.auxiliary_model when one
+# is configured, and on the session's own target at its weakest reasoning
+# rung when none is.  (complete SYSTEM USER) is one such call: SYSTEM the
+# whole instruction, USER the one message, no tools, no history; its spend
+# is a side_call.usage fact.
+#
+# A decider is not a chat model: it answers a map of named questions about
+# a state as probabilities (POST <base>/v1/systemone), the call a guard, a
+# triage or a router asks.  general.decider_model pins one of the deciders
+# below; /models' Decider tab writes it.  providers.<id>.base_url moves a
+# decider's address the way it moves a chat provider's.
+
+(import ./util)
+(import ./json)
+(import ./http)
+(import ./config)
+(import ./provider)
+(import ./store)
+(import ./organism)
+(import ./catalog)
+(import ./evolve)
+
+# ------------------------------------------------------- the auxiliary model
+
+(defn- pin-of
+  "general.KEY as {provider model effort}, or nil when it names no model."
+  [key]
+  (def p (config/get-in ["general" key]))
+  (when (and (dictionary? p) (string? (p "model")) (not (util/blank? (p "model"))))
+    p))
+
+(defn- session-pin [sid]
+  (when (and sid (organism/state :store))
+    (when-let [s (store/session (organism/store) sid)]
+      (when (s "model") s))))
+
+(defn auxiliary-model
+  "[PROVIDER MODEL EFFORT CONFIGURED]: the target side work runs on --
+  general.auxiliary_model when one is configured, its effort the configured
+  rung or else the lightest; otherwise SID's own target (its pin over the
+  default) at the lightest rung. CONFIGURED says which."
+  [&opt sid]
+  (def pin (pin-of "auxiliary_model"))
+  (def own (session-pin sid))
+  (def t (provider/target (if pin
+                            {"provider" (pin "provider") "model" (pin "model")}
+                            {"provider" (and own (own "provider")) "model" (and own (own "model"))})))
+  [(t "provider") (t "model") (or (and pin (pin "effort")) (get provider/efforts 1)) (truthy? pin)])
+
+(defn select-auxiliary-model
+  "Make PROVIDER's MODEL general.auxiliary_model -- the one place an
+  auxiliary pick is made. A nil MODEL takes it out: side work runs on each
+  session's own target again. With EFFORT-GIVEN, EFFORT is the pin's rung
+  (nil the lightest); without it an effort already set stays. PROVIDER
+  defaults to the default model's. An unknown provider or rung refuses
+  before anything moves. Returns [PROVIDER MODEL]."
+  [model &named provider effort effort-given]
+  (if (nil? model)
+    (do (config/set-in! ["general" "auxiliary_model"] nil) [nil nil])
+    (let [p (or provider ((provider/target) "provider"))
+          t (provider/target {"provider" p "model" model})]
+      (when (or (nil? p) (nil? (t "spec")))
+        (error (string "no provider named " (or p "(none)") " is configured")))
+      (when (and effort-given effort (not (index-of effort provider/efforts)))
+        (error {:effort-refusal (string "this target's rungs are " (string/join provider/efforts ", "))}))
+      (def old (pin-of "auxiliary_model"))
+      (def e (if effort-given effort (and old (old "effort"))))
+      (config/set-in! ["general" "auxiliary_model"] nil)
+      (config/set-in! ["general" "auxiliary_model"]
+                      (merge @{"provider" p "model" model} (if e {"effort" e} {})))
+      [p model])))
+
+(defn- record-side-call
+  "The side call's spend as a side_call.usage fact of SID, PURPOSE what it
+  was for."
+  [sid purpose result]
+  (when (and sid (organism/state :store))
+    (try
+      (let [u (or (result "usage") {})
+            cost (catalog/round-cost (try (catalog/price (result "model") (result "provider")) ([_] nil))
+                                     :input-tokens (u "input_tokens") :output-tokens (u "output_tokens")
+                                     :cached-input-tokens (u "cache_read") :cache-write-tokens (u "cache_write"))]
+        (store/append (organism/store) sid "side_call.usage"
+                      (merge @{"purpose" purpose "model" (or (result "model") "") "provider" (or (result "provider") "")
+                               "cost_known" (truthy? cost)
+                               "input-tokens" (u "input_tokens") "output-tokens" (u "output_tokens")
+                               "cached-input-tokens" (u "cache_read") "cache-write-tokens" (u "cache_write")
+                               "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))}
+                             (if cost {"cost_usd" cost} {})
+                             (if (result "stop_reason") {"finish-reason" (result "stop_reason")} {}))))
+      ([e] (eprint ";; side call: its usage went unrecorded (" e ")")))))
+
+(defn complete
+  "(complete SYSTEM USER): one side call -- SYSTEM the whole instruction,
+  USER the single message, no tools, no history -- on the auxiliary model
+  (general.auxiliary_model, else this session's own at its lightest rung).
+  The answer's text. :session-id ID runs it for session ID and charges its
+  spend there; :purpose names what it was for (\"side\"). A configured
+  auxiliary model that fails is retried once on the session's own target
+  unless :fallback false."
+  [system user &named session-id purpose fallback]
+  (def sid (or session-id (get (dyn :nc/ctx) :session-id)))
+  (def [p m effort configured] (auxiliary-model sid))
+  (defn ask [p m effort]
+    (def t (provider/target {"provider" p "model" m "effort" effort}))
+    (when (t "unconfigured") (error (string "no model is configured for side work (" (or p "?") "/" (or m "?") ")")))
+    (def r (provider/complete t (or system "") [@{"role" "user" "content" [@{"type" "text" "text" (string user)}]}] []
+                              (fn [_])))
+    (record-side-call sid (or purpose "side") r)
+    (string/join (seq [b :in (or (r "content") []) :when (= "text" (b "type"))] (b "text")) ""))
+  (if (and configured (not= false fallback))
+    (try (ask p m effort)
+      ([e] (let [own (session-pin sid)
+                 t (provider/target {"provider" (and own (own "provider")) "model" (and own (own "model"))})]
+             (ask (t "provider") (t "model") (get provider/efforts 1)))))
+    (ask p m effort)))
+
+# ----------------------------------------------------------------- deciders
+
+(def deciders
+  "The deciders /models offers: [ID NAME MODEL BASE], BASE the address its
+  own server answers on when providers.<ID>.base_url names none."
+  [["djev" "DJev" "dgemma" "http://127.0.0.1:8011"]])
+
+(def decider-timeout "Seconds one decider call may take before its caller goes on without it." 10)
+
+(defn decider-choices
+  "Each decider as {:id :name :model :base :proxy}, its address the
+  configured entry's base_url over its own default."
+  []
+  (seq [[id name model base] :in deciders]
+    (def entry (or (config/get-in ["providers" id]) {}))
+    {:id id :name name :model model
+     :base (let [b (entry "base_url")] (if (util/blank? b) base (string/trim b)))
+     :proxy (let [x (entry "proxy")] (unless (util/blank? x) x))}))
+
+(defn decider-model
+  "The decider general.decider_model names: {:id :model :base :proxy}, or
+  nil when none is picked or the pin names no decider."
+  []
+  (when-let [pin (config/get-in ["general" "decider_model"])
+             id (and (dictionary? pin) (pin "provider"))]
+    (when-let [d (find |(= (string/ascii-lower ($ :id)) (string/ascii-lower id)) (decider-choices))]
+      (merge d {:model (or (pin "model") (d :model))}))))
+
+(defn select-decider-model
+  "Pin decider ID -- MODEL, else its own -- as general.decider_model; a nil
+  ID takes the pin out. An ID no decider has is refused before anything
+  moves. Returns [ID MODEL]."
+  [id &named model]
+  (if (nil? id)
+    (do (config/set-in! ["general" "decider_model"] nil) [nil nil])
+    (let [d (or (find |(= (string/ascii-lower ($ 0)) (string/ascii-lower id)) deciders)
+                (error (string id " is no decider; the deciders are " (string/join (map first deciders) ", "))))
+          m (or model (d 2))]
+      (config/set-in! ["general" "decider_model"] nil)
+      (config/set-in! ["general" "decider_model"] @{"provider" (d 0) "model" m})
+      [(d 0) m])))
+
+(defn local-address?
+  "Whether BASE answers from this machine."
+  [base]
+  (truthy? (or (string/find "127.0.0.1" (or base "")) (string/find "localhost" (or base "")))))
+
+(defn decider-address
+  "BASE, a decider's base URL, as a row says where it answers: host:port."
+  [base]
+  (def m (peg/match ~(* (thru "://") (<- (to (+ "/" -1)))) (or base "")))
+  (if m (m 0) base))
+
+(defn decider-ask
+  "(decider-ask STATE QUESTIONS): ask the decider general.decider_model pins
+  QUESTIONS, a table of id -> question, about STATE, a text. The answers, a
+  table of id -> answer; an error naming why when no decider is pinned, it
+  cannot be reached, it refuses, or it answers no answers."
+  [state questions &named timeout]
+  (def d (or (decider-model) (error "no decider is pinned: /models' Decider tab picks one (general.decider_model)")))
+  (def url (string (string/trimr (d :base) "/") "/v1/systemone"))
+  (def [ok r] (try [true (http/request {:url url :method "POST" :timeout (or timeout decider-timeout)
+                                        :proxy (d :proxy)
+                                        :headers {"accept" "application/json" "content-type" "application/json"}
+                                        :body (json/encode {"state" state "model" (d :model) "questions" questions})})]
+                ([e] [false e])))
+  (unless ok (error (string "decider " (d :id) "/" (d :model) " at " (d :base) " could not be reached: " r)))
+  (unless (<= 200 (r :status) 299)
+    (error (string "decider " (d :id) "/" (d :model) " answered " (r :status) ": "
+                   (util/truncate (util/first-line (string (r :body))) 200))))
+  (def answers (get (try (json/decode (string (r :body))) ([_] nil)) "answers"))
+  (unless (dictionary? answers) (error (string "decider " (d :id) "/" (d :model) " answered no answers")))
+  answers)
+
+(evolve/expose 'complete complete (get (dyn 'complete) :doc))
+(evolve/expose 'decider-ask decider-ask (get (dyn 'decider-ask) :doc))
+(evolve/expose 'select-auxiliary-model
+               (fn [model &named provider effort] (select-auxiliary-model model :provider provider :effort effort :effort-given (not (nil? effort))))
+               "Pin the auxiliary model side work runs on; nil takes it out.")
+(evolve/expose 'select-decider-model (fn [id &named model] (select-decider-model id :model model))
+               "Pin the decider (general.decider_model); nil takes it out.")

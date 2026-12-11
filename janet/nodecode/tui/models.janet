@@ -11,8 +11,10 @@
 # (/api/gateway/models, /api/gateway/target); a key is saved in this
 # home's auth.json, where the organism's provider layer reads it.
 #
-# Narrowed, said here: the Janet organism keeps one model -- the main one
-# -- so /models has no Auxiliary, Decider or Backup tabs; the provider list
+# /models has upstream's four tabs: Main, Auxiliary (the model side work
+# runs on, general.auxiliary_model), Decider (general.decider_model) and
+# Backup (the failover chain, its triggers and Test).  Narrowed, said
+# here: the provider list
 # is the providers this build and its config know (no models.dev fetch,
 # no custom-provider id step, no cell install for a provider a cell
 # serves); a provider on this machine (Ollama) is offered without a key.
@@ -204,10 +206,36 @@
                                       (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") "")))
                   (when then (then model tokens)))))))
 
+(defn- iso-seconds
+  "ISO, a fact's UTC time, as epoch seconds, or nil."
+  [iso]
+  (when-let [[y mo d h mi sec] (and (string? iso)
+                                    (peg/match ~(* (number 4) "-" (number 2) "-" (number 2) "T"
+                                                   (number 2) ":" (number 2) ":" (number 2)) iso))]
+    (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds sec} true)))
+
+(defn- coarse-duration
+  "SECONDS in coarse words: 45s, 13m, 2h, 3d."
+  [s]
+  (cond (>= s 86400) (string (math/floor (/ s 86400)) "d")
+        (>= s 3600) (string (math/floor (/ s 3600)) "h")
+        (>= s 60) (string (math/floor (/ s 60)) "m")
+        (string (math/floor s) "s")))
+
+(defn backup-record-words
+  "What history says of ENTRY, one backup of the route's chain: how long ago
+  it last answered and how many chain moves it rescued."
+  [entry]
+  (def at (iso-seconds (entry "answered_at")))
+  (def tried (or (entry "tried") 0))
+  (string (if at (string "answered " (coarse-duration (max 0 (- (os/time) at))) " ago") "never answered")
+          (if (pos? tried) (string " · rescued " (or (entry "rescued") 0) "/" tried) "")))
+
 (defn backup-rows
   "The rows only /models' Backup tab shows, over STATE -- the failover
   route's answer, nil while its read is out: the chain in the order a
-  failing turn tries it (Enter takes one out), then Add."
+  failing turn tries it (Enter takes one out), Add, Test, and the triggers
+  as rows Enter switches."
   [state]
   (defn own [& kv] (row :tab "backup" ;kv))
   [(own :label "Tried in order · enter takes one out" :heading true)
@@ -215,80 +243,226 @@
       (nil? state) [(own :label "Reading backups…" :detail "")]
       (state :error) [(own :label "Could not read backups" :detail (state :error))]
       [;(seq [[i b] :pairs (or (state "chain") [])]
-          (own :label (string (inc i) ". " (b "model")) :detail (b "provider") :value [:backup :remove i]))
-       (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add])])])
+          (own :label (string (inc i) ". " (b "model"))
+               :detail (string (b "provider") " · " (backup-record-words b))
+               :value [:backup :remove i]))
+       (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add])
+       (own :label "Test backups" :detail "asks each backup once" :value [:backup :test])
+       (own :heading true)
+       (own :label "Switch when the model hits" :heading true)
+       ;(seq [t :in (or (state "triggers") [])]
+          (own :label (string (if (t "on") "✓" " ") " " (t "label"))
+               :detail (if (t "on") "on · enter turns it off" "off · enter turns it on")
+               :value [:backup :toggle (t "id")]))])
+   (own :heading true)])
+
+(defn auxiliary-rows
+  "The rows only /models' Auxiliary tab shows, over AUX (the auxiliary-model
+  route's answer) and the catalog's MODEL-ROWS: what the auxiliary model
+  runs, the one in use, and Same as main, which takes it out. The one in
+  use comes first, so the tab opens on it."
+  [aux model-rows]
+  (defn own [& kv] (row :tab "aux" ;kv))
+  (def p (and aux (not (aux :error)) (string? (aux "provider")) (aux "provider")))
+  (def m (and p (aux "model")))
+  (def named (and p (find |(deep= ($ :value) [p m]) model-rows)))
+  [(own :label "Side calls, recaps, summaries" :heading true)
+   ;(if p [(own :label (if named (named :label) m) :detail (string "in use · " p) :value [:aux p m])] [])
+   (own :label "Same as main" :detail (string (if p "" "in use · ") "each session's model") :value [:aux :default])
+   (own :heading true)])
+
+(defn decider-address
+  "BASE, a decider's base URL, as a row says where it answers: host:port."
+  [base]
+  (def m (peg/match ~(* (thru "://") (<- (to (+ "/" -1)))) (or base "")))
+  (if m (m 0) (or base "")))
+
+(defn decider-rows
+  "The rows only /models' Decider tab shows, over STATE (the decider-model
+  route's answer): what a decider answers, each decider with its model and
+  where it answers, and None -- the one in use first."
+  [state]
+  (defn own [& kv] (row :tab "decider" ;kv))
+  (def in-use (and state (not (state :error)) (string? (state "provider")) (state "provider")))
+  (def choices
+    (array/concat
+      (seq [d :in (or (and state (not (state :error)) (state "deciders")) [])
+            :let [here (= in-use (d "id"))]]
+        [here (own :label (d "name")
+                   :detail (string (if here "in use · " "") (d "model") " · " (if (d "local") "local · " "")
+                                   (decider-address (d "base_url")))
+                   :value [:decider (d "id")])])
+      @[[(not in-use) (own :label "None" :detail (string (if in-use "" "in use · ") "nothing decides") :value [:decider nil])]]))
+  [(own :label "Judgments as probabilities" :heading true)
+   ;(if (and state (state :error)) [(own :label "Could not read deciders" :detail (state :error))] [])
+   ;(map |($ 1) (filter |($ 0) choices)) ;(map |($ 1) (filter |(not ($ 0)) choices))
+   (own :heading true)])
 
 (def models-tabs
   "/models' strip: Main, the model this session runs on and new sessions
-  start on; Backup, the failover chain every session shares."
-  [{:label "Main" :value "main" :match (fn [r _] (not= "backup" (r :tab)))}
+  start on; Auxiliary, the model side work runs on -- the two share the
+  model rows; Decider, no chat model, its own rows alone; Backup, the
+  failover chain every session shares."
+  [{:label "Main" :value "main" :match (fn [r _] (index-of (r :tab) [nil "main"]))}
+   {:label "Auxiliary" :value "aux" :match (fn [r _] (index-of (r :tab) [nil "aux"]))}
+   {:label "Decider" :value "decider" :match (fn [r _] (= "decider" (r :tab)))}
    {:label "Backup" :value "backup" :match (fn [r _] (= "backup" (r :tab)))}])
+
+(defn- tab-index [tab] (or (find-index |(= tab ($ :value)) models-tabs) 0))
 
 (defn- chain-pairs [state] (seq [b :in (or (and state (state "chain")) [])] {"provider" (b "provider") "model" (b "model")}))
 
-(defn- backup-summary [state]
+(defn backup-summary
+  "The notice a failover write answers: the chain and the triggers on."
+  [state]
   (def chain (or (state "chain") []))
-  (string "backups: " (if (empty? chain) "none" (string/join (map |(string ($ "provider") "/" ($ "model")) chain) ", "))))
+  (def on (seq [t :in (or (state "triggers") []) :when (t "on")] (t "label")))
+  (string "backups: " (if (empty? chain) "none" (string/join (map |(string ($ "provider") "/" ($ "model")) chain) ", "))
+          " · switch on: " (if (empty? on) "nothing" (string/join on ", "))))
+
+(defn test-summary
+  "The status a backup test answers: each backup, how it went, how long."
+  [answer]
+  (def results (or (answer "results") []))
+  (string "backups: " (if (empty? results) "none to test"
+                        (string/join (seq [r :in results]
+                                       (string (r "model") " " (if (r "ok") "✓" (string "✗ " (r "reason")))
+                                               " " (string/format "%.1f" (or (r "seconds") 0)) " s"))
+                                     " · "))))
 
 (var open-models-picker nil)
 
 (defn- write-backups
-  "POST CHAIN to the failover route, say what it holds, and open /models on
+  "POST BODY to the failover route, say what it holds, and open /models on
   its Backup tab again."
-  [model chain]
-  (api-call model "POST" "/api/gateway/failover" {"chain" chain}
+  [model body]
+  (api-call model "POST" "/api/gateway/failover" body
             (fn [model v]
               (if (v :error) (show model (v :error) :error-p true)
                 (show model (backup-summary v)))
               (unless (model :dialog) (open-models-picker model :tab "backup")))))
+
+(defn open-auxiliary-effort-picker
+  "After an Auxiliary pick, the auxiliary model's reasoning ladder, the rung
+  it runs at marked, Default its lightest; a pick lands through the route."
+  [model]
+  (api-call model "GET" "/api/gateway/auxiliary-model" nil
+            (fn [model v]
+              (cond
+                (v :error) (show model (string "Reasoning controls are unavailable: " (v :error)) :error-p true)
+                (and (string? (v "provider")) (not (empty? (or (v "efforts") []))))
+                (let [p (v "provider") mdl (v "model") now (v "effort")]
+                  (def d (dialog/open-picker-dialog
+                           model "Reasoning effort"
+                           @[(row :label "Default" :value :default :detail "The lightest it offers")
+                             ;(seq [e :in (v "efforts")] (row :label e :value e :badge (when (= e now) ["current" :success])))]
+                           (fn [model effort]
+                             (api-call model "POST" "/api/gateway/auxiliary-model"
+                                       {"provider" p "model" mdl "effort" (if (= effort :default) :null effort)}
+                                       (fn [model r]
+                                         (if (r :error) (show model (r :error) :error-p true)
+                                           (show model (string "Auxiliary model: " p "/" mdl
+                                                               " at " (or (r "effort") "its lightest rung"))))))
+                             nil)
+                           :kind :think :subtitle (string p "/" mdl ", the auxiliary model")
+                           :hint "enter continue  esc close  ↑↓ navigate"))
+                  (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0))))))))
+
+(defn- land-auxiliary
+  "Land TOKENS -- [p m], or :default for Same as main -- as the auxiliary model."
+  [model tokens]
+  (api-call model "POST" "/api/gateway/auxiliary-model"
+            (if (= tokens :default) {"model" :null} {"provider" (tokens 0) "model" (tokens 1)})
+            (fn [model v]
+              (cond (v :error) (show model (v :error) :error-p true)
+                    (= tokens :default) (show model "Auxiliary model: each session's own (Same as main)")
+                    (do (show model (string "Auxiliary model: " (tokens 0) "/" (tokens 1)))
+                      (open-auxiliary-effort-picker model))))))
+
+(defn- land-decider
+  "Pin decider ID (nil: None)."
+  [model id]
+  (api-call model "POST" "/api/gateway/decider-model" {"provider" (or id :null)}
+            (fn [model v]
+              (if (v :error) (show model (v :error) :error-p true)
+                (show model (if id (string "Decider: " (v "provider") "/" (v "model") " at " (v "base_url"))
+                              "Decider: none; nothing decides"))))))
 
 (set open-models-picker
   (fn open-models-picker
     [model &named lands then provider tab]
     (def lands (or lands :session))
     (var state nil)
+    (var aux nil)
+    (var decider nil)
     (var model-rows @[])
-    (def d (dialog/open-picker-dialog
+    (var d nil)
+    (defn on-tab [] (get-in d [:tabs (or (d :tab) 0) :value]))
+    (set d (dialog/open-picker-dialog
              model "Models" @[]
              (fn [model tokens]
                (cond
                  (= tokens :connect)
-                 (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p))
-                                      :on-cancel (fn [model] (open-models-picker model :lands lands :then then)))
+                 (let [here (on-tab)]
+                   (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p :tab here))
+                                        :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here))))
                  (and (indexed? tokens) (= :backup (first tokens)))
                  (case (tokens 1)
                    :remove (let [chain (chain-pairs state)]
                              (dialog/set-dialog model nil)
-                             (write-backups model [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))]))
+                             (write-backups model {"chain" [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))]}))
+                   :toggle (let [on (seq [t :in (or (state "triggers") [])
+                                          :when (if (= (t "id") (tokens 2)) (not (t "on")) (t "on"))]
+                                      (t "id"))]
+                             (dialog/set-dialog model nil)
+                             (write-backups model {"on" on}))
+                   :test (do (show model "Testing backups…")
+                           (api-call model "POST" "/api/gateway/failover/test" {}
+                                     (fn [model v]
+                                       (if (v :error) (show model (string "Couldn't test backups: " (v :error)) :error-p true)
+                                         (show model (test-summary v))))))
                    :add (let [chain (chain-pairs state)]
                           (open-models-picker model :lands :backup
                                               :then (fn [model picked]
                                                       (if picked
-                                                        (write-backups model [;chain {"provider" (picked 0) "model" (picked 1)}])
+                                                        (write-backups model {"chain" [;chain {"provider" (picked 0) "model" (picked 1)}]})
                                                         (open-models-picker model :tab "backup"))))))
+                 (and (indexed? tokens) (= :aux (first tokens)))
+                 (do (dialog/set-dialog model nil)
+                   (land-auxiliary model (if (= :default (tokens 1)) :default [(tokens 1) (tokens 2)])))
+                 (and (indexed? tokens) (= :decider (first tokens)))
+                 (do (dialog/set-dialog model nil) (land-decider model (tokens 1)))
                  (= lands :backup) (do (dialog/set-dialog model nil) (when then (then model tokens)))
+                 (= "aux" (on-tab)) (do (dialog/set-dialog model nil) (land-auxiliary model tokens))
                  (land-model model tokens lands then))
                nil)
              :kind :models :searchable true :search-placeholder "Search models"
              :empty-label "Loading the model list…" :no-match-label "No models found"
              :hint (case lands
-                     :session "enter select for session  esc close  ↑↓ navigate  tab backups"
+                     :session "enter select  esc close  ↑↓ navigate  tab more"
                      :backup "enter add as the last backup  esc back  ↑↓ navigate"
                      "enter select  esc close  ↑↓ navigate")
              :on-cancel (and then (fn [model] (then model nil)))))
-    (defn restock []
-      (put d :rows @[;(if (= lands :backup) [] [(row :label "Connect a provider…" :value :connect :detail "save a provider's key")])
-                     ;model-rows ;(if (= lands :backup) [] (backup-rows state))])
-      (dialog/forget-visible-memo d))
-    (unless (= lands :backup)
-      (dialog/register-picker-tabs d models-tabs (if (= tab "backup") 1 0))
-      (api-call model "GET" "/api/gateway/failover" nil
+    (defn restock [&opt seat]
+      (def keep (unless seat (dialog/picker-highlighted-row d)))
+      (put d :rows (if (= lands :backup) (array ;model-rows)
+                     @[;(auxiliary-rows aux model-rows) ;(decider-rows decider)
+                       (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
+                       ;model-rows ;(backup-rows state)]))
+      (dialog/forget-visible-memo d)
+      (if keep (dialog/picker-reseat-selection d (keep :value)) (dialog/picker-seat-top d)))
+    (defn read-into [path own-tab setter]
+      (api-call model "GET" path nil
                 (fn [model v]
                   (when (= d (dialog/current model))
-                    (set state v)
-                    (def keep (dialog/picker-highlighted-row d))
-                    (restock)
-                    (if keep (dialog/picker-reseat-selection d (keep :value)) (dialog/picker-seat-top d))))))
+                    (setter v)
+                    # The tab that shows these rows opens on its first: the one in use.
+                    (restock (= own-tab (on-tab)))))))
+    (unless (= lands :backup)
+      (dialog/register-picker-tabs d models-tabs (tab-index tab))
+      (read-into "/api/gateway/failover" "backup" (fn [v] (set state v)))
+      (read-into "/api/gateway/auxiliary-model" "aux" (fn [v] (set aux v)))
+      (read-into "/api/gateway/decider-model" "decider" (fn [v] (set decider v))))
     (when (= lands :backup) (put d :title "Add a backup"))
     (api-call model "GET" "/api/gateway/models" nil
               (fn [model v]
@@ -299,8 +473,9 @@
                   (when provider (put d :title (string "Models · " provider)))
                   (put d :empty-label (if (v :error) (v :error) "No models found"))
                   (def t (or (model :target) {}))
-                  (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) (dialog/picker-visible-rows d))
-                                        (if provider 2 0)))
+                  (when (= "main" (on-tab))
+                    (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) (dialog/picker-visible-rows d))
+                                          (if provider 2 0))))
                   (dialog/forget-visible-memo d))))
     nil))
 

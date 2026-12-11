@@ -605,6 +605,54 @@
   (when guard (loop-guard/observe guard :finish))
   v)
 
+# ------------------------------------------------- failover triggers
+# The chain is walked off the selection only for a failure whose trigger
+# the operator left on (failover.on, every trigger when it names none); a
+# round already on a backup walks on whatever failed it.  A trigger is read
+# off the failure's facts -- its status, its scope -- never its words.
+
+(def failover-trigger-catalog
+  "The failures that can move a round to the failover chain, [ID LABEL] in
+  the order a picker lists them: a 429; a server or transport failure, or a
+  status no retry cures; an attempt that streamed no token by its deadline;
+  a stream cut short or a loop; the model's refusal."
+  [["rate_limit" "rate limit"] ["outage" "outage"] ["slow_start" "slow start"]
+   ["broken_answer" "broken answer"] ["refusal" "refusal"]])
+
+(defn failover-trigger
+  "The trigger id failure V (a normalized provider error) falls under."
+  [v]
+  (cond (v :refusal) "refusal"
+        (v :slow-start) "slow_start"
+        (= 429 (v :status)) "rate_limit"
+        (= :contract (v :scope)) "broken_answer"
+        "outage"))
+
+(defn failover-triggers
+  "The trigger ids switched on, in catalog order: config failover.on, or
+  every one when it names none (an empty array is every one off)."
+  []
+  (def on (config/get-in ["failover" "on"]))
+  (if (indexed? on)
+    (seq [[id] :in failover-trigger-catalog :when (index-of id on)] id)
+    (map first failover-trigger-catalog)))
+
+(defn probe-model
+  "[OK REASON SECONDS]: one short request to PROVIDER MODEL alone -- no
+  retry, no chain, no turn's facts -- answered, or the failure's words;
+  SECONDS how long it took, to a tenth."
+  [provider-name model]
+  (def t0 (util/monotonic))
+  (defn took [] (/ (math/round (* 10 (- (util/monotonic) t0))) 10))
+  (try
+    (let [t (target {"provider" provider-name "model" model "effort" "off"})]
+      (when (t "unconfigured") (error (string "no provider named " provider-name " is configured")))
+      (put t "key" (credential (t "provider") (t "spec")))
+      (stream-once t "Answer in one word." [@{"role" "user" "content" [@{"type" "text" "text" "Say OK."}]}] []
+                   (fn [_]) :idle-seconds 30 :total-seconds 60)
+      [true nil (took)])
+    ([e] [false (if (dictionary? e) (or (e :provider-error) (string/format "%j" e)) (string e)) (took)])))
+
 (registry/defl complete
   "Stream one assistant message for SYSTEM, MESSAGES and TOOLS on target T,
   climbing the retry ladder, then the backup models. ON-EVENT receives
@@ -671,6 +719,9 @@
           (++ provider-attempt)
           (ev/sleep wait))
         (do (set last-err v)
+          # Off the selection, only a failure whose trigger is on walks the chain.
+          (when (and (= ti 0) (not (index-of (failover-trigger v) (failover-triggers))))
+            (array/remove targets 1 (length targets)))
           (void (if (< (inc ti) (length targets)) "rerun" "stood"))
           (++ provider-attempt)
           (set going false))))
