@@ -74,8 +74,9 @@ Derived code in janet/cells/ (each cell.janet's header names its source):
   (https://github.com/nodecode-ai/cells, at the commit
   f4d1cbf7d2e8377c4cce57a40179509298472fc8 that ../cells/bundle.json pins),
   and their tests port the hub's tests of those cells. MIT License,
-  Copyright (c) 2025-2026 Nodecode AI. channel-slack/manifest.json is the
-  hub's file as it is. channel-kit/answers.janet draws table pictures as
+  Copyright (c) 2025-2026 Nodecode AI. channel-slack/manifest.json and
+  channel-discord/emoji/ (the card marks nc_done.png, nc_running.gif,
+  nc_stopped.png) are the hub's files as they are. channel-kit/answers.janet draws table pictures as
   the hub's tools/table-png.py does, with the faces it names:
   channel-kit/fonts/ carries DejaVu Sans Mono and DejaVu Sans Mono Bold
   2.37 (https://dejavu-fonts.github.io/), subset to the scripts a table

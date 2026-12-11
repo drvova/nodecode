@@ -374,9 +374,14 @@ same dictionary lets the image carry the full-screen TUI packed (see
     Upstream draws the picture with Pillow and DejaVu Sans Mono through
     `tools/table-png.py`; here the same card (its colours, paddings, gap,
     rule, rounded corners, numbers set right) is drawn in Janet with the
-    classic 5x7 character-generator glyphs, scaled, and written by
-    `image/fit`'s PNG encoder, so a cell outside printable ASCII draws as
-    `?` in the picture.
+    same two faces (`channel-kit/fonts/`, subset to Latin, Greek,
+    Cyrillic, punctuation, symbols, box drawing, blocks, shapes and
+    dingbats), their TrueType outlines read and filled by
+    `channel-kit/typeface.janet`, and written by `image/fit`'s PNG
+    encoder. The faces ride the cell's deflated pack and are read the
+    first time a table is drawn, never at launch. A character the subset
+    lacks draws as the face's missing-glyph box, as Pillow draws one the
+    face lacks.
   - Voice: the `speech` and `transcription` sections, keys and defaults as
     upstream. `voice_replies` (Telegram, Discord: off, on, tts) adds a
     voice message under an answer (`sendVoice`; Discord's
@@ -389,20 +394,56 @@ same dictionary lets the image carry the full-screen TUI packed (see
     fetched by the `channel_install_speaker` and
     `channel_install_transcriber` tools (upstream's
     `nck:install-speaker`, `nck:install-transcriber`) from the same pinned
-    archives and sha256 digests, unpacked with `tar`. There is no `/voice`
-    room command (upstream's lives in Discord's voice lane).
+    archives and sha256 digests, unpacked with `tar`. `/voice on | tts |
+    off` and `/voice replies` set what one room hears back (the room half
+    of upstream's Discord `/voice`); the voice channel's own verbs are the
+    Discord voice lane's, which adds them to the kit's `voice-verbs`.
   - Telegram forum groups open a topic per ask (`createForumTopic`), and
     Close thread locks it (`closeForumTopic`).
-  - Not ported: teams and boards (Slack's thread board, Discord's
-    `board_channel`), peers and multi-bot rooms and rosters, `agents` and
-    the agent and model pickers (and every other dialog card, menu and
-    modal they open), the waiting mark on an answer (`answer-waits`), the
-    hand-off of queued asks across restarts, `/sethome` and a home chat,
-    `answer_words`, the thread opener's read-back, the Discord setup card
-    and the card's application emojis, and card pictures. Each is a
-    subsystem of its own upstream (the team, roster and board files, the
-    panels, the session-state hand-off) that this port's kit does not
-    carry yet.
+  - Thread boards, as upstream: Slack's `board_channel`, Discord's
+    `board_channel` (Components V2, a section a press away) and Telegram's
+    `board_chat` keep one message edited in place listing every open
+    thread the bot started by who moves next (Needs you, No answer,
+    Running, Done), and close what is finished (a Done thread after 48
+    hours quiet, any other after 7 days; Discord archives, Telegram closes
+    the topic). `/threads` answers the board of the platform it is typed
+    on. Discord's probe says whether the bot can close threads in each
+    allowed channel.
+  - Rooms, as upstream: `channels.<id>.agents` and `routes` (`/agent`;
+    the config reader keeps no key order, so agents are listed by name),
+    `/models` and `/think` per room with their picker cards and the
+    backups card (which shows no trigger switches: this port's backup
+    chain takes every failure that outlasts its retries), `/sethome` and
+    the home chat, `answer_words`, and the waiting mark
+    (`channel_answer_waits`, written as a `waits` fact into the lane's log
+    and read back by the kit, the core's session listing not reading it).
+    A command's dialog is drawn in a room as a card of its rows (Refresh,
+    Back, a menu a page at a time); this port's dialogs have no tabs,
+    per-row option menus, pictures or tones, so the card draws none. A row
+    that asks for text opens Slack's or Discord's modal, or asks by
+    Telegram's force reply.
+  - Asks a stop leaves queued are written to the host's state session
+    and queue again when it is back (30 minutes at most; older ones are
+    told to ask again); a turn the stop cut short is not handed on. A
+    thread the room never heard is read back (its opening messages, 40 at
+    most) before its first ask runs -- on Discord, the one platform whose
+    API reads a thread's history to a bot -- and an ask in a thread
+    carries its channel's chatter.
+  - `/channels setup` opens Discord's setup card for a room operator
+    (or, where the section names no owners, the application's owner): its own channel, user and
+    role pickers, All channels, Save and Cancel, saved into
+    `channels.discord` and taken into the running lane at once. Slack and
+    Telegram have none, as upstream; their setup stays `nodecode gateway
+    setup`. A card's marks (done, running, stopped) are the application's
+    own emojis, uploaded from `channel-discord/emoji/` on the first READY
+    that lacks them; until then, or when Discord refuses, the text marks.
+  - Not ported: teams and peers (upstream's team.lisp and the peer half
+    of host.lisp: multi-bot rooms, rosters, a team's board rows and
+    hand-offs between bots) and card pictures (a card's gallery of the
+    images its turn looked at, which needs the digest to keep step images
+    and the card edits to carry multipart uploads and the media they
+    keep). Each is a subsystem of its own upstream that this port's kit
+    and digest do not carry yet.
   - The paired list and the catch-up marks (`<home>/channels/slack.heard`,
     `<home>/channels/discord.heard`) are files, not session state. Chunk
     limits count code points, as upstream; the line-mode setup reads a
@@ -420,7 +461,7 @@ same dictionary lets the image carry the full-screen TUI packed (see
     `discord_request` tool with its read-back, and the probe (which
     switches the limited Message Content flag on and makes the invite
     link), Close thread archiving a thread (`PATCH archived`). Not
-    ported, beside the list above: voice channels (voice lanes, `voice_*`,
+    ported, beside the list above (voice being another port's): voice channels (voice lanes, `voice_*`,
     `/voice`) and DAVE. DAVE is Discord's end-to-end encryption for voice:
     it needs MLS (RFC 9420) group state with HPKE, X25519 and Ed25519
     signatures, AES-128-GCM frame encryption, and an Opus encoder and
