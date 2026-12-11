@@ -292,6 +292,70 @@
                             (requests "PATCH" "/webhooks/APP/itok2/messages/@original")) 5)
          "a stranger's command hears why, privately"))
 
+(deftest "/channels setup: the owner's card of Discord's own pickers, saved live"
+  (defn answered [tok] (last (requests "PATCH" (string "/webhooks/APP/" tok "/messages/@original"))))
+  (defn component [req pred]
+    (var found nil)
+    (defn walk [x] (cond (dictionary? x) (do (when (pred x) (set found x)) (eachp [_ v] x (walk v)))
+                         (indexed? x) (each v x (walk v))))
+    (walk (req :json))
+    found)
+  (defn interact [id tok data &named user]
+    (dispatch (sock) "INTERACTION_CREATE"
+              (merge @{"id" id "token" tok "application_id" "APP" "channel_id" "100" "guild_id" "G1"
+                       "member" @{"user" @{"id" (or user "42") "username" "ada"} "roles" @[]}}
+                     data)))
+  (interact "S1" "stok1" @{"type" 2 "data" @{"name" "channels"}})
+  (check (wait-until |(answered "stok1") 10) "bare /channels answers")
+  (def panel (answered "stok1"))
+  (def set-up (component panel |(= "Set this channel up" ($ "label"))))
+  (check set-up "its panel offers Set this channel up in a channel's room")
+  (interact "S2" "stok2" @{"type" 3 "message" @{"id" "PANEL1" "flags" 32768}
+                           "data" @{"component_type" 2 "custom_id" (set-up "custom_id")}})
+  (check (wait-until |(answered "stok2") 10) "the press opens the card")
+  (def card (answered "stok2"))
+  (def body (json/encode (card :json)))
+  (check (string/find "Where should I answer, and for whom?" body))
+  (check (string/find "Only you see this card." body))
+  (check (string/find "**Channels**: none in this server" body) "no channel of this server is allowed yet")
+  (def channel-picker (component card |(= 8 ($ "type"))))
+  (check channel-picker "Discord's own channel picker")
+  (check (deep= @[0 5] (channel-picker "channel_types")) "text channels")
+  (check (component card |(= 5 ($ "type"))) "a user picker")
+  (check (component card |(= 6 ($ "type"))) "a role picker")
+  (check (component card |(= "All 1 channels" ($ "label"))) "All channels counts this server's text channels")
+  (interact "S3" "stok3" @{"type" 3 "message" @{"id" "CARD2" "flags" 32768}
+                           "data" @{"component_type" 8 "custom_id" (channel-picker "custom_id") "values" @["100"]}})
+  (check (wait-until |(answered "stok3") 10))
+  (check (string/find "**Channels**: <#100>" (json/encode ((answered "stok3") :json))) "the pick is held and shown")
+  (def user-picker (component (answered "stok3") |(= 5 ($ "type"))))
+  (interact "S4" "stok4" @{"type" 3 "message" @{"id" "CARD2" "flags" 32768}
+                           "data" @{"component_type" 5 "custom_id" (user-picker "custom_id") "values" @["42" "43"]}})
+  (check (wait-until |(answered "stok4") 10))
+  (check (string/find "**People**: <@42>, <@43>" (json/encode ((answered "stok4") :json))))
+  # Nothing is written before Save.
+  (check (empty? (or (config/get-in ["channels" "discord" "allowed_channels"]) [])) "nothing changes until Save")
+  (def save (component (answered "stok4") |(= "Save" ($ "label"))))
+  (interact "S5" "stok5" @{"type" 3 "message" @{"id" "CARD2" "flags" 32768}
+                           "data" @{"component_type" 2 "custom_id" (save "custom_id")}})
+  (check (wait-until |(answered "stok5") 10))
+  (check (string/find "I answer in 1 channel, and 2 people may use me." (json/encode ((answered "stok5") :json))))
+  (check (deep= @["100"] (config/get-in ["channels" "discord" "allowed_channels"])) "written to the config")
+  (check (deep= @["42" "43"] (config/get-in ["channels" "discord" "allowed_users"])))
+  (check (nil? (component (answered "stok5") |(= 8 ($ "type")))) "the pickers are gone")
+  (def host (get-in (d 'discord-adapter) [:host]))
+  (check (deep= @["100"] (get-in host [:policy :allowed-channels])) "taken into the running lane at once")
+  # Someone who neither operates the room nor owns the bot is refused.
+  (interact "S6" "stok6" @{"type" 3 "message" @{"id" "PANEL1" "flags" 32768}
+                           "data" @{"component_type" 2 "custom_id" (set-up "custom_id")}} :user "43")
+  (check (wait-until |(string/find "Only this room's operators can run /channels."
+                                   (json/encode (map |($ :json) (filter |(string/find "stok6" ($ :path)) (discord :requests)))))
+                      10)
+         "a stranger hears who may")
+  (config/set-in! ["channels" "discord" "allowed_channels"] nil)
+  (config/set-in! ["channels" "discord" "allowed_users"] @["42"])
+  ((d 'take-section-live) host))
+
 (deftest "a card is a message of components; its Stop, Details and a choice press through interactions"
   (array/push (provider :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 20) 1"}}]})
   (def ask (say (message "run it long")))

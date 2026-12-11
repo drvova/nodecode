@@ -96,19 +96,82 @@
 
 # ------------------------------------------------------------ commands
 
+# ------------------------------------------------------------ the setup card
+# Ported from rooms/nodecode-channel-kit (host.lisp: *setup-cards*,
+# setup-owner-p, setup-command; panels.lisp: channels-panel). /channels
+# setup typed in a channel's room draws the card its platform registers --
+# Discord's own pickers (channel-discord/setup-card.janet) -- for whom may
+# open it; typed anywhere else it says each channel section's setup.
+
+(def setup-cards
+  "Platform id -> {:card (fn [host target words source]) :owner? (fn [host
+  user-id])}: the card /channels setup draws there, answering its words or
+  [TEXT CONTROLS], and, for a room that declares no operators, who owns the
+  bot."
+  @{})
+
+(defn setup-owner?
+  "Whether USER-ID may open HOST's setup card: one of its operators, or, in
+  a room that declares none, whom the platform names the bot's owner."
+  [host user-id]
+  (truthy? (and (string? user-id)
+                (or (operator? host user-id)
+                    (and (empty? (host :owners))
+                         (when-let [owner? (get-in setup-cards [(get-in host [:platform :id]) :owner?])]
+                           (owner? host user-id)))))))
+
+(defn setup-command
+  "/channels setup WORDS in the room SESSION-ID is: the card its platform
+  draws (setup-cards), for whom may open it (setup-owner?); typed outside
+  every room, each channel section's setup."
+  [words session-id]
+  (def [host target] (or (and session-id (room-host session-id)) [nil nil]))
+  (def platform (and host (host :platform)))
+  (def card (and platform (get-in setup-cards [(platform :id) :card])))
+  (def source (dyn :nck/command-source))
+  (def user (and (dictionary? source) (source "user_id")))
+  (cond
+    (and (nil? host) (nil? source))
+    (string/join (seq [[key decl] :pairs sections :when (string/has-prefix? "channels." key)]
+                   (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl)))
+                 "\n\n")
+    (nil? host) "setting a channel up runs in a room of the channel it sets up; `nodecode gateway setup' sets one up from a terminal"
+    (nil? card) (string (platform :name) " has no setup card: `nodecode gateway setup " (platform :id) "' sets it up from a terminal")
+    (not (setup-owner? host user)) "Only this bot's owner can set it up."
+    (card host target words source)))
+
+(defn channels-panel
+  "The dialog bare /channels answers in SESSION-ID: the setup card where a
+  channel's room asks, a pairing code let in, who is paired, and a row per
+  paired person that takes their pairing back."
+  [session-id]
+  (cells/list-dialog
+    :title "Channels" :summary (string (length hosts) " channel" (if (= 1 (length hosts)) "" "s") " running")
+    :rows [;(if (and session-id (room-host session-id))
+              [(cells/run-row "Set this channel up" "/channels setup" :detail "where it answers and who may use it")]
+              [])
+           (cells/ask-row "Let someone in" "Pairing code" "/channels pair"
+                          :placeholder "the code the bot gave them" :verb "pair"
+                          :detail "a person the bot does not know yet")
+           (cells/run-row "Who is paired" "/channels paired" :detail "and how many codes wait")
+           ;(seq [id :in (sort (keys hosts)) person :in (paired id)
+                  :let [pid (person "id")]]
+              (cells/run-row (string "Take back " (or (person "name") pid)) (string "/channels unpair " pid)
+                             :detail (string id ", id " pid)))]))
+
 (defn channels-command
-  "/channels [setup | pair CODE | unpair USER | paired]."
+  "/channels ARGS in the room SESSION-ID is: typed alone, the status report
+  and its panel; else the setup card (setup-command), or the pairing verbs
+  -- pair CODE, unpair USER, paired."
   [args &opt session-id]
   (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
   (case (first words)
-    nil (channels-report)
-    "setup" (string/join (seq [[key decl] :pairs sections :when (string/has-prefix? "channels." key)]
-                           (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl)))
-                         "\n\n")
+    nil [(channels-report) (channels-panel session-id)]
+    "setup" (setup-command (array/slice words 1) session-id)
     "pair" (if (= 2 (length words)) (pair (words 1)) "channels: pair takes the code: /channels pair CODE")
     "unpair" (if (= 2 (length words)) (unpair (words 1)) "channels: unpair takes the user id: /channels unpair USER")
     "paired" (pairing-report)
-    (string "channels: " (string/join words " ") " is not one of its choices")))
+    [(string "channels: " (string/join words " ") " is not one of its choices") (channels-panel session-id)]))
 
 (defn room-commands
   "What a room may run, [[name description] ...]: the kit's own commands,
@@ -140,8 +203,13 @@
   (def c (get-in cells/state [:commands name]))
   (unless c (errorf "no command /%s" name))
   (def v ((c :fn) args room))
-  (if (and (indexed? v) (not (string? v)) (= 2 (length v)) (or (nil? (v 1)) (and (dictionary? (v 1)) ((v 1) :dialog))))
+  (cond
+    (and (indexed? v) (not (string? v)) (= 2 (length v)) (or (nil? (v 1)) (and (dictionary? (v 1)) ((v 1) :dialog))))
     [(string (or (v 0) "")) (v 1)]
+    # A card the command offered beside its words: [TEXT CONTROLS], or
+    # [TEXT :clear] for words that take a card's controls away.
+    (and (indexed? v) (not (string? v)) (= 2 (length v)) (or (indexed? (v 1)) (= :clear (v 1))))
+    [(string (or (v 0) "")) @{:controls (v 1)}]
     [(if (nil? v) "" (string v)) nil]))
 
 (defn command-answer
@@ -155,6 +223,7 @@
   (def cards (get-in host [:platform :choices]))
   (def back (and press (press "back")))
   (cond
+    (and dialog (dialog :controls)) (if cards [text (dialog :controls)] text)
     (and cards dialog)
     (let [[card controls] (dialog-card dialog line :page (and press (press "page"))
                                        :back back :back-page (and press (press "back_page")))]
@@ -184,7 +253,6 @@
         (and press (press "confirm")) (confirm-card (string "/" name (if (empty? args) "" (string " " args))) press)
         (= name "help") (room-help host)
         (= name "stop") ((stop-room-turn room) 1)
-        (= name "channels") (channels-command args room)
         (= name "models") (room-models-command host room target agent args)
         (index-of name ["think" "effort"]) (room-effort-command host room target agent args)
         (command-answer host candidate name args room press)))))

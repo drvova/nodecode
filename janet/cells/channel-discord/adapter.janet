@@ -474,6 +474,28 @@
   "An executor tests hand the adapter in place of the live one; nil in use."
   nil)
 
+(defn discord-section-policy
+  "The admission channels.discord SECTION asks for, OWNERS joining
+  allowed_users where that list is the gate, BOT-USER-ID the mention: what
+  start-channel makes of it, and what the setup card's Save takes live."
+  [section owners bot-user-id]
+  (def configured-users (config-string-list section "allowed_users"))
+  (discord-inbound-policy
+    :allowed-guilds (config-string-list section "allowed_guilds")
+    :allowed-channels (config-string-list section "allowed_channels")
+    :allowed-users (if (empty? configured-users) @[] (distinct [;configured-users ;owners]))
+    :allowed-roles (config-string-list section "allowed_roles")
+    :require-mention (config-boolean section "require_mention" true)
+    :free-response-channels (config-string-list section "free_response_channels")
+    :require-mention-channels (config-string-list section "require_mention_channels")
+    :ignored-channels (config-string-list section "ignored_channels")
+    :mention-patterns (config-string-list section "mention_patterns")
+    :allow-bots (config-enum section "allow_bots" "none" ["none" "mentions" "all"])
+    :dm-policy (config-enum section "dm_policy" "allow" ["allow" "disabled"])
+    :group-policy (config-enum section "group_policy" "allow" ["allow" "disabled"])
+    :thread-behavior (section-thread-behavior section)
+    :bot-user-id bot-user-id))
+
 (defn start-channel
   "Start the Discord lane from its channels.discord config SECTION: returns
   the stop thunk. Fail-closed: refuses unless at least one of
@@ -516,21 +538,7 @@
   (def host (make-host (discord-platform :bot-user-id bot-user-id
                                          :application-id (fn [] (and adapter (adapter :application-id))))
                        section :executor executor :owners owners
-                       :policy (discord-inbound-policy
-                                 :allowed-guilds (config-string-list section "allowed_guilds")
-                                 :allowed-channels allowed-channels
-                                 :allowed-users allowed-users
-                                 :allowed-roles allowed-roles
-                                 :require-mention require-mention
-                                 :free-response-channels (config-string-list section "free_response_channels")
-                                 :require-mention-channels require-mention-channels
-                                 :ignored-channels (config-string-list section "ignored_channels")
-                                 :mention-patterns (config-string-list section "mention_patterns")
-                                 :allow-bots (config-enum section "allow_bots" "none" ["none" "mentions" "all"])
-                                 :dm-policy (config-enum section "dm_policy" "allow" ["allow" "disabled"])
-                                 :group-policy (config-enum section "group_policy" "allow" ["allow" "disabled"])
-                                 :thread-behavior (section-thread-behavior section)
-                                 :bot-user-id bot-user-id)))
+                       :policy (discord-section-policy section owners bot-user-id)))
   (set adapter @{:host host :token token :bot-user-id bot-user-id
                  :gateway-url (config-string section "gateway_url" discord-gateway-url)
                  :intents (config-integer section "intents" discord-default-intents :min 0)
