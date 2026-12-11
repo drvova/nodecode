@@ -401,8 +401,8 @@
 (defn- settle
   "PROMPT waits on a turn of SESSION: when the organism neither runs nor
   queues that turn and its end never came -- a queued turn cancelled leaves
-  no fact, and a turn the organism lost with its process never ends -- it is
-  answered now."
+  no fact -- it is answered now. A turn a restart cut off is the boot's to
+  resume (turn.janet), held as running until it is: its end answers it."
   [agent session pending]
   (def link (session :ws))
   (when (and link pending (= pending (session :prompt)) (not= :slash (pending :turn)))

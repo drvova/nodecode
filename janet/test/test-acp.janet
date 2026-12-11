@@ -261,9 +261,13 @@
   ((c :send) {"jsonrpc" "2.0" "id" 200 "method" "session/prompt"
               "params" {"sessionId" sid "prompt" [{"type" "text" "text" "a turn that dies"}]}})
   (check ((c :until) |(= "cut sho" (get-in $ ["params" "update" "content" "text"]))) "the turn streams")
+  # The organism the death leaves behind resumes the turn (as upstream's
+  # boot does), and the prompt waiting on it is answered when it ends.
+  (array/push (m :script) {:text "resumed after the death"})
   (os/execute ["kill" "-9" (string pid)] :p)
-  (def lost ((c :until) |(= 200 ($ "id")) 30))
-  (check (= -32603 (get-in lost ["error" "code"])) (string/format "the prompt whose turn died fails: %j" lost))
+  (def resumed ((c :until) |(= 200 ($ "id")) 30))
+  (check (= "end_turn" (get-in resumed ["result" "stopReason"]))
+         (string/format "the prompt whose turn the death cut off ends with its resumed turn: %j" resumed))
   (check (wait-until |(let [o (store/read-owner store-path)]
                         (and (store/owned-elsewhere? store-path) (o "port") (not= pid (o "pid")))) 20)
          "a new organism serves the store")

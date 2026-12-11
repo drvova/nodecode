@@ -74,6 +74,12 @@
   "Open the store at PATH (already owned) and bring the organism up."
   [path]
   (put organism/state :store (store/open path))
+  # The turns the process before left running are marked resumable as the
+  # store opens, and their sessions held until serve dispatches them
+  # (turn/start-recovery), once the cells below are up.
+  (turn/recover-interrupted-turns (organism/store))
+  (put organism/state :resumable
+       (turn/hold-resumable (turn/recoverable-interrupted-turns (organism/store))))
   (put evolve/state :pristine (pristine?))
   (put evolve/state :keep-hook
        (fn [info] (store/append (organism/store) (info :session) "organism.definition_recorded"

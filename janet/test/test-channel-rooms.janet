@@ -18,6 +18,7 @@
 (import /nodecode/cells)
 (import /nodecode/boot)
 (import /nodecode/config)
+(import /nodecode/turn)
 (import /test/mock)
 (import /test/channel-mock)
 
@@ -306,17 +307,32 @@
   (check (wait-until |(edited status "Done in") 10) "on the line it had, settled")
   (check (wait-until |(nil? (store/state-get (organism/store) "channel-telegram" "interrupted-lanes")) 5)
          "nothing is left written down")
-  # A turn the organism no longer has: its line says so.
+  # A turn the organism's own restart cut off: the boot resumes it, and the
+  # lane taken back carries on with it -- its answer lands on the line it had.
   (def [host] ((kit-now 'room-host) room))
   (def session ((kit-now 'handoff-session) host))
-  (store/state-put (organism/store) session "interrupted-lanes"
-                   (json/encode [@{"session" room "turn" "t-gone" "target" @{"channel-id" "42"} "room" room
-                                   "prompt" "old" "calls" 0 "started_at" (util/now-ms) "reactions" @[]
+  (def st (organism/store))
+  (check (store/session st room) "the room's session is in the store")
+  (def tid "t-cutoff1")
+  (store/append st room "turn.input_committed"
+                @{"role" "user" "message" "count again" "disposition" "started" "prompt-id" tid
+                  "content" @[@{"type" "text" "text" "count again"}]} :turn-id tid)
+  (store/append st room "turn.started" @{"input" "count again" "kind" "prompt"} :turn-id tid :schema-version 2)
+  (store/state-put st session "interrupted-lanes"
+                   (json/encode [@{"session" room "turn" tid "target" @{"channel-id" "42"} "room" room
+                                   "prompt" "count again" "calls" 0 "started_at" (util/now-ms) "reactions" @[]
                                    "status" "9080" "trigger" "81" "owner" "42"}]))
-  # As a start finds it (a stop writes its own down first, so it is put here).
+  # As a boot finds it: the store's recovery pass, then the kit's start, then the dispatch.
+  (turn/recover-interrupted-turns st)
+  (def resumable (turn/hold-resumable (turn/recoverable-interrupted-turns st)))
   (check (= 1 ((kit-now 'take-back-lanes) host)) "the lane is taken back")
-  (check (wait-until |(edited "9080" "the turn did not survive it: ask again") 15)
-         "a turn gone with the organism is said to be gone"))
+  (ev/sleep 0.5)
+  (check (not (edited "9080" "ask again")) "a turn not yet resumed is not given up on")
+  (array/push (provider :script) {:text "Counted again, after the restart."})
+  (check (= [tid] (tuple ;(turn/start-recovery resumable))) "the boot resumes the turn")
+  (check (wait-until |(said "Counted again, after the restart.") 20) "the resumed turn's answer lands")
+  (check (wait-until |(edited "9080" "Done in") 10) "on the line it had, settled")
+  (check (wait-until |(nil? (store/state-get st session "interrupted-lanes")) 5) "nothing is left written down"))
 
 ((provider :close))
 ((tg :close))

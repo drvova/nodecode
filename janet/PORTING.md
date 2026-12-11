@@ -236,9 +236,10 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   model and effort routes (`/api/gateway/sessions/ID/model`, `.../effort`),
   as upstream's does; one picked before its first prompt rides that
   `start_turn`. A prompt whose turn the organism no longer
-  holds (a queued turn cancelled, or a turn lost when the organism died)
-  is answered at once, since the Janet organism does not resume turns on
-  boot. `session/list` has no `updatedAt`: the store keeps no update time,
+  holds (a queued turn cancelled) is answered at once; a turn the
+  organism's restart cut off runs on after its boot (see "Turns a restart
+  cut off"), and the prompt waiting on it is answered when it ends.
+  `session/list` has no `updatedAt`: the store keeps no update time,
   and sessions come most recently active first.
 - **Checkpoints.**
   - Same facts and keys as upstream: `turn.started` carries `parent-turn-id`
@@ -460,9 +461,9 @@ same dictionary lets the image carry the full-screen TUI packed (see
     upstream: its lane is written to the state session (key
     `interrupted-lanes`) with its card paused, and when the kit is back
     the lane is taken up again and its card settled from the turn's last
-    answer and terminal. This port's organism restart does not resume a
-    running turn, so a lane whose turn is gone settles its card as cut
-    short (told to ask again) where upstream would carry on. A
+    answer and terminal. A turn the organism's own restart cut off is
+    resumed by the boot after, and the lane taken back carries on with
+    it: its answer lands on the line it had. A
     thread the room never heard is read back (its opening messages, 40 at
     most) before its first ask runs -- on Discord, the one platform whose
     API reads a thread's history to a bot -- and an ask in a thread
@@ -492,9 +493,13 @@ same dictionary lets the image carry the full-screen TUI packed (see
     board verbs are the channel tools `channel_board_post`,
     `channel_board_verify`, `channel_board_read` and
     `channel_board_promote` (upstream's `nck:board-*` verbs at its REPL);
-    the scorer runs in its own process group under the kit's deadline;
-    a Discord answer's mentions ride its first chunk only; this port has
-    no empty-thread retirement, so a talk's empty thread is left open.
+    the scorer runs in its own process group under the kit's deadline.
+    A silent answer takes back the thread the kit opened for its ask when
+    nothing but chrome went into it (no answer landed, nobody typed,
+    reacted or posted on its board there, and the lane opened rather than
+    took it), the working line and the lane with it, as upstream's
+    `retire-thread`; a Discord answer's mentions are let through on every
+    chunk, as upstream's.
   - Card pictures, as upstream: the digest keeps the images a turn's
     steps looked at (the newest four, from `look`'s image fact) and the
     card carries them -- a Discord gallery uploaded once with the card
@@ -843,6 +848,36 @@ same dictionary lets the image carry the full-screen TUI packed (see
     saved them; so the successor boots the folder (or its own warm image),
     as upstream's restart boots `current`. Nothing runs in the gap: the
     wait was for idle.
+  - Turns a restart cut off (upstream's `recover-interrupted-turns`,
+    `claim-turn-resumption`, `note-back`, `start-gateway-recovery`): a
+    process that ends while a turn runs -- the restart route's immediate
+    `run-again`, a crash, a kill, a stop -- leaves it started and never
+    ended. The boot that opens the store again closes each such turn's
+    unanswered tool calls (`interrupted by process restart`) and marks it
+    `turn.suspended` (`reason` "process restart", `resumable`), holding
+    its session so a prompt landing first queues behind; once the cells
+    are up and the gateway listens, each is claimed for the boot
+    (`turn.resume_claimed`: `boot_id`, `attempt`, `claim_token`; both
+    facts are evidence, never streamed) and runs on under its own id
+    from the rounds it completed: no second `turn.started`, its input,
+    target and source read back from its admission. Past three claims a
+    turn is failed (`condition-type` "turn-resume-exhausted"). Its first
+    round is told, as upstream's `resumed` live section (here an
+    attachment fact, a `<harness name="resumed">` block no transcript
+    shows), that a restart cut it off, with the boot's note from the
+    `run` stamp in the store's `gateway` state (`started`, and at a clean
+    stop `stopped` and `why`: "quit" for a shell's organism its shell
+    left, "a restart", "an update"): "nodecode is running again after 5m
+    away: it restarted for a restart. It picks up the turn the stop cut
+    off." A client that reattaches sees the same turn go on. Not ported:
+    the welcome brief upstream says of that note at every boot (a side
+    call's words as an `organism.note` row and in each channel's home
+    room); the rerun of a cut-off read-only snippet before the resumed
+    provider round (upstream's `replay-safe-snippet-p` classifies Common
+    Lisp forms; a Janet snippet's calls have no such table, so the model,
+    resumed, reads the interrupted result and decides); and the queue
+    behind a cut-off turn, which lives in the organism's memory here and
+    goes with the process (upstream's is durable).
   - The gateway binds the port the store's gateway had last when it is
     free (upstream's remembered port, kept in the store's `gateway` state),
     so a client finds the successor -- or any organism started again --

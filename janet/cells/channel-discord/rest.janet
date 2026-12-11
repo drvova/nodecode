@@ -329,8 +329,11 @@
   "One chunk posted -- a turn's CARD drawn as its components, CONTROLS
   inside it, or the chunk's words, CONTROLS its components: REPLY-TO
   quote-replies the ask on chunk 1 only -- later chunks read as its
-  continuation -- and PING notifies its asker there; MENTIONS and FILES
-  ride the first chunk. Retried: a post that fails is an answer lost."
+  continuation -- and PING notifies its asker there; MENTIONS, the user ids
+  the post must reach, are let through on every chunk (the kit spells the
+  ones that must ping ahead of the words, so chunk 1 carries them, and a
+  peer's @NAME a later chunk spells still reaches it); FILES ride the first
+  chunk. Retried: a post that fails is an answer lost."
   [target chunk &named reply-to ping mentions timeout-seconds controls files card media]
   (def first? (= 1 (chunk :index)))
   (def [body files]
@@ -339,7 +342,7 @@
         [b (unless (empty? uploads) uploads)])
       (let [files (and first? files (not (empty? files)) files)]
         [(message-body target (chunk :text) :reply-to (and first? reply-to) :ping ping
-                       :mentions (and first? mentions) :controls controls :files files)
+                       :mentions mentions :controls controls :files files)
          files])))
   (def kind (if files "send_file" "send_message"))
   (rest-plan "POST" (string "/channels/" (target-rest-channel target) "/messages")
