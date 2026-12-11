@@ -18,6 +18,7 @@
 # import.
 
 (import ../util)
+(import ../json)
 (import ../paths)
 (import ../config)
 (import ./text)
@@ -108,14 +109,16 @@
 
 (defn run-request
   "Run REQUEST (string keys over the wire, or keywords) on store ST, nil
-  when none is open; APPLY lands it. Answers the report text; an error
-  answers `import: ' and why."
+  when none is open; APPLY lands it. Answers the report text -- the plan's
+  JSON when REQUEST asks for json; an error answers `import: ' and why."
   [request st apply]
   (defn field [k] (or (get request k) (get request (string k))))
   (def p (run-import :src (field :source) :overwrite (truthy? (field :overwrite))
                      :keep-running (truthy? (or (field :keep_running) (field :keep-running)))
-                     :only (field :only) :apply apply :store st))
-  (plan/report-text p))
+                     :only (field :only) :without (field :without) :apply apply :store st))
+  # A request asking for JSON (the setup walk's) gets the route's answer,
+  # the report in it.
+  (if (field :json) (json/encode (plan/plan-json p)) (plan/report-text p)))
 
 (defn wire-request
   "REQUEST as the admin op's JSON argument."

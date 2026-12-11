@@ -20,7 +20,9 @@
 # checklist, every one ticked, planned again over the ticked ones), or
 # Skip.  Import lands the providers while the walk waits and every other
 # kind the plan brings behind it, said on the last page when it lands (or
-# in a toast once the walk is over).  Narrowed, said here: nodecode.ai's
+# in a toast once the walk is over).  As upstream's, the walk leaves a home's
+# conversations where they are, and says so when it has any: /import
+# --only sessions brings them over.  Narrowed, said here: nodecode.ai's
 # sign-in is /login, not a row of the provider step.
 
 (import ../util)
@@ -139,6 +141,20 @@
 
 (var- import-confirm nil)
 
+(defn import-answer
+  "An import op's answer TEXT as [REPORT SESSIONS-LEFT]: the walk asks for
+  the plan's JSON, whose report and sessions_left it reads; a plain report
+  is taken as it is."
+  [text]
+  (def v (and (string/has-prefix? "{" (string/triml (or text ""))) (try (json/decode text) ([_] nil))))
+  (if (dictionary? v)
+    [(string (or (v "report") "")) (= true (v "sessions_left"))]
+    [text false]))
+
+(def sessions-left-note
+  "What the walk says of the conversations it leaves where they are."
+  "conversations stay where they are for now — /import --only sessions brings them over")
+
 (defn- import-plan
   "Plan REQUEST for the home F, a wait panel over it, then its question."
   [model run f request]
@@ -148,7 +164,8 @@
                 (when (= panel (dialog/current model))
                   (if error-p
                     (do (caveat run (string "import: " text)) (stage-provider model run))
-                    (do (put run :report text) (import-confirm model run f request text)))))))
+                    (let [[text _] (import-answer text)]
+                      (put run :report text) (import-confirm model run f request text)))))))
 
 (defn summary-counts
   "[imported skipped conflicts errors] a report TEXT's summary line says,
@@ -177,6 +194,7 @@
   failure -- over the whole import: on RUN's last page, again, while it or
   the walk is open, else in a toast."
   [model run f text error-p]
+  (def text (if error-p text ((import-answer text) 0)))
   (def d (dialog/current model))
   (def shown (and d (= :setup-ready (d :kind)) (= run (d :setup-run)) d))
   (def open (or shown (= run (model :setup-walk))))
@@ -207,10 +225,12 @@
   (admin-call model "import" [keys-request true]
               (fn [model text error-p]
                 (def here (= panel (dialog/current model)))
+                (def [text left] (if error-p [text false] (import-answer text)))
                 (if error-p (caveat run (string "import: " text))
                   (do (put run :report text) (put run :keys-report text) (put run :migrated true)
                     (remember-worlds "imported" [((f :world) :name)])
-                    (note run (string "imported " ((f :world) :label)))))
+                    (note run (string "imported " ((f :world) :label)))
+                    (when left (note run sessions-left-note))))
                 (when (and split (not error-p))
                   (admin-call model "import"
                               [(merge request {"only" (string/join (filter |(not= "providers" $) names) ",")}) true]
@@ -267,7 +287,9 @@
     (fn [model f]
       (if (= f :skip)
         (do (decline-worlds (map |(($ :world) :name) found)) (stage-provider model run))
-        (import-plan model run f {"source" ((f :world) :name)}))
+        # The walk brings a home's keys and the rest of it, as upstream's
+        # does; its conversations stay where they are (/import brings them).
+        (import-plan model run f {"source" ((f :world) :name) "without" "sessions" "json" true}))
       nil)
     :kind :setup-import :context (setup-context run :import "Import") :subtitle "Other coding agents live on this box: bring one's providers, memory and skills over?"
     :on-cancel (fn [model] (stage-provider model run))))

@@ -52,6 +52,7 @@
 (import ./source)
 (import ./tally)
 (import ./takeover)
+(import ./transcripts)
 
 (def kinds
   "The pieces, in the order they are planned and applied: what later ones
@@ -1328,6 +1329,14 @@
   @{"kind" (item :kind) "status" (item :status) "reason" (or (item :reason) "")
     "source" (or (item :source) "") "destination" (or (item :destination) "") "world" (or (item :world) "")})
 
+(defn sessions-left?
+  "Whether PLAN was told to leave the conversations where they are while a
+  home it reads carries some: the one line that tells the operator they are
+  not lost."
+  [plan]
+  (and (not (kind-wanted? plan "sessions"))
+       (truthy? (some |(not (empty? (transcripts/session-stores $ home/skip-directory?))) (plan :homes)))))
+
 (defn plan-json
   "The plan as the import's route answers it: the summary counts, the items,
   the worlds read, what says a foreign gateway runs, the bots it also polls,
@@ -1343,7 +1352,7 @@
     "takeover" (or (plan-takeover-unit plan) :null)
     "unmapped" (mapcat |($ :unmapped) (plan :homes))
     "grants" (text/distinct-list (seq [h :in (plan :homes) :when (find |(= :oauth ($ :kind)) (h :facts))] (h :name)))
-    "sessions_left" false
+    "sessions_left" (sessions-left? plan)
     "report" (report-text plan)
     "report_path" (or (plan :report-path) :null)
     "status_text" (summary-line plan)})

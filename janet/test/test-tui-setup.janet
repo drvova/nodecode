@@ -189,6 +189,33 @@
   (frame/run-slash model "/setup")
   (check (string/find "Step 1" (context model)) "an imported home is not offered again"))
 
+(deftest "setup: the walk leaves conversations where they are, and says so"
+  (util/rm-rf (util/path-join home "import"))
+  (configure {"providers" {"loop" {"sdk" "openai" "base_url" "http://127.0.0.1:9/v1"}}})
+  (def ops @[])
+  (def saved setup/admin-call)
+  (set setup/admin-call
+       (fn [model op args then]
+         (array/push ops args)
+         (def report (if (args 1) "import: Codex\n  [providers] imported auth.json\nsummary: 1 imported · 0 skipped · 0 conflicts · 0 errors\n"
+                       "import: Codex (dry run)\n  [providers] would import auth.json\nsummary: would import 1 provider"))
+         (then model (json/encode {"report" report "sessions_left" true}) false)))
+  (def model (frame-model 100 30))
+  (frame/run-slash model "/setup")
+  (choose model ((find |(string/has-prefix? "Bring over" ($ :label)) ((dialog/current model) :rows)) :label))
+  (check (= "sessions" (get-in ops [0 0 "without"])) "the plan leaves conversations out")
+  (check (= true (get-in ops [0 0 "json"])) "and asks for the plan's JSON")
+  (check (frame-carries? model "would import 1 provider") "the report is read out of it")
+  (check (not (frame-carries? model "sessions_left")) "the JSON itself is never shown")
+  (choose model "Import 1 item")
+  (check (= "sessions" (get-in ops [1 0 "without"])) "the import leaves them out too")
+  (press model :escape)
+  (check (= :setup-ready ((dialog/current model) :kind)) "the last page")
+  (check (frame-carries? model "conversations stay where they are for now") "it says where the conversations are")
+  (check (frame-carries? model "/import --only sessions") "and what brings them over")
+  (check (deep= ["plain" false] (setup/import-answer "plain")) "a plain report is taken as it is")
+  (set setup/admin-call saved))
+
 (deftest "setup: Import lands the keys while the walk waits and the rest behind it"
   (check (= "3 imported · 1 skipped · 2 conflicts" (setup/import-summary-line "summary: 1 imported · 1 skipped · 0 conflicts · 0 errors"
                                                                             "x\nsummary: 2 imported · 0 skipped · 2 conflicts · 0 errors\n")))

@@ -512,6 +512,19 @@ mcp_servers:
   (check (not (util/exists? (util/path-join home "config.jsonc"))))
   (check (not (util/exists? (util/path-join home "cells"))) "no knowledge cell either"))
 
+(deftest "a plan without the conversations says they were left where they are"
+  (def [home box] (fresh))
+  (make-hermes box)
+  (check (= false ((plan/plan-json (hermes-plan)) "sessions_left")) "a whole plan brings them")
+  (def p (hermes-plan :without "providers,sessions"))
+  (check (empty? (items p "sessions")) "the walk's rest leaves them out")
+  (check (= true ((plan/plan-json p) "sessions_left")) "and its JSON says some are left")
+  (check (= true ((plan/plan-json (hermes-plan :only "providers")) "sessions_left")) "the keys alone leave them too")
+  (def answer (json/decode (api/run-request {"source" "hermes" "without" "sessions" "json" true} nil false)))
+  (check (= true (answer "sessions_left")) "the admin op answers the plan's JSON when asked")
+  (check (has? (answer "report") "dry run") "the report inside it")
+  (check (not (has? (api/run-request {"source" "hermes" "without" "sessions"} nil false) "sessions_left")) "else the report alone"))
+
 (deftest "applied, each piece lands where it belongs"
   (def [home box] (fresh))
   (make-hermes box)
