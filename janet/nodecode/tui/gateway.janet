@@ -47,7 +47,9 @@
   (unless (lane :closed)
     (try ((get-in lane [:conn :send])
            {"type" "client_command"
-            "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" (lane :session-id)}]}})
+            # The TUI shows the organism's questions and takes their answers.
+            "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" (lane :session-id)}]
+                       "answers" true}})
       ([_] (put lane :closed true)))))
 
 (defn start-turn "Start a turn on TEXT; the command id." [lane text]

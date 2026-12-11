@@ -31,6 +31,7 @@
 (import ./connection)
 (import ./toast)
 (import ./gateway :as gw)
+(import ../shell)
 (import ./transcript/ingest :as ig)
 (import ./transcript/layout :as lay)
 
@@ -245,6 +246,14 @@
       (composer/show-status model nil)
       [model (let [ch (model :line-reader)] (fn [] (ev/give ch (string/trim text)) nil))])
     (util/blank? text) [model nil]
+    # A line naming a choice of the oldest open question answers it.
+    (when-let [q (first (or (model :questions) []))] (shell/question-choice q text))
+    (let [q (first (model :questions))
+          choice (shell/question-choice q text)
+          lane (model :client)]
+      (editor/reset ed)
+      (composer/show-status model (string "answered: " choice))
+      [model (fn [] (when lane (gw/send-command lane (shell/answer-command q choice))) nil)])
     (string/has-prefix? "/" (string/triml text))
     (do (history/note-submitted-prompt model text)
       (editor/reset ed)
@@ -326,6 +335,19 @@
       (paint/note-turn-activity model "streaming" :streaming)))
   model)
 
+(defn show-answer
+  "A slash command's output: the composer status when it fits there, else a
+  live-only notice in the transcript."
+  [model text error-p]
+  (def text (string/trimr (or text "")))
+  (unless (empty? text)
+    (def lines (composer/status-text-lines text (m/composer-text-width (model :term-width))))
+    (if (<= (length lines) (m/composer-max-rows (model :term-height)))
+      (composer/show-status model text :error-p error-p)
+      (do (ig/tail-row (model :state) {:kind :system-notice :role "system" :retention :live-only :hydrated true
+                                       :error-p error-p :metadata {"bare" true} :text text})
+        (pin-transcript-bottom model)))))
+
 (defn fold-frame
   "Fold one gateway FRAME into the model.  [model cmd]."
   [model f]
@@ -351,25 +373,21 @@
             (and (= "start_turn" (r "command")) (= "queued" (r "status")))
             (do (ig/drop-submitted-prompt (model :state) (r "command_id"))
               (composer/show-status model "queued behind the running turn"))))
+    # The organism's open questions: each new one shown once; a typed line
+    # naming a choice of the oldest answers it (submit).
+    "organism.questions"
+    (do (put model :questions (or (p "questions") @[]))
+      (unless (model :asked) (put model :asked @{}))
+      (each q (model :questions)
+        (unless (get-in model [:asked (q "question_id")])
+          (put-in model [:asked (q "question_id")] true)
+          (show-answer model (shell/question-text q (model :session-id)) false))))
     "organism.notice" (toast/toast model (string (p "text")) :key (p "key")
                                    :error-p (index-of (p "level") ["danger" "error"]))
     "session_resync_required" (let [lane (model :client)] (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
     "sync_protocol_error" (composer/show-status model (string "protocol: " (p "message")) :error-p true))
   (put model :transcript-dirty true)
   [model cmd])
-
-(defn show-answer
-  "A slash command's output: the composer status when it fits there, else a
-  live-only notice in the transcript."
-  [model text error-p]
-  (def text (string/trimr (or text "")))
-  (unless (empty? text)
-    (def lines (composer/status-text-lines text (m/composer-text-width (model :term-width))))
-    (if (<= (length lines) (m/composer-max-rows (model :term-height)))
-      (composer/show-status model text :error-p error-p)
-      (do (ig/tail-row (model :state) {:kind :system-notice :role "system" :retention :live-only :hydrated true
-                                       :error-p error-p :metadata {"bare" true} :text text})
-        (pin-transcript-bottom model)))))
 
 (defn switch-session
   "Start over on SESSION-ID: a fresh fold, the lane re-subscribed.  [model cmd]."

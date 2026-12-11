@@ -130,7 +130,11 @@
 
 (defn- add-receipt [ctx line] (array/push (receipts ctx) line))
 
-(defn may-keep? [ctx]
+(registry/defl may-keep?
+  "Whether what the eval context CTX defines is kept in the layer (upstream's
+  record-definitions point): never when pristine or :no-keep.  A hook
+  (fn [next ctx]) answering false keeps a session's definitions out of it."
+  [ctx]
   (not (or (state :pristine) (ctx :no-keep))))
 
 (defn- record! [ctx name kind text overrides &opt key]

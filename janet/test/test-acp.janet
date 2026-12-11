@@ -125,6 +125,24 @@
   (check (string/find "42" (get-in done ["content" 0 "content" "text"])) (string/format "%j" done))
   (check (string/find "it is 42" (texts (updates c sid "agent_message_chunk")))))
 
+(deftest "a question the organism asks is the client's permission prompt"
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(ask-operator \"Run rm -rf build?\" :choices [\"Allow\" \"Deny\"] :detail \"rm -rf build\" :seconds 20)"}}]})
+  (array/push (m :script) {:text "asked"})
+  ((c :send) {"jsonrpc" "2.0" "id" 90 "method" "session/prompt"
+              "params" {"sessionId" sid "prompt" [{"type" "text" "text" "ask me"}]}})
+  (def req ((c :until) |(= "session/request_permission" ($ "method"))))
+  (check req "the question is asked as a permission prompt")
+  (check (= sid (get-in req ["params" "sessionId"])))
+  (check (= "Run rm -rf build?" (get-in req ["params" "toolCall" "title"])))
+  (check (= "rm -rf build" (get-in req ["params" "toolCall" "content" 0 "content" "text"])) "the detail rides as content")
+  (check (deep= @["allow_once" "reject_once"] (map |($ "kind") (get-in req ["params" "options"]))) "the choices are options")
+  ((c :send) {"jsonrpc" "2.0" "id" (req "id") "result" {"outcome" {"outcome" "selected" "optionId" "Allow"}}})
+  (def r ((c :until) |(and (= 90 ($ "id")) (nil? ($ "method")))))
+  (check (= "end_turn" (get-in r ["result" "stopReason"])))
+  (def done (find |(string/find "Allow" (or (get-in $ ["params" "update" "content" 0 "content" "text"]) ""))
+                  (updates c sid "tool_call_update")))
+  (check done "the option picked is the answer the eval got"))
+
 (deftest "session/cancel stops the turn and the prompt answers cancelled"
   (array/push (m :script) {:text "a long answer" :chunk-delay 0.2 :hang 30})
   ((c :send) {"jsonrpc" "2.0" "id" 100 "method" "session/prompt"
@@ -208,17 +226,17 @@
   (os/proc-close p))
 
 (deftest "slash commands are the cells' commands"
-  (def conn-out (util/run [;self "add" "guard" "--yes"] :env env))
+  (def conn-out (util/run [;self "add" "template" "--yes"] :env env))
   (check (zero? (conn-out :code)) (string (conn-out :out) (conn-out :err)))
   (def r ((c :request) "session/new" {"cwd" cwd}))
   (def s2 (get-in r ["result" "sessionId"]))
   (def avail ((c :until) |(and (= s2 (get-in $ ["params" "sessionId"]))
                                (= "available_commands_update" (get-in $ ["params" "update" "sessionUpdate"])))))
-  (check (find |(= "guard" ($ "name")) (get-in avail ["params" "update" "availableCommands"])) (string/format "%j" avail))
+  (check (find |(= "template" ($ "name")) (get-in avail ["params" "update" "availableCommands"])) (string/format "%j" avail))
   (def n (length (m :requests)))
-  (def p ((c :request) "session/prompt" {"sessionId" s2 "prompt" [{"type" "text" "text" "/guard"}]}))
+  (def p ((c :request) "session/prompt" {"sessionId" s2 "prompt" [{"type" "text" "text" "/template"}]}))
   (check (= "end_turn" (get-in p ["result" "stopReason"])) (string/format "%j" p))
-  (check (string/find "guard denies" (texts (updates c s2 "agent_message_chunk"))) "the command's answer")
+  (check (string/find "hello from the template, 1 times" (texts (updates c s2 "agent_message_chunk"))) "the command's answer")
   (check (= n (length (m :requests))) "no model was asked")
   (def closed ((c :request) "session/close" {"sessionId" s2}))
   (check (closed "result") "session/close")

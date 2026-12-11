@@ -37,19 +37,20 @@
 
 (defn status [name] (get-in cells/state [:cells name :status]))
 
-(deftest "a shipped cell installs and its hook guards sh"
+(deftest "a shipped cell installs and its hook guards the tool point"
   (def rec (cells/install "guard"))
   (check (= :loaded (rec :status)))
   (check (util/dir? (util/path-join (paths/cells-dir) "guard" ".git")) "installed under git")
-  (check (string/find "guard: refused" (ev "(sh \"echo rm -rf / is risky\")")))
-  (check (string/find "guard denies" (cells/run-command "guard" "" "s-cells")) "its command runs")
+  (def [text err] (turn/tool-call @{:name "eval" :arguments @{"form" "(sh \"rm -rf /\")"} :call-id "c"
+                                    :session-id "s-cells" :turn-id "t-cells"}))
+  (check (and err (string/find "refused by nodecode-guard" text)) text)
   (check (string/find "already installed" (try (cells/install "guard") ([e] e)))))
 
 (deftest "unloading a cell takes its hook back"
   (cells/unload-cell "guard")
   (check (= :unloaded (status "guard")))
-  (check (string/find "rm -rf / is fine now" (ev "(sh \"echo rm -rf / is fine now\")")))
-  (check (string/find "no command" (try (cells/run-command "guard" "" "s") ([e] e)))))
+  (check (nil? (get-in (registry/entry 'tool-call) [:hooks "guard"])) "the tool point is free again")
+  (check (string/find "rm -rf / is fine now" (ev "(sh \"echo rm -rf / is fine now\")"))))
 
 (deftest "a misspelt shipped cell gets a suggestion"
   (check (string/find "Did you mean \"guard\"" (try (cells/install "gaurd") ([e] e)))))

@@ -57,6 +57,8 @@
 (import ./tasks)
 (import ./sys)
 (import ./context)
+(import ./textrules)
+(import ./questions)
 
 (def state @{:cells @{} :commands @{} :routes @{} :no-start false :api nil})
 # :cells name -> record; :commands slash command -> {:fn :description :cell};
@@ -86,7 +88,8 @@
                   ["http" (require "./http")] ["websocket" (require "./websocket")]
                   ["secrets" (require "./secrets")] ["tasks" (require "./tasks")]
                   ["sys" (require "./sys")] ["checkpoint" (require "./checkpoint")]
-                  ["context" (require "./context")]]
+                  ["context" (require "./context")] ["evolve" (require "./evolve")]
+                  ["textrules" (require "./textrules")] ["questions" (require "./questions")]]
   (provide prefix m))
 
 (defn kit
@@ -193,12 +196,21 @@
   turn/, provider/, http/, websocket/, secrets/, tasks/, sys/,
   checkpoint/, context/, cells/, gateway/ (`provide` adds more).
     :start (fn [section-config] ... optional stop thunk)
-    :section [\"path\" \"in\" \"config\"]
-    :expose [name value docstring]    a name the eval environment binds while the cell runs
-    :help [topic summary text]        (help topic) answers TEXT (a string, or a thunk answering one)"
+    :section [\"path\" \"in\" \"config\"]   the cell's config section (default
+        [\"cells\" NAME]); \"enabled\": false in it vetoes the cell
+    :expose [name value docstring]  NAME (a symbol or string such as
+        board/join) bound in the eval environment while the cell runs; stop
+        puts back whatever the name meant before. :verb is the same clause.
+    :export [name value docstring]  NAME bound in the eval environment for
+        good, late-bound: a reload replaces its value under code already
+        compiled against it, and while the cell is down a call answers
+        \"NAME: the CELL cell is not running\".
+    :help [topic summary text]  (help :TOPIC) answers TEXT (a string, or a
+        thunk answering one) while the cell runs; every session's harness
+        lists TOPIC with its one-line SUMMARY."
   [name & clauses]
   (def rec (or (dyn :nc/cell) (error "define-cell runs while a cell loads")))
-  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :exposes @[] :helps @[] :routes @[]
+  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :exposes @[] :exports @[] :helps @[] :routes @[]
               :start nil :section nil})
   (var i 0)
   (while (< i (length clauses))
@@ -210,10 +222,14 @@
       :provider (array/push (decl :providers) v)
       :command (array/push (decl :commands) v)
       :expose (array/push (decl :exposes) v)
+      :verb (array/push (decl :exposes) v)
+      :export (array/push (decl :exports) v)
       :help (array/push (decl :helps) v)
       :route (array/push (decl :routes) v)
       :start (put decl :start v)
       :section (put decl :section v)
+      :help (array/push (decl :helps) v)
+      :verb (array/push (decl :verbs) v)
       (error (string "define-cell: unknown clause " k)))
     (+= i 2))
   (put rec :decl decl)
@@ -282,6 +298,11 @@
   (def decl (rec :decl))
   (def undo @[])
   (put rec :undo undo)
+  (put rec :vetoed nil)
+  # A present section is enabled; "enabled": false in it vetoes the cell.
+  (when (and decl (= false (get (section-of rec) "enabled")))
+    (put rec :vetoed true)
+    (break))
   (when decl
     (each [n key f] (decl :hooks)
       (registry/add-hook! n key f)
@@ -297,6 +318,17 @@
       (def before (get (evolve/env) sym))
       (put (evolve/env) sym @{:value v :doc docstring :nc/cell (rec :name)})
       (array/push undo (fn [] (put (evolve/env) sym before))))
+    # An export keeps its binding across unload and reload, so code compiled
+    # against it follows a reload; while the cell is down it says so.
+    (each [n v docstring] (decl :exports)
+      (def sym (symbol n))
+      (def b (or (get (evolve/env) sym) @{:ref @[nil]}))
+      (unless (b :ref) (error (string "define-cell: " n " is already a definition")))
+      (put b :doc docstring)
+      (put b :nc/cell (rec :name))
+      (put (b :ref) 0 v)
+      (put (evolve/env) sym b)
+      (array/push undo (fn [] (put (b :ref) 0 (fn [&] (error (string n ": the " (rec :name) " cell is not running")))))))
     (each [topic summary text] (decl :helps)
       (organism/set-help-topic topic summary text)
       (array/push undo (fn [] (organism/set-help-topic topic nil))))
@@ -351,7 +383,7 @@
                                (apply-decl! rec)))
                            [true nil])
                          ([e] [false e]))]
-          (if ok (do (put rec :status :loaded)
+          (if ok (do (put rec :status (if (rec :vetoed) :disabled :loaded))
                    # Its commands entered the catalog every client holds.
                    (organism/publish @{"type" "commands_changed"}))
             (do (unapply! rec)
@@ -450,7 +482,7 @@
     (when-let [rec (get-in state [:cells n])]
       (def [ok err] (try (do (registry/transact (fn [] (apply-decl! rec))) [true nil])
                       ([e] [false e])))
-      (if ok (put rec :status :loaded)
+      (if ok (put rec :status (if (rec :vetoed) :disabled :loaded))
         (do (unapply! rec) (put rec :status :failed) (put rec :error (string err))))))
   names)
 
@@ -568,18 +600,61 @@
   (unless env (error (string name " is not loaded")))
   (merge-module (loading-env "use-cell") env (or prefix "") false)
   name)
+# A command typed alone answers its text and a dialog: a row for each thing
+# it does (upstream's list-dialog, run-row and ask-row).  The line-mode
+# clients draw no dialog, so its rows are written under the text, each with
+# the line it runs.
+
+(defn run-row
+  "A dialog row that runs LINE: {:label :line :detail}."
+  [title line &named detail mark]
+  {:kind :run :label title :line line :detail detail :mark mark})
+
+(defn ask-row
+  "A dialog row that asks for WHAT (its PLACEHOLDER) and runs LINE with it."
+  [title what line &named placeholder verb detail]
+  {:kind :ask :label title :what what :line line :placeholder placeholder :detail detail})
+
+(defn list-dialog
+  "A dialog: TITLE, SUMMARY, ROWS."
+  [&named title summary rows]
+  {:dialog true :title title :summary summary :rows (or rows [])})
+
+(defn dialog-text
+  "DIALOG's rows as lines: each row's label, the line it runs, its detail."
+  [dialog]
+  (string/join
+    (seq [r :in (dialog :rows)]
+      (string "  " (if (r :mark) (string (r :mark) " ") "") (r :label) ": " (r :line)
+              (if (= :ask (r :kind)) (string " <" (or (r :placeholder) (r :what)) ">") "")
+              (if (r :detail) (string "  -- " (r :detail)) "")))
+    "\n"))
 
 (defn run-command
-  "Run the slash command NAME that a cell declared."
+  "Run the slash command NAME that a cell declared. A command answering
+  [text dialog] answers its text with the dialog's rows under it."
   [name args session-id]
   (def c (get-in state [:commands name]))
   (unless c (error (string "no command /" name)))
-  ((c :fn) args session-id))
+  (def v ((c :fn) args session-id))
+  (if (and (indexed? v) (= 2 (length v)) (dictionary? (v 1)) ((v 1) :dialog))
+    (let [rows (dialog-text (v 1))]
+      (if (empty? rows) (string (v 0)) (string (v 0) "\n" rows)))
+    v))
+
+(evolve/expose 'run-row run-row "(run-row label line :detail text): a dialog row that runs LINE.")
+(evolve/expose 'ask-row ask-row "(ask-row label what line :placeholder text): a dialog row that asks, then runs LINE.")
+(evolve/expose 'list-dialog list-dialog "(list-dialog :title :summary :rows [...]): what a command typed alone answers beside its text.")
 
 (evolve/expose 'define-cell* define-cell "Declare what a cell adds; NAME evaluated.")
 (evolve/expose-macro 'define-cell
                      (fn [name & clauses] ~(define-cell* ,(string name) ,;clauses))
                      "(define-cell name :hook [...] :tool [...] ...): declare what a cell adds.")
+(defn help-text
+  "What a running cell answers for (help :TOPIC), or nil."
+  [topic]
+  (organism/help-topic (keyword topic)))
+
 (evolve/expose 'cells report "Every cell folder and its state.")
 (evolve/expose 'restart-cells restart-cells "Restart cells from the config as it is now.")
 (evolve/expose 'reload-cell reload-cell "Hot-reload one cell from its folder.")
@@ -601,3 +676,132 @@
 # The cell machinery itself is in the kit: a cell that answers commands for
 # others (a channel's room) runs them through cells/run-command.
 (provide "cells" (curenv))
+# ------------------------------------------- the organism, as cells reach it
+# A cell runs with the organism's authority, in an environment whose parent
+# is the eval environment.  These are the organism's parts a cell's own
+# bookkeeping needs -- the log, a session's turns, its state -- named as
+# upstream's kernel names them where it can.
+
+(defn- st [] (organism/store))
+
+(evolve/expose 'record-fact
+               (fn [sid type payload &named turn-id command-id]
+                 (store/append (st) sid type payload :turn-id turn-id :command-id command-id))
+               "(record-fact sid type payload): append one fact to SID's log; => the event.")
+(evolve/expose 'facts-of-type (fn [types &opt after] (store/events-of-type (st) types after))
+               "(facts-of-type type-or-types &opt after): every such fact in any session, in log order.")
+(evolve/expose 'session-facts (fn [sid &opt after] (store/session-events (st) sid after))
+               "(session-facts sid &opt after): SID's facts in log order.")
+(evolve/expose 'log-head (fn [] (store/cursor (st))) "The newest log position.")
+(evolve/expose 'session-info turn/session "(session-info sid): SID's metadata (cwd, parent, kind, title), or nil.")
+(evolve/expose 'session-state-get (fn [sid key] (store/state-get (st) sid key))
+               "(session-state-get sid key): the value SID's state keeps under KEY.")
+(evolve/expose 'session-state-put (fn [sid key value] (store/state-put (st) sid key value))
+               "(session-state-put sid key value): keep VALUE under KEY in SID's state.")
+(evolve/expose 'create-session
+               (fn [&named id cwd parent kind fork-cursor anchor-turn-id target]
+                 (turn/new-session :id id :cwd cwd :parent parent :kind kind :fork-cursor fork-cursor
+                                   :anchor-turn-id anchor-turn-id :target target))
+               "(create-session :id :cwd :parent :kind :fork-cursor :anchor-turn-id): make a session; => its id.")
+(evolve/expose 'submit-turn
+               (fn [sid text &named command-id source steer]
+                 (if steer
+                   (let [r (turn/steer sid steer (turn/content-of text) :command-id command-id)]
+                     (if (= "accepted" (r :status)) r
+                       (turn/submit sid (turn/content-of text) :command-id command-id :source source)))
+                   (turn/submit sid (turn/content-of text) :command-id command-id :source source)))
+               "(submit-turn sid text :command-id :source {\"kind\" \"id\"} :steer turn-id): start, queue or steer a turn.")
+(evolve/expose 'running-turn-id (fn [sid] (when-let [t (turn/running-turn sid)] (t :id)))
+               "(running-turn-id sid): the id of SID's running turn, or nil.")
+(evolve/expose 'running-turn-command (fn [sid] (when-let [t (turn/running-turn sid)] (t :command-id)))
+               "(running-turn-command sid): the command id of SID's running turn, or nil.")
+(evolve/expose 'queued-turns (fn [sid] (seq [t :in (turn/queued-turns sid)] {:id (t :id) :command-id (t :command-id)}))
+               "(queued-turns sid): the turns waiting behind SID's running one.")
+(evolve/expose 'withdraw-turn (fn [sid id] (= "accepted" ((turn/withdraw sid id) :status)))
+               "(withdraw-turn sid turn-id): take a queued turn back out of SID's queue.")
+(evolve/expose 'cancel-turn (fn [sid id] (= "accepted" ((turn/cancel sid id) :status)))
+               "(cancel-turn sid turn-id): stop SID's running turn.")
+(evolve/expose 'turn-answer turn/final-text "(turn-answer sid turn-id): the turn's last assistant text.")
+(evolve/expose 'record-exchange
+               (fn [sid input answer &named command-id source]
+                 (turn/record-exchange sid input answer :command-id command-id :source source))
+               "(record-exchange sid input answer): one settled exchange in an idle SID; => its turn id, or nil.")
+(evolve/expose 'log-key (fn [] (string/slice (util/sha256-hex (get (st) :path "")) 0 12))
+               "(log-key): twelve hex digits naming the open log, so a copy never writes the live one's files.")
+(evolve/expose 'home-path (fn [& parts] (paths/home ;parts)) "(home-path & parts): a path under the home.")
+(evolve/expose 'snippet-forms (fn [text] (map |($ :form) (evolve/read-cell text)))
+               "(snippet-forms text): the forms of an eval snippet TEXT as the eval tool reads them, open forms closed by indentation; errors on one that does not read.")
+(evolve/expose 'on-fact (fn [f] (store/listen (st) f))
+               "(on-fact f): call F with every fact appended from now on; => the unlisten thunk.")
+
+(defn section-value
+  "KEY of a cell's config section CFG (named SECTION in messages), checked:
+  TYPE is :integer :number :string :boolean or :array; absent is FALLBACK;
+  a value of the wrong type, or under MIN, or over MAX, is an error that
+  refuses the cell's start, as upstream's typed section keys are."
+  [cfg section key type &named fallback min max]
+  (def v (get cfg key))
+  (if (nil? v) fallback
+    (do
+      (def ok (case type
+                :integer (int? v)
+                :number (number? v)
+                :string (string? v)
+                :boolean (boolean? v)
+                :array (indexed? v)
+                true))
+      (defn bad [why] (error (string section "." key " is " (string/format "%j" v) "; " why)))
+      (unless ok (bad (string "it is " (case type :integer "a whole number" :number "a number" :string "text" :boolean "true or false" :array "a list" (string type)))))
+      (when (and min (< v min)) (bad (string "at least " min)))
+      (when (and max (> v max)) (bad (string "at most " max)))
+      v)))
+
+(evolve/expose 'section-value section-value
+               "(section-value cfg \"section\" \"key\" :integer :fallback 4 :min 0): a checked config value for a cell's :start.")
+
+(defn run-bounded
+  "Run ARGV to its end or for at most SECONDS, in DIRECTORY, with ENV (a
+  table of NAME VALUE) laid over this process's.  => @{:code N :out :err},
+  :code :timeout when it ran past SECONDS and was killed (it and every
+  process it started), nil when it could not start.  Upstream's
+  run-bounded."
+  [argv &named seconds directory env]
+  (def opts @{:out :pipe :err :pipe :in :pipe})
+  (when directory (put opts :cd directory))
+  (when env (merge-into opts (os/environ) env))
+  (def proc (try (os/spawn argv (if env :pe :p) opts) ([e] e)))
+  (if (not= :core/process (type proc))
+    @{:code nil :out "" :err (string proc)}
+    (do
+      (ev/close (proc :in))
+      (def out @"")
+      (def err @"")
+      (var code nil)
+      (def r (try
+               (ev/with-deadline (or seconds 600)
+                 (ev/gather (ev/read (proc :out) :all out) (ev/read (proc :err) :all err))
+                 (set code (os/proc-wait proc))
+                 :done)
+               ([e] :timeout)))
+      (when (= r :timeout)
+        (util/kill-tree proc)
+        (set code :timeout))
+      (try (os/proc-close proc) ([_] nil))
+      @{:code code :out (string out) :err (string err)})))
+
+(evolve/expose 'run-bounded run-bounded
+               "(run-bounded argv :seconds n :directory d :env {...}): => @{:code :out :err}; :code :timeout past SECONDS.")
+
+(evolve/expose 'http-request
+               (fn [req]
+                 (def r (http/request (merge {:timeout 20} req)))
+                 @{:status (r :status) :headers (r :headers) :body (r :body)})
+               "(http-request {:method \"POST\" :url :headers {...} :body :timeout}): => @{:status :headers :body}.")
+(evolve/expose 'release-version (fn [] organism/version) "This build's version, as nodecode --version prints it.")
+(evolve/expose 'release-platform
+               (fn [] (string (case (os/arch) :x64 "x86_64" :x86 "i686" :aarch64 "arm64" :arm "arm" (string (os/arch)))
+                              "-" (case (os/which) :macos "darwin" (string (os/which)))))
+               "arch-os as a release names itself: x86_64-linux, arm64-darwin.")
+(evolve/expose 'base64-encode util/base64-encode "(base64-encode bytes): BYTES as standard base64 text.")
+(evolve/expose 'json-encode (fn [x &opt indent] (json/encode x indent)) "(json-encode x): X as JSON text.")
+(evolve/expose 'json-decode (fn [text] (json/decode text)) "(json-decode text): JSON TEXT as Janet values (objects are tables).")

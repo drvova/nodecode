@@ -38,7 +38,7 @@ its own license and attribution):
   Copyright (C) 2025 Anthony Green. The derivation record and the full
   license text sit in ../src/term/NOTICE.
 
-Derived code in janet/cells/:
+Derived code in janet/cells/ (each cell.janet's header names its source):
 - cells/mcp and cells/cron port the nodecode-mcp and nodecode-cron cells
   of the Nodecode cells hub (nodecode-ai/cells, tools/nodecode-mcp and
   tools/nodecode-cron), and test/mcp-fixture.janet ports nodecode-mcp's
@@ -60,6 +60,11 @@ Derived code in janet/cells/:
   and their tests port the hub's tests of those cells. MIT License,
   Copyright (c) 2025-2026 Nodecode AI. channel-slack/manifest.json is the
   hub's file as it is.
+- guard, board, goal, qa, team, experience and prs are ported from the
+  Nodecode cells hub (https://github.com/nodecode-ai/cells, tools/
+  nodecode-<name>), and template from its template/ folder; qa's
+  report.schema.json is copied from it. MIT License, Copyright (c)
+  2025-2026 Nodecode AI.
 
 The other upstream components credited in ../NOTICE (cl-tuition's terminal
 core beyond its images) are not ported: this port contains no code derived from them. See PORTING.md for

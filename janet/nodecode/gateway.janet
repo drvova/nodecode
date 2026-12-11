@@ -40,6 +40,7 @@
 (import ./websocket)
 (import ./checkpoint)
 (import ./rows)
+(import ./questions)
 
 (def protocol-version 1)
 (def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil
@@ -205,9 +206,13 @@
     (def p (activity-payload))
     (eachp [_ c] (state :clients) (when (c :authed) (send! c p)))))
 
-(defn- subscribe! [client subs]
+(defn- subscribe! [client subs &opt answers]
   (put client :subs @{})
   (put client :rows @{})
+  # A client that says it answers questions is sent the open ones at once, so
+  # one that reattached mid-question still shows it (questions.janet).
+  (put client :answers (truthy? answers))
+  (when answers (send! client (questions/questions-payload)))
   (each s subs
     (def sid (if (string? s) s (s "session_id")))
     (if (may-touch? client sid)
@@ -266,7 +271,7 @@
     (or (not (string? kind)) (empty? kind))
     (send! client @{"type" "sync_protocol_error" "message" "type must be a non-empty string"})
     (= kind "set_session_subscriptions")
-    (if (indexed? (cmd "subscriptions")) (subscribe! client (cmd "subscriptions"))
+    (if (indexed? (cmd "subscriptions")) (subscribe! client (cmd "subscriptions") (cmd "answers"))
       (send! client @{"type" "sync_protocol_error" "message" "subscriptions must be an array"}))
     (= kind "get_state")
     (let [sid (cmd "session_id")]
@@ -275,11 +280,25 @@
         (result! client cmd "rejected" :code "no_session" :message (string "no session " sid))))
     (and (client :untrusted) (index-of kind ["admin" "shutdown" "run_command" "interrupt_exec" "organism_report"]))
     (result! client cmd "rejected" :code "scope" :message "a guest connection may not administer the organism")
-    (and (not (can-write? client)) (index-of kind ["start_turn" "steer_turn" "cancel_turn" "withdraw_prompt" "interrupt_exec" "navigate_checkpoint" "create_session" "run_command" "admin" "shutdown"]))
+    (and (not (can-write? client)) (index-of kind ["answer_question" "start_turn" "steer_turn" "cancel_turn" "withdraw_prompt" "interrupt_exec" "navigate_checkpoint" "create_session" "run_command" "admin" "shutdown"]))
     (result! client cmd "rejected" :code "scope" :message "this connection may read, not write")
     (and (client :untrusted) (index-of kind ["steer_turn" "cancel_turn" "withdraw_prompt" "navigate_checkpoint"])
          (not (may-touch? client (cmd "session_id"))))
     (result! client cmd "rejected" :code "no_session" :message (string "no session " (cmd "session_id")))
+    (= kind "answer_question")
+    # The question card's gesture: one of the choices ask-operator offered,
+    # for the question its session's turn waits on.  The first answer wins.
+    (let [sid (cmd "session_id") qid (cmd "question_id") answer (cmd "answer")]
+      (cond
+        (not (and sid qid answer))
+        (result! client cmd "rejected" :code "invalid_request" :message "session_id, question_id and answer are required")
+        (and (client :untrusted) (not (may-touch? client sid)))
+        (result! client cmd "rejected" :code "no_session" :message (string "no session " sid))
+        (let [outcome (questions/answer sid qid answer)]
+          (if (= outcome :ok)
+            (result! client cmd "accepted" :code "ok" :message "answered")
+            (result! client cmd "rejected" :code (questions/refusal-code outcome)
+                     :message (questions/refusal-messages outcome))))))
     (= kind "create_session")
     (let [sid (create-session client (get-in cmd ["request" "cwd"]) (get-in cmd ["request" "kind"]))]
       (result! client (merge cmd {"session_id" sid}) "accepted" :response @{"session_id" sid}))
@@ -744,6 +763,17 @@
   [payload]
   (organism/publish payload nil))
 
+(defn answering-count
+  "How many authenticated clients said they answer questions."
+  []
+  (count |(and ($ :authed) ($ :answers) (not (get-in $ [:outbox :closed]))) (values (state :clients))))
+
+(defn- publish-board
+  "PAYLOAD, the organism.questions board, to every answering client."
+  [payload]
+  (eachp [_ c] (state :clients)
+    (when (and (c :authed) (c :answers)) (send! c payload))))
+
 (defn start
   "Listen on 127.0.0.1 and serve clients. Returns the port."
   [&named port on-stop]
@@ -755,6 +785,8 @@
   (put state :stop on-stop)
   (put state :started-at (os/time))
   (store/listen (organism/store) on-fact)
+  (put questions/state :answering answering-count)
+  (put questions/state :publish publish-board)
   (organism/on-live on-live)
   (tasks/spawn "gateway accept" (fn [] (net/accept-loop server (fn [s] (try (serve-client s) ([e] (tasks/log "client: " e)))))))
   p)

@@ -200,9 +200,9 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
 - **ACP front end.** `nodecode acp` rides gateway connections where
   upstream also calls HTTP control routes: the model catalog and the cells'
   slash commands come from the gateway's `list_models` and
-  `list_commands`, a session's target from `get_state`. The organism has
-  no question board (upstream's guard ask), so no
-  `session/request_permission` is ever sent. A model or effort the client
+  `list_commands`, a session's target from `get_state`. A question the
+  organism asks (the guard's ask, `questions.janet`) goes out as
+  `session/request_permission`, as upstream's does. A model or effort the client
   picks rides every `start_turn` it sends, since sessions have no route
   that re-pins their model. A prompt whose turn the organism no longer
   holds (a queued turn cancelled, or a turn lost when the organism died)
@@ -408,14 +408,13 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
     is a `session.deleted` fact the store indexes as a tombstone.
   - Routes for what this port has no runtime for answer 404, which the page
     reads as "missing": account, service, backups, profiles, the knowledge
-    index, channels, transcription, usage/activity/timeline/health reports,
-    the cells hub listing, MCP, config and key editing, doctor,
+    index, transcription, usage/activity/timeline/health reports,
+    the cells hub listing, MCP, raw config and key editing, doctor,
     generations, cron jobs, `/request` (no request log is kept), and
     `sessions/import` (upstream relocates log positions it cannot map onto
     this store).
-  - Cells reach the shipped modules by prefix (`util/`, `json/`, `paths/`,
-    `config/`, `organism/`, `turn/`, `provider/`, `http/`, `websocket/`,
-    `gateway/`), as an import binds them (`cells/provide`).
+  - Cells reach the shipped modules by prefix, as an import binds them
+    (`cells/provide`; see "How cells reach the organism").
   - The link cell: the same wire, pairing, cookie, replay, bridge, backoff,
     state file and QR code (checked against the hub's known answers). Its
     `/link` answers as text, its panel drawn as text lines (the QR in half
@@ -574,6 +573,71 @@ Not ported, with the reason:
   `tui/toast.janet`: `toast` raises a toast.
 - `tui/connection.janet`: `connection-dialog-rows` gives the `/status`
   dialog's connection rows.
+## Hub cells
+
+`janet/cells/` carries faithful ports of the cells hub's guard, board, goal,
+qa, team, experience and prs (`tools/nodecode-<name>`), and of its
+`template/`. Each keeps upstream's config keys, defaults and messages. Its
+verbs are `name/verb` (`goal/start`, `prs/rank`) where upstream has
+`name:verb`. Upstream offers template only as a starting folder; here it
+is installable like the rest.
+
+What `define-cell` gained for them, all generic (`nodecode/cells.janet`):
+
+- `:help [topic summary text]`: a topic for `(help :topic)` and a line in
+  the system prompt (one clause, shared with the mcp, cron, websearch,
+  cyber-security and chrome cells).
+- `:verb [name f doc]`, the same clause as `:expose`: binds a symbol in the
+  eval environment and puts back the earlier binding at stop.
+- `"enabled": false` in a cell's section vetoes it.
+- Dialogs (`list-dialog`, `run-row`, `ask-row`, rendered as text rows by
+  `dialog-text`).
+- `section-value`, a checked config read.
+- `run-bounded`: a process with a deadline that kills its whole tree.
+- `log-key`.
+- `http-request`, `json-encode`/`json-decode`, `base64-encode`,
+  `release-version`/`release-platform`.
+- `snippet-forms`: an eval snippet read as the eval tool reads it.
+- The organism as cells reach it: `record-fact`, `facts-of-type`,
+  `session-facts`, `on-fact`, `session-info`, `session-state-get`/`put`,
+  `create-session`, `submit-turn`, `running-turn-id`, `queued-turns`,
+  `withdraw-turn`, `cancel-turn`, `turn-answer`, `record-exchange`,
+  `home-path`.
+
+Hook points the cells use, made `registry/defl` where they were not:
+
+- `tool-call` (upstream's `:tool`);
+- `turn-budget` (the meter);
+- `turn-round`;
+- `name-session`;
+- `may-keep?` (upstream's record-definitions point).
+
+Where the ports differ:
+
+- **guard** asks through the question board (`questions.janet`), which the
+  gateway, the line shell and ACP's `session/request_permission` answer.
+- **board** posts to no channel lanes: the channel kit's rooms carry no
+  board lines.
+- **qa**:
+  - its report always carries an empty `crashes` (no stdio crash log here);
+  - a failed turn's class is `error`;
+  - there is no time-to-first-token unless the log carries one;
+  - "unanswered" names `config.jsonc` rather than `/settings`.
+- **team** writes `team.jdn` (Janet data) where upstream writes `team.sexp`.
+- **experience** records sightings in `usage.jsonl` in upstream's line shape:
+  - this port's `(index)` does not rank by that ledger, so a sighting is
+    kept and read back (`experience/sightings`, `/experience`) but moves no
+    rank;
+  - Janet's `help` writes no view lines, so a reflection's request names no
+    definitions the turn read;
+  - a marked recap reaches the operator as a notice, since there is no
+    room to post it in;
+  - the recap's exchange carries no usage facts.
+- **prs**:
+  - reaches GitHub through one `:http` seam;
+  - honours `NODECODE_GITHUB_API_URL` for the API's address, so tests stay
+    hermetic;
+  - keeps its scratch clone under `<home>/cache/prs/`.
 
 ## Not ported
 
@@ -587,6 +651,7 @@ than silently ignored.
 | MCP over HTTP with OAuth | cells hub `nodecode-mcp/oauth.lisp` | Needs a browser sign-in flow and a token store; a 401/403 says to put a token in the server's `Authorization` header. A stdio command's own sign-in (mcp-remote style) is handed to its loopback listener as upstream |
 | The cron cell's wake sources (`wake`, `observe`, `wake-sources`, `wake-digest`) | cells hub `nodecode-cron` | Need a priced spend ledger and an observe-level tool gate the Janet organism does not have |
 | `/api/mcp`, `/api/cron/jobs` and the MCP and cron panels | cells hub `nodecode-mcp`, `nodecode-cron` | The Janet gateway has no HTTP control routes or web UI for them; the slash commands and `(mcp/...)`, `(cron/...)` verbs cover the same ground |
+| The hub's `context` cell | `tools/nodecode-context` | Its whole content is a skill for upstream's working-context editor (`(context :drop/:keep/:note)` over `[seq N]`-numbered tool results); this port evicts whole turns only (`evict`, `recall-entry`), so the skill would name a helper that does not exist |
 
 ## Native code
 

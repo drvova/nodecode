@@ -16,7 +16,9 @@
 # notifications: streamed text and thinking as message and thought chunks,
 # a tool call's start and result as tool_call and tool_call_update, the
 # title as session_info_update, another client's prompt in the same session
-# as a user message.  A session/prompt is a start_turn, answered with its
+# as a user message, and a question the organism puts to whoever watches
+# (the guard's ask, questions.janet) as a session/request_permission whose
+# picked option is the answer.  A session/prompt is a start_turn, answered with its
 # stop reason once the turn's end lands; session/cancel is the turn's
 # cancel_turn.  A control link answers the rest: the session directory
 # (session/list), a session's creation in the client's folder
@@ -96,6 +98,15 @@
 
 (defn- notify [agent method params]
   (write agent @{"jsonrpc" "2.0" "method" method "params" params}))
+
+(defn- request
+  "Send the client the request METHOD with PARAMS, its answer awaited under
+  CONTEXT (answered). => the request's id."
+  [agent method params context]
+  (def id (string "nodecode-" (++ (agent :next-id))))
+  (put-in agent [:asked id] context)
+  (write agent @{"jsonrpc" "2.0" "id" id "method" method "params" params})
+  id)
 
 (defn- send-update [agent session upd]
   (notify agent "session/update" @{"sessionId" (session :id) "update" upd}))
@@ -527,7 +538,69 @@
              {"type" "set_session_subscriptions"
               "subscriptions" [(if (session :cursor)
                                  {"session_id" (session :id) "cursor" (session :cursor)}
-                                 {"session_id" (session :id)})]}))
+                                 {"session_id" (session :id)})]
+              # this client answers the organism's questions
+              "answers" true}))
+
+(def allow-words
+  "Words a question's choice begins with when it lets the thing asked about happen."
+  ["allow" "yes" "approve" "accept" "ok" "run" "continue" "proceed"])
+
+(defn choice-kind
+  "The permission option kind CHOICE, one answer a question offers, reads as."
+  [choice]
+  (def word (string/ascii-lower (string/trim choice)))
+  (def allow (some |(string/has-prefix? $ word) allow-words))
+  (cond (and allow (string/find "always" word)) "allow_always"
+        allow "allow_once"
+        (string/find "always" word) "reject_always"
+        "reject_once"))
+
+(defn- on-questions
+  "The organism's open questions: each new one of SESSION's goes to the
+  client as a session/request_permission; one gone before the client
+  answered is withdrawn."
+  [agent session payload]
+  (def open (filter |(and (dictionary? $) (= (session :id) ($ "session_id")))
+                    (or (payload "questions") [])))
+  (def asked (session :questions))
+  (each q open
+    (def qid (text (q "question_id")))
+    (when (and qid (nil? (asked qid)))
+      (def call @{"toolCallId" qid "title" (or (text (q "title")) "")})
+      (when-let [d (text (q "detail"))]
+        (put call "content" @[@{"type" "content" "content" (text-block d)}]))
+      (put asked qid
+           (request agent "session/request_permission"
+                    @{"sessionId" (session :id)
+                      "toolCall" call
+                      "options" (seq [ch :in (or (q "choices") [])]
+                                  @{"optionId" ch "name" ch "kind" (choice-kind ch)})}
+                    [session qid]))))
+  (each qid (keys asked)
+    (unless (find |(= qid ($ "question_id")) open)
+      (def id (asked qid))
+      (put asked qid nil)
+      (put-in agent [:asked id] nil)
+      (notify agent "$/cancel_request" @{"requestId" id}))))
+
+(defn- answered
+  "The client's answer MESSAGE to a request of ours: a question's choice
+  goes to the organism."
+  [agent message]
+  (def id (message "id"))
+  (def context (get-in agent [:asked id]))
+  (put-in agent [:asked id] nil)
+  (when (indexed? context)
+    (def [session qid] context)
+    (put (session :questions) qid nil)
+    (def outcome (get-in message ["result" "outcome"]))
+    (def choice (and (dictionary? outcome) (= "selected" (outcome "outcome")) (text (outcome "optionId"))))
+    (when (and choice (session :ws))
+      (try (link-send (session :ws) {"type" "answer_question" "session_id" (session :id)
+                                     "question_id" qid "answer" choice
+                                     "command_id" (util/random-id "acp-" 12)})
+        ([_] nil)))))
 
 (defn- on-frame
   "One frame the gateway sent SESSION's link."
@@ -541,6 +614,7 @@
         (on-fact agent session fact)
         (when c (put session :cursor c))))
     "item_delta" (on-delta agent session payload)
+    "organism.questions" (on-questions agent session payload)
     "gateway_turn_command_result" (on-result agent session (or (payload "result") {}))
     # A name is no fact of the stream: the organism says it to every client.
     "session_titled" (when (= (session :id) (payload "session_id"))
@@ -657,7 +731,7 @@
 (defn- new-session-record [id cwd &named replay opening]
   @{:id id :cwd cwd :ws nil :link :attaching :cursor nil :replay (or replay :quiet)
     :opening opening :prompt nil :turns @[] :commands @[] :said "" :thought ""
-    :begun false :pick nil})
+    :begun false :pick nil :questions @{}})
 
 (defn- open-session
   "Register SESSION and attach its link, its replay read as its :replay says."
@@ -864,13 +938,13 @@
 
 (defn- dispatch
   "One message from the client: a request answered, a notification acted
-  on, or an answer to a request of ours (none is asked)."
+  on, or an answer to a request of ours (a question's permission prompt)."
   [agent message]
   (def method (message "method"))
   (def id (message "id"))
   (def params (if (dictionary? (message "params")) (message "params") @{}))
   (cond
-    (nil? method) nil
+    (nil? method) (when id (answered agent message))
     (nil? id) (when (= method "session/cancel")
                 (when-let [session (try (session-of agent params true) ([_] nil))]
                   (cancel agent session)))
@@ -911,7 +985,7 @@
   again."
   [store-path]
   (def [port proc] (client/find-or-start store-path))
-  (def agent @{:port port :proc proc :store-path store-path :sessions @{} :control nil
+  (def agent @{:port port :proc proc :store-path store-path :sessions @{} :control nil :asked @{} :next-id 0
                :outcome nil :done (ev/chan 1) :reattaching false})
   (def lines (stdin/lines))
   (while (nil? (agent :outcome))

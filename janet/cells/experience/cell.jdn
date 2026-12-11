@@ -1,0 +1,6 @@
+{:name "experience"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "Learns from each turn: a fork reflects on it, records sightings with verbatim quotes in the use ledger, keeps memories and skills, and records a recap back as the session's own note."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

@@ -52,6 +52,7 @@
 /effort LEVEL              off minimal low medium high xhigh max
 /state                     the session as the organism sees it
 /cancel                    stop the running turn
+/answer N                  answer the organism's open question with choice N
 /undo                      rewind the last turn, its file changes too
 /redo                      return to the branch the last rewind left
 /tree [N [MOVE]]           the session tree; row N: continue, rewind or files
@@ -101,8 +102,10 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   :session (fn [] id), :set-session (fn [id replay]), :out (fn [& texts]),
   :command (fn [cmd] result) waiting for the answer, :send (fn [cmd] id),
   :show-result (fn [id]) printing that command's answer when it comes,
-  :running (fn [] turn-id), :port, :tree-rows and :gateway-setup (fn
-  [channel]) walking a chat channel's setup.  The line shell and the
+  :running (fn [] turn-id), :port, :tree-rows, :gateway-setup (fn
+  [channel]) walking a chat channel's setup, :questions (fn [] the open
+  questions) and :answer-question (fn [text] => whether TEXT answered the
+  oldest).  The line shell and the
   full-screen TUI both route here.  Answers :quit to leave."
   [ctx line]
   (def out (ctx :out))
@@ -155,6 +158,8 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
           (out (string "row " n ": " (if (row "is_head") "" "continue (from this turn), ")
                        "rewind (to before its message)"
                        (if (row "checkpoint_id") ", files (rewind with the code changes)" "") "\n")))))
+    "answer" (if (or (empty? ((ctx :questions))) (empty? args)) (out "no question is open\n")
+               (unless ((ctx :answer-question) (string/join args " ")) (out "not one of its choices\n")))
     "cancel" (if-let [running ((ctx :running))] (send {"type" "cancel_turn" "turn_id" running}) (out "no turn is running\n"))
     "cells" (let [r ((ctx :command) {"type" "organism_report"})] (out (get-in r ["response" "cells"]) "\n"))
     "add" ((ctx :show-result) (send {"type" "admin" "op" "install" "args" args}))
@@ -172,6 +177,35 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                     (out "/gateway setup [CHANNEL] sets a chat channel up; /channels shows them\n"))
     (let [r ((ctx :command) {"type" "run_command" "name" cmd "args" (string/join args " ")})]
       (out (r "message") "\n"))))
+
+# The organism's questions (questions.janet), as a front end that answers
+# them shows and takes them: the line shell and the TUI share these.
+
+(defn question-choice
+  "The choice of question Q that TEXT names, by its number or its words, or nil."
+  [q text]
+  (def t (string/trim text))
+  (def n (scan-number t))
+  (or (and (int? n) (get (q "choices") (dec n)))
+      (find |(= (string/ascii-lower $) (string/ascii-lower t)) (q "choices"))))
+
+(defn answer-command
+  "The client command that answers question Q with CHOICE."
+  [q choice]
+  {"type" "answer_question" "session_id" (q "session_id")
+   "question_id" (q "question_id") "answer" choice
+   "command_id" (util/random-id "c-" 10)})
+
+(defn question-text
+  "Question Q as plain lines: its title (and session when not SID), its
+  detail, its numbered choices, how to answer and the time left."
+  [q sid]
+  (string "? " (q "title")
+          (if (= (q "session_id") sid) "" (string "  (session " (q "session_id") ")"))
+          (if-let [d (q "detail")] (string "\n" (clip-lines d 12)) "")
+          "\n" (string/join (seq [[i ch] :pairs (q "choices")] (string "  " (inc i) ". " ch)) "\n")
+          "\nanswer with its number or its words, or /answer N; "
+          (max 0 (- (or (q "expires_at") 0) (os/time))) "s left"))
 
 (defn result-text
   "What a command's RESULT says, as the shell prints an awaited answer."
@@ -211,7 +245,9 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
     ((conn :send) {"type" "client_command" "command" (merge {"session_id" sid} cmd {"command_id" id "correlation_id" id})})
     id)
   (defn subscribe []
-    ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}}))
+    ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]
+                                                    # this shell shows the organism's questions and takes their answers
+                                                    "answers" true}}))
   (subscribe)
   (def tgt (provider/target))
   (out (bold "nodecode") " " organism/version (dim (string " · " (paths/home) " · "
@@ -236,6 +272,25 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (var thinking-shown false)
   (var pending-result nil) # command id whose answer we print
   (var gateway-setup-fn nil) # /gateway setup, once the line reader runs
+  (var questions @[])      # the open questions the organism asks, oldest first
+  (def asked @{})          # question ids already shown
+  (defn show-question [q]
+    (out (bold (yellow (string "? " (q "title"))))
+         (if (= (q "session_id") sid) "" (dim (string "  (session " (q "session_id") ")")))
+         "\n")
+    (when-let [d (q "detail")] (out (dim (clip-lines d 12)) "\n"))
+    (out (string/join (seq [[i ch] :pairs (q "choices")] (string "  " (inc i) ". " ch)) "\n")
+         "\n" (dim (string "answer with its number or its words, or /answer N; "
+                            (max 0 (- (or (q "expires_at") 0) (os/time))) "s left\n"))))
+  (defn answer-question
+    "TEXT answers the oldest open question when it is one of its choices, by
+    number or by its words. => whether it did."
+    [text]
+    (when-let [q (first questions)]
+      (when-let [choice (question-choice q text)]
+        ((conn :send) {"type" "client_command" "command" (answer-command q choice)})
+        (out (dim (string "answered: " choice "\n")))
+        true)))
   (defn render-event [frame]
     (def ev (frame "event"))
     (def p (ev "payload"))
@@ -295,6 +350,12 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
           (do (set pending-result nil)
             (out (result-text r) "\n"))
           (and (= "start_turn" (r "command")) (= "queued" (r "status"))) (out (dim "queued behind the running turn\n"))))
+      "organism.questions"
+      (do (set questions (or (p "questions") @[]))
+        (each q questions
+          (unless (asked (q "question_id"))
+            (put asked (q "question_id") true)
+            (show-question q))))
       "organism.notice" (out (yellow (string "notice: " (p "text"))) "\n")
       "session_resync_required" (subscribe)
       "sync_protocol_error" (out (red (string "protocol: " (p "message"))) "\n")
@@ -313,7 +374,9 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       :running (fn [] running)
       :port port
       :tree-rows @[]
-      :gateway-setup (fn [channel] (gateway-setup-fn channel))})
+      :gateway-setup (fn [channel] (gateway-setup-fn channel))
+      :questions (fn [] questions)
+      :answer-question answer-question})
   (defn slash [line] (slash-command ctx line))
   (def lines (stdin/lines (when (os/isatty stdin) "› ")))
   (defn gateway-setup [channel]
@@ -340,6 +403,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
           (render f)))
       (= v :eof) (set going false)
       (util/blank? v) nil
+      (and (not (empty? questions)) (answer-question v)) nil
       (string/has-prefix? "/" v) (when (= :quit (slash v)) (set going false))
       running (send {"type" "steer_turn" "request" {"prompt" v "expected_turn_id" running}})
       (send {"type" "start_turn" "request" {"prompt" v}})))

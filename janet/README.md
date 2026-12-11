@@ -107,7 +107,10 @@ A cell is a folder holding `cell.jdn` (its manifest: name, version,
 commands, providers and hooks, and are loaded and unloaded live:
 
 ```sh
-nodecode add ./my-cell      # or a git URL, or a bundled name: guard, cron, mcp, web, link
+nodecode add ./my-cell      # or a git URL, or a bundled name: guard, cron, mcp,
+                            # web, link, channel-kit, channel-telegram,
+                            # channel-slack, board, goal, qa, team,
+                            # experience, prs, template
 nodecode cells
 nodecode remove my-cell
 ```
