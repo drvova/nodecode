@@ -146,13 +146,13 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
       (case (e "type")
         "turn.input_committed" (do (close-open-calls) (push "user" (or (p "content") [])))
         "turn.assistant_message_completed"
-        (let [m (p "message")]
+        (let [blocks (or (p "blocks") [])]
           (close-open-calls)
-          (array/push msgs @{"role" "assistant" "content" (array ;(or (m "content") []))})
-          (each b (m "content") (when (= "tool_call" (b "type")) (put open-calls (b "id") (b "name")))))
+          (array/push msgs @{"role" "assistant" "content" (array ;blocks)})
+          (each b blocks (when (= "tool_call" (b "type")) (put open-calls (b "id") (b "name")))))
         "turn.tool_result"
-        (do (put open-calls (p "id") nil)
-          (push "tool" [@{"type" "tool_result" "id" (p "id") "name" (p "name") "text" (p "text") "is_error" (p "is_error")}]))
+        (do (put open-calls (p "call-id") nil)
+          (push "tool" [@{"type" "tool_result" "id" (p "call-id") "name" (p "tool-name") "text" (p "result") "is_error" (p "failed")}]))
         nil)))
   (close-open-calls)
   msgs)
@@ -189,10 +189,10 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (def p (e "payload"))
   (case (e "type")
     "turn.input_committed" (string/join (seq [b :in (p "content") :when (b "text")] (b "text")) "\n")
-    "turn.assistant_message_completed" (string/join (seq [b :in (get-in p ["message" "content"])]
+    "turn.assistant_message_completed" (string/join (seq [b :in (or (p "blocks") [])]
                                                       (case (b "type")
                                                         "text" (b "text")
                                                         "tool_call" (string "[eval]\n" (get-in b ["input" "form"] (json/encode (b "input"))))
                                                         "")) "\n")
-    "turn.tool_result" (p "text")
+    "turn.tool_result" (p "result")
     (json/encode e 2)))

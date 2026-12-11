@@ -36,7 +36,8 @@
           (when (= tid (get-in f ["payload" "frame" "turn_id"]))
             (case (ev "type")
               "turn.assistant_message_completed"
-              (let [t (string/join (seq [b :in (get-in ev ["payload" "message" "content"]) :when (= "text" (b "type"))] (b "text")) "")]
+              (let [c (get-in ev ["payload" "message" "content"])
+                    t (if (string? c) c "")]
                 (unless (util/blank? t) (set answer t)))
               "turn.completed" (set done [answer false])
               "turn.failed" (set done [(string "the turn failed: " (get-in ev ["payload" "error"])) true])

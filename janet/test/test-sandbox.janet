@@ -50,11 +50,11 @@
 (deftest "the worker's environment is scrubbed"
   (def [t e] (iso "(os/getenv \"NODECODE_TEST_SECRET\")" "none"))
   (check (not e) t)
-  (check (string/find "=> nil" t) "no secret crosses into the worker"))
+  (check (string/has-prefix? "nil" t) "no secret crosses into the worker"))
 
 (deftest "the worker holds no organism state"
   (def [t e] (iso "(dyn :nc/ctx)" "none"))
-  (check (string/find "=> nil" t))
+  (check (string/has-prefix? "nil" t) t)
   (def [t2 e2] (iso "(sh \"true\")" "none"))
   (check e2 "organism helpers do not exist there"))
 
@@ -72,7 +72,7 @@
 
 (deftest "strings carry text into the worker"
   (def [t e] (iso "(length ($ \"s\"))" "pure" :strings {"s" "a\"b\nc"}))
-  (check (string/find "=> 5" t) t))
+  (check (string/has-prefix? "5\n" t) t))
 
 (deftest "an unknown policy is refused"
   (check (string/find "no sandbox policy" (try (iso "1" "lax") ([e] e)))))

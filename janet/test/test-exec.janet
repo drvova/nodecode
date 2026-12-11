@@ -13,8 +13,12 @@
   (check (= "side\n=> nil\n=> 3\n=> \"ab\"" t))
   (def [t2 e2] (ev "(+ 1 1)\n(error \"boom\")\n(+ 2 2)"))
   (check e2)
-  (check (string/find "ERROR in form 2 of 3: boom" t2) "the failing form is named; earlier forms stand")
-  (check (string/find "=> 2" t2)))
+  (check (string/find "ERROR in form 2 of 3 (form 1 evaluated and stands: 2; form 3 not evaluated): boom" t2) "the failing form is named; earlier forms stand")
+  (check (string/find "=> 2" t2))
+  (def [t3 e3] (ev "(+ 1 2)"))
+  (check (and (not e3) (= "3" t3)) "one form answers with its bare value")
+  (def [t4 e4] (ev "(error \"x\")"))
+  (check (and e4 (string/has-prefix? "ERROR in form 1 of 1: x" t4)) t4))
 
 (deftest "sh merges output and reports the exit"
   (def [t] (ev "(sh \"echo out; echo err >&2; exit 3\")"))

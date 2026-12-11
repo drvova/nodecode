@@ -45,11 +45,11 @@
     (check (= "turn.completed" (end "type")) (string dialect " completes"))
     (check (= (string "done via " dialect) (turn/final-text sid tid)))
     (def tr (events-of sid "turn.tool_result"))
-    (check (= "=> 42" (get-in (first tr) ["payload" "text"])) "the tool ran")
+    (check (= "42" (get-in (first tr) ["payload" "result"])) "the tool ran")
     (check (= 2 (length (m :requests))))
-    (check (string/find "=> 42" ((last (m :requests)) :body)) "the result went back to the model")
+    (check (string/find "42" ((last (m :requests)) :body)) "the result went back to the model")
     (def usage (events-of sid "turn.usage"))
-    (check (= 100 (get-in (first usage) ["payload" "usage" "input_tokens"])) "usage is read")))
+    (check (= 100 (get-in (first usage) ["payload" "input-tokens"])) "usage is read")))
 
 (deftest "streaming deltas arrive before the message completes"
   (use-dialect "anthropic")
@@ -115,7 +115,7 @@
   (def [sid tid end] (run-prompt "shout"))
   (turn/unregister-tool "shout")
   (check (string/find `"shout"` ((first (m :requests)) :body)) "offered in the request")
-  (check (= "HEY" (get-in (first (events-of sid "turn.tool_result")) ["payload" "text"]))))
+  (check (= "HEY" (get-in (first (events-of sid "turn.tool_result")) ["payload" "result"]))))
 
 (deftest "cancel ends a streaming turn"
   (use-dialect "anthropic")

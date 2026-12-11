@@ -91,12 +91,12 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
         "turn.started" (do (set running (frame "turn_id")) (set thinking-shown false))
         "turn.tool_call_started"
         (do (when in-text (out "\n") (set in-text false))
-          (out (cyan (string "⟡ " (p "name"))) "\n"
-               (dim (clip-lines (or (get-in p ["input" "form"]) (json/encode (p "input"))) 12)) "\n"))
+          (out (cyan (string "⟡ " (p "tool-name"))) "\n"
+               (dim (clip-lines (or (get-in p ["input" "form"]) (p "arguments")) 12)) "\n"))
         "turn.tool_result"
-        (out (let [s (clip-lines (p "text") 16)
+        (out (let [s (clip-lines (p "result") 16)
                    s (string/join (map |(string "│ " $) (util/lines s)) "\n")]
-               (if (p "is_error") (red s) s)) "\n")
+               (if (p "failed") (red s) s)) "\n")
         "turn.assistant_message_completed" (when in-text (out "\n") (set in-text false))
         "turn.provider_retry" (out (yellow (string "retrying in " (p "seconds") "s: " (p "reason"))) "\n")
         "turn.provider_fallback" (out (yellow (string "falling back to " (p "provider") "/" (p "model"))) "\n")
@@ -119,10 +119,10 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
         (set replaying false))
       "session_stream_event" (render-event (p "frame"))
       "item_delta"
-      (let [it (p "item")]
-        (case (it "kind")
-          "text" (do (set in-text true) (out (it "text")))
-          "thinking" (unless thinking-shown (set thinking-shown true) (out (dim "thinking…\n")))
+      (let [d (p "delta")]
+        (case (d "type")
+          "text" (do (set in-text true) (out (d "text")))
+          "reasoning" (unless thinking-shown (set thinking-shown true) (out (dim "thinking…\n")))
           nil))
       "gateway_turn_command_result"
       (let [r (p "result")]

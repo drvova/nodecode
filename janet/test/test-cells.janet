@@ -115,15 +115,15 @@
 
 (deftest "evaluated definitions are kept, sealed and rolled back"
   (ev "(defn triple [x] (* 3 x))")
-  (check (= "=> 21" (ev "(triple 7)")))
+  (check (= "21" (ev "(triple 7)")))
   (def g1 (generations/seal! "test one"))
   (ev "(defn triple [x] (* 30 x))")
   (ev "(defn quad [x] (* 4 x))")
-  (check (= "=> 210" (ev "(triple 7)")))
+  (check (= "210" (ev "(triple 7)")))
   (def g2 (generations/seal! "test two"))
   (check (> (g2 "n") (g1 "n")) "a new generation")
   (def r (boot/rollback! (g1 "n")))
-  (check (= "=> 21" (ev "(triple 7)")) "triple is back to its old body, live")
+  (check (= "21" (ev "(triple 7)")) "triple is back to its old body, live")
   (check (string/find "quad" (ev "(quad 1)")) "quad is gone")
   (check (= :loaded (status "greeter")) "cells come back after the reload"))
 
@@ -140,7 +140,7 @@
 (deftest "a fresh process boots the same home and finds the evolved state"
   (ev "(defn persisted [x] (string \"kept \" x))")
   (check (string/find "triple" (ev "(define-hook triple \"plus-one\" [next x] (inc (next x)))")))
-  (check (= "=> 22" (ev "(triple 7)")) "the hook is live")
+  (check (= "22" (ev "(triple 7)")) "the hook is live")
   (store/close (organism/store))
   (sys/unlock lock)
   (def script (string `(os/setenv "NODECODE_HOME" "` home `")
@@ -154,8 +154,8 @@
 (os/exit 0)`))
   (def r (util/run ["janet" "-e" script]))
   (check (zero? (r :code)) (string "child: " (r :err)))
-  (check (string/find "=> \"kept 1\"" (r :out)) "the definition survived the restart")
-  (check (string/find "=> 22" (r :out)) "the hook survived the restart")
+  (check (string/find "\"kept 1\"\n" (r :out)) "the definition survived the restart")
+  (check (string/find "\n22\n" (r :out)) "the hook survived the restart")
   (check (string/find "loaded" (r :out)) "the cell loaded on boot"))
 
 (finish)

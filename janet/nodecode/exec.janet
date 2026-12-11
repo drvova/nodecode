@@ -142,17 +142,39 @@
     (buffer/push out (util/truncate (string printed) 16000))
     (unless (string/has-suffix? "\n" (string printed)) (buffer/push out "\n")))
   (def vals (ev :values))
-  (eachp [i v] vals
-    (buffer/push out "=> " (show v (= i (dec (length vals)))) "\n"))
+  # Upstream's shape: one form that succeeds gives its bare value; otherwise
+  # each evaluated form gives a "=> value" line.
+  (if (and (= 1 (ev :form-count)) (= 1 (length vals)) (not (ev :error)))
+    (buffer/push out (show (vals 0) true) "\n")
+    (eachp [i v] vals
+      (buffer/push out "=> " (show v (= i (dec (length vals)))) "\n")))
   (when-let [err (ev :error)] (buffer/push out err "\n"))
   (util/truncate (string/trimr (string out)) (limits :result-chars)))
 
 # ---------------------------------------------------------------- running
 
+(defn- form-standing
+  "Upstream's note on the other forms of a failed eval: which stand, which did not run."
+  [ev i n]
+  (def parts @[])
+  (def vals (ev :values))
+  (when (pos? i)
+    (array/push parts
+      (if (= i 1)
+        (string "form 1 evaluated and stands: " (show (vals 0)))
+        (string "forms 1-" i " evaluated and stand"))))
+  (when (< (inc i) n)
+    (array/push parts
+      (if (= (+ i 2) n)
+        (string "form " n " not evaluated")
+        (string "forms " (+ i 2) "-" n " not evaluated"))))
+  (if (empty? parts) "" (string " (" (string/join parts "; ") ")")))
+
 (defn- run-forms
   "The body of an eval fiber: each form in turn, stopping at the first error."
   [ev forms]
   (def n (length forms))
+  (put ev :form-count n)
   (var i 0)
   (def c (ev :ctx))
   (while (< i n)
@@ -166,7 +188,7 @@
       (do
         (put ev :error (if (= v registry/cancel-signal)
                          (string "INTERRUPTED in form " (inc i) " of " n)
-                         (string "ERROR in form " (inc i) " of " n ": " v)))
+                         (string "ERROR in form " (inc i) " of " n (form-standing ev i n) ": " v)))
         (when (and fib (not= v registry/cancel-signal))
           (def frames (try (debug/stack fib) ([_] [])))
           (def where (take 4 (seq [fr :in frames

@@ -106,8 +106,47 @@
 (defn- append [sid type payload &opt turn-id command-id]
   (store/append (organism/store) sid type payload :turn-id turn-id :command-id command-id))
 
-(defn- live [sid turn-id item]
-  (organism/publish @{"type" "item_delta" "session_id" sid "turn_id" turn-id "item" item} sid))
+(defn- delta-publisher
+  "A provider's deltas as the gateway's item_delta frames: text, reasoning,
+  and tool calls whose arguments accumulate as they stream."
+  [sid turn-id]
+  (def calls @{})
+  (fn [d]
+    (def i (d "index"))
+    (def delta
+      (case (d "kind")
+        "text" @{"type" "text" "text" (d "text")}
+        "thinking" @{"type" "reasoning" "text" (d "text")}
+        "tool_call" (do (put calls i @{"name" (d "name") "arguments" @""})
+                      @{"type" "tool_call" "index" i "name" (d "name") "arguments" ""})
+        "tool_input" (when-let [c (calls i)]
+                       (buffer/push (c "arguments") (or (d "text") ""))
+                       @{"type" "tool_call" "index" i "name" (c "name") "arguments" (string (c "arguments"))})
+        nil))
+    (when delta
+      (organism/publish @{"type" "item_delta" "session_id" sid "turn_id" turn-id "delta" delta} sid))))
+
+(defn- assistant-wire
+  "BLOCKS (the turn's content blocks) as the protocol's assistant message:
+  {role content tool_calls}, content a string or null."
+  [blocks]
+  (def text (string/join (seq [b :in blocks :when (= "text" (b "type"))] (b "text")) ""))
+  (def calls (seq [b :in blocks :when (= "tool_call" (b "type"))]
+               @{"id" (b "id") "type" "function"
+                 "function" @{"name" (b "name") "arguments" (json/encode (or (b "input") @{}))}}))
+  (def m @{"role" "assistant" "content" (if (util/blank? text) :null text)})
+  (unless (empty? calls) (put m "tool_calls" calls))
+  m)
+
+(var- prompt-sequence 0)
+
+(defn- committed
+  "turn.input_committed's payload: the protocol's fields, and the content
+  blocks the context is rebuilt from."
+  [turn text content disposition &opt extra]
+  (merge @{"role" "user" "message" text "prompt-id" (or (turn :command-id) (turn :id))
+           "sequence" (++ prompt-sequence) "disposition" disposition "content" content}
+         (or extra {})))
 
 (defn- run-tool
   "Run one tool call. Returns [text is-error]."
@@ -163,17 +202,20 @@
   (def s (session sid))
   (def t (session-target sid (turn :target)))
   (def first-turn (empty? (context/turn-order (store/session-events st sid))))
-  (append sid "turn.started" @{"prompt" (text-of (turn :content)) "kind" (or (turn :kind) "prompt")
-                               "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
-          tid (turn :command-id))
-  (when (and first-turn (not (s "title")))
-    (def title (util/first-line (text-of (turn :content))))
-    (unless (util/blank? title)
-      (append sid "session.titled" @{"title" (string/slice title 0 (min 80 (length title)))})))
   (def pre (if (and first-turn (not (guest? s))) (context/preamble (s "cwd")) ""))
   (def content (if (util/blank? pre) (turn :content)
                  @[@{"type" "text" "text" pre} ;(turn :content)]))
-  (append sid "turn.input_committed" @{"content" content} tid)
+  (def input (text-of (turn :content)))
+  (append sid "turn.input_committed" (committed turn input content "started") tid (turn :command-id))
+  (append sid "turn.started" @{"input" input "kind" (or (turn :kind) "prompt")
+                               "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
+          tid (turn :command-id))
+  (when (and first-turn (not (s "title")))
+    (def title (util/first-line input))
+    (unless (util/blank? title)
+      (def short (string/slice title 0 (min 80 (length title))))
+      (append sid "session.titled" @{"title" short})
+      (organism/publish @{"type" "session_titled" "session_id" sid "title" short} nil)))
   (when (t "unconfigured")
     (error (string "no model is configured: set \"provider\" and \"model\" in " (config/get-in ["_path"] "config.jsonc")
                    ", or name them on the command")))
@@ -189,9 +231,13 @@
     (while (not (empty? steer))
       (def m (first steer))
       (array/remove steer 0)
-      (append sid "turn.input_committed" @{"content" (m :content) "steer" true "kind" (m :kind)} tid (m :command-id)))
+      (append sid "turn.input_committed"
+              (committed (merge turn {:command-id (m :command-id)}) (text-of (m :content)) (m :content) "steered" {"kind" (m :kind)})
+              tid (m :command-id)))
     (unless (empty? (turn :attachments))
-      (append sid "turn.input_committed" @{"content" (array/concat @[@{"type" "text" "text" "[attached by look]"}] (turn :attachments)) "attachment" true} tid)
+      (append sid "turn.input_committed"
+              (committed turn "[attached by look]" (array/concat @[@{"type" "text" "text" "[attached by look]"}] (turn :attachments))
+                         "attached" {"attachment" true}) tid)
       (array/clear (turn :attachments)))
     # Keep the context inside the window: whole turns leave, oldest first.
     (def budget (math/floor (* 0.8 (context/window))))
@@ -203,37 +249,53 @@
     (def system (context/compose-system s))
     (def result
       (provider/complete t system msgs (tool-specs s)
-                         (fn [d] (live sid tid d))
+                         (delta-publisher sid tid)
                          :on-event (fn [e]
                                      (case (e :kind)
                                        :retry (append sid "turn.provider_retry" @{"attempt" (e :attempt) "seconds" (e :seconds) "reason" (e :reason)} tid)
                                        :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid)))))
-    (def message @{"role" "assistant" "content" (result "content")})
-    (append sid "turn.assistant_message_completed"
-            @{"message" message "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")} tid)
-    (append sid "turn.usage" @{"usage" (result "usage") "provider" (result "provider") "model" (result "model")} tid)
-    (round-usage totals (result "usage"))
     (def calls (filter |(= "tool_call" ($ "type")) (result "content")))
+    (append sid "turn.assistant_message_completed"
+            @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
+              "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")} tid)
+    (def u (or (result "usage") {}))
+    (append sid "turn.usage"
+            @{"input-tokens" (or (u "input_tokens") 0) "output-tokens" (or (u "output_tokens") 0)
+              "cached-input-tokens" (or (u "cache_read") 0)
+              "total-tokens" (+ (or (u "input_tokens") 0) (or (u "output_tokens") 0))
+              "cost_known" false "cost_usd" 0 "finish-reason" (if (empty? calls) "stop" "tool_calls")
+              "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
+              "voided" false "estimated" false "usage" u} tid)
+    (round-usage totals u)
     (if (empty? calls)
       (if (empty? (turn :steer)) (set done true))
       (do
         (each c calls
-          (append sid "turn.tool_call_started" @{"id" (c "id") "name" (c "name") "input" (c "input")} tid))
+          (append sid "turn.tool_call_started"
+                  @{"call-id" (c "id") "tool-name" (c "name") "arguments" (json/encode (or (c "input") @{})) "input" (c "input")} tid))
         (def results
           (tasks/gather-bounded parallel
-            (map (fn [c] (fn [] (run-tool sid turn c (turn :evals)))) calls)))
+            (map (fn [c] (fn []
+                           (def t0 (util/now-ms))
+                           (def [text err] (run-tool sid turn c (turn :evals)))
+                           [text err (- (util/now-ms) t0)]))
+                 calls)))
         (eachp [i c] calls
           (def r (results i))
-          (def [text err] (if (and (dictionary? r) (r :error))
-                            (if (= (r :error) registry/cancel-signal) (error registry/cancel-signal)
-                              [(string "ERROR: " (r :error)) true])
-                            r))
-          (append sid "turn.tool_result" @{"id" (c "id") "name" (c "name") "text" text "is_error" err} tid))
+          (def [text err ms] (if (and (dictionary? r) (r :error))
+                               (if (= (r :error) registry/cancel-signal) (error registry/cancel-signal)
+                                 [(string "ERROR: " (r :error)) true 0])
+                               r))
+          (append sid "turn.tool_result" @{"call-id" (c "id") "tool-name" (c "name") "result" text
+                                           "duration-ms" ms "failed" (truthy? err)} tid))
         (when (>= rounds max-rounds)
-          (append sid "turn.input_committed"
-                  @{"content" [@{"type" "text" "text" (string "[the turn reached " max-rounds " rounds; answer now without calling a tool]")}] "kind" "limit"} tid)
+          (let [note (string "[the turn reached " max-rounds " rounds; answer now without calling a tool]")]
+            (append sid "turn.input_committed"
+                    (committed turn note [@{"type" "text" "text" note}] "limit" {"kind" "limit"}) tid))
           (when (> rounds (inc max-rounds)) (set done true))))))
-  (append sid "turn.completed" @{"rounds" rounds "usage" totals} tid)
+  (append sid "turn.completed" @{"turn-number" (length (context/turn-order (store/session-events st sid)))
+                                 "message-count" (length (context/messages st sid))
+                                 "rounds" rounds "usage" totals} tid)
   totals)
 
 (var- pump nil)
@@ -343,7 +405,7 @@
   (var out "")
   (each e (store/session-events (organism/store) sid)
     (when (and (= turn-id (e "turn_id")) (= "turn.assistant_message_completed" (e "type")))
-      (def t (string/join (seq [b :in (get-in e ["payload" "message" "content"]) :when (= "text" (b "type"))] (b "text")) ""))
+      (def t (string/join (seq [b :in (get-in e ["payload" "blocks"]) :when (= "text" (b "type"))] (b "text")) ""))
       (unless (util/blank? t) (set out t))))
   out)
 

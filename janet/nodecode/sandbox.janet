@@ -68,9 +68,17 @@
         (def [ok v] (try [true (let [c (compile f e)] (if (function? c) (c) (error (c :error))))]
                       ([x] [false x])))
         (if ok (array/push values (string/format "%q" v))
-          (set err (string "ERROR in form " (inc i) " of " (length forms) ": " v)))
+          (let [n (length forms)
+                parts (filter truthy?
+                              [(cond (= i 1) (string "form 1 evaluated and stands: " (values 0))
+                                     (> i 1) (string "forms 1-" i " evaluated and stand"))
+                               (cond (= (+ i 2) n) (string "form " n " not evaluated")
+                                     (< (+ i 2) n) (string "forms " (+ i 2) "-" n " not evaluated"))])]
+            (set err (string "ERROR in form " (inc i) " of " n
+                             (if (empty? parts) "" (string " (" (string/join parts "; ") ")"))
+                             ": " v))))
         (++ i)))
-    (print (json/encode {"output" (string out) "values" values "error" err}))
+    (print (json/encode {"output" (string out) "values" values "error" err "forms" (length forms)}))
     (flush)))
 
 # ----------------------------------------------------------- the parent
@@ -110,7 +118,9 @@
       (if (nil? r)
         [(string "isolated eval failed (exit " v "): " (util/truncate (string errb out) 2000)) true]
         (let [text (string (r "output")
-                           (string/join (map |(string "=> " $) (r "values")) "\n")
+                           (if (and (= 1 (r "forms")) (= 1 (length (r "values"))) (not (r "error")))
+                             (first (r "values"))
+                             (string/join (map |(string "=> " $) (r "values")) "\n"))
                            (if (r "error") (string "\n" (r "error")) "")
                            "\n[isolated: policy " policy "; nothing here is kept or touches the organism]")]
           [(string/trim text) (truthy? (r "error"))])))))
