@@ -273,9 +273,15 @@
       (def r (take-within ch seconds))
       (if (= r :timeout) :running r))))
 
-(defn interrupt [id &named force]
+(defn interrupt
+  "Stop the running eval ID (the soft abort).  BY says who stopped it --
+  :model (eval-interrupt, the default), :operator (a surface's gesture),
+  :turn (its turn was cancelled, REASON why) -- and is kept, with where its
+  output stood, for the exit fact's stop document.  True when it was running."
+  [id &named force by reason]
   (def ev (get-in state [:evals id]))
   (when (and ev (= :running (ev :status)) (ev :fiber))
+    (put ev :stopped @{:by (or by :model) :reason reason :at (util/now-ms) :end (length (ev :output))})
     (put ev :status :interrupted)
     (ev/cancel (ev :fiber) registry/cancel-signal)
     true))
@@ -303,7 +309,8 @@
 
 (defn list-evals []
   (seq [ev :in (sort-by |($ :id) (values (state :evals)))]
-    {:id (ev :id) :status (ev :status) :session (ev :session)
+    {:id (ev :id) :status (ev :status) :session (ev :session) :backgrounded (truthy? (ev :background))
+     :tool-call-id (ev :tool-call-id)
      :seconds (/ (- (or (ev :finished) (util/now-ms)) (ev :started)) 1000)
      :form (util/first-line (ev :text))}))
 

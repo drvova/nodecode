@@ -19,6 +19,7 @@
 (import ./provider)
 (import ./context)
 (import ./exec)
+(import ./execs)
 (import ./evolve)
 (import ./tasks)
 (import ./organism)
@@ -178,9 +179,15 @@
     (let [
           [text err ev] (exec/run input :session-id sid :cwd (s "cwd")
                                   :no-keep (turn :no-keep)
-                                  :on-exit (fn [ev] (wake-hook sid (string "[eval " (ev :id) " exited: " (ev :status) "]\n" (ev :result))))
+                                  :on-exit (fn [ev]
+                                             # The durable exit fact first, then the wake that tells the model.
+                                             (execs/record-exit ev)
+                                             (wake-hook sid (string "[eval " (ev :id) " exited: " (ev :status) "]\n" (ev :result))))
                                   :on-held-failure (fn [n e] (wake-hook sid (string "[held definition " n " failed its first run and was restored: " e "]"))))]
       (when ev
+        # Its exit fact and its frames name the call and turn it ran for.
+        (put ev :tool-call-id (call "id"))
+        (put ev :turn-id (turn :id))
         (array/push turn-evals (ev :id))
         (each a (get-in ev [:ctx :attachments] []) (array/push (turn :attachments) a)))
       [text err])
@@ -524,6 +531,9 @@
                          "duration-ms" ms "failed" (truthy? err)})
           # A changed tree rides the round's last result as its workspace_diff.
           (when (and diff (= i (dec (length calls)))) (put payload "metadata" @{"workspace_diff" diff}))
+          # A call that went on in the background says so: its exit fact closes it.
+          (when-let [bg (execs/backgrounded (c "id"))]
+            (put payload "metadata" (merge (or (payload "metadata") @{}) @{"background_shell" (execs/running-document bg)})))
           (def ev (append sid "turn.tool_result" payload tid))
           (when (and bracket (not (util/blank? (c "id"))))
             (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "tool_result"
@@ -588,7 +598,7 @@
                         :on-exit (fn [task]
                                    (case (task :status)
                                      :done (finish-turn sid turn :done nil)
-                                     :cancelled (do (each id (turn :evals) (exec/interrupt id))
+                                     :cancelled (do (each id (turn :evals) (exec/interrupt id :by :turn :reason (turn :cancel-reason)))
                                                   (finish-turn sid turn :cancelled nil))
                                      :failed (finish-turn sid turn :failed (task :error)))))))))
 

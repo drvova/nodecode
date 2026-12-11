@@ -218,9 +218,14 @@
       (put view :verb (or ((tool-face (row :tool-name) (row :tool-args) true) :title) (row :tool-name))))
     "turn.tool_result"
     (when-let [row (get-in view [:tools (p "call-id")])]
-      (put row :status (if (p "failed") "error" "completed"))
-      (put row :error (truthy? (p "failed")))
-      (put row :text (string (or (p "result") "")))
+      # A backgrounded eval's exit fact keeps the call's answer and says how it ended.
+      (def shell (get-in p ["metadata" "background_shell"]))
+      (def exited (= "exited" (get shell "status")))
+      (put row :status (cond (and exited (shell "stopped")) "stopped"
+                             (and exited (= 1 (shell "exit_code"))) "error"
+                             (p "failed") "error" "completed"))
+      (put row :error (truthy? (or (p "failed") (and exited (= 1 (shell "exit_code"))))))
+      (unless exited (put row :text (string (or (p "result") ""))))
       (when (p "metadata") (put row :metadata (p "metadata")))
       (touch! row))
     "turn.usage"

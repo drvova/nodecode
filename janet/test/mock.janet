@@ -30,7 +30,7 @@
   "The [event-name data] pairs that stream REPLY in DIALECT."
   [dialect reply]
   (def text (reply :text))
-  (def calls (map (fn [c] {:id (util/random-id "toolu_" 10) :name (c :name) :input (json/encode (c :input))})
+  (def calls (map (fn [c] {:id (or (c :id) (util/random-id "toolu_" 10)) :name (c :name) :input (json/encode (c :input))})
                   (or (reply :tools) [])))
   (def usage-in (or (reply :input-tokens) 100))
   (def usage-out (or (reply :output-tokens) 20))

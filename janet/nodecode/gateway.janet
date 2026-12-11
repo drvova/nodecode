@@ -34,6 +34,7 @@
 (import ./turn)
 (import ./tasks)
 (import ./exec)
+(import ./execs)
 (import ./cells)
 (import ./provider)
 (import ./mailbox)
@@ -222,7 +223,10 @@
         (do
           (put-in client [:subs sid] true)
           (unless (and (dictionary? s) (s "live_only"))
-            (replay! client sid (when (dictionary? s) (s "cursor"))))))
+            (replay! client sid (when (dictionary? s) (s "cursor")))
+            # The band is live-only: replay never seeds it, so the evals
+            # still running come as one snapshot frame each.
+            (each payload (execs/session-snapshots sid) (send! client payload sid)))))
       (send! client @{"type" "sync_protocol_error" "message" (string "no session " sid)})))
   # What was already running before this client attached.
   (send! client (activity-payload)))
@@ -332,9 +336,18 @@
     (let [r (turn/withdraw (cmd "session_id") (cmd "prompt_id"))]
       (result! client cmd (r :status) :code (r :code) :message (or (r :message) "withdrawn")))
     (= kind "interrupt_exec")
-    (if (exec/interrupt (cmd "exec_id"))
-      (result! client cmd "accepted" :message "interrupted")
-      (result! client cmd "rejected" :code "no_exec" :message (string "no running eval " (cmd "exec_id"))))
+    # The pending-exec view's gesture: the operator stops a background eval
+    # from the surface they watch; the exit fact and the wake follow the
+    # ordinary path.
+    (let [sid (cmd "session_id") id (cmd "exec_id")
+          ev (when (int? id) (get-in exec/state [:evals id]))]
+      (cond
+        (not (and sid (int? id))) (result! client cmd "rejected" :code "invalid_request" :message "session_id and exec_id are required")
+        (nil? ev) (result! client cmd "rejected" :code "unknown_exec" :message "no background exec with that id")
+        (not= sid (ev :session)) (result! client cmd "rejected" :code "exec_session_mismatch" :message "that exec belongs to another session")
+        (not= :running (ev :status)) (result! client cmd "rejected" :code "exec_exited" :message "that exec already exited")
+        (do (exec/interrupt id :by :operator)
+          (result! client cmd "accepted" :message "interrupt requested"))))
     (= kind "navigate_checkpoint")
     (let [sid (cmd "session_id")]
       (cond
@@ -788,6 +801,7 @@
   (put questions/state :answering answering-count)
   (put questions/state :publish publish-board)
   (organism/on-live on-live)
+  (execs/start-watcher)
   (tasks/spawn "gateway accept" (fn [] (net/accept-loop server (fn [s] (try (serve-client s) ([e] (tasks/log "client: " e)))))))
   p)
 

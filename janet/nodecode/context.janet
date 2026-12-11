@@ -150,8 +150,11 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
         "turn.input_committed" (array/push out @["user" (or (p "content") []) id t])
         "turn.assistant_message_completed" (array/push out @["assistant" (or (p "blocks") []) id t])
         "turn.tool_result"
-        (array/push out @["tool" [@{"type" "tool_result" "id" (p "call-id") "name" (p "tool-name")
-                                    "text" (string (p "result") "\n" (seq-line (e "seq"))) "is_error" (p "failed")}] id t])
+        # A backgrounded eval's exit fact is the transcript's, not the
+        # model's: its call was answered at the handoff, and the wake tells it.
+        (unless (= "exited" (get-in p ["metadata" "background_shell" "status"]))
+          (array/push out @["tool" [@{"type" "tool_result" "id" (p "call-id") "name" (p "tool-name")
+                                      "text" (string (p "result") "\n" (seq-line (e "seq"))) "is_error" (p "failed")}] id t]))
         nil)))
   [out all-events])
 

@@ -359,11 +359,18 @@
                (newest |(and (nil? ($ :tool-call-id)) (= (or name "") ($ :tool-name))))
                (tail-row state {:kind :tool-call :role "assistant" :turn-id turn-id :tool-name (or name "")})))
   (put row :tool-call-id (or (row :tool-call-id) call-id))
-  (put row :text (if (bytes? result) (string result) (if (nil? result) "" (json/encode result))))
-  (put row :text-rev (inc (row :text-rev)))
+  # A backgrounded eval's exit fact (background_shell exited, result "")
+  # keeps the call's answer on the row and says how the eval ended.
+  (def shell (and (dictionary? metadata) (metadata "background_shell")))
+  (def exited (and (dictionary? shell) (= "exited" (shell "status"))))
+  (unless exited
+    (put row :text (if (bytes? result) (string result) (if (nil? result) "" (json/encode result))))
+    (put row :text-rev (inc (row :text-rev))))
+  (def error-p (or error-p (and exited (= 1 (shell "exit_code")))))
   (put row :tool-status (cond (and (dictionary? metadata) (dictionary? (metadata "stopped"))) "stopped"
+                              (and exited (dictionary? (shell "stopped"))) "stopped"
                               error-p "error"
-                              (= "running" (get-in metadata ["background_shell" "status"])) "background"
+                              (= "running" (get shell "status")) "background"
                               "complete"))
   (put row :error-p (and error-p true))
   (put row :metadata (and (dictionary? metadata) metadata))

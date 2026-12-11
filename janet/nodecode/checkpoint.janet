@@ -330,6 +330,34 @@
           (when tree [shadow tree])))
       ([_] nil))))
 
+(defn close-detached-window
+  "Close a detached tool call's workspace window (upstream's
+  close-detached-workspace-window): a call that went on in the background
+  past its yield keeps writing after its tool_result bracket closed, so its
+  exit is the window's true end.  Recaptures SID's workspace and derives the
+  diff from the call's ORIGINAL baseline (the pre tree its yield capture
+  stamped), one document over everything the call wrote.  Returns
+  [document tree-sha yield-tree-sha], all nil when captures are off, the
+  call has no capture fact, nothing changed since the yield capture, or the
+  derivation degrades.  Never raises; writes no fact -- the caller owns
+  them."
+  [st sid tool-call-id]
+  (or (try
+        (when (snapshot/enabled?)
+          (def capture (last (filter |(= tool-call-id ($ :tool-call-id)) (workspace-captures st sid))))
+          (def yield-tree (and capture (capture :tree-sha)))
+          (def cwd (get (store/session st sid) "cwd"))
+          (when (and yield-tree cwd)
+            (def [shadow _] (snapshot/ensure-store cwd sid))
+            (when shadow
+              (def tree (snapshot/capture-tree shadow))
+              (unless (= tree yield-tree)
+                (snapshot/anchor-tree shadow tree (string "completion " tool-call-id))
+                [(snapshot/workspace-diff-document shadow (or (capture :pre-tree-sha) yield-tree) tree)
+                 tree yield-tree]))))
+        ([_] nil))
+      [nil nil nil]))
+
 (defn close-bracket
   "Close a bracket: one walk. Returns [post-tree document], the document the
   diff from PRE when the tree changed; [nil nil] when the walk fails."
