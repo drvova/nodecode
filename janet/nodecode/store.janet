@@ -87,7 +87,6 @@
               (case (ev "type")
                 "session.created" (merge-into s (ev "payload") {:created-at (ev "occurred_at")})
                 "session.titled" (put s "title" (get-in ev ["payload" "title"]))
-                "session.head_moved" (put s "head" (get-in ev ["payload" "head"]))
                 nil))
             (set good (inc nl)))
           (set good (inc nl)))
@@ -134,8 +133,9 @@
   (fn [] (put store :listeners (filter |(not= $ f) (store :listeners)))))
 
 (defn append
-  "Append one fact. Returns the event as written (a table)."
-  [store session-id type payload &named turn-id command-id]
+  "Append one fact. Returns the event as written (a table). SCHEMA-VERSION,
+  when given, rides the envelope (turn.started is 2 since the turn tree)."
+  [store session-id type payload &named turn-id command-id schema-version]
   (def q (inc (store :seq)))
   (def ev @{"seq" q
             "session_id" session-id
@@ -145,6 +145,7 @@
             "payload" (or payload @{})
             "event_id" (util/random-id "e-" 10)
             "occurred_at" (util/iso-time)})
+  (when schema-version (put ev "schema_version" schema-version))
   (def line (string (json/encode ev) "\n"))
   (def out (store :out))
   (file/seek out :end)
@@ -161,7 +162,6 @@
     (case type
       "session.created" (merge-into s payload {:created-at (ev "occurred_at")})
       "session.titled" (put s "title" (payload "title"))
-      "session.head_moved" (put s "head" (payload "head"))
       nil))
   (each f (store :listeners)
     (try (f ev) ([e] (eprint "store listener: " e))))

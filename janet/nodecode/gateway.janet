@@ -29,6 +29,7 @@
 (import ./provider)
 (import ./mailbox)
 (import ./websocket)
+(import ./checkpoint)
 
 (def protocol-version 1)
 (def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil})
@@ -107,8 +108,14 @@
   (def st (organism/store))
   (def s (store/session st sid))
   (def head-cursor (store/session-cursor st sid))
-  (def resume (and cursor (<= cursor head-cursor) (> cursor 0)))
-  (def events (store/session-events st sid (if resume cursor 0)))
+  # A resume stands only while the head never moved since the cursor: a move
+  # takes turns off the chain, and then the whole replay comes instead.
+  (def resume (and cursor (<= cursor head-cursor) (> cursor 0)
+                   (<= (checkpoint/head-stamp st sid) cursor)))
+  (def [visible _] (checkpoint/visible-turn-set st sid))
+  (def events (filter |(and (not (checkpoint/replay-suppressed ($ "type")))
+                            (checkpoint/turn-visible? ($ "turn_id") visible))
+                      (store/session-events st sid (if resume cursor 0))))
   (def payload @{"type" "session_stream_resumed" "session_id" sid
                  "accumulated_frames" (map store/accumulated-frame events)
                  "admission_state" (if (turn/running-turn sid) "active" "ready")
@@ -209,15 +216,14 @@
       (result! client cmd "accepted" :message "interrupted")
       (result! client cmd "rejected" :code "no_exec" :message (string "no running eval " (cmd "exec_id"))))
     (= kind "navigate_checkpoint")
-    (let [sid (cmd "session_id")
-          target (cmd "target_turn_id")]
-      (if (nil? target)
-        (result! client cmd "rejected" :code "bad_request" :message "target_turn_id is required")
-        (do (store/append (organism/store) sid "session.head_moved" @{"head" target})
-          (result! client cmd "accepted" :message (string "head moved to " target))
-          (eachp [_ c] (state :clients)
-            (when (get-in c [:subs sid])
-              (send! c @{"type" "session_resync_required" "session_id" sid} sid))))))
+    (let [sid (cmd "session_id")]
+      (cond
+        (nil? sid) (result! client cmd "rejected" :code "invalid_request" :message "session_id is required")
+        (not (get-in client [:subs sid]))
+        (result! client cmd "rejected" :code "not_subscribed" :message "subscribe to the session before navigating")
+        (let [r (turn/navigate sid cmd)]
+          (result! client cmd (r :status) :code (if (= "ok" (r :code)) nil (r :code))
+                   :message (r :message) :response (r :response)))))
     (= kind "list_sessions")
     (result! client cmd "accepted"
              :response @{"sessions" (seq [s :in (take 200 (filter |(may-touch? client ($ :id)) (store/sessions (organism/store))))]
@@ -286,6 +292,50 @@
       (send! client @{"type" "sync_protocol_error" "message" "command must be an object"}))
     (handle-command client msg)))
 
+# ------------------------------------------------------------ http routes
+
+(defn- http-error [status code message] [status @{"error" @{"code" code "message" message}}])
+
+(defn- http-route
+  "Answer one plain HTTP GET, HEAD its request head: [status body]. The
+  session routes take the operator's Bearer token: GET
+  /api/gateway/sessions/<id>/checkpoints[?limit=N], the tree picker's
+  listing, and .../checkpoints/<checkpoint-id>/files, the paths restoring
+  that checkpoint would touch. Any other path answers who serves here."
+  [head]
+  (def lines (string/split "\r\n" head))
+  (def target (get (string/split " " (first lines)) 1 "/"))
+  (def q (string/find "?" target))
+  (def path (if q (string/slice target 0 q) target))
+  (def query (if q (filter |(not (empty? $)) (string/split "&" (string/slice target (inc q)))) []))
+  (def headers (tabseq [l :in (slice lines 1) :let [i (string/find ":" l)] :when i]
+                 (string/ascii-lower (string/trim (string/slice l 0 i))) (string/trim (string/slice l (inc i)))))
+  (def parts (filter |(not (empty? $)) (string/split "/" path)))
+  (cond
+    (not (and (>= (length parts) 4) (= ["api" "gateway" "sessions"] (tuple ;(slice parts 0 3)))))
+    [200 @{"organism" "nodecode" "version" organism/version "pid" (os/getpid)}]
+    (not= (headers "authorization") (string "Bearer " (operator-token)))
+    (http-error 401 "operator_auth_failed" "valid Bearer token required")
+    (let [st (organism/store)
+          sid (parts 3)
+          sub (slice parts 4)]
+      (cond
+        (nil? (store/session st sid)) (http-error 404 "unknown_session" "session does not exist")
+        (= sub ["checkpoints"])
+        (let [pairs (map |(let [i (string/find "=" $)] (if i [(string/slice $ 0 i) (string/slice $ (inc i))] [$ nil])) query)
+              limit-text (get (find |(= "limit" ($ 0)) pairs) 1)
+              limit (when limit-text (scan-number limit-text))]
+          (if (or (some |(not= "limit" ($ 0)) pairs)
+                  (and limit-text (not (and (int? limit) (pos? limit)))))
+            (http-error 400 "invalid_request" "limit must be a single positive integer")
+            [200 (checkpoint/listing-json st sid limit)]))
+        (and (= 3 (length sub)) (= "checkpoints" (sub 0)) (= "files" (sub 2)))
+        (let [[files known] (checkpoint/checkpoint-changed-files st sid (sub 1))]
+          (if known
+            [200 @{"session_id" sid "checkpoint_id" (sub 1) "files" files}]
+            (http-error 404 "unknown_checkpoint" "checkpoint does not exist")))
+        (http-error 404 "not_found" "no such route")))))
+
 (defn- serve-client [stream]
   (def id (++ (state :next-client)))
   (def buf @"")
@@ -293,6 +343,7 @@
   # JSON-lines client says nothing until it is challenged.
   (try (net/read stream 65536 buf 0.25) ([_] nil))
   (def ws (string/has-prefix? "GET " buf))
+  (var http-only false)    # a plain GET: answered and closed, no session
   (when ws
     (while (not (string/find "\r\n\r\n" buf)) (unless (net/read stream 65536 buf) (break)))
     (def head (string (buffer/slice buf 0 (or (string/find "\r\n\r\n" buf) 0))))
@@ -302,57 +353,63 @@
         (when (= "sec-websocket-key" (string/ascii-lower (string/trim (string/slice l 0 i))))
           (set key (string/trim (string/slice l (inc i)))))))
     (if (nil? key)
-      (do (net/write stream (string "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n"
-                                    (json/encode {"organism" "nodecode" "version" organism/version "pid" (os/getpid)})))
-        (net/close stream))
+      (let [[status body] (http-route head)]
+        (net/write stream (string "HTTP/1.1 " status (if (= status 200) " OK" " Error")
+                                  "\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n"
+                                  (json/encode body)))
+        (net/close stream)
+        (set http-only true))
       (do
         (net/write stream (string "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                                   "Sec-WebSocket-Accept: " (websocket/accept-key key) "\r\n\r\n"))
         (def rest (buffer/slice buf (+ 4 (string/find "\r\n\r\n" buf))))
         (buffer/clear buf) (buffer/push buf rest))))
-  (def client @{:id id :stream stream :ws ws :nonce (util/token 12) :authed false
-                :scopes [] :subs @{} :seqs @{} :outbox (mailbox/new)})
-  (put-in state [:clients id] client)
-  # The writer and the WebSocket reader (its pongs, its close) take turns:
-  # two fibers writing one stream at once lose a write.
-  (def write-token (ev/chan 1))
-  (ev/give write-token true)
-  (defn write [bytes]
-    (ev/take write-token)
-    (defer (ev/give write-token true)
-      (net/write stream bytes)
-      # Frames are small: send each now, not after a delayed ACK.
-      (net/flush stream)))
-  (def writer
-    (ev/go (fn []
-             (var going true)
-             (while going
-               (def text (mailbox/take! (client :outbox)))
-               (if (nil? text)
-                 (set going false)
-                 (unless (try (do (write (if ws (ws-frame text) (string text "\n"))) true)
-                           ([_] false))
-                   (set going false)))))))
-  (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)
-                     "protocol" {"min" 1 "max" 1}})
-  (def next-message (if ws (ws-reader stream buf write) (line-reader stream buf)))
-  (defer (do (put-in state [:clients id] nil)
-           (mailbox/close! (client :outbox))
-           (try (net/close stream) ([_] nil)))
-    (var going true)
-    (while going
-      (def text (next-message))
-      (cond
-        (nil? text) (set going false)
-        (util/blank? text) nil
-        (do (handle-message client text)
-          (when (client :closing) (ev/sleep 0.05) (set going false)))))))
+  (unless http-only
+    (def client @{:id id :stream stream :ws ws :nonce (util/token 12) :authed false
+                  :scopes [] :subs @{} :seqs @{} :outbox (mailbox/new)})
+    (put-in state [:clients id] client)
+    # The writer and the WebSocket reader (its pongs, its close) take turns:
+    # two fibers writing one stream at once lose a write.
+    (def write-token (ev/chan 1))
+    (ev/give write-token true)
+    (defn write [bytes]
+      (ev/take write-token)
+      (defer (ev/give write-token true)
+        (net/write stream bytes)
+        # Frames are small: send each now, not after a delayed ACK.
+        (net/flush stream)))
+    (def writer
+      (ev/go (fn []
+               (var going true)
+               (while going
+                 (def text (mailbox/take! (client :outbox)))
+                 (if (nil? text)
+                   (set going false)
+                   (unless (try (do (write (if ws (ws-frame text) (string text "\n"))) true)
+                             ([_] false))
+                     (set going false)))))))
+    (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)
+                       "protocol" {"min" 1 "max" 1}})
+    (def next-message (if ws (ws-reader stream buf write) (line-reader stream buf)))
+    (defer (do (put-in state [:clients id] nil)
+             (mailbox/close! (client :outbox))
+             (try (net/close stream) ([_] nil)))
+      (var going true)
+      (while going
+        (def text (next-message))
+        (cond
+          (nil? text) (set going false)
+          (util/blank? text) nil
+          (do (handle-message client text)
+            (when (client :closing) (ev/sleep 0.05) (set going false))))))))
 
 # ------------------------------------------------------------- fan-out
 
 (defn- on-fact [ev]
   (def sid (ev "session_id"))
-  (if (nil? sid)
+  (cond
+    (checkpoint/replay-suppressed (ev "type")) nil
+    (nil? sid)
     (eachp [_ c] (state :clients)
       (when (c :authed) (send! c @{"type" "organism.activity" "event" (store/accumulated-frame ev)})))
     (eachp [_ c] (state :clients)

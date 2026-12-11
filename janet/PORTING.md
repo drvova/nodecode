@@ -29,6 +29,8 @@ behaves differently or is not ported.
 | `lib/json.lisp` | `json.janet` | JSON and JSONC |
 | `lib/openssl.lisp`, `lib/dial.lisp` | `native/ncsys.c`, `http.janet`, `sys.janet` | TLS through memory BIOs; HTTP/1.1, CONNECT proxies, SSE |
 | `engine/provider-websocket.lisp`, websocket-driver | `provider-websocket.janet`, `websocket.janet` | nodecode.ai's chat lane over one WebSocket (deltas, fallback to HTTPS + SSE); an RFC 6455 client over the same transports, framing shared with the gateway |
+| `session/checkpoint.lisp`, the turn tree of `session/lifecycle.lisp`, the gateway's navigation | `checkpoint.janet` | Turn tree, movable head, undo/redo/rewind, captures, the `/checkpoints` routes |
+| `session/snapshot.lisp` | `snapshot.janet` | Shadow-git workspace store: capture, anchor, hash-guarded restore, diff documents |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
 | `gateway/sandbox.lisp` | `home-sandbox.janet` | The sandboxed home's mark (`<home>/sandbox/jailed.json`), the unjailed launches it refuses, `sandbox review` and `sandbox release` |
 | `gateway/secrets.lisp`, the secret-file tier of `engine/provider.lisp` | `secrets.janet` | One 0600 file per API key under `<home>/secrets/`; `secrets split`, `secrets list` |
@@ -181,6 +183,30 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   is answered at once, since the Janet organism does not resume turns on
   boot. `session/list` has no `updatedAt`: the store keeps no update time,
   and sessions come most recently active first.
+- **Checkpoints.**
+  - Same facts and keys as upstream: `turn.started` carries `parent-turn-id`
+    (envelope `schema_version` 2), `session.head_moved` carries `reason`,
+    `boundary-kind`, `target-turn-id`, `previous-turn-id`, and
+    `session.workspace_captured` carries `checkpoint-id`, `boundary-kind`,
+    `turn-id`, `tool-call-id`, `tree-sha`, `pre-tree-sha`,
+    `unavailable-reason`, `anchor-position`. Both are evidence: never
+    replayed or streamed to clients.
+  - `navigate_checkpoint` (target, boundary, checkpoint_id, restore_files,
+    direction), `GET /api/gateway/sessions/ID/checkpoints[?limit=N]` and
+    `.../checkpoints/CID/files`; the shell's `/undo`, `/redo` and
+    `/tree [N [continue|rewind|files]]` (a numbered list, not a picker).
+  - Upstream's per-session KV store, which a rewind folds back, does not
+    exist here, so there is nothing to fold.
+  - Captures run in the turn's fiber: the prompt's capture is not deferred
+    behind the first provider request, and git calls have no walltime bound.
+  - The workspace journal (`workspace-journal.lisp`) is a Windows
+    `ReadDirectoryChangesW` feed that lets an unmoved workspace skip its
+    walk. Off Windows upstream has none either and every capture walks; the
+    port walks everywhere (it would need Win32 overlapped I/O, i.e. C).
+  - Not ported: the batched one-process diff of the files route (each tree
+    is diffed by its own git call, same answer), the repack lane, and the
+    closing of a detached background shell's window (Janet's background
+    evals carry no `background_shell` result metadata).
 - **Heap images and warm start.** No `snapshot`, `snapshots`, `warm`,
   `warm-dump` or `trial` (they depend on SBCL's `save-lisp-and-die`). Cold
   start is fast enough that warm images buy little; see the benchmarks.
@@ -200,7 +226,6 @@ than silently ignored.
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
 | Image decoding (JPEG, WebP), inline images | `engine/image/`, `term/image.lisp` | `look` attaches PNG/JPEG/GIF/WebP files as-is, without decoding them |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
-| Turn checkpoints, workspace journal | `session/checkpoint.lisp`, `workspace-journal.lisp` | Not ported; generations cover the organism, git covers the workspace |
 | Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |
 
 ## Native code

@@ -15,6 +15,7 @@
 (import ./config)
 (import ./registry)
 (import ./layer)
+(import ./checkpoint)
 
 (def project-files ["AGENTS.md" "CLAUDE.md" ".cursorrules"])
 
@@ -100,28 +101,15 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 (defn turn-order [events]
   (distinct (seq [e :in events :when (and (e "turn_id") (= "turn.started" (e "type")))] (e "turn_id"))))
 
-(defn- head-cut
-  "The turns at or before the session's head; every turn when none is set."
-  [events head]
-  (if (nil? head) nil
-    (let [order (turn-order events)
-          i (index-of head order)]
-      (when i (tabseq [t :in (slice order 0 (inc i))] t true)))))
-
 (defn messages
   "The conversation of SID as canonical messages."
   [st sid &opt opts]
   (def opts (or opts {}))
-  (def sess (store/session st sid))
-  (def events (store/session-events st sid))
-  # A fork sees its parent's conversation up to the fork point, then its own.
-  (def inherited
-    (if-let [parent (and sess (sess "parent")) at (sess "fork_cursor")]
-      (filter |(<= ($ "seq") at) (store/session-events st parent))
-      @[]))
-  (def all-events [;inherited ;events])
+  # A fork sees its parent's conversation up to the fork point, then its
+  # own; of the turn tree, only the head's chain (checkpoint.janet).
+  (def all-events (checkpoint/composed-events st sid))
+  (def [visible _] (checkpoint/visible-turn-set st sid))
   (def evicted (evicted-turns all-events))
-  (def keep-turns (head-cut all-events (when sess (sess "head"))))
   (def msgs @[])
   (def stubbed @{})
   (def open-calls @{})
@@ -138,7 +126,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
     (def t (e "turn_id"))
     (def p (e "payload"))
     (cond
-      (and keep-turns t (not (keep-turns t))) nil
+      (and t (not (visible t))) nil
       (and t (evicted t))
       (unless (stubbed t)
         (put stubbed t true)
@@ -168,11 +156,13 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   [st sid running-turn budget]
   (def events (store/session-events st sid))
   (def evicted (evicted-turns events))
-  (def order (filter |(and (not= $ running-turn) (not (evicted $))) (turn-order events)))
+  (def [visible _] (checkpoint/visible-turn-set st sid))
+  (def order (filter |(and (not= $ running-turn) (not (evicted $)) (visible $)) (turn-order events)))
   (def sizes @{})
   (each e events
     (when-let [t (e "turn_id")]
-      (put sizes t (+ (or (sizes t) 0) (estimate-tokens (e "payload"))))))
+      (when (visible t)
+        (put sizes t (+ (or (sizes t) 0) (estimate-tokens (e "payload")))))))
   (var total (sum (map |(or (sizes $) 0) (keys sizes))))
   (def out @[])
   (each t order
