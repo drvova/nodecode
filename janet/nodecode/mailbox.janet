@@ -1,12 +1,14 @@
-# mailbox.janet -- a queue between fibers whose items never ride a channel.
+# mailbox.janet -- an unbounded queue between fibers: the producer never
+# blocks, and only a `true` wake-up crosses the channel.
 #
-# Under sustained concurrent load, the Janet runtime (1.43.x, also master
-# as of 2026-12) was seen to free a heap value that was passed through
-# `ev/give` to a fiber waiting in `ev/take`: AddressSanitizer reported a
-# heap-use-after-free, gateway frames arrived corrupted, and once the
-# organism crashed in memcpy.  A mailbox keeps each item in an array that
-# its owner holds, and sends only `true` through the channel, as a wake-up.
-# An item leaves the array only once the consumer has it.
+# Items wait in an array the mailbox holds, so the producer cannot be
+# stalled by a slow consumer (the gateway bounds each client's mailbox and
+# drops a client that falls too far behind).  It was introduced while a
+# heap corruption under concurrent load was being chased: values handed to
+# a fiber through `ev/give` were freed in transit.  The cause turned out to
+# be in the runtime's connect callback (see util/connect and
+# patches/janet-net-connect-gc-mark.patch), which could reallocate the
+# task queue -- where those values wait -- in the middle of a collection.
 #
 # SPDX-License-Identifier: MIT
 

@@ -112,15 +112,29 @@
 
 # ------------------------------------------------------------- clients
 
+(defn- enqueue!
+  "Queue TEXT for CLIENT's writer. A client that stops reading is dropped
+  once gateway.outbox_frames frames wait for it, so it cannot hold the
+  organism's memory hostage."
+  [client text]
+  (def ob (client :outbox))
+  (unless (ob :closed)
+    (mailbox/post! ob text)
+    (when (> (mailbox/depth ob) (config/get-in ["gateway" "outbox_frames"] 10000))
+      (tasks/log "gateway: client " (client :id) " fell " (mailbox/depth ob) " frames behind; dropping it")
+      (mailbox/close! ob)
+      (array/clear (ob :items))
+      (try (net/close (client :stream)) ([_] nil)))))
+
 (defn- send! [client payload &opt session-id extra]
   (def frame @{"sequence" (if session-id (let [n (inc (get-in client [:seqs session-id] 0))]
                                            (put-in client [:seqs session-id] n) n) 0)
                "payload" payload})
   (when session-id (put frame "session_id" session-id))
   (when extra (merge-into frame extra))
-  (mailbox/post! (client :outbox) (json/encode frame)))
+  (enqueue! client (json/encode frame)))
 
-(defn- send-raw! [client obj] (mailbox/post! (client :outbox) (json/encode obj)))
+(defn- send-raw! [client obj] (enqueue! client (json/encode obj)))
 
 (defn- result! [client cmd status &named code message response turn-id]
   (send! client @{"type" "gateway_turn_command_result"

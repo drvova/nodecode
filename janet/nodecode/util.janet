@@ -286,3 +286,27 @@
     (def d (levenshtein word c))
     (when (< d score) (set best c) (set score d)))
   best)
+
+# ------------------------------------------------------------ connecting
+
+# Janet through 1.43.1 mishandles a collection that runs while net/connect
+# is pending: the connect callback takes the collector's mark event for
+# "writable", schedules the fiber in the middle of the collection (the task
+# queue can be reallocated under the marker, so live values go unmarked
+# and are freed) and resumes it as connected before it is.  The build
+# patches the runtime (patches/janet-net-connect-gc-mark.patch); this guard
+# keeps a stock runtime safe too: no collection starts while a connect is
+# pending.  Allocation meanwhile is bounded by the raised interval.
+(var- connecting 0)
+(var- saved-interval nil)
+
+(defn connect
+  "net/connect, with collection held off until the connection is made."
+  [host port &opt kind]
+  (when (zero? connecting)
+    (set saved-interval (gcinterval))
+    (gcsetinterval (* 1024 1024 1024)))
+  (++ connecting)
+  (defer (do (-- connecting)
+           (when (zero? connecting) (gcsetinterval saved-interval)))
+    (net/connect host port kind)))

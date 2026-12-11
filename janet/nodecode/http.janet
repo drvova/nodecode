@@ -127,7 +127,7 @@
   (def proxy (proxy-for (u :host) (u :tls)))
   (if (and proxy (u :tls))
     (let [p (parse-url proxy)
-          sock (net/connect (p :host) (p :port) :stream)
+          sock (util/connect (p :host) (p :port) :stream)
           raw (plain-transport sock)
           auth (when (p :userinfo)
                  (string "Proxy-Authorization: Basic " (util/base64-encode (p :userinfo)) "\r\n"))]
@@ -139,7 +139,7 @@
         (net/close sock)
         (error (string "proxy refused CONNECT to " (u :host) ": " (util/first-line head))))
       (tls-transport sock (u :host)))
-    (let [sock (net/connect (u :host) (u :port) :stream)]
+    (let [sock (util/connect (u :host) (u :port) :stream)]
       (if (u :tls) (tls-transport sock (u :host)) (plain-transport sock)))))
 
 # ---------------------------------------------------------------- requests

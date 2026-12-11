@@ -143,7 +143,9 @@
   (when organism (put out "idle_rss_kib" ((proc-status organism) :rss)))
 
   # Sequential text turns: turn latency and time to the first streamed delta.
-  (def text (string/repeat "streamed words " 40))
+  # Answers must not repeat a passage: upstream's loop guard voids a stream
+  # that does and retries it, which would measure the guard, not the turn.
+  (def text (string/join (seq [i :range [0 40]] (string "word" i)) " "))
   (each _ (range (+ 2 (o :runs))) (array/push (m :script) {:text text}))
   (def turns (seq [_ :range [0 (+ 2 (o :runs))]] (run-turn c "say something")))
   (def warm (slice turns 2))
@@ -163,13 +165,15 @@
   # Concurrency: CLIENTS sessions, each PER-CLIENT turns, all at once; the
   # mock streams 40 chunks 5 ms apart per answer (200 ms of streaming).
   (def n (* (o :clients) (o :per-client)))
-  (each _ (range n) (array/push (m :script) {:text (string/repeat "chunked " 35) :chunk-delay 0.005}))
+  (each _ (range n) (array/push (m :script) {:text (string/join (seq [i :range [0 35]] (string "piece" i)) " ") :chunk-delay 0.005}))
   (def clients (seq [_ :range [0 (o :clients)]] (rpc-open argv env)))
   (each cl clients (take-until cl |(= "session_stream_resumed" (ftype $)) 60))
   (def tc0 (now))
   (def done (ev/chan (length clients)))
-  (each cl clients (ev/go (fn [] (repeat (o :per-client) (run-turn cl "go")) (ev/give done true))))
-  (repeat (length clients) (ev/take done))
+  # A client whose organism dies reports it instead of leaving the run waiting.
+  (each cl clients (ev/go (fn [] (ev/give done (try (do (repeat (o :per-client) (run-turn cl "go")) :ok)
+                                                    ([e] (string "a client failed: " e)))))))
+  (repeat (length clients) (let [r (ev/take done)] (unless (= :ok r) (error r))))
   (def wall (- (now) tc0))
   (put out "concurrent_turns" n)
   (put out "concurrent_wall_ms" (ms wall))

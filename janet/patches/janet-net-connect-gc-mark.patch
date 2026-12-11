@@ -1,0 +1,15 @@
+diff --git a/src/core/net.c b/src/core/net.c
+index 5b1fee8..ab4f551 100644
+--- a/src/core/net.c
++++ b/src/core/net.c
+@@ -180,6 +180,10 @@ void net_callback_connect(JanetFiber *fiber, JanetAsyncEvent event) {
+          * Windows doesn't support async connect with this, just try immediately.*/
+         case JANET_ASYNC_EVENT_INIT:
+ #endif
++        /* The collector marks a pending connect: the socket has not become
++         * writable, and scheduling the fiber here would push onto the task
++         * queue in the middle of a collection. */
++        case JANET_ASYNC_EVENT_MARK:
+         case JANET_ASYNC_EVENT_DEINIT:
+             return;
+         case JANET_ASYNC_EVENT_CLOSE:

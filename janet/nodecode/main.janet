@@ -36,12 +36,14 @@
 (def commands
   ["serve" "rpc" "mcp" "resume" "add" "remove" "cells" "profile" "profiles" "gateway"
    "generations" "rollback" "sessions" "help" "version" "worker" "update" "login" "logout"
-   "machine" "web" "import" "setup" "snapshot" "snapshots" "acp" "doctor"])
+   "machine" "web" "import" "setup" "snapshot" "snapshots" "acp" "secrets" "sandbox" "doctor"])
 
 (def unsupported
   {"update" "updates come from a release feed the Janet port does not have yet: rebuild from source (jpm build) to update"
    "login" "nodecode.ai account sign-in is not part of the Janet port: set a provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY) or \"providers\" in config.jsonc"
    "logout" "nodecode.ai account sign-in is not part of the Janet port"
+   "secrets" "per-key secret files are not part of the Janet port: keys live in auth.json, config.jsonc (\"!command\" runs a command) or the environment"
+   "sandbox" "sandboxed homes are not part of the Janet port; untrusted code runs isolated through \"eval\": {\"isolation\": \"worker\"} (see PORTING.md)"
    "machine" "nodecode.ai machine links are not part of the Janet port"
    "web" "the web cell is a Common Lisp cell; the Janet gateway speaks WebSocket at ws://127.0.0.1:PORT/ for a browser client of your own"
    "import" "importing another agent's home is not part of the Janet port yet"

@@ -1,0 +1,221 @@
+# Porting notes: Common Lisp → Janet
+
+The Common Lisp implementation (`../src`, version 0.1.23) is the behavioral
+reference. This file maps each upstream subsystem to the Janet code that
+replaces it, says how the guarantees carry over, and lists everything that
+behaves differently or is not ported.
+
+## Architecture map
+
+| Upstream (`src/`) | Janet (`janet/nodecode/`) | Notes |
+|---|---|---|
+| `cli/entry.lisp`, `lib/verbs.lisp` | `main.janet` | Same verbs and flags for what is ported (see "Not ported") |
+| `cli/rpc.lisp` | `rpc.janet` | JSON lines; `--cursor N` resumes a session's frames |
+| `cli/mcp.lisp` | `mcp.janet` | MCP over stdio; the organism as one tool |
+| `client/` | `client.janet` | Find, start and attach to the organism serving a home |
+| `gateway/gateway.lisp`, `protocol.lisp`, `control.lisp`, `observe.lisp` | `gateway.janet` | One local server: JSON-lines TCP, WebSocket, HTTP GET. Token auth, read-only and guest scopes |
+| `engine/turn.lisp`, `session/` | `turn.janet` | Sessions, the agent loop, steer, queue, withdraw, cancel |
+| `engine/context.lisp`, `working-context.lisp`, `session/recall.lisp` | `context.janet` | System prompt, AGENTS.md, budget eviction, recall |
+| `engine/provider.lisp`, `engine/providers/*` | `provider.janet` | The four dialects: anthropic, openai-completions, openai-responses, google |
+| `engine/exec.lisp`, `engine/shell.lisp` | `exec.janet` | The `eval` tool, `sh`, `edit`, `write-file`, `look`, background evals |
+| `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
+| `organism/cells.lisp`, `cell-dsl.lisp`, `made-cells.lisp` | `cells.janet`, `semver.janet` | Manifests, dependencies, versions, hot load and unload |
+| `organism/generation.lisp` | `generations.janet`, `layer.janet`, `git.janet` | Sealed generations in git; rollback |
+| `organism/profile.lisp`, `lib/paths.lisp` | `paths.janet` | Homes and profiles |
+| `lib/config.lisp` | `config.janet` | `config.jsonc`, `auth.json`, the same keys |
+| `lib/json.lisp` | `json.janet` | JSON and JSONC |
+| `lib/openssl.lisp`, `lib/dial.lisp` | `native/ncsys.c`, `http.janet`, `sys.janet` | TLS through memory BIOs; HTTP/1.1, CONNECT proxies, SSE |
+| `store/` | `store.janet` | Append-only event log with an ownership lock |
+| `gateway/sandbox.lisp` | `sandbox.janet` | A separate worker process with capabilities dropped |
+| `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
+| `tui/`, `term/` | `shell.janet`, `stdin.janet` | A line-mode shell, not the full-screen TUI |
+
+## How the guarantees carry over
+
+**Late binding.** SBCL redefines a function in place, and every caller sees
+the new definition. Janet binds a `def` at compile time, so a closure keeps
+calling the old value. Every evolvable definition is therefore a `var` whose
+binding holds a ref that the registry owns. Shipped modules declare these
+with `defl`, and the eval environment shares the same binding tables. A
+redefinition by the agent reaches shipped callers at once.
+`test/test-registry.janet` checks this through closures, hooks and reverts.
+
+**Transactions and rollback.**
+- Each registry change is journaled. A failed transaction replays its undo
+  journal.
+- A redefinition of a function that is on the stack of a running turn
+  is held. It goes live at once but is kept only after it has returned once;
+  if it raises, the previous body comes back.
+- An arity change that would break a held caller is refused.
+- The floor (store, loader, lock) refuses redefinition once boot completes.
+
+**Persistence.**
+- Kept definitions, hooks and cell state go to the layer: one file per name
+  in a git repository under the home.
+- Generations seal the layer and the cell set as git commits;
+  `nodecode rollback N` restores one.
+- A fresh process replays the layer, which `test-cells` and `test-cli` check
+  across real restarts.
+- Upstream also saves whole SBCL heap images (`heap-image.lisp`,
+  `snapshot`). Janet cannot save its heap, so the layer replay is the only
+  restore path.
+
+**Trust boundary.**
+- In-process eval has the organism's authority, exactly as upstream: the
+  agent is the operator's agent.
+- Untrusted code runs through `sandbox.janet` in a separate worker process.
+  The worker starts from a fresh environment with a scrubbed process
+  environment, and calls Janet's `sandbox` before it reads a form. That
+  drop is enforced in C and cannot be undone.
+- The worker runs under `ulimit -v` and a wall-clock deadline.
+- The policies are:
+  - `pure`: no fs, net, subprocess, ffi or env.
+  - `readonly`: pure, but may read files.
+  - `offline`: files and subprocesses, no network.
+  - `none`: state isolation only.
+- `"eval": {"isolation": "worker"}` sends every eval there.
+- Gateway guests (see below) always run in a worker under
+  `gateway.guest_policy` (default `pure`).
+- The sandbox does not drop OS privileges. With `offline`, a worker can
+  still write anything the user can.
+
+**Concurrency.**
+- Every session, turn, provider stream, tool call and client connection is
+  a fiber on Janet's event loop.
+- Tool calls of one round run in parallel, `turn.parallel_tools` at a time
+  (default 4).
+- Each provider stream runs under an idle watchdog
+  (`stream_idle_timeout_ms`) and a total deadline.
+- Cancel reaches a stream or a running eval at its next yield.
+- Blocking work runs in child processes: `sh`, git, and the sandbox worker.
+  A tty's stdin is read on an OS thread.
+- Backpressure: each client's outbox is bounded and drops a slow client
+  rather than stall the organism. Prompts queue behind the running turn.
+- Supervision: `tasks.janet` logs and contains a fiber's failure without
+  taking the organism down.
+
+## Wire protocol
+
+Gateway frames and stored events use upstream's shapes, which were captured
+from the reference build:
+- `turn.input_committed` comes before `turn.started`.
+- `assistant_message_completed` carries an assistant message with
+  `tool_calls`.
+- `turn.usage` uses kebab-case token counts.
+- `tool_call_started` and `tool_result` are keyed by `call-id` and
+  `tool-name`.
+- `turn.completed` carries `turn-number` and `message-count`.
+- `item_delta` streams `text`, `reasoning`, and `tool_call` with its
+  accumulated arguments.
+
+Eval results match upstream's format:
+- One form answers with its bare value.
+- Several forms print their output, then one `=> value` per form.
+- A failure names the forms that stand and those not run:
+  `ERROR in form 2 of 3 (form 1 evaluated and stands: 2; form 3 not evaluated): boom`.
+
+The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
+`"ab"` with Janet's escapes.
+
+## Differences
+
+- **Language of self-modification.** The agent writes Janet, not Common
+  Lisp. The system prompt and tool docs say so. Lisp-specific helpers
+  (`describe`, `apropos`, CLOS inspection) are replaced by `index`, `help`,
+  `definition-text` and `definition-location`.
+- **Shell.** A line-mode shell (prompt, streamed answer, tool lines, Ctrl-C
+  cancels the turn) replaces the full-screen TUI with its composer, lanes,
+  dialogs and inline images.
+- **Store.** An append-only JSONL event log (`history.jsonl`) with a
+  crash-safe tail repair and an OS file lock. Upstream keeps events in SQLite
+  (`history.db`) alongside request timings, usage rollups and spans. Janet
+  has no SQLite binding, and adding one would be C beyond what TLS needs.
+  Sessions, cursors and replay behave the same. The on-disk format differs,
+  and upstream homes are not read.
+- **Gateway guests.**
+  - A token that is neither the operator's nor read-only is a guest.
+  - Guests see and touch only the sessions they own, in a folder of their
+    own.
+  - They get only the tools in `gateway.guest_tools`, and their evals run
+    isolated.
+  - They cannot use admin, shutdown, `run_command` or reports.
+  - Upstream's guest scoping lives in `gateway/control.lisp`; this port
+    enforces it in `may-touch?`.
+- **Heap images and warm start.** No `snapshot`, `snapshots`, `warm`,
+  `warm-dump` or `trial` (they depend on SBCL's `save-lisp-and-die`). Cold
+  start is fast enough that warm images buy little; see the benchmarks.
+
+## Not ported
+
+These upstream features are absent. Each is refused with a message rather
+than silently ignored.
+
+| Feature | Upstream | Why |
+|---|---|---|
+| `login`, `logout`, `machine`, hosted API credit | `cli/entry.lisp`, `tui/account-login.lisp` | Needs the nodecode.ai account service |
+| `import` from other agents' homes | `src/import/` | Large format-conversion surface; not needed for the runtime |
+| `update`, `upgrade` | `organism/update.lisp`, `upgrade.lisp` | Release channel distributes SBCL images |
+| `web` | `gateway/files.lisp` web client | The browser UI's assets are not part of this port |
+| `acp` | `cli/acp.lisp` | Not ported |
+| `secrets`, `sandbox` review verbs | `gateway/secrets.lisp`, `sandbox.lisp` | Keys stay in `auth.json` or the environment |
+| `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
+| Image decoding (JPEG, WebP), inline images | `engine/image/`, `term/image.lisp` | `look` attaches PNG/JPEG/GIF/WebP files as-is, without decoding them |
+| Prompt-cache warming | `engine/cache-warming.lisp` | Not ported |
+| Reasoning-loop guard | `engine/loop-guard.lisp` | Not ported; `turn.max_rounds` bounds a turn |
+| Provider WebSocket transport | `engine/provider-websocket.lisp` | Providers are spoken over HTTPS + SSE only |
+| Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
+| Turn checkpoints, workspace journal | `session/checkpoint.lisp`, `workspace-journal.lisp` | Not ported; generations cover the organism, git covers the workspace |
+| Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |
+
+## Native code
+
+`native/ncsys.c` (about 300 lines) is the only C. Janet's core has TCP but no
+TLS, and every model provider needs HTTPS. Pure-Janet TLS would mean
+writing cryptography. OpenSSL is bound through memory BIOs, so all socket
+I/O stays on Janet's event loop: nonblocking, cancellable and under ev
+deadlines. The same library supplies SHA-1 (the WebSocket handshake),
+SHA-256 (content keys) and the CSPRNG (tokens). File locks
+(`flock`/`LockFileEx`) are here too, because Janet has no lock primitive.
+
+OpenSSL is linked statically, so the Linux binary depends only on libc and
+libm (`test-cli` checks this with `ldd`).
+
+## A Janet runtime defect, its fix and its guard
+
+Under concurrent load (8 clients streaming turns), the organism showed the
+following symptoms:
+- Corrupted gateway frames.
+- Occasional segfaults in the collector, in `janet_mark_fiber` called from
+  `janet_ev_mark`.
+- A heap-use-after-free under AddressSanitizer.
+
+AddressSanitizer and a core dump located the cause in Janet's own
+`net_callback_connect` (`src/core/net.c`, present through 1.43.1 at commit
+`a2c176e`):
+- The collector calls each pending fiber's event callback with
+  `JANET_ASYNC_EVENT_MARK`. The connect callback does not handle that event,
+  so it falls through to its "socket became writable" code.
+- `getsockopt(SO_ERROR)` reports no error for a connect still in flight, so
+  the callback schedules the fiber as connected.
+- That happens in the middle of the collection. Scheduling can `realloc` the
+  task queue under `janet_ev_mark`, so tasks and the values they carry go
+  unmarked and are freed while still queued.
+- The connecting fiber also resumes before its socket is connected.
+
+The port deals with it in two ways:
+- `patches/janet-net-connect-gc-mark.patch` makes the callback return on the
+  mark event, like the accept callbacks already do. `tools/build-runtime.sh`
+  builds the pinned runtime with it.
+- `util/connect` holds collection off while any connect is pending, so a
+  binary built on a stock runtime is safe too. Allocation during the wait is
+  bounded by a 1 GiB collection interval.
+
+`mailbox.janet` dates from the hunt for this bug, when the symptom looked
+like values lost in `ev/give`. It stays because it is the right shape for an
+outbox: the producer never blocks, and the gateway bounds it per client.
+
+<!-- STRESS-RESULTS -->
+
+## Benchmarks
+
+<!-- BENCH-RESULTS -->

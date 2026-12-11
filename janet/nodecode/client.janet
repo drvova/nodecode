@@ -53,7 +53,7 @@
   "Connect to the gateway on PORT and authenticate. Returns a connection:
   {:send (fn [obj]) :recv (fn [] obj-or-nil) :close (fn []) :ack ack}."
   [port &named token scopes client-id]
-  (def stream (net/connect "127.0.0.1" port))
+  (def stream (util/connect "127.0.0.1" port))
   (def buf @"")
   (defn recv []
     (var line nil)
