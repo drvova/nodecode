@@ -19,6 +19,7 @@
 (import ./generations)
 (import ./boot)
 (import ./gateway)
+(import ./api :as gateway-api)
 (import ./client)
 (import ./organism)
 (import ./tasks)
@@ -47,7 +48,6 @@
    "login" "nodecode.ai account sign-in is not part of the Janet port: set a provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY) or \"providers\" in config.jsonc"
    "logout" "nodecode.ai account sign-in is not part of the Janet port"
    "machine" "nodecode.ai machine links are not part of the Janet port"
-   "web" "the web cell is a Common Lisp cell; the Janet gateway speaks WebSocket at ws://127.0.0.1:PORT/ for a browser client of your own"
    "setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"
    "snapshot" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"
    "snapshots" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"})
@@ -77,6 +77,7 @@ Commands:
                           Review what a sandboxed organism wrote, or release the home.
   import [WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]
                           Read another coding agent's home into this one; a preview until --yes.
+  web [--print]           Open this home's organism in a browser tab (the web cell).
   doctor                  Check the build: TLS, git, the home.
   help [COMMAND]          This help.
 
@@ -96,6 +97,10 @@ Options:
   Keep each API key in a file of its own, out of auth.json.
 
   split moves every api_keys entry of auth.json into secrets/providers.<id>.api_key, one 0600 file per key, and leaves the rest of auth.json (sign-in tokens) where it is; --dry-run says what would move. list names the files, never a value. --sandbox needs it: a key in a file of its own is a stand-in inside the jail, and the real one is put back only on its way to that provider.``
+   "web" ``nodecode web [--print]
+  Open this home's organism in a browser tab.
+
+  Prints the page's link and opens it where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the organism running (nodecode, or nodecode serve) and the web cell: nodecode add web. --print prints the link alone and opens nothing: the line a program reads.``
    "sandbox" ``nodecode sandbox review | release [--yes]
   Review what a sandboxed organism wrote, or release the home.
 
@@ -148,7 +153,7 @@ Options:
       (= a "--version") (do (put o :version true) (++ i))
       (string/has-prefix? "-" a) (refuse 2 "no option " a)
       # The rest of the line is the verb's own: its flags are its to read.
-      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox"]))
+      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox" "web"]))
       (do (array/push (o :positional) a) (put o :words (slice args (inc i))) (set i n))
       (do (array/push (o :positional) a) (++ i))))
   (def pos (o :positional))
@@ -307,6 +312,60 @@ Options:
     "off" (refuse 1 "the Janet port installs no service unit: stop it with `nodecode gateway stop`")
     (refuse 2 "gateway takes status, run or stop")))
 
+(defn- head-status
+  "The status a HEAD of PATH on 127.0.0.1:PORT answers, or nil."
+  [port path]
+  (try
+    (ev/with-deadline 3
+      (with [s (net/connect "127.0.0.1" port)]
+        (net/write s (string "HEAD " path " HTTP/1.1\r\nHost: 127.0.0.1:" port "\r\nConnection: close\r\n\r\n"))
+        (def buf @"")
+        (while (and (not (string/find "\r\n" buf)) (net/read s 1024 buf)))
+        (when-let [[code] (peg/match ~(* "HTTP/1." 1 " " (capture (3 :d))) buf)] (scan-number code))))
+    ([_] nil)))
+
+(defn- open-target
+  "Hand URL to the platform's own opener, detached, its output in the cache's
+  nodecode/open-url.log. True when the opener started; nil on a POSIX
+  machine with neither WAYLAND_DISPLAY nor DISPLAY (an ssh session)."
+  [url]
+  (def argv (case (os/which)
+              :macos ["open" url]
+              :windows ["rundll32" "url.dll,FileProtocolHandler" url]
+              (when (some |(not (util/blank? (os/getenv $))) ["WAYLAND_DISPLAY" "DISPLAY"])
+                ["xdg-open" url])))
+  (when argv
+    (def log (util/path-join (paths/cache-dir) "open-url.log"))
+    (util/mkdirp (util/dirname log))
+    (try (with [f (file/open log :ab)] (os/spawn argv :p {:out f :err f}) true)
+      ([_] nil))))
+
+(defn web-text
+  "`nodecode web`: the page's link for the organism serving STORE-PATH,
+  opened where there is a display. Returns [answer code stream]."
+  [words store-path]
+  (def owner (when (store/owned-elsewhere? store-path) (store/read-owner store-path)))
+  (def port (when owner (get owner "port")))
+  (def token (let [t (util/slurp-or (paths/token-path))] (unless (util/blank? t) (util/trim t))))
+  (cond
+    (index-of "--help" words) [(verb-help "web") 0 :output]
+    (some |(not= "--print" $) words) [(string "web takes --print alone, not " (find |(not= "--print" $) words)) 2 :error]
+    (nil? port)
+    ["nodecode is not running for this home: start it with `nodecode' (or `nodecode serve' to keep it running), then run this again" 1 :error]
+    (not= 200 (head-status port "/web/"))
+    [(if (util/dir? (util/path-join (paths/cells-dir) "web"))
+       "the web cell is installed, and the nodecode running for this home has not loaded it: restart it (`nodecode gateway stop', then `nodecode'), then run this again"
+       "the web cell is not installed: run `nodecode add web', then run this again")
+     1 :error]
+    (nil? token) ["this home has no operator token" 1 :error]
+    (let [link (string "http://127.0.0.1:" port "/web/#t=" token)]
+      # --print: a program asked, which shows the page itself.
+      (if (index-of "--print" words)
+        [link 0 :output]
+        [(string link "\n" (if (open-target link) "opened in your browser" "no display here: open the link in a browser on this machine")
+                 "; it carries the operator token, so keep it to yourself")
+         0 :output]))))
+
 (defn cmd-profile [o]
   (def verb (get (o :rest) 0 "list"))
   (def name (get (o :rest) 1))
@@ -448,6 +507,7 @@ Options:
       "profiles" (cmd-profile o)
       "import" (cmd-import o)
       "doctor" (cmd-doctor)
+      "web" (answer-and-quit (web-text (or (o :words) []) (store-of o)))
       "secrets" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "secrets") 0 :output]
                                    (secrets/answer (o :words))))
       "sandbox" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "sandbox") 0 :output]

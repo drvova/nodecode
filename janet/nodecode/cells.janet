@@ -32,8 +32,47 @@
 (import ./organism)
 (import ./provider)
 (import ./turn)
+(import ./http)
+(import ./websocket)
 
-(def state @{:cells @{} :commands @{}})   # name -> record ; slash command -> {:fn :description :cell}
+(def state @{:cells @{} :commands @{} :routes @{}})
+# :cells name -> record; :commands slash command -> {:fn :description :cell};
+# :routes path -> {:fn :public :cell}, the HTTP routes cells answer on the
+# gateway's port (gateway.janet dispatches them).
+
+# --------------------------------------------------------------- the kit
+
+(def kit-modules
+  "The modules a cell's code reaches by prefix, as an `import` would bind
+  them (json/encode, gateway/response, ...): prefix -> the module's env.
+  `provide` adds one; a module that imports this one provides itself."
+  @{})
+
+(defn provide
+  "Let cells reach module ENV's public bindings as PREFIX/name."
+  [prefix env]
+  (put kit-modules (string prefix) env)
+  (put state :kit nil)
+  prefix)
+
+(each [prefix m] [["util" (require "./util")] ["json" (require "./json")] ["paths" (require "./paths")]
+                  ["config" (require "./config")] ["organism" (require "./organism")]
+                  ["turn" (require "./turn")] ["provider" (require "./provider")]
+                  ["http" (require "./http")] ["websocket" (require "./websocket")]]
+  (provide prefix m))
+
+(defn kit
+  "The environment every cell's own environment descends from: the eval
+  environment, and the provided modules' public bindings by prefix."
+  []
+  (or (state :kit)
+      (let [k (table/setproto @{} (evolve/env))]
+        (eachp [prefix m] kit-modules
+          (eachp [sym b] m
+            (when (and (symbol? sym) (table? b) (not (b :private)))
+              (put k (symbol prefix "/" sym) b))))
+        (put state :kit k)
+        k)))
 
 (def- shipped-root
   (let [here (dyn :current-file)]
@@ -113,11 +152,19 @@
     :tool [name description schema (fn [input ctx] ...)]
     :provider [name spec]
     :command [name (fn [args session-id] ...) description]
+    :route [path (fn [request] ...) & opts]  an HTTP route on the gateway's
+        port; a PATH ending in / answers every path under it. The request is
+        {:method :path :query :headers :body}; the answer a response
+        {:status :headers :body} or a JSON value (a 200). It takes the
+        operator's Bearer token unless opts hold :public.
+  A cell's code also reaches the provided modules by prefix, as an import
+  binds them: util/, json/, paths/, config/, organism/, turn/, provider/,
+  http/, websocket/, gateway/ (`provide` adds more).
     :start (fn [section-config] ... optional stop thunk)
     :section [\"path\" \"in\" \"config\"]"
   [name & clauses]
   (def rec (or (dyn :nc/cell) (error "define-cell runs while a cell loads")))
-  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :start nil :section nil})
+  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :routes @[] :start nil :section nil})
   (var i 0)
   (while (< i (length clauses))
     (def k (clauses i))
@@ -127,6 +174,7 @@
       :tool (array/push (decl :tools) v)
       :provider (array/push (decl :providers) v)
       :command (array/push (decl :commands) v)
+      :route (array/push (decl :routes) v)
       :start (put decl :start v)
       :section (put decl :section v)
       (error (string "define-cell: unknown clause " k)))
@@ -158,6 +206,11 @@
     (each [n f desc] (decl :commands)
       (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
+    (each [path f & opts] (decl :routes)
+      (unless (string/has-prefix? "/" path) (error (string "route: " path " does not start with /")))
+      (def entry {:fn f :public (truthy? (index-of :public opts)) :cell (rec :name)})
+      (put-in state [:routes path] entry)
+      (array/push undo (fn [] (when (= entry (get-in state [:routes path])) (put-in state [:routes path] nil)))))
     (when-let [start (decl :start)]
       (def stop (start (section-of rec)))
       (when (function? stop) (array/push undo stop)))))
@@ -181,7 +234,7 @@
     (let [entry (util/path-join (c :dir) (m :entry))]
       (if (not (util/file? entry))
         (put rec :status :library)
-        (let [cenv (table/setproto @{:nc/cell-name name} (evolve/env))
+        (let [cenv (table/setproto @{:nc/cell-name name} (kit))
               [ok err] (try
                          (do
                            (registry/transact
@@ -196,7 +249,9 @@
                                (apply-decl! rec)))
                            [true nil])
                          ([e] [false e]))]
-          (if ok (put rec :status :loaded)
+          (if ok (do (put rec :status :loaded)
+                   # Its commands entered the catalog every client holds.
+                   (organism/publish @{"type" "commands_changed"}))
             (do (unapply! rec)
               (put rec :status :failed)
               (put rec :error (string err))))))))
@@ -209,7 +264,8 @@
   (when rec
     (unapply! rec)
     (put rec :status :unloaded)
-    (put rec :env nil))
+    (put rec :env nil)
+    (organism/publish @{"type" "commands_changed"}))
   rec)
 
 (defn load-all

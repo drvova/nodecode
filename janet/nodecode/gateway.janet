@@ -3,10 +3,19 @@
 # SPDX-License-Identifier: MIT
 #
 # One TCP listener on 127.0.0.1 (an ephemeral port, advertised in the
-# store's .owner file) speaks two framings of one protocol:
+# store's .owner file) speaks two framings of one protocol, and HTTP:
 #   - JSON lines: one JSON object per line each way (rpc, mcp, the shell);
 #   - WebSocket (RFC 6455 text frames) when a connection opens with an HTTP
-#     upgrade -- the framing the upstream gateway speaks, for browsers.
+#     upgrade -- the framing the upstream gateway speaks, for browsers;
+#   - HTTP/1.1 requests (keep-alive, bodies by content-length): the
+#     gateway's routes (`route`, upstream's define-gateway-route; api.janet
+#     declares them), /healthz, and the routes cells declare (:route).
+# Every request must name 127.0.0.1 or localhost as its Host (a page on
+# another name that resolves here -- DNS rebinding -- is refused), and an
+# upgrade a page opens must come from the page's own origin.  Every route
+# but /healthz and a cell's public ones takes the operator's Bearer token;
+# an upgrade that carries it is the operator at the door, and its
+# gateway_connect needs no token of its own (the link cell's bridge).
 # The protocol (src/gateway/protocol.schema.json upstream): the server sends
 # gateway_connect_challenge; the client answers gateway_connect with the
 # nonce and its operator token; the server acks with the accepted scopes.
@@ -30,9 +39,13 @@
 (import ./mailbox)
 (import ./websocket)
 (import ./checkpoint)
+(import ./rows)
 
 (def protocol-version 1)
-(def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil})
+(def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil
+             :routes @{}       # path or session op -> (fn [request & args]), api.janet's
+             :running @{}      # session id -> the ISO stamp its running turn started at
+             :standby @{}})    # session id -> what a minted, not yet spoken-in session names
 
 (defn operator-token
   "This home's operator token, made on first use (mode 0600)."
@@ -126,22 +139,104 @@
 
 (defn- may-touch?
   "Whether CLIENT may read or drive session SID. A guest reaches only the
-  sessions its own token created; the operator reaches every session."
+  sessions its own token created; the operator reaches every session, and
+  those minted and standing by."
   [client sid]
   (def s (and sid (store/session (organism/store) sid)))
-  (and s (or (not (client :untrusted)) (= (client :owner) (s "owner")))))
+  (if s
+    (or (not (client :untrusted)) (= (client :owner) (s "owner")))
+    (and sid (not (client :untrusted)) (truthy? (get-in state [:standby sid])))))
+
+# ---------------------------------------------------------------- rows
+
+(defn- send-rows!
+  "Send CLIENT what changed in its rows of SID, at most 30 frames a second:
+  a stream coalesces behind a client that reads slower than it arrives."
+  [client sid]
+  (def view (get-in client [:rows sid]))
+  (when (and view (not (view :pending)))
+    (put view :pending true)
+    (ev/spawn
+      (ev/sleep (/ 1 30))
+      (put view :pending false)
+      (when (= view (get-in client [:rows sid]))
+        (when-let [p (rows/payload view)]
+          (put p "type" "session_rows")
+          (enqueue! client (json/encode @{"sequence" 0 "session_id" sid "payload" p})))))))
+
+(defn visible-events
+  "SID's facts a transcript shows: those its head's chain carries, a fork's
+  parent turns ahead of its own, the evidence kinds left out."
+  [sid]
+  (def st (organism/store))
+  (def [visible _] (checkpoint/visible-turn-set st sid))
+  (filter |(and (not (checkpoint/replay-suppressed ($ "type")))
+                (checkpoint/turn-visible? ($ "turn_id") visible))
+          (checkpoint/composed-events st sid)))
+
+(defn- open-rows!
+  "Fold SID's log into CLIENT's rows of it and send them whole (reset)."
+  [client sid]
+  (def running (turn/running-turn sid))
+  (def view (rows/fold-all sid (visible-events sid) running))
+  (unless (client :rows) (put client :rows @{}))
+  (put-in client [:rows sid] view)
+  (send-rows! client sid))
+
+# ------------------------------------------------------------ activity
+
+(defn- activity-payload []
+  @{"type" "organism.activity"
+    "sessions" (seq [[id at] :in (sort (pairs (state :running)))] @{"id" id "started_at" at})})
+
+(defn- note-activity!
+  "Keep the running-session map from a turn lifecycle fact EV, and publish
+  it whole to every attached client when it moved (upstream activity.lisp)."
+  [ev]
+  (def sid (ev "session_id"))
+  (def moved
+    (case (ev "type")
+      "turn.started" (do (put-in state [:running sid] (ev "occurred_at")) true)
+      "turn.completed" (when (get-in state [:running sid]) (put-in state [:running sid] nil) true)
+      "turn.failed" (when (get-in state [:running sid]) (put-in state [:running sid] nil) true)
+      "turn.cancelled" (when (get-in state [:running sid]) (put-in state [:running sid] nil) true)
+      false))
+  (when moved
+    (def p (activity-payload))
+    (eachp [_ c] (state :clients) (when (c :authed) (send! c p)))))
 
 (defn- subscribe! [client subs]
   (put client :subs @{})
+  (put client :rows @{})
   (each s subs
     (def sid (if (string? s) s (s "session_id")))
-    (def st (organism/store))
     (if (may-touch? client sid)
-      (do
-        (put-in client [:subs sid] true)
-        (unless (and (dictionary? s) (s "live_only"))
-          (replay! client sid (when (dictionary? s) (s "cursor")))))
-      (send! client @{"type" "sync_protocol_error" "message" (string "no session " sid)}))))
+      (cond
+        # The fold done here: session_rows frames in place of the stream.
+        (and (dictionary? s) (s "rows")) (open-rows! client sid)
+        (do
+          (put-in client [:subs sid] true)
+          (unless (and (dictionary? s) (s "live_only"))
+            (replay! client sid (when (dictionary? s) (s "cursor"))))))
+      (send! client @{"type" "sync_protocol_error" "message" (string "no session " sid)})))
+  # What was already running before this client attached.
+  (send! client (activity-payload)))
+
+(defn materialize-standby
+  "Make the session SID minted standing by durable, as its first prompt
+  does: its folder, its fork edge and its pin. Returns SID, or nil when no
+  session stands by under it."
+  [sid]
+  (when-let [sb (get-in state [:standby sid])]
+    (put-in state [:standby sid] nil)
+    (def st (organism/store))
+    (turn/new-session :id sid :cwd (sb :cwd) :parent (sb :parent) :kind (or (sb :kind) "client")
+                      :anchor-turn-id (sb :anchor)
+                      :fork-cursor (when (and (sb :parent) (sb :anchor))
+                                     (checkpoint/turn-end-log-position st (sb :parent) (sb :anchor))))
+    (when-let [pin (sb :pin)]
+      (store/append st sid "session.model_selected" pin))
+    sid))
 
 (defn- can-write? [client] (index-of "sync.write" (client :scopes)))
 
@@ -156,12 +251,17 @@
 (defn- ensure-session [client cmd]
   (def sid (cmd "session_id"))
   (cond
+    (and sid (not (client :untrusted)) (get-in state [:standby sid])) (materialize-standby sid)
     (and sid (may-touch? client sid)) sid
     sid nil
     (create-session client (get-in cmd ["request" "cwd"]))))
 
 (defn- handle-command [client cmd]
   (def kind (cmd "type"))
+  # A turn's command may name its session inside the request, as the web
+  # page's start_turn and steer_turn do.
+  (when (and (nil? (cmd "session_id")) (dictionary? (cmd "request")) (string? (get-in cmd ["request" "session_id"])))
+    (put cmd "session_id" (get-in cmd ["request" "session_id"])))
   (cond
     (or (not (string? kind)) (empty? kind))
     (send! client @{"type" "sync_protocol_error" "message" "type must be a non-empty string"})
@@ -201,7 +301,8 @@
     (= kind "steer_turn")
     (let [req (or (cmd "request") {})
           sid (cmd "session_id")]
-      (if (or (nil? sid) (nil? (req "expected_turn_id")) (util/blank? (req "prompt")))
+      (if (or (nil? sid) (nil? (req "expected_turn_id"))
+              (and (util/blank? (req "prompt")) (empty? (or (req "content") []))))
         (result! client cmd "rejected" :code "bad_request" :message "session_id, expected_turn_id, and non-empty prompt are required")
         (let [r (turn/steer sid (req "expected_turn_id") (turn/content-of req) :command-id (cmd "command_id"))]
           (result! client cmd (r :status) :code (r :code) :message (or (r :message) "steer accepted") :turn-id (r :turn_id)))))
@@ -271,7 +372,8 @@
       (let [token (get-in msg ["auth" "operator_token"])
             guests (or (config/get-in ["gateway" "guest_tokens"]) [])]
         (cond
-          (= token (operator-token))
+          # The operator's token, or none behind a door its Bearer opened.
+          (or (= token (operator-token)) (and (nil? token) (client :door)))
           (do (put client :authed true)
             (put client :scopes (or (msg "requested_scopes") ["sync.read" "sync.write"]))
             (put client :info (msg "client"))
@@ -292,136 +394,330 @@
       (send! client @{"type" "sync_protocol_error" "message" "command must be an object"}))
     (handle-command client msg)))
 
-# ------------------------------------------------------------ http routes
+# ------------------------------------------------------------------ http
 
-(defn- http-error [status code message] [status @{"error" @{"code" code "message" message}}])
+(def- reasons
+  {101 "Switching Protocols" 200 "OK" 204 "No Content" 302 "Found" 304 "Not Modified"
+   400 "Bad Request" 401 "Unauthorized" 403 "Forbidden" 404 "Not Found" 405 "Method Not Allowed"
+   409 "Conflict" 413 "Payload Too Large" 415 "Unsupported Media Type" 429 "Too Many Requests"
+   500 "Internal Server Error" 502 "Bad Gateway" 503 "Service Unavailable" 504 "Gateway Timeout"})
 
-(defn- http-route
-  "Answer one plain HTTP GET, HEAD its request head: [status body]. The
-  session routes take the operator's Bearer token: GET
-  /api/gateway/sessions/<id>/checkpoints[?limit=N], the tree picker's
-  listing, and .../checkpoints/<checkpoint-id>/files, the paths restoring
-  that checkpoint would touch. Any other path answers who serves here."
+(def- http-methods ["GET" "HEAD" "POST" "PUT" "DELETE" "PATCH" "OPTIONS"])
+
+(def max-body-bytes
+  "The largest request body the gateway reads (a session file an import
+  sends is the largest thing a route takes)."
+  (* 128 1024 1024))
+
+(defn response
+  "An HTTP answer a route returns: STATUS, BODY (bytes, or a JSON value when
+  no content-type is given) and HEADERS (name -> value)."
+  [status body &opt headers]
+  @{:response true :status status :body body :headers (or headers @{})})
+
+(defn error-response
+  "The gateway's refusal shape: {error: {code, message[, field]}}."
+  [status code message &opt field]
+  (def e @{"code" code "message" message})
+  (when field (put e "field" field))
+  (response status @{"error" e}))
+
+(defn refuse
+  "Refuse the request being answered: raise what the dispatcher answers as
+  STATUS {error: {code, message}}."
+  [status code message &opt field]
+  (error @{:refusal (error-response status code message field)}))
+
+(defn url-decode
+  "S percent-decoded, `+` read as a space (a query's form encoding)."
+  [s]
+  (def out @"")
+  (var i 0)
+  (def n (length s))
+  (while (< i n)
+    (def c (s i))
+    (cond
+      (and (= c (chr "%")) (< (+ i 2) n))
+      (if-let [v (scan-number (string/slice s (inc i) (+ i 3)) 16)]
+        (do (buffer/push-byte out v) (+= i 3))
+        (do (buffer/push-byte out c) (++ i)))
+      (= c (chr "+")) (do (buffer/push out " ") (++ i))
+      (do (buffer/push-byte out c) (++ i))))
+  (string out))
+
+(defn- parse-query [raw]
+  (def q @{})
+  (each part (string/split "&" (or raw ""))
+    (unless (empty? part)
+      (def i (string/find "=" part))
+      (def k (url-decode (if i (string/slice part 0 i) part)))
+      (unless (q k) (put q k (if i (url-decode (string/slice part (inc i))) "")))))
+  q)
+
+(defn- parse-request
+  "An HTTP request HEAD as {:method :target :path :raw-query :query :headers}."
   [head]
   (def lines (string/split "\r\n" head))
-  (def target (get (string/split " " (first lines)) 1 "/"))
+  (def [method target version] (string/split " " (first lines)))
+  (def target (or target "/"))
   (def q (string/find "?" target))
-  (def path (if q (string/slice target 0 q) target))
-  (def query (if q (filter |(not (empty? $)) (string/split "&" (string/slice target (inc q)))) []))
-  (def headers (tabseq [l :in (slice lines 1) :let [i (string/find ":" l)] :when i]
-                 (string/ascii-lower (string/trim (string/slice l 0 i))) (string/trim (string/slice l (inc i)))))
-  (def parts (filter |(not (empty? $)) (string/split "/" path)))
+  @{:method (string/ascii-upper (or method "GET"))
+    :target target
+    :version (or version "HTTP/1.0")
+    :path (if q (string/slice target 0 q) target)
+    :raw-query (if q (string/slice target (inc q)) "")
+    :query (parse-query (if q (string/slice target (inc q)) ""))
+    :headers (tabseq [l :in (slice lines 1) :let [i (string/find ":" l)] :when i]
+               (string/ascii-lower (string/trim (string/slice l 0 i))) (string/trim (string/slice l (inc i))))})
+
+(defn request-json
+  "The request's body as a JSON object; a refusal when it is not one."
+  [req]
+  (def body (req :body))
+  (def v (if (or (nil? body) (empty? body)) @{}
+           (try (json/decode body) ([_] (refuse 400 "invalid_request" "the body is not JSON")))))
+  (unless (dictionary? v) (refuse 400 "invalid_request" "the body is not a JSON object"))
+  v)
+
+(defn authorized?
+  "Whether REQ carries the operator's Bearer token."
+  [req]
+  (= (get-in req [:headers "authorization"]) (string "Bearer " (operator-token))))
+
+(defn route
+  "Answer PATH on the gateway's port with F, a function of the request (and,
+  for a session's route, its id and the starred segment) returning a
+  `response` or a JSON value (a 200's body). PATH is an absolute path, or a
+  session's op: \"sessions/*\" (the session itself), \"title\",
+  \"checkpoints/*/files\". Every route takes the operator's Bearer token.
+  F nil takes PATH back."
+  [path f]
+  (put-in state [:routes path] f)
+  path)
+
+(defn- loopback-host? [host]
+  (when (string? host)
+    (def name (if (string/has-prefix? "[" host)
+                (string/slice host 0 (inc (or (string/find "]" host) -1)))
+                (first (string/split ":" host))))
+    (index-of (string/ascii-lower name) ["127.0.0.1" "localhost"])))
+
+(defn- cell-route
+  "The cell route for PATH, {:fn :public}: its exact path's, else the
+  longest directory's (a path ending in /) PATH lies under."
+  [path]
+  (def routes (cells/state :routes))
+  (or (routes path)
+      (do (var best nil) (var best-length 0)
+        (eachp [p entry] routes
+          (when (and (string/has-suffix? "/" p) (> (length p) best-length) (string/has-prefix? p path))
+            (set best entry) (set best-length (length p))))
+        best)))
+
+(defn- call-route [f req & args]
+  (def [ok v] (try [true (f req ;args)] ([e] [false e])))
   (cond
-    (not (and (>= (length parts) 4) (= ["api" "gateway" "sessions"] (tuple ;(slice parts 0 3)))))
-    [200 @{"organism" "nodecode" "version" organism/version "pid" (os/getpid)}]
-    (not= (headers "authorization") (string "Bearer " (operator-token)))
-    (http-error 401 "operator_auth_failed" "valid Bearer token required")
-    (let [st (organism/store)
-          sid (parts 3)
-          sub (slice parts 4)]
+    (and ok (dictionary? v) (v :response)) v
+    ok (response 200 v)
+    (and (dictionary? v) (v :refusal)) (v :refusal)
+    (error-response 500 "route_failed" (string v))))
+
+(defn answer-http
+  "The answer to REQ, a plain HTTP request (not an upgrade)."
+  [req]
+  (def path (req :path))
+  (def parts (filter |(not (empty? $)) (string/split "/" path)))
+  (def session-route (and (>= (length parts) 4) (deep= @["api" "gateway" "sessions"] (array/slice parts 0 3))))
+  (def sid (when session-route (url-decode (parts 3))))
+  (def op (when (and session-route (> (length parts) 4))
+            (string/join [(parts 4) ;(if (> (length parts) 5) ["*"] []) ;(if (> (length parts) 6) (slice parts 6) [])] "/")))
+  (def routes (state :routes))
+  (cond
+    (not (loopback-host? (get-in req [:headers "host"])))
+    (error-response 403 "host_refused" "this gateway answers only at 127.0.0.1 or localhost")
+    (= path "/healthz") (response 200 @{"ok" true "component" "gateway"})
+    (routes path)
+    (if (authorized? req) (call-route (routes path) req)
+      (error-response 401 "operator_auth_failed" "valid Bearer token required"))
+    (and sid (nil? op) (routes "sessions/*"))
+    (if (authorized? req) (call-route (routes "sessions/*") req sid)
+      (error-response 401 "operator_auth_failed" "valid Bearer token required"))
+    (and op (routes op))
+    (cond
+      (not (authorized? req)) (error-response 401 "operator_auth_failed" "valid Bearer token required")
+      (not (or (store/session (organism/store) sid) (get-in state [:standby sid])))
+      (error-response 404 "unknown_session" "session does not exist")
+      (call-route (routes op) req sid ;(if (> (length parts) 5) [(url-decode (parts 5))] [])))
+    (cell-route path)
+    (let [r (cell-route path)]
+      (if (or (r :public) (authorized? req)) (call-route (r :fn) req)
+        (error-response 401 "operator_auth_failed" "valid Bearer token required")))
+    # Unknown routes 404 uniformly, authenticated or not.
+    (error-response 404 "not_found" "unknown route")))
+
+(defn- response-bytes
+  "RESP as the bytes on the wire: its head, and its body unless HEAD."
+  [resp head-only keep-alive]
+  (def headers (table ;(kvs (or (resp :headers) {}))))
+  (def raw (resp :body))
+  (def body (cond
+              (or (string? raw) (buffer? raw)) raw
+              (nil? raw) ""
+              (do (unless (headers "content-type") (put headers "content-type" "application/json"))
+                (json/encode raw))))
+  (unless (headers "content-type") (put headers "content-type" "text/plain; charset=utf-8"))
+  (put headers "content-length" (string (length body)))
+  (put headers "connection" (if keep-alive "keep-alive" "close"))
+  (def out @"")
+  (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get reasons (resp :status) "Status") "\r\n")
+  (eachp [k v] headers (buffer/push out (string k) ": " (string v) "\r\n"))
+  (buffer/push out "\r\n")
+  (unless head-only (buffer/push out body))
+  out)
+
+# ---------------------------------------------------------- connections
+
+(defn- serve-protocol
+  "Speak the sync protocol on STREAM: WebSocket frames when WS, else JSON
+  lines. BUF holds what was already read. DOOR: the upgrade carried the
+  operator's Bearer."
+  [stream buf ws &opt door]
+  (def id (++ (state :next-client)))
+  (def client @{:id id :stream stream :ws ws :nonce (util/token 12) :authed false :door door
+                :scopes [] :subs @{} :rows @{} :seqs @{} :outbox (mailbox/new)})
+  (put-in state [:clients id] client)
+  # The writer and the WebSocket reader (its pongs, its close) take turns:
+  # two fibers writing one stream at once lose a write.
+  (def write-token (ev/chan 1))
+  (ev/give write-token true)
+  (defn write [bytes]
+    (ev/take write-token)
+    (defer (ev/give write-token true)
+      (net/write stream bytes)
+      # Frames are small: send each now, not after a delayed ACK.
+      (net/flush stream)))
+  (def writer
+    (ev/go (fn []
+             (var going true)
+             (while going
+               (def text (mailbox/take! (client :outbox)))
+               (if (nil? text)
+                 (set going false)
+                 (unless (try (do (write (if ws (ws-frame text) (string text "\n"))) true)
+                           ([_] false))
+                   (set going false)))))))
+  (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)
+                     "protocol" {"min" 1 "max" 1}})
+  (def next-message (if ws (ws-reader stream buf write) (line-reader stream buf)))
+  (defer (do (put-in state [:clients id] nil)
+           (mailbox/close! (client :outbox))
+           (try (net/close stream) ([_] nil)))
+    (var going true)
+    (while going
+      (def text (next-message))
       (cond
-        (nil? (store/session st sid)) (http-error 404 "unknown_session" "session does not exist")
-        (= sub ["checkpoints"])
-        (let [pairs (map |(let [i (string/find "=" $)] (if i [(string/slice $ 0 i) (string/slice $ (inc i))] [$ nil])) query)
-              limit-text (get (find |(= "limit" ($ 0)) pairs) 1)
-              limit (when limit-text (scan-number limit-text))]
-          (if (or (some |(not= "limit" ($ 0)) pairs)
-                  (and limit-text (not (and (int? limit) (pos? limit)))))
-            (http-error 400 "invalid_request" "limit must be a single positive integer")
-            [200 (checkpoint/listing-json st sid limit)]))
-        (and (= 3 (length sub)) (= "checkpoints" (sub 0)) (= "files" (sub 2)))
-        (let [[files known] (checkpoint/checkpoint-changed-files st sid (sub 1))]
-          (if known
-            [200 @{"session_id" sid "checkpoint_id" (sub 1) "files" files}]
-            (http-error 404 "unknown_checkpoint" "checkpoint does not exist")))
-        (http-error 404 "not_found" "no such route")))))
+        (nil? text) (set going false)
+        (util/blank? text) nil
+        (do (handle-message client text)
+          (when (client :closing) (ev/sleep 0.05) (set going false)))))))
+
+(defn- read-head
+  "The next request head off STREAM (BUF holds what was read), consumed
+  from BUF; nil at EOF or past 64 KiB."
+  [stream buf]
+  (while (and (not (string/find "\r\n\r\n" buf)) (< (length buf) 65536))
+    (unless (net/read stream 65536 buf) (break)))
+  (when-let [i (string/find "\r\n\r\n" buf)]
+    (def head (string (buffer/slice buf 0 i)))
+    (def rest (buffer/slice buf (+ i 4)))
+    (buffer/clear buf) (buffer/push buf rest)
+    head))
+
+(defn- serve-http
+  "Answer HTTP requests on STREAM, one after another while the client keeps
+  the connection, until one upgrades it to the protocol."
+  [stream buf]
+  (var going true)
+  (while going
+    (def head (read-head stream buf))
+    (if (nil? head)
+      (set going false)
+      (let [req (parse-request head)
+            h (req :headers)
+            key (h "sec-websocket-key")
+            body-length (or (scan-number (or (h "content-length") "0")) 0)
+            keep (and (= (req :version) "HTTP/1.1") (not= "close" (string/ascii-lower (or (h "connection") ""))))]
+        (cond
+          key
+          (let [host (h "host") origin (h "origin")]
+            (def refusal
+              (cond
+                (not (loopback-host? host))
+                (error-response 403 "host_refused" "this gateway answers only at 127.0.0.1 or localhost")
+                # A browser opens a socket to any origin it likes, and only says
+                # whose page asked: it must be the page this gateway served.
+                (and origin (not= (string/ascii-lower origin) (string/ascii-lower (string "http://" host))))
+                (error-response 403 "origin_refused" "a socket from a page this gateway did not serve")))
+            (if refusal
+              (do (net/write stream (response-bytes refusal false false)) (set going false))
+              (do
+                (net/write stream (string "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                          "Sec-WebSocket-Accept: " (websocket/accept-key key) "\r\n\r\n"))
+                (set going false)
+                (serve-protocol stream buf true (authorized? req))
+                (break))))
+          (> body-length max-body-bytes)
+          (do (net/write stream (response-bytes (error-response 413 "request_too_large" "the body is over the gateway's ceiling") false false))
+            (set going false))
+          (do
+            (while (< (length buf) body-length) (unless (net/read stream 65536 buf) (break)))
+            (put req :body (string (buffer/slice buf 0 (min body-length (length buf)))))
+            (def rest (buffer/slice buf (min body-length (length buf))))
+            (buffer/clear buf) (buffer/push buf rest)
+            (def resp (try (answer-http req) ([e] (error-response 500 "route_failed" (string e)))))
+            (net/write stream (response-bytes resp (= "HEAD" (req :method)) keep))
+            (unless keep (set going false)))))))
+  (try (net/close stream) ([_] nil)))
 
 (defn- serve-client [stream]
-  (def id (++ (state :next-client)))
   (def buf @"")
-  # Sniff the first bytes: a browser opens with an HTTP upgrade at once; a
+  # Sniff the first bytes: a browser opens with an HTTP request at once; a
   # JSON-lines client says nothing until it is challenged.
   (try (net/read stream 65536 buf 0.25) ([_] nil))
-  (def ws (string/has-prefix? "GET " buf))
-  (var http-only false)    # a plain GET: answered and closed, no session
-  (when ws
-    (while (not (string/find "\r\n\r\n" buf)) (unless (net/read stream 65536 buf) (break)))
-    (def head (string (buffer/slice buf 0 (or (string/find "\r\n\r\n" buf) 0))))
-    (var key nil)
-    (each l (string/split "\r\n" head)
-      (when-let [i (string/find ":" l)]
-        (when (= "sec-websocket-key" (string/ascii-lower (string/trim (string/slice l 0 i))))
-          (set key (string/trim (string/slice l (inc i)))))))
-    (if (nil? key)
-      (let [[status body] (http-route head)]
-        (net/write stream (string "HTTP/1.1 " status (if (= status 200) " OK" " Error")
-                                  "\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n"
-                                  (json/encode body)))
-        (net/close stream)
-        (set http-only true))
-      (do
-        (net/write stream (string "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                                  "Sec-WebSocket-Accept: " (websocket/accept-key key) "\r\n\r\n"))
-        (def rest (buffer/slice buf (+ 4 (string/find "\r\n\r\n" buf))))
-        (buffer/clear buf) (buffer/push buf rest))))
-  (unless http-only
-    (def client @{:id id :stream stream :ws ws :nonce (util/token 12) :authed false
-                  :scopes [] :subs @{} :seqs @{} :outbox (mailbox/new)})
-    (put-in state [:clients id] client)
-    # The writer and the WebSocket reader (its pongs, its close) take turns:
-    # two fibers writing one stream at once lose a write.
-    (def write-token (ev/chan 1))
-    (ev/give write-token true)
-    (defn write [bytes]
-      (ev/take write-token)
-      (defer (ev/give write-token true)
-        (net/write stream bytes)
-        # Frames are small: send each now, not after a delayed ACK.
-        (net/flush stream)))
-    (def writer
-      (ev/go (fn []
-               (var going true)
-               (while going
-                 (def text (mailbox/take! (client :outbox)))
-                 (if (nil? text)
-                   (set going false)
-                   (unless (try (do (write (if ws (ws-frame text) (string text "\n"))) true)
-                             ([_] false))
-                     (set going false)))))))
-    (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)
-                       "protocol" {"min" 1 "max" 1}})
-    (def next-message (if ws (ws-reader stream buf write) (line-reader stream buf)))
-    (defer (do (put-in state [:clients id] nil)
-             (mailbox/close! (client :outbox))
-             (try (net/close stream) ([_] nil)))
-      (var going true)
-      (while going
-        (def text (next-message))
-        (cond
-          (nil? text) (set going false)
-          (util/blank? text) nil
-          (do (handle-message client text)
-            (when (client :closing) (ev/sleep 0.05) (set going false))))))))
+  (if (some |(string/has-prefix? (string $ " ") buf) http-methods)
+    (serve-http stream buf)
+    (serve-protocol stream buf false)))
 
 # ------------------------------------------------------------- fan-out
 
 (defn- on-fact [ev]
   (def sid (ev "session_id"))
-  (cond
-    (checkpoint/replay-suppressed (ev "type")) nil
-    (nil? sid)
-    (eachp [_ c] (state :clients)
-      (when (c :authed) (send! c @{"type" "organism.activity" "event" (store/accumulated-frame ev)})))
+  (unless (or (nil? sid) (checkpoint/replay-suppressed (ev "type")))
     (eachp [_ c] (state :clients)
       (when (get-in c [:subs sid])
         (send! c @{"type" "session_stream_event" "frame" (store/accumulated-frame ev)} sid
-               @{"cursor" (ev "seq") "durable" true})))))
+               @{"cursor" (ev "seq") "durable" true}))
+      (when-let [view (get-in c [:rows sid])]
+        (rows/fold-event! view ev)
+        (send-rows! c sid)))
+    (note-activity! ev)))
 
 (defn- on-live [payload sid]
   (eachp [_ c] (state :clients)
     (cond
       (nil? sid) (when (c :authed) (send! c payload))
-      (get-in c [:subs sid]) (send! c payload sid))))
+      (get-in c [:subs sid]) (send! c payload sid))
+    (when-let [view (and sid (get-in c [:rows sid]))]
+      (case (payload "type")
+        "item_delta" (do (rows/fold-delta! view payload) (send-rows! c sid))
+        # An undo or a rewind moved the head: the log folds again.
+        "session_resync_required" (open-rows! c sid)
+        nil))))
+
+(defn publish
+  "Send PAYLOAD, a live frame's payload, to every attached client."
+  [payload]
+  (organism/publish payload nil))
 
 (defn start
   "Listen on 127.0.0.1 and serve clients. Returns the port."
@@ -432,6 +728,7 @@
   (put state :server server)
   (put state :port p)
   (put state :stop on-stop)
+  (put state :started-at (os/time))
   (store/listen (organism/store) on-fact)
   (organism/on-live on-live)
   (tasks/spawn "gateway accept" (fn [] (net/accept-loop server (fn [s] (try (serve-client s) ([e] (tasks/log "client: " e)))))))
@@ -442,3 +739,28 @@
   (eachp [_ c] (state :clients) (try (net/close (c :stream)) ([_] nil))))
 
 (defn attached-count [] (length (filter |($ :authed) (values (state :clients)))))
+
+# ------------------------------------------------------------ checkpoints
+
+(route "checkpoints"
+       (fn [req sid]
+         # GET .../checkpoints[?limit=N]: the tree picker's listing.
+         (def q (req :query))
+         (def limit-text (q "limit"))
+         (def limit (when limit-text (scan-number limit-text)))
+         (if (or (some |(not= "limit" $) (keys q))
+                 (and limit-text (not (and (int? limit) (pos? limit)))))
+           (error-response 400 "invalid_request" "limit must be a single positive integer")
+           (checkpoint/listing-json (organism/store) sid limit))))
+
+(route "checkpoints/*/files"
+       (fn [req sid cp]
+         # The paths restoring checkpoint CP would touch.
+         (def [files known] (checkpoint/checkpoint-changed-files (organism/store) sid cp))
+         (if known
+           @{"session_id" sid "checkpoint_id" cp "files" files}
+           (error-response 404 "unknown_checkpoint" "checkpoint does not exist"))))
+
+# A cell answers on this port with this module's helpers (gateway/response,
+# gateway/refuse, gateway/request-json, gateway/operator-token ...).
+(cells/provide "gateway" (curenv))

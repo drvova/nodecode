@@ -38,6 +38,17 @@ its own license and attribution):
   Copyright (C) 2025 Anthony Green. The derivation record and the full
   license text sit in ../src/term/NOTICE.
 
+Derived code in janet/cells/:
+- cells/web/ and cells/link/ are ported from the cells hub's
+  rooms/nodecode-web and rooms/nodecode-link
+  (https://github.com/nodecode-ai/cells, commit f4d1cbf). Their page/
+  folders are the hub's files, unchanged. MIT License, Copyright (c)
+  2025-2026 Nodecode AI. The link cell's QR encoder follows Project
+  Nayuki's QR Code generator (MIT), as the hub's does.
+- cells/web/page/ carries the Geist, Geist Mono and Martian Mono fonts,
+  SIL Open Font License 1.1; cells/web/NOTICE holds their notices and the
+  license text.
+
 The other upstream components credited in ../NOTICE (cl-tuition's terminal
 core beyond its images) are not ported: this port contains no code derived from them. See PORTING.md for
 what was left out and why.

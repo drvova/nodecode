@@ -131,7 +131,7 @@
 
 (deftest "a WebSocket client is upgraded and challenged"
   (def s (net/connect "127.0.0.1" port))
-  (net/write s (string "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+  (net/write s (string "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"))
   (def buf @"")
   (ev/with-deadline 5 (while (not (string/find "challenge_nonce" buf)) (net/read s 4096 buf)))
@@ -155,12 +155,28 @@
   (check (wait-until |(deep= @["hello"] pongs) 5) "and answers a ping with its payload")
   (websocket/close c))
 
-(deftest "a plain HTTP GET says who serves"
+(defn- raw-http [text]
   (def s (net/connect "127.0.0.1" port))
-  (net/write s "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+  (net/write s text)
   (def buf @"")
   (try (ev/with-deadline 5 (while (net/read s 4096 buf))) ([_] nil))
-  (check (string/find "\"organism\":\"nodecode\"" buf)))
+  (net/close s)
+  (string buf))
+
+(deftest "a plain HTTP GET: /healthz says who serves, an unknown route is a 404"
+  (def ok (raw-http "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))
+  (check (string/has-prefix? "HTTP/1.1 200" ok) ok)
+  (check (string/find "\"component\":\"gateway\"" ok))
+  (check (string/has-prefix? "HTTP/1.1 404" (raw-http "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")))
+  (check (string/find "operator_auth_failed"
+                      (raw-http "GET /api/gateway/sessions HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))
+         "a route takes the operator's Bearer"))
+
+(deftest "a request naming another host is refused (DNS rebinding)"
+  (check (string/find "host_refused" (raw-http "GET /healthz HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")))
+  (check (string/find "origin_refused"
+                      (raw-http (string "GET / HTTP/1.1\r\nHost: 127.0.0.1:" port "\r\nOrigin: http://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")))))
 
 (defn rpc-session
   "Run `nodecode rpc ARGS`, send LINES, read frames until DONE? holds, close stdin."

@@ -69,9 +69,10 @@
       (let [r @{:queue @[] :turn nil :steer @[] :task nil}] (put runtime sid r) r)))
 
 (defn new-session
-  "Make a session. Returns its id."
-  [&named cwd parent kind fork-cursor anchor-turn-id target owner]
-  (def sid (util/random-id "s-" 8))
+  "Make a session. Returns its id: ID when one is given (a client that
+  minted it), else a fresh one."
+  [&named id cwd parent kind fork-cursor anchor-turn-id target owner]
+  (def sid (or id (util/random-id "s-" 8)))
   (def t (or target {}))
   (store/append (organism/store) sid "session.created"
                 @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell") "owner" owner
