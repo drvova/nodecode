@@ -462,6 +462,8 @@
 (evolve/expose 'log-key (fn [] (string/slice (util/sha256-hex (get (st) :path "")) 0 12))
                "(log-key): twelve hex digits naming the open log, so a copy never writes the live one's files.")
 (evolve/expose 'home-path (fn [& parts] (paths/home ;parts)) "(home-path & parts): a path under the home.")
+(evolve/expose 'snippet-forms (fn [text] (map |($ :form) (evolve/read-cell text)))
+               "(snippet-forms text): the forms of an eval snippet TEXT as the eval tool reads them, open forms closed by indentation; errors on one that does not read.")
 (evolve/expose 'on-fact (fn [f] (store/listen (st) f))
                "(on-fact f): call F with every fact appended from now on; => the unlisten thunk.")
 
