@@ -137,6 +137,23 @@
   (check (string/find "200 notes kept on this machine, 200 unpushed" ((cell-fn 'notes))))
   ((cell-fn 'clear-notes)))
 
+(import /nodecode/crash)
+
+(deftest "crashes: the crash log's marker lines, counted by class after the cursor"
+  (start-qa {"share" "never"})
+  (util/rm-rf (crash/log-path store-path))
+  (crash/note store-path "before consent")
+  ((cell-fn 'begin-cursor))
+  (crash/note store-path "boom")
+  (crash/note store-path {:provider-error "HTTP 500"})
+  (try (crash/guarding store-path |(error :stopped)) ([e] (check (= :stopped e) "the guard raises on")))
+  (def [pg offset] ((cell-fn 'page) ((cell-fn 'cursor)) ((cell-fn 'log-head)) "n"))
+  (check (deep= @{"string" 1 "provider-error" 1 "stopped" 1} (pg "crashes")) (string/format "%j" (pg "crashes")))
+  (check (= offset (os/stat (crash/log-path store-path) :size)) "the cursor moves to the log's end")
+  (check (string/find "in fiber main: boom" (slurp (crash/log-path store-path))))
+  (def [again] ((cell-fn 'page) (merge ((cell-fn 'cursor)) {"stdio_offset" offset}) ((cell-fn 'log-head)) "n"))
+  (check (empty? (again "crashes")) "a page counts what came after the last"))
+
 (deftest "report_issue is held to the shape it advertises"
   (start-qa {"share" "never"})
   ((cell-fn 'clear-notes))
