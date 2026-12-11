@@ -116,12 +116,23 @@
     :id "discord" :name "Discord" :noun "room" :owner-label "Discord user id"
     :session-prefix "discord" :contract-section "discord-room"
     :text-limit discord-message-content-limit :typing-refresh-ms 8000
-    :plan-message discord-message-plan
-    :plan-edit (fn [target id text] (edit-message-plan target id text))
+    :plan-message (fn [target chunk &named reply-to ping mentions controls files card]
+                    (discord-message-plan target chunk :reply-to reply-to :ping ping :mentions mentions
+                                          :controls controls :files files :card card))
+    :plan-edit (fn [target id text &named controls card] (edit-message-plan target id text :controls controls :card card))
+    :choices true
+    :plan-control-ack interaction-ack-plans
+    :plan-control-followup interaction-followup-plans
+    :plan-close-thread (fn [thread-id] (thread-close-plan thread-id))
+    :plan-delete-thread (fn [thread-id] (thread-delete-plan thread-id))
+    :voice true
+    :plan-file (fn [target file &named caption reply-to voice]
+                 (discord-file-message-plan target file :content caption :reply-to reply-to :voice voice))
     :plan-delete (fn [target id] (delete-message-plan target id))
     :plan-typing (fn [target] (typing-plan target))
     :plan-reaction (fn [target id emoji previous] (reaction-plans target id emoji previous))
-    :plan-respond (fn [candidate text &named private] (interaction-response-plan candidate text :private private))
+    :plan-respond (fn [candidate text &named private controls]
+                    (interaction-response-plan candidate text :private private :controls controls))
     :plan-thread (fn [target name &named message-id] (thread-create-plan target name :message-id message-id))
     :thread-id-of (fn [body] (json-string body "id"))
     :thread-of-refusal discord-thread-of-refusal
@@ -202,12 +213,16 @@
       ((host :enqueue) nil (fn [] (perform-thread-restatement host restated)))))
   (if (route-thread-removal adapter payload)
     :left
-    (when-let [candidate (or (mark-joined-thread host (route-discord-message payload :bot-user-id bot))
-                             (route-discord-message-update payload :bot-user-id bot
-                                                           :involves? (fn [text] (mention-involves? (host :policy) text)))
-                             (route-discord-interaction payload))]
-      (handle-candidate host candidate)
-      candidate)))
+    (if-let [candidate (or (mark-joined-thread host (route-discord-message payload :bot-user-id bot))
+                           (route-discord-message-update payload :bot-user-id bot
+                                                         :involves? (fn [text] (mention-involves? (host :policy) text)))
+                           (route-discord-interaction payload))]
+      (do (handle-candidate host candidate) candidate)
+      (if-let [press (route-discord-control payload)]
+        (do (control-pressed host press) press)
+        (when-let [reaction (route-discord-reaction payload :bot-user-id bot)]
+          (reaction-noticed host reaction)
+          reaction)))))
 
 # ------------------------------------------------------------ catching up
 # A resume replays what a short drop missed; a new process -- a restart, a

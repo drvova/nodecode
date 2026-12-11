@@ -82,13 +82,42 @@
 (defn read-row "The row under KEY, or nil." [key] (session-state-get state-session key))
 (defn write-row [key object] (session-state-put state-session key object) object)
 
+# --- crashes: the crash log's marker lines -------------------------------------
+# The organism keeps an error that ended it in <store>.stdio.log, one
+# `Unhandled <CLASS> in fiber ...' line ahead of its stack (crash.janet).
+# The page counts those lines per class after the byte offset the cursor
+# keeps; a log that shrank (rotated, removed) reads from its start again.
+
+(defn stdio-log-path []
+  (when-let [st (organism/state :store)] (string (st :path) ".stdio.log")))
+
+(defn crash-lines
+  "[TABLE END]: the marker lines' classes counted after byte OFFSET, and the
+  byte the next read starts at."
+  [offset]
+  (def table @{})
+  (def path (stdio-log-path))
+  (def end (or (and path (os/stat path :size)) 0))
+  (if (zero? end)
+    [table 0]
+    (let [start (if (<= offset end) offset 0)
+          bytes (with [f (file/open path :rb)] (file/seek f :set start) (or (file/read f (- end start)) ""))]
+      (each line (string/split "\n" bytes)
+        (when (string/has-prefix? "Unhandled " line)
+          (def from (length "Unhandled "))
+          (def to (or (string/find " in " line from) (length line)))
+          (def c (string/ascii-lower (string/slice line from to)))
+          (put table c (inc (get table c 0)))))
+      [table end])))
+
 (defn cursor [] (read-row cursor-key))
 
 (defn begin-cursor
   "The consent moment, written once: the pages start at the log's head now,
   and the first one is due a period from here.  Nothing before it is folded."
   []
-  (write-row cursor-key @{"position" (log-head) "since" (iso-now) "last_sent" (iso-now) "stdio_offset" 0}))
+  (write-row cursor-key @{"position" (log-head) "since" (iso-now) "last_sent" (iso-now)
+                          "stdio_offset" (or (when-let [p (stdio-log-path)] (os/stat p :size)) 0)}))
 
 (defn ensure-cursor [] (or (cursor) (begin-cursor)))
 
@@ -230,16 +259,17 @@
 (defn page
   "[page stdio-end]: the whole page -- what it is, its NONCE, the build and
   the platform, the window from CURSOR's start to now -- around the fold up
-  to HEAD.  The Janet port keeps no stdio crash log, so crashes is empty and
-  the stdio offset stays."
+  to HEAD and the crash counts; and the crash log byte the cursor moves to
+  when the page is taken."
   [cursor head nonce]
   (def since (or (get cursor "since") ""))
   (def after (or (get cursor "position") 0))
+  (def [crashes end] (crash-lines (or (get cursor "stdio_offset") 0)))
   (def [rounds turns tools issues] (fold after head since))
   [@{"report" page-kind "nonce" nonce "version" (release-version) "platform" (release-platform)
      "since" since "until" (iso-now) "rounds" rounds "turns" turns "tools" tools "issues" issues
-     "crashes" @{}}
-   (or (get cursor "stdio_offset") 0)])
+     "crashes" (counts-object crashes)}
+   end])
 
 # --- the collector ----------------------------------------------------------------------
 

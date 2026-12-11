@@ -46,6 +46,7 @@
     (def auth (get-in req [:headers "authorization"] ""))
     (cond
       (string/has-prefix? "/respond/" path) [200 "ok"]
+      (string/has-prefix? "/upload/" path) [200 "OK - 3"]
       (= path "/apps.connections.open")
       (if (= auth (string "Bearer " app-token))
         [200 @{"ok" true "url" (string "ws://127.0.0.1:" (slack :port) "/link?ticket=" (++ tickets))}]
@@ -64,6 +65,8 @@
       [200 @{"ok" true "messages" (get history (string/slice (req :query) (inc (string/find "=" (req :query))) (string/find "&" (req :query))) @[])}]
       (= path "/conversations.replies") [200 @{"ok" true "messages" (get thread-replies (req :query) @[])}]
       (= path "/reactions.remove") [200 @{"ok" false "error" "no_reaction"}]
+      (= path "/files.getUploadURLExternal")
+      [200 @{"ok" true "file_id" (string "F" (++ post-n)) "upload_url" (string "http://127.0.0.1:" (slack :port) "/upload/" post-n)}]
       [200 @{"ok" true}])))
 (set slack (channel-mock/start slack-handler))
 # Every socket says hello as Slack's does.
@@ -172,6 +175,63 @@
   (check (wait-until |(find |(string/find "not allowed here: user_not_allowed" (get-in $ [:json "text"] ""))
                             (channel-mock/calls slack "/respond/3")) 5)
          "a stranger's command hears why, privately"))
+
+(deftest "a card's buttons are blocks; a press is a block_actions envelope; a reaction is chatter"
+  (array/push (provider :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 20) 1"}}]})
+  (event (message "run it long" :ts (now-ts)))
+  (defn card-post [] (find |(string/find "nck:stop:" (json/encode (get-in $ [:json "blocks"] ""))) (posts)))
+  (check (wait-until card-post 10) "the card posts with Stop among its blocks")
+  (def card (card-post))
+  (def actions (find |(= "actions" ($ "type")) (get-in card [:json "blocks"])))
+  (check (= "danger" (get-in actions ["elements" 0 "style"])) "Stop is red")
+  (def stop (get-in actions ["elements" 0 "value"]))
+  (def card-ts (string "1800000000." (string/format "%06d" post-n)))
+  (def id (envelope "interactive" @{"type" "block_actions" "user" @{"id" "U42" "username" "ada"}
+                                    "container" @{"message_ts" card-ts "channel_id" "D1"}
+                                    "actions" @[@{"value" stop "action_ts" "1.1"}]}))
+  (check (wait-until |(acked? id) 5) "acknowledged")
+  (check (wait-until |(find |(string/find "Stopped" (get-in $ [:json "text"] "")) (channel-mock/calls slack "/chat.update")) 10)
+         "the card settles stopped")
+  (def sid (string/slice stop (length "nck:stop:")))
+  (envelope "interactive" @{"type" "block_actions" "user" @{"id" "U42" "username" "ada"}
+                           "container" @{"message_ts" card-ts "channel_id" "D1"}
+                           "actions" @[@{"value" (string "nck:details:" sid) "action_ts" "1.2"}]})
+  (check (wait-until |(find |(string/find "Steps" (get-in $ [:json "text"] "")) (channel-mock/calls slack "/chat.postEphemeral")) 5)
+         "Details answers the presser alone")
+  # A choice says its line, its answer the message pressed.
+  (def tok ((k 'press-token) "/help"))
+  (envelope "interactive" @{"type" "block_actions" "user" @{"id" "U42" "username" "ada"} "response_url" (string (slack :url) "/respond/p1")
+                           "container" @{"message_ts" card-ts "channel_id" "D1"}
+                           "actions" @[@{"selected_option" @{"value" tok} "action_ts" "1.3"}]})
+  (check (wait-until |(find |(= true (get-in $ [:json "replace_original"])) (channel-mock/calls slack "/respond/p1")) 5)
+         "the choice ran /help and replaced the message pressed")
+  # A reaction on the bot's message is chatter the next ask reads.
+  (event @{"type" "reaction_added" "user" "U42" "reaction" "tada" "item_user" "UBOT"
+           "item" @{"type" "message" "channel" "D1" "ts" card-ts}})
+  (ev/sleep 0.4)
+  (array/push (provider :script) {:text "noted the tada"})
+  (event (message "anything new?" :ts (now-ts)))
+  (check (wait-until |(post-saying "noted the tada") 10))
+  (check (string/find "reacted :tada:" (json/encode ((last (provider :requests)) :json))) "the reaction reached the prompt"))
+
+(deftest "files go in Slack's three upload steps; controls as blocks"
+  (def host ((k 'hosts) "slack"))
+  (def [ok] ((k 'host-post) host @{:channel-id "C1"} "a picture" :reply-to "1700000000.000001"
+                             :files [@{:name "chart.png" :content "PNGBYTES" :type "image/png"}]))
+  (check ok "delivered")
+  (def minted (last (channel-mock/calls slack "/files.getUploadURLExternal")))
+  (check (= "chart.png" (get-in minted [:json "filename"])))
+  (check (= 8 (get-in minted [:json "length"])))
+  (def sent (last (filter |(string/has-prefix? "/upload/" ($ :path)) (slack :requests))))
+  (check (= "PNGBYTES" (get (channel-mock/part sent "file") :content)) "the bytes went to the minted link")
+  (def share (last (channel-mock/calls slack "/files.completeUploadExternal")))
+  (check (= "C1" (get-in share [:json "channel_id"])))
+  (check (= "1700000000.000001" (get-in share [:json "thread_ts"])) "under the message, in its thread")
+  (def blocks ((s 'control-blocks) [["A" "a" :primary] [["B" "b"] ["C" "c" :danger true]]
+                                    [:menu "pick" [["One" "o1" "first" true] ["Two" "o2"]]]]))
+  (check (= 3 (length blocks)))
+  (check (= 1 (length (get-in blocks [1 "elements"]))) "a disabled button is left out")
+  (check (= "o1" (get-in blocks [2 "elements" 0 "initial_option" "value"])) "the current option is picked"))
 
 (deftest "Slack moving the socket opens another; link_disabled stops the lane"
   (((sock) :send) @{"type" "disconnect" "reason" "refresh_requested"})

@@ -16,11 +16,10 @@
 #
 # Narrowed, said here: /context paints no grid picture of the window -- its
 # parts are rows marked in their tones -- and has no skills-and-memories
-# index or notes part (context.janet says why); /profile offers what this
-# organism's profiles do (switch here, boot by default, a new profile,
-# delete) -- no export, clone, pull, archive or repository rows, which
-# need a profile runtime this port has not; /import reads the homes found
-# here or a folder, not a repository.
+# index or notes part (context.janet says why); /profile has no
+# "Install a distribution" row and no "Pull its distribution" action, since
+# profiles.janet installs no home from a git repository; /import reads the
+# homes found here or a folder, not a repository.
 
 (import ../util)
 (import ../term/program)
@@ -250,55 +249,98 @@
 
 (defn- roster-detail [r]
   (string/join (filter |(not (empty? $))
-                       [(string/trimr (dialog/home-abbreviated (r :home)) "/")
+                       [(string/trimr (r :home) "/")
                         (if (r :pid) (string "serving pid " (r :pid) (if (r :port) (string " port " (r :port)) "")) "")
-                        (if (r :sticky) "boots by default" "")])
+                        (if (r :sticky) "boots by default" "")
+                        (or (r :description) "")])
                "  ·  "))
 
-(defn profile-roster-rows "One row per home, then the row that makes one." []
-  [;(seq [r :in (profiles/records)]
+(def roster-acts
+  "The roster's rows past the homes: [LABEL DETAIL VALUE], the gestures that
+  make a home instead of entering one."
+  [["New profile" "make a home of its own, this one's settings and secrets carried over" :new]
+   ["New empty profile" "nothing carried: the setup walk runs at its first launch" :new-blank]
+   ["New fork" "your own cells and the layer copied too" :new-all]
+   ["Bring a profile in" "from an archive an export wrote" :import]])
+
+(defn profile-roster-rows "One row per home, then the rows that make one." []
+  [;(seq [r :in (profiles/profiles)]
       (row :label (r :name) :mark (if (r :current) "*" " ") :mark-tone (if (r :current) :accent :muted)
            :detail (roster-detail r) :value (r :name)))
-   (row :label "New profile" :mark "+" :mark-tone :accent :value :new
-        :detail "a home of its own; this home's AGENTS.md carried over")])
+   ;(seq [[words detail value] :in roster-acts]
+      (row :label words :mark "+" :mark-tone :accent :detail detail :value value))])
 
 (var open-profiles nil)
 
-(defn- profile-act [model f &opt seat]
-  (def [ok v] (try [true (f)] ([e] [false (string "profile: " e)])))
-  (open-profiles model :seat seat :notice v :error-p (not ok)))
+(defn- refusal-text [e] (string "profile: " e))
+
+(defn- with-refusal
+  "F's answer, or its refusal as the one line it is."
+  [f]
+  (try (f) ([e] (refusal-text e))))
+
+(defn- record-of [name] (find |(= name ($ :name)) (profiles/profiles)))
 
 (defn- switch-here
-  "Leave this shell; app.janet starts it again in the home NAME."
+  "Run NAME in this shell, now: app.janet starts the shell again in that
+  home once the loop ends. A refusal answers as text and ends nothing."
   [model name]
-  (set relaunch-profile name)
-  (when-let [prog (model :program)] (program/send prog @{:type :quit-request})))
+  (def [ok why] (try [true (profiles/switch-plan name (client/self))] ([e] [false (refusal-text e)])))
+  (if (not ok) (show model why :error-p true)
+    (do (set relaunch-profile name)
+      (when-let [prog (model :program)] (program/send prog @{:type :quit-request}))
+      (show model (string "switching to " name ": this shell comes back in that home")))))
 
-(defn open-profile-create [model]
-  (def d (dialog/picker-dialog :title "Profiles" :input-label "New profile" :input ""
-                               :context " New"
-                               :input-context (string "ENTER makes " (paths/profiles-dir) "/<name>/; Esc goes back to the roster")
-                               :hint "enter create  esc back to the roster"))
+(def- create-subtitles
+  {:settings "a-z, 0-9, `-' and `_' — a home of its own that reads your memory, skills and credentials where they are"
+   :blank "a-z, 0-9, `-' and `_' — an empty home: the setup walk runs at its first launch"
+   :all "a-z, 0-9, `-' and `_' — a fork: your own cells and the layer, with its history, copied too"})
+
+(defn- open-field
+  "One field in the roster's pane under FIELD-LABEL: ENTER calls ACT with the
+  text => the notice the roster comes back with; a refusal stays on the
+  field with the words in it; Esc goes back to the roster."
+  [model context field-label subtitle act &named input-context hint]
+  (def d (dialog/picker-dialog :title "Profiles" :kind :profiles :context context :subtitle subtitle
+                               :input-label field-label :input "" :input-context (or input-context "")
+                               :hint (or hint "enter go  esc back to the roster")))
   (put d :on-input
        (fn [model text]
          (if (nil? text) (open-profiles model)
-           (let [name (string/trim text)
-                 [ok v] (try [true (profiles/create name)] ([e] [false (string e)]))]
-             (if ok (open-profiles model :seat name :notice (string v " — ENTER takes this shell there"))
+           (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (string e)]))]
+             (if ok (open-profiles model :notice (v 1) :seat (v 0))
                (do (put d :input-context v) (dialog/set-dialog model d)))))))
   (dialog/set-dialog model d)
   nil)
 
+(defn open-profile-create
+  "The field that names a new home: CLONE what it carries (:settings,
+  :blank or :all), FROM the profile it clones instead of this one."
+  [model &named clone from]
+  (def clone (or clone :settings))
+  (open-field model (if from (string " New from " from) " New") "New profile" (create-subtitles clone)
+              (fn [model name]
+                [name (string "created " name " at "
+                              (string/trimr (profiles/create-profile name :clone clone :from from) "/")
+                              " — ENTER takes this shell there")])
+              :input-context (string "ENTER makes " (paths/profiles-dir) "/<name>/ — sharing memory, skills and credentials; Esc goes back to the roster")
+              :hint "enter create  esc back to the roster"))
+
 (defn profile-delete
-  "Confirm the whole-home removal of NAME, then refresh the roster."
+  "The roster's Delete: refused homes say why at once; any other is asked
+  first, then the roster comes back seated where it was."
   [model name]
-  (if (or (= name "default") (get (profiles/record name) :current))
-    (open-profiles model :seat name :notice (string "profile: " name " cannot be deleted from here") :error-p true)
+  (def [ok e] (try [true (profiles/profile-command ["delete" name] :command "/profile")] ([e] [false e])))
+  (cond
+    ok (open-profiles model :notice e)
+    (not (profiles/needs-yes? e)) (open-profiles model :seat name :notice (refusal-text e) :error-p true)
     (dialog/open-picker-dialog
       model "Delete profile"
-      [(row :label "Cancel" :value :cancel) (row :label (string "Delete " name) :value :delete :tone :danger)]
+      [(row :label "Cancel" :value :cancel) (row :label (string "Delete " name) :value :delete)]
       (fn [model answer]
-        (if (= answer :delete) (profile-act model |(profiles/delete name))
+        (if (= answer :delete)
+          (let [[ok v] (try [true (do (profiles/delete-profile name) (string "deleted " name))] ([e] [false (refusal-text e)]))]
+            (open-profiles model :seat name :notice v :error-p (not ok)))
           (open-profiles model :seat name))
         nil)
       :kind :profiles :context (string " " name)
@@ -310,44 +352,63 @@
   (filter identity
           [(when (not (r :current)) ["Run it here, now" "this shell comes back in that home" :switch])
            (if (r :sticky)
-             (when (not= "default" (r :name)) ["Stop booting it by default" "a launch that names no profile takes the default home" :unuse])
+             ["Stop booting it by default" "a launch that names no profile takes the default home" :unuse]
              ["Boot it by default" "from the next launch that names no profile" :use])
+           ["Export its home…" "settings and cells, without its store and keys" :export]
+           ["Export it whole…" "its keys and a copy of its store with it" :export-whole]
+           ["New profile from it…" "a clone of this home rather than the one running" :from]
            (when (and (not (r :current)) (not= "default" (r :name)))
              ["Delete its whole home" "store, layer and secrets: asked first" :delete])]))
+
+(defn- command-field [words]
+  (fn [model text] [nil (profiles/profile-command [;words text] :command "/profile")]))
 
 (defn open-profile-actions
   "Right on the home NAME: what can be done to it; Esc goes back to the
   roster, seated on it."
   [model name]
-  (def r (profiles/record name))
-  (dialog/open-picker-dialog
-    model "Profiles"
-    (seq [[words detail action] :in (profile-actions r)] (row :label words :detail detail :value action))
-    (fn [model action]
-      (case action
-        :switch (switch-here model name)
-        :use (profile-act model |(profiles/use-home name) name)
-        :unuse (profile-act model |(profiles/use-home "default") name)
-        :delete (profile-delete model name))
-      nil)
-    :kind :profiles :context (string " " name)
-    :hint "enter choose  esc back to the roster  ↑↓ navigate"
-    :on-cancel (fn [model] (open-profiles model :seat name))))
+  (when-let [r (record-of name)]
+    (defn done [model notice] (open-profiles model :seat name :notice notice))
+    (dialog/open-picker-dialog
+      model "Profiles"
+      (seq [[words detail action] :in (profile-actions r)] (row :label words :detail detail :value action))
+      (fn [model action]
+        (case action
+          :switch (switch-here model name)
+          :use (done model (with-refusal |(profiles/profile-command ["use" name] :command "/profile")))
+          :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
+          :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
+                              (fn [model path] [name (profiles/profile-command ["export" name path] :command "/profile")]))
+          :export-whole (open-field model (string " Export " name " whole") "Archive path"
+                                    "Its keys and store ride with it: keep it where you keep passwords"
+                                    (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")]))
+          :from (open-profile-create model :from name)
+          :delete (profile-delete model name))
+        nil)
+      :kind :profiles :context (string " " name)
+      :hint "enter choose  esc back to the roster  ↑↓ navigate"
+      :on-cancel (fn [model] (open-profiles model :seat name))))
+  nil)
+
+(defn- roster-act [model value]
+  (case value
+    :new (open-profile-create model)
+    :new-blank (open-profile-create model :clone :blank)
+    :new-all (open-profile-create model :clone :all)
+    :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
+                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")]))))
 
 (set open-profiles
      (fn [model &named seat notice error-p]
        (def d (dialog/open-picker-dialog
                 model "Profiles" (profile-roster-rows)
                 (fn [model value]
-                  (if (= value :new) (open-profile-create model)
-                    (if (get (profiles/record value) :current)
-                      (show model (string "this shell already runs " value))
-                      (switch-here model value)))
+                  (if (string? value) (switch-here model value) (roster-act model value))
                   nil)
                 :kind :profiles :searchable true :context " Homes"
                 :search-placeholder "Search profiles" :empty-label "No profiles"
                 :no-match-label "No matching profiles"
-                :footer-hints [["enter" "switch"] ["→" "more"] ["del" "delete"] ["esc" "close"]]))
+                :hint "enter switch/create  → more  del/ctrl+x delete  esc close  ↑↓ navigate  type search"))
        (put d :on-arrow (fn [model dialog code]
                           (def v (dialog/picker-highlighted-value dialog))
                           (when (and (= code :right) (string? v)) (open-profile-actions model v) true)))
@@ -357,19 +418,18 @@
        nil))
 
 (defn profile-command
-  "/profile with ARGS: a verb (list, use, create, delete) as a line, or a
-  home's name, which opens what it takes."
+  "/profile with ARGS: a home's name alone opens what it takes; `switch
+  NAME' moves this shell; any other verb is profiles/profile-command's,
+  a delete nobody said yes to asked as the roster's delete is."
   [model args]
   (def words (filter |(not (empty? $)) (string/split " " args)))
-  (def [verb name] [(get words 0) (get words 1)])
-  (defn say [f] (def [ok v] (try [true (f)] ([e] [false (string "profile: " e)]))) (show model v :error-p (not ok)))
   (cond
-    (= verb "list") (say profiles/list-text)
-    (index-of verb ["use" "switch"]) (say |(profiles/use-home name))
-    (= verb "create") (say |(profiles/create name))
-    (= verb "delete") (if name (profile-delete model name) (show model "profile: delete takes a NAME" :error-p true))
-    (index-of verb (profiles/names)) (open-profile-actions model verb)
-    (show model (unoffered "profile") :error-p true)))
+    (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
+    (and (= "switch" (get words 0)) (= 2 (length words))) (switch-here model (words 1))
+    (let [[ok v] (try [true (profiles/profile-command words :command "/profile")] ([e] [false e]))]
+      (cond ok (show model v)
+            (profiles/needs-yes? v) (profile-delete model (v :name))
+            (show model (refusal-text v) :error-p true)))))
 
 # ------------------------------------------------------------------- /web
 

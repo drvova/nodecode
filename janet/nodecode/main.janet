@@ -9,7 +9,6 @@
 (import ./util)
 (import ./json)
 (import ./paths)
-(import ./profiles)
 (import ./store)
 (import ./config)
 (import ./registry)
@@ -21,6 +20,9 @@
 (import ./boot)
 (import ./gateway)
 (import ./api :as gateway-api)
+(import ./observe)
+(import ./profiles)
+(import ./crash)
 (import ./client)
 (import ./organism)
 (import ./tasks)
@@ -36,11 +38,13 @@
 (import ./sys)
 (import ./http)
 (import ./import/api :as import-api)
+(import ./import/sources :as import-sources)
 (import ./freeze)
 (import ./launch)
 (import ./images)
 (import ./account)
 (import ./update)
+(import ./restart)
 (import ./usage)
 (import ./import/takeover :as import-takeover)
 (import ./lazy)
@@ -98,7 +102,9 @@ Commands:
   snapshot [NAME]         Take a snapshot: this home's running organism frozen whole, values and all.
   snapshots [VERB]        List this home's snapshots, and switch between them:
                           [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
-  profile [list|use|create|delete] NAME
+  profile [list|use|create|delete|export|import] NAME
+                          create NAME [--blank | --clone-all] [--from NAME] [--description TEXT];
+                          export NAME PATH [--whole]; import PATH [--name NAME]
   setup                   Open the setup walk on the first frame.
   gateway [status|stop]   The organism serving this home.
   gateway setup [CHANNEL] Set a chat channel (telegram, slack, discord) up in the shell.
@@ -107,6 +113,8 @@ Commands:
                           Review what a sandboxed organism wrote, or release the home.
   import [WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]
                           Read another coding agent's home into this one; a preview until --yes.
+  import --sources | --remove LABEL
+                          The repositories an import holds skills and MCP servers from; take one back.
   web [--print]           Open this home's organism in a browser tab (the web cell).
   login [--api]           Sign in to your nodecode.ai account, to run on its API credit.
   logout                  Sign this machine out of your nodecode.ai account.
@@ -209,11 +217,13 @@ Options:
       (= a "--overwrite") (do (put o :overwrite true) (++ i))
       (= a "--keep-running") (do (put o :keep-running true) (++ i))
       (= a "--dry-run") (do (put o :dry-run true) (++ i))
+      (= a "--sources") (do (put o :sources true) (++ i))
+      (= a "--remove") (do (put o :remove (or (get args (inc i)) (refuse 2 "--remove needs a source's label"))) (+= i 2))
       (index-of a ["-h" "--help"]) (do (put o :help true) (++ i))
       (= a "--version") (do (put o :version true) (++ i))
       (string/has-prefix? "-" a) (refuse 2 "no option " a)
       # The rest of the line is the verb's own: its flags are its to read.
-      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox" "web" "login" "logout" "machine" "update"]))
+      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox" "web" "login" "logout" "machine" "update" "profile" "profiles"]))
       (do (array/push (o :positional) a) (put o :words (slice args (inc i))) (set i n))
       (do (array/push (o :positional) a) (++ i))))
   (def pos (o :positional))
@@ -266,15 +276,23 @@ Options:
   (def stop (fn [] (ev/give done :stop)))
   (def report (boot/start store-path))
   (usage/attach store-path (organism/store))
+  (observe/attach store-path (organism/store))
+  (put organism/state :fronted auto-exit)
   (put gateway/get-routes "/api/gateway/account" (fn [q] [200 (account/account-json :fresh (= "1" (q "fresh")))]))
   (put gateway/get-routes "/api/gateway/usage" (fn [q] [200 (usage/usage-json (or (q "range") "7d"))]))
   (put gateway/get-routes "/api/gateway/models/frequent" (fn [_] [200 (usage/frequent-models-json)]))
   (put gateway/get-routes "/api/gateway/release" (fn [_] [200 (update/release-json)]))
   (update/take-release)
   (update/start-update-poller)
-  (def port (gateway/start :on-stop stop))
+  # The port this store's gateway had last, when it is free: a client of
+  # the organism before (an update's restart, a crash) finds this one there.
+  (def port (gateway/start :on-stop stop :port (store/state-get (organism/store) "gateway" "port")))
+  (unless (= port (store/state-get (organism/store) "gateway" "port"))
+    (store/state-put (organism/store) "gateway" "port" port))
   (put gateway/state :admin admin)
   (store/publish-endpoint store-path port)
+  (restart/serving! store-path :auto-exit auto-exit)
+  (restart/after-boot)
   # The watch over any bot an earlier import held for a foreign gateway
   # still running: it hands the bots over once that gateway stops.
   (import-takeover/start-watch :serving true)
@@ -490,19 +508,18 @@ Options:
                  "; it carries the operator token, so keep it to yourself")
          0 :output]))))
 
-(defn cmd-profile [o]
-  (def verb (get (o :rest) 0 "list"))
-  (def name (get (o :rest) 1))
-  (defn say [f] (def [ok v] (try [true (f)] ([e] [false e])))
-    (if ok (do (print v) 0) (refuse (if (string/has-prefix? "no profile" (string v)) 2 1) v)))
-  (case verb
-    "list" (do (print (profiles/list-text)) 0)
-    "create" (say |(profiles/create name))
-    "use" (say |(profiles/use-home name))
-    "switch" (cmd-profile (merge o {:rest ["use" name]}))
-    "delete" (do (unless (o :yes) (refuse 1 "delete removes the profile's whole home; add --yes"))
-               (say |(profiles/delete name)))
-    (refuse 2 "profile takes list, use, create or delete")))
+(defn cmd-profile
+  "nodecode profile VERB ...: the named homes (profiles/profile-command)."
+  [o]
+  (def words (or (o :words) (o :rest)))
+  # A switch from the command line replaces this process with the launch
+  # that runs the profile, as upstream's launch performs it.
+  (set profiles/switch-performer
+       (fn [name _] (os/posix-exec (profiles/switch-plan name (client/self)) :p)
+         (string "switched to " name)))
+  (try (do (print (profiles/profile-command words)) 0)
+    ([e] (if (profiles/needs-yes? e) (refuse 1 (e :needs-yes))
+           (do (eprint "nodecode: " e) 1)))))
 
 (defn cmd-import
   "nodecode import: the preview, landed on --yes or when the operator says
@@ -510,6 +527,13 @@ Options:
   store's lock is held here for the length of it."
   [o]
   (when (o :help) (print import-api/help) (os/exit 0))
+  # The repositories an import holds, listed or one taken back: files and
+  # config alone, no store.
+  (when (or (o :sources) (o :remove))
+    (def settings (import-api/settings))
+    (print (try (if (o :sources) (import-sources/sources settings) (import-sources/remove-source (o :remove) settings))
+             ([e] (refuse 1 "import: " e))))
+    (os/exit 0))
   (def request (try (import-api/request-of (o :rest) o) ([e] (refuse 2 e))))
   (def store-path (paths/store-path))
   (def ask (when (and (os/isatty stdin) (os/isatty stdout))
@@ -674,7 +698,7 @@ Options:
                    (tui-run (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))
                    (shell/main (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))))
       "serve" (do (when (o :ephemeral) (refuse 2 "--ephemeral is a shell's flag: a headless owner names its store with --store PATH"))
-                (serve (store-of o)))
+                (let [sp (store-of o)] (crash/guarding sp |(serve sp))))
       "rpc" (do (when (and (o :cursor) (empty? (o :rest)))
                   (refuse 2 "--cursor resumes a session past a log position: nodecode rpc SESSION-ID --cursor N"))
               (rpc/main (store-of o) (get (o :rest) 0) (o :cursor)))

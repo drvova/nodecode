@@ -18,14 +18,16 @@
 #   .../sessions/ID/images/KEY   a picture a prompt was sent with, or a
 #                                look's file
 #   .../sessions/ID/evict        POST folds history out of the context
-#   .../sessions/ID/request      404 not_kept: this port keeps no bodies
+#   .../sessions/ID/request|timeline  (control.janet)
 #   /api/gateway/sessions/prune|search
 #   /api/gateway/target, models, model, slash, folder, identity, logs, cells
 # A route answers JSON, or the gateway's refusal {error: {code, message}}.
-# Routes upstream serves for subsystems this port has not (the account, the
-# service unit, backups, profiles' souls, the index, channels, transcribe,
-# usage and activity charts, the cell hub, session file import) are not
-# registered: they answer 404, which the page reads as "not here".
+# control.janet adds the timeline, /request, activity, service, the
+# generations' plan and edits, the index and session file import;
+# backup.janet the backups and profiles; hub.janet the cells hub;
+# import/route.janet /api/import.  Routes upstream serves for what this port
+# has not (transcription, which is the channel kit's) are not registered:
+# they answer 404, which the page reads as "not here".
 #
 # Retention: none of its own.  Deletion appends a session.deleted fact
 # naming the sessions; the store's index drops them, their lines stay in
@@ -52,6 +54,8 @@
 (import ./generations)
 (import ./boot)
 (import ./side)
+(import ./control)
+(import ./hub)
 
 (def- route gateway/route)
 (def- response gateway/response)
@@ -583,7 +587,7 @@
              {}))
   (def status (and rec (rec :status)))
   (def row @{"name" name "label" name "description" (or (m :description) "")
-             "source" (if (cells/shipped name) "shipped" (if present "own" "gone"))
+             "source" (cond (cells/shipped name) "shipped" (hub/marker name) "hub" present "own" "gone")
              "on" (and present (cells/enabled? name))
              "loaded" (= :loaded status)
              "started" (= :loaded status)})
@@ -597,6 +601,9 @@
   (def commands (seq [[n c] :pairs (cells/state :commands) :when (= name (c :cell))] n))
   (unless (empty? commands) (put row "commands" (sort commands)))
   (when present (put row "folder" dir))
+  (when-let [[git commit path] (hub/marker name)]
+    (put row "git" git) (put row "commit" commit)
+    (unless (util/blank? path) (put row "path" path)))
   (when (and present (= :loaded status))
     (when-let [why (cell-off-refusal name)] (put row "kept" why)))
   row)
@@ -612,8 +619,9 @@
   (when text (put out "text" text))
   out)
 
-(defn switch-cell-on [name]
+(defn switch-cell-on [name &opt commit]
   (def dir (util/path-join (paths/cells-dir) name))
+  (when (and commit (not (util/dir? dir))) (hub/install name :commit commit))
   (if (util/dir? dir)
     (let [rec (get-in cells/state [:cells name])]
       (when (= false (config/get-in ["cells" name "enabled"]))
@@ -642,7 +650,7 @@
                       (refuse 400 "invalid_request" "name must be a non-empty string"))
                     (def [ok v]
                       (try [true (cond (nil? on) (do (cells/restart-cells name) (string name " restarted"))
-                                       on (switch-cell-on name)
+                                       on (switch-cell-on name (body "commit"))
                                        (switch-cell-off name))]
                         ([e] (if (and (dictionary? e) (e :refusal)) (error e) [false (string e)]))))
                     (unless ok (refuse 400 "refused" v))
@@ -865,12 +873,6 @@
 
 # ------------------------------------------------------------- history
 
-(route "request"
-       (fn [req sid]
-         # Upstream keeps a turn's request bodies for the inspector; this
-         # port's provider layer sends them and keeps none.
-         (error-response 404 "not_kept" "this organism keeps no request bodies")))
-
 (route "evict"
        (fn [req sid]
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "evict is a POST"))
@@ -954,7 +956,7 @@
   (def slug (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (capture (some (+ (range "az") (range "09")))) 1)) title)) "-"))
   (string (if (empty? slug) (string/replace-all ":" "-" sid) (string/trimr (clip slug 60) "-")) ".md"))
 
-(def sessions-file-format "The header word of a session file this port writes." "nodecode-janet-sessions")
+(def sessions-file-format "The header word of a session file this port writes." control/sessions-file-format)
 
 (defn export-sessions
   "SID, every session under it and the sessions it composes, as one file of

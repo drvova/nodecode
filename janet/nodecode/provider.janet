@@ -22,6 +22,7 @@
 (import ./secrets)
 (import ./loop-guard)
 (import ./provider-websocket)
+(import ./body-wire)
 
 (def efforts ["off" "minimal" "low" "medium" "high" "xhigh" "max"])
 
@@ -546,7 +547,7 @@
                 (while (def piece ((r :next))) (feed piece))
                 (feed "\n\n"))
               r))
-          (http/stream-sse req on-event))))
+          (body-wire/post req session |(http/stream-sse $ on-event)))))
     (unless (and (<= 200 (resp :status) 299) (not (resp :whole)))
       (error {:provider-error (string "HTTP " (resp :status) ": " (error-text resp))
               :status (resp :status)

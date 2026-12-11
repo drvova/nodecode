@@ -258,6 +258,73 @@
                             (requests "PATCH" "/webhooks/APP/itok2/messages/@original")) 5)
          "a stranger's command hears why, privately"))
 
+(deftest "a card is a message of components; its Stop, Details and a choice press through interactions"
+  (array/push (provider :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 20) 1"}}]})
+  (def ask (say (message "run it long")))
+  (defn card-post [] (find |(= 32768 (get-in $ [:json "flags"])) (posts "D1")))
+  (check (wait-until card-post 10) "the card posts as Components V2")
+  (def card (card-post))
+  (def container (get-in card [:json "components" 0]))
+  (check (= 17 (container "type")) "one container")
+  (check (= 0x5865F2 (container "accent_color")) "working blurple")
+  (def body (json/encode container))
+  (check (string/find "nck:stop:" body) "Stop at its foot")
+  (check (string/find "\"style\":4" body) "drawn red")
+  (def sid (get (peg/match ~(* (thru "nck:stop:") (<- (to "\""))) body) 0))
+  (def card-id (get-in (find |(= 32768 (get-in $ [:json "flags"])) (posts "D1")) [:json "id"]))
+  (dispatch (sock) "INTERACTION_CREATE" @{"id" "P1" "token" "ptok" "application_id" "APP" "type" 3
+                                         "channel_id" "D1" "user" @{"id" "42" "username" "ada"}
+                                         "message" @{"id" "CARD1"}
+                                         "data" @{"component_type" 2 "custom_id" (string "nck:stop:" sid)}})
+  (check (wait-until |(find |(= 6 (get-in $ [:json "type"])) (requests "POST" "/interactions/P1/ptok/callback")) 5)
+         "the press is acknowledged without words")
+  (check (wait-until |(find |(string/find "stopped" (string/ascii-lower (json/encode (get-in $ [:json] ""))))
+                            (filter |(= "PATCH" ($ :method)) (discord :requests))) 10)
+         "the card settles stopped")
+  (dispatch (sock) "INTERACTION_CREATE" @{"id" "P2" "token" "ptok2" "application_id" "APP" "type" 3
+                                         "channel_id" "D1" "user" @{"id" "99" "username" "eve"}
+                                         "message" @{"id" "CARD1"}
+                                         "data" @{"component_type" 2 "custom_id" (string "nck:details:" sid)}})
+  (check (wait-until |(find |(= 4 (get-in $ [:json "type"])) (requests "POST" "/interactions/P2/ptok2/callback")) 5))
+  (def answer (find |(= 4 (get-in $ [:json "type"])) (requests "POST" "/interactions/P2/ptok2/callback")))
+  (check (= 64 (get-in answer [:json "data" "flags"])) "answered to the presser alone")
+  # A choice says its line: a press of /help's token runs /help and edits the message pressed.
+  (def tok ((k 'press-token) "/help"))
+  (dispatch (sock) "INTERACTION_CREATE" @{"id" "P3" "token" "ptok3" "application_id" "APP" "type" 3
+                                         "channel_id" "D1" "user" @{"id" "42" "username" "ada"}
+                                         "message" @{"id" "M9" "flags" 0 "content" "pick"}
+                                         "data" @{"component_type" 2 "custom_id" tok}})
+  (check (wait-until |(find |(string/find "/stop" (get-in $ [:json "content"] ""))
+                            (requests "PATCH" "/webhooks/APP/ptok3/messages/@original")) 5)
+         "the choice's line ran, its answer the message pressed")
+  (check (= 6 (get-in (first (requests "POST" "/interactions/P3/ptok3/callback")) [:json "type"])) "held as an update"))
+
+(deftest "a reaction on the bot's message reaches the room; components and files in plans"
+  (def r ((d 'route-discord-reaction) @{"op" 0 "t" "MESSAGE_REACTION_ADD"
+                                        "d" @{"user_id" "42" "message_id" "M1" "channel_id" "D1"
+                                              "emoji" @{"name" "🔥"} "message_author_id" "900"}}
+            :bot-user-id "900"))
+  (check (= "🔥" (r "text")))
+  (check (= "add" (k-source r "reaction")))
+  (check (nil? ((d 'route-discord-reaction) @{"op" 0 "t" "MESSAGE_REACTION_ADD"
+                                              "d" @{"user_id" "900" "message_id" "M1" "channel_id" "D1" "emoji" @{"name" "x"}}}
+                 :bot-user-id "900")) "never the bot's own")
+  (def rows ((d 'controls-components) [["A" "a" :primary] [["B" "b"] ["C" "c" :danger true]]
+                                       [:menu "pick one" [["One" "o1" "first" true] ["Two" (string/repeat "x" 101)]]]
+                                       [:pick :channel "channels" "nck:p:abc" ["5"] 3]]))
+  (check (= 4 (length rows)))
+  (check (= 1 (get-in rows [0 "components" 0 "style"])) "primary is blurple")
+  (check (= true (get-in rows [1 "components" 1 "disabled"])))
+  (check (= 1 (length (get-in rows [2 "components" 0 "options"]))) "an option past 100 is left out")
+  (check (= 8 (get-in rows [3 "components" 0 "type"])) "a channel picker")
+  (def plan ((d 'discord-message-plan) @{:channel-id "D1"} @{:text "see file" :index 1 :total 1}
+              :files [@{:name "a.png" :content "PNG" :type "image/png"}]))
+  (check (= "send_file" (plan :audit-label)))
+  (check (= "payload_json" (get-in plan [:body :multipart 0 0])))
+  (check (= "a.png" (get-in (json/decode (get-in plan [:body :multipart 0 1])) ["attachments" 0 "filename"])))
+  (def close ((d 'thread-close-plan) "T1"))
+  (check (= true (get-in close [:body "archived"])) "Close archives the thread"))
+
 (deftest "the beat: sent on the interval with the last sequence, and at once when asked"
   (def s (sock))
   (def beats (length (filter |(= 1 ($ "op")) (s :frames))))

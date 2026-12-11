@@ -200,6 +200,41 @@
   (press model :escape) (press model :escape)
   (check (nil? (dialog/current model)) "Esc clears, then closes"))
 
+(def hub-answer
+  @{"url" "https://nodecode.ai/dl/cells/index.json"
+    "cells" @[@{"name" "notes" "description" "Notes kept for you" "source" "hub" "on" false "index" "hub"
+                "git" "https://github.com/x/cells" "commit" (string/repeat "a" 40) "path" "notes"}
+              @{"name" "theirs" "description" "Someone's cell" "source" "hub" "on" false "index" "community"
+                "git" "https://github.com/y/z" "commit" (string/repeat "b" 40)}]})
+
+(deftest "sheet: /cells has a Hub tab, and a hub cell asks before it installs"
+  (def calls @[])
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (array/push calls [method path body])
+                              (then model (cond (= path "/api/gateway/cells/hub") hub-answer
+                                                (= "GET" method) cells-answer
+                                                (merge cells-answer {"text" (string (body "name") " is on")})))))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (press model :tab)
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "Cells · Hub") "the tab is named")
+  (check (rows-carry? rows "Nodecode's hub") "entries stand under the index that lists them")
+  (check (rows-carry? rows "The community's"))
+  (check (rows-carry? rows "Source: https://github.com/x/cells (notes)") "the chosen entry says where it comes from")
+  (press model " ")
+  (check (= "GET" ((last calls) 0)) "the first Space only asks")
+  (check (rows-carry? (sheet-rows model) "Space again installs notes"))
+  (check (rows-carry? (sheet-rows model) "runs with your authority") "the question is laid open")
+  (press model " ")
+  (check (deep= ["POST" "/api/gateway/cells" {"name" "notes" "on" true "commit" (string/repeat "a" 40)}]
+                (find |(= "POST" ($ 0)) calls))
+         "the second installs it at the commit read")
+  (press model :tab)
+  (check (rows-carry? (sheet-rows model) "Cells · Home") "Tab goes back home")
+  (press model :escape))
+
 # ------------------------------------------------------------ /generations
 
 (deftest "sheet: /generations lists newest first and rolls back after a confirm"

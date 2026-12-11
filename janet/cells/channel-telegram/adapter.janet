@@ -16,6 +16,8 @@
 
 (var telegram-adapter "The live Telegram adapter, or nil when the lane is stopped." nil)
 (def telegram-names "user id -> the name they go by, as the chats last showed it." @{})
+(def topic-chats "forum topic id -> the chat the chats last showed it in." @{})
+(def telegram-forums "chat id -> true for a forum group the live adapter has heard from." @{})
 
 (defn- unix-ms [] (math/floor (* 1000 (os/time))))
 
@@ -128,18 +130,58 @@
                 bot-user-id (string " The bot's user id is " bot-user-id ".")
                 "")))
 
+(defn telegram-topic-chat
+  "The chat the forum topic THREAD-ID is in: the one a lane working there
+  names, else the one the chats last showed it in; nil when none, or when
+  two lanes in two groups share the id."
+  [thread-id]
+  (def chats @[])
+  (when-let [adapter telegram-adapter]
+    (eachp [_ lane] (get-in adapter [:host :lanes])
+      (when (= thread-id (get-in lane [:target :thread-id]))
+        (unless (index-of (get-in lane [:target :channel-id]) chats)
+          (array/push chats (get-in lane [:target :channel-id]))))))
+  (cond (> (length chats) 1) nil
+        (= 1 (length chats)) (first chats)
+        (topic-chats thread-id)))
+
+(defn telegram-forum? [chat-id] (truthy? (and chat-id (telegram-forums chat-id))))
+
 (defn telegram-platform
   "The Telegram platform: Bot API plans, rich messages in 16384-character
   chunks, the @handle mention, per-chat message ids, a typing beat that
-  lives about five seconds, reactions set in one call."
-  [&named bot-username bot-user-id]
+  lives about five seconds, reactions set in one call, the command menu as
+  setMyCommands, inline buttons answered with answerCallbackQuery, a forum
+  topic per ask where FORUM? says the chat is a forum, a topic closed as
+  Telegram closes one, and a mention as a link to the person."
+  [&named bot-username bot-user-id forum?]
+  (def forum? (or forum? telegram-forum?))
   (make-platform
     :id "telegram" :name "Telegram" :noun "chat" :owner-label "Telegram user id"
     :session-prefix "telegram" :contract-section "telegram-chat"
     :text-limit telegram-message-text-limit :typing-refresh-ms 4000
-    :plan-message (fn [target chunk &named reply-to ping mentions]
-                    (message-plan target chunk :reply-to reply-to :ping ping :mentions mentions))
-    :plan-edit (fn [target id text] (edit-message-plan target id text :retry true))
+    :plan-message (fn [target chunk &named reply-to ping mentions controls files card]
+                    (send-message-plan target chunk :reply-to reply-to :ping ping :mentions mentions
+                                       :controls controls :files files :card card))
+    :plan-edit (fn [target id text &named controls card] (edit-message-plan target id text :retry true :controls controls :card card))
+    :plan-commands (fn [entries] [(set-my-commands-plan entries)])
+    :plan-ask ask-reply-plan
+    :choices true
+    :plan-respond press-response-plan
+    :plan-control-ack answer-callback-plans
+    # A forum group's topic is the thread an ask opens; a group that is no
+    # forum, and a private chat, keep the ask where it was typed.
+    :plan-thread (fn [target name &named message-id]
+                   (when (or (target :thread-id) (forum? (target :channel-id)))
+                     (topic-plan target name)))
+    :thread-id-of topic-id-of
+    :plan-close-thread (fn [thread-id] (when-let [chat (telegram-topic-chat thread-id)] (topic-close-plan chat thread-id)))
+    :closed-note "Closed: the topic is locked. An admin can reopen it from its menu."
+    :plan-delete-thread (fn [thread-id] (when-let [chat (telegram-topic-chat thread-id)] (topic-delete-plan chat thread-id)))
+    :mention (fn [user-id] (mention-markdown user-id (telegram-names user-id)))
+    :voice true
+    :plan-file (fn [target file &named caption reply-to voice]
+                 (telegram-file-plan target file :content caption :reply-to reply-to :voice voice))
     :plan-delete (fn [target id] (delete-message-plan target id))
     :plan-typing (fn [target] (typing-plan target))
     :plan-reaction (fn [target id emoji previous] (reaction-plans target id emoji previous))
@@ -233,7 +275,11 @@
   (when-let [candidate (map-telegram-message message :bot-user-id (adapter :bot-user-id) :bot-username (adapter :bot-username))]
     (def user (source-field candidate "user_id"))
     (def name (source-field candidate "user_name"))
+    (def chat (source-field candidate "channel_id"))
+    (def thread (source-field candidate "thread_id"))
     (when (and user name) (put telegram-names user name))
+    (when (and chat (get (candidate-source candidate) "chat_is_forum")) (put telegram-forums chat true))
+    (when (and chat thread) (put topic-chats thread chat))
     (when (and (adapter :roles) (not= "direct_message" (source-field candidate "chat_kind")))
       (put (candidate-source candidate) "role_ids"
            (telegram-author-roles adapter (source-field candidate "channel_id") user)))
@@ -254,16 +300,106 @@
       (handle-candidate host candidate)
       candidate)))
 
+(defn- reaction-emojis [reactions]
+  (seq [r :in (if (indexed? reactions) reactions []) :when (and (dictionary? r) (= "emoji" (r "type")))] (r "emoji")))
+
+(defn map-telegram-reaction
+  "The candidates one message_reaction UPDATE is -- one per emoji added or
+  taken back, the emoji its text and the message it sits on its reply
+  gesture -- or nil: an anonymous admin's, a bot's, the bot's own."
+  [update &named bot-user-id]
+  (def user (update "user"))
+  (def chat-id (number-string (get-in update ["chat" "id"])))
+  (def user-id (and (dictionary? user) (number-string (user "id"))))
+  (def message-id (number-string (update "message_id")))
+  (def before (reaction-emojis (update "old_reaction")))
+  (def after (reaction-emojis (update "new_reaction")))
+  (def chat-type (or (get-in update ["chat" "type"]) "private"))
+  (when (and chat-id user-id message-id (not (user "is_bot")) (not= user-id bot-user-id))
+    (defn one [emoji kind]
+      @{"text" emoji
+        "source" @{"platform" "telegram" "chat_kind" (if (= chat-type "private") "direct_message" "group")
+                   "channel_id" chat-id "user_id" user-id
+                   "user_name" (or (user "username") (user "first_name"))
+                   "reply_to_message_id" message-id "reaction" kind "addressed" true}})
+    @[;(seq [e :in after :unless (index-of e before)] (one e "add"))
+      ;(seq [e :in before :unless (index-of e after)] (one e "remove"))]))
+
+(defn telegram-handle-reaction
+  "A message_reaction UPDATE: each emoji added or taken back on one of the
+  bot's messages becomes a line of context for that conversation's next ask."
+  [adapter update]
+  (def host (adapter :host))
+  (def candidates (or (map-telegram-reaction update :bot-user-id (adapter :bot-user-id)) @[]))
+  (each candidate candidates
+    # Telegram's message_reaction never names the topic: the lane that
+    # posted the message knows where it sits.
+    (def source (candidate-source candidate))
+    (def lane (lane-for-address host (telegram-address @{:channel-id (source "channel_id")} (source "reply_to_message_id"))))
+    (when-let [thread (and lane (get-in lane [:target :thread-id]))] (put source "thread_id" thread))
+    (when (and (adapter :roles) (not= "direct_message" (source "chat_kind")))
+      (put source "role_ids" (telegram-author-roles adapter (source "channel_id") (source "user_id"))))
+    (reaction-noticed host candidate))
+  candidates)
+
+(defn map-telegram-press
+  "The candidate a press on a choice is -- CALLBACK the callback_query,
+  LINE what the choice says: the presser saying LINE where the card pressed
+  is, a reply to it -- or nil without a chat or someone who pressed."
+  [callback line]
+  (def message (or (callback "message") @{}))
+  (def from (callback "from"))
+  (when-let [chat-id (and (dictionary? from) (number-string (get-in message ["chat" "id"])))]
+    (def chat-type (or (get-in message ["chat" "type"]) "private"))
+    (def thread-id (number-string (message "message_thread_id")))
+    @{"text" line
+      "source" @{"platform" "telegram"
+                 "chat_kind" (cond thread-id "thread" (= chat-type "private") "direct_message"
+                                   (index-of chat-type ["group" "supergroup"]) "group" "channel")
+                 "channel_id" chat-id "thread_id" thread-id
+                 "user_id" (number-string (from "id")) "user_name" (or (from "username") (from "first_name"))
+                 "pressed" true "press_data" (callback "data")
+                 "callback_query_id" (number-string (callback "id"))
+                 "reply_to_message_id" (number-string (message "message_id"))
+                 "card_text" (message "text") "addressed" true "is_bot" (truthy? (from "is_bot"))}}))
+
+(defn telegram-handle-callback
+  "One callback_query: a press on an inline control a lane posted. A press
+  on a choice is the presser saying its line; any other is the kit's."
+  [adapter callback]
+  (def data (callback "data"))
+  (def line (said-line data))
+  (def candidate (and line (map-telegram-press callback line)))
+  (cond
+    candidate (do (handle-candidate (adapter :host) candidate) candidate)
+    (and (dictionary? (callback "from")) (dictionary? (get-in callback ["message" "chat"])) (string? data))
+    (let [chat (number-string (get-in callback ["message" "chat" "id"]))
+          thread (number-string (get-in callback ["message" "message_thread_id"]))
+          press @{:id (number-string (callback "id")) :data data
+                  :user-id (number-string (get-in callback ["from" "id"]))
+                  :user-name (or (get-in callback ["from" "username"]) (get-in callback ["from" "first_name"]))
+                  :message-id (number-string (get-in callback ["message" "message_id"]))
+                  :channel-id chat :thread-id thread}]
+      (when thread (put topic-chats thread chat))
+      (control-pressed (adapter :host) press)
+      press)))
+
 (defn telegram-handle-update
   "One raw getUpdates entry: a message goes through the host; an edit that
-  now addresses the bot is the ask it became; every other kind falls
+  now addresses the bot is the ask it became; a reaction is a line of
+  context for the conversation it sits in; a callback query -- a press on a
+  control a lane posted -- is relayed to the kit; every other kind falls
   through."
   [adapter update]
   (def message (update "message"))
   (def edited (update "edited_message"))
+  (def reaction (update "message_reaction"))
+  (def callback (update "callback_query"))
   (cond
     (dictionary? message) (when-let [c (telegram-arrival adapter message)] (handle-candidate (adapter :host) c) c)
-    (dictionary? edited) (telegram-handle-edit adapter edited)))
+    (dictionary? edited) (telegram-handle-edit adapter edited)
+    (dictionary? reaction) (telegram-handle-reaction adapter reaction)
+    (dictionary? callback) (telegram-handle-callback adapter callback)))
 
 (defn telegram-poll-lap
   "One getUpdates long poll."
@@ -314,9 +450,6 @@
   (require-non-empty-allowlist "telegram" "allowed_chats" allowed-chats "allowed_users" allowed-users
                                "allowed_roles" allowed-roles)
   (set-other-addressees "telegram" (config-string-list section "other_addressees"))
-  (def voice (config-enum section "voice_replies" "off" ["off" "on" "tts"]))
-  (unless (= voice "off")
-    (eprint "telegram: voice_replies is " voice ", but this build carries no speech: answers come as text only"))
   (def executor (or executor-override (make-telegram-executor :api-base api-base :token token)))
   (when (and require-mention (nil? bot-username))
     (def r (execute-plan executor (bot-plan "/getMe" @{} request-timeout true "get_me")))

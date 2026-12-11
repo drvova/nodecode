@@ -618,12 +618,13 @@
   (def headers (table ;(kvs (or (resp :headers) {}))))
   (def raw (resp :body))
   (def body (cond
+              (resp :file) ""
               (or (string? raw) (buffer? raw)) raw
               (nil? raw) ""
               (do (unless (headers "content-type") (put headers "content-type" "application/json"))
                 (json/encode raw))))
   (unless (headers "content-type") (put headers "content-type" "text/plain; charset=utf-8"))
-  (put headers "content-length" (string (length body)))
+  (put headers "content-length" (string (if (resp :file) (or (os/stat (resp :file) :size) 0) (length body))))
   (put headers "connection" (if keep-alive "keep-alive" "close"))
   (def out @"")
   (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get reasons (resp :status) "Status") "\r\n")
@@ -631,6 +632,36 @@
   (buffer/push out "\r\n")
   (unless head-only (buffer/push out body))
   out)
+
+(defn file-response
+  "An answer whose body is the file at PATH, sent from the file a piece at a
+  time (`send-file`): an archive of a gigabyte is never read into the image."
+  [status path &opt headers]
+  @{:response true :status status :file path :headers (or headers @{})})
+
+(defn stream-response
+  "An answer written as it is made: F is called with a function that writes
+  text to the client, and the connection closes when F returns (server-sent
+  events, HEADERS saying so)."
+  [status f &opt headers]
+  @{:response true :status status :stream f :headers (or headers @{})})
+
+(defn- stream-head
+  "A streamed answer's head: no length, the connection closing after it."
+  [resp]
+  (def out @"")
+  (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get reasons (resp :status) "Status") "\r\n")
+  (eachp [k v] (resp :headers) (buffer/push out (string k) ": " (string v) "\r\n"))
+  (buffer/push out "connection: close\r\n\r\n")
+  out)
+
+(defn- send-file
+  "Write the file at PATH to STREAM in 1 MiB pieces."
+  [stream path]
+  (with [f (file/open path :rb)]
+    (def chunk @"")
+    (while (do (buffer/clear chunk) (file/read f (* 1024 1024) chunk) (pos? (length chunk)))
+      (net/write stream chunk))))
 
 # ---------------------------------------------------------- connections
 
@@ -732,8 +763,15 @@
             (def rest (buffer/slice buf (min body-length (length buf))))
             (buffer/clear buf) (buffer/push buf rest)
             (def resp (try (answer-http req) ([e] (error-response 500 "route_failed" (string e)))))
-            (net/write stream (response-bytes resp (= "HEAD" (req :method)) keep))
-            (unless keep (set going false)))))))
+            (if (resp :stream)
+              # A streamed answer: its head, then whatever its function writes,
+              # the connection closing when it returns.
+              (do (net/write stream (stream-head resp))
+                (try ((resp :stream) (fn [text] (net/write stream text))) ([e] nil))
+                (set going false))
+              (do (net/write stream (response-bytes resp (= "HEAD" (req :method)) keep))
+                (when (and (resp :file) (not= "HEAD" (req :method))) (send-file stream (resp :file)))
+                (unless keep (set going false)))))))))
   (try (net/close stream) ([_] nil)))
 
 (defn- serve-client [stream]
@@ -787,11 +825,22 @@
   (eachp [_ c] (state :clients)
     (when (and (c :authed) (c :answers)) (send! c payload))))
 
+(defn- listen
+  "A listener on HOST at PORT when that port is free -- nothing answers
+  there, and it binds -- else on a port the kernel picks."
+  [host port]
+  (or (when (and (int? port) (< 0 port 65536)
+                 (not (try (do (net/close (net/connect host port)) true) ([_] false))))
+        (try (net/listen host port) ([_] nil)))
+      (net/listen host 0)))
+
 (defn start
-  "Listen on 127.0.0.1 and serve clients. Returns the port."
+  "Listen on 127.0.0.1 and serve clients: on PORT when it is free (the port
+  this store's gateway had last, so a client finds a restarted organism
+  where it was), else on one the kernel picks. Returns the port."
   [&named port on-stop]
   (operator-token)
-  (def server (net/listen (or (config/get-in ["gateway" "host"]) "127.0.0.1") (or port 0)))
+  (def server (listen (or (config/get-in ["gateway" "host"]) "127.0.0.1") port))
   (def [_ p] (net/localname server))
   (put state :server server)
   (put state :port p)

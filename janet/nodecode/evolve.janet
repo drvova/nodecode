@@ -7,6 +7,7 @@
 (import ./util)
 (import ./registry)
 (import ./layer)
+(import ./knowledge)
 
 (def state @{:pristine false :boot-shipped @{} :keep-hook nil})
 
@@ -209,6 +210,7 @@
   (if (may-keep? ctx)
     (let [p (layer/keep-knowledge! kind (string name) summary (string/join body "\n\n")
                                    :type type :topic topic :session (ctx :session-id))]
+      (try (knowledge/note-use name "keep" :session (ctx :session-id)) ([_] nil))
       (add-receipt ctx (string "[knowledge: kept " kind " " name "]"))
       p)
     (do (add-receipt ctx (string "[knowledge: " name " not kept]")) nil)))

@@ -19,6 +19,35 @@
   (when (store/owned-elsewhere? store-path)
     (get (store/read-owner store-path) "port")))
 
+(defn pid-alive?
+  "Whether process PID runs."
+  [pid]
+  (and (int? pid) (pos? pid)
+       (if (os/stat "/proc/self")
+         (truthy? (os/stat (string "/proc/" pid)))
+         (zero? (try (os/execute ["kill" "-0" (string pid)] :p) ([_] 1))))))
+
+(defn handing-over?
+  "Whether the organism serving STORE-PATH is between itself and its
+  successor (restart.janet): it let the store go for the release `current'
+  names, and its .owner says so while it is alive. A client waits then; it
+  never starts an organism of its own in that gap."
+  [store-path]
+  (def owner (store/read-owner store-path))
+  (truthy? (and (dictionary? owner) (owner "handover") (pid-alive? (owner "pid")))))
+
+(defn serve-program
+  "The executable a client starts an organism with: in the installer's
+  layout, the one `current' names -- the release this home installed last,
+  whichever build this client is (upstream's serve-command) -- else this
+  program."
+  []
+  (def argv (self))
+  (def exe (first argv))
+  (def cur (when (and (= 1 (length argv)) (string? exe))
+             (util/path-join (util/dirname (util/dirname (util/resolve-path exe))) "current" (util/basename exe))))
+  (if (and cur (util/file? cur)) [cur] argv))
+
 (defn spawn-organism
   "Start `nodecode serve` for STORE-PATH in the background, detached from
   this terminal, its output in the home's log."
@@ -27,21 +56,23 @@
   (util/mkdirp (util/dirname log))
   (def out (file/open log :ab))
   (def env (merge (os/environ) {"NODECODE_HOME" (paths/home)} (or extra-env {})))
-  (def proc (os/spawn [;(self) "serve" "--store" store-path] :pe
+  (def proc (os/spawn [;(serve-program) "serve" "--store" store-path] :pe
                       (merge env {:in :pipe :out out :err out})))
   (file/close out)
   proc)
 
 (defn find-or-start
-  "The port of the organism serving STORE-PATH, starting one when none runs.
-  Returns [port started-proc-or-nil]."
+  "The port of the organism serving STORE-PATH, starting one when none runs
+  (and none is handing over to its successor). Returns [port
+  started-proc-or-nil]."
   [store-path &named seconds no-start extra-env]
   (var port (owner-port store-path))
   (var proc nil)
-  (when (and (nil? port) (not no-start) (not (store/owned-elsewhere? store-path)))
-    (set proc (spawn-organism store-path extra-env)))
   (def deadline (+ (util/monotonic) (or seconds 30)))
   (while (and (nil? port) (< (util/monotonic) deadline))
+    (when (and (nil? proc) (not no-start) (not (store/owned-elsewhere? store-path))
+               (not (handing-over? store-path)))
+      (set proc (spawn-organism store-path extra-env)))
     (ev/sleep 0.05)
     (set port (owner-port store-path)))
   (unless port
@@ -115,3 +146,46 @@
     (def split (or (string/find "\r\n\r\n" text) (length text)))
     (def status (scan-number (get (string/split " " (string/slice text 0 (or (string/find "\r\n" text) split))) 1 "0")))
     [status (try (json/decode (string/slice text (min (length text) (+ 4 split)))) ([_] nil))]))
+
+# ------------------------------------------------------- the reconnect ladder
+# Upstream's client/client-update.lisp: when the stream to the organism dies
+# -- an update's restart handing the home to the next release, a crash -- a
+# client retries quietly with a growing pause, reads the endpoint the store's
+# .owner publishes again at every rung (the organism that comes back may
+# serve another port), never starts an organism while one hands over, and
+# starts one (the resurrection) when the owner is gone: at most
+# resurrect-budget per outage, resurrect-rearm-seconds apart.
+
+(def backoff-base-seconds "The first pause between two attempts." 0.25)
+(def backoff-max-seconds "The longest pause between two attempts." 2)
+(def resurrect-budget "Organisms one outage may start." 3)
+(def resurrect-rearm-seconds "The least time between two of them." 30)
+
+(defn reattach
+  "Connect again to the organism serving STORE-PATH, walking the ladder
+  until it answers or SECONDS (default: for ever) pass; ON-ATTEMPT, a
+  function of the attempt number and the seconds since the outage began,
+  hears each failed rung. => the new connection, or nil past SECONDS."
+  [store-path &named seconds client-id extra-env on-attempt]
+  (def began (util/monotonic))
+  (var attempt 0)
+  (var spawns 0)
+  (var spawned-at nil)
+  (var conn nil)
+  (while (nil? conn)
+    (++ attempt)
+    (def port (owner-port store-path))
+    (if port
+      (set conn (try (connect port :client-id client-id) ([_] nil)))
+      (when (and (not (store/owned-elsewhere? store-path)) (not (handing-over? store-path))
+                 (< spawns resurrect-budget)
+                 (or (nil? spawned-at) (>= (- (util/monotonic) spawned-at) resurrect-rearm-seconds)))
+        (++ spawns)
+        (set spawned-at (util/monotonic))
+        (try (spawn-organism store-path extra-env) ([_] nil))))
+    (when (nil? conn)
+      (def elapsed (- (util/monotonic) began))
+      (when on-attempt (try (on-attempt attempt elapsed) ([_] nil)))
+      (when (and seconds (>= elapsed seconds)) (break))
+      (ev/sleep (min backoff-max-seconds (* backoff-base-seconds (math/pow 2 (min 8 (dec attempt))))))))
+  conn)

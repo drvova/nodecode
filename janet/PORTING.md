@@ -23,7 +23,6 @@ behaves differently or is not ported.
 | `engine/exec.lisp`, `engine/shell.lisp` | `exec.janet` | The `eval` tool, `sh`, `edit`, `write-file`, `look`, background evals |
 | `gateway/gateway.lisp` (the background-exec seam), `session/lifecycle.lisp` `record-background-shell-exit` | `execs.janet` | An eval's live `session_background_process_updated` frames, the subscribe snapshot, the backgrounding handoff and the durable exit fact |
 | `engine/provider.lisp` (the auxiliary target, the deciders, effort routing) | `side.janet` | The auxiliary model (`general.auxiliary_model`), side calls (`side_call.usage`), the decider seat (`general.decider_model`), its `/v1/systemone` ask, and effort auto (the decider picks each turn's rung over the one ladder this port has; a failure falls back to the default and stands as the `effort-auto` notice) |
-| `organism/profile.lisp` (the roster and verbs) | `profiles.janet` | `nodecode profile` and `/profile`'s list, use, create, delete |
 | `engine/image/` (`image-fit.lisp`, `gif.lisp`, `webp.lisp`), the PNG and JPEG codecs upstream takes from chipz, salza2 and cl-jpeg | `image/fit.janet`, `image/zlib.janet`, `image/jpeg.janet`, `image/gif.janet`, `image/webp.janet`, `image/media.janet` | `look` fits an image to provider limits as upstream does. Inflate and deflate are Janet (deflate writes fixed Huffman, as salza2 does). JPEG is also decoded in Janet (baseline and progressive, libjpeg-exact), where upstream sends JPEGs it must shrink through a transcoder |
 | `term/image.lisp`, `term/raster.lisp`, the probe and choice in `tui/view.lisp`, `tui/frame.lisp` | `image/term.janet` | Kitty graphics, sixel, half blocks, sextants and octants; the line-mode shell draws a `look`'s image at the cursor |
 | `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
@@ -61,7 +60,16 @@ behaves differently or is not ported.
 | cells hub `rooms/nodecode-link` (`package`, `pair`, `line`, `proxy`, `qr`, `cell.lisp`, `page/`) | `cells/link/` | This machine's page through a relay |
 | `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet`, `tui/account-login.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
 | `organism/update.lisp`, `tools/install/install.sh` (the layout) | `update.janet` | `update`: the channel's pointer, sha256-checked staging, `current` swapped with rollback, the hold, the poller and feed; see "Update" under Differences |
+| `organism/upgrade.lisp`, the idle exit of `gateway/gateway.lisp` (`restart-way`, `restart-when-idle`, `exit-for-restart`), `serve-next :restart` in `client/client-session.lisp`, the reconnect ladder of `client/client-update.lisp` | `restart.janet`, `client.janet` | An applied update's restart: once idle the organism hands its home to the release `current` names, verifies it answers, and serves again on its own build when it does not; clients reconnect. See "Update" under Differences |
 | `gateway/observe.lisp` (request timings, usage rollups, turn spans, model history) | `usage.janet` | The same projections as an append-only journal; see "Usage" under Differences |
+| `gateway/observe.lisp` (timeline, request, activity), `gateway/activity.lisp`, `engine/tool-summary.lisp`, `store/bodies.lisp`, the request-prefix diagnosis of `engine/turn.lisp` | `observe.janet`, `activity.janet`, `delta.janet`, `control.janet` | A session's timeline, the request bodies kept as deltas (`/request`), the activity read and its journal; see "Usage" |
+| the body wire of `engine/provider.lisp` | `body-wire.janet` | A request body sent as a delta to a relay that offers it, resent whole on 412 |
+| `organism/knowledge.lisp` (the use ledger, its stats, the hot index) | `knowledge.janet`, `boot.janet` | `(index)` ranked by the use ledger; `/api/gateway/index` |
+| `organism/profile.lisp` (roster, create, delete, use, export, import), the profile routes of `gateway/control.lisp` | `profiles.janet`, `backup.janet`, `main.janet` | `nodecode profile`, `/api/gateway/profiles` (souls, use, export); see "Profiles and backups" |
+| `store/backup.lisp` | `backup.janet` | `/api/gateway/backups`, its file and restore; see "Profiles and backups" |
+| the hub of `organism/cells.lisp`, `/api/gateway/cells/hub` | `hub.janet` | The cells hub client; see "Cells hub" |
+| `store/sessions.lisp` (IMPORT-SESSIONS), `/api/gateway/sessions/import` | `control.janet` | A session file brought back, positions moved with its rows |
+| the crash marker of `cli/entry.lisp`'s stdio log | `crash.janet` | `<store>.stdio.log`: an error that ends `nodecode serve`, which qa counts |
 | cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack`, `-discord` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/`, `cells/channel-discord/` | Chat channels as shipped cells; see "Channels" under Differences |
 | `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell, and in the full-screen TUI as a panel of its own (`tui/channel-setup.janet`) |
 
@@ -363,18 +371,65 @@ same dictionary lets the image carry the full-screen TUI packed (see
   [CHANNEL]` walks the same steps as upstream's setup screen over those
   routes, one line at a time; `nodecode gateway setup [CHANNEL]` opens the
   shell on it. Differences:
-  - Cards (digest, status, pairing) are plain text; no buttons, presses,
-    modals or menus, so Slack interactive envelopes and Telegram callback
-    queries are not acted on, and reaction events are not read.
-  - Not ported: voice replies (TTS) and transcription of voice notes,
-    teams, boards (Slack's and Discord's thread boards), peers and
-    multi-bot rooms, agent and model pickers, file uploads and answer
-    files, tables drawn as images or Slack table blocks, forum topics, the
-    hand-off of queued asks across restarts, `/sethome` and a home chat.
+  - Cards and controls, as upstream: a turn's card carries Stop (Raise
+    limit while queued) and Details, a step's Output press, an answer's
+    choices (`channel_answer_choices`) and, in a thread, Close thread; a
+    refused command offers Ask for access and the request Make operator.
+    Telegram draws them as rich-message HTML with an inline keyboard and
+    reads `callback_query` (answered with `answerCallbackQuery`); Slack as
+    Block Kit (`markdown` and `actions` blocks) and reads `interactive`
+    envelopes (`block_actions`, answered ephemerally); Discord as
+    Components V2 containers and reads component interactions (type 3).
+    A press that says a line carries a press token (`nck:p:` and 12 hex of
+    its line's sha256), kept in the store under `channel-presses` (the 500
+    newest). Reactions from people (`message_reaction`, `reaction_added`/
+    `removed`, `MESSAGE_REACTION_ADD`/`REMOVE`) are room lines the next ask
+    reads.
+  - Files: `channel_answer_file` hands a file to the running answer (10
+    files, 8 MiB each), `channel_post_file` posts one now; Telegram
+    uploads as `sendPhoto`/`sendDocument`/`sendMediaGroup` (the caption
+    cut at 1024 UTF-16 units, the rest after), Slack through
+    `files.getUploadURLExternal` and `files.completeUploadExternal`,
+    Discord as multipart attachments. An answer's GitHub-style tables are
+    drawn as PNG pictures that ride it (60 rows, 14 columns, 200
+    characters a cell, else a fenced block); Slack keeps a table its
+    markdown block draws (100 rows, 20 columns, 10,000 characters).
+    Upstream draws the picture with Pillow and DejaVu Sans Mono through
+    `tools/table-png.py`; here the same card (its colours, paddings, gap,
+    rule, rounded corners, numbers set right) is drawn in Janet with the
+    classic 5x7 character-generator glyphs, scaled, and written by
+    `image/fit`'s PNG encoder, so a cell outside printable ASCII draws as
+    `?` in the picture.
+  - Voice: the `speech` and `transcription` sections, keys and defaults as
+    upstream. `voice_replies` (Telegram, Discord: off, on, tts) adds a
+    voice message under an answer (`sendVoice`; Discord's
+    IS_VOICE_MESSAGE attachment with its 256-point waveform), synthesized
+    by a hosted OpenAI-compatible `/audio/speech` or the local sherpa-onnx
+    Piper voice, encoded by ffmpeg as Ogg Opus. A recording an ask
+    carries is transcribed (hosted `/audio/transcriptions`, or the local
+    sherpa-onnx Parakeet model through ffmpeg) into
+    `[Audio #N, length, transcribed] "..."`. The local engines are
+    fetched by the `channel_install_speaker` and
+    `channel_install_transcriber` tools (upstream's
+    `nck:install-speaker`, `nck:install-transcriber`) from the same pinned
+    archives and sha256 digests, unpacked with `tar`. There is no `/voice`
+    room command (upstream's lives in Discord's voice lane).
+  - Telegram forum groups open a topic per ask (`createForumTopic`), and
+    Close thread locks it (`closeForumTopic`).
+  - Not ported: teams and boards (Slack's thread board, Discord's
+    `board_channel`), peers and multi-bot rooms and rosters, `agents` and
+    the agent and model pickers (and every other dialog card, menu and
+    modal they open), the waiting mark on an answer (`answer-waits`), the
+    hand-off of queued asks across restarts, `/sethome` and a home chat,
+    `answer_words`, the thread opener's read-back, the Discord setup card
+    and the card's application emojis, and card pictures. Each is a
+    subsystem of its own upstream (the team, roster and board files, the
+    panels, the session-state hand-off) that this port's kit does not
+    carry yet.
   - The paired list and the catch-up marks (`<home>/channels/slack.heard`,
-    `<home>/channels/discord.heard`) are files, not session state; chunk
-    limits count bytes, not code points; the line-mode setup echoes a
-    token as it is typed.
+    `<home>/channels/discord.heard`) are files, not session state. Chunk
+    limits count code points, as upstream; the line-mode setup reads a
+    token without echoing it (masked) at a terminal.
   - Discord: one shard, `encoding=json`, no gateway compression, as
     upstream. Identify, the beat and its 15 s ack grace, resume on the
     `resume_gateway_url`, RECONNECT, INVALID_SESSION, the fatal and
@@ -387,12 +442,15 @@ same dictionary lets the image carry the full-screen TUI packed (see
     roles that address the bot, catch-up after a fresh READY, the
     `discord_request` tool with its read-back, and the probe (which
     switches the limited Message Content flag on and makes the invite
-    link). Not ported, beside the list above: voice (DAVE, voice lanes,
-    `voice_*`), Components V2 cards and every button, menu, modal and
-    press, the setup card, the card's application emojis, reaction
-    candidates, closing done threads (and the probe's "can close
-    threads" line), the thread opener's read-back, `agents`,
-    `answer_words`, `voice_replies` and `board_channel`.
+    link), Close thread archiving a thread (`PATCH archived`). Not
+    ported, beside the list above: voice channels (voice lanes, `voice_*`,
+    `/voice`) and DAVE. DAVE is Discord's end-to-end encryption for voice:
+    it needs MLS (RFC 9420) group state with HPKE, X25519 and Ed25519
+    signatures, AES-128-GCM frame encryption, and an Opus encoder and
+    decoder for the audio itself; `native/ncsys.c` exposes only TLS,
+    SHA-1/SHA-256, random bytes and file locks from OpenSSL, and the
+    brief forbids new C, so neither the cryptography nor the codec can be
+    reached from pure Janet at a usable speed.
 - **Import.** `nodecode import [WORLD] [--source PATH] [--only KINDS]
   [--dry-run] [--overwrite] [--keep-running] [--yes]` reads the same
   sixteen worlds (`import/worlds.janet`) with the same shape readers; TOML,
@@ -424,11 +482,23 @@ same dictionary lets the image carry the full-screen TUI packed (see
   - Sessions are recorded into the JSONL store on their own clock.
   - Hermes's and OpenCode's SQLite stores are read through `python3`'s
     `sqlite3`; with no `python3` the report says so in a note.
-  - Not ported: the `usage` and `standing` kinds (no knowledge-use ledger,
-    no pinned harness sections here), the HTTP `/api/import` route and its
-    stream, key verification, the setup walk's per-kind import screen (the
-    walk offers a found home whole: a preview, then Import), and the
-    `/import --sources` / `--remove` listing of fetched repositories.
+  - Use ledgers (`usage.jsonl`, an experience ledger's `sightings.jsonl`)
+    land in this home's use ledger once, each line saying where it came
+    from (the `usage` kind).
+  - `nodecode import --sources` lists the repositories held and
+    `--remove LABEL` takes one back (its links, the servers it declares as
+    configured here, its folder).
+  - `POST /api/import` runs `plan`, `apply` and `scan` (the plan's JSON;
+    with `stream` true as server-sent events, an `item` event per item, a
+    closing `result`, a `: working` comment every ten seconds) and
+    `verify` (one tiny completion on the default target, no fallback, the
+    key taken out of a refusal).
+  - The setup walk offers each home found, previews it, and asks: Import,
+    Only some of it (the kinds as a checklist, planned again over the
+    ticked ones), or Skip.
+  - Not ported: the `standing` kind (this port pins no harness sections,
+    so there is no retired carrier's pin to take off), and the walk's
+    background rest-apply.
 - **Bundled hub cells** (`cells/websearch`, `cells/cyber-security`,
   `cells/chrome`, from the cells hub at `f4d1cbf`). Same config sections,
   defaults, thresholds and texts; the agent reaches each through eval
@@ -443,7 +513,10 @@ same dictionary lets the image carry the full-screen TUI packed (see
   - cyber-security: a check's `match` regex runs on the organism's own
     engine (`regex.janet`, the cl-ppcre subset upstream's patterns use; a
     leading PCRE `(?i)` selects its case-insensitive mode). The scan's news
-    search has no Exa source (upstream's rides its MCP client). Decide v1
+    search finds Exa's through the mcp cell (an MCP server named `exa`,
+    its `web_search_advanced_exa` tool bound as
+    `mcp/exa/web-search-advanced-exa`), after Claude's and DeepSeek's, as
+    upstream. Decide v1
     needs the key provider `nodecode` holds (`nodecode login` lands it, or
     `providers.nodecode`, or `NODECODE_API_KEY`).
   - chrome: a session's `/chrome background` choice is kept in
@@ -532,16 +605,19 @@ same dictionary lets the image carry the full-screen TUI packed (see
     cells, the key; the doctor also reads the store back whole and looks
     at the build, git and config.jsonc), `generations` and
     `generations/rollback`, and `failover` (the backup chain).
-  - Routes for what this port has no runtime for answer 404, which the page
-    reads as "missing": service (no service unit), backups, profiles' souls,
-    the knowledge index, transcription, the activity and session timeline
-    reads (upstream's are SQL projections over tool-step facts -- step
-    families, the hour-of-week grid, retries, fallbacks -- this store does
-    not index), the cells hub listing (this port has no cell hub client),
-    `generations/plan` and `generations/edits` (generations here record
-    folder heads only), `/request` (no request log is kept), and
-    `sessions/import` (upstream relocates log positions it cannot map onto
-    this store).
+  - Also served (`control.janet`, `backup.janet`, `hub.janet`): the
+    session timeline and `/request`, the activity read, `service` (how
+    this organism runs: `serve` or `shell`, no unit; `stop` works where it
+    serves; `restart` lets the store go and execs the process's own
+    `serve --store PATH` in its place, same pid, `{"when": "idle"}` holding
+    it for the first moment no turn or background eval runs), `generations/plan` and `generations/edits` (keep commits
+    a folder's uncommitted edits and seals a generation; discard stashes
+    them), the knowledge `index` (list, read, save, forget), backups,
+    profiles and their souls, the cells hub listing, and `sessions/import`
+    (a session file of this port's format; the positions its payloads name,
+    `fork_cursor` and `anchor-position`, move with the rows).
+  - Transcription answers 404: upstream's lives in the channel kit's hub
+    cell, not in the organism, and is the channels' to port.
   - Cells reach the shipped modules by prefix, as an import binds them
     (`cells/provide`; see "How cells reach the organism").
   - The link cell: the same wire, pairing, cookie, replay, bridge, backoff,
@@ -597,15 +673,71 @@ same dictionary lets the image carry the full-screen TUI packed (see
     is `<home>/release-pin`; `nodecode update VERSION` sets it, a bare
     `update` lifts it.
   - Nothing goes live in a running organism: a Janet executable has no
-    definitions to load into one, so an update always runs at the next
-    launch. The release this home last said lives in `<home>/release.json`
+    definitions to load into one, so upstream's classifier and converge
+    (`upgrade.lisp`: hot, hot+ and restart verdicts, the undo log) have
+    nothing to classify, and every update a running organism applies is
+    what upstream calls a restart: `current` moves, an `organism.upgraded`
+    fact records it (`from`, `to`, `mode` "restart", `line`, `held`), and the
+    update's standing note says when it runs. The release this home last said lives in `<home>/release.json`
     (upstream keeps it in the store's `gateway` session state), and `GET /api/gateway/release` reads
     it. The organism's update is the admin op `update` (upstream's
     `POST /api/gateway/update`).
   - The poller and the release feed
     (`<host>/api/release/feed?pointer=...`, server-sent events) run as
-    upstream's. Not ported: restart-when-idle (there is no hot image to
-    restart into), Windows junctions, and hub cells' installs.
+    upstream's. Not ported: Windows junctions, and hub cells' installs.
+  - Restart when idle (`restart.janet`), as upstream's `restart-way`: an
+    organism serving headless (`nodecode serve`, `gateway run`) from an
+    installed layout starts again on `current` by itself; a shell's
+    organism (one a client started, which ends with its clients) leaves
+    the release to the shell's next launch, as upstream's does. The wait
+    is upstream's: one at a time, asked every 5 s from a first 5 s wait
+    (`idle-poll-seconds`), until no turn runs or waits in a queue; it also
+    waits for running background evals, which live in the organism's
+    process here (upstream kills its background shells at a restart).
+  - The swap. Upstream execs `current` in its own place and cannot fall
+    back if the new build does not come up. Here the organism lets go --
+    its cells quiesced, the poller, listener and connections stopped, the
+    store closed and its lock released, its `.owner` saying it hands over
+    (`{"pid", "handover"}`) so no client starts an organism of its own in
+    the gap -- then spawns `current serve --store PATH` with its own stdio
+    and environment, detached, and waits up to 60 s (`handover-seconds`)
+    for it to hold the store, publish its port and answer
+    `/api/gateway/release`, with the operator's token, as the release it
+    was asked to be. Then it exits 0. A successor that exits, does not
+    answer, or answers as another release is stopped, `current` is
+    pointed back at the release this process runs, and the process runs
+    its own executable again in its place (`exec`: same pid and stdio),
+    which records an `organism.upgraded` fact with `mode` "rollback",
+    says why as the update's standing warning, and leaves that release be
+    (as `*refused-release*`) until an update names it again. The
+    difference: a successful swap ends in a new pid (upstream's exec
+    keeps one); a supervisor that follows the main pid sees the old one
+    exit 0 and may start `current` itself, which runs the same release.
+  - What carries over is what a launch reads: the store (sessions, turns,
+    history), the layer, the cells and their state, the generations, the
+    config and the operator token. A snapshot does not: `freeze.janet`'s
+    images name the shipped program by build stamp, and another build
+    refuses them, as upstream's heap images belong to the binary that
+    saved them; so the successor boots the folder (or its own warm image),
+    as upstream's restart boots `current`. Nothing runs in the gap: the
+    wait was for idle.
+  - The gateway binds the port the store's gateway had last when it is
+    free (upstream's remembered port, kept in the store's `gateway` state),
+    so a client finds the successor -- or any organism started again --
+    where the one before was: the web page's socket reconnects to its own
+    origin. A port something else answers on is not taken; the kernel
+    picks one, and `.owner` names it.
+  - Clients walk upstream's reconnect ladder (`client/reattach`): quiet
+    retries from 0.25 s, doubling to 2 s, reading `.owner` again at every
+    rung; never starting an organism while one hands over; starting one
+    when the owner is gone (the resurrection, at most 3 per outage, 30 s
+    apart, through the executable `current` names, as upstream's
+    `serve-command`). The line shell says "the organism went away;
+    reconnecting" and "reconnected", and re-subscribes; the full-screen
+    TUI shows each rung on its status line (unreachable after 30 s, still
+    trying), then folds the session afresh from its replay; `nodecode acp`
+    re-attaches its sessions as before, now waiting out a handover.
+    `rpc` and `mcp` end with their connection, as before.
 - **Usage.** Upstream projects the log into SQLite tables
   (`request_timings`, `usage_rollup`, `turn_spans`, model history). Here
   the same rows live in `<store>.usage.jsonl`: a schema line, then one line
@@ -620,9 +752,26 @@ same dictionary lets the image carry the full-screen TUI packed (see
     `stream-duration-ms`) as upstream does, and `turn.usage` now carries
     `cache-write-tokens` and a `cost_usd` priced from the models.dev
     catalog (`cost_known` false without a price).
-  - Not ported: the activity and timeline reads of the dashboard (no
-    dashboard here), and the TUI's footer meter; the TUI's /usage shows
-    the organism's text report per range in tabs, not upstream's slabs.
+  - The timeline (`GET .../sessions/ID/timeline`) folds a session's facts
+    as upstream's projection does: calls, steps, retries, fallbacks, and
+    the flags (slow start, cache miss, retried, switched model, memory
+    trimmed, failed). The activity read (`GET /api/gateway/activity?range=`)
+    is a second journal, `<store>.activity.jsonl` (step, round, hour,
+    retry, fallback, failed, cancelled and call lines, compacted the same
+    way): step families from `activity.janet` (tool-summary.lisp's table,
+    with the Janet tools' heads and a shell-line lexer), spend by cost or
+    calls, the slowest steps, the hour-of-week grid, retries, fallbacks,
+    failed turns and the newest calls.
+  - Each provider round keeps its request body (`<store>.bodies`: a JSON
+    head line and the body as a delta against the session's previous one,
+    upstream's encoding), capped by `request_bodies.keep_mb` (256; 0 keeps
+    none), oldest chains dropped first; `turn.provider_request` carries
+    `provider-round`, `body-sha256`, `provider-message-count` and the
+    prefix diagnosis (`prefix-shared-bytes`, `prefix-diverged-in`), and
+    `GET .../sessions/ID/request?turn=T&round=N` answers the body with
+    `x-shared-bytes`, `x-diverged-in` and `x-previous`.
+  - Not ported: the TUI's footer meter; the TUI's /usage shows the
+    organism's text report per range in tabs, not upstream's slabs.
 ## Full-screen TUI
 
 `main.janet` opens the TUI (`tui/app.janet`) when stdin and stdout are
@@ -655,8 +804,8 @@ How it differs:
   `/api/gateway/slash`, which also answers `/context` itself. The
   dropdown, Tab, the no-arguments gate and "unknown command /NAME" are
   upstream's. `/backup` asks upstream's `/api/gateway/backups` route
-  (POST, then the job read until done); with no backup runtime there it
-  says the gateway's refusal.
+  (POST, then the job read until done, `backup.janet`'s job) and says
+  where the archive went; a job already running is the route's refusal.
   /add, /remove, /rollback, /resume, /answer, /channels and the line
   shell's other words run its handlers.
 - **Dialogs and sheets.** Every dialog waits on the organism off the loop
@@ -679,11 +828,13 @@ How it differs:
     no grid picture, and has no skills-and-memories index or notes part
     (this organism's prompt carries neither apart); the window is the
     configured one or the default, never one learned from refusals.
-  - `/profile`'s roster offers what this port's profiles do (run it here,
-    boot it by default, a new profile, delete): no export, clone, pull,
-    archive or repository rows, which need a profile runtime this port
-    has not. `/import` reads the homes found here or a folder, not a
-    repository.
+  - `/profile`'s roster is upstream's over `profiles.janet`: Enter runs a
+    home here (the shell quits and runs itself again with `-p NAME`), the
+    new-profile, new-empty, new-fork and bring-in rows, and Right's run
+    here, boot by default, export (whole), new from it and delete (asked
+    first). No "Install a distribution" row and no "Pull its
+    distribution": this port installs no home from a git repository.
+    `/import` reads the homes found here or a folder, not a repository.
   - `/gc` times the loop's spans (each update and paint) and sees a
     collection by a weak-keyed sentinel: Janet reports no collector run
     time, nursery or heap, so those lines are absent; the resident size
@@ -692,7 +843,9 @@ How it differs:
     model, reasoning effort, providers, Telegram, Slack, account) and hands
     each to its dialog: the Janet organism declares no config schema for
     upstream's generated pages.
-  - `/cells` has no Hub tab or new-cell scaffold (no cell hub client here);
+  - `/cells` has a Hub tab (Tab, or Left and Right): the hub's entries
+    under the index that lists each, Space asking in place before a second
+    Space installs one at the commit read; there is no new-cell scaffold;
     `/generations` shows what a generation recorded (version, reason, the
     cell folders' heads).
   - The setup walk offers a found agent home whole (preview, then Import),
@@ -712,11 +865,6 @@ Not ported, with the reason:
 
 - Animations: the fades, embers, glints and the mark's glow. The frame clock
   ticks at 30 Hz for the live bar only.
-- The tool-summary activity engine (upstream's per-tool summarizers and
-  their verbs). The live bar names the activity from the turn's events
-  ("thinking", "running NAME", "streaming", "waiting"); the engine's
-  summaries come from upstream's tool definitions, which the Janet tools
-  do not carry.
 - Image bands. Images in the transcript are not drawn here: the transcript
   layout is text rows diffed by the cell painter, which has no place for a
   kitty or sixel image that scrolls with them; the line shell draws a
@@ -858,17 +1006,19 @@ Where the ports differ:
 - **board** posts to no channel lanes: the channel kit's rooms carry no
   board lines.
 - **qa**:
-  - its report always carries an empty `crashes` (no stdio crash log here);
+  - `crashes` counts the marker lines of `<store>.stdio.log`
+    (`crash.janet`), one per error that ended `nodecode serve`, classed by
+    what the error is (`provider-error`, a keyword's name, else the value's
+    type);
   - a failed turn's class is `error`;
   - there is no time-to-first-token unless the log carries one;
   - "unanswered" names `config.jsonc` rather than `/settings`.
 - **team** writes `team.jdn` (Janet data) where upstream writes `team.sexp`.
-- **experience** records sightings in `usage.jsonl` in upstream's line shape:
-  - this port's `(index)` does not rank by that ledger, so a sighting is
-    kept and read back (`experience/sightings`, `/experience`) but moves no
-    rank;
-  - Janet's `help` writes no view lines, so a reflection's request names no
-    definitions the turn read;
+- **experience** records sightings in `usage.jsonl` in upstream's line shape,
+  and `(index)` ranks by that ledger (`knowledge.janet`): a view, keep,
+  call or helped sighting adds one (a reflection's view a tenth), harm
+  takes one off, and an import's rule waits to be vouched for. Where it
+  differs:
   - a marked recap reaches the operator as a notice, since there is no
     room to post it in;
   - the recap's exchange carries no usage facts.
@@ -885,7 +1035,6 @@ than silently ignored.
 
 | Feature | Upstream | Why |
 |---|---|---|
-| Hot upgrade (`upgrade.lisp`), restart-when-idle | `organism/upgrade.lisp`, `update.lisp` | A Janet release is a whole executable: `update` links it for the next launch |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 
 ## Native code
@@ -1137,3 +1286,41 @@ What remains, and why:
 - **The turn's extra milliseconds are the workspace capture** (see the
   notes above).
 
+
+## Profiles and backups
+
+`nodecode profile list|use|switch|create|delete|export|import`
+(`profiles/profile-command`, upstream's words and answers; `delete` asks
+for `--yes`) and the page's
+`/api/gateway/profiles` routes read one table of a home's entries
+(`profiles/home-entries`, upstream's `+home-entries+` with this port's
+files): what a clone carries, what it shares by a link (`secrets`,
+`auth.json`, the knowledge cells), what an archive ships. A clone is built
+in a dot-named folder and published by one rename; a `settings` clone
+leaves the channels out of its config. A home's `SOUL.md` is read and
+written at `/api/gateway/profiles/soul`. A backup (`/api/gateway/backups`)
+is the whole archive -- keys, secrets and the store as it reads now --
+under `<home>/backups/` (0700, each archive 0600 beside a JSON note), made
+and restored as one job at a time, sent from its file. A restore is a
+profile of its own beside this home. Where this port differs:
+
+- a `settings` clone carries every installed cell folder but the layer
+  (Janet cells keep no installer's marker telling a shipped install from
+  the operator's own);
+- no wrapper command is written into `~/.local/bin`, and there is no
+  `install` or `update` of a profile (no home is installed from a git
+  repository); `switch` execs `nodecode -p NAME` in the process's place.
+
+## Cells hub
+
+`hub.janet` reads Nodecode's index (`NODECODE_HUB_INDEX`) and the
+community's (`NODECODE_COMMUNITY_INDEX`) in upstream's format 1, refusing a
+malformed index whole, leaving out another platform's entries and the
+release's names, and keeping each read under `<home>/hub/` to stand in
+when a read fails. `/api/gateway/cells/hub` lists them; `nodecode add NAME`,
+the page and `/cells` install an entry by name, cloned at its pinned commit,
+a tree carrying a symbolic link refused, the `.hub` marker beside it.
+Where this port differs: the hub's folders are written for the Common Lisp
+organism, so an entry whose folder has no `cell.jdn` is listed but refused
+at install, by name; entries' `depends_on` and `serves` are not read (there
+are no Lisp systems here and no provider offers from the hub).

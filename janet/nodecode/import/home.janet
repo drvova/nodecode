@@ -413,6 +413,29 @@
       (when (empty? facts) (array/push (home :unmapped) (string relative " — nothing this build reads")))
       facts)))
 
+(defn usage-facts
+  "The use a ledger FILE records, as :usage facts: a usage.jsonl line by
+  line, an experience ledger's (sightings.jsonl) helped and harm sightings by
+  the memory they name and its tool sightings as calls."
+  [home file relative]
+  (def sightings (= "sightings.jsonl" (util/basename file)))
+  (def text (or (util/slurp-or file) ""))
+  (def out @[])
+  (var index -1)
+  (each l (string/split "\n" text)
+    (++ index)
+    (def line (try (json/decode l) ([_] nil)))
+    (when (dictionary? line)
+      (def kind (line "kind"))
+      (def [name use-kind] (cond (not sightings) [(line "name") kind]
+                            (index-of kind ["helped" "harm"]) [(line "line") kind]
+                            (= kind "tool") [(line "tool") "call"]
+                            [nil nil]))
+      (when (and (string? name) (string? use-kind))
+        (array/push out (shape/make-fact :usage (string relative "#" index) (home-world-name home) relative
+                                         @{:name name :kind use-kind :at (line "at") :session (line "session")})))))
+  out)
+
 # --- the read ---------------------------------------------------------------
 
 (def- lock-files ["package.json" "package-lock.json" "bun.lock" "bun.lockb" "yarn.lock" "tsconfig.json"
@@ -437,6 +460,8 @@
            (not (cache-file? name)) (not (backup-file? name))
            (or (environment-file? name) (index-of type ["json" "jsonc" "json5" "yaml" "yml" "toml"])))
       (array/concat facts (read-config-facts home path relative))
+      (and read-text (index-of name ["usage.jsonl" "sightings.jsonl"]))
+      (array/concat facts (usage-facts home path relative))
       (and read-text (index-of type markdown-types))
       (array/concat facts (read-text-facts home path relative trail
                                            (when (index-of "projects" trail)

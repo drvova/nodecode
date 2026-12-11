@@ -10,9 +10,9 @@
 # tests. Failure copy names the audit label, never the URL, and every secret
 # the adapter names is redacted from it.
 #
-# Chunk limits count bytes here, where upstream counts code points; a cut
-# never lands inside a UTF-8 sequence, so a chunk is at most as long as
-# upstream's and always valid text.
+# Chunk limits count code points, as upstream's do (a Lisp string's
+# length): the chunker walks byte offsets but measures every span in code
+# points, so a cut never lands inside a UTF-8 sequence.
 
 (def retry-attempts 3)
 (def retry-max-ms 3000)
@@ -120,13 +120,35 @@
   (while (and (> p 0) (< p (length text)) (= 0x80 (band (text p) 0xC0))) (-- p))
   p)
 
+(defn code-point-count
+  "How many code points TEXT holds between byte offsets FROM and TO."
+  [text &opt from to]
+  (def from (or from 0))
+  (def to (min (length text) (or to (length text))))
+  (var n 0)
+  (loop [i :range [from to]] (unless (= 0x80 (band (text i) 0xC0)) (++ n)))
+  n)
+
+(defn code-point-offset
+  "The byte offset N code points past byte offset START of TEXT, or its
+  length when TEXT ends first."
+  [text start n]
+  (def size (length text))
+  (var i start)
+  (var left n)
+  (while (and (< i size) (pos? left))
+    (++ i)
+    (while (and (< i size) (= 0x80 (band (text i) 0xC0))) (++ i))
+    (-- left))
+  i)
+
 (defn- chunk-from
   "[PIECE CUT REOPEN] for the chunk of TEXT from START that fits LIMIT
   behind REOPEN."
   [text start limit reopen]
   (def size (length text))
   (defn cut-within [room]
-    (def end (min size (+ start (max 1 room))))
+    (def end (code-point-offset text start (max 1 room)))
     (if (>= end size)
       size
       (do
@@ -149,7 +171,7 @@
     (def block-end (if close (+ close 3) size))
     (def first-line (or (string/find "\n" text at) size))
     (if (and (> at start)
-             (or (<= (- block-end at) limit)
+             (or (<= (code-point-count text at block-end) limit)
                  (all blank-char? (string/slice text (min first-line cut) cut))))
       (set cut at)
       (do
@@ -157,7 +179,7 @@
         (when-let [[o l] (open-fence text cut)] (set opener o) (set language l)))))
   (when (and (< cut size) (nil? opener))
     (when-let [[from to] (table-span-at text cut)]
-      (when (and (> from start) (<= (- to from) room)
+      (when (and (> from start) (<= (code-point-count text from to) room)
                  (not (all blank-char? (string/slice text start from))))
         (set cut from))))
   (def piece (string/slice text start cut))
@@ -166,7 +188,7 @@
    (if opener (string fence language "\n") "")])
 
 (defn split-text-chunks
-  "Split trimmed TEXT into chunks of at most LIMIT bytes: [{:text :index
+  "Split trimmed TEXT into chunks of at most LIMIT code points: [{:text :index
   :total}], 1-based. A code fence a cut parts is closed and reopened; a
   table is not cut through when it fits a chunk of its own."
   [text limit]

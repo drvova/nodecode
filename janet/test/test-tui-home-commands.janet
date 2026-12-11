@@ -30,6 +30,11 @@
 (import /nodecode/tui/execs :as tui-execs)
 (import /nodecode/tui/gc-report)
 (import /test/mock)
+(import /nodecode/gateway)
+(import /nodecode/api)
+(import /nodecode/backup)
+(import /nodecode/profiles)
+(import /nodecode/organism)
 
 (def home-dir (scratch-home "tui-home-commands"))
 (os/setenv "HOME" home-dir)
@@ -180,49 +185,117 @@
   (check (= "default model  mock/m1\ngit            missing — install git" text) text)
   (check (string/find "install git" (string/format "%j" (model :composer-status))) "the answer lands"))
 
-(deftest "/backup starts the job and says where it went once done"
-  (stub)
-  (var reads 0)
-  (set answers @{["POST" "/api/gateway/backups"] @{"folder" "/b" "backups" @[] "job" @{"state" "running"}}
-                 ["GET" "/api/gateway/backups"]
-                 (fn [_] (++ reads)
-                   (if (< reads 2) @{"folder" "/b/" "job" @{"state" "running"}}
-                     @{"folder" "/b/" "job" @{"state" "done" "text" "home-2026.tar.gz · 3.1 MB"}}))})
-  (set home/backup-poll-seconds 0)
+(defn real-routes
+  "The organism's own routes, in process, as the shell's api-call answers:
+  the decoded body, or :error with the refusal's message."
+  []
+  (array/clear calls)
+  (set home/api-call
+       (fn [model method path body then]
+         (array/push calls [method path body])
+         (def q (string/find "?" path))
+         (def r (gateway/dispatch @{:method method :path (if q (string/slice path 0 q) path)
+                                    :query (if q (tabseq [kv :in (string/split "&" (string/slice path (inc q)))
+                                                          :let [[k v] (string/split "=" kv)]] k v) @{})
+                                    :headers @{} :body (if body (json/encode body) "")} true))
+         (def b (let [b (r :body)] (if (bytes? b) (try (json/decode b) ([_] b)) b)))
+         (then model (if (and (dictionary? b) (b "error"))
+                       @{:error (or (get-in b ["error" "message"]) (string/format "%j" (b "error")))}
+                       b)))))
+
+(deftest "/backup starts the organism's job and says where it went once done"
+  (spit (util/path-join (paths/home) "AGENTS.md") "rules\n")
+  (real-routes)
+  (set home/backup-poll-seconds 0.05)
   (def model (frame-model))
   (run-line model "/backup")
   (check (= ["POST" "/api/gateway/backups" {}] (first calls)) "it asks the organism's route")
-  (check (= 2 reads) "it reads the job until it is done")
-  (check (= "backed up to /b/home-2026.tar.gz (3.1 MB); it holds this home's keys, so keep it where you keep passwords"
-            (status-said model)) (status-said model))
-  (set answers @{["POST" "/api/gateway/backups"] @{:error "no such route"}})
+  (check (< 1 (length calls)) "it reads the job until it is done")
+  (def said (status-said model))
+  (check (string/has-prefix? (string "backed up to " (backup/backups-dir) "/nodecode-") said) said)
+  (check (string/has-suffix? "; it holds this home's keys, so keep it where you keep passwords" said) said)
+  (def made (backup/backups))
+  (check (= 1 (length made)) "one archive kept")
+  (check (string/find ((first made) "name") said) "the name it says is the one kept")
+  # A job already running is the route's refusal, said as it is.
+  (put backup/job :state :running)
+  (put backup/job :verb :backup)
   (run-line model "/backup")
-  (check (= "backup: no such route" (status-said model)) "a gateway without backups says so"))
+  (check (= "backup: a backup is running; one at a time" (status-said model)) (status-said model))
+  (put backup/job :state :done)
+  (stub))
 
 # ------------------------------------------------------------ /profile
 
-(deftest "/profile: the roster, a new profile, boot by default, delete"
+(deftest "/profile: the roster, a new profile, boot by default, export, delete"
   (def model (frame-model))
   (run-line model "/profile")
-  (check (deep= @["default" "New profile"] (labels model)))
+  (check (deep= @["default" "New profile" "New empty profile" "New fork" "Bring a profile in"] (labels model)))
   (press model :down) (press model :enter)
   (type-string model "work") (press model :enter)
   (check (util/dir? (paths/profile-home "work")) "the field makes the home")
-  (check (deep= @["default" "work" "New profile"] (labels model)) "the roster comes back with it")
+  (check (string/find "created work at" (status-said model)) (status-said model))
+  (check (= "settings" (get (profiles/read-manifest (paths/profile-home "work")) "clone")) "a settings clone")
+  (check (deep= @["default" "work" "New profile" "New empty profile" "New fork" "Bring a profile in"] (labels model))
+         "the roster comes back with it")
   (check (= "work" (dialog/picker-highlighted-value (dialog/current model))) "seated on the new row")
   (press model :right)
-  (check (deep= @["Run it here, now" "Boot it by default" "Delete its whole home"] (labels model)))
+  (check (deep= @["Run it here, now" "Boot it by default" "Export its home…" "Export it whole…"
+                  "New profile from it…" "Delete its whole home"] (labels model)) (string/format "%j" (labels model)))
   (press model :down) (press model :enter)
   (check (= "work" (paths/sticky-profile)) "it boots by default now")
+  (check (string/find "work boots by default" (status-said model)))
   (press model :right)
   (check (index-of "Stop booting it by default" (labels model)))
+  # Export its home: the field takes a path, the archive lands there.
+  (dialog/picker-reseat-selection (dialog/current model) :export)
+  (press model :enter)
+  (def archive (util/path-join home-dir "work.tar.gz"))
+  (type-string model archive) (press model :enter)
+  (check (util/file? archive) "the archive is written")
+  (check (= (string "exported work to " archive) (status-said model)) (status-said model))
+  # Bring it back in as another profile, from the roster's own row.
+  (os/rename (paths/profile-home "work") (string (paths/profile-home "work") "-moved"))
   (press model :escape)
+  (run-line model "/profile")
+  (dialog/picker-reseat-selection (dialog/current model) :import)
+  (press model :enter)
+  (check (= "Archive" ((dialog/current model) :input-label)))
+  (type-string model archive) (press model :enter)
+  (check (string/find "imported work from" (status-said model)) (status-said model))
+  (check (util/dir? (paths/profile-home "work")))
+  (util/rm-rf (string (paths/profile-home "work") "-moved"))
+  # New fork from it: a clone of that home.
+  (dialog/picker-reseat-selection (dialog/current model) "work")
+  (press model :right)
+  (dialog/picker-reseat-selection (dialog/current model) :from)
+  (press model :enter)
+  (check (= " New from work" ((dialog/current model) :context)))
+  (type-string model "lab") (press model :enter)
+  (check (= "work" (get (profiles/read-manifest (paths/profile-home "lab")) "source")))
+  # Delete asks first; the default is refused before anything is asked.
+  (dialog/picker-reseat-selection (dialog/current model) "lab")
   (press model :delete)
   (check (= "Delete profile" ((dialog/current model) :title)) "Delete asks first")
   (press model :down) (press model :enter)
-  (check (not (util/dir? (paths/profile-home "work"))) "the home is gone")
-  (check (nil? (paths/sticky-profile)) "and the default boots again")
+  (check (not (util/dir? (paths/profile-home "lab"))) "the home is gone")
+  (check (= "deleted lab" (status-said model)))
+  (dialog/picker-reseat-selection (dialog/current model) "default")
+  (press model :delete)
+  (check (string/find "profile: the default profile is" (status-said model)) (status-said model))
+  # Enter on a home relaunches this shell there once the loop ends.
+  (press model :enter)
+  (check (= "switching to default: this shell comes back in that home" (status-said model)) (status-said model))
+  (check (= "default" home/relaunch-profile))
+  (set home/relaunch-profile nil)
+  (check (deep= ["/bin/nodecode" "-p" "work" "--x"] (profiles/switch-plan "work" ["/bin/nodecode" "-p" "old" "--x"]))
+         "the plan drops the profile flag it carried")
   (press model :escape)
+  (run-line model "/profile delete work")
+  (check (= "Delete profile" ((dialog/current model) :title)) "a delete without --yes is asked")
+  (press model :escape) (press model :escape)
+  (run-line model "/profile use default")
+  (check (nil? (paths/sticky-profile)) "the default boots again")
   (run-line model "/profile create bad!name")
   (check (string/find "not a profile name" (status-said model))))
 

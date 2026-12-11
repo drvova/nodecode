@@ -31,7 +31,7 @@
   (string
     "nodecode import " usage-line "\n\n"
     "Read another coding agent's home into this one; a preview until --yes.\n\n"
-    "Providers, standing instructions, memory, skills, MCP servers, channels, cron jobs, sessions and profiles, "
+    "Providers, standing instructions, memory, skills, the use ledgers the index ranks by, MCP servers, channels, cron jobs, sessions and profiles, "
     "each through the module that owns it, keys and tokens with them. WORLD names one harness to read ("
     (string/join (worlds/world-names) ", ") "); naming none reads every coding-agent home on this box and "
     "merges them, newest first, with an existing fact here always winning. --source reads a home at a path "
@@ -41,7 +41,9 @@
     "edit in the other harness shows here at once. A foreign gateway polling the same bots is stopped and "
     "disabled so they answer from here (the report names the command that gives them back); --keep-running "
     "leaves it running, and its bots land off and come on by themselves once it stops. --dry-run prints the "
-    "preview and writes nothing but the report; --yes applies it without asking."))
+    "preview and writes nothing but the report; --yes applies it without asking.\n\n"
+    "nodecode import --sources lists the repositories an import holds skills and MCP servers from; "
+    "--remove LABEL takes one back: its links, the servers it declares as configured here, and its folder."))
 
 (defn settings
   "The settings an import runs on: this home, the `import' section's
@@ -58,11 +60,11 @@
   any bot it held for a running foreign gateway; the report written.
   KEEP-RUNNING leaves a foreign gateway polling the bots running.  Answers
   the plan."
-  [&named src overwrite only without apply store keep-running]
+  [&named src overwrite only without apply store keep-running progress]
   (def p (plan/make-plan (settings store) :src src :overwrite overwrite :only only :without without
                          :keep-running keep-running))
   (when apply
-    (plan/apply-plan p)
+    (plan/apply-plan p progress)
     (takeover/*start-watch*))
   (plan/write-report p plan/report-text)
   p)

@@ -15,10 +15,11 @@
 # (import/worlds) and lands one through the organism's import op, as
 # `nodecode import` does.
 #
-# Narrowed, said here: the import is offered whole (one row per home found,
-# a preview, then Import) rather than upstream's per-kind confirm and its
-# background rest-apply; nodecode.ai's sign-in is /login, not a row of the
-# provider step.
+# The import is offered a home at a time (one row per home found): a
+# preview, then Import, Only some of it (the kinds the plan brings as a
+# checklist, every one ticked, planned again over the ticked ones), or
+# Skip.  Narrowed, said here: there is no background rest-apply, and
+# nodecode.ai's sign-in is /login, not a row of the provider step.
 
 (import ../util)
 (import ../paths)
@@ -121,6 +122,84 @@
 
 (defn- lines-rows [text] (seq [l :in (string/split "\n" (string/trimr (or text "")))] [(seg :text l :tone :muted)]))
 
+(defn plan-kinds
+  "The kinds a plan's REPORT would bring something of, in the order it
+  plans them, each with how many items: [[kind n] ...]."
+  [report]
+  (def counts @{})
+  (def order @[])
+  (each l (string/split "\n" (or report ""))
+    (when-let [[kind] (peg/match ~(* "  [" (<- (some (if-not "]" 1))) "] would import") l)]
+      (unless (counts kind) (array/push order kind) (put counts kind 0))
+      (put counts kind (inc (counts kind)))))
+  (map |[$ (counts $)] order))
+
+(var- import-confirm nil)
+
+(defn- import-plan
+  "Plan REQUEST for the home F, a wait panel over it, then its question."
+  [model run f request]
+  (def panel (wait-panel model run "Loading the import folder and reading the home…"))
+  (admin-call model "import" [request false]
+              (fn [model text error-p]
+                (when (= panel (dialog/current model))
+                  (if error-p
+                    (do (caveat run (string "import: " text)) (stage-provider model run))
+                    (do (put run :report text) (import-confirm model run f request text)))))))
+
+(defn- import-apply
+  "Land REQUEST for the home F, then the walk's next stage."
+  [model run f request]
+  (def panel (wait-panel model run "Importing…"))
+  (admin-call model "import" [request true]
+              (fn [model text error-p]
+                (when (= panel (dialog/current model))
+                  (if error-p (caveat run (string "import: " text))
+                    (do (put run :report text) (put run :migrated true)
+                      (remember-worlds "imported" [((f :world) :name)])
+                      (note run (string "imported " ((f :world) :label)))))
+                  (stage-provider model run)))))
+
+(defn import-kinds
+  "The kinds the plan TEXT brings, as a checklist every one ticked: Enter
+  plans REQUEST again over the ticked ones alone (--only); Esc, or none
+  ticked, goes back to the question."
+  [model run f request text]
+  (def kinds (plan-kinds text))
+  (dialog/open-picker-dialog
+    model "Setup"
+    (seq [[kind n] :in kinds] (row :label kind :value kind :detail (string n " item" (if (= n 1) "" "s"))))
+    (fn [model chosen]
+      (def taken (filter |(index-of $ (or chosen [])) (map first kinds)))
+      (if (empty? taken)
+        (import-confirm model run f request text)
+        (import-plan model run f (merge request {"only" (string/join taken ",")})))
+      nil)
+    :kind :setup-import-choose :context (setup-context run :import "Import")
+    :subtitle "Tick the kinds to bring over" :hint "space toggle  enter plan again  esc back  ↑↓ navigate"
+    :marks (map first kinds) :on-toggle (fn [&] nil)
+    :on-cancel (fn [model] (import-confirm model run f request text))))
+
+(set import-confirm
+     (fn [model run f request text]
+       (def kinds (plan-kinds text))
+       (def n (sum (map last kinds)))
+       (dialog/open-picker-dialog
+         model "Import"
+         [(row :label (string "Import " n " item" (if (= n 1) "" "s")) :value :import :detail "land it as planned, keys and tokens with it")
+          ;(if (and (> (length kinds) 1) (nil? (request "only")))
+             [(row :label "Only some of it…" :value :only :detail "tick the kinds to bring over, then plan again")] [])
+          (row :label "Skip" :value :skip :detail "nothing written; nodecode import later")]
+         (fn [model choice]
+           (case choice
+             :import (import-apply model run f request)
+             :only (import-kinds model run f request text)
+             (do (decline-worlds [((f :world) :name)]) (stage-provider model run)))
+           nil)
+         :kind :setup-import :context (setup-context run :import "Import")
+         :summary-rows (array/slice (lines-rows text) 0 (min 10 (length (lines-rows text))))
+         :on-cancel (fn [model] (stage-provider model run)))))
+
 (defn import-offer
   "The homes found: one row each to bring over, and Not now."
   [model run found]
@@ -131,33 +210,7 @@
     (fn [model f]
       (if (= f :skip)
         (do (decline-worlds (map |(($ :world) :name) found)) (stage-provider model run))
-        (let [request {"source" ((f :world) :name)}
-              panel (wait-panel model run "Loading the import folder and reading the home…")]
-          (admin-call model "import" [request false]
-                      (fn [model text error-p]
-                        (when (= panel (dialog/current model))
-                          (if error-p
-                            (do (caveat run (string "import: " text)) (stage-provider model run))
-                            (do (put run :report text)
-                              (dialog/open-picker-dialog
-                                model "Import"
-                                [(row :label "Import" :value true :detail "land it as planned") (row :label "Skip" :value false)]
-                                (fn [model yes]
-                                  (if yes
-                                    (let [panel (wait-panel model run "Importing…")]
-                                      (admin-call model "import" [request true]
-                                                  (fn [model text error-p]
-                                                    (when (= panel (dialog/current model))
-                                                      (if error-p (caveat run (string "import: " text))
-                                                        (do (put run :report text) (put run :migrated true)
-                                                          (remember-worlds "imported" [((f :world) :name)])
-                                                          (note run (string "imported " ((f :world) :label)))))
-                                                      (stage-provider model run)))))
-                                    (do (decline-worlds [((f :world) :name)]) (stage-provider model run)))
-                                  nil)
-                                :kind :setup-import :context (setup-context run :import "Import")
-                                :summary-rows (array/slice (lines-rows text) 0 (min 10 (length (lines-rows text))))
-                                :on-cancel (fn [model] (stage-provider model run))))))))))
+        (import-plan model run f {"source" ((f :world) :name)}))
       nil)
     :kind :setup-import :context (setup-context run :import "Import") :subtitle "Other coding agents live on this box: bring one's providers, memory and skills over?"
     :on-cancel (fn [model] (stage-provider model run))))

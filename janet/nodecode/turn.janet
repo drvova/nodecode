@@ -29,6 +29,7 @@
 (import ./cache-warming)
 (import ./checkpoint)
 (import ./catalog)
+(import ./observe)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -461,13 +462,15 @@
       (append sid "turn.input_committed"
               (committed turn (string "[" receipt "]") @[@{"type" "text" "text" (string "[" receipt "]")}]
                          "attached" {"attachment" true "kind" "context"}) tid))
-    (var result (stream-round (context/messages st sid)))
+    (var msgs (context/messages st sid))
+    (var result (stream-round msgs))
     # A context-edge length cut is a failed attempt, not history: the cut
     # message is sealed as voided, its spend bills as a voided usage fact,
     # one recovery eviction re-aims the window, and the round re-streams.
     # Once per round: a second cut means the cause is not the window.
     (when-let [step (context-edge-cut-recovery st sid tid t result)]
-      (set result (stream-round (context/messages st sid))))
+      (set msgs (context/messages st sid))
+      (set result (stream-round msgs)))
     # The cache entry this request wrote or read lives minutes: keep it
     # alive until the next round comes.
     (cache-warming/arm-cache-warming
@@ -481,12 +484,15 @@
               "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")} tid)
     (def u (or (result "usage") {}))
     (def ms (fn [a b] (when (and a b) (math/round (* 1000 (- b a))))))
+    (def body (get-in result [:request :body]))
     (append sid "turn.provider_request"
-            (tabseq [[k v] :in [["provider" (result "provider")] ["model" (result "model")]
-                                ["ttft-ms" (ms (result :sent-at) (clock :first))]
-                                ["stream-duration-ms" (ms (clock :first) (clock :last))]]
-                     :when (not (nil? v))]
-              k v) tid)
+            (merge (if body (observe/request-fact-fields sid tid (live :rounds) body (turn :previous-body) (length msgs)) {})
+                   (tabseq [[k v] :in [["provider" (result "provider")] ["model" (result "model")]
+                                       ["ttft-ms" (ms (result :sent-at) (clock :first))]
+                                       ["stream-duration-ms" (ms (clock :first) (clock :last))]]
+                            :when (not (nil? v))]
+                     k v)) tid)
+    (put turn :previous-body body)
     (def cost (catalog/round-cost (try (catalog/price (result "model") (result "provider")) ([_] nil))
                                   :input-tokens (u "input_tokens") :output-tokens (u "output_tokens")
                                   :cached-input-tokens (u "cache_read") :cache-write-tokens (u "cache_write")))
@@ -580,6 +586,7 @@
   (def r (rt sid))
   (put r :turn nil)
   (put r :task nil)
+  (put turn :previous-body nil)
   (case status
     :failed (append sid "turn.failed" @{"error" (string (if (dictionary? err) (or (err :provider-error) err) err))} (turn :id))
     :cancelled (do (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract)) "reason" (turn :cancel-reason)} (turn :id))

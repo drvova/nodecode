@@ -10,14 +10,17 @@
 # /api/gateway/cells; the chosen one is laid open beside the list: what it
 # is for, its failure whole, the commands it adds, whether it runs, its
 # folder.  Space turns it on or off, r restarts it, both answered on the
-# key row.  /generations lists the sealed generations newest first, the
-# one the organism stands on marked; Enter on an older one goes back to it
-# after a confirm (the admin rollback op).
+# key row.  Its Hub tab (Tab, or Left and Right) lists the hub's entries
+# from /api/gateway/cells/hub, under the index that lists each; Space on
+# one asks in place, saying where it comes from and that it runs with the
+# operator's authority, and a second Space installs it at the commit read.
+# /generations lists the sealed generations newest first, the one the
+# organism stands on marked; Enter on an older one goes back to it after a
+# confirm (the admin rollback op).
 #
-# Narrowed, said here: the Janet organism has no cell hub, so /cells has no
-# Hub tab and no new-cell scaffold; a generation is shown by what it
-# recorded (version, reason, the cell folders' heads) -- the Janet port
-# seals no per-change descriptions.
+# Narrowed, said here: /cells has no new-cell scaffold; a generation is
+# shown by what it recorded (version, reason, the cell folders' heads) --
+# the Janet port seals no per-change descriptions.
 
 (import ../generations)
 (import ./sheet)
@@ -53,11 +56,46 @@
       (each r members (put seen (r "name") true) (array/push out (item r)))))
   out)
 
+(defn hub-items
+  "A /api/gateway/cells/hub answer as the Hub tab's items, under the index
+  that lists each."
+  [answer]
+  (def rows (or (get answer "cells") []))
+  (def out @[])
+  (each [heading index] [["Nodecode's hub" "hub"] ["The community's" "community"]]
+    (def members (filter |(= index (or ($ "index") "hub")) rows))
+    (unless (empty? members)
+      (array/push out @{:label heading :heading true})
+      (each r members
+        (array/push out @{:label (r "name") :value (r "name") :row r :hub true
+                          :search (or (r "description") "")
+                          :badge (if (r "on") ["installed" :success] ["hub" :muted])}))))
+  out)
+
+(defn- short-pin [commit] (if (string? commit) (string/slice commit 0 (min 12 (length commit))) ""))
+
+(defn hub-source
+  "Where the hub's entry R comes from: its repository, the folder in it."
+  [r]
+  (string (r "git") (if (r "path") (string " (" (r "path") ")") "")))
+
 (defn cell-detail
   "The chosen cell laid open: what it is for, its failure whole, its
   commands, whether it runs, its folder."
   [item]
   (def r (item :row))
+  (when (item :hub)
+    (break [[(or (r "description") "") :foreground] ["" nil]
+            [(if (r "on") "Installed" (if (= "community" (r "index")) "On the community hub" "On the hub")) :muted]
+            [(string "Source: " (hub-source r)) :muted]
+            [(string "Pinned at " (short-pin (r "commit"))) :muted]
+            ["" nil]
+            ;(if (item :asked)
+               [[(string "Install " (r "name") "?") :warning]
+                [(string "From " (hub-source r) " at " (short-pin (r "commit")) ".") :foreground]
+                ["It is code from outside this binary and runs with your authority." :foreground]
+                ["Space installs it; any other key leaves it." :muted]]
+               [["Space installs it at that commit: code from outside this binary, run with your authority." :muted]])]))
   [[(or (r "description") "") :foreground] ["" nil]
    ;(if-let [f (r "failures")] [["Failed" :danger] ;(seq [x :in f] [(x "text") :danger]) ["" nil]] [])
    ;(if-let [why (r "refused")] [["Refused" :danger] [why :danger] ["" nil]] [])
@@ -69,18 +107,45 @@
    ;(if-let [d (r "folder")] [[(string "Folder: " (dialog/home-abbreviated d)) :muted]] [])])
 
 (defn open-cells-sheet
-  "/cells: every cell, the chosen one laid open."
+  "/cells: every cell, the chosen one laid open; the hub's on its tab."
   [model]
-  (def s (sheet/open-list-sheet model "Cells" @[] cell-detail
-                                [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["esc" "close"]]
+  (def s (sheet/open-list-sheet model "Cells · Home" @[] cell-detail
+                                [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
                                 :empty-label "Reading the cells…"))
+  (put s :tab :home)
+  (put s :home-items @[])
+  (put s :hub-items nil)
+  (defn show [tab]
+    (put s :tab tab)
+    (put s :asked nil)
+    (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
+    (put s :keys (if (= tab :home)
+                   [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                   [["space" "install"] ["tab" "home"] ["esc" "close"]]))
+    (put s :items (if (= tab :home) (s :home-items) (or (s :hub-items) @[])))
+    (when (= tab :hub)
+      (put s :empty-label (cond (s :hub-failed) (string "The hub could not be read: " (s :hub-failed))
+                                (nil? (s :hub-items)) "Reading the hub…"
+                                "The hub lists nothing this machine runs")))
+    (put s :sel 0)
+    (sheet/list-sheet-move s 0)
+    (when (and (= tab :hub) (s :hub-stale))
+      (sheet/sheet-flash s (string "This is the copy last read: " (s :hub-stale)) :muted)))
   (defn load [model answer]
     (when (= s (dialog/current model))
       (if (answer :error) (put s :empty-label (answer :error))
-        (do (put s :items (cell-items answer)) (put s :empty-label "No cells")
-          (sheet/list-sheet-move s 0)))
+        (do (put s :home-items (cell-items answer))
+          (when (= :home (s :tab))
+            (put s :items (s :home-items)) (put s :empty-label "No cells")
+            (sheet/list-sheet-move s 0))))
       (when-let [t (and (not (answer :error)) (answer "text"))]
         (sheet/sheet-flash s t :success))))
+  (defn load-hub [model answer]
+    (when (= s (dialog/current model))
+      (put s :hub-failed (or (answer :error) (answer "error")))
+      (put s :hub-stale (answer "stale"))
+      (put s :hub-items (if (s :hub-failed) @[] (hub-items answer)))
+      (when (= :hub (s :tab)) (show :hub))))
   (defn switch [model s body saying]
     (sheet/sheet-call model s (fn [] nil)
                       (fn [model _]
@@ -91,19 +156,41 @@
   (put s :on-space (fn [model s item]
                      (unless (item :heading)
                        (def on (truthy? (get-in item [:row "on"])))
-                       (switch model s {"name" (item :value) "on" (not on)}
-                               (string "Turning " (item :value) (if on " off…" " on…"))))))
+                       (cond
+                         (and (item :hub) on) (sheet/sheet-flash s (string (item :value) " is installed; the Home tab turns it off") :muted)
+                         (and (item :hub) (not= (s :asked) (item :value)))
+                         (do (put s :asked (item :value))
+                           (put item :asked true)
+                           (sheet/sheet-flash s (string "Space again installs " (item :value)) :warning :stays true))
+                         (item :hub)
+                         (do (put s :asked nil)
+                           ((s :hub-install) model s item))
+                         (switch model s {"name" (item :value) "on" (not on)}
+                                 (string "Turning " (item :value) (if on " off…" " on…")))))))
   (put s :on-enter (fn [model s item]
                      (when (and (not (item :heading)) (not (get-in item [:row "on"]))
                                 (= "shipped" (get-in item [:row "source"])))
                        (switch model s {"name" (item :value) "on" true} (string "Installing " (item :value) "…")))))
   (put s :on-key (fn [model s k]
-                   (when (and (= "r" (k :code)) (zero? (length (s :query))))
-                     (when-let [item (sheet/list-sheet-chosen s)]
-                       (unless (item :heading)
-                         (switch model s {"name" (item :value)} (string "Restarting " (item :value) "…"))))
-                     true)))
+                   (unless (= " " (k :code))
+                     (put s :asked nil)
+                     (each i (s :items) (put i :asked nil)))
+                   (cond
+                     (= :tab (k :code)) (do (show (if (= :home (s :tab)) :hub :home)) true)
+                     (and (= :right (k :code)) (not (s :stacked)) (= :home (s :tab))) (do (show :hub) true)
+                     (and (= :left (k :code)) (not (s :open)) (= :hub (s :tab))) (do (show :home) true)
+                     (and (= "r" (k :code)) (= :home (s :tab)) (zero? (length (s :query))))
+                     (do (when-let [item (sheet/list-sheet-chosen s)]
+                           (unless (item :heading)
+                             (switch model s {"name" (item :value)} (string "Restarting " (item :value) "…"))))
+                       true))))
+  (put s :hub-install
+       (fn [model s item]
+         (switch model s {"name" (item :value) "on" true "commit" (get-in item [:row "commit"])}
+                 (string "Installing " (item :value) " from the hub…"))
+         (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)))
   (api-call model "GET" "/api/gateway/cells" nil load)
+  (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)
   nil)
 
 # ------------------------------------------------------------ /generations
