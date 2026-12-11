@@ -15,11 +15,13 @@
 (import /nodecode/gateway)
 (import /nodecode/api)
 (import /nodecode/observe)
+(import /nodecode/delta)
 (import /nodecode/activity)
 (import /nodecode/usage)
 (import /nodecode/paths)
 (import /nodecode/git)
 (import /nodecode/generations)
+(import /nodecode/body-wire)
 (import /test/mock)
 
 (def home (scratch-home "observe"))
@@ -59,9 +61,9 @@
   (each target [(string base (rnd 400))
                 (string (string/slice base 0 1000) (rnd 50) (string/slice base 1200))
                 (rnd 200) "" (string base base)]
-    (check (= target (string (observe/apply-delta (observe/encode-delta base target) base))))
-    (check (= target (string (observe/apply-delta (observe/encode-delta "" target) "")))))
-  (def d (observe/encode-delta base (string base "tail")))
+    (check (= target (string (delta/apply (delta/encode base target) base))))
+    (check (= target (string (delta/apply (delta/encode "" target) "")))))
+  (def d (delta/encode base (string base "tail")))
   (check (< (length d) 40) (string "an appended round costs its tail: " (length d) " bytes"))
   (check (= "messages[2]" (observe/json-path-at "{\"system\": \"x\", \"messages\": [1, 2, 3]}" 34)))
   (check (= "system" (observe/json-path-at "{\"system\": \"x\", \"messages\": [1]}" 12))))
@@ -180,5 +182,36 @@
   (check (string/has-prefix? "Discarded 1 uncommitted edit in mine" (gone "text")) (gone "text"))
   (check (not (util/file? (util/path-join d "c.janet"))))
   (check (empty? ((get-route (string "/api/gateway/generations/plan?to=" (g1 "n"))) "edits")) "nothing holds it now"))
+
+(deftest "the body wire: deltas to a relay that keeps bases, whole again on 412"
+  # A relay stand-in: it keeps bodies by hash, rebuilds a delta against the
+  # base it names, and answers 412 for a base it does not hold.
+  (def kept @{})
+  (def seen @[])
+  (defn relay [req]
+    (def h (req :headers))
+    (def body (if (h "x-body-delta")
+                (let [base (if (= "empty" (h "x-body-delta")) "" (kept (h "x-body-delta")))]
+                  (when base (string (delta/apply (req :body) base))))
+                (string (req :body))))
+    (if (nil? body)
+      {:status 412 :headers {"x-body-delta" "1"}}
+      (do (check (or (nil? (h "x-body-sha256")) (= (h "x-body-sha256") (util/sha256-hex body))) "rebuilt to its hash")
+        (array/push seen [(h "x-body-delta") body])
+        (put kept (util/sha256-hex body) body)
+        {:status 200 :headers {"x-body-delta" "1"}})))
+  (def url "https://relay.example/v1/messages")
+  (def b1 (string/repeat "{\"messages\": [1]}" 50))
+  (def b2 (string b1 ", 2"))
+  (body-wire/post {:url url :body b1 :headers {}} "S" relay)
+  (check (nil? (get-in seen [0 0])) "the first body goes as it is: the endpoint has not said")
+  (body-wire/post {:url url :body b2 :headers {}} "S" relay)
+  (check (= (util/sha256-hex b1) (get-in seen [1 0])) "the next goes against the one before")
+  (check (= b2 (get-in seen [1 1])))
+  # The relay restarts: it holds no base, answers 412, the body goes whole.
+  (table/clear kept)
+  (body-wire/post {:url url :body (string b2 ", 3") :headers {}} "S" relay)
+  (check (= "empty" (get-in seen [2 0])) "sent again against nothing")
+  (check (= (string b2 ", 3") (get-in seen [2 1]))))
 
 (finish)
