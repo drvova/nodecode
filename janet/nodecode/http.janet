@@ -74,9 +74,21 @@
   (unless tls-ctx (set tls-ctx (sys/tls-context (os/getenv "NODECODE_CA_FILE"))))
   tls-ctx)
 
+(defn- write-lock
+  "A function running a thunk with SOCK's writes to itself: two fibers
+  writing one stream at once lose a write (a WebSocket's reader answers a
+  ping while a request goes out)."
+  []
+  (def token (ev/chan 1))
+  (ev/give token true)
+  (fn [thunk]
+    (ev/take token)
+    (defer (ev/give token true) (thunk))))
+
 (defn- plain-transport [sock]
+  (def locked (write-lock))
   @{:read (fn [buf] (net/read sock 65536 buf))
-    :write (fn [data] (net/write sock data) (net/flush sock))
+    :write (fn [data] (locked (fn [] (net/write sock data) (net/flush sock))))
     :close (fn [] (net/close sock))
     :sock sock})
 
@@ -84,8 +96,9 @@
   "Wrap SOCK in TLS for HOST, running the handshake."
   [sock host]
   (def conn (sys/tls-client (ctx) host))
+  (def locked (write-lock))
   (defn flush []
-    (when-let [out (sys/tls-take conn)] (net/write sock out) (net/flush sock)))
+    (locked (fn [] (when-let [out (sys/tls-take conn)] (net/write sock out) (net/flush sock)))))
   (defn pump []
     (def chunk (net/read sock 65536))
     (if chunk (sys/tls-feed conn chunk) (sys/tls-eof conn))
@@ -110,7 +123,7 @@
     :close (fn [] (try (do (sys/tls-close conn) (flush)) ([_] nil)) (net/close sock))
     :sock sock})
 
-(defn- read-head
+(defn read-head
   "Read from TRANSPORT until a blank line. Returns [head-text leftover-buffer]."
   [transport]
   (def buf @"")
@@ -144,7 +157,9 @@
 
 # ---------------------------------------------------------------- requests
 
-(defn- parse-head [head]
+(defn parse-head
+  "{:status :reason :headers} of a response HEAD (headers keyed lower-case)."
+  [head]
   (def ls (string/split "\r\n" head))
   (def status-line (first ls))
   (def parts (string/split " " status-line))

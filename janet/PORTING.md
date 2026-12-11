@@ -25,6 +25,7 @@ behaves differently or is not ported.
 | `lib/config.lisp` | `config.janet` | `config.jsonc`, `auth.json`, the same keys |
 | `lib/json.lisp` | `json.janet` | JSON and JSONC |
 | `lib/openssl.lisp`, `lib/dial.lisp` | `native/ncsys.c`, `http.janet`, `sys.janet` | TLS through memory BIOs; HTTP/1.1, CONNECT proxies, SSE |
+| `engine/provider-websocket.lisp`, websocket-driver | `provider-websocket.janet`, `websocket.janet` | nodecode.ai's chat lane over one WebSocket (deltas, fallback to HTTPS + SSE); an RFC 6455 client over the same transports, framing shared with the gateway |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
 | `gateway/sandbox.lisp` | `sandbox.janet` | A separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
@@ -162,7 +163,6 @@ than silently ignored.
 | Image decoding (JPEG, WebP), inline images | `engine/image/`, `term/image.lisp` | `look` attaches PNG/JPEG/GIF/WebP files as-is, without decoding them |
 | Prompt-cache warming | `engine/cache-warming.lisp` | Not ported |
 | Reasoning-loop guard | `engine/loop-guard.lisp` | Not ported; `turn.max_rounds` bounds a turn |
-| Provider WebSocket transport | `engine/provider-websocket.lisp` | Providers are spoken over HTTPS + SSE only |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
 | Turn checkpoints, workspace journal | `session/checkpoint.lisp`, `workspace-journal.lisp` | Not ported; generations cover the organism, git covers the workspace |
 | Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |

@@ -18,7 +18,6 @@
 
 (import ./util)
 (import ./json)
-(import ./sys)
 (import ./store)
 (import ./paths)
 (import ./config)
@@ -28,6 +27,7 @@
 (import ./exec)
 (import ./cells)
 (import ./mailbox)
+(import ./websocket)
 
 (def protocol-version 1)
 (def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil})
@@ -47,56 +47,15 @@
 
 # ------------------------------------------------------------- framing
 
-(defn- ws-accept-key [key]
-  (util/base64-encode (sys/sha1 (string key "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))))
-
-(defn- ws-frame [text]
-  (def n (length text))
-  (def head (cond (< n 126) (buffer/push-byte @"" 0x81 n)
-                  (< n 65536) (buffer/push-byte @"" 0x81 126 (brshift n 8) (band n 255))
-                  (let [b (buffer/push-byte @"" 0x81 127)]
-                    (for i 0 8 (buffer/push-byte b (band (math/floor (/ n (math/pow 256 (- 7 i)))) 255)))
-                    b)))
-  (buffer/push head text))
+(defn- ws-frame [text] (websocket/encode-frame :text text))
 
 (defn- ws-reader
-  "A function returning the next text message from a WebSocket stream, or nil."
-  [stream buf]
-  (fn []
-    (var msg nil)
-    (var done false)
-    (def acc @"")
-    (while (not done)
-      (while (< (length buf) 2) (unless (net/read stream 65536 buf) (set done true) (break)))
-      (when (>= (length buf) 2)
-        (def b0 (get buf 0))
-        (def b1 (get buf 1))
-        (def opcode (band b0 0x0F))
-        (def masked (not= 0 (band b1 0x80)))
-        (var len (band b1 0x7F))
-        (var off 2)
-        (when (= len 126)
-          (while (< (length buf) 4) (net/read stream 65536 buf))
-          (set len (+ (* 256 (get buf 2)) (get buf 3))) (set off 4))
-        (when (= len 127)
-          (while (< (length buf) 10) (net/read stream 65536 buf))
-          (set len (reduce (fn [a i] (+ (* a 256) (get buf (+ 2 i)))) 0 (range 8))) (set off 10))
-        (def mask-off off)
-        (when masked (+= off 4))
-        (while (< (length buf) (+ off len)) (unless (net/read stream 65536 buf) (set done true) (break)))
-        (unless done
-          (def payload (buffer/slice buf off (+ off len)))
-          (when masked
-            (for i 0 len (put payload i (bxor (get payload i) (get buf (+ mask-off (% i 4)))))))
-          (def rest (buffer/slice buf (+ off len)))
-          (buffer/clear buf) (buffer/push buf rest)
-          (case opcode
-            8 (set done true)
-            9 (net/write stream (buffer/push-byte @"" 0x8A 0))
-            10 nil
-            (do (buffer/push acc payload)
-              (when (not= 0 (band b0 0x80)) (set msg (string acc)) (set done true)))))))
-    msg))
+  "A function returning the next text message from a WebSocket stream, or
+  nil. WRITE sends its pongs and its close."
+  [stream buf write]
+  (def next-message
+    (websocket/message-reader (fn [b] (net/read stream 65536 b)) write buf))
+  (fn [] (when-let [m (try (next-message) ([_] nil))] (string (m 1)))))
 
 (defn- line-reader [stream buf]
   (fn []
@@ -336,12 +295,22 @@
         (net/close stream))
       (do
         (net/write stream (string "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                                  "Sec-WebSocket-Accept: " (ws-accept-key key) "\r\n\r\n"))
+                                  "Sec-WebSocket-Accept: " (websocket/accept-key key) "\r\n\r\n"))
         (def rest (buffer/slice buf (+ 4 (string/find "\r\n\r\n" buf))))
         (buffer/clear buf) (buffer/push buf rest))))
   (def client @{:id id :stream stream :ws ws :nonce (util/token 12) :authed false
                 :scopes [] :subs @{} :seqs @{} :outbox (mailbox/new)})
   (put-in state [:clients id] client)
+  # The writer and the WebSocket reader (its pongs, its close) take turns:
+  # two fibers writing one stream at once lose a write.
+  (def write-token (ev/chan 1))
+  (ev/give write-token true)
+  (defn write [bytes]
+    (ev/take write-token)
+    (defer (ev/give write-token true)
+      (net/write stream bytes)
+      # Frames are small: send each now, not after a delayed ACK.
+      (net/flush stream)))
   (def writer
     (ev/go (fn []
              (var going true)
@@ -349,15 +318,12 @@
                (def text (mailbox/take! (client :outbox)))
                (if (nil? text)
                  (set going false)
-                 (unless (try (do (net/write stream (if ws (ws-frame text) (string text "\n")))
-                                     # Frames are small: send each now, not after a delayed ACK.
-                                     (net/flush stream)
-                                     true)
+                 (unless (try (do (write (if ws (ws-frame text) (string text "\n"))) true)
                            ([_] false))
                    (set going false)))))))
   (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)
                      "protocol" {"min" 1 "max" 1}})
-  (def next-message (if ws (ws-reader stream buf) (line-reader stream buf)))
+  (def next-message (if ws (ws-reader stream buf write) (line-reader stream buf)))
   (defer (do (put-in state [:clients id] nil)
            (mailbox/close! (client :outbox))
            (try (net/close stream) ([_] nil)))

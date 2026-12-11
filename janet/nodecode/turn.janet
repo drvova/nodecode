@@ -250,6 +250,7 @@
     (def result
       (provider/complete t system msgs (tool-specs s)
                          (delta-publisher sid tid)
+                         :session sid
                          :on-event (fn [e]
                                      (case (e :kind)
                                        :retry (append sid "turn.provider_retry" @{"attempt" (e :attempt) "seconds" (e :seconds) "reason" (e :reason)} tid)

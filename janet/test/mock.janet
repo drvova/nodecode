@@ -25,7 +25,9 @@
         (string/find "streamGenerateContent" path) "google"
         "unknown"))
 
-(defn- events [dialect reply]
+(defn events
+  "The [event-name data] pairs that stream REPLY in DIALECT."
+  [dialect reply]
   (def text (reply :text))
   (def calls (map (fn [c] {:id (util/random-id "toolu_" 10) :name (c :name) :input (json/encode (c :input))})
                   (or (reply :tools) [])))

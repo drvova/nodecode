@@ -11,6 +11,7 @@
 (import /nodecode/json)
 (import /nodecode/store)
 (import /nodecode/client)
+(import /nodecode/websocket)
 (import /test/mock)
 
 (def home (scratch-home "cli"))
@@ -138,6 +139,21 @@
   (check (string/find "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" buf) "the RFC 6455 accept key")
   (check (string/find "gateway_connect_challenge" buf) "a text frame with the challenge")
   (net/close s))
+
+(deftest "the WebSocket client speaks to the gateway: masked frames, the handshake, a ping"
+  (def pongs @[])
+  (def c (websocket/connect (string "ws://127.0.0.1:" port "/") :on-pong |(array/push pongs (string $))))
+  (def challenge (json/decode ((websocket/receive c) 1)))
+  (check (= "gateway_connect_challenge" (challenge "type")))
+  (websocket/ping c "hello")
+  (websocket/send c (json/encode {"type" "gateway_connect" "challenge_nonce" (challenge "challenge_nonce")
+                                  "client" {"id" "ws-test" "version" "1" "mode" "cli"}
+                                  "auth" {"operator_token" (util/trim (slurp (util/path-join home "gateway.token")))}
+                                  "requested_scopes" ["sync.read"]}))
+  (def ack (json/decode ((websocket/receive c) 1)))
+  (check (= "gateway_connect_ack" (ack "type")) "the gateway reads a masked client frame")
+  (check (wait-until |(deep= @["hello"] pongs) 5) "and answers a ping with its payload")
+  (websocket/close c))
 
 (deftest "a plain HTTP GET says who serves"
   (def s (net/connect "127.0.0.1" port))
