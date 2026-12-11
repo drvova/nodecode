@@ -66,6 +66,12 @@
       (if (= method "PATCH")
         [200 @{"id" "APP" "flags" (get-in req [:json "flags"])}]
         [200 @{"id" "APP" "flags" 0 "owner" @{"id" "42" "username" "ada"}}])
+      # The application holds its done mark already; the others it is given.
+      (and (= path "/applications/APP/emojis") (= method "GET"))
+      [200 @{"items" @[@{"id" "E1" "name" "nc_done" "animated" false}]}]
+      (and (= path "/applications/APP/emojis") (= method "POST"))
+      (let [name (get-in req [:json "name"])]
+        [201 @{"id" (string "E-" name) "name" name "animated" (= name "nc_running")}])
       # A first post into 555 or 556 is rate limited: retry_after rides the
       # body, the header says a whole second.
       (and (rate-limit-once path) (= method "POST") (not (rate-limited path)))
@@ -168,6 +174,25 @@
 
 (defn requests [method path] (filter |(and (= method ($ :method)) (= path ($ :path))) (discord :requests)))
 (defn guild-ask [text &named channel id user] (say (message text :channel (or channel "100") :guild "G1" :id id :user user)))
+
+(deftest "a card's marks are the application's own emojis, uploaded once"
+  (check (wait-until |(= 2 (length (requests "POST" "/applications/APP/emojis"))) 10)
+         "the two marks the application lacks are uploaded")
+  (def made (map |(get-in $ [:json]) (requests "POST" "/applications/APP/emojis")))
+  (check (deep= @["nc_running" "nc_stopped"] (map |($ "name") made)) "the done mark it held is not sent again")
+  (check (string/has-prefix? "data:image/gif;base64,R0lGOD" ((made 0) "image")) "the spinner goes up as its gif")
+  (check (string/has-prefix? "data:image/png;base64,iVBORw0KGgo" ((made 1) "image")))
+  (def marks (d 'card-marks))
+  (check (wait-until |(= 3 (length marks)) 5))
+  (check (= "<:nc_done:E1>" (marks :done)))
+  (check (= "<a:nc_running:E-nc_running>" (marks :running)) "an animated emoji is spelled <a:...>")
+  (def parts (get-in ((d 'card-components) {:state :working :task "Build" :elapsed "3s" :headline "Building"
+                                            :steps [[:done "read the file" "1s"] [:failed "ran it" "2s"]]} nil)
+                     [0 "components"]))
+  (def body (json/encode parts))
+  (check (string/find "<:nc_done:E1> read the file" body) "a done step wears the tick")
+  (check (string/find "❌ ran it" (string body)) "a mark with no emoji keeps its text")
+  (check (string/find "<a:nc_running:E-nc_running>" body) "a working card opens on the spinner"))
 
 (deftest "a DM becomes a turn and its answer a reply in the DM"
   (array/push (provider :script) {:text "Hello **Ada**, the answer is 4."})

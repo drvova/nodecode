@@ -67,6 +67,18 @@
 (def discord-components-v2 "The IS_COMPONENTS_V2 flag: the message is its components alone." 32768)
 (def discord-voice-message "The IS_VOICE_MESSAGE flag: the one attachment plays as a voice message." 8192)
 
+(def card-marks
+  "The application emojis a card's marks wear -- :done, :running and
+  :stopped, each its spelling -- once the bot holds them (marks.janet's
+  ensure-card-marks); empty, the kit's text marks. Live-only: every start
+  asks Discord again."
+  @{})
+
+(defn card-mark
+  "MARK as a card draws it: its application emoji, else its text."
+  [mark]
+  (or (card-marks mark) (step-mark mark)))
+
 (def card-colours
   "The accent a card wears for each state."
   {:working 0x5865F2 :queued 0x80848E :done 0x23A55A :stopped 0x80848E :failed 0xDA373C :paused 0xF0B232})
@@ -169,7 +181,8 @@
   (def steps (or (card :steps) []))
   (def now (and task working (not (find |(= :running (first $)) steps)) (card :headline)))
   (def thought (card :thought))
-  (def opening (string/join (filter truthy? [(and now (discord-escape now)) (and now thought "·")
+  (def opening (string/join (filter truthy? [(and working (card-marks :running))
+                                             (and now (discord-escape now)) (and now thought "·")
                                              (and thought (string "*" (discord-escape thought) "*"))]) " "))
   (def note-lines (if (card :note) (map |(string "> " (discord-escape $)) (digest-note-lines (card :note))) []))
   (def description (string/join (filter |(not (empty? $)) [opening ;note-lines]) "\n"))
@@ -183,7 +196,7 @@
   (when (and (card :earlier) (pos? (card :earlier)))
     (array/push parts (text-display (string "-# +" (card :earlier) " earlier") 40)))
   (each [mark words time press] steps
-    (def row (text-display (string (step-mark mark) " " (discord-escape words) " · " time) 200))
+    (def row (text-display (string (card-mark mark) " " (discord-escape words) " · " time) 200))
     (array/push parts (if press
                         @{"type" 9 "components" @[row]
                           "accessory" @{"type" 2 "style" 2 "label" "Output" "custom_id" press}}

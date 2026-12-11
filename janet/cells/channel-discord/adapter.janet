@@ -404,6 +404,12 @@
                 :send (try (websocket/send ws (json/encode (action 1)))
                         ([e] (return :lap 1.0)))
                 :ready (do (put adapter :application-id (action 2))
+                         # The card's marks are the application's emojis, read
+                         # off Discord once a start, on a fiber of their own.
+                         (unless (or (next card-marks) (nil? (action 2)))
+                           (let [executor (get-in adapter [:host :executor]) application-id (action 2)]
+                             (ev/spawn (try (ensure-card-marks executor application-id)
+                                         ([e] (eprint "discord: the card's marks stay text: " e))))))
                          (set catch-up-from (catch-up-bound adapter heard))
                          (set catch-up-until (+ (unix-ms) 60000))
                          # Without MESSAGE_CONTENT the lane runs degraded, and
