@@ -29,6 +29,7 @@ behaves differently or is not ported.
 | `gateway/sandbox.lisp` | `sandbox.janet` | A separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
 | `tui/`, `term/` | `shell.janet`, `stdin.janet` | A line-mode shell, not the full-screen TUI |
+| `import/` | `import/*.janet` | `nodecode import`: another agent's home read into this one; see "Import" under Differences |
 
 ## How the guarantees carry over
 
@@ -145,6 +146,34 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   `warm-dump` or `trial` (they depend on SBCL's `save-lisp-and-die`). Cold
   start is fast enough that warm images buy little; see the benchmarks.
 
+- **Import.** `nodecode import [WORLD] [--source PATH] [--only KINDS]
+  [--dry-run] [--overwrite] [--keep-running] [--yes]` reads the same
+  sixteen worlds (`import/worlds.janet`) with the same shape readers; TOML,
+  YAML and `.env` are read in pure Janet. It previews, asks at a terminal,
+  and lands on `--yes`; an organism serving the home runs it (admin op
+  `import`), otherwise the command holds the store's lock. Where this port
+  has no runtime for a kind, the kind still lands where it would be read:
+  - MCP servers land in `mcp.servers` turned off, and bots in
+    `channels.<platform>` (token in `secrets/`, 0600), since this build
+    runs no MCP client or channel adapter.
+  - A foreign gateway polling the same bot is detected (systemd unit or
+    `/proc`) but never stopped: its bot lands off. `--keep-running` is
+    accepted and is what always happens; no takeover, no watch that hands
+    a held bot over.
+  - Cron jobs land in the `cron` cell's `cron.jobs` when they run every N
+    minutes, hours or days; a cron expression, a one-time run or a paused
+    job is named and left, and a job's model is not carried.
+  - Memories and skills land as knowledge `.md` files (one commit per run);
+    a skill library is linked into the `linked-skills` cell, read where it
+    is. Keys land in `auth.json` as `api_keys.<id>`.
+  - Sessions are recorded into the JSONL store on their own clock.
+  - Hermes's and OpenCode's SQLite stores are read through `python3`'s
+    `sqlite3`; with no `python3` the report says so in a note.
+  - Not ported: the `usage` and `standing` kinds (no knowledge-use ledger,
+    no pinned harness sections here), the HTTP `/api/import` route and its
+    stream, key verification, the setup walk's import screen, and the
+    `/import --sources` / `--remove` listing of fetched repositories.
+
 ## Not ported
 
 These upstream features are absent. Each is refused with a message rather
@@ -153,7 +182,6 @@ than silently ignored.
 | Feature | Upstream | Why |
 |---|---|---|
 | `login`, `logout`, `machine`, hosted API credit | `cli/entry.lisp`, `tui/account-login.lisp` | Needs the nodecode.ai account service |
-| `import` from other agents' homes | `src/import/` | Large format-conversion surface; not needed for the runtime |
 | `update`, `upgrade` | `organism/update.lisp`, `upgrade.lisp` | Release channel distributes SBCL images |
 | `web` | `gateway/files.lisp` web client | The browser UI's assets are not part of this port |
 | `acp` | `cli/acp.lisp` | Not ported |

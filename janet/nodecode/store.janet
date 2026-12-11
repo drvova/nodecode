@@ -134,8 +134,10 @@
   (fn [] (put store :listeners (filter |(not= $ f) (store :listeners)))))
 
 (defn append
-  "Append one fact. Returns the event as written (a table)."
-  [store session-id type payload &named turn-id command-id]
+  "Append one fact. Returns the event as written (a table). OCCURRED-AT,
+  when given, is when the fact happened (UTC ISO-8601): a recorder folding in
+  what happened elsewhere, earlier, keeps that clock."
+  [store session-id type payload &named turn-id command-id occurred-at]
   (def q (inc (store :seq)))
   (def ev @{"seq" q
             "session_id" session-id
@@ -144,7 +146,7 @@
             "type" type
             "payload" (or payload @{})
             "event_id" (util/random-id "e-" 10)
-            "occurred_at" (util/iso-time)})
+            "occurred_at" (or occurred-at (util/iso-time))})
   (def line (string (json/encode ev) "\n"))
   (def out (store :out))
   (file/seek out :end)
