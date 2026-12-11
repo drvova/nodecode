@@ -91,6 +91,7 @@
     ["token_file" :path :doc "file holding the bot token"]
     ["allowed_chats" :list :doc "chat ids; a group's is negative, a private chat's is the user's id" :choices probe-chat-choices]
     ["allowed_users" :list :doc "user ids allowed to drive the bot" :choices probe-user-choices]
+    ["board_chat" :string :choices probe-chat-choices :doc "a chat the bot keeps one message in, edited in place: every open forum topic it opened, by who moves next (needs you, no answer, running, done); a done topic closes after 48 hours quiet, any other after 7 days"]
     ["owner" :list :doc "the operator's user id, whose word is standing policy in the chat" :choices probe-user-choices]
     ["pairing" :boolean :default true :doc "a private chat from someone not allowed is answered with a pairing code, and the operator is told; /channels lets them in with it"]
     ["allowed_roles" :list :doc "a group member's standing that lets them drive the bot as a listed user does: administrator (every admin, the creator too) or creator; read off the group's admin list every five minutes, and nothing in a private chat"]

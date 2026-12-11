@@ -514,6 +514,21 @@
       (string/join [line ;(filter |(and (string? $) (all |(<= 48 $ 57) $)) (or (json-array data "data" "values") []))] " ")
       line)))
 
+(defn modal-text
+  "The text the person typed in the modal whose submit is the
+  INTERACTION_CREATE object DATA: the value of its one text input, in an
+  action row or a label."
+  [data]
+  (label found
+    (each row (or (json-array data "data" "components") [])
+      (def inputs (or (and (dictionary? row) (indexed? (row "components")) (row "components"))
+                      (and (dictionary? row) (dictionary? (row "component")) [(row "component")])
+                      []))
+      (each input inputs
+        (when (and (dictionary? input) (= "text" (input "custom_id")))
+          (return found (input "value")))))
+    nil))
+
 (defn route-discord-interaction
   "The candidate for an INTERACTION_CREATE that is an application command
   -- its text the slash line the command's name spells -- or a press on a
@@ -525,7 +540,10 @@
   [payload]
   (def data (dispatch-data payload "INTERACTION_CREATE"))
   (def kind (and data (json-integer data "type")))
-  (def pressed (and (= kind 3) (picked-line data)))
+  # The submit of the modal a press on a row that asks opened
+  # (interaction-modal-plan): the row's line with what was typed after it.
+  (def asked (and (= kind 5) (asked-line (json-string data "data" "custom_id") (modal-text data))))
+  (def pressed (or asked (and (= kind 3) (picked-line data))))
   (def name (and (= kind 2) (json-string data "data" "name")))
   (def channel-id (and data (json-string data "channel_id")))
   (when (and (or name pressed) channel-id)
@@ -540,6 +558,8 @@
                   "application_id" (json-string data "application_id")
                   "addressed" true "is_bot" (= true (get user "bot"))
                   "role_ids" (let [r (get-in data ["member" "roles"])] (when (indexed? r) r))})
+    # The modal's submit is the answer to its ask, never a second ask.
+    (when asked (put source "asked" true))
     (when pressed
       (put source "pressed" true)
       (put source "press_data" (press-data data))

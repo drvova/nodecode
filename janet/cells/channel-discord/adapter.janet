@@ -133,9 +133,15 @@
     :plan-reaction (fn [target id emoji previous] (reaction-plans target id emoji previous))
     :plan-respond (fn [candidate text &named private controls]
                     (interaction-response-plan candidate text :private private :controls controls))
+    # A row that asks for its text asks in a modal, the press's own answer.
+    :plan-ask interaction-modal-plan
     :plan-thread (fn [target name &named message-id] (thread-create-plan target name :message-id message-id))
     :thread-id-of (fn [body] (json-string body "id"))
     :thread-of-refusal discord-thread-of-refusal
+    # A lane opening in a thread the room never heard -- a person's, off the
+    # bot's own post -- reads what the thread held before its ask.
+    :plan-thread-opening (fn [thread-id message-id] (thread-opening-plan thread-id message-id))
+    :thread-opening-of (fn [body] (thread-opening-candidates body bot-user-id))
     :plan-commands (fn [entries] (when-let [id (and application-id (application-id))] (commands-plan id entries)))
     :mention (fn [user-id] (string "<@" user-id ">"))
     :message-id-of (fn [body] (json-string body "id"))
@@ -219,7 +225,8 @@
                            (route-discord-interaction payload))]
       (do (handle-candidate host candidate) candidate)
       (if-let [press (route-discord-control payload)]
-        (do (control-pressed host press) press)
+        # The thread board's own buttons are the board's (board.janet).
+        (do (or (discord-board-pressed press) (control-pressed host press)) press)
         (when-let [reaction (route-discord-reaction payload :bot-user-id bot)]
           (reaction-noticed host reaction)
           reaction)))))
@@ -397,6 +404,12 @@
                 :send (try (websocket/send ws (json/encode (action 1)))
                         ([e] (return :lap 1.0)))
                 :ready (do (put adapter :application-id (action 2))
+                         # The card's marks are the application's emojis, read
+                         # off Discord once a start, on a fiber of their own.
+                         (unless (or (next card-marks) (nil? (action 2)))
+                           (let [executor (get-in adapter [:host :executor]) application-id (action 2)]
+                             (ev/spawn (try (ensure-card-marks executor application-id)
+                                         ([e] (eprint "discord: the card's marks stay text: " e))))))
                          (set catch-up-from (catch-up-bound adapter heard))
                          (set catch-up-until (+ (unix-ms) 60000))
                          # Without MESSAGE_CONTENT the lane runs degraded, and
@@ -467,6 +480,28 @@
   "An executor tests hand the adapter in place of the live one; nil in use."
   nil)
 
+(defn discord-section-policy
+  "The admission channels.discord SECTION asks for, OWNERS joining
+  allowed_users where that list is the gate, BOT-USER-ID the mention: what
+  start-channel makes of it, and what the setup card's Save takes live."
+  [section owners bot-user-id]
+  (def configured-users (config-string-list section "allowed_users"))
+  (discord-inbound-policy
+    :allowed-guilds (config-string-list section "allowed_guilds")
+    :allowed-channels (config-string-list section "allowed_channels")
+    :allowed-users (if (empty? configured-users) @[] (distinct [;configured-users ;owners]))
+    :allowed-roles (config-string-list section "allowed_roles")
+    :require-mention (config-boolean section "require_mention" true)
+    :free-response-channels (config-string-list section "free_response_channels")
+    :require-mention-channels (config-string-list section "require_mention_channels")
+    :ignored-channels (config-string-list section "ignored_channels")
+    :mention-patterns (config-string-list section "mention_patterns")
+    :allow-bots (config-enum section "allow_bots" "none" ["none" "mentions" "all"])
+    :dm-policy (config-enum section "dm_policy" "allow" ["allow" "disabled"])
+    :group-policy (config-enum section "group_policy" "allow" ["allow" "disabled"])
+    :thread-behavior (section-thread-behavior section)
+    :bot-user-id bot-user-id))
+
 (defn start-channel
   "Start the Discord lane from its channels.discord config SECTION: returns
   the stop thunk. Fail-closed: refuses unless at least one of
@@ -509,21 +544,7 @@
   (def host (make-host (discord-platform :bot-user-id bot-user-id
                                          :application-id (fn [] (and adapter (adapter :application-id))))
                        section :executor executor :owners owners
-                       :policy (discord-inbound-policy
-                                 :allowed-guilds (config-string-list section "allowed_guilds")
-                                 :allowed-channels allowed-channels
-                                 :allowed-users allowed-users
-                                 :allowed-roles allowed-roles
-                                 :require-mention require-mention
-                                 :free-response-channels (config-string-list section "free_response_channels")
-                                 :require-mention-channels require-mention-channels
-                                 :ignored-channels (config-string-list section "ignored_channels")
-                                 :mention-patterns (config-string-list section "mention_patterns")
-                                 :allow-bots (config-enum section "allow_bots" "none" ["none" "mentions" "all"])
-                                 :dm-policy (config-enum section "dm_policy" "allow" ["allow" "disabled"])
-                                 :group-policy (config-enum section "group_policy" "allow" ["allow" "disabled"])
-                                 :thread-behavior (section-thread-behavior section)
-                                 :bot-user-id bot-user-id)))
+                       :policy (discord-section-policy section owners bot-user-id)))
   (set adapter @{:host host :token token :bot-user-id bot-user-id
                  :gateway-url (config-string section "gateway_url" discord-gateway-url)
                  :intents (config-integer section "intents" discord-default-intents :min 0)
@@ -531,6 +552,9 @@
                  :heartbeat-interval-ms nil :last-heartbeat-ms 0 :application-id nil
                  :catch-up-minutes (config-integer section "catch_up_minutes" 60 :min 0)
                  :heard-until-ms nil :heard-saved-ms 0})
+  (var stop-board nil)
   (run-host host "ws" (fn [stop?] (discord-ws-lap adapter stop?))
-            :on-start (fn [] (set discord-adapter adapter))
-            :on-stop (fn [] (when (= discord-adapter adapter) (set discord-adapter nil)))))
+            :on-start (fn [] (set discord-adapter adapter) (set stop-board (start-discord-board adapter section)))
+            :on-stop (fn []
+                       (when stop-board (try (stop-board) ([_] nil)) (set stop-board nil))
+                       (when (= discord-adapter adapter) (set discord-adapter nil)))))

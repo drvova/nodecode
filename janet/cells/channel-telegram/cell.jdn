@@ -4,4 +4,4 @@
  :description "Telegram for the channel kit: the Bot API over long polling"
  :nodecode ">=0.9.0"
  :requires {"channel-kit" ">=0.1.0"}
- :entry ["rest.janet" "adapter.janet" "probe.janet" "cell.janet"]}
+ :entry ["rest.janet" "board.janet" "adapter.janet" "probe.janet" "cell.janet"]}

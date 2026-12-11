@@ -250,6 +250,19 @@
   (def png ((k 'table-png) [["name" "n"] ["pea" "12"]]))
   (def px ((get-in kit ['image/png-pixels :value] (fn [_] nil)) png))
   (check (string/has-prefix? "\x89PNG" png))
+  # The faces upstream's Pillow draws with: a Greek, Cyrillic, box-drawing
+  # table measures as table-png.py measures it (Pillow drew this one 404 x
+  # 220), and its letters are their own glyphs, not the missing-glyph box.
+  (def wide ((k 'table-png) [["Name" "Ελληνικά" "Сумма"] ["café ✓" "αβγ → δ" "€1,200"]
+                             ["┌─┐ box" "日本" "12%"] ["plain" "x" "3"]]))
+  (def decoded ((get-in kit ['image/png-pixels :value]) wide))
+  (check (= [404 220] [(decoded :width) (decoded :height)]) (string "drawn " (decoded :width) "x" (decoded :height)))
+  (def regular ((k 'face) :regular))
+  (def notdef ((k 'glyph-bitmap) regular 0x10FFFD 24 0))
+  (each cp [0x3B1 0x416 0x2500 0xE9 0x20AC]
+    (check (not (deep= (notdef :alpha) (((k 'glyph-bitmap) regular cp 24 0) :alpha))) (string "U+" cp " has a glyph")))
+  (check (deep= (notdef :alpha) (((k 'glyph-bitmap) regular 0x65E5 24 0) :alpha)) "a CJK character draws the box, as upstream's")
+  (check (= 9.640625 ((k 'text-length) regular "a" 16)) "advances in 1/64 pixel, as Pillow's getlength")
   (def [kept none] ((k 'answer-tables-as-images) text {:rows 100 :columns 20 :characters 10000}))
   (check (= text kept) "Slack draws it itself")
   (check (nil? none))

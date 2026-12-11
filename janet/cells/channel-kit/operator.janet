@@ -19,10 +19,17 @@
 (def pairing-codes "Code -> {:host :user :name :target :at :id}." @{})
 (def pairing-asked "\"host user\" -> when that person was last offered a code." @{})
 
+(var home-teller
+  "(fn [host text]): a post in HOST's home channel when one is set
+  (home.janet's say-home)."
+  nil)
+
 (defn tell-operator
-  "TEXT to the operator: a notice on every attached shell."
-  [text &named level key]
-  (organism/notice text :level (or level :info) :key key))
+  "TEXT to the operator: a notice on every attached shell, and, given HOST,
+  a post in its home channel when one is set."
+  [text &named level key host]
+  (organism/notice text :level (or level :info) :key key)
+  (when (and host home-teller) (home-teller host text)))
 
 (defn pairing-code
   "Eight characters of the pairing alphabet from the system's entropy."
@@ -85,7 +92,8 @@
         (put pairing-codes code @{:host id :user user :name name :target target :at now :id (util/random-id "ask-" 8)})
         ((host :post) target (string "I don't know you yet. Your pairing code is " code ": give it to the bot's operator, who can let you in with it. It lasts an hour.")
                       :what "pairing code")
-        (tell-operator (string id ": " name " (" user ") wrote to the bot and asks to be let in; /channels pair <their code> does it"))))))
+        (tell-operator (string id ": " name " (" user ") wrote to the bot and asks to be let in; /channels pair <their code> does it")
+                       :host host)))))
 
 (defn pair
   "Let in the person CODE was given to: what happened, as a line."

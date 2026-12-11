@@ -38,6 +38,9 @@
   speak."
   326420778048)
 
+(def administrator-permission "ADMINISTRATOR (1 << 3): every permission, closing threads among them." (int/u64 8))
+(def manage-threads-permission "MANAGE_THREADS (1 << 34): what closing a done thread takes, the board's included." (int/u64 "17179869184"))
+
 (def people-channels-cap "The most text channels whose recent messages name the people offered." 30)
 (def people-channels-per-guild "The most of one server's text channels read for its people." 8)
 
@@ -119,10 +122,30 @@
                  ") - enable Message Content Intent on the Bot page, or keep require_mention true")
          "message content off"]))))
 
+(defn guild-threads-line
+  "Whether the bot may close threads in GUILD-ID, as [LINE CAN], or nil
+  when its roles could not be read: its server-wide permissions
+  (@everyone's and its roles') holding Manage Threads or Administrator."
+  [guild-id guild-name bot-id fetch]
+  (def member (fetch (string "/guilds/" guild-id "/members/" bot-id)))
+  (def roles (fetch (string "/guilds/" guild-id "/roles")))
+  (when (and (member :ok) (roles :ok))
+    (def held [guild-id ;(or (and (dictionary? (member :body)) (json-array (member :body) "roles")) [])])
+    (var bits (int/u64 0))
+    (each role (or (probe-array (roles :body)) [])
+      (when (index-of (json-string role "id") held)
+        (def p (json-string role "permissions"))
+        (set bits (bor bits (int/u64 (if (and p (not (empty? p)) (all |(<= 48 $ 57) p)) p "0"))))))
+    (def quoted (string/format "%j" (or guild-name "?")))
+    (if (= (int/u64 0) (band bits (bor administrator-permission manage-threads-permission)))
+      [(string "threads: cannot close them in " quoted " - give its role Manage Threads, or invite it again with the link above") false]
+      [(string "threads: can close them in " quoted) true])))
+
 (defn probe-channel
   "What the token in SECTION can see, as lines: the bot's identity and who
   made it, whether it reads message content (switched on when it was off),
-  its invite link, and each guild with its text channels. The second value
+  its invite link, and each guild with its text channels and whether it
+  may close threads there. The second value
   is all that on one line, what a setup walk folds the step into; nil for a
   token that does not answer. The answer never carries the token."
   [section &opt executor]
@@ -134,6 +157,8 @@
   (def makers (if application (map |($ 1) (application-makers application)) []))
   (var who nil)
   (var content nil)
+  (def closes @[])
+  (def stuck @[])
   (when (me :ok)
     # A bot still on the old discriminators reads nodecode#4821.
     (def discriminator (json-string body "discriminator"))
@@ -156,14 +181,20 @@
                         (cond (not (channels :ok)) (string "channels: " (probe-failure channels))
                               (empty? text) "no text channels"
                               (string (string/join (map |(string "#" (json-string $ "name") " " (json-string $ "id")) shown) ", ")
-                                      (if (> (length text) probe-shown) (string ", +" (- (length text) probe-shown) " more") ""))))))
+                                      (if (> (length text) probe-shown) (string ", +" (- (length text) probe-shown) " more") "")))))
+    (when-let [[line can] (and bot-id (guild-threads-line id name bot-id fetch))]
+      (array/push lines line)
+      (array/push (if can closes stuck) name)))
   (def names (map |($ 1) guilds))
   [(string/join lines "\n")
    (when who
      (string who (if content (string " · " content) "")
              (if lonely " · in no server yet"
                (string " · in " (string/join (slice names 0 (min 3 (length names))) ", ")
-                       (if (> (length names) 3) (string " +" (- (length names) 3) " more") "")))))])
+                       (if (> (length names) 3) (string " +" (- (length names) 3) " more") "")))
+             (cond (not (empty? stuck)) (string " · cannot close threads in " (string/join stuck ", "))
+                   (not (empty? closes)) " · can close threads"
+                   "")))])
 
 (defn probe-lonely-wait
   "What the operator does while the bot of ME (its /users/@me execution) is
@@ -276,8 +307,10 @@
     ["flat_channels" :list :choices probe-channel-choices :doc "channel ids that keep the flat surface even with threads on; a thread's parent matches"]
     ["reactions" :boolean :default false :doc "mark each ask on the message itself: 👀 from admission through the working turn, then ✅ when its answer lands or ❌ when it fails; needs Add Reactions"]
     ["stream" :boolean :default true :doc "the model's words reach the room as it writes them, a message edited as it grows; the answer still posts fresh, pinging its asker, and its draft goes; false, each round's words arrive whole"]
-    ["voice_replies" :choice :options ["off" "on" "tts"] :default "off" :doc "an answer comes as a voice message too, below its words: on, to an ask said in a voice message; tts, to every ask; off, never"]
+    ["voice_replies" :choice :options ["off" "on" "tts"] :default "off" :doc "an answer comes as a voice message too, below its words: on, to an ask said in a voice message; tts, to every ask; off, never; /voice sets it for one room"]
     ["turn_budget_minutes" :integer :default 0 :doc "minutes an ask's turn may run: past them its tool calls are refused and it answers with what it has; 0, the default, caps nothing"]
+    ["answer_words" :integer :default 0 :doc "the most words one answer posts, code blocks aside: the lane is told so, and a longer answer is cut down by its own model before it posts, the whole one attached as a file; 0, the default, caps nothing"]
     ["room_tokens" :integer :default 40000 :doc "the most history the room keeps, in estimated tokens (the provider counts about a quarter more); past it the older half is evicted, so every ask opens on at most this much; 0 keeps everything"]
     ["catch_up_minutes" :integer :default 60 :doc "after the bot was away — a restart, a machine that was off — read what the channels said in the last this-many minutes of it and answer the asks it missed, each marked as late; 0 never"]
-    ["soul_file" :path :doc "a SOUL.md whose text is the room's standing persona"]]})
+    ["soul_file" :path :doc "a SOUL.md whose text is the room's standing persona"]
+    ["board_channel" :string :choices probe-channel-choices :doc "a channel the bot keeps one message in, edited in place: every open thread it started, by who moves next (needs you, no answer, running, done); a done thread closes after 48 hours quiet, any other after 7 days"]]})

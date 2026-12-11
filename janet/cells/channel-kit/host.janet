@@ -209,6 +209,17 @@
   (put lane-sections sid nil)
   (eachp [k v] (table/clone (host :addresses)) (when (= v sid) (put (host :addresses) k nil))))
 
+(set retire-room-lanes
+  (fn [host room]
+    # Handing a room over retires its settled lanes and its threads': a
+    # lane works in its agent's folder, and a direct message's next line
+    # would otherwise go on with the agent it left.
+    (each [sid lane] (pairs (host :lanes))
+      (when (and (not (lane :active-turn-id))
+                 (or (= room (lane :room))
+                     (= room (room-parent-session-id host (or (lane :target) @{})))))
+        (remove-lane host sid)))))
+
 (defn operator? [host user-id]
   (truthy? (and (string? user-id) (index-of user-id (host :owners)))))
 
@@ -370,7 +381,8 @@
   # choices it handed and, in a thread, Close thread ride it as buttons.
   (def text (if (silent-answer? said) said (answer-tables-into-files host lane digest said)))
   (def files (collect-answer-files host lane (digest :turn-id)))
-  (def controls (answer-controls host lane (take-answer-choices lane (digest :turn-id))))
+  (def choices (take-answer-choices lane (digest :turn-id)))
+  (def controls (answer-controls host lane choices))
   (def status-id (digest :status-id))
   (def reply-to (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))))
   # The first answer in a thread the kit opened names its asker: there is no
@@ -386,10 +398,23 @@
                  :reply-to reply-to :ping false :what (string "no-answer notice for " (digest :turn-id)))
       (retire-chrome host lane digest)
       [nil false])
-    (let [[delivered ids err] (try (host-post host (lane :target) text :reply-to reply-to :ping (nil? origin)
+    # Past the room's answer_words the answer posts cut down by its own
+    # model, the whole one riding along as a file; the record keeps it whole.
+    (let [[posted full] (shorten-answer host lane text)
+          files (if-let [part (and full (try (file-part full) ([_] nil)))] [;files part] files)
+          [waits question] (answer-mark lane (digest :turn-id))
+          [delivered ids err] (try (host-post host (lane :target) posted :reply-to reply-to :ping (nil? origin)
                                               :mentions (and origin (lane :owner-id) [(lane :owner-id)])
                                               :files (unless (empty? files) files) :controls controls)
                                 ([e] [false @[] (string e)]))]
+      (when (and delivered full) (drop-full-answer full))
+      # An answer its turn marked waiting, or that carries choices, is
+      # written down as waiting beside the messages it posted as.
+      (when (and delivered choices (not waits))
+        (mark-choices-waiting lane (digest :turn-id)))
+      (when (and delivered (or waits choices))
+        (note-answer-waiting host (or (get-in lane [:target :thread-id]) (get-in lane [:target :channel-id]))
+                             ids question))
       (bind-addresses host lane (lane :target) ids)
       # An answer that landed in a thread takes part in it.
       (when (and delivered (get-in lane [:target :thread-id]))
@@ -398,9 +423,94 @@
       (note-delivery (host :id) delivered err (lane :session-id))
       (if delivered (settle-card host lane digest) (settle-unposted-answer host lane digest reply-to err))
       # The words are the answer; the voice message under them is a copy.
-      (when (and delivered (voice-reply-due? (host :voice-replies) (lane :voice)))
+      (when (and delivered (voice-reply-due? (lane-voice-replies host (lane :room) (lane :target)) (lane :voice)))
         (post-voice-reply host (lane :target) text reply-to))
       [text delivered])))
+
+# ------------------------------------------------------------ the asks a stop leaves waiting
+# Ported from rooms/nodecode-channel-kit (host.lisp: save-queued-asks,
+# take-back-queued, take-back-ask, ask-handoff, handoff-ask). An ask
+# waiting on the line when the host stops -- or dies -- waits again when it
+# is back, on the line (card) it had, and runs as slots free; one that
+# waited past queued-horizon is dropped, its line saying so, so a restart
+# never resurrects yesterday's backlog.
+
+(def queued-key "The state key a host keeps its waiting asks under (save-queued-asks)." "queued-asks")
+
+(def queued-horizon
+  "Seconds an ask may have waited, a downtime included, and still run when
+  its host is back."
+  1800)
+
+(def held-detail
+  "What a queued line says while its host is down: the ask waits on."
+  "the bot stopped before this ran; it runs when the bot is back")
+
+(def stale-detail
+  "What a queued line says when the next start finds it past queued-horizon."
+  "the bot was down too long for this to run: ask again")
+
+(defn- keyword-json
+  "A table of keyword keys as JSON members: nil for none."
+  [t]
+  (when (dictionary? t)
+    (tabseq [[k v] :pairs t :when (not (function? v))] (string k) v)))
+
+(defn- json-keyword
+  "JSON members back as a table of keyword keys."
+  [t]
+  (when (dictionary? t) (tabseq [[k v] :pairs t] (keyword k) v)))
+
+(defn- plain-attachment
+  "An attachment entry as the store can keep it: the adapter's table, the
+  fetch it carries left behind (a url to fetch at admission stays)."
+  [a]
+  (tabseq [[k v] :pairs a :when (not (function? v))] k v))
+
+(defn ask-handoff
+  "What the next start needs of the waiting ASK, whose line is the message
+  STATUS-ID, as a JSON object (handoff-ask reads it back)."
+  [ask status-id]
+  (def out @{"room" (ask :room) "lane" (ask :lane) "target" (keyword-json (ask :target))
+             "contract" (or (ask :contract) "") "prompt" (or (ask :prompt) "") "said" (or (ask :said) "")
+             "attachments" (seq [[at files] :in (or (ask :attachments) [])]
+                             @{"at" at "files" (map plain-attachment files)})})
+  (each [key field] [["owner" :owner-id] ["message" :message-id] ["where" :where] ["agent" :agent]
+                     ["soul" :soul] ["queued" :queued-since]]
+    (when (ask field) (put out key (ask field))))
+  (when (ask :continue) (put out "continue" true))
+  (when (ask :voice) (put out "voice" (string (ask :voice))))
+  (when (ask :origin) (put out "origin" (keyword-json (ask :origin))))
+  (when status-id (put out "status" status-id))
+  out)
+
+(defn handoff-ask
+  "The waiting ask ENTRY, an ask-handoff, describes, the time it first
+  waited back beside it (:queued-since)."
+  [entry]
+  (defn text [key] (let [v (entry key)] (when (and (string? v) (not (empty? v))) v)))
+  @{:room (text "room") :lane (text "lane") :owner-id (text "owner") :message-id (text "message")
+    :target (or (json-keyword (entry "target")) @{}) :contract (or (text "contract") "")
+    :prompt (or (text "prompt") "") :continue (= true (entry "continue"))
+    :attachments (seq [anchor :in (or (entry "attachments") [])] [(anchor "at") (or (anchor "files") @[])])
+    :where (text "where") :agent (text "agent") :soul (text "soul") :said (or (text "said") "")
+    :voice (when-let [v (text "voice")] (keyword v))
+    :origin (json-keyword (entry "origin"))
+    :queued-since (let [q (entry "queued")] (when (number? q) q))})
+
+(defn save-queued-asks
+  "Write HOST's waiting asks down, oldest first, each with the line it
+  shows: what the next start runs (take-back-queued). Called at every
+  change of the queue and at the stop, so a crash keeps them waiting as a
+  stop does."
+  [host]
+  (try
+    (let [entries (seq [ask :in (get-in host [:book :pending])
+                        :let [lane (find-lane host (ask :lane))]]
+                    (ask-handoff ask (and lane (lane :digest) ((lane :digest) :status-id))))]
+      (store/state-put (organism/store) (handoff-session host) queued-key
+                       (unless (empty? entries) (json/encode entries))))
+    ([e] (tasks/log (host :id) ": the waiting asks were not written down: " e))))
 
 (defn promote-next
   "Release OWNER-ID's slot and admit whoever the line lets through."
@@ -409,7 +519,9 @@
   (each [i ask] (pairs pending)
     (when-let [lane (find-lane host (ask :lane))]
       (when-let [d (lane :digest)] (when (= :queued (d :phase)) (digest-note-queued d i)))))
-  (when next ((host :admit) next)))
+  (when next ((host :admit) next))
+  # The queue moved: what a stop or a crash would leave waiting.
+  (when (or next (not (empty? pending))) (save-queued-asks host)))
 
 (defn finish-turn
   "Worker: one turn's terminal delivery, then its reactions, the room
@@ -628,26 +740,87 @@
   (buffer/push out (string/slice prompt cursor))
   [(string out) images])
 
+(def thread-opening-messages "The most messages a thread's read-back takes." 40)
+
+(defn thread-opening
+  "[OPENING READ] for the ask CANDIDATE typed inside a thread whose ROOM has
+  no record yet: what the thread held before the ask, read from the
+  platform (:plan-thread-opening), oldest first, each [MESSAGE-ID ENTRY] as
+  the room's chatter is buffered -- the post the thread opened from, then
+  the lines said there. READ is false where nothing was read: a room with a
+  record, a platform that cannot read a thread back, or a read that failed."
+  [host candidate room]
+  # A thread the bot took part in reaches its lane by the room's fork. One
+  # it never did has no record, and its fork holds only the channel: a
+  # person opened it off a post the bot made outside any lane -- which the
+  # room never hears, a bot's own line -- said what they wanted there, and
+  # only then named the bot. The read is the thread as it stands, so it
+  # also holds what a restart lost of what the room heard there. The post
+  # the thread opened from -- its id is the thread's -- is capped as the
+  # message a reply answers is: it is what the thread is about.
+  (def thread (source-field candidate "thread_id"))
+  (def message-id (source-field candidate "message_id"))
+  (def platform (host :platform))
+  (def plan (and thread message-id (not (session-exists? room)) (platform :plan-thread-opening)
+                 ((platform :plan-thread-opening) thread message-id)))
+  (def read (platform :thread-opening-of))
+  (if (not (and plan read))
+    [nil false]
+    (let [r (execute-plan (host :executor) plan)]
+      (if (r :ok)
+        [(seq [said :in (read (r :body))
+               :let [id (source-field said "message_id")
+                     entry (ambient-entry host said (if (= id thread) reply-context-cap room-ambient-line-cap))]
+               :when (and id entry (not= id message-id))]
+           [id entry])
+         true]
+        (do (tasks/log (platform :id) ": could not read back thread " thread ": " (r :error))
+          [nil false])))))
+
+(defn thread-opening-due?
+  "Whether CANDIDATE's ask, typed in a thread whose ROOM has no record, is
+  one HOST's platform reads the thread back for."
+  [host candidate room]
+  (truthy? (and (source-field candidate "thread_id") (source-field candidate "message_id")
+                (get-in host [:platform :plan-thread-opening]) (not (session-exists? room)))))
+
 (defn build-ask
-  "The ask CANDIDATE opens under LANE-ID; AMBIENT-ROOM, the room whose held
-  chatter rides with it, when that is not its own (a thread the kit opened
-  carries the chatter of the channel the ask was typed in)."
-  [host candidate lane-id continuing &opt ambient-room]
+  "The ask CANDIDATE opens under LANE-ID. AMBIENT-ROOM names the parent
+  channel of an ask in a thread, whose chatter rides in first; OPENING,
+  thread-opening's read of a thread the room has no record of (READ true),
+  stands in for the thread's own chatter, less the lines the parent's
+  already carries."
+  [host candidate lane-id continuing &named ambient-room opening read]
   (def platform (host :platform))
   (def room (room-session-id (platform :session-prefix) candidate))
-  (def ambient (drain-ambient (host :book) (or ambient-room room)))
+  (def parent (if (and ambient-room (not= ambient-room room)) (drain-ambient (host :book) ambient-room) @[]))
+  (def own (drain-ambient (host :book) room))
+  (defn line-of [entry] (if (indexed? entry) (entry 0) entry))
+  (def ambient
+    [;parent
+     ;(if read
+        (seq [[id entry] :in opening
+              :let [tag (string "[m" id " ")]
+              :unless (find |(string/find tag (line-of $)) parent)]
+          entry)
+        own)])
   (def [ask-line line-anchors] (host-speaker-line host candidate :attachments (candidate-attachments candidate)
                                                   :reply-context true :ask true))
   (def [prompt anchors] (compose-prompt ambient (or ask-line "") line-anchors))
-  (def soul (read-soul (host :soul-path)))
-  @{:room room :lane lane-id :owner-id (source-field candidate "user_id")
+  # The agent the ask runs as: the one /agent handed its room to, else the
+  # route that takes it, else the channel itself.
+  (def [agent-name] (agent-for host room (channel-target candidate) (candidate-source candidate)))
+  (def agent (agent-of host agent-name))
+  (def soul (read-soul (or (and agent (agent :soul-path) (util/resolve-path (agent :soul-path))) (host :soul-path))))
+  @{:room room :lane lane-id :owner-id (source-field candidate "user_id") :agent agent-name
     :message-id (source-field candidate "message_id") :target (channel-target candidate)
     :attachments anchors
     :contract (lane-contract :name (platform :name) :noun (platform :noun) :owner-label (platform :owner-label)
                              :owners (host :owners) :speaks-freely (room-speaks-freely? (host :policy) candidate)
-                             :api-primer (platform :api-primer) :seams-primer (platform :seams-primer))
+                             :api-primer (platform :api-primer) :seams-primer (platform :seams-primer)
+                             :standing (agent-standing agent (platform :noun)))
     :soul soul
-    :where ((platform :where-text) candidate)
+    :where (ask-where host candidate ((platform :where-text) candidate))
     :prompt prompt :continue continuing
     :said (candidate-said host candidate)
     # An ask said in a voice message may be answered in one too.
@@ -707,8 +880,12 @@
            (fn []
              (try
                (do
+                 (def agent (agent-of host (ask :agent)))
                  (ensure-room (ask :room) :cwd (host :cwd))
-                 (fork-lane-session (ask :room) (lane :session-id) :cwd (host :cwd))
+                 (fork-lane-session (ask :room) (lane :session-id) :cwd (or (and agent (agent :folder)) (host :cwd)))
+                 # The lane runs on its room's model and effort: a pin does
+                 # not ride a fork, so the lane carries it.
+                 (pin-room-model host (lane :session-id) (ask :room) (ask :target) agent)
                  (def [prompt images] (ask-prompt-and-images ask))
                  (def content @[@{"type" "text" "text" prompt} ;images])
                  (def r (turn/submit (lane :session-id) (turn/content-of @{"content" content}) :kind "channel"))
@@ -725,12 +902,70 @@
   (if admitted
     (admit-ask host ask)
     (let [lane (intern-ask-lane host ask)
-          d (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id))]
+          # A line already waiting -- the card an ask taken back across a
+          # restart had -- is the one noted.
+          d (or (and (lane :digest) (= :queued ((lane :digest) :phase)) (lane :digest))
+                (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id)))]
+      (unless (ask :queued-since) (put ask :queued-since (os/time)))
       (put d :ask-id (ask :message-id))
       (put lane :digest d)
       (digest-note-queued d position)
       (bind-addresses host lane (ask :target) (if (ask :message-id) [(ask :message-id)] []))
+      (save-queued-asks host)
       lane)))
+
+(defn take-back-ask
+  "One waiting ask from take-back-queued's ENTRY, at NOW (Unix seconds):
+  back at the gate on the line it had, or, stale, that line saying so.
+  Whether it waits again."
+  [host entry now]
+  (def ask (handoff-ask entry))
+  (def status-id (let [v (entry "status")] (when (string? v) v)))
+  (def fresh (<= (- now (or (ask :queued-since) now)) queued-horizon))
+  (def lane (intern-ask-lane host ask))
+  # The line is the queued digest the gate notes, so the card the stop left
+  # is the one edited, and admission keeps it.
+  (when status-id (bind-addresses host lane (ask :target) [status-id]))
+  (def d (make-turn-digest :started-at-ms (util/now-ms) :session-id (lane :session-id)))
+  (put d :status-id status-id)
+  (put d :ask-id (ask :message-id))
+  (put lane :digest d)
+  (if fresh
+    (do (digest-note-queued d 0) (gate-ask host ask) true)
+    (do (digest-note-terminal d :cancelled stale-detail (util/now-ms))
+      (enqueue host (lane :session-id) (fn [] (flush-card host lane)))
+      false)))
+
+(defn take-back-queued
+  "Starting: the asks a stop or a crash left waiting (save-queued-asks) wait
+  again, oldest first, each on the line it had, and run as slots free; one
+  that waited past queued-horizon is dropped, its line saying so. How many
+  wait again."
+  [host]
+  (def session (handoff-session host))
+  (def json-text (try (store/state-get (organism/store) session queued-key) ([_] nil)))
+  (if (not (string? json-text))
+    0
+    (do
+      (store/state-put (organism/store) session queued-key nil)
+      (def now (os/time))
+      (var n 0)
+      (each entry (or (try (json/decode json-text) ([_] nil)) [])
+        (try (when (take-back-ask host entry now) (++ n))
+          ([e] (tasks/log (host :id) ": an ask a stop left waiting was not taken back: " e))))
+      n)))
+
+(defn hold-queued-lines
+  "Stopping: every line still waiting says the bot stopped before it ran,
+  and the asks are written down as they stand (save-queued-asks)."
+  [host]
+  (def now (util/now-ms))
+  (eachp [sid lane] (host :lanes)
+    (def d (lane :digest))
+    (when (and d (= :queued (d :phase)))
+      (digest-note-terminal d :paused held-detail now)
+      (try (flush-card host lane) ([e] (tasks/log (host :id) ": the held line of " sid " was not settled: " e)))))
+  (save-queued-asks host))
 
 (defn continue-lane
   "LANE's next turn from ASK: a steer of the running turn, or a new turn
@@ -828,7 +1063,13 @@
   [host candidate answer &named private controls]
   (def hold (respond-plan host candidate nil :private private))
   (def held (and hold ((execute-plan (host :executor) hold) :ok)))
-  (def text (string (or (answer) "")))
+  # ANSWER returns its words, or [TEXT CONTROLS]: a card.
+  (def answered (answer))
+  (def [said carried] (if (and (indexed? answered) (not (string? answered)) (not (buffer? answered)))
+                        [(get answered 0) (get answered 1)]
+                        [answered nil]))
+  (def controls (or carried controls))
+  (def text (string (or said "")))
   (def chunks (split-text-chunks text (host :text-limit)))
   (def tail (if private @[] (slice chunks 1)))
   (def plan (and held (respond-plan host candidate ((first chunks) :text) :private private
@@ -858,7 +1099,7 @@
     (put (host :refusals) key (util/now-ms))
     (tell-operator (string (host :id) ": " (or (source-field candidate "user_name") "someone") " (" user ") was refused " what
                            " in " (or (source-field candidate "channel_id") "a direct message"))
-                   :level :warning)))
+                   :level :warning :host host)))
 
 (defn command-message
   "Worker: answer the slash LINE CANDIDATE typed -- run, or refused."
@@ -866,13 +1107,20 @@
   (def [name args] (parse-slash line))
   (def user (source-field candidate "user_id"))
   (if (command-allowed? host name user)
-    (let [room (room-session-id (get-in host [:platform :session-prefix]) candidate)]
-      (when (source-field candidate "thread_id") (note-took-part room true))
-      (respond host candidate
-               (fn [] (def text (try (run-room-command host candidate name args room)
-                                  ([e] (string "/" name ": " (refusal-text e)))))
-                      (if (util/blank? text) (string "/" name ": done") text))
-               :private (truthy? (index-of name private-commands))))
+    # A press answers in place, on a card whose privacy was settled when it
+    # was posted; a press on a row that asks for its text asks for it
+    # first, and its line runs once it is given.
+    (if-let [ask (candidate-ask host candidate)]
+      (ask-for-text host candidate ask)
+      (let [room (room-session-id (get-in host [:platform :session-prefix]) candidate)]
+        (when (source-field candidate "thread_id") (note-took-part room true))
+        (respond host candidate
+                 (fn [] (def v (try (run-room-command host candidate name args room)
+                                 ([e] (string "/" name ": " (refusal-text e)))))
+                   (def [text controls] (if (and (indexed? v) (not (string? v))) [(get v 0) (get v 1)] [v nil]))
+                   [(if (util/blank? text) (string "/" name ": done") text) controls])
+                 :private (and (not (get (candidate-source candidate) "pressed"))
+                               (truthy? (index-of name private-commands))))))
     (refuse host candidate
             (string "🔒 Only this room's operators can run /" name ". Press Ask for access to send them a request, or send /help to see what you can use.")
             (string "/" name)
@@ -965,10 +1213,10 @@
       (do (when r
             (tasks/log (host :id) ": ask " message-id " runs in the channel, no thread opened: "
                        (if (r :ok) "the response named no thread" (r :error))))
-        (gate-ask host (build-ask host candidate flat-lane false)))
+        (gate-ask host (build-ask host candidate flat-lane false :ambient-room parent-room)))
       (let [inside (candidate-in-thread candidate thread-id typed)
             ask (build-ask host inside (lane-id (room-session-id (platform :session-prefix) inside) message-id)
-                           false parent-room)]
+                           false :ambient-room parent-room)]
         (put ask :origin @{:channel-id typed :message-id message-id :thread-id thread-id :room parent-room
                            :taken (truthy? taken)})
         # The thread's room forks the room the ask was typed in.
@@ -989,7 +1237,8 @@
   (def address-of (platform :address-of))
   (def existing (or (and reply-to (lane-for-address host (address-of target reply-to)))
                     (surface-lane host candidate)))
-  (def line (candidate-said host candidate))
+  # A reply to a message asking for a row's text is that row's line.
+  (def line (let [said (candidate-said host candidate)] (or (asked-reply host candidate said) said)))
   (cond
     (slash-line? line) (do (enqueue host nil (fn [] (command-message host candidate line))) :answer)
     (and existing message-id (lane-for-address host (address-of target message-id))) nil
@@ -1004,7 +1253,21 @@
           # redelivery of the same message.
           (do (put (host :claims) message-id true)
             (enqueue host nil (fn [] (start-threaded-ask host candidate lane))))
-          (gate-ask host (build-ask host candidate lane false))))
+          # An ask typed inside a thread carries the parent channel's
+          # chatter, then the thread's own -- read back from the platform
+          # when the room has no record of the thread (thread-opening), on
+          # the worker: it is platform I/O.
+          (let [parent-room (room-parent-session-id host target)
+                room (room-session-id (platform :session-prefix) candidate)]
+            (if (and parent-room (thread-opening-due? host candidate room))
+              (do (put (host :claims) message-id true)
+                (enqueue host nil
+                         (fn []
+                           (defer (put (host :claims) message-id nil)
+                             (def [opening read] (thread-opening host candidate room))
+                             (gate-ask host (build-ask host candidate lane false :ambient-room parent-room
+                                                       :opening opening :read read))))))
+              (gate-ask host (build-ask host candidate lane false :ambient-room parent-room))))))
       :answer)))
 
 (defn reaction-noticed
@@ -1165,6 +1428,8 @@
         :status-update-ms (config-integer section "status_update_ms" digest-status-refresh-ms :min 250)
         :max-concurrent-turns (config-integer section "max_concurrent_turns" 4 :min 1)
         :turn-budget-minutes (config-integer section "turn_budget_minutes" 0 :min 0)
+        :answer-words (config-integer section "answer_words" 0 :min 0)
+        :agents (read-agents id section)
         :room-tokens (config-integer section "room_tokens" room-tokens-default :min 0)
         :reactions (config-boolean section "reactions" false)
         :delivery-workers (config-integer section "delivery_workers" 4 :min 1)
@@ -1182,6 +1447,7 @@
         :reap-at (+ (util/now-ms) reap-every-ms)})
     (put host :post (fn [target text &named reply-to ping what] (host-post host target text :reply-to reply-to :ping ping :what what)))
     (put host :enqueue (fn [key thunk] (enqueue host key thunk)))
+    (put host :routes (read-routes id section (host :agents)))
     (put host :admit (fn [ask] (admit-ask host ask)))
     host)
 
@@ -1211,13 +1477,19 @@
                     (when-let [lane (find-lane host (frame "session_id"))]
                       (try (fold-live host lane frame) ([err] (tasks/log id " live fold: " err))))))))
   (put host :fibers [;fibers beat])
-  (put host :unhook [unlisten unlive])
+  (def unhome (watch-home-notes host))
+  (put host :unhook [unlisten unlive unhome])
   (put hosts id host)
   (note-paired id (paired id))
+  # The asks a stop left waiting wait again.
+  (try (take-back-queued host)
+    ([e] (tasks/log id ": the asks a stop left waiting were not taken back: " e)))
   host)
 
 (defn stop-host [host]
   (put host :running false)
+  # The line as it stands, each waiting ask with its card settled.
+  (try (hold-queued-lines host) ([e] (tasks/log (host :id) ": the waiting asks were not handed on: " e)))
   (when (= host (hosts (host :id))) (put hosts (host :id) nil))
   (each u (or (host :unhook) []) (try (u) ([_] nil)))
   (each ch (host :workers) (try (ev/give ch :stop) ([_] nil)))

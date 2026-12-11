@@ -67,6 +67,18 @@
 (def discord-components-v2 "The IS_COMPONENTS_V2 flag: the message is its components alone." 32768)
 (def discord-voice-message "The IS_VOICE_MESSAGE flag: the one attachment plays as a voice message." 8192)
 
+(def card-marks
+  "The application emojis a card's marks wear -- :done, :running and
+  :stopped, each its spelling -- once the bot holds them (marks.janet's
+  ensure-card-marks); empty, the kit's text marks. Live-only: every start
+  asks Discord again."
+  @{})
+
+(defn card-mark
+  "MARK as a card draws it: its application emoji, else its text."
+  [mark]
+  (or (card-marks mark) (step-mark mark)))
+
 (def card-colours
   "The accent a card wears for each state."
   {:working 0x5865F2 :queued 0x80848E :done 0x23A55A :stopped 0x80848E :failed 0xDA373C :paused 0xF0B232})
@@ -169,7 +181,8 @@
   (def steps (or (card :steps) []))
   (def now (and task working (not (find |(= :running (first $)) steps)) (card :headline)))
   (def thought (card :thought))
-  (def opening (string/join (filter truthy? [(and now (discord-escape now)) (and now thought "·")
+  (def opening (string/join (filter truthy? [(and working (card-marks :running))
+                                             (and now (discord-escape now)) (and now thought "·")
                                              (and thought (string "*" (discord-escape thought) "*"))]) " "))
   (def note-lines (if (card :note) (map |(string "> " (discord-escape $)) (digest-note-lines (card :note))) []))
   (def description (string/join (filter |(not (empty? $)) [opening ;note-lines]) "\n"))
@@ -183,7 +196,7 @@
   (when (and (card :earlier) (pos? (card :earlier)))
     (array/push parts (text-display (string "-# +" (card :earlier) " earlier") 40)))
   (each [mark words time press] steps
-    (def row (text-display (string (step-mark mark) " " (discord-escape words) " · " time) 200))
+    (def row (text-display (string (card-mark mark) " " (discord-escape words) " · " time) 200))
     (array/push parts (if press
                         @{"type" 9 "components" @[row]
                           "accessory" @{"type" 2 "style" 2 "label" "Output" "custom_id" press}}
@@ -564,3 +577,67 @@
                       :redact [token]
                       :failure-message-fn discord-failure-message
                       :retry-after-fn discord-retry-after-ms))
+
+# ------------------------------------------------------------ a row that asks
+
+(defn- capped
+  "TEXT as a field LIMIT characters long holds it: whole when it fits,
+  else cut to make room for an ellipsis."
+  [text limit]
+  (if (> (code-point-count text) limit) (string (string/slice text 0 (code-point-offset text 0 (- limit 1))) "…") text))
+
+(defn interaction-modal-plan
+  "[PLAN true]: the answer a press on a row that asks for its text takes --
+  the interaction's callback type 9, a modal named after ASK's label
+  holding one line of text, its placeholder ASK's, whose submit carries the
+  press's own data back as its custom_id -- or nil for a CANDIDATE that is
+  no press on a choice. A modal is the one answer its press takes, inside
+  the press's three seconds, so it is not retried."
+  [candidate ask &named prompt]
+  (def data (source-field candidate "press_data"))
+  (def label (let [l (string/trim (or (ask "label") ""))] (if (empty? l) "Text" l)))
+  (def placeholder (string/trim (or (ask "placeholder") "")))
+  (def id (source-field candidate "interaction_id"))
+  (def token (source-field candidate "interaction_token"))
+  (when (and id token (get (candidate-source candidate) "pressed") (string? data) (<= 1 (length data) 100))
+    (def input @{"type" 4 "custom_id" "text" "label" (capped label 45) "style" 1 "required" true "max_length" 4000})
+    (unless (empty? placeholder) (put input "placeholder" (capped placeholder 100)))
+    [(interaction-callback-plan id token
+                                @{"type" 9
+                                  "data" @{"custom_id" data "title" (capped label 45)
+                                           "components" [@{"type" 1 "components" [input]}]}}
+                                "interaction_modal" 3)
+     true]))
+
+# ------------------------------------------------------------ a thread read back
+# Ported from rooms/nodecode-channel-discord (rest.lisp: thread-opening-plan;
+# gateway.lisp: thread-opening-candidates). A lane opening in a thread the
+# room never heard -- a person's, off the bot's own post -- reads what the
+# thread held before its ask (the kit's thread-opening).
+
+(def discord-thread-starter-type "THREAD_STARTER_MESSAGE: Discord's notice in a thread of the post it opened from." 21)
+
+(defn thread-opening-plan
+  "GET /channels/<thread>/messages?before=<message>: what THREAD-ID held
+  before MESSAGE-ID, newest first, Discord's notice of the post it opened
+  from among it. Retried: a read changes nothing."
+  [thread-id message-id &named timeout-seconds]
+  (rest-plan "GET" (string "/channels/" thread-id "/messages?before=" message-id "&limit=" thread-opening-messages)
+             "read_thread" true timeout-seconds))
+
+(defn thread-opening-candidates
+  "The candidates BODY -- a thread's messages as thread-opening-plan reads
+  them, newest first -- holds, oldest first: the post the thread opened
+  from, which Discord's notice in the thread carries, then each message
+  said there."
+  [body bot-user-id]
+  # A forum post's first message is the thread's own, its id the thread's,
+  # and reads as any other; the notice of anything else is no line.
+  # Snowflakes outgrow a double: their digits order them, the shorter first.
+  (def messages (sort-by |(let [id (if (string? ($ "id")) ($ "id") "")] [(length id) id])
+                         (filter dictionary? (if (indexed? body) body []))))
+  (seq [message :in messages
+        :let [said (if (= discord-thread-starter-type (message "type")) (message "referenced_message") message)
+              candidate (and (dictionary? said) (discord-message-candidate said bot-user-id))]
+        :when candidate]
+    candidate))

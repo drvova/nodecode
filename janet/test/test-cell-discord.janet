@@ -61,11 +61,17 @@
       (= path "/guilds/G1/channels") [200 @[@{"id" "100" "name" "general" "type" 0}
                                             @{"id" "101" "name" "Voice" "type" 2}]]
       (= path "/guilds/G1/roles") [200 @[@{"id" "G1" "name" "@everyone"} @{"id" "R1" "name" "crew"}
-                                         @{"id" "R9" "name" "nodebot" "managed" true}]]
+                                         @{"id" "R9" "name" "nodebot" "managed" true "permissions" "17179869184"}]]
       (= path "/applications/@me")
       (if (= method "PATCH")
         [200 @{"id" "APP" "flags" (get-in req [:json "flags"])}]
         [200 @{"id" "APP" "flags" 0 "owner" @{"id" "42" "username" "ada"}}])
+      # The application holds its done mark already; the others it is given.
+      (and (= path "/applications/APP/emojis") (= method "GET"))
+      [200 @{"items" @[@{"id" "E1" "name" "nc_done" "animated" false}]}]
+      (and (= path "/applications/APP/emojis") (= method "POST"))
+      (let [name (get-in req [:json "name"])]
+        [201 @{"id" (string "E-" name) "name" name "animated" (= name "nc_running")}])
       # A first post into 555 or 556 is rate limited: retry_after rides the
       # body, the header says a whole second.
       (and (rate-limit-once path) (= method "POST") (not (rate-limited path)))
@@ -76,8 +82,11 @@
       (and (string/has-suffix? "/messages" path) (= method "POST"))
       [200 @{"id" (snowflake) "channel_id" (get (string/split "/" path) 2)}]
       (and (string/has-prefix? "/channels/" path) (string/has-suffix? "/messages" path) (= method "GET"))
-      (let [after (after-param (req :query))]
-        [200 (filter |(or (nil? after) (> (int/u64 ($ "id")) (int/u64 after)))
+      (let [after (after-param (req :query))
+            before (when-let [i (string/find "before=" (or (req :query) ""))]
+                     (first (string/split "&" (string/slice (req :query) (+ i 7)))))]
+        [200 (filter |(and (or (nil? after) (> (int/u64 ($ "id")) (int/u64 after)))
+                           (or (nil? before) (< (int/u64 ($ "id")) (int/u64 before))))
                      (get history (get (string/split "/" path) 2) @[]))])
       (string/find "/reactions/" path) [204 ""]
       (and (string/has-prefix? "/channels/" path) (= method "GET"))
@@ -166,6 +175,25 @@
 (defn requests [method path] (filter |(and (= method ($ :method)) (= path ($ :path))) (discord :requests)))
 (defn guild-ask [text &named channel id user] (say (message text :channel (or channel "100") :guild "G1" :id id :user user)))
 
+(deftest "a card's marks are the application's own emojis, uploaded once"
+  (check (wait-until |(= 2 (length (requests "POST" "/applications/APP/emojis"))) 10)
+         "the two marks the application lacks are uploaded")
+  (def made (map |(get-in $ [:json]) (requests "POST" "/applications/APP/emojis")))
+  (check (deep= @["nc_running" "nc_stopped"] (map |($ "name") made)) "the done mark it held is not sent again")
+  (check (string/has-prefix? "data:image/gif;base64,R0lGOD" ((made 0) "image")) "the spinner goes up as its gif")
+  (check (string/has-prefix? "data:image/png;base64,iVBORw0KGgo" ((made 1) "image")))
+  (def marks (d 'card-marks))
+  (check (wait-until |(= 3 (length marks)) 5))
+  (check (= "<:nc_done:E1>" (marks :done)))
+  (check (= "<a:nc_running:E-nc_running>" (marks :running)) "an animated emoji is spelled <a:...>")
+  (def parts (get-in ((d 'card-components) {:state :working :task "Build" :elapsed "3s" :headline "Building"
+                                            :steps [[:done "read the file" "1s"] [:failed "ran it" "2s"]]} nil)
+                     [0 "components"]))
+  (def body (json/encode parts))
+  (check (string/find "<:nc_done:E1> read the file" body) "a done step wears the tick")
+  (check (string/find "❌ ran it" (string body)) "a mark with no emoji keeps its text")
+  (check (string/find "<a:nc_running:E-nc_running>" body) "a working card opens on the spinner"))
+
 (deftest "a DM becomes a turn and its answer a reply in the DM"
   (array/push (provider :script) {:text "Hello **Ada**, the answer is 4."})
   (def ask (say (message "what is 2+2?")))
@@ -221,6 +249,37 @@
   (ev/sleep 0.4)
   (check (= before (length (provider :requests))) "no turn once removed"))
 
+(deftest "a thread the room never heard is read back when the bot is named there"
+  # A person opened a thread off the bot's own post, said what they wanted,
+  # and only then named the bot.
+  (def thread (snowflake 60000))
+  (dispatch (sock) "THREAD_CREATE" @{"id" thread "parent_id" "100" "owner_id" "42" "guild_id" "G1" "type" 11})
+  (def asked (snowflake))
+  (put history thread
+       @[(message "what would it take?" :channel thread :guild "G1" :user "43" :id (snowflake 30000))
+         @{"id" (snowflake 50000) "type" 21 "channel_id" thread "content" ""
+           "referenced_message" @{"id" thread "channel_id" "100" "type" 0 "content" "Release 2.0 is out today."
+                                  "author" @{"id" "900" "username" "nodebot" "bot" true}}}
+         (message "<@900> can we roll it back?" :channel thread :guild "G1" :id asked)])
+  (array/push (provider :script) {:text "Yes: the previous build is kept."})
+  (say (message "<@900> can we roll it back?" :channel thread :guild "G1" :id asked))
+  (check (wait-until |(post-saying "previous build is kept") 10) "answered")
+  (check (find |(and (= "GET" ($ :method)) (= (string "/channels/" thread "/messages") ($ :path))
+                     (string/find (string "before=" asked) (or ($ :query) "")))
+               (discord :requests))
+         "the thread is read back before the ask")
+  (def body (json/encode ((last (provider :requests)) :json)))
+  (check (string/find "Release 2.0 is out today." body) "the post it opened from rides in")
+  (check (string/find "what would it take?" body) "and what was said there")
+  (check (< (string/find "Release 2.0" body) (string/find "what would it take?" body)) "oldest first")
+  # A thread the room has a record of is not read again.
+  (def reads (length (filter |(and (= "GET" ($ :method)) (= (string "/channels/" thread "/messages") ($ :path))) (discord :requests))))
+  (array/push (provider :script) {:text "Done, rolled back."})
+  (say (message "<@900> do it" :channel thread :guild "G1"))
+  (check (wait-until |(post-saying "rolled back") 10))
+  (check (= reads (length (filter |(and (= "GET" ($ :method)) (= (string "/channels/" thread "/messages") ($ :path))) (discord :requests))))
+         "read once"))
+
 (deftest "chatter without a mention is observed, a stranger is refused"
   (def before (length (provider :requests)))
   (guild-ask "lunch anyone?")
@@ -257,6 +316,70 @@
   (check (wait-until |(find |(string/find "not allowed" (get-in $ [:json "content"] ""))
                             (requests "PATCH" "/webhooks/APP/itok2/messages/@original")) 5)
          "a stranger's command hears why, privately"))
+
+(deftest "/channels setup: the owner's card of Discord's own pickers, saved live"
+  (defn answered [tok] (last (requests "PATCH" (string "/webhooks/APP/" tok "/messages/@original"))))
+  (defn component [req pred]
+    (var found nil)
+    (defn walk [x] (cond (dictionary? x) (do (when (pred x) (set found x)) (eachp [_ v] x (walk v)))
+                         (indexed? x) (each v x (walk v))))
+    (walk (req :json))
+    found)
+  (defn interact [id tok data &named user]
+    (dispatch (sock) "INTERACTION_CREATE"
+              (merge @{"id" id "token" tok "application_id" "APP" "channel_id" "100" "guild_id" "G1"
+                       "member" @{"user" @{"id" (or user "42") "username" "ada"} "roles" @[]}}
+                     data)))
+  (interact "S1" "stok1" @{"type" 2 "data" @{"name" "channels"}})
+  (check (wait-until |(answered "stok1") 10) "bare /channels answers")
+  (def panel (answered "stok1"))
+  (def set-up (component panel |(= "Set this channel up" ($ "label"))))
+  (check set-up "its panel offers Set this channel up in a channel's room")
+  (interact "S2" "stok2" @{"type" 3 "message" @{"id" "PANEL1" "flags" 32768}
+                           "data" @{"component_type" 2 "custom_id" (set-up "custom_id")}})
+  (check (wait-until |(answered "stok2") 10) "the press opens the card")
+  (def card (answered "stok2"))
+  (def body (json/encode (card :json)))
+  (check (string/find "Where should I answer, and for whom?" body))
+  (check (string/find "Only you see this card." body))
+  (check (string/find "**Channels**: none in this server" body) "no channel of this server is allowed yet")
+  (def channel-picker (component card |(= 8 ($ "type"))))
+  (check channel-picker "Discord's own channel picker")
+  (check (deep= @[0 5] (channel-picker "channel_types")) "text channels")
+  (check (component card |(= 5 ($ "type"))) "a user picker")
+  (check (component card |(= 6 ($ "type"))) "a role picker")
+  (check (component card |(= "All 1 channels" ($ "label"))) "All channels counts this server's text channels")
+  (interact "S3" "stok3" @{"type" 3 "message" @{"id" "CARD2" "flags" 32768}
+                           "data" @{"component_type" 8 "custom_id" (channel-picker "custom_id") "values" @["100"]}})
+  (check (wait-until |(answered "stok3") 10))
+  (check (string/find "**Channels**: <#100>" (json/encode ((answered "stok3") :json))) "the pick is held and shown")
+  (def user-picker (component (answered "stok3") |(= 5 ($ "type"))))
+  (interact "S4" "stok4" @{"type" 3 "message" @{"id" "CARD2" "flags" 32768}
+                           "data" @{"component_type" 5 "custom_id" (user-picker "custom_id") "values" @["42" "43"]}})
+  (check (wait-until |(answered "stok4") 10))
+  (check (string/find "**People**: <@42>, <@43>" (json/encode ((answered "stok4") :json))))
+  # Nothing is written before Save.
+  (check (empty? (or (config/get-in ["channels" "discord" "allowed_channels"]) [])) "nothing changes until Save")
+  (def save (component (answered "stok4") |(= "Save" ($ "label"))))
+  (interact "S5" "stok5" @{"type" 3 "message" @{"id" "CARD2" "flags" 32768}
+                           "data" @{"component_type" 2 "custom_id" (save "custom_id")}})
+  (check (wait-until |(answered "stok5") 10))
+  (check (string/find "I answer in 1 channel, and 2 people may use me." (json/encode ((answered "stok5") :json))))
+  (check (deep= @["100"] (config/get-in ["channels" "discord" "allowed_channels"])) "written to the config")
+  (check (deep= @["42" "43"] (config/get-in ["channels" "discord" "allowed_users"])))
+  (check (nil? (component (answered "stok5") |(= 8 ($ "type")))) "the pickers are gone")
+  (def host (get-in (d 'discord-adapter) [:host]))
+  (check (deep= @["100"] (get-in host [:policy :allowed-channels])) "taken into the running lane at once")
+  # Someone who neither operates the room nor owns the bot is refused.
+  (interact "S6" "stok6" @{"type" 3 "message" @{"id" "PANEL1" "flags" 32768}
+                           "data" @{"component_type" 2 "custom_id" (set-up "custom_id")}} :user "43")
+  (check (wait-until |(string/find "Only this room's operators can run /channels."
+                                   (json/encode (map |($ :json) (filter |(string/find "stok6" ($ :path)) (discord :requests)))))
+                      10)
+         "a stranger hears who may")
+  (config/set-in! ["channels" "discord" "allowed_channels"] nil)
+  (config/set-in! ["channels" "discord" "allowed_users"] @["42"])
+  ((d 'take-section-live) host))
 
 (deftest "a card is a message of components; its Stop, Details and a choice press through interactions"
   (array/push (provider :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 20) 1"}}]})
@@ -704,7 +827,8 @@
   (check (string/find "guild \"Acme\" (id G1): #general 100" text) "text channels by name")
   (check (not (string/find "Voice" text)) "a voice room is no text channel")
   (check (not (string/find token text)))
-  (check (= "nodebot, made by ada · message content switched on · in Acme" summary) summary)
+  (check (string/find "threads: can close them in \"Acme\"" text) "its role holds Manage Threads")
+  (check (= "nodebot, made by ada · message content switched on · in Acme · can close threads" summary) summary)
   (spit (util/path-join home "wrong-token") "nope")
   (def [bad] ((d 'probe-channel) (section "bot_token_file" (util/path-join home "wrong-token"))))
   (check (string/find "token: unauthorized (401): the token is wrong or revoked" bad) bad)
