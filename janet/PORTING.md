@@ -58,7 +58,7 @@ behaves differently or is not ported.
 | `gateway/files.lisp`, `rows.lisp`, `activity.lisp`, the HTTP routes of `control.lisp`, `settings.lisp` the web page calls | `api.janet`, `rows.janet`, `gateway.janet` | The gateway's HTTP routes for the web page; see "Web and link" under Differences |
 | cells hub `rooms/nodecode-web` (`cell.lisp`, `tasks.lisp`, `page/`), the `web` verb | `cells/web/`, `main.janet` | The browser page, verbatim, and its Board |
 | cells hub `rooms/nodecode-link` (`package`, `pair`, `line`, `proxy`, `qr`, `cell.lisp`, `page/`) | `cells/link/` | This machine's page through a relay |
-| `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet`, `tui/account-login.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
+| `tui/account-login.lisp`, the account rows of `tui/commands/accounts.lisp` | `account.janet`, `tui/account-login.janet`, `tui/account-meter.janet`, `tui/usage-dialog.janet` | `login`, `logout`, `machine link`: the machine-link protocol, the grant saved, the meter; see "Account" under Differences |
 | `organism/update.lisp`, `tools/install/install.sh` (the layout) | `update.janet` | `update`: the channel's pointer, sha256-checked staging, `current` swapped with rollback, the hold, the poller and feed; see "Update" under Differences |
 | `organism/upgrade.lisp`, the idle exit of `gateway/gateway.lisp` (`restart-way`, `restart-when-idle`, `exit-for-restart`), `serve-next :restart` in `client/client-session.lisp`, the reconnect ladder of `client/client-update.lisp` | `restart.janet`, `client.janet` | An applied update's restart: once idle the organism hands its home to the release `current` names, verifies it answers, and serves again on its own build when it does not; clients reconnect. See "Update" under Differences |
 | `gateway/observe.lisp` (request timings, usage rollups, turn spans, model history) | `usage.janet` | The same projections as an append-only journal; see "Usage" under Differences |
@@ -764,8 +764,8 @@ same dictionary lets the image carry the full-screen TUI packed (see
     `https://nodecode.ai`), so tests and mirrors stand in for it. A grant's
     API base must be https, or http on a loopback address (a local stand-in).
   - The line-mode shell has `/login` (the page and code printed; a notice
-    when it lands), `/logout` and `/account` (the meter's lines) instead of
-    the TUI's dialogs and footer badge. They are admin ops (`account-login`,
+    when it lands), `/logout` and `/account` (the meter's lines) where the
+    TUI has its dialogs and footer badge. They are admin ops (`account-login`,
     `account-logout`, `account`); upstream's `POST /api/gateway/account/*`
     routes are not HTTP here since the gateway's HTTP is GET only.
     `GET /api/gateway/account[?fresh=1]` is served as upstream serves it.
@@ -892,8 +892,12 @@ same dictionary lets the image carry the full-screen TUI packed (see
     prefix diagnosis (`prefix-shared-bytes`, `prefix-diverged-in`), and
     `GET .../sessions/ID/request?turn=T&round=N` answers the body with
     `x-shared-bytes`, `x-diverged-in` and `x-previous`.
-  - Not ported: the TUI's footer meter; the TUI's /usage shows the
-    organism's text report per range in tabs, not upstream's slabs.
+  - The TUI's `/usage [RANGE]` is upstream's dialog: a tab per range,
+    each its own read of the route, the account's slabs first, then the
+    headline, the totals, the models, the costliest sessions (Enter opens
+    one) and the folders. A tab whose read landed before the account's
+    takes the slabs when it lands (upstream draws them only on tabs read
+    after the footer's meter).
 ## Full-screen TUI
 
 `main.janet` opens the TUI (`tui/app.janet`) when stdin and stdout are
@@ -937,9 +941,19 @@ How it differs:
     them, Left folds them) under a heading per day, from
     `GET /api/gateway/sessions`; it has no per-folder tab and no running
     clock on a row.
-  - `/usage` and `/account` show the organism's text reports in tabs, and
-    `/status` what the Janet organism reports (version, cells, tasks, the
-    target, today's usage): there is no attention ranking or slab model.
+  - `/status` shows what the Janet organism reports (version, cells,
+    tasks, the target, today's usage): there is no attention ranking.
+  - `/usage` and `/account` are upstream's (`tui/usage-dialog.janet`):
+    the plan's slab and the credit's side by side on their grounds, the
+    paying one badged, an unlimited account's one slab; read again from
+    nodecode.ai (`?fresh=1`) as they open. The footer carries upstream's
+    account badge (`tui/account-meter.janet`) while the session runs on
+    `nodecode` or `nodecode-free`, read at connect, on reconnect, after a
+    turn and when the sign-in moves (`model_changed` with `account`:
+    signed out, the meter goes and the shell moves onto a fresh session);
+    the meter rides the model, not a global. The footer's links answer a
+    click (model, effort, sessions, the badge), the badge lighting under
+    the pointer.
   - `/models` has upstream's four tabs: Main, Auxiliary (over
     `/api/gateway/auxiliary-model`, Same as main giving it back), Decider
     (`/api/gateway/decider-model`, None) and Backup (the chain, Add, Test

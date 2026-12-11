@@ -2,7 +2,8 @@
 # sheets: the catalog's parse, aliases, suggestions and argument gate, the
 # dropdown under the composer, Enter's dispatch, the help dialog and its
 # search, the Answer picker, and the /cells, /generations and /settings
-# sheets over a stubbed control surface.  Cases follow upstream
+# sheets over a stubbed control surface; the footer's nodecode.ai badge,
+# /account's slabs and /usage's tabs over a stubbed account read.  Cases follow upstream
 # test/tui/slash-test.lisp, bare-sheets-test.lisp, cells-sheet-test.lisp,
 # generations-test.lisp and settings-sheet-test.lisp where the Janet port
 # carries the same claim.
@@ -26,6 +27,10 @@
 (import /nodecode/tui/commands)
 (import /nodecode/tui/cells-sheet)
 (import /nodecode/tui/settings-sheet)
+(import /nodecode/tui/account-meter)
+(import /nodecode/tui/usage-dialog)
+(import /nodecode/tui/mouse)
+(import /nodecode/tui/transcript/layout :as lay)
 
 (def home (scratch-home "tui-slash"))
 (os/setenv "HOME" home)
@@ -270,5 +275,180 @@
   (press model :down)
   (press model :enter)
   (check (= "Viewport" ((dialog/current model) :title)) "Transcript view opens /details picker"))
+
+# ------------------------------------------------- the account: badge, slabs, /usage
+
+(def plan-usage
+  @{"object" "usage" "pays" "plan"
+    "plan" @{"name" "base" "label" "Base" "left" 41188 "requests" 50000 "ends_at" "2026-12-20T00:00:00Z"
+             "threads" 4 "running" 1}
+    "balance" @[@{"currency" "usd" "micros" 12400000}]})
+
+(def account-answer
+  @{"signed_in" true "meter" @{"label" "Base" "value" "41.2k" "tone" "success"}
+    "free" @{"label" "Free key" "value" "Cyber v1" "tone" "success"}
+    "usage" plan-usage "lines" @[] "error" :null "login" :null})
+
+(defn usage-answer [range]
+  @{"range" range "from" "2026-12-01T00:00:00Z"
+    "totals" @{"cost_usd" 1.25 "unpriced" 0 "calls" 12 "sessions" 2 "turns" 5 "cached_share" 0.5 "failed_turns" 1}
+    "models" @[@{"model" "cyber-v1" "calls" 12 "cached_share" 0.5 "cost_usd" 1.25}]
+    "sessions" @[@{"id" "s-costly" "title" (string "Costly " range) "folder" "/home/x/src/app" "ms" 65000 "cost_usd" 1.0 "calls" 9}
+                 @{"id" "s-cheap" "title" "" "folder" "/home/x/src/lib" "ms" 900 "cost_usd" 0.25 "calls" 3}]
+    "folders" @[@{"folder" "/home/x/src/app" "sessions" 2 "ms" 65900 "cost_usd" 1.25}]
+    "wait_p50_ms" 820 "wait_p90_ms" 2400})
+
+(defn stub-account
+  "Answer the control surface's account and usage reads; the paths asked."
+  [&opt answers]
+  (def asked @[])
+  (set account-meter/api-call
+       (fn [model method path body then]
+         (array/push asked path)
+         (then model (or (get answers path)
+                         (cond (string/has-prefix? "/api/gateway/account" path) account-answer
+                               (string/has-prefix? "/api/gateway/usage?range=" path)
+                               (usage-answer (string/slice path (length "/api/gateway/usage?range=")))
+                               @{:error "no such route"})))))
+  asked)
+
+(defn footer-text [model]
+  (def rows (frame/compose-frame model))
+  (get rows (model :footer-y) ""))
+
+(deftest "account: the footer's badge for a session on nodecode.ai, none on another provider"
+  (stub-account)
+  (def model (frame-model 220 24))
+  (put model :client @{})
+  (put model :target @{"provider" "nodecode" "model" "cyber-v1" "effort" "medium"})
+  (check (not (string/find "41.2k" (footer-text model))) "unread, no badge")
+  (account-meter/refresh model)
+  (check (string/find "Base 41.2k" (footer-text model)) "read, the plan and what is left")
+  (check (find |(deep= [:command "account"] ($ 2)) (model :footer-links)) "a link to /account")
+  (put model :target @{"provider" "nodecode-free" "model" "cyber-v1"})
+  (check (string/find "Free key Cyber v1" (footer-text model)) "the free key's on its provider")
+  (put model :target @{"provider" "openai" "model" "gpt-5"})
+  (check (not (string/find "41.2k" (footer-text model))) "another provider pays its own turns")
+  (put model :target @{"provider" "nodecode" "model" "cyber-v1" "effort" "medium"})
+  (def narrow (frame-model 60 24))
+  (put narrow :target (model :target))
+  (put narrow :account-meter (model :account-meter))
+  (check (not (string/find "41.2k" (footer-text narrow))) "shed on a narrow window")
+  # Under grounds the badge is two chips.
+  (theme/set-color-profile! :truecolor)
+  (def segs (account-meter/meter-segs model "nodecode"))
+  (theme/set-color-profile! :none)
+  (check (= 2 (length segs)) "two chips under grounds")
+  (check (= " 41.2k " ((segs 1) :text)) "the value chip")
+  (check (dictionary? ((segs 1) :tone)) "on the meter's colour"))
+
+(deftest "account: a click on the badge opens /account, its slabs read again"
+  (def asked (stub-account))
+  (def model (frame-model 220 40))
+  (put model :client @{})
+  (put model :target @{"provider" "nodecode" "model" "cyber-v1" "effort" "medium"})
+  (account-meter/refresh model)
+  (footer-text model)
+  (def [from] (find |(deep= [:command "account"] ($ 2)) (model :footer-links)))
+  (frame/update model (msg/mouse :click (+ 2 from) (+ 1 (model :footer-y)) :button :left))
+  (def d (dialog/current model))
+  (check (and d (= :account (d :kind))) "the badge opens /account")
+  (check (= "/api/gateway/account?fresh=1" (last asked)) "read again from nodecode.ai")
+  (def rows (frame/compose-frame model))
+  (each what ["nodecode.ai account" "Base plan" "● PAYING" "41,188 requests left" "of 50,000" "82%"
+              "API credit" "standby" "$12.40" "pays when the plan runs out" "top up at nodecode.ai/account/top-up"
+              "threads ●○○○ 1 of 4"]
+    (check (rows-carry? rows what) (string "the slabs say " what)))
+  (check (some |(and (string/find "Base plan" $) (string/find "API credit" $)) rows) "side by side")
+  # Signed out: the dialog says how to sign in.
+  (stub-account @{"/api/gateway/account?fresh=1" @{"signed_in" false "meter" :null "free" :null "usage" :null}})
+  (dialog/set-dialog model nil)
+  (put model :account-meter nil)
+  (commands/open-account-dialog model)
+  (check (rows-carry? (frame/compose-frame model) "Not signed in to nodecode.ai: /login signs in") "not signed in"))
+
+(deftest "account: the slabs as plan, credit and an unlimited account draw them"
+  (def model (frame-model 140 40))
+  (account-meter/note-answer model account-answer)
+  (def rows (usage-dialog/account-slab-rows model "" 0))
+  (check (= "nodecode.ai account" ((rows 0) :label)) "headed")
+  (check (all |($ :heading) (array/slice rows 1)) "the slab lines the arrows pass")
+  (check (string/find "Base plan" ((rows 2) :label)) "the plan's name on the first line")
+  (def credit-only (merge plan-usage {"pays" "balance" "plan" :null}))
+  (put model :account-meter (account-meter/meter-of (merge account-answer {"usage" credit-only})))
+  (def credit-rows (usage-dialog/account-slab-rows model ""))
+  (check (not (some |(string/find "No plan" ($ :label)) credit-rows)) "no plan is sold: the credit's slab alone")
+  (check (some |(string/find "pays for each request" ($ :label)) credit-rows) "credit pays")
+  (put model :account-meter (account-meter/meter-of (merge account-answer {"usage" @{"pays" "house" "house" @{"threads" 3 "running" 2}}})))
+  (def house (usage-dialog/account-slab-rows model ""))
+  (check (some |(string/find "Unlimited" ($ :label)) house) "unlimited")
+  (check (some |(string/find "●●○ 2 of 3" ($ :label)) house) "its threads")
+  (check (= 3 (account-meter/days-left "2026-12-20T00:00:00Z" (os/mktime {:year 2026 :month 11 :month-day 16 :hours 12}))) "days left")
+  # Under grounds each run carries its slab's ground.
+  (theme/set-color-profile! :truecolor)
+  (def line (account-meter/slab-line [[(lay/seg :text "API credit" :tone :foreground)] nil] 30 :toast-hover))
+  (theme/set-color-profile! :none)
+  (check (= 30 (lay/segs-display-width line)) "laid its width")
+  (check (all |(= ((theme/style-for-tone :toast-hover) :bg) (($ :tone) :bg)) line) "on its ground"))
+
+(deftest "usage: a tab per range, each its own read; Enter on a session opens it"
+  (def asked (stub-account @{"/api/gateway/usage?range=all" @{:error "the store is busy"}}))
+  (def switched @[])
+  (set account-meter/switch-to (fn [model sid] (array/push switched sid)))
+  (def model (frame-model 140 44))
+  (put model :client @{})
+  (frame/run-slash model "/usage today")
+  (def d (dialog/current model))
+  (check (= :usage (d :kind)) "the usage dialog")
+  (check (= 0 (d :tab)) "on the range asked for")
+  (check (deep= @["/api/gateway/usage?range=today" "/api/gateway/usage?range=7d" "/api/gateway/usage?range=30d"
+                  "/api/gateway/usage?range=all" "/api/gateway/account?fresh=1"] asked) "that range read first, then the rest")
+  (def rows [;(frame/compose-frame model)
+             ;(map |(string ($ :label) "  " ($ :detail)) (dialog/picker-visible-rows d))])
+  (each what ["Today, $1.25 across 2 sessions." "since Dec 1 · API-equivalent prices" "Spend" "$1.25  sum cost_usd"
+              "Model calls" "12  provider requests" "5 turns" "50%  cache hit" "820 ms  TTFT p50 · p90 2.4 s"
+              "Models" "cyber-v1" "Costliest sessions" "Costly today" "src/app" "Folders" "nodecode.ai account" "Base plan"]
+    (check (rows-carry? rows what) (string "today says " what)))
+  (press model :tab)
+  (check (rows-carry? (map |($ :label) (dialog/picker-visible-rows d)) "Costly 7d") "Tab moves to 7 days")
+  (press model :tab) (press model :tab)
+  (check (rows-carry? (frame/compose-frame model) "Could not read usage") "a refused read says so")
+  (press model :tab)
+  (def visible (dialog/picker-visible-rows d))
+  (put d :selection (find-index |(deep= [:session "s-costly"] ($ :value)) visible))
+  (press model :enter)
+  (check (deep= @["s-costly"] switched) "Enter opens the session")
+  (check (nil? (dialog/current model)) "and closes the dialog")
+  (frame/run-slash model "/usage fortnight")
+  (check (nil? (dialog/current model)) "a range by no name opens nothing")
+  (check (string/find "no range by that name" (status-said model)) "and says so")
+  (frame/run-slash model "/usage")
+  (check (= 1 ((dialog/current model) :tab)) "alone, seven days"))
+
+(deftest "account: the meter moves with the sign-in and after a turn"
+  (def asked (stub-account))
+  (def lanes @[])
+  (def switched @[])
+  (set account-meter/lane-call (fn [model cmd then] (array/push lanes cmd) (then model @{"response" @{"session_id" "s-fresh"}})))
+  (set account-meter/switch-to (fn [model sid] (array/push switched sid)))
+  (def model (frame-model 120 24))
+  (put model :client @{})
+  (frame/fold-frame model @{"payload" @{"type" "model_changed" "account" "signed_in"}})
+  (check (= "/api/gateway/account" (last asked)) "signed in: read again")
+  (check ((account-meter/meter model) :signed-in) "the meter lands")
+  (frame/fold-frame model @{"payload" @{"type" "model_changed" "account" "signed_out" "text" "Signed out of nodecode.ai on this machine"}})
+  (check (nil? (account-meter/meter model)) "signed out: the meter goes")
+  (check (= "create_session" ((first lanes) "type")) "onto a fresh session")
+  (check (deep= @["s-fresh"] switched) "switched there")
+  (check (= "Signed out of nodecode.ai on this machine" (status-said model)) "the organism's words")
+  (array/clear asked)
+  (put model :turn-in-flight "t1")
+  (frame/fold-event model @{"type" "turn.completed" "payload" @{} "metadata" @{"turn_id" "t1" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (check (deep= @["/api/gateway/account"] asked) "a finished turn reads the meter again")
+  (put model :replaying true)
+  (put model :turn-in-flight "t2")
+  (frame/fold-event model @{"type" "turn.failed" "payload" @{} "metadata" @{"turn_id" "t2" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (put model :replaying false)
+  (check (= 1 (length asked)) "a replayed one does not"))
 
 (finish)

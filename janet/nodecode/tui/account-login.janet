@@ -17,6 +17,7 @@
 
 (import ./dialog)
 (import ./composer)
+(import ./account-meter)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -57,6 +58,8 @@
                      (fn [model v]
                        (set busy false)
                        (set asked (os/clock :monotonic))
+                       # The meter lands in the footer the moment the machine is allowed.
+                       (account-meter/note-answer model v)
                        (when (= d (dialog/current model))
                          (def state (get-in v ["login" "state"]))
                          (cond

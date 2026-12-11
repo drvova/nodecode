@@ -34,6 +34,7 @@
 (import ../provider)
 (import ./gateway :as gw)
 (import ./commands)
+(import ./account-meter)
 (import ./setup)
 (import ./themes)
 (import ./dialog)
@@ -150,6 +151,8 @@
       (array/push fibers (ev/go (fn [] (while (prog :running) (ev/sleep frame-clock-seconds) (program/send prog (msg/tick))))))
       (connection/check-connection (model :target) (fn [] (program/send prog @{:type :connection-checked})))
       (commands/refresh-gateway-commands model)
+      # The footer's nodecode.ai badge, read once the lane is up.
+      (account-meter/refresh model)
       (when (or setup (try (setup/setup-required?) ([_] false)))
         (program/send prog @{:type :off-loop :value nil :then (fn [model _] (setup/open-setup model))}))
       nil))

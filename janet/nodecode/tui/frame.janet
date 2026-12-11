@@ -32,6 +32,7 @@
 (import ./format)
 (import ./model :as m)
 (import ./paint)
+(import ./account-meter)
 (import ./composer)
 (import ./composer-lanes :as lanes)
 (import ./select)
@@ -230,9 +231,11 @@
   (m/sync-viewport-geometry model)
   (def band (transcript-band-rows model width text-width bg))
   (def foot (when (m/shell-footer? height)
-              (def [footer _] (paint/footer-row model width bg
-                                                :connection-tone (connection/connection-identity-tone (model :target))))
+              (def [footer _ links] (paint/footer-row model width bg
+                                                      :connection-tone (connection/connection-identity-tone (model :target))))
+              (put model :footer-links links)
               [blank footer blank]))
+  (unless foot (put model :footer-links nil))
   (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   (def composer-part (or panel (composer/composer-rows model width height bg)))
   (def head @[blank header blank])
@@ -258,6 +261,8 @@
   # took its rows), never the composer or the footer.
   (def cut (max 0 (- (length rows) height)))
   (put model :panel-top (when panel (- (+ 3 (length band) 1) cut)))
+  # The footer's row, for its click targets (tui/mouse).
+  (put model :footer-y (when foot (- (length rows) 2 cut)))
   (def rows (cond (> (length rows) height) (array/slice rows (- (length rows) height))
                   (< (length rows) height) [;rows ;(array/new-filled (- height (length rows)) blank)]
                   rows))
@@ -393,9 +398,13 @@
                                                       (get-in event ["payload" "arguments"])))
       (paint/note-turn-activity model verb family))
     "turn.completed"
-    (do (when (and (model :turn-in-flight) (not (model :replaying))) (composer/show-status model "Completed"))
+    (do (when (and (model :turn-in-flight) (not (model :replaying)))
+          (composer/show-status model "Completed")
+          # A turn may have spent the account's requests or credit.
+          (account-meter/refresh model))
       (put model :turn-in-flight nil) (put model :stopping nil))
-    "turn.failed" (do (put model :turn-in-flight nil) (put model :stopping nil))
+    "turn.failed" (do (when (and (model :turn-in-flight) (not (model :replaying))) (account-meter/refresh model))
+                    (put model :turn-in-flight nil) (put model :stopping nil))
     "turn.cancelled" (do (put model :turn-in-flight nil) (put model :stopping nil)))
   model)
 
@@ -466,6 +475,8 @@
     (do (put model :questions (or (p "questions") @[]))
       (unless (model :asked) (put model :asked @{}))
       (questions/show-questions model))
+    # The sign-in moved: the meter goes, or is read again.
+    "model_changed" (when-let [a (p "account")] (account-meter/land-account-change model a (p "text")))
     "organism.notice" (toast/toast model (string (p "text")) :key (p "key")
                                    :error-p (index-of (p "level") ["danger" "error"]))
     "session_resync_required" (let [lane (model :client)] (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
@@ -666,6 +677,7 @@
     :gateway-reattached
     (do (put model :disconnected nil)
       (set cmd ((switch-session model (model :session-id)) 1))
+      (account-meter/refresh model)
       (composer/show-status model "reconnected"))
     :status (composer/show-status model (m :text) :error-p (m :error-p))
     :slash-output (do (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))

@@ -26,6 +26,10 @@
 # release copies what is marked.  The mark is the editor's own, so the
 # Shift keys go on from it and typing replaces it; it washes as a drag's
 # does, and so does a mark the keys made.
+#
+# The footer's links answer a click: the model runs /models, the effort
+# /think, the sessions action /sessions and the nodecode.ai badge /account;
+# the badge lights under the pointer.
 
 (import ../term/message :as msg)
 (import ../term/screen)
@@ -102,6 +106,14 @@
       (try (os/spawn [opener target] :p {:out (file/open "/dev/null" :w) :err (file/open "/dev/null" :w)})
         ([_] nil)))
     nil))
+
+(defn footer-link-at
+  "The footer's link under frame cell X, Y (1-based), or nil: a
+  [:command NAME] runs /NAME, a string opens."
+  [model x y]
+  (when (and (model :footer-y) (= (dec y) (model :footer-y)))
+    (when-let [hit (find |(and (<= ($ 0) (dec x)) (< (dec x) ($ 1))) (or (model :footer-links) []))]
+      (hit 2))))
 
 # ------------------------------------------------------------- selection
 
@@ -214,6 +226,15 @@
         (let [t (toast/toast-at model x y)]
           (put model :toasts (array ;(filter |(not= $ t) (model :toasts))))
           [model nil false])
+        # The footer's model, effort, sessions and account badge run their
+        # commands.
+        (footer-link-at model x y)
+        (let [link (footer-link-at model x y)]
+          (if (and (indexed? link) (= :command (first link)))
+            (let [[_ cmd] (frame/run-slash model (string "/" (link 1)))]
+              (frame/render-state model)
+              [model cmd false])
+            [model (open-target link) true]))
         (rail-at? model x y)
         (do (put model :scrollbar-drag true) (scroll-to-rail model y) [model nil false])
         # A click on the home screen's mark plays its glint again.
@@ -275,7 +296,10 @@
             item (and (not rail) (item-at model y))
             target (and item (link-at model x y))
             clock (timestamps/note-message-timestamp-hover model mm)
-            moved (or clock (not= rail (model :rail-hover)) (not= item (model :hover-row)) (not= target (model :hover-target)))]
+            foot (footer-link-at model x y)
+            moved (or clock (not= rail (model :rail-hover)) (not= item (model :hover-row)) (not= target (model :hover-target))
+                      (not (deep= foot (model :footer-hover))))]
+        (put model :footer-hover foot)
         (put model :rail-hover rail)
         (put model :hover-row (and item (expand-key item) item))
         (put model :hover-target target)

@@ -1,0 +1,231 @@
+# usage-dialog.janet -- /usage and /account in the full-screen TUI: the
+# nodecode.ai account's slabs, and a tab per range of what every session
+# spent, each filled by its own read of the organism's usage.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/commands/accounts.lisp's /usage and /account and
+# src/tui/account-login.lisp's account-slab-rows.  /usage opens on the
+# range its word names (seven days alone), reads every range off the loop
+# from /api/gateway/usage, the one asked for first, and draws each as
+# upstream does: the account's slabs as the footer's meter last read them,
+# the headline and its sentences, the totals, the models, the costliest
+# sessions -- Enter opens one -- and the folders.  /account is the slabs
+# alone.  Both read the account again from nodecode.ai as they open
+# (?fresh=1), so a top-up bought while the shell was open shows.
+
+(import ../account)
+(import ../usage)
+(import ./theme)
+(import ./composer)
+(import ./dialog)
+(import ./paint)
+(import ./account-meter)
+(import ./transcript/layout :as lay)
+
+(def seg lay/seg)
+(def row dialog/picker-row)
+
+(def usage-tabs "The /usage dialog's tabs: each range and its label, in strip order."
+  [["today" "Today"] ["7d" "7 days"] ["30d" "30 days"] ["all" "All"]])
+
+(defn- field [o k] (let [v (when (dictionary? o) (get o k))] (if (or (= v :null) (= v false)) nil v)))
+(defn- object [v] (when (dictionary? v) v))
+
+# ------------------------------------------------------------ the slabs
+
+(defn account-slab-rows
+  "The nodecode.ai account as /account and /usage show it: its heading, then
+  the plan's slab and the credit's side by side, a row per line keyed by
+  KEY (a /usage tab; empty in /account), each a heading the arrows pass
+  over that paints its line of each.  An account with no plan draws the
+  credit's slab alone while no plan is offered: a slab saying `No plan,
+  subscribe' would sell what is not sold.  Nil when MODEL's meter has no
+  usage (this home is not signed in)."
+  [model key &opt now]
+  (when-let [usage (get (account-meter/meter model) :usage)]
+    (def all (account-meter/slabs usage now))
+    (def slabs (if (or (object (get usage "plan")) (account/mode-offered? "subscription") (account/house? usage))
+                 all
+                 (array/slice all 1)))
+    (def depth (+ 2 (max ;(map |(length ($ 1)) slabs))))
+    (def blank [nil nil])
+    (defn pad [lines] [blank ;lines ;(array/new-filled (- depth 1 (length lines)) blank)])
+    (defn text [[left right]] (string/trim (lay/segs-text [;(or left []) ;(or right [])])))
+    # Two slabs: the plan's three fifths of the room up to 60, the
+    # credit's the rest up to 44; one slab the plan's measure, so it reads
+    # the same width either way.
+    (defn widths [room]
+      (def first-width (min 60 (math/floor (/ (* 3 (max 0 (- room 7))) 5))))
+      (if (> (length slabs) 1)
+        [first-width (max 0 (min 44 (- room 7 first-width)))]
+        [first-width]))
+    (def padded (map |(pad ($ 1)) slabs))
+    @[(row :key key :label "nodecode.ai account" :mark "■" :mark-tone :accent :value [:account] :account true)
+      ;(seq [i :range [0 depth]]
+         (def lines (map |($ i) padded))
+         (def r (row :key key :heading true :value [:account] :account true
+                     :label (string/join (map text lines) "  ")))
+         (put r :paint
+              (fn [selected room]
+                [(array/concat
+                   @[]
+                   ;(seq [[j line] :pairs lines
+                          :let [ground ((slabs j) 0) width ((widths room) j)]]
+                      [(seg :text (if (zero? j) "    " "   ") :tone :muted)
+                       ;(account-meter/slab-line line width ground :mark dialog/dialog-row-overflow-mark)]))
+                 nil]))
+         r)
+      (row :key key :heading true :label "" :value [:account] :account true)]))
+
+# ------------------------------------------------------------ /usage
+
+(defn- pad-label [text]
+  (def t (paint/clip-text-to-width (or text "") 34))
+  (string t (lay/spaces (- 34 (theme/text-display-width t)))))
+
+(defn usage-dialog-rows
+  "RANGE's rows in the /usage dialog, each keyed by RANGE so its tab shows
+  them: the account's slabs, the sentence, the totals, the models, the
+  costliest sessions -- Enter opens one -- and the folders.  A nil USAGE is
+  a read still out; a refusal is said in one row."
+  [model range usage]
+  (defn r [words detail &named value mark tone]
+    (row :key range :label words :detail detail :value value :mark (or mark "") :mark-tone (or tone :muted)))
+  (defn table [title header items name-of detail &opt value]
+    (if (empty? items) []
+      [(r (pad-label title) header)
+       ;(seq [item :in items] (r (pad-label (string "  " (name-of item))) (detail item) :value (when value (value item))))]))
+  (def failure (cond (dialog/off-loop-failure usage) (dialog/off-loop-failure usage)
+                     (and (dictionary? usage) (usage :error)) (usage :error)))
+  (cond
+    (nil? usage) @[(put (r "Adding it up…" "") :pending true)]
+    failure @[(r "Could not read usage" (string failure) :mark "×" :tone :danger)]
+    (let [totals (field usage "totals")
+          cost (field totals "cost_usd")
+          models (or (field usage "models") [])
+          sessions (or (field usage "sessions") [])
+          folders (or (field usage "folders") [])
+          unpriced (field totals "unpriced")
+          since (usage/since-text usage)]
+      @[# The nodecode.ai account first, as the footer's meter last read it.
+        ;(or (account-slab-rows model range) [])
+        (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
+           :mark "■" :tone :accent)
+        ;(seq [s :in (usage/sentences usage)] (r s ""))
+        (r (pad-label "Spend")
+           (string (usage/usd-text cost) "  sum cost_usd"
+                   (if (and (number? unpriced) (pos? unpriced)) (string " · " (account/grouped unpriced) " unpriced") "")))
+        (r (pad-label "Model calls") (string (account/grouped (or (field totals "calls") 0)) "  provider requests"))
+        (r (pad-label "Sessions") (string (account/grouped (or (field totals "sessions") 0)) "  "
+                                          (usage/counted (or (field totals "turns") 0) "turn")))
+        (r (pad-label "From cache") (string (usage/share-text (field totals "cached_share")) "  cache hit"))
+        (r (pad-label "First word, typical")
+           (string (usage/ms-text (field usage "wait_p50_ms")) "  TTFT p50 · p90 " (usage/ms-text (field usage "wait_p90_ms"))))
+        (r (pad-label "Failed turns") (string (account/grouped (or (field totals "failed_turns") 0)) "  turn.failed"))
+        ;(table "Models" "calls · from cache · spend" (array/slice models 0 (min 8 (length models)))
+                |(string (field $ "model"))
+                |(string (account/grouped (or (field $ "calls") 0)) " · " (usage/share-text (field $ "cached_share"))
+                         " · " (usage/usd-text (field $ "cost_usd"))))
+        ;(table (if cost "Costliest sessions" "Busiest sessions") "enter opens one" sessions
+                |(let [title (field $ "title")] (if (and (string? title) (pos? (length title))) title (string (field $ "id"))))
+                |(string (usage/folder-tail (field $ "folder")) " · " (usage/ms-text (field $ "ms")) " · "
+                         (if (field $ "cost_usd") (usage/usd-text (field $ "cost_usd"))
+                           (usage/counted (or (field $ "calls") 0) "call")))
+                |[:session (field $ "id")])
+        ;(table "Folders" "sessions · time · spend" folders
+                |(usage/folder-tail (field $ "folder"))
+                |(string (account/grouped (or (field $ "sessions") 0)) " · " (usage/ms-text (field $ "ms"))
+                         " · " (usage/usd-text (field $ "cost_usd"))))])))
+
+(defn- replace-rows
+  "Swap DIALOG's rows for ROWS, the highlight kept on the row it was on."
+  [dialog rows]
+  (def value (dialog/picker-highlighted-value dialog))
+  (put dialog :rows (array ;rows))
+  (dialog/forget-visible-memo dialog)
+  (dialog/picker-reseat-selection dialog value))
+
+(defn- dialog-read
+  "GET PATH for DIALOG off the loop: CONTINUATION takes (model value)
+  while DIALOG is still the one open; one closed or replaced meanwhile
+  takes nothing."
+  [model dialog path continuation]
+  (when account-meter/api-call
+    (account-meter/api-call model "GET" path nil
+                            (fn [model value]
+                              (when (= dialog (dialog/current model)) (continuation model value))))))
+
+(defn- dialog-account-read
+  "Read the account again from nodecode.ai for DIALOG: it lands in the
+  meter and DIALOG's rows become (REDRAW rows).  The footer reads it at
+  connect and after a turn only, so a top-up bought while the shell was
+  open would read `none' until the next prompt."
+  [model dialog redraw]
+  (dialog-read model dialog "/api/gateway/account?fresh=1"
+               (fn [model value]
+                 (when (account-meter/note-answer model value)
+                   (replace-rows dialog (redraw (dialog :rows)))))))
+
+(defn- usage-account-rows
+  "ROWS, the /usage dialog's, with each tab's account rows drawn again from
+  the meter -- a tab whose read landed before the meter takes them now; a
+  tab whose read is still out has none and takes them when it lands."
+  [model rows]
+  (array/concat
+    @[]
+    ;(seq [[id] :in usage-tabs
+           :let [own (filter |(= id ($ :key)) rows)]]
+       (if (or (find |($ :account) own) (and (not (empty? own)) (not (find |($ :pending) own))))
+         [;(or (account-slab-rows model id) []) ;(filter |(not ($ :account)) own)]
+         own))))
+
+(defn usage-dialog-pick
+  "Enter on a /usage row: a session's row opens that session."
+  [model value]
+  (when (and (indexed? value) (= :session (first value)) (string? (get value 1)))
+    (dialog/set-dialog model nil)
+    (when account-meter/switch-to (account-meter/switch-to model (value 1))))
+  nil)
+
+(defn open-usage
+  "/usage: the dialog on the range ARGS names, its reads off the loop; the
+  refusal's words for a range by no name."
+  [model &opt args]
+  (def range (usage/range-word args))
+  (if (nil? range)
+    (do (composer/show-status model "usage: no range by that name; /usage alone offers today, 7 days, 30 days and all"
+                              :error-p true)
+      nil)
+    (let [d (dialog/open-picker-dialog
+              model "Usage"
+              (mapcat |(usage-dialog-rows model ($ 0) nil) usage-tabs)
+              usage-dialog-pick
+              :kind :usage :context "every session"
+              :empty-label "Nothing ran in this range"
+              :hint "tab range  enter open session  esc close  ↑↓ navigate")]
+      (dialog/register-picker-tabs d (seq [[id word] :in usage-tabs] {:label word :value id})
+                                   (find-index |(= range ($ 0)) usage-tabs))
+      (dialog/picker-seat-top d)
+      (each id [range ;(filter |(not= $ range) (map first usage-tabs))]
+        (dialog-read model d (string "/api/gateway/usage?range=" id)
+                     (fn [model value]
+                       (replace-rows d [;(filter |(not= id ($ :key)) (d :rows))
+                                        ;(usage-dialog-rows model id value)]))))
+      (dialog-account-read model d |(usage-account-rows model $))
+      d)))
+
+# ------------------------------------------------------------ /account
+
+(defn open-account
+  "/account: the plan's slab and the API credit's as the footer's meter
+  last read them, then read again from nodecode.ai.  No ranges and none of
+  /usage's breakdown."
+  [model]
+  (def d (dialog/open-picker-dialog
+           model "Usage" (or (account-slab-rows model "") @[]) (fn [model _] nil)
+           :kind :account
+           :empty-label "Not signed in to nodecode.ai: /login signs in"
+           :hint "esc close"))
+  (dialog-account-read model d (fn [_] (or (account-slab-rows model "") @[])))
+  d)

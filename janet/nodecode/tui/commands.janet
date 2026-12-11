@@ -20,8 +20,7 @@
 # in the Answer picker.
 #
 # Narrowed, said here: /sessions folds forks under their sessions, as
-# upstream does, but has no tab of this folder against all; /usage and /account show the organism's text
-# reports in a tabbed list instead of upstream's slabs; /status composes
+# upstream does, but has no tab of this folder against all; /status composes
 # what the Janet organism reports (version, cells, tasks, the target,
 # today's usage) without upstream's attention ranking.
 
@@ -49,6 +48,8 @@
 (import ./setup)
 (import ./channel-setup)
 (import ./account-login)
+(import ./account-meter)
+(import ./usage-dialog)
 (import ./cells-sheet)
 (import ./cell-panels)
 (import ./settings-sheet)
@@ -415,27 +416,13 @@
 
 (defn- text-rows [text] (seq [l :in (string/split "\n" (string/trimr (or text "")))] (row :label l)))
 
-(defn open-text-tabs-dialog
-  "A tabbed list over the organism's text reports: TABS [label op args]
-  each, read off the loop when the dialog opens."
-  [model title tabs]
-  (def d (dialog/open-picker-dialog model title @[] nil :searchable true :search-placeholder "Type to search…"
-                                    :empty-label "Reading…" :hint "esc close  tab next  ↑↓ navigate  type search"))
-  (dialog/register-picker-tabs d (seq [[i [tab-name]] :pairs tabs] {:label tab-name :value i}))
-  (eachp [i [_ op args]] tabs
-    (admin-call model op args
-                (fn [model text error-p]
-                  (array/concat (d :rows) (seq [r :in (text-rows text)] (merge r {:key i :tone (when error-p :danger)})))
-                  (put d :empty-label "Nothing to show")
-                  (dialog/forget-visible-memo d))))
+(defn open-usage-dialog "What every session spent: today, 7 days, 30 days, all." [model &opt args]
+  (usage-dialog/open-usage model args)
   nil)
 
-(defn open-usage-dialog "What every session spent: today, 7 days, 30 days, all." [model]
-  (open-text-tabs-dialog model "Usage" [["Today" "usage" ["today"]] ["7 days" "usage" ["7d"]]
-                                        ["30 days" "usage" ["30d"]] ["All" "usage" ["all"]]]))
-
-(defn open-account-dialog "The nodecode.ai account's meter, read again." [model]
-  (open-text-tabs-dialog model "Account" [["Account" "account" []]]))
+(defn open-account-dialog "The nodecode.ai account's slabs, read again." [model]
+  (usage-dialog/open-account model)
+  nil)
 
 (defn open-status-dialog
   "The serving organism right now: version, uptime, the target, cells that
@@ -668,7 +655,7 @@
                        [model nil])
                 "privacy" (bare "privacy" open-privacy-dialog)
                 "status" (bare "status" open-status-dialog)
-                "usage" (fn [model args] (if (empty? args) (open-usage-dialog model) (fallback model (string "/usage " args))) [model nil])
+                "usage" (fn [model args] (open-usage-dialog model args) [model nil])
                 "account" (bare "account" open-account-dialog)
                 "snapshots" (fn [model args] (if (empty? args) (do (open-snapshots-dialog model) [model nil])
                                                 (fallback model (string "/snapshots " args))))
@@ -696,6 +683,9 @@
   (set setup/admin-call admin-call)
   (set account-login/api-call api-call)
   (set account-login/admin-call admin-call)
+  (set account-meter/api-call api-call)
+  (set account-meter/lane-call lane-call)
+  (set account-meter/switch-to switch-to)
   (set cells-sheet/api-call api-call)
   (set cells-sheet/admin-call admin-call)
   (set cell-panels/api-call api-call)

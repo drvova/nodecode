@@ -27,6 +27,7 @@
 (import ../organism)
 (import ../generations)
 (import ../cells)
+(import ./account-meter)
 
 (def seg lay/seg)
 
@@ -64,7 +65,15 @@
   (def painted (if fits [;left (seg :text (lay/spaces gap)) ;right] left))
   (def row (lay/pad-frame-row (string (lay/blank-frame-row 3 bg) (string/join (map |(lay/seg-render $ bg) painted) ""))
                               (+ 3 lw (if fits (+ gap rw) 0)) width bg))
-  [row (string "   " (lay/segs-text painted))])
+  # Where each linked run stands: [FROM TO LINK], 0-based columns, TO past
+  # its last cell -- the pointer's click targets (tui/mouse).
+  (def links @[])
+  (var col 3)
+  (each s painted
+    (def w (theme/text-display-width (s :text)))
+    (when (and (s :link) (pos? w)) (array/push links [col (+ col w) (s :link)]))
+    (+= col w))
+  [row (string "   " (lay/segs-text painted)) links])
 
 (defn format-occupancy-percent "Occupancy as a tenth-precision percent, half-up." [used window]
   (if (or (nil? window) (zero? window)) "100.0%"
@@ -179,10 +188,17 @@
                (seg :text " · " :tone :muted)
                (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])]))
   (def profile (paths/profile-name))
-  (def candidates
+  (def places
     [[(seg :text (string profile " · " (workspace-footer-label) " · gateway") :tone :muted)]
      [(seg :text (string (workspace-footer-label) " · gateway") :tone :muted)]
      [(seg :text (workspace-footer-label) :tone :muted)]])
+  # The nodecode.ai meter (tui/account-meter) leads while it fits: it is
+  # shed after the profile and the gateway, before the folder.
+  (def meter (account-meter/meter-segs model provider))
+  (def candidates
+    (if meter
+      [;(map |[;meter (seg :text " · " :tone :muted) ;$] places) (last places)]
+      places))
   (def lw (lay/segs-display-width left))
   (def right (find |(<= (+ 3 lw 2 (lay/segs-display-width $) (- width 2 (m/transcript-text-width width))) width) candidates))
   (bilateral-frame-row left right width bg))
