@@ -42,6 +42,9 @@
 /effort LEVEL              off minimal low medium high xhigh max
 /state                     the session as the organism sees it
 /cancel                    stop the running turn
+/undo                      rewind the last turn, its file changes too
+/redo                      return to the branch the last rewind left
+/tree [N [MOVE]]           the session tree; row N: continue, rewind or files
 /cells                     every cell and its state
 /add NAME|PATH|URL         install a cell, live
 /remove NAME               remove a cell
@@ -49,6 +52,32 @@
 /rollback N                restore generation N, live
 /quit                      leave (Ctrl+D too)
 Any other /name runs a cell's command. A line typed while a turn runs steers it.``)
+
+(defn tree-lane-prefix
+  "The tree glyphs in front of a /tree row: a cell per lane, `│ ` down an
+  open lane, blank down a closed one, and `├ ` or `╰ ` where a line forks."
+  [fork lanes]
+  (string/join
+    (seq [[i open] :pairs lanes]
+      (def more (< (inc i) (length lanes)))
+      (cond more (if open "│ " "  ")
+            (and fork open) "├ "
+            fork "╰ "
+            open "│ "
+            "  "))))
+
+(defn tree-row-text
+  "One /tree listing row as a line: glyphs, then the prompt or the call."
+  [n row]
+  (def user (= "user_message" (row "kind")))
+  (string (string/format "%3d " n)
+          (tree-lane-prefix (row "fork") (or (row "lanes") []))
+          (if user
+            (string (if (row "is_head") "● " (if (row "on_head_chain") "○ " "◇ "))
+                    (if-let [num (row "turn_number")] (string num ". ") (string "(" (or (row "origin") "") ") "))
+                    (row "prompt")
+                    (if (row "checkpoint_id") "" " [no files]"))
+            (string "    ⟡ " (or (row "tool_command") (row "tool_name"))))))
 
 (defn main
   "Run the shell on STORE-PATH. SESSION resumes one; PROMPT is the first line."
@@ -82,6 +111,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (var in-text false)
   (var thinking-shown false)
   (var pending-result nil) # command id whose answer we print
+  (var tree-rows @[])      # the last /tree listing, for /tree N
   (defn render-event [frame]
     (def ev (frame "event"))
     (def p (ev "payload"))
@@ -128,6 +158,14 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       (let [r (p "result")]
         (cond
           (= "rejected" (r "status")) (out (red (string (r "command") ": " (r "message"))) "\n")
+          (= "navigate_checkpoint" (r "command"))
+          (let [resp (or (r "response") {})]
+            (out (dim (string "head moved to " (if (empty? (resp "turn_id")) "the start" (resp "turn_id"))
+                              " · files " (resp "workspace")
+                              (if (pos? (or (resp "conflicts") 0)) (string ", " (resp "conflicts") " left alone (changed since)") "")
+                              (if-let [d (resp "degradation_reason")] (string " (" d ")") "")
+                              "\n")))
+            (when-let [p (resp "undone_prompt")] (out (dim "the prompt was: ") p "\n")))
           (= (r "command_id") pending-result)
           (do (set pending-result nil)
             (out (cond (get-in r ["response" "value"]) (get-in r ["response" "value"])
@@ -159,6 +197,32 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       "effort" (if (empty? args) (out "effort needs a level\n")
                  (do (config/set-in! ["effort"] (args 0)) (out (dim (string "effort: " (args 0) "\n")))))
       "state" (set pending-result (send {"type" "get_state"}))
+      "undo" (send {"type" "navigate_checkpoint" "direction" "undo"})
+      "redo" (send {"type" "navigate_checkpoint" "direction" "redo"})
+      "tree"
+      (if (empty? args)
+        (let [[status body] (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints"))]
+          (if (not= 200 status)
+            (out (red (string "tree: " (get-in body ["error" "message"] status))) "\n")
+            (do (set tree-rows (body "checkpoints"))
+              (if (empty? tree-rows) (out "no checkpoints yet\n")
+                (eachp [i row] tree-rows (out (tree-row-text (inc i) row) "\n"))))))
+        (let [n (scan-number (args 0))
+              row (and n (get tree-rows (dec n)))
+              move (get args 1)]
+          (cond
+            (nil? row) (out "no such row; /tree lists them\n")
+            (not= "user_message" (row "kind"))
+            (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "turn"})
+            (= move "continue")
+            (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "turn" "restore_files" false})
+            (= move "rewind")
+            (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "user_message" "restore_files" false})
+            (and (= move "files") (row "checkpoint_id"))
+            (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "user_message"})
+            (out (string "row " n ": " (if (row "is_head") "" "continue (from this turn), ")
+                         "rewind (to before its message)"
+                         (if (row "checkpoint_id") ", files (rewind with the code changes)" "") "\n")))))
       "cancel" (if running (send {"type" "cancel_turn" "turn_id" running}) (out "no turn is running\n"))
       "cells" (let [r (client/command conn {"type" "organism_report"} render)] (out (get-in r ["response" "cells"]) "\n"))
       "add" (set pending-result (send {"type" "admin" "op" "install" "args" args}))

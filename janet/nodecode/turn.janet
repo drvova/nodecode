@@ -24,6 +24,7 @@
 (import ./organism)
 (import ./sandbox)
 (import ./client)
+(import ./checkpoint)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -68,12 +69,12 @@
 
 (defn new-session
   "Make a session. Returns its id."
-  [&named cwd parent kind fork-cursor target owner]
+  [&named cwd parent kind fork-cursor anchor-turn-id target owner]
   (def sid (util/random-id "s-" 8))
   (def t (or target {}))
   (store/append (organism/store) sid "session.created"
                 @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell") "owner" owner
-                  "fork_cursor" fork-cursor
+                  "fork_cursor" fork-cursor "anchor-turn-id" anchor-turn-id
                   "provider" (t "provider") "model" (t "model") "effort" (t "effort")})
   sid)
 
@@ -201,21 +202,29 @@
   (def st (organism/store))
   (def s (session sid))
   (def t (session-target sid (turn :target)))
-  (def first-turn (empty? (context/turn-order (store/session-events st sid))))
+  # The head that admits this turn is its parent (the turn tree); a turn on
+  # the root is a first turn, and the instruction files ride ahead of it.
+  (def parent (checkpoint/head-turn-id st sid))
+  (def first-turn (nil? parent))
   (def pre (if (and first-turn (not (guest? s))) (context/preamble (s "cwd")) ""))
   (def content (if (util/blank? pre) (turn :content)
                  @[@{"type" "text" "text" pre} ;(turn :content)]))
   (def input (text-of (turn :content)))
   (append sid "turn.input_committed" (committed turn input content "started") tid (turn :command-id))
-  (append sid "turn.started" @{"input" input "kind" (or (turn :kind) "prompt")
-                               "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
-          tid (turn :command-id))
+  (store/append st sid "turn.started"
+                @{"input" input "kind" (or (turn :kind) "prompt") "parent-turn-id" parent
+                  "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
+                :turn-id tid :command-id (turn :command-id) :schema-version 2)
   (when (and first-turn (not (s "title")))
     (def title (util/first-line input))
     (unless (util/blank? title)
       (def short (string/slice title 0 (min 80 (length title))))
       (append sid "session.titled" @{"title" short})
       (organism/publish @{"type" "session_titled" "session_id" sid "title" short} nil)))
+  # The user_message checkpoint: the workspace as the prompt found it.
+  (unless (checkpoint/turn-boundary-captured? st sid tid "user_message")
+    (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "user_message"
+                                 :anchor-position (store/session-cursor st sid)))
   (when (t "unconfigured")
     (error (string "no model is configured: set \"provider\" and \"model\" in " (config/get-in ["_path"] "config.jsonc")
                    ", or name them on the command")))
@@ -273,6 +282,9 @@
         (each c calls
           (append sid "turn.tool_call_started"
                   @{"call-id" (c "id") "tool-name" (c "name") "arguments" (json/encode (or (c "input") @{})) "input" (c "input")} tid))
+        # One workspace bracket around the round's calls: a walk before, one
+        # after; the post-tree is each call's tool_result checkpoint.
+        (def bracket (checkpoint/open-bracket st sid (string/join (map |($ "id") calls) " ")))
         (def results
           (tasks/gather-bounded parallel
             (map (fn [c] (fn []
@@ -280,14 +292,23 @@
                            (def [text err] (run-tool sid turn c (turn :evals)))
                            [text err (- (util/now-ms) t0)]))
                  calls)))
+        (each r results
+          (when (and (dictionary? r) (= (r :error) registry/cancel-signal)) (error registry/cancel-signal)))
+        (def [post-tree diff] (if bracket (checkpoint/close-bracket ;bracket) [nil nil]))
         (eachp [i c] calls
           (def r (results i))
           (def [text err ms] (if (and (dictionary? r) (r :error))
-                               (if (= (r :error) registry/cancel-signal) (error registry/cancel-signal)
-                                 [(string "ERROR: " (r :error)) true 0])
+                               [(string "ERROR: " (r :error)) true 0]
                                r))
-          (append sid "turn.tool_result" @{"call-id" (c "id") "tool-name" (c "name") "result" text
-                                           "duration-ms" ms "failed" (truthy? err)} tid))
+          (def payload @{"call-id" (c "id") "tool-name" (c "name") "result" text
+                         "duration-ms" ms "failed" (truthy? err)})
+          # A changed tree rides the round's last result as its workspace_diff.
+          (when (and diff (= i (dec (length calls)))) (put payload "metadata" @{"workspace_diff" diff}))
+          (def ev (append sid "turn.tool_result" payload tid))
+          (when (and bracket (not (util/blank? (c "id"))))
+            (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "tool_result"
+                                         :tool-call-id (c "id") :pre-tree-sha (bracket 1) :tree-sha post-tree
+                                         :store (bracket 0) :anchor-position (ev "seq"))))
         (when (>= rounds max-rounds)
           (let [note (string "[the turn reached " max-rounds " rounds; answer now without calling a tool]")]
             (append sid "turn.input_committed"
@@ -300,20 +321,37 @@
 
 (var- pump nil)
 
+(defn- retract-if-asked
+  "A cancel that asked for retraction takes the turn off the chain when it
+  produced nothing, no input waits behind it, and it is still the head: the
+  head moves back to its parent (reason retract)."
+  [sid turn]
+  (def st (organism/store))
+  (def tid (turn :id))
+  (when (and (turn :retract)
+             (empty? (get (rt sid) :queue))
+             (= tid (checkpoint/head-turn-id st sid))
+             (not (find |(and (= tid ($ "turn_id")) (= "turn.assistant_message_completed" ($ "type")))
+                        (store/session-events st sid))))
+    (def parent ((checkpoint/composed-parents st sid) tid))
+    (checkpoint/move-head st sid parent :reason checkpoint/head-move-reason-retract :boundary-kind "user_message")
+    (checkpoint/broadcast-head-moved sid parent tid "user_message" checkpoint/head-move-reason-retract)))
+
 (defn- finish-turn [sid turn status err]
   (def r (rt sid))
   (put r :turn nil)
   (put r :task nil)
   (case status
     :failed (append sid "turn.failed" @{"error" (string (if (dictionary? err) (or (err :provider-error) err) err))} (turn :id))
-    :cancelled (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract))} (turn :id))
+    :cancelled (do (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract))} (turn :id))
+                 (try (retract-if-asked sid turn) ([e] (eprint "retract: " e))))
     nil)
   (pump sid))
 
 (set pump
   (fn [sid]
     (def r (rt sid))
-    (when (and (nil? (r :turn)) (not (empty? (r :queue))))
+    (when (and (nil? (r :turn)) (not (r :navigating)) (not (empty? (r :queue))))
       (def turn (first (r :queue)))
       (array/remove (r :queue) 0)
       (put r :turn turn)
@@ -341,7 +379,7 @@
   [sid content &named command-id kind target no-keep]
   (def r (rt sid))
   (def turn (make-turn sid content :command-id command-id :kind kind :target target :no-keep no-keep))
-  (def busy (truthy? (r :turn)))
+  (def busy (truthy? (or (r :turn) (r :navigating))))
   (array/push (r :queue) turn)
   (pump sid)
   {:status (if busy "queued" "accepted") :turn_id (turn :id) :queue_depth (length (r :queue)) :turn turn})
@@ -385,6 +423,29 @@
     {:status "rejected" :code "no_prompt" :message (string "no queued prompt " prompt-id)}))
 
 (defn running-turn [sid] (get (rt sid) :turn))
+
+(defn navigate
+  "navigate_checkpoint on SID: REQ carries target_turn_id, boundary,
+  checkpoint_id, restore_files and direction (undo/redo). Refused while a
+  turn runs; holds the session's latch -- prompts queue -- while the head
+  moves and the workspace is restored, then starts what queued.
+  Returns {:status :code :message :response}."
+  [sid req]
+  (def st (organism/store))
+  (def r (rt sid))
+  (def plan (checkpoint/plan-navigation st sid req))
+  (cond
+    (plan :reject) {:status "rejected" :code ((plan :reject) 0) :message ((plan :reject) 1)}
+    (r :turn) {:status "rejected" :code "turn_active" :message "a turn is in flight; cancel or await it first"}
+    (r :navigating) {:status "rejected" :code "turn_active" :message "session worker latch is busy"}
+    (do
+      (put r :navigating true)
+      (def [ok v] (try [true (checkpoint/execute-navigation st sid plan)] ([e] [false e])))
+      (put r :navigating nil)
+      (pump sid)
+      (if ok
+        {:status "accepted" :code "ok" :message "session head moved" :response (v :response)}
+        {:status "rejected" :code "invalid_request" :message (string v)}))))
 
 (defn await-turn
   "Wait for TURN-ID on SID to end. Returns its final event."
@@ -439,9 +500,10 @@
   (def secs (or (config/get-in ["fork" "seconds"]) 900))
   (def parent (session sid))
   (def cursor (store/cursor (organism/store)))
+  (def anchor (checkpoint/head-turn-id (organism/store) sid))
   (def children
     (seq [text :in task-texts]
-      (def child (new-session :cwd (parent "cwd") :parent sid :kind "fork" :fork-cursor cursor
+      (def child (new-session :cwd (parent "cwd") :parent sid :kind "fork" :fork-cursor cursor :anchor-turn-id anchor
                               :target {"provider" (parent "provider") "model" (parent "model") "effort" (parent "effort")}))
       (def r (submit child (content-of (string "[You are a fork of session " sid ". Work this one task and answer.]\n" text)) :kind "fork"))
       [child (r :turn_id)]))

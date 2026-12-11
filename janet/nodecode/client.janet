@@ -98,3 +98,20 @@
       (set result (get-in f ["payload" "result"]))
       (when on-frame (on-frame f))))
   result)
+
+(defn http-get
+  "GET PATH from the gateway on PORT with the operator's Bearer token.
+  Returns [status decoded-json-body]."
+  [port path &named token]
+  (def token (or token (util/trim (or (util/slurp-or (paths/token-path)) ""))))
+  (def stream (util/connect "127.0.0.1" port))
+  (defer (try (net/close stream) ([_] nil))
+    (net/write stream (string "GET " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " token
+                              "\r\nConnection: close\r\n\r\n"))
+    (net/flush stream)
+    (def buf @"")
+    (while (net/read stream 65536 buf))
+    (def text (string buf))
+    (def split (or (string/find "\r\n\r\n" text) (length text)))
+    (def status (scan-number (get (string/split " " (string/slice text 0 (or (string/find "\r\n" text) split))) 1 "0")))
+    [status (try (json/decode (string/slice text (min (length text) (+ 4 split)))) ([_] nil))]))

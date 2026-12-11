@@ -1,0 +1,420 @@
+# test-checkpoint.janet -- turn checkpoints: the turn tree and its head,
+# workspace captures at each boundary, undo/redo/rewind restoring files and
+# the conversation, foreign-write conflicts, retraction, forks composed by
+# anchor, the tree listing and its HTTP routes, navigate_checkpoint over the
+# gateway, and all of it across a restart of the organism.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/store)
+(import /nodecode/organism)
+(import /nodecode/turn)
+(import /nodecode/config)
+(import /nodecode/context)
+(import /nodecode/checkpoint)
+(import /nodecode/snapshot)
+(import /nodecode/gateway)
+(import /nodecode/client)
+(import /test/mock)
+
+(def home (scratch-home "checkpoint"))
+(def m (mock/start))
+(mock-config home (m :url) "anthropic")
+(config/invalidate)
+(def store-path (util/path-join home "history.jsonl"))
+(put organism/state :store (store/open store-path))
+(defn st [] (organism/store))
+
+(var ws-count 0)
+(defn workspace []
+  (def d (util/path-join home (string "ws" (++ ws-count))))
+  (util/mkdirp d)
+  d)
+
+(defn events-of [sid type]
+  (filter |(= type ($ "type")) (store/session-events (st) sid)))
+
+(defn captures-of [sid] (map |($ "payload") (events-of sid "session.workspace_captured")))
+
+(defn writes
+  "A scripted round: one eval writing each [path text] pair, then an answer."
+  [answer & pairs]
+  (def form (string/join (map (fn [[p t]] (string/format "(write-file %j %j)" p t)) pairs) " "))
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" form}}]})
+  (array/push (m :script) {:text answer}))
+
+(defn ask [sid text]
+  (def r (turn/submit sid (turn/content-of text)))
+  (def end (turn/await-turn sid (r :turn_id) 20))
+  (check (= "turn.completed" (get end "type")) (string text " completes"))
+  (r :turn_id))
+
+(defn file [ws name] (util/slurp-or (util/path-join ws name)))
+
+(defn user-texts
+  "The user prompts the model would see for SID, in order."
+  [sid]
+  (seq [msg :in (context/messages (st) sid) :when (= "user" (msg "role"))
+        b :in (msg "content") :when (= "text" (b "type"))
+        :unless (string/has-prefix? (b "text") "<harness")]
+    (b "text")))
+
+# ------------------------------------------------------------- boundaries
+
+(var sid nil)
+(var ws nil)
+(var t1 nil)
+(var t2 nil)
+
+(deftest "a turn records checkpoints at its prompt and at each tool result"
+  (set ws (workspace))
+  (set sid (turn/new-session :cwd ws))
+  (spit (util/path-join ws "keep.txt") "kept")
+  (writes "wrote a" ["a.txt" "one"])
+  (set t1 (ask sid "write a"))
+  (def started (first (events-of sid "turn.started")))
+  (check (= 2 (started "schema_version")) "turn.started is schema version 2")
+  (check (nil? (get-in started ["payload" "parent-turn-id"])) "the first turn has no parent")
+  (def caps (captures-of sid))
+  (check (= 2 (length caps)) "a user_message and a tool_result capture")
+  (def [u r] caps)
+  (check (= "user_message" (u "boundary-kind")))
+  (check (= t1 (u "turn-id")) "the capture names its turn in the payload")
+  (check (string/has-prefix? "checkpoint-" (u "checkpoint-id")))
+  (check (snapshot/tree-sha? (u "tree-sha")) "the prompt's tree is captured")
+  (check (= "tool_result" (r "boundary-kind")))
+  (check (string? (r "tool-call-id")))
+  (check (= (u "tree-sha") (r "pre-tree-sha")) "the bracket opened on the prompt's tree")
+  (check (not= (r "pre-tree-sha") (r "tree-sha")) "and closed on the written one")
+  (check (nil? ((first (events-of sid "session.workspace_captured")) "turn_id")) "the envelope carries no turn")
+  (def result (first (events-of sid "turn.tool_result")))
+  (def diff (get-in result ["payload" "metadata" "workspace_diff" "files"]))
+  (check (= "a.txt" (get-in diff [0 "path"])) "the tool result carries the workspace diff")
+  (check (= 1 (get-in diff [0 "added"])))
+  (check (string/find "+one" (get-in diff [0 "patch"])) "with its patch")
+  (check (util/dir? (util/path-join home "snapshots")) "the shadow store lives in the home")
+  (check (not (util/exists? (util/path-join ws ".git"))) "the workspace gets no repository"))
+
+(deftest "a call that changed nothing writes no tool_result capture"
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(+ 1 2)"}}]})
+  (array/push (m :script) {:text "three"})
+  (def before (length (captures-of sid)))
+  (def t (ask sid "add"))
+  (def mine (filter |(= t ($ "turn-id")) (captures-of sid)))
+  (check (= 1 (length mine)) "only the prompt's capture")
+  (check (= "user_message" (get-in mine [0 "boundary-kind"])))
+  (check (= (+ 1 before) (length (captures-of sid))))
+  # Take it back so the rest of the file reads two turns.
+  (def r (turn/navigate sid @{"direction" "undo"}))
+  (check (= "accepted" (r :status)) "undo of a read-only turn"))
+
+(deftest "turns chain by parent and the listing numbers them"
+  (writes "wrote b" ["a.txt" "two"] ["b.txt" "bee"])
+  (set t2 (ask sid "change a, add b"))
+  (def started (last (events-of sid "turn.started")))
+  (check (= t1 (get-in started ["payload" "parent-turn-id"])) "the second turn's parent is the first")
+  (check (= t2 (checkpoint/head-turn-id (st) sid)))
+  (def rows (filter |(get-in $ [:on-head-chain]) (checkpoint/session-checkpoints (st) sid)))
+  (def users (filter |(= "user_message" ($ :kind)) rows))
+  (check (deep= @[1 2] (map |($ :turn-number) users)) "asks on the chain are numbered")
+  (check ((last users) :is-head))
+  (check (= "completed" ((last users) :ending)))
+  (check (= 0 ((last users) :steers)))
+  (def tools (filter |(= "tool_result" ($ :kind)) rows))
+  (check (= 2 (length tools)))
+  (check (string/find "write-file" ((last tools) :tool-command)) "a tool row reads its command")
+  (check (all |($ :checkpoint-id) tools) "each row names its checkpoint"))
+
+# ------------------------------------------------------------ undo / redo
+
+(deftest "undo rewinds the conversation and restores the files"
+  (def r (turn/navigate sid @{"direction" "undo"}))
+  (check (= "accepted" (r :status)))
+  (check (= t1 ((r :response) "turn_id")) "the head is back on the first turn")
+  (check (= "restored" ((r :response) "workspace")))
+  (check (= 0 ((r :response) "conflicts")))
+  (check (= "change a, add b" ((r :response) "undone_prompt")) "the undone prompt comes back")
+  (check (= "one" (file ws "a.txt")) "a.txt is as the first turn left it")
+  (check (nil? (file ws "b.txt")) "b.txt, which the undone turn made, is gone")
+  (check (= "kept" (file ws "keep.txt")) "untouched files stay")
+  (check (= t1 (checkpoint/head-turn-id (st) sid)))
+  (def moved (last (events-of sid "session.head_moved")))
+  (check (= "rewind" (get-in moved ["payload" "reason"])))
+  (check (= "user_message" (get-in moved ["payload" "boundary-kind"])))
+  (check (= t2 (get-in moved ["payload" "previous-turn-id"])))
+  (check (= t1 (get-in moved ["payload" "target-turn-id"])))
+  (check (= "preimage" ((last (captures-of sid)) "boundary-kind")) "the abandoned state is captured on its head")
+  (check (deep= @["write a"] (user-texts sid)) "the model no longer sees the undone turn"))
+
+(deftest "redo returns to the abandoned branch, files and all"
+  (check (= t2 (checkpoint/redo-origin (st) sid)) "the redo cursor names the abandoned head")
+  (def r (turn/navigate sid @{"direction" "redo"}))
+  (check (= "accepted" (r :status)))
+  (check (= t2 ((r :response) "turn_id")))
+  (check (= "two" (file ws "a.txt")))
+  (check (= "bee" (file ws "b.txt")))
+  (check (deep= @["write a" "change a, add b"] (user-texts sid)))
+  (check (= "redo" (get-in (last (events-of sid "session.head_moved")) ["payload" "reason"])))
+  (check (nil? (checkpoint/redo-origin (st) sid)) "nothing more to redo")
+  (def again (turn/navigate sid @{"direction" "redo"}))
+  (check (= ["rejected" "noop" "nothing to redo"] [(again :status) (again :code) (again :message)])))
+
+(deftest "a navigation refuses bad requests"
+  (check (= "unknown_turn" ((turn/navigate sid @{"target_turn_id" "t-nope"}) :code)))
+  (check (= "invalid_request" ((turn/navigate sid @{"target_turn_id" t1 "boundary" "x"}) :code)))
+  (check (= "invalid_request" ((turn/navigate sid @{"direction" "sideways"}) :code)))
+  (check (= "noop" ((turn/navigate sid @{"target_turn_id" t2}) :code)) "the head is already there"))
+
+(deftest "a rewind refuses to clobber a file someone else wrote"
+  (spit (util/path-join ws "b.txt") "edited by hand")
+  (def r (turn/navigate sid @{"target_turn_id" t2 "boundary" "user_message"}))
+  (check (= "accepted" (r :status)))
+  (check (= 1 ((r :response) "conflicts")) "one conflict reported")
+  (check (= "edited by hand" (file ws "b.txt")) "the foreign write stays")
+  (check (= "one" (file ws "a.txt")) "the session's own write is restored")
+  # Back to the second turn; the hand edit is still nobody's to undo.
+  (turn/navigate sid @{"direction" "redo"})
+  (check (= t2 (checkpoint/head-turn-id (st) sid)))
+  (check (= "two" (file ws "a.txt")))
+  (spit (util/path-join ws "b.txt") "bee"))
+
+(deftest "a conversation-only rewind leaves the files"
+  (def r (turn/navigate sid @{"target_turn_id" t2 "boundary" "user_message" "restore_files" false}))
+  (check (= "accepted" (r :status)))
+  (check (= "skipped" ((r :response) "workspace")))
+  (check (= "two" (file ws "a.txt")) "files untouched")
+  (check (= "bee" (file ws "b.txt")))
+  (check (= t1 (checkpoint/head-turn-id (st) sid)))
+  (turn/navigate sid @{"target_turn_id" t2 "boundary" "turn" "restore_files" false}))
+
+(deftest "a prompt after a rewind starts a branch"
+  (turn/navigate sid @{"direction" "undo"})
+  (check (= "one" (file ws "a.txt")))
+  (writes "wrote c" ["c.txt" "sea"])
+  (def t3 (ask sid "add c instead"))
+  (check (= t1 (get-in (last (events-of sid "turn.started")) ["payload" "parent-turn-id"])) "the branch hangs off the first turn")
+  (check (deep= @["write a" "add c instead"] (user-texts sid)))
+  (def all-rows (checkpoint/session-checkpoints (st) sid))
+  (def off (find |(and (= t2 ($ :turn-id)) (= "user_message" ($ :kind))) all-rows))
+  (check (not (off :on-head-chain)) "the abandoned branch is listed, off the chain")
+  (def ordered (filter |(= "user_message" ($ :kind)) (checkpoint/tree-order all-rows)))
+  (def t2-row (find |(= t2 ($ :turn-id)) ordered))
+  (def t3-row (find |(= t3 ($ :turn-id)) ordered))
+  # The first turn's children: the undone "add" (oldest, the trunk), t2, t3.
+  (check (and (= 1 (t2-row :depth)) (t2-row :fork)) "a later child is a line of its own")
+  (check (and (= 1 (t3-row :depth)) (t3-row :fork)))
+  (check (= 0 ((find |(= "add" ($ :prompt)) ordered) :depth)) "the oldest child continues the trunk")
+  (check (< (index-of t2-row ordered) (index-of t3-row ordered)) "branches in the order they were taken")
+  # Back onto the second turn: continue from it.
+  (def r (turn/navigate sid @{"target_turn_id" t2 "boundary" "turn"}))
+  (check (= "accepted" (r :status)))
+  (check (= "two" (file ws "a.txt")))
+  (check (nil? (file ws "c.txt")) "the branch's file leaves with it")
+  (check (= "bee" (file ws "b.txt")) "and the second turn's comes back"))
+
+# ----------------------------------------------------------- tree order
+
+(deftest "tree order lays later branches under their parent"
+  (def rows (map (fn [[id parent pos]] @{:kind "user_message" :turn-id id :parent-turn-id parent :log-position pos})
+                 [["yo" nil 1] ["yo1" "yo" 2] ["yo2" "yo1" 3] ["hola" "yo1" 4] ["que" "hola" 5] ["x" "hola" 6]]))
+  (def out (checkpoint/tree-order rows))
+  (check (deep= @["yo" "yo1" "hola" "x" "que" "yo2"] (map |($ :turn-id) out)) "yo, yo1, [hola, [x], que], yo2")
+  (def by (tabseq [r :in out] (r :turn-id) r))
+  (check (= 1 ((by "hola") :depth)))
+  (check ((by "hola") :fork))
+  (check (= 2 ((by "x") :depth)))
+  (check (= 1 ((by "que") :depth)))
+  (check (= 0 ((by "yo2") :depth))))
+
+# -------------------------------------------------------------- retract
+
+(deftest "a cancel that asks for retraction takes an empty turn back"
+  (def head (checkpoint/head-turn-id (st) sid))
+  (array/push (m :script) {:text (string/repeat "slow " 200) :chunk-delay 0.05})
+  (def r (turn/submit sid (turn/content-of "never mind")))
+  (wait-until |(turn/running-turn sid))
+  (ev/sleep 0.1)
+  (turn/cancel sid (r :turn_id) :retract true)
+  (def end (turn/await-turn sid (r :turn_id) 10))
+  (check (= "turn.cancelled" (end "type")))
+  (check (wait-until |(= head (checkpoint/head-turn-id (st) sid)) 5) "the head is back where it was")
+  (check (= "retract" (get-in (last (events-of sid "session.head_moved")) ["payload" "reason"])))
+  (check (nil? (checkpoint/redo-origin (st) sid)) "a retraction offers no redo"))
+
+# ------------------------------------------------------------- forks
+
+(deftest "a fork composes its parent's chain through its anchor"
+  (def pws (workspace))
+  (def parent (turn/new-session :cwd pws))
+  (array/push (m :script) {:text "p1"})
+  (def p1 (ask parent "parent one"))
+  (array/push (m :script) {:text "p2"})
+  (def p2 (ask parent "parent two"))
+  (def child (turn/new-session :cwd pws :parent parent :kind "fork"
+                               :fork-cursor (store/cursor (st)) :anchor-turn-id p2))
+  (check (= p2 (checkpoint/head-turn-id (st) child)) "a fork starts at its anchor")
+  (check (deep= @["parent one" "parent two"] (user-texts child)))
+  (turn/navigate parent @{"target_turn_id" p2 "boundary" "user_message"})
+  (check (deep= @["parent one"] (user-texts parent)) "the parent rewound")
+  (check (deep= @["parent one" "parent two"] (user-texts child)) "the fork is unchanged")
+  (array/push (m :script) {:text "c1"})
+  (def c1 (ask child "child one"))
+  (check (= p2 ((checkpoint/composed-parents (st) child) c1)) "the fork's first turn hangs off the anchor")
+  (check (deep= @["parent one" "parent two" "child one"] (user-texts child)))
+  (def nums (map |($ :turn-number) (filter |(= "user_message" ($ :kind)) (checkpoint/session-checkpoints (st) child))))
+  (check (deep= @[1 2 3] nums) "the listing composes the lineage"))
+
+# ---------------------------------------------------------- kill switch
+
+(deftest "with captures off nothing touches the workspace"
+  (def off-ws (workspace))
+  (def s (turn/new-session :cwd off-ws))
+  (snapshot/set-enabled! false)
+  (writes "ok" ["z.txt" "zed"])
+  (ask s "write z")
+  (check (empty? (captures-of s)) "no capture facts")
+  (def r (turn/navigate s @{"direction" "undo"}))
+  (check (= "accepted" (r :status)) "the conversation still rewinds")
+  (check (= "zed" (file off-ws "z.txt")) "the file stays")
+  (snapshot/set-enabled! nil))
+
+(deftest "a home or system folder is never a workspace"
+  (def s (turn/new-session :cwd home))
+  (array/push (m :script) {:text "hi"})
+  (ask s "hello")
+  (array/push (m :script) {:text "hi again"})
+  (ask s "hello again")
+  (def caps (captures-of s))
+  (check (= 1 (length caps)) "the refusal is recorded once per session")
+  (check (= "workspace-too-large" (get-in caps [0 "unavailable-reason"])))
+  (check (nil? (get-in caps [0 "tree-sha"])))
+  (check (= :workspace-too-large ((snapshot/ensure-store "/tmp" "s-x") 1)) "/tmp is refused"))
+
+# ------------------------------------------------------- gateway, http
+
+(def port (gateway/start))
+(def token (gateway/operator-token))
+
+(defn wait-result [conn id]
+  (ev/with-deadline 20
+    (var hit nil)
+    (while (nil? hit)
+      (def f ((conn :recv)))
+      (when (and (= "gateway_turn_command_result" (get-in f ["payload" "type"]))
+                 (= id (get-in f ["payload" "result" "command_id"])))
+        (set hit (get-in f ["payload" "result"]))))
+    hit))
+
+(defn send-cmd [conn cmd]
+  (def id (util/random-id "c-" 8))
+  ((conn :send) {"type" "client_command" "command" (merge cmd {"command_id" id})})
+  (wait-result conn id))
+
+(deftest "the checkpoint routes answer the tree and a row's files"
+  (def [s1 body] (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints")))
+  (check (= 200 s1))
+  (check (= sid (body "session_id")))
+  (check (= t2 (body "head_turn_id")))
+  (def rows (body "checkpoints"))
+  (def head-row (find |(get $ "is_head") rows))
+  (check (= t2 (head-row "turn_id")))
+  (check (= "change a, add b" (head-row "prompt")))
+  (check (= t1 (head-row "parent_turn_id")))
+  (check (index-of "tool_command" (keys (find |(= "tool_result" ($ "kind")) rows))) "tool rows carry their command")
+  (def [s2 limited] (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints?limit=2")))
+  (check (and (= 200 s2) (= 2 (length (limited "checkpoints")))) "limit keeps the newest rows")
+  (check (= 400 ((client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints?limit=0")) 0)))
+  (check (= 400 ((client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints?x=1")) 0)))
+  (check (= 401 ((client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints") :token "wrong") 0)))
+  (check (= 404 ((client/http-get port "/api/gateway/sessions/s-none/checkpoints") 0)))
+  # The head turn's prompt checkpoint: restoring it undoes what t2 wrote.
+  (def cp (head-row "checkpoint_id"))
+  (def [s3 files] (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints/" cp "/files")))
+  (check (= 200 s3))
+  (check (deep= @["a.txt" "b.txt"] (sort (files "files"))) (string/format "the files a restore would touch: %j" (files "files")))
+  (spit (util/path-join ws "b.txt") "foreign")
+  (def [_ files2] (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints/" cp "/files")))
+  (check (deep= @["a.txt"] (files2 "files")) "a foreign write is never advertised")
+  (spit (util/path-join ws "b.txt") "bee")
+  (def [s4 err] (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints/checkpoint-nope/files")))
+  (check (and (= 404 s4) (= "unknown_checkpoint" (get-in err ["error" "code"])))))
+
+(deftest "navigate_checkpoint over the gateway"
+  (def conn (client/connect port :token token))
+  (def r0 (send-cmd conn {"type" "navigate_checkpoint" "session_id" sid "direction" "undo"}))
+  (check (= ["rejected" "not_subscribed"] [(r0 "status") (r0 "code")]) "subscription first")
+  ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}})
+  (def replay (ev/with-deadline 10 (var f nil) (while (not= "session_stream_resumed" (get-in f ["payload" "type"])) (set f ((conn :recv)))) f))
+  (def types (map |(get-in $ ["event" "type"]) (get-in replay ["payload" "accumulated_frames"])))
+  (check (not (index-of "session.workspace_captured" types)) "evidence facts are not replayed")
+  (def r (send-cmd conn {"type" "navigate_checkpoint" "session_id" sid "direction" "undo"}))
+  (check (= "accepted" (r "status")))
+  (check (= "session head moved" (r "message")))
+  (check (= t1 (get-in r ["response" "turn_id"])))
+  (check (= "change a, add b" (get-in r ["response" "undone_prompt"])))
+  (check (= "restored" (get-in r ["response" "workspace"])))
+  (check (= "one" (file ws "a.txt")))
+  (def r2 (send-cmd conn {"type" "navigate_checkpoint" "session_id" sid "direction" "redo"}))
+  (check (= "accepted" (r2 "status")))
+  (check (= "two" (file ws "a.txt")))
+  ((conn :close)))
+
+(gateway/stop)
+
+# ------------------------------------------------------------- restart
+
+(deftest "checkpoints survive a restart of the organism"
+  (def self (bin))
+  (def env {"NODECODE_HOME" home})
+  (def rws (workspace))
+  (store/close (st))
+  (put organism/state :store nil)
+  (defn serve []
+    (def p (os/spawn [;self "serve" "--store" store-path] :pe (merge (os/environ) env {:out :pipe :err :pipe})))
+    (wait-until |(and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port")) 20)
+    [p (get (store/read-owner store-path) "port")])
+  (defn stop [conn p]
+    (try (client/command conn {"type" "shutdown"}) ([_] nil))
+    ((conn :close))
+    (os/proc-wait p)
+    (wait-until |(not (store/owned-elsewhere? store-path)) 10))
+  (defn run [conn s text]
+    (def r (client/command conn {"type" "start_turn" "session_id" s "request" {"prompt" text}}))
+    (def tid (get-in r ["response" "turn_id"]))
+    (ev/with-deadline 20
+      (forever
+        (def f ((conn :recv)))
+        (when (and (= tid (get-in f ["payload" "frame" "turn_id"]))
+                   (index-of (get-in f ["payload" "frame" "event" "type"]) ["turn.completed" "turn.failed"]))
+          (break))))
+    tid)
+  (def [p1 port1] (serve))
+  (def c1 (client/connect port1 :token token))
+  (def s (get-in (client/command c1 {"type" "create_session" "request" {"cwd" rws}}) ["response" "session_id"]))
+  ((c1 :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" s "live_only" true}]}})
+  (writes "made" ["r.txt" "first"])
+  (def ta (run c1 s "make r"))
+  (writes "changed" ["r.txt" "second"])
+  (def tb (run c1 s "change r"))
+  (check (= "second" (file rws "r.txt")))
+  (stop c1 p1)
+  (def [p2 port2] (serve))
+  (def [_ listing] (client/http-get port2 (string "/api/gateway/sessions/" s "/checkpoints")))
+  (check (= tb (listing "head_turn_id")) "the head is read back from the log")
+  (check (= 4 (length (listing "checkpoints"))) "every checkpoint is listed")
+  (def c2 (client/connect port2 :token token))
+  ((c2 :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" s "live_only" true}]}})
+  (def r (client/command c2 {"type" "navigate_checkpoint" "session_id" s "direction" "undo"}))
+  (check (= "accepted" (r "status")) "undo after a restart")
+  (check (= "first" (file rws "r.txt")) "restores the file from the shadow store")
+  (check (= ta (get-in r ["response" "turn_id"])))
+  (def r2 (client/command c2 {"type" "navigate_checkpoint" "session_id" s "direction" "redo"}))
+  (check (= "accepted" (r2 "status")) "redo after a restart")
+  (check (= "second" (file rws "r.txt")))
+  (stop c2 p2))
+
+((m :close))
+(finish)

@@ -25,6 +25,8 @@ behaves differently or is not ported.
 | `lib/config.lisp` | `config.janet` | `config.jsonc`, `auth.json`, the same keys |
 | `lib/json.lisp` | `json.janet` | JSON and JSONC |
 | `lib/openssl.lisp`, `lib/dial.lisp` | `native/ncsys.c`, `http.janet`, `sys.janet` | TLS through memory BIOs; HTTP/1.1, CONNECT proxies, SSE |
+| `session/checkpoint.lisp`, the turn tree of `session/lifecycle.lisp`, the gateway's navigation | `checkpoint.janet` | Turn tree, movable head, undo/redo/rewind, captures, the `/checkpoints` routes |
+| `session/snapshot.lisp` | `snapshot.janet` | Shadow-git workspace store: capture, anchor, hash-guarded restore, diff documents |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
 | `gateway/sandbox.lisp` | `sandbox.janet` | A separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
@@ -141,6 +143,30 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   - They cannot use admin, shutdown, `run_command` or reports.
   - Upstream's guest scoping lives in `gateway/control.lisp`; this port
     enforces it in `may-touch?`.
+- **Checkpoints.**
+  - Same facts and keys as upstream: `turn.started` carries `parent-turn-id`
+    (envelope `schema_version` 2), `session.head_moved` carries `reason`,
+    `boundary-kind`, `target-turn-id`, `previous-turn-id`, and
+    `session.workspace_captured` carries `checkpoint-id`, `boundary-kind`,
+    `turn-id`, `tool-call-id`, `tree-sha`, `pre-tree-sha`,
+    `unavailable-reason`, `anchor-position`. Both are evidence: never
+    replayed or streamed to clients.
+  - `navigate_checkpoint` (target, boundary, checkpoint_id, restore_files,
+    direction), `GET /api/gateway/sessions/ID/checkpoints[?limit=N]` and
+    `.../checkpoints/CID/files`; the shell's `/undo`, `/redo` and
+    `/tree [N [continue|rewind|files]]` (a numbered list, not a picker).
+  - Upstream's per-session KV store, which a rewind folds back, does not
+    exist here, so there is nothing to fold.
+  - Captures run in the turn's fiber: the prompt's capture is not deferred
+    behind the first provider request, and git calls have no walltime bound.
+  - The workspace journal (`workspace-journal.lisp`) is a Windows
+    `ReadDirectoryChangesW` feed that lets an unmoved workspace skip its
+    walk. Off Windows upstream has none either and every capture walks; the
+    port walks everywhere (it would need Win32 overlapped I/O, i.e. C).
+  - Not ported: the batched one-process diff of the files route (each tree
+    is diffed by its own git call, same answer), the repack lane, and the
+    closing of a detached background shell's window (Janet's background
+    evals carry no `background_shell` result metadata).
 - **Heap images and warm start.** No `snapshot`, `snapshots`, `warm`,
   `warm-dump` or `trial` (they depend on SBCL's `save-lisp-and-die`). Cold
   start is fast enough that warm images buy little; see the benchmarks.
@@ -164,7 +190,6 @@ than silently ignored.
 | Reasoning-loop guard | `engine/loop-guard.lisp` | Not ported; `turn.max_rounds` bounds a turn |
 | Provider WebSocket transport | `engine/provider-websocket.lisp` | Providers are spoken over HTTPS + SSE only |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
-| Turn checkpoints, workspace journal | `session/checkpoint.lisp`, `workspace-journal.lisp` | Not ported; generations cover the organism, git covers the workspace |
 | Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |
 
 ## Native code
