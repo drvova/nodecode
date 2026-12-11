@@ -32,6 +32,7 @@
 (import ./toast)
 (import ./transcript/layout :as lay)
 (import ./select)
+(import ./timestamps)
 
 (def wheel-rows "Transcript rows one wheel notch moves." 3)
 (def band-top "The frame row (0-based) the transcript band starts on." 3)
@@ -206,7 +207,8 @@
       (let [rail (rail-at? model x y)
             item (and (not rail) (item-at model y))
             target (and item (link-at model x y))
-            moved (or (not= rail (model :rail-hover)) (not= item (model :hover-row)) (not= target (model :hover-target)))]
+            clock (timestamps/note-message-timestamp-hover model mm)
+            moved (or clock (not= rail (model :rail-hover)) (not= item (model :hover-row)) (not= target (model :hover-target)))]
         (put model :rail-hover rail)
         (put model :hover-row (and item (expand-key item) item))
         (put model :hover-target target)

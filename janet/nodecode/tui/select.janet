@@ -47,6 +47,14 @@
     (lay/without-line-clock (lay/without-gutter-marks (e 1)))
     ""))
 
+(defn line-text-with-clock
+  "Transcript LINE's words with the gutter's marks blanked and a message's
+  clock kept: what a pointer resting on the clock stands over."
+  [model line]
+  (if-let [e (m/band-window-row (model :band) line)]
+    (lay/without-gutter-marks (e 1))
+    ""))
+
 (defn plain-column-index
   "The byte index in TEXT at display COLUMN (a wide glyph claims both cells)."
   [text column]

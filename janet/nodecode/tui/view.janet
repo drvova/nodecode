@@ -21,6 +21,7 @@
 (import ./mouse)
 (import ./toast)
 (import ./sheet)
+(import ./timestamps)
 
 (defn shell-window-title "The terminal window's title." [model]
   (def title (or (model :session-title) ""))
@@ -34,11 +35,13 @@
   (def placed (toast/place-toasts model (model :term-width) (- (model :term-height) 6)))
   (def wash (mouse/selection-overlay model))
   (def lifted (sheet/sheet-overlay model))
+  (def clock (timestamps/message-timestamp-overlay model))
   (msg/make-view rows
                  :alt-screen true :mouse-mode :all-motion :keyboard-enhancements true
                  :cursor (model :parked-cursor) :title (shell-window-title model)
-                 :overlay (when (or wash lifted (not (empty? placed)))
+                 :overlay (when (or wash lifted clock (not (empty? placed)))
                             (fn [buf]
                               (when lifted (lifted buf))
                               (each [_ x y trows] placed (screen/paint-rows buf trows :x x :y y :width toast/toast-width))
-                              (when wash (wash buf))))))
+                              (when wash (wash buf))
+                              (when clock (clock buf))))))
