@@ -439,6 +439,11 @@
                                        :error-p error-p :metadata {"bare" true} :text text})
         (pin-transcript-bottom model)))))
 
+(def organism-notes-shown
+  "The organism.note texts this shell has had: the organism's last note
+  comes again with every attach while it is fresh."
+  @[])
+
 (defn fold-frame
   "Fold one gateway FRAME into the model.  [model cmd]."
   [model f]
@@ -479,6 +484,16 @@
     "model_changed" (when-let [a (p "account")] (account-meter/land-account-change model a (p "text")))
     "organism.notice" (toast/toast model (string (p "text")) :key (p "key")
                                    :error-p (index-of (p "level") ["danger" "error"]))
+    # A note the organism says once, in the model's words (a boot that is
+    # back), once per text in this shell -- it comes again with every
+    # attach while fresh.  A chat that has begun shows it as a bare row;
+    # the landing screen shows none, and a note that came to it is spent.
+    "organism.note"
+    (let [t (string (p "text"))]
+      (unless (index-of t organism-notes-shown)
+        (array/push organism-notes-shown t)
+        (unless (paint/home-screen? model)
+          (ig/ingest-system-notice (model :state) t :metadata {"bare" true}))))
     "session_resync_required" (let [lane (model :client)] (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
     "sync_protocol_error" (composer/show-status model (string "protocol: " (p "message")) :error-p true))
   (put model :transcript-dirty true)

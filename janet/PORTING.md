@@ -947,11 +947,11 @@ same dictionary lets the image carry the full-screen TUI packed (see
     host's home room (once; a host that starts later posts the fresh one),
     where the release's note went before. `welcome.note` false in
     config.jsonc says nothing and asks no model. The line shell prints it
-    once per text. Differences: the side call has no 1024-token cap (this
-    port's side call takes the turn's output cap); upstream's restored
-    generation line has no counterpart here; and the full-screen TUI does
-    not draw the note yet (upstream: a bare row in a chat that has begun,
-    none on the landing screen).
+    once per text; the full-screen TUI draws it once per text as a bare
+    row in a chat that has begun, none on the landing screen (a note that
+    came there is spent), as upstream. Differences: the side call has no
+    1024-token cap (this port's side call takes the turn's output cap);
+    upstream's restored generation line has no counterpart here.
   - The gateway binds the port the store's gateway had last when it is
     free (upstream's remembered port, kept in the store's `gateway` state),
     so a client finds the successor -- or any organism started again --

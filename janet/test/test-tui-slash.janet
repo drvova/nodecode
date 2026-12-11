@@ -31,6 +31,8 @@
 (import /nodecode/tui/usage-dialog)
 (import /nodecode/tui/mouse)
 (import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/tui/transcript/ingest :as ig)
+(import /nodecode/tui/paint)
 
 (def home (scratch-home "tui-slash"))
 (os/setenv "HOME" home)
@@ -424,6 +426,27 @@
   (check (string/find "no range by that name" (status-said model)) "and says so")
   (frame/run-slash model "/usage")
   (check (= 1 ((dialog/current model) :tab)) "alone, seven days"))
+
+(deftest "organism.note: a bare row once a chat has begun, once per text, never on the landing screen"
+  (defn note [model text] (frame/fold-frame model @{"payload" @{"type" "organism.note" "text" text}}))
+  (defn notes [model] (filter |(= :system-notice ($ :kind)) (ig/transcript-rows (model :state))))
+  (def landing (frame-model 100 24))
+  (check (paint/home-screen? landing) "a fresh shell lands on home")
+  (note landing "I'm back -- spent on the landing screen")
+  (check (empty? (notes landing)) "the landing screen shows no note")
+  (check (paint/home-screen? landing) "and stays the landing screen")
+  (def model (frame-model 100 24))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (note model "I'm back -- spent on the landing screen")
+  (check (empty? (notes model)) "a note that came to home is spent there")
+  (note model "I'm back: the gateway restarted and your turn goes on")
+  (def rows (notes model))
+  (check (= 1 (length rows)) "a begun chat shows it")
+  (check (= "I'm back: the gateway restarted and your turn goes on" ((first rows) :text)) "in the organism's words")
+  (check (lay/row-notice-bare? (first rows)) "as a bare row")
+  (frame/compose-frame model)
+  (note model "I'm back: the gateway restarted and your turn goes on")
+  (check (= 1 (length (notes model))) "the same text again, as a later attach brings it, shows nothing new"))
 
 (deftest "account: the meter moves with the sign-in and after a turn"
   (def asked (stub-account))
