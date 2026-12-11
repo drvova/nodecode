@@ -442,6 +442,13 @@
                                                            (tabseq [k :in [:attempt :reasoning :text :detail :stream-duration-ms :disposition]]
                                                              (string k) (e k)) tid)
                                            :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid)))))))
+    # The edit context.txt holds is taken at the request boundary, and its
+    # receipt reaches the model with the request.
+    (when-let [receipt (try (context/sync-workspace st sid tid)
+                         ([e] (tasks/log "context.txt of " sid ": " e) nil))]
+      (append sid "turn.input_committed"
+              (committed turn (string "[" receipt "]") @[@{"type" "text" "text" (string "[" receipt "]")}]
+                         "attached" {"attachment" true "kind" "context"}) tid))
     (var result (stream-round (context/messages st sid)))
     # A context-edge length cut is a failed attempt, not history: the cut
     # message is sealed as voided, its spend bills as a voided usage fact,

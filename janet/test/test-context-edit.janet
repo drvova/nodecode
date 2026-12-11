@@ -105,7 +105,6 @@
   (build "ce-bad")
   (check (string/find "takes true, seqs, ids" (try (edit "ce-bad" :drop :all) ([e] e))))
   (check (string/find "takes true, seqs, ids" (try (edit "ce-bad" :drop [1 '.. "x"]) ([e] e))))
-  (check (string/find "name the edit" (try (with-dyns [:nc/ctx @{:session-id "ce-bad"}] (context/context)) ([e] e))))
   (check (string/find "requires a durable session" (try (with-dyns [:nc/ctx @{}] (context/context :note "x")) ([e] e)))))
 
 (deftest "projection: an answer whose call left goes too, a call whose result left answers so"
@@ -164,5 +163,114 @@
   (check (string/find skill system) "the skill rides the harness")
   (check (= 1 (length (string/find-all "During substantial tool work" system))) "once")
   (check (< (string/find skill system) (string/find "</harness>" system)) "inside the harness block"))
+
+# ------------------------------------------------------ the context.txt file
+
+(defn export [sid] (context/export-context-file (st) sid))
+(defn file-text [sid] (string (slurp (context/context-file sid))))
+(defn sync [sid] (context/sync-workspace (st) sid "t2"))
+(defn cut-block
+  "TEXT without the block whose header holds ID."
+  [text id]
+  (def lines (string/split "\n" text))
+  (def out @[])
+  (var skipping false)
+  (each l lines
+    (cond (and (string/has-prefix? "[[m:" l) (string/find (string " " id " ") l)) (set skipping true)
+          (string/has-prefix? "[[" l) (do (set skipping false) (array/push out l))
+          (unless skipping (array/push out l))))
+  (string/join out "\n"))
+
+(deftest "context.txt: (context) writes a block a message, the running ask protected"
+  (def s (build "cf-export"))
+  (def path (with-dyns [:nc/ctx @{:session-id "cf-export"}] (context/context)))
+  (check (= path (context/context-file "cf-export")))
+  (def text (file-text "cf-export"))
+  (check (string/has-prefix? "[[context " (first (string/split "\n" text))))
+  (check (string/find "delete the block to drop it" text) "the first line says what an edit means")
+  (check (string/find (string " " (s :ask1) " user]]\nOLD QUESTION") text))
+  (check (string/find (string " " (s :call) " assistant]]\nLooking.") text))
+  (check (string/find (string " " (s :r1) " tool eval]]\n→ {\"form\":\"(a)\"}\nBIG OUTPUT ONE") text) text)
+  (check (not (string/find "[seq " text)) "the header names a result; its seq line stays out")
+  (check (not (string/find "CURRENT ASK" text)) "the running turn's ask is protected")
+  (check (util/file? (util/path-join (util/dirname path) "context.export.json")))
+  (check (= "rw-------" (os/stat path :permissions)) "the working copy is the operator's alone")
+  (check (nil? (sync "cf-export")) "an unedited file is no edit"))
+
+(deftest "context.txt: a deleted block drops its message, a result takes its call"
+  (def s (build "cf-drop"))
+  (export "cf-drop")
+  (spit (context/context-file "cf-drop") (cut-block (file-text "cf-drop") (s :r1)))
+  (def receipt (sync "cf-drop"))
+  (check (string/has-prefix? "context edit accepted: 4 kept · 0 edited · 1 removed · 0 notes" receipt) receipt)
+  (check (string/find "the first 1 of 5 messages are unchanged" receipt) "the cached prefix holds through the unchanged ones")
+  (def w (wire "cf-drop"))
+  (check (not (string/find "BIG OUTPUT ONE" w)))
+  (check (not (string/find "\"c1\"" w)) "its call left with it")
+  (check (string/find "SMALL OUTPUT TWO" w))
+  (check (string/find "CURRENT ASK" w))
+  (def e (last (store/events-of-type (st) "context.edited")))
+  (check (= "cf-drop" (e "session_id")))
+  (check (= 1 (get-in e ["payload" "removed"])))
+  (check (= receipt (string (slurp (util/path-join (util/dirname (context/context-file "cf-drop")) "context.receipt.txt")))))
+  (check (not (string/find "BIG OUTPUT ONE" (file-text "cf-drop"))) "the file is written afresh"))
+
+(deftest "context.txt: an edited result, an edited call line, a note"
+  (def s (build "cf-edit"))
+  (export "cf-edit")
+  (def text (->> (file-text "cf-edit")
+                (string/replace "BIG OUTPUT ONE" "big output, summarized")
+                (string/replace "→ {\"form\":\"(b)\"}" "→ (b) shortened")
+                (string/replace "OLD ANSWER" "OLD ANSWER\n[[note]]\nremember: the build is green")))
+  (spit (context/context-file "cf-edit") text)
+  (def receipt (sync "cf-edit"))
+  (check (string/find "2 edited" receipt) receipt)
+  (check (string/find "1 note" receipt))
+  (def w (wire "cf-edit"))
+  (check (string/find "big output, summarized" w))
+  (check (string/find (string "(recall-entry " (s :r1) ") reads the original") w) "an edited result names its recall")
+  (check (not (string/find "BIG OUTPUT ONE" w)))
+  (check (string/find "(b) shortened" w) "the call's arguments replaced")
+  (check (string/find "arguments edited in context" w))
+  (check (string/find "[context note]\\nremember: the build is green" w) "the note is the model's own words"))
+
+(deftest "context.txt: a removed block's header written back restores it"
+  (def s (build "cf-restore"))
+  (export "cf-restore")
+  (spit (context/context-file "cf-restore") (cut-block (file-text "cf-restore") (s :answer)))
+  (sync "cf-restore")
+  (check (not (string/find "OLD ANSWER" (wire "cf-restore"))))
+  (def text (file-text "cf-restore"))
+  (def nonce (string/slice text 10 16))
+  (spit (context/context-file "cf-restore") (string text "[[m:" nonce " " (s :answer) " assistant]]\n"))
+  (def receipt (sync "cf-restore"))
+  (check (string/find "1 restored" receipt) receipt)
+  (check (string/find "OLD ANSWER" (wire "cf-restore")) "the original message returns"))
+
+(deftest "context.txt: refusals keep the file and say why"
+  (def s (build "cf-refuse"))
+  (export "cf-refuse")
+  (spit (context/context-file "cf-refuse") (string/replace "[[context " "[[ctx " (file-text "cf-refuse")))
+  (def receipt (sync "cf-refuse"))
+  (check (string/has-prefix? "context edit rejected: the first line" receipt) receipt)
+  (check (util/file? (util/path-join (util/dirname (context/context-file "cf-refuse")) "context.rejected.txt")))
+  (check (string/find "OLD QUESTION" (wire "cf-refuse")) "nothing changed")
+  (export "cf-refuse")
+  (edit "cf-refuse" :note "a seq edit in between")
+  (spit (context/context-file "cf-refuse") (cut-block (file-text "cf-refuse") (s :r1)))
+  (check (string/find "another edit was taken" (sync "cf-refuse"))))
+
+(deftest "context.txt: a real turn takes the file's edit and the model reads the receipt"
+  (def sid "cf-live")
+  (turn/new-session :id sid :cwd home)
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(string/repeat \"HUGE\" 50)"}}]})
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(def p (context)) (write-file p (string/replace-all \"HUGE\" \"\" (read-file p))) p"}}]})
+  (array/push (m :script) {:text "Done."})
+  (def before (length (m :requests)))
+  (def r (turn/submit sid (turn/content-of "Read the huge thing")))
+  (check (= "turn.completed" (get (turn/await-turn sid (r :turn_id) 20) "type")))
+  (def third (string/format "%j" ((array/slice (m :requests) before) 2)))
+  (check (string/find "context edit accepted" third) "the receipt rides the request")
+  (check (not (string/find "HUGEHUGEHUGE" third)) "the edit is taken"))
 
 (finish)
