@@ -328,14 +328,14 @@
   "Wait for TURN-ID on SID to end. Returns its final event."
   [sid turn-id &opt seconds]
   (def st (organism/store))
-  (def ch (ev/chan 1))
-  (def unlisten (store/listen st (fn [e] (when (and (= turn-id (e "turn_id"))
-                                                     (index-of (e "type") ["turn.completed" "turn.failed" "turn.cancelled"]))
-                                            (ev/give ch e)))))
+  (def ended? |(and (= turn-id ($ "turn_id")) (index-of ($ "type") ["turn.completed" "turn.failed" "turn.cancelled"])))
+  # Only a wake-up crosses the channel; the event is read back from the store.
+  (def wake (ev/chan 1))
+  (def unlisten (store/listen st (fn [e] (when (and (ended? e) (zero? (ev/count wake))) (ev/give wake true)))))
   (defer (unlisten)
-    (def already (find |(and (= turn-id ($ "turn_id")) (index-of ($ "type") ["turn.completed" "turn.failed" "turn.cancelled"]))
-                       (store/session-events st sid)))
-    (or already (ev/with-deadline (or seconds 86400) (ev/take ch)))))
+    (or (find ended? (store/session-events st sid))
+        (do (ev/with-deadline (or seconds 86400) (ev/take wake))
+          (find ended? (store/session-events st sid))))))
 
 (defn final-text
   "The last assistant text of TURN-ID."

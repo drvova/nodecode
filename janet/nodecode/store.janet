@@ -27,14 +27,25 @@
 
 # -------------------------------------------------------------- ownership
 
+(def- held-locks
+  "Locks this process holds, by path. A lock closes its file when it is
+  collected, so every held lock stays reachable from here."
+  @{})
+
 (defn try-own
   "Take PATH's ownership lock: the lock, or nil when another process holds it."
   [path]
   (util/mkdirp (util/dirname path))
   (def lock (sys/try-lock (lock-path path)))
   (when lock
+    (put held-locks path lock)
     (util/write-atomic (owner-path path) (string (json/encode {"pid" (os/getpid)}) "\n")))
   lock)
+
+(defn release
+  "Give up PATH's ownership lock."
+  [path]
+  (when-let [l (held-locks path)] (sys/unlock l) (put held-locks path nil)))
 
 (defn owned-elsewhere? [path] (sys/lock-held? (lock-path path)))
 

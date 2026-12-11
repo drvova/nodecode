@@ -64,7 +64,9 @@
           (def rest (buffer/slice buf (inc i)))
           (buffer/clear buf) (buffer/push buf rest))
         (unless (net/read stream 65536 buf) (set eof true))))
-    (when line (json/decode line)))
+    (when line
+      (try (json/decode line)
+        ([e] (error (string e " in a frame of " (length line) " bytes: " (util/truncate line 400)))))))
   (defn send [obj] (net/write stream (string (json/encode obj) "\n")))
   (def challenge (recv))
   (unless (and challenge (= "gateway_connect_challenge" (challenge "type")))

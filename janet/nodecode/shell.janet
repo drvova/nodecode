@@ -16,6 +16,7 @@
 (import ./stdin)
 (import ./organism)
 (import ./provider)
+(import ./mailbox)
 
 (def- tty (os/isatty stdout))
 (defn- c [code s] (if tty (string "\e[" code "m" s "\e[0m") s))
@@ -62,8 +63,8 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       (out (dim "no session was begun in this folder; a fresh one\n"))))
   (unless sid
     (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}) ["response" "session_id"])))
-  (def frames (ev/chan 256))
-  (ev/go (fn [] (forever (def f (try ((conn :recv)) ([_] nil))) (ev/give frames (or f :closed)) (unless f (break)))))
+  (def frames (mailbox/new))
+  (ev/go (fn [] (forever (def f (try ((conn :recv)) ([_] nil))) (mailbox/post! frames (or f :closed)) (unless f (break)))))
   (defn send [cmd]
     (def id (util/random-id "c-" 10))
     ((conn :send) {"type" "client_command" "command" (merge {"session_id" sid} cmd {"command_id" id "correlation_id" id})})
@@ -173,10 +174,14 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (when first-prompt (send {"type" "start_turn" "request" {"prompt" first-prompt}}))
   (var going true)
   (while going
-    (def [_ ch v] (ev/select lines frames))
+    (def [_ ch v] (ev/select lines (frames :wake)))
     (cond
-      (= v :closed) (do (out (red "the organism went away\n")) (set going false))
-      (= ch frames) (render v)
+      (= ch (frames :wake))
+      (while (and going (pos? (mailbox/depth frames)))
+        (def f (mailbox/take! frames))
+        (if (= f :closed)
+          (do (out (red "the organism went away\n")) (set going false))
+          (render f)))
       (= v :eof) (set going false)
       (util/blank? v) nil
       (string/has-prefix? "/" v) (when (= :quit (slash v)) (set going false))

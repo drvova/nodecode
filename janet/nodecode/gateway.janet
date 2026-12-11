@@ -27,6 +27,7 @@
 (import ./tasks)
 (import ./exec)
 (import ./cells)
+(import ./mailbox)
 
 (def protocol-version 1)
 (def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil})
@@ -117,9 +118,9 @@
                "payload" payload})
   (when session-id (put frame "session_id" session-id))
   (when extra (merge-into frame extra))
-  (ev/give (client :outbox) (json/encode frame)))
+  (mailbox/post! (client :outbox) (json/encode frame)))
 
-(defn- send-raw! [client obj] (ev/give (client :outbox) (json/encode obj)))
+(defn- send-raw! [client obj] (mailbox/post! (client :outbox) (json/encode obj)))
 
 (defn- result! [client cmd status &named code message response turn-id]
   (send! client @{"type" "gateway_turn_command_result"
@@ -325,21 +326,23 @@
         (def rest (buffer/slice buf (+ 4 (string/find "\r\n\r\n" buf))))
         (buffer/clear buf) (buffer/push buf rest))))
   (def client @{:id id :stream stream :ws ws :nonce (util/token 12) :authed false
-                :scopes [] :subs @{} :seqs @{} :outbox (ev/chan 1024)})
+                :scopes [] :subs @{} :seqs @{} :outbox (mailbox/new)})
   (put-in state [:clients id] client)
   (def writer
     (ev/go (fn []
-             (try
-               (forever
-                 (def text (ev/take (client :outbox)))
-                 (when (nil? text) (break))
-                 (net/write stream (if ws (ws-frame text) (string text "\n"))))
-               ([_] nil)))))
+             (var going true)
+             (while going
+               (def text (mailbox/take! (client :outbox)))
+               (if (nil? text)
+                 (set going false)
+                 (unless (try (do (net/write stream (if ws (ws-frame text) (string text "\n"))) true)
+                           ([_] false))
+                   (set going false)))))))
   (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)
                      "protocol" {"min" 1 "max" 1}})
   (def next-message (if ws (ws-reader stream buf) (line-reader stream buf)))
   (defer (do (put-in state [:clients id] nil)
-           (ev/give (client :outbox) nil)
+           (mailbox/close! (client :outbox))
            (try (net/close stream) ([_] nil)))
     (var going true)
     (while going

@@ -22,7 +22,7 @@
   (def out-done (ev/chan 1))
   (ev/go (fn []
            (forever
-             (def f (try ((conn :recv)) ([_] nil)))
+             (def f (try ((conn :recv)) ([e] (eprint "nodecode rpc: reading the gateway: " e) nil)))
              (when (nil? f) (break))
              (print (json/encode f))
              (flush))

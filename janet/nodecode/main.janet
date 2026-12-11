@@ -366,4 +366,7 @@ Options:
       "help" (do (print usage) 0)
       "version" (do (print "nodecode " organism/version) 0)
       (refuse 2 "no command " cmd)))
-  (os/exit (or code 0)))
+  # Exit at once: a reader thread blocked on a terminal must not hold up
+  # (or deadlock) the C library's exit-time flush of stdio.
+  (flush) (eflush)
+  (os/exit (or code 0) true))

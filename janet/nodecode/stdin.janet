@@ -1,14 +1,32 @@
-# stdin.janet -- stdin as a channel: a blocking reader on an OS thread of
-# its own, so the event loop keeps streaming frames while a line is typed.
+# stdin.janet -- stdin as a channel of lines, so the event loop keeps
+# streaming frames while input arrives.  A pipe (rpc, mcp) is read on the
+# event loop itself; a terminal is read by a blocking reader on an OS thread
+# of its own (line editing needs a blocking read).
 #
 # SPDX-License-Identifier: MIT
 
-(defn lines
-  "A thread channel of stdin's lines (strings without the newline), then :eof.
-  With PROMPT and a terminal, lines are read with editing (getline)."
-  [&opt prompt-text]
+(defn- stream-lines
+  "Stdin that is a pipe or a file, read on the event loop: no thread."
+  [stream]
+  (def ch (ev/chan 64))
+  (ev/go (fn []
+           (def buf @"")
+           (var going true)
+           (while going
+             (if-let [i (string/find "\n" buf)]
+               (let [line (string (buffer/slice buf 0 i)) rest (buffer/slice buf (inc i))]
+                 (buffer/clear buf) (buffer/push buf rest)
+                 (ev/give ch (string/trimr line "\r")))
+               (unless (try (ev/read stream 65536 buf) ([_] nil))
+                 (unless (empty? buf) (ev/give ch (string/trimr (string buf) "\r\n")))
+                 (set going false))))
+           (ev/give ch :eof)))
+  ch)
+
+(defn- threaded-lines
+  "A terminal's lines, read on an OS thread; with PROMPT-TEXT, with editing."
+  [prompt-text tty]
   (def ch (ev/thread-chan 64))
-  (def tty (os/isatty stdin))
   (ev/spawn-thread
     (forever
       (def l (if (and prompt-text tty)
@@ -18,3 +36,11 @@
         (do (ev/give ch :eof) (break))
         (ev/give ch (string/trimr (string l) "\r\n")))))
   ch)
+
+(defn lines
+  "A channel of stdin's lines (strings without the newline), then :eof."
+  [&opt prompt-text]
+  (def tty (os/isatty stdin))
+  (def stream (when (and (not tty) (not= :windows (os/which)))
+                (try (os/open "/dev/stdin" :r) ([_] nil))))
+  (if stream (stream-lines stream) (threaded-lines prompt-text tty)))
