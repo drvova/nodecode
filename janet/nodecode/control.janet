@@ -15,6 +15,7 @@
 #   /api/gateway/generations/plan  GET ?to=N: what restoring N would do
 #   /api/gateway/generations/edits POST {name, action}: keep or discard a
 #                                  folder's uncommitted edits
+#   /api/gateway/index             GET the kept definitions, ranked; POST save, forget
 # Each route is a shell over its owner and keeps nothing of its own.
 
 (import ./util)
@@ -26,6 +27,10 @@
 (import ./observe)
 (import ./generations)
 (import ./git)
+(import ./knowledge)
+(import ./layer)
+(import ./evolve)
+(import ./registry)
 
 (def- route gateway/route)
 (def- response gateway/response)
@@ -217,3 +222,76 @@
                     (let [[n g] (discard-edits name)]
                       (string "Discarded " n " uncommitted edit" (if (= n 1) "" "s") " in " name
                               " (git stash list there still has them); " (seal-words g))))}))
+
+# --------------------------------------------------------------- the index
+# Every definition the organism keeps, as the index ranks them
+# (knowledge.janet).  A save is an eval of the definition's own text, kept
+# as the eval seam keeps one; a forget takes a memory or skill's file out,
+# or forgets a layer definition, the same way.
+
+(defn- index-ctx [] @{:session-id "operator, on the web page"})
+
+(defn- definition-name
+  "The name the one top-level FORM defines, or nil."
+  [form]
+  (when (and (tuple? form) (>= (length form) 2) (symbol? (form 0)))
+    (def head (string (form 0)))
+    (def n (form 1))
+    (when (and (index-of head ["defn" "defn-" "defmacro" "defmacro-" "def" "def-" "var" "varfn"
+                               "define-memory" "define-skill"])
+               (or (symbol? n) (string? n)))
+      (string n))))
+
+(defn index-keep
+  "Keep TEXT, one definition of NAME, as the eval seam keeps it: refused
+  when it does not read, holds more than one form, or defines another name.
+  => what the keeper said."
+  [name text]
+  (def forms (try (evolve/read-cell text) ([e] (refuse 400 "invalid_request" (string "the text does not read: " e)))))
+  (unless (= 1 (length forms)) (refuse 400 "invalid_request" "the text is one definition"))
+  (def form ((first forms) :form))
+  (def defined (definition-name form))
+  (unless (and defined (= (string/ascii-lower defined) (string/ascii-lower name)))
+    (refuse 400 "invalid_request"
+            (if defined (string "the text defines " defined ", not " name ": a new name is a new definition")
+              "the text defines nothing")))
+  (def ctx (index-ctx))
+  (def [ok err] (try (do (with-dyns [:nc/ctx ctx]
+                           (registry/transact (fn [] (evolve/eval-form (evolve/rewrite form text ctx)))))
+                       [true nil])
+                  ([e] [false e])))
+  (unless ok (refuse 400 "refused" (string err)))
+  (string/join (or (ctx :receipts) []) "\n"))
+
+(defn index-forget
+  "Forget NAME: a memory or skill's file, else a layer definition."
+  [name]
+  (if (find |(= (string/ascii-lower name) ($ :name)) (filter |(not= "definition" ($ :kind)) (knowledge/entries)))
+    (do (layer/forget-knowledge! [name] :session "operator, on the web page")
+      (knowledge/note-use name "forget" :session "operator, on the web page")
+      (string "[knowledge: forgot " name "]"))
+    (let [ctx (index-ctx)]
+      (def [ok err] (try (do (evolve/forget-definition ctx (symbol name)) [true nil]) ([e] [false e])))
+      (unless ok (refuse 400 "refused" (string err)))
+      (string/join (or (ctx :receipts) []) "\n"))))
+
+(route "/api/gateway/index"
+       (fn [req]
+         (if (= "POST" (req :method))
+           (let [body (gateway/request-json req)
+                 name (body "name")]
+             (unless (and (string? name) (not (util/blank? name))) (refuse 400 "invalid_request" "name must be a non-empty string"))
+             (knowledge/index-json
+               (case (body "op")
+                 "save" (index-keep name (or (body "text") (refuse 400 "invalid_request" "a save carries its text")))
+                 "forget" (if (peg/match '(* (some (+ :w (set "*+._<>=%!?&/-"))) -1) name)
+                            (index-forget name)
+                            (refuse 400 "invalid_request" (string name " is no name a definition takes")))
+                 (refuse 400 "invalid_request" "op is save or forget"))))
+           (if-let [name (get-in req [:query "name"])]
+             (let [e (or (find |(= (string/ascii-lower name) ($ :name)) (knowledge/entries))
+                         (refuse 404 "not_found" (string "nothing kept is named " name)))
+                   o (knowledge/definition-json e (knowledge/knowledge-stats) false)]
+               (put o "text" (or (util/slurp-or (e :path)) ""))
+               @{"definition" o})
+             (knowledge/index-json)))))

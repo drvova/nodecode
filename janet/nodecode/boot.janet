@@ -11,6 +11,7 @@
 (import ./registry)
 (import ./evolve)
 (import ./layer)
+(import ./knowledge)
 (import ./cells)
 (import ./generations)
 (import ./organism)
@@ -132,18 +133,25 @@
     (let [name (string what)
           k (find |(= name ($ :name)) (layer/knowledge))]
       (cond
-        k (string (k :summary) "\n\n" (k :body))
+        k (do (try (knowledge/note-use (k :name) "view" :session (get (dyn :nc/ctx) :session-id)) ([_] nil))
+            (string (k :summary) "\n\n" (k :body)))
         (registry/entry name) (or (get-in (registry/entry name) [:binding :doc])
                                   (evolve/definition-text name))
         (when-let [b (get (evolve/env) (symbol name))] (or (b :doc) (string name " has no documentation")))))))
 
 (defn index
-  "Kept memories and skills whose name, summary or body mention TEXT."
+  "Kept memories and skills whose name, summary or body mention TEXT, in the
+  order the use ledger ranks them (knowledge.janet): hot first, best first,
+  then cold by name."
   [&opt text]
   (def t (string/ascii-lower (or text "")))
-  (seq [k :in (layer/knowledge)
-        :when (or (= t "") (some |(string/find t (string/ascii-lower (or $ ""))) [(k :name) (k :summary) (k :body)]))]
-    {:name (k :name) :kind (k :kind) :type (k :type) :summary (k :summary)}))
+  (def rank (tabseq [[i [e hot]] :pairs (knowledge/ranked)] (e :name) [i hot]))
+  (def found (seq [k :in (layer/knowledge)
+                   :when (or (= t "") (some |(string/find t (string/ascii-lower (or $ ""))) [(k :name) (k :summary) (k :body)]))
+                   :let [r (rank (string/ascii-lower (or (k :name) "")))]]
+               [(if r (r 0) math/inf) {:name (k :name) :kind (k :kind) :type (k :type) :summary (k :summary)
+                                       :hot (truthy? (and r (r 1)))}]))
+  (map |($ 1) (sort-by |($ 0) found)))
 
 (evolve/expose 'help help "Helpers, topics, and any definition's documentation.")
 (evolve/expose 'index index "Find kept memories and skills.")
