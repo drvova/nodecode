@@ -34,6 +34,9 @@
 (import ./acp)
 (import ./shell)
 (import ./tui/slash)
+# The activity engine registers its head table (registry/defl), so it loads
+# before the seal, as the slash catalog does; the rest of the TUI is packed.
+(import ./tui/transcript/activity)
 (import ./term/terminal)
 (import ./sys)
 (import ./http)

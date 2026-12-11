@@ -500,6 +500,20 @@
                     @{"text" (if (string? v) v (string/format "%j" v))})
            (error-response 405 "method_not_allowed" "slash is a GET or a POST"))))
 
+# ------------------------------------------------------------- lanes
+
+(route "/api/gateway/lanes"
+       (fn [req]
+         (case (method req)
+           "GET" @{"lanes" (seq [l :in (cells/state :lanes)]
+                             @{"name" (l :name) "sigil" (l :sigil) "description" (l :description)})}
+           "POST" (let [name ((request-json req) "lane")]
+                    (unless (cells/find-composer-lane name)
+                      (refuse 400 "invalid_request" "lane must name a registered lane"))
+                    (try @{"rows" (seq [[t d] :in (cells/composer-lane-rows name)] @{"text" t "detail" d})}
+                      ([e] @{"rows" @[] "error" (string e)})))
+           (error-response 405 "method_not_allowed" "lanes is a GET or a POST"))))
+
 # ------------------------------------------------------------- identity, logs
 
 (route "/api/gateway/identity"

@@ -13,6 +13,7 @@
 (def tls-write n/write)
 (def tls-read n/read)
 (def tls-close n/close)
+(def tls-peer-facts n/peer-facts)
 (def sha1 n/sha1)
 (def sha256 n/sha256)
 (def random-bytes n/random)

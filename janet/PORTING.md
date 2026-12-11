@@ -196,7 +196,8 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   upstream refuses to start without a terminal. In the line shell, inline images use upstream's protocols and sizing, but are
   written once at the cursor as the image a `look` attached reaches the
   turn, rather than placed in a frame that redraws them; images an answer
-  names (`![alt](path)`) and images pasted into a prompt are not drawn.
+  names (`![alt](path)`) are written under it, and a line that is only an
+  image's path stages it for the next prompt (`[Image #N] `).
 - **Store.** An append-only JSONL event log (`history.jsonl`) with a
   crash-safe tail repair and an OS file lock. Upstream keeps events in SQLite
   (`history.db`) alongside request timings, usage rollups and spans. Janet
@@ -820,33 +821,49 @@ How it differs:
   it says `nodecode setup needs a terminal (no controlling tty); run it in
   one.` and exits 2.
 
+- **Transcript hit-testing.** The layout keeps upstream's row-to-block
+  mapping (`tui/model.janet`'s band window, `tui/select.janet`), so the
+  pinned prompt band (with its `[+N lines omitted]` marker), pinning the
+  sessions search's found block, keyboard transcript selection (Ctrl+Y),
+  word selection by double-click, autoscroll at a drag's edge and the
+  message timestamp tooltips (`tui/timestamps.janet`) are upstream's.
+- **Composer lanes and cell sigils.** A cell declares a lane with
+  `:lane [NAME SIGIL (fn [] ROWS) :description TEXT]` in `define-cell`
+  (the cell clauses are keyword/value pairs); the
+  organism lists them at `/api/gateway/lanes` and the composer recognises
+  their sigils (`tui/composer-lanes.janet`).
+- **The activity engine.** `tui/transcript/activity.janet` ports the
+  per-tool summarizers, their verbs and the shell grammar; an exec's
+  receipt carries the call metadata they read. It registers its head table
+  through `registry/defl`, so `main.janet` imports it before the seal (as
+  it does the slash catalog) and the rest of the TUI stays packed.
+- **Image bands.** Images an answer names (`![alt](path)`) and pictures
+  pasted into the composer (`[Image #N] `, sent as `start_turn` content)
+  are drawn in bands that scroll with the transcript, through kitty,
+  sixel or cell blocks (`tui/images.janet`, `image/term.janet`); the line
+  shell shows the same pictures. The terminal is probed at launch (the
+  kitty query, `CSI 16 t`, XTVERSION, DA1). Narrowed, said in
+  `image/facts.janet`: no `png_path` transcode of a non-PNG preview (a
+  picture the painter cannot read shows its caption); a prompt's pictures
+  are drawn under its `[Image #N]` line too.
+- **Animations.** The fades, the running line's ember, the chip glints and
+  the mark's glow are upstream's (`tui/animate.janet`,
+  `tui/transcript/fades.janet`, `tui/paint.janet`). Narrowed: an ember
+  flares when first seen and then breathes, without upstream's flare on
+  each line a background exec writes (there are no execs here); a thought
+  fades in as a standalone reasoning block only.
+- **TLS facts.** The connection check reports the handshake's protocol,
+  key-exchange group and the peer certificate (subject, issuer, validity,
+  SHA-256 fingerprint) through `tls/peer-facts` (see Native code).
+
 Not ported, with the reason:
 
-- Animations: the fades, embers, glints and the mark's glow. The frame clock
-  ticks at 30 Hz for the live bar only.
-- The tool-summary titles in the live bar. The engine is ported for the
-  activity read (`activity.janet`: the families, the Janet tools' heads, a
-  shell-line lexer), but the live bar names the activity from the turn's
-  events ("thinking", "running NAME", "streaming", "waiting").
-- Image bands. Images in the transcript are not drawn here: the transcript
-  layout is text rows diffed by the cell painter, which has no place for a
-  kitty or sixel image that scrolls with them; the line shell draws a
-  `look`'s image.
-- The pinned prompt band and pinning the found block, keyboard transcript
-  selection, selecting a word by double-click, autoscroll at a drag's edge,
-  timestamp tooltips: they hang off upstream's transcript hit-testing
-  (block anchors, per-row timestamps, the select mode's caret), which the
-  Janet layout does not keep; mouse selection copies what a drag covers.
-- Pointer marks in the composer, the composer lanes and cell sigils: they
-  need the cells to declare lanes and sigils, which the Janet cell clauses
-  do not have.
+- Pointer marks in the composer (documented in `tui/mouse.janet`).
 - The background-process band: upstream's band lists backgrounded shell
   commands (`execs`), which the Janet organism does not run; an eval left
   running in the background wakes its session when it exits instead.
-- The TLS facts in the connection check. Janet has no binding for the peer
-  certificate, so the check reports the host, the scheme and Cloudflare's
-  headers.
-- The Windows console. The terminal layer drives stty(1).
+- The Windows console. The terminal layer drives stty(1); it is untestable
+  here.
 
 ### Extension points for slash commands and sheets
 
@@ -1006,13 +1023,21 @@ than silently ignored.
 
 ## Native code
 
-`native/ncsys.c` (about 300 lines) is the only C. Janet's core has TCP but no
+`native/ncsys.c` (about 470 lines) is the only C. Janet's core has TCP but no
 TLS, and every model provider needs HTTPS. Pure-Janet TLS would mean
 writing cryptography. OpenSSL is bound through memory BIOs, so all socket
 I/O stays on Janet's event loop: nonblocking, cancellable and under ev
 deadlines. The same library supplies SHA-1 (the WebSocket handshake),
 SHA-256 (content keys) and the CSPRNG (tokens). File locks
 (`flock`/`LockFileEx`) are here too, because Janet has no lock primitive.
+
+`tls/peer-facts` reads the finished handshake's facts for the connection
+check: the protocol version, the key-exchange group and the peer
+certificate's subject, issuer, validity and SHA-256 fingerprint. These live
+only inside OpenSSL's `SSL` object, which Janet cannot reach, so the binding
+is a short read of it (`SSL_get_version`, `SSL_get1_peer_certificate`, the
+X509 getters). The group name comes from `SSL_get0_group_name` on OpenSSL
+3.2 and later, and from the negotiated group's NID before that.
 
 OpenSSL is linked statically, so the Linux binary depends only on libc and
 libm (`test-cli` checks this with `ldd`).

@@ -23,6 +23,8 @@
 (import ../shell)
 (import ../channel-setup)
 (import ../json)
+(import ./images)
+(import ./paint)
 (import ./model :as m)
 (import ./frame)
 (import ./view)
@@ -121,6 +123,7 @@
   (def prog (program/make-program model :init init :update frame/update :view view/view
                                   :log-path (paths/log-path)))
   (put model :program prog)
+  (paint/play-mark-glow model :shine :launch true)
   (set m/slash-fallback (slash-fallback prog))
   (commands/put-handlers)
   (merge-into frame/chord-handlers {:help commands/open-help-dialog
@@ -135,6 +138,8 @@
   (def boot
     (fn []
       (gw/subscribe lane)
+      # Ask the terminal how it takes a picture, its cell and its name.
+      (program/send prog (images/probe-terminal))
       (array/push fibers (ev/go (fn [] (gw/read-loop lane (fn [message] (program/send prog message))))))
       (array/push fibers (ev/go (fn [] (while (prog :running) (ev/sleep frame-clock-seconds) (program/send prog (msg/tick))))))
       (connection/check-connection (model :target) (fn [] (program/send prog @{:type :connection-checked})))

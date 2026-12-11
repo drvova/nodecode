@@ -9,6 +9,12 @@
 # (tui/app.janet) is the default front end on a terminal; this line-mode
 # shell runs when NODECODE_LINE_SHELL=1 or there is no terminal, and its
 # slash handlers (slash-command) serve the TUI's typed slash lines too.
+#
+# Pictures: a line that is only an image file's path (a drag or a paste
+# types one) stages it behind an `[Image #N]' marker, and the next prompt
+# carries the staged pictures as start_turn's image content; a prompt's
+# pictures and the ones an answer names (`![alt](path)', the answer fact's
+# "images") are drawn inline where the terminal takes pictures.
 
 (import ./util)
 (import ./json)
@@ -20,6 +26,7 @@
 (import ./provider)
 (import ./mailbox)
 (import ./image/term)
+(import ./image/facts)
 (import ./channel-setup)
 
 (def- tty (os/isatty stdout))
@@ -277,6 +284,29 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                                                         :profile (graphics :profile) :mux (graphics :mux))
                                    ([_] nil)))]
             (out text))))))
+  (defn show-image-facts [images]
+    (when (graphics :protocol)
+      (each fact (or images [])
+        (def path (and (dictionary? fact) (or (fact "copy_path") (fact "path"))))
+        (def b (and path (util/file? path) (try (slurp path) ([_] nil))))
+        (when-let [text (and b (try (term/inline-image b (graphics :protocol) (term/terminal-columns)
+                                                       :cell (graphics :cell) :name (graphics :name)
+                                                       :profile (graphics :profile) :mux (graphics :mux))
+                                  ([_] nil)))]
+          (out text)))))
+  (def staged @[])         # pictures staged for the next prompt: [media-type base64]
+  (defn prompt-request
+    "The start_turn (or steer) request for the typed line V, carrying the
+    staged pictures as image content, which it takes."
+    [v &opt extra]
+    (def v (string (string/join (seq [i :range [0 (length staged)]] (string "[Image #" (inc i) "] ")) "") v))
+    (def req (merge {"prompt" v} (or extra {})))
+    (if (empty? staged) req
+      (let [content @[@{"type" "text" "text" v}
+                      ;(map (fn [[media-type data]] @{"type" "image" "source" @{"type" "base64" "media_type" media-type "data" data}})
+                            staged)]]
+        (array/clear staged)
+        (merge req {"content" content}))))
   (var running nil)        # the running turn's id
   (var replaying true)
   (var in-text false)
@@ -317,8 +347,9 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
         (out (let [s (clip-lines (p "result") 16)
                    s (string/join (map |(string "│ " $) (util/lines s)) "\n")]
                (if (p "failed") (red s) s)) "\n")
-        "turn.input_committed" (when (= "attached" (p "disposition")) (show-images (p "content")))
-        "turn.assistant_message_completed" (when in-text (out "\n") (set in-text false))
+        "turn.input_committed" (when (index-of (p "disposition") ["attached" "started"]) (show-images (p "content")))
+        "turn.assistant_message_completed" (do (when in-text (out "\n") (set in-text false))
+                                             (show-image-facts (get-in p ["metadata" "images"])))
         "turn.provider_retry" (out (yellow (string "retrying in " (string/format "%.1f" (or (p "delay-seconds") 0)) "s: " (p "detail"))) "\n")
         "turn.provider_fallback" (out (yellow (string "falling back to " (p "provider") "/" (p "model"))) "\n")
         "turn.completed" (do (set running nil)
@@ -419,9 +450,14 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       (= v :eof) (set going false)
       (util/blank? v) nil
       (and (not (empty? questions)) (answer-question v)) nil
+      # An image file's path alone, typed or dragged in, stages the picture.
+      (when-let [[media-type data] (facts/pasted-image-file v)]
+        (array/push staged [media-type data])
+        (out (dim (string "[Image #" (length staged) "] staged for your next prompt\n")))
+        true) nil
       (string/has-prefix? "/" v) (when (= :quit (slash v)) (set going false))
-      running (send {"type" "steer_turn" "request" {"prompt" v "expected_turn_id" running}})
-      (send {"type" "start_turn" "request" {"prompt" v}})))
+      running (send {"type" "steer_turn" "request" (prompt-request v {"expected_turn_id" running})})
+      (send {"type" "start_turn" "request" (prompt-request v)})))
   (out (dim (string "resume with: nodecode resume " sid "\n")))
   ((conn :close))
   0)

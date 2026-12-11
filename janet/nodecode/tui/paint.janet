@@ -8,9 +8,11 @@
 # bilateral-frame-row, footer-frame-row, session-display-title) and
 # src/tui/fact-block.lisp (the landing screen's fact block).
 #
-# Narrowed, each said: the mark's glint animation and the background-process
-# band (exec.lisp's live shells, which the Janet organism does not stream)
-# are not drawn; the context window is the Janet organism's own
+# The mark glows: a glint crosses it a beat after launch and again on a
+# click (play-mark-glow), the frame clock repainting while it plays.
+#
+# Narrowed, each said: the background-process band (exec.lisp's live
+# shells, which the Janet organism does not stream) is not drawn; the context window is the Janet organism's own
 # (context.window, default 200000) and its eviction line its own 0.8.
 
 (import ./theme)
@@ -283,6 +285,74 @@
 (def home-meta-label-width 14)
 (def home-meta-value-width 56)
 (def home-mark ["▄  ▄  ▄▄▄" "█▀▄█ █   " "▀  ▀  ▀▀▀"])
+
+# The NC mark glows.  Once a launch a glint crosses it on the diagonal
+# (column plus row), and a click plays it again; the colours are the
+# nodecode.ai ramp.  The frame clock carries it: the tick repaints while it
+# plays (tui/frame.janet's tick hooks), and the mark is still otherwise.
+
+(def mark-ramp "The glow's colours from coolest to hottest; below the first, the mark's own."
+  [[242 87 15] [250 139 62] [255 171 104] [255 210 171]])
+(def mark-glow-seconds "How long each glow the mark plays lasts." {:shine 0.55})
+(def mark-launch-delay "Seconds the mark stands still after launch before the glint sets off." 0.15)
+(def mark-shine-half-width "Diagonal cells from the glint's centre to where the mark is plain again." 3.5)
+
+(defn play-mark-glow
+  "Start KIND, :shine, across the mark: now, or for a LAUNCH, a beat after it."
+  [model kind &named launch]
+  (put model :mark-glow [kind (+ (os/clock :monotonic) (if launch mark-launch-delay 0))]))
+
+(defn mark-glow-elapsed "Seconds GLOW has played; negative while it waits." [glow]
+  (- (os/clock :monotonic) (glow 1)))
+
+(defn- home-screen-shown? [model]
+  (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state)))))
+
+(defn mark-glowing?
+  "Whether the mark's glow owes this tick a paint: it plays on a home
+  screen that stands, or has just ended and the still mark is owed."
+  [model]
+  (def glow (model :mark-glow))
+  (when (indexed? glow)
+    (unless (and (home-screen-shown? model) (< (mark-glow-elapsed glow) (mark-glow-seconds (glow 0))))
+      (put model :mark-glow :done))
+    true))
+
+(defn mark-glow-heat
+  "The mark's heat this frame as (fn [x row]) -> 0 its own colour to 1 the
+  ramp's core, or nil when it is still: a band crossing the diagonal,
+  eased so it is quickest over the mark."
+  [model]
+  (def glow (model :mark-glow))
+  (when (indexed? glow)
+    (def s (/ (max 0 (mark-glow-elapsed glow)) (mark-glow-seconds (glow 0))))
+    (when (< s 1)
+      (def w mark-shine-half-width)
+      (def span (+ (length (first home-mark)) (length home-mark) -2))
+      (def centre (+ (- w) (* (/ (- 1 (math/cos (* math/pi s))) 2) (+ span w w))))
+      (fn [x row] (max 0 (- 1 (/ (math/abs (- (+ x row) centre)) w)))))))
+
+(defn mark-line-segs
+  "LINE, row ROW of the mark, as segs: the title tone, each cell HEAT warms
+  painted up the ramp."
+  [line row heat]
+  (if (nil? heat)
+    [(seg :text line :tone :title)]
+    (let [ramp [((theme/style-for-tone :title) :fg) ;mark-ramp]]
+      (def cps @[])
+      (var i 0)
+      (while (< i (length line))
+        (def [_ n] (theme/char-width-at line i))
+        (array/push cps (string/slice line i (+ i n)))
+        (+= i n))
+      (seq [[x ch] :pairs cps]
+        (def at (* (heat x row) (dec (length ramp))))
+        (seg :text ch
+             :tone (if (<= at 0) :title
+                     (let [step (math/floor at) part (- at step)]
+                       (theme/vstyle :fg (theme/blend-rgb (or (get ramp (inc step)) (ramp step)) (ramp step)
+                                                          (math/round (* 100 part)))
+                                     :bold true))))))))
 (def home-tips
   "The landing screen's tips, each [before typed after]."
   [["Try \"" "you can't read PDFs. teach yourself." "\""]
@@ -349,7 +419,9 @@
     (defn centred [cols] (max 0 (math/floor (/ (- width cols) 2))))
     (defn emit [segs] (emit-at (centred (lay/segs-display-width segs)) segs))
     (repeat (pad meta) (blank))
-    (each line home-mark (emit [(seg :text line :tone :title)]))
+    (def heat (mark-glow-heat model))
+    (put model :home-mark-row (length lines))
+    (eachp [r line] home-mark (emit (mark-line-segs line r heat)))
     (emit [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)])
     (blank)
     (def [before typed after] (home-tip model))

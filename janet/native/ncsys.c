@@ -248,6 +248,59 @@ static Janet cfun_verified(int32_t argc, Janet *argv) {
     return janet_wrap_boolean(SSL_get_verify_result(t->ssl) == X509_V_OK);
 }
 
+/* (tls/peer-facts conn) -> {:version :group :subject :issuer :not-before
+ * :not-after :fingerprint} or nil before a handshake.  What the connection
+ * check shows of a session: names one-line (X509_NAME_oneline), times as
+ * "YYYYMMDDHHMMSSZ", the fingerprint the SHA-256 of the DER certificate in
+ * lowercase hex.  Read-only: nothing here touches the session's state. */
+static Janet asn1_time(const ASN1_TIME *t) {
+    struct tm tm;
+    char buf[32];
+    if (!t || !ASN1_TIME_to_tm(t, &tm)) return janet_wrap_nil();
+    snprintf(buf, sizeof(buf), "%04d%02d%02d%02d%02d%02dZ", tm.tm_year + 1900, tm.tm_mon + 1,
+             tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return janet_cstringv(buf);
+}
+
+static Janet cfun_peer_facts(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    TlsConn *t = getconn(argv, 0);
+    if (!SSL_is_init_finished(t->ssl)) return janet_wrap_nil();
+    JanetTable *out = janet_table(8);
+    janet_table_put(out, janet_ckeywordv("version"), janet_cstringv(SSL_get_version(t->ssl)));
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L
+    {
+        const char *group = SSL_get0_group_name(t->ssl);
+        if (group) janet_table_put(out, janet_ckeywordv("group"), janet_cstringv(group));
+    }
+#else
+    {
+        int nid = SSL_get_negotiated_group(t->ssl);
+        const char *group = (nid > 0 && !(nid & TLSEXT_nid_unknown)) ? OBJ_nid2sn(nid) : NULL;
+        if (group) janet_table_put(out, janet_ckeywordv("group"), janet_cstringv(group));
+    }
+#endif
+    X509 *cert = SSL_get1_peer_certificate(t->ssl);
+    if (cert) {
+        char name[512];
+        unsigned char md[EVP_MAX_MD_SIZE];
+        unsigned int n = 0;
+        if (X509_NAME_oneline(X509_get_subject_name(cert), name, sizeof(name)))
+            janet_table_put(out, janet_ckeywordv("subject"), janet_cstringv(name));
+        if (X509_NAME_oneline(X509_get_issuer_name(cert), name, sizeof(name)))
+            janet_table_put(out, janet_ckeywordv("issuer"), janet_cstringv(name));
+        janet_table_put(out, janet_ckeywordv("not-before"), asn1_time(X509_get0_notBefore(cert)));
+        janet_table_put(out, janet_ckeywordv("not-after"), asn1_time(X509_get0_notAfter(cert)));
+        if (X509_digest(cert, EVP_sha256(), md, &n)) {
+            char hex[2 * EVP_MAX_MD_SIZE + 1];
+            for (unsigned int i = 0; i < n; i++) snprintf(hex + 2 * i, 3, "%02x", md[i]);
+            janet_table_put(out, janet_ckeywordv("fingerprint"), janet_cstringv(hex));
+        }
+        X509_free(cert);
+    }
+    return janet_wrap_table(out);
+}
+
 /* --------------------------------------------------------------- digests */
 
 static Janet digest(const EVP_MD *md, Janet *argv) {
@@ -400,6 +453,7 @@ static const JanetReg cfuns[] = {
     {"read", cfun_read, "(tls/read conn &opt buf)\n\nDecrypted plaintext appended to buf, :want or :closed."},
     {"close", cfun_close, "(tls/close conn)\n\nQueue a close_notify."},
     {"peer-verified?", cfun_verified, "(tls/peer-verified? conn)"},
+    {"peer-facts", cfun_peer_facts, "(tls/peer-facts conn)\n\nThe finished handshake's protocol version, key-exchange group and peer certificate: {:version :group :subject :issuer :not-before :not-after :fingerprint}, nil before the handshake ends."},
     {"sha1", cfun_sha1, "(tls/sha1 bytes)\n\nRaw SHA-1 digest."},
     {"sha256", cfun_sha256, "(tls/sha256 bytes)\n\nRaw SHA-256 digest."},
     {"random", cfun_random, "(tls/random n)\n\nn bytes from the CSPRNG."},
