@@ -313,4 +313,13 @@
     ["room_tokens" :integer :default 40000 :doc "the most history the room keeps, in estimated tokens (the provider counts about a quarter more); past it the older half is evicted, so every ask opens on at most this much; 0 keeps everything"]
     ["catch_up_minutes" :integer :default 60 :doc "after the bot was away — a restart, a machine that was off — read what the channels said in the last this-many minutes of it and answer the asks it missed, each marked as late; 0 never"]
     ["soul_file" :path :doc "a SOUL.md whose text is the room's standing persona"]
-    ["board_channel" :string :choices probe-channel-choices :doc "a channel the bot keeps one message in, edited in place: every open thread it started, by who moves next (needs you, no answer, running, done); a done thread closes after 48 hours quiet, any other after 7 days"]]})
+    ["board_channel" :string :choices probe-channel-choices :doc "a channel the bot keeps one message in, edited in place: every open thread it started, by who moves next (needs you, no answer, running, done); a done thread closes after 48 hours quiet, any other after 7 days"]
+    # Voice needs none of these: /voice join sits beside whoever typed it.
+    # Discord requires its end-to-end encryption (DAVE) for voice now; it is
+    # mls.janet and dave.janet here, nothing fetched.
+    ["voice_channel_id" :string :doc "a voice channel of the bot's own: voice_autojoin sits in it, and a join from /voice by someone in no voice channel; absent, the bot sits only beside whoever asks or whom it follows"]
+    ["voice_text_channel_id" :string :choices probe-channel-choices :doc "the channel the voice lane talks through — its transcript, status and answers; defaults to the voice channel's own chat"]
+    ["voice_speakers" :list :doc "user ids whose speech opens a turn; empty falls back to allowed_users, then owner, then whoever joined it from /voice"]
+    ["voice_autojoin" :boolean :default false :doc "sit in the voice channel whenever somebody is in it: join when the first person comes in, leave when the last one goes; false waits for /voice join"]
+    ["voice_follow" :list :doc "user ids the bot follows into voice: it joins the channel the first of them sits in, moves when they move, and leaves when they leave"]
+    ["voice_idle_minutes" :integer :default 5 :doc "a seat a join from /voice took is given up after this many minutes with nobody speaking to the bot; 0 stays"]]})
