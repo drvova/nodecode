@@ -7,6 +7,8 @@
 (import /nodecode/util)
 
 (defn main [_ & only]
+  # Hermetic: no test asks the real service manager for a gateway unit.
+  (os/setenv "NODECODE_SERVICE_MANAGER" "none")
   (def files (sort (filter |(and (string/has-prefix? "test-" $) (string/has-suffix? ".janet" $)) (os/dir "test"))))
   (def chosen (if (empty? only) files (filter (fn [f] (some |(string/find $ f) only)) files)))
   (var pass 0)

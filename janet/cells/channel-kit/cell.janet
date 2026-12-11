@@ -10,7 +10,8 @@
 # definitions with (use-cell "channel-kit"), and starts with
 # (start-channel-cell ID SECTION START PROBE) from its own :start: the kit
 # reads the section, refuses what is incomplete, holds the token's lease and
-# accounts for the adapter on /channels.
+# accounts for the adapter on /channels. A started bot asks the organism to
+# keep running (organism/keep-running): it answers while no shell is open.
 
 (def adapters
   "Channel id -> {:probe (fn [section] text-or-[text summary])}: every
@@ -86,6 +87,9 @@
             (config-error (section-summary declared section)))
           (def lease (take-channel-lease id section))
           (def stop (try (start section) ([e] (release-channel-lease lease) (error e))))
+          # A bot answers whether or not a shell is open: the organism
+          # outliving its last shell is the kernel's to arrange, once.
+          (organism/keep-running (string "the " (string/ascii-upper (string/slice id 0 1)) (string/slice id 1) " bot"))
           (fn [] (try (when (function? stop) (stop)) ([e] (eprint "channel " id " stop: " e)))
             (release-channel-lease lease)))
         ([e] (set-channel-status id :state :refused :detail (refusal-text e)) nil))))

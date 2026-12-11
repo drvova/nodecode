@@ -6,6 +6,9 @@
 (import /nodecode/util)
 (import /nodecode/json)
 
+# Hermetic: no test asks the real service manager for a gateway unit.
+(os/setenv "NODECODE_SERVICE_MANAGER" "none")
+
 (def results @{:pass 0 :fail 0 :failures @[]})
 (var current "")
 

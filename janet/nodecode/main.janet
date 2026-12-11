@@ -52,6 +52,7 @@
 (import ./usage)
 (import ./import/takeover :as import-takeover)
 (import ./lazy)
+(import ./background)
 
 # Seal the shipped organism into the snapshot dictionary now: in the built
 # executable this runs at build time, so the dictionary ships in the image.
@@ -110,7 +111,9 @@ Commands:
                           create NAME [--blank | --clone-all] [--from NAME] [--description TEXT];
                           export NAME PATH [--whole]; import PATH [--name NAME]
   setup                   Open the setup walk on the first frame.
-  gateway [status|stop]   The organism serving this home.
+  gateway [status|on|off|restart|logs|run|stop]
+                          The organism serving this home; on keeps it running in the
+                          background and at every login (a systemd user unit, a LaunchAgent).
   gateway setup [CHANNEL] Set a chat channel (telegram, slack, discord) up in the shell.
   secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
   sandbox [review | release]
@@ -296,6 +299,12 @@ Options:
     (store/state-put (organism/store) "gateway" "port" port))
   (put gateway/state :admin admin)
   (store/publish-endpoint store-path port)
+  # Under its systemd unit: ready, and the watchdog fed while the loop runs.
+  (background/serving-heartbeat)
+  # The background gateway is on by default: a home nodecode names comes up
+  # at every login from its first boot, until the operator turns it off.
+  (when (and (background/gateway-unit-path) (background/gateway-by-default?))
+    (organism/keep-running "your sessions" :alone true))
   (restart/serving! store-path :auto-exit auto-exit)
   (restart/after-boot)
   # The turns the process before left running run on, now that the cells
@@ -448,12 +457,20 @@ Options:
   0)
 
 (defn cmd-gateway [o store-path]
-  (case (get (o :rest) 0 "status")
-    "status" (let [owner (store/read-owner store-path)]
-               (if (store/owned-elsewhere? store-path)
-                 (do (print "running: pid " (get owner "pid") " on 127.0.0.1:" (get owner "port") " for " store-path) 0)
-                 (do (print "not running for " store-path) 0)))
-    "run" (serve store-path)
+  (def words (array/slice (o :rest) 1))
+  (def verb (get (o :rest) 0 "status"))
+  (def force (truthy? (index-of "--force" words)))
+  (def command (background/gateway-command-name))
+  (defn report [state] (print (background/gateway-report state :command command)))
+  (defn act [f]
+    (def [ok v] (try [true (f)] ([e] [false e])))
+    (if ok v (refuse 1 "gateway " verb ": " v)))
+  (defn only [& allowed]
+    (when-let [w (find |(not (index-of $ allowed)) words)]
+      (refuse 2 "gateway " verb " takes no " w)))
+  (case verb
+    "status" (do (only) (report (background/gateway-state)) 0)
+    "run" (do (only) (background/await-free-store store-path) (serve store-path))
     "stop" (with-organism store-path
              (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
                           (do (print "not running") 0))))
@@ -462,9 +479,18 @@ Options:
               (unless (and (os/isatty stdin) (os/isatty stdout))
                 (refuse 2 "nodecode gateway setup needs a terminal (no controlling tty); run it in one."))
               (shell/main store-path :setup (or (get (o :rest) 1) true)))
-    "on" (refuse 1 "the Janet port installs no service unit: run `nodecode serve` under systemd, launchd or a terminal you leave open")
-    "off" (refuse 1 "the Janet port installs no service unit: stop it with `nodecode gateway stop`")
-    (refuse 2 "gateway takes status, run, stop or setup [CHANNEL]")))
+    "on" (do (only) (def st (act |(background/gateway-on)))
+           (print "the gateway is on") (report st) 0)
+    "off" (do (only "--force") (def st (act |(background/gateway-off :force force)))
+            (print "the gateway is off") (report st) 0)
+    "restart" (do (only "--force") (def st (act |(background/gateway-restart :force force)))
+                (print "the gateway restarted") (report st) 0)
+    "logs" (do (only "--follow")
+             (if (index-of "--follow" words)
+               (do (unless (background/gateway-unit-path) (refuse 1 "gateway logs: " (background/platform-reason)))
+                 (os/execute (background/gateway-log-argv :follow true) :p))
+               (do (print (act |(background/gateway-log-text))) 0)))
+    (refuse 2 "gateway takes status, on, off, restart, logs, run, stop or setup [CHANNEL]")))
 
 (defn- head-status
   "The status a HEAD of PATH on 127.0.0.1:PORT answers, or nil."

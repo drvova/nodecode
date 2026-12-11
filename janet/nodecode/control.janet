@@ -29,6 +29,7 @@
 (import ./observe)
 (import ./generations)
 (import ./restart)
+(import ./background)
 (import ./git)
 (import ./knowledge)
 (import ./layer)
@@ -69,18 +70,25 @@
 # ------------------------------------------------------------- the service
 
 (defn serving-mode
-  "How this organism runs: \"shell\" when a shell started it and holds it
-  (it exits once no client is attached and no turn runs), \"serve\" when it
-  runs headless on its own (`nodecode serve`, `gateway run`). This port
-  installs no service unit, so it never runs as one."
-  []
-  (if (organism/state :fronted) "shell" "serve"))
+  "How this organism runs, STATE its home's background/gateway-state:
+  \"unit\" when this process is the gateway unit's, \"shell\" when a shell
+  started it and holds it (it exits once no client is attached and no turn
+  runs), \"serve\" when it runs headless on its own (`nodecode serve`, a
+  `gateway run` by hand)."
+  [&opt state]
+  (def state (or state (when (background/gateway-installed?) (background/gateway-state))))
+  (cond (and state (= (os/getpid) (state :main-pid))) "unit"
+        (organism/state :fronted) "shell"
+        "serve"))
 
 (defn lifecycle
   "What VERB (:restart or :stop) does to this organism running as MODE:
   [text able]."
   [mode verb]
   (case [mode verb]
+    # Under its unit the service manager does both, as `nodecode gateway' does.
+    ["unit" :restart] ["the unit starts it again on this build, with config.jsonc as it is now" true]
+    ["unit" :stop] ["the gateway is turned off, as `nodecode gateway off' does: it stops now and no longer starts at login; `nodecode gateway on' brings it back" true]
     ["serve" :stop] ["it lets the store go and exits; `nodecode serve`, or opening nodecode, starts it again" true]
     ["shell" :stop] ["a shell runs this organism for its terminal: quit that shell" false]
     # A restart, served or a shell's, execs this executable in its own
@@ -95,7 +103,8 @@
          (def mode (serving-mode))
          (def path (when-let [s (st)] (s :path)))
          (defn verb [v] (let [[text able] (lifecycle mode v)] @{"text" text "able" able}))
-         (def o @{"pid" (os/getpid) "runs" mode "unit" :null
+         (def o @{"pid" (os/getpid) "runs" mode
+                  "unit" (if (background/gateway-unit-path) (background/gateway-unit-name) :null)
                   "gateway" (string "running: pid " (os/getpid) " on 127.0.0.1:" (gateway/state :port)
                                     (if path (string " for " path) ""))
                   "home" (paths/home) "restart" (verb :restart) "restart_idle" true "stop" (verb :stop)})
@@ -115,6 +124,11 @@
                  (= "idle" (get (try (gateway/request-json req) ([_] nil)) "when"))))
   # The process that answers is the one going away: the answer leaves first.
   (cond
+    # the gateway's own page asks: the process asking is the one going away
+    (= mode "unit") (ev/go (fn [] (ev/sleep 0.3)
+                             (try (if (= verb :restart) (background/gateway-restart :force true)
+                                    (background/gateway-off :force true))
+                               ([e] (organism/notice (string "gateway: " e) :level :warning)))))
     idle (restart/run-again-when-idle)
     (= verb :restart) (ev/go (fn [] (ev/sleep 0.3) (restart/run-again)))
     (ev/go (fn [] (ev/sleep 0.3) (when-let [f (gateway/state :stop)] (f)))))

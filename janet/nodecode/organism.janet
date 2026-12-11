@@ -5,6 +5,7 @@
 
 (import ./util)
 (import ./paths)
+(import ./background)
 
 (def version "0.9.0-janet")
 
@@ -65,26 +66,64 @@
   (or (= h (paths/default-home))
       (and (= (util/dirname h) (paths/profiles-dir)) (paths/profile-name? (util/basename h)))))
 
+(var gateway-on
+  "(fn []) -> the gateway's state, or :off: what keep-running asks the
+  service manager, background/gateway-on :auto by default."
+  (fn [] (background/gateway-on :auto true)))
+
+(defn- keep-fronted-running [what]
+  (put state :keep-running what)
+  (notice (string "nodecode's gateway keeps " what " running after this shell closes · "
+                  "`nodecode gateway stop` stops it"))
+  true)
+
 (defn keep-running
-  "WHAT -- \"this machine's page at its link address\", \"2 cron jobs\" -- is
-  work that should go on while no shell is open.  The organism a shell
-  started (and would stop once its last shell closes) keeps running after
-  it, and every shell is told.  Nothing happens in an organism that already
-  runs by itself (`nodecode serve`), once it was asked, on a store that is
-  not the home's own (--store, --ephemeral), nor in a home nodecode does not
-  name for this account, where the first ask says how.  => true when the
-  organism now keeps running."
-  [what]
+  "WHAT -- \"the Discord bot\", \"2 cron jobs\" -- is work that should go
+  on while no shell is open.  Where the operating system has a service
+  manager (background.janet), the first ask turns the background gateway on
+  (background/gateway-on :auto) on a fiber of its own and every shell is
+  told: the organism a shell runs passes to the gateway when that shell
+  closes, and comes up again at every login.  Nothing happens once the
+  gateway is on, once the operator turned it off, on a store that is not the
+  home's own (--store, --ephemeral), nor in a home nodecode does not name for
+  this account, where the first ask says how.  Where there is no service
+  manager, or it refuses, the organism a shell started (and would stop once
+  its last shell closes) keeps running after it -- unless ALONE, the boot's
+  own ask, which only turns the gateway on.  => true when it was taken."
+  [what &named alone]
   (def own-store (and (state :store) (= ((state :store) :path) (paths/store-path))))
+  (def unit (background/gateway-unit-path))
   (cond
-    (or (not (state :fronted)) (state :keep-running) (not own-store)) nil
+    (not own-store) nil
+    (and unit (or (background/gateway-installed?) (background/gateway-off?))) nil
+    (and unit (not (background/gateway-by-default?)))
+    (do (unless (state :keep-running-told)
+          (put state :keep-running-told true)
+          (notice (string what " stops when this home's last shell closes: only the default home "
+                          "and named profiles keep running by themselves · `nodecode gateway on` "
+                          "keeps this one running, and at every login")))
+      nil)
+    (and unit (not (state :gateway-asked)))
+    (do (put state :gateway-asked true)
+      (ev/go (fn []
+               (def [ok v] (try [true (gateway-on)] ([e] [false e])))
+               (cond (and ok (dictionary? v))
+                     (notice (string "nodecode's gateway keeps " what " running after this shell closes, "
+                                     "and comes up at every login · `nodecode gateway off` turns it off"))
+                     ok nil
+                     (do (put state :gateway-asked :failed)
+                       (notice (string "gateway: " what " cannot keep running after this shell closes — " v)
+                                 :level :warning)
+                       (when (and (not alone) (state :fronted) (not (state :keep-running)))
+                         (keep-fronted-running what))))))
+      true)
+    (or alone (not (state :fronted)) (state :keep-running)) nil
+    # The service manager is there but refused once: the shell's organism stays.
+    (and unit (not= :failed (state :gateway-asked))) nil
     (not (home-runs-by-default?))
     (do (unless (state :keep-running-told)
           (put state :keep-running-told true)
           (notice (string what " stops when this home's last shell closes: only the default home "
                           "and named profiles keep running by themselves · `nodecode serve` keeps this one running")))
       nil)
-    (do (put state :keep-running what)
-      (notice (string "nodecode's gateway keeps " what " running after this shell closes · "
-                      "`nodecode gateway stop` stops it"))
-      true)))
+    (keep-fronted-running what)))

@@ -46,6 +46,7 @@ behaves differently or is not ported.
 | `gateway/secrets.lisp`, the secret-file tier of `engine/provider.lisp` | `secrets.janet` | One 0600 file per API key under `<home>/secrets/`; `secrets split`, `secrets list` |
 | (none) | `sandbox.janet` | Isolated eval: a separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
+| `gateway/background.lisp` (the gateway unit, `gateway on/off/restart/status/logs/run`), `keep-running` of `gateway/gateway.lisp` | `background.janet`, `organism.janet`, `main.janet` | This home's organism kept running by systemd (a user unit) or launchd (a LaunchAgent); see "Background gateway" |
 | `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1); the Elm program loop on fibers; the cell diff painter |
 | `tui/` core (model, view, frame, paint, theme, keys, mouse, editor, composer, status, timestamps, history, connection, fact-block, `transcript/`) | `tui/*.janet`, `tui/transcript/*.janet` | The full-screen TUI, the default at a terminal; see "Full-screen TUI" |
 | `tui/slash.lisp`, `tui/commands/`, `tui/history.lisp`'s dialogs | `tui/slash.janet`, `tui/commands.janet` | The slash catalog, its dropdown and Tab completion, Enter's dispatch and each command's typed-alone dialog; a command with no dialog runs the line shell's handler (`shell.janet`), which stays the front end behind `NODECODE_LINE_SHELL=1` and whenever stdin or stdout is not a terminal |
@@ -609,8 +610,11 @@ same dictionary lets the image carry the full-screen TUI packed (see
     thing its steps read) and every other kind the plan brings behind it,
     once the keys have landed; its answer is said with the whole import's
     count on the last page (drawn again when it is open), or in a toast
-    once the walk is over. Upstream's walk leaves the conversations out of
-    it; this walk imports what its plan showed, conversations included.
+    once the walk is over. As upstream's, the walk plans and lands a home
+    without its conversations (`without: sessions`, the plan's JSON read for
+    `sessions_left`), and says, when the home has some, that they stay
+    where they are for now and that `/import --only sessions` brings them
+    over.
   - Not ported: the `standing` kind (this port pins no harness sections,
     so there is no retired carrier's pin to take off).
 - **Bundled hub cells** (`cells/websearch`, `cells/cyber-security`,
@@ -721,7 +725,9 @@ same dictionary lets the image carry the full-screen TUI packed (see
     `generations/rollback`, and `failover` (the backup chain).
   - Also served (`control.janet`, `backup.janet`, `hub.janet`): the
     session timeline and `/request`, the activity read, `service` (how
-    this organism runs: `serve` or `shell`, no unit; `stop` works where it
+    this organism runs: `serve`, `shell` or `unit` (the gateway's unit,
+    named; `restart` and `stop` then go through the service manager);
+    `stop` works where it
     serves; `restart` lets the store go and execs the process's own
     `serve --store PATH` in its place, same pid, `{"when": "idle"}` holding
     it for the first moment no turn or background eval runs), `generations/plan` and `generations/edits` (keep commits
@@ -746,14 +752,43 @@ same dictionary lets the image carry the full-screen TUI packed (see
     the link turned on (or an organism starting with it on), a cron job
     added, cron's jobs at start and the wake turned on ask for it. Upstream
     turns the background gateway's service unit on, which also comes up at
-    every login; this port installs no unit, so the organism a shell
-    started stops waiting for its last shell to close and serves on, as
-    `nodecode serve` does, and every shell is told so. As upstream, only
-    the default home and named profiles are kept: any other home's first
-    ask says how (`nodecode serve`), and an organism on another store
-    (`--store`, `--ephemeral`) or one already serving by itself does
-    nothing. The channel kit's bots do not ask yet (upstream's does when a
-    bot starts).
+    every login, and so does this port where there is a service manager
+    (see "Background gateway"): once per organism, said in a notice, a
+    failure a warning. Only the default home and named profiles are
+    kept: any other home's first ask says how (`nodecode gateway on`), and
+    an organism on another store (`--store`, `--ephemeral`), or one whose
+    unit is installed or turned off, does nothing. Where there is no
+    service manager (`NODECODE_SERVICE_MANAGER=none`, or neither systemd
+    nor launchd) the organism a shell started stops waiting for its last
+    shell to close and serves on, as `nodecode serve` does. The channel
+    kit asks for each bot it starts ("the Telegram bot"), and an organism
+    the unit serves asks for "your sessions" at boot when it is the
+    default home or a profile, as upstream.
+- **Background gateway** (`background.janet`, upstream's
+  `gateway/background.lisp`). `nodecode gateway on|off [--force]|restart
+  [--force]|status|logs [--follow]|run|stop`: one unit per home, a systemd
+  user unit (`nodecode-gateway.service`, `nodecode-gateway-NAME.service`
+  for a profile, another home's named by a digest of its path) or a
+  LaunchAgent of the same label, whose text is upstream's line for line
+  (the marker comment naming the home, `NODECODE_HOME`, `Restart=always`,
+  `Type=notify`, `WatchdogSec`, `KillMode=mixed`, `KeepAlive`, the log
+  under `<home>/logs/gateway.log` on macOS). `gateway run` waits while a
+  shell owns the store and serves the moment it lets go; under systemd it
+  says READY and pets the watchdog over `NOTIFY_SOCKET`. `off` leaves a
+  mark so nothing turns it on again by itself; `on` from inside the unit,
+  or a unit file another home wrote, is refused; `status` reads `systemctl
+  show` / `launchctl print`, the linger, the log. The manager is a value
+  (`NODECODE_SERVICE_MANAGER`: `systemd`, `launchd`, `none`; the test
+  harness sets `none`), and the tests script `systemctl`, `loginctl`,
+  `journalctl` and `launchctl` on PATH under a fake HOME. Narrowed, each
+  said: launchd runs the executable itself, not upstream's launcher that
+  never moves (`tools/build/launcher.c`, C this port does not carry), so a
+  protected folder macOS granted is asked again after an update moves the
+  binary; a restart under systemd ends what a tool shell left running in
+  the unit's group (upstream moves those trees to scopes of their own
+  first); a stop does not watch for an organism too frozen to take its
+  signal; two units serving one home are not reported. Windows has no arm,
+  as upstream has none (its logon task is still to come there).
 - **Account.** `nodecode login [--api]`, `logout` and `machine link [CODE]`
   speak upstream's protocol: `POST /api/link` (code, login, keys, host, os,
   arch, release), the poll `GET /api/link/<id>` with the poll secret as

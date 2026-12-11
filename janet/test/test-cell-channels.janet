@@ -17,6 +17,7 @@
 (import /nodecode/boot)
 (import /nodecode/config)
 (import /test/mock)
+(import /nodecode/organism)
 
 (def home (scratch-home "cell-channels"))
 (os/setenv "XDG_CACHE_HOME" (util/path-join home "cache"))
@@ -180,6 +181,21 @@
   (check (find |(and (= "demo" ($ "id")) (= "running" ($ "state")) ($ "connected")) (answer "channels")) "the JSON rows")
   ((k 'clear-channel-status) "demo")
   (check (not (string/find "demo" (cells/run-command "channels" "" "s")))))
+
+(deftest "a started bot asks the organism to keep running"
+  (def notices @[])
+  (def off (organism/on-live (fn [p &opt _] (when (= "organism.notice" (p "type")) (array/push notices (p "text"))))))
+  (put organism/state :fronted true)
+  (config/set-in! ["channels" "demo"] {"token_env" "NC_TEST_DEMO_TOKEN"})
+  (os/setenv "NC_TEST_DEMO_TOKEN" "demo-token-1")
+  (def stop ((k 'start-channel-cell) "demo" (fn [section] (fn [] nil)) (fn [section] "demo")))
+  (check (some |(string/find "the Demo bot stops when this home's last shell closes" $) notices)
+         "a scratch home is told how to keep it running")
+  (stop)
+  (off)
+  (put organism/state :keep-running-told nil)
+  (put organism/state :fronted nil)
+  (config/set-in! ["channels" "demo"] nil))
 
 (deftest "the supervisor: laps, a raised lap backs off, stop"
   (def laps @[])
