@@ -21,6 +21,7 @@
 (import ./model :as m)
 (import ./slash)
 (import ./composer-lanes :as lanes)
+(import ./select)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -377,7 +378,8 @@
   (if (m/shell-footer? height)
     (let [side (string (lay/blank-frame-row 1 bg)
                        (if steering (lay/seg-render (seg :text "▐" :tone :tool) bg) (lay/blank-frame-row 1 bg)))
-          keys (when steering (steer-key-segs model))
+          keys (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
+                     steering (steer-key-segs model))
           box (m/composer-box-width width)
           right (lay/blank-frame-row (- width 2 box) bg)
           visible-count (min (length ta-lines) (- (m/composer-visible-rows model) (length under-lines)))

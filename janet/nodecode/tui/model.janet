@@ -90,8 +90,78 @@
   @{:lines @[] :tail @[] :plains @[] :tail-plains @[] :refs @[] :tail-refs @[]
     :count 0 :base-count 0 :height (or height 1) :top 0})
 
-(defn band-window-max-offset "The last scroll offset." [w]
-  (max 0 (- (w :count) (w :height))))
+(def max-pinned-prompt-rows
+  "Rows of a user prompt block the pinned band paints while the rows under
+  it fill the band: a truncated block keeps its opening pad, first body
+  line, an omission marker and its final wrapped body line."
+  4)
+
+(defn transcript-user-prompt-row?
+  "Whether ROW is a prompt submitted here, the block the pinned band stands
+  for; a recorded pair's input is not one."
+  [row]
+  (and (dictionary? row) (not (row :group)) (= :text (row :kind)) (= "user" (row :role)) (not (row :recorded))))
+
+(defn refs-prompt-spans
+  "REFS, a projection's per-line owners, as the content-index spans of its
+  user prompt blocks: [START END] per run of lines owned by one prompt."
+  [refs]
+  (def spans @[])
+  (var owner nil) (var start 0)
+  (eachp [i ref] refs
+    (def p (and (transcript-user-prompt-row? ref) ref))
+    (unless (= p owner)
+      (when owner (array/push spans [start i]))
+      (set owner p) (set start i)))
+  (when owner (array/push spans [start (length refs)]))
+  spans)
+
+(defn band-window-row
+  "[painted plain ref] of content row I (projection then tail), or nil."
+  [w i]
+  (def base (w :base-count))
+  (cond (< i 0) nil
+        (< i base) [((w :lines) i) (get (w :plains) i "") (get (w :refs) i)]
+        (< i (w :count)) (let [j (- i base)] [((w :tail) j) (get (w :tail-plains) j "") (get (w :tail-refs) j)])))
+
+(defn band-window-range "Content rows [START, END) as [painted plain ref] each." [w start end]
+  (seq [i :range [(max 0 start) (min end (w :count))]] (band-window-row w i)))
+
+(defn blank-band-row? "Whether a band row shows no character." [entry]
+  (empty? (string/trim (or (get entry 1) ""))))
+
+(defn band-window-after-prompt
+  "The first content row past SPAN's prompt block, past the blank row after
+  it, which a pin's own canvas gap stands for."
+  [w [_ end]]
+  (def next (band-window-row w end))
+  (+ end (if (and next (blank-band-row? next)) 1 0)))
+
+(defn band-window-prompt-header
+  "SPAN's pinned header: [START ROWS SPACER OMITTED]."
+  [w span]
+  (def height (w :height))
+  (def [s e] span)
+  (def start (+ s (if (= height 1) 1 0)))
+  (def full (- e start))
+  (def below (when (<= (- (w :count) e) height) (- (w :count) (band-window-after-prompt w span))))
+  (var rows (min full height (cond (nil? below) max-pinned-prompt-rows
+                                   (<= (+ full 1 below) height) full
+                                   (max max-pinned-prompt-rows (- height 2 below)))))
+  (def spacer (if (pos? rows) (min (- height rows) (if (< (+ start rows) e) 2 1)) 0))
+  (when (and (not (empty? (w :tail))) (>= (+ rows spacer) height)) (set rows 0))
+  (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
+                 (- (- e s 2) (+ (max 0 (- rows 2 (if (= start s) 1 0))) (if (>= rows 2) 1 0)))
+                 0))
+  [start rows (if (pos? rows) spacer 0) omitted])
+
+(defn band-window-max-offset
+  "The last scroll offset, including the pinned prompt's separator budget."
+  [w]
+  (def end (max 0 (- (w :count) (w :height))))
+  (def span (ig/find-last |(<= ($ 0) end) (or (w :prompt-spans) [])))
+  (def [_ _ spacer omitted] (if span (band-window-prompt-header w span) [0 0 0 0]))
+  (max 0 (+ (- (w :count) (w :height)) spacer) (+ (if span (span 0) 0) (if (pos? omitted) 1 0))))
 
 (defn band-window-offset "The first source row, clamped to the content." [w]
   (max 0 (min (w :top) (band-window-max-offset w))))
@@ -101,10 +171,14 @@
 
 (defn band-window-set-lines
   "Replace the content with LINES (and PLAINS, REFS) followed by the TAIL
-  lanes; an offset past the new end clamps."
+  lanes; an offset past the new end clamps.  The projection's prompt spans
+  are read here, for the pinned band."
   [w lines plains refs &opt tail tail-plains tail-refs]
   (put w :lines lines) (put w :plains plains) (put w :refs refs)
   (put w :tail (or tail @[])) (put w :tail-plains (or tail-plains @[])) (put w :tail-refs (or tail-refs @[]))
+  (unless (= refs (w :spans-of))
+    (put w :prompt-spans (refs-prompt-spans refs))
+    (put w :spans-of refs))
   (put w :base-count (length lines))
   (put w :count (+ (length lines) (length (w :tail))))
   (set-band-window-offset w (w :top))
@@ -118,19 +192,97 @@
 (defn band-window-at-bottom? "Whether the window shows the last row." [w]
   (>= (band-window-offset w) (band-window-max-offset w)))
 
-(defn band-window-row
-  "[painted plain ref] of content row I (projection then tail), or nil."
-  [w i]
-  (def base (w :base-count))
-  (cond (< i 0) nil
-        (< i base) [((w :lines) i) (get (w :plains) i "") (get (w :refs) i)]
-        (< i (w :count)) (let [j (- i base)] [((w :tail) j) (get (w :tail-plains) j "") (get (w :tail-refs) j)])))
+(defn band-window-answer-passed?
+  "Whether the answer in rows [FROM, TO) has text, all above the ROWS shown
+  from START, and the next prompt at TO shows: an answer scrolled wholly
+  under its pinned prompt."
+  [w from to start rows]
+  (and (< from (min to start))
+       (< to (+ start rows))
+       (or (<= to start) (all blank-band-row? (band-window-range w start to)))
+       (not (all blank-band-row? (band-window-range w from (min to start))))))
+
+(defn band-window-pinned
+  "[START ROWS CONTENT-START CONTENT-ROWS] of the pinned prompt, or nil
+  while its block scrolls inline."
+  [w]
+  (def height (w :height))
+  (def top (band-window-offset w))
+  (when (pos? height)
+    (def spans (or (w :prompt-spans) []))
+    (def bottom (band-window-at-bottom? w))
+    (def i (ig/find-last-index |(<= ($ 0) top) spans))
+    (when-let [span (and i (spans i))]
+      (def [start pinned spacer omitted] (band-window-prompt-header w span))
+      (when (and (pos? pinned) (not (and (pos? omitted) (not bottom) (< top (span 1)))))
+        (def after (band-window-after-prompt w span))
+        (def content-start (min (w :count) (max after (+ top pinned))))
+        (def content-rows (min (- height pinned spacer) (- (w :count) content-start)))
+        (def answer-end (get-in spans [(inc i) 0]))
+        (unless (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows))
+          [start pinned content-start content-rows])))))
+
+(defn band-window-pieces
+  "The window's runs: [start count] of content rows, :spacer, or [:omitted
+  N prompt-start], the pinned prompt's header first."
+  [w]
+  (def pinned (band-window-pinned w))
+  (def prefix @[])
+  (var top (band-window-offset w))
+  (var room (w :height))
+  (when pinned
+    (def [start rows content-start] pinned)
+    (def pspan (find |(and (<= ($ 0) start) (< start ($ 1))) (w :prompt-spans)))
+    (def [_ _ spacer omitted] (band-window-prompt-header w pspan))
+    (def head (if (pos? omitted) (max 0 (- rows 2)) rows))
+    (when (pos? head) (array/push prefix [start head]))
+    (when (pos? omitted)
+      (array/push prefix [:omitted omitted (pspan 0)])
+      (when (>= rows 2) (array/push prefix [(- (pspan 1) 2) 1])))
+    (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
+    (when (pos? spacer) (array/push prefix :spacer))
+    (set top content-start)
+    (-= room (+ rows spacer)))
+  (if (and (pos? room) (< top (w :count)))
+    [;prefix [top (min room (- (w :count) top))]]
+    prefix))
+
+(var omitted-row
+  "(fn [n hover width] -> [painted plain]): the pinned prompt's `[+N lines
+  omitted]' row in the prompt's fill; set by the frame, which paints."
+  (fn [n hover width] (def t (string "[+" n " lines omitted]")) [t t]))
 
 (defn band-window-visible
-  "The rows the window shows: [[painted plain ref] ...], at most HEIGHT."
-  [w]
-  (def off (band-window-offset w))
-  (seq [i :range [off (min (w :count) (+ off (w :height)))]] (band-window-row w i)))
+  "The rows the window shows: [[painted plain ref] ...], at most HEIGHT; a
+  pinned prompt's rows first, then the content under it."
+  [w &opt hover-row]
+  (def out @[])
+  (each piece (band-window-pieces w)
+    (cond (= piece :spacer) (array/push out ["" "" nil])
+          (= :omitted (first piece))
+          (let [owner (get-in (band-window-row w (piece 2)) [2])
+                [p pl] (omitted-row (piece 1) (and owner (= owner hover-row)) (or (w :width) 80))]
+            (array/push out [p pl owner]))
+          (array/concat out (band-window-range w (piece 0) (+ (piece 0) (piece 1))))))
+  out)
+
+(defn band-window-row-index
+  "The content index at visible band ROW, or nil; with OWNER, an omission
+  marker answers its prompt's first row (the hover owner)."
+  [w row &opt owner]
+  (when (>= row 0)
+    (var r row)
+    (var found nil)
+    (var done false)
+    (each piece (band-window-pieces w)
+      (unless done
+        (if (or (= piece :spacer) (= :omitted (first piece)))
+          (if (zero? r)
+            (do (set done true) (set found (and owner (not= piece :spacer) (piece 2))))
+            (-- r))
+          (let [[start count] piece]
+            (if (< r count) (do (set done true) (set found (+ start r))) (-= r count))))))
+    found))
 
 # ------------------------------------------------------------- the model
 

@@ -34,6 +34,7 @@
 (import ./paint)
 (import ./composer)
 (import ./composer-lanes :as lanes)
+(import ./select)
 (import ./connection)
 (import ./toast)
 (import ./dialog)
@@ -105,6 +106,28 @@
   (when (model :follow-bottom) (m/band-window-goto-bottom band))
   model)
 
+(defn apply-transcript-pin
+  "Hold the band on the found block MODEL's pin names: its first row at the
+  window's top, once the projection holds it (fact-block.lisp's
+  APPLY-TRANSCRIPT-PIN).  A scroll, a submit or a switch spends the pin."
+  [model]
+  (when-let [[sid position] (model :transcript-pin)]
+    (when (= sid (model :session-id))
+      (def band (model :band))
+      (when-let [i (find-index |(and (dictionary? $) (not ($ :group)) (number? ($ :log-position))
+                                      (>= ($ :log-position) position))
+                               (band :refs))]
+        (put model :follow-bottom false)
+        (m/set-band-window-offset band i))))
+  model)
+
+(defn pin-transcript-position
+  "Pin the found block at log POSITION of SESSION-ID to the band's top: the
+  sessions search's hit opens the conversation scrolled to it."
+  [model session-id position]
+  (put model :transcript-pin [session-id position])
+  (apply-transcript-pin model))
+
 (defn render-state
   "Project the transcript at the band's text width, stack the live block
   under it (or the landing screen in its place), and hand both to the band."
@@ -115,6 +138,7 @@
   (def [lines plains refs]
     (with-scope model |(lay/transcript-line-table (lay/project-state (model :state) :width width))))
   (def band (model :band))
+  (put band :width width)
   (var lines lines) (var plains plains) (var refs refs)
   (when (and (empty? lines) (paint/home-screen? model))
     (when-let [[hl hp] (paint/home-band-lines model width (band :height))]
@@ -125,6 +149,7 @@
   (put model :home (and (paint/home-screen? model) (not (empty? lines))))
   (m/band-window-set-lines band lines plains refs tl tp tr)
   (when (model :follow-bottom) (m/band-window-goto-bottom band))
+  (apply-transcript-pin model)
   model)
 
 (defn scroll-transcript
@@ -132,6 +157,7 @@
   :end) and re-pin the follow when the window lands at the bottom."
   [model action &opt count]
   (def w (model :band))
+  (put model :transcript-pin nil)
   (case action
     :page-up (m/band-window-scroll w (- (w :height)))
     :page-down (m/band-window-scroll w (w :height))
@@ -143,6 +169,7 @@
   model)
 
 (defn pin-transcript-bottom "Re-pin the follow and snap to the tail." [model]
+  (put model :transcript-pin nil)
   (put model :follow-bottom true)
   (m/band-window-goto-bottom (model :band))
   model)
@@ -154,7 +181,7 @@
   then a blank column and the scroll rail's cell."
   [model width text-width bg]
   (def w (model :band))
-  (def visible (m/band-window-visible w))
+  (def visible (m/band-window-visible w (model :hover-row)))
   (def inset (lay/blank-frame-row 2 bg))
   (def gap (lay/blank-frame-row 1 bg))
   (def bar? (pos? (m/band-window-max-offset w)))
@@ -203,7 +230,10 @@
   (def origin-col (+ (m/composer-left-margin height) (m/composer-text-indent height)))
   (put model :composer-origin [origin-row origin-col])
   (put model :parked-cursor
-       (if panel
+       (cond
+         # The keyboard selection parks the cursor on its cell.
+         (and (model :select) (not panel)) (select/select-cursor-cell model)
+         panel
          (and (overlay :cursor) ((overlay :cursor) model))
          (when-let [[x y] (editor/cursor-screen-position (model :editor))]
            (when (< y (m/composer-visible-rows model))
@@ -425,8 +455,10 @@
   [model cmd])
 
 (defn switch-session
-  "Start over on SESSION-ID: a fresh fold, the lane re-subscribed.  [model cmd]."
-  [model session-id]
+  "Start over on SESSION-ID: a fresh fold, the lane re-subscribed; with
+  POSITION, the block at that log position pinned to the band's top once
+  the replay lands.  [model cmd]."
+  [model session-id &opt position]
   (def lane (model :client))
   (when lane (put lane :session-id session-id))
   (put model :session-id session-id)
@@ -435,7 +467,9 @@
   (put model :turn-in-flight nil)
   (put model :stopping nil)
   (put model :expanded-tool-call nil)
+  (put model :mark nil) (put model :select nil)
   (pin-transcript-bottom model)
+  (when position (put model :transcript-pin [session-id position]))
   (render-state model)
   [model (fn [] (when lane (gw/subscribe lane)) nil)])
 
@@ -470,6 +504,14 @@
   (var cmd nil)
   (var pass false)
   (cond
+    # The keyboard selection owns every key but the quit chord while it runs.
+    (and (model :select) (not dlg)
+         (let [[took copied] (select/transcript-select-key model matches code ctrl alt (msg/mod-contains md msg/mod-shift))]
+           (when copied (set cmd (copy-command copied)) (put model :selection-text copied))
+           took))
+    nil
+    (and (matches :select-transcript) (not dlg))
+    (select/begin-transcript-select model (fn [model text] (composer/show-status model text)))
     (and (matches :quit) (not (and ctrl (= code "d") (not empty))))
     (set cmd (msg/quit-cmd))
     (and ctrl (not alt) (index-of code ["c" "x"]) (editor/selection ed))
@@ -501,7 +543,7 @@
     (cond (model :turn-in-flight) (set cmd (interrupt-turn model))
           (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
           (composer/active-status model) (composer/show-status model nil))
-    (matches :copy-selection) (when-let [t (and (model :selection-text))] (set cmd (copy-command t)))
+    (matches :copy-selection) (when-let [t (or (select/mark-text model) (model :selection-text))] (set cmd (copy-command t)))
     (matches :toggle-viewport) (do (toggle-tool-detail model) (render-state model))
     (matches :insert-newline) (editor/insert ed "\n")
     (and (composer/composer-suggestions model)
@@ -532,6 +574,18 @@
   "(fn [model msg] -> [model cmd quiet]) set by tui/mouse."
   nil)
 
+(set m/omitted-row
+     (fn [n hover width]
+       (def l (lay/lline :text (string "[+" n " lines omitted]") :tone (if hover :user-block-hover :muted)
+                         :dim (not hover) :fill (if hover :user-block-hover :user-block)))
+       (def [ps pls] (lay/lline-rows l width))
+       [(first ps) (first pls)]))
+
+(def tick-hooks
+  "(fn [model]) -> whether the frame moved: run on every tick (the drag's
+  edge scroll, the animations' clocks)."
+  @[])
+
 (defn update
   "Fold MSG into MODEL: [model cmd quiet]."
   [model m]
@@ -561,7 +615,9 @@
           status-was (model :composer-status)
           _ (composer/active-status model)
           expired (or (not= status-was (model :composer-status)) (toast/expire-toasts model))]
+      (def hooked (reduce (fn [acc f] (or (truthy? (try (f model) ([e] (eprint "tick hook: " e) false))) acc)) false tick-hooks))
       (cond (model :transcript-dirty) (render-state model)
+            hooked nil
             (not (deep= (model :status-key) (status-chrome-key model))) (render-status-frame model)
             (or ticked expired) nil
             (set quiet true)))
@@ -577,7 +633,7 @@
     :slash-output (do (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))
     :off-loop (let [r ((m :then) model (m :value))]
                 (when (and (indexed? r) (function? (get r 1))) (set cmd (r 1))))
-    :session-switched (set cmd ((switch-session model (m :session-id)) 1))
+    :session-switched (set cmd ((switch-session model (m :session-id) (m :position)) 1))
     :connection-checked (set quiet false)
     :quit-request (set cmd (msg/quit-cmd)))
   (unless (index-of (m :type) [:tick :gateway-frame])

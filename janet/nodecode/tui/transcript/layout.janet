@@ -172,6 +172,44 @@
   how a click finds the link under it whatever the profile paints."
   @{})
 
+(def plain-row-continues
+  "Plain transcript row -> the blanks its wrap took out between it and the
+  row above, for a row that goes on the wrapped line of the row before:
+  how a copy puts a wrapped line back together."
+  @{})
+
+(def plain-row-asides
+  "Plain transcript row -> the aside (a message's clock) at its right end,
+  which a copy leaves behind."
+  @{})
+
+(defn gutter-mark?
+  "Whether the one-glyph string CH is a mark the transcript's gutter paints:
+  a role's mark, the ▌ edge or the ↦ a wrapped line goes on under."
+  [ch]
+  (or (index-of ch ["▌" "↦"])
+      (truthy? (some |(let [m ($ 1)] (and (pos? (length m)) (string/has-prefix? ch m))) (values theme/body-gutters)))))
+
+(defn without-gutter-marks
+  "ROW, a plain row, with the gutter marks it opens on blanked, a blank for
+  each column they held, so the columns a selection is cut at stay put."
+  [row]
+  (def out @"")
+  (var i 0)
+  (var done false)
+  (while (and (not done) (< i (length row)))
+    (def [_ n] (theme/char-width-at row i))
+    (def ch (string/slice row i (+ i n)))
+    (cond (= ch " ") (do (buffer/push out " ") (+= i n))
+          (gutter-mark? ch) (do (buffer/push out (string/repeat " " (theme/text-display-width ch))) (+= i n))
+          (set done true)))
+  (string out (string/slice row i)))
+
+(defn without-line-clock "ROW without the clock aside a message's first row ends on." [row]
+  (if-let [aside (plain-row-asides row)]
+    (if (string/has-suffix? aside row) (string/trimr (string/slice row 0 (- (length row) (length aside)))) row)
+    row))
+
 (defn- seg-links [segs start]
   (var from start)
   (def out @[])
@@ -237,7 +275,8 @@
        @[(string lead rule)]])
     (let [aside (lline-aside-shown line width)
           painted @[] plains @[]]
-      (eachp [row [s e]] (lline-fragments line width)
+      (def frags (lline-fragments line width))
+      (eachp [row [s e]] frags
         (def firstp (zero? row))
         (def prefix (if firstp gutter cont))
         (def words (fragment-segs line s e))
@@ -254,6 +293,9 @@
         (def plain (string ptext (segs-text segs)))
         (def links (seg-links segs (length ptext)))
         (unless (empty? links) (put plain-row-links plain links))
+        (unless firstp
+          (put plain-row-continues plain (string/slice (line :text) ((frags (dec row)) 1) s)))
+        (when (and firstp aside) (put plain-row-asides plain (aside :text)))
         (array/push plains plain))
       [painted plains])))
 
