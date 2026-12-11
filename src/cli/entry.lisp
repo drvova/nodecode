@@ -385,6 +385,10 @@ Zig launcher gives the same thing."
                   :label "acp"
                   :arguments "[--store PATH | --ephemeral]"
                   :detail "Speaks the Agent Client Protocol (agentclientprotocol.com, version 1) on stdin and stdout, one JSON-RPC message a line: the editor starts it and talks to it, and nothing else should write to it. Each session the editor opens is one of this home's sessions, which the shell and the web page show too: session/new opens one in the editor's folder, session/load sends one's conversation again, session/list lists them, and a session's model and reasoning effort are its config options. A question the organism puts to whoever watches -- the guard's ask -- is the editor's permission prompt. With no organism running it starts one, which stops when stdin closes; one already running keeps running, and when the organism goes while the editor stays -- an update, a shell that quits -- its sessions attach again to whatever serves next.")
+   (nlk:make-verb "mcp" "serve this home's organism as a Model Context Protocol server on stdio"
+                  :label "mcp"
+                  :arguments "[--store PATH | --ephemeral]"
+                  :detail "Speaks the Model Context Protocol (modelcontextprotocol.io, version 2024-11-05) on stdin and stdout, one JSON-RPC message a line: another agent (Claude Code, Codex, Cline, any MCP host) starts it and talks to it, and nothing else should write to it. One tool is advertised, `evaluate-in-nodecode', whose argument is a prompt: the call becomes a start_turn on a fresh session this shell mints, and the session's final assistant message answers the call, so the caller's own model delegates to this organism's model, cells and kept definitions. With no organism running it starts one, which stops when stdin closes; one already running keeps running. Register in the MCP host as: command=nodecode args=[\"mcp\"].")
    (nlk:make-verb "help" "this text, or one command's" :arguments "[COMMAND]")
    (nlk:make-verb "trial" "a fresh process of the folder that answers one form (launch.lisp)" :internal t)
    (nlk:make-verb "warm" "the warm-image supervisor (launch.lisp)" :internal t)
@@ -660,6 +664,10 @@ CHILD SESSION-ID STORE-PATH EPHEMERAL SETUP PROFILE PRISTINE LAUNCH)."
                  ;; the client's to open.
                  ((string= name "acp")
                   (setf child (list :acp)))
+                 ;; (:mcp): an MCP client's server on stdio, its one tool
+                 ;; the delegate every tools/call reaches.
+                 ((string= name "mcp")
+                  (setf child (list :mcp)))
                  ;; `gateway setup [CHANNEL]' is the shell, opened straight on
                  ;; the channel's setup sheet; `gateway setup --help' is the
                  ;; gateway verbs' help, like every verb's.
@@ -1245,6 +1253,7 @@ condition's report, exit 1."
                     (values (gateway-http-error-detail refusal) 1 :error))))
           (:rpc (rpc-main (second child) (third child) store-path))
           (:acp (acp-main store-path))
+          (:mcp (mcp-main store-path))
           (:trial nil)))
       ;; The folder loads in EVERY process before anything else runs:
       ;; the owner, an attached TUI, a headless serve

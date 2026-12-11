@@ -408,6 +408,11 @@ of stacking."
      ;; on stdio. After rpc: it finds the organism as rpc does, and rides the
      ;; gateway's links and control routes as a shell does.
      (:file "cli/acp")
+     ;; mcp: `nodecode mcp', the organism as a Model Context Protocol server
+     ;; on stdio. After acp: it mints a session and attaches to the gateway
+     ;; the way rpc and acp do, and folds one subscribed session's facts
+     ;; into the tools/call answers an MCP client reads.
+     (:file "cli/mcp")
      ;; rows: a session's transcript folded here, by the shell's reducer, for
      ;; a client that renders and does not fold. After client: it folds with
      ;; APPLY-GATEWAY-EVENT and subscribes the way a shell does.
@@ -634,7 +639,7 @@ of stacking."
      (:file "engine/provider-pool-test")
      ;; provider-watchdog-test follows provider-pool-test: its cut-socket
      ;; gate reads the pool the same way.
-     (:file "engine/provider-watchdog-test")
+     (:file "engine/provider-watchdog-test" :if-feature :unix)
      ;; provider-websocket-test follows provider-watchdog-test: its mock answers
      ;; in that suite's chat delta lines.
      (:file "engine/provider-websocket-test")
@@ -740,6 +745,9 @@ of stacking."
      (:file "cli/rpc-test")
      ;; acp-test drives an ACP client's agent over the same fixtures.
      (:file "cli/acp-test")
+     ;; mcp-test drives the MCP server (cli/mcp.lisp): initialize, tools/list,
+     ;; tools/call -> start_turn, lifecycle refusals, credential sweep.
+     (:file "cli/mcp-test")
      (:file "gateway/observe-test")
      (:file "gateway/usage-projection-test")
      ;; sessions-nodes-test drives the same picker rows: a session's own
