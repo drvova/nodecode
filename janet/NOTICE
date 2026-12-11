@@ -75,10 +75,16 @@ Derived code in janet/cells/ (each cell.janet's header names its source):
   f4d1cbf7d2e8377c4cce57a40179509298472fc8 that ../cells/bundle.json pins),
   and their tests port the hub's tests of those cells. MIT License,
   Copyright (c) 2025-2026 Nodecode AI. channel-slack/manifest.json is the
-  hub's file as it is. channel-kit/answers.janet draws table pictures with
-  the classic 5x7 dot-matrix character-generator glyphs (the HD44780-style
-  ASCII set long reproduced as public domain font data), its card's look
-  taken from the hub's tools/table-png.py. channel-kit/speech.janet fetches,
+  hub's file as it is. channel-kit/answers.janet draws table pictures as
+  the hub's tools/table-png.py does, with the faces it names:
+  channel-kit/fonts/ carries DejaVu Sans Mono and DejaVu Sans Mono Bold
+  2.37 (https://dejavu-fonts.github.io/), subset to the scripts a table
+  draws, their designs unchanged. Bitstream Vera Fonts license, Copyright
+  (c) 2003 by Bitstream, Inc.; DejaVu changes are in the public domain.
+  The license text sits in channel-kit/fonts/LICENSE.
+  channel-kit/typeface.janet fills their outlines with the accumulation
+  rasterizer of font-rs (https://github.com/raphlinus/font-rs, Apache
+  License 2.0, Copyright 2015 Google Inc.), its draw_line ported. channel-kit/speech.janet fetches,
   on the operator's word and never shipped, sherpa-onnx (Apache-2.0,
   k2-fsa), Piper's en_US lessac medium voice (MIT) and NVIDIA's Parakeet
   TDT 0.6B v3 model (CC-BY-4.0), each pinned by its sha256 as upstream
