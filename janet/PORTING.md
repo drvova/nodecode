@@ -666,8 +666,8 @@ same dictionary lets the image carry the full-screen TUI packed (see
     wake's session and every session under it. The waits source reads
     `session.waits` facts, which this organism's gateway does not write
     (upstream's ANSWER-WAITS does), so it reports nothing until one does;
-    upstream's `keep-running` hint for a wake that should outlive the
-    shell has no counterpart (`nodecode serve` keeps the organism running).
+    the wake turned on asks the organism to keep running
+    (`organism/keep-running`, see the link cell below).
   - The organism's budget hook (`turn/turn-budget`, a `registry/defl`)
     meters a cron fire's turn: past the budget its tool calls are refused,
     and a round that calls tools after a refusal ends the turn.
@@ -733,9 +733,22 @@ same dictionary lets the image carry the full-screen TUI packed (see
     state file and QR code (checked against the hub's known answers). Its
     `/link` answers as text, its panel drawn as text lines (the QR in half
     blocks), since Janet slash commands return text and the shell has no
-    dialogs. Not ported: telling the nodecode.ai account the machine's
-    name (`machine-update`, an account service), and keeping a gateway
-    running in the background for the line (`nodecode serve` does that).
+    dialogs. With the line up it tells the nodecode.ai account this
+    machine's name at the relay (`account/machine-update`, the link's own
+    secret as Bearer): once a name, again when it moves or after an hour, a
+    refusal a standing warning and ten minutes' wait.
+  - Keeping running (`organism/keep-running`, upstream's `keep-running`):
+    the link turned on (or an organism starting with it on), a cron job
+    added, cron's jobs at start and the wake turned on ask for it. Upstream
+    turns the background gateway's service unit on, which also comes up at
+    every login; this port installs no unit, so the organism a shell
+    started stops waiting for its last shell to close and serves on, as
+    `nodecode serve` does, and every shell is told so. As upstream, only
+    the default home and named profiles are kept: any other home's first
+    ask says how (`nodecode serve`), and an organism on another store
+    (`--store`, `--ephemeral`) or one already serving by itself does
+    nothing. The channel kit's bots do not ask yet (upstream's does when a
+    bot starts).
 - **Account.** `nodecode login [--api]`, `logout` and `machine link [CODE]`
   speak upstream's protocol: `POST /api/link` (code, login, keys, host, os,
   arch, release), the poll `GET /api/link/<id>` with the poll secret as
@@ -1081,7 +1094,7 @@ every module in `cells/kit-modules` bound by prefix as an import binds it
 (`util/`, `json/`, `paths/`, `config/`, `organism/`, `registry/`, `store/`,
 `turn/`, `provider/`, `http/`, `websocket/`, `secrets/`, `tasks/`, `sys/`,
 `checkpoint/`, `context/`, `evolve/`, `textrules/`, `questions/`, `regex/`,
-`usage/`, `catalog/`,
+`usage/`, `catalog/`, `image/`, `account/`,
 `cells/`, and `gateway/` once the gateway loads; `cells/provide` adds
 one), over the eval environment. `(use-organ "http" "h")` binds one of
 those modules again under a prefix of the cell's choosing;

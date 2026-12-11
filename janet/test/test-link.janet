@@ -19,6 +19,9 @@
 (import /nodecode/gateway)
 (import /nodecode/evolve)
 (import /test/mock)
+(import /test/http-mock)
+(import /nodecode/organism)
+(import /nodecode/paths)
 
 # ------------------------------------------------------------- the relay
 
@@ -182,12 +185,27 @@
 
 # ------------------------------------------------------------- the machine
 
+# ------------------------------------------------------------- the account
+
+(def told "[path authorization facts] for every machine-update the account took." @[])
+(def account-plan @{:status 200})
+(def account
+  (http-mock/start
+    (fn [req]
+      (if (and (= "POST" (req :method)) (string/has-prefix? "/api/link/" (req :path)))
+        (do (array/push told [(req :path) (get-in req [:headers "authorization"]) (req :json)])
+          [(account-plan :status) {"name" "test-box" "address" "https://m-line.example.test"}])
+        [404 {"error" "no route"}]))))
+
 (def home (scratch-home "link"))
 (def m (mock/start))
 (def self (bin))
 (def store-path (util/path-join home "history.jsonl"))
 (mock-config home (m :url) "anthropic" {"link" {"relay" relay-url}})
-(def env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" "" "HOSTNAME" "test-box"})
+# This home was linked to an account: its link's id and secret are kept.
+(spit (util/path-join home "auth.json") (json/encode {"machine_link" {"request" "lk-1" "poll" "pl-1"}}))
+(def env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" "" "HOSTNAME" "test-box"
+          "NODECODE_ACCOUNT_URL" (account :url)})
 
 (defn nc [& args] (util/run [;self ;args] :env env))
 
@@ -265,7 +283,10 @@
   (check (all |(= 33 (length $)) rows))
   (check (all |(string/has-prefix? "00" $) rows) "the margin is light")
   (check (string/has-prefix? "0011111110" (rows 2)) "and the finder's top edge is dark")
-  (check (string/find "█" (slash "/link")) "the panel draws it"))
+  (check (string/find "█" (slash "/link")) "the panel draws it")
+  (check (wait-until |(not (empty? told)) 10) "the account is told the machine's name")
+  (check (deep= ["/api/link/lk-1" "Bearer pl-1" @{"relay" "m-line"}] (first told))
+         (string/format "with the link's own secret: %j" told)))
 
 (deftest "a browser not let in reaches the pairing page and nothing else"
   (def page (link-request "GET" "/_link/pair"))
@@ -394,7 +415,8 @@
   (check (= "machine=m-line" (conn :query)))
   (put line-of :conn conn)
   (check (wait-until |(= "on" ((link-api) "state")) 5))
-  (check (= 200 ((link-request "GET" "/_link/pair") :status)) "the new line carries requests"))
+  (check (= 200 ((link-request "GET" "/_link/pair") :status)) "the new line carries requests")
+  (check (= 1 (length told)) "the same name is not told again within the hour"))
 
 (deftest "a secret the relay will not take: a fresh name is minted"
   (put relay-plan :answer :refuse)
@@ -413,6 +435,8 @@
   (check (nil? (get-in fresh [:hello "machine"])) "the next hello asks for a name")
   (check (= "hint=test-box" (fresh :query)))
   (put line-of :conn fresh)
+  (check (wait-until |(= 2 (length told)) 10) "a new name is told at once")
+  (check (deep= @{"relay" "m-new"} (get-in told [1 2])))
   # The QR code against qrencode's known answer for "hi" at 1-M.
   (def v (link-api))
   (check (= "hi" (v "address")))
@@ -474,7 +498,97 @@
   (check (= "Safari on iPhone" ((v 'agent-name) "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Mobile/15E148 Safari/604.1")))
   (check (= "Zagreb, HR" ((v 'place-name) "Zagreb, HR<>"))))
 
+(deftest "the account is told a name once, again when it moves or the hour is up; a refusal waits ten minutes"
+  (def rec @{:name "link" :dir "cells/link"})
+  (def cenv (table/setproto @{:nc/cell-name "link"} (cells/kit)))
+  (with-dyns [:nc/cell rec :nc/cell-env cenv]
+    (each f (evolve/read-cell (slurp "cells/link/cell.janet"))
+      (def c (compile (f :form) cenv "cells/link/cell.janet"))
+      (if (function? c) (c) (error (c :error)))))
+  (defn v [s] (def b (cenv s)) (or (b :value) (get-in b [:ref 0])))
+  (defn set-v [s x] (put-in cenv [s :ref 0] x))
+  (check (= (v 'account-update) (get-in (cells/kit) ['account/machine-update :value])) "the account's verb, found by name")
+  (def asked @[])
+  (var answer nil)
+  (set-v 'account-update (fn [facts] (array/push asked (facts "relay")) (if (= answer :refuse) (error "wrong secret") answer)))
+  (set-v 'link-state @{"machine" "m-test"})
+  (def report (v 'report-address))
+  # Never linked: asked each lap, nothing kept, nothing said.
+  (report 1000) (report 1005)
+  (check (deep= @["m-test" "m-test"] asked))
+  (check (nil? (v 'reported)))
+  # Linked: told once, then quiet until the name moves or the hour is up.
+  (set answer @{"name" "m" "address" "https://m-test.nodecode.ai"})
+  (array/clear asked)
+  (report 1010) (report 1015)
+  (check (deep= @["m-test"] asked) "told once")
+  (put (v 'link-state) "machine" "m-other")
+  (report 1020)
+  (report (+ 1020 (v 'report-seconds)))
+  (check (deep= @["m-test" "m-other" "m-other"] asked) "a new name at once, the same again after the hour")
+  # Refused: a warning, and no asking again for ten minutes.
+  (set answer :refuse) (array/clear asked) (set-v 'reported nil)
+  (report 9000) (report 9300)
+  (check (deep= @["m-other"] asked))
+  (check (= 9600 (v 'report-after)))
+  (check (= "link: nodecode.ai was not told this machine's address: wrong secret"
+            (get-in organism/state [:notices "nodecode-link-account" :text])) "said as a standing warning")
+  (set answer @{"name" "m"})
+  (report 9600)
+  (check (nil? (get-in organism/state [:notices "nodecode-link-account"])) "a report that lands takes it off")
+  (set-v 'account-update nil) (set-v 'reported nil) (set-v 'report-after 0)
+  (report 20000)
+  (check (string/find "older than the link cell" (get-in organism/state [:notices "nodecode-link-account" :text]))
+         "a build with no account verb says so"))
+
 (try (client/command (client/connect port :token token) {"type" "shutdown"}) ([_] nil))
 (os/proc-wait serve-proc)
 ((m :close))
+
+(deftest "keep-running: a shell's organism stays for the work a cell asks it to keep"
+  (def saved-store (organism/state :store))
+  (put organism/state :store @{:path (paths/store-path)})
+  (put organism/state :fronted false)
+  (check (nil? (organism/keep-running "the page")) "an organism that runs by itself has nothing to do")
+  (put organism/state :fronted true)
+  (def said @[])
+  (def off (organism/on-live (fn [p _] (when (= "organism.notice" (p "type")) (array/push said (p "text"))))))
+  (check (nil? (organism/keep-running "the page")) "a home of the operator's own is not kept")
+  (check (nil? (organism/keep-running "the page")))
+  (check (deep= @["the page stops when this home's last shell closes: only the default home and named profiles keep running by themselves · `nodecode serve` keeps this one running"]
+                said) (string/format "and the first ask says how: %j" said))
+  (def acct (util/path-join home "acct"))
+  (util/mkdirp acct)
+  (os/setenv "HOME" acct)
+  (paths/set-home! (paths/default-home))
+  (put organism/state :store @{:path (util/path-join home "elsewhere.jsonl")})
+  (check (nil? (organism/keep-running "the page")) "a store that is not the home's is not kept")
+  (put organism/state :store @{:path (paths/store-path)})
+  (check (= true (organism/keep-running "the page")) "the default home's organism keeps running")
+  (check (= "nodecode's gateway keeps the page running after this shell closes · `nodecode gateway stop` stops it" (last said)))
+  (check (= "the page" (organism/state :keep-running)))
+  (check (nil? (organism/keep-running "the page")) "asked once")
+  (off)
+  (put organism/state :keep-running nil) (put organism/state :fronted nil)
+  (put organism/state :store saved-store))
+
+(deftest "keep-running: an organism a shell started stays once the link is on"
+  (def acct (util/path-join home "acct2"))
+  (def own (util/path-join acct ".nodecode"))
+  (util/mkdirp (util/path-join own "link"))
+  (mock-config own (m :url) "anthropic" {"link" {"relay" "ws://127.0.0.1:9/line"}})
+  (spit (util/path-join own "link" "state.json") (json/encode {"on" true "browsers" []}))
+  (def own-env (merge (os/environ) {"HOME" acct "NODECODE_MODELS_CATALOG_URL" "" "XDG_CACHE_HOME" (util/path-join acct "cache")}))
+  (put own-env "NODECODE_HOME" nil)
+  (check (zero? ((util/run [;self "add" "link"] :env own-env) :code)) "link added")
+  (def p (os/spawn [;self "serve"] :pe (merge own-env {"NODECODE_AUTO_EXIT" "1" :out :pipe :err :pipe})))
+  (def own-store (util/path-join own "history.jsonl"))
+  (check (wait-until |(and (store/owned-elsewhere? own-store) (get (store/read-owner own-store) "port")) 20) "it serves")
+  # Started by a client, no client attached: it would stop within five seconds.
+  (ev/sleep 8)
+  (check (store/owned-elsewhere? own-store) "it keeps running for the link's page")
+  (def c (client/connect (get (store/read-owner own-store) "port") :token (util/trim (slurp (util/path-join own "gateway.token")))))
+  (try (client/command c {"type" "shutdown"}) ([_] nil))
+  (os/proc-wait p))
+
 (finish)

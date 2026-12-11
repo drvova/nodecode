@@ -1042,6 +1042,9 @@
   (array/push jobs job)
   (persist-jobs)
   (poke)
+  # A schedule fires whether or not a shell is open: the organism outliving
+  # its last shell is the organism's to arrange, once.
+  (organism/keep-running (string "the cron job " (job :name)))
   job)
 
 (defn add
@@ -1278,4 +1281,7 @@ line, and may pick its next wake with (cron/wake-next "2h" "why") inside the bou
   (when (settings :ticker)
     (def chan poke-chan)
     (set ticker-fiber (ev/go (fn [] (ticker-loop chan)))))
+  (def active (count |(= :active ($ :state)) jobs))
+  (when (pos? active)
+    (organism/keep-running (string active " cron job" (if (= 1 active) "" "s"))))
   stop-cell)

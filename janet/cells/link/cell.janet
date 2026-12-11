@@ -34,6 +34,14 @@
 # A socket, and every request that changes something, must also come from
 # this machine's own origin, the one the relay named at welcome.
 #
+# With the line up, the nodecode.ai account this machine is linked to is
+# told its name at the relay (account/machine-update), so its Machines page
+# shows the address; again when the name moves, or after an hour.  Turning
+# the link on -- or an organism starting with it on -- asks the organism to
+# keep running once its last shell closes (organism/keep-running): the page
+# is reachable while no shell is open, which is the point of reaching it
+# from elsewhere.
+#
 # Config: "link": {"relay": "wss://uplink.nodecode.ai/line"}
 #
 # Retention: link/state.json under the home (0600, its folder 0700) keeps
@@ -436,8 +444,58 @@
     (organism/notice (string "link: no line to the relay at " relay " — " failure "; trying again in " wait " s")
                      :level :warning :key notice-key)))
 
+# ------------------------------------------------------------- the account
+#
+# The account's Machines page shows this machine's address once the machine
+# tells it its name here (account/machine-update, with the secret its link
+# left in auth.json).  A lap with the line up tells it whenever the name is
+# not the one last told, or `report-seconds' have gone since: a home linked
+# while the line was already up is told within a lap, a new name at once.
+
+(def report-seconds "How long the account's copy of the name stands before it is told again." 3600)
+(def account-notice-key "The notice a refused report stands under." "nodecode-link-account")
+
+(var reported "[NAME WHEN] the account was last told, or nil." nil)
+(var report-after "No report before this time: a refused one waits ten minutes." 0)
+
+(defn- organism-binding
+  "The organism's binding NAME as this cell's environment holds it, looked
+  up by name: a build older than this folder's cell has none, and a missing
+  name must not refuse the whole link."
+  [name]
+  (when-let [env (dyn :nc/cell-env)]
+    (def b (get env (symbol name)))
+    (when (dictionary? b) (or (b :value) (get-in b [:ref 0])))))
+
+(var account-update
+  "(fn [facts]): tell the account what changed about this machine; nil when
+  this home was never linked.  account/machine-update."
+  (organism-binding "account/machine-update"))
+
+(var account-error-text "(fn [e]): a failure's words." (or (organism-binding "account/error-text") string))
+
+(defn report-address
+  "Tell the account this machine's name at the relay, at T, when it was not
+  told it lately."
+  [t]
+  (def machine (kept "machine"))
+  (when (and machine (>= t report-after)
+             (not (and reported (= machine (reported 0)) (< (- t (reported 1)) report-seconds))))
+    (try
+      (do
+        (unless account-update (error "this nodecode is older than the link cell; update it"))
+        # nil: this home was never linked, so there is no one to tell yet.
+        (when (account-update @{"relay" machine})
+          (set reported [machine t])
+          (organism/notice nil :key account-notice-key)))
+      ([e]
+        (set report-after (+ t 600))
+        (organism/notice (string "link: nodecode.ai was not told this machine's address: " (account-error-text e))
+                         :level :warning :key account-notice-key)))))
+
 (defn keep-line
-  "One lap of the worker: dial, ping, or drop what went quiet."
+  "One lap of the worker: dial, ping, or drop what went quiet; then tell the
+  account."
   []
   (def l line)
   (def t (now))
@@ -448,7 +506,9 @@
                (unless ok (note-failure e)))
     (> (- t (l :heard)) silence-seconds) (sever l)
     (>= (- t (l :pinged)) ping-seconds)
-    (do (put l :pinged t) (try (send-on-line "{\"t\":\"ping\"}") ([_] nil)))))
+    (do (put l :pinged t) (try (send-on-line "{\"t\":\"ping\"}") ([_] nil))))
+  (when (and line (= :up (line :state)) (not (line :severed)))
+    (report-address t)))
 
 (defn linked? [] (and line (= :up (line :state)) (not (line :severed))))
 
@@ -1030,9 +1090,12 @@
 (defn post-address [a]
   (organism/notice (string "link: this machine's page, for any browser you allow here:\n" a)))
 
+(def keep-running-what "What the link keeps running while no shell is open." "this machine's page at its link address")
+
 (defn turn-on []
   (keep! "on" true)
   (poke-worker)
+  (organism/keep-running keep-running-what)
   (if (await-line 5)
     (do (post-address (address))
       (string "link: on · " (address) (or (web-note) "")))
@@ -1174,7 +1237,11 @@
   (set failures 0) (set failure nil) (set next-dial 0)
   (set link-state (read-state))
   (set send-frame send-on-line)
+  (set reported nil) (set report-after 0)
   (start-line)
+  # The switch is kept on disk, so an organism that starts linked keeps
+  # running for the page: reaching it from elsewhere is the point.
+  (when (kept "on") (organism/keep-running keep-running-what))
   (fn []
     (stop-line)
     (set link-state nil) (set ask nil)

@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: MIT
 
 (import ./util)
+(import ./paths)
 
 (def version "0.9.0-janet")
 
@@ -51,3 +52,39 @@
   (when-let [entry (find |(= topic ($ 0)) (state :help-topics))]
     (def text (entry 2))
     (if (function? text) (text) (or text (entry 1)))))
+
+# ----------------------------------------------------------- keep running
+
+(defn home-runs-by-default?
+  "Whether this home's organism keeps running by itself when a cell asks
+  (keep-running): the homes nodecode names for this account, the default one
+  and a named profile's.  Any other folder $NODECODE_HOME names -- a proof's
+  scratch home among them -- is the operator's to keep running."
+  []
+  (def h (paths/home))
+  (or (= h (paths/default-home))
+      (and (= (util/dirname h) (paths/profiles-dir)) (paths/profile-name? (util/basename h)))))
+
+(defn keep-running
+  "WHAT -- \"this machine's page at its link address\", \"2 cron jobs\" -- is
+  work that should go on while no shell is open.  The organism a shell
+  started (and would stop once its last shell closes) keeps running after
+  it, and every shell is told.  Nothing happens in an organism that already
+  runs by itself (`nodecode serve`), once it was asked, on a store that is
+  not the home's own (--store, --ephemeral), nor in a home nodecode does not
+  name for this account, where the first ask says how.  => true when the
+  organism now keeps running."
+  [what]
+  (def own-store (and (state :store) (= ((state :store) :path) (paths/store-path))))
+  (cond
+    (or (not (state :fronted)) (state :keep-running) (not own-store)) nil
+    (not (home-runs-by-default?))
+    (do (unless (state :keep-running-told)
+          (put state :keep-running-told true)
+          (notice (string what " stops when this home's last shell closes: only the default home "
+                          "and named profiles keep running by themselves · `nodecode serve` keeps this one running")))
+      nil)
+    (do (put state :keep-running what)
+      (notice (string "nodecode's gateway keeps " what " running after this shell closes · "
+                      "`nodecode gateway stop` stops it"))
+      true)))

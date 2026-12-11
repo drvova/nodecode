@@ -278,10 +278,11 @@ Options:
   (os/setenv "NODECODE_AUTO_EXIT" nil)
   (def done (ev/chan 1))
   (def stop (fn [] (ev/give done :stop)))
+  # Known before the cells start: one may ask to keep running (organism/keep-running).
+  (put organism/state :fronted auto-exit)
   (def report (boot/start store-path))
   (usage/attach store-path (organism/store))
   (observe/attach store-path (organism/store))
-  (put organism/state :fronted auto-exit)
   (put gateway/get-routes "/api/gateway/account" (fn [q] [200 (account/account-json :fresh (= "1" (q "fresh")))]))
   (put gateway/get-routes "/api/gateway/usage" (fn [q] [200 (usage/usage-json (or (q "range") "7d"))]))
   (put gateway/get-routes "/api/gateway/models/frequent" (fn [_] [200 (usage/frequent-models-json)]))
@@ -318,6 +319,9 @@ Options:
                    (ev/sleep 3)
                    (forever
                      (ev/sleep 0.5)
+                     # A cell asked for the work it runs to go on
+                     # (organism/keep-running): no longer the shells' alone.
+                     (when (organism/state :keep-running) (break))
                      (if (and (zero? (gateway/attached-count))
                               (not (some |(turn/running-turn $) (keys turn/runtime))))
                        (+= idle 0.5) (set idle 0))

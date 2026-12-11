@@ -926,6 +926,7 @@ spoke.``)
   (put job :state :active)
   (persist-jobs)
   (poke)
+  (organism/keep-running "the wake")
   (wake-status-text at))
 
 (defn wake-off [at]
