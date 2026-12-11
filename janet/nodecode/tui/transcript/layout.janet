@@ -25,11 +25,13 @@
 (import ./ingest :as ig)
 (import ./activity)
 (import ./pictures)
+(import ./fades)
 (import ../../json)
 
 (def scope
   "Render-scope state: :detail, :expanded, :hover-row, :hover-target,
-  :image-protocol (how the terminal takes a picture, which reserves bands)."
+  :image-protocol (how the terminal takes a picture, which reserves bands),
+  :fades (places fade: a terminal paints) and :live-turn (the running turn)."
   @{:detail :standard :expanded nil :hover-row nil :hover-target nil})
 
 (def lline md/lline)
@@ -136,7 +138,8 @@
                            :dim (or (span :dim) (line :dim))
                            :underline (or (span :underline) (line :underline)
                                           (and (scope :hover-target) (= (span :link) (scope :hover-target))))
-                           :strike (span :strike) :link (span :link) :ground (span :ground)))))
+                           :strike (span :strike) :link (span :link) :ground (span :ground)
+                           :glint (span :glint)))))
   (each span (sort-by |($ :start) (array/slice (line :spans)))
     (def ss (max s (span :start)))
     (def se (min e (span :end)))
@@ -184,6 +187,22 @@
   "Plain transcript row -> the aside (a message's clock) at its right end,
   which a copy leaves behind."
   @{})
+
+(def ember-line
+  "Painted transcript row -> the running call its words list: how the
+  frame's ember finds a running line on screen."
+  (table/weak-keys 64))
+
+(def row-glints
+  "Painted transcript row -> [[X0 X1 AT] ...]: the cells of each chip it
+  carries that arrived while its message streamed, and the time it did, so
+  the frame's glint finds it on screen."
+  (table/weak-keys 64))
+
+(def fade-line
+  "Painted transcript row -> the fade of the place it stands in, so the
+  frame's fade finds it on screen."
+  (table/weak-keys 256))
 
 (defn gutter-mark?
   "Whether the one-glyph string CH is a mark the transcript's gutter paints:
@@ -290,7 +309,16 @@
         (def paint (if (and ground (or firstp (not (int? (ground 2)))))
                      (ground-segs [;prefix ;segs] ground (+ (segs-display-width prefix) (segs-display-width words)) width)
                      [;prefix ;segs]))
-        (array/push painted (render-row [] paint fill-bg width :shadow (line :shadow)))
+        (def painted-row (render-row [] paint fill-bg width :shadow (line :shadow)))
+        (array/push painted painted-row)
+        (when (line :ember) (put ember-line painted-row (line :ember)))
+        (var gx (segs-display-width prefix))
+        (def glints @[])
+        (each sg segs
+          (def sw (theme/text-display-width (sg :text)))
+          (when (sg :glint) (array/push glints [gx (+ gx sw) (sg :glint)]))
+          (+= gx sw))
+        (unless (empty? glints) (put row-glints painted-row glints))
         (def ptext (if firstp (string lead mark) (segs-text cont)))
         (def plain (string ptext (segs-text segs)))
         (def links (seg-links segs (length ptext)))
@@ -525,7 +553,7 @@
   (def status (tool-status-text (row :tool-status)))
   (def words (format/one-line (or (tool-call-words row) "…")))
   (defn build [w]
-    (append-status-text (lline :text w :tone (if (ember-call? row) :tool :muted) :ember (ember-call? row))
+    (append-status-text (lline :text w :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row))
                         (row :tool-status) status))
   (def line (build words))
   (def room ((lline-widths line width) 0))
@@ -647,6 +675,7 @@
   (if (and hit (deep= (hit 0) key))
     (hit 1)
     (let [v (md/markdown-llines (string/trim (string raw)) :shadow shadow :width width :arriving (not (row :hydrated)))]
+      (unless shadow (fades/stamp-glints row v))
       (put md-cache row [key v])
       v)))
 
@@ -779,9 +808,31 @@
 
 (def- block-cache (table/weak-keys 256))
 
+(defn- mark-fading-rows [lines fade item]
+  (each l lines (put fade-line l [fade item])))
+
+(defn note-row-fades
+  "Mark block B's painted rows with the fade of the place ROW stands in,
+  while the render scope paints for a terminal (:fades): a running turn's
+  newest words, a finished thought's folded line under the live bar."
+  [row b]
+  (when (and (scope :fades) (dictionary? row) (not (row :group)))
+    (def live (and (row :turn-id) (= (row :turn-id) (scope :live-turn))))
+    (cond
+      (and (= :text (row :kind)) (= "assistant" (row :role)))
+      (if-let [fade (fades/turn-words-fade (row :turn-id) row live)]
+        (do (mark-fading-rows (b :lines) fade row)
+          (unless live (fades/forget-turn-words (row :turn-id))))
+        nil)
+      (and (= :reasoning (row :kind)) (= (scope :detail) :standard) (not (thinking? row)))
+      (when-let [fade (fades/thought-fade row (max 1 (length (string/split " " (string/trim (string (first (b :plain-lines))))))) live)]
+        (mark-fading-rows (b :lines) fade row))))
+  b)
+
 (defn row-display-block
   "One row's display block, its padding included when its policy owns any;
-  memoized on everything the block is a function of."
+  memoized on everything the block is a function of; its rows marked for
+  the fade of the place it stands in (note-row-fades)."
   [row &named width]
   (def width (or width 80))
   (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
@@ -791,7 +842,7 @@
             (scope :image-protocol)])
   (def hit (block-cache row))
   (if (and hit (deep= (hit 0) key))
-    (hit 1)
+    (note-row-fades row (hit 1))
     (let [fill (row-block-fill row)
           body (row-llines-with-eviction row width)
           llines (cond (not (row-block-padding? row)) body
@@ -804,7 +855,7 @@
           b (display-block :retention (row :retention) :kind (row :kind) :row row :fill fill
                            :lines lines :plain-lines plains :images images)]
       (put block-cache row [key b])
-      b)))
+      (note-row-fades row b))))
 
 # -------------------------------------------------------- the Standard work trail
 

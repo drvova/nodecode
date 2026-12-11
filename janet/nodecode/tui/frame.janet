@@ -36,6 +36,7 @@
 (import ./composer-lanes :as lanes)
 (import ./select)
 (import ./images)
+(import ./animate)
 (import ./connection)
 (import ./toast)
 (import ./dialog)
@@ -59,6 +60,8 @@
   (put lay/scope :hover-row (model :hover-row))
   (put lay/scope :hover-target (model :hover-target))
   (put lay/scope :image-protocol (images/image-protocol model))
+  (put lay/scope :fades (truthy? (model :program)))
+  (put lay/scope :live-turn (model :turn-in-flight))
   (f))
 
 # --------------------------------------------------------- the live block
@@ -186,6 +189,7 @@
   [model width text-width bg]
   (def w (model :band))
   (def visible (m/band-window-visible w (model :hover-row)))
+  (animate/note-band-rows model visible)
   (def inset (lay/blank-frame-row 2 bg))
   (def gap (lay/blank-frame-row 1 bg))
   (def bar? (pos? (m/band-window-max-offset w)))
@@ -657,3 +661,10 @@
     (composer/note-status-rows model)
     (m/sync-viewport-geometry model))
   [model cmd quiet])
+
+# The light's clock: a place whose old words have gone out, or a glowing
+# mark, is a render; a moving ember, fade or glint is the frame's paint.
+(array/push tick-hooks
+            (fn [model]
+              (cond (or (animate/fade-due? model) (paint/mark-glowing? model)) (do (render-state model) true)
+                    (animate/animation-moved? model) true)))

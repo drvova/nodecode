@@ -157,7 +157,7 @@
           :when (and l (<= l1 l l2))]
       [(+ top r) (+ left (if (= l l1) c1 0)) (if (= l l2) (+ left c2) right)])))
 
-(defn- sgr-rgb [sgr]
+(defn sgr-rgb "The rgb an SGR colour text names (truecolor or 256), or nil." [sgr]
   (def codes (map scan-number (string/split ";" (or sgr ""))))
   (case (length codes)
     5 (tuple ;(array/slice codes 2))

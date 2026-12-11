@@ -1,0 +1,127 @@
+# test-tui-animate.janet -- the frame's light: a place's fade (out, then
+# in, a token at a time), the running line's ember (flare, then breath),
+# the glint crossing a chip that just arrived, and the home mark's glow;
+# each found on screen by the band walk and painted by the overlay, the
+# tick hook repainting while it moves.  Ports upstream test/tui/fade-test.lisp,
+# ember-test.lisp, glint-test.lisp and the mark-glow cases of
+# home-screen-test.lisp.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/term/message :as msg)
+(import /nodecode/term/render)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/history)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/view)
+(import /nodecode/tui/paint)
+(import /nodecode/tui/animate)
+(import /nodecode/tui/transcript/fades)
+(import /nodecode/tui/transcript/ingest :as ig)
+(import /nodecode/tui/transcript/layout :as lay)
+
+(def home (scratch-home "tui-animate"))
+(history/set-composer-history-path! nil)
+
+(deftest "fades: out first, then in, all at once or a token at a time"
+  (def f (fades/make-fade :a 150 250 :at 0))
+  (check (= 0 (fades/fade-light f :a 0)) "it starts dark")
+  (check (= 50 (fades/fade-light f :a 125)) "half way up at half its time")
+  (check (= 100 (fades/fade-light f :a 250)))
+  (check (fades/fade-settled? f 250))
+  (fades/fade-to f :b 300)
+  (check (= :a (fades/fade-on f 300)) "what stood there goes out first")
+  (check (= 100 (fades/fade-light f :a 300)) "from the light it had")
+  (check (= 0 (fades/fade-light f :a 450)) "out over OUT")
+  (check (= :b (fades/fade-on f 451)) "then the newcomer holds the place")
+  (check (= 100 (fades/fade-light f :b (+ 450 250))))
+  (def t (fades/make-fade :t 100 150 :step 15 :tokens 4 :at 0))
+  (check (= (+ 150 45) (fades/fade-rise t)) "the last token starts three steps late")
+  (check (> (fades/fade-light t :t 60 0) (fades/fade-light t :t 60 3)) "tokens come up in reading order")
+  (def th (fades/thought-fade @{:kind :reasoning} 100 true))
+  (check (= 4 (th :step)) "a long thought steps faster, inside the sweep")
+  (check (nil? (fades/thought-fade @{:kind :reasoning} 3 false)) "history never fades"))
+
+(deftest "glints: a chip that arrives while its message streams is stamped"
+  (def span @{:ground :chip})
+  (def arriving @{:kind :text :role "assistant"})
+  (fades/stamp-glints arriving [@{:spans @[span]}])
+  (check (number? (span :glint)) "an arriving chip gets its time")
+  (def again @{:ground :chip})
+  (fades/stamp-glints arriving [@{:spans @[again]}])
+  (check (= (span :glint) (again :glint)) "the same place keeps its time across parses")
+  (def done @{:ground :chip})
+  (fades/stamp-glints @{:kind :text :hydrated true} [@{:spans @[done]}])
+  (check (nil? (done :glint)) "a finished row's chips never glint"))
+
+(deftest "ember: a flare as the call is seen, then a breath"
+  (def call @{:kind :tool-call})
+  (check (= 20 (animate/ember-heat call 1000)) "white-hot when first seen")
+  (check (< (animate/ember-heat call 1350) 20) "cooling")
+  (check (= 0 (animate/ember-heat call 1700)) "back to amber when the flare is out")
+  (check (= 6 (animate/ember-heat call (+ 1700 1200))) "a breath peaks at three tenths"))
+
+(defn live-model []
+  (def model (m/make-model :session-id "s-anim"))
+  (put model :program @{})
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (def st (model :state))
+  (def meta {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"})
+  (ig/apply-event st {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "go"}] "disposition" "started" "role" "user"} "metadata" meta})
+  (ig/apply-event st {"type" "turn.started" "payload" {"model" "m1" "provider" "mock"} "metadata" meta})
+  (ig/apply-event st {"type" "turn.tool_call_started" "payload" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(sh \\\"sleep 5\\\")\"}"} "metadata" meta})
+  (ig/apply-delta st {"type" "text" "text" "Working on **it** now"} "t1")
+  (put model :turn-in-flight "t1")
+  (frame/update model (msg/window-size 90 30))
+  (frame/render-state model)
+  model)
+
+(deftest "band walk: the running line, the fading words and the glint are found on screen"
+  (theme/set-color-profile! :truecolor)
+  (put lay/scope :detail :standard)
+  (def model (live-model))
+  (view/view model)
+  (check (not (empty? (model :ember-rows))) "the running call's listed line burns")
+  (check (not (empty? (model :fade-rows))) "the live turn's words come up")
+  (check (not (empty? (model :glint-rows))) "the chip that just arrived glints")
+  (def [y x0 x1] (first (model :ember-rows)))
+  (check (and (>= y 3) (< x0 x1)) "on its words' cells")
+  (check (animate/animation-overlay model) "the light paints")
+  (check (animate/animation-moved? model) "and the tick repaints for it")
+  (def out @"")
+  (render/render (render/make-renderer :width 90 :height 30) (view/view model) out)
+  (check (pos? (length out)))
+  (theme/set-color-profile! :none)
+  (check (nil? (animate/animation-overlay model)) "no light without colour")
+  (put model :program nil)
+  (frame/render-state model)
+  (view/view model)
+  (check (empty? (model :fade-rows)) "a model no terminal paints lays out what it holds"))
+
+(deftest "mark glow: a glint crosses the mark after launch, a click plays it again"
+  (theme/set-color-profile! :truecolor)
+  (def model (m/make-model :session-id "s-home"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 90 30))
+  (paint/play-mark-glow model :shine :launch true)
+  (check (= 0 ((paint/mark-glow-heat model) 0 0)) "the launch waits a beat, the mark still")
+  (check (paint/mark-glowing? model) "the launch glow owes the tick a paint")
+  (put model :mark-glow [:shine (- (os/clock :monotonic) 0.275)])
+  (def heat (paint/mark-glow-heat model))
+  (check heat "half way across")
+  (def segs (paint/mark-line-segs (paint/home-mark 1) 1 heat))
+  (check (some |(dictionary? ($ :tone)) segs) "the cells it crosses warm up the ramp")
+  (check (= :title ((first (paint/mark-line-segs (paint/home-mark 0) 0 nil)) :tone)) "still, the mark is its title tone")
+  (put model :mark-glow [:shine (- (os/clock :monotonic) 1)])
+  (check (paint/mark-glowing? model) "an ended glow owes one last paint")
+  (check (= :done (model :mark-glow)))
+  (check (not (paint/mark-glowing? model)) "then the mark is still")
+  (frame/render-state model)
+  (check (model :home-mark-row) "the home screen says where the mark stands")
+  (frame/update model (msg/mouse :click 45 (+ 4 (model :home-mark-row)) :button :left))
+  (check (indexed? (model :mark-glow)) "a click on the mark plays it again")
+  (theme/set-color-profile! :none))
+
+(finish)

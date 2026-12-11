@@ -32,6 +32,7 @@
 (import ./toast)
 (import ./transcript/layout :as lay)
 (import ./select)
+(import ./paint)
 (import ./timestamps)
 
 (def wheel-rows "Transcript rows one wheel notch moves." 3)
@@ -64,6 +65,13 @@
   (def w (model :band))
   (when (and (>= row 0) (< row (w :height)))
     (m/band-window-row-index w row true)))
+
+(defn mark-at?
+  "Whether frame row Y (1-based) is one of the home screen's mark rows."
+  [model y]
+  (def first-row (model :home-mark-row))
+  (truthy? (and (model :home) first-row
+                (<= first-row (- y 1 select/band-top) (+ first-row (length paint/home-mark) -1)))))
 
 (defn item-at "The transcript item (row or run) owning frame row Y, or nil." [model y]
   (when-let [i (band-line-at model y)]
@@ -162,6 +170,9 @@
           [model nil false])
         (rail-at? model x y)
         (do (put model :scrollbar-drag true) (scroll-to-rail model y) [model nil false])
+        # A click on the home screen's mark plays its glint again.
+        (mark-at? model y)
+        (do (paint/play-mark-glow model :shine) (frame/render-state model) [model nil false])
         (let [pos (select/transcript-position model x y)
               last-press (model :last-press)
               now (select/now-ms)

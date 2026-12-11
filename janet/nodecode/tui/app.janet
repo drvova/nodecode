@@ -24,6 +24,7 @@
 (import ../channel-setup)
 (import ../json)
 (import ./images)
+(import ./paint)
 (import ./model :as m)
 (import ./frame)
 (import ./view)
@@ -122,6 +123,7 @@
   (def prog (program/make-program model :init init :update frame/update :view view/view
                                   :log-path (paths/log-path)))
   (put model :program prog)
+  (paint/play-mark-glow model :shine :launch true)
   (set m/slash-fallback (slash-fallback prog))
   (commands/put-handlers)
   (merge-into frame/chord-handlers {:help commands/open-help-dialog
