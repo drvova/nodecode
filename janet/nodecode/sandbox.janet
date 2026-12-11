@@ -1,0 +1,110 @@
+# sandbox.janet -- isolated evaluation for code that must not run with the
+# organism's authority.
+#
+# SPDX-License-Identifier: MIT
+#
+# A mutable environment is not a security boundary: in-process code can
+# reach anything the process can.  Untrusted evaluation therefore runs in a
+# separate worker process (`nodecode worker`) that:
+#   - starts from a fresh environment holding no organism state, store,
+#     tokens or keys (the environment variables are scrubbed too),
+#   - calls Janet's `sandbox` before reading any form, dropping the
+#     capabilities its policy forbids -- enforced by the Janet runtime in C,
+#     irreversible for the life of the process,
+#   - runs under an address-space limit (POSIX `ulimit -v`) and a wall-clock
+#     deadline after which the parent kills it.
+# Policies:
+#   pure      no files, network, subprocesses, FFI, env, threads, natives
+#   readonly  pure, but files may be read
+#   offline   files read and written, subprocesses allowed; no network or FFI
+#   none      a separate process with no capability drops (state isolation only)
+
+(import ./util)
+(import ./json)
+
+(def policies
+  {"pure" [:fs :net :subprocess :ffi :env :threads :modules :sandbox :chroot :signal :unmarshal :exit]
+   "readonly" [:fs-write :fs-temp :net :subprocess :ffi :env :threads :modules :sandbox :chroot :signal :unmarshal :exit]
+   "offline" [:net :ffi :env :threads :modules :sandbox :chroot :signal :unmarshal :exit]
+   "none" []})
+
+(defn- caps [policy]
+  (or (policies policy) (error (string "no sandbox policy " policy))))
+
+# ----------------------------------------------------------- the worker
+
+(defn- worker-env [policy]
+  (def e (make-env))
+  (def strings @{})
+  (put e '$ @{:value (fn [n] (or (get strings n) (error (string "no strings entry " n))))})
+  # The runtime, not this table, decides whether a read is allowed.
+  (put e 'read-file @{:value (fn [p] (string (slurp p)))})
+  [e strings])
+
+(defn worker-main
+  "Serve evaluations on stdin/stdout, one JSON object a line, under POLICY."
+  [policy]
+  (def [e strings] (worker-env policy))
+  (def cs (caps policy))
+  # Read the whole request before dropping capabilities: stdin stays usable.
+  (def line (file/read stdin :line))
+  (unless (empty? cs) (sandbox ;cs))
+  (when line
+    (def req (json/decode line))
+    (table/clear strings)
+    (eachp [k v] (or (req "strings") {}) (put strings k v))
+    (def out @"")
+    (def values @[])
+    (var err nil)
+    (def forms (try (let [p (parser/new)] (parser/consume p (req "form")) (parser/eof p)
+                      (seq [_ :iterate (parser/has-more p)] (parser/produce p)))
+                 ([x] (set err (string "parse error: " x)) [])))
+    (with-dyns [:out out :err out]
+      (var i 0)
+      (while (and (nil? err) (< i (length forms)))
+        (def f (forms i))
+        (def [ok v] (try [true (let [c (compile f e)] (if (function? c) (c) (error (c :error))))]
+                      ([x] [false x])))
+        (if ok (array/push values (string/format "%q" v))
+          (set err (string "ERROR in form " (inc i) " of " (length forms) ": " v)))
+        (++ i)))
+    (print (json/encode {"output" (string out) "values" values "error" err}))
+    (flush)))
+
+# ----------------------------------------------------------- the parent
+
+(defn run
+  "Evaluate FORM in a fresh worker under POLICY. SELF is the argv that starts
+  this program. Returns [text is-error]."
+  [self form &named strings policy seconds memory-mb cwd]
+  (def policy (or policy "readonly"))
+  (caps policy)
+  (def argv [;self "worker" "--policy" policy])
+  (def limited (if (and (not util/windows?) (util/which "sh"))
+                 ["sh" "-c" (string "ulimit -v " (* 1024 (or memory-mb 1024)) " 2>/dev/null; exec \"$@\"") "sh" ;argv]
+                 argv))
+  (def env @{"PATH" (or (os/getenv "PATH") "") "HOME" (or (os/getenv "HOME") "")
+             "NODECODE_WORKER" "1"})
+  (def proc (os/spawn limited :pe (merge env {:in :pipe :out :pipe :err :pipe :cd (or cwd (os/cwd))})))
+  (def out @"")
+  (def errb @"")
+  (def [ok v]
+    (try
+      (ev/with-deadline (or seconds 30)
+        (ev/write (proc :in) (string (json/encode {"form" form "strings" (or strings {})}) "\n"))
+        (ev/close (proc :in))
+        (ev/gather (ev/read (proc :out) :all out) (ev/read (proc :err) :all errb))
+        [true (os/proc-wait proc)])
+      ([e] (try (os/proc-kill proc true) ([_] nil)) [false e])))
+  (try (os/proc-close proc) ([_] nil))
+  (cond
+    (not ok) [(string "isolated eval stopped: " (if (= v :timeout) "it ran past its deadline" v)) true]
+    (let [line (util/trim (last (filter |(string/has-prefix? "{" $) (util/lines out))))
+          r (try (json/decode line) ([_] nil))]
+      (if (nil? r)
+        [(string "isolated eval failed (exit " v "): " (util/truncate (string errb out) 2000)) true]
+        (let [text (string (r "output")
+                           (string/join (map |(string "=> " $) (r "values")) "\n")
+                           (if (r "error") (string "\n" (r "error")) "")
+                           "\n[isolated: policy " policy "; nothing here is kept or touches the organism]")]
+          [(string/trim text) (truthy? (r "error"))])))))

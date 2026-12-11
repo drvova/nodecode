@@ -1,0 +1,6 @@
+{:name "guard"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "Refuses risky shell commands before they run. Not a security boundary: see sandbox isolation."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

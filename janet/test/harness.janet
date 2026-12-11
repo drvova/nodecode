@@ -1,0 +1,66 @@
+# harness.janet -- the test suite's few helpers: named tests, checks, a
+# scratch home per test file, the mock provider wired into a config.
+#
+# SPDX-License-Identifier: MIT
+
+(import /nodecode/util)
+(import /nodecode/json)
+
+(def results @{:pass 0 :fail 0 :failures @[]})
+(var current "")
+
+(defn scratch-home
+  "A fresh, empty home for this test file, exported as NODECODE_HOME."
+  [name]
+  (def root (or (os/getenv "NODECODE_TEST_ROOT") "/tmp/nodecode-tests"))
+  (def h (util/path-join root (string name "-" (os/getpid))))
+  (util/rm-rf h)
+  (util/mkdirp h)
+  (os/setenv "NODECODE_HOME" h)
+  h)
+
+(defn write-config [home cfg]
+  (spit (util/path-join home "config.jsonc") (json/encode cfg 2)))
+
+(defn mock-config [home url &opt dialect extra]
+  (write-config home (merge {"provider" "mock" "model" "m1" "effort" "off"
+                             "providers" {"mock" {"dialect" (or dialect "anthropic") "base_url" url "api_key" "k"}}}
+                            (or extra {}))))
+
+(defmacro check
+  "Record whether X is truthy, naming the check by MSG."
+  [x &opt msg]
+  ~(let [ok (try ,x ([e] (eprint "  raised: " e) false))]
+     (if ok
+       (++ (results :pass))
+       (do (++ (results :fail))
+         (array/push (results :failures) (string current ": " ,(or msg (string/format "%j" x))))
+         (eprint "  FAIL " current ": " ,(or msg (string/format "%j" x)))))))
+
+(defmacro deftest [name & body]
+  ~(do
+     (set current ,name)
+     (def t0 (os/clock :monotonic))
+     (try (do ,;body)
+       ([e f]
+         (++ (results :fail))
+         (array/push (results :failures) (string ,name ": raised " e))
+         (eprint "  FAIL " ,name " raised: " e)
+         (debug/stacktrace f e "    ")))
+     (eprint (string/format "  %-48s %6.0f ms" ,name (* 1000 (- (os/clock :monotonic) t0))))))
+
+(defn finish []
+  (print (json/encode {"pass" (results :pass) "fail" (results :fail) "failures" (results :failures)}))
+  (os/exit (if (zero? (results :fail)) 0 1)))
+
+(defn bin
+  "The argv that runs nodecode: the built binary, else the source."
+  []
+  (def b (or (os/getenv "NODECODE_BIN") (util/path-join (os/cwd) "build/nodecode")))
+  (if (util/file? b) [b] ["janet" (util/path-join (os/cwd) "nodecode/main.janet")]))
+
+(defn wait-until [f &opt seconds]
+  (def deadline (+ (os/clock :monotonic) (or seconds 10)))
+  (var v nil)
+  (while (and (not (set v (f))) (< (os/clock :monotonic) deadline)) (ev/sleep 0.05))
+  v)

@@ -1,0 +1,383 @@
+# turn.janet -- sessions and the agent loop.
+#
+# SPDX-License-Identifier: MIT
+#
+# A session is a line of turns over one log.  A turn is: the prompt is
+# committed, then rounds -- the model streams one assistant message, its
+# tool calls run (in parallel, bounded), their results are committed --
+# until a message calls no tool.  Every step is a durable fact; streaming
+# text is a live frame only.  One turn runs per session; a second prompt
+# queues behind it, and a steer joins the running turn at its next round
+# boundary.  Each turn runs as a supervised task; cancelling it raises in
+# its fiber and interrupts the evals it started.
+
+(import ./util)
+(import ./json)
+(import ./store)
+(import ./config)
+(import ./registry)
+(import ./provider)
+(import ./context)
+(import ./exec)
+(import ./evolve)
+(import ./tasks)
+(import ./organism)
+(import ./sandbox)
+(import ./client)
+
+(def runtime @{})          # sid -> @{:queue :turn :steer :task}
+(def tools @{})            # name -> {:spec :run}
+
+(var- wake-hook nil)       # set below to `wake`; run-tool reports exits through it
+
+(def helper-names ["sh" "edit" "write-file" "read-file" "look" "help" "fork" "patch" "$"])
+
+# -------------------------------------------------------------- tools
+
+(defn register-tool
+  "Offer the model a tool: NAME, DESCRIPTION, a JSON-schema SCHEMA, and RUN,
+  (fn [input ctx]) returning text, or [text is-error]."
+  [name description schema run]
+  (put tools (string name) {:spec {"name" (string name) "description" description "input_schema" schema}
+                            :run run})
+  (string name))
+
+(defn unregister-tool [name] (put tools (string name) nil))
+
+(registry/defl tool-specs
+  "The tools offered to the model this round."
+  [session]
+  [exec/tool-spec ;(map |($ :spec) (values tools))])
+
+# ------------------------------------------------------------ sessions
+
+(defn- rt [sid]
+  (or (runtime sid)
+      (let [r @{:queue @[] :turn nil :steer @[] :task nil}] (put runtime sid r) r)))
+
+(defn new-session
+  "Make a session. Returns its id."
+  [&named cwd parent kind fork-cursor target]
+  (def sid (util/random-id "s-" 8))
+  (def t (or target {}))
+  (store/append (organism/store) sid "session.created"
+                @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell")
+                  "fork_cursor" fork-cursor
+                  "provider" (t "provider") "model" (t "model") "effort" (t "effort")})
+  sid)
+
+(defn session [sid]
+  (def s (store/session (organism/store) sid))
+  (when s (merge s {:id sid})))
+
+(defn session-target [sid &opt overrides]
+  (def s (or (session sid) {}))
+  (provider/target (merge {"provider" (s "provider") "model" (s "model") "effort" (s "effort")}
+                          (or overrides {}))))
+
+(defn content-of
+  "A prompt as content blocks: TEXT alone, or the wire's content items."
+  [request]
+  (cond
+    (string? request) @[@{"type" "text" "text" request}]
+    (request "content")
+    (seq [item :in (request "content")]
+      (case (item "type")
+        "image" @{"type" "image" "media_type" (get-in item ["source" "media_type"]) "data" (get-in item ["source" "data"])}
+        @{"type" "text" "text" (or (item "text") "")}))
+    @[@{"type" "text" "text" (or (request "prompt") "")}]))
+
+(defn- text-of [content]
+  (string/join (seq [b :in content :when (= "text" (b "type"))] (b "text")) "\n"))
+
+# ------------------------------------------------------------- running
+
+(defn- append [sid type payload &opt turn-id command-id]
+  (store/append (organism/store) sid type payload :turn-id turn-id :command-id command-id))
+
+(defn- live [sid turn-id item]
+  (organism/publish @{"type" "item_delta" "session_id" sid "turn_id" turn-id "item" item} sid))
+
+(defn- run-tool
+  "Run one tool call. Returns [text is-error]."
+  [sid turn call turn-evals]
+  (def name (call "name"))
+  (def input (or (call "input") @{}))
+  (def s (session sid))
+  (def isolation (if (= "guest" (s "kind")) "worker" (config/get-in ["eval" "isolation"] "in-process")))
+  (cond
+    (and (= name "eval") (= isolation "worker"))
+    (if (not (string? (input "form")))
+      ["eval needs `form`: one or more Janet forms as a string" true]
+      (sandbox/run (client/self) (input "form") :strings (input "strings")
+                   :policy (config/get-in ["eval" "policy"] "readonly")
+                   :seconds (/ (or (input "yield_time_ms") 30000) 1000)
+                   :memory-mb (config/get-in ["eval" "memory_mb"] 1024)
+                   :cwd (s "cwd")))
+    (= name "eval")
+    (let [
+          [text err ev] (exec/run input :session-id sid :cwd (s "cwd")
+                                  :no-keep (turn :no-keep)
+                                  :on-exit (fn [ev] (wake-hook sid (string "[eval " (ev :id) " exited: " (ev :status) "]\n" (ev :result))))
+                                  :on-held-failure (fn [n e] (wake-hook sid (string "[held definition " n " failed its first run and was restored: " e "]"))))]
+      (when ev
+        (array/push turn-evals (ev :id))
+        (each a (get-in ev [:ctx :attachments] []) (array/push (turn :attachments) a)))
+      [text err])
+    (tools name)
+    (let [[ok v] (try [true ((get-in tools [name :run]) input @{:session-id sid :turn-id (turn :id)})]
+                   ([e] [false (string "ERROR: " e)]))]
+      (cond (not ok) [v true]
+            (tuple? v) [(string (v 0)) (truthy? (v 1))]
+            [(if (string? v) v (string/format "%q" v)) false]))
+    (index-of name helper-names)
+    [(string name " is a helper inside eval, not a tool: call eval with a form such as (" name " ...)") true]
+    [(string "no tool named " name "; the tools are: " (string/join ["eval" ;(keys tools)] ", ")) true]))
+
+(defn- round-usage [totals u]
+  (each k ["input_tokens" "output_tokens" "cache_read" "cache_write"]
+    (put totals k (+ (or (totals k) 0) (or (u k) 0)))))
+
+(registry/defl run-turn
+  "Run TURN (a table: :id :sid :content :command-id :target) to its end."
+  [turn]
+  (def sid (turn :sid))
+  (def tid (turn :id))
+  (def st (organism/store))
+  (def s (session sid))
+  (def t (session-target sid (turn :target)))
+  (def first-turn (empty? (context/turn-order (store/session-events st sid))))
+  (append sid "turn.started" @{"prompt" (text-of (turn :content)) "kind" (or (turn :kind) "prompt")
+                               "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
+          tid (turn :command-id))
+  (when (and first-turn (not (s "title")))
+    (def title (util/first-line (text-of (turn :content))))
+    (unless (util/blank? title)
+      (append sid "session.titled" @{"title" (string/slice title 0 (min 80 (length title)))})))
+  (def pre (if first-turn (context/preamble (s "cwd")) ""))
+  (def content (if (util/blank? pre) (turn :content)
+                 @[@{"type" "text" "text" pre} ;(turn :content)]))
+  (append sid "turn.input_committed" @{"content" content} tid)
+  (when (t "unconfigured")
+    (error (string "no model is configured: set \"provider\" and \"model\" in " (config/get-in ["_path"] "config.jsonc")
+                   ", or name them on the command")))
+  (def max-rounds (or (config/get-in ["turn" "max_rounds"]) 64))
+  (def parallel (or (config/get-in ["turn" "parallel_tools"]) 4))
+  (def totals @{})
+  (var rounds 0)
+  (var done false)
+  (while (not done)
+    (++ rounds)
+    # Steers and wakes join at the round boundary.
+    (def steer (turn :steer))
+    (while (not (empty? steer))
+      (def m (first steer))
+      (array/remove steer 0)
+      (append sid "turn.input_committed" @{"content" (m :content) "steer" true "kind" (m :kind)} tid (m :command-id)))
+    (unless (empty? (turn :attachments))
+      (append sid "turn.input_committed" @{"content" (array/concat @[@{"type" "text" "text" "[attached by look]"}] (turn :attachments)) "attachment" true} tid)
+      (array/clear (turn :attachments)))
+    # Keep the context inside the window: whole turns leave, oldest first.
+    (def budget (math/floor (* 0.8 (context/window))))
+    (def msgs0 (context/messages st sid))
+    (when (> (context/estimate-tokens msgs0) budget)
+      (def out (context/evict-for-budget st sid tid budget))
+      (unless (empty? out) (append sid "context.evicted" @{"turns" out "reason" "budget"} tid)))
+    (def msgs (context/messages st sid))
+    (def system (context/compose-system s))
+    (def result
+      (provider/complete t system msgs (tool-specs s)
+                         (fn [d] (live sid tid d))
+                         :on-event (fn [e]
+                                     (case (e :kind)
+                                       :retry (append sid "turn.provider_retry" @{"attempt" (e :attempt) "seconds" (e :seconds) "reason" (e :reason)} tid)
+                                       :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid)))))
+    (def message @{"role" "assistant" "content" (result "content")})
+    (append sid "turn.assistant_message_completed"
+            @{"message" message "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")} tid)
+    (append sid "turn.usage" @{"usage" (result "usage") "provider" (result "provider") "model" (result "model")} tid)
+    (round-usage totals (result "usage"))
+    (def calls (filter |(= "tool_call" ($ "type")) (result "content")))
+    (if (empty? calls)
+      (if (empty? (turn :steer)) (set done true))
+      (do
+        (each c calls
+          (append sid "turn.tool_call_started" @{"id" (c "id") "name" (c "name") "input" (c "input")} tid))
+        (def results
+          (tasks/gather-bounded parallel
+            (map (fn [c] (fn [] (run-tool sid turn c (turn :evals)))) calls)))
+        (eachp [i c] calls
+          (def r (results i))
+          (def [text err] (if (and (dictionary? r) (r :error))
+                            (if (= (r :error) registry/cancel-signal) (error registry/cancel-signal)
+                              [(string "ERROR: " (r :error)) true])
+                            r))
+          (append sid "turn.tool_result" @{"id" (c "id") "name" (c "name") "text" text "is_error" err} tid))
+        (when (>= rounds max-rounds)
+          (append sid "turn.input_committed"
+                  @{"content" [@{"type" "text" "text" (string "[the turn reached " max-rounds " rounds; answer now without calling a tool]")}] "kind" "limit"} tid)
+          (when (> rounds (inc max-rounds)) (set done true))))))
+  (append sid "turn.completed" @{"rounds" rounds "usage" totals} tid)
+  totals)
+
+(var- pump nil)
+
+(defn- finish-turn [sid turn status err]
+  (def r (rt sid))
+  (put r :turn nil)
+  (put r :task nil)
+  (case status
+    :failed (append sid "turn.failed" @{"error" (string (if (dictionary? err) (or (err :provider-error) err) err))} (turn :id))
+    :cancelled (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract))} (turn :id))
+    nil)
+  (pump sid))
+
+(set pump
+  (fn [sid]
+    (def r (rt sid))
+    (when (and (nil? (r :turn)) (not (empty? (r :queue))))
+      (def turn (first (r :queue)))
+      (array/remove (r :queue) 0)
+      (put r :turn turn)
+      (put r :task
+           (tasks/spawn (string "turn " (turn :id))
+                        (fn []
+                          (registry/watch-fiber (fiber/current))
+                          (defer (registry/unwatch-fiber (fiber/current))
+                            (run-turn turn)))
+                        :on-exit (fn [task]
+                                   (case (task :status)
+                                     :done (finish-turn sid turn :done nil)
+                                     :cancelled (do (each id (turn :evals) (exec/interrupt id))
+                                                  (finish-turn sid turn :cancelled nil))
+                                     :failed (finish-turn sid turn :failed (task :error)))))))))
+
+(defn- make-turn [sid content &named command-id kind target no-keep]
+  @{:id (util/random-id "t-" 8) :sid sid :content content :command-id command-id
+    :kind kind :target target :steer @[] :evals @[] :attachments @[] :no-keep no-keep
+    :queued-at (util/now-ms)})
+
+(defn submit
+  "Start a turn on SID, or queue it behind the running one.
+  Returns {:status \"accepted\"|\"queued\" :turn_id :queue_depth}."
+  [sid content &named command-id kind target no-keep]
+  (def r (rt sid))
+  (def turn (make-turn sid content :command-id command-id :kind kind :target target :no-keep no-keep))
+  (def busy (truthy? (r :turn)))
+  (array/push (r :queue) turn)
+  (pump sid)
+  {:status (if busy "queued" "accepted") :turn_id (turn :id) :queue_depth (length (r :queue)) :turn turn})
+
+(defn wake
+  "Tell SID's model TEXT: at the running turn's next round, or in a new turn."
+  [sid text]
+  (def r (rt sid))
+  (if-let [turn (r :turn)]
+    (array/push (turn :steer) {:content (content-of text) :kind "wake"})
+    (submit sid (content-of text) :kind "wake")))
+
+(set wake-hook wake)
+
+(defn steer [sid expected content &named command-id]
+  (def r (rt sid))
+  (def turn (r :turn))
+  (cond
+    (nil? turn) {:status "rejected" :code "no_turn" :message "no turn is running"}
+    (not= expected (turn :id)) {:status "rejected" :code "turn_mismatch"
+                                :message (string "the running turn is " (turn :id))}
+    (do (array/push (turn :steer) {:content content :command-id command-id :kind "steer"})
+      {:status "accepted" :turn_id (turn :id)})))
+
+(defn cancel [sid turn-id &named retract]
+  (def r (rt sid))
+  (def turn (r :turn))
+  (cond
+    (and turn (or (nil? turn-id) (= turn-id (turn :id))))
+    (do (put turn :retract retract)
+      (tasks/cancel (r :task) registry/cancel-signal)
+      {:status "accepted" :turn_id (turn :id)})
+    (if-let [i (find-index |(= turn-id ($ :id)) (r :queue))]
+      (do (array/remove (r :queue) i) {:status "accepted" :turn_id turn-id})
+      {:status "rejected" :code "no_turn" :message (string "no turn " turn-id " is running or queued")})))
+
+(defn withdraw [sid prompt-id]
+  (def r (rt sid))
+  (if-let [i (find-index |(= prompt-id ($ :id)) (r :queue))]
+    (do (array/remove (r :queue) i) {:status "accepted"})
+    {:status "rejected" :code "no_prompt" :message (string "no queued prompt " prompt-id)}))
+
+(defn running-turn [sid] (get (rt sid) :turn))
+
+(defn await-turn
+  "Wait for TURN-ID on SID to end. Returns its final event."
+  [sid turn-id &opt seconds]
+  (def st (organism/store))
+  (def ch (ev/chan 1))
+  (def unlisten (store/listen st (fn [e] (when (and (= turn-id (e "turn_id"))
+                                                     (index-of (e "type") ["turn.completed" "turn.failed" "turn.cancelled"]))
+                                            (ev/give ch e)))))
+  (defer (unlisten)
+    (def already (find |(and (= turn-id ($ "turn_id")) (index-of ($ "type") ["turn.completed" "turn.failed" "turn.cancelled"]))
+                       (store/session-events st sid)))
+    (or already (ev/with-deadline (or seconds 86400) (ev/take ch)))))
+
+(defn final-text
+  "The last assistant text of TURN-ID."
+  [sid turn-id]
+  (var out "")
+  (each e (store/session-events (organism/store) sid)
+    (when (and (= turn-id (e "turn_id")) (= "turn.assistant_message_completed" (e "type")))
+      (def t (string/join (seq [b :in (get-in e ["payload" "message" "content"]) :when (= "text" (b "type"))] (b "text")) ""))
+      (unless (util/blank? t) (set out t))))
+  out)
+
+(defn state-of
+  "SID as get_state answers it."
+  [sid]
+  (def s (session sid))
+  (def r (rt sid))
+  (def t (session-target sid))
+  (def out @{"queue_depth" (length (r :queue))
+             "session" @{"session_id" sid "cwd" (s "cwd") "parent" (or (s "parent") false)
+                         "created_at" (s :created-at)}
+             "title" (s "title")
+             "admission_state" (if (r :turn) "active" "ready")
+             "cursor" (store/session-cursor (organism/store) sid)
+             "target" @{"provider" (t "provider") "model" (t "model") "effort" (t "effort")
+                        "efforts" provider/efforts "unconfigured" (t "unconfigured")}
+             "pending_prompts" (seq [q :in (r :queue)] @{"prompt_id" (q :id) "text" (text-of (q :content))})})
+  (when (r :turn) (put out "turn_id" ((r :turn) :id)))
+  out)
+
+# --------------------------------------------------------------- forks
+
+(defn fork
+  "Fork the calling session once per task (at most 4); each fork holds this
+  whole context, works its one task and answers. Waits for them all."
+  [& task-texts]
+  (def c (or (dyn :nc/ctx) (error "fork runs inside eval")))
+  (def sid (c :session-id))
+  (when (> (length task-texts) 4) (error "fork takes at most 4 tasks"))
+  (def secs (or (config/get-in ["fork" "seconds"]) 900))
+  (def parent (session sid))
+  (def cursor (store/cursor (organism/store)))
+  (def children
+    (seq [text :in task-texts]
+      (def child (new-session :cwd (parent "cwd") :parent sid :kind "fork" :fork-cursor cursor
+                              :target {"provider" (parent "provider") "model" (parent "model") "effort" (parent "effort")}))
+      (def r (submit child (content-of (string "[You are a fork of session " sid ". Work this one task and answer.]\n" text)) :kind "fork"))
+      [child (r :turn_id)]))
+  (seq [[child tid] :in children]
+    (def end (try (await-turn child tid secs) ([e] (cancel child tid) {"type" "turn.cancelled"})))
+    {:session child :status (end "type") :answer (final-text child tid)}))
+
+(evolve/expose 'fork fork "Fork this session once per task and wait for the answers.")
+(evolve/expose 'recall-entry (fn [n] (context/recall-entry (organism/store) n)) "Read the fact at log position N whole.")
+(evolve/expose 'evict (fn [& turn-ids]
+                        (def sid ((dyn :nc/ctx) :session-id))
+                        (store/append (organism/store) sid "context.evicted" @{"turns" turn-ids "reason" "asked"})
+                        (string "evicted " (length turn-ids) " turns")) "Take whole turns out of the context.")
+(evolve/expose 'define-tool* register-tool "Offer the model a tool.")
+(evolve/expose 'submit (fn [sid text] (get (submit sid (content-of text)) :turn_id)) "Start a turn on a session.")
+(evolve/expose 'new-session (fn [&named cwd] (new-session :cwd cwd)) "Make a session.")
+(evolve/expose 'session-id (fn [] (get (dyn :nc/ctx) :session-id)) "The calling session's id.")

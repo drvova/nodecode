@@ -1,0 +1,186 @@
+# shell.janet -- the terminal shell: a line-mode client of the organism.
+#
+# SPDX-License-Identifier: MIT
+#
+# Streams the running turn as it happens (text, each eval's form and
+# result), takes a typed line during a turn as a steer, and Ctrl+C cancels
+# the running turn.  Slash commands cover sessions, models, cells and
+# generations; any other /name runs a cell's command.  The upstream TUI is a
+# full-screen program; this one is deliberately line-mode (see PORTING.md).
+
+(import ./util)
+(import ./json)
+(import ./client)
+(import ./config)
+(import ./paths)
+(import ./stdin)
+(import ./organism)
+
+(def- tty (os/isatty stdout))
+(defn- c [code s] (if tty (string "\e[" code "m" s "\e[0m") s))
+(defn- dim [s] (c "2" s))
+(defn- red [s] (c "31" s))
+(defn- yellow [s] (c "33" s))
+(defn- cyan [s] (c "36" s))
+(defn- bold [s] (c "1" s))
+
+(defn- out [& xs] (prin ;xs) (flush))
+
+(defn- clip-lines [s n]
+  (def ls (util/lines (string s)))
+  (if (<= (length ls) n) (string s)
+    (string (string/join (slice ls 0 n) "\n") "\n… " (- (length ls) n) " more lines")))
+
+(def- help-text
+  ``/help                      this list
+/new                       a fresh session
+/sessions                  recent sessions
+/resume ID                 switch to a session
+/model PROVIDER MODEL      set the default model (config.jsonc)
+/effort LEVEL              off minimal low medium high xhigh max
+/state                     the session as the organism sees it
+/cancel                    stop the running turn
+/cells                     every cell and its state
+/add NAME|PATH|URL         install a cell, live
+/remove NAME               remove a cell
+/generations               sealed generations
+/rollback N                restore generation N, live
+/quit                      leave (Ctrl+D too)
+Any other /name runs a cell's command. A line typed while a turn runs steers it.``)
+
+(defn main
+  "Run the shell on STORE-PATH. SESSION resumes one; PROMPT is the first line."
+  [store-path &named session first-prompt continue]
+  (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
+  (def conn (client/connect port :client-id "nodecode-shell"))
+  (var sid session)
+  (when (and (nil? sid) continue)
+    (def r (client/command conn {"type" "list_sessions"}))
+    (def mine (find |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"])) (get-in r ["response" "sessions"] [])))
+    (if mine (set sid (mine "session_id"))
+      (out (dim "no session was begun in this folder; a fresh one\n"))))
+  (unless sid
+    (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}) ["response" "session_id"])))
+  (def frames (ev/chan 256))
+  (ev/go (fn [] (forever (def f (try ((conn :recv)) ([_] nil))) (ev/give frames (or f :closed)) (unless f (break)))))
+  (defn send [cmd]
+    (def id (util/random-id "c-" 10))
+    ((conn :send) {"type" "client_command" "command" (merge {"session_id" sid} cmd {"command_id" id "correlation_id" id})})
+    id)
+  (defn subscribe []
+    ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}}))
+  (subscribe)
+  (def cfg (config/load))
+  (out (bold "nodecode") " " organism/version (dim (string " · " (paths/home) " · "
+                                                          (or (cfg "provider") "no provider") "/" (or (cfg "model") "no model")
+                                                          " · " sid "\n"))
+       (dim "/help lists the commands. Ctrl+C stops a turn, Ctrl+D leaves.\n"))
+  (var running nil)        # the running turn's id
+  (var replaying true)
+  (var in-text false)
+  (var thinking-shown false)
+  (var pending-result nil) # command id whose answer we print
+  (defn render-event [frame]
+    (def ev (frame "event"))
+    (def p (ev "payload"))
+    (def t (ev "type"))
+    (unless replaying
+      (case t
+        "turn.started" (do (set running (frame "turn_id")) (set thinking-shown false))
+        "turn.tool_call_started"
+        (do (when in-text (out "\n") (set in-text false))
+          (out (cyan (string "⟡ " (p "name"))) "\n"
+               (dim (clip-lines (or (get-in p ["input" "form"]) (json/encode (p "input"))) 12)) "\n"))
+        "turn.tool_result"
+        (out (let [s (clip-lines (p "text") 16)
+                   s (string/join (map |(string "│ " $) (util/lines s)) "\n")]
+               (if (p "is_error") (red s) s)) "\n")
+        "turn.assistant_message_completed" (when in-text (out "\n") (set in-text false))
+        "turn.provider_retry" (out (yellow (string "retrying in " (p "seconds") "s: " (p "reason"))) "\n")
+        "turn.provider_fallback" (out (yellow (string "falling back to " (p "provider") "/" (p "model"))) "\n")
+        "turn.completed" (do (set running nil)
+                           (def u (or (p "usage") {}))
+                           (out (dim (string "· " (p "rounds") " rounds · in " (or (u "input_tokens") 0)
+                                             " · out " (or (u "output_tokens") 0))) "\n"))
+        "turn.failed" (do (set running nil) (out (red (string "turn failed: " (p "error"))) "\n"))
+        "turn.cancelled" (do (set running nil) (out (yellow "turn cancelled") "\n"))
+        "organism.definition_recorded" nil
+        nil)))
+  (defn render [f]
+    (def p (f "payload"))
+    (case (p "type")
+      "session_stream_resumed"
+      (do
+        (def frames (p "accumulated_frames"))
+        (unless (empty? frames)
+          (out (dim (string "resumed " sid ": " (length frames) " facts, " (or (p "title") "untitled") "\n"))))
+        (set replaying false))
+      "session_stream_event" (render-event (p "frame"))
+      "item_delta"
+      (let [it (p "item")]
+        (case (it "kind")
+          "text" (do (set in-text true) (out (it "text")))
+          "thinking" (unless thinking-shown (set thinking-shown true) (out (dim "thinking…\n")))
+          nil))
+      "gateway_turn_command_result"
+      (let [r (p "result")]
+        (cond
+          (= "rejected" (r "status")) (out (red (string (r "command") ": " (r "message"))) "\n")
+          (= (r "command_id") pending-result)
+          (do (set pending-result nil)
+            (out (cond (get-in r ["response" "value"]) (get-in r ["response" "value"])
+                       (r "response") (string/format "%m" (r "response"))
+                       (r "message")) "\n"))
+          (and (= "start_turn" (r "command")) (= "queued" (r "status"))) (out (dim "queued behind the running turn\n"))))
+      "organism.notice" (out (yellow (string "notice: " (p "text"))) "\n")
+      "session_resync_required" (subscribe)
+      "sync_protocol_error" (out (red (string "protocol: " (p "message"))) "\n")
+      nil))
+  (defn slash [line]
+    (def words (filter |(not= "" $) (string/split " " (string/slice line 1))))
+    (def cmd (first words))
+    (def args (slice words 1))
+    (case cmd
+      "help" (out help-text "\n")
+      "quit" :quit
+      "exit" :quit
+      "new" (do (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}} render) ["response" "session_id"]))
+              (subscribe) (out (dim (string "session " sid "\n"))))
+      "sessions" (let [r (client/command conn {"type" "list_sessions"} render)]
+                   (each s (take 15 (get-in r ["response" "sessions"] []))
+                     (out (s "session_id") "  " (dim (or (s "cwd") "")) "  " (or (s "title") "") "\n")))
+      "resume" (if (empty? args) (out "resume needs a session id\n")
+                 (do (set sid (args 0)) (set replaying true) (subscribe)))
+      "model" (if (< (length args) 2) (out "model needs PROVIDER MODEL\n")
+                (do (config/set-in! ["provider"] (args 0)) (config/set-in! ["model"] (args 1))
+                  (out (dim (string "default model: " (args 0) "/" (args 1) "\n")))))
+      "effort" (if (empty? args) (out "effort needs a level\n")
+                 (do (config/set-in! ["effort"] (args 0)) (out (dim (string "effort: " (args 0) "\n")))))
+      "state" (set pending-result (send {"type" "get_state"}))
+      "cancel" (if running (send {"type" "cancel_turn" "turn_id" running}) (out "no turn is running\n"))
+      "cells" (let [r (client/command conn {"type" "organism_report"} render)] (out (get-in r ["response" "cells"]) "\n"))
+      "add" (set pending-result (send {"type" "admin" "op" "install" "args" args}))
+      "remove" (set pending-result (send {"type" "admin" "op" "remove" "args" args}))
+      "generations" (set pending-result (send {"type" "admin" "op" "generations" "args" []}))
+      "rollback" (set pending-result (send {"type" "admin" "op" "rollback" "args" args}))
+      (let [r (client/command conn {"type" "run_command" "name" cmd "args" (string/join args " ")} render)]
+        (out (r "message") "\n"))))
+  (def lines (stdin/lines (when (os/isatty stdin) "› ")))
+  (os/sigaction :int (fn [] (if running (send {"type" "cancel_turn" "turn_id" running})
+                              (do (out "\n") (os/exit 130))))
+                true)
+  (when first-prompt (send {"type" "start_turn" "request" {"prompt" first-prompt}}))
+  (var going true)
+  (while going
+    (def [_ ch v] (ev/select lines frames))
+    (cond
+      (= v :closed) (do (out (red "the organism went away\n")) (set going false))
+      (= ch frames) (render v)
+      (= v :eof) (set going false)
+      (util/blank? v) nil
+      (string/has-prefix? "/" v) (when (= :quit (slash v)) (set going false))
+      running (send {"type" "steer_turn" "request" {"prompt" v "expected_turn_id" running}})
+      (send {"type" "start_turn" "request" {"prompt" v}})))
+  (out (dim (string "resume with: nodecode resume " sid "\n")))
+  ((conn :close))
+  0)

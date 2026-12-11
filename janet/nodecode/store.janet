@@ -1,0 +1,183 @@
+# store.janet -- the durable event log and single-process ownership.
+#
+# SPDX-License-Identifier: MIT
+#
+# Every fact is one JSON line in <home>/history.jsonl: a prompt, an answer,
+# a tool call, its result, a definition kept.  The transcript every client
+# shows and the model's context are both read from it.  A line's `seq` is
+# its log position: dense, increasing, the cursor a resume names.
+#
+# The upstream store is SQLite; this one is an append-only file with an
+# in-memory offset index, which is all the access paths need (append, read
+# one session from a position, list sessions).  A torn final line -- a crash
+# mid-write -- is cut off at open, so the log is always a sequence of whole
+# facts.
+#
+# Ownership: <store>.lock carries an OS record lock held for the owner's
+# lifetime, freed by the OS however the owner exits; <store>.owner
+# advertises the owner's pid and gateway port so a contender attaches as a
+# client instead of starting a second organism.
+
+(import ./util)
+(import ./json)
+(import ./sys)
+
+(defn lock-path [path] (string path ".lock"))
+(defn owner-path [path] (string path ".owner"))
+
+# -------------------------------------------------------------- ownership
+
+(defn try-own
+  "Take PATH's ownership lock: the lock, or nil when another process holds it."
+  [path]
+  (util/mkdirp (util/dirname path))
+  (def lock (sys/try-lock (lock-path path)))
+  (when lock
+    (util/write-atomic (owner-path path) (string (json/encode {"pid" (os/getpid)}) "\n")))
+  lock)
+
+(defn owned-elsewhere? [path] (sys/lock-held? (lock-path path)))
+
+(defn publish-endpoint [path port]
+  (util/write-atomic (owner-path path)
+                     (string (json/encode {"pid" (os/getpid) "port" port}) "\n")))
+
+(defn read-owner [path]
+  (def text (util/slurp-or (owner-path path)))
+  (when text (try (json/decode text) ([_] nil))))
+
+# -------------------------------------------------------------------- log
+
+(defn- scan
+  "Index every whole line of the file: [offsets-by-seq sessions last-seq good-bytes]."
+  [path store]
+  (def text (util/slurp-or path ""))
+  (var pos 0)
+  (var good 0)
+  (def n (length text))
+  (while (< pos n)
+    (def nl (string/find "\n" text pos))
+    (if (nil? nl)
+      (set pos n) # torn tail
+      (do
+        (def line (string/slice text pos nl))
+        (def [ok ev] (try [true (json/decode line)] ([_] [false nil])))
+        (if (and ok (dictionary? ev) (number? (ev "seq")))
+          (do
+            (def q (ev "seq"))
+            (def sid (ev "session_id"))
+            (put (store :offsets) q [pos (- nl pos)])
+            (set (store :seq) (max (store :seq) q))
+            (when sid
+              (unless (get-in store [:sessions sid])
+                (put (store :sessions) sid @{:id sid :seqs @[]}))
+              (def s (get-in store [:sessions sid]))
+              (array/push (s :seqs) q)
+              (case (ev "type")
+                "session.created" (merge-into s (ev "payload") {:created-at (ev "occurred_at")})
+                "session.titled" (put s "title" (get-in ev ["payload" "title"]))
+                "session.head_moved" (put s "head" (get-in ev ["payload" "head"]))
+                nil))
+            (set good (inc nl)))
+          (set good (inc nl)))
+        (set pos (inc nl)))))
+  good)
+
+(defn open
+  "Open (creating) the log at PATH."
+  [path]
+  (util/mkdirp (util/dirname path))
+  (def store @{:path path :seq 0 :offsets @{} :sessions @{} :listeners @[]})
+  (def good (scan path store))
+  (when (and (util/file? path) (< good (os/stat path :size)))
+    # Cut a torn final line so the next append starts on a line boundary.
+    (def keep (string/slice (slurp path) 0 good))
+    (util/write-atomic path keep))
+  (put store :out (file/open path :ab))
+  (put store :in (file/open (if (util/file? path) path (do (spit path "") path)) :rb))
+  store)
+
+(defn close [store]
+  (when (store :out) (file/close (store :out)) (put store :out nil))
+  (when (store :in) (file/close (store :in)) (put store :in nil)))
+
+(defn- read-at [store q]
+  (when-let [[off len] (get-in store [:offsets q])]
+    (file/seek (store :in) :set off)
+    (json/decode (file/read (store :in) len))))
+
+(defn listen
+  "Call F with every event appended from now on. Returns an unlisten thunk."
+  [store f]
+  (array/push (store :listeners) f)
+  (fn [] (put store :listeners (filter |(not= $ f) (store :listeners)))))
+
+(defn append
+  "Append one fact. Returns the event as written (a table)."
+  [store session-id type payload &named turn-id command-id]
+  (def q (inc (store :seq)))
+  (def ev @{"seq" q
+            "session_id" session-id
+            "turn_id" turn-id
+            "command_id" command-id
+            "type" type
+            "payload" (or payload @{})
+            "event_id" (util/random-id "e-" 10)
+            "occurred_at" (util/iso-time)})
+  (def line (string (json/encode ev) "\n"))
+  (def out (store :out))
+  (file/seek out :end)
+  (def off (file/tell out))
+  (file/write out line)
+  (file/flush out)
+  (set (store :seq) q)
+  (put (store :offsets) q [off (dec (length line))])
+  (when session-id
+    (unless (get-in store [:sessions session-id])
+      (put (store :sessions) session-id @{:id session-id :seqs @[]}))
+    (def s (get-in store [:sessions session-id]))
+    (array/push (s :seqs) q)
+    (case type
+      "session.created" (merge-into s payload {:created-at (ev "occurred_at")})
+      "session.titled" (put s "title" (payload "title"))
+      "session.head_moved" (put s "head" (payload "head"))
+      nil))
+  (each f (store :listeners)
+    (try (f ev) ([e] (eprint "store listener: " e))))
+  ev)
+
+(defn event [store q] (read-at store q))
+
+(defn session-events
+  "SESSION-ID's events past AFTER (a log position), in log order."
+  [store session-id &opt after]
+  (default after 0)
+  (def s (get-in store [:sessions session-id]))
+  (if (nil? s) @[]
+    (seq [q :in (s :seqs) :when (> q after)] (read-at store q))))
+
+(defn session [store id] (get-in store [:sessions id]))
+
+(defn sessions
+  "Every session's metadata, newest first."
+  [store]
+  (sort-by |(- (or (last ($ :seqs)) 0)) (values (store :sessions))))
+
+(defn cursor [store] (store :seq))
+
+(defn session-cursor [store id]
+  (if-let [s (session store id)] (or (last (s :seqs)) 0) 0))
+
+(defn accumulated-frame
+  "EV as the protocol's AccumulatedFrame."
+  [ev]
+  @{"seq" (ev "seq")
+    "session_id" (ev "session_id")
+    "turn_id" (ev "turn_id")
+    "event" @{"type" (ev "type")
+              "payload" (ev "payload")
+              "metadata" @{"event_id" (ev "event_id")
+                           "log_position" (ev "seq")
+                           "turn_id" (ev "turn_id")
+                           "command_id" (ev "command_id")
+                           "occurred_at" (ev "occurred_at")}}})

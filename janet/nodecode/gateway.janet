@@ -1,0 +1,371 @@
+# gateway.janet -- the local server every client attaches to.
+#
+# SPDX-License-Identifier: MIT
+#
+# One TCP listener on 127.0.0.1 (an ephemeral port, advertised in the
+# store's .owner file) speaks two framings of one protocol:
+#   - JSON lines: one JSON object per line each way (rpc, mcp, the shell);
+#   - WebSocket (RFC 6455 text frames) when a connection opens with an HTTP
+#     upgrade -- the framing the upstream gateway speaks, for browsers.
+# The protocol (src/gateway/protocol.schema.json upstream): the server sends
+# gateway_connect_challenge; the client answers gateway_connect with the
+# nonce and its operator token; the server acks with the accepted scopes.
+# Then the client sends client_command frames and receives frames
+#   {"sequence" n "session_id" ... "cursor" ... "durable" bool "payload" {...}}.
+# Scopes are the permission boundary: sync.read may only subscribe;
+# sync.write may run turns.  A guest token (config gateway.guest_tokens)
+# connects as untrusted: its sessions evaluate in isolated workers.
+
+(import ./util)
+(import ./json)
+(import ./sys)
+(import ./store)
+(import ./paths)
+(import ./config)
+(import ./organism)
+(import ./turn)
+(import ./tasks)
+(import ./exec)
+(import ./cells)
+
+(def protocol-version 1)
+(def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil})
+
+(defn operator-token
+  "This home's operator token, made on first use (mode 0600)."
+  []
+  (or (state :token)
+      (let [p (paths/token-path)
+            t (or (let [x (util/slurp-or p)] (unless (util/blank? x) (util/trim x)))
+                  (let [t (util/token 32)]
+                    (util/write-atomic p (string t "\n"))
+                    (os/chmod p 8r600)
+                    t))]
+        (put state :token t)
+        t)))
+
+# ------------------------------------------------------------- framing
+
+(defn- ws-accept-key [key]
+  (util/base64-encode (sys/sha1 (string key "258EAFA5-E914-47DA-95CA-C5AB0DC11B65"))))
+
+(defn- ws-frame [text]
+  (def n (length text))
+  (def head (cond (< n 126) (buffer/push-byte @"" 0x81 n)
+                  (< n 65536) (buffer/push-byte @"" 0x81 126 (brshift n 8) (band n 255))
+                  (let [b (buffer/push-byte @"" 0x81 127)]
+                    (for i 0 8 (buffer/push-byte b (band (math/floor (/ n (math/pow 256 (- 7 i)))) 255)))
+                    b)))
+  (buffer/push head text))
+
+(defn- ws-reader
+  "A function returning the next text message from a WebSocket stream, or nil."
+  [stream buf]
+  (fn []
+    (var msg nil)
+    (var done false)
+    (def acc @"")
+    (while (not done)
+      (while (< (length buf) 2) (unless (net/read stream 65536 buf) (set done true) (break)))
+      (when (>= (length buf) 2)
+        (def b0 (get buf 0))
+        (def b1 (get buf 1))
+        (def opcode (band b0 0x0F))
+        (def masked (not= 0 (band b1 0x80)))
+        (var len (band b1 0x7F))
+        (var off 2)
+        (when (= len 126)
+          (while (< (length buf) 4) (net/read stream 65536 buf))
+          (set len (+ (* 256 (get buf 2)) (get buf 3))) (set off 4))
+        (when (= len 127)
+          (while (< (length buf) 10) (net/read stream 65536 buf))
+          (set len (reduce (fn [a i] (+ (* a 256) (get buf (+ 2 i)))) 0 (range 8))) (set off 10))
+        (def mask-off off)
+        (when masked (+= off 4))
+        (while (< (length buf) (+ off len)) (unless (net/read stream 65536 buf) (set done true) (break)))
+        (unless done
+          (def payload (buffer/slice buf off (+ off len)))
+          (when masked
+            (for i 0 len (put payload i (bxor (get payload i) (get buf (+ mask-off (% i 4)))))))
+          (def rest (buffer/slice buf (+ off len)))
+          (buffer/clear buf) (buffer/push buf rest)
+          (case opcode
+            8 (set done true)
+            9 (net/write stream (buffer/push-byte @"" 0x8A 0))
+            10 nil
+            (do (buffer/push acc payload)
+              (when (not= 0 (band b0 0x80)) (set msg (string acc)) (set done true)))))))
+    msg))
+
+(defn- line-reader [stream buf]
+  (fn []
+    (var line nil)
+    (var eof false)
+    (while (and (nil? line) (not eof))
+      (if-let [i (string/find "\n" buf)]
+        (do (set line (string (buffer/slice buf 0 i)))
+          (def rest (buffer/slice buf (inc i)))
+          (buffer/clear buf) (buffer/push buf rest))
+        (unless (net/read stream 65536 buf) (set eof true))))
+    line))
+
+# ------------------------------------------------------------- clients
+
+(defn- send! [client payload &opt session-id extra]
+  (def frame @{"sequence" (if session-id (let [n (inc (get-in client [:seqs session-id] 0))]
+                                           (put-in client [:seqs session-id] n) n) 0)
+               "payload" payload})
+  (when session-id (put frame "session_id" session-id))
+  (when extra (merge-into frame extra))
+  (ev/give (client :outbox) (json/encode frame)))
+
+(defn- send-raw! [client obj] (ev/give (client :outbox) (json/encode obj)))
+
+(defn- result! [client cmd status &named code message response turn-id]
+  (send! client @{"type" "gateway_turn_command_result"
+                  "result" @{"command_id" (or (cmd "command_id") "") "correlation_id" (or (cmd "correlation_id") (cmd "command_id") "")
+                             "session_id" (or (cmd "session_id") "") "command" (cmd "type")
+                             "status" status "code" code "message" (or message status)
+                             "response" (or response (when turn-id @{"turn_id" turn-id}))}}))
+
+(defn- replay! [client sid &opt cursor]
+  (def st (organism/store))
+  (def s (store/session st sid))
+  (def head-cursor (store/session-cursor st sid))
+  (def resume (and cursor (<= cursor head-cursor) (> cursor 0)))
+  (def events (store/session-events st sid (if resume cursor 0)))
+  (def payload @{"type" "session_stream_resumed" "session_id" sid
+                 "accumulated_frames" (map store/accumulated-frame events)
+                 "admission_state" (if (turn/running-turn sid) "active" "ready")
+                 "replay_chunk_index" 0 "replay_chunk_final" true})
+  (when (and s (s "title")) (put payload "title" (s "title")))
+  (when resume (put payload "resumed_after" cursor))
+  (send! client payload sid @{"cursor" head-cursor}))
+
+(defn- subscribe! [client subs]
+  (put client :subs @{})
+  (each s subs
+    (def sid (if (string? s) s (s "session_id")))
+    (def st (organism/store))
+    (if (store/session st sid)
+      (do
+        (put-in client [:subs sid] true)
+        (unless (and (dictionary? s) (s "live_only"))
+          (replay! client sid (when (dictionary? s) (s "cursor")))))
+      (send! client @{"type" "sync_protocol_error" "message" (string "no session " sid)}))))
+
+(defn- can-write? [client] (index-of "sync.write" (client :scopes)))
+
+(defn- ensure-session [client cmd]
+  (def sid (cmd "session_id"))
+  (cond
+    (and sid (store/session (organism/store) sid)) sid
+    sid nil
+    (let [new (turn/new-session :cwd (get-in cmd ["request" "cwd"]) :kind (if (client :untrusted) "guest" "client"))]
+      new)))
+
+(defn- handle-command [client cmd]
+  (def kind (cmd "type"))
+  (cond
+    (or (not (string? kind)) (empty? kind))
+    (send! client @{"type" "sync_protocol_error" "message" "type must be a non-empty string"})
+    (= kind "set_session_subscriptions")
+    (if (indexed? (cmd "subscriptions")) (subscribe! client (cmd "subscriptions"))
+      (send! client @{"type" "sync_protocol_error" "message" "subscriptions must be an array"}))
+    (= kind "get_state")
+    (let [sid (cmd "session_id")]
+      (if (and sid (store/session (organism/store) sid))
+        (result! client cmd "accepted" :response (turn/state-of sid))
+        (result! client cmd "rejected" :code "no_session" :message (string "no session " sid))))
+    (and (client :untrusted) (index-of kind ["admin" "shutdown" "run_command"]))
+    (result! client cmd "rejected" :code "scope" :message "a guest connection may not administer the organism")
+    (and (not (can-write? client)) (index-of kind ["start_turn" "steer_turn" "cancel_turn" "withdraw_prompt" "interrupt_exec" "navigate_checkpoint" "create_session" "run_command" "admin" "shutdown"]))
+    (result! client cmd "rejected" :code "scope" :message "this connection may read, not write")
+    (= kind "create_session")
+    (let [sid (turn/new-session :cwd (get-in cmd ["request" "cwd"]) :kind (if (client :untrusted) "guest" (or (get-in cmd ["request" "kind"]) "client")))]
+      (result! client (merge cmd {"session_id" sid}) "accepted" :response @{"session_id" sid}))
+    (= kind "start_turn")
+    (let [req (cmd "request")]
+      (cond
+        (not (dictionary? req)) (result! client cmd "rejected" :code "bad_request" :message "request must be an object")
+        (and (util/blank? (req "prompt")) (empty? (or (req "content") [])))
+        (result! client cmd "rejected" :code "bad_request" :message "request needs a prompt or content")
+        (let [sid (ensure-session client cmd)]
+          (if (nil? sid)
+            (result! client cmd "rejected" :code "no_session" :message (string "no session " (cmd "session_id")))
+            (let [target (tabseq [k :in ["provider" "model" "effort"] :when (req k)] k (req k))
+                  r (turn/submit sid (turn/content-of req) :command-id (cmd "command_id")
+                                 :target (unless (empty? target) target)
+                                 :no-keep (client :untrusted))]
+              (result! client (merge cmd {"session_id" sid}) (r :status) :message (if (= "queued" (r :status)) "turn queued" "turn admitted")
+                       :response @{"turn_id" (r :turn_id) "queue_depth" (r :queue_depth)}))))))
+    (= kind "steer_turn")
+    (let [req (or (cmd "request") {})
+          sid (cmd "session_id")]
+      (if (or (nil? sid) (nil? (req "expected_turn_id")) (util/blank? (req "prompt")))
+        (result! client cmd "rejected" :code "bad_request" :message "session_id, expected_turn_id, and non-empty prompt are required")
+        (let [r (turn/steer sid (req "expected_turn_id") (turn/content-of req) :command-id (cmd "command_id"))]
+          (result! client cmd (r :status) :code (r :code) :message (or (r :message) "steer accepted") :turn-id (r :turn_id)))))
+    (= kind "cancel_turn")
+    (let [r (turn/cancel (cmd "session_id") (cmd "turn_id") :retract (cmd "retract"))]
+      (result! client cmd (r :status) :code (r :code) :message (or (r :message) "cancel requested") :turn-id (r :turn_id)))
+    (= kind "withdraw_prompt")
+    (let [r (turn/withdraw (cmd "session_id") (cmd "prompt_id"))]
+      (result! client cmd (r :status) :code (r :code) :message (or (r :message) "withdrawn")))
+    (= kind "interrupt_exec")
+    (if (exec/interrupt (cmd "exec_id"))
+      (result! client cmd "accepted" :message "interrupted")
+      (result! client cmd "rejected" :code "no_exec" :message (string "no running eval " (cmd "exec_id"))))
+    (= kind "navigate_checkpoint")
+    (let [sid (cmd "session_id")
+          target (cmd "target_turn_id")]
+      (if (nil? target)
+        (result! client cmd "rejected" :code "bad_request" :message "target_turn_id is required")
+        (do (store/append (organism/store) sid "session.head_moved" @{"head" target})
+          (result! client cmd "accepted" :message (string "head moved to " target))
+          (eachp [_ c] (state :clients)
+            (when (get-in c [:subs sid])
+              (send! c @{"type" "session_resync_required" "session_id" sid} sid))))))
+    (= kind "list_sessions")
+    (result! client cmd "accepted"
+             :response @{"sessions" (seq [s :in (take 200 (store/sessions (organism/store)))]
+                                      @{"session_id" (s :id) "title" (s "title") "cwd" (s "cwd")
+                                        "kind" (s "kind") "created_at" (s :created-at)
+                                        "cursor" (last (s :seqs))})})
+    (= kind "run_command")
+    (let [[ok v] (try [true (cells/run-command (cmd "name") (cmd "args") (cmd "session_id"))] ([e] [false (string e)]))]
+      (result! client cmd (if ok "accepted" "rejected") :message (string v)))
+    (= kind "admin")
+    (if-let [f (state :admin)]
+      (let [[ok v] (try [true (f (cmd "op") (or (cmd "args") []))] ([e] [false (string e)]))]
+        (if ok (result! client cmd "accepted" :message (if (string? v) v (string/format "%m" v))
+                        :response @{"value" (if (string? v) v (string/format "%m" v))})
+          (result! client cmd "rejected" :code "admin" :message v)))
+      (result! client cmd "rejected" :code "admin" :message "no admin handler"))
+    (= kind "organism_report")
+    (result! client cmd "accepted"
+             :response @{"version" organism/version "cells" (cells/report) "pid" (os/getpid)
+                         "tasks" (length (tasks/running)) "cursor" (store/cursor (organism/store))
+                         "boot" (organism/state :boot)})
+    (= kind "shutdown")
+    (do (result! client cmd "accepted" :message "stopping")
+      (when-let [f (state :stop)] (ev/go (fn [] (ev/sleep 0.05) (f)))))
+    (send! client @{"type" "sync_protocol_error" "message" (string "unknown command type " kind)})))
+
+(defn- handle-message [client text]
+  (def [ok msg] (try [true (json/decode text)] ([e] [false (string "invalid JSON: " e)])))
+  (cond
+    (not ok) (send! client @{"type" "sync_protocol_error" "message" msg})
+    (not (dictionary? msg)) (send! client @{"type" "sync_protocol_error" "message" "a frame must be an object"})
+    (not (client :authed))
+    (if (and (= "gateway_connect" (msg "type")) (= (msg "challenge_nonce") (client :nonce)))
+      (let [token (get-in msg ["auth" "operator_token"])
+            guests (or (config/get-in ["gateway" "guest_tokens"]) [])]
+        (cond
+          (= token (operator-token))
+          (do (put client :authed true)
+            (put client :scopes (or (msg "requested_scopes") ["sync.read" "sync.write"]))
+            (put client :info (msg "client"))
+            (send-raw! client {"type" "gateway_connect_ack" "protocol_version" protocol-version
+                               "accepted_scopes" (client :scopes) "version" organism/version}))
+          (and token (index-of token guests))
+          (do (put client :authed true) (put client :untrusted true)
+            (put client :scopes (filter |(index-of $ ["sync.read" "sync.write"]) (or (msg "requested_scopes") ["sync.read"])))
+            (send-raw! client {"type" "gateway_connect_ack" "protocol_version" protocol-version
+                               "accepted_scopes" (client :scopes) "version" organism/version "untrusted" true}))
+          (do (send-raw! client {"type" "gateway_connect_rejected" "reason" "bad operator token"})
+            (put client :closing true))))
+      (do (send-raw! client {"type" "gateway_connect_rejected" "reason" "expected gateway_connect with the challenge nonce"})
+        (put client :closing true)))
+    (= "client_command" (msg "type"))
+    (if (dictionary? (msg "command")) (handle-command client (msg "command"))
+      (send! client @{"type" "sync_protocol_error" "message" "command must be an object"}))
+    (handle-command client msg)))
+
+(defn- serve-client [stream]
+  (def id (++ (state :next-client)))
+  (def buf @"")
+  # Sniff the first bytes: a browser opens with an HTTP upgrade at once; a
+  # JSON-lines client says nothing until it is challenged.
+  (try (net/read stream 65536 buf 0.25) ([_] nil))
+  (def ws (string/has-prefix? "GET " buf))
+  (when ws
+    (while (not (string/find "\r\n\r\n" buf)) (unless (net/read stream 65536 buf) (break)))
+    (def head (string (buffer/slice buf 0 (or (string/find "\r\n\r\n" buf) 0))))
+    (var key nil)
+    (each l (string/split "\r\n" head)
+      (when-let [i (string/find ":" l)]
+        (when (= "sec-websocket-key" (string/ascii-lower (string/trim (string/slice l 0 i))))
+          (set key (string/trim (string/slice l (inc i)))))))
+    (if (nil? key)
+      (do (net/write stream (string "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n"
+                                    (json/encode {"organism" "nodecode" "version" organism/version "pid" (os/getpid)})))
+        (net/close stream))
+      (do
+        (net/write stream (string "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                  "Sec-WebSocket-Accept: " (ws-accept-key key) "\r\n\r\n"))
+        (def rest (buffer/slice buf (+ 4 (string/find "\r\n\r\n" buf))))
+        (buffer/clear buf) (buffer/push buf rest))))
+  (def client @{:id id :stream stream :ws ws :nonce (util/token 12) :authed false
+                :scopes [] :subs @{} :seqs @{} :outbox (ev/chan 1024)})
+  (put-in state [:clients id] client)
+  (def writer
+    (ev/go (fn []
+             (try
+               (forever
+                 (def text (ev/take (client :outbox)))
+                 (when (nil? text) (break))
+                 (net/write stream (if ws (ws-frame text) (string text "\n"))))
+               ([_] nil)))))
+  (send-raw! client {"type" "gateway_connect_challenge" "challenge_nonce" (client :nonce)
+                     "protocol" {"min" 1 "max" 1}})
+  (def next-message (if ws (ws-reader stream buf) (line-reader stream buf)))
+  (defer (do (put-in state [:clients id] nil)
+           (ev/give (client :outbox) nil)
+           (try (net/close stream) ([_] nil)))
+    (var going true)
+    (while going
+      (def text (next-message))
+      (cond
+        (nil? text) (set going false)
+        (util/blank? text) nil
+        (do (handle-message client text)
+          (when (client :closing) (ev/sleep 0.05) (set going false)))))))
+
+# ------------------------------------------------------------- fan-out
+
+(defn- on-fact [ev]
+  (def sid (ev "session_id"))
+  (if (nil? sid)
+    (eachp [_ c] (state :clients)
+      (when (c :authed) (send! c @{"type" "organism.activity" "event" (store/accumulated-frame ev)})))
+    (eachp [_ c] (state :clients)
+      (when (get-in c [:subs sid])
+        (send! c @{"type" "session_stream_event" "frame" (store/accumulated-frame ev)} sid
+               @{"cursor" (ev "seq") "durable" true})))))
+
+(defn- on-live [payload sid]
+  (eachp [_ c] (state :clients)
+    (cond
+      (nil? sid) (when (c :authed) (send! c payload))
+      (get-in c [:subs sid]) (send! c payload sid))))
+
+(defn start
+  "Listen on 127.0.0.1 and serve clients. Returns the port."
+  [&named port on-stop]
+  (operator-token)
+  (def server (net/listen (or (config/get-in ["gateway" "host"]) "127.0.0.1") (or port 0)))
+  (def [_ p] (net/localname server))
+  (put state :server server)
+  (put state :port p)
+  (put state :stop on-stop)
+  (store/listen (organism/store) on-fact)
+  (organism/on-live on-live)
+  (tasks/spawn "gateway accept" (fn [] (net/accept-loop server (fn [s] (try (serve-client s) ([e] (tasks/log "client: " e)))))))
+  p)
+
+(defn stop []
+  (when-let [s (state :server)] (net/close s) (put state :server nil))
+  (eachp [_ c] (state :clients) (try (net/close (c :stream)) ([_] nil))))
+
+(defn attached-count [] (length (filter |($ :authed) (values (state :clients)))))
