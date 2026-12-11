@@ -595,3 +595,36 @@
                                            "components" [@{"type" 1 "components" [input]}]}}
                                 "interaction_modal" 3)
      true]))
+
+# ------------------------------------------------------------ a thread read back
+# Ported from rooms/nodecode-channel-discord (rest.lisp: thread-opening-plan;
+# gateway.lisp: thread-opening-candidates). A lane opening in a thread the
+# room never heard -- a person's, off the bot's own post -- reads what the
+# thread held before its ask (the kit's thread-opening).
+
+(def discord-thread-starter-type "THREAD_STARTER_MESSAGE: Discord's notice in a thread of the post it opened from." 21)
+
+(defn thread-opening-plan
+  "GET /channels/<thread>/messages?before=<message>: what THREAD-ID held
+  before MESSAGE-ID, newest first, Discord's notice of the post it opened
+  from among it. Retried: a read changes nothing."
+  [thread-id message-id &named timeout-seconds]
+  (rest-plan "GET" (string "/channels/" thread-id "/messages?before=" message-id "&limit=" thread-opening-messages)
+             "read_thread" true timeout-seconds))
+
+(defn thread-opening-candidates
+  "The candidates BODY -- a thread's messages as thread-opening-plan reads
+  them, newest first -- holds, oldest first: the post the thread opened
+  from, which Discord's notice in the thread carries, then each message
+  said there."
+  [body bot-user-id]
+  # A forum post's first message is the thread's own, its id the thread's,
+  # and reads as any other; the notice of anything else is no line.
+  # Snowflakes outgrow a double: their digits order them, the shorter first.
+  (def messages (sort-by |(let [id (if (string? ($ "id")) ($ "id") "")] [(length id) id])
+                         (filter dictionary? (if (indexed? body) body []))))
+  (seq [message :in messages
+        :let [said (if (= discord-thread-starter-type (message "type")) (message "referenced_message") message)
+              candidate (and (dictionary? said) (discord-message-candidate said bot-user-id))]
+        :when candidate]
+    candidate))

@@ -76,8 +76,11 @@
       (and (string/has-suffix? "/messages" path) (= method "POST"))
       [200 @{"id" (snowflake) "channel_id" (get (string/split "/" path) 2)}]
       (and (string/has-prefix? "/channels/" path) (string/has-suffix? "/messages" path) (= method "GET"))
-      (let [after (after-param (req :query))]
-        [200 (filter |(or (nil? after) (> (int/u64 ($ "id")) (int/u64 after)))
+      (let [after (after-param (req :query))
+            before (when-let [i (string/find "before=" (or (req :query) ""))]
+                     (first (string/split "&" (string/slice (req :query) (+ i 7)))))]
+        [200 (filter |(and (or (nil? after) (> (int/u64 ($ "id")) (int/u64 after)))
+                           (or (nil? before) (< (int/u64 ($ "id")) (int/u64 before))))
                      (get history (get (string/split "/" path) 2) @[]))])
       (string/find "/reactions/" path) [204 ""]
       (and (string/has-prefix? "/channels/" path) (= method "GET"))
@@ -220,6 +223,37 @@
   (say (message "anyone?" :channel thread :guild "G1"))
   (ev/sleep 0.4)
   (check (= before (length (provider :requests))) "no turn once removed"))
+
+(deftest "a thread the room never heard is read back when the bot is named there"
+  # A person opened a thread off the bot's own post, said what they wanted,
+  # and only then named the bot.
+  (def thread (snowflake 60000))
+  (dispatch (sock) "THREAD_CREATE" @{"id" thread "parent_id" "100" "owner_id" "42" "guild_id" "G1" "type" 11})
+  (def asked (snowflake))
+  (put history thread
+       @[(message "what would it take?" :channel thread :guild "G1" :user "43" :id (snowflake 30000))
+         @{"id" (snowflake 50000) "type" 21 "channel_id" thread "content" ""
+           "referenced_message" @{"id" thread "channel_id" "100" "type" 0 "content" "Release 2.0 is out today."
+                                  "author" @{"id" "900" "username" "nodebot" "bot" true}}}
+         (message "<@900> can we roll it back?" :channel thread :guild "G1" :id asked)])
+  (array/push (provider :script) {:text "Yes: the previous build is kept."})
+  (say (message "<@900> can we roll it back?" :channel thread :guild "G1" :id asked))
+  (check (wait-until |(post-saying "previous build is kept") 10) "answered")
+  (check (find |(and (= "GET" ($ :method)) (= (string "/channels/" thread "/messages") ($ :path))
+                     (string/find (string "before=" asked) (or ($ :query) "")))
+               (discord :requests))
+         "the thread is read back before the ask")
+  (def body (json/encode ((last (provider :requests)) :json)))
+  (check (string/find "Release 2.0 is out today." body) "the post it opened from rides in")
+  (check (string/find "what would it take?" body) "and what was said there")
+  (check (< (string/find "Release 2.0" body) (string/find "what would it take?" body)) "oldest first")
+  # A thread the room has a record of is not read again.
+  (def reads (length (filter |(and (= "GET" ($ :method)) (= (string "/channels/" thread "/messages") ($ :path))) (discord :requests))))
+  (array/push (provider :script) {:text "Done, rolled back."})
+  (say (message "<@900> do it" :channel thread :guild "G1"))
+  (check (wait-until |(post-saying "rolled back") 10))
+  (check (= reads (length (filter |(and (= "GET" ($ :method)) (= (string "/channels/" thread "/messages") ($ :path))) (discord :requests))))
+         "read once"))
 
 (deftest "chatter without a mention is observed, a stranger is refused"
   (def before (length (provider :requests)))

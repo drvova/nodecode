@@ -740,14 +740,70 @@
   (buffer/push out (string/slice prompt cursor))
   [(string out) images])
 
+(def thread-opening-messages "The most messages a thread's read-back takes." 40)
+
+(defn thread-opening
+  "[OPENING READ] for the ask CANDIDATE typed inside a thread whose ROOM has
+  no record yet: what the thread held before the ask, read from the
+  platform (:plan-thread-opening), oldest first, each [MESSAGE-ID ENTRY] as
+  the room's chatter is buffered -- the post the thread opened from, then
+  the lines said there. READ is false where nothing was read: a room with a
+  record, a platform that cannot read a thread back, or a read that failed."
+  [host candidate room]
+  # A thread the bot took part in reaches its lane by the room's fork. One
+  # it never did has no record, and its fork holds only the channel: a
+  # person opened it off a post the bot made outside any lane -- which the
+  # room never hears, a bot's own line -- said what they wanted there, and
+  # only then named the bot. The read is the thread as it stands, so it
+  # also holds what a restart lost of what the room heard there. The post
+  # the thread opened from -- its id is the thread's -- is capped as the
+  # message a reply answers is: it is what the thread is about.
+  (def thread (source-field candidate "thread_id"))
+  (def message-id (source-field candidate "message_id"))
+  (def platform (host :platform))
+  (def plan (and thread message-id (not (session-exists? room)) (platform :plan-thread-opening)
+                 ((platform :plan-thread-opening) thread message-id)))
+  (def read (platform :thread-opening-of))
+  (if (not (and plan read))
+    [nil false]
+    (let [r (execute-plan (host :executor) plan)]
+      (if (r :ok)
+        [(seq [said :in (read (r :body))
+               :let [id (source-field said "message_id")
+                     entry (ambient-entry host said (if (= id thread) reply-context-cap room-ambient-line-cap))]
+               :when (and id entry (not= id message-id))]
+           [id entry])
+         true]
+        (do (tasks/log (platform :id) ": could not read back thread " thread ": " (r :error))
+          [nil false])))))
+
+(defn thread-opening-due?
+  "Whether CANDIDATE's ask, typed in a thread whose ROOM has no record, is
+  one HOST's platform reads the thread back for."
+  [host candidate room]
+  (truthy? (and (source-field candidate "thread_id") (source-field candidate "message_id")
+                (get-in host [:platform :plan-thread-opening]) (not (session-exists? room)))))
+
 (defn build-ask
-  "The ask CANDIDATE opens under LANE-ID; AMBIENT-ROOM, the room whose held
-  chatter rides with it, when that is not its own (a thread the kit opened
-  carries the chatter of the channel the ask was typed in)."
-  [host candidate lane-id continuing &opt ambient-room]
+  "The ask CANDIDATE opens under LANE-ID. AMBIENT-ROOM names the parent
+  channel of an ask in a thread, whose chatter rides in first; OPENING,
+  thread-opening's read of a thread the room has no record of (READ true),
+  stands in for the thread's own chatter, less the lines the parent's
+  already carries."
+  [host candidate lane-id continuing &named ambient-room opening read]
   (def platform (host :platform))
   (def room (room-session-id (platform :session-prefix) candidate))
-  (def ambient (drain-ambient (host :book) (or ambient-room room)))
+  (def parent (if (and ambient-room (not= ambient-room room)) (drain-ambient (host :book) ambient-room) @[]))
+  (def own (drain-ambient (host :book) room))
+  (defn line-of [entry] (if (indexed? entry) (entry 0) entry))
+  (def ambient
+    [;parent
+     ;(if read
+        (seq [[id entry] :in opening
+              :let [tag (string "[m" id " ")]
+              :unless (find |(string/find tag (line-of $)) parent)]
+          entry)
+        own)])
   (def [ask-line line-anchors] (host-speaker-line host candidate :attachments (candidate-attachments candidate)
                                                   :reply-context true :ask true))
   (def [prompt anchors] (compose-prompt ambient (or ask-line "") line-anchors))
@@ -1157,10 +1213,10 @@
       (do (when r
             (tasks/log (host :id) ": ask " message-id " runs in the channel, no thread opened: "
                        (if (r :ok) "the response named no thread" (r :error))))
-        (gate-ask host (build-ask host candidate flat-lane false)))
+        (gate-ask host (build-ask host candidate flat-lane false :ambient-room parent-room)))
       (let [inside (candidate-in-thread candidate thread-id typed)
             ask (build-ask host inside (lane-id (room-session-id (platform :session-prefix) inside) message-id)
-                           false parent-room)]
+                           false :ambient-room parent-room)]
         (put ask :origin @{:channel-id typed :message-id message-id :thread-id thread-id :room parent-room
                            :taken (truthy? taken)})
         # The thread's room forks the room the ask was typed in.
@@ -1197,7 +1253,21 @@
           # redelivery of the same message.
           (do (put (host :claims) message-id true)
             (enqueue host nil (fn [] (start-threaded-ask host candidate lane))))
-          (gate-ask host (build-ask host candidate lane false))))
+          # An ask typed inside a thread carries the parent channel's
+          # chatter, then the thread's own -- read back from the platform
+          # when the room has no record of the thread (thread-opening), on
+          # the worker: it is platform I/O.
+          (let [parent-room (room-parent-session-id host target)
+                room (room-session-id (platform :session-prefix) candidate)]
+            (if (and parent-room (thread-opening-due? host candidate room))
+              (do (put (host :claims) message-id true)
+                (enqueue host nil
+                         (fn []
+                           (defer (put (host :claims) message-id nil)
+                             (def [opening read] (thread-opening host candidate room))
+                             (gate-ask host (build-ask host candidate lane false :ambient-room parent-room
+                                                       :opening opening :read read))))))
+              (gate-ask host (build-ask host candidate lane false :ambient-room parent-room))))))
       :answer)))
 
 (defn reaction-noticed

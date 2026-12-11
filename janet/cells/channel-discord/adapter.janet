@@ -138,6 +138,10 @@
     :plan-thread (fn [target name &named message-id] (thread-create-plan target name :message-id message-id))
     :thread-id-of (fn [body] (json-string body "id"))
     :thread-of-refusal discord-thread-of-refusal
+    # A lane opening in a thread the room never heard -- a person's, off the
+    # bot's own post -- reads what the thread held before its ask.
+    :plan-thread-opening (fn [thread-id message-id] (thread-opening-plan thread-id message-id))
+    :thread-opening-of (fn [body] (thread-opening-candidates body bot-user-id))
     :plan-commands (fn [entries] (when-let [id (and application-id (application-id))] (commands-plan id entries)))
     :mention (fn [user-id] (string "<@" user-id ">"))
     :message-id-of (fn [body] (json-string body "id"))
