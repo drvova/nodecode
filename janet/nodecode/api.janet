@@ -52,6 +52,7 @@
 (import ./generations)
 (import ./boot)
 (import ./control)
+(import ./hub)
 
 (def- route gateway/route)
 (def- response gateway/response)
@@ -560,7 +561,7 @@
              {}))
   (def status (and rec (rec :status)))
   (def row @{"name" name "label" name "description" (or (m :description) "")
-             "source" (if (cells/shipped name) "shipped" (if present "own" "gone"))
+             "source" (cond (cells/shipped name) "shipped" (hub/marker name) "hub" present "own" "gone")
              "on" (and present (cells/enabled? name))
              "loaded" (= :loaded status)
              "started" (= :loaded status)})
@@ -574,6 +575,9 @@
   (def commands (seq [[n c] :pairs (cells/state :commands) :when (= name (c :cell))] n))
   (unless (empty? commands) (put row "commands" (sort commands)))
   (when present (put row "folder" dir))
+  (when-let [[git commit path] (hub/marker name)]
+    (put row "git" git) (put row "commit" commit)
+    (unless (util/blank? path) (put row "path" path)))
   (when (and present (= :loaded status))
     (when-let [why (cell-off-refusal name)] (put row "kept" why)))
   row)
@@ -589,8 +593,9 @@
   (when text (put out "text" text))
   out)
 
-(defn switch-cell-on [name]
+(defn switch-cell-on [name &opt commit]
   (def dir (util/path-join (paths/cells-dir) name))
+  (when (and commit (not (util/dir? dir))) (hub/install name :commit commit))
   (if (util/dir? dir)
     (let [rec (get-in cells/state [:cells name])]
       (when (= false (config/get-in ["cells" name "enabled"]))
@@ -619,7 +624,7 @@
                       (refuse 400 "invalid_request" "name must be a non-empty string"))
                     (def [ok v]
                       (try [true (cond (nil? on) (do (cells/restart-cells name) (string name " restarted"))
-                                       on (switch-cell-on name)
+                                       on (switch-cell-on name (body "commit"))
                                        (switch-cell-off name))]
                         ([e] (if (and (dictionary? e) (e :refusal)) (error e) [false (string e)]))))
                     (unless ok (refuse 400 "refused" v))

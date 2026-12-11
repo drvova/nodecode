@@ -32,6 +32,7 @@
 (import ./evolve)
 (import ./registry)
 (import ./backup)
+(import ./hub)
 
 (def- route gateway/route)
 (def- response gateway/response)

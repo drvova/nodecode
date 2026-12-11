@@ -22,6 +22,9 @@
   (os/setenv "XDG_CACHE_HOME" (util/path-join h "cache"))
   # Hermetic: no models.dev fetch from tests.
   (os/setenv "NODECODE_MODELS_CATALOG_URL" "")
+  # Hermetic: no cells hub index read from tests that do not stand one up.
+  (os/setenv "NODECODE_HUB_INDEX" "")
+  (os/setenv "NODECODE_COMMUNITY_INDEX" "")
   h)
 
 (defn write-config [home cfg]
