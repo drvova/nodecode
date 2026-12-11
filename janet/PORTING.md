@@ -600,9 +600,14 @@ same dictionary lets the image carry the full-screen TUI packed (see
   - The setup walk offers each home found, previews it, and asks: Import,
     Only some of it (the kinds as a checklist, planned again over the
     ticked ones), or Skip.
+  - Import, in the walk, lands the providers while the walk waits (the one
+    thing its steps read) and every other kind the plan brings behind it,
+    once the keys have landed; its answer is said with the whole import's
+    count on the last page (drawn again when it is open), or in a toast
+    once the walk is over. Upstream's walk leaves the conversations out of
+    it; this walk imports what its plan showed, conversations included.
   - Not ported: the `standing` kind (this port pins no harness sections,
-    so there is no retired carrier's pin to take off), and the walk's
-    background rest-apply.
+    so there is no retired carrier's pin to take off).
 - **Bundled hub cells** (`cells/websearch`, `cells/cyber-security`,
   `cells/chrome`, from the cells hub at `f4d1cbf`). Same config sections,
   defaults, thresholds and texts; the agent reaches each through eval

@@ -18,8 +18,10 @@
 # The import is offered a home at a time (one row per home found): a
 # preview, then Import, Only some of it (the kinds the plan brings as a
 # checklist, every one ticked, planned again over the ticked ones), or
-# Skip.  Narrowed, said here: there is no background rest-apply, and
-# nodecode.ai's sign-in is /login, not a row of the provider step.
+# Skip.  Import lands the providers while the walk waits and every other
+# kind the plan brings behind it, said on the last page when it lands (or
+# in a toast once the walk is over).  Narrowed, said here: nodecode.ai's
+# sign-in is /login, not a row of the provider step.
 
 (import ../util)
 (import ../paths)
@@ -29,6 +31,7 @@
 (import ../import/worlds)
 (import ./dialog)
 (import ./composer)
+(import ./toast)
 (import ./models)
 (import ./transcript/layout :as lay)
 
@@ -147,18 +150,72 @@
                     (do (caveat run (string "import: " text)) (stage-provider model run))
                     (do (put run :report text) (import-confirm model run f request text)))))))
 
+(defn summary-counts
+  "[imported skipped conflicts errors] a report TEXT's summary line says,
+  zeros where it says none."
+  [text]
+  (def line (find |(string/has-prefix? "summary: " $) (string/split "\n" (or text ""))))
+  (def found (if line (peg/match ~(any (+ (/ (<- :d+) ,scan-number) 1)) line) @[]))
+  (seq [i :range [0 4]] (get found i 0)))
+
+(defn import-summary-line
+  "`3 imported · 2 skipped · 1 conflict' over the report TEXTS' summaries
+  summed: a count of zero is left out, all but the first."
+  [& texts]
+  (def counts (reduce (fn [acc t] (map + acc (summary-counts t))) [0 0 0 0] texts))
+  (string/join [(string (counts 0) " imported")
+                ;(seq [[n one many] :in [[(counts 1) "skipped" "skipped"] [(counts 2) "conflict" "conflicts"]
+                                         [(counts 3) "error" "errors"]]
+                       :when (pos? n)]
+                   (string n " " (if (= 1 n) one many)))]
+               " · "))
+
+(var- ready-page nil)
+
+(defn- import-rest-landed
+  "Say what the import behind the walk landed -- TEXT its report, or the
+  failure -- over the whole import: on RUN's last page, again, while it or
+  the walk is open, else in a toast."
+  [model run f text error-p]
+  (def d (dialog/current model))
+  (def shown (and d (= :setup-ready (d :kind)) (= run (d :setup-run)) d))
+  (def open (or shown (= run (model :setup-walk))))
+  (def lines @[])
+  (if error-p
+    (do (array/push lines (string "import: " text)) (when open (caveat run (string "import: " text))))
+    (let [whole (import-summary-line (run :keys-report) text)]
+      (put run :report (string (or (run :keys-report) "") text))
+      (array/push lines (string "import: " whole))
+      (when open
+        # The keys' line gives way to the whole import's.
+        (put run :notes (array ;(filter |(not (string/has-prefix? "import: " $)) (run :notes))))
+        (note run (string "import: " whole)))))
+  (cond shown (ready-page model run :selection (shown :selection))
+        (not open) (toast/toast model (string/join lines "\n") :error-p error-p))
+  nil)
+
 (defn- import-apply
-  "Land REQUEST for the home F, then the walk's next stage."
-  [model run f request]
+  "Land REQUEST for the home F, then the walk's next stage.  A plan that
+  brings providers and more lands the providers while the walk waits -- the
+  one thing its steps read -- and the rest behind it, once they have landed:
+  waiting for a whole home would hold the panel for seconds."
+  [model run f request &opt kinds]
+  (def names (map first (or kinds [])))
+  (def split (and (index-of "providers" names) (> (length names) 1)))
+  (def keys-request (if split (merge request {"only" "providers"}) request))
   (def panel (wait-panel model run "Importing…"))
-  (admin-call model "import" [request true]
+  (admin-call model "import" [keys-request true]
               (fn [model text error-p]
-                (when (= panel (dialog/current model))
-                  (if error-p (caveat run (string "import: " text))
-                    (do (put run :report text) (put run :migrated true)
-                      (remember-worlds "imported" [((f :world) :name)])
-                      (note run (string "imported " ((f :world) :label)))))
-                  (stage-provider model run)))))
+                (def here (= panel (dialog/current model)))
+                (if error-p (caveat run (string "import: " text))
+                  (do (put run :report text) (put run :keys-report text) (put run :migrated true)
+                    (remember-worlds "imported" [((f :world) :name)])
+                    (note run (string "imported " ((f :world) :label)))))
+                (when (and split (not error-p))
+                  (admin-call model "import"
+                              [(merge request {"only" (string/join (filter |(not= "providers" $) names) ",")}) true]
+                              (fn [model text error-p] (import-rest-landed model run f text error-p))))
+                (when here (stage-provider model run)))))
 
 (defn import-kinds
   "The kinds the plan TEXT brings, as a checklist every one ticked: Enter
@@ -192,7 +249,7 @@
           (row :label "Skip" :value :skip :detail "nothing written; nodecode import later")]
          (fn [model choice]
            (case choice
-             :import (import-apply model run f request)
+             :import (import-apply model run f request kinds)
              :only (import-kinds model run f request text)
              (do (decline-worlds [((f :world) :name)]) (stage-provider model run)))
            nil)
@@ -286,10 +343,10 @@
    ;(if-let [p (run :model)] [["✓" "model" (string (p 0) "/" (p 1))]] [])
    ;(seq [n :in (run :notes)] ["·" "note" n])])
 
-(defn ready-page
-  "The walk's last page: what it did, what to check first, and Start --
-  over a caveat, the way back to the providers first."
-  [model run]
+(set ready-page (fn ready-page
+  [model run &named selection]
+  # The walk's last page: what it did, what to check first, and Start --
+  # over a caveat, the way back to the providers first.
   (def caveats (setup-caveats run))
   (def lines (ready-lines run caveats))
   (dialog/open-picker-dialog
@@ -310,7 +367,10 @@
     :summary-rows (seq [[mark what text] :in lines]
                     [(seg :text (string mark " ") :tone (case mark "!" :danger "✓" :success :muted))
                      (seg :text (string what "  ") :tone :muted) (seg :text text :tone :foreground)]))
-  (when (empty? caveats) (put (dialog/current model) :type-through true)))
+  (def d (dialog/current model))
+  (put d :setup-run run)
+  (when selection (put d :selection selection))
+  (when (empty? caveats) (put d :type-through true))))
 
 (set stage-finish
      (fn [model run]
