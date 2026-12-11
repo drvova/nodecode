@@ -13,7 +13,25 @@ Third-party components linked into the executable:
   Copyright (c) The OpenSSL Project Authors. Binaries built with
   NODECODE_SSL=shared link the system's OpenSSL instead.
 
-The upstream components credited in ../NOTICE (cl-tuition's terminal core,
-the Go-derived WebP decoder, the IJG-derived JPEG decoder and oh-my-pi's
-reasoning-loop guard) are not ported: this port contains no code derived
-from them. See PORTING.md for what was left out and why.
+Derived code in janet/nodecode/image/ (each file's header and end carry
+its own license and attribution):
+- webp.janet is ported from upstream's src/engine/image/webp.lisp, itself a
+  port of Go's golang.org/x/image packages vp8, vp8l and webp.
+  BSD-3-Clause, Copyright 2009 The Go Authors. All rights reserved. The
+  license text sits at the end of webp.janet.
+- jpeg.janet follows the Independent JPEG Group's libjpeg, as libjpeg-turbo
+  runs it, step for step (Huffman decoding, progressive refinement,
+  jpeg_idct_islow, fancy upsampling, the YCbCr tables; the encoder's
+  jfdctint, quality scaling and standard tables). IJG License. This
+  software is based in part on the work of the Independent JPEG Group. The
+  IJG license text sits at the end of jpeg.janet.
+- term.janet's kitty graphics transmission and placement derive, through
+  upstream's src/term/image.lisp, from cl-tuition, Anthony Green's Common
+  Lisp port of charmbracelet's bubbletea, bubbles and lipgloss. MIT,
+  Copyright (C) 2025 Anthony Green. The derivation record and the full
+  license text sit in ../src/term/NOTICE.
+
+The other upstream components credited in ../NOTICE (cl-tuition's terminal
+core beyond its images, and oh-my-pi's reasoning-loop guard) are not
+ported: this port contains no code derived from them. See PORTING.md for
+what was left out and why.

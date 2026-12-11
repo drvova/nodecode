@@ -18,6 +18,8 @@ behaves differently or is not ported.
 | `engine/context.lisp`, `working-context.lisp`, `session/recall.lisp` | `context.janet` | System prompt, AGENTS.md, budget eviction, recall |
 | `engine/provider.lisp`, `engine/providers/*` | `provider.janet` | The four dialects: anthropic, openai-completions, openai-responses, google |
 | `engine/exec.lisp`, `engine/shell.lisp` | `exec.janet` | The `eval` tool, `sh`, `edit`, `write-file`, `look`, background evals |
+| `engine/image/` (`image-fit.lisp`, `gif.lisp`, `webp.lisp`), the PNG and JPEG codecs upstream takes from chipz, salza2 and cl-jpeg | `image/fit.janet`, `image/zlib.janet`, `image/jpeg.janet`, `image/gif.janet`, `image/webp.janet`, `image/media.janet` | `look` fits an image to provider limits as upstream does. Inflate and deflate are Janet (deflate writes fixed Huffman, as salza2 does). JPEG is also decoded in Janet (baseline and progressive, libjpeg-exact), where upstream sends JPEGs it must shrink through a transcoder |
+| `term/image.lisp`, `term/raster.lisp`, the probe and choice in `tui/view.lisp`, `tui/frame.lisp` | `image/term.janet` | Kitty graphics, sixel, half blocks, sextants and octants; the line-mode shell draws a `look`'s image at the cursor |
 | `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
 | `organism/cells.lisp`, `cell-dsl.lisp`, `made-cells.lisp` | `cells.janet`, `semver.janet` | Manifests, dependencies, versions, hot load and unload |
 | `organism/generation.lisp` | `generations.janet`, `layer.janet`, `git.janet` | Sealed generations in git; rollback |
@@ -124,8 +126,11 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   (`describe`, `apropos`, CLOS inspection) are replaced by `index`, `help`,
   `definition-text` and `definition-location`.
 - **Shell.** A line-mode shell (prompt, streamed answer, tool lines, Ctrl-C
-  cancels the turn) replaces the full-screen TUI with its composer, lanes,
-  dialogs and inline images.
+  cancels the turn) replaces the full-screen TUI with its composer, lanes
+  and dialogs. Inline images use upstream's protocols and sizing, but are
+  written once at the cursor as the image a `look` attached reaches the
+  turn, rather than placed in a frame that redraws them; images an answer
+  names (`![alt](path)`) and images pasted into a prompt are not drawn.
 - **Store.** An append-only JSONL event log (`history.jsonl`) with a
   crash-safe tail repair and an OS file lock. Upstream keeps events in SQLite
   (`history.db`) alongside request timings, usage rollups and spans. Janet
@@ -159,7 +164,6 @@ than silently ignored.
 | `acp` | `cli/acp.lisp` | Not ported |
 | `secrets`, `sandbox` review verbs | `gateway/secrets.lisp`, `sandbox.lisp` | Keys stay in `auth.json` or the environment |
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
-| Image decoding (JPEG, WebP), inline images | `engine/image/`, `term/image.lisp` | `look` attaches PNG/JPEG/GIF/WebP files as-is, without decoding them |
 | Prompt-cache warming | `engine/cache-warming.lisp` | Not ported |
 | Reasoning-loop guard | `engine/loop-guard.lisp` | Not ported; `turn.max_rounds` bounds a turn |
 | Provider WebSocket transport | `engine/provider-websocket.lisp` | Providers are spoken over HTTPS + SSE only |
