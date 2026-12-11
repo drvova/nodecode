@@ -1,0 +1,707 @@
+# ingest.janet -- transcript rows, the two-lane store, and the reducers that
+# fold streamed deltas and durable facts into them.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/transcript/reduce.lisp and ingest.lisp.  A row is a table
+# (upstream's TRANSCRIPT-ROW struct, slot for slot); the fold state is a table
+# holding :history-rows and :tail-rows (a bounded mutable tail window of 16
+# whose oldest row is promoted on overflow) and the turn's live slots.  Every
+# streamed item and its later durable fact reduce onto one row: deltas open
+# unhydrated live-only rows, the fact hydrates them, and a terminal fact
+# settles the tail, dropping stream rows no fact confirmed.
+#
+# `apply-event` dispatches on the stored event's type through `event-folds`,
+# a table a mutation or the second agent may extend; an unknown type is the
+# identity.  Events arrive as the gateway sends them: {"type" "payload"
+# "metadata" {"turn_id" "log_position" "occurred_at" "command_id"}}.
+#
+# The Janet organism names a context eviction `context.evicted` with the
+# turns it dropped (upstream's session.context.evicted carries the log
+# boundary); the reducer dims the rows of those turns and rests the seam
+# divider after the last of them.
+
+(import ../format)
+(import ../../json)
+
+(defn find-last
+  "The last of XS PRED answers."
+  [pred xs]
+  (var r nil)
+  (loop [i :down-to [(dec (length xs)) 0] :until r] (when (pred (xs i)) (set r (xs i))))
+  r)
+
+(defn find-last-index
+  "The index of the last of XS PRED answers."
+  [pred xs]
+  (var r nil)
+  (loop [i :down-to [(dec (length xs)) 0] :until r] (when (pred (xs i)) (set r i)))
+  r)
+
+(def max-tail-rows "The tail window's bound (Zig max_tail_rows)." 16)
+
+(defn make-row
+  "A fresh transcript row of FIELDS (a struct or table)."
+  [&opt fields]
+  (merge @{:kind :text :role "assistant" :retention :persisted-history :turn-id nil
+           :prompt-id nil :steer-p nil :recorded nil :log-position nil :evicted-p nil
+           :stream-index nil :tool-call-id nil :tool-name nil :tool-args nil :tool-status nil
+           :tool-exit-code nil :metadata nil :hydrated nil :voided nil :error-p nil
+           :outcome nil :started-at nil :thought-ms nil :reasoning-tokens nil
+           :text-rev 0 :text ""}
+         (or fields {})))
+
+(defn make-state "An empty fold state." [] @{:history-rows @[] :tail-rows @[]})
+
+(defn transcript-rows
+  "All rows in display order: promoted history first, then the live tail."
+  [state]
+  (if (dictionary? state) (array/concat @[] (state :history-rows) (state :tail-rows)) @[]))
+
+(defn find-transcript-row
+  "The first row in display order PREDICATE answers, or nil."
+  [predicate state]
+  (when (dictionary? state)
+    (or (find predicate (state :history-rows)) (find predicate (state :tail-rows)))))
+
+(defn remove-transcript-rows
+  "Drop every row PREDICATE answers from both lanes."
+  [state predicate]
+  (when (dictionary? state)
+    (each k [:tail-rows :history-rows]
+      (put state k (filter |(not (predicate $)) (state k)))))
+  state)
+
+(defn append-history-rows "Put ROWS on the end of the history lane." [state rows]
+  (array/concat (state :history-rows) rows)
+  state)
+
+(defn append-tail-row
+  "Append ROW to the tail window, promoting the oldest row on overflow."
+  [state row]
+  (def tail (state :tail-rows))
+  (array/push tail row)
+  (while (> (length tail) max-tail-rows)
+    (array/push (state :history-rows) (tail 0))
+    (array/remove tail 0))
+  row)
+
+(defn tail-row "A fresh row of FIELDS appended to the tail." [state fields]
+  (append-tail-row state (make-row fields)))
+
+(defn last-tail-row
+  "The newest tail row that is not a queued prompt's :pending-input row."
+  [state]
+  (find-last |(not= :pending-input ($ :kind)) (state :tail-rows)))
+
+(defn assistant-text? "Whether ROW is an answer." [row]
+  (and (dictionary? row) (= :text (row :kind)) (= "assistant" (row :role))))
+
+(defn row-turn-matches?
+  "Whether ROW belongs to TURN-ID; a missing id on either side matches."
+  [row turn-id]
+  (or (nil? turn-id) (nil? (row :turn-id)) (= turn-id (row :turn-id))))
+
+(defn settle-tail-rows
+  "Promote hydrated tail rows into history and drop stream rows no durable
+  fact confirmed."
+  [state]
+  (when (dictionary? state)
+    (append-history-rows state (filter |($ :hydrated) (state :tail-rows)))
+    (put state :tail-rows @[]))
+  state)
+
+(defn open-tail-row
+  "The unhydrated tail row of KIND a delta or fact for TURN-ID coalesces onto
+  -- newest first, or OLDEST first.  VOIDED :any also matches voided rows."
+  [state kind turn-id &named role name index prompt-id oldest voided]
+  (defn matches? [row]
+    (and (= kind (row :kind)) (not (row :hydrated))
+         (or (= voided :any) (not (row :voided)))
+         (or (nil? role) (= role (row :role)))
+         (or (nil? name) (= name (row :tool-name)))
+         (or (nil? index) (= index (row :stream-index)))
+         (or (nil? prompt-id) (= prompt-id (row :prompt-id)))
+         (row-turn-matches? row turn-id)))
+  (if oldest (find matches? (state :tail-rows)) (find-last matches? (state :tail-rows))))
+
+# ------------------------------------------------------------------ streaming
+
+(defn end-thinking
+  "Stop a :reasoning row's live thinking clock, once."
+  [row]
+  (when (and row (= :reasoning (row :kind)) (row :started-at) (nil? (row :thought-ms)))
+    (put row :thought-ms (format/since-ms (row :started-at)))))
+
+(defn hydrate-row
+  "Seat durable TEXT on ROW (the stream row it confirms), or append a
+  hydrated assistant KIND row carrying it."
+  [state row kind text turn-id &opt voided]
+  (if row
+    (do (end-thinking row)
+      (put row :text text) (put row :text-rev (inc (row :text-rev)))
+      (put row :retention :persisted-history) (put row :hydrated true)
+      (put row :turn-id (or (row :turn-id) turn-id))
+      (when voided (put row :voided true))
+      row)
+    (tail-row state {:kind kind :role "assistant" :turn-id turn-id :hydrated true :voided voided :text text})))
+
+(defn ingest-stream-body
+  "Coalesce a streamed assistant delta of KIND into the adjacent tail row of
+  that kind, or open one.  Adjacency is strict."
+  [state kind text &named turn-id]
+  (def tail (last-tail-row state))
+  (put state :retry-status nil)
+  (if (and tail (= tail (open-tail-row state kind turn-id :role "assistant")))
+    (let [buf (tail :text)]
+      (if (buffer? buf) (buffer/push buf text) (put tail :text (buffer buf text)))
+      (put tail :text-rev (inc (tail :text-rev))))
+    (do (end-thinking tail)
+      (tail-row state {:kind kind :role "assistant" :retention :live-only :turn-id turn-id
+                       :text (buffer text) :started-at (and (= kind :reasoning) (os/clock :monotonic))})))
+  state)
+
+(defn retry-status
+  "The retry a stream reset announced, as the live bar keeps it."
+  [retry &opt now]
+  (when (dictionary? retry)
+    (def now (or now (os/clock :monotonic)))
+    @{:attempt (retry "attempt") :limit (retry "limit")
+      :due (when-let [d (retry "delay_seconds")] (+ now d))
+      :continuation (retry "continuation") :status (retry "status")
+      :provider (format/text? (retry "provider")) :reason (format/text? (retry "reason"))}))
+
+(defn retry-status-text
+  "[head source reason] of a retry: `retry 2 of 4 in 6s' (`continue ...'
+  when it carries the cut output back), `deepseek 503', the provider's words."
+  [retry &opt now]
+  (def {:attempt attempt :limit limit :due due :continuation continuation
+        :status status :provider provider :reason reason} retry)
+  (def source (string (or provider "") (if (and provider status) " " "") (or status "")))
+  [(string (if continuation "continue" "retry")
+           (if attempt (string " " attempt (if limit (string " of " limit) "")) "")
+           (if (and now due) (if (> due now) (string " in " (math/ceil (- due now)) "s") " sent") ""))
+   (when (pos? (length source)) source)
+   (when (and reason (pos? (length (string/trim reason)))) (string/trim reason))])
+
+(defn retry-said "Who said what of RETRY, on one line, or nil." [retry]
+  (def [_ source reason] (retry-status-text retry))
+  (def reason (and reason (string/replace-all "\n" " " reason)))
+  (if (and source reason) (string source ": " reason) (or reason source)))
+
+(defn ingest-stream-reset
+  "Void the unhydrated stream rows for TURN-ID: keep their text and thinking
+  (voided, so the next attempt opens fresh rows), drop in-flight tool rows."
+  [state &named turn-id retry]
+  (put state :tail-rows
+       (seq [row :in (state :tail-rows)
+             :when (or (row :hydrated) (not (row-turn-matches? row turn-id))
+                       (index-of (row :kind) [:text :reasoning]))]
+         (do (unless (or (row :hydrated) (not (row-turn-matches? row turn-id)))
+               (put row :voided (or (row :voided) true)))
+           row)))
+  (put state :retry-status retry)
+  state)
+
+(defn ingest-provider-retry-fact
+  "Tally one turn.provider_retry fact for the line its turn leaves."
+  [state &named turn-id delay-seconds status provider detail scope]
+  (unless (= scope "provider_relearn")
+    (def tally (state :turn-retries))
+    (def same (and tally (= turn-id (tally :turn-id))))
+    (put state :turn-retries
+         @{:turn-id turn-id :count (inc (if same (tally :count) 0))
+           :waited (+ (or delay-seconds 0) (if same (tally :waited) 0))
+           :status status :provider (format/text? provider)
+           :reason (and detail (format/provider-said detail))}))
+  state)
+
+(defn retry-tally-text "The line a retried turn leaves." [tally]
+  (def n (tally :count))
+  (def said (retry-said tally))
+  (string "• Waited " (format/format-turn-elapsed (math/round (* 1000 (tally :waited))))
+          " through " n " retr" (if (= n 1) "y" "ies") (if said (string " · " said) "")))
+
+(defn fallback-line-text
+  "`• Fell back from claude-opus to deepseek-flash (refusal)'."
+  [from-provider from-model to-provider to-model reason]
+  (defn side [provider model]
+    (cond (empty? (or model "")) (format/text? provider)
+          (and (= from-model to-model) (format/text? provider)) (string provider "/" model)
+          model))
+  (def from (side from-provider from-model))
+  (string "• Fell back " (if from (string "from " from " ") "") "to "
+          (or (side to-provider to-model) "the next model")
+          (if (format/text? reason) (string " (" reason ")") "")))
+
+(defn ingest-provider-fallback-fact
+  "One muted line where the round moved to the chain's next model."
+  [state &named turn-id from-provider from-model to-provider to-model reason]
+  (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true
+                   :text (fallback-line-text from-provider from-model to-provider to-model reason)})
+  state)
+
+(defn ingest-attempt-voided-fact
+  "Seal a failed attempt's streamed thinking and text rows as history,
+  labelled on the last kept row."
+  [state &named attempt reasoning text detail stream-duration-ms disposition turn-id]
+  (def seal-label (string "Attempt " (if (int? attempt) attempt 1) " cut off"
+                     (if (and (number? stream-duration-ms) (>= stream-duration-ms 100))
+                       (string " after " (format/format-turn-elapsed stream-duration-ms)) "")
+                     (if (format/text? detail) (string ": " detail) "")
+                     ". "
+                     (case disposition "rerun" "Trying again." "continued" "Continued below." "Not retried.")))
+  (def sealed @[])
+  (defn seal [kind content]
+    (when (format/text? content)
+      (array/push sealed (hydrate-row state (open-tail-row state kind turn-id :role "assistant" :oldest true :voided :any)
+                                      kind content turn-id true))))
+  (seal :reasoning reasoning)
+  (seal :text text)
+  (unless (empty? sealed) (put (last sealed) :voided seal-label))
+  state)
+
+(defn ingest-stream-tool
+  "Upsert the in-flight tool call at stream INDEX with the accumulated NAME
+  and ARGUMENTS."
+  [state index name arguments &named turn-id]
+  (var row (open-tail-row state :tool-call turn-id :index index))
+  (put state :retry-status nil)
+  (unless row
+    (end-thinking (last-tail-row state))
+    (set row (tail-row state {:kind :tool-call :role "assistant" :retention :live-only :turn-id turn-id
+                              :stream-index index :tool-status "running"})))
+  (put row :tool-name (or name ""))
+  (put row :tool-args (or arguments ""))
+  state)
+
+# --------------------------------------------------------------- durable facts
+
+(defn ingest-message-fact
+  "Record one durable conversational message, hydrating the stream row (or
+  the submitted prompt row under COMMAND-ID) it confirms."
+  [state role content &named turn-id reasoning prompt-id command-id recorded steer metadata]
+  (cond recorded (put state :turn-recorded true)
+        (= role "user") (put state :turn-recorded nil))
+  (def content (or content ""))
+  (when (and (= role "assistant") (format/text? reasoning))
+    (hydrate-row state (open-tail-row state :reasoning turn-id :oldest true) :reasoning reasoning turn-id))
+  (if (= role "assistant")
+    (let [row (open-tail-row state :text turn-id :role "assistant")]
+      (when (or row (pos? (length content)))
+        (put (hydrate-row state row :text content turn-id) :metadata metadata)))
+    (let [open (and command-id (open-tail-row state :text turn-id :role "user" :prompt-id command-id))
+          row (if open (hydrate-row state open :text content turn-id)
+                (tail-row state {:kind :text :role role :turn-id turn-id :hydrated true :text content}))]
+      (put row :prompt-id prompt-id)
+      (put row :recorded (and recorded true))
+      (put row :metadata metadata)
+      (put row :steer-p (and steer true))))
+  state)
+
+(defn ingest-submitted-prompt
+  "Paint the prompt the composer just sent: an unhydrated live-only user row
+  under the start_turn's command id, hydrated in place by its input fact."
+  [state text &named prompt-id]
+  (tail-row state {:kind :text :role "user" :retention :live-only :prompt-id prompt-id :text (or text "")})
+  state)
+
+(defn drop-submitted-prompt
+  "Take back the unhydrated prompt row painted under PROMPT-ID."
+  [state prompt-id]
+  (remove-transcript-rows state |(and prompt-id (= :text ($ :kind)) (= "user" ($ :role))
+                                      (not ($ :hydrated)) (= prompt-id ($ :prompt-id)))))
+
+(defn ingest-pending-input-fact
+  "Record a queued prompt as a :pending-input row (queue state), one row per
+  prompt id."
+  [state content &named prompt-id turn-id steer]
+  (def row (or (and prompt-id (find-transcript-row |(and (= :pending-input ($ :kind)) (= prompt-id ($ :prompt-id))) state))
+               (tail-row state {:kind :pending-input :role "user" :prompt-id prompt-id :hydrated true})))
+  (put row :text (or content ""))
+  (put row :turn-id (or turn-id (row :turn-id)))
+  (put row :steer-p (or (and steer true) (row :steer-p)))
+  state)
+
+(defn clear-pending-input
+  "Remove the :pending-input row PROMPT-ID (or matching CONTENT) promoted."
+  [state prompt-id content]
+  (when (dictionary? state)
+    (var done false)
+    (each k [:tail-rows :history-rows]
+      (unless done
+        (def rows (state k))
+        (when-let [i (find-index |(and (= :pending-input ($ :kind))
+                                      (or (and prompt-id (= prompt-id ($ :prompt-id))) (= (or content "") (string ($ :text)))))
+                                 rows)]
+          (array/remove rows i)
+          (set done true)))))
+  state)
+
+(defn ingest-tool-call-fact
+  "Record a durable tool call, hydrating the oldest streamed row of its name."
+  [state call-id name arguments &named turn-id]
+  (def row (or (open-tail-row state :tool-call turn-id :name (or name "") :oldest true)
+               (tail-row state {:kind :tool-call :role "assistant" :turn-id turn-id :tool-name (or name "")})))
+  (put row :tool-call-id call-id)
+  (put row :tool-args (or arguments ""))
+  (put row :tool-status "running")
+  (put row :retention :persisted-history)
+  (put row :hydrated true)
+  state)
+
+(defn ingest-tool-result-fact
+  "Record a tool result on the row its call opened (by call id, else by an
+  id-less row of its name), replacing any streamed output."
+  [state call-id name result &named turn-id error-p metadata]
+  (defn newest [pred] (find-last |(and (= :tool-call ($ :kind)) (row-turn-matches? $ turn-id) (pred $)) (state :tail-rows)))
+  (def row (or (and call-id (newest |(= call-id ($ :tool-call-id))))
+               (newest |(and (nil? ($ :tool-call-id)) (= (or name "") ($ :tool-name))))
+               (tail-row state {:kind :tool-call :role "assistant" :turn-id turn-id :tool-name (or name "")})))
+  (put row :tool-call-id (or (row :tool-call-id) call-id))
+  (put row :text (if (bytes? result) (string result) (if (nil? result) "" (json/encode result))))
+  (put row :text-rev (inc (row :text-rev)))
+  (put row :tool-status (cond (and (dictionary? metadata) (dictionary? (metadata "stopped"))) "stopped"
+                              error-p "error"
+                              (= "running" (get-in metadata ["background_shell" "status"])) "background"
+                              "complete"))
+  (put row :error-p (and error-p true))
+  (put row :metadata (and (dictionary? metadata) metadata))
+  (put row :retention :persisted-history)
+  (put row :hydrated true)
+  state)
+
+(defn ingest-system-notice
+  "Append a system notice; OUTCOME is the turn's end when it rested here."
+  [state text &named turn-id error-p outcome metadata retention]
+  (tail-row state {:kind :system-notice :role "system" :turn-id turn-id :hydrated true
+                   :error-p (and error-p true) :outcome outcome :text text :metadata metadata
+                   :retention (or retention :persisted-history)})
+  state)
+
+(defn turn-rest-text
+  "`24.8s completed (11:29 AM)', each fact only when known."
+  [outcome elapsed-ms ended-at-ms]
+  (string (if elapsed-ms (string (format/format-turn-elapsed elapsed-ms) " ") "")
+          outcome
+          (if ended-at-ms (string " (" (format/format-clock-minute ended-at-ms) ")") "")))
+
+(defn usage-identity-text
+  "`provider/model→served (effort)', or nil when no model was named."
+  [usage]
+  (def requested (format/text? (usage :model)))
+  (def served (format/text? (usage :response-model)))
+  (when (or requested served)
+    (string (format/status-identity-label (usage :provider) (or requested served))
+            (if (and requested served (not= (string/ascii-lower requested) (string/ascii-lower served))) (string "→" served) "")
+            (if (format/text? (usage :effort)) (string " (" (usage :effort) ")") ""))))
+
+(defn usage-meter-text
+  "The ` · ↑1.2k c93.9% w800 ↓42 r30' meter of a USAGE accumulator, or nil."
+  [usage]
+  (def usage (or usage {}))
+  (def {:input input :output output :cached cached :cache-write writes :reasoning reasoning} usage)
+  (def mark (if (usage :estimated) "~" ""))
+  (when (or input output)
+    (string " · ↑" mark (format/format-token-count (or input 0))
+            (if (and cached (pos? cached)) (string " c" (format/format-cache-hit-percent input cached)) "")
+            (if (and writes (pos? writes)) (string " w" (format/format-token-count writes)) "")
+            " ↓" mark (format/format-token-count (or output 0))
+            (if (and reasoning (pos? reasoning)) (string " r" mark (format/format-token-count reasoning)) ""))))
+
+(defn turn-finish-divider-text
+  "`• provider/model→served (high) · 24.8s completed (11:29 AM) (length)'."
+  [outcome &named usage elapsed-ms ended-at-ms]
+  (def usage (or usage {}))
+  (def identity (usage-identity-text usage))
+  (def finish (format/text? (usage :finish-reason)))
+  (string "• " (if identity (string identity " · ") "")
+          (turn-rest-text outcome (or elapsed-ms (usage :elapsed-ms)) (or ended-at-ms (usage :ended-at-ms)))
+          (if (and finish (not (index-of (string/ascii-lower finish) ["stop" "tool_calls" "end_turn" "tool_use"])))
+            (string " (" finish ")") "")))
+
+(defn ingest-turn-terminal
+  "Fold one terminal turn fact: the retry tally line, the resting row (the
+  finish divider, or a failed turn's notice), then settle the tail."
+  [state kind &named turn-id detail ended-at-ms facts]
+  (when-let [tally (state :turn-retries)]
+    (when (= turn-id (tally :turn-id))
+      (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true
+                       :text (retry-tally-text tally)})))
+  (def started (state :turn-started-at-ms))
+  (def elapsed (and started ended-at-ms (<= started ended-at-ms) (- ended-at-ms started)))
+  (def divider
+    (cond
+      (= kind "failed")
+      (do (ingest-system-notice state (string "turn failed: " (or detail "provider error"))
+                                :turn-id turn-id :error-p true :outcome kind)
+        (put state :turn-resting-status @{:outcome "failed" :elapsed-ms elapsed :ended-at-ms ended-at-ms})
+        nil)
+      (state :turn-recorded)
+      (do (put state :turn-recorded nil)
+        (put state :turn-resting-status nil)
+        (def recorder (and facts (facts :recorder)))
+        (when-let [row (and recorder (find-last |(and ($ :recorded) (= "user" ($ :role)) (row-turn-matches? $ turn-id))
+                                                (state :tail-rows)))]
+          (put row :recorded recorder))
+        (def line (turn-finish-divider-text "recorded" :usage (or facts {}) :ended-at-ms ended-at-ms))
+        (if recorder (string "• " recorder " · " (string/slice line (length "• "))) line))
+      (do (put state :turn-resting-status nil)
+        (turn-finish-divider-text (if (index-of kind ["cancelled" "steered"]) kind "completed")
+                                  :usage (state :usage) :elapsed-ms elapsed :ended-at-ms ended-at-ms))))
+  (when divider
+    (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true :outcome kind :text divider}))
+  (put state :turn-started-at-ms nil)
+  (put state :retry-status nil)
+  (put state :turn-retries nil)
+  (settle-tail-rows state))
+
+(defn ingest-context-eviction
+  "Dim every row of the evicted TURNS, rest the seam divider just past the
+  last of them, and append the fact's own counts line."
+  [state &named turns log-position]
+  (def evicted (tabseq [t :in (or turns [])] t true))
+  (defn evicted? [row] (truthy? (and (row :turn-id) (evicted (row :turn-id)))))
+  (def divider (make-row {:kind :eviction-divider :role "system" :hydrated true :log-position log-position
+                          :text "• context retained from here · dimmed messages above were evicted"}))
+  (each row (transcript-rows state) (when (evicted? row) (put row :evicted-p true)))
+  (remove-transcript-rows state |(= :eviction-divider ($ :kind)))
+  (defn rest-divider [k]
+    (def rows (state k))
+    (when-let [i (find-last-index evicted? rows)]
+      (array/insert rows (inc i) divider)
+      true))
+  (or (rest-divider :tail-rows) (rest-divider :history-rows)
+      (array/insert (state :history-rows) 0 divider))
+  (def n (length (or turns [])))
+  (tail-row state {:kind :finish-divider :role "system" :hydrated true :log-position log-position
+                   :text (string "• evicted " n " turn" (if (= n 1) "" "s") " · recall: see log")})
+  state)
+
+(defn stamp-unpositioned-rows
+  "Stamp POSITION, and AT-MS -- the producing fact's own clock -- onto every
+  row the fold has not yet attributed: a row's timestamp is its fact's time,
+  never a render time."
+  [state position &opt at-ms]
+  (when (and (dictionary? state) (int? position))
+    (defn stamp [row]
+      (unless (row :log-position)
+        (put row :log-position position)
+        (when (and at-ms (nil? (row :at-ms))) (put row :at-ms at-ms))))
+    (def mark (or (state :stamped-through) 0))
+    (def hist (state :history-rows))
+    (loop [i :range [mark (length hist)]] (stamp (hist i)))
+    (put state :stamped-through (length hist))
+    (each row (state :tail-rows) (stamp row)))
+  state)
+
+(defn note-transcript-time
+  "Record a turn's durable clocks (started, ended, elapsed) under its id in
+  STATE's :turn-times, and its usage when the fact is a turn.usage."
+  [state kind turn-id ms]
+  (when (and turn-id ms)
+    (def times (or (state :turn-times) (put state :turn-times @{})))
+    (def timing (or ((state :turn-times) turn-id) @{}))
+    (cond (= kind "turn.started") (put timing :started ms)
+          (index-of kind ["turn.completed" "turn.cancelled" "turn.failed"])
+          (do (put timing :ended ms)
+            (when (and (timing :started) (<= (timing :started) ms)) (put timing :elapsed (- ms (timing :started))))))
+    (put (state :turn-times) turn-id timing))
+  state)
+
+(defn context-occupancy-tokens
+  "Prompt tokens the newest round placed in the window: input + cache reads
+  + cache creation."
+  [usage]
+  (+ (or (get usage :input) 0) (or (get usage :cached) 0) (or (get usage :cache-write) 0)))
+
+(defn- usage-plus [totals counts]
+  (def out @{})
+  (eachp [k addend] counts
+    (def sum (get totals k))
+    (put out k (cond (not (int? addend)) sum (int? sum) (+ sum addend) addend)))
+  out)
+
+(defn ingest-turn-usage
+  "Fold one provider round's usage into the turn's (:usage), the session's
+  (:session-usage) and the context window's (:context-usage) slots."
+  [state &named input output cached total model provider effort reasoning cache-write
+   response-model finish-reason cost-known cost-usd estimated]
+  (defn plus-round [totals]
+    (def totals (or totals {}))
+    (merge (usage-plus totals {:input input :output output :cached cached :total total
+                               :reasoning reasoning :cache-write cache-write})
+           @{:cost-known (or (totals :cost-known) cost-known)
+             :cost (let [cost (totals :cost)]
+                     (if (and cost-known (number? cost-usd)) (+ (if (number? cost) cost 0) cost-usd) cost))}))
+  (def turn (or (state :usage) {}))
+  (def u (plus-round turn))
+  (put u :rounds (inc (or (turn :rounds) 0)))
+  (put u :estimated (or (turn :estimated) (and estimated true)))
+  (each [k v] [[:model model] [:provider provider] [:response-model response-model]
+               [:finish-reason finish-reason] [:effort effort]]
+    (put u k (or (format/text? v) (turn k))))
+  (put state :usage u)
+  (put state :session-usage (plus-round (state :session-usage)))
+  (put state :context-usage @{:input input :cached cached :cache-write cache-write
+                              :model (or (format/text? model) (get-in state [:context-usage :model]))})
+  (def row (find-last |(not (assistant-text? $)) (state :tail-rows)))
+  (when (and (int? reasoning) row (= :reasoning (row :kind)) (nil? (row :reasoning-tokens)))
+    (put row :reasoning-tokens reasoning))
+  state)
+
+(defn ingest-turn-started
+  "Stamp the durable start time; retire the previous turn's resting status
+  and usage; a turn an exit woke opens on its notice."
+  [state occurred-at &named turn-id wake]
+  (put state :turn-resting-status nil)
+  (put state :usage nil)
+  (put state :turn-started-at-ms (format/iso-8601-ms occurred-at))
+  (when (and (indexed? wake) (pos? (length wake)))
+    (tail-row state {:kind :system-notice :role "system" :turn-id turn-id :hydrated true
+                     :metadata {"wake" wake}
+                     :text (string "woke: " (string/join (map |(string "eval " (get $ "eval_id") " " (or (get $ "end") "exited")) wake) ", "))}))
+  (when (and (bytes? wake) (pos? (length wake)))
+    (tail-row state {:kind :system-notice :role "system" :turn-id turn-id :hydrated true
+                     :text (string "woke: " wake)}))
+  state)
+
+(defn continued-part
+  "TEXT from CHARS on, or TEXT whole when CHARS is no usable offset."
+  [text chars]
+  (if (and (bytes? text) (int? chars) (< 0 chars (length text))) (string/slice text chars) text))
+
+(defn- reasoning-of [payload]
+  (or (format/text? (payload "reasoning"))
+      (format/text? (get-in payload ["message" "reasoning"]))
+      (format/text? (get-in payload ["message" "reasoning_content"]))
+      (let [parts (seq [b :in (or (payload "blocks") []) :when (and (dictionary? b) (index-of (b "type") ["reasoning" "thinking"]))]
+                    (or (b "text") (b "thinking") ""))]
+        (format/text? (string/join parts "")))))
+
+# ------------------------------------------------------------------ dispatch
+
+(defn- meta [event k] (get-in event ["metadata" k]))
+
+(defn- fold-input [state event]
+  (def p (or (event "payload") {}))
+  (def disposition (p "disposition"))
+  (def prompt-id (p "prompt-id"))
+  (def content (or (format/text? (p "message")) (format/content-text (p "content")) ""))
+  (def turn-id (meta event "turn_id"))
+  (if (= disposition "follow-up")
+    (ingest-pending-input-fact state content :prompt-id prompt-id :turn-id turn-id)
+    (do
+      (when (= disposition "started") (clear-pending-input state prompt-id content))
+      (ingest-message-fact state (or (p "role") "user") content :turn-id turn-id :prompt-id prompt-id
+                           :command-id (meta event "command_id") :recorded (= disposition "recorded")
+                           :steer (and (= disposition "started") (p "steer"))
+                           :metadata (p "metadata")))))
+
+(defn- fold-answer [state event]
+  (def p (or (event "payload") {}))
+  (ingest-message-fact state "assistant"
+                       (continued-part (format/fact-message-content p) (or (p "continued-content-chars") (p "continued_content_chars")))
+                       :reasoning (continued-part (reasoning-of p) (or (p "continued-reasoning-chars") (p "continued_reasoning_chars")))
+                       :turn-id (meta event "turn_id") :metadata (p "metadata")))
+
+(def event-folds
+  "Stored event type -> (fn [state event]) folding it.  The extension point a
+  mutation or the second TUI agent adds a reducer through."
+  @{"turn.input_committed" fold-input
+    "turn.assistant_message_completed" fold-answer
+    "turn.started"
+    (fn [state event]
+      (ingest-turn-started state (meta event "occurred_at") :turn-id (meta event "turn_id")
+                           :wake (get-in event ["payload" "wake"])))
+    "turn.tool_call_started"
+    (fn [state event]
+      (def p (event "payload"))
+      (ingest-tool-call-fact state (p "call-id") (p "tool-name")
+                             (let [a (p "arguments")] (if (bytes? a) a (json/encode (or a {}))))
+                             :turn-id (meta event "turn_id")))
+    "turn.tool_result"
+    (fn [state event]
+      (def p (event "payload"))
+      (ingest-tool-result-fact state (p "call-id") (p "tool-name") (p "result")
+                               :turn-id (meta event "turn_id") :error-p (p "failed") :metadata (p "metadata")))
+    "turn.usage"
+    (fn [state event]
+      (def p (event "payload"))
+      (ingest-turn-usage state :input (p "input-tokens") :output (p "output-tokens")
+                         :cached (p "cached-input-tokens") :total (p "total-tokens")
+                         :reasoning (p "reasoning-tokens") :cache-write (p "cache-write-tokens")
+                         :model (p "model") :provider (p "provider") :response-model (p "response-model")
+                         :finish-reason (p "finish-reason") :effort (p "reasoning-effort")
+                         :cost-known (p "cost_known") :cost-usd (p "cost_usd") :estimated (p "estimated")))
+    "turn.completed"
+    (fn [state event]
+      (def p (event "payload"))
+      (put state :turns-completed (inc (or (state :turns-completed) 0)))
+      (put state :last-message-count (p "message-count"))
+      (ingest-turn-terminal state (if (p "steered") "steered" "completed")
+                            :turn-id (meta event "turn_id")
+                            :ended-at-ms (format/iso-8601-ms (meta event "occurred_at"))
+                            :facts @{:recorder (p "recorder") :provider (p "provider") :model (p "model")
+                                     :elapsed-ms (p "elapsed-ms")}))
+    "turn.failed"
+    (fn [state event]
+      (ingest-turn-terminal state "failed" :turn-id (meta event "turn_id")
+                            :detail (or (get-in event ["payload" "error"]) (get-in event ["payload" "detail"]))
+                            :ended-at-ms (format/iso-8601-ms (meta event "occurred_at"))))
+    "turn.cancelled"
+    (fn [state event]
+      (ingest-turn-terminal state "cancelled" :turn-id (meta event "turn_id")
+                            :ended-at-ms (format/iso-8601-ms (meta event "occurred_at"))))
+    "turn.attempt_voided"
+    (fn [state event]
+      (def p (event "payload"))
+      (ingest-attempt-voided-fact state :attempt (p "attempt") :reasoning (p "reasoning") :text (p "text")
+                                  :detail (p "detail") :stream-duration-ms (p "stream-duration-ms")
+                                  :disposition (p "disposition") :turn-id (meta event "turn_id")))
+    "turn.provider_retry"
+    (fn [state event]
+      (def p (event "payload"))
+      (ingest-provider-retry-fact state :delay-seconds (p "delay-seconds") :status (p "status")
+                                  :provider (p "provider") :detail (p "detail") :scope (p "scope")
+                                  :turn-id (meta event "turn_id")))
+    "turn.provider_fallback"
+    (fn [state event]
+      (def p (event "payload"))
+      (ingest-provider-fallback-fact state :from-provider (p "from-provider") :from-model (p "from-model")
+                                     :to-provider (or (p "to-provider") (p "provider"))
+                                     :to-model (or (p "to-model") (p "model"))
+                                     :reason (p "reason") :turn-id (meta event "turn_id")))
+    "context.evicted"
+    (fn [state event]
+      (ingest-context-eviction state :turns (get-in event ["payload" "turns"])
+                               :log-position (meta event "log_position")))})
+
+(defn apply-event
+  "Fold the stored EVENT into STATE through `event-folds`; an unknown type is
+  the identity.  Stamps the rows it produced with the event's log position."
+  [state event]
+  (def state (or state (make-state)))
+  (def ms (format/iso-8601-ms (meta event "occurred_at")))
+  (note-transcript-time state (event "type") (meta event "turn_id") ms)
+  (when-let [f (event-folds (event "type"))] (f state event))
+  (when (= "turn.usage" (event "type"))
+    (when-let [tid (meta event "turn_id")
+               timing (get-in state [:turn-times tid])]
+      (each k [:provider :model :response-model :effort :finish-reason]
+        (when-let [v (get-in state [:usage k])] (put timing k v)))
+      (put timing :usage (state :usage))))
+  (stamp-unpositioned-rows state (meta event "log_position") ms))
+
+(defn apply-delta
+  "Fold one item_delta DELTA (text, reasoning, tool_call, stream_reset) for
+  TURN-ID into STATE."
+  [state delta turn-id]
+  (def state (or state (make-state)))
+  (case (delta "type")
+    "text" (ingest-stream-body state :text (or (delta "text") "") :turn-id turn-id)
+    "reasoning" (ingest-stream-body state :reasoning (or (delta "text") "") :turn-id turn-id)
+    "tool_call" (ingest-stream-tool state (delta "index") (delta "name") (delta "arguments") :turn-id turn-id)
+    "stream_reset" (ingest-stream-reset state :turn-id turn-id :retry (retry-status (delta "retry")))
+    state)
+  state)

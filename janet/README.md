@@ -45,7 +45,8 @@ stock runtime is safe as well. Both configurations passed 30 stress runs.
 ## Run
 
 ```sh
-build/nodecode                  # the shell; starts the organism if none runs
+build/nodecode                  # the full-screen TUI at a terminal; starts the organism if none runs
+NODECODE_LINE_SHELL=1 build/nodecode   # the line-mode shell (also used when there is no terminal)
 build/nodecode serve            # the organism, no shell
 build/nodecode rpc              # JSON lines in and out
 build/nodecode mcp              # an MCP tool server on stdio

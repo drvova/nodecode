@@ -5,8 +5,10 @@
 # Streams the running turn as it happens (text, each eval's form and
 # result), takes a typed line during a turn as a steer, and Ctrl+C cancels
 # the running turn.  Slash commands cover sessions, models, cells and
-# generations; any other /name runs a cell's command.  The upstream TUI is a
-# full-screen program; this one is deliberately line-mode (see PORTING.md).
+# generations; any other /name runs a cell's command.  The full-screen TUI
+# (tui/app.janet) is the default front end on a terminal; this line-mode
+# shell runs when NODECODE_LINE_SHELL=1 or there is no terminal, and its
+# slash handlers (slash-command) serve the TUI's typed slash lines too.
 
 (import ./util)
 (import ./json)
@@ -20,7 +22,13 @@
 (import ./image/term)
 
 (def- tty (os/isatty stdout))
-(defn- c [code s] (if tty (string "\e[" code "m" s "\e[0m") s))
+
+(var plain-output
+  "True while the slash handlers write for the full-screen TUI, which paints
+  their words itself: no SGR around them."
+  false)
+
+(defn- c [code s] (if (and tty (not plain-output)) (string "\e[" code "m" s "\e[0m") s))
 (defn- dim [s] (c "2" s))
 (defn- red [s] (c "31" s))
 (defn- yellow [s] (c "33" s))
@@ -80,6 +88,80 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                     (if (row "checkpoint_id") "" " [no files]"))
             (string "    ⟡ " (or (row "tool_command") (row "tool_name"))))))
 
+(defn slash-command
+  "Run the slash LINE against CTX, the shell that typed it: a table of
+  :session (fn [] id), :set-session (fn [id replay]), :out (fn [& texts]),
+  :command (fn [cmd] result) waiting for the answer, :send (fn [cmd] id),
+  :show-result (fn [id]) printing that command's answer when it comes,
+  :running (fn [] turn-id), :port and :tree-rows.  The line shell and the
+  full-screen TUI both route here.  Answers :quit to leave."
+  [ctx line]
+  (def out (ctx :out))
+  (def sid ((ctx :session)))
+  (def send (ctx :send))
+  (def port (ctx :port))
+  (def words (filter |(not= "" $) (string/split " " (string/slice line 1))))
+  (def cmd (first words))
+  (def args (slice words 1))
+  (case cmd
+    "help" (out help-text "\n")
+    "quit" :quit
+    "exit" :quit
+    "new" ((ctx :set-session) (get-in ((ctx :command) {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}})
+                                       ["response" "session_id"]) false)
+    "sessions" (let [r ((ctx :command) {"type" "list_sessions"})]
+                 (each s (take 15 (get-in r ["response" "sessions"] []))
+                   (out (s "session_id") "  " (dim (or (s "cwd") "")) "  " (or (s "title") "") "\n")))
+    "resume" (if (empty? args) (out "resume needs a session id\n")
+               ((ctx :set-session) (args 0) true))
+    "model" (if (< (length args) 2) (out "model needs PROVIDER MODEL\n")
+              (do (config/set-in! ["provider"] (args 0)) (config/set-in! ["model"] (args 1))
+                (out (dim (string "default model: " (args 0) "/" (args 1) "\n")))))
+    "effort" (if (empty? args) (out "effort needs a level\n")
+               (do (config/set-in! ["effort"] (args 0)) (out (dim (string "effort: " (args 0) "\n")))))
+    "state" ((ctx :show-result) (send {"type" "get_state"}))
+    "undo" (send {"type" "navigate_checkpoint" "direction" "undo"})
+    "redo" (send {"type" "navigate_checkpoint" "direction" "redo"})
+    "tree"
+    (if (empty? args)
+      (let [[status body] (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints"))]
+        (if (not= 200 status)
+          (out (red (string "tree: " (get-in body ["error" "message"] status))) "\n")
+          (do (array/clear (ctx :tree-rows)) (array/concat (ctx :tree-rows) (or (body "checkpoints") []))
+            (if (empty? (ctx :tree-rows)) (out "no checkpoints yet\n")
+              (eachp [i row] (ctx :tree-rows) (out (tree-row-text (inc i) row) "\n"))))))
+      (let [n (scan-number (args 0))
+            row (and n (get (ctx :tree-rows) (dec n)))
+            move (get args 1)]
+        (cond
+          (nil? row) (out "no such row; /tree lists them\n")
+          (not= "user_message" (row "kind"))
+          (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "turn"})
+          (= move "continue")
+          (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "turn" "restore_files" false})
+          (= move "rewind")
+          (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "user_message" "restore_files" false})
+          (and (= move "files") (row "checkpoint_id"))
+          (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "user_message"})
+          (out (string "row " n ": " (if (row "is_head") "" "continue (from this turn), ")
+                       "rewind (to before its message)"
+                       (if (row "checkpoint_id") ", files (rewind with the code changes)" "") "\n")))))
+    "cancel" (if-let [running ((ctx :running))] (send {"type" "cancel_turn" "turn_id" running}) (out "no turn is running\n"))
+    "cells" (let [r ((ctx :command) {"type" "organism_report"})] (out (get-in r ["response" "cells"]) "\n"))
+    "add" ((ctx :show-result) (send {"type" "admin" "op" "install" "args" args}))
+    "remove" ((ctx :show-result) (send {"type" "admin" "op" "remove" "args" args}))
+    "generations" ((ctx :show-result) (send {"type" "admin" "op" "generations" "args" []}))
+    "rollback" ((ctx :show-result) (send {"type" "admin" "op" "rollback" "args" args}))
+    (let [r ((ctx :command) {"type" "run_command" "name" cmd "args" (string/join args " ")})]
+      (out (r "message") "\n"))))
+
+(defn result-text
+  "What a command's RESULT says, as the shell prints an awaited answer."
+  [r]
+  (cond (get-in r ["response" "value"]) (get-in r ["response" "value"])
+        (r "response") (string/format "%m" (r "response"))
+        (r "message")))
+
 (defn main
   "Run the shell on STORE-PATH. SESSION resumes one; PROMPT is the first line."
   [store-path &named session first-prompt continue]
@@ -124,7 +206,6 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (var in-text false)
   (var thinking-shown false)
   (var pending-result nil) # command id whose answer we print
-  (var tree-rows @[])      # the last /tree listing, for /tree N
   (defn render-event [frame]
     (def ev (frame "event"))
     (def p (ev "payload"))
@@ -182,69 +263,27 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
             (when-let [p (resp "undone_prompt")] (out (dim "the prompt was: ") p "\n")))
           (= (r "command_id") pending-result)
           (do (set pending-result nil)
-            (out (cond (get-in r ["response" "value"]) (get-in r ["response" "value"])
-                       (r "response") (string/format "%m" (r "response"))
-                       (r "message")) "\n"))
+            (out (result-text r) "\n"))
           (and (= "start_turn" (r "command")) (= "queued" (r "status"))) (out (dim "queued behind the running turn\n"))))
       "organism.notice" (out (yellow (string "notice: " (p "text"))) "\n")
       "session_resync_required" (subscribe)
       "sync_protocol_error" (out (red (string "protocol: " (p "message"))) "\n")
       nil))
-  (defn slash [line]
-    (def words (filter |(not= "" $) (string/split " " (string/slice line 1))))
-    (def cmd (first words))
-    (def args (slice words 1))
-    (case cmd
-      "help" (out help-text "\n")
-      "quit" :quit
-      "exit" :quit
-      "new" (do (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}} render) ["response" "session_id"]))
-              (subscribe) (out (dim (string "session " sid "\n"))))
-      "sessions" (let [r (client/command conn {"type" "list_sessions"} render)]
-                   (each s (take 15 (get-in r ["response" "sessions"] []))
-                     (out (s "session_id") "  " (dim (or (s "cwd") "")) "  " (or (s "title") "") "\n")))
-      "resume" (if (empty? args) (out "resume needs a session id\n")
-                 (do (set sid (args 0)) (set replaying true) (subscribe)))
-      "model" (if (< (length args) 2) (out "model needs PROVIDER MODEL\n")
-                (do (config/set-in! ["provider"] (args 0)) (config/set-in! ["model"] (args 1))
-                  (out (dim (string "default model: " (args 0) "/" (args 1) "\n")))))
-      "effort" (if (empty? args) (out "effort needs a level\n")
-                 (do (config/set-in! ["effort"] (args 0)) (out (dim (string "effort: " (args 0) "\n")))))
-      "state" (set pending-result (send {"type" "get_state"}))
-      "undo" (send {"type" "navigate_checkpoint" "direction" "undo"})
-      "redo" (send {"type" "navigate_checkpoint" "direction" "redo"})
-      "tree"
-      (if (empty? args)
-        (let [[status body] (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints"))]
-          (if (not= 200 status)
-            (out (red (string "tree: " (get-in body ["error" "message"] status))) "\n")
-            (do (set tree-rows (body "checkpoints"))
-              (if (empty? tree-rows) (out "no checkpoints yet\n")
-                (eachp [i row] tree-rows (out (tree-row-text (inc i) row) "\n"))))))
-        (let [n (scan-number (args 0))
-              row (and n (get tree-rows (dec n)))
-              move (get args 1)]
-          (cond
-            (nil? row) (out "no such row; /tree lists them\n")
-            (not= "user_message" (row "kind"))
-            (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "turn"})
-            (= move "continue")
-            (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "turn" "restore_files" false})
-            (= move "rewind")
-            (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "user_message" "restore_files" false})
-            (and (= move "files") (row "checkpoint_id"))
-            (send {"type" "navigate_checkpoint" "target_turn_id" (row "turn_id") "boundary" "user_message"})
-            (out (string "row " n ": " (if (row "is_head") "" "continue (from this turn), ")
-                         "rewind (to before its message)"
-                         (if (row "checkpoint_id") ", files (rewind with the code changes)" "") "\n")))))
-      "cancel" (if running (send {"type" "cancel_turn" "turn_id" running}) (out "no turn is running\n"))
-      "cells" (let [r (client/command conn {"type" "organism_report"} render)] (out (get-in r ["response" "cells"]) "\n"))
-      "add" (set pending-result (send {"type" "admin" "op" "install" "args" args}))
-      "remove" (set pending-result (send {"type" "admin" "op" "remove" "args" args}))
-      "generations" (set pending-result (send {"type" "admin" "op" "generations" "args" []}))
-      "rollback" (set pending-result (send {"type" "admin" "op" "rollback" "args" args}))
-      (let [r (client/command conn {"type" "run_command" "name" cmd "args" (string/join args " ")} render)]
-        (out (r "message") "\n"))))
+  (def ctx
+    @{:session (fn [] sid)
+      :set-session (fn [id replay]
+                     (set sid id)
+                     (when replay (set replaying true))
+                     (subscribe)
+                     (unless replay (out (dim (string "session " sid "\n")))))
+      :out out
+      :command (fn [cmd] (client/command conn cmd render))
+      :send send
+      :show-result (fn [id] (set pending-result id))
+      :running (fn [] running)
+      :port port
+      :tree-rows @[]})
+  (defn slash [line] (slash-command ctx line))
   (def lines (stdin/lines (when (os/isatty stdin) "› ")))
   (os/sigaction :int (fn [] (if running (send {"type" "cancel_turn" "turn_id" running})
                               (do (out "\n") (os/exit 130))))

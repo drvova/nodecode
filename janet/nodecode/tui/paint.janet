@@ -1,0 +1,363 @@
+# paint.janet -- the chrome: the live turn bar, the header's usage lane, the
+# footer, the landing screen and its fact block, the composer status.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of the chrome halves of src/tui/paint.lisp (rendering, the live bar,
+# the home screen and its mark), src/tui/frame.lisp (header-status-parts,
+# bilateral-frame-row, footer-frame-row, session-display-title) and
+# src/tui/fact-block.lisp (the landing screen's fact block).
+#
+# Narrowed, each said: the mark's glint animation and the background-process
+# band (exec.lisp's live shells, which the Janet organism does not stream)
+# are not drawn; the context window is the Janet organism's own
+# (context.window, default 200000) and its eviction line its own 0.8.
+
+(import ./theme)
+(import ./format)
+(import ./model :as m)
+(import ./keys)
+(import ./transcript/layout :as lay)
+(import ./transcript/ingest :as ig)
+(import ../paths)
+(import ../config)
+(import ../provider)
+(import ../organism)
+(import ../generations)
+(import ../cells)
+
+(def seg lay/seg)
+
+(def- window-memo @{})
+(defn context-window
+  "The prompt window the organism evicts against: context.window, else
+  200000; read from the config at most every 5 seconds."
+  []
+  (def now (os/clock :monotonic))
+  (when (or (nil? (window-memo :at)) (> (- now (window-memo :at)) 5))
+    (put window-memo :at now)
+    (put window-memo :v (or (try (config/get-in ["context" "window"]) ([_] nil)) 200000)))
+  (window-memo :v))
+
+(def context-eviction-trigger-ratio "The share of the window the organism evicts at." 0.8)
+
+# ------------------------------------------------------------------ rows
+
+(defn clip-text-to-width "TEXT in at most MAX-WIDTH columns, an … at the cut." [text max-width]
+  (if (<= (theme/text-display-width text) (max 0 max-width))
+    text
+    (let [budget (dec max-width)]
+      (if (pos? budget) (string (theme/take-display-prefix text budget) "…") ""))))
+
+(defn bilateral-frame-row
+  "One chrome row: LEFT segs from the gutter rail, RIGHT segs ending where
+  the message boxes end; the right lane drops when it does not fit."
+  [left right width bg]
+  (def left (lay/clip-segs left (max 1 (- width 3)) :mark "…"))
+  (def lw (lay/segs-display-width left))
+  (def rw (if right (lay/segs-display-width right) 0))
+  (def inset (- width 2 (m/transcript-text-width width)))
+  (def fits (and right (<= (+ 3 lw 2 rw inset) width)))
+  (def gap (if fits (- width 3 lw rw inset) 0))
+  (def painted (if fits [;left (seg :text (lay/spaces gap)) ;right] left))
+  (def row (lay/pad-frame-row (string (lay/blank-frame-row 3 bg) (string/join (map |(lay/seg-render $ bg) painted) ""))
+                              (+ 3 lw (if fits (+ gap rw) 0)) width bg))
+  [row (string "   " (lay/segs-text painted))])
+
+(defn format-occupancy-percent "Occupancy as a tenth-precision percent, half-up." [used window]
+  (if (or (nil? window) (zero? window)) "100.0%"
+    (let [tenths (min 9999 (math/floor (/ (+ (* used 1000) (math/floor (/ window 2))) window)))]
+      (string (math/floor (/ tenths 10)) "." (% tenths 10) "%"))))
+
+(defn header-status-parts
+  "The header's right lane as [text tone] parts, nil before any usage:
+  occupancy (warming near the eviction line), and the cache hit share in
+  Standard or the session's ↑/↓ bill and cost in Developer."
+  [model]
+  (def state (model :state))
+  (def session (state :session-usage))
+  (when session
+    (def used (ig/context-occupancy-tokens (state :context-usage)))
+    (def window (context-window))
+    (def share (and window (pos? window) (/ used window)))
+    (def past (and share (>= share context-eviction-trigger-ratio)))
+    (def near (and share (>= share 0.75)))
+    (def tone (cond past :danger near :warn :muted))
+    (def {:input input :output output :cached cached :reasoning reasoning :cost-known cost-known :cost cost} session)
+    (def hit (and cached (pos? cached) (format/format-cache-hit-percent input cached)))
+    (filter identity
+            [(when (pos? used)
+               [(if window (string (format-occupancy-percent used window) "/" (format/format-token-count window))
+                  (string "ctx " (format/format-token-count used))) tone])
+             (when near [(if past "evicts next request"
+                           (string "evicts at " (format/format-token-count (math/floor (* window context-eviction-trigger-ratio)))))
+                         tone])
+             ;(if (= :developer (model :tool-detail))
+                [[(string "↑ " (format/format-token-count (or input 0)) (if hit (string " (cache " hit ")") "")) :muted]
+                 [(string "↓ " (format/format-token-count (or output 0))
+                          (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted]
+                 (when cost-known [(string/format "$%.3f" (or cost 0)) :muted])]
+                [(when hit [(string "cache " hit) :muted])])])))
+
+(defn header-status-segs "The header's right lane as segs." [parts]
+  (def out @[])
+  (eachp [i [text tone]] parts
+    (when (pos? i) (array/push out (seg :text " · " :tone :muted)))
+    (array/push out (seg :text text :tone tone)))
+  out)
+
+(defn session-display-title
+  "The session's name (session_titled), else the first prompt's first line,
+  else FALLBACK."
+  [model fallback]
+  (or (when-let [t (format/text? (model :session-title))] (format/one-line t :cap 48))
+      (when-let [r (ig/find-transcript-row (model :state)
+                                           |(and (= :text ($ :kind)) (= "user" ($ :role)) (pos? (length (string ($ :text))))))]
+        (format/one-line (first (string/split "\n" (string (r :text)))) :cap 48))
+      fallback))
+
+(defn home-screen? "Whether the transcript is empty: the landing screen shows." [model]
+  (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state)))))
+
+(defn header-row "The header row: title (and the id in Developer), the usage lane." [model width bg]
+  (def parts (header-status-parts model))
+  (def right (and parts (header-status-segs parts)))
+  (if (home-screen? model)
+    (bilateral-frame-row [] right width bg)
+    (let [dev (= :developer (model :tool-detail))
+          sid (string (or (model :session-id) ""))
+          title (session-display-title model (if dev sid ""))
+          left (if (and dev (not= title sid))
+                 [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
+                 [(seg :text title :tone :session-title)])]
+      (bilateral-frame-row left right width bg))))
+
+# --------------------------------------------------------------- the footer
+
+(def- workspace-label-memo @{})
+(defn workspace-footer-label "The cwd home-abbreviated: `~/src/thing'." []
+  (or (workspace-label-memo :v)
+      (let [cwd (os/cwd)
+            home (or (os/getenv "HOME") "")]
+        (put workspace-label-memo :v
+             (cond (and (pos? (length home)) (= cwd home)) "~"
+                   (and (pos? (length home)) (string/has-prefix? (string home "/") cwd))
+                   (string "~" (string/slice cwd (length home)))
+                   cwd))
+        (workspace-label-memo :v))))
+
+(defn footer-identity
+  "[provider model effort state] of the target the next turn runs on, state
+  :configured or :unconfigured."
+  [model]
+  (def t (or (model :target) (let [t (try (provider/target) ([_] @{}))] (put model :target t) t)))
+  [(t "provider") (t "model") (t "effort") (if (t "unconfigured") :unconfigured :configured)])
+
+(defn footer-gesture-hint "The footer's sessions action, under the keymap's chord." [model]
+  (if-let [chord (first (get (model :keymap) :sessions-dialog []))]
+    (string (string/ascii-lower (keys/key-chord-label chord)) " sessions")
+    "/sessions"))
+
+(defn footer-row
+  "The footer: model, effort and the sessions action left; profile, cwd
+  and the gateway right."
+  [model width bg &named connection-tone]
+  (def [provider model-id effort state] (footer-identity model))
+  (def placeholder (cond (model :disconnected) "disconnected"
+                         (= state :unconfigured) "run /setup to add a model"))
+  (def identity
+    (cond (and provider model-id)
+          (let [mid (if (string/has-prefix? (string provider "/") model-id) (string/slice model-id (inc (length provider))) model-id)]
+            (if (= mid (format/status-identity-label provider mid)) mid (string provider " " mid)))
+          (or model-id provider)))
+  (def left (if placeholder
+              [(seg :text placeholder :tone :muted)]
+              [;(if identity [(seg :text identity :tone (or connection-tone :muted) :link [:command "models"])] [])
+               ;(if (and provider model-id effort) [(seg :text (string " (" effort ")") :tone :muted :link [:command "think"])] [])
+               (seg :text " · " :tone :muted)
+               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])]))
+  (def profile (paths/profile-name))
+  (def candidates
+    [[(seg :text (string profile " · " (workspace-footer-label) " · gateway") :tone :muted)]
+     [(seg :text (string (workspace-footer-label) " · gateway") :tone :muted)]
+     [(seg :text (workspace-footer-label) :tone :muted)]])
+  (def lw (lay/segs-display-width left))
+  (def right (find |(<= (+ 3 lw 2 (lay/segs-display-width $) (- width 2 (m/transcript-text-width width))) width) candidates))
+  (bilateral-frame-row left right width bg))
+
+# ------------------------------------------------------------- the live bar
+
+(defn note-turn-activity "Stamp VERB of KIND as what the running turn is on." [model verb kind]
+  (put model :turn-activity [verb kind (os/clock :monotonic)]))
+
+(defn live-usage-meter-segs
+  "Developer's live token meter, and the context-pressure clause in either
+  viewport from 75% of the window."
+  [model]
+  (def state (model :state))
+  (def usage (state :usage))
+  (when usage
+    (def text (and (= :developer (model :tool-detail)) (ig/usage-meter-text usage)))
+    (def used (ig/context-occupancy-tokens (state :context-usage)))
+    (def window (context-window))
+    (def percent (and window (pos? used) (min 999 (math/floor (/ (* used 100) window)))))
+    [;(if text [(seg :text text :tone :muted :dim true)] [])
+     ;(if (and percent (>= percent 75))
+        (let [danger (>= percent 90)]
+          [(seg :text " · ") (seg :text (string "ctx " percent "%") :tone (if danger :danger :muted) :dim (not danger))])
+        [])]))
+
+(defn live-status-line
+  "The live turn bar: the mark, the verb (or `waiting on the model' once
+  the stream is quiet past 2s), the elapsed clock, the quiet's elapse, the
+  meter, then esc on a filled cap.  Out of flight, the resting interrupted
+  bar when the fold left one.  Returns [painted plain] or nil."
+  [model width]
+  (def state (model :state))
+  (def bg (lay/canvas-fill-bg))
+  (defn bar-segs [mark mark-tone & tails]
+    [(seg :text (lay/spaces (- ((theme/body-gutter :disclosure) 2) 1 (theme/text-display-width mark))))
+     (seg :text mark :tone mark-tone) (seg :text " ") ;(mapcat identity tails)])
+  (defn bar-row [segs]
+    (def painted (lay/clip-segs segs width :mark "…"))
+    [(lay/render-row [] painted bg width) (lay/segs-text painted)])
+  (defn stop-key [segs]
+    (def k [(seg :text "   ") (seg :text " esc " :tone :key-chip) (seg :text " stop" :tone :muted)])
+    (if (and (not (model :stopping)) (empty? (model :overlays))
+             (<= (+ (lay/segs-display-width segs) (lay/segs-display-width k)) width))
+      [;segs ;k] segs))
+  (if (not (model :turn-in-flight))
+    (when-let [resting (state :turn-resting-status)]
+      (bar-row (bar-segs theme/status-mark-interrupted :danger
+                         [(seg :text (ig/turn-rest-text (or (resting :outcome) "failed") (resting :elapsed-ms) (resting :ended-at-ms))
+                               :tone :muted)])))
+    (let [now (os/clock :monotonic)
+          started (model :turn-started-at)
+          elapsed-ms (if started (math/floor (* 1000 (- now started))) 0)
+          activity (model :turn-activity)
+          activity-ms (if (and started activity) (math/floor (* 1000 (- (activity 2) started))) elapsed-ms)
+          last-row (ig/last-tail-row state)
+          tool-running (and activity last-row (= :tool-call (last-row :kind)) (= "running" (last-row :tool-status)))
+          fresh (and activity (or tool-running (<= (- elapsed-ms activity-ms) theme/status-waiting-after-ms)))
+          mark (if fresh (theme/status-mark elapsed-ms (activity 1)) (theme/status-mark elapsed-ms :wait))
+          verb (cond (model :stopping) "stopping…" fresh (activity 0) "waiting on the model")
+          quiet (and (not fresh) activity (- elapsed-ms activity-ms))
+          retry (state :retry-status)
+          elapsed [(seg :text (string " · " (format/format-turn-elapsed elapsed-ms)) :tone :muted)]]
+      (bar-row
+        (stop-key
+          (if retry
+            (let [[head source] (ig/retry-status-text retry)]
+              (bar-segs (theme/status-mark elapsed-ms :wait) :tool
+                        [(seg :text head :tone :tool)]
+                        (if source [(seg :text " · " :tone :muted) (seg :text source :tone :foreground)] [])
+                        elapsed (or (live-usage-meter-segs model) [])))
+            (bar-segs mark :foreground
+                      [(seg :text verb :tone :foreground)]
+                      elapsed
+                      (if (and quiet (not (model :stopping)))
+                        [(seg :text (string " · quiet " (format/format-turn-elapsed quiet)) :tone :muted)] [])
+                      (or (live-usage-meter-segs model) []))))))))
+
+(defn retry-reason-rows
+  "What the provider said of the retry the bar counts, wrapped on the bar's
+  column: [painted plains], or nil."
+  [model width]
+  (when (model :turn-in-flight)
+    (when-let [retry ((model :state) :retry-status)
+               reason (get (ig/retry-status-text retry) 2)]
+      (lay/llines-rows (map |(lay/lline :text $ :tone :foreground :role :prose) (string/split "\n" reason)) width))))
+
+(defn pending-input-rows
+  "Queued follow-up prompts, under the live bar: `⌎ queued: TEXT'."
+  [model width]
+  (def rows (filter |(= :pending-input ($ :kind)) ((model :state) :tail-rows)))
+  (unless (empty? rows)
+    (lay/llines-rows (seq [r :in rows]
+                       (lay/lline :text (string "queued: " (format/one-line (string (r :text)) :cap 200))
+                                  :tone :muted :role :steer-band))
+                     width)))
+
+# ----------------------------------------------------------- the home screen
+
+(def home-meta-label-width 14)
+(def home-meta-value-width 56)
+(def home-mark ["▄  ▄  ▄▄▄" "█▀▄█ █   " "▀  ▀  ▀▀▀"])
+(def home-tips
+  "The landing screen's tips, each [before typed after]."
+  [["Try \"" "you can't read PDFs. teach yourself." "\""]
+   ["Type " "/" " to browse commands; /help shows shortcuts."]
+   ["" "/generations" " restores any earlier self."]
+   ["" "/tree" " rewinds to any turn, or continues from it."]
+   ["" "/think" " sets how hard the model reasons."]])
+
+(defn home-logo-start-row "The row the logo starts at." [height &opt extra]
+  (if (<= height 12) 2 (max 2 (math/floor (/ (- height 11 (or extra 0)) 2)))))
+
+(defn- generation-count [] (try (length (generations/all)) ([_] 0)))
+
+(defn home-tip "MODEL's tip, picked at its first landing screen." [model]
+  (or (model :home-tip)
+      (let [tip (if (zero? (generation-count)) (first home-tips)
+                  (home-tips (math/floor (* (math/random) (length home-tips)))))]
+        (put model :home-tip tip)
+        tip)))
+
+(defn clipped-path "PATH in WIDTH columns: its head, an … and whole trailing folders." [path width]
+  (if (<= (theme/text-display-width path) width) path
+    (let [head (if (string/has-prefix? "~/" path) "~/" (if (string/has-prefix? "/" path) "/" ""))
+          parts (reverse (string/split "/" (string/slice path (length head))))
+          room (- width (theme/text-display-width head) 1)
+          kept @[]]
+      (var used 0)
+      (var stop false)
+      (each p parts
+        (unless stop
+          (def w (+ (theme/text-display-width p) (if (empty? kept) 0 1)))
+          (if (<= (+ used w) room) (do (array/insert kept 0 p) (+= used w)) (set stop true))))
+      (if (empty? kept) (clip-text-to-width path width) (string head "…" (if (empty? kept) "" "/") (string/join kept "/"))))))
+
+(defn home-meta-rows "The fact block: [[label value tone command] ...]." [width]
+  (def lane (max 12 (min (- width home-meta-label-width 4) home-meta-value-width)))
+  (def home (paths/home))
+  (def h (or (os/getenv "HOME") ""))
+  (def shown (if (and (pos? (length h)) (string/has-prefix? h home)) (string "~" (string/slice home (length h))) home))
+  (def name (clip-text-to-width (paths/profile-name) (max 1 (- lane 3 8))))
+  (def folders (try (length (cells/discover)) ([_] 0)))
+  [["/profile" (string name " · " (clipped-path shown (max 8 (- lane (theme/text-display-width name) 3)))) :chrome "profile"]
+   ["/cells" (string folders " installed") :chrome "cells"]
+   ["/generations" (string (generation-count) " sealed") :chrome "generations"]])
+
+(defn home-band-lines
+  "The landing screen as [painted plains], exactly BAND-HEIGHT rows: the
+  mark, the version, the tip, the fact block; nil on windows under 12 rows
+  or 48 columns."
+  [model width band-height]
+  (def height (model :term-height))
+  (when (and (>= height 12) (>= (model :term-width) 48))
+    (def bg (lay/canvas-fill-bg))
+    (var meta (home-meta-rows width))
+    (defn extra [rows] (if (empty? rows) 0 (inc (length rows))))
+    (defn pad [rows] (max 0 (- (home-logo-start-row height (extra rows)) 3)))
+    (while (and (not (empty? meta)) (> (+ (pad meta) 6 (extra meta)) band-height))
+      (set meta (array/slice meta 0 (dec (length meta)))))
+    (def lines @[]) (def plains @[])
+    (defn emit-at [p segs]
+      (array/push lines (lay/render-row [(seg :text (lay/spaces p))] segs bg width))
+      (array/push plains (string (lay/spaces p) (lay/segs-text segs))))
+    (defn blank [] (array/push lines "") (array/push plains ""))
+    (defn centred [cols] (max 0 (math/floor (/ (- width cols) 2))))
+    (defn emit [segs] (emit-at (centred (lay/segs-display-width segs)) segs))
+    (repeat (pad meta) (blank))
+    (each line home-mark (emit [(seg :text line :tone :title)]))
+    (emit [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)])
+    (blank)
+    (def [before typed after] (home-tip model))
+    (emit [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)])
+    (unless (empty? meta)
+      (blank)
+      (def p (centred (+ home-meta-label-width (max ;(map |(theme/text-display-width ($ 1)) meta)))))
+      (each [lbl value tone] meta
+        (emit-at p [(seg :text (string lbl (lay/spaces (- home-meta-label-width (length lbl)))) :tone :muted)
+                    (seg :text value :tone tone)])))
+    [(seq [i :range [0 band-height]] (get lines i "")) (seq [i :range [0 band-height]] (get plains i ""))]))

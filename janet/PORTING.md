@@ -38,7 +38,9 @@ behaves differently or is not ported.
 | `gateway/secrets.lisp`, the secret-file tier of `engine/provider.lisp` | `secrets.janet` | One 0600 file per API key under `<home>/secrets/`; `secrets split`, `secrets list` |
 | (none) | `sandbox.janet` | Isolated eval: a separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
-| `tui/`, `term/` | `shell.janet`, `stdin.janet` | A line-mode shell, not the full-screen TUI |
+| `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1); the Elm program loop on fibers; the cell diff painter |
+| `tui/` core (model, view, frame, paint, theme, keys, mouse, editor, composer, status, timestamps, history, connection, fact-block, `transcript/`) | `tui/*.janet`, `tui/transcript/*.janet` | The full-screen TUI, the default at a terminal; see "Full-screen TUI" |
+| `tui/` slash commands, sheets and dialogs | `shell.janet`, `stdin.janet` | Typed slash lines run the line shell's handlers; the line shell itself stays behind `NODECODE_LINE_SHELL=1` and whenever stdin or stdout is not a terminal |
 | `import/` | `import/*.janet` | `nodecode import`: another agent's home read into this one; see "Import" under Differences |
 
 ## How the guarantees carry over
@@ -156,9 +158,11 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   Lisp. The system prompt and tool docs say so. Lisp-specific helpers
   (`describe`, `apropos`, CLOS inspection) are replaced by `index`, `help`,
   `definition-text` and `definition-location`.
-- **Shell.** A line-mode shell (prompt, streamed answer, tool lines, Ctrl-C
-  cancels the turn) replaces the full-screen TUI with its composer, lanes
-  and dialogs. Inline images use upstream's protocols and sizing, but are
+- **Shell.** At a terminal `nodecode` and `nodecode resume` open the
+  full-screen TUI (see "Full-screen TUI"). With `NODECODE_LINE_SHELL=1`, or
+  when stdin or stdout is not a terminal, they run the line-mode shell
+  instead (prompt, streamed answer, tool lines, Ctrl-C cancels the turn);
+  upstream refuses to start without a terminal. In the line shell, inline images use upstream's protocols and sizing, but are
   written once at the cursor as the image a `look` attached reaches the
   turn, rather than placed in a frame that redraws them; images an answer
   names (`![alt](path)`) and images pasted into a prompt are not drawn.
@@ -244,6 +248,87 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     no pinned harness sections here), the HTTP `/api/import` route and its
     stream, key verification, the setup walk's import screen, and the
     `/import --sources` / `--remove` listing of fetched repositories.
+
+## Full-screen TUI
+
+`main.janet` opens the TUI (`tui/app.janet`) when stdin and stdout are
+terminals, `/dev/tty` opens and `NODECODE_LINE_SHELL` is not `1`. The TUI is
+a gateway client like the line shell. It subscribes to the session's frame
+stream, folds the frames into transcript rows (`tui/transcript/ingest.janet`)
+and lays them out (`layout.janet`, `markdown.janet`). It sends `start_turn`,
+`steer_turn` and `cancel_turn` through `tui/gateway.janet`. The keys, the
+defaults (`tui.keybinds`), the Standard and Developer viewports (Ctrl+O), the
+thresholds (a 5-row tool output window, 10-line paste collapse, a 5-second
+status, 3 toasts) and the messages are upstream's.
+
+How it differs:
+
+- **Size.** Janet has no SIGWINCH binding, so a fiber measures the terminal
+  through `stty size` every 0.25 s, as upstream's Windows path polls.
+- **Worker.** `tui/worker.lisp` guards SBCL threads. Here commands run in
+  one serial fiber, and the program reports a failing update, command or
+  paint as a status line instead of crashing.
+- **Slash answers.** A slash command's text shows in the composer status
+  when it fits there. Otherwise it is a live-only notice row in the
+  transcript, where upstream opens its Answer picker.
+
+Not ported, with the reason:
+
+- The slash dropdown, the sheets and the dialogs (settings, cells,
+  models wizard, generations, setup, channel setup, account login, Answer,
+  `/status`, `/privacy`). A second porting pass adds them through the
+  extension points below. Until then a typed slash line runs the line
+  shell's handler.
+- The theme catalog and `/theme`. Only the default palette is ported, under
+  the `none`, `ansi256` and `truecolor` profiles.
+- Animations: the fades, embers, glints and the mark's glow. The frame clock
+  ticks at 30 Hz for the live bar only.
+- The tool-summary activity engine. The live bar names the activity from
+  the turn's events ("thinking", "running NAME", "streaming", "waiting").
+- Image bands. Images in the transcript are not drawn here; the line shell
+  draws a `look`'s image.
+- The pinned prompt band, pinning the found block, keyboard transcript
+  selection, selecting a word by double-click, autoscroll at a drag's edge,
+  pointer marks in the composer, timestamp tooltips, the composer lanes and
+  cell sigils, and the background-process band.
+- The TLS facts in the connection check. Janet has no binding for the peer
+  certificate, so the check reports the host, the scheme and Cloudflare's
+  headers.
+- The Windows console. The terminal layer drives stty(1).
+
+### Extension points for slash commands and sheets
+
+- `tui/model.janet`: `push-overlay!`, `pop-overlay!` and `top-overlay`
+  manage a stack of overlays on the model. An overlay is a table with
+  optional keys:
+  - `:key (fn [model msg] -> [model cmd] or nil)` takes keys before the
+    composer, and paste messages too. Nil passes the message on.
+  - `:mouse (fn [model msg] -> [model cmd] or nil)`.
+  - `:panel (fn [model width bg] -> rows)` gives painted rows that take
+    the composer box's place, the way upstream's sheets do. The transcript
+    band shrinks by the extra rows (`:panel-height` on the model).
+  - `:cursor (fn [model] -> [x y] or nil)` places the caret while a panel
+    shows.
+  - `:frame (fn [model rows width height] -> rows)` paints over the whole
+    frame.
+  - `:tick (fn [model] -> truthy when it changed)` runs on each frame clock
+    tick.
+- `tui/model.janet`: `slash-commands` maps a command name without the slash
+  to `(fn [model args] -> [model cmd])`. `frame/run-slash` tries it first.
+  It then calls `slash-fallback`, which `tui/app.janet` sets to run
+  `shell/slash-command` and show its output.
+- `shell.janet`: `slash-command ctx line` is the line shell's dispatcher. It
+  is called by both front ends. The ctx keys are `:session`, `:set-session`,
+  `:out`, `:command`, `:send`, `:show-result`, `:running`, `:port` and
+  `:tree-rows`.
+- `tui/gateway.janet`: `send-command`, `await-command`, `subscribe`,
+  `start-turn`, `steer-turn` and `cancel-turn` on the model's `:lane`.
+- `tui/frame.janet`: `render-state` re-projects the transcript and
+  `switch-session` resubscribes to another session.
+- `tui/composer.janet`: `show-status` writes the composer status.
+  `tui/toast.janet`: `toast` raises a toast.
+- `tui/connection.janet`: `connection-dialog-rows` gives the `/status`
+  dialog's connection rows.
 
 ## Not ported
 
