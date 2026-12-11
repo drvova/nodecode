@@ -372,6 +372,30 @@
          "Mark the answer this channel turn is about to deliver as waiting on the person it answers -- a question, a go or no-go, a call only they can make -- question the line that says on what (1 to 200 characters; the answer's own last line when omitted). Nothing posts now; the room's thread board lists the thread under needs you. Choices handed with channel_answer_choices mark it already; an answer nobody marked waits on nobody, whatever its words end on. A second call replaces the first."
          {"type" "object" "properties" (merge {"question" {"type" "string"}} room-schema)}
          answer-waits-tool]
+  :tool ["channel_board_post"
+         "Post one tagged line as this bot on a team's board -- the thread several bots were named in together: kind claim, scorer (the command in backticks), finding, fail, adopt or solved, and text. A finding, adopt or solved carries this bot's newest verified score (channel_board_verify) and its scorer's key, never a typed one; solved only after a verify reached the target. Works from any turn, the thread named; platform defaults to discord."
+         {"type" "object"
+          "properties" {"thread" {"type" "string"} "kind" {"type" "string" "enum" ["claim" "scorer" "finding" "fail" "adopt" "solved"]}
+                        "text" {"type" "string"} "platform" {"type" "string"}}
+          "required" ["thread" "kind" "text"]}
+         board-post-tool]
+  :tool ["channel_board_verify"
+         "Run a team board's scorer -- command, else the board's first SCORER post -- by bash in directory, and keep the score it ends on (its last `score: S`, else its last line when that is N/M or a number alone; stderr is never read) as this bot's, under the key of the scorer it ran, on this lane's card: the only source of a score on the board. target is the value that solves the task (N/M solves at M/M without one); timeout_seconds defaults to 900. Answers {score, improved, best, solved, plateau, leader, scorer, exit, output}."
+         {"type" "object"
+          "properties" {"thread" {"type" "string"} "command" {"type" "string"} "directory" {"type" "string"}
+                        "target" {"type" "number"} "timeout_seconds" {"type" "number"} "platform" {"type" "string"}}
+          "required" ["thread" "directory"]}
+         board-verify-tool]
+  :tool ["channel_board_read"
+         "A team's board as this bot's kit holds it: the slots, the first scorer and every SCORER post with its key, every post oldest first, each slot's best measured result under each scorer, and this bot's own scores."
+         {"type" "object" "properties" {"thread" {"type" "string"} "platform" {"type" "string"}} "required" ["thread"]}
+         board-read-tool]
+  :tool ["channel_board_promote"
+         "Move the best branch of the scorer this bot's newest verify on a team's board ran -- board/<thread>-<scorer key> in repository -- to commit when that score beats the score the branch holds: a compare-and-swap under a lock, so no bot overwrites a better result. Answers {promoted, branch, score, said}."
+         {"type" "object"
+          "properties" {"thread" {"type" "string"} "repository" {"type" "string"} "commit" {"type" "string"} "platform" {"type" "string"}}
+          "required" ["thread" "repository" "commit"]}
+         board-promote-tool]
   :tool ["channel_post_file"
          "Post one file (path) into a room as that room's bot, now, as its own message: platform (telegram, discord, slack), channel, optional thread, content (the caption) and reply_to. Answers {status, body[, error]}; status 0 when the platform carries no files."
          {"type" "object"

@@ -126,10 +126,18 @@
   "Chunked post of TEXT to TARGET: [DELIVERED MESSAGE-IDS ERROR]."
   [host target text &named reply-to ping mentions what controls files]
   (def platform (host :platform))
+  # Every post passes peer-addressed-text here, the one door: a board line or
+  # a notice that writes @NAME of a bot asks it as an answer does, and the
+  # bots it spells join the ids the platform lets through -- a mention the
+  # platform's allowed mentions leave out never wakes the bot it names.
+  (def text (peer-addressed-text host target text))
+  (def reach (let [named (or mentions [])]
+               @[;named ;(filter |(not (index-of $ named)) (addressed-bot-ids host target text))]))
   # A mention that must ping is spelled ahead of the words before they are
   # cut, so the first chunk carries it and the platform lets it through.
   (def spelled (if (and mentions (platform :mention)) (filter truthy? (map (platform :mention) mentions)) @[]))
   (def chunks (split-text-chunks (string/join [;spelled text] " ") (host :text-limit)))
+  (def mentions (unless (empty? reach) reach))
   # Files ride the first chunk, controls the last.
   (def plans (array/concat @[] ;(map |(as-plans ((platform :plan-message) target $ :reply-to reply-to :ping ping :mentions mentions
                                                   :controls (and (= ($ :index) ($ :total)) controls)
@@ -383,13 +391,34 @@
   [text]
   (truthy? (and (string? text) (index-of (string/ascii-upper (string/trim text)) silence-spellings))))
 
+(defn settle-folded-card
+  "Worker: LANE's card, its answer folded under LEADER -- the peer's result
+  that writes its task's answer (board-answer-text) -- settled to one line
+  that says so where a silent answer's card is deleted: a fold is never
+  silent."
+  [host lane digest leader]
+  (when-let [status-id (digest :status-id)]
+    (edit-card host lane status-id @{:state :done :headline (folded-line leader)} "card fold")
+    (put digest :status-id nil)))
+
 (defn deliver-answer
   "Worker: post one turn's answer as a reply that pings its asker, bind every
   chunk as an address for the lane, then settle the card above it.
   [ANSWER POSTED]."
   [host lane digest]
-  (def said (or (digest-final-text digest)
-                (let [t (turn/final-text (lane :session-id) (digest :turn-id))] (unless (util/blank? t) t))))
+  # In a team's thread the best verified result on the ask's task writes the
+  # one answer: a bot a peer outscored there answers silently, FOLDED the
+  # peer's result that did it (board-answer-text).
+  (def [said folded]
+    (board-answer-text host lane
+                       (or (digest-final-text digest)
+                           (let [t (turn/final-text (lane :session-id) (digest :turn-id))] (unless (util/blank? t) t)))
+                       (or (digest :ask-id) (lane :trigger-message-id))))
+  # An answer built on a line the thread holds -- a peer's -- goes up as a
+  # reply to that line, and pings nobody: the peer reads it as the thread's
+  # context.
+  (def heard (lane :heard-line))
+  (put lane :heard-line nil)
   # Its tables drawn as pictures that join the files its turn handed; the
   # choices it handed and, in a thread, Close thread ride it as buttons.
   (def text (if (silent-answer? said) said (answer-tables-into-files host lane digest said)))
@@ -397,14 +426,27 @@
   (def choices (take-answer-choices lane (digest :turn-id)))
   (def controls (answer-controls host lane choices))
   (def status-id (digest :status-id))
-  (def reply-to (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))))
+  # The answer that closes its thread's talk is the final answer: the
+  # person's, under its heading, and a reply to no peer -- so it wakes no
+  # one (talk-final?).
+  (def final (talk-final? host lane text heard))
+  (def reply-to (unless final (or heard (lane-reference lane (or (digest :ask-id) (lane :trigger-message-id))))))
   # The first answer in a thread the kit opened names its asker: there is no
   # reply to ping them by.
   (def origin (lane-thread-origin lane))
   (when (and text (nil? (digest :answer))) (put digest :answer text))
   (cond
+    (and (silent-answer? text) folded)
+    # The kit folded the answer under a peer's better result, not the bot:
+    # its card stays as one line that says so, and no final answer is asked
+    # for -- the leader's answer is the task's.
+    (do (put digest :answer nil) (settle-folded-card host lane digest folded) [nil false])
     (silent-answer? text)
-    (do (put digest :answer nil) (retire-chrome host lane digest) [nil false])
+    (do (put digest :answer nil) (retire-chrome host lane digest)
+      # Silence on a peer's wake would leave its talk without an end: the
+      # bot writes the final answer instead (ask-for-final-answer).
+      (ask-for-final-answer host lane (or heard (digest :ask-id)))
+      [nil false])
     (nil? text)
     (do
       (host-post host (lane :target) "the turn ended without an answer — nothing was posted."
@@ -413,11 +455,15 @@
       [nil false])
     # Past the room's answer_words the answer posts cut down by its own
     # model, the whole one riding along as a file; the record keeps it whole.
-    (let [[posted full] (shorten-answer host lane text)
+    (let [[posted full] (shorten-answer host lane text final)
           files (if-let [part (and full (try (file-part full) ([_] nil)))] [;files part] files)
           [waits question] (answer-mark lane (digest :turn-id))
-          [delivered ids err] (try (host-post host (lane :target) posted :reply-to reply-to :ping (nil? origin)
-                                              :mentions (and origin (lane :owner-id) [(lane :owner-id)])
+          # A final answer closes the talk here before it posts: a peer's
+          # reply to it is only the thread's context.
+          _ (when final (close-talk host (get-in lane [:target :thread-id]) true))
+          [delivered ids err] (try (host-post host (lane :target) (talk-answer-text host lane posted final)
+                                              :reply-to reply-to :ping (and (nil? origin) (nil? heard))
+                                              :mentions (and (or origin final) (lane :owner-id) [(lane :owner-id)])
                                               :files (unless (empty? files) files) :controls controls)
                                 ([e] [false @[] (string e)]))]
       (when (and delivered full) (drop-full-answer full))
@@ -833,7 +879,9 @@
                              :api-primer (platform :api-primer) :seams-primer (platform :seams-primer)
                              :standing (agent-standing agent (platform :noun)))
     :soul soul
-    :where (ask-where host candidate ((platform :where-text) candidate))
+    # Where it is, what a thread's peers or a team's board are to it, whose
+    # the ask is when it reached other bots, and the room's answer cap.
+    :where (ask-where host candidate (peers-where host candidate ((platform :where-text) candidate)))
     :prompt prompt :continue continuing
     :said (candidate-said host candidate)
     # An ask said in a voice message may be answered in one too.
@@ -1151,9 +1199,12 @@
 
 (defn continue-lane
   "LANE's next turn from ASK: a steer of the running turn, or a new turn
-  through the gate once it settled."
-  [host lane ask]
+  through the gate once it settled. HEARD is a line the answer replies to
+  besides one ASK's own message is: a peer's, which a heard ask carries no
+  message of; the answer goes up as a reply to the line that came last."
+  [host lane ask &named heard]
   (def active (lane :active-turn-id))
+  (put lane :heard-line heard)
   (if (nil? active)
     (gate-ask host ask)
     (do
@@ -1169,23 +1220,32 @@
                    (put lane :active-turn-id nil)
                    (gate-ask host ask)))))))
 
+(defn thread-lane
+  "HOST's live lane on the surface CANDIDATE was said on: the lane running a
+  turn there, else the one active there last; nil when it has none."
+  [host candidate]
+  (def target (channel-target candidate))
+  (var best nil)
+  (eachp [_ lane] (host :lanes)
+    (when (and (= (get-in lane [:target :channel-id]) (target :channel-id))
+               (= (get-in lane [:target :thread-id]) (target :thread-id)))
+      (when (or (nil? best)
+                (and (lane :active-turn-id) (not (best :active-turn-id)))
+                (and (= (truthy? (lane :active-turn-id)) (truthy? (best :active-turn-id)))
+                     (> (lane :last-active-ms) (best :last-active-ms))))
+        (set best lane))))
+  best)
+
 (defn- surface-lane
   "On a surface that is one conversation -- a direct message, a thread the
-  bot takes part in -- the lane running a turn there, else the one active
-  there last."
+  bot takes part in, or a peer's line in its thread -- the lane running a
+  turn there, else the one active there last. A peer's line that names this
+  bot is the same conversation's: it steers the turn running in its thread,
+  or is that lane's next turn -- never a fork blind to the work the thread holds."
   [host candidate]
-  (when (or (= "direct_message" (source-field candidate "chat_kind")) (candidate-joined? candidate))
-    (def target (channel-target candidate))
-    (var best nil)
-    (eachp [_ lane] (host :lanes)
-      (when (and (= (get-in lane [:target :channel-id]) (target :channel-id))
-                 (= (get-in lane [:target :thread-id]) (target :thread-id)))
-        (when (or (nil? best)
-                  (and (lane :active-turn-id) (not (best :active-turn-id)))
-                  (and (= (truthy? (lane :active-turn-id)) (truthy? (best :active-turn-id)))
-                       (> (lane :last-active-ms) (best :last-active-ms))))
-          (set best lane))))
-    best))
+  (when (or (= "direct_message" (source-field candidate "chat_kind")) (candidate-joined? candidate)
+            (candidate-peer? candidate))
+    (thread-lane host candidate)))
 
 # ------------------------------------------------------------ commands
 
@@ -1397,6 +1457,12 @@
                        (if (r :ok) "the response named no thread" (r :error))))
         (gate-ask host (build-ask host candidate flat-lane false :ambient-room parent-room)))
       (let [inside (candidate-in-thread candidate thread-id typed)
+            # The bots the ask named beside this one are the thread's peers,
+            # known before the ask is built: its lane is told who else
+            # answers here (peers-where); and the place each holds on its
+            # board, in the order the ask named them (team.janet).
+            peers (note-thread-peers host thread-id (candidate-mentioned-bots candidate))
+            slots (note-thread-slots host thread-id candidate)
             ask (build-ask host inside (lane-id (room-session-id (platform :session-prefix) inside) message-id)
                            false :ambient-room parent-room)]
         (put ask :origin @{:channel-id typed :message-id message-id :thread-id thread-id :room parent-room
@@ -1404,6 +1470,8 @@
         # The thread's room forks the room the ask was typed in.
         (ensure-room (ask :room) :parent parent-room :cwd (host :cwd))
         (note-took-part (ask :room) true)
+        (when peers (save-thread-peers host thread-id (ask :room)))
+        (when slots (save-thread-slots host thread-id (ask :room)))
         (gate-ask host ask)))))
 
 # ------------------------------------------------------------ inbound
@@ -1483,10 +1551,17 @@
   [host candidate]
   (def text (string/trim (let [t (get candidate "text")] (if (string? t) t ""))))
   (def attachments (candidate-attachments candidate))
+  # Whoever posts it -- a card's empty line too -- showed itself in its
+  # thread: what an ask's owner is watched for (defer-to-owner).
+  (note-bot-activity host candidate)
   (when (or (not (empty? text)) (candidate-embed-text candidate) (not (empty? attachments)))
     (set-channel-status (host :id) :last-event-at-ms (util/now-ms))
     (stamp-sent-at candidate)
-    (def [action reason] (decide-inbound (host :policy) candidate))
+    # A peer's line is marked before the policy reads it, and counted in its
+    # thread's run of peer asks after (peer-run).
+    (var [action reason] (peer-run host candidate ;(decide-inbound (host :policy) (mark-peer host candidate))))
+    # A post on a team's board is kept whatever it asks (team.janet).
+    (unless (= action :reject) (note-board-post host candidate))
     (case action
       :reject (do (set-channel-status (host :id) :last-rejection reason)
                 (cond
@@ -1496,8 +1571,17 @@
                                                    (string (candidate-said host candidate) " (" reason ")"))))
                   (pairing-candidate? host candidate reason)
                   (enqueue host nil (fn [] (offer-pairing host candidate)))))
-      :observe (observe-candidate host candidate)
-      :answer (answer-message host candidate))
+      # A line said to someone else in a team's thread reaches the turn
+      # running there as a note; a settled lane keeps it as context.
+      :observe (or (hear-in-running-turn host candidate) (observe-candidate host candidate))
+      # An ask another bot owns is the thread's context here, and this bot
+      # takes it over only if that bot stays silent (defer-to-owner). A
+      # peer's ask wakes the turn it starts knowing how the talk ends.
+      :answer (if (defer-to-owner host candidate)
+                (do (set action :observe)
+                  (or (hear-in-running-turn host candidate) (observe-candidate host candidate)))
+                (do (note-asked-peers host candidate)
+                  (answer-message host (woken-ask host candidate)))))
     action))
 
 # ------------------------------------------------------------ the beat
@@ -1711,3 +1795,15 @@
     (when on-stop (on-stop))
     (set-channel-status id :state :stopped :connected false)
     true))
+
+# ------------------------------------------------------------ what the peers and the team call
+# peers.janet and team.janet load before this file, and reach the host's
+# functions -- and each other's, peers.janet loading first -- through
+# host-calls.
+
+(merge-into host-calls
+            @{:build-ask build-ask :continue-lane continue-lane :answer-message answer-message
+              :thread-lane thread-lane :enqueue enqueue :host-post host-post :silent-answer? silent-answer?
+              :thread-slots thread-slots :note-thread-slots note-thread-slots :save-thread-slots save-thread-slots
+              :note-thread-ask note-thread-ask :board-paragraph board-paragraph
+              :woken-ask woken-ask :final-answer-ask final-answer-ask})

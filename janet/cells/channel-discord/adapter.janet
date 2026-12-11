@@ -211,27 +211,130 @@
     ((get-in adapter [:host :enqueue]) nil (fn [] (note-took-part room false)))
     thread))
 
+(defn- discord-route-candidate
+  "PAYLOAD handed to the first route that reads it, which acts on it: what
+  that route read, or nil."
+  [host bot payload]
+  (if-let [candidate (or (mark-joined-thread host (route-discord-message payload :bot-user-id bot))
+                         (route-discord-message-update payload :bot-user-id bot
+                                                       :involves? (fn [text] (mention-involves? (host :policy) text)))
+                         (route-discord-interaction payload))]
+    (do (handle-candidate host candidate) candidate)
+    (if-let [press (route-discord-control payload)]
+      # The thread board's own buttons are the board's (board.janet).
+      (do (or (discord-board-pressed press) (control-pressed host press)) press)
+      (when-let [reaction (route-discord-reaction payload :bot-user-id bot)]
+        (reaction-noticed host reaction)
+        reaction))))
+
+# A ping of a role reaches every bot holding it, and who holds it is
+# Discord's to say now, not what this connection saw an hour ago: the
+# guild's member list is read first, on a fiber of its own, and the message
+# routes after it (roster-read-due).
+
+(def roster-fresh-seconds
+  "How long one read of a guild's member list stands for the role pings that follow it."
+  10)
+
+(def roster-read-at "Guild id -> when its member list was last read for a role ping, in ms." @{})
+
+(defn roster-read-due
+  "The guild whose member list PAYLOAD wants read before it routes, or nil:
+  PAYLOAD a MESSAGE_CREATE someone else typed in a guild that pings a role,
+  and the list not read in the last roster-fresh-seconds."
+  [payload bot-user-id]
+  (when-let [data (dispatch-data payload "MESSAGE_CREATE")]
+    (def guild (json-string data "guild_id"))
+    (when (and guild (not= bot-user-id (json-string data "author" "id"))
+               (not (empty? (discord-role-mentions data))))
+      (def now (unix-ms))
+      (def at (roster-read-at guild))
+      (when (or (nil? at) (> (- now at) (* 1000 roster-fresh-seconds)))
+        (put roster-read-at guild now)
+        guild))))
+
+(defn- route-after-posters
+  "Route PAYLOAD, a dispatch whose thread's posters are known: a role's ping
+  after one read of the guild's roster, any other at once."
+  [adapter host bot payload]
+  (if-let [guild (roster-read-due payload bot)]
+    (do (go-quiet "channel-discord-roster"
+                  (fn []
+                    (try (read-guild-roster (host :executor) guild bot :timeout-seconds 10)
+                      ([e] (tasks/log "discord: guild " guild "'s roles could not be read before a role ping: " e)))
+                    (try (discord-route-candidate host bot payload)
+                      ([e] (tasks/log "discord: a role ping in guild " guild " could not route: " e)))))
+      :roster)
+    (discord-route-candidate host bot payload)))
+
+# Who posted in a thread last owns its next line that names no one
+# (ask-rank), and a process keeps that from the posts it sees. One that
+# started since a thread last moved has seen none there, and would rank that
+# thread's next line from its own peer record, which another kit's need not
+# match: so that line waits for one read of the thread's latest messages,
+# and any line after it in the same thread waits behind it, in order.
+
+(def poster-reads
+  "Thread id -> :read once its posters were read or seen, or the dispatches
+  waiting on the read, oldest first, while it runs."
+  @{})
+
+(defn person-thread-line
+  "The thread of PAYLOAD, a MESSAGE_CREATE a person typed in a thread the
+  adapter knows, or nil for any other dispatch."
+  [payload bot-user-id]
+  (when-let [data (dispatch-data payload "MESSAGE_CREATE")]
+    (def channel (json-string data "channel_id"))
+    (when (and channel (thread-channel-parent channel)
+               (not= bot-user-id (json-string data "author" "id"))
+               (not= true (get-in data ["author" "bot"])))
+      channel)))
+
+(defn- hold-for-posters
+  "Whether PAYLOAD waits for its thread's posters to be read: a person's line
+  in a thread this process holds no bot post for, or one behind such a line.
+  The first starts the read, on a fiber of its own, and every line held
+  routes after it, in order. True when held."
+  [adapter host bot payload]
+  (when-let [thread (person-thread-line payload bot)]
+    (def entry (poster-reads thread))
+    (cond
+      (= entry :read) false
+      entry (do (array/push entry payload) true)
+      (thread-posts-known? host thread) (do (put poster-reads thread :read) false)
+      (do
+        (when (> (length poster-reads) 4096) (table/clear poster-reads))
+        (put poster-reads thread @[payload])
+        (go-quiet "channel-discord-posters"
+                  (fn []
+                    (try (read-thread-posters (host :executor) host thread bot :timeout-seconds 10)
+                      ([e] (tasks/log "discord: who posted in thread " thread " could not be read: " e)))
+                    (forever
+                      (def waiting (poster-reads thread))
+                      (when (or (not (indexed? waiting)) (empty? waiting))
+                        (put poster-reads thread :read)
+                        (break))
+                      (def next (waiting 0))
+                      (array/remove waiting 0)
+                      (try (route-after-posters adapter host bot next)
+                        ([e] (tasks/log "discord: a line held for thread " thread "'s posters could not route: " e))))))
+        true))))
+
 (defn- discord-route-dispatch
   "PAYLOAD routed to the room once voice has passed it by."
   [adapter host bot payload]
   (note-channel-dispatches payload)
   (note-self-dispatches payload bot)
+  (note-bot-presence host (discord-bot-presence payload bot))
   (when-let [restated (route-discord-thread-restatement payload :bot-user-id bot)]
     (when (claim-thread-restatement (restated :message-id) (unix-ms))
       ((host :enqueue) nil (fn [] (perform-thread-restatement host restated)))))
-  (if (route-thread-removal adapter payload)
-    :left
-    (if-let [candidate (or (mark-joined-thread host (route-discord-message payload :bot-user-id bot))
-                           (route-discord-message-update payload :bot-user-id bot
-                                                         :involves? (fn [text] (mention-involves? (host :policy) text)))
-                           (route-discord-interaction payload))]
-      (do (handle-candidate host candidate) candidate)
-      (if-let [press (route-discord-control payload)]
-        # The thread board's own buttons are the board's (board.janet).
-        (do (or (discord-board-pressed press) (control-pressed host press)) press)
-        (when-let [reaction (route-discord-reaction payload :bot-user-id bot)]
-          (reaction-noticed host reaction)
-          reaction)))))
+  (cond
+    (route-thread-removal adapter payload) :left
+    # A person's line in a thread this process saw no bot post in waits for
+    # one read of who posted there, which ranks its owner.
+    (hold-for-posters adapter host bot payload) :posters
+    (route-after-posters adapter host bot payload)))
 
 (defn discord-handle-dispatch
   "Every gateway dispatch PAYLOAD the intents deliver, on the lap:
@@ -482,16 +585,57 @@
 
 # ------------------------------------------------------------ the door
 
+(def- message-write-scanner (regex-compile "^/?channels/([0-9]+)/messages(?:/([0-9]+))?/?(?:\\?.*)?$"))
+
+(defn message-write-room
+  "The channel or thread a METHOD to PATH writes a message into -- a POST to
+  /channels/C/messages, a PATCH of /channels/C/messages/M -- or nil."
+  [method path]
+  (def groups (and (string? path) (regex-groups message-write-scanner path)))
+  (def method (string/ascii-upper (string method)))
+  (when (and groups
+             (if (= method "POST") (nil? (groups 1)) (and (= method "PATCH") (groups 1))))
+    (groups 0)))
+
+(defn peer-addressed-body
+  "BODY, a message the request writes into ROOM, its content with each @NAME
+  of ROOM's peers spelled as Discord's mention of it, outside code: what a
+  lane posts itself mid-turn names its peers the way its answer there does,
+  so @Alpha goes out as Alpha's mention, which links it and asks it. The
+  caller's own object is never changed; a body whose words name no peer goes
+  out as it came."
+  [host room body]
+  (defn spelled [text]
+    (def out (and (string? text) (peer-addressed-text host @{:thread-id room} text)))
+    (and out (not= out text) out))
+  (cond
+    (and (dictionary? body) (body :multipart))
+    (let [parts (seq [part :in (body :multipart)]
+                  (def payload (and (= "payload_json" (part 0)) (string? (part 1)) (try (json/decode (part 1)) ([_] nil))))
+                  (if (dictionary? payload)
+                    (let [out (peer-addressed-body host room payload)]
+                      (if (= out payload) part [(part 0) (json/encode out)]))
+                    part))]
+      (merge body @{:multipart parts}))
+    (dictionary? body)
+    (if-let [text (spelled (body "content"))] (merge body @{"content" text}) body)
+    body))
+
 (defn discord-request
   "The discord_request tool: one Discord REST v10 call as the bot, answered
   as {status, body[, error, state]}. A write that answers no body is read
   back (read-back-path, or the read the input names). The token stays on
-  the executor and never appears in the answer."
+  the executor and never appears in the answer. A post or an edit of a
+  message names its room's peers the way the lane's answer there does
+  (peer-addressed-body)."
   [input ctx]
   (unless discord-adapter (error "the discord channel is not running"))
   (def path (input "path"))
-  (def answer (call (get-in discord-adapter [:host :executor]) (or (input "method") "GET") path
-                    :body (input "body") :read (if (has-key? input "read") (input "read") (read-back-path path))
+  (def method (or (input "method") "GET"))
+  (def room (message-write-room method path))
+  (def body (if room (peer-addressed-body (discord-adapter :host) room (input "body")) (input "body")))
+  (def answer (call (get-in discord-adapter [:host :executor]) method path
+                    :body body :read (if (has-key? input "read") (input "read") (read-back-path path))
                     :timeout (input "timeout")))
   (json/encode @{"status" (answer :status) "body" (answer :body) "error" (answer :error) "state" (answer :state)}))
 

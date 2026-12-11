@@ -265,16 +265,51 @@
     (when (and (string? id) (not (empty? id))) (put self-role-ids id (or guild true))))
   (discord-self-role-ids))
 
+# Which bots a role reaches. A ping of a role that several bots hold names
+# them all, as a line that @mentions each would: the kit makes them the
+# thread's peers (discord-mentioned-bots). Discord's message names the role,
+# never its holders, so the connection keeps, per guild, the bots it has
+# seen and the roles each carries -- from the member list (read-guild-roster,
+# rest.janet, read again before a role ping routes), member updates, and the
+# member object on every message a bot posts.
+
+(def guild-bots
+  "Guild id -> @{bot user id [USERNAME ROLE-IDS]}: the bots the guild holds
+  and the roles each carries, as this connection last saw them."
+  @{})
+
+(defn note-guild-member
+  "Learn what USER -- a user object -- holds in GUILD: ROLES, the role ids of
+  its member object there. The bot's own are what addresses it there
+  (note-self-roles); a bot's are the roles a ping reaches it by. USER's id."
+  [guild user roles bot-user-id]
+  (def id (and (dictionary? user) (json-string user "id")))
+  (def roles (filter string? (or roles [])))
+  (when (and guild id)
+    (when (= id bot-user-id) (note-self-roles roles guild))
+    (when (or (= id bot-user-id) (= true (user "bot")))
+      (unless (guild-bots guild) (put guild-bots guild @{}))
+      (put (guild-bots guild) id [(or (json-string user "username") id) roles]))
+    id))
+
+(defn forget-role
+  "ROLE, deleted from GUILD, no longer addresses the bot or reaches any bot."
+  [guild role]
+  (when role
+    (put self-role-ids role nil)
+    (when-let [bots (and guild (guild-bots guild))]
+      (eachp [id [name held]] (table/clone bots)
+        (put bots id [name (filter |(not= role $) held)])))))
+
 (defn note-self-dispatches
-  "Keep the roles that address the bot in step with PAYLOAD: GUILD_CREATE's
-  members, a GUILD_MEMBER_UPDATE, the bot's own guild message, a role
-  deleted. Answers true for an event it read."
+  "Keep what addresses the bot, and which roles reach which bots, in step
+  with PAYLOAD: GUILD_CREATE's members, a GUILD_MEMBER_UPDATE, the author of
+  a guild MESSAGE_CREATE, a role deleted. Answers true for an event it read."
   [payload bot-user-id]
   (when (and bot-user-id (= op-dispatch (payload-op payload)) (dictionary? (payload "d")))
     (def data (payload "d"))
     (defn member [guild user roles]
-      (when (and guild (= bot-user-id (json-string user "id")))
-        (note-self-roles (filter string? roles) guild)))
+      (note-guild-member guild user roles bot-user-id))
     (case (payload "t")
       "GUILD_CREATE" (do (each m (json-array data "members")
                            (member (json-string data "id") (get m "user") (json-array m "roles")))
@@ -283,7 +318,7 @@
       "MESSAGE_CREATE" (when (dictionary? (data "member"))
                          (member (json-string data "guild_id") (data "author") (json-array data "member" "roles"))
                          true)
-      "GUILD_ROLE_DELETE" (do (put self-role-ids (json-string data "role_id") nil) true)
+      "GUILD_ROLE_DELETE" (do (forget-role (json-string data "guild_id") (json-string data "role_id")) true)
       nil)))
 
 # ------------------------------------------------------------ snowflakes
@@ -399,6 +434,83 @@
     (when-let [id (json-string user "id") name (json-string user "username")]
       (put discord-user-names id name))))
 
+(defn discord-role-mentions
+  "The role ids DATA's message pings, <@&id>, in the order it pings them."
+  [data]
+  (def text (or (json-string data "content") ""))
+  (def ids @[])
+  (var at 0)
+  (var hit nil)
+  (while (set hit (string/find "<@&" text at))
+    (def end (string/find ">" text hit))
+    (if (nil? end) (break))
+    (def id (string/slice text (+ hit 3) end))
+    (when (and (not (empty? id)) (all |(<= 48 $ 57) id) (not (index-of id ids))) (array/push ids id))
+    (set at (inc hit)))
+  ids)
+
+(defn discord-role-bots
+  "The bots other than BOT-USER-ID that hold a role DATA's message pings, in
+  its guild: @[[ID NAME] ...], oldest account first -- the order every bot
+  reading the same message agrees on."
+  [data bot-user-id]
+  (def guild (json-string data "guild_id"))
+  (def roles (and guild (discord-role-mentions data)))
+  (def bots (and roles (not (empty? roles)) (guild-bots guild)))
+  (if bots
+    (sort (seq [[id [name held]] :pairs bots
+                :when (and (not= id bot-user-id) (some |(index-of $ roles) held))]
+            [id name])
+          (fn [a b] (snowflake< (a 0) (b 0))))
+    @[]))
+
+(defn discord-mentioned-bots
+  "The bots DATA mentions other than BOT-USER-ID, as source.mentioned_bots
+  carries them -- [{id, name}] -- or nil when it names none: each bot it
+  @mentions, in the order mentioned, then each other bot holding a role it
+  pings (discord-role-bots)."
+  [data bot-user-id]
+  (def named (seq [user :in (json-array data "mentions")
+                   :let [id (and (dictionary? user) (json-string user "id"))]
+                   :when (and id (not= id bot-user-id) (= true (user "bot")))]
+               [id (or (json-string user "username") id)]))
+  (def bots [;named ;(filter (fn [[id]] (not (find |(= id ($ 0)) named))) (discord-role-bots data bot-user-id))])
+  (unless (empty? bots) (seq [[id name] :in bots] @{"id" id "name" name})))
+
+(defn discord-bot-presence
+  "What PAYLOAD shows of a bot at work that no route reads, or nil:
+  [:post USER NAME THREAD MESSAGE] for a message a bot -- this one too --
+  posted in a thread; [:seen USER KEY] for an eye another bot left, KEY the
+  thread or else the message it sits on, or a message another bot edited in
+  a thread."
+  # The routes drop all of these: a bot's reaction and a bot's edit are no
+  # line to answer. They are how an ask's owner shows the others it works,
+  # and who posted in a thread last is who owns its next unnamed line.
+  [payload bot-user-id]
+  (when (and (= op-dispatch (payload-op payload)) (dictionary? (payload "d")))
+    (def data (payload "d"))
+    (defn thread-of [channel]
+      (and channel (or (json-string data "parent_id") (thread-channel-parent channel)) channel))
+    (case (payload "t")
+      "MESSAGE_CREATE"
+      (let [user (json-string data "author" "id")
+            thread (thread-of (json-string data "channel_id"))
+            message (json-string data "id")]
+        (when (and user thread message (or (= user bot-user-id) (= true (get-in data ["author" "bot"]))))
+          [:post user (json-string data "author" "username") thread message]))
+      "MESSAGE_UPDATE"
+      (let [user (json-string data "author" "id")
+            thread (thread-of (json-string data "channel_id"))]
+        (when (and user thread (not= user bot-user-id) (= true (get-in data ["author" "bot"])))
+          [:seen user thread]))
+      "MESSAGE_REACTION_ADD"
+      (let [user (json-string data "user_id")
+            channel (json-string data "channel_id")
+            message (json-string data "message_id")]
+        (when (and user channel message (not= user bot-user-id) (= true (get-in data ["member" "user" "bot"])))
+          [:seen user (or (thread-of channel) message)]))
+      nil)))
+
 (defn discord-message-candidate
   "DATA, the d of a MESSAGE_CREATE or MESSAGE_UPDATE, as the candidate the
   kit admits: the words, the attachments, the reply gesture, and where it
@@ -450,6 +562,9 @@
                      "reply_to_message_id" (and (not forwarded) (json-string data "message_reference" "message_id"))
                      "addressed" (truthy? (and bot-user-id (= bot-user-id (json-string data "referenced_message" "author" "id"))))
                      "is_bot" (= true (get-in data ["author" "bot"]))
+                     # The other bots the message names beside this one: a
+                     # person's ask makes them the thread's peers.
+                     "mentioned_bots" (discord-mentioned-bots data bot-user-id)
                      "role_ids" (let [r (get-in data ["member" "roles"])] (when (indexed? r) r))}})
       (when embeds (put candidate "embed_text" embeds))
       candidate)))

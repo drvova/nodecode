@@ -628,11 +628,55 @@
   [body]
   (when (and (indexed? body) (not (string? body))) body))
 
+(def roster-page "The most members one read of a guild's member list answers: Discord's cap." 1000)
+
+(def roster-pages
+  "The most pages one roster read takes. A guild past them is read in part,
+  and a bot it did not reach is known by what it posts."
+  5)
+
+(defn read-guild-roster
+  "Read which roles GUILD's bots hold off Discord -- the bot's own among
+  them -- and note them (note-guild-member). The member list needs the
+  Server Members intent the developer portal grants; without it only the
+  bot's own member object is read, and the other bots stay as their
+  messages showed them. :roster when the list was read, :self when only the
+  bot's own member was, :failed when neither could be. Blocks: a fiber of
+  its own, never the gateway's."
+  [executor guild bot-user-id &named timeout-seconds]
+  (def seen @[])
+  (var after "0")
+  (var whole false)
+  (var pages 0)
+  (while (< pages roster-pages)
+    (++ pages)
+    (def page (execute-plan executor (rest-plan "GET" (string "/guilds/" guild "/members?limit=" roster-page "&after=" after)
+                                                "read_roster" false (or timeout-seconds 30))))
+    (def members (and (page :ok) (probe-array (page :body))))
+    (when (or (nil? members) (empty? members)) (break))
+    (each m members
+      (when-let [id (and (dictionary? m) (note-guild-member guild (m "user") (json-array m "roles") bot-user-id))]
+        (array/push seen id)
+        (set after id)))
+    (when (< (length members) roster-page) (set whole true) (break)))
+  (cond
+    whole
+    # The whole list was read: a bot it no longer names left the guild.
+    (do (when-let [bots (guild-bots guild)]
+          (eachp [id _] (table/clone bots) (unless (index-of id seen) (put bots id nil))))
+      :roster)
+    (not (empty? seen)) :roster
+    (let [member (execute-plan executor (rest-plan "GET" (string "/guilds/" guild "/members/" bot-user-id)
+                                                   "hydrate_self_roles" false (or timeout-seconds 30)))]
+      (if (member :ok)
+        (do (note-self-roles (filter string? (json-array (member :body) "roles")) guild) :self)
+        :failed))))
+
 (defn hydrate-self-roles
-  "Ask Discord which roles the bot holds in every guild it is in -- its own
-  member object there -- and note them as what addresses it. Answers the
-  role ids, or :failed when the guild list could not be read. Blocks: the
-  start's fiber, never the gateway's."
+  "Ask Discord which roles the bot holds in every guild it is in, and which
+  roles its other bots hold (read-guild-roster), and note them. Answers the
+  bot's own role ids, or :failed when the guild list could not be read.
+  Blocks: the start's fiber, never the gateway's."
   [executor bot-user-id &named timeout-seconds]
   (def guilds (execute-plan executor (rest-plan "GET" "/users/@me/guilds" "hydrate_guilds" false timeout-seconds)))
   (if (not (guilds :ok))
@@ -642,10 +686,28 @@
     (do
       (each g (or (probe-array (guilds :body)) [])
         (when-let [gid (json-string g "id")]
-          (def member (execute-plan executor (rest-plan "GET" (string "/guilds/" gid "/members/" bot-user-id)
-                                                        "hydrate_self_roles" false timeout-seconds)))
-          (when (member :ok) (note-self-roles (filter string? (json-array (member :body) "roles")) gid))))
+          (read-guild-roster executor gid bot-user-id :timeout-seconds timeout-seconds)))
       (discord-self-role-ids))))
+
+(def thread-posts-read "How many of a thread's latest messages one read of who posted there takes." 50)
+
+(defn read-thread-posters
+  "Read who posted in THREAD off its latest thread-posts-read messages, and
+  note each bot's post there, this bot's own too (note-thread-post). How
+  many bot posts it noted, or nil when the read failed. Blocks: a fiber of
+  its own, never the gateway's."
+  [executor host thread bot-user-id &named timeout-seconds]
+  (def page (execute-plan executor (rest-plan "GET" (string "/channels/" thread "/messages?limit=" thread-posts-read)
+                                              "read_thread_posters" false (or timeout-seconds 10))))
+  (when (page :ok)
+    (var n 0)
+    (each m (or (probe-array (page :body)) [])
+      (def user (and (dictionary? m) (json-string m "author" "id")))
+      (def id (and user (json-string m "id")))
+      (when (and id (or (= user bot-user-id) (= true (get-in m ["author" "bot"]))))
+        (note-thread-post host thread user (json-string m "author" "username") id)
+        (++ n)))
+    n))
 
 # ------------------------------------------------------------ what a write names
 

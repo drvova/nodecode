@@ -249,6 +249,84 @@
   (ev/sleep 0.4)
   (check (= before (length (provider :requests))) "no turn once removed"))
 
+(deftest "two bots a person names together share the thread; their talk ends in one final answer"
+  (array/push (provider :script) {:text "I would start with the parser. @beta, can you take the tests?"})
+  (def ask (say (merge (message "<@900> <@901> fix the build" :channel "100" :guild "G1")
+                       @{"mentions" @[@{"id" "900" "username" "nodebot" "bot" true}
+                                      @{"id" "901" "username" "beta" "bot" true}]})))
+  (def thread (string "T" (ask "id")))
+  (check (wait-until |(post-saying "start with the parser") 10) "answered in the thread")
+  (def first-answer (post-saying "start with the parser"))
+  (check (string/find "<@901>, can you take the tests?" (get-in first-answer [:json "content"]))
+         "a peer's @name goes out as its mention")
+  (check (index-of "901" (get-in first-answer [:json "allowed_mentions" "users"])) "and reaches it")
+  (def lane-body (json/encode ((last (provider :requests)) :json)))
+  (check (string/find "This thread is a team's board: the person named 2 bots together. You are s1; @beta is s2" lane-body)
+         "the lane is told the board it works on")
+  (dispatch (sock) "THREAD_CREATE" @{"id" thread "parent_id" "100" "owner_id" "900" "guild_id" "G1" "type" 11})
+  # The peer answers back, naming this bot: a wake, framed so.
+  (array/push (provider :script) {:text "FINAL ANSWER\nThe parser is fixed and the tests pass."})
+  (def wake (say (merge (message "<@900> tests pass on my side, parser fix looks right" :channel thread :guild "G1" :user "901")
+                        @{"author" @{"id" "901" "username" "beta" "bot" true}})))
+  (check (wait-until |(post-saying "The parser is fixed") 10) "the woken turn answered")
+  (def body (json/encode ((last (provider :requests)) :json)))
+  (check (string/find "Your peer s2, beta wakes you with the line below" body) "the wake is framed as one")
+  (def final (post-saying "The parser is fixed"))
+  (check (= "<@42> **Final answer**\nThe parser is fixed and the tests pass." (get-in final [:json "content"]))
+         "the talk's final answer posts under its heading, to the person who asked")
+  (check (nil? (get-in final [:json "message_reference"])) "a reply to no peer: it wakes no one")
+  # After it, the peer's line is the thread's context, not a wake.
+  (def before (length (provider :requests)))
+  (say (merge (message "<@900> thanks!" :channel thread :guild "G1" :user "901")
+              @{"author" @{"id" "901" "username" "beta" "bot" true}}))
+  (ev/sleep 0.5)
+  (check (= before (length (provider :requests))) "the closed talk wakes no one"))
+
+(deftest "Discord: the bots a message names, a role's holders, a bot at work, a write that names a peer"
+  (put (d 'guild-bots) "G7" @{"801" @["alpha" @["R5"]] "802" @["beta" @["R6"]] "900" @["nodebot" @["R5"]]})
+  (def data @{"guild_id" "G7" "content" "<@&R5> and <@803> look"
+              "mentions" @[@{"id" "803" "username" "gamma" "bot" true} @{"id" "42" "username" "ada"}]})
+  (put data "content" "<@&555> and <@803> look")
+  (put-in (d 'guild-bots) ["G7" "801" 1] @["555"])
+  (check (deep= @[@{"id" "803" "name" "gamma"} @{"id" "801" "name" "alpha"}] ((d 'discord-mentioned-bots) data "900"))
+         "each bot it names, then each other bot a role it pings reaches; never a person, never itself")
+  (check (nil? ((d 'discord-mentioned-bots) @{"content" "hi"} "900")))
+  ((d 'note-self-dispatches) @{"op" 0 "t" "GUILD_MEMBER_UPDATE"
+                               "d" @{"guild_id" "G7" "user" @{"id" "804" "username" "delta" "bot" true} "roles" @["555"]}} "900")
+  (check (= "delta" (get-in (d 'guild-bots) ["G7" "804" 0])) "a member update teaches which roles a bot holds")
+  ((d 'note-self-dispatches) @{"op" 0 "t" "GUILD_ROLE_DELETE" "d" @{"guild_id" "G7" "role_id" "555"}} "900")
+  (check (empty? (get-in (d 'guild-bots) ["G7" "804" 1])) "a deleted role reaches no one")
+  ((d 'note-thread-channel) @{"id" "T77" "parent_id" "100"})
+  (check (deep= [:post "801" "alpha" "T77" "5"]
+                ((d 'discord-bot-presence) @{"op" 0 "t" "MESSAGE_CREATE"
+                                             "d" @{"id" "5" "channel_id" "T77" "author" @{"id" "801" "username" "alpha" "bot" true}}} "900"))
+         "a bot's post in a thread")
+  (check (deep= [:seen "801" "T77"]
+                ((d 'discord-bot-presence) @{"op" 0 "t" "MESSAGE_REACTION_ADD"
+                                             "d" @{"user_id" "801" "channel_id" "T77" "message_id" "6" "member" @{"user" @{"bot" true}}}} "900"))
+         "another bot's eye")
+  (check (nil? ((d 'discord-bot-presence) @{"op" 0 "t" "MESSAGE_CREATE"
+                                            "d" @{"id" "7" "channel_id" "T77" "author" @{"id" "42" "username" "ada"}}} "900"))
+         "a person's line is no presence")
+  (def ping @{"op" 0 "t" "MESSAGE_CREATE" "d" @{"guild_id" "G8" "content" "<@&555> all" "author" @{"id" "42"}}})
+  (check (= "G8" ((d 'roster-read-due) ping "900")) "a role's ping reads the roster first")
+  (check (nil? ((d 'roster-read-due) ping "900")) "once in a while")
+  (def rec ((k 'make-recording-executor)
+             :responses @[[200 @[@{"user" @{"id" "805" "username" "eps" "bot" true} "roles" @["R9"]}
+                                 @{"user" @{"id" "42" "username" "ada"} "roles" @[]}]]]))
+  (check (= :roster ((d 'read-guild-roster) rec "G9" "900")))
+  (check (= "/guilds/G9/members?limit=1000&after=0" (get-in rec [:plans 0 :path])))
+  (check (deep= ["eps" @["R9"]] (get-in (d 'guild-bots) ["G9" "805"])) "the bots and their roles, never a person")
+  (check (= "7700" ((d 'message-write-room) "POST" "/channels/7700/messages")))
+  (check (= "7700" ((d 'message-write-room) "PATCH" "/channels/7700/messages/9")))
+  (check (nil? ((d 'message-write-room) "GET" "/channels/7700/messages")))
+  (def host @{:platform @{:id "discord" :mention (fn [id] (string "<@" id ">"))}})
+  ((k 'note-thread-peers) host "T77" [["801" "alpha"]])
+  (check (= "ask <@801>" (get ((d 'peer-addressed-body) host "T77" @{"content" "ask @alpha"}) "content"))
+         "a lane's own post names its peer")
+  (def parts ((d 'peer-addressed-body) host "T77" @{:multipart @[["payload_json" (json/encode @{"content" "hi @alpha"})]]}))
+  (check (= "hi <@801>" ((json/decode (get-in parts [:multipart 0 1])) "content")) "inside an upload too"))
+
 (deftest "a thread the room never heard is read back when the bot is named there"
   # A person opened a thread off the bot's own post, said what they wanted,
   # and only then named the bot.
