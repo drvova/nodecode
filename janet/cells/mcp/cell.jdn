@@ -3,4 +3,4 @@
  :kind :peripheral
  :description "Tools from MCP servers you list in the config, as Janet functions called through eval."
  :nodecode ">=0.9.0"
- :entry "cell.janet"}
+ :entry ["oauth.janet" "cell.janet"]}

@@ -91,7 +91,8 @@
                   ["sys" (require "./sys")] ["checkpoint" (require "./checkpoint")]
                   ["context" (require "./context")] ["evolve" (require "./evolve")]
                   ["textrules" (require "./textrules")] ["questions" (require "./questions")]
-                  ["regex" (require "./regex")]]
+                  ["regex" (require "./regex")] ["usage" (require "./usage")]
+                  ["catalog" (require "./catalog")]]
   (provide prefix m))
 
 (defn kit

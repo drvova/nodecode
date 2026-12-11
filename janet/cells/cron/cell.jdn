@@ -3,4 +3,4 @@
  :kind :peripheral
  :description "Prompts that run on a schedule -- intervals, wall-clock times, cron expressions, one-time runs -- each job a session of its own."
  :nodecode ">=0.9.0"
- :entry "cell.janet"}
+ :entry ["cell.janet" "wake.janet"]}

@@ -1,0 +1,115 @@
+# test-api-control.janet -- the control routes the web page reads that this
+# port now serves: config.jsonc whole with its secrets kept back, the keys,
+# health and doctor, and the generations.
+#
+# SPDX-License-Identifier: MIT
+#
+# Claims follow upstream's gateway settings.lisp (the raw editor),
+# control.lisp (the keys), health.lisp and gateway.lisp (generations).
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/store)
+(import /nodecode/organism)
+(import /nodecode/config)
+(import /nodecode/paths)
+(import /nodecode/cells)
+(import /nodecode/boot)
+(import /nodecode/generations)
+(import /nodecode/api)
+
+(def home (scratch-home "api-control"))
+(def config-text
+  ``{
+  // the operator's comment stays
+  "general": {"default_model": {"provider": "acme", "model": "m1"}},
+  "providers": {
+    "acme": {"sdk": "openai-completions", "base_url": "https://api.example.invalid/v1", "api_key": "sk-acme-0123456789abcdef"},
+    "stale": {"sdk": "openai-completions", "base_url": "https://stale.example.invalid/v1"}
+  },
+  "mcp": {"servers": {"docs": {"url": "https://mcp.example.invalid", "headers": {"x-token": "tok-secret-value-1"}}}}
+}
+``)
+(spit (paths/config-path) config-text)
+(config/invalidate)
+(boot/start (util/path-join home "history.jsonl"))
+
+(defn caught [f] (try (do (f) nil) ([e] (string e))))
+
+(deftest "config/raw: the document with its secrets read as [set], and a stamp"
+  (def r (cells/api "GET" "/api/gateway/config/raw"))
+  (check (= (paths/config-path) (r "file")))
+  (check (= (util/sha256-hex config-text) (r "stamp")))
+  (def text (r "text"))
+  (check (string/find "// the operator's comment stays" text) "comments stay")
+  (check (not (string/find "sk-acme-0123456789abcdef" text)) "a key never leaves")
+  (check (not (string/find "tok-secret-value-1" text)) "nor a header named as a token")
+  (check (= 2 (length (string/find-all `"[set]"` text))))
+  (check (string/find "https://mcp.example.invalid" text) "the rest is the operator's"))
+
+(deftest "config/raw: a save keeps the secrets, refuses a stale stamp and a bad document"
+  (def r (cells/api "GET" "/api/gateway/config/raw"))
+  (def edited (string/replace `"m1"` `"m2"` (r "text")))
+  (def saved (cells/api "POST" "/api/gateway/config/raw" {"text" edited "stamp" (r "stamp")}))
+  (check (string/find "2 secrets kept from the file" (saved "said")))
+  (def on-disk (slurp (paths/config-path)))
+  (check (string/find "sk-acme-0123456789abcdef" on-disk) "the key is put back")
+  (check (string/find `"m2"` on-disk) "the edit is written")
+  (check (string/find "// the operator's comment stays" on-disk))
+  (check (= "m2" (config/get-in ["general" "default_model" "model"])) "the config reads it at once")
+  (check (string/find "changed since it was read" (caught |(cells/api "POST" "/api/gateway/config/raw" {"text" edited "stamp" (r "stamp")}))))
+  (def now (cells/api "GET" "/api/gateway/config/raw"))
+  (check (string/find "would not read" (caught |(cells/api "POST" "/api/gateway/config/raw" {"text" "{ nope" "stamp" (now "stamp")}))))
+  (check (string/find "holds no secret there"
+                      (caught |(cells/api "POST" "/api/gateway/config/raw"
+                                          {"text" (string/replace `"general"` `"api_key": "[set]", "general"` (now "text")) "stamp" (now "stamp")})))
+         "a sentinel where the file holds no secret is refused"))
+
+(deftest "keys: where each key comes from, saved, refused, taken out"
+  (def r (cells/api "GET" "/api/gateway/keys"))
+  (def acme (find |(= "acme" ($ "id")) (r "providers")))
+  (check (= "config" (acme "source")))
+  (check (= "cdef" (acme "tail")) "the last four, never the rest")
+  (check (not (string/find "0123456789" (json/encode r))))
+  (check (= "none" ((find |(= "stale" ($ "id")) (r "providers")) "source")))
+  (set api/key-check (fn [id key] (if (= key "bad-key-0000000000") [:refused (string id " refused the key (HTTP 401)")] [:works nil])))
+  (check (string/find "nothing was saved" (caught |(cells/api "POST" "/api/gateway/keys" {"provider" "stale" "key" "bad-key-0000000000"}))))
+  (def saved (cells/api "POST" "/api/gateway/keys" {"provider" "stale" "key" "good-key-11112222"}))
+  (def stale (find |(= "stale" ($ "id")) (saved "providers")))
+  (check (= "api_key" (stale "source")) "saved to auth.json")
+  (check (= "2222" (stale "tail")))
+  (check (= "good-key-11112222" (get-in (config/auth) ["api_keys" "stale" "key"])))
+  (check (deep= @{"verdict" "works"} (cells/api "POST" "/api/gateway/keys" {"provider" "stale" "key" "x" "check" true})) "check saves nothing")
+  (def gone (cells/api "POST" "/api/gateway/keys" {"provider" "stale" "key" :null}))
+  (check (= "none" ((find |(= "stale" ($ "id")) (gone "providers")) "source")) "null takes it out")
+  (def forgot (cells/api "POST" "/api/gateway/keys" {"provider" "stale" "forget" true}))
+  (check (nil? (find |(= "stale" ($ "id")) (forgot "providers"))) "forget takes the entry out of config.jsonc")
+  (check (string/find "not an entry" (caught |(cells/api "POST" "/api/gateway/keys" {"provider" "stale" "forget" true})))))
+
+(deftest "health and doctor: facts with tones and remedies"
+  (def facts (cells/api "GET" "/api/gateway/health"))
+  (def by (tabseq [f :in facts] (f "key") f))
+  (check (string/find "acme/" ((by "model") "detail")))
+  (check (= "ok" ((by "cells") "tone")))
+  (check (= "provider key" ((by "credential") "label")))
+  (def d (cells/api "POST" "/api/gateway/doctor"))
+  (def dk (tabseq [f :in (d "facts")] (f "key") f))
+  (check (string/find "facts read back" ((dk "store") "detail")))
+  (check (string/find "nodecode" ((dk "build") "detail")))
+  (check (dk "config"))
+  (check (number? (d "seconds")))
+  (check (string/find "is a POST" (caught |(cells/api "GET" "/api/gateway/doctor")))))
+
+(deftest "generations: listed newest first, and a rollback"
+  (generations/seal! "test one")
+  (def r (cells/api "GET" "/api/gateway/generations"))
+  (check (indexed? (r "changes")))
+  (check (= (r "version") organism/version))
+  (when-let [g (first (r "changes"))]
+    (check (= ((last (generations/all)) "n") (g "n")) "newest first")
+    (check (= (g "n") (r "now")) "the folders stand at it"))
+  (check (string/find "number" (caught |(cells/api "POST" "/api/gateway/generations/rollback" {"number" "x"}))))
+  (check (string/find "no generation 999" (caught |(cells/api "POST" "/api/gateway/generations/rollback" {"number" 999})))))
+
+(finish)

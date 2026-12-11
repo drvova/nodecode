@@ -1,0 +1,6 @@
+{:name "context"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "A standing skill: edit your context at useful checkpoints with (context :drop :keep :note), named by the [seq N] every tool result ends with."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

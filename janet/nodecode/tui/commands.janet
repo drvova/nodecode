@@ -17,9 +17,8 @@
 # (m/slash-fallback), its words shown in the composer status or, when tall,
 # in the Answer picker.
 #
-# Narrowed, said here: /sessions lists this organism's sessions flat
-# (newest first) where upstream folds forks under their parents and tabs
-# this folder against all; /usage and /account show the organism's text
+# Narrowed, said here: /sessions folds forks under their sessions, as
+# upstream does, but has no tab of this folder against all; /usage and /account show the organism's text
 # reports in a tabbed list instead of upstream's slabs; /status composes
 # what the Janet organism reports (version, cells, tasks, the target,
 # today's usage) without upstream's attention ranking.
@@ -49,6 +48,7 @@
 (import ./channel-setup)
 (import ./account-login)
 (import ./cells-sheet)
+(import ./cell-panels)
 (import ./settings-sheet)
 
 (def seg lay/seg)
@@ -177,28 +177,93 @@
   (dialog/set-dialog model d)
   nil)
 
+(defn- local-day [ms]
+  (def d (os/date (math/floor (/ ms 1000)) true))
+  [(d :year) (d :month) (d :month-day)])
+
+(def- month-names ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
+(def- day-names ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"])
+
+(defn session-day-heading
+  "The heading over a day's sessions: Today, Yesterday, else Mon 13 Oct."
+  [ms now-ms]
+  (def day (local-day ms))
+  (cond (deep= day (local-day now-ms)) "Today"
+        (deep= day (local-day (- now-ms 86400000))) "Yesterday"
+        (let [d (os/date (math/floor (/ ms 1000)) true)]
+          (string (day-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month))))))
+
+(defn session-tree-rows
+  "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
+  (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
+  session's forks drawn only while its id is in OPEN, under a heading for
+  each day the top-level sessions moved on; HERE badged current."
+  [entries open here &opt now-ms]
+  (def now-ms (or now-ms (* 1000 (os/time))))
+  (def kids @{})
+  (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
+  (def out @[])
+  (var hide-below nil)
+  (var day nil)
+  (each e entries
+    (def depth (or (e "depth") 0))
+    (when (and hide-below (<= depth hide-below)) (set hide-below nil))
+    (unless hide-below
+      (def id (e "id"))
+      (def n (kids id))
+      (when (zero? depth)
+        (when-let [ms (try (format/iso-8601-ms (e "updated_at")) ([_] nil))]
+          (def heading (session-day-heading ms now-ms))
+          (unless (= heading day)
+            (set day heading)
+            (array/push out (row :label heading :heading true)))))
+      (def title (let [t (e "title")] (if (and (string? t) (pos? (length t))) t
+                                        (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p "(untitled)")))))
+      (array/push out (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
+                           :value id :title (e "title") :depth depth :forks n
+                           :detail (string (dialog/home-abbreviated (or (e "working_directory") "")) "  "
+                                           (session-age (e "updated_at"))
+                                           (if n (string "  " n (if (= n 1) " fork" " forks")) ""))
+                           :badge (when (= here id) ["current" :success])))
+      (when (and n (not (open id))) (set hide-below depth))))
+  out)
+
 (defn open-sessions-dialog
-  "Every session, newest first: Enter switches to one, F2 renames it."
+  "Every session in its fork tree, newest first: Enter switches to one,
+  Right opens a session's forks and Left folds them, F2 renames it."
   [model]
+  (def open @{})
+  (var entries @[])
   (def d (dialog/open-picker-dialog model "Sessions" @[] (fn [model sid] (switch-to model sid) nil)
                                     :kind :sessions :searchable true :search-placeholder "Type to search sessions…"
-                                    :empty-label "Reading sessions…" :footer-hints [["enter" "open"] ["f2" "rename"] ["esc" "close"]]))
+                                    :empty-label "Reading sessions…"
+                                    :footer-hints [["enter" "open"] ["→" "forks"] ["f2" "rename"] ["esc" "close"]]))
+  (defn lay-out [model keep]
+    (put d :rows (session-tree-rows entries open (session-id model)))
+    (dialog/forget-visible-memo d)
+    (if keep (dialog/picker-reseat-selection d keep) (dialog/picker-seat-top d)))
   (put d :on-rename (fn [model dialog]
                       (when-let [r (dialog/picker-highlighted-row dialog)]
                         (rename-session model (r :value) (r :title) open-sessions-dialog))))
-  (lane-call model {"type" "list_sessions"}
-             (fn [model r]
-               (when (= d (dialog/current model))
-                 (def sessions (get-in r ["response" "sessions"] []))
-                 (def here (session-id model))
-                 (put d :rows (seq [s :in sessions]
-                                (def title (let [t (s "title")] (if (and t (pos? (length t))) t "(untitled)")))
-                                (row :label title :value (s "session_id") :title (s "title")
-                                     :detail (string (dialog/home-abbreviated (or (s "cwd") "")) "  " (session-age (s "created_at")))
-                                     :badge (when (= here (s "session_id")) ["current" :success]))))
-                 (put d :empty-label "No sessions yet")
-                 (dialog/forget-visible-memo d)
-                 (dialog/picker-seat-top d))))
+  (put d :on-arrow (fn [model dialog code]
+                     (when-let [r (dialog/picker-highlighted-row dialog)]
+                       (def id (r :value))
+                       (cond
+                         (and (= code :right) (r :forks) (not (open id))) (do (put open id true) (lay-out model id))
+                         (and (= code :left) (open id)) (do (put open id nil) (lay-out model id))
+                         (and (= code :left) (pos? (or (r :depth) 0)))
+                         # Left on a fork folds the session it came off.
+                         (let [parent (get (find |(= id ($ "id")) entries) "parent_id")]
+                           (when (string? parent) (put open parent nil) (lay-out model parent)))))
+                     true))
+  (api-call model "GET" "/api/gateway/sessions?limit=300" nil
+            (fn [model v]
+              (when (= d (dialog/current model))
+                (if (and (dictionary? v) (v :error))
+                  (put d :empty-label (v :error))
+                  (do (set entries (if (indexed? v) v @[]))
+                    (put d :empty-label "No sessions yet")
+                    (lay-out model nil))))))
   nil)
 
 # ---------------------------------------------------------------- /tree
@@ -491,6 +556,10 @@
     (let [e (slash/find-builtin name)] (and e (handlers (e :name))))
     ((handlers ((slash/find-builtin name) :name)) model args)
     (slash/find-builtin name) (fallback model line)
+    # A cell command typed alone whose cell the TUI draws a panel for.
+    (and (empty? args) (slash/find-gateway-command name)
+         (cell-panels/panels ((slash/find-gateway-command name) :name)))
+    (do ((cell-panels/panels ((slash/find-gateway-command name) :name)) model) [model nil])
     (slash/find-gateway-command name) (do (run-gateway-command model ((slash/find-gateway-command name) :name) args) [model nil])
     (fallback model line)))
 
@@ -591,6 +660,7 @@
   (set account-login/admin-call admin-call)
   (set cells-sheet/api-call api-call)
   (set cells-sheet/admin-call admin-call)
+  (set cell-panels/api-call api-call)
   (set slash/fallback-names line-shell-commands)
   (set frame/slash-dispatch execute-slash-command)
   handlers)

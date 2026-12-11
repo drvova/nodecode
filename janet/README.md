@@ -112,7 +112,7 @@ nodecode add ./my-cell      # or a git URL, or a bundled name: guard, cron, mcp,
                             # channel-slack, channel-discord, board, goal,
                             # qa, team,
                             # experience, prs, template, websearch,
-                            # cyber-security, chrome
+                            # cyber-security, chrome, context
 nodecode cells
 nodecode remove my-cell
 ```

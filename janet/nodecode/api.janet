@@ -46,6 +46,11 @@
 (import ./registry)
 (import ./rows)
 (import ./image/media)
+(import ./http)
+(import ./secrets)
+(import ./account)
+(import ./generations)
+(import ./boot)
 
 (def- route gateway/route)
 (def- response gateway/response)
@@ -1030,3 +1035,340 @@
                  (+= n (length (plan "sessions")))
                  (+= turns (plan "turns"))))))
          @{"dry_run" dry-run "sessions" gone "count" n "turns" turns "titles" titles "kept" kept}))
+
+# ------------------------------------------------------- config.jsonc whole
+# Upstream settings.lisp's raw editor: the document as it stands, each
+# secret read as the redaction sentinel, and the stamp a save brings back.
+# A save puts each secret still reading the sentinel back from the file
+# (the same path), so a secret never leaves the gateway and a comment never
+# leaves the file.
+
+(def redacted-secret "What a secret reads as in the raw editor." "[set]")
+
+(defn jsonc-string-leaves
+  "Each string value of the JSONC document TEXT, not a member's name, as
+  [PATH START END]: PATH the member names and element indexes from the root,
+  START and END its literal's span, quotes included."
+  [text]
+  (def out @[])
+  (def stack @[])
+  (var i 0)
+  (def n (length text))
+  (defn path [] (seq [f :in stack] (if (= :object (f :kind)) (f :key) (f :index))))
+  (while (< i n)
+    (def c (text i))
+    (cond
+      (and (= c 47) (= 47 (get text (inc i))))
+      (set i (or (string/find "\n" text i) n))
+      (and (= c 47) (= 42 (get text (inc i))))
+      (set i (+ 2 (or (string/find "*/" text (+ i 2)) (- n 2))))
+      (= c 34)
+      (let [start i]
+        (++ i)
+        (while (and (< i n) (not= 34 (text i))) (when (= 92 (text i)) (++ i)) (++ i))
+        (++ i)
+        (def top (last stack))
+        (if (and top (= :object (top :kind)) (top :expect-key))
+          (do (put top :key (try (json/decode (string/slice text start i)) ([_] nil)))
+            (put top :expect-key false))
+          (array/push out [(path) start i])))
+      (do
+        (case c
+          123 (array/push stack @{:kind :object :expect-key true})
+          91 (array/push stack @{:kind :array :index 0})
+          125 (array/pop stack)
+          93 (array/pop stack)
+          44 (when-let [top (last stack)]
+               (if (= :object (top :kind)) (put top :expect-key true) (put top :index (inc (top :index)))))
+          nil)
+        (++ i))))
+  out)
+
+(defn secret-spans
+  "Each non-empty string of TEXT that holds a secret -- its own name is a
+  secret's, or for a list's element the list's -- as [PATH START END]."
+  [text]
+  (filter (fn [[p start end]]
+            (def name (last (filter string? p)))
+            (and name (config/secret-name? name) (> (- end start) 2)))
+          (jsonc-string-leaves text)))
+
+(defn- splice-spans [text spans]
+  (def out @"")
+  (var cursor 0)
+  (each [start end new] spans
+    (buffer/push out (string/slice text cursor start) new)
+    (set cursor end))
+  (buffer/push out (string/slice text cursor))
+  (string out))
+
+(defn config-text-json
+  "The raw editor's read of TEXT: each secret as the sentinel, the stamp."
+  [text &opt said]
+  (def out @{"file" (paths/config-path)
+             "text" (splice-spans text (seq [[_ s e] :in (secret-spans text)] [s e (json/encode redacted-secret)]))
+             "stamp" (util/sha256-hex text)})
+  (when said (put out "said" said))
+  out)
+
+(defn restore-secrets
+  "TEXT, an edit of OLD, with each secret still reading the sentinel given
+  OLD's own value at the same path back: [TEXT COUNT]. A sentinel where OLD
+  holds no secret is refused."
+  [text old]
+  (def kept (secret-spans old))
+  (def sentinel (json/encode redacted-secret))
+  (def spans
+    (seq [[p s e] :in (secret-spans text) :when (= sentinel (string/slice text s e))]
+      (def was (or (find |(deep= p ($ 0)) kept)
+                   (refuse 400 "invalid_config"
+                           (string (string/join (map string p) ".") " reads " sentinel
+                                   ", and config.jsonc holds no secret there to keep: write the secret itself, or take the member out"))))
+      [s e (string/slice old (was 1) (was 2))]))
+  [(splice-spans text spans) (length spans)])
+
+(defn save-config-text
+  "Write TEXT as config.jsonc once the file still reads as it did at STAMP,
+  its secrets put back and the document read; the editor's read of it."
+  [text stamp]
+  (def file (paths/config-path))
+  (def old (or (util/slurp-or file) ""))
+  (unless (= stamp (util/sha256-hex old))
+    (refuse 409 "changed" "config.jsonc changed since it was read: reload it and edit again"))
+  (def [ok v] (try [true (json/decode-jsonc text)] ([e] [false e])))
+  (unless ok (refuse 400 "invalid_config" (string "config.jsonc would not read: " v)))
+  (unless (dictionary? v) (refuse 400 "invalid_config" "config.jsonc would not read: its root must be an object"))
+  (def [restored secrets] (restore-secrets text old))
+  (util/write-atomic file restored)
+  (config/invalidate)
+  (config-text-json restored (string "config.jsonc saved"
+                                     (if (pos? secrets) (string ", " secrets " secret" (if (= 1 secrets) "" "s") " kept from the file") ""))))
+
+(route "/api/gateway/config/raw"
+       (fn [req]
+         (case (method req)
+           "GET" (config-text-json (or (util/slurp-or (paths/config-path)) ""))
+           "POST" (let [body (request-json req)
+                        text (body "text")]
+                    (unless (string? text) (refuse 400 "invalid_request" "text must be a string"))
+                    (save-config-text text (body "stamp")))
+           (error-response 405 "method_not_allowed" "config/raw is a GET or a POST"))))
+
+# ------------------------------------------------------------------ the keys
+# Upstream control.lisp's keys: every provider this home names, where its
+# key comes from and its last four; a key saved to auth.json once the
+# provider has not refused it, taken out, or checked only.  A key never
+# leaves the gateway.
+
+(defn key-tail
+  "KEY's last four characters when KEY is long enough that they say nothing
+  of the rest, else nil."
+  [key]
+  (when (and (string? key) (>= (length key) 16) (not (string/has-prefix? "!" key)))
+    (string/slice key -5)))
+
+(defn- env-key [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
+
+(defn key-source
+  "[SOURCE KEY]: where provider ID's key comes from, in the order a turn
+  resolves it -- env, config, secret_file, api_key (auth.json), env -- or
+  [\"none\" nil]."
+  [id]
+  (def spec (or (get (provider/providers) id) {}))
+  (def auth (try (config/auth) ([_] {})))
+  (def d (try (provider/dialect-of id spec) ([_] nil)))
+  (cond
+    (env-key "NODECODE_API_KEY") ["env" (env-key "NODECODE_API_KEY")]
+    (string? (spec "api_key")) ["config" (spec "api_key")]
+    (try (secrets/provider-secret-key id :probe true) ([_] nil)) ["secret_file" (secrets/provider-secret-key id :probe true)]
+    (get-in auth ["api_keys" id "key"]) ["api_key" (get-in auth ["api_keys" id "key"])]
+    (get-in auth [id "key"]) ["api_key" (get-in auth [id "key"])]
+    (when-let [v (spec "api_key_env")] (env-key v)) ["env" (env-key (spec "api_key_env"))]
+    (env-key (string (string/ascii-upper (string/replace-all "-" "_" id)) "_API_KEY"))
+    ["env" (env-key (string (string/ascii-upper (string/replace-all "-" "_" id)) "_API_KEY"))]
+    ["none" nil]))
+
+(defn keys-json
+  "Every provider this home names -- in auth.json, the config's providers,
+  the default model's -- with where its key comes from and its tail."
+  [&opt unchecked]
+  (def ids @{})
+  (def auth (try (config/auth) ([_] {})))
+  (eachk id (or (get auth "api_keys") {}) (put ids id true))
+  (eachp [id v] auth (when (and (dictionary? v) (v "key")) (put ids id true)))
+  (eachk id (or (config/get-in ["providers"]) {}) (put ids id true))
+  (when-let [p (get (provider/target) "provider")] (put ids p true))
+  (def out @{"file" (paths/auth-path)
+             "providers" (seq [id :in (sort (keys ids))
+                               :let [[source key] (key-source id)]]
+                           (def row @{"id" id "source" source})
+                           (when-let [t (and (index-of source ["config" "secret_file" "api_key" "env"]) (key-tail key))]
+                             (put row "tail" t))
+                           row)
+             "suggest" @[]})
+  (when unchecked (put out "unchecked" unchecked))
+  out)
+
+(var key-check
+  "(fn [provider key] -> [VERDICT WORDS]): how a key is put to its provider
+  -- :works, :refused, :unreachable or :unchecked; a test stands in."
+  (fn [id key]
+    (def spec (get (provider/providers) id))
+    (if (nil? spec) [:unchecked (string id " is no provider this home knows; the key was not tried")]
+      (let [d (provider/dialect-of id spec)
+            base (string/trimr (or (get spec "base_url") (provider/default-endpoints d) "") "/")
+            req (case d
+                  "anthropic" {:url (string base "/models") :headers {"x-api-key" key "anthropic-version" "2023-06-01"}}
+                  "google" {:url (string base "/models?key=" key)}
+                  {:url (string base "/models") :headers {"authorization" (string "Bearer " key)}})
+            [ok r] (try [true (http/request (merge req {:timeout 15}))] ([e] [false (string e)]))]
+        (cond (not ok) [:unreachable r]
+              (= 200 (r :status)) [:works nil]
+              (index-of (r :status) [401 403]) [:refused (string id " refused the key (HTTP " (r :status) ")")]
+              [:unreachable (string id " answered HTTP " (r :status))])))))
+
+(route "/api/gateway/keys"
+       (fn [req]
+         (case (method req)
+           "GET" (keys-json)
+           "POST"
+           (let [body (request-json req)
+                 id (body "provider")
+                 key (body "key")]
+             (unless (and (string? id) (not (util/blank? id)))
+               (refuse 400 "invalid_request" "provider must be a non-empty string"))
+             (cond
+               (= true (body "forget"))
+               (do (unless (dictionary? (config/get-in ["providers" id]))
+                     (refuse 400 "invalid_request" (string id " is not an entry this list says to forget")))
+                 (config/set-in! ["providers" id] nil)
+                 (keys-json))
+               (= true (body "check"))
+               (let [[verdict words] (if (string? key) (key-check id (util/trim key)) [:none nil])
+                     out @{"verdict" (string verdict)}]
+                 (when words (put out "words" words))
+                 out)
+               (nil? key) (do (account/save-provider-api-key id nil) (keys-json))
+               (string? key)
+               (let [[verdict words] (key-check id (util/trim key))]
+                 (when (index-of verdict [:refused :unreachable])
+                   (refuse 400 "key_refused" (string words "; nothing was saved")))
+                 (account/save-provider-api-key id key)
+                 (keys-json (when (= verdict :unchecked) words)))
+               (refuse 400 "invalid_request" "key must be a string, or null to take it out")))
+           (error-response 405 "method_not_allowed" "keys is a GET or a POST"))))
+
+# ---------------------------------------------------------- health, doctor
+# Upstream health.lisp: what this organism is missing, said once, read from
+# the owners that hold it -- the model pin, the cells, the key -- and the
+# doctor's further looks: the store read back whole, the build, git, the
+# home's disk and config.jsonc.  A fact is {key label detail tone remedy?}.
+
+(defn- fact [key lane detail &named tone remedy]
+  (def out @{"key" key "label" lane "detail" detail "tone" (string (or tone :ok))})
+  (when (and remedy (not= :ok (or tone :ok))) (put out "remedy" remedy))
+  out)
+
+(defn health-facts
+  "The standing facts: the default model, the cells that failed, the key."
+  []
+  (def t (provider/target))
+  (def out @[])
+  (array/push out
+              (if (t "unconfigured")
+                (fact "model" "default model" "none is set" :tone :danger
+                      :remedy "pick one: Settings on the web page, /models in a shell")
+                (fact "model" "default model" (string (t "provider") "/" (t "model")))))
+  (def failed (seq [[name rec] :pairs (cells/state :cells) :when (index-of (rec :status) [:failed :refused])] name))
+  (array/push out
+              (if (empty? failed)
+                (fact "cells" "cells" (string (length (cells/state :cells)) " loaded, none failed"))
+                (fact "cells" "cells" (string (string/join (sort failed) ", ") " did not start") :tone :danger
+                      :remedy "see why in /cells, or on the web page's Cells tab")))
+  (unless (t "unconfigured")
+    (def [source] (key-source (t "provider")))
+    (array/push out
+                (if (and (= source "none") (not (let [base (or (get (t "spec") "base_url") "")]
+                                                    (or (string/find "127.0.0.1" base) (string/find "localhost" base)))))
+                  (fact "credential" "provider key" (string (t "provider") " has no key") :tone :warn
+                        :remedy "add one: Settings on the web page, /models in a shell")
+                  (fact "credential" "provider key" (string (t "provider") ": " source)))))
+  out)
+
+(defn doctor-facts
+  "The health facts and every look a doctor takes."
+  []
+  (def out (health-facts))
+  (def [ok n] (try [true (do (var n 0)
+                              (for q 1 (inc (store/cursor (st))) (when (store/event (st) q) (++ n)))
+                              n)]
+                 ([e] [false (string e)])))
+  (array/push out (if ok (fact "store" "session store" (string n " facts read back"))
+                    (fact "store" "session store" n :tone :danger :remedy "the log does not read back whole")))
+  (array/push out (fact "build" "build" (string "nodecode " organism/version " (Janet " janet/version ")")))
+  (array/push out (if (util/which "git") (fact "git" "git" (util/which "git"))
+                    (fact "git" "git" "missing" :tone :warn :remedy "install git: the layer and generations need it")))
+  (def [cok cv] (try [true (config/load)] ([e] [false (string e)])))
+  (array/push out (if cok (fact "config" "config.jsonc" (string (paths/config-path) " reads"))
+                    (fact "config" "config.jsonc" cv :tone :danger :remedy "fix the file, or edit it whole on the web page's Settings")))
+  out)
+
+(route "/api/gateway/health"
+       (fn [req] (health-facts)))
+
+(route "/api/gateway/doctor"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "doctor is a POST: it goes and looks"))
+         (def start (os/clock :monotonic))
+         (def facts (doctor-facts))
+         @{"facts" facts "seconds" (- (os/clock :monotonic) start)}))
+
+# ---------------------------------------------------------- the generations
+
+(defn generations-json
+  "The sealed generations newest first, the one the folders stand at."
+  []
+  (def gens (generations/all))
+  (def heads (try (generations/heads) ([_] nil)))
+  (def now (find |(deep= heads ($ "heads")) (reverse gens)))
+  @{"now" (if now (now "n") :null) "version" organism/version
+    "changes" (reverse gens)})
+
+(route "/api/gateway/generations"
+       (fn [req] (generations-json)))
+
+(route "/api/gateway/generations/rollback"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "rollback is a POST"))
+         (def n (get (request-json req) "number"))
+         (unless (int? n) (refuse 400 "invalid_request" "rollback takes {\"number\": N}, the generation's number"))
+         (def [ok v] (try [true (boot/rollback! n)] ([e] [false (string e)])))
+         (unless ok (refuse 400 "refused" v))
+         @{"text" (string "restored generation " n) "generations" (generations-json)}))
+
+# ------------------------------------------------------------ the failover
+# Upstream's /api/gateway/failover, as far as this port's provider layer
+# reads it: the backup chain (failover.chain) a failing turn climbs after
+# its retries, in order.  This port switches on any failure that outlasts
+# the retry ladder, so it has no triggers to list or switch.
+
+(defn failover-json
+  "The backup chain, in the order a failing turn tries it."
+  [&opt said]
+  (def chain (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) []))
+  (def out @{"chain" (seq [b :in chain :when (dictionary? b)] @{"provider" (b "provider") "model" (b "model")})
+             "triggers" @[]})
+  (when said (put out "said" said))
+  out)
+
+(route "/api/gateway/failover"
+       (fn [req]
+         (case (method req)
+           "GET" (failover-json)
+           "POST" (let [chain ((request-json req) "chain")]
+                    (unless (and (indexed? chain)
+                                 (all |(and (dictionary? $) (string? ($ "provider")) (string? ($ "model"))) chain))
+                      (refuse 400 "invalid_request" "chain must be an array of {provider, model}"))
+                    (config/set-in! ["failover" "chain"] (map |@{"provider" ($ "provider") "model" ($ "model")} chain))
+                    (failover-json))
+           (error-response 405 "method_not_allowed" "failover is a GET or a POST"))))

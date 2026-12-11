@@ -16,7 +16,7 @@ behaves differently or is not ported.
 | `client/` | `client.janet` | Find, start and attach to the organism serving a home |
 | `gateway/gateway.lisp`, `protocol.lisp`, `control.lisp`, `observe.lisp` | `gateway.janet` | One local server: JSON-lines TCP, WebSocket, HTTP routes (see "Web and link"). Token auth, read-only and guest scopes |
 | `engine/turn.lisp`, `session/` | `turn.janet` | Sessions, the agent loop, steer, queue, withdraw, cancel |
-| `engine/context.lisp`, `working-context.lisp`, `session/recall.lisp` | `context.janet` | System prompt, AGENTS.md, budget eviction, recall |
+| `engine/context.lisp`, `working-context.lisp`, `session/recall.lisp` | `context.janet` | System prompt, AGENTS.md, budget eviction, recall; the working-context edit named by seq (`(context :drop :keep :note)`, the `[seq N]` line, `context.edited`) |
 | `engine/provider.lisp`, `engine/providers/*` | `provider.janet` | The four dialects: anthropic, openai-completions, openai-responses, google |
 | `engine/loop-guard.lisp` | `loop-guard.janet` | Same three loop shapes and thresholds, `providers.<id>.loop_guard` |
 | `engine/cache-warming.lisp` | `cache-warming.janet` | Same policy and `cache_warming.mode`; prices from the models.dev disk cache (`catalog.janet`) |
@@ -25,8 +25,9 @@ behaves differently or is not ported.
 | `term/image.lisp`, `term/raster.lisp`, the probe and choice in `tui/view.lisp`, `tui/frame.lisp` | `image/term.janet` | Kitty graphics, sixel, half blocks, sextants and octants; the line-mode shell draws a `look`'s image at the cursor |
 | `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
 | `organism/cells.lisp`, `cell-dsl.lisp`, `made-cells.lisp` | `cells.janet`, `semver.janet` | Manifests, dependencies, versions, hot load and unload; `:expose` binds a cell's functions in the eval environment, `:help` adds a `(help :TOPIC)` topic |
-| cells hub `tools/nodecode-mcp` (nodecode-ai/cells, MIT) | `cells/mcp/` | The MCP client: `mcp.servers` over stdio or streamable HTTP, `mcp/SERVER/TOOL` wrappers, `(mcp/...)` verbs, `/mcp`, the tool cache and primer |
-| cells hub `tools/nodecode-cron` (nodecode-ai/cells, MIT) | `cells/cron/` | Scheduled prompts: every N, clock times, cron expressions, one-time runs, checks, pause after failures, reports to the origin session, `(cron/...)` verbs, `/cron` |
+| cells hub `tools/nodecode-mcp` (nodecode-ai/cells, MIT) | `cells/mcp/` | The MCP client: `mcp.servers` over stdio or streamable HTTP, `mcp/SERVER/TOOL` wrappers, `(mcp/...)` verbs, `/mcp`, the tool cache and primer, OAuth sign-in (`oauth.janet`: discovery, dynamic client registration or a client metadata document, PKCE with a loopback listener or a pasted address, the token store `mcp/oauth.json` and its refresh), `/api/mcp` and `/api/mcp/catalog` |
+| cells hub `tools/nodecode-cron` (nodecode-ai/cells, MIT) | `cells/cron/` | Scheduled prompts: every N, clock times, cron expressions, one-time runs, checks, pause after failures, reports to the origin session, `(cron/...)` verbs, `/cron`, `/api/cron/jobs`; the wake (`wake.janet`: `(cron/wake)`, `(cron/wake-next)`, `/wake`, its gates, observe level, spend and sources) |
+| cells hub `tools/nodecode-context` (nodecode-ai/cells, MIT) | `cells/context/` | The standing skill for the working-context editor, in every session's harness block |
 | `organism/generation.lisp` | `generations.janet`, `layer.janet`, `git.janet` | Sealed generations in git; rollback |
 | `organism/profile.lisp`, `lib/paths.lisp` | `paths.janet` | Homes and profiles |
 | `lib/config.lisp` | `config.janet` | `config.jsonc`, `auth.json`, the same keys |
@@ -428,13 +429,50 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
   - The cron registry is one file, `<home>/cron/jobs.json` (`{"version":
     2, "jobs": [...]}`, written atomically), not store rows; a fire's
     session is `cron-<id>`.
-  - There are no panels or dialogs, so the slash commands answer in text:
-    `/cron` with no job named lists the ids (`needs a job; name one: ...`),
-    `/mcp restart` with no server lists the servers, and the overflow line
-    reads `+N more in /cron jobs`.
+  - A cell command answers text, so in the line shell `/cron` with no job
+    named lists the ids (`needs a job; name one: ...`), `/mcp restart` with
+    no server lists the servers, and the overflow line reads `+N more in
+    /cron jobs`. The full-screen TUI opens bare `/mcp` and `/cron` as sheets
+    over `/api/mcp` and `/api/cron/jobs` (`tui/cell-panels.janet`): a
+    server's Enter restarts it, t tests, l and o sign in and out; a job's
+    Space pauses or resumes, Enter runs it, x removes it. A server's on/off
+    switch stays `/mcp on|off NAME` (the route has none, as upstream).
+  - `/api/mcp` also takes `login` and `logout` ops (upstream's page signs in
+    through `/mcp`). A section with `"enabled": false` vetoes the cell, so
+    its routes are not served then (upstream serves `/api/mcp` with the
+    switch off).
+  - OAuth: the loopback listener is a Janet `net/server` on 127.0.0.1; the
+    browser opens through `$BROWSER`, `open` or `xdg-open` when a display
+    is there. Tokens and registrations live in `<home>/mcp/oauth.json`
+    (0600) keyed `NAME|URL`, as upstream's.
+  - The wake keeps its own clock in unix seconds, as the rest of the cron
+    cell. Its observe level is a `turn/tool-call` hook that refuses every
+    tool but eval and walks the snippet's Janet forms against a whitelist
+    (pure core functions, the read verbs `help`, `index`, `recall-entry`,
+    `list-evals`, `$`, cron's reads, and `sh` with a literal command the
+    ported shell table admits). Its spend reads `turn.usage` facts over the
+    wake's session and every session under it. The waits source reads
+    `session.waits` facts, which this organism's gateway does not write
+    (upstream's ANSWER-WAITS does), so it reports nothing until one does;
+    upstream's `keep-running` hint for a wake that should outlive the
+    shell has no counterpart (`nodecode serve` keeps the organism running).
   - The organism's budget hook (`turn/turn-budget`, a `registry/defl`)
     meters a cron fire's turn: past the budget its tool calls are refused,
     and a round that calls tools after a refusal ends the turn.
+- **The working context and the context cell.** Every tool result the model
+  reads ends with `[seq N]`, the log position of its fact.
+  `(context :drop SPANS :keep IDS :note TEXT)` writes one turn-scoped
+  `context.edited` fact (upstream's contract: start, source, previous,
+  items, first-change and the counts); the replay applies the newest
+  visible one: kept messages as the log has them, an assistant message
+  with only the calls whose results stayed, the model's notes labelled
+  `[context note]`, every call still answered (`[result not in context]`)
+  and a note between a call and its answers after them. A span is written
+  `'(12 .. 56)` (upstream's `'(12 . 56)`), every block `true`. The active
+  request's ask and the round still running are never covered; a rewind
+  past the editing turn takes the edit back. The `context` cell puts the
+  hub's rule, in Janet syntax, into every session's harness block. It is a
+  bundled cell (`nodecode add context`), not compiled in as upstream's.
 - **Web and link.** Upstream bundles the `web` and `link` cells from the
   cells hub (github.com/nodecode-ai/cells, MIT); this port ships both
   (`nodecode add web`, `nodecode add link`) with the page's files verbatim.
@@ -455,11 +493,23 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
     commands, export (JSONL in this port's own format, and Markdown), search,
     prune, evict, checkpoints and logs answer as upstream. A deleted session
     is a `session.deleted` fact the store indexes as a tombstone.
+  - Also served: the account and usage reads (`nodecode serve`), MCP
+    (`/api/mcp`, the mcp cell's) and cron jobs (`/api/cron/jobs`, the cron
+    cell's), `config/raw` (the document whole, each secret read as `[set]`
+    and put back from the file on a save, a stale stamp refused), `keys`
+    (where each provider's key comes from and its last four; save, check,
+    take out, forget an entry), `health` and `doctor` (the model pin, the
+    cells, the key; the doctor also reads the store back whole and looks
+    at the build, git and config.jsonc), `generations` and
+    `generations/rollback`, and `failover` (the backup chain).
   - Routes for what this port has no runtime for answer 404, which the page
-    reads as "missing": account, service, backups, profiles, the knowledge
-    index, transcription, usage/activity/timeline/health reports,
-    the cells hub listing, MCP, raw config and key editing, doctor,
-    generations, cron jobs, `/request` (no request log is kept), and
+    reads as "missing": service (no service unit), backups, profiles' souls,
+    the knowledge index, transcription, the activity and session timeline
+    reads (upstream's are SQL projections over tool-step facts -- step
+    families, the hour-of-week grid, retries, fallbacks -- this store does
+    not index), the cells hub listing (this port has no cell hub client),
+    `generations/plan` and `generations/edits` (generations here record
+    folder heads only), `/request` (no request log is kept), and
     `sessions/import` (upstream relocates log positions it cannot map onto
     this store).
   - Cells reach the shipped modules by prefix, as an import binds them
@@ -580,14 +630,19 @@ How it differs:
 - **Dialogs and sheets.** Every dialog waits on the organism off the loop
   (`dialog/off-loop`) through the gateway lane: a command, or the control
   surface through the admin `api` op. Narrowed, with the reason:
-  - `/sessions` lists the organism's sessions flat, newest first: the Janet
-    store keeps no fork parentage to fold under, and no per-folder tab.
+  - `/sessions` folds forks under the session they came off (Right opens
+    them, Left folds them) under a heading per day, from
+    `GET /api/gateway/sessions`; it has no per-folder tab and no running
+    clock on a row.
   - `/usage` and `/account` show the organism's text reports in tabs, and
     `/status` what the Janet organism reports (version, cells, tasks, the
     target, today's usage): there is no attention ranking or slab model.
-  - `/models` has no auxiliary, decider or backup tabs and no models.dev
-    fetch: the Janet provider layer runs one model per turn and reads the
-    config's model lists.
+  - `/models` has Main and Backup tabs (the failover chain: Enter takes a
+    backup out, Add picks one that goes last, over `/api/gateway/failover`),
+    no Auxiliary or Decider tab and no models.dev fetch: the Janet organism
+    has no auxiliary or decider model setting and reads the config's model
+    lists; the Backup tab has no trigger rows or Test (this port's chain
+    is climbed on any failure the retry ladder outlasts).
   - `/settings` lists what the port reads (theme, transcript view, default
     model, reasoning effort, providers, Telegram, Slack, account) and hands
     each to its dialog: the Janet organism declares no config schema for
@@ -701,6 +756,7 @@ every module in `cells/kit-modules` bound by prefix as an import binds it
 (`util/`, `json/`, `paths/`, `config/`, `organism/`, `registry/`, `store/`,
 `turn/`, `provider/`, `http/`, `websocket/`, `secrets/`, `tasks/`, `sys/`,
 `checkpoint/`, `context/`, `evolve/`, `textrules/`, `questions/`, `regex/`,
+`usage/`, `catalog/`,
 `cells/`, and `gateway/` once the gateway loads; `cells/provide` adds
 one), over the eval environment. `(use-organ "http" "h")` binds one of
 those modules again under a prefix of the cell's choosing;
@@ -789,10 +845,7 @@ than silently ignored.
 |---|---|---|
 | Hot upgrade (`upgrade.lisp`), restart-when-idle | `organism/upgrade.lisp`, `update.lisp` | A Janet release is a whole executable: `update` links it for the next launch |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
-| MCP over HTTP with OAuth | cells hub `nodecode-mcp/oauth.lisp` | Needs a browser sign-in flow and a token store; a 401/403 says to put a token in the server's `Authorization` header. A stdio command's own sign-in (mcp-remote style) is handed to its loopback listener as upstream |
-| The cron cell's wake sources (`wake`, `observe`, `wake-sources`, `wake-digest`) | cells hub `nodecode-cron` | Need a priced spend ledger and an observe-level tool gate the Janet organism does not have |
-| `/api/mcp`, `/api/cron/jobs` and the MCP and cron panels | cells hub `nodecode-mcp`, `nodecode-cron` | The Janet gateway has no HTTP control routes or web UI for them; the slash commands and `(mcp/...)`, `(cron/...)` verbs cover the same ground |
-| The hub's `context` cell | `tools/nodecode-context` | Its whole content is a skill for upstream's working-context editor (`(context :drop/:keep/:note)` over `[seq N]`-numbered tool results); this port evicts whole turns only (`evict`, `recall-entry`), so the skill would name a helper that does not exist |
+| The working-context file (`(context)` exporting `context.txt`, its edit taken at the next request, `context.receipt.txt`) | `engine/working-context.lisp` | This port edits by seq only: `(context :drop :keep :note)` writes the `context.edited` fact at once (the next request reads it), so there is no export to diff, no text or call-argument edit, no restore by header and no receipt file; a bare `(context)` is refused with the call to use |
 
 ## Native code
 

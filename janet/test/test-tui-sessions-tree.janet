@@ -1,0 +1,63 @@
+# test-tui-sessions-tree.janet -- /sessions as the fork tree: forks folded
+# under the session they came off, opened with Right and folded with Left,
+# under a heading for each day the top-level sessions moved on.
+#
+# SPDX-License-Identifier: MIT
+#
+# Claims follow upstream's client-session.lisp sessions picker
+# (session-picker-rows, session-day-heading) as far as this port draws it.
+
+(use /test/harness)
+(import /nodecode/term/message :as msg)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/history)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/dialog)
+(import /nodecode/tui/commands)
+
+(def home (scratch-home "tui-sessions-tree"))
+(os/setenv "HOME" home)
+(theme/set-color-profile! :none)
+(history/set-composer-history-path! nil)
+(commands/put-handlers)
+
+(def NOW-MS (* 1000 (os/mktime {:year 2026 :month 8 :month-day 3 :hours 12} true)))
+(defn iso [ms] (let [d (os/date (math/floor (/ ms 1000)))]
+                 (string/format "%04d-%02d-%02dT%02d:%02d:%02d.000Z" (d :year) (inc (d :month)) (inc (d :month-day)) (d :hours) (d :minutes) (d :seconds))))
+(def today (iso (- NOW-MS 60000)))
+(def yesterday (iso (- NOW-MS 86400000)))
+(def entries
+  [@{"id" "s-a" "title" "Build the parser" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+   @{"id" "s-a1" "title" "try the peg" "parent_id" "s-a" "depth" 1 "updated_at" today "working_directory" "/w"}
+   @{"id" "s-a1x" "title" "deeper" "parent_id" "s-a1" "depth" 2 "updated_at" today "working_directory" "/w"}
+   @{"id" "s-a2" "title" "try regex" "parent_id" "s-a" "depth" 1 "updated_at" today "working_directory" "/w"}
+   @{"id" "s-b" "title" :null "prompt" "fix the build" "parent_id" :null "depth" 0 "updated_at" yesterday "working_directory" "/v"}])
+
+(defn labels [rows] (map |($ :label) rows))
+
+(deftest "sessions: forks fold under their session until opened"
+  (def rows (commands/session-tree-rows entries @{} "s-b" NOW-MS))
+  (check (deep= @["Today" "▸ Build the parser" "Yesterday" "fix the build"] (labels rows)) "forks hidden, days headed")
+  (check (string/find "2 forks" ((rows 1) :detail)) "the forks counted")
+  (check (deep= ["current" :success] ((rows 3) :badge)) "the current session badged")
+  (def opened (commands/session-tree-rows entries @{"s-a" true} nil NOW-MS))
+  (check (deep= @["Today" "▾ Build the parser" "  ▸ try the peg" "  try regex" "Yesterday" "fix the build"] (labels opened))
+         "one level opens; a fork with forks stays folded")
+  (def deep (commands/session-tree-rows entries @{"s-a" true "s-a1" true} nil NOW-MS))
+  (check (= "    deeper" ((deep 3) :label)) "two levels in"))
+
+(deftest "sessions: the day headings"
+  (check (= "Today" (commands/session-day-heading NOW-MS NOW-MS)))
+  (check (= "Yesterday" (commands/session-day-heading (- NOW-MS 86400000) NOW-MS)))
+  (check (= "Tue 1 Sep" (commands/session-day-heading (- NOW-MS (* 3 86400000)) NOW-MS))))
+
+(deftest "sessions: without a gateway the dialog says so"
+  (def model (m/make-model :session-id "s-x"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (= "Sessions" (d :title)))
+  (check (= "not connected" (d :empty-label))))
+
+(finish)

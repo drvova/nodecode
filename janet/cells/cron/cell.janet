@@ -33,6 +33,10 @@
 # Config: "cron": {"enabled": true, "timeout_minutes": 10,
 #                  "pause_after_failures": 3, "check_timeout_seconds": 60}
 # Jobs are not config: (cron/add ...) writes them, through eval.
+#
+# The one wake job, its gates, its observe level and its news sources are
+# wake.janet's (loaded after this file, with the cell's declaration); this
+# file calls them through `wake-seam'.
 
 # ------------------------------------------------------------ settings
 
@@ -381,6 +385,44 @@
 
 (defn find-job [id] (find |(= id ($ :id)) jobs))
 
+(def wake-seam
+  "What wake.janet hands this file: :due (job at &named forced), :settled
+  (job status answer at), :read-news (at &named any), :safety-next (job at)."
+  @{})
+
+(var wake-read
+  "[SINCE NEWS GAPS]: what the wake's sources said, read at the top of a tick
+  (or of a (cron/wake :now)) for its gate to use; nil otherwise."
+  nil)
+
+(def- wake-integer-keys [[:min "min"] [:max "max"] [:gap "gap"] [:calls "calls"] [:asked "asked"] [:wakes "wakes"]])
+(def- wake-instant-keys [[:cursor "cursor"] [:fired-at "fired_at"] [:said-at "said_at"] [:off-at "off_at"]])
+(def- wake-string-keys [[:why "why"] [:said "said"] [:off-by "off_by"]])
+
+(defn wake-json
+  "The wake table as JSON: instants as unix seconds, the cause as a word,
+  every absent key absent."
+  [wake]
+  (when wake
+    (def out @{})
+    (each [k name] [;wake-integer-keys ;wake-instant-keys ;wake-string-keys]
+      (when-let [v (wake k)] (put out name v)))
+    (when-let [a (wake :allowance)] (put out "allowance" a))
+    (when-let [c (wake :cause)] (put out "cause" (string c)))
+    out))
+
+(defn wake-from-json [o]
+  (when (dictionary? o)
+    (def out @{})
+    (each [k name] [;wake-integer-keys ;wake-instant-keys]
+      (when (int? (o name)) (put out k (o name))))
+    (each [k name] wake-string-keys
+      (when (string? (o name)) (put out k (o name))))
+    (when (number? (o "allowance")) (put out :allowance (o "allowance")))
+    (when (string? (o "cause"))
+      (put out :cause (case (o "cause") "asked" :asked "now" :now :timer)))
+    out))
+
 (defn- ids-text []
   (if (empty? jobs) "there are no jobs yet"
     (string "the jobs are " (string/join (map |($ :id) (reverse jobs)) ", "))))
@@ -410,6 +452,7 @@
                            (if (l :turn-id) {"turn_id" (l :turn-id)} {}))))
   (when-let [r (job :report)]
     (put out "report" @{"input" (r :input) "answer" (r :answer) "at" (r :at)}))
+  (when-let [w (wake-json (job :wake))] (put out "wake" w))
   out)
 
 (defn job-from-json [o]
@@ -432,7 +475,8 @@
     :origin (o "origin") :timeout (o "timeout") :check (o "check")
     :target (when (dictionary? (o "target")) (o "target"))
     :report (when (and report (report "input") (report "answer") (report "at"))
-              @{:input (report "input") :answer (report "answer") :at (report "at")})})
+              @{:input (report "input") :answer (report "answer") :at (report "at")})
+    :wake (wake-from-json (o "wake"))})
 
 # The registry is one file, written whole (through a temporary file and a
 # rename) when its text changed.
@@ -607,9 +651,11 @@
 
 (defn advance-job
   "Move JOB past the fire due at DUE: the next fire after AT, an interval
-  anchored on DUE; none left is :done."
+  anchored on DUE; none left is :done. The wake job's next instant is set
+  when its fire settles; until then it stands at its longest gap, so a fire
+  that never settles still wakes."
   [job at due]
-  (def next (next-fire (job :schedule) at due))
+  (def next (if (job :wake) ((wake-seam :safety-next) job at) (next-fire (job :schedule) at due)))
   (put job :next-at next)
   (unless next (put job :state :done))
   next)
@@ -734,7 +780,7 @@
   "Whether JOB's run of failed fires has reached the section's limit."
   [job]
   (def limit (settings :pause-after-failures))
-  (and (pos? limit) (>= (job :failures) limit) (= :active (job :state))))
+  (and (pos? limit) (>= (job :failures) limit) (= :active (job :state)) (nil? (job :wake))))
 
 (defn- settle-check [run at]
   (set checks (filter |(not= $ run) checks))
@@ -846,7 +892,9 @@
           (pause-on-failures job at detail-line)
           (post job :error (string "cron " id " failed: " detail-line))))
       (do (set-last job at "cancelled" detail-line turn-id)
-        (post job :info (string "cron " id ": cancelled" (if (empty? detail-line) "" (string ": " detail-line))))))))
+        (post job :info (string "cron " id ": cancelled" (if (empty? detail-line) "" (string ": " detail-line))))))
+    (when (job :wake)
+      ((wake-seam :settled) job status (fire :answer) at))))
 
 # ------------------------------------------------------------- the tick
 
@@ -856,6 +904,8 @@
   number of fires started."
   [&opt at]
   (def at (or at (now)))
+  # The wake's news is read first, before anything moves.
+  (set wake-read (when-let [f (wake-seam :read-news)] (try (f at) ([e] (eprint "cron wake news: " e) nil))))
   (var fired 0)
   (var changed false)
   (each fire (filter |($ :status) inflight)
@@ -884,6 +934,8 @@
     (when (and (= :active (job :state)) due (<= due at))
       (set changed true)
       (cond
+        # A wake is never missed: late or not, its due instant passes its gates once.
+        (job :wake) (when ((wake-seam :due) job at) (++ fired))
         (> (- at due) (schedule-grace (job :schedule) due))
         (let [late (- at due)
               next (advance-job job at due)]
@@ -893,6 +945,7 @@
         (and (job :check) (not (session-turn-active? (job :session))))
         (check-due job at due)
         (when (fire-job job at) (++ fired)))))
+  (set wake-read nil)
   (when changed (persist-jobs))
   fired)
 
@@ -918,19 +971,29 @@
 
 # ------------------------------------------------------------- the verbs
 
-(defn- calling-session [] (get (dyn :nc/ctx) :session-id))
+(defn calling-session
+  "The session whose turn or eval runs now: the eval's context, else the
+  tool call's (the tool-call hook runs before the eval binds its context)."
+  []
+  (or (get (dyn :nc/ctx) :session-id) (dyn :cron/tool-session)))
 
-(defn- refuse-from-job-session []
+(defn- refuse-wake-job
+  "The wake job keeps its own verbs: its bounds and its stop are (cron/wake ...)."
+  [job verb]
+  (when (job :wake)
+    (refuse "(cron/" verb ") leaves the wake job alone: (cron/wake :on ...) sets its bounds and turns it on, (cron/wake :off) stops it, (cron/wake :now) wakes it once")))
+
+(defn refuse-from-job-session []
   (def caller (calling-session))
   (when (and (string? caller) (find |(= caller ($ :session)) jobs))
     (refuse "a scheduled job's session cannot add, edit, resume, run or remove jobs")))
 
-(defn- timeout-seconds-from-minutes [minutes]
+(defn timeout-seconds-from-minutes [minutes]
   (unless (and (number? minutes) (pos? minutes))
     (refuse ":timeout-minutes must be a positive number, not " (string/format "%j" minutes)))
   (max 60 (math/round (* 60 minutes))))
 
-(defn- check-prompt [text]
+(defn check-prompt [text]
   (unless (and (string? text) (not (empty? (trimmed text))))
     (refuse "prompt must be a non-empty string")))
 
@@ -1003,6 +1066,7 @@
   [id & args]
   (refuse-from-job-session)
   (def job (require-job id))
+  (refuse-wake-job job "edit")
   (def o (named-args args [:schedule :prompt :name :cwd :timeout-minutes :check] "cron/edit"))
   (when-let [s (arg o :schedule)]
     (def at (now))
@@ -1027,6 +1091,7 @@
 (defn resume "(cron/resume ID): let job ID fire again, from the next due instant after now." [id]
   (refuse-from-job-session)
   (def job (require-job id))
+  (refuse-wake-job job "resume")
   (def next (next-fire (job :schedule) (now)))
   (unless next
     (refuse "job " id " has no fire left (" ((job :schedule) :display) "); (cron/edit " (lisp-quote id) " :schedule ...) gives it one"))
@@ -1046,6 +1111,7 @@
 (defn run "(cron/run ID [EXTRA]): fire job ID now, beside its schedule; EXTRA rides as run context." [id &opt extra]
   (refuse-from-job-session)
   (def job (require-job id))
+  (refuse-wake-job job "run")
   (def fire (fire-job job (now) :extra extra :manual true))
   (after-mutation true)
   (if fire
@@ -1149,7 +1215,15 @@ with the command's output as run context; exit 1 lets the instant pass with no t
 job's last outcome reads quiet); any other exit, or a command past the section's
 check_timeout_seconds (60), is a failed check, counted toward the pause like a failed fire.
 grep -q, test and [ ] answer 0 or 1 already: :check "grep -q 'board done' run.log".
-(cron/edit "id" :check nil) drops it; (cron/run "id") fires without it.``)
+(cron/edit "id" :check nil) drops it; (cron/run "id") fires without it.
+
+Wake-ups of its own: (cron/wake :on :min "15m" :max "4h" :allowance 2 :calls 40) turns on
+one wake job, "wake", whose turns nobody types; (cron/wake :off) stops it until the next :on,
+(cron/wake :status) reads it, (cron/wake :now) wakes it once. Before each wake a check in Janet,
+at no cost, skips it when the allowance (dollars per 24 hours) is spent or unknown, or when
+nothing changed and the longest gap has not run out. A wake turn reads what changed since
+the last one, may only read (its writes are refused), answers SILENT when nothing is worth a
+line, and may pick its next wake with (cron/wake-next "2h" "why") inside the bounds.``)
 
 # ------------------------------------------------------------------ entry
 
@@ -1157,7 +1231,10 @@ grep -q, test and [ ] answer 0 or 1 already: :check "grep -q 'board done' run.lo
   "Advice on turn-budget: a turn in a job's session runs under the job's timeout."
   [next turn]
   (if-let [job (find |(= (turn :session-id) ($ :session)) jobs)]
-    {:seconds (job-timeout-seconds job)}
+    # A wake's turn is also held to its tool calls (wake.janet).
+    (if (job :wake)
+      {:seconds (job-timeout-seconds job) :calls (get-in job [:wake :calls])}
+      {:seconds (job-timeout-seconds job)})
     (next turn)))
 
 (var- unlisten nil)
@@ -1202,20 +1279,3 @@ grep -q, test and [ ] answer 0 or 1 already: :check "grep -q 'board done' run.lo
     (def chan poke-chan)
     (set ticker-fiber (ev/go (fn [] (ticker-loop chan)))))
   stop-cell)
-
-(define-cell cron
-  :section ["cron"]
-  :start start-cell
-  :hook ['turn-budget "cron" budget-hook]
-  :help [:cron "cron/add schedules a prompt (\"every day at 9am\", \"in 45m\"); a fire's answer arrives as your next turn" primer]
-  :command ["cron" slash "Scheduled jobs: the list, a job's record, running, pausing, resuming or removing it"]
-  :expose ['cron/add add "(cron/add SCHEDULE PROMPT :name :cwd :timeout-minutes :model :provider :check): schedule a prompt."]
-  :expose ['cron/jobs list-jobs "(cron/jobs): every job, one line each."]
-  :expose ['cron/list list-jobs "(cron/list): every job, one line each; the same answer as (cron/jobs)."]
-  :expose ['cron/show show "(cron/show ID): the whole record of a job."]
-  :expose ['cron/edit edit "(cron/edit ID :schedule :prompt :name :cwd :timeout-minutes :check): change a job."]
-  :expose ['cron/pause pause "(cron/pause ID): hold a job."]
-  :expose ['cron/resume resume "(cron/resume ID): let a job fire again."]
-  :expose ['cron/remove remove "(cron/remove ID): forget a job."]
-  :expose ['cron/run run "(cron/run ID [EXTRA]): fire a job now, beside its schedule."]
-  :expose ['cron/runs runs "(cron/runs ID [LIMIT]): a job's last outcomes."])

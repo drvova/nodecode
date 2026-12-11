@@ -204,37 +204,105 @@
                                       (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") "")))
                   (when then (then model tokens)))))))
 
-(defn open-models-picker
-  "The models picker: Enter lands the row (LANDS :session or :default),
-  then THEN (model picked-or-nil); PROVIDER narrows it to one provider's
-  models.  A Connect row leads, opening the wizard."
-  [model &named lands then provider]
-  (def lands (or lands :session))
-  (def d (dialog/open-picker-dialog
-           model "Models" @[]
-           (fn [model tokens]
-             (if (= tokens :connect)
-               (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p))
-                                    :on-cancel (fn [model] (open-models-picker model :lands lands :then then)))
-               (land-model model tokens lands then))
-             nil)
-           :kind :models :searchable true :search-placeholder "Search models"
-           :empty-label "Loading the model list…" :no-match-label "No models found"
-           :hint (if (= lands :session) "enter select for session  esc close  ↑↓ navigate" "enter select  esc close  ↑↓ navigate")
-           :on-cancel (and then (fn [model] (then model nil)))))
-  (api-call model "GET" "/api/gateway/models" nil
+(defn backup-rows
+  "The rows only /models' Backup tab shows, over STATE -- the failover
+  route's answer, nil while its read is out: the chain in the order a
+  failing turn tries it (Enter takes one out), then Add."
+  [state]
+  (defn own [& kv] (row :tab "backup" ;kv))
+  [(own :label "Tried in order · enter takes one out" :heading true)
+   ;(cond
+      (nil? state) [(own :label "Reading backups…" :detail "")]
+      (state :error) [(own :label "Could not read backups" :detail (state :error))]
+      [;(seq [[i b] :pairs (or (state "chain") [])]
+          (own :label (string (inc i) ". " (b "model")) :detail (b "provider") :value [:backup :remove i]))
+       (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add])])])
+
+(def models-tabs
+  "/models' strip: Main, the model this session runs on and new sessions
+  start on; Backup, the failover chain every session shares."
+  [{:label "Main" :value "main" :match (fn [r _] (not= "backup" (r :tab)))}
+   {:label "Backup" :value "backup" :match (fn [r _] (= "backup" (r :tab)))}])
+
+(defn- chain-pairs [state] (seq [b :in (or (and state (state "chain")) [])] {"provider" (b "provider") "model" (b "model")}))
+
+(defn- backup-summary [state]
+  (def chain (or (state "chain") []))
+  (string "backups: " (if (empty? chain) "none" (string/join (map |(string ($ "provider") "/" ($ "model")) chain) ", "))))
+
+(var open-models-picker nil)
+
+(defn- write-backups
+  "POST CHAIN to the failover route, say what it holds, and open /models on
+  its Backup tab again."
+  [model chain]
+  (api-call model "POST" "/api/gateway/failover" {"chain" chain}
             (fn [model v]
-              (when (= d (dialog/current model))
-                (def rows (if (v :error) @[] (models-rows v)))
-                (def rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
-                (put d :rows @[(row :label "Connect a provider…" :value :connect :detail "save a provider's key") ;rows])
-                (when provider (put d :title (string "Models · " provider)))
-                (put d :empty-label (if (v :error) (v :error) "No models found"))
-                (def t (or (model :target) {}))
-                (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) (d :rows))
-                                      (if provider 2 0)))
-                (dialog/forget-visible-memo d))))
-  nil)
+              (if (v :error) (show model (v :error) :error-p true)
+                (show model (backup-summary v)))
+              (unless (model :dialog) (open-models-picker model :tab "backup")))))
+
+(set open-models-picker
+  (fn open-models-picker
+    [model &named lands then provider tab]
+    (def lands (or lands :session))
+    (var state nil)
+    (var model-rows @[])
+    (def d (dialog/open-picker-dialog
+             model "Models" @[]
+             (fn [model tokens]
+               (cond
+                 (= tokens :connect)
+                 (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p))
+                                      :on-cancel (fn [model] (open-models-picker model :lands lands :then then)))
+                 (and (indexed? tokens) (= :backup (first tokens)))
+                 (case (tokens 1)
+                   :remove (let [chain (chain-pairs state)]
+                             (dialog/set-dialog model nil)
+                             (write-backups model [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))]))
+                   :add (let [chain (chain-pairs state)]
+                          (open-models-picker model :lands :backup
+                                              :then (fn [model picked]
+                                                      (if picked
+                                                        (write-backups model [;chain {"provider" (picked 0) "model" (picked 1)}])
+                                                        (open-models-picker model :tab "backup"))))))
+                 (= lands :backup) (do (dialog/set-dialog model nil) (when then (then model tokens)))
+                 (land-model model tokens lands then))
+               nil)
+             :kind :models :searchable true :search-placeholder "Search models"
+             :empty-label "Loading the model list…" :no-match-label "No models found"
+             :hint (case lands
+                     :session "enter select for session  esc close  ↑↓ navigate  tab backups"
+                     :backup "enter add as the last backup  esc back  ↑↓ navigate"
+                     "enter select  esc close  ↑↓ navigate")
+             :on-cancel (and then (fn [model] (then model nil)))))
+    (defn restock []
+      (put d :rows @[;(if (= lands :backup) [] [(row :label "Connect a provider…" :value :connect :detail "save a provider's key")])
+                     ;model-rows ;(if (= lands :backup) [] (backup-rows state))])
+      (dialog/forget-visible-memo d))
+    (unless (= lands :backup)
+      (dialog/register-picker-tabs d models-tabs (if (= tab "backup") 1 0))
+      (api-call model "GET" "/api/gateway/failover" nil
+                (fn [model v]
+                  (when (= d (dialog/current model))
+                    (set state v)
+                    (def keep (dialog/picker-highlighted-row d))
+                    (restock)
+                    (if keep (dialog/picker-reseat-selection d (keep :value)) (dialog/picker-seat-top d))))))
+    (when (= lands :backup) (put d :title "Add a backup"))
+    (api-call model "GET" "/api/gateway/models" nil
+              (fn [model v]
+                (when (= d (dialog/current model))
+                  (def rows (if (v :error) @[] (models-rows v)))
+                  (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
+                  (restock)
+                  (when provider (put d :title (string "Models · " provider)))
+                  (put d :empty-label (if (v :error) (v :error) "No models found"))
+                  (def t (or (model :target) {}))
+                  (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) (dialog/picker-visible-rows d))
+                                        (if provider 2 0)))
+                  (dialog/forget-visible-memo d))))
+    nil))
 
 # ------------------------------------------------------------- the effort
 

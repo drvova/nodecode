@@ -254,6 +254,8 @@
     (string/join (map |(if (string? $) $ (reference-value $ where one-line?)) (reference-pieces text where)))
     text))
 
+(set oauth-secret-resolver resolve-references)
+
 (defn- resolved-pairs [pairs key &opt one-line?]
   (map (fn [[n v]] [n (resolve-references v (string key "." n) one-line?)]) pairs))
 
@@ -675,12 +677,13 @@
 # later request and is DELETEd on close.  A failed status is named by its
 # code only: header values are secrets.
 
-(defn- request-headers [t]
+(defn- request-headers [t &opt token]
   (def hs @{"content-type" "application/json"
             "accept" "application/json, text/event-stream"
             "mcp-protocol-version" (or (t :protocol-version) protocol-version)})
   (when-let [s (t :session-id)] (put hs "mcp-session-id" s))
   (each [n v] (t :headers) (put hs (string/ascii-lower n) v))
+  (when token (put hs "authorization" (string "Bearer " token)))
   hs)
 
 (defn- decode-message [text]
@@ -737,32 +740,41 @@
       (unless replied (feed "\n\n")))
     (fail :closed (string "HTTP " status " with content-type " (string/format "%j" ctype)))))
 
-(defn- post-frame [t text deadline]
+(defn- post-frame
+  "POST TEXT on T and queue what the answer carries. => :sent, or :retry
+  when MAY-RETRY and the transport's OAuth binding repaired a 401."
+  [t text deadline &opt may-retry]
   (def awaited (answer-awaited? text))
   (def left (remaining deadline))
+  (def binding (t :oauth))
+  (def token (when binding (try (binding-token binding) ([e] (fail :closed (oauth-text e))))))
   (def outcome
     (try
       (ev/with-deadline (max 0.001 left)
-        (def resp (http/open {:method "POST" :url (t :url) :headers (request-headers t) :body text}))
+        (def resp (http/open {:method "POST" :url (t :url) :headers (request-headers t token) :body text}))
         (defer (try ((resp :close)) ([_] nil))
           (def status (resp :status))
           (note-session t (resp :headers))
           (if (<= 200 status 299)
             (do (if awaited (consume-response t resp) (try (read-bounded resp) ([_] nil))) :sent)
             (let [body (try (read-bounded resp) ([_] ""))
-                  message (decode-message body)]
+                  message (decode-message body)
+                  # OAuth first: a 401's body is an OAuth error object, never a reply.
+                  repaired (and binding (index-of status [401 403])
+                                (binding-unauthorized binding token (get (resp :headers) "www-authenticate") status))]
               (cond
+                (and repaired may-retry) :retry
+                repaired (sign-in-required (binding :name) :why "the server refused the refreshed token too")
                 # A JSON-RPC error body is a per-call answer.
                 (and message (= "2.0" (message "jsonrpc")) (not (nil? (message "id"))) (dictionary? (message "error")))
                 (do (queue t message) :sent)
                 (and (= status 404) (t :session-id))
                 (do (put t :session-id nil) (fail :closed "HTTP 404: the session expired"))
-                (and (index-of status [401 403]) (oauth-enabled? (t :spec)))
-                (fail :closed (string "HTTP " status ": the server asks for a sign-in, and signing in to an MCP server with OAuth is not part of this build; give it an Authorization header under mcp.servers." ((t :spec) :name) ".headers"))
                 (fail :closed (string "HTTP " status)))))))
       ([e]
         (cond
           (kind-of e) (error e)
+          (and (dictionary? e) (e :oauth)) (fail :closed (e :detail))
           (or (= e "deadline expired") (<= deadline (now)))
           (fail :timeout (string "no answer from " (t :url) " within the deadline"))
           (keyword? e) (error e)
@@ -774,7 +786,8 @@
     (put t :closed true)
     (when (t :session-id)
       (try (ev/with-deadline 5
-             (def resp (http/open {:method "DELETE" :url (t :url) :headers (request-headers t)}))
+             (def resp (http/open {:method "DELETE" :url (t :url)
+                                   :headers (request-headers t (when-let [b (t :oauth)] (binding-kept-token b)))}))
              (try (read-bounded resp) ([_] nil))
              ((resp :close)))
         ([_] nil)))
@@ -783,11 +796,13 @@
 
 (defn start-http [spec]
   (def t @{:url (spec :url) :headers (resolved-pairs (spec :headers) "headers") :spec spec
+           :oauth (spec-binding spec (oauth-enabled? spec))
            :session-id nil :protocol-version nil :pending @[] :closed false :kind :http})
   (put t :send (fn [text deadline]
                  (when (t :closed) (fail :closed "transport closed"))
                  (check-frame text)
-                 (post-frame t text deadline)
+                 (when (= :retry (post-frame t text deadline true))
+                   (post-frame t text deadline false))
                  nil))
   (put t :receive (fn [deadline]
                     (cond (t :closed) :closed
@@ -1483,24 +1498,47 @@
         (not (oauth-enabled? spec)) (mcp-error (string server-name " sends its own Authorization header, so it never signs in with OAuth"))
         server))
 
+(defn- server-oauth-settings [server]
+  (def s ((server :spec) :oauth))
+  (if (dictionary? s) s @{}))
+
 (defn login
   "Sign in to SERVER-NAME. A stdio server whose command signs in on its own
   answers the address its command asked a browser to open; with ADDRESS, the
-  address that browser landed on, the sign-in finishes."
+  address that browser landed on, the sign-in finishes. An http server that
+  asks for OAuth: the address to open in a browser (handed to a browser here
+  when there is one), the sign-in finishing on its own once the browser
+  comes back and the server then connecting. With ADDRESS -- pasted back
+  from another machine -- finish the sign-in in progress."
   [server-name &opt address]
   (unless (string? server-name) (mcp-error "the server is named by a string"))
   (def server (find-server server-name))
   (if (= :stdio ((server :spec) :transport))
     (command-login server address)
-    (do (sign-in-server server-name)
-      (string server-name ": signing in to an MCP server with OAuth is not part of this build; "
-              "give it an Authorization header under mcp.servers." server-name ".headers"))))
+    (do
+      (sign-in-server server-name)
+      (try
+        (if address
+          (paste-sign-in server-name address)
+          (let [outcome (start-sign-in server-name ((server :spec) :url) (server-oauth-settings server)
+                                       :on-done (fn [] (spawn-connect server)))]
+            (if (= outcome :refreshed)
+              (string server-name ": signed in again with the kept refresh token; connecting")
+              (let [[address redirect-uri opened] outcome]
+                (string "Sign in to " server-name " in a browser" (if opened "; one here was handed the address" "")
+                        ": " address "\nNodecode waits at " redirect-uri " for the answer, then connects " server-name
+                        ". If the browser runs on another machine, paste the address it lands on in /mcp, under "
+                        server-name "'s Paste where the browser landed")))))
+        ([e] (string server-name ": the sign-in could not start: " (oauth-text e)))))))
 
 (defn logout
-  "Forget SERVER-NAME's OAuth sign-in."
+  "Forget SERVER-NAME's sign-in -- its tokens, revoked where the server
+  offers that, and its client registration -- and reconnect it."
   [server-name]
-  (sign-in-server server-name)
-  (string server-name ": no sign-in is kept"))
+  (def server (sign-in-server server-name))
+  (if (forget-sign-in server-name ((server :spec) :url) (server-oauth-settings server))
+    (do (spawn-connect server) (string server-name ": signed out; its tokens are forgotten"))
+    (string server-name ": no sign-in is kept")))
 
 # -------------------------------------------------------------- wrappers
 #
@@ -1591,8 +1629,9 @@ Janet function named mcp/SERVER/TOOL, called through eval; every function return
   (mcp/instructions "files")                  the server's own instructions for its tools, whole
   (mcp/status)                                 every server: state, tool count, transport, last error, stderr log
   (mcp/restart "files")                        reconnect one server
-  (mcp/login "docs")                           sign in to a server whose command asks for one: an address for the user to open
+  (mcp/login "docs")                           sign in to a server that needs one: an address for the user to open
   (mcp/login "docs" ADDRESS)                   finish it with the address the user's browser landed on
+  (mcp/logout "docs")                          forget its sign-in
 
 Rules:
 1. Keyword arguments fold to the schema's names (:per-page is per_page, :include-snapshot is
@@ -1751,6 +1790,188 @@ Catalog:``)
           (string "MCP: no server named " rest "; configured: " (string/join (let [n (registry-server-names)] (if (empty? n) ["none"] n)) ", "))
           (string "MCP: " (if-let [i (string/find ": " text)] (if (string/has-prefix? "MCP-" text) (string/slice text (+ i 2)) text) text)))))))
 
+# --------------------------------------------------------------- the page
+#
+# The web page's Control pane and the TUI's MCP panel read and move the
+# servers through /api/mcp, served while the cell runs whether or not a
+# server is set: the page adds the first one here. Add and remove write the
+# member under mcp.servers and start this cell again, which is how a changed
+# section takes effect; restart is one server's own reconnect; test is
+# test-server on a configured one and probe on the entry an Add form holds,
+# before it is saved. The catalog is catalog.json beside this file.
+
+(def cell-directory "This cell's folder." (get (dyn :nc/cell) :dir))
+
+(defn tool-about
+  "What a tool does as the page's ledger shows it: the first paragraph of its
+  DESCRIPTION on one line, at most 240 characters."
+  [description]
+  (def text (or description ""))
+  (def gap (string/find "\n\n" text))
+  (def line (string/join (words (if gap (string/slice text 0 gap) text)) " "))
+  (if (> (length line) 240) (string (string/slice line 0 239) "…") line))
+
+(defn server-json
+  "A server's SNAPSHOT as the page lists it: its state, its tools with what
+  each does, how it is reached (a header count, never a value), how long its
+  last connect took, its last error and its log."
+  [snapshot]
+  (def out @{"name" (snapshot :name) "state" (string (snapshot :state))
+             "tools" (snapshot :tool-count)
+             "tool_names" (map |($ :name) (snapshot :tools))
+             "tool_list" (map |@{"name" ($ :name) "about" (tool-about ($ :description))} (snapshot :tools))
+             "transport" (snapshot :transport)})
+  (when-let [t (snapshot :timing)] (put out "connect_ms" (get t 0)) (put out "list_ms" (get t 1)))
+  (when-let [e (snapshot :error)] (put out "error" (one-line e 400)))
+  (when-let [l (snapshot :log-path)] (put out "log" l))
+  (when-let [u (snapshot :sign-in)] (put out "sign_in" u))
+  out)
+
+(defn test-json
+  "A test's OUTCOME for the server NAME as the page shows it."
+  [name outcome]
+  (def out @{"name" name "ok" (truthy? (outcome :ok))})
+  (when (outcome :reused) (put out "reused" true))
+  (when (outcome :connect-ms) (put out "connect_ms" (outcome :connect-ms)))
+  (when (outcome :list-ms) (put out "list_ms" (outcome :list-ms)))
+  (when-let [info (outcome :server-info)]
+    (def text (string/join (filter string? [(get info "name") (get info "version")]) " "))
+    (unless (empty? text) (put out "server" text)))
+  (when (outcome :ok)
+    (put out "tools" (map |@{"name" ($ :name) "description" ($ :description)} (outcome :tools))))
+  (when-let [e (outcome :error)] (put out "error" (one-line e 600)))
+  (when-let [said (outcome :said)] (put out "said" said))
+  out)
+
+(defn log-tail
+  "The last LINES lines of the log at PATH, read from at most its last BYTES:
+  a line cut by that start is left out. nil when there is no file."
+  [path &opt lines bytes]
+  (def lines (or lines 60))
+  (def bytes (or bytes 16384))
+  (when (and path (util/file? path))
+    (with [f (file/open path :rb)]
+      (def size (file-size path))
+      (def start (max 0 (- size bytes)))
+      (file/seek f :set start)
+      (def text (string/trimr (string (or (file/read f :all) "")) "\r\n"))
+      (def all (string/split "\n" text))
+      (def whole (if (and (pos? start) (> (length all) 1)) (array/slice all 1) all))
+      (string/join (array/slice whole (max 0 (- (length whole) lines))) "\n"))))
+
+(defn tail-json
+  "The end of the stderr log of the running server NAME, for the page's Log."
+  [name]
+  (def path ((server-snapshot (find-server name)) :log-path))
+  (def out @{"name" name "text" (or (log-tail path) "")})
+  (when path (put out "path" path))
+  out)
+
+(defn configured-server "The mcp.servers entry NAME as config.jsonc says it now, or nil." [name]
+  (config/invalidate)
+  (get-in (config/load) ["mcp" "servers" name]))
+
+(defn- restart-folder [] (restart-cells "mcp"))
+
+(defn- live-registry
+  "The registry of the cell's current load: a restart loads the cell again,
+  so a route that restarted it reads the new load's."
+  []
+  (def entry (get (or (get-in cells/state [:cells "mcp" :env]) @{}) 'registry))
+  (cond (nil? entry) registry
+        (entry :ref) ((entry :ref) 0)
+        (entry :value)))
+
+(defn request-entry
+  "The mcp.servers entry a page REQUEST describes: its `url', with the
+  `headers' it sends; else its `command', with its `args' and `env'."
+  [request]
+  (defn member [key pred] (let [v (get request key)] (when (pred v) v)))
+  (if (member "url" string?)
+    (let [e @{"url" (request "url")}]
+      (when-let [h (member "headers" dictionary?)] (put e "headers" h))
+      e)
+    (let [e @{"command" (member "command" string?)}]
+      (when-let [a (member "args" indexed?)] (unless (empty? a) (put e "args" a)))
+      (when-let [v (member "env" dictionary?)] (put e "env" v))
+      e)))
+
+(defn checked-spec
+  "ENTRY for the server NAME, validated as start-cell will read it: its spec,
+  or the refusal."
+  [name entry]
+  (def spec (parse-server-entry name entry))
+  (when (spec :refusal) (mcp-error (spec :refusal)))
+  spec)
+
+(defn add-server
+  "Write ENTRY under mcp.servers as the server NAME, validated as start-cell
+  will read it, then start this cell again. => what came of it."
+  [name entry]
+  (checked-spec name entry)
+  (when (configured-server name) (mcp-error (string "a server named " name " is set already; remove it first")))
+  (config/set-in! ["mcp" "servers" name] entry)
+  (config/invalidate)
+  (restart-folder)
+  (string name " added" (if (live-registry) "; it connects now" ", but the mcp section says enabled: false, so no server starts")))
+
+(defn remove-server
+  "Take the server NAME out of mcp.servers and start this cell again."
+  [name]
+  (unless (configured-server name) (mcp-error (string "no server named " name " under mcp.servers")))
+  (config/set-in! ["mcp" "servers" name] nil)
+  (config/invalidate)
+  (restart-folder)
+  (string name " removed"))
+
+(defn- route-text [e]
+  (def text (if (dictionary? e) (or (e :detail) (string/format "%q" e)) (string e)))
+  (if-let [i (and (string/has-prefix? "MCP-" text) (string/find ": " text))] (string/slice text (+ i 2)) text))
+
+(defn servers-route
+  "/api/mcp: GET answers {enabled, servers}. POST takes {op: add, name,
+  command, args?, env?} or {op: add, name, url, headers?}, {op: remove, name},
+  {op: restart, name}, each answering {text, enabled, servers}; {op: test,
+  name} tests the configured server, {op: test, name, command|url ...} the
+  unsaved entry, answering {test, ...}; {op: log, name} answers {tail, ...};
+  {op: login, name, address?} and {op: logout, name} answer {text, ...}."
+  [req]
+  (def request (if (= "POST" (req :method)) (or (req :data) @{}) @{}))
+  (def op (let [v (get request "op")] (when (string? v) v)))
+  (def name (let [v (get request "name")] (when (string? v) v)))
+  (def unsaved (or (string? (get request "command")) (string? (get request "url"))))
+  (def out @{})
+  (try
+    (cond
+      (nil? op) nil
+      (= op "test") (put out "test" (test-json name (if unsaved (probe (checked-spec name (request-entry request)))
+                                                       (test-server (find-server name)))))
+      (= op "log") (put out "tail" (tail-json name))
+      (= op "add") (put out "text" (add-server name (request-entry request)))
+      (= op "remove") (put out "text" (remove-server name))
+      (= op "restart") (put out "text" (restart name))
+      (= op "login") (put out "text" (login name (let [a (get request "address")] (when (string? a) a))))
+      (= op "logout") (put out "text" (logout name))
+      (mcp-error (string "no op " (string/format "%j" op) "; add, remove, restart, test, log, login or logout")))
+    ([e] (error (route-text e))))
+  (def section (get (config/load) "mcp"))
+  (put out "enabled" (or (not (dictionary? section)) (cfg-boolean section "enabled" true)))
+  (put out "servers" (if-let [r (live-registry)] (map |(server-json (server-snapshot $)) (r :servers)) @[]))
+  out)
+
+(defn catalog
+  "The servers catalog.json lists, each marked `added' when a server of its
+  name is set under mcp.servers."
+  []
+  (def servers (get (json/decode (slurp (util/path-join cell-directory "catalog.json"))) "servers"))
+  (def configured (get-in (config/load) ["mcp" "servers"]))
+  (each entry servers
+    (put entry "added" (truthy? (and (dictionary? configured) (has-key? configured (entry "name"))))))
+  servers)
+
+(defn catalog-route "/api/mcp/catalog: GET answers {servers}, the catalog." [req]
+  @{"servers" (catalog)})
+
 # ----------------------------------------------------------------- entry
 
 (defn stop-cell
@@ -1758,6 +1979,8 @@ Catalog:``)
   manual down. Idempotent."
   []
   (def r registry)
+  # A sign-in waiting on its browser closes its listener.
+  (cancel-all-sign-ins)
   (when r
     (set registry nil)
     (put r :stopping true)
@@ -1798,6 +2021,8 @@ Catalog:``)
 (define-cell mcp
   :section ["mcp"]
   :start start-cell
+  :route ["/api/mcp" servers-route]
+  :route ["GET" "/api/mcp/catalog" catalog-route]
   :command ["mcp" slash "MCP servers: each one's state, turning it on or off, restarting it, its tools, its sign-in"]
   :expose ['mcp/call call "(mcp/call SERVER TOOL :key value ...): call one tool of an MCP server; the result as text."]
   :expose ['mcp/tools tools "(mcp/tools [SERVER]): every tool, its call form and arguments."]
@@ -1805,6 +2030,6 @@ Catalog:``)
   :expose ['mcp/instructions instructions "(mcp/instructions [SERVER]): what each server said about using it."]
   :expose ['mcp/status status "(mcp/status): each server's state, tools, transport, last error, stderr log."]
   :expose ['mcp/restart restart "(mcp/restart SERVER): reconnect one server."]
-  :expose ['mcp/login login "(mcp/login SERVER [ADDRESS]): sign in to a server whose command asks for one."]
+  :expose ['mcp/login login "(mcp/login SERVER [ADDRESS]): sign in to a server that needs one."]
   :expose ['mcp/logout logout "(mcp/logout SERVER): forget a server's sign-in."]
   :expose ['mcp/test (fn [name] (test-text name (test-server (find-server name)))) "(mcp/test SERVER): connect and list, and say how long it took."])
