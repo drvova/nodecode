@@ -264,8 +264,15 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     shell's does (`checkpoint/close-detached-window`): the exit fact
     carries the cumulative `workspace_diff` from the call's yield-time
     baseline and the completion tree is recorded as the call's capture.
-  - Not ported: the batched one-process diff of the files route (each tree
-    is diffed by its own git call, same answer) and the repack lane.
+  - The files route stages and diffs both trees (the row's undo target and
+    the conflict baseline) in one `sh` child, each diff framed by a random
+    token with its exit status after it; a batch that cannot be built, run
+    or framed falls back to a git call per tree, as upstream's does.
+  - The repack lane is upstream's: every 64th anchoring capture (the count
+    in the store's `capture-count`) runs `repack -a -d -q` under
+    `repack.lock` (broken once ten minutes old), first sweeping the
+    temporary packs a killed git left (older than 60 s). It runs in a fiber
+    of its own, off the turn's.
 - **Execs.** Upstream's backgrounded shell processes are this port's
   background evals: an eval's id is the frame's `shell_session_id`, its
   form text the `command`, and its exit codes upstream's (0 done, 1 failed,

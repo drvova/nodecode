@@ -308,6 +308,10 @@
                                            :unavailable-reason unavailable :anchor-position anchor-position)]
                 (cond (= unavailable :workspace-too-large) (put too-large-recorded sid [st workspace])
                       tree (put too-large-recorded sid nil))
+                # The repack lane's cadence: off the turn's fiber, so a repack
+                # never holds the turn.
+                (when (and shadow tree)
+                  (ev/go (fn [] (try (snapshot/note-anchoring-capture shadow) ([_] nil)))))
                 @{:checkpoint-id id :tree-sha tree :unavailable unavailable})))
           (cond
             (nil? shadow) (record nil nil unavailable)
@@ -430,10 +434,17 @@
                      [shadow _] (if cwd (snapshot/ensure-store cwd sid) [nil nil])]
                  (when shadow
                    (def baseline (conflict-baseline-tree captures parents (head-turn-id st sid)))
-                   (snapshot/stage shadow)
-                   (def baseline-paths (snapshot/staged-changed-paths shadow baseline))
+                   # One process stages and diffs both trees; the fallback
+                   # stages itself and answers per tree.
+                   (def batch (snapshot/staged-tree-diffs-batched shadow [baseline tree]))
+                   (unless batch (snapshot/stage shadow))
+                   (defn tree-paths [t]
+                     (def v (if batch (get batch t :unavailable) (snapshot/staged-changed-paths shadow t)))
+                     (when (= v :unavailable) (error "diff unavailable"))
+                     v)
+                   (def baseline-paths (tree-paths baseline))
                    (def conflicts (tabseq [r :in baseline-paths] (r :path) true))
-                   (def paths (if (= tree baseline) baseline-paths (snapshot/staged-changed-paths shadow tree)))
+                   (def paths (if (= tree baseline) baseline-paths (tree-paths tree)))
                    (seq [r :in paths :unless (conflicts (r :path))] (r :path))))
                ([_] nil)))
            @[])

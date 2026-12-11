@@ -405,6 +405,55 @@
   [store tree]
   (parse-name-status (split-nul (run-git store ["diff-index" "--cached" "--name-status" "--no-renames" "-z" tree]))))
 
+(defn- shell-word "TEXT single-quoted for sh." [text]
+  (string "'" (string/replace-all "'" "'\\''" text) "'"))
+
+(defn staged-tree-diffs-batched
+  "Every tree in TREES diffed against STORE's worktree in ONE child process:
+  the staging `add -A', then one `diff-index' per tree inside a single sh.
+  => a table of tree sha -> the staged-changed-paths answer (or :unavailable
+  for a tree whose diff failed), or nil when the batch cannot be built, run
+  or framed -- every caller keeps the per-tree calls as its fallback."
+  [store trees]
+  # Each git call is a process spawn; the files route needs one staging and
+  # one diff per distinct tree, so its wall time is a spawn count, not git
+  # work, and the batch makes that count one.  A fresh random token frames
+  # each diff, so no path can pass for a separator; each diff's exit status
+  # rides in after its token.  Only hex-checked shas reach the script.
+  (def shas (distinct (filter identity trees)))
+  (when (and (not (empty? shas)) (all tree-sha? shas) (git-available?))
+    (def marker (string "cpdiff" (util/token 20)))
+    (def output
+      (try
+        (let [paths (check-walk-bound store)
+              config (if (> paths packed-staging-paths) ["core.bigFileThreshold=1" "pack.compression=1"] [])
+              git (string "git -c core.fsmonitor=" ;(map |(string " -c " (shell-word $)) config))
+              add (string git " add -A --ignore-errors" ;(map |(string " " (shell-word $)) (or (staging-pathspec store) [])))
+              script (string add " || exit 9"
+                             ;(seq [sha :in shas]
+                                (string "\ngit -c core.fsmonitor= diff-index --cached --name-status --no-renames -z " sha
+                                        "; printf '" marker "\\000%s\\000' \"$?\"")))
+              r (util/run ["sh" "-c" script] :env (git-env store true) :cwd (store :workspace))]
+          (when (and (zero? (r :code)) (<= (length (r :out)) max-output-bytes)) (r :out)))
+        ([_] nil)))
+    (when output
+      (def table @{})
+      (var fields @[])
+      (var pending (array ;shas))
+      (var expect-status false)
+      (each field (split-nul output)
+        (cond
+          expect-status
+          (do (put table (first pending) (if (= field "0") (parse-name-status fields) :unavailable))
+            (array/remove pending 0)
+            (set fields @[])
+            (set expect-status false))
+          (= field marker) (set expect-status true)
+          (array/push fields field)))
+      # Every listed tree must have been framed, or the answer is not
+      # trustworthy and the caller falls back.
+      (when (and (empty? pending) (not expect-status)) table))))
+
 (defn changed-paths
   "The worktree against TREE, freshly staged."
   [store tree]
@@ -575,3 +624,73 @@
   [store pre post]
   (when store
     (when-let [d (diff-document store pre post)] (bound-diff-document d))))
+
+# ------------------------------------------------------------ the repack lane
+#
+# Loose objects pile up a capture at a time; every 64th anchoring capture
+# folds them into packfile delta chains (`repack -a -d', which deletes only
+# loose objects that just became packed, never unreachable ones: this lane
+# never prunes).  One process of all that share a store repacks at a time,
+# under repack.lock; a lock left by a crashed repacker is broken once ten
+# minutes old.
+
+(def repack-every "Anchoring captures between two repacks of a store." 64)
+(def repack-lock-stale-seconds "Age past which a repack lock is a dead repacker's." 600)
+(def temporary-pack-seconds
+  "Age past which a temporary pack file is a killed git's: upstream's
+  walltime bound on one snapshot git call."
+  60)
+
+(defn claim-file
+  "Create the file at PATH exclusively, this process's pid in it, as a claim
+  another process honours: one there already is broken, once, when it is
+  STALE-SECONDS old or older.  True when this process holds the claim."
+  [path stale-seconds]
+  (defn create []
+    (when-let [f (try (os/open path :wce) ([_] nil))]
+      (defer (:close f) (:write f (string (os/getpid) "\n")))
+      true))
+  (or (create)
+      (when-let [mtime (os/stat path :modified)]
+        (when (>= (- (os/time) mtime) stale-seconds)
+          (try (os/rm path) ([_] nil))
+          (create)))))
+
+(defn sweep-temporary-packs
+  "Delete the files a killed git left in STORE's pack folder -- a pack it was
+  writing (tmp_pack_, tmp_idx_, tmp_rev_) or had not yet renamed (.tmp-) --
+  once older than `temporary-pack-seconds'.  => how many."
+  [store]
+  (def dir (store-file store "objects/pack"))
+  (var swept 0)
+  (each name (try (os/dir dir) ([_] []))
+    (def path (util/path-join dir name))
+    (def mtime (os/stat path :modified))
+    (when (and (or (string/has-prefix? "tmp_" name) (string/has-prefix? ".tmp-" name))
+               mtime (> (- (os/time) mtime) temporary-pack-seconds)
+               (try (do (os/rm path) true) ([_] false)))
+      (++ swept)))
+  swept)
+
+(defn repack-store
+  "Collapse STORE's loose objects into packfile delta chains, first sweeping
+  what a killed git left in the pack folder.  True, or nil on any failure
+  (logged, never raised)."
+  [store]
+  (sweep-temporary-packs store)
+  (try (do (run-git store ["repack" "-a" "-d" "-q"]) true)
+    ([e] (eprint "WARNING: snapshot repack skipped: " (if (dictionary? e) (e :detail) e)) nil)))
+
+(defn note-anchoring-capture
+  "Count one anchoring capture toward STORE's repack cadence: a repack every
+  `repack-every', a held repack lock skipping this one."
+  [store]
+  (def count-path (store-file store "capture-count"))
+  (def n (inc (or (scan-number (util/trim (or (util/slurp-or count-path) "0"))) 0)))
+  (def repack (and (>= n repack-every)
+                   (claim-file (store-file store "repack.lock") repack-lock-stale-seconds)))
+  (when (or repack (< n repack-every))
+    (try (spit count-path (string (if repack 0 n) "\n")) ([_] nil)))
+  (when repack
+    (defer (try (os/rm (store-file store "repack.lock")) ([_] nil))
+      (repack-store store))))
