@@ -66,16 +66,16 @@
   (def lined (and (<= (length pressable) card-row-buttons)
                   (<= (+ (length pressable) (length said)) (* 2 card-row-buttons))))
   (def [shown page pages] (if lined [pressable 1 1] (picker-page pressable page)))
-  (defn label [row] (words (trimmed (row :label))))
+  (defn label-of [row] (words (trimmed (row :label))))
   (defn detail [row] (words (card-columns (row :detail))))
   (defn mark [row] (words (trimmed (row :mark))))
   (defn row-line [row]
-    (if (label row)
-      (string "- " (if (mark row) (string (mark row) " ") "") (label row) (if (detail row) (string " · " (detail row)) ""))
+    (if (label-of row)
+      (string "- " (if (mark row) (string (mark row) " ") "") (label-of row) (if (detail row) (string " · " (detail row)) ""))
       (string "  " (trimmed (row :detail)))))
   (defn press [row]
     (def [press-line ask] (dialog-row-press row))
-    (choice (string (or (label row) press-line) (if ask "…" "")) press-line
+    (choice (string (or (label-of row) press-line) (if ask "…" "")) press-line
             :ask ask :back line :back-page page))
   (def title (or (words (trimmed (dialog :title))) line))
   (def summary (words (trimmed (dialog :summary))))
@@ -93,7 +93,7 @@
           [[:menu (string "Pick one of " (length pressable))
             (seq [row :in shown]
               (def [press-line ask] (dialog-row-press row))
-              (menu-choice (string (or (label row) press-line) (if ask "…" "")) press-line
+              (menu-choice (string (or (label-of row) press-line) (if ask "…" "")) press-line
                            :description (words (string (if (mark row) (string (mark row) " ") "") (or (detail row) "")))
                            :back line :back-page page))]]))
      ;(if (> pages 1)

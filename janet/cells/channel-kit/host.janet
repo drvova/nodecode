@@ -401,7 +401,7 @@
     # Past the room's answer_words the answer posts cut down by its own
     # model, the whole one riding along as a file; the record keeps it whole.
     (let [[posted full] (shorten-answer host lane text)
-          files (if full [;files full] files)
+          files (if-let [part (and full (try (file-part full) ([_] nil)))] [;files part] files)
           [waits question] (answer-mark lane (digest :turn-id))
           [delivered ids err] (try (host-post host (lane :target) posted :reply-to reply-to :ping (nil? origin)
                                               :mentions (and origin (lane :owner-id) [(lane :owner-id)])

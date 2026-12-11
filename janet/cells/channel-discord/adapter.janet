@@ -133,6 +133,8 @@
     :plan-reaction (fn [target id emoji previous] (reaction-plans target id emoji previous))
     :plan-respond (fn [candidate text &named private controls]
                     (interaction-response-plan candidate text :private private :controls controls))
+    # A row that asks for its text asks in a modal, the press's own answer.
+    :plan-ask interaction-modal-plan
     :plan-thread (fn [target name &named message-id] (thread-create-plan target name :message-id message-id))
     :thread-id-of (fn [body] (json-string body "id"))
     :thread-of-refusal discord-thread-of-refusal

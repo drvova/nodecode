@@ -319,3 +319,32 @@
     :channel-match :exact
     :reasons {:scope-not-allowed "workspace_not_allowed"
               :mention-required-without-user "mention_required_without_bot_user"}))
+
+(defn slack-ask-candidate
+  "A view_submission PAYLOAD -- the modal a press on a row that asks for
+  its text opened, submitted -- as the candidate it is: the presser saying
+  the row's line with what they typed after it, where the card was
+  pressed, answered in place of it, and asking nothing again. Nil for any
+  other view, or one submitted empty."
+  [payload]
+  (def view (payload "view"))
+  (def kept (and (dictionary? view) (try (json/decode (view "private_metadata")) ([_] nil))))
+  (when (and (= "view_submission" (payload "type")) (= ask-callback (view "callback_id")) (dictionary? kept))
+    (def data (kept "data"))
+    (def line (asked-line data (get-in view ["state" "values" "ask" "text" "value"])))
+    (def channel (kept "channel"))
+    (def thread (kept "thread"))
+    (def kind (and channel (slack-chat-kind nil channel)))
+    (when (and line channel)
+      @{"text" line
+        "source" @{"platform" "slack"
+                   "chat_kind" (if (and thread (not= kind "direct_message")) "thread" kind)
+                   "workspace_id" (or (get-in payload ["team" "id"]) (get-in payload ["user" "team_id"]))
+                   "channel_id" channel "thread_id" thread
+                   "user_id" (get-in payload ["user" "id"])
+                   "user_name" (or (get-in payload ["user" "username"]) (get-in payload ["user" "name"]))
+                   "pressed" true "asked" true "press_data" data
+                   "response_url" (kept "response_url")
+                   "card_ephemeral" (= true (kept "card_ephemeral"))
+                   "reply_to_message_id" (kept "card")
+                   "addressed" true "is_bot" false}})))

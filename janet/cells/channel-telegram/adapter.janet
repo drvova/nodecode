@@ -165,7 +165,7 @@
                                        :controls controls :files files :card card))
     :plan-edit (fn [target id text &named controls card] (edit-message-plan target id text :retry true :controls controls :card card))
     :plan-commands (fn [entries] [(set-my-commands-plan entries)])
-    :plan-ask ask-reply-plan
+    :plan-ask (fn [candidate ask &named prompt] [(ask-reply-plan candidate ask :prompt prompt) false])
     :choices true
     :plan-respond press-response-plan
     :plan-control-ack answer-callback-plans

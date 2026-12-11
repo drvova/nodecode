@@ -80,6 +80,8 @@
     :plan-typing (fn [target] (typing-plan threads target))
     :plan-reaction (fn [target id emoji previous] (reaction-plans target id emoji previous))
     :plan-respond (fn [candidate text &named private controls] (respond-plan candidate text :private private :controls controls))
+    # A row that asks for its text asks in a modal, opened by the press.
+    :plan-ask ask-modal-plan
     :message-id-of slack-message-id
     :address-of slack-address
     :strip-mention (fn [text] (slack-strip-mention text bot-user-id))
@@ -327,6 +329,13 @@
       (slack-handle-event adapter event (payload "team_id")))
     (= type "slash_commands")
     (when-let [candidate (slack-command-candidate payload)]
+      (handle-candidate (adapter :host) candidate)
+      candidate)
+    (and (= type "interactive") (slack-ask-candidate payload))
+    # The modal a row that asks opened, submitted: the row's line.
+    (let [candidate (slack-ask-candidate payload)]
+      (put (candidate-source candidate) "user_name"
+           (or (slack-user-name adapter (source-field candidate "user_id")) (source-field candidate "user_name")))
       (handle-candidate (adapter :host) candidate)
       candidate)
     (= type "interactive")

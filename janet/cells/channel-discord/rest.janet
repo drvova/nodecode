@@ -564,3 +564,34 @@
                       :redact [token]
                       :failure-message-fn discord-failure-message
                       :retry-after-fn discord-retry-after-ms))
+
+# ------------------------------------------------------------ a row that asks
+
+(defn- capped
+  "TEXT as a field LIMIT characters long holds it: whole when it fits,
+  else cut to make room for an ellipsis."
+  [text limit]
+  (if (> (code-point-count text) limit) (string (string/slice text 0 (code-point-offset text 0 (- limit 1))) "…") text))
+
+(defn interaction-modal-plan
+  "[PLAN true]: the answer a press on a row that asks for its text takes --
+  the interaction's callback type 9, a modal named after ASK's label
+  holding one line of text, its placeholder ASK's, whose submit carries the
+  press's own data back as its custom_id -- or nil for a CANDIDATE that is
+  no press on a choice. A modal is the one answer its press takes, inside
+  the press's three seconds, so it is not retried."
+  [candidate ask &named prompt]
+  (def data (source-field candidate "press_data"))
+  (def label (let [l (string/trim (or (ask "label") ""))] (if (empty? l) "Text" l)))
+  (def placeholder (string/trim (or (ask "placeholder") "")))
+  (def id (source-field candidate "interaction_id"))
+  (def token (source-field candidate "interaction_token"))
+  (when (and id token (get (candidate-source candidate) "pressed") (string? data) (<= 1 (length data) 100))
+    (def input @{"type" 4 "custom_id" "text" "label" (capped label 45) "style" 1 "required" true "max_length" 4000})
+    (unless (empty? placeholder) (put input "placeholder" (capped placeholder 100)))
+    [(interaction-callback-plan id token
+                                @{"type" 9
+                                  "data" @{"custom_id" data "title" (capped label 45)
+                                           "components" [@{"type" 1 "components" [input]}]}}
+                                "interaction_modal" 3)
+     true]))

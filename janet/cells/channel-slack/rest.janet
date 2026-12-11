@@ -402,3 +402,45 @@
                         :headers {"authorization" (string "Bearer " token)}
                         :redact [token]
                         :failure-message-fn slack-failure-message)))
+
+# ------------------------------------------------------------ a row that asks
+
+(def ask-callback
+  "The callback_id of the modal a row that asks for its text opens, by
+  which its submit is known."
+  "nck-ask")
+
+(defn ask-modal-plan
+  "[PLAN true]: how a press on a row that asks for its text asks for it --
+  views.open with the press's trigger_id, a modal named after ASK's label
+  holding one line of text, its placeholder ASK's; where the card was and
+  the press's own return path ride in its private_metadata, so its submit
+  comes back as the row's line answered in place of the card -- or nil for
+  a candidate no press made. A trigger opens a view for three seconds
+  once: not retried."
+  [candidate ask &named prompt]
+  (defn plain [text limit] @{"type" "plain_text" "text" (clip text limit)})
+  (def source (or (get candidate "source") {}))
+  (def trigger (source "trigger_id"))
+  (def label (let [l (string/trim (or (ask "label") ""))] (if (empty? l) "Text" l)))
+  (def verb (string/trim (or (ask "verb") "")))
+  (def placeholder (string/trim (or (ask "placeholder") "")))
+  (when (and trigger (source "pressed"))
+    (def kept @{"data" (source "press_data") "channel" (source "channel_id")})
+    (each [k f] [["thread" "thread_id"] ["card" "reply_to_message_id"] ["response_url" "response_url"]]
+      (when (source f) (put kept k (source f))))
+    (when (= true (source "card_ephemeral")) (put kept "card_ephemeral" true))
+    (def element @{"type" "plain_text_input" "action_id" "text"})
+    (unless (empty? placeholder) (put element "placeholder" (plain placeholder 150)))
+    [(api-plan "views.open"
+               @{"trigger_id" trigger
+                 "view" @{"type" "modal" "callback_id" ask-callback
+                          "private_metadata" (json/encode kept)
+                          "title" (plain label 24)
+                          "submit" (plain (if (empty? verb) "Run"
+                                            (string (string/ascii-upper (string/slice verb 0 1)) (string/slice verb 1)))
+                                          24)
+                          "close" (plain "Cancel" 24)
+                          "blocks" [@{"type" "input" "block_id" "ask" "label" (plain label 2000) "element" element}]}}
+               "views_open" :timeout-seconds 3)
+     true]))
