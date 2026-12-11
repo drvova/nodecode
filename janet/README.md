@@ -49,6 +49,7 @@ build/nodecode                  # the shell; starts the organism if none runs
 build/nodecode serve            # the organism, no shell
 build/nodecode rpc              # JSON lines in and out
 build/nodecode mcp              # an MCP tool server on stdio
+build/nodecode acp              # an Agent Client Protocol agent (Zed, JetBrains)
 build/nodecode -- "fix the failing test"
 ```
 

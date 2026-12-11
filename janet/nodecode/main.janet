@@ -27,6 +27,7 @@
 (import ./home-sandbox)
 (import ./rpc)
 (import ./mcp)
+(import ./acp)
 (import ./shell)
 (import ./sys)
 (import ./http)
@@ -49,8 +50,7 @@
    "import" "importing another agent's home is not part of the Janet port yet"
    "setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"
    "snapshot" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"
-   "snapshots" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"
-   "acp" "the Agent Client Protocol front end is not part of the Janet port yet; use nodecode mcp or nodecode rpc"})
+   "snapshots" "heap snapshots are an SBCL feature; generations (nodecode generations / rollback) carry the organism's state"})
 
 (def usage
   ``Usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [-- PROMPT]
@@ -62,6 +62,8 @@ Commands:
   rpc [SESSION-ID [--cursor N]] [--store PATH | --ephemeral]
                           Drive the organism from a program: JSON lines in and out.
   mcp                     Serve the organism as an MCP tool on stdio.
+  acp [--store PATH | --ephemeral]
+                          Run this home's organism as an agent in Zed, JetBrains or any ACP client.
   add NAME|PATH|URL [--yes]  Install a cell (live when the organism runs).
   remove NAME             Remove a cell.
   cells                   List the cells.
@@ -389,6 +391,9 @@ Options:
                   (refuse 2 "--cursor resumes a session past a log position: nodecode rpc SESSION-ID --cursor N"))
               (rpc/main (store-of o) (get (o :rest) 0) (o :cursor)))
       "mcp" (mcp/main (store-of o))
+      "acp" (do (unless (empty? (o :rest))
+                  (refuse 2 "acp is a command of its own: nodecode [-p NAME] acp [--store PATH | --ephemeral]"))
+              (acp/main (store-of o)))
       "worker" (do (sandbox/worker-main (or (o :policy) "readonly")) 0)
       "add" (cmd-add o)
       "remove" (cmd-remove o)

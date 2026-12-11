@@ -27,6 +27,7 @@
 (import ./tasks)
 (import ./exec)
 (import ./cells)
+(import ./provider)
 (import ./mailbox)
 
 (def protocol-version 1)
@@ -264,6 +265,17 @@
                                       @{"session_id" (s :id) "title" (s "title") "cwd" (s "cwd")
                                         "kind" (s "kind") "created_at" (s :created-at)
                                         "cursor" (last (s :seqs))})})
+    (= kind "list_models")
+    (result! client cmd "accepted"
+             :response @{"models" (seq [[p spec] :in (sort (pairs (provider/providers)))
+                                        m :in (or (get spec "models") [])
+                                        :let [id (if (dictionary? m) (m "id") m)]
+                                        :when (string? id)]
+                                    @{"provider" p "model" id "name" (or (when (dictionary? m) (m "name")) id)})})
+    (= kind "list_commands")
+    (result! client cmd "accepted"
+             :response @{"commands" (seq [[n c] :in (sort (pairs (cells/state :commands)))]
+                                      @{"name" (string "/" n) "description" (or (c :description) "")})})
     (= kind "run_command")
     (let [[ok v] (try [true (cells/run-command (cmd "name") (cmd "args") (cmd "session_id"))] ([e] [false (string e)]))]
       (result! client cmd (if ok "accepted" "rejected") :message (string v)))
