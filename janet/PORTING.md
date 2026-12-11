@@ -28,6 +28,7 @@ behaves differently or is not ported.
 | `lib/config.lisp` | `config.janet` | `config.jsonc`, `auth.json`, the same keys |
 | `lib/json.lisp` | `json.janet` | JSON and JSONC |
 | `lib/openssl.lisp`, `lib/dial.lisp` | `native/ncsys.c`, `http.janet`, `sys.janet` | TLS through memory BIOs; HTTP/1.1, CONNECT proxies, SSE |
+| `engine/provider-websocket.lisp`, websocket-driver | `provider-websocket.janet`, `websocket.janet` | nodecode.ai's chat lane over one WebSocket (deltas, fallback to HTTPS + SSE); an RFC 6455 client over the same transports, framing shared with the gateway |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
 | `gateway/sandbox.lisp` | `home-sandbox.janet` | The sandboxed home's mark (`<home>/sandbox/jailed.json`), the unjailed launches it refuses, `sandbox review` and `sandbox release` |
 | `gateway/secrets.lisp`, the secret-file tier of `engine/provider.lisp` | `secrets.janet` | One 0600 file per API key under `<home>/secrets/`; `secrets split`, `secrets list` |
@@ -198,7 +199,6 @@ than silently ignored.
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
 | Image decoding (JPEG, WebP), inline images | `engine/image/`, `term/image.lisp` | `look` attaches PNG/JPEG/GIF/WebP files as-is, without decoding them |
-| Provider WebSocket transport | `engine/provider-websocket.lisp` | Providers are spoken over HTTPS + SSE only |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
 | Turn checkpoints, workspace journal | `session/checkpoint.lisp`, `workspace-journal.lisp` | Not ported; generations cover the organism, git covers the workspace |
 | Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |

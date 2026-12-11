@@ -21,6 +21,7 @@
 (import ./registry)
 (import ./secrets)
 (import ./loop-guard)
+(import ./provider-websocket)
 
 (def efforts ["off" "minimal" "low" "medium" "high" "xhigh" "max"])
 
@@ -500,14 +501,17 @@
       (util/truncate body 600)))
 
 (defn stream-once
-  "One request to target T. Returns the assistant message, or raises
+  "One request to target T, over nodecode.ai's WebSocket when it is there for
+  it and HTTPS + SSE otherwise. Returns the assistant message, or raises
   {:provider-error text :status n :retryable bool :retry-after s}."
-  [t system messages tools on-delta &named idle-seconds total-seconds]
+  [t system messages tools on-delta &named idle-seconds total-seconds session]
   (def d (or (dialects ((t "spec") "sdk"))
              (error {:provider-error (string "unknown dialect " ((t "spec") "sdk")) :retryable false})))
   (def req ((d :request) system messages tools t))
   (def folder ((d :folder) on-delta))
-  (def me (fiber/current))
+  # The root: the fiber the event loop resumes (`try` and the deadline run
+  # the stream in child fibers, and a cancel aimed at a child is lost).
+  (def me (fiber/root))
   (def sent-at (util/monotonic))
   (var last-byte (util/monotonic))
   (def idle (or idle-seconds 180))
@@ -520,11 +524,22 @@
                    (ev/cancel me {:provider-error (string "no bytes from the provider for " idle " seconds") :retryable true})
                    (break)))
                ([_] nil)))))
+  (defn on-event [e] (set last-byte (util/monotonic)) ((folder :on-event) e))
   (defer (ev/cancel watchdog :done)
     (def resp
       (ev/with-deadline (or total-seconds 1800)
-        (http/stream-sse req (fn [e] (set last-byte (util/monotonic)) ((folder :on-event) e)))))
-    (unless (<= 200 (resp :status) 299)
+        # nodecode.ai's own API rides its WebSocket when the socket is there
+        # for it (provider-websocket.janet), and HTTP otherwise.
+        (if-let [r (provider-websocket/post (req :url) (req :body) (req :headers) session)]
+          (if (r :whole)
+            r
+            (do (def feed (http/sse-parser on-event))
+              (defer ((r :close))
+                (while (def piece ((r :next))) (feed piece))
+                (feed "\n\n"))
+              r))
+          (http/stream-sse req on-event))))
+    (unless (and (<= 200 (resp :status) 299) (not (resp :whole)))
       (error {:provider-error (string "HTTP " (resp :status) ": " (error-text resp))
               :status (resp :status)
               :retryable (retryable-status? (resp :status))
@@ -564,7 +579,7 @@
 (defn- run-attempt
   "One attempt on target TT under its loop guard. Returns the message, or
   raises; STREAMED collects its text and reasoning, for a voided attempt."
-  [tt system messages tools on-delta idle streamed]
+  [tt system messages tools on-delta idle streamed session]
   (def guard (loop-guard/attempt-guard tt))
   (def observed
     (fn [d]
@@ -574,7 +589,7 @@
       (on-delta d)
       # read last, so a loop it cuts was streamed whole
       (when guard (loop-guard/observe guard d))))
-  (def v (stream-once tt system messages tools observed :idle-seconds idle))
+  (def v (stream-once tt system messages tools observed :idle-seconds idle :session session))
   # A server that detects the loop itself stops the generation and says so
   # (vLLM's finish_reason "repetition"): the guard's failure at any level.
   (when (= "repetition" (v "stop_reason"))
@@ -585,8 +600,10 @@
 (registry/defl complete
   "Stream one assistant message for SYSTEM, MESSAGES and TOOLS on target T,
   climbing the retry ladder, then the backup models. ON-EVENT receives
-  {:kind :retry|:fallback|:voided ...} for each step so the turn can log it."
-  [t system messages tools on-delta &named on-event]
+  {:kind :retry|:fallback|:voided ...} for each step so the turn can log it.
+  SESSION names the turn's session: on nodecode.ai's WebSocket a session's
+  next round sends only its new messages."
+  [t system messages tools on-delta &named on-event session]
   (def on-event (or on-event (fn [_])))
   (def targets @[t])
   (each b (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) [])
@@ -614,7 +631,7 @@
     (var going true)
     (while (and going (nil? result))
       (def streamed @{:text @"" :reasoning @"" :started (util/monotonic)})
-      (def [ok v] (try [true (run-attempt tt system messages tools on-delta idle streamed)]
+      (def [ok v] (try [true (run-attempt tt system messages tools on-delta idle streamed session)]
                     ([e] [false (normalize-error e)])))
       (when (= v registry/cancel-signal) (error v))
       (defn void [disposition]
