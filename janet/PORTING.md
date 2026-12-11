@@ -14,7 +14,7 @@ behaves differently or is not ported.
 | `cli/mcp.lisp` | `mcp.janet` | MCP over stdio; the organism as one tool |
 | `cli/acp.lisp` | `acp.janet` | Agent Client Protocol over stdio; see "Differences" |
 | `client/` | `client.janet` | Find, start and attach to the organism serving a home |
-| `gateway/gateway.lisp`, `protocol.lisp`, `control.lisp`, `observe.lisp` | `gateway.janet` | One local server: JSON-lines TCP, WebSocket, HTTP GET. Token auth, read-only and guest scopes |
+| `gateway/gateway.lisp`, `protocol.lisp`, `control.lisp`, `observe.lisp` | `gateway.janet` | One local server: JSON-lines TCP, WebSocket, HTTP routes (see "Web and link"). Token auth, read-only and guest scopes |
 | `engine/turn.lisp`, `session/` | `turn.janet` | Sessions, the agent loop, steer, queue, withdraw, cancel |
 | `engine/context.lisp`, `working-context.lisp`, `session/recall.lisp` | `context.janet` | System prompt, AGENTS.md, budget eviction, recall |
 | `engine/provider.lisp`, `engine/providers/*` | `provider.janet` | The four dialects: anthropic, openai-completions, openai-responses, google |
@@ -44,6 +44,9 @@ behaves differently or is not ported.
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
 | `tui/`, `term/` | `shell.janet`, `stdin.janet` | A line-mode shell, not the full-screen TUI |
 | `import/` | `import/*.janet` | `nodecode import`: another agent's home read into this one; see "Import" under Differences |
+| `gateway/files.lisp`, `rows.lisp`, `activity.lisp`, the HTTP routes of `control.lisp`, `settings.lisp` the web page calls | `api.janet`, `rows.janet`, `gateway.janet` | The gateway's HTTP routes for the web page; see "Web and link" under Differences |
+| cells hub `rooms/nodecode-web` (`cell.lisp`, `tasks.lisp`, `page/`), the `web` verb | `cells/web/`, `main.janet` | The browser page, verbatim, and its Board |
+| cells hub `rooms/nodecode-link` (`package`, `pair`, `line`, `proxy`, `qr`, `cell.lisp`, `page/`) | `cells/link/` | This machine's page through a relay |
 
 ## How the guarantees carry over
 
@@ -346,6 +349,43 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
   - The organism's budget hook (`turn/turn-budget`, a `registry/defl`)
     meters a cron fire's turn: past the budget its tool calls are refused,
     and a round that calls tools after a refusal ends the turn.
+- **Web and link.** Upstream bundles the `web` and `link` cells from the
+  cells hub (github.com/nodecode-ai/cells, MIT); this port ships both
+  (`nodecode add web`, `nodecode add link`) with the page's files verbatim.
+  - The gateway answers HTTP on its port: the Host must be `127.0.0.1` or
+    `localhost` (`host_refused`), a socket's Origin must be the gateway's own
+    (`origin_refused`), `/healthz` is public, every other route needs the
+    operator's Bearer (`operator_auth_failed`), and a cell may add routes
+    (`define-cell :route`, `:public`). A WebSocket upgrade carrying the
+    operator's Bearer is the operator at the door: its `gateway_connect`
+    needs no token (the link cell's bridge).
+  - `nodecode web [--print]` prints the page's link
+    (`http://127.0.0.1:PORT/web/#t=TOKEN`) and opens it where there is a
+    display, with upstream's messages when nothing serves the home or the
+    cell is missing.
+  - The page's sessions, rows (`subscribe_rows`, `rows_snapshot`,
+    `rows_delta`), standby sessions (`POST /api/gateway/sessions`), naming,
+    target, model and effort pins, the folder's files, images, slash
+    commands, export (JSONL in this port's own format, and Markdown), search,
+    prune, evict, checkpoints and logs answer as upstream. A deleted session
+    is a `session.deleted` fact the store indexes as a tombstone.
+  - Routes for what this port has no runtime for answer 404, which the page
+    reads as "missing": account, service, backups, profiles, the knowledge
+    index, channels, transcription, usage/activity/timeline/health reports,
+    the cells hub listing, MCP, config and key editing, doctor,
+    generations, cron jobs, `/request` (no request log is kept), and
+    `sessions/import` (upstream relocates log positions it cannot map onto
+    this store).
+  - Cells reach the shipped modules by prefix (`util/`, `json/`, `paths/`,
+    `config/`, `organism/`, `turn/`, `provider/`, `http/`, `websocket/`,
+    `gateway/`), as an import binds them (`cells/provide`).
+  - The link cell: the same wire, pairing, cookie, replay, bridge, backoff,
+    state file and QR code (checked against the hub's known answers). Its
+    `/link` answers as text, its panel drawn as text lines (the QR in half
+    blocks), since Janet slash commands return text and the shell has no
+    dialogs. Not ported: telling the nodecode.ai account the machine's
+    name (`machine-update`, an account service), and keeping a gateway
+    running in the background for the line (`nodecode serve` does that).
 
 ## Not ported
 
@@ -356,7 +396,6 @@ than silently ignored.
 |---|---|---|
 | `login`, `logout`, `machine`, hosted API credit | `cli/entry.lisp`, `tui/account-login.lisp` | Needs the nodecode.ai account service |
 | `update`, `upgrade` | `organism/update.lisp`, `upgrade.lisp` | Release channel distributes SBCL images |
-| `web` | `gateway/files.lisp` web client | The browser UI's assets are not part of this port |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 | Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
 | MCP over HTTP with OAuth | cells hub `nodecode-mcp/oauth.lisp` | Needs a browser sign-in flow and a token store; a 401/403 says to put a token in the server's `Authorization` header. A stdio command's own sign-in (mcp-remote style) is handed to its loopback listener as upstream |

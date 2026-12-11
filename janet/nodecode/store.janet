@@ -59,6 +59,29 @@
 
 # -------------------------------------------------------------------- log
 
+(defn- index-session!
+  "Fold EV into the session index: its session's positions and the facts the
+  directory reads -- the created fact's fields, the newest name, the newest
+  model selection (session.model_selected: the whole pin, absent fields
+  clear). A session.deleted fact takes the sessions it names out of every
+  read; their lines stay in the log, which is append-only."
+  [store ev]
+  (def sid (ev "session_id"))
+  (def payload (or (ev "payload") {}))
+  (when (and (= "session.deleted" (ev "type")) (indexed? (payload "sessions")))
+    (each gone (payload "sessions") (put (store :sessions) gone nil)))
+  (when sid
+    (unless (get-in store [:sessions sid])
+      (put (store :sessions) sid @{:id sid :seqs @[]}))
+    (def s (get-in store [:sessions sid]))
+    (array/push (s :seqs) (ev "seq"))
+    (put s :updated-at (ev "occurred_at"))
+    (case (ev "type")
+      "session.created" (merge-into s payload {:created-at (ev "occurred_at")})
+      "session.titled" (put s "title" (let [t (payload "title")] (unless (= "" t) t)))
+      "session.model_selected" (each k ["provider" "model" "effort"] (put s k (payload k)))
+      nil)))
+
 (defn- scan
   "Index every whole line of the file: [offsets-by-seq sessions last-seq good-bytes]."
   [path store]
@@ -76,18 +99,9 @@
         (if (and ok (dictionary? ev) (number? (ev "seq")))
           (do
             (def q (ev "seq"))
-            (def sid (ev "session_id"))
             (put (store :offsets) q [pos (- nl pos)])
             (set (store :seq) (max (store :seq) q))
-            (when sid
-              (unless (get-in store [:sessions sid])
-                (put (store :sessions) sid @{:id sid :seqs @[]}))
-              (def s (get-in store [:sessions sid]))
-              (array/push (s :seqs) q)
-              (case (ev "type")
-                "session.created" (merge-into s (ev "payload") {:created-at (ev "occurred_at")})
-                "session.titled" (put s "title" (get-in ev ["payload" "title"]))
-                nil))
+            (index-session! store ev)
             (set good (inc nl)))
           (set good (inc nl)))
         (set pos (inc nl)))))
@@ -156,15 +170,7 @@
   (file/flush out)
   (set (store :seq) q)
   (put (store :offsets) q [off (dec (length line))])
-  (when session-id
-    (unless (get-in store [:sessions session-id])
-      (put (store :sessions) session-id @{:id session-id :seqs @[]}))
-    (def s (get-in store [:sessions session-id]))
-    (array/push (s :seqs) q)
-    (case type
-      "session.created" (merge-into s payload {:created-at (ev "occurred_at")})
-      "session.titled" (put s "title" (payload "title"))
-      nil))
+  (index-session! store ev)
   (each f (store :listeners)
     (try (f ev) ([e] (eprint "store listener: " e))))
   ev)
