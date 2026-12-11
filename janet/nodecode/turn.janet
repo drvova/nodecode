@@ -70,8 +70,8 @@
 
 (defn new-session
   "Make a session. Returns its id."
-  [&named cwd parent kind fork-cursor anchor-turn-id target owner]
-  (def sid (util/random-id "s-" 8))
+  [&named cwd parent kind fork-cursor anchor-turn-id target owner id]
+  (def sid (or id (util/random-id "s-" 8)))
   (def t (or target {}))
   (store/append (organism/store) sid "session.created"
                 @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell") "owner" owner
@@ -191,6 +191,53 @@
     [(string name " is a helper inside eval, not a tool: call eval with a form such as (" name " ...)") true]
     [(string "no tool named " name "; the tools are: " (string/join ["eval" ;(keys tools)] ", ")) true]))
 
+# -------------------------------------------------------------- budget
+
+(registry/defl turn-budget
+  "The limits a turn runs under, read once as it opens: {:seconds N :calls N
+  :tokens N}, each optional, or nil for none. TURN is {:session-id :turn-id}.
+  Whoever owns a session's turns hooks this for its own sessions (a cron
+  job's fires) and calls next for the rest. Past a limit the turn's tool
+  calls are refused, and a round that calls tools after a refusal ends it."
+  [turn]
+  nil)
+
+(defn- budget-limits [value]
+  (when (dictionary? value)
+    (def out @{})
+    (when (and (number? (value :seconds)) (pos? (value :seconds))) (put out :seconds (value :seconds)))
+    (when (and (int? (value :calls)) (>= (value :calls) 0)) (put out :calls (value :calls)))
+    (when (and (int? (value :tokens)) (pos? (value :tokens))) (put out :tokens (value :tokens)))
+    (unless (empty? out) out)))
+
+(defn- billable [totals] (+ (or (totals "input_tokens") 0) (or (totals "output_tokens") 0)))
+
+(defn- budget-share [turn totals]
+  (when-let [b (turn :budget)]
+    (max (if (b :seconds) (/ (- (util/monotonic) (turn :opened)) (b :seconds)) 0)
+         (cond (nil? (b :calls)) 0 (zero? (b :calls)) 1 (/ (turn :calls) (b :calls)))
+         (if (b :tokens) (/ (billable totals) (b :tokens)) 0))))
+
+(defn- budget-text [turn totals]
+  (def b (turn :budget))
+  (def secs (fn [n] (let [n (math/floor n)] (if (>= n 60) (string (math/floor (/ n 60)) "m" (if (pos? (% n 60)) (string " " (% n 60) "s") "")) (string n "s")))))
+  (string/join (filter identity
+                       [(when (b :seconds) (string (secs (- (util/monotonic) (turn :opened))) " of " (secs (b :seconds))))
+                        (when (b :calls) (string (turn :calls) " of " (b :calls) " calls"))
+                        (when (b :tokens) (string (billable totals) " of " (b :tokens) " tokens"))])
+               ", "))
+
+(defn- meter-call
+  "Count one tool call of TURN, or refuse it: nil when it may run, else the
+  text it answers instead. A refusal marks the turn closing."
+  [turn totals]
+  (def share (budget-share turn totals))
+  (if (and share (>= share 1))
+    (do (put turn :closing true)
+      (string "ERROR: refused: this turn has spent its budget (" (budget-text turn totals)
+              "). No tool call runs from here: answer now with what is done and what is left."))
+    (do (put turn :calls (inc (turn :calls))) nil)))
+
 (defn- round-usage [totals u]
   (each k ["input_tokens" "output_tokens" "cache_read" "cache_write"]
     (put totals k (+ (or (totals k) 0) (or (u k) 0)))))
@@ -229,6 +276,10 @@
   (when (t "unconfigured")
     (error (string "no model is configured: set \"provider\" and \"model\" in " (config/get-in ["_path"] "config.jsonc")
                    ", or name them on the command")))
+  (put turn :opened (util/monotonic))
+  (put turn :calls 0)
+  (put turn :budget (budget-limits (try (turn-budget {:session-id sid :turn-id tid})
+                                     ([e] (eprint "the budget of " sid "'s turn is unreadable: " e) nil))))
   (def max-rounds (or (config/get-in ["turn" "max_rounds"]) 64))
   (def parallel (or (config/get-in ["turn" "parallel_tools"]) 4))
   (def totals @{})
@@ -304,13 +355,17 @@
         # One workspace bracket around the round's calls: a walk before, one
         # after; the post-tree is each call's tool_result checkpoint.
         (def bracket (checkpoint/open-bracket st sid (string/join (map |($ "id") calls) " ")))
+        # The budget meters the round's calls: one past it answers its refusal and runs nothing.
+        (def closing (turn :closing))
+        (def refusals (map (fn [_] (when (turn :budget) (meter-call turn totals))) calls))
         (def results
           (tasks/gather-bounded parallel
-            (map (fn [c] (fn []
-                           (def t0 (util/now-ms))
-                           (def [text err] (run-tool sid turn c (turn :evals)))
-                           [text err (- (util/now-ms) t0)]))
-                 calls)))
+            (map (fn [c refusal] (fn []
+                                   (if refusal [refusal true 0]
+                                     (let [t0 (util/now-ms)
+                                           [text err] (run-tool sid turn c (turn :evals))]
+                                       [text err (- (util/now-ms) t0)]))))
+                 calls refusals)))
         (each r results
           (when (and (dictionary? r) (= (r :error) registry/cancel-signal)) (error registry/cancel-signal)))
         (def [post-tree diff] (if bracket (checkpoint/close-bracket ;bracket) [nil nil]))
@@ -328,6 +383,10 @@
             (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "tool_result"
                                          :tool-call-id (c "id") :pre-tree-sha (bracket 1) :tree-sha post-tree
                                          :store (bracket 0) :anchor-position (ev "seq"))))
+        # A round that called tools again after an earlier round's refusal ends the turn.
+        (when (and closing (some identity refusals))
+          (put turn :cancel-reason "budget spent: the round after the refusal called tools again")
+          (error registry/cancel-signal))
         (when (>= rounds max-rounds)
           (let [note (string "[the turn reached " max-rounds " rounds; answer now without calling a tool]")]
             (append sid "turn.input_committed"
@@ -362,7 +421,7 @@
   (put r :task nil)
   (case status
     :failed (append sid "turn.failed" @{"error" (string (if (dictionary? err) (or (err :provider-error) err) err))} (turn :id))
-    :cancelled (do (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract))} (turn :id))
+    :cancelled (do (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract)) "reason" (turn :cancel-reason)} (turn :id))
                  (try (retract-if-asked sid turn) ([e] (eprint "retract: " e))))
     nil)
   (pump sid))

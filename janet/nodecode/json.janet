@@ -31,8 +31,10 @@
 (def- needs-escape (peg/compile '(+ (range "\x00\x1f") (set "\"\\"))))
 
 (defn decode
-  "Parse one JSON value from TEXT. Errors name the byte where parsing failed."
-  [text &opt keep-null]
+  "Parse one JSON value from TEXT. Errors name the byte where parsing failed.
+  KEEP-NULL keeps an object's null members as :null; KEEP-ORDER keeps each
+  object's key order as :json/order on its prototype, which encode follows."
+  [text &opt keep-null keep-order]
   (def s (string text))
   (def n (length s))
   (var i 0)
@@ -101,6 +103,8 @@
       (do
         (++ i)
         (def t @{})
+        (def order (when keep-order @[]))
+        (when order (table/setproto t @{:json/order order}))
         (ws)
         (if (= (get s i) 125) (++ i)
           (do
@@ -109,6 +113,7 @@
               (ws)
               (unless (= (get s i) 34) (fail "expected a string key"))
               (def k (read-string))
+              (when (and order (nil? (get t k))) (array/push order k))
               (ws)
               (unless (= (get s i) 58) (fail "expected :"))
               (++ i)
@@ -218,7 +223,12 @@
         (eachp [k v] x (unless (nil? v) (array/push pairs [(key-string k) v])))
         (if (empty? pairs) (buffer/push-string buf "{}")
           (do
-            (sort pairs)
+            # A table decoded with its key order is written in that order.
+            (def order (when (table? x) (get x :json/order)))
+            (if order
+              (let [rank (tabseq [[i k] :pairs order] k i)]
+                (sort-by |(get rank ($ 0) math/inf) pairs))
+              (sort pairs))
             (buffer/push-byte buf 123)
             (var first true)
             (each [k v] pairs

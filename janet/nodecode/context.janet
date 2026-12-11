@@ -16,6 +16,7 @@
 (import ./registry)
 (import ./layer)
 (import ./checkpoint)
+(import ./organism)
 
 (def project-files ["AGENTS.md" "CLAUDE.md" ".cursorrules"])
 
@@ -71,6 +72,10 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
           (if (empty? knowledge) ""
             (string "\n\nindex (kept memories and skills; (help 'name) reads one):\n"
                     (string/join (map |(string "- " ($ :name) " [" ($ :kind) (if ($ :type) (string " " ($ :type)) "") "]: " ($ :summary)) knowledge) "\n")))
+          (let [topics (organism/state :help-topics)]
+            (if (empty? topics) ""
+              (string "\n\nhelp topics (help :TOPIC) reads one:\n"
+                      (string/join (map |(string "  " ($ 0) " - " ($ 1)) topics) "\n"))))
           (or extra "")
           "\n</harness>"))
 

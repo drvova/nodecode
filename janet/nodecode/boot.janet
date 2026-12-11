@@ -125,10 +125,10 @@
                                :when (= "helper" (e :module))]
                            (string "  " n (if-let [d (get-in e [:binding :doc])] (string " -- " (util/first-line d)) "")))
                          "\n")
-            "\nTopics: " (string/join (map string (sort (keys topics))) " ")
+            "\nTopics: " (string/join (map string [;(sort (keys topics)) ;(map first (organism/state :help-topics))]) " ")
             "\nShipped evolvables: " (string/join (seq [n :in (registry/names) :let [e (registry/entry n)]
                                                         :when (and (e :shipped) (not= "helper" (e :module)))] n) " "))
-    (keyword? what) (or (topics what) (string "no topic " what))
+    (keyword? what) (or (topics what) (organism/help-topic what) (string "no topic " what))
     (let [name (string what)
           k (find |(= name ($ :name)) (layer/knowledge))]
       (cond

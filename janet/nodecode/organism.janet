@@ -12,7 +12,8 @@
     :started (util/now-ms)
     :live @[]          # (fn [frame]) for non-durable frames
     :notices @{}       # key -> {:text :level}
-    :boot @{}})        # what the boot loaded and skipped
+    :boot @{}          # what the boot loaded and skipped
+    :help-topics @[]}) # [topic summary text] the running cells put on the manual
 
 (defn store [] (or (state :store) (error "the organism's store is not open")))
 
@@ -34,3 +35,19 @@
       (put-in state [:notices key] {:text text :level level})))
   (publish @{"type" "organism.notice" "text" text "level" level "key" key})
   text)
+
+(defn set-help-topic
+  "Put TOPIC (a keyword) on the manual: (help TOPIC) answers TEXT (a string,
+  or a function of no arguments answering one), and the system prompt's help
+  lines list SUMMARY. A nil SUMMARY takes TOPIC off. Returns TOPIC."
+  [topic summary &opt text]
+  (def kept (filter |(not= topic ($ 0)) (state :help-topics)))
+  (put state :help-topics (if summary (array/push (array ;kept) [topic summary text]) (array ;kept)))
+  topic)
+
+(defn help-topic
+  "TOPIC's text as a cell put it on the manual, or nil."
+  [topic]
+  (when-let [entry (find |(= topic ($ 0)) (state :help-topics))]
+    (def text (entry 2))
+    (if (function? text) (text) (or text (entry 1)))))

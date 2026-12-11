@@ -859,11 +859,33 @@
   (and (string? command) (not (empty? command))
        (if (string/find "/" command) (util/exists? command) (truthy? (util/which command)))))
 
+(defn- current-cell
+  "NAME's loaded record when it was loaded from this home's cells folder, else nil."
+  [name]
+  (def rec (get-in cells/state [:cells name]))
+  (when (and rec (= :loaded (rec :status)) (= (rec :dir) (util/path-join (paths/cells-dir) name)))
+    rec))
+
+(defn- need-cell
+  "Make sure cell NAME is installed in this home and loaded from it."
+  [name]
+  (unless (util/dir? (util/path-join (paths/cells-dir) name)) (cells/install name))
+  (unless (current-cell name) (cells/reload-cell name))
+  (unless (current-cell name) (error (string "the " name " cell did not load"))))
+
+(defn- cell-binding
+  "The value SYM is bound to in loaded cell NAME's environment."
+  [name sym]
+  (def b (get-in (current-cell name) [:env sym]))
+  (unless b (error (string "the " name " cell has no " sym)))
+  (if (b :ref) ((b :ref) 0) (b :value)))
+
 (defn plan-mcp
   "Each MCP server a home declares, landing off under mcp.servers.<name>,
-  its secret env and headers left in its home and named. This build has no
-  MCP client of its own: the section is upstream's config contract, kept
-  for one."
+  its secret env and headers left in its home and named. An imported server
+  lands off: a launch would otherwise start every one, and npx and uvx
+  would fetch and run their packages unasked. Applying installs the mcp
+  cell when this home lacks it."
   [plan]
   (def seen @{})
   (each f (plan-facts plan :mcp)
@@ -882,10 +904,11 @@
           ["skipped" "names neither a command nor an http(s) url, so there is nothing to start"]
           (and command (not (on-path? command)))
           ["skipped" (string command " is not on this box's PATH")]
-          ["imported" (string (server-line object) "; lands off: this build runs no MCP client, so it waits in config.jsonc"
+          ["imported" (string (server-line object) "; lands off: /mcp on " name " starts it"
                               (string/join (map |(string "; " $) (or (v f :notes) []))))]))
       (add-item plan "mcp" status :fact f :reason reason :destination (string "mcp.servers." name)
                 :action (fn []
+                          (need-cell "mcp")
                           (def [entry] (without-secrets object))
                           (put entry "enabled" false)
                           (config/set-in! ["mcp" "servers" name] entry)))
@@ -974,47 +997,38 @@
 
 # --- cron -------------------------------------------------------------------------
 
-(def- every-peg (peg/compile ~(* "every" (any " ") (<- (some :d)) (any " ") (<- (set "smhd")) -1)))
-
-(defn schedule-seconds
-  "SCHEDULE as the seconds between runs the cron cell takes, or nil: only
-  `every N' with s, m, h or d has a form there."
-  [schedule]
-  (when-let [m (peg/match every-peg (string/ascii-lower schedule))]
-    (* (scan-number (m 0)) ({"s" 1 "m" 60 "h" 3600 "d" 86400} (m 1)))))
-
-(defn- cron-jobs [] (let [j (config/get-in ["cron" "jobs"])] (if (indexed? j) j [])))
+(defn- cron-job-names
+  "The names of the jobs the cron cell holds: its live registry when loaded
+  from this home, else its registry file."
+  []
+  (if (current-cell "cron")
+    (map |($ :name) (cell-binding "cron" 'jobs))
+    (let [doc (try (json/decode (or (util/slurp-or (paths/home "cron" "jobs.json")) "{}")) ([_] {}))
+          jobs (and (dictionary? doc) (get doc "jobs"))]
+      (if (indexed? jobs) (map |(and (dictionary? $) (get $ "name")) jobs) []))))
 
 (defn plan-cron
-  "Each scheduled prompt a home holds, as a job of the cron cell
-  (cron.jobs in config.jsonc: name, every_seconds, prompt)."
+  "Each scheduled prompt a home holds, as a job of the cron cell, added
+  through the cell's own verb: its schedule as the home wrote it (a cron
+  expression, every N, or a one-time instant), its model carried, and a job
+  off there landing paused."
   [plan]
   (def seen @{})
   (each f (plan-facts plan :cron)
     (def {:name name :schedule schedule :prompt the-prompt :model model :enabled enabled} (f :value))
     (unless (seen name)
       (put seen name true)
-      (def every (schedule-seconds schedule))
       (cond
         (nil? the-prompt)
         (add-item plan "cron" "skipped" :fact f :reason "a script- or skill-only job; recreate it around a prompt")
-        (some |(= name (get $ "name")) (cron-jobs))
+        (index-of name (cron-job-names))
         (add-item plan "cron" "skipped" :fact f :reason "already here")
-        (nil? every)
-        (add-item plan "cron" "skipped" :fact f
-                  :reason (string schedule ": the cron cell here runs a job every N seconds, and a cron expression or a one-time run has no form in it; add it by hand"))
-        (not enabled)
-        (add-item plan "cron" "skipped" :fact f
-                  :reason (string schedule ", paused there: the cron cell here keeps no paused job; add it by hand when you want it to run"))
         (add-item plan "cron" "imported" :fact f :destination name
-                  :reason (string schedule (if (< every 60) " (the cron cell runs a job at most once a minute)" "")
-                                  (if model (string "; its model " model " is not carried: a job runs on the default model") "")
-                                  (if (util/dir? (util/path-join (paths/cells-dir) "cron")) "" "; installs the cron cell"))
+                  :reason (string schedule (if enabled "" ", paused"))
                   :action (fn []
-                            (config/set-in! ["cron" "jobs"] [;(cron-jobs) @{"name" name "every_seconds" every "prompt" the-prompt}])
-                            (if (util/dir? (util/path-join (paths/cells-dir) "cron"))
-                              (when (get-in cells/state [:cells "cron"]) (cells/restart-cells "cron"))
-                              (cells/install "cron"))))))))
+                            (need-cell "cron")
+                            (def added ((cell-binding "cron" 'add-job) schedule the-prompt :name name :model model))
+                            (unless enabled ((cell-binding "cron" 'pause) (added :id)))))))))
 
 # --- profiles ---------------------------------------------------------------------
 
