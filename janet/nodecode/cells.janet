@@ -62,7 +62,7 @@
 (import ./regex)
 (import ./image/zlib)
 
-(def state @{:cells @{} :commands @{} :routes @{} :no-start false :api nil :hub-source nil})
+(def state @{:cells @{} :commands @{} :routes @{} :lanes @[] :no-start false :api nil :hub-source nil})
 # :cells name -> record; :commands slash command -> {:fn :description :cell};
 # :routes "path" or "METHOD path" -> {:fn :public :cell :method :path}, the
 # routes cells answer (`find-route`); :api the control surface's in-process
@@ -236,11 +236,15 @@
         \"NAME: the CELL cell is not running\".
     :help [topic summary text]  (help :TOPIC) answers TEXT (a string, or a
         thunk answering one) while the cell runs; every session's harness
-        lists TOPIC with its one-line SUMMARY."
+        lists TOPIC with its one-line SUMMARY.
+    :lane [name sigil (fn [] rows) & opts]  the composer lane NAME, opened
+        by the one punctuation character SIGIL; the thunk answers its
+        candidates now, each a string or [text detail]; opts :description.
+        Stop takes the lane out (`register-composer-lane`)."
   [name & clauses]
   (def rec (or (dyn :nc/cell) (error "define-cell runs while a cell loads")))
   (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :exposes @[] :exports @[] :helps @[] :routes @[]
-              :start nil :section nil})
+              :lanes @[] :start nil :section nil})
   (var i 0)
   (while (< i (length clauses))
     (def k (clauses i))
@@ -255,12 +259,64 @@
       :export (array/push (decl :exports) v)
       :help (array/push (decl :helps) v)
       :route (array/push (decl :routes) v)
+      :lane (array/push (decl :lanes) v)
       :start (put decl :start v)
       :section (put decl :section v)
       (error (string "define-cell: unknown clause " k)))
     (+= i 2))
   (put rec :decl decl)
   name)
+
+# ------------------------------------------------------------- lanes
+# Beside the builtin file lane, a cell can offer a composer lane of its own
+# (upstream gateway/lanes.lisp): a name, the sigil that opens it, and a
+# thunk answering the candidates it offers now.  A shell reads the list at
+# GET /api/gateway/lanes and a lane's rows at POST {lane}, once per typed
+# token; the rows are a preview, and what a prompt means is the cell's to
+# decide when it is submitted.
+
+(def composer-lane-row-limit "The most rows one lane answers." 512)
+
+(defn register-composer-lane
+  "Offer the composer lane NAME, opened by the one-character SIGIL, whose
+  ROWS thunk answers its candidates now.  OWNER takes it back
+  (`unregister-composer-lanes`); a name registered again is replaced."
+  [owner name sigil rows &named description]
+  (unless (and (string? name) (not (empty? (util/trim name))))
+    (error "a composer lane needs a non-empty name"))
+  (when (= "file" (string/ascii-lower name))
+    (error (string "the composer lane name " name " is the builtin file lane's")))
+  (unless (and (bytes? sigil) (= 1 (length sigil))
+               (let [c (sigil 0)]
+                 (and (< 32 c 127) (not (<= 48 c 57)) (not (<= 65 c 90)) (not (<= 97 c 122)) (not= c (chr "/")))))
+    (error (string "composer lane " name ": " (string/format "%j" sigil) " is not one punctuation character")))
+  (def lane @{:name name :sigil (string sigil) :rows rows :owner owner :description (or description "")})
+  (def kept (filter |(not= (string/ascii-lower ($ :name)) (string/ascii-lower name)) (state :lanes)))
+  (put state :lanes (array/push kept lane))
+  lane)
+
+(defn unregister-composer-lanes "Take every lane OWNER registered out; how many went." [owner]
+  (def before (length (state :lanes)))
+  (put state :lanes (filter |(not= owner ($ :owner)) (state :lanes)))
+  (- before (length (state :lanes))))
+
+(defn find-composer-lane "The lane registered as NAME, else nil." [name]
+  (when (string? name) (find |(= (string/ascii-lower ($ :name)) (string/ascii-lower name)) (state :lanes))))
+
+(defn composer-lane-rows
+  "NAME's rows now as [text detail], at most `composer-lane-row-limit`; a
+  row that is neither a string nor a list starting with one is dropped.
+  The cell's own error goes up."
+  [name]
+  (def lane (find-composer-lane name))
+  (def out @[])
+  (each row ((lane :rows))
+    (when (< (length out) composer-lane-row-limit)
+      (def text (cond (string? row) row (and (indexed? row) (string? (first row))) (first row)))
+      (def detail (and (indexed? row) (get row 1)))
+      (when (and text (not (empty? (util/trim (string text)))))
+        (array/push out [(string text) (if (bytes? detail) (string detail) "")]))))
+  out)
 
 # ------------------------------------------------------------- routes
 
@@ -367,6 +423,9 @@
     (each [n f desc] (decl :commands)
       (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
+    (each [n sigil rows & opts] (or (decl :lanes) [])
+      (register-composer-lane (rec :name) n sigil rows ;opts)
+      (array/push undo (fn [] (unregister-composer-lanes (rec :name)))))
     (each clause (decl :routes)
       (def entry (route-entry clause (rec :name)))
       (def key (route-key (entry :method) (entry :path)))

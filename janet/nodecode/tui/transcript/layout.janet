@@ -14,20 +14,24 @@
 # :expanded (the expand key of the one clicked-open card or run), :hover-row
 # and :hover-target.
 #
-# Narrowed here, each a recorded gap: the tool-activity engine
-# (engine/tool-summary.lisp, outside the TUI) is not in the Janet port, so a
-# card is titled by its call -- an eval's snippet, a command, or the tool's
-# name and raw arguments -- and a run counts commands and tool calls; edit
-# diffs, inline image bands, fades and glints (animation) are not drawn.
+# A card and a run's listed line are worded by the tool-activity engine
+# (./activity, upstream engine/tool-summary.lisp): `Read src/x.janet',
+# `Searched 'peg'', a cell's tool by its name and arguments.  Edit diffs
+# are not drawn.
 
 (import ../theme)
 (import ../format)
 (import ./markdown :as md)
 (import ./ingest :as ig)
+(import ../../activity)
+(import ./pictures)
+(import ./fades)
 (import ../../json)
 
 (def scope
-  "Render-scope state: :detail, :expanded, :hover-row, :hover-target."
+  "Render-scope state: :detail, :expanded, :hover-row, :hover-target,
+  :image-protocol (how the terminal takes a picture, which reserves bands),
+  :fades (places fade: a terminal paints) and :live-turn (the running turn)."
   @{:detail :standard :expanded nil :hover-row nil :hover-target nil})
 
 (def lline md/lline)
@@ -84,6 +88,27 @@
 (defn blank-frame-row "A full-WIDTH canvas row." [width bg]
   (if bg (theme/styled (spaces width) (theme/vstyle :bg bg)) (spaces width)))
 
+(defn plain-frame-row "ROW with its escape sequences removed: the characters a display
+  column indexes, and what a copy carries." [row]
+  (def out @"")
+  (var i 0)
+  (def n (length row))
+  (while (< i n)
+    (def b (in row i))
+    (if (= b 27)
+      (let [nb (get row (inc i))]
+        (cond
+          (= nb (chr "["))
+          (do (+= i 2) (while (and (< i n) (not (<= 64 (in row i) 126))) (++ i)) (++ i))
+          (= nb (chr "]"))
+          (do (+= i 2)
+            (while (and (< i n) (not= 7 (in row i)) (not (and (= 27 (in row i)) (= (chr "\\") (get row (inc i))))))
+              (++ i))
+            (if (and (< i n) (= 7 (in row i))) (++ i) (+= i 2)))
+          (+= i 2)))
+      (do (buffer/push-byte out b) (++ i))))
+  (string out))
+
 (defn pad-frame-row "CONTENT, USED columns wide, padded to WIDTH with canvas cells." [content used width bg]
   (def pad (- width used))
   (if (pos? pad) (string content (blank-frame-row pad bg)) content))
@@ -134,7 +159,8 @@
                            :dim (or (span :dim) (line :dim))
                            :underline (or (span :underline) (line :underline)
                                           (and (scope :hover-target) (= (span :link) (scope :hover-target))))
-                           :strike (span :strike) :link (span :link) :ground (span :ground)))))
+                           :strike (span :strike) :link (span :link) :ground (span :ground)
+                           :glint (span :glint)))))
   (each span (sort-by |($ :start) (array/slice (line :spans)))
     (def ss (max s (span :start)))
     (def se (min e (span :end)))
@@ -171,6 +197,60 @@
   "Plain transcript row -> [[start end target] ...] byte ranges of its links:
   how a click finds the link under it whatever the profile paints."
   @{})
+
+(def plain-row-continues
+  "Plain transcript row -> the blanks its wrap took out between it and the
+  row above, for a row that goes on the wrapped line of the row before:
+  how a copy puts a wrapped line back together."
+  @{})
+
+(def plain-row-asides
+  "Plain transcript row -> the aside (a message's clock) at its right end,
+  which a copy leaves behind."
+  @{})
+
+(def ember-line
+  "Painted transcript row -> the running call its words list: how the
+  frame's ember finds a running line on screen."
+  (table/weak-keys 64))
+
+(def row-glints
+  "Painted transcript row -> [[X0 X1 AT] ...]: the cells of each chip it
+  carries that arrived while its message streamed, and the time it did, so
+  the frame's glint finds it on screen."
+  (table/weak-keys 64))
+
+(def fade-line
+  "Painted transcript row -> the fade of the place it stands in, so the
+  frame's fade finds it on screen."
+  (table/weak-keys 256))
+
+(defn gutter-mark?
+  "Whether the one-glyph string CH is a mark the transcript's gutter paints:
+  a role's mark, the ▌ edge or the ↦ a wrapped line goes on under."
+  [ch]
+  (or (index-of ch ["▌" "↦"])
+      (truthy? (some |(let [m ($ 1)] (and (pos? (length m)) (string/has-prefix? ch m))) (values theme/body-gutters)))))
+
+(defn without-gutter-marks
+  "ROW, a plain row, with the gutter marks it opens on blanked, a blank for
+  each column they held, so the columns a selection is cut at stay put."
+  [row]
+  (def out @"")
+  (var i 0)
+  (var done false)
+  (while (and (not done) (< i (length row)))
+    (def [_ n] (theme/char-width-at row i))
+    (def ch (string/slice row i (+ i n)))
+    (cond (= ch " ") (do (buffer/push out " ") (+= i n))
+          (gutter-mark? ch) (do (buffer/push out (string/repeat " " (theme/text-display-width ch))) (+= i n))
+          (set done true)))
+  (string out (string/slice row i)))
+
+(defn without-line-clock "ROW without the clock aside a message's first row ends on." [row]
+  (if-let [aside (plain-row-asides row)]
+    (if (string/has-suffix? aside row) (string/trimr (string/slice row 0 (- (length row) (length aside)))) row)
+    row))
 
 (defn- seg-links [segs start]
   (var from start)
@@ -237,7 +317,8 @@
        @[(string lead rule)]])
     (let [aside (lline-aside-shown line width)
           painted @[] plains @[]]
-      (eachp [row [s e]] (lline-fragments line width)
+      (def frags (lline-fragments line width))
+      (eachp [row [s e]] frags
         (def firstp (zero? row))
         (def prefix (if firstp gutter cont))
         (def words (fragment-segs line s e))
@@ -249,11 +330,23 @@
         (def paint (if (and ground (or firstp (not (int? (ground 2)))))
                      (ground-segs [;prefix ;segs] ground (+ (segs-display-width prefix) (segs-display-width words)) width)
                      [;prefix ;segs]))
-        (array/push painted (render-row [] paint fill-bg width :shadow (line :shadow)))
+        (def painted-row (render-row [] paint fill-bg width :shadow (line :shadow)))
+        (array/push painted painted-row)
+        (when (line :ember) (put ember-line painted-row (line :ember)))
+        (var gx (segs-display-width prefix))
+        (def glints @[])
+        (each sg segs
+          (def sw (theme/text-display-width (sg :text)))
+          (when (sg :glint) (array/push glints [gx (+ gx sw) (sg :glint)]))
+          (+= gx sw))
+        (unless (empty? glints) (put row-glints painted-row glints))
         (def ptext (if firstp (string lead mark) (segs-text cont)))
         (def plain (string ptext (segs-text segs)))
         (def links (seg-links segs (length ptext)))
         (unless (empty? links) (put plain-row-links plain links))
+        (unless firstp
+          (put plain-row-continues plain (string/slice (line :text) ((frags (dec row)) 1) s)))
+        (when (and firstp aside) (put plain-row-asides plain (aside :text)))
         (array/push plains plain))
       [painted plains])))
 
@@ -410,21 +503,86 @@
                    m (peg/match ~(* (any :s) (+ (* ";;" (any ";")) "#") (any " ") (<- (to (+ "\n" -1)))) code)]
           (format/text? (m 0))))))
 
-(defn command-call? "Whether call ROW ran a command (an eval snippet or a shell line)." [row]
-  (or (= "eval" (row :tool-name)) (truthy? (tool-command-string (row :tool-args)))))
+(defn command-call?
+  "Whether call ROW ran a command: an eval snippet or a shell line, by its
+  tool's name or by the command its arguments carry."
+  [row]
+  (truthy? (or (= "eval" (row :tool-name)) (index-of (row :tool-name) activity/shell-tool-names)
+               (activity/tool-argument-text (row :tool-args) activity/tool-command-keys))))
+
+(def- activity-cache (table/weak-keys 256))
+
+(defn row-activity
+  "ROW's activity (./activity): what its tool call did, in words -- nil for
+  a row that is no tool call, or a tool the engine has no words for.
+  Memoized on the fields it is a function of."
+  [row]
+  (when (= :tool-call (row :kind))
+    (def key [(row :tool-name) (row :tool-args) (row :metadata) (row :error-p)])
+    (def hit (activity-cache row))
+    (if (and hit (deep= (hit 0) key))
+      (hit 1)
+      (let [a (activity/tool-arguments-activity (row :tool-name) (row :tool-args)
+                                                :metadata (row :metadata) :error (row :error-p))]
+        (put activity-cache row [key a])
+        a))))
+
+(defn row-diff-files "The files the call's workspace diff names." [row]
+  (def files (get-in (if (dictionary? (row :metadata)) (row :metadata) {}) ["workspace_diff" "files"]))
+  (if (indexed? files) (filter dictionary? files) []))
+
+(defn tool-summary-words
+  "What the call did, in words: its note, the files it edited, or its
+  activity's title.  Nil for a call with none."
+  [row]
+  (def activity (row-activity row))
+  (def files (row-diff-files row))
+  (or (tool-note row)
+      (unless (empty? files)
+        (if (= 1 (length files)) (format/text? ((first files) "path")) (string (length files) " files")))
+      (and activity (activity/activity-title activity))))
+
+(defn tool-call-words
+  "What a listed call ROW reads as: its words, else its name as words with
+  the action and subject its arguments take, else its name."
+  [row]
+  (def name (format/text? (row :tool-name)))
+  (or (tool-summary-words row) (activity/tool-arguments-words name (row :tool-args)) name))
 
 (defn tool-summary-lline
-  "The tool's own identity, note and status: `Eval  note' or the name and
-  what it was handed."
+  "The tool's own identity, note and status: `Eval  Read src/x.janet', or a
+  call no words name by its name and what it was handed."
   [row]
   (def name (or (format/text? (row :tool-name)) "…"))
   (def title (title-phrases-lline [[(if (= name "eval") "Eval" name) "" nil nil]]))
-  (def summary (or (tool-note row)
-                   (when-let [c (tool-command-string (row :tool-args))] (format/one-line c :cap 120))
-                   (format/text? (format/one-line (row :tool-args) :cap 120))))
+  (def summary (or (tool-summary-words row) (activity/tool-arguments-detail (row :tool-args))))
   (append-title-detail title summary)
   (append-status-text title (row :tool-status) (tool-status-text (row :tool-status)))
   title)
+
+(defn ember-call?
+  "Whether call ROW still runs, here or in the background: its listed line
+  burns amber and the frame's ember warms it."
+  [row]
+  (truthy? (index-of (row :tool-status) ["running" "background"])))
+
+(defn run-tail-lline
+  "A call ROW as one line under its run, on the column of the run title's
+  words: its words grey, amber while it runs; cut inside so its status
+  stays whole on one row."
+  [row width]
+  (def status (tool-status-text (row :tool-status)))
+  (def words (format/one-line (or (tool-call-words row) "…")))
+  (defn build [w]
+    (append-status-text (lline :text w :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row))
+                        (row :tool-status) status))
+  (def line (build words))
+  (def room ((lline-widths line width) 0))
+  (def over (- (theme/text-display-width (line :text)) room))
+  (def keep (- (theme/text-display-width words) over))
+  (if (and (pos? over) (>= keep 12))
+    (build (string (theme/take-display-prefix words (dec keep)) "…"))
+    line))
 
 (defn cut-lline "A copy of LINE carrying only [START END) of its text and spans." [line &named start end role]
   (def start (or start 0))
@@ -538,6 +696,7 @@
   (if (and hit (deep= (hit 0) key))
     (hit 1)
     (let [v (md/markdown-llines (string/trim (string raw)) :shadow shadow :width width :arriving (not (row :hydrated)))]
+      (unless shadow (fades/stamp-glints row v))
       (put md-cache row [key v])
       v)))
 
@@ -551,10 +710,13 @@
     (def lines
       (case (row :kind)
         :text
-        (cond (= (row :role) "assistant") (row-markdown-llines row text :width width)
+        (cond (= (row :role) "assistant")
+              (pictures/answer-llines row (row-markdown-llines row text :width width) width (scope :image-protocol))
               (= (row :role) "user")
-              (map |(lline :text $ :tone :user-block :fill :user-block)
-                   (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t))))
+              (pictures/prompt-llines row
+                                      (map |(lline :text $ :tone :user-block :fill :user-block)
+                                           (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t))))
+                                      width (scope :image-protocol))
               (system-notice-llines (string/trim text) nil))
         :reasoning
         (let [open (detail-open? [:thought row])
@@ -667,29 +829,54 @@
 
 (def- block-cache (table/weak-keys 256))
 
+(defn- mark-fading-rows [lines fade item]
+  (each l lines (put fade-line l [fade item])))
+
+(defn note-row-fades
+  "Mark block B's painted rows with the fade of the place ROW stands in,
+  while the render scope paints for a terminal (:fades): a running turn's
+  newest words, a finished thought's folded line under the live bar."
+  [row b]
+  (when (and (scope :fades) (dictionary? row) (not (row :group)))
+    (def live (and (row :turn-id) (= (row :turn-id) (scope :live-turn))))
+    (cond
+      (and (= :text (row :kind)) (= "assistant" (row :role)))
+      (if-let [fade (fades/turn-words-fade (row :turn-id) row live)]
+        (do (mark-fading-rows (b :lines) fade row)
+          (unless live (fades/forget-turn-words (row :turn-id))))
+        nil)
+      (and (= :reasoning (row :kind)) (= (scope :detail) :standard) (not (thinking? row)))
+      (when-let [fade (fades/thought-fade row (max 1 (length (string/split " " (string/trim (string (first (b :plain-lines))))))) live)]
+        (mark-fading-rows (b :lines) fade row))))
+  b)
+
 (defn row-display-block
   "One row's display block, its padding included when its policy owns any;
-  memoized on everything the block is a function of."
+  memoized on everything the block is a function of; its rows marked for
+  the fade of the place it stands in (note-row-fades)."
   [row &named width]
   (def width (or width 80))
   (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
             (= row (scope :hover-row)) (scope :hover-target) (row :kind) (row :role) (row :text) (row :text-rev)
             (row :tool-name) (row :tool-args) (row :tool-status) (row :metadata) (row :hydrated)
-            (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms) (row :reasoning-tokens)])
+            (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms) (row :reasoning-tokens)
+            (scope :image-protocol)])
   (def hit (block-cache row))
   (if (and hit (deep= (hit 0) key))
-    (hit 1)
+    (note-row-fades row (hit 1))
     (let [fill (row-block-fill row)
           body (row-llines-with-eviction row width)
           llines (cond (not (row-block-padding? row)) body
                        (some |(or ($ :rule) (not (blank? ($ :text)))) body)
                        [(block-pad-lline fill) ;body (block-pad-lline fill)]
                        @[])
-          [lines plains] (llines-rows (row-hover-llines row llines) width)
+          shown (row-hover-llines row llines)
+          [lines plains] (llines-rows shown width)
+          images (pictures/band-offsets shown |(length ((lline-render $ width) 0)))
           b (display-block :retention (row :retention) :kind (row :kind) :row row :fill fill
-                           :lines lines :plain-lines plains)]
+                           :lines lines :plain-lines plains :images images)]
       (put block-cache row [key b])
-      b)))
+      (note-row-fades row b))))
 
 # -------------------------------------------------------- the Standard work trail
 
@@ -783,7 +970,7 @@
   (add [title] group)
   (each row listing
     (def body (if (= :tool-call (row :kind))
-                [(tool-summary-lline row)
+                [(run-tail-lline row width)
                  ;(if (detail-open? (tool-row-expand-key row))
                     [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
                     [])]
@@ -804,10 +991,11 @@
 
 (defn transcript-line-table
   "Flatten BLOCKS into parallel paint, copy and hit-test lanes: [lines
-  plains refs].  Blocks stand one canvas row apart: two touching canvas pads
+  plains refs bands], BANDS the picture bands as [LINE IMAGE] each, LINE
+  the content index the band opens on.  Blocks stand one canvas row apart: two touching canvas pads
   share one row, and a user or filled block with none gets an unowned one."
   [blocks]
-  (def lines @[]) (def plains @[]) (def refs @[])
+  (def lines @[]) (def plains @[]) (def refs @[]) (def bands @[])
   (var previous-fill nil) (var previous-heavy nil)
   (defn emit [p pl r] (array/push lines p) (array/push plains pl) (array/push refs r))
   (defn canvas-pad? [plain owner]
@@ -825,8 +1013,10 @@
         (cond (and closing-pad opening-pad) (do (array/pop lines) (array/pop plains) (array/pop refs))
               (or closing-pad opening-pad) nil
               (or (and previous-fill fill) previous-heavy heavy) (emit "" "" nil)))
+      (def base (length lines))
+      (each [at image] (or (b :images) []) (array/push bands [(+ base at) image]))
       (eachp [i l] (b :lines)
         (emit l (get (b :plain-lines) i "") (if (b :refs) ((b :refs) i) row)))
       (set previous-fill fill)
       (set previous-heavy heavy)))
-  [lines plains refs])
+  [lines plains refs bands])

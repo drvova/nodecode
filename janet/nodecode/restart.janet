@@ -204,9 +204,9 @@
   []
   (def serving (state :serving))
   (def path (serving :store-path))
-  (def label (update/effective-label))
+  (def own (update/effective-label))
   (tasks/log "restart: pid " (os/getpid) " lets " path " go and runs itself again")
-  (let-go path label)
+  (let-go path own)
   (flush) (eflush)
   (def env (merge (os/environ) {"NODECODE_HOME" (paths/home)}
                   (if (serving :auto-exit) {"NODECODE_AUTO_EXIT" "1"} {})))

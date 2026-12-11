@@ -9,10 +9,10 @@
 # An open sheet (tui/sheet.janet) is painted over the frame, the rest of it
 # dimmed behind.
 #
-# Narrowed, said here: inline pictures in the transcript (the image bands
-# and their kitty/sixel placements -- the Janet transcript carries no image
-# rows), the fades, embers and glints (animation) and the timestamp
-# tooltips are not ported.
+# Over the frame, in order: the light (tui/animate.janet: the fades, the
+# ember, the glints), a sheet, the toasts, the selection wash, a message
+# clock's tooltip (tui/timestamps.janet).  The transcript's pictures are
+# the view's placements (tui/images.janet).
 
 (import ../term/message :as msg)
 (import ../term/screen)
@@ -21,6 +21,9 @@
 (import ./mouse)
 (import ./toast)
 (import ./sheet)
+(import ./timestamps)
+(import ./images)
+(import ./animate)
 
 (defn shell-window-title "The terminal window's title." [model]
   (def title (or (model :session-title) ""))
@@ -34,11 +37,16 @@
   (def placed (toast/place-toasts model (model :term-width) (- (model :term-height) 6)))
   (def wash (mouse/selection-overlay model))
   (def lifted (sheet/sheet-overlay model))
+  (def clock (timestamps/message-timestamp-overlay model))
+  (def light (animate/animation-overlay model))
   (msg/make-view rows
                  :alt-screen true :mouse-mode :all-motion :keyboard-enhancements true
                  :cursor (model :parked-cursor) :title (shell-window-title model)
-                 :overlay (when (or wash lifted (not (empty? placed)))
+                 :images (or (images/image-placements model) @[])
+                 :overlay (when (or light wash lifted clock (not (empty? placed)))
                             (fn [buf]
+                              (when light (light buf))
                               (when lifted (lifted buf))
                               (each [_ x y trows] placed (screen/paint-rows buf trows :x x :y y :width toast/toast-width))
-                              (when wash (wash buf))))))
+                              (when wash (wash buf))
+                              (when clock (clock buf))))))

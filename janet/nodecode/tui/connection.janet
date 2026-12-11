@@ -9,13 +9,15 @@
 # from `provider-terms`, matched on that endpoint's host.  Only NODECODE's
 # own endpoint reached directly reads Private.
 #
-# Narrowed, said here: the Janet TLS binding (native/ncsys.c) exposes no
-# protocol version, key-exchange group or issuer, and this port adds no C,
-# so a probe records the exchange as :https (the handshake was verified)
-# with the issuer unread -- the verdict's level never depended on those --
-# and Cloudflare is read off the response headers as upstream's WinHTTP
-# fallback does.  The /privacy box that lists the rows is a slash command,
-# the second agent's; `connection-dialog-rows` gives it its rows.
+# The handshake's facts come from the TLS session itself (http/peer-facts,
+# native/ncsys.c's tls/peer-facts): its protocol version, key-exchange
+# group and the peer certificate's subject, issuer, validity and SHA-256
+# fingerprint.  Upstream reads them off the same handshake it then sends
+# its HEAD on; here the one HEAD exchange is both, and Cloudflare is read
+# off its response headers.  A session that gives no facts (a plain
+# transport) leaves :https alone, as upstream's WinHTTP fallback does.  The
+# /privacy box that lists the rows is a slash command, the second agent's;
+# `connection-dialog-rows` gives it its rows.
 
 (import ../http)
 (import ../util)
@@ -145,10 +147,29 @@
 
 (def connection-probe-timeout "Seconds one exchange may take." 3)
 
+(defn issuer-organization
+  "The O= of an X509_NAME_oneline string, else the whole string."
+  [oneline]
+  (if-let [m (peg/match ~(* (thru "/O=") (<- (some (if-not "/" 1)))) oneline)] (m 0) oneline))
+
+(defn tls-peer-facts
+  "A TLS session's FACTS (http/peer-facts) as a probe keeps them: :tls the
+  version, :group the key exchange, :issuer the issuing organization, and
+  the certificate's :subject, :not-before, :not-after and :fingerprint."
+  [facts]
+  (if (dictionary? facts)
+    (tabseq [[k v] :pairs {:tls (facts :version) :group (facts :group)
+                           :issuer (and (facts :issuer) (issuer-organization (facts :issuer)))
+                           :subject (facts :subject) :not-before (facts :not-before)
+                           :not-after (facts :not-after) :fingerprint (facts :fingerprint)}
+             :when v]
+      k v)
+    @{}))
+
 (defn connection-probe
   "Measure the connection URL's requests take, sending nothing of anyone's:
-  a table of :host :proxy and :local, :plain, :https with :cloudflare, or
-  :error."
+  a table of :host :proxy and :local, :plain, the handshake's facts
+  (`tls-peer-facts`) with :https and :cloudflare, or :error."
   [url &opt timeout]
   (def u (try (http/parse-url url) ([_] nil)))
   (def host (and u (u :host)))
@@ -161,8 +182,9 @@
             (def r (http/open {:method "HEAD" :url (string (u :scheme) "://" host (if (= 443 (u :port)) "" (string ":" (u :port))) "/")}))
             (def hs (or (r :headers) {}))
             (defn h [k] (or (get hs k) (get hs (string/ascii-lower k))))
+            (def facts (tls-peer-facts (try (http/peer-facts r) ([_] nil))))
             (try ((r :close)) ([_] nil))
-            (merge base {:https true
+            (merge base facts {:https true
                          :cloudflare (truthy? (or (h "cf-ray") (string/find "cloudflare" (string/ascii-lower (string (or (h "server") ""))))))}))
           ([e] (merge base {:error (string e)})))))
 
@@ -182,6 +204,23 @@
         (string/find "cache" stored) (string "Kept as a " stored)
         (string "Kept " stored)))
 
+(defn- clock-date [t]
+  (if-let [m (and (string? t) (peg/match ~(* (<- 4) (<- 2) (<- 2)) t))]
+    (string (m 0) "-" (m 1) "-" (m 2))
+    t))
+
+(defn certificate-row
+  "The peer certificate the handshake showed, as one source line: whom it
+  names, until when, and the first bytes of its SHA-256 fingerprint; nil
+  when the probe read none."
+  [probe]
+  (when (probe :fingerprint)
+    [nil (string/join (filter identity
+                              [(and (probe :subject) (string "Certificate " (string/triml (probe :subject) "/")))
+                               (and (probe :not-after) (string "valid " (clock-date (probe :not-before)) " to " (clock-date (probe :not-after))))
+                               (string "SHA-256 " (string/slice (probe :fingerprint) 0 16) "…")])
+                      " · ")]))
+
 (defn connection-rows
   "The box's lines, [mark text] each: :ok measured or our own, :claim only
   the provider's word, :no exposed, nil the source line."
@@ -190,7 +229,10 @@
   (def proxy (probe :proxy))
   (def cloudflare (probe :cloudflare))
   (def stored (and terms (terms :stored)))
-  (def wire (if (probe :https) "HTTPS" nil))
+  (def tls (probe :tls))
+  (def wire (cond tls (string (string/replace "TLSv" "TLS " tls)
+                              (if (peg/find ~(+ "mlkem" "MLKEM" "MlKem" "kyber" "Kyber" "KYBER") (or (probe :group) "")) " · PQC" ""))
+                  (probe :https) "HTTPS"))
   (def issuer (probe :issuer))
   (if (= level :local)
     [[:ok "Stays on your machine or network"]]
@@ -200,6 +242,7 @@
                    (nil? issuer) [:claim (string (or wire "Encryption unchecked") ", interception unchecked")]
                    (public-issuer? issuer) [:ok (string wire ", not intercepted")]
                    [:claim (string wire ", certificate from " issuer)])
+             (certificate-row probe)
              [(if (and own (not cloudflare) (not proxy)) :ok :no)
               (string "Readable by "
                       (string/join (filter identity [(and cloudflare "Cloudflare")

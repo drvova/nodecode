@@ -11,9 +11,17 @@
 # what is marked (both ends inclusive, rows joined by newlines, trailing
 # blanks dropped); hovering lights the row under the pointer.
 #
-# Narrowed, said here: the keyboard transcript selection (select-*), the
-# double-click word mark, the drag's edge auto-scroll, the composer's own
-# pointer marks and the timestamp tooltips are not ported.
+# A press on the transcript's words marks transcript points (./select): the
+# mark holds its words while the window scrolls, a second press on the
+# same cell within 400 ms marks the word, and a drag held past the band's
+# edge scrolls it (every 50 ms, a row per row past, up to three, on the
+# tick while the pointer holds still).  The wash blends the theme's
+# :selection ground over each cell.  Elsewhere -- the header, the composer,
+# a panel -- a drag marks frame cells as before.  Hovering a message's
+# clock shows its tooltip (./timestamps).
+#
+# Narrowed, said here: the composer's own pointer marks (a press placing
+# the caret, a drag marking the draft) are not ported.
 
 (import ../term/message :as msg)
 (import ../term/screen)
@@ -23,29 +31,14 @@
 (import ./frame)
 (import ./toast)
 (import ./transcript/layout :as lay)
+(import ./select)
+(import ./paint)
+(import ./timestamps)
 
 (def wheel-rows "Transcript rows one wheel notch moves." 3)
 (def band-top "The frame row (0-based) the transcript band starts on." 3)
 
-(defn plain-frame-row "ROW with its escape sequences removed." [row]
-  (def out @"")
-  (var i 0)
-  (def n (length row))
-  (while (< i n)
-    (def b (in row i))
-    (if (= b 27)
-      (let [nb (get row (inc i))]
-        (cond
-          (= nb (chr "["))
-          (do (+= i 2) (while (and (< i n) (not (<= 64 (in row i) 126))) (++ i)) (++ i))
-          (= nb (chr "]"))
-          (do (+= i 2)
-            (while (and (< i n) (not= 7 (in row i)) (not (and (= 27 (in row i)) (= (chr "\\") (get row (inc i))))))
-              (++ i))
-            (if (and (< i n) (= 7 (in row i))) (++ i) (+= i 2)))
-          (+= i 2)))
-      (do (buffer/push-byte out b) (++ i))))
-  (string out))
+(def plain-frame-row "ROW with its escape sequences removed (layout.janet's)." lay/plain-frame-row)
 
 (defn band-line-at
   "The band content index under frame cell Y (1-based mouse row), or nil."
@@ -53,8 +46,14 @@
   (def row (- (dec y) band-top))
   (def w (model :band))
   (when (and (>= row 0) (< row (w :height)))
-    (def i (+ (m/band-window-offset w) row))
-    (when (< i (w :count)) i)))
+    (m/band-window-row-index w row true)))
+
+(defn mark-at?
+  "Whether frame row Y (1-based) is one of the home screen's mark rows."
+  [model y]
+  (def first-row (model :home-mark-row))
+  (truthy? (and (model :home) first-row
+                (<= first-row (- y 1 select/band-top) (+ first-row (length paint/home-mark) -1)))))
 
 (defn item-at "The transcript item (row or run) owning frame row Y, or nil." [model y]
   (when-let [i (band-line-at model y)]
@@ -122,16 +121,14 @@
     (string/join out "\n")))
 
 (defn selection-overlay
-  "The frame overlay washing the marked cells in reverse video, or nil."
+  "The frame overlay washing the marked cells -- the transcript's mark held
+  on its points, or a frame mark dragged elsewhere -- or nil."
   [model]
-  (when-let [[anchor point] (and (model :selection-dragged) (model :selection))]
-    (def [[x1 y1] [x2 y2]] (ordered anchor point))
-    (fn [buf]
-      (def w (buf :width))
-      (for y y1 (min (inc y2) (buf :height))
-        (for x (if (= y y1) x1 0) (if (= y y2) (min w (inc x2)) w)
-          (def i (+ (* y w) x))
-          (put (buf :attrs) i (bor (in (buf :attrs) i) screen/attr-reverse)))))))
+  (def cells (or (select/mark-cells model)
+                 (when-let [[anchor point] (and (model :selection-dragged) (model :selection))]
+                   (def [[x1 y1] [x2 y2]] (ordered anchor point))
+                   (seq [y :range [y1 (inc y2)]] [y (if (= y y1) x1 0) (if (= y y2) x2 (dec (model :term-width)))]))))
+  (when (and cells (not (empty? cells))) (select/wash-cells cells)))
 
 # --------------------------------------------------------------- handlers
 
@@ -155,15 +152,46 @@
           [model nil false])
         (rail-at? model x y)
         (do (put model :scrollbar-drag true) (scroll-to-rail model y) [model nil false])
-        (do (put model :selection [[(dec x) (dec y)] [(dec x) (dec y)]])
-          (put model :selection-dragged false)
+        # A click on the home screen's mark plays its glint again.
+        (mark-at? model y)
+        (do (paint/play-mark-glow model :shine) (frame/render-state model) [model nil false])
+        (let [pos (select/transcript-position model x y)
+              last-press (model :last-press)
+              now (select/now-ms)
+              double (and pos last-press (= [x y] (last-press 0)) (< (- now (last-press 1)) select/double-click-ms))]
+          (put model :last-press [[x y] now])
+          (put model :select nil)
           (put model :pressed-link (link-at model x y))
           (put model :pressed-row (item-at model y))
+          (put model :selection nil) (put model :selection-dragged false)
+          (if pos
+            # A press on the transcript's words anchors a mark on its points; a
+            # second press on the cell within 400 ms marks the word.
+            (let [text (select/line-text model (pos 0))
+                  armed (or (model :pressed-link) (and (model :pressed-row) (expand-key (model :pressed-row))))
+              word (and double (not armed) (select/word-span-at text (select/plain-column-index text (pos 1))))]
+              (if word
+                (do (put model :mark @{:anchor [(pos 0) (theme/text-display-width (string/slice text 0 (word 0)))]
+                                       :point [(pos 0) (dec (theme/text-display-width (string/slice text 0 (word 1))))]})
+                  (put model :mark-dragging true)
+                  (put model :pressed-row nil) (put model :pressed-link nil))
+                (do (put model :mark @{:anchor pos :point pos :pending true})
+                  (put model :mark-dragging false))))
+            (do (put model :mark nil)
+              (put model :selection @[[(dec x) (dec y)] [(dec x) (dec y)]])))
           [model nil false])))
     :motion
     (cond
       (and (model :scrollbar-drag) (= :left (mm :button)))
       (do (scroll-to-rail model y) [model nil false])
+      (and (model :mark) (= :left (mm :button)))
+      (do (select/extend-mark-to model x y)
+        (put (model :mark) :pending nil)
+        (put model :mark-dragging true)
+        (put model :pressed-row nil) (put model :pressed-link nil)
+        (select/note-drag-edge model x y)
+        (select/drag-scroll-step model)
+        [model nil false])
       (and (model :selection) (= :left (mm :button)))
       (do (put (model :selection) 1 [(max 0 (dec x)) (max 0 (dec y))])
         (put model :selection-dragged true)
@@ -172,7 +200,8 @@
       (let [rail (rail-at? model x y)
             item (and (not rail) (item-at model y))
             target (and item (link-at model x y))
-            moved (or (not= rail (model :rail-hover)) (not= item (model :hover-row)) (not= target (model :hover-target)))]
+            clock (timestamps/note-message-timestamp-hover model mm)
+            moved (or clock (not= rail (model :rail-hover)) (not= item (model :hover-row)) (not= target (model :hover-target)))]
         (put model :rail-hover rail)
         (put model :hover-row (and item (expand-key item) item))
         (put model :hover-target target)
@@ -181,6 +210,12 @@
     :release
     (cond
       (model :scrollbar-drag) (do (put model :scrollbar-drag nil) [model nil false])
+      (and (model :mark) (model :mark-dragging))
+      # The release copies what the drag marked; the wash stays on it.
+      (let [text (select/mark-text model)]
+        (put model :selection-text text)
+        (put model :mark-dragging false) (put model :drag-edge nil)
+        [model (and text (pos? (length text)) (frame/copy-command text)) false])
       (model :selection-dragged)
       (let [text (selection-text model)]
         (put model :selection-text text)
@@ -189,6 +224,7 @@
       (let [link (model :pressed-link)
             item (model :pressed-row)]
         (put model :selection nil)
+        (put model :mark nil) (put model :mark-dragging false)
         (put model :pressed-link nil) (put model :pressed-row nil)
         (cond
           link [model (open-target link) true]
@@ -202,3 +238,5 @@
     [model nil true]))
 
 (set frame/mouse-handler handle)
+(set select/scroll-hook (fn [model action count] (frame/scroll-transcript model action count)))
+(array/push frame/tick-hooks select/drag-scroll-step)

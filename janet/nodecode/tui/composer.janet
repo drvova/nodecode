@@ -8,18 +8,24 @@
 # dropdown) and frame.lisp's composer-rows (the boxed composer, its steer
 # rail and key chips, the single-line mode of short windows).
 #
-# The dropdown carries two lanes (composer.lisp composer-suggestions-for):
-# the slash catalog (tui/slash.janet) owns a `/` draft, the @ workspace
-# path lane takes the rest.  Narrowed: cell-offered sigil lanes (composer-lanes.lisp)
-# need gateway lane catalogs the Janet organism does not publish, so only
-# the built-in @ file lane is offered; image pastes are not staged (the
-# Janet start_turn takes text).
+# The dropdown carries the lanes (composer.lisp composer-suggestions-for):
+# the slash catalog (tui/slash.janet) owns a `/` draft, a cell's sigil lane
+# (tui/composer-lanes.janet) its own sigil, the @ workspace path lane the
+# rest.  An image pasted -- the clipboard's picture on an empty paste or
+# the paste-image key, or a paste that is only an image file's path -- is
+# staged behind an `[Image #N] ' marker and goes with the next submit as
+# start_turn's image content.
 
+(import ../util)
+(import ../term/program)
+(import ../image/facts)
 (import ./theme)
 (import ./editor)
 (import ./keys)
 (import ./model :as m)
 (import ./slash)
+(import ./composer-lanes :as lanes)
+(import ./select)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -138,8 +144,94 @@
                                     (<- 1))))))
   (in (peg/match peg text) 0))
 
-(defn clear-composer-attachments "Drop stored pastes after a submit." [model]
-  (array/clear (model :pastes)))
+(defn clear-composer-attachments "Drop stored pastes and staged images after a submit consumed them." [model]
+  (array/clear (model :pastes))
+  (array/clear (or (model :pending-images) @[])))
+
+# --------------------------------------------------------------- images
+
+(def image-media-types
+  "The picture types the clipboard is asked for, in order (Zig image_media_types)."
+  ["image/png" "image/jpeg" "image/webp" "image/gif"])
+
+(def image-max-bytes "The bytes one pasted picture may take: a provider's ceiling." (* 5 1024 1024))
+
+(def mac-clipboard-png
+  "The Mac pasteboard's image as base64 PNG, through osascript's JavaScript:
+  a screenshot lands there as PNG, an image copied from Preview or a page
+  as TIFF, which is re-encoded."
+  `ObjC.import('AppKit'); var p = $.NSPasteboard.generalPasteboard; var d = p.dataForType('public.png');
+if (d.isNil()) { var t = p.dataForType('public.tiff');
+  if (!t.isNil()) d = $.NSBitmapImageRep.imageRepWithData(t).representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({})); }
+d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
+
+(defn- command-output
+  "The output of the first of ARGVS that exits 0 with some, trimmed; nil."
+  [argvs]
+  (var out nil)
+  (each argv argvs
+    (unless out
+      (def r (try (util/run argv) ([_] nil)))
+      (when (and r (zero? (r :code)))
+        (def text (string/trim (string (r :out))))
+        (unless (empty? text) (set out text)))))
+  out)
+
+(defn read-clipboard-image-base64
+  "[MEDIA-TYPE BASE64] for the system clipboard's picture, or nil: a Mac
+  answers PNG from its pasteboard; elsewhere wl-paste, then xclip, are
+  asked for each type in turn, captured through base64."
+  []
+  (var found nil)
+  (each media-type image-media-types
+    (unless found
+      (when-let [out (if (= :macos (os/which))
+                       (and (= media-type "image/png")
+                            (command-output [["osascript" "-l" "JavaScript" "-e" mac-clipboard-png]]))
+                       (command-output [["sh" "-c" (string "wl-paste --type " media-type " 2>/dev/null | base64 -w0")]
+                                        ["sh" "-c" (string "xclip -selection clipboard -t " media-type " -o 2>/dev/null | base64 -w0")]]))]
+        (set found [media-type out]))))
+  found)
+
+(defn stage-composer-image
+  "Stage one picture as a pending attachment of MODEL's next submit, behind
+  an `[Image #N] ' marker typed where the caret is.  True."
+  [model media-type base64]
+  (unless (model :pending-images) (put model :pending-images @[]))
+  (editor/insert (model :editor) (string "[Image #" (inc (length (model :pending-images))) "] "))
+  (array/push (model :pending-images) [media-type base64])
+  true)
+
+(defn paste-clipboard-image
+  "Stage the system clipboard's picture in MODEL's composer, read off the
+  loop (a model no loop runs reads it at once); says so when there is none."
+  [model]
+  (def then (fn [model found]
+              (if (and (indexed? found) (= 2 (length found)))
+                (stage-composer-image model ;found)
+                (show-status model "No image on the clipboard"))
+              [model nil]))
+  (if-let [prog (model :program)]
+    (ev/go (fn [] (program/send prog @{:type :off-loop :then then
+                                       :value (try (read-clipboard-image-base64) ([_] nil))})))
+    (then model (read-clipboard-image-base64)))
+  true)
+
+(defn pasted-image-file
+  "TEXT, a paste, when it is nothing but the path of an image file:
+  [MEDIA-TYPE BASE64], else nil (image/facts's pasted-image-file)."
+  [text]
+  (facts/pasted-image-file text image-max-bytes))
+
+(defn composer-content
+  "The start_turn content for TEXT with MODEL's staged pictures: the text
+  item, then an image item each; nil while none is staged."
+  [model text]
+  (def images (or (model :pending-images) []))
+  (unless (empty? images)
+    @[@{"type" "text" "text" text}
+      ;(map (fn [[media-type data]] @{"type" "image" "source" @{"type" "base64" "media_type" media-type "data" data}})
+            images)]))
 
 # ---------------------------------------------------------- the @ file lane
 
@@ -153,7 +245,8 @@
   (def col (ed :col))
   (var s col)
   (while (and (pos? s) (not (theme/blank-byte? (in line (dec s))))) (-- s))
-  (when (and (< s col) (= (chr "@") (in line s)))
+  (def sigil (lanes/composer-sigil model "file"))
+  (when (and sigil (< s col) (= (sigil 0) (in line s)))
     [s (string/slice line (inc s) col)]))
 
 (defn file-suggestions
@@ -194,11 +287,14 @@
   (def text (composer-draft model))
   (unless (or (= (model :suggestion-dismissed) text) (model :dialog))
     (or (slash-suggestion-rows model text)
+        (when-let [[lane token] (and (editor-at-end? (model :editor)) (lanes/composer-active-lane model text))]
+          (def rows (lanes/lane-token-suggestions model lane token text))
+          (unless (empty? rows) (array/slice rows 0 (min (length rows) 64))))
         (when-let [[_ filter] (composer-token model)]
           (def rows (file-suggestions model filter))
           (unless (empty? rows)
             (seq [p :in rows]
-              @{:source :file :text (string "@" p) :path p :detail "" :alias ""
+              @{:source :file :text (string (lanes/composer-sigil model "file") p) :path p :detail "" :alias ""
                 :remainder (if (string/has-prefix? filter p) (string/slice p (length filter)) "")}))))))
 
 (defn selected-suggestion "The highlighted row of the live lane, else nil." [model]
@@ -212,8 +308,15 @@
   [model]
   (when-let [pick (selected-suggestion model)]
     (def ed (model :editor))
-    (if (= :slash (pick :source))
-      (do (editor/reset ed) (editor/insert ed (pick :text)))
+    (case (pick :source)
+      :slash (do (editor/reset ed) (editor/insert ed (pick :text)))
+      # A lane row replaces the token after its sigil with its text and a space.
+      :lane (let [line ((ed :lines) (ed :row))
+                  start (max 0 (- (ed :col) (length (pick :replace))))]
+              (put (ed :lines) (ed :row) (string (string/slice line 0 start) (string/slice line (ed :col))))
+              (put ed :col start)
+              (put ed :epoch (inc (ed :epoch)))
+              (editor/insert ed (string (pick :text) " ")))
       (when-let [[start _] (composer-token model)]
         (def line ((ed :lines) (ed :row)))
         (put (ed :lines) (ed :row) (string (string/slice line 0 (inc start)) (string/slice line (ed :col))))
@@ -352,13 +455,21 @@
   (def ghost (composer-ghost-remainder model))
   (def indent (m/composer-text-indent height))
   (defn run [line &opt run-tone] (seg :text (string (lay/spaces indent) line) :tone (or run-tone tone)))
+  # A lane token paints recognised or unresolved (composer-lanes.janet).
+  (def lane-spans (if (and (not status) (not (model :dialog))) (lanes/visible-lane-spans model ta-lines) []))
+  (defn text-run [i line]
+    (def spans (get lane-spans i []))
+    (if (empty? spans) [(run line)]
+      [(seg :text (lay/spaces indent) :tone tone)
+       ;(lanes/lane-span-segs line spans (fn [t tn] (seg :text t :tone (or tn tone))))]))
   (defn row [cols & segs]
     (def content (string/join (map |(lay/seg-render $ surface :force-bg true) (lay/clip-segs segs cols :mark "…")) ""))
     (lay/pad-frame-row content (min cols (lay/segs-display-width segs)) cols surface))
   (if (m/shell-footer? height)
     (let [side (string (lay/blank-frame-row 1 bg)
                        (if steering (lay/seg-render (seg :text "▐" :tone :tool) bg) (lay/blank-frame-row 1 bg)))
-          keys (when steering (steer-key-segs model))
+          keys (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
+                     steering (steer-key-segs model))
           box (m/composer-box-width width)
           right (lay/blank-frame-row (- width 2 box) bg)
           visible-count (min (length ta-lines) (- (m/composer-visible-rows model) (length under-lines)))
@@ -370,8 +481,8 @@
         (def line (get ta-lines i ""))
         (array/push rows
                     (cond (and status (not under)) [(run line hint-tone)]
-                          (and ghost (= i (dec visible-count))) [(run line) (seg :text ghost :tone :muted :dim true)]
-                          [(run line)])))
+                          (and ghost (= i (dec visible-count))) [;(text-run i line) (seg :text ghost :tone :muted :dim true)]
+                          (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
       (array/push rows (pad below "below"))
       (seq [[i segs] :pairs rows]

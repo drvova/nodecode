@@ -34,6 +34,10 @@
 (import ./acp)
 (import ./shell)
 (import ./tui/slash)
+# The activity engine (the gateway's reads, the cards and the live bar)
+# registers its head table (registry/defl), so it loads before the seal, as
+# the slash catalog does; the rest of the TUI is packed.
+(import ./activity)
 (import ./term/terminal)
 (import ./sys)
 (import ./http)

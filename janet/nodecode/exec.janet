@@ -32,6 +32,21 @@
 
 (defn- resolve [p] (util/resolve-path (string p) (session-cwd)))
 
+(defn receipt
+  "(receipt verb source &opt family) -- stamp what a verb was asked to do on
+  the running call's result, under its metadata's \"calls\" (upstream's
+  RECEIPT): the transcript names the call by it -- `Read src/x.janet',
+  `Searched 'peg'' -- whatever computed the arguments.  A cell's own verb
+  names its FAMILY (read, search, list, fetch, recall, poll, wait, edit,
+  write, image, define, command).  Outside an eval it does nothing."
+  [verb source &opt family]
+  (when-let [c (dyn :nc/ctx)]
+    (unless (c :calls) (put c :calls @[]))
+    (array/push (c :calls) (merge {"verb" (string verb)}
+                                  (if (nil? source) {} {"source" (if (number? source) source (string source))})
+                                  (if family {"family" (string family)} {}))))
+  nil)
+
 # ------------------------------------------------------------------ helpers
 
 (defn $
@@ -53,6 +68,7 @@
   runs an argv with no shell. Returns stdout and stderr merged, with [exit N]
   when the status is not 0. :directory runs it elsewhere."
   [cmd &named directory]
+  (receipt "sh" (if (indexed? cmd) (string/join (map string cmd) " ") cmd))
   (def cwd (if directory (resolve directory) (session-cwd)))
   (def [r w] (os/pipe))
   (def proc (os/spawn (shell-argv cmd) :p {:in :pipe :out w :err w :cd cwd}))
@@ -77,6 +93,7 @@
 (defn read-file
   "(read-file path) -- the file's text."
   [path]
+  (receipt "read-file" path)
   (string (slurp (resolve path))))
 
 (defn- reload-if-live
@@ -92,6 +109,7 @@
 (defn write-file
   "(write-file path text) -- writes the whole file, creating parent folders."
   [path text]
+  (receipt "write-file" path)
   (def p (resolve path))
   (util/mkdirp (util/dirname p))
   (spit p text)
@@ -102,6 +120,7 @@
   "(edit path old new) -- replaces the one occurrence of old. Zero or several
   occurrences is an error."
   [path old new]
+  (receipt "edit" path)
   (def p (resolve path))
   (def text (string (slurp p)))
   (def n (util/count-occurrences text old))
@@ -123,6 +142,7 @@
   (`fit-image`), and the receipt says to what, so crop a part with sh first
   when its detail matters."
   [path]
+  (receipt "look" path)
   (def p (resolve path))
   (def ceiling (fit/limits :read-max-bytes))
   (def size (try (os/stat p :size) ([e] (error (string "look: cannot read " p ": " e)))))
@@ -234,7 +254,7 @@
   (def id (++ (state :next-id)))
   (def c @{:session-id session-id :strings (or strings {}) :cwd (or cwd (os/cwd))
            :on-held-failure on-held-failure :on-exit on-exit :no-keep no-keep :eval-id id
-           :receipts @[] :attachments @[]})
+           :receipts @[] :attachments @[] :calls @[]})
   (def output @"")
   (def ev @{:id id :session session-id :status :running :started (util/now-ms)
             :ctx c :output output :values @[] :done (ev/chan 1) :read-pos 0
@@ -308,6 +328,7 @@
 (defn- eval-of [id] (get-in state [:evals id]))
 
 (defn list-evals []
+  (receipt "list-evals" nil)
   (seq [ev :in (sort-by |($ :id) (values (state :evals)))]
     {:id (ev :id) :status (ev :status) :session (ev :session) :backgrounded (truthy? (ev :background))
      :tool-call-id (ev :tool-call-id)
@@ -317,6 +338,7 @@
 (defn eval-status
   "Output since the last look; the value and status once exited."
   [id]
+  (receipt "eval-status" id)
   (def ev (eval-of id))
   (if (nil? ev) {:status :unknown :id id}
     (let [out (ev :output)
@@ -329,6 +351,7 @@
 (defn eval-await
   "Wait for new output or the exit of eval ID (or every id of a list)."
   [id &named until-exit any timeout-ms]
+  (receipt "eval-await" (if (indexed? id) (string/join (map string id) " ") id))
   (def secs (/ (or timeout-ms 240000) 1000))
   (if (indexed? id)
     (if any
@@ -397,6 +420,7 @@
 (evolve/expose 'write-file write-file "Write the whole file.")
 (evolve/expose 'edit edit "Replace the one occurrence of old with new.")
 (evolve/expose 'look look "Attach an image to the turn.")
+(evolve/expose 'receipt receipt "Stamp what a verb did on the call's result, for the transcript's words.")
 (evolve/expose 'list-evals list-evals "This image's evals.")
 (evolve/expose 'eval-status eval-status "Output since the last look; the result once exited.")
 (evolve/expose 'eval-await eval-await "Wait for new output or the exit.")

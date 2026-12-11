@@ -30,6 +30,7 @@
 (import ./checkpoint)
 (import ./catalog)
 (import ./observe)
+(import ./image/facts)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -152,8 +153,10 @@
   "turn.input_committed's payload: the protocol's fields, and the content
   blocks the context is rebuilt from."
   [turn text content disposition &opt extra]
+  (def images (facts/prompt-images content))
   (merge @{"role" "user" "message" text "prompt-id" (or (turn :command-id) (turn :id))
            "sequence" (++ prompt-sequence) "disposition" disposition "content" content}
+         (if images {"metadata" @{"images" images}} {})
          (or extra {})))
 
 (defn- run-tool
@@ -192,7 +195,8 @@
         (put ev :turn-id (turn :id))
         (array/push turn-evals (ev :id))
         (each a (get-in ev [:ctx :attachments] []) (array/push (turn :attachments) a)))
-      [text err])
+      # The verbs' receipts ride the result for the transcript's words.
+      [text err (get-in ev [:ctx :calls])])
     (tools name)
     (let [[ok v] (try [true ((get-in tools [name :run]) input @{:session-id sid :turn-id (turn :id)})]
                    ([e] [false (string "ERROR: " e)]))]
@@ -479,9 +483,12 @@
       :request (result :request) :dialect (result :dialect)
       :usage (result "usage") :provider (result "provider") :model (result "model") :sent-at (result :sent-at))
     (def calls (filter |(= "tool_call" ($ "type")) (result "content")))
+    # The pictures the answer names, read once as it completes.
+    (def images (facts/answer-images (text-of (result "content")) (get (session sid) "cwd")))
     (append sid "turn.assistant_message_completed"
-            @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
-              "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")} tid)
+            (merge @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
+                     "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")}
+                   (if images {"metadata" @{"images" images}} {})) tid)
     (def u (or (result "usage") {}))
     (def ms (fn [a b] (when (and a b) (math/round (* 1000 (- b a))))))
     (def body (get-in result [:request :body]))
@@ -525,18 +532,18 @@
             (map (fn [c refusal] (fn []
                                    (if refusal [refusal true 0]
                                      (let [t0 (util/now-ms)
-                                           [text err] (tool-call @{:name (c "name") :arguments (or (c "input") @{}) :call-id (c "id")
-                                                                   :session-id sid :turn-id tid :turn turn :evals (turn :evals)})]
-                                       [text err (- (util/now-ms) t0)]))))
+                                           [text err calls] (tool-call @{:name (c "name") :arguments (or (c "input") @{}) :call-id (c "id")
+                                                                         :session-id sid :turn-id tid :turn turn :evals (turn :evals)})]
+                                       [text err (- (util/now-ms) t0) calls]))))
                  calls refusals)))
         (each r results
           (when (and (dictionary? r) (= (r :error) registry/cancel-signal)) (error registry/cancel-signal)))
         (def [post-tree diff] (if bracket (checkpoint/close-bracket ;bracket) [nil nil]))
         (eachp [i c] calls
           (def r (results i))
-          (def [text err ms] (if (and (dictionary? r) (r :error))
-                               [(string "ERROR: " (r :error)) true 0]
-                               r))
+          (def [text err ms stamps] (if (and (dictionary? r) (r :error))
+                                      [(string "ERROR: " (r :error)) true 0 nil]
+                                      r))
           (def text (if (live :budget) (string text "\n" (spend-line live)) text))
           (def payload @{"call-id" (c "id") "tool-name" (c "name") "result" text
                          "duration-ms" ms "failed" (truthy? err)})
@@ -545,6 +552,9 @@
           # A call that went on in the background says so: its exit fact closes it.
           (when-let [bg (execs/backgrounded (c "id"))]
             (put payload "metadata" (merge (or (payload "metadata") @{}) @{"background_shell" (execs/running-document bg)})))
+          # What the snippet's verbs did, stamped by them (exec/receipt).
+          (when (and (indexed? stamps) (not (empty? stamps)))
+            (put payload "metadata" (merge (or (payload "metadata") @{}) @{"calls" (array/slice stamps)})))
           (def ev (append sid "turn.tool_result" payload tid))
           (when (and bracket (not (util/blank? (c "id"))))
             (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "tool_result"
@@ -623,8 +633,9 @@
   "Start a turn on SID, or queue it behind the running one.  SOURCE,
   {\"kind\" ... \"id\" ...}, says what started it (a cell's provenance) and
   rides turn.started.  A COMMAND-ID already admitted on SID admits nothing
-  again.  Returns {:status \"accepted\"|\"queued\"|\"duplicate\" :turn_id :queue_depth}."
-  [sid content &named command-id kind target no-keep source]
+  again.  SIGILS, the shell's lane name -> sigil table, rides the turn
+  (:sigils) for a cell's hook.  Returns {:status \"accepted\"|\"queued\"|\"duplicate\" :turn_id :queue_depth}."
+  [sid content &named command-id kind target no-keep source sigils]
   (def r (rt sid))
   (when-let [dup (and command-id
                       (or (find |(= command-id ($ :command-id)) (r :queue))
@@ -633,6 +644,7 @@
                                 (store/session-events (organism/store) sid))))]
     (break {:status "duplicate" :turn_id (or (get dup :id) (get dup "turn_id")) :queue_depth (length (r :queue))}))
   (def turn (make-turn sid content :command-id command-id :kind kind :target target :no-keep no-keep :source source))
+  (when sigils (put turn :sigils sigils))
   (def busy (truthy? (or (r :turn) (r :navigating))))
   (array/push (r :queue) turn)
   (pump sid)
