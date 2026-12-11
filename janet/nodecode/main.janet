@@ -32,6 +32,7 @@
 (import ./sys)
 (import ./http)
 (import ./import/api :as import-api)
+(import ./import/takeover :as import-takeover)
 
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
@@ -197,6 +198,9 @@ Options:
   (def port (gateway/start :on-stop stop))
   (put gateway/state :admin admin)
   (store/publish-endpoint store-path port)
+  # The watch over any bot an earlier import held for a foreign gateway
+  # still running: it hands the bots over once that gateway stops.
+  (import-takeover/start-watch :serving true)
   (tasks/log "organism " (os/getpid) " serves " store-path " on 127.0.0.1:" port
              " · cells: " (string/join (util/lines (report :cells)) "; ")
              " · layer: " (length (get-in report [:layer :loaded])) " loaded, "

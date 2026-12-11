@@ -23,6 +23,7 @@
 (import ./text)
 (import ./worlds)
 (import ./plan)
+(import ./takeover)
 
 (def usage-line "[WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]")
 
@@ -37,8 +38,9 @@
     "instead, or a repository's skills and MCP servers (OWNER/REPO, an https URL, #REF pinning a branch, tag "
     "or commit); --only names the kinds, comma-separated; --overwrite replaces what is already here. Skills are "
     "linked, each folder of them one link in the linked-skills cell, so each SKILL.md is read where it is and an "
-    "edit in the other harness shows here at once. A foreign gateway polling the same bots is never stopped "
-    "from here: its bots land off (--keep-running is what this build always does). --dry-run prints the "
+    "edit in the other harness shows here at once. A foreign gateway polling the same bots is stopped and "
+    "disabled so they answer from here (the report names the command that gives them back); --keep-running "
+    "leaves it running, and its bots land off and come on by themselves once it stops. --dry-run prints the "
     "preview and writes nothing but the report; --yes applies it without asking."))
 
 (defn settings
@@ -52,10 +54,16 @@
    :store st})
 
 (defn run-import
-  "The plan for SRC, applied when APPLY; the report written. Answers the plan."
-  [&named src overwrite only without apply store]
-  (def p (plan/make-plan (settings store) :src src :overwrite overwrite :only only :without without))
-  (when apply (plan/apply-plan p))
+  "The plan for SRC, applied when APPLY -- and then the watch started for
+  any bot it held for a running foreign gateway; the report written.
+  KEEP-RUNNING leaves a foreign gateway polling the bots running.  Answers
+  the plan."
+  [&named src overwrite only without apply store keep-running]
+  (def p (plan/make-plan (settings store) :src src :overwrite overwrite :only only :without without
+                         :keep-running keep-running))
+  (when apply
+    (plan/apply-plan p)
+    (takeover/*start-watch*))
   (plan/write-report p plan/report-text)
   p)
 
@@ -103,13 +111,15 @@
   [request st apply]
   (defn field [k] (or (get request k) (get request (string k))))
   (def p (run-import :src (field :source) :overwrite (truthy? (field :overwrite))
+                     :keep-running (truthy? (or (field :keep_running) (field :keep-running)))
                      :only (field :only) :apply apply :store st))
   (plan/report-text p))
 
 (defn wire-request
   "REQUEST as the admin op's JSON argument."
   [request]
-  @{"source" (request :source) "only" (request :only) "overwrite" (request :overwrite)})
+  @{"source" (request :source) "only" (request :only) "overwrite" (request :overwrite)
+    "keep_running" (request :keep-running)})
 
 (defn admin-op
   "The organism's side of `nodecode import': ARGS is [request apply?]; the

@@ -40,6 +40,8 @@ behaves differently or is not ported.
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
 | `tui/`, `term/` | `shell.janet`, `stdin.janet` | A line-mode shell, not the full-screen TUI |
 | `import/` | `import/*.janet` | `nodecode import`: another agent's home read into this one; see "Import" under Differences |
+| cells hub `rooms/nodecode-channel-kit`, `-telegram`, `-slack` | `cells/channel-kit/`, `cells/channel-telegram/`, `cells/channel-slack/` | Chat channels as shipped cells; see "Channels" under Differences |
+| `tui/channel-setup.lisp` | `channel-setup.janet` | `/gateway setup [CHANNEL]` and `nodecode gateway setup [CHANNEL]` in the line-mode shell |
 
 ## How the guarantees carry over
 
@@ -217,6 +219,29 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   `warm-dump` or `trial` (they depend on SBCL's `save-lisp-and-die`). Cold
   start is fast enough that warm images buy little; see the benchmarks.
 
+- **Channels.** The cells hub's channel kit, Telegram cell (Bot API long
+  polling) and Slack cell (Socket Mode over `websocket.janet`) are shipped
+  cells: `channel-telegram` and `channel-slack` require `channel-kit`, and
+  installing one installs the kit. Same `channels.<platform>` keys and
+  defaults (secrets only as `<base>_env` or `<base>_file`, allowlists
+  required, `require_mention`, `reactions`, `text_chunk_limit`), the same
+  rooms, lanes, write-back, gate, digest cards, pairing, `/stop`, `/help`
+  and `/channels`, and the same control routes (`/api/channels`,
+  `/api/gateway/cells`, `/api/gateway/config`, its probe). `/gateway setup
+  [CHANNEL]` walks the same steps as upstream's setup screen over those
+  routes, one line at a time; `nodecode gateway setup [CHANNEL]` opens the
+  shell on it. Differences:
+  - Cards (digest, status, pairing) are plain text; no buttons, presses,
+    modals or menus, so Slack interactive envelopes and Telegram callback
+    queries are not acted on, and reaction events are not read.
+  - Not ported: voice replies (TTS) and transcription of voice notes,
+    teams, boards (Slack's thread board), peers and multi-bot rooms, agent
+    and model pickers, file uploads and answer files, tables drawn as
+    images or Slack table blocks, forum topics and a thread per ask, the
+    hand-off of queued asks across restarts, `/sethome` and a home chat.
+  - The paired list and Slack's catch-up mark (`<home>/channels/slack.heard`)
+    are files, not session state; chunk limits count bytes, not code
+    points; the line-mode setup echoes a token as it is typed.
 - **Import.** `nodecode import [WORLD] [--source PATH] [--only KINDS]
   [--dry-run] [--overwrite] [--keep-running] [--yes]` reads the same
   sixteen worlds (`import/worlds.janet`) with the same shape readers; TOML,
@@ -224,13 +249,18 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   and lands on `--yes`; an organism serving the home runs it (admin op
   `import`), otherwise the command holds the store's lock. Where this port
   has no runtime for a kind, the kind still lands where it would be read:
-  - MCP servers land in `mcp.servers` turned off, and bots in
-    `channels.<platform>` (token in `secrets/`, 0600), since this build
-    runs no MCP client or channel adapter.
+  - MCP servers land in `mcp.servers` turned off, since this build runs
+    no MCP client.
+  - Bots land in `channels.<platform>` (token in `secrets/`, 0600) and
+    their channel cell is installed or reloaded to read the section, as
+    upstream does. Discord's section waits in `config.jsonc`: this build
+    ships no Discord cell yet.
   - A foreign gateway polling the same bot is detected (systemd unit or
-    `/proc`) but never stopped: its bot lands off. `--keep-running` is
-    accepted and is what always happens; no takeover, no watch that hands
-    a held bot over.
+    `/proc`). One running as its systemd user unit is stopped and disabled
+    first (`systemctl --user`), unless `--keep-running`; a bot it still
+    polls lands off and goes on the held record (`<home>/import/held`).
+    The serving organism watches that record and turns the held sections
+    on, restarting their cells, once the gateway is gone for two looks.
   - Cron jobs land in the `cron` cell's `cron.jobs` when they run every N
     minutes, hours or days; a cron expression, a one-time run or a paused
     job is named and left, and a job's model is not carried.
@@ -257,7 +287,6 @@ than silently ignored.
 | `web` | `gateway/files.lisp` web client | The browser UI's assets are not part of this port |
 | `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
 | `snapshot`, `snapshots`, `warm`, `trial` | `organism/heap-image.lisp`, `launch.lisp` | Janet cannot save its heap |
-| Channels (Slack and similar) | `tui/channel-setup.lisp` | Not ported |
 | Request timings, usage rollups, spans | `store/` (SQLite tables) | Each turn's usage is in its `turn.usage` events; no rollup tables |
 
 ## Native code
