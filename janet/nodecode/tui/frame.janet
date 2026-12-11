@@ -1,0 +1,499 @@
+# frame.janet -- the update ladder and the frame: keys, pastes, window
+# sizes, the clock and gateway frames folded into the model; the model
+# composed into exactly TERM-HEIGHT painted rows.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/frame.lisp (update, transcript-band-rows, compose-frame),
+# src/tui/fact-block.lisp's projection (render-state, compose-status-block,
+# compose-transcript-viewport, scroll-transcript, pin-transcript-bottom) and
+# the gateway fold of src/client/client-update.lisp (lifecycle, the live
+# bar's activity verdicts, command results).
+#
+# Narrowed, said here: the pinned prompt band (the governing prompt held at
+# the band's top while its answer scrolls) and the found-block pin are not
+# ported -- the band scrolls as one list; the frame guard's repairs are
+# not needed because every row here is painted by render-row/pad-frame-row
+# to the width; a long slash answer goes to the transcript as a notice
+# instead of the Answer picker (a dialog, the second agent's).
+
+(import ../term/message :as msg)
+(import ../term/terminal)
+(import ../util)
+(import ./theme)
+(import ./editor)
+(import ./keys)
+(import ./history)
+(import ./format)
+(import ./model :as m)
+(import ./paint)
+(import ./composer)
+(import ./connection)
+(import ./toast)
+(import ./gateway :as gw)
+(import ./transcript/ingest :as ig)
+(import ./transcript/layout :as lay)
+
+(def seg lay/seg)
+
+# -------------------------------------------------------------- render scope
+
+(defn- with-scope
+  "Bind the layout's render scope from MODEL around F."
+  [model f]
+  (put lay/scope :detail (model :tool-detail))
+  (put lay/scope :expanded (model :expanded-tool-call))
+  (put lay/scope :hover-row (model :hover-row))
+  (put lay/scope :hover-target (model :hover-target))
+  (f))
+
+# --------------------------------------------------------- the live block
+
+(defn compose-status-block
+  "The live block the transcript ends on: a canvas row, the bar, a retry's
+  words, the queued prompts.  [lines plains refs], empty while nothing runs
+  or waits."
+  [model width blank-above]
+  (def bar (paint/live-status-line model width))
+  (def [said said-plains] (or (paint/retry-reason-rows model width) [@[] @[]]))
+  (def [queued queued-plains] (or (paint/pending-input-rows model width) [@[] @[]]))
+  (def lines @[]) (def plains @[]) (def refs @[])
+  (def height (model :term-height))
+  (def spaced (and (m/shell-footer? height) (not (paint/home-screen? model))))
+  (when (or bar (not (empty? queued)))
+    (when (and spaced (not blank-above))
+      (array/push lines "") (array/push plains "") (array/push refs nil))
+    (when bar (array/push lines (bar 0)) (array/push plains (bar 1)) (array/push refs :status))
+    (array/concat lines said queued)
+    (array/concat plains said-plains queued-plains)
+    (each _ [;said ;queued] (array/push refs :status)))
+  [lines plains refs])
+
+(defn status-chrome-key
+  "What the live block reads this frame; a tick recomposes only when it moved."
+  [model]
+  (def started (model :turn-started-at))
+  (def elapsed (if started (math/floor (* 1000 (- (os/clock :monotonic) started))) 0))
+  [(model :turn-in-flight) (model :stopping) (model :turn-activity)
+   (math/floor (/ elapsed theme/status-running-frame-ms))
+   ((model :state) :retry-status) ((model :state) :turn-resting-status)
+   (model :term-width) (model :tool-detail)])
+
+(defn- last-blank? [lines]
+  (def l (last lines))
+  (or (nil? l) (= "" l)))
+
+(defn render-status-frame
+  "Recompose only the live block under the cached projection."
+  [model]
+  (def band (model :band))
+  (def width (m/transcript-text-width (model :term-width)))
+  (def [tl tp tr] (compose-status-block model width (last-blank? (band :lines))))
+  (put model :status-key (status-chrome-key model))
+  (m/band-window-set-lines band (band :lines) (band :plains) (band :refs) tl tp tr)
+  (when (model :follow-bottom) (m/band-window-goto-bottom band))
+  model)
+
+(defn render-state
+  "Project the transcript at the band's text width, stack the live block
+  under it (or the landing screen in its place), and hand both to the band."
+  [model]
+  (composer/note-status-rows model)
+  (m/sync-viewport-geometry model)
+  (def width (m/transcript-text-width (model :term-width)))
+  (def [lines plains refs]
+    (with-scope model |(lay/transcript-line-table (lay/project-state (model :state) :width width))))
+  (def band (model :band))
+  (var lines lines) (var plains plains) (var refs refs)
+  (when (and (empty? lines) (paint/home-screen? model))
+    (when-let [[hl hp] (paint/home-band-lines model width (band :height))]
+      (set lines hl) (set plains hp) (set refs (array/new-filled (length hl) nil))))
+  (def [tl tp tr] (compose-status-block model width (last-blank? lines)))
+  (put model :status-key (status-chrome-key model))
+  (put model :transcript-dirty false)
+  (put model :home (and (paint/home-screen? model) (not (empty? lines))))
+  (m/band-window-set-lines band lines plains refs tl tp tr)
+  (when (model :follow-bottom) (m/band-window-goto-bottom band))
+  model)
+
+(defn scroll-transcript
+  "Apply one scroll ACTION (:page-up :page-down :line-up :line-down :home
+  :end) and re-pin the follow when the window lands at the bottom."
+  [model action &opt count]
+  (def w (model :band))
+  (case action
+    :page-up (m/band-window-scroll w (- (w :height)))
+    :page-down (m/band-window-scroll w (w :height))
+    :line-up (m/band-window-scroll w (- (or count 1)))
+    :line-down (m/band-window-scroll w (or count 1))
+    :home (m/band-window-goto-top w)
+    :end (m/band-window-goto-bottom w))
+  (put model :follow-bottom (m/band-window-at-bottom? w))
+  model)
+
+(defn pin-transcript-bottom "Re-pin the follow and snap to the tail." [model]
+  (put model :follow-bottom true)
+  (m/band-window-goto-bottom (model :band))
+  model)
+
+# ------------------------------------------------------------ the band rows
+
+(defn transcript-band-rows
+  "The band: each visible row inset 2 columns, padded to the text width,
+  then a blank column and the scroll rail's cell."
+  [model width text-width bg]
+  (def w (model :band))
+  (def visible (m/band-window-visible w))
+  (def inset (lay/blank-frame-row 2 bg))
+  (def gap (lay/blank-frame-row 1 bg))
+  (def bar? (pos? (m/band-window-max-offset w)))
+  (def hot (or (model :rail-hover) (model :scrollbar-drag)))
+  (def thumb-cell (lay/seg-render (seg :text "▐" :tone (if hot :foreground :muted)) bg))
+  (def [thumb-top thumb-height]
+    (theme/scrollbar-thumb (w :height) (w :height) (+ (w :height) (m/band-window-max-offset w)) (m/band-window-offset w)))
+  (def selection (model :selection))
+  (seq [row :range [0 (w :height)]]
+    (def entry (get visible row))
+    (def line (if entry (entry 0) ""))
+    (def plain (if entry (entry 1) ""))
+    (def thumb (and bar? (<= thumb-top row (+ thumb-top thumb-height -1))))
+    (string inset
+            (if (= "" line) (lay/blank-frame-row text-width bg)
+              (if bg line (lay/pad-frame-row line (theme/text-display-width plain) text-width nil)))
+            gap (if thumb thumb-cell gap))))
+
+# ---------------------------------------------------------------- the frame
+
+(defn compose-frame
+  "The full frame as exactly TERM-HEIGHT rows: blank, header, padding, the
+  band, the gap, the composer (or a docked overlay panel), the dropdown,
+  and on 12+ rows the status gap, the footer and the final blank."
+  [model]
+  (def width (max 8 (model :term-width)))
+  (def height (max 4 (model :term-height)))
+  (def bg (lay/canvas-fill-bg))
+  (def text-width (m/transcript-text-width width))
+  (def blank (lay/blank-frame-row width bg))
+  (def [header header-plain] (with-scope model |(paint/header-row model width bg)))
+  (def overlay (m/top-overlay model))
+  (def panel (and overlay (overlay :panel) ((overlay :panel) model width bg)))
+  (put model :panel-height (if panel (max 0 (- (length panel) 2 (m/composer-visible-rows model))) 0))
+  (composer/note-status-rows model)
+  (m/sync-viewport-geometry model)
+  (def band (transcript-band-rows model width text-width bg))
+  (def foot (when (m/shell-footer? height)
+              (def [footer _] (paint/footer-row model width bg
+                                                :connection-tone (connection/connection-identity-tone (model :target))))
+              [blank footer blank]))
+  (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
+  (def composer-part (or panel (composer/composer-rows model width height bg)))
+  (def head @[blank header blank])
+  (def origin-row (+ 3 (length band) 1 (if (m/shell-footer? height) 1 0)))
+  (def origin-col (+ (m/composer-left-margin height) (m/composer-text-indent height)))
+  (put model :composer-origin [origin-row origin-col])
+  (put model :parked-cursor
+       (if panel
+         (and (overlay :cursor) ((overlay :cursor) model))
+         (when-let [[x y] (editor/cursor-screen-position (model :editor))]
+           (when (< y (m/composer-visible-rows model))
+             (let [r (+ origin-row y) c (+ origin-col x)]
+               (when (< r height) [(min c (dec width)) r]))))))
+  (def rows @[;head ;band blank ;composer-part ;dropdown ;(or foot [blank blank])])
+  # Exactly HEIGHT rows: a short window drops the band's top (the dropdown
+  # took its rows), never the composer or the footer.
+  (def rows (cond (> (length rows) height) (array/slice rows (- (length rows) height))
+                  (< (length rows) height) [;rows ;(array/new-filled (- height (length rows)) blank)]
+                  rows))
+  (def rows (if (and overlay (overlay :frame)) ((overlay :frame) model rows width height) rows))
+  (put model :frame-rows rows)
+  rows)
+
+# ---------------------------------------------------------------- submitting
+
+(defn interrupt-turn
+  "Ask the gateway to stop the running turn; nil when none runs."
+  [model]
+  (when-let [turn (model :turn-in-flight)]
+    (unless (model :stopping)
+      (put model :stopping true)
+      (def lane (model :client))
+      (fn [] (when lane (gw/cancel-turn lane turn)) nil))))
+
+(defn run-slash
+  "Dispatch a typed slash LINE: a `slash-commands` entry, else the
+  fallback (the line shell's handlers).  [model cmd]."
+  [model line]
+  (def words (filter |(not= "" $) (string/split " " (string/slice line 1))))
+  (def name (first words))
+  (def args (string/join (array/slice words 1) " "))
+  (cond (nil? name) [model nil]
+        (m/slash-commands name) (or ((m/slash-commands name) model args) [model nil])
+        m/slash-fallback (m/slash-fallback model line)
+        (do (composer/show-status model (string "/" name ": no such command here") :error-p true) [model nil])))
+
+(defn submit
+  "Send the composer's text: a slash line to its command, a prompt to the
+  running turn as a steer (or queued with QUEUE), else as a new turn.
+  [model cmd]."
+  [model &named queue]
+  (def ed (model :editor))
+  (def text (editor/value ed))
+  (cond
+    (util/blank? text) [model nil]
+    (string/has-prefix? "/" (string/triml text))
+    (do (history/note-submitted-prompt model text)
+      (editor/reset ed)
+      (composer/show-status model nil)
+      (run-slash model (string/trim text)))
+    (let [text-out (composer/expand-composer-pastes model text)
+          lane (model :client)
+          running (model :turn-in-flight)
+          id (util/random-id "c-" 10)]
+      (history/note-submitted-prompt model text)
+      (editor/reset ed)
+      (composer/clear-composer-attachments model)
+      (composer/show-status model nil)
+      (pin-transcript-bottom model)
+      (if (and running (not queue))
+        [model (fn [] (when lane (gw/send-command lane {"type" "steer_turn" "command_id" id
+                                                         "request" {"prompt" text-out "expected_turn_id" running}})) nil)]
+        (do (unless running
+              (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
+              (put model :pending-command-id id))
+          (render-state model)
+          [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id
+                                                           "request" {"prompt" text-out}})) nil)])))))
+
+(defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
+  (def next (or next (if (= :developer (model :tool-detail)) :standard :developer)))
+  (put model :tool-detail next)
+  (composer/show-status model (string "Switched to " (if (= next :developer) "Developer" "Standard") " viewport"))
+  next)
+
+# ------------------------------------------------------ the gateway fold
+
+(defn- event-start-monotonic
+  "The monotonic second an event that occurred at OCCURRED-AT (ISO) stands
+  for, so a resumed turn's clock counts from its real start."
+  [occurred-at]
+  (def now (os/clock :monotonic))
+  (def ms (and occurred-at (try (format/iso-8601-ms occurred-at) ([_] nil))))
+  (if ms (- now (max 0 (/ (- (* 1000 (os/clock :realtime)) ms) 1000))) now))
+
+(defn fold-event
+  "Fold one stored EVENT into the model: the transcript reducers, then the
+  turn's lifecycle and the bar's activity."
+  [model event]
+  (def kind (event "type"))
+  (def turn-id (get-in event ["metadata" "turn_id"]))
+  (ig/apply-event (model :state) event)
+  (case kind
+    "turn.started"
+    (do (put model :turn-in-flight (or turn-id true))
+      (put model :stopping nil)
+      (put model :turn-started-at (event-start-monotonic (get-in event ["metadata" "occurred_at"])))
+      (put model :turn-activity nil))
+    "turn.tool_result" (when (model :turn-in-flight) (paint/note-turn-activity model "waiting" :wait))
+    "turn.tool_call_started"
+    (when (model :turn-in-flight)
+      (def name (get-in event ["payload" "tool-name"]))
+      (if (= name "eval") (paint/note-turn-activity model "evaluating" :eval)
+        (paint/note-turn-activity model (string "running " (or name "tool")) :default)))
+    "turn.completed"
+    (do (when (and (model :turn-in-flight) (not (model :replaying))) (composer/show-status model "Completed"))
+      (put model :turn-in-flight nil) (put model :stopping nil))
+    "turn.failed" (do (put model :turn-in-flight nil) (put model :stopping nil))
+    "turn.cancelled" (do (put model :turn-in-flight nil) (put model :stopping nil)))
+  model)
+
+(defn fold-delta
+  "Fold one item_delta into the model: the stream reducers and the bar's verb."
+  [model delta turn-id]
+  (ig/apply-delta (model :state) delta turn-id)
+  (when (model :turn-in-flight)
+    (case (get delta "type")
+      "reasoning" (paint/note-turn-activity model "thinking" :thinking)
+      "tool_call" (let [name (get delta "name")]
+                    (cond (= name "eval") (paint/note-turn-activity model "evaluating" :eval)
+                          (paint/note-turn-activity model (string "running " (if (and name (pos? (length name))) name "tool")) :default)))
+      "stream_reset" nil
+      "fallback" nil
+      (paint/note-turn-activity model "streaming" :streaming)))
+  model)
+
+(defn fold-frame
+  "Fold one gateway FRAME into the model.  [model cmd]."
+  [model f]
+  (def p (or (f "payload") {}))
+  (var cmd nil)
+  (case (p "type")
+    "session_stream_resumed"
+    (do (put model :replaying true)
+      (each fr (or (p "accumulated_frames") [])
+        (when-let [ev (get fr "event")] (fold-event model ev)))
+      (put model :replaying false)
+      (when-let [t (format/text? (p "title"))] (put model :session-title t)))
+    "session_stream_event" (when-let [ev (get-in p ["frame" "event"])] (fold-event model ev))
+    "item_delta" (fold-delta model (or (p "delta") {}) (p "turn_id"))
+    "session_titled" (put model :session-title (p "title"))
+    "gateway_turn_command_result"
+    (let [r (or (p "result") {})]
+      (cond (= "rejected" (r "status"))
+            (do (when (index-of (r "command") ["start_turn" "steer_turn"])
+                  (ig/drop-submitted-prompt (model :state) (r "command_id")))
+              (when (= (r "command") "cancel_turn") (put model :stopping nil))
+              (composer/show-status model (string (r "command") ": " (or (r "message") "rejected")) :error-p true))
+            (and (= "start_turn" (r "command")) (= "queued" (r "status")))
+            (do (ig/drop-submitted-prompt (model :state) (r "command_id"))
+              (composer/show-status model "queued behind the running turn"))))
+    "organism.notice" (toast/toast model (string (p "text")) :key (p "key")
+                                   :error-p (index-of (p "level") ["danger" "error"]))
+    "session_resync_required" (let [lane (model :client)] (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
+    "sync_protocol_error" (composer/show-status model (string "protocol: " (p "message")) :error-p true))
+  (put model :transcript-dirty true)
+  [model cmd])
+
+(defn show-answer
+  "A slash command's output: the composer status when it fits there, else a
+  live-only notice in the transcript."
+  [model text error-p]
+  (def text (string/trimr (or text "")))
+  (unless (empty? text)
+    (def lines (composer/status-text-lines text (m/composer-text-width (model :term-width))))
+    (if (<= (length lines) (m/composer-max-rows (model :term-height)))
+      (composer/show-status model text :error-p error-p)
+      (do (ig/tail-row (model :state) {:kind :system-notice :role "system" :retention :live-only :hydrated true
+                                       :error-p error-p :metadata {"bare" true} :text text})
+        (pin-transcript-bottom model)))))
+
+(defn switch-session
+  "Start over on SESSION-ID: a fresh fold, the lane re-subscribed.  [model cmd]."
+  [model session-id]
+  (def lane (model :client))
+  (when lane (put lane :session-id session-id))
+  (put model :session-id session-id)
+  (put model :state (ig/make-state))
+  (put model :session-title nil)
+  (put model :turn-in-flight nil)
+  (put model :stopping nil)
+  (put model :expanded-tool-call nil)
+  (pin-transcript-bottom model)
+  (render-state model)
+  [model (fn [] (when lane (gw/subscribe lane)) nil)])
+
+# ------------------------------------------------------------- the ladder
+
+(defn copy-command
+  "A command copying TEXT to the clipboard: a clipboard helper when one
+  takes it, and the terminal's OSC 52 write either way, serialized with the
+  frame."
+  [text]
+  (fn []
+    (try (terminal/copy-text-command text) ([_] nil))
+    (msg/terminal-io (fn [out] (terminal/copy-to-clipboard text out)))))
+
+(defn handle-key
+  "The key ladder.  [model cmd]."
+  [model k]
+  (def keymap (model :keymap))
+  (def code (k :code))
+  (def md (k :mod))
+  (def ctrl (msg/mod-contains md msg/mod-ctrl))
+  (def alt (msg/mod-contains md msg/mod-alt))
+  (def ed (model :editor))
+  (def empty (editor/empty-editor? ed))
+  (defn matches [action] (keys/keybind-matches? keymap action code md))
+  (var cmd nil)
+  (var pass false)
+  (cond
+    (and (matches :quit) (not (and ctrl (= code "d") (not empty))))
+    (set cmd (msg/quit-cmd))
+    (and ctrl (not alt) (index-of code ["c" "x"]) (editor/selection ed))
+    (do (set cmd (copy-command (editor/selected-text ed)))
+      (when (= code "x") (editor/delete-selection ed) (history/reset-history-navigation model)))
+    (and ctrl (= code "c"))
+    (cond (not empty) (editor/reset ed)
+          (model :turn-in-flight) (set cmd (interrupt-turn model))
+          (set cmd (msg/quit-cmd)))
+    (and (= code :escape) (= 0 md))
+    (cond (model :turn-in-flight) (set cmd (interrupt-turn model))
+          (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
+          (composer/active-status model) (composer/show-status model nil))
+    (matches :copy-selection) (when-let [t (and (model :selection-text))] (set cmd (copy-command t)))
+    (matches :toggle-viewport) (do (toggle-tool-detail model) (render-state model))
+    (matches :insert-newline) (editor/insert ed "\n")
+    (and (composer/composer-suggestions model)
+         (let [dk (cond (matches :history-previous) :up
+                        (or (matches :history-next) (and ctrl (= code "n"))) :down
+                        (matches :accept-suggestion) :tab)]
+           (and dk (composer/composer-dropdown-key model dk)))) nil
+    (or (and (matches :history-previous) (history/composer-history-previous model))
+        (and (matches :history-next) (history/composer-history-next model))) nil
+    (when-let [action (cond (matches :page-up) :page-up (matches :page-down) :page-down
+                            (not empty) nil
+                            (matches :scroll-home) :home (matches :scroll-end) :end)]
+      (scroll-transcript model action) true) nil
+    (when-let [line (keys/keybind-slash-line keymap code md)]
+      (def [_ c] (run-slash model line)) (set cmd c) true) nil
+    (matches :submit) (let [[_ c] (submit model)] (set cmd c))
+    (and (matches :submit-turn-queue) (not empty)) (let [[_ c] (submit model :queue true)] (set cmd c))
+    (= code :enter) nil
+    (set pass true))
+  (when (and pass (editor/handle-key ed k))
+    (history/reset-history-navigation model)
+    (put model :suggestion-selection 0))
+  [model cmd])
+
+(var mouse-handler
+  "(fn [model msg] -> [model cmd quiet]) set by tui/mouse."
+  nil)
+
+(defn update
+  "Fold MSG into MODEL: [model cmd quiet]."
+  [model m]
+  (var cmd nil)
+  (var quiet false)
+  (def overlay (m/top-overlay model))
+  (case (m :type)
+    :key
+    (let [r (and overlay (overlay :key) ((overlay :key) model m))]
+      (if r (set cmd (get r 1)) (set cmd ((handle-key model m) 1))))
+    :paste
+    (let [r (and overlay (overlay :key) ((overlay :key) model m))]
+      (if r (set cmd (get r 1))
+        (do (composer/attach-composer-paste model (m :text))
+          (history/reset-history-navigation model))))
+    :window-size
+    (do (put model :term-width (m :width))
+      (put model :term-height (m :height))
+      (render-state model))
+    :mouse
+    (let [r (and overlay (overlay :mouse) ((overlay :mouse) model m))]
+      (cond r (set cmd (get r 1))
+            mouse-handler (let [[_ c q] (mouse-handler model m)] (set cmd c) (set quiet q))))
+    :tick
+    (let [ticked (and overlay (overlay :tick) ((overlay :tick) model))
+          status-was (model :composer-status)
+          _ (composer/active-status model)
+          expired (or (not= status-was (model :composer-status)) (toast/expire-toasts model))]
+      (cond (model :transcript-dirty) (render-state model)
+            (not (deep= (model :status-key) (status-chrome-key model))) (render-status-frame model)
+            (or ticked expired) nil
+            (set quiet true)))
+    :gateway-frame
+    (let [[_ c] (fold-frame model (m :frame))]
+      (set cmd c)
+      (set quiet true))
+    :gateway-closed
+    (do (put model :disconnected true)
+      (put model :turn-in-flight nil)
+      (composer/show-status model "the organism went away" :error-p true))
+    :status (composer/show-status model (m :text) :error-p (m :error-p))
+    :slash-output (do (show-answer model (m :text) (m :error-p)) (render-state model))
+    :session-switched (set cmd ((switch-session model (m :session-id)) 1))
+    :connection-checked (set quiet false)
+    :quit-request (set cmd (msg/quit-cmd)))
+  (unless (index-of (m :type) [:tick :gateway-frame])
+    (composer/note-status-rows model)
+    (m/sync-viewport-geometry model))
+  [model cmd quiet])

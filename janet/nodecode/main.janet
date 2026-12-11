@@ -30,6 +30,8 @@
 (import ./mcp)
 (import ./acp)
 (import ./shell)
+(import ./tui/app :as tui)
+(import ./term/terminal)
 (import ./sys)
 (import ./http)
 (import ./import/api :as import-api)
@@ -57,11 +59,22 @@
 (def unsupported
   {"setup" "the setup wizard is not part of the Janet port: write ~/.nodecode/config.jsonc (see PORTING.md)"})
 
+(defn full-screen?
+  "Whether the shell is the full-screen TUI: stdin and stdout are terminals,
+  /dev/tty opens, and NODECODE_LINE_SHELL is not set to 1.  Otherwise the
+  line-mode shell runs (piped input, a dumb pipe, or the operator's choice)."
+  []
+  (and (os/isatty stdin) (os/isatty stdout)
+       (not= "1" (os/getenv "NODECODE_LINE_SHELL"))
+       (terminal/terminal-present?)))
+
 (def usage
   ``Usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [-- PROMPT]
 
 Commands:
   (none)                  Open the shell on this home's organism; start it if none runs.
+                          On a terminal the shell is full-screen; NODECODE_LINE_SHELL=1,
+                          or no terminal, gives the line-mode shell.
   serve [--store PATH]    Run the organism with no shell.
   resume [SESSION-ID]     Open the shell on a session.
   rpc [SESSION-ID [--cursor N]] [--store PATH | --ephemeral]
@@ -633,16 +646,16 @@ Options:
     (answer-and-quit [refusal 1 :error]))
   (def code
     (case cmd
-      nil (do (unless (and (os/isatty stdin) (os/isatty stdout))
-                (refuse 2 "nodecode needs a terminal (no controlling tty); run it in one."))
+      nil (if (full-screen?)
+            (tui/run (store-of o) :first-prompt (o :prompt) :continue (o :continue))
             (shell/main (store-of o) :first-prompt (o :prompt) :continue (o :continue)))
       "resume" (do (when (o :ephemeral) (refuse 2 "--ephemeral cannot resume: a fresh store has no session; resume one with --store PATH"))
                  (when (and (o :continue) (not (empty? (o :rest)))) (refuse 2 "a launch opens one session: nodecode resume [SESSION-ID], or nodecode -c"))
                  (when (and (o :prompt) (empty? (o :rest)))
                    (refuse 2 "a bare resume opens the picker, and a first prompt needs its session: nodecode resume SESSION-ID -- PROMPT, or nodecode -c -- PROMPT"))
-                 (unless (and (os/isatty stdin) (os/isatty stdout))
-                   (refuse 2 "nodecode resume needs a terminal (no controlling tty); run it in one."))
-                 (shell/main (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest))))
+                 (if (full-screen?)
+                   (tui/run (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))
+                   (shell/main (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))))
       "serve" (do (when (o :ephemeral) (refuse 2 "--ephemeral is a shell's flag: a headless owner names its store with --store PATH"))
                 (serve (store-of o)))
       "rpc" (do (when (and (o :cursor) (empty? (o :rest)))

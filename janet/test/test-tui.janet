@@ -1,0 +1,390 @@
+# test-tui.janet -- the full-screen TUI: the editor, the keymap, paste
+# collapse, markdown and transcript layout, the fold of gateway frames, the
+# frame's geometry, slash routing, and an end-to-end prompt round trip
+# through a pseudo-terminal against the mock provider.  Unit cases follow
+# upstream test/tui (editor-test, keys, composer-test, markdown and layout
+# expectations).
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/term/message :as msg)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/editor)
+(import /nodecode/tui/keys)
+(import /nodecode/tui/history)
+(import /nodecode/tui/composer)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/mouse)
+(import /nodecode/tui/view)
+(import /nodecode/tui/connection)
+(import /nodecode/tui/transcript/markdown :as md)
+(import /nodecode/tui/transcript/ingest :as ig)
+(import /nodecode/tui/transcript/layout :as lay)
+(import /test/mock)
+
+(def home (scratch-home "tui"))
+(theme/set-color-profile! :none)
+(history/set-composer-history-path! nil)
+
+(defn ed-make [value &named width]
+  (def e (editor/make-editor :width (or width 40)))
+  (editor/insert e value)
+  (put e :row 0) (put e :col 0)
+  e)
+(defn ed-key [e code &opt md] (editor/handle-key e (msg/key code :mod (or md 0) :text (if (bytes? code) code ""))))
+(defn cursor [e] [(e :row) (e :col)])
+
+(deftest "editor inserts, splits lines and resets"
+  (def e (editor/make-editor))
+  (check (editor/empty-editor? e) "starts empty")
+  (editor/insert e "ab")
+  (check (deep= [0 2] (cursor e)) "insert advances the caret")
+  (editor/insert e "\ncd")
+  (check (= "ab\ncd" (editor/value e)) "a newline splits the line")
+  (check (deep= [1 2] (cursor e)))
+  (editor/reset e)
+  (check (= "" (editor/value e)) "reset empties the buffer"))
+
+(deftest "editor motion and word chords"
+  (def e (ed-make "ab\ncd"))
+  (put e :col 2)
+  (ed-key e :right)
+  (check (deep= [1 0] (cursor e)) "right wraps to the next line")
+  (ed-key e :left)
+  (check (deep= [0 2] (cursor e)) "left wraps back")
+  (def w (ed-make "alpha beta"))
+  (ed-key w "e" msg/mod-ctrl)
+  (check (deep= [0 10] (cursor w)) "ctrl+e is the line end")
+  (ed-key w "a" msg/mod-ctrl)
+  (check (deep= [0 0] (cursor w)) "ctrl+a is the line start")
+  (ed-key w :right msg/mod-ctrl)
+  (check (deep= [0 6] (cursor w)) "ctrl+right walks to the next word")
+  (ed-key w "e" msg/mod-ctrl)
+  (ed-key w "w" msg/mod-ctrl)
+  (check (= "alpha " (editor/value w)) "ctrl+w deletes the word before the caret")
+  (def k (ed-make "alpha beta"))
+  (put k :col 5)
+  (ed-key k "k" msg/mod-ctrl)
+  (check (= "alpha" (editor/value k)) "ctrl+k kills to the line end")
+  (def t (ed-make "ab"))
+  (put t :col 1)
+  (ed-key t "t" msg/mod-ctrl)
+  (check (= "ba" (editor/value t)) "ctrl+t transposes"))
+
+(deftest "editor backspace, delete and newline chords"
+  (def e (ed-make "ab\ncd"))
+  (put e :row 1)
+  (ed-key e :backspace)
+  (check (= "abcd" (editor/value e)) "backspace at a line start merges the lines")
+  (def d (ed-make "abc"))
+  (ed-key d "d" msg/mod-ctrl)
+  (check (= "bc" (editor/value d)) "ctrl+d deletes at the caret")
+  (def n (ed-make "ab"))
+  (put n :col 1)
+  (ed-key n "j" msg/mod-ctrl)
+  (check (= "a\nb" (editor/value n)) "ctrl+j splits the line")
+  (def p (editor/make-editor))
+  (check (not (ed-key p "x" msg/mod-ctrl)) "a ctrl chord the table does not name types nothing")
+  (ed-key p "x")
+  (check (= "x" (editor/value p)) "a plain character inserts"))
+
+(deftest "editor wraps at its width, caps its height, and tracks the caret cell"
+  (def e (ed-make "hello world again" :width 6))
+  (check (deep= @["hello " "world " "again"] (editor/visible-lines e)) "wrapped at six columns")
+  (put e :max-height 2)
+  (check (= 2 (editor/height e)) "the height is capped")
+  (def c (ed-make "abcdefghij" :width 5))
+  (put c :col 7)
+  (check (deep= [2 1] (editor/cursor-screen-position c)) "the caret cell is the painted cell")
+  (def s (ed-make "and d"))
+  (put s :col 5)
+  (ed-key s :left msg/mod-shift)
+  (ed-key s :left msg/mod-shift)
+  (check (= " d" (editor/selected-text s)) "shift marks as it moves"))
+
+(deftest "keymap: defaults, overrides, labels"
+  (def km (keys/resolve-keybinds []))
+  (check (keys/keybind-matches? km :quit "q" msg/mod-ctrl) "ctrl+q quits")
+  (check (keys/keybind-matches? km :submit :enter 0) "enter submits")
+  (check (keys/keybind-matches? km :toggle-viewport "o" msg/mod-ctrl) "ctrl+o toggles the viewport")
+  (check (= "Shift+Enter / Alt+Enter / Ctrl+J" (keys/keybind-chords-label km :insert-newline)))
+  (def over (keys/resolve-keybinds [[:quit "ctrl+x"] [:help "none"]]))
+  (check (keys/keybind-matches? over :quit "x" msg/mod-ctrl) "an override replaces the chords")
+  (check (not (keys/keybind-matches? over :quit "q" msg/mod-ctrl)))
+  (check (empty? (over :help)) "none unbinds"))
+
+(deftest "composer: paste collapse and expansion"
+  (def model (m/make-model :session-id "s"))
+  (composer/attach-composer-paste model "short\r\npaste")
+  (check (= "short\npaste" (editor/value (model :editor))) "a small paste lands verbatim, CRLF collapsed")
+  (editor/reset (model :editor))
+  (def big (string/join (seq [i :range [0 12]] (string "line " i)) "\n"))
+  (composer/attach-composer-paste model big)
+  (check (= "[Paste #1] " (editor/value (model :editor))) "past ten lines the paste collapses to a marker")
+  (check (= (string "see " big " and [Paste #9]") (composer/expand-composer-pastes model "see [Paste #1] and [Paste #9]"))
+         "the marker expands at submit; an unknown one passes through"))
+
+(deftest "markdown: headings, emphasis, lists, fences, tables"
+  (def ls (md/markdown-llines "# Title\n\nSome **bold** and `code`.\n\n- one\n  - two\n\n```js\nlet x = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" :width 60))
+  (def texts (map |($ :text) ls))
+  (check (index-of "Title" texts) "the heading's words, its marker hidden")
+  (check (find |(and (= :heading ($ :role))) ls) "a heading role")
+  (check (find |(= "• one" ($ :text)) ls) "a bullet")
+  (check (find |(= "  ◦ two" ($ :text)) ls) "a nested bullet")
+  (check (find |(= :code ($ :role)) ls) "a fence's lines are code")
+  (check (find |(string/find "1" ($ :text)) ls) "the table's cells"))
+
+(defn fold-file [state path]
+  (each line (string/split "\n" (slurp path))
+    (def f (try (json/decode line) ([_] nil)))
+    (when (dictionary? f)
+      (def p (f "payload"))
+      (case (p "type")
+        "session_stream_event" (ig/apply-event state (get-in p ["frame" "event"]))
+        "item_delta" (ig/apply-delta state (p "delta") (p "turn_id"))))))
+
+(defn ev [type payload &opt turn]
+  {"type" type "payload" payload
+   "metadata" {"turn_id" (or turn "t1") "occurred_at" "2026-01-01T10:00:00.000Z"}})
+
+(deftest "ingest and layout: a turn folds into rows and projects"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-delta st {"type" "text" "text" "Hello **wor"} "t1")
+  (ig/apply-delta st {"type" "text" "text" "ld**"} "t1")
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(+ 1 2)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "3"}))
+  (ig/apply-event st (ev "turn.assistant_message_completed" {"message" {"content" "Hello **world**"}}))
+  (ig/apply-event st (ev "turn.completed" {"rounds" 1}))
+  (def rows (ig/transcript-rows st))
+  (check (find |(and (= :text ($ :kind)) (= "user" ($ :role)) (= "hi" (string ($ :text)))) rows) "the prompt row")
+  (check (find |(and (= :tool-call ($ :kind)) (= "eval" ($ :tool-name))) rows) "the tool row")
+  (check (find |(and (ig/assistant-text? $) (= "Hello **world**" (string ($ :text)))) rows) "the answer row")
+  (put lay/scope :detail :standard)
+  (put lay/scope :expanded nil)
+  (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
+  (check (find |(string/find "Ran 1 command" $) plains) "Standard folds the call into a run")
+  (check (find |(string/find "Hello world" $) plains) "the answer's markdown is rendered")
+  (check (not (find |(string/find "completed" $) plains)) "the terminal divider is hidden")
+  (put lay/scope :detail :developer)
+  (def [_ dev] (lay/transcript-line-table (lay/project-state st :width 60)))
+  (check (find |(string/find "(+ 1 2)" $) dev) "Developer shows the call's form")
+  (check (find |(string/find "⎿ 3" $) dev) "and its output behind the gutter")
+  (put lay/scope :detail :standard))
+
+(deftest "layout: the tool output window collapses to five rows"
+  (put lay/scope :detail :developer)
+  (def row (ig/make-row {:kind :tool-call :tool-name "sh" :tool-args "{\"command\":\"seq 10\"}" :tool-status "completed"
+                         :tool-call-id "c9" :text (string/join (map string (range 1 11)) "\n")}))
+  (def [_ plains] (lay/llines-rows (lay/tool-output-llines row 60) 60))
+  (check (= 5 (length plains)) "two head rows, the omission, two tail rows")
+  (check (string/find "+6 lines (click to expand)" (plains 2)))
+  (put lay/scope :expanded (lay/tool-row-expand-key row))
+  (def [_ open] (lay/llines-rows (lay/tool-output-llines row 60) 60))
+  (check (= 10 (length open)) "an expanded card shows every line")
+  (put lay/scope :expanded nil)
+  (put lay/scope :detail :standard))
+
+(deftest "frame: exactly the window's rows, each the window's width"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (each profile [:none :ansi256 :truecolor]
+    (theme/set-color-profile! profile)
+    (each [w h] [[80 24] [100 30] [60 11] [48 12]]
+      (frame/update model (msg/window-size w h))
+      (def rows (frame/compose-frame model))
+      (check (= h (length rows)) (string "rows at " w "x" h " " profile))
+      (check (all |(= w (theme/text-display-width (mouse/plain-frame-row $))) rows)
+             (string "widths at " w "x" h " " profile))))
+  (theme/set-color-profile! :none))
+
+(deftest "frame: gateway frames fold, typing lands in the composer, keys route"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"})}}))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+  (check (model :turn-in-flight) "turn.started puts a turn in flight")
+  (frame/update model (frame-of {"type" "item_delta" "turn_id" "t1" "delta" {"type" "text" "text" "Hel"}}))
+  (frame/update model (msg/tick))
+  (def text (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "Hel" text) "the streamed text shows")
+  (check (string/find "streaming" text) "the live bar names the activity")
+  (check (string/find "esc" text) "and the stop key")
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.completed" {"rounds" 1})}}))
+  (check (nil? (model :turn-in-flight)) "turn.completed settles it")
+  (each c "yo" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (= "yo" (editor/value (model :editor))) "typing lands in the composer")
+  (frame/update model (msg/key "o" :mod msg/mod-ctrl))
+  (check (= :developer (model :tool-detail)) "ctrl+o switches the viewport")
+  (def [_ cmd] (frame/update model (msg/key "q" :mod msg/mod-ctrl)))
+  (check (and (function? cmd) (msg/is? (cmd) :quit)) "ctrl+q quits"))
+
+(deftest "frame: a submitted prompt paints at once; a slash line routes to the fallback"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (editor/insert (model :editor) "hello there")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (check (function? cmd) "the start_turn goes out as a command")
+  (check (find |(and (= "user" ($ :role)) (= "hello there" (string ($ :text)))) (ig/transcript-rows (model :state)))
+         "the prompt row stands before the gateway answers")
+  (def seen @[])
+  (def was m/slash-fallback)
+  (set m/slash-fallback (fn [model line] (array/push seen line) [model nil]))
+  (editor/insert (model :editor) "/sessions")
+  (frame/update model (msg/key :enter))
+  (set m/slash-fallback was)
+  (check (deep= @["/sessions"] seen) "a slash line no table entry takes goes to the line shell's handlers")
+  (put m/slash-commands "ping" (fn [model args] (composer/show-status model (string "pong " args)) [model nil]))
+  (editor/insert (model :editor) "/ping x")
+  (frame/update model (msg/key :enter))
+  (check (= "pong x" ((composer/active-status model) :text)) "a registered slash command takes its line")
+  (put m/slash-commands "ping" nil))
+
+(deftest "mouse: a click on a run opens it, a second closes it"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (def st (model :state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(+ 1 2)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "3"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (frame/render-state model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (inc (find-index |(string/find "Ran 1 command" $) rows)))
+  (frame/update model (msg/mouse :click 6 y :button :left))
+  (frame/update model (msg/mouse :release 6 y :button :left))
+  (check (model :expanded-tool-call) "the click opened the run")
+  (def opened (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "▾" opened) "the run's disclosure turned")
+  (frame/update model (msg/mouse :click 6 y :button :left))
+  (frame/update model (msg/mouse :release 6 y :button :left))
+  (check (nil? (model :expanded-tool-call)) "the second click closed it"))
+
+(deftest "connection: the verdict over the provider terms"
+  (check (connection/host-matches? "us-aiplatform.googleapis.com" "*-aiplatform.googleapis.com"))
+  (check (connection/host-matches? "eu.api.openai.com" "api.openai.com"))
+  (check (not (connection/host-matches? "evilopenai.com" "api.openai.com")))
+  (check (= :private ((connection/connection-verdict "nodecode" @{:host "api.nodecode.ai" :https true}) :level)))
+  (check (= :not-private ((connection/connection-verdict "anthropic" @{:host "api.anthropic.com" :https true}) :level)))
+  (check (= :unknown ((connection/connection-verdict "x" @{:host "llm.example.org" :https true}) :level)))
+  (check (= :local ((connection/connection-verdict "ollama" (connection/connection-probe "http://127.0.0.1:11434/v1")) :level))))
+
+# ---------------------------------------------------------------- end to end
+
+(def driver ``
+import pty, os, sys, select, time, re, json, fcntl, termios, struct
+W, H = 100, 30
+class Screen:
+    def __init__(s):
+        s.rows = [[' ']*W for _ in range(H)]; s.x = s.y = 0
+    def feed(s, t):
+        i = 0
+        while i < len(t):
+            c = t[i]
+            if c == '\x1b':
+                m = re.match(r'\x1b\[([0-9;?<>=]*)([ -/]*)([@-~])', t[i:])
+                if m:
+                    p, fin = m.group(1), m.group(3); i += m.end()
+                    if p[:1] in ('?', '<', '>', '='): continue
+                    nums = [int(x) if x else 0 for x in p.split(';')] if p else []
+                    n = nums[0] if nums and nums[0] else 1
+                    if fin == 'H':
+                        r = nums[0] if nums and nums[0] else 1
+                        col = nums[1] if len(nums) > 1 and nums[1] else 1
+                        s.y, s.x = min(H-1, r-1), min(W-1, col-1)
+                    elif fin == 'A': s.y = max(0, s.y-n)
+                    elif fin == 'B': s.y = min(H-1, s.y+n)
+                    elif fin == 'C': s.x = min(W-1, s.x+n)
+                    elif fin == 'D': s.x = max(0, s.x-n)
+                    elif fin == 'J' and nums[:1] == [2]: s.rows = [[' ']*W for _ in range(H)]
+                    elif fin == 'K':
+                        for xx in range(s.x, W): s.rows[s.y][xx] = ' '
+                    continue
+                m = re.match(r'\x1b\][^\x07\x1b]*(\x07|\x1b\\)', t[i:]) or re.match(r'\x1b[P_^X].*?\x1b\\', t[i:], re.S)
+                if m: i += m.end(); continue
+                i += 2; continue
+            if c == '\r': s.x = 0
+            elif c == '\n': s.y = min(H-1, s.y+1)
+            elif c == '\b': s.x = max(0, s.x-1)
+            elif ord(c) >= 32:
+                s.rows[s.y][s.x] = c
+                s.x = min(W-1, s.x+1)
+            i += 1
+    def text(s): return '\n'.join(''.join(r).rstrip() for r in s.rows)
+scr = Screen()
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', H, W, 0, 0))
+alive = True
+def pump(t):
+    global alive
+    end = time.time() + t
+    while alive and time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try: d = os.read(fd, 65536)
+            except OSError: alive = False; return
+            if not d: alive = False; return
+            scr.feed(d.decode('utf-8', 'replace'))
+def wait_for(text, t):
+    end = time.time() + t
+    while time.time() < end:
+        if text in scr.text(): return True
+        if not alive: return False
+        pump(0.1)
+    return text in scr.text()
+res = {}
+res['footer'] = wait_for('sessions', 40)
+res['home'] = 'Tip' in scr.text()
+res['first'] = scr.text()
+os.write(fd, b'hi')
+res['typed'] = wait_for('hi', 10)
+os.write(fd, b'\r')
+res['answer'] = wait_for('Hello world', 40)
+res['completed'] = wait_for('Completed', 10)
+res['screen'] = scr.text()
+os.write(fd, b'\x11')
+pump(3)
+done = False
+for _ in range(50):
+    p, status = os.waitpid(pid, os.WNOHANG)
+    if p: done = True; break
+    time.sleep(0.1)
+if not done: os.kill(pid, 9)
+res['exited'] = done
+print(json.dumps(res))
+``)
+
+(deftest "e2e: a prompt round trip renders through a pseudo-terminal"
+  (if (not (util/which "python3"))
+    (check false "python3 drives the pseudo-terminal")
+    (let [tui-home (util/path-join home "pty")
+          _ (util/mkdirp tui-home)
+          mk (mock/start @[{:text "Hello **world**"}])
+          script (util/path-join home "drive.py")]
+      (mock-config tui-home (mk :url))
+      (spit script driver)
+      (def r (util/run ["python3" script ;(bin)]
+                       :env (merge (os/environ) {"NODECODE_HOME" tui-home "NODECODE_MODELS_CATALOG_URL" ""
+                                                 "TERM" "xterm-256color" "NODECODE_LINE_SHELL" "0"})))
+      (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
+      (unless res (eprint (r :out) (r :err)))
+      (check (and res (res "footer")) "the full-screen frame paints its footer")
+      (check (and res (res "home")) "the landing screen shows before the first prompt")
+      (check (and res (res "answer")) "the mock's answer renders, its markdown painted")
+      (check (and res (res "completed")) "the turn completes in the composer status")
+      (check (and res (res "exited")) "ctrl+q leaves")
+      (when (and res (not (and (res "answer") (res "footer")))) (eprint (res "first") "\n----\n" (res "screen")))
+      (try (os/execute [;(bin) "gateway" "stop"] :pe (merge (os/environ) {"NODECODE_HOME" tui-home})) ([_] nil))
+      ((mk :close)))))
+
+(finish)

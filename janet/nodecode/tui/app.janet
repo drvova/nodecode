@@ -1,0 +1,104 @@
+# app.janet -- the full-screen TUI's entry: attach to the organism, build
+# the model and the program, wire the gateway lane and the slash fallback,
+# run until the operator leaves.
+#
+# SPDX-License-Identifier: MIT
+#
+# The Janet counterpart of upstream's chat-model init (model.lisp nlt:init,
+# run-frame-clock) and the client boot (src/client/client-boot.lisp):
+# fibers stand in for threads -- one reads gateway frames, one ticks the
+# frame clock (1/30 s; a tick that moves nothing paints nothing), the
+# program's worker runs commands, and a slash command that waits on the
+# gateway runs in a fiber of its own so the loop never blocks.
+#
+# The line-mode shell (shell.janet) stays the front end when there is no
+# terminal or NODECODE_LINE_SHELL=1 (main.janet decides); a typed slash
+# line the TUI's own table does not take runs through its handlers
+# (shell/slash-command), its printed words shown in the composer status or,
+# when long, as a notice in the transcript.
+
+(import ../term/program)
+(import ../term/message :as msg)
+(import ../paths)
+(import ../shell)
+(import ./model :as m)
+(import ./frame)
+(import ./view)
+(import ./mouse)
+(import ./composer)
+(import ./connection)
+(import ../provider)
+(import ./gateway :as gw)
+
+(def frame-clock-seconds "The frame clock's period." (/ 1 30))
+
+(defn init
+  "The model's first command: none; the lane's fibers start in `run`."
+  [model]
+  nil)
+
+(defn- slash-fallback
+  "Run LINE through the line shell's handlers in a fiber of its own, the
+  words it prints sent back as a :slash-output message."
+  [prog]
+  (fn [model line]
+    (def lane (model :client))
+    [model
+     (fn []
+       (ev/go
+         (fn []
+           (def buf @"")
+           (def ctx
+             @{:session (fn [] (and lane (lane :session-id)))
+               :set-session (fn [id replay] (program/send prog @{:type :session-switched :session-id id}))
+               :out (fn [& xs] (each x xs (buffer/push buf (string x))))
+               :command (fn [cmd] (if lane (gw/await-command lane cmd) @{"message" "not connected"}))
+               :send (fn [cmd]
+                       (def id (string "c-" (string/slice (string (math/random)) 2 12)))
+                       (def ch (ev/chan 1))
+                       (when lane (put (lane :awaiting) id ch) (gw/send-command lane (merge cmd {"command_id" id})))
+                       id)
+               :show-result (fn [id]
+                              (when-let [ch (and lane (get (lane :awaiting) id))]
+                                (ev/go (fn []
+                                         (def r (try (ev/with-deadline 120 (ev/take ch)) ([_] nil)))
+                                         (when r
+                                           (program/send prog @{:type :slash-output :text (string (shell/result-text r))
+                                                                :error-p (= "rejected" (r "status"))}))))))
+               :running (fn [] ((prog :model) :turn-in-flight))
+               :port (and lane (lane :port))
+               :tree-rows (or (model :tree-rows) (let [v @[]] (put model :tree-rows v) v))})
+           (def r (try (do (set shell/plain-output true) (shell/slash-command ctx line))
+                    ([e] (buffer/push buf (string e)) nil)))
+           (if (= r :quit)
+             (program/send prog @{:type :quit-request})
+             (program/send prog @{:type :slash-output :text (string buf)}))))
+       nil)]))
+
+(defn run
+  "Run the full-screen TUI on STORE-PATH: SESSION resumes one, CONTINUE
+  this folder's newest, FIRST-PROMPT lands in the composer.  Returns the
+  exit code."
+  [store-path &named session first-prompt continue]
+  (def [lane proc notice] (gw/attach store-path :session session :continue continue))
+  (def model (m/make-model :session-id (lane :session-id) :client lane))
+  (def prog (program/make-program model :init init :update frame/update :view view/view
+                                  :log-path (paths/log-path)))
+  (set m/slash-fallback (slash-fallback prog))
+  (when first-prompt (composer/attach-composer-prompt model first-prompt))
+  (when notice (composer/show-status model notice))
+  (put model :target (try (provider/target) ([_] @{})))
+  (def fibers @[])
+  (def boot
+    (fn []
+      (gw/subscribe lane)
+      (array/push fibers (ev/go (fn [] (gw/read-loop lane (fn [message] (program/send prog message))))))
+      (array/push fibers (ev/go (fn [] (while (prog :running) (ev/sleep frame-clock-seconds) (program/send prog (msg/tick))))))
+      (connection/check-connection (model :target) (fn [] (program/send prog @{:type :connection-checked})))
+      nil))
+  (put prog :init (fn [_] boot))
+  (defer (do (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
+           (try ((get-in lane [:conn :close])) ([_] nil)))
+    (program/run prog))
+  (print "resume with: nodecode resume " (lane :session-id))
+  0)
