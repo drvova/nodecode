@@ -39,7 +39,7 @@
 (defn channels-json-answer
   "/api/channels's listing: one row per adapter, and TEXT when a verb said one."
   [&opt text]
-  (def rows (channels-json))
+  (def rows ((channels-json) "channels"))
   (each id (keys adapters)
     (unless (find |(= id ($ "id")) rows) (array/push rows @{"id" id "state" "unconfigured"})))
   (def out @{"channels" rows "pairing" (pairing-json)})

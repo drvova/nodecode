@@ -257,9 +257,9 @@
          (execute-with-retry
            plan
            (fn []
-             (def r (if (empty? (executor :responses)) [200 @{"ok" true} nil]
-                      (array/remove (executor :responses) 0 1)))
-             (def r (if (indexed? r) (if (= 1 (length r)) (r 0) r) r))
+             (def queue (executor :responses))
+             (def r (if (empty? queue) [200 @{"ok" true} nil]
+                      (let [first-response (queue 0)] (array/remove queue 0) first-response)))
              (def [status body headers] (if (indexed? r) r [200 @{"ok" true} nil]))
              [(or status 200) body headers nil])
            :retry-after-fn retry-after-fn

@@ -1,0 +1,501 @@
+# channel-setup.janet -- /gateway setup: a channel set up step by step,
+# over the organism's own control surface. Any UI drives it.
+#
+# SPDX-License-Identifier: MIT
+#
+# Ported from src/tui/channel-setup.lisp, its full-screen sheet left out:
+# what is here is the sheet's state and its steps, transport-agnostic, and a
+# line-mode driver the shell (/gateway setup [CHANNEL]) and the CLI
+# (nodecode gateway setup [CHANNEL]) run. Every step is a call on the
+# control surface the channel kit serves -- the same calls the upstream web
+# page and /settings make: the channel's cell switched on (POST
+# /api/gateway/cells), the pasted token kept in the section's 0600 file
+# (POST /api/gateway/config {secret}) and checked against the platform
+# (/config/probe), a wait while the platform has nothing to pick from (a
+# bot in no chat yet), each field picked from what the token sees
+# (/config/probe {field}) and written (/config {path, value}), the channels
+# started again (/api/channels?op=restart). A finished step stands as one
+# line; only the open one is shown whole. This module reads and writes no
+# file itself; every refusal is the organism's, in its words.
+#
+# A setup is a table: :step (:loading :channel :token :check :wait :pick
+# :input :start :done), :channel, :cells [[id row] ...], :done [[text ok]
+# ...], :section, :path, :fields, :field, :choices [[id label] ...],
+# :defaults, :picked, :check (lines), :summary, :wait, :round, :said
+# [text tone]. CALL, (fn [method path body]) => the decoded answer, raises
+# a refusal's text.
+
+(import ./util)
+
+(def poll-seconds
+  "How long a setup waits between asks while the platform has nothing to
+  pick from yet."
+  3)
+
+(def cell-prefix "The prefix of a channel adapter cell's name." "channel-")
+(def kit-cell "The kit's own cell, which is no channel." "channel-kit")
+
+# ------------------------------------------------------------ the choices
+
+(defn choice-name
+  "What a choice's TEXT, its label, calls it: the label up to its first two
+  spaces -- the `#general' of `#general  Home'."
+  [text]
+  (def text (string text))
+  (string/slice text 0 (or (string/find "  " text) (length text))))
+
+(defn- bare-name [name] (string/triml (string/trim (string name) " \t") "#@"))
+
+(defn named
+  "The id of the first of CHOICES ([id label] ...) whose name is TEXT, case
+  aside and a leading # or @ optional on either side, or nil."
+  [text choices]
+  (def wanted (string/ascii-lower (bare-name text)))
+  (unless (empty? wanted)
+    (get (find |(= wanted (string/ascii-lower (bare-name (choice-name ($ 1))))) choices) 0)))
+
+(defn picks
+  "The ids REPLY names, each once, in its order: `all' (or *) every one of
+  CHOICES; else each comma-separated entry a choice's name, or words each a
+  1-based number into CHOICES, a range of them (2-5), a name, or an id as
+  typed."
+  [reply choices]
+  (defn number-in [text]
+    (when (and (not (empty? text)) (all |(<= 48 $ 57) text))
+      (def n (scan-number text))
+      (when (<= 1 n (length choices)) n)))
+  (if (index-of (string/ascii-lower (string/trim reply " \t")) ["all" "*"])
+    (map first choices)
+    (let [out @[]]
+      (defn add [id] (unless (index-of id out) (array/push out id)))
+      (each entry (string/split "," reply)
+        (if-let [id (named entry choices)]
+          (add id)
+          (each word (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " entry)))
+            (def dash (when (> (length word) 1) (string/find "-" word 1)))
+            (def from (and dash (number-in (string/slice word 0 dash))))
+            (def to (and dash (number-in (string/slice word (inc dash)))))
+            (def n (number-in word))
+            (cond (and from to (<= from to)) (each c (slice choices (dec from) to) (add (c 0)))
+                  n (add ((choices (dec n)) 0))
+                  (add (or (named word choices) word))))))
+      out)))
+
+(defn names
+  "IDS as their names among CHOICES, the first SHOWN (3) of them and how
+  many more, `all N: ' first when they are every one of more than SHOWN."
+  [ids choices &opt shown]
+  (def shown (or shown 3))
+  (def ns (map (fn [id] (if-let [c (find |(= id ($ 0)) choices)] (choice-name (c 1)) id)) ids))
+  (string (if (and (> (length ids) shown) (= (length ids) (length choices))) (string "all " (length ids) ": ") "")
+          (string/join (slice ns 0 (min shown (length ns))) ", ")
+          (if (> (length ns) shown) (string ", +" (- (length ns) shown) " more") "")))
+
+(defn toggle-pick
+  "PICKED with the CURSOR row of the checklist over CHOICES flipped: the all
+  row (0) ticks every one, or none when every one is ticked."
+  [choices picked cursor]
+  (if (zero? cursor)
+    (if (all |(index-of ($ 0) picked) choices) @[] (map first choices))
+    (let [id ((choices (dec cursor)) 0)]
+      (if (index-of id picked) (filter |(not= id $) picked) @[;picked id]))))
+
+(defn display-label
+  "A channel's or a field's name as a person reads it."
+  [name]
+  (def name (string name))
+  (cond
+    (string/has-suffix? "_env" name) (string (display-label (string/slice name 0 -5)) " variable")
+    (string/has-suffix? "_file" name) (string (display-label (string/slice name 0 -6)) " file")
+    (empty? name) name
+    (let [s (string/replace-all "_" " " (string/replace-all "-" " " name))]
+      (string (string/ascii-upper (string/slice s 0 1)) (string/slice s 1)))))
+
+(defn channel-id
+  "The channel NAMED names: slack for slack, channel-slack or nodecode-channel-slack."
+  [named]
+  (var w (string/ascii-lower (string named)))
+  (each prefix ["nodecode-" "channel-"]
+    (when (string/has-prefix? prefix w) (set w (string/slice w (length prefix)))))
+  w)
+
+# ------------------------------------------------------------ the setup
+
+(defn new-setup
+  "A setup over CALL, (fn [method path body]) => the decoded answer; CHANNEL
+  the one named, or nil to ask which."
+  [call &opt channel]
+  @{:step :loading :channel (and channel (channel-id channel)) :cells @[] :call call
+    :done @[] :section nil :path nil :fields @[] :field nil :choices @[] :defaults @[]
+    :picked @[] :check @[] :summary nil :wait nil :round 0 :said nil})
+
+(defn- say [setup text &opt tone] (put setup :said [text (or tone :danger)]))
+
+(defn- fold
+  "Fold the open step into one line: TEXT, a check before it when OK."
+  [setup text &opt ok]
+  (array/push (setup :done) [text (if (nil? ok) true ok)])
+  (put setup :said nil))
+
+(defn- ask
+  "Run THUNK; THEN with what it answered. A refusal is said under the step
+  instead, in the organism's words."
+  [setup thunk then]
+  (def [ok v] (try [true (thunk)] ([e] [false e])))
+  (if ok (then v) (say setup (if (string? v) v (string v)))))
+
+(defn- call [setup method path &opt body] ((setup :call) method path body))
+
+(defn channel-label [setup] (if (setup :channel) (display-label (setup :channel)) "a channel"))
+
+(defn- field-label [field] (string/replace-all "_" " " (field "name")))
+
+(var- read-section nil)
+(var- fields nil)
+(var- check nil)
+(var- install nil)
+
+(defn start
+  "Read the channel cells on offer, then set up the one named, or ask which."
+  [setup]
+  (ask setup (fn [] (call setup "GET" "/api/gateway/cells"))
+       (fn [answer]
+         (put setup :cells
+              (seq [row :in (or (get answer "cells") [])
+                    :let [name (row "name")]
+                    :when (and (string? name) (string/has-prefix? cell-prefix name) (not= name kit-cell))]
+                [(string/slice name (length cell-prefix)) row]))
+         (cond
+           (empty? (setup :cells))
+           (do (put setup :step :done) (say setup "No channel adapter is on offer here."))
+           (and (setup :channel) (find |(= (setup :channel) ($ 0)) (setup :cells)))
+           (install setup)
+           (do (when (setup :channel)
+                 (say setup (string "No channel " (setup :channel) " here; pick one.") :system)
+                 (put setup :channel nil))
+             (put setup :step :channel))))))
+
+(defn choose-channel
+  "Set up the channel ID among the cells on offer."
+  [setup id]
+  (put setup :channel id)
+  (put setup :said nil)
+  (fold setup (string "channel: " id))
+  (install setup))
+
+(set install
+  (fn [setup]
+    (def row (get (find |(= (setup :channel) ($ 0)) (setup :cells)) 1))
+    (def cell (string cell-prefix (setup :channel)))
+    (if (get row "on")
+      (read-section setup)
+      (do (put setup :step :loading)
+        (ask setup (fn [] (call setup "POST" "/api/gateway/cells" @{"name" cell "on" true}))
+             (fn [answer]
+               (fold setup (first (util/lines (or (get answer "text") (string cell " is on")))))
+               (read-section setup)))))))
+
+(defn secret
+  "The section's secret pair as [NOUN ENV FILE SET], SET the member that
+  names the secret now, or nil."
+  [setup]
+  (when-let [s (get (setup :section) "secret")]
+    (def env (s "env"))
+    (def file (s "file"))
+    [(or (s "noun") "secret") env file
+     (get (find |(and (index-of ($ "name") [env file]) ($ "set")) (or (get (setup :section) "fields") [])) "name")]))
+
+(set read-section
+  (fn [setup &opt then]
+    (ask setup (fn [] (call setup "GET" "/api/gateway/config"))
+         (fn [answer]
+           (def key (string "channels." (setup :channel)))
+           (def section (find |(= key ($ "key")) (or (get answer "sections") [])))
+           (if (nil? section)
+             (do (put setup :step :done)
+               (say setup (string cell-prefix (setup :channel) " declares no " key " section to set up.")))
+             (do (put setup :section section)
+               (put setup :path (section "path"))
+               (cond then (then setup)
+                     (section "secret") (put setup :step :token)
+                     (fields setup))))))))
+
+(defn token
+  "Keep TEXT, pasted, as the section's secret, then check it; nothing
+  pasted keeps the one set."
+  [setup text]
+  (def text (string/trim (or text "")))
+  (cond
+    (not (empty? text))
+    (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" (setup :path) "secret" text}))
+         (fn [_] (read-section setup check)))
+    (get (secret setup) 3) (check setup)
+    (say setup (string "Paste the " (get (secret setup) 0) " first.") :system)))
+
+(set check
+  (fn [setup]
+    (if (not (get (setup :section) "check"))
+      (do (fold setup (string (get (secret setup) 0) " kept"))
+        (fields setup))
+      (ask setup (fn [] (call setup "POST" "/api/gateway/config/probe" @{"path" (setup :path)}))
+           (fn [answer]
+             (def text (or (get answer "text") ""))
+             (put setup :check (string/split "\n" text))
+             (put setup :summary (or (get answer "summary") (first (util/lines text))))
+             (put setup :step :check))))))
+
+(defn check-accepted
+  "Go on with the token the check read."
+  [setup]
+  (fold setup (or (setup :summary) "token kept"))
+  (fields setup))
+
+(defn another-token
+  "Back to the token step, to paste another."
+  [setup]
+  (put setup :step :token))
+
+(defn asked-fields
+  "The fields of SECTION the setup asks for, in its order: the essential
+  ones and the owner, the secret's own pair aside."
+  [section]
+  (def s (get section "secret"))
+  (def pair (if s [(s "env") (s "file")] []))
+  (filter |(and (not (index-of ($ "name") pair)) (or ($ "essential") (= "owner" ($ "name"))))
+          (or (get section "fields") [])))
+
+(var- next-field nil)
+
+(set fields
+  (fn [setup]
+    (put setup :round (inc (setup :round)))
+    (read-section setup (fn [setup]
+                          (put setup :fields (array/slice (asked-fields (setup :section))))
+                          (next-field setup)))))
+
+(defn current
+  "The ids FIELD names now, a list field's value; nil when it is unset."
+  [field]
+  (when (field "set")
+    (def v (field "value"))
+    (if (indexed? v) (array/slice v) (if (nil? v) @[] @[v]))))
+
+(var- round-end nil)
+
+(defn offer
+  "Ask the platform what the open field may name. While it says to wait,
+  the step is :wait, and the driver asks AGAIN after poll-seconds; once it
+  offers choices, the checklist, ticked as the field stands or with its
+  default."
+  [setup &opt again]
+  (def field (setup :field))
+  (ask setup (fn [] (call setup "POST" "/api/gateway/config/probe" @{"path" (setup :path) "field" (field "name")}))
+       (fn [answer]
+         (def choices (seq [c :in (or (get answer "choices") [])] [(c "id") (c "label")]))
+         (def wait (get answer "wait"))
+         (if (and (empty? choices) wait)
+           (do (put setup :wait wait) (put setup :step :wait))
+           (do (when (= :wait (setup :step)) (fold setup (or (get answer "found") "there now")))
+             (def defaults (array/slice (or (get answer "default") [])))
+             (put setup :choices choices)
+             (put setup :defaults defaults)
+             (put setup :picked (or (current field) defaults))
+             (put setup :step (if (empty? choices) :input :pick)))))))
+
+(set next-field
+  (fn [setup]
+    (def fs (setup :fields))
+    (def field (when (not (empty? fs)) (let [f (fs 0)] (array/remove fs 0) f)))
+    (put setup :field field)
+    (cond (nil? field) (round-end setup)
+          (field "choices") (offer setup)
+          (put setup :step :input))))
+
+(defn- write [setup value summary]
+  (def name ((setup :field) "name"))
+  (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) name] "value" value}))
+       (fn [_] (fold setup summary) (next-field setup))))
+
+(defn keep-field
+  "Leave the open field as it stands, folded into what it says."
+  [setup]
+  (def field (setup :field))
+  (def now (and (field "set") (field "text")))
+  (fold setup (string (field-label field) ": " (or now "none")) (truthy? now))
+  (next-field setup))
+
+(defn pick
+  "Write the ticked ids -- PICKED, or the setup's own ticks -- to the open
+  field, in the choices' order, the ids it named that the platform did not
+  offer kept; nothing changed keeps it."
+  [setup &opt picked]
+  (when picked (put setup :picked picked))
+  (def field (setup :field))
+  (def offered (map first (setup :choices)))
+  (def picked (setup :picked))
+  (def ps @[;(filter |(index-of $ picked) offered) ;(filter |(not (index-of $ offered)) picked)])
+  (def now (current field))
+  (if (or (deep= ps (or now @[])) (and (empty? ps) (nil? now)))
+    (keep-field setup)
+    (write setup ps (string (field-label field) ": " (if (empty? ps) "none" (names ps (setup :choices)))))))
+
+(defn typed
+  "Write what was typed to the open field: ids, comma-separated, for a list."
+  [setup text]
+  (def text (string/trim (or text "") " \t"))
+  (if (empty? text)
+    (keep-field setup)
+    (write setup (if (= "list" ((setup :field) "type")) (picks text []) text)
+           (string (field-label (setup :field)) ": " text))))
+
+(var- switch-on nil)
+
+(set round-end
+  (fn [setup]
+    (read-section setup
+                  (fn [setup]
+                    (def needs ((setup :section) "needs"))
+                    (cond (= needs "complete") (switch-on setup)
+                          (< (setup :round) 3)
+                          (do (fold setup (string (channel-label setup) " still needs " needs) false)
+                            (fields setup))
+                          (do (fold setup (string (channel-label setup) " is not started: " needs) false)
+                            (put setup :step :done)))))))
+
+(defn lane
+  "The channel's row of GET /api/channels once it is running and connected,
+  or has settled anywhere else, after at most SECONDS (30)."
+  [setup &opt seconds]
+  (def deadline (+ (os/clock) (or seconds 30)))
+  (prompt :found
+    (forever
+      (def answer (call setup "GET" "/api/channels"))
+      (def row (find |(= (setup :channel) ($ "id")) (or (get answer "channels") [])))
+      (def state (and row (row "state")))
+      (when (or (and (= state "running") (row "connected"))
+                (index-of state ["refused" "failed" "unconfigured" "stopped" "done" "degraded"])
+                (>= (os/clock) deadline))
+        (return :found row))
+      (ev/sleep 0.5))))
+
+(defn- launch [setup]
+  (put setup :step :start)
+  (ask setup (fn [] (call setup "POST" "/api/channels?op=restart") (lane setup))
+       (fn [row]
+         (def state (and row (row "state")))
+         (def detail (and row (or (row "detail") (row "last_rejection"))))
+         (if (and (= state "running") (row "connected"))
+           (fold setup (string (setup :channel) " is connected" (if detail (string ": " detail) "")))
+           (fold setup (string (setup :channel) " did not connect: " (or state "no lane") (if detail (string " - " detail) "")) false))
+         (put setup :step :done))))
+
+(set switch-on
+  (fn [setup]
+    # A section that says "enabled": false -- the veto an import leaves on a
+    # bot that was off or held in its home -- is switched on first: setting
+    # the channel up is asking for it.
+    (if (not= false ((setup :section) "enabled"))
+      (launch setup)
+      (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) "enabled"] "value" true}))
+           (fn [_]
+             (fold setup (string ((setup :section) "key") " was off (\"enabled\": false): on now"))
+             (launch setup))))))
+
+# ------------------------------------------------------------ the line view
+
+(defn view
+  "The open step as text: what it asks, its choices, and what a reply does."
+  [setup]
+  (def out @[])
+  (defn line [& parts] (array/push out (string ;parts)))
+  (case (setup :step)
+    :loading (line "…")
+    :channel (do (line "Which channel?")
+               (eachp [i [id row]] (setup :cells)
+                 (line "  " (inc i) ". " (display-label id) "  " (if (row "on") "on" "not installed")))
+               (line "(a number or a name; q closes)"))
+    :token (let [[noun _ _ set] (secret setup)
+                 steps (filter |(not (empty? $)) (map string/trim (string/split ";" (or ((setup :section) "guide") ""))))]
+             (unless (empty? steps)
+               (line "On " (channel-label setup) "'s side first:")
+               (eachp [i s] steps (line "  " (inc i) ". " s)))
+             (line (display-label noun) ": " (if set "set -- Enter keeps it, or paste a new one" "paste it here; it is kept in a 0600 file, never shown"))
+             (line "(q closes)"))
+    :check (do (line "What the token sees:")
+             (each l (setup :check) (line "  " l))
+             (line "(Enter goes on; e pastes another token; q closes)"))
+    :wait (do (line (string/replace-all "\n" " " (or (setup :wait) "")))
+            (line "Waiting: asking again every " poll-seconds " s (q closes)."))
+    :pick (let [field (setup :field)]
+            (line (field-label field) ": " (or (field "doc") ""))
+            (line "  " (if (and (not (empty? (setup :choices))) (all |(index-of ($ 0) (setup :picked)) (setup :choices))) "[x]" "[ ]")
+                  " all " (length (setup :choices)))
+            (eachp [i [id lbl]] (setup :choices)
+              (def cut (string/find "  " lbl))
+              (line "  " (if (index-of id (setup :picked)) "[x]" "[ ]") " " (inc i) ". " (choice-name lbl)
+                    (if cut (string "  " (string/slice lbl (+ cut 2))) "") "  " id))
+            (line "(numbers, ranges (2-5), names or ids, comma-separated, or all; Enter saves the ticked ones; - keeps it as it is; q closes)"))
+    :input (let [field (setup :field)]
+             (line (field-label field) ": " (or (field "doc") ""))
+             (line (if (= "list" (field "type")) "(ids, comma-separated; Enter keeps it; q closes)" "(Enter keeps it; q closes)")))
+    :start (line "Starting the channels…")
+    :done (when (setup :channel)
+            (line "Change it any time: /gateway setup " (setup :channel) ", or /channels.")))
+  (when-let [[text _] (setup :said)] (line text))
+  (string/join out "\n"))
+
+(defn folded
+  "The finished steps from index FROM on, a line each."
+  [setup &opt from]
+  (string/join (seq [[text ok] :in (slice (setup :done) (or from 0))] (string (if ok "✓ " "- ") text)) "\n"))
+
+(defn reply
+  "Act on one line LINE typed at the open step. Returns :closed when the
+  setup is to close."
+  [setup line]
+  (def text (string/trim (string line) " \t\r\n"))
+  (put setup :said nil)
+  (cond
+    (= text "q") :closed
+    (case (setup :step)
+      :channel (let [n (scan-number text)
+                     row (cond (and n (int? n) (<= 1 n (length (setup :cells)))) ((setup :cells) (dec n))
+                               (find |(= (channel-id text) ($ 0)) (setup :cells)))]
+                 (if row (choose-channel setup (row 0)) (say setup "No such channel; a number or a name from the list." :system)))
+      :token (token setup text)
+      :check (cond (empty? text) (check-accepted setup)
+                   (= text "e") (another-token setup))
+      :pick (cond (empty? text) (pick setup)
+                  (= text "-") (keep-field setup)
+                  (pick setup (picks text (setup :choices))))
+      :input (if (= text "-") (keep-field setup) (typed setup text))
+      :done :closed
+      nil)))
+
+(defn run
+  "Drive SETUP in line mode: OUT prints text; READ-LINE, (fn [&opt
+  timeout-seconds]) => a line, :eof, or nil once the timeout passed.
+  Returns the last folded line, [text ok], or nil."
+  [setup out read-line]
+  (out (string "Set up " (channel-label setup)))
+  (start setup)
+  (var shown 0)
+  (prompt :end
+    (forever
+      (when (> (length (setup :done)) shown)
+        (out (folded setup shown))
+        (set shown (length (setup :done))))
+      (when (= :done (setup :step))
+        (def v (view setup))
+        (unless (empty? v) (out v))
+        (return :end nil))
+      (out (view setup))
+      (if (= :wait (setup :step))
+        (let [l (read-line poll-seconds)]
+          (cond (= l :eof) (return :end nil)
+                (and (string? l) (= "q" (string/trim l))) (return :end nil)
+                (offer setup true)))
+        (let [l (read-line)]
+          (when (= l :eof) (return :end nil))
+          (when (= :closed (reply setup l)) (return :end nil))))))
+  (last (setup :done)))

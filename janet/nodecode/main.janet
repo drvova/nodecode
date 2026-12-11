@@ -72,6 +72,7 @@ Commands:
   rollback N              Restore generation N.
   profile [list|use|create|delete] NAME
   gateway [status|stop]   The organism serving this home.
+  gateway setup [CHANNEL] Set a chat channel (telegram, slack) up in the shell.
   secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
   sandbox [review | release]
                           Review what a sandboxed organism wrote, or release the home.
@@ -178,6 +179,9 @@ Options:
                    (error "a turn is running; roll back when it ends"))
                  (string/format "%m" (boot/rollback! n)))
     "import" (import-api/admin-op args (organism/store))
+    # The control surface (the channel kit's routes among it), as
+    # /gateway setup calls it: [METHOD PATH BODY] -> the answer as JSON.
+    "api" (json/encode (cells/api (get args 0) (get args 1) (get args 2)))
     (error (string "no admin op " op))))
 
 (defn serve [store-path]
@@ -303,9 +307,14 @@ Options:
     "stop" (with-organism store-path
              (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
                           (do (print "not running") 0))))
+    "setup" (do (when (> (length (o :rest)) 2)
+                  (refuse 2 "gateway setup takes one CHANNEL: nodecode gateway setup discord"))
+              (unless (and (os/isatty stdin) (os/isatty stdout))
+                (refuse 2 "nodecode gateway setup needs a terminal (no controlling tty); run it in one."))
+              (shell/main store-path :setup (or (get (o :rest) 1) true)))
     "on" (refuse 1 "the Janet port installs no service unit: run `nodecode serve` under systemd, launchd or a terminal you leave open")
     "off" (refuse 1 "the Janet port installs no service unit: stop it with `nodecode gateway stop`")
-    (refuse 2 "gateway takes status, run or stop")))
+    (refuse 2 "gateway takes status, run, stop or setup [CHANNEL]")))
 
 (defn cmd-profile [o]
   (def verb (get (o :rest) 0 "list"))
@@ -413,7 +422,7 @@ Options:
                        (paths/home)
                        :sandboxed (home-sandbox/sandboxed-process?)
                        :loads (or (index-of cmd [nil "resume" "serve" "rpc" "mcp"])
-                                  (and (= cmd "gateway") (= "run" (get (o :rest) 0)))))]
+                                  (and (= cmd "gateway") (index-of (get (o :rest) 0) ["run" "setup"]))))]
     (answer-and-quit [refusal 1 :error]))
   (def code
     (case cmd
