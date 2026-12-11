@@ -225,8 +225,7 @@ outbox: the producer never blocks, and the gateway bounds it per client.
 | Same, looping until a core dump | until the first crash | Segfault, same site; the core shows the task queue marked past its tail |
 | Same, AddressSanitizer build | 16 (stopped at the fault) | 1 hang, then the heap-use-after-free traced above |
 | Patched runtime and `util/connect` | 30 | 0 hangs, 0 failures, 0 segfaults |
-
-The guard alone, on an unpatched runtime, was not stress-tested separately.
+| Unpatched runtime, `util/connect` only (source run by a stock interpreter) | 30 | 0 hangs, 0 failures, 0 segfaults |
 
 
 ## Benchmarks
