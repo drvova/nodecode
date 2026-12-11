@@ -17,6 +17,7 @@
 (import ./organism)
 (import ./provider)
 (import ./mailbox)
+(import ./image/term)
 
 (def- tty (os/isatty stdout))
 (defn- c [code s] (if tty (string "\e[" code "m" s "\e[0m") s))
@@ -106,6 +107,18 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                                                           (or (tgt "provider") "no provider") "/" (or (tgt "model") "no model")
                                                           " · " sid "\n"))
        (dim "/help lists the commands. Ctrl+C stops a turn, Ctrl+D leaves.\n"))
+  # Asked before the line reader starts, which would take the answers.
+  (def graphics (if tty (term/shell-graphics) @{}))
+  (defn show-images [content]
+    (when (graphics :protocol)
+      (each part (or content [])
+        (when (= "image" (or (get part "type") (get part :type)))
+          (def b (try (util/base64-decode (or (get part "data") (get part :data))) ([_] nil)))
+          (when-let [text (and b (try (term/inline-image b (graphics :protocol) (term/terminal-columns)
+                                                        :cell (graphics :cell) :name (graphics :name)
+                                                        :profile (graphics :profile) :mux (graphics :mux))
+                                   ([_] nil)))]
+            (out text))))))
   (var running nil)        # the running turn's id
   (var replaying true)
   (var in-text false)
@@ -127,6 +140,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
         (out (let [s (clip-lines (p "result") 16)
                    s (string/join (map |(string "│ " $) (util/lines s)) "\n")]
                (if (p "failed") (red s) s)) "\n")
+        "turn.input_committed" (when (= "attached" (p "disposition")) (show-images (p "content")))
         "turn.assistant_message_completed" (when in-text (out "\n") (set in-text false))
         "turn.provider_retry" (out (yellow (string "retrying in " (string/format "%.1f" (or (p "delay-seconds") 0)) "s: " (p "detail"))) "\n")
         "turn.provider_fallback" (out (yellow (string "falling back to " (p "provider") "/" (p "model"))) "\n")

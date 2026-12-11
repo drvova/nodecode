@@ -15,11 +15,12 @@
 (import ./evolve)
 (import ./layer)
 (import ./paths)
+(import ./image/media)
+(import ./image/fit)
 
 (def limits
   @{:result-chars 32000
     :sh-output-chars 1000000
-    :look-bytes (* 5 1024 1024)
     :default-yield-ms 30000
     :max-yield-ms 600000})
 
@@ -113,20 +114,38 @@
   (def live (reload-if-live p))
   (string "edited " p (if live (string "; " live) "")))
 
-(def- image-types {".png" "image/png" ".jpg" "image/jpeg" ".jpeg" "image/jpeg" ".gif" "image/gif" ".webp" "image/webp"})
-
 (defn look
-  "(look path) -- attaches an image file to the turn; the model sees it at the next round."
+  "(look path) -- show yourself the image file at PATH (PNG, JPEG, GIF or
+  WebP, by its bytes) and answer a one-line receipt. The image is attached
+  to the turn and reaches you at the next round, after this call's result;
+  it leaves the window when the turn ends while the receipt stays. An image
+  past 2000 pixels a side or a provider's bytes reaches you shrunk
+  (`fit-image`), and the receipt says to what, so crop a part with sh first
+  when its detail matters."
   [path]
   (def p (resolve path))
-  (def ext (string/ascii-lower (or (last (peg/match ~(* (any (* (thru ".") (! (thru ".")))) (<- (* "." (any 1)))) (util/basename p))) "")))
-  (def media (or (image-types ext) (error (string "look: " p " is not a PNG, JPEG, GIF or WebP file"))))
-  (def size (os/stat p :size))
-  (when (> size (limits :look-bytes)) (error (string "look: " p " is larger than 5 MiB")))
+  (def ceiling (fit/limits :read-max-bytes))
+  (def size (try (os/stat p :size) ([e] (error (string "look: cannot read " p ": " e)))))
+  (def b (try (with [f (file/open p :rb)] (file/read f (if (> size ceiling) (min size 16) size)))
+           ([e] (error (string "look: cannot read " p ": " e)))))
+  (def media (media/media-type (or b "")))
+  (unless media
+    (error (string "look: " p " is not an image this verb can show: its bytes open no PNG, JPEG, GIF or WebP")))
+  (when (> size ceiling)
+    (error (string "look: " p " is " (fit/commas size) " bytes, over the " (fit/commas ceiling)
+                   "-byte ceiling one image may take; shrink it first")))
+  (def [sent sent-type sent-width sent-height]
+    (try (fit/fit-image b)
+      ([e] (error (string "look: " p " cannot be shown: " (fit/unfit-reason e) "; shrink or convert it first")))))
   (def c (ctx))
   (unless (c :attachments) (put c :attachments @[]))
-  (array/push (c :attachments) {:type "image" :media_type media :data (util/base64-encode (slurp p))})
-  (string "attached " p " (" media ", " size " bytes)"))
+  (array/push (c :attachments) {:type "image" :media_type sent-type :data (util/base64-encode sent)})
+  (def dims (media/dimensions b))
+  (string "[image: " p ", " media (if dims (string " " (dims 0) "x" (dims 1)) "") ", "
+          (fit/commas (length b)) " bytes"
+          (if (= sent b) ""
+            (string ", sent shrunk to " sent-type " " sent-width "x" sent-height ", " (fit/commas (length sent)) " bytes"))
+          "; shown to you from the next round until this turn ends]"))
 
 # ------------------------------------------------------------- formatting
 
