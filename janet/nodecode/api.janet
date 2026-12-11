@@ -18,7 +18,7 @@
 #   .../sessions/ID/images/KEY   a picture a prompt was sent with, or a
 #                                look's file
 #   .../sessions/ID/evict        POST folds history out of the context
-#   .../sessions/ID/request      404 not_kept: this port keeps no bodies
+#   .../sessions/ID/request|timeline  (control.janet)
 #   /api/gateway/sessions/prune|search
 #   /api/gateway/target, models, model, slash, folder, identity, logs, cells
 # A route answers JSON, or the gateway's refusal {error: {code, message}}.
@@ -51,6 +51,7 @@
 (import ./account)
 (import ./generations)
 (import ./boot)
+(import ./control)
 
 (def- route gateway/route)
 (def- response gateway/response)
@@ -840,12 +841,6 @@
            (error-response 404 "no_image" "no image fact of that name has a picture still on disk"))))
 
 # ------------------------------------------------------------- history
-
-(route "request"
-       (fn [req sid]
-         # Upstream keeps a turn's request bodies for the inspector; this
-         # port's provider layer sends them and keeps none.
-         (error-response 404 "not_kept" "this organism keeps no request bodies")))
 
 (route "evict"
        (fn [req sid]
