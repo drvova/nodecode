@@ -10,6 +10,7 @@
 #    :requires {"other-cell" ">=1.0"}                    # load order and compatibility
 #    :nodecode ">=0.9"                                   # the organism versions it runs on
 #    :entry "cell.janet"}                                # the code, loaded from source
+#                                                        # (or a list of files, loaded in order)
 #
 # Presence is enabled; "cells": {"NAME": {"enabled": false}} in the config
 # vetoes one.  A cell's code runs in an environment of its own whose parent
@@ -20,6 +21,14 @@
 # hot-reloads without a restart.  A cell's load is one registry transaction:
 # if any part fails, nothing it did stays.  Every folder is a git repository;
 # installs, edits and removals are commits, and generations record heads.
+#
+# A cell's code may use the organism's own modules by name, (use-organ
+# "http") binding http/request and the rest privately, and the public
+# definitions of a cell it requires, (use-cell "channel-kit"): a cell that
+# others stand on is a library they share.  Unloading a cell unloads the
+# cells that require it first; reloading it loads them again after.  A
+# cell's :route clauses answer the organism's control surface (api below),
+# beside the built-in /api/gateway/cells.
 
 (import ./util)
 (import ./json)
@@ -32,8 +41,24 @@
 (import ./organism)
 (import ./provider)
 (import ./turn)
+(import ./store)
+(import ./secrets)
+(import ./http)
+(import ./websocket)
+(import ./tasks)
+(import ./sys)
+(import ./checkpoint)
+(import ./context)
 
-(def state @{:cells @{} :commands @{}})   # name -> record ; slash command -> {:fn :description :cell}
+(def state @{:cells @{} :commands @{} :routes @{}})   # name -> record ; slash command -> {:fn :description :cell} ; "METHOD path" -> {:fn :cell}
+
+(def organs
+  "The organism's modules a cell may use by name with use-organ."
+  @{"util" (require "./util") "json" (require "./json") "paths" (require "./paths")
+    "config" (require "./config") "registry" (require "./registry") "organism" (require "./organism")
+    "turn" (require "./turn") "store" (require "./store") "secrets" (require "./secrets")
+    "http" (require "./http") "websocket" (require "./websocket") "tasks" (require "./tasks")
+    "sys" (require "./sys") "checkpoint" (require "./checkpoint") "context" (require "./context")})
 
 (def- shipped-root
   (let [here (dyn :current-file)]
@@ -114,10 +139,11 @@
     :provider [name spec]
     :command [name (fn [args session-id] ...) description]
     :start (fn [section-config] ... optional stop thunk)
-    :section [\"path\" \"in\" \"config\"]"
+    :section [\"path\" \"in\" \"config\"]
+    :route [method path (fn [query body] answer)]   (api below)"
   [name & clauses]
   (def rec (or (dyn :nc/cell) (error "define-cell runs while a cell loads")))
-  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :start nil :section nil})
+  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :routes @[] :start nil :section nil})
   (var i 0)
   (while (< i (length clauses))
     (def k (clauses i))
@@ -127,6 +153,7 @@
       :tool (array/push (decl :tools) v)
       :provider (array/push (decl :providers) v)
       :command (array/push (decl :commands) v)
+      :route (array/push (decl :routes) v)
       :start (put decl :start v)
       :section (put decl :section v)
       (error (string "define-cell: unknown clause " k)))
@@ -158,6 +185,10 @@
     (each [n f desc] (decl :commands)
       (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
+    (each [method path f] (decl :routes)
+      (def key (string (string/ascii-upper (string method)) " " path))
+      (put-in state [:routes key] {:fn f :cell (rec :name)})
+      (array/push undo (fn [] (put-in state [:routes key] nil))))
     (when-let [start (decl :start)]
       (def stop (start (section-of rec)))
       (when (function? stop) (array/push undo stop)))))
@@ -178,20 +209,22 @@
   (cond
     (index-of (m :kind) [:layer :knowledge]) (put rec :status :data)
     (not (enabled? name)) (put rec :status :disabled)
-    (let [entry (util/path-join (c :dir) (m :entry))]
-      (if (not (util/file? entry))
+    (let [entries (map |(util/path-join (c :dir) $) (if (indexed? (m :entry)) (m :entry) [(m :entry)]))
+          entry (first entries)]
+      (if (not (all util/file? entries))
         (put rec :status :library)
         (let [cenv (table/setproto @{:nc/cell-name name} (evolve/env))
               [ok err] (try
                          (do
                            (registry/transact
                              (fn []
-                               (with-dyns [:nc/cell rec :nc/ctx @{:no-keep true :session-id (string "cell:" name)}]
-                                 (each f (evolve/read-cell (slurp entry))
-                                   (def form (f :form))
-                                   (def compiled (compile form cenv entry))
-                                   (if (function? compiled) (compiled)
-                                     (error (string (compiled :error) " (line " (compiled :line) ")")))))
+                               (with-dyns [:nc/cell rec :nc/cell-env cenv :nc/ctx @{:no-keep true :session-id (string "cell:" name)}]
+                                 (each entry entries
+                                   (each f (evolve/read-cell (slurp entry))
+                                     (def form (f :form))
+                                     (def compiled (compile form cenv entry))
+                                     (if (function? compiled) (compiled)
+                                       (error (string (util/basename entry) ": " (compiled :error) " (line " (compiled :line) ")"))))))
                                (put rec :env cenv)
                                (apply-decl! rec)))
                            [true nil])
@@ -202,15 +235,35 @@
               (put rec :error (string err))))))))
   rec)
 
-(defn unload-cell
-  "Stop a loaded cell and take back everything its declaration added."
+(defn dependents
+  "The loaded cells that require NAME, directly or through another, the
+  nearest first."
   [name]
+  (def out @[])
+  (defn walk [n]
+    (each [other rec] (sort-by first (pairs (state :cells)))
+      (when (and (= :loaded (rec :status)) (not (index-of other out))
+                 (get-in rec [:manifest :requires n]))
+        (array/push out other)
+        (walk other))))
+  (walk name)
+  out)
+
+(defn- unload-one [name]
   (def rec (get-in state [:cells name]))
   (when rec
     (unapply! rec)
     (put rec :status :unloaded)
     (put rec :env nil))
   rec)
+
+(defn unload-cell
+  "Stop a loaded cell and take back everything its declaration added; the
+  cells that require it are unloaded first, their code holding its
+  definitions."
+  [name]
+  (each d (reverse (dependents name)) (unload-one d))
+  (unload-one name))
 
 (defn load-all
   "Load every enabled cell in dependency order (layers and knowledge are data
@@ -226,12 +279,19 @@
   (values (state :cells)))
 
 (defn reload-cell
-  "Hot-reload NAME from its folder: unload it, then load it again."
+  "Hot-reload NAME from its folder: unload it, then load it again, and the
+  cells that require it after it."
   [name]
+  (def standing (dependents name))
   (unload-cell name)
-  (def c (find |(= name ($ :name)) (discover)))
+  (def found (discover))
+  (def c (find |(= name ($ :name)) found))
   (unless c (error (string "no cell folder named " name)))
-  (load-cell c))
+  (def rec (load-cell c))
+  (each d standing
+    (when-let [dc (find |(= d ($ :name)) found)]
+      (when (dc :manifest) (load-cell dc))))
+  rec)
 
 # ------------------------------------------------------------- reporting
 
@@ -251,8 +311,13 @@
   [&opt name]
   (config/invalidate)
   (def names (if name [name] (seq [[n r] :pairs (state :cells) :when (= :loaded (r :status))] n)))
-  (each n (reverse (sort names)) (unload-cell n))
-  (each n (sort names) (reload-cell n))
+  (if name
+    (reload-cell name)
+    (let [[order _] (load-order (filter |($ :manifest) (discover)))
+          ranked (map |($ :name) order)
+          names (sort-by |(or (index-of $ ranked) 1e6) names)]
+      (each n (reverse names) (unload-one n))
+      (each n names (when-let [c (find |(= n ($ :name)) (discover))] (load-cell c)))))
   (report))
 
 # -------------------------------------------------------- install, remove
@@ -267,12 +332,22 @@
   (when (git/available?) (git/commit-all d (string "install " name)))
   d)
 
+(defn- shipped-requirements
+  "The shipped cells NAME's shipped manifest requires that are not installed."
+  [name]
+  (def m (try (parse (get-in shipped [name "cell.jdn"] "{}")) ([_] {})))
+  (seq [dep :keys (or (get m :requires) {})
+        :when (and (shipped dep) (not (util/dir? (util/path-join (paths/cells-dir) dep))))]
+    dep))
+
 (defn install
   "Install a cell: a shipped NAME, a local folder, or a git URL (#REF pins a
   commit). Loads it live. Returns its record."
   [source]
   (def source (string source))
   (def bare (string/replace "nodecode-" "" (string/replace "nc://" "" source)))
+  # A shipped cell brings the shipped cells it stands on.
+  (when (shipped bare) (each dep (shipped-requirements bare) (install dep)))
   (def dir
     (cond
       (shipped bare) (install-files bare (shipped bare))
@@ -316,6 +391,76 @@
   (os/rename d dest)
   dest)
 
+# ------------------------------------------------------- sharing code
+
+(defn- loading-env [what]
+  (or (dyn :nc/cell-env) (error (string what " runs while a cell loads"))))
+
+(defn use-organ
+  "Bind the organism's module NAME (one of `organs`) into the loading cell,
+  privately, under NAME/ (or PREFIX)."
+  [name &opt prefix]
+  (def m (or (organs (string name)) (error (string "no organ " name "; one of " (string/join (sort (keys organs)) ", ")))))
+  (merge-module (loading-env "use-organ") m (string (or prefix name) "/") false)
+  name)
+
+(defn use-cell
+  "Bind the public definitions of the loaded cell NAME into the loading
+  cell, which must require it in its manifest."
+  [name &opt prefix]
+  (def name (string name))
+  (def own (dyn :nc/cell))
+  (unless (get-in own [:manifest :requires name])
+    (error (string (own :name) " uses " name " without requiring it in cell.jdn")))
+  (def env (get-in state [:cells name :env]))
+  (unless env (error (string name " is not loaded")))
+  (merge-module (loading-env "use-cell") env (or prefix "") false)
+  name)
+
+# ------------------------------------------------- the control surface
+
+(defn- cells-rows []
+  (def installed (tabseq [c :in (discover)] (c :name) c))
+  (seq [name :in (sort (distinct [;(keys shipped) ;(keys installed)]))]
+    (def rec (get-in state [:cells name]))
+    (def m (or (get-in installed [name :manifest])
+               (try (parse (get-in shipped [name "cell.jdn"] "{}")) ([_] {}))))
+    @{"name" name "installed" (truthy? (installed name)) "shipped" (truthy? (shipped name))
+      "on" (and rec (= :loaded (rec :status)))
+      "state" (if rec (string (rec :status)) (if (installed name) "unloaded" "absent"))
+      "version" (get m :version) "description" (get m :description)}))
+
+(defn api
+  "Answer one call on the control surface: METHOD (get/post), TARGET a path
+  with an optional ?query, BODY a decoded JSON object or nil. GET
+  /api/gateway/cells lists the cells, shipped and installed; POST it with
+  {name on} installs and loads (on) or removes one. Any other path is a
+  cell's :route, called with the query (a table) and BODY. Answers a JSON
+  value; a refusal raises."
+  [method target &opt body]
+  (def method (string/ascii-upper (string method)))
+  (def q (string/find "?" target))
+  (def path (if q (string/slice target 0 q) target))
+  (def query (tabseq [part :in (if q (string/split "&" (string/slice target (inc q))) [])
+                      :when (not (empty? part))
+                      :let [i (string/find "=" part)]]
+               (if i (string/slice part 0 i) part) (if i (string/slice part (inc i)) "")))
+  (cond
+    (and (= path "/api/gateway/cells") (= method "GET")) @{"cells" (cells-rows)}
+    (and (= path "/api/gateway/cells") (= method "POST"))
+    (let [name (string (or (get body "name") (error "cells: a name is required")))
+          rec (get-in state [:cells name])]
+      (if (get body "on")
+        (cond
+          (and rec (= :loaded (rec :status))) @{"text" (string name " is on")}
+          (util/dir? (util/path-join (paths/cells-dir) name))
+          (let [r (reload-cell name)] @{"text" (string name " " (r :status) (if (r :error) (string ": " (r :error)) ""))})
+          (let [r (install name)] @{"text" (string name " " (r :status) (if (r :error) (string ": " (r :error)) ""))}))
+        @{"text" (string "moved to " (remove-cell name))}))
+    (if-let [r (get-in state [:routes (string method " " path)])]
+      ((r :fn) query body)
+      (error (string "no route " method " " path)))))
+
 (defn run-command
   "Run the slash command NAME that a cell declared."
   [name args session-id]
@@ -331,5 +476,11 @@
 (evolve/expose 'restart-cells restart-cells "Restart cells from the config as it is now.")
 (evolve/expose 'reload-cell reload-cell "Hot-reload one cell from its folder.")
 (evolve/expose 'install-cell install "Install a cell and load it live.")
+(evolve/expose 'use-organ use-organ "Bind one of the organism's modules into the loading cell.")
+(evolve/expose 'use-cell use-cell "Bind a required cell's definitions into the loading cell.")
 (evolve/expose 'remove-cell remove-cell "Unload a cell and move it to the trash.")
 (evolve/expose 'register-provider provider/register-provider "Add a model provider.")
+
+# The cell machinery itself is an organ too: a cell that answers commands
+# for others (a channel's room) runs them through cells/run-command.
+(put organs "cells" (curenv))

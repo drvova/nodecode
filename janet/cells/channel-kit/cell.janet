@@ -1,0 +1,232 @@
+# channel-kit/cell.janet -- the kit as a cell: /channels, the room
+# commands, the control routes a setup drives, the lane's harness text, and
+# the one door every adapter starts through.
+#
+# SPDX-License-Identifier: MIT
+#
+# Ported from rooms/nodecode-channel-kit (cell.lisp, setup.lisp) and the
+# core's section routes (src/gateway/settings.lisp). An adapter cell
+# (channel-telegram, channel-slack, ...) requires this one, binds its public
+# definitions with (use-cell "channel-kit"), and starts with
+# (start-channel-cell ID SECTION START PROBE) from its own :start: the kit
+# reads the section, refuses what is incomplete, holds the token's lease and
+# accounts for the adapter on /channels.
+
+(def adapters
+  "Channel id -> {:probe (fn [section] text-or-[text summary])}: every
+  adapter cell started in this organism."
+  @{})
+
+(defn- configured-ids []
+  (def channels (config/get-in ["channels"]))
+  (if (dictionary? channels) (sort (filter string? (keys channels))) @[]))
+
+(defn channels-report
+  "/channels: every configured or started adapter's row."
+  []
+  (def ids (sort (distinct [;(configured-ids) ;(keys adapters) ;(keys adapter-status)])))
+  (def lines
+    (seq [id :in ids
+          :let [status (adapter-status id)
+                section (config/get-in ["channels" id])]
+          :when (not (and (dictionary? section) (= false (section "enabled")) (nil? status)))]
+      (cond status (channel-status-line id status)
+            (adapters id) (string id ": unconfigured")
+            (string id ": no adapter — channels." id " is configured but no channel-" id
+                    " cell is installed: nodecode add channel-" id))))
+  (if (empty? lines) "no channel adapters running" (string/join lines "\n")))
+
+(defn channels-json-answer
+  "/api/channels's listing: one row per adapter, and TEXT when a verb said one."
+  [&opt text]
+  (def rows (channels-json))
+  (each id (keys adapters)
+    (unless (find |(= id ($ "id")) rows) (array/push rows @{"id" id "state" "unconfigured"})))
+  (def out @{"channels" rows "pairing" (pairing-json)})
+  (when text (put out "text" text))
+  out)
+
+(defn probe
+  "What CHANNEL-ID's configured token can see -- its identity, the places it
+  may speak -- as text; never the token."
+  [channel-id &opt section]
+  (def section (or section (config/get-in ["channels" channel-id])))
+  (def adapter (adapters channel-id))
+  (cond
+    (not (dictionary? section))
+    (string "channels." channel-id " is absent: write the section first, (config-set '(\"channels\" \"" channel-id
+            "\") '(...)); the adapter folder's config.example.jsonc shows it")
+    (nil? adapter) (string "channels." channel-id ": no adapter is loaded; nodecode add channel-" channel-id)
+    (try (let [r ((adapter :probe) section)] (if (indexed? r) (r 0) r))
+      ([e] (string "channels." channel-id ": " (refusal-text e))))))
+
+(defn start-channel-cell
+  "The one door an adapter starts through, from its cell's :start: SECTION
+  read from config.jsonc as it is now. Absent: the channel reads
+  unconfigured with what its declared section needs. \"enabled\": false: no
+  row at all. Incomplete or refused: :refused with the reason. Else the
+  token's lease is taken and START (fn [section]) runs, its stop thunk
+  returned. PROBE answers what the token can see, started or not."
+  [id start probe-fn]
+  (put adapters id @{:probe probe-fn})
+  (def section (config/get-in ["channels" id]))
+  (def declared (find-section ["channels" id]))
+  (def stop
+    (cond
+      (not (dictionary? section))
+      (do (set-channel-status id :state :unconfigured
+                              :detail (if declared (section-summary declared nil)
+                                        (string "channels." id " is absent; the adapter declares no section")))
+        nil)
+      (not (config-boolean section "enabled" true))
+      (do (clear-channel-status id) nil)
+      (try
+        (do
+          (when (and declared (not (empty? (section-problems declared section))))
+            (config-error (section-summary declared section)))
+          (def lease (take-channel-lease id section))
+          (def stop (try (start section) ([e] (release-channel-lease lease) (error e))))
+          (fn [] (try (when (function? stop) (stop)) ([e] (eprint "channel " id " stop: " e)))
+            (release-channel-lease lease)))
+        ([e] (set-channel-status id :state :refused :detail (refusal-text e)) nil))))
+  (fn []
+    (when stop (stop))
+    (put adapters id nil)
+    (clear-channel-status id)))
+
+# ------------------------------------------------------------ commands
+
+(defn channels-command
+  "/channels [setup | pair CODE | unpair USER | paired]."
+  [args &opt session-id]
+  (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
+  (case (first words)
+    nil (channels-report)
+    "setup" (string/join (seq [[key decl] :pairs sections :when (string/has-prefix? "channels." key)]
+                           (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl)))
+                         "\n\n")
+    "pair" (if (= 2 (length words)) (pair (words 1)) "channels: pair takes the code: /channels pair CODE")
+    "unpair" (if (= 2 (length words)) (unpair (words 1)) "channels: unpair takes the user id: /channels unpair USER")
+    "paired" (pairing-report)
+    (string "channels: " (string/join words " ") " is not one of its choices")))
+
+(defn- room-help [host]
+  (def own [["help" "what you can run here"] ["stop" "stop the turn running in this room"]
+            ["channels" "the channel adapters and pairing"]])
+  (def others (seq [[n c] :pairs (cells/state :commands) :when (not (index-of n ["channels" "stop" "help"]))]
+                [n (or (c :description) "")]))
+  (string/join (map (fn [[n d]] (string "/" n " — " d)) [;own ;(sort-by first others)]) "\n"))
+
+(set run-room-command
+  (fn [host candidate name args room]
+    (case name
+      "help" (room-help host)
+      "stop" ((stop-room-turn room) 1)
+      "channels" (channels-command args room)
+      (cells/run-command name args room))))
+
+# ------------------------------------------------------------ routes
+
+(defn- query-param [query name]
+  (def q (or query {}))
+  (if (dictionary? q) (get q name)
+    (do (var found nil)
+      (each part (string/split "&" (string q))
+        (def eq (string/find "=" part))
+        (when (and eq (= name (string/slice part 0 eq))) (set found (string/slice part (inc eq)))))
+      found)))
+
+(defn channels-route-get [query body] (channels-json-answer))
+
+(defn channels-route-post
+  "POST /api/channels ?op=restart | probe&id | pair&code | unpair&user."
+  [query body]
+  (def op (query-param query "op"))
+  (case op
+    "probe" @{"text" (probe (query-param query "id"))}
+    "pair" (channels-json-answer (pair (query-param query "code")))
+    "unpair" (channels-json-answer (unpair (query-param query "user")))
+    "restart" (do (cells/restart-cells "channel-kit") (channels-json-answer))
+    (error (string "channels: no op " (string/format "%j" op) "; restart, probe, pair or unpair"))))
+
+(defn config-json
+  "GET /api/gateway/config: every declared channel section as the config
+  reads now, and SAID, what a write just did."
+  [&opt said]
+  (def out @{"sections" (seq [k :in (sort (keys sections))] (section-json (sections k)))})
+  (when said (put out "said" said))
+  out)
+
+(defn- request-section [body]
+  (def path (get body "path"))
+  (unless (and (indexed? path) (not (empty? path)) (all |(and (string? $) (not (empty? $))) path))
+    (error "path must be a non-empty array of member keys"))
+  (or (find-section path) (error (string "no section " (string/join path ".") " is declared"))))
+
+(defn keep-section-secret
+  "TEXT, the secret DECL takes by reference, kept in its 0600 file and named
+  by the pair's path member."
+  [decl text]
+  (def pair (or (secret-pair decl) (error (string (decl :key) " takes no secret by reference"))))
+  (when (util/blank? text) (error "the secret is empty"))
+  (def file (secret-file decl))
+  (secrets/write-secret-file file (string/trim text))
+  (config/set-in! [;(decl :path) ((pair 1) :name)] file)
+  (config/set-in! [;(decl :path) ((pair 0) :name)] nil)
+  (string "set " (decl :key) "." ((pair 1) :name) "; the " (secret-pair-noun pair) " is in " file ", mode 0600"))
+
+(defn config-route-post
+  "POST /api/gateway/config {path, value | remove: true | secret}."
+  [query body]
+  (def path (get body "path"))
+  (unless (and (indexed? path) (not (empty? path))) (error "path must be a non-empty array of member keys"))
+  (config-json
+    (cond
+      (string? (get body "secret")) (keep-section-secret (request-section body) (body "secret"))
+      (= true (get body "remove")) (do (config/set-in! path nil) (string "removed " (string/join path ".")))
+      (has-key? body "value") (do (config/set-in! path (body "value")) (string "set " (string/join path ".")))
+      (error "a write carries value, remove: true, or secret"))))
+
+(defn config-probe-post
+  "POST /api/gateway/config/probe {path, field?}: a field's choices, or the
+  section's check."
+  [query body]
+  (def decl (request-section body))
+  (def name (get body "field"))
+  (def field (and name (find |(= name ($ :name)) (decl :fields))))
+  (def table (or (config/get-in (decl :path)) @{}))
+  (when (and name (not (and field (field :choices))))
+    (error (string (decl :key) "." name " offers no choices")))
+  (unless (or name (decl :check)) (error (string (decl :key) " declares no check")))
+  (try
+    (if field
+      (let [[choices offer] (let [r ((field :choices) table)] (if (and (indexed? r) (= 2 (length r)) (dictionary? (r 1))) r [r {}]))
+            out @{"choices" (seq [[id label] :in choices] @{"id" id "label" label})}]
+        (each k [:wait :found :default] (when (offer k) (put out (string k) (offer k))))
+        out)
+      (let [r ((decl :check) table)
+            [text summary] (if (indexed? r) r [r nil])
+            out @{"text" (string text)}]
+        (when summary (put out "summary" summary))
+        out))
+    ([e] (error (refusal-text e)))))
+
+# ------------------------------------------------------------ the cell
+
+(define-cell channel-kit
+  :section ["channels"]
+  :command ["channels" (fn [args sid] (channels-command args sid))
+            "The channel adapters: status, setup, pair CODE, unpair USER, paired"]
+  :route ["GET" "/api/channels" channels-route-get]
+  :route ["POST" "/api/channels" channels-route-post]
+  :route ["GET" "/api/gateway/config" (fn [q b] (config-json))]
+  :route ["POST" "/api/gateway/config" config-route-post]
+  :route ["POST" "/api/gateway/config/probe" config-probe-post]
+  :hook ['compose-system "channel-kit"
+         (fn [next session &opt extra]
+           (def text (lane-sections (get session :id)))
+           (next session (if text (string (or extra "") text) extra)))]
+  :start (fn [cfg]
+           (fn []
+             (clear-all-channel-status)
+             (table/clear lane-sections))))

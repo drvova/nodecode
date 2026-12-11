@@ -1,0 +1,7 @@
+{:name "channel-telegram"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Telegram for the channel kit: the Bot API over long polling"
+ :nodecode ">=0.9.0"
+ :requires {"channel-kit" ">=0.1.0"}
+ :entry ["rest.janet" "adapter.janet" "probe.janet" "cell.janet"]}
