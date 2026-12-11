@@ -32,8 +32,28 @@
 (import ./organism)
 (import ./provider)
 (import ./turn)
+(import ./context)
 
-(def state @{:cells @{} :commands @{}})   # name -> record ; slash command -> {:fn :description :cell}
+(def state @{:cells @{} :commands @{} :help @{}})   # :help: topic -> {:line :text :cell}
+
+# What a cell's code reaches beyond the eval environment: the shipped
+# modules, under their usual prefixes (http/request, json/encode, ...).
+(def- cell-modules
+  {"util" (require "./util") "json" (require "./json") "http" (require "./http")
+   "websocket" (require "./websocket") "sys" (require "./sys") "paths" (require "./paths")
+   "config" (require "./config") "provider" (require "./provider") "organism" (require "./organism")
+   "evolve" (require "./evolve") "registry" (require "./registry") "tasks" (require "./tasks")})
+
+(defn- module-bindings
+  "The public bindings of the shipped modules, prefixed: a cell environment's base."
+  []
+  (def out @{})
+  (eachp [prefix m] cell-modules
+    (eachp [k b] m
+      (when (and (symbol? k) (table? b) (not (b :private)))
+        (put out (symbol prefix "/" k) b))))
+  (put out 'cells/state @{:value state :doc "Every cell's record, by name: its :status, :env, :manifest."})
+  out)   # name -> record ; slash command -> {:fn :description :cell}
 
 (def- shipped-root
   (let [here (dyn :current-file)]
@@ -114,10 +134,13 @@
     :provider [name spec]
     :command [name (fn [args session-id] ...) description]
     :start (fn [section-config] ... optional stop thunk)
-    :section [\"path\" \"in\" \"config\"]"
+    :section [\"path\" \"in\" \"config\"]
+    :export [name value docstring]   a name the agent calls from eval, e.g. web/search
+    :help [topic line text]          (help :topic) answers TEXT; LINE rides in every session's harness"
   [name & clauses]
   (def rec (or (dyn :nc/cell) (error "define-cell runs while a cell loads")))
-  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :start nil :section nil})
+  (def decl @{:name name :hooks @[] :tools @[] :providers @[] :commands @[] :exports @[] :help @[]
+              :start nil :section nil})
   (var i 0)
   (while (< i (length clauses))
     (def k (clauses i))
@@ -127,6 +150,8 @@
       :tool (array/push (decl :tools) v)
       :provider (array/push (decl :providers) v)
       :command (array/push (decl :commands) v)
+      :export (array/push (decl :exports) v)
+      :help (array/push (decl :help) v)
       :start (put decl :start v)
       :section (put decl :section v)
       (error (string "define-cell: unknown clause " k)))
@@ -158,6 +183,21 @@
     (each [n f desc] (decl :commands)
       (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
+    # An export keeps its binding across unload and reload, so code compiled
+    # against it follows a reload; while the cell is down it says so.
+    (each [n v docstring] (decl :exports)
+      (def sym (symbol n))
+      (def b (or (get (evolve/env) sym) @{:ref @[nil]}))
+      (unless (b :ref) (error (string "define-cell: " n " is already a definition")))
+      (put b :doc docstring)
+      (put (b :ref) 0 v)
+      (put (evolve/env) sym b)
+      (array/push undo (fn [] (put (b :ref) 0 (fn [&] (error (string n ": the " (rec :name) " cell is not running")))))))
+    (each [topic line text] (decl :help)
+      (def t (keyword topic))
+      (put-in state [:help t] {:line line :text text :cell (rec :name)})
+      (put context/harness-lines t line)
+      (array/push undo (fn [] (put-in state [:help t] nil) (put context/harness-lines t nil))))
     (when-let [start (decl :start)]
       (def stop (start (section-of rec)))
       (when (function? stop) (array/push undo stop)))))
@@ -181,7 +221,7 @@
     (let [entry (util/path-join (c :dir) (m :entry))]
       (if (not (util/file? entry))
         (put rec :status :library)
-        (let [cenv (table/setproto @{:nc/cell-name name} (evolve/env))
+        (let [cenv (table/setproto (merge-into (module-bindings) @{:nc/cell-name name}) (evolve/env))
               [ok err] (try
                          (do
                            (registry/transact
@@ -327,6 +367,11 @@
 (evolve/expose-macro 'define-cell
                      (fn [name & clauses] ~(define-cell* ,(string name) ,;clauses))
                      "(define-cell name :hook [...] :tool [...] ...): declare what a cell adds.")
+(defn help-text
+  "What a running cell answers for (help :TOPIC), or nil."
+  [topic]
+  (get-in state [:help (keyword topic) :text]))
+
 (evolve/expose 'cells report "Every cell folder and its state.")
 (evolve/expose 'restart-cells restart-cells "Restart cells from the config as it is now.")
 (evolve/expose 'reload-cell reload-cell "Hot-reload one cell from its folder.")

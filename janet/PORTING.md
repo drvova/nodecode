@@ -244,6 +244,28 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     no pinned harness sections here), the HTTP `/api/import` route and its
     stream, key verification, the setup walk's import screen, and the
     `/import --sources` / `--remove` listing of fetched repositories.
+- **Bundled hub cells** (`cells/websearch`, `cells/cyber-security`,
+  `cells/chrome`, from the cells hub at `f4d1cbf`). Same config sections,
+  defaults, thresholds and texts; the agent reaches each through eval
+  exports instead of upstream's packages: `web/search`, `web/fetch`;
+  `security/report`, `security/check`, ...; `chrome/snapshot`,
+  `chrome/click`, ... (`(help :web)`, `(help :security)`, `(help :chrome)`
+  answer the primers, rewritten in Janet syntax). `define-cell` gained
+  `:export` and `:help` clauses for this. Differences:
+  - No transcript receipts or verb stamping, and no dialog panels: bare
+    `/security` and `/chrome` answer text (the panel's rows as lines).
+  - cyber-security: a check's `match` regex runs through `grep -E` (Janet
+    has no regex engine; a leading PCRE `(?i)` becomes `-i`). The scan's
+    news search has no Exa source (upstream's rides its MCP client).
+    Decide v1 needs a `providers.nodecode` key or `NODECODE_API_KEY`, since
+    `nodecode login` is not ported.
+  - chrome: a session's `/chrome background` choice is kept in
+    `chrome-background.json` under the home (upstream: a session-state row).
+    The bridge binds its port with address reuse after probing that no
+    process answers there, so a restart is not held off by TIME_WAIT.
+    `(chrome/snapshot :mode :full)` prints keys sorted (this port's JSON
+    encoder). The vendored extension is byte for byte upstream's, so its
+    own error texts still name the Lisp verbs (`(chrome:snapshot)`).
 
 ## Not ported
 

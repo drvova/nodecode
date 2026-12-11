@@ -56,6 +56,11 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (def text (util/slurp-or (paths/home "SYSTEM.md")))
   (if (util/blank? text) base-prompt text))
 
+(def harness-lines
+  "Topic -> one line a running cell puts in every session's harness: what it
+  offers and where (help :topic) explains it."
+  @{})
+
 (registry/defl compose-system
   "The whole system message for SESSION (a session table)."
   [session &opt extra]
@@ -71,6 +76,9 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
           (if (empty? knowledge) ""
             (string "\n\nindex (kept memories and skills; (help 'name) reads one):\n"
                     (string/join (map |(string "- " ($ :name) " [" ($ :kind) (if ($ :type) (string " " ($ :type)) "") "]: " ($ :summary)) knowledge) "\n")))
+          (if (empty? harness-lines) ""
+            (string "\n\ncells (each (help :topic) explains its own):\n"
+                    (string/join (seq [[t line] :in (sort (pairs harness-lines))] (string "- (help " t ") " line)) "\n")))
           (or extra "")
           "\n</harness>"))
 
