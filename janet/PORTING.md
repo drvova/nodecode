@@ -373,6 +373,30 @@ executable (8,963,000 → 9,114,552 bytes) and about 1.8 ms to `--version`
     no pinned harness sections here), the HTTP `/api/import` route and its
     stream, key verification, the setup walk's import screen, and the
     `/import --sources` / `--remove` listing of fetched repositories.
+- **Bundled hub cells** (`cells/websearch`, `cells/cyber-security`,
+  `cells/chrome`, from the cells hub at `f4d1cbf`). Same config sections,
+  defaults, thresholds and texts; the agent reaches each through eval
+  exports instead of upstream's packages: `web/search`, `web/fetch`;
+  `security/report`, `security/check`, ...; `chrome/snapshot`,
+  `chrome/click`, ... (`(help :web)`, `(help :security)`, `(help :chrome)`
+  answer the primers, rewritten in Janet syntax). They use `define-cell`'s
+  `:export` and `:help` clauses (see "How cells reach the organism").
+  Differences:
+  - No transcript receipts or verb stamping, and no dialog panels: bare
+    `/security` and `/chrome` answer text (the panel's rows as lines).
+  - cyber-security: a check's `match` regex runs on the organism's own
+    engine (`regex.janet`, the cl-ppcre subset upstream's patterns use; a
+    leading PCRE `(?i)` selects its case-insensitive mode). The scan's news
+    search has no Exa source (upstream's rides its MCP client). Decide v1
+    needs the key provider `nodecode` holds (`nodecode login` lands it, or
+    `providers.nodecode`, or `NODECODE_API_KEY`).
+  - chrome: a session's `/chrome background` choice is kept in
+    `chrome-background.json` under the home (upstream: a session-state row).
+    The bridge binds its port with address reuse after probing that no
+    process answers there, so a restart is not held off by TIME_WAIT.
+    `(chrome/snapshot :mode :full)` prints keys sorted (this port's JSON
+    encoder). The vendored extension is byte for byte upstream's, so its
+    own error texts still name the Lisp verbs (`(chrome:snapshot)`).
 
 - **The mcp and cron cells.** Ported from the cells hub with the same
   config keys, defaults, verbs and messages; the differences:
@@ -573,6 +597,42 @@ Not ported, with the reason:
   `tui/toast.janet`: `toast` raises a toast.
 - `tui/connection.janet`: `connection-dialog-rows` gives the `/status`
   dialog's connection rows.
+## How cells reach the organism
+
+One `define-cell` form declares everything a cell adds, and the loader
+derives its exact inverse (`nodecode/cells.janet`). The clauses, each any
+number of times unless said:
+
+| Clause | What it does while the cell runs |
+|---|---|
+| `:hook [point key fn]` | A hook on an evolvable (`tool-call`, `turn-budget`, `turn-round`, `compose-system`, ...) |
+| `:tool [name description schema fn]` | A model tool |
+| `:provider [name spec]` | A model provider |
+| `:command [name fn description]` | A slash command; one answering `[text dialog]` prints the dialog's rows under its text |
+| `:route [METHOD? path fn & opts]` | A route on the control surface: the gateway's HTTP port and `cells/api` in process. Upstream's `(:route PATH FN &key public)`, with an optional METHOD (`"GET"`, `"POST"`) before the path; a path ending in `/` answers everything under it. The handler takes the request `{:method :path :query :headers :body :data}` (`:data`, the body read as JSON) and answers a gateway response or a JSON value. Over HTTP the operator's Bearer is required unless opts hold `:public`; `cells/api` (the admin op `api`, which `/gateway setup` drives) is the operator already |
+| `:expose [name value doc]` (also spelled `:verb`) | NAME bound in the eval environment; stop puts back what it meant before. Bound even when the section vetoes the cell, as upstream's package functions are |
+| `:export [name value doc]` | NAME bound for good and late-bound: a reload swaps the value under code already compiled against it; while the cell is down a call answers `NAME: the CELL cell is not running`. Bound even when vetoed |
+| `:help [topic summary text]` | `(help :topic)` answers TEXT (a string or a thunk); every request's harness lists the topic and its one-line summary (upstream's `set-help-topic`) |
+| `:section [path ...]` (once) | The config section `:start` reads (default `cells.NAME`); `"enabled": false` there vetoes the cell, installing nothing but its verbs |
+| `:start fn` (once) | Run with the section; may answer a stop thunk. Not run while `cells/state :no-start` holds (a warm image's dump, a trial) |
+
+A cell's code runs in an environment of its own whose parent is the kit:
+every module in `cells/kit-modules` bound by prefix as an import binds it
+(`util/`, `json/`, `paths/`, `config/`, `organism/`, `registry/`, `store/`,
+`turn/`, `provider/`, `http/`, `websocket/`, `secrets/`, `tasks/`, `sys/`,
+`checkpoint/`, `context/`, `evolve/`, `textrules/`, `questions/`, `regex/`,
+`cells/`, and `gateway/` once the gateway loads; `cells/provide` adds
+one), over the eval environment. `(use-organ "http" "h")` binds one of
+those modules again under a prefix of the cell's choosing;
+`(use-cell "channel-kit")` binds the public definitions of a cell the
+manifest requires, so a cell others stand on is a library they share. A
+manifest's `:entry` may list several files, loaded in order. Unloading a
+cell unloads its dependents first, reloading it loads them again after,
+`restart-cells` restarts in dependency order, and installing a shipped
+cell installs the shipped cells it requires. The eval environment also
+carries the helpers the hub cells use (`record-fact`, `submit-turn`,
+`section-value`, `run-bounded`, the dialog rows, ...; see "Hub cells").
+
 ## Hub cells
 
 `janet/cells/` carries faithful ports of the cells hub's guard, board, goal,

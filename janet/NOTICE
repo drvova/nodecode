@@ -20,6 +20,21 @@ Derived code:
   ../src/engine/loop-guard.lisp. MIT License, Copyright (c) 2025 Mario
   Zechner, 2025-2026 Can Bölük, 2026 Stencil Labs, Inc.
 
+- cells/websearch, cells/cyber-security and cells/chrome port the cells
+  hub's tools/nodecode-websearch, tools/nodecode-cyber-security and
+  tools/nodecode-chrome (https://github.com/nodecode-ai/cells, commit
+  f4d1cbf7d2e8377c4cce57a40179509298472fc8), with their tests in
+  test/test-cell-*.janet. MIT License, Copyright (c) 2025-2026 Nodecode
+  AI. cells/cyber-security/advisories.json and
+  test/fixtures/chrome-snapshot.json are copied from there unchanged.
+- cells/chrome/browser-extension/ is the hub cell's companion extension,
+  copied byte for byte: pi-chrome 0.15.51's Chrome extension
+  (https://github.com/tianrendong/pi-chrome, commit 4811ee6) with the
+  changes its own NOTICE lists. MIT License, Copyright (c) 2024-2026
+  pi-chrome contributors; its LICENSE and NOTICE sit beside it. The
+  bridge's wire shapes, CORS rules and timeout classes follow pi-chrome's
+  host (index.ts) by way of the hub cell's bridge.lisp.
+
 Derived code in janet/nodecode/image/ (each file's header and end carry
 its own license and attribution):
 - webp.janet is ported from upstream's src/engine/image/webp.lisp, itself a

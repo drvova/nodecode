@@ -59,6 +59,7 @@
 (import ./context)
 (import ./textrules)
 (import ./questions)
+(import ./regex)
 
 (def state @{:cells @{} :commands @{} :routes @{} :no-start false :api nil})
 # :cells name -> record; :commands slash command -> {:fn :description :cell};
@@ -89,7 +90,8 @@
                   ["secrets" (require "./secrets")] ["tasks" (require "./tasks")]
                   ["sys" (require "./sys")] ["checkpoint" (require "./checkpoint")]
                   ["context" (require "./context")] ["evolve" (require "./evolve")]
-                  ["textrules" (require "./textrules")] ["questions" (require "./questions")]]
+                  ["textrules" (require "./textrules")] ["questions" (require "./questions")]
+                  ["regex" (require "./regex")]]
   (provide prefix m))
 
 (defn kit
@@ -228,8 +230,6 @@
       :route (array/push (decl :routes) v)
       :start (put decl :start v)
       :section (put decl :section v)
-      :help (array/push (decl :helps) v)
-      :verb (array/push (decl :verbs) v)
       (error (string "define-cell: unknown clause " k)))
     (+= i 2))
   (put rec :decl decl)
@@ -299,20 +299,9 @@
   (def undo @[])
   (put rec :undo undo)
   (put rec :vetoed nil)
-  # A present section is enabled; "enabled": false in it vetoes the cell.
-  (when (and decl (= false (get (section-of rec) "enabled")))
-    (put rec :vetoed true)
-    (break))
+  # Its verbs are its code's, as upstream's are package functions: bound
+  # whenever the cell loads, a vetoed one included.
   (when decl
-    (each [n key f] (decl :hooks)
-      (registry/add-hook! n key f)
-      (array/push undo (fn [] (try (registry/remove-hook! n key) ([_] nil)))))
-    (each [n desc schema f] (decl :tools)
-      (turn/register-tool n desc schema f)
-      (array/push undo (fn [] (turn/unregister-tool n))))
-    (each [n spec] (decl :providers)
-      (provider/register-provider n spec)
-      (array/push undo (fn [] (put provider/registered-providers (string n) nil))))
     (each [n v docstring] (decl :exposes)
       (def sym (symbol n))
       (def before (get (evolve/env) sym))
@@ -328,8 +317,24 @@
       (put b :nc/cell (rec :name))
       (put (b :ref) 0 v)
       (put (evolve/env) sym b)
-      (array/push undo (fn [] (put (b :ref) 0 (fn [&] (error (string n ": the " (rec :name) " cell is not running")))))))
+      (array/push undo (fn [] (put (b :ref) 0 (fn [&] (error (string n ": the " (rec :name) " cell is not running"))))))))
+  # A present section is enabled; "enabled": false in it vetoes the cell:
+  # nothing more is installed, nothing starts.
+  (when (and decl (= false (get (section-of rec) "enabled")))
+    (put rec :vetoed true)
+    (break))
+  (when decl
+    (each [n key f] (decl :hooks)
+      (registry/add-hook! n key f)
+      (array/push undo (fn [] (try (registry/remove-hook! n key) ([_] nil)))))
+    (each [n desc schema f] (decl :tools)
+      (turn/register-tool n desc schema f)
+      (array/push undo (fn [] (turn/unregister-tool n))))
+    (each [n spec] (decl :providers)
+      (provider/register-provider n spec)
+      (array/push undo (fn [] (put provider/registered-providers (string n) nil))))
     (each [topic summary text] (decl :helps)
+      (def topic (keyword topic))
       (organism/set-help-topic topic summary text)
       (array/push undo (fn [] (organism/set-help-topic topic nil))))
     (each [n f desc] (decl :commands)
