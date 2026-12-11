@@ -31,6 +31,7 @@
 (import ./layer)
 (import ./evolve)
 (import ./registry)
+(import ./backup)
 
 (def- route gateway/route)
 (def- response gateway/response)

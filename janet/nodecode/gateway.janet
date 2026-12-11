@@ -605,12 +605,13 @@
   (def headers (table ;(kvs (or (resp :headers) {}))))
   (def raw (resp :body))
   (def body (cond
+              (resp :file) ""
               (or (string? raw) (buffer? raw)) raw
               (nil? raw) ""
               (do (unless (headers "content-type") (put headers "content-type" "application/json"))
                 (json/encode raw))))
   (unless (headers "content-type") (put headers "content-type" "text/plain; charset=utf-8"))
-  (put headers "content-length" (string (length body)))
+  (put headers "content-length" (string (if (resp :file) (or (os/stat (resp :file) :size) 0) (length body))))
   (put headers "connection" (if keep-alive "keep-alive" "close"))
   (def out @"")
   (buffer/push out "HTTP/1.1 " (string (resp :status)) " " (get reasons (resp :status) "Status") "\r\n")
@@ -618,6 +619,20 @@
   (buffer/push out "\r\n")
   (unless head-only (buffer/push out body))
   out)
+
+(defn file-response
+  "An answer whose body is the file at PATH, sent from the file a piece at a
+  time (`send-file`): an archive of a gigabyte is never read into the image."
+  [status path &opt headers]
+  @{:response true :status status :file path :headers (or headers @{})})
+
+(defn- send-file
+  "Write the file at PATH to STREAM in 1 MiB pieces."
+  [stream path]
+  (with [f (file/open path :rb)]
+    (def chunk @"")
+    (while (do (buffer/clear chunk) (file/read f (* 1024 1024) chunk) (pos? (length chunk)))
+      (net/write stream chunk))))
 
 # ---------------------------------------------------------- connections
 
@@ -720,6 +735,7 @@
             (buffer/clear buf) (buffer/push buf rest)
             (def resp (try (answer-http req) ([e] (error-response 500 "route_failed" (string e)))))
             (net/write stream (response-bytes resp (= "HEAD" (req :method)) keep))
+            (when (and (resp :file) (not= "HEAD" (req :method))) (send-file stream (resp :file)))
             (unless keep (set going false)))))))
   (try (net/close stream) ([_] nil)))
 
