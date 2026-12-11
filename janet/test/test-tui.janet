@@ -339,6 +339,19 @@
   (check (= :unknown ((connection/connection-verdict "x" @{:host "llm.example.org" :https true}) :level)))
   (check (= :local ((connection/connection-verdict "ollama" (connection/connection-probe "http://127.0.0.1:11434/v1")) :level))))
 
+(deftest "connection: the handshake's TLS facts read as the wire and certificate rows"
+  (def facts (connection/tls-peer-facts {:version "TLSv1.3" :group "X25519MLKEM768"
+                                         :subject "/CN=api.anthropic.com" :issuer "/C=US/O=Google Trust Services/CN=WE1"
+                                         :not-before "20260101000000Z" :not-after "20270101000000Z"
+                                         :fingerprint "0123456789abcdef0123456789abcdef"}))
+  (check (= "Google Trust Services" (facts :issuer)) "the issuer reads as its organization")
+  (def rows (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true} facts) nil nil))
+  (def texts (map 1 rows))
+  (check (find |(string/has-prefix? "TLS 1.3 · PQC, not intercepted" $) texts) "the version and a post-quantum group read on the wire row")
+  (check (find |(= $ "Certificate CN=api.anthropic.com · valid 2026-01-01 to 2027-01-01 · SHA-256 0123456789abcdef…") texts)
+         "the certificate row names the subject, validity and fingerprint")
+  (check (empty? (connection/tls-peer-facts nil)) "a plain transport gives no facts"))
+
 # ---------------------------------------------------------------- end to end
 
 (def driver ``

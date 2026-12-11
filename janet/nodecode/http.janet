@@ -121,6 +121,7 @@
             result)
     :write (fn [data] (sys/tls-write conn data) (flush))
     :close (fn [] (try (do (sys/tls-close conn) (flush)) ([_] nil)) (net/close sock))
+    :peer (fn [] (sys/tls-peer-facts conn))
     :sock sock})
 
 (defn read-head
@@ -272,6 +273,13 @@
            :next next-piece
            :close (fn [] ((transport :close)))}
          r))
+
+(defn peer-facts
+  "What RESP's TLS session says of itself and its peer: {:version :group
+  :subject :issuer :not-before :not-after :fingerprint} (tls/peer-facts),
+  nil for a plain connection."
+  [resp]
+  (when-let [f (get-in resp [:transport :peer])] (f)))
 
 (defn read-all [resp]
   (def out @"")
