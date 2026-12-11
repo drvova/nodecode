@@ -13,7 +13,14 @@ Third-party components linked into the executable:
   Copyright (c) The OpenSSL Project Authors. Binaries built with
   NODECODE_SSL=shared link the system's OpenSSL instead.
 
-The upstream components credited in ../NOTICE (cl-tuition's terminal core,
-the Go-derived WebP decoder, the IJG-derived JPEG decoder and oh-my-pi's
-reasoning-loop guard) are not ported: this port contains no code derived
-from them. See PORTING.md for what was left out and why.
+Derived code:
+- nodecode/loop-guard.janet ports oh-my-pi's thinking-loop guard
+  (packages/ai/src/utils/thinking-loop.ts at 18.14.2,
+  https://github.com/can1357/oh-my-pi), by way of
+  ../src/engine/loop-guard.lisp. MIT License, Copyright (c) 2025 Mario
+  Zechner, 2025-2026 Can Bölük, 2026 Stencil Labs, Inc.
+
+The other upstream components credited in ../NOTICE (cl-tuition's terminal
+core, the Go-derived WebP decoder and the IJG-derived JPEG decoder) are not
+ported: this port contains no code derived from them. See PORTING.md for
+what was left out and why.

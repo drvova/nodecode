@@ -24,6 +24,7 @@
 (import ./organism)
 (import ./sandbox)
 (import ./client)
+(import ./cache-warming)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -248,12 +249,29 @@
     (def msgs (context/messages st sid))
     (def system (context/compose-system s))
     (def result
-      (provider/complete t system msgs (tool-specs s)
-                         (delta-publisher sid tid)
-                         :on-event (fn [e]
-                                     (case (e :kind)
-                                       :retry (append sid "turn.provider_retry" @{"attempt" (e :attempt) "seconds" (e :seconds) "reason" (e :reason)} tid)
-                                       :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid)))))
+      # a cache refresh due meanwhile waits: this round reads the prefix
+      (cache-warming/with-round-in-flight sid
+        (fn []
+          (provider/complete t system msgs (tool-specs s)
+                             (delta-publisher sid tid)
+                             :on-event (fn [e]
+                                         (case (e :kind)
+                                           :retry (append sid "turn.provider_retry"
+                                                          (tabseq [k :in [:attempt :scope :stream-attempt :request-retries-used
+                                                                          :status :delay-seconds :detail :provider :model]
+                                                                   :when (not (nil? (e k)))]
+                                                            (string k) (e k)) tid)
+                                           :voided (append sid "turn.attempt_voided"
+                                                           (tabseq [k :in [:attempt :reasoning :text :detail :stream-duration-ms :disposition]]
+                                                             (string k) (e k)) tid)
+                                           :fallback (append sid "turn.provider_fallback" @{"provider" (e :provider) "model" (e :model) "reason" (e :reason)} tid)))))))
+    # The cache entry this request wrote or read lives minutes: keep it
+    # alive until the next round comes.
+    (cache-warming/arm-cache-warming
+      :session-id sid :open? (fn [] (= turn (get (rt sid) :turn)))
+      :selection (fn [] (let [x (session-target sid)] [(x "provider") (x "model")]))
+      :request (result :request) :dialect (result :dialect)
+      :usage (result "usage") :provider (result "provider") :model (result "model") :sent-at (result :sent-at))
     (def calls (filter |(= "tool_call" ($ "type")) (result "content")))
     (append sid "turn.assistant_message_completed"
             @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
