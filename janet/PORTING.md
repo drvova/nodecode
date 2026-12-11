@@ -449,7 +449,13 @@ same dictionary lets the image carry the full-screen TUI packed (see
     Telegram's force reply.
   - Asks a stop leaves queued are written to the host's state session
     and queue again when it is back (30 minutes at most; older ones are
-    told to ask again); a turn the stop cut short is not handed on. A
+    told to ask again). A turn the stop cut short is handed on, as
+    upstream: its lane is written to the state session (key
+    `interrupted-lanes`) with its card paused, and when the kit is back
+    the lane is taken up again and its card settled from the turn's last
+    answer and terminal. This port's organism restart does not resume a
+    running turn, so a lane whose turn is gone settles its card as cut
+    short (told to ask again) where upstream would carry on. A
     thread the room never heard is read back (its opening messages, 40 at
     most) before its first ask runs -- on Discord, the one platform whose
     API reads a thread's history to a bot -- and an ask in a thread
@@ -462,13 +468,33 @@ same dictionary lets the image carry the full-screen TUI packed (see
     setup`. A card's marks (done, running, stopped) are the application's
     own emojis, uploaded from `channel-discord/emoji/` on the first READY
     that lacks them; until then, or when Discord refuses, the text marks.
-  - Not ported: teams and peers (upstream's team.lisp and the peer half
-    of host.lisp: multi-bot rooms, rosters, a team's board rows and
-    hand-offs between bots) and card pictures (a card's gallery of the
-    images its turn looked at, which needs the digest to keep step images
-    and the card edits to carry multipart uploads and the media they
-    keep). Each is a subsystem of its own upstream that this port's kit
-    and digest do not carry yet.
+  - Teams and peers (upstream's team.lisp and the peer half of
+    host.lisp), in the kit's `peers.janet` and `team.janet`: bots a
+    person names together share the ask's thread, each its slot (s1, s2,
+    ...) and told so in its brief; a peer's line that names the bot wakes
+    it (or is heard in its running turn), one that does not is context;
+    the talk ends in one `FINAL ANSWER`, posted under **Final answer** to
+    the person, after which peers' lines wake no one until a person
+    speaks. A lane's @NAME of a peer goes out as the platform's mention.
+    An ask several bots reach is answered by its owner (the bot the
+    person named first, then by role), the others stepping aside for
+    `owner-grace-seconds` (90) and taking over if the owner stays quiet.
+    Discord reads a guild's roster (1000 a page, 5 pages) when a role is
+    pinged, so a role reaches the bots that hold it, and a thread's
+    posters (50) before a line there routes. Differences: the team's
+    board verbs are the channel tools `channel_board_post`,
+    `channel_board_verify`, `channel_board_read` and
+    `channel_board_promote` (upstream's `nck:board-*` verbs at its REPL);
+    the scorer runs in its own process group under the kit's deadline;
+    a Discord answer's mentions ride its first chunk only; this port has
+    no empty-thread retirement, so a talk's empty thread is left open.
+  - Card pictures, as upstream: the digest keeps the images a turn's
+    steps looked at (the newest four, from `look`'s image fact) and the
+    card carries them -- a Discord gallery uploaded once with the card
+    edit (multipart) and kept by attachment id after, Slack private
+    uploads drawn as image blocks (dropped after three `invalid_blocks`).
+    Differences: Discord uploads the bytes directly where upstream staged
+    a copy; Telegram's cards carry no pictures, as upstream.
   - The paired list and the catch-up marks (`<home>/channels/slack.heard`,
     `<home>/channels/discord.heard`) are files, not session state. Chunk
     limits count code points, as upstream; the line-mode setup reads a
