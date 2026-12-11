@@ -32,6 +32,7 @@
 
 (def updates @[])
 (var next-id 1000)
+(def id-of-md @{}) # markdown sent -> the message id the mock gave it
 (def tg
   (channel-mock/start
     (fn [req]
@@ -45,7 +46,10 @@
           [200 @{"ok" true "result" out}])
         (or (string/has-suffix? "/sendRichMessage" path) (string/has-suffix? "/sendDocument" path)
             (string/has-suffix? "/sendPhoto" path) (string/has-suffix? "/editMessageText" path))
-        [200 @{"ok" true "result" @{"message_id" (++ next-id)}}]
+        (do (def id (++ next-id))
+          (when-let [md (get-in req [:json "rich_message" "markdown"])]
+            (put id-of-md md (or (get-in req [:json "message_id"]) id)))
+          [200 @{"ok" true "result" @{"message_id" id}}])
         [200 @{"ok" true "result" true}]))))
 
 (def section
@@ -270,7 +274,7 @@
   (array/push (provider :script) {:text "Ready. Ship it?"})
   (deliver (message 60 "ready?"))
   (check (wait-until |(said "Ready. Ship it?") 15))
-  (def id (string next-id))
+  (def id (string (some (fn [[md i]] (when (string/find "Ready. Ship it?" md) i)) (pairs id-of-md))))
   (check (wait-until |(= "Ship it?" ((k 'answer-waiting) host "42" id)) 5) "the answer's message waits on its question")
   (check (nil? ((k 'answer-waiting) host "42" "1")) "another message waits on nobody"))
 
