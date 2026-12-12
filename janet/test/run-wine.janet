@@ -13,7 +13,10 @@
 # Prints run.janet's summary.  MinGit, when
 # build-windows.sh has unpacked it, is the tests' Git for Windows; after each
 # file the prefix's wineserver is stopped (`wineserver -k'), which ends what
-# the file left running under wine and nothing else.
+# the file left running under wine and nothing else.  Run on a terminal
+# (or under script(1)), each file has a console, wine's over that terminal:
+# the console checks (test-windows' native console calls, test-term's
+# process wedged under the watchdog) need one and say so when there is none.
 #
 # Environment: WINE (default wine64 on PATH, else /usr/lib/wine/wine64),
 # WINEPREFIX (default build/windows/work/wineprefix), NODECODE_WINE_SECONDS
@@ -97,7 +100,9 @@
     (def code
       (with [o (file/open out-path :wb)]
         (with [e (file/open err-path :wb)]
-          (def proc (os/spawn ["timeout" (string seconds) (wine) exe (string "test/" f)] :pe
+          # In the foreground: on a terminal, wine's console reads it, and
+          # from a background process group that read would stop the test.
+          (def proc (os/spawn ["timeout" "--foreground" (string seconds) (wine) exe (string "test/" f)] :pe
                               (merge env {"NODECODE_TEST_ROOT" (string "Z:" test-root) :out o :err e})))
           (os/proc-wait proc))))
     # What the test left running in this prefix ends with its wineserver.

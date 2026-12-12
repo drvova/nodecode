@@ -1533,6 +1533,53 @@ static Janet cfun_touch_folder(int32_t argc, Janet *argv) {
     return janet_wrap_nil();
 }
 
+/* ---- win-watchdog ---- */
+
+/* (console-wait ms) -> :ready once an input record waits on CONIN$,
+ * :timeout after MS milliseconds without one, nil without a console.  The
+ * force-quit watchdog's thread blocks here, a short while at a time, so
+ * its own fibers (the deadline, a pause) still run between waits. */
+static Janet cfun_console_wait(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int32_t ms = janet_getinteger(argv, 0);
+    HANDLE h = console_handle(janet_ckeywordv("in"));
+    if (h == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    switch (WaitForSingleObject(h, ms < 0 ? 0 : (DWORD) ms)) {
+        case WAIT_OBJECT_0: return janet_ckeywordv("ready");
+        case WAIT_TIMEOUT: return janet_ckeywordv("timeout");
+        default: return janet_wrap_nil();
+    }
+}
+
+/* (console-inject records) -> how many of RECORDS, raw 20-byte
+ * INPUT_RECORDs, were put on CONIN$ as if typed (WriteConsoleInputW): a
+ * test's keys; nil without a console */
+static Janet cfun_console_inject(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    JanetByteView b = janet_getbytes(argv, 0);
+    if (b.len % (int32_t) sizeof(INPUT_RECORD)) janet_panicf("not whole input records: %d bytes", b.len);
+    HANDLE h = console_handle(janet_ckeywordv("in"));
+    DWORD n = 0;
+    if (h == INVALID_HANDLE_VALUE ||
+        !WriteConsoleInputW(h, (const INPUT_RECORD *) b.bytes, (DWORD)(b.len / (int32_t) sizeof(INPUT_RECORD)), &n))
+        return janet_wrap_nil();
+    return janet_wrap_number((double) n);
+}
+
+/* (exit-process code): end the process now with CODE (ExitProcess), its
+ * other threads with it however wedged; no Janet or C runtime teardown
+ * runs, so nothing waits on them.  The force-quit watchdog's last step. */
+static Janet cfun_exit_process(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    UINT code = (UINT) janet_getinteger(argv, 0);
+    fflush(stdout);
+    fflush(stderr);
+    ExitProcess(code);
+    return janet_wrap_nil();
+}
+
+/* ---- end win-watchdog ---- */
+
 #else /* not Windows */
 
 #define WINDOWS_ONLY(name) \
@@ -1564,6 +1611,11 @@ WINDOWS_ONLY(cfun_job_release)
 WINDOWS_ONLY(cfun_replace_file)
 /* ---- win-native-archive ---- */
 WINDOWS_ONLY(cfun_touch_folder)
+/* ---- win-watchdog ---- */
+WINDOWS_ONLY(cfun_console_wait)
+WINDOWS_ONLY(cfun_console_inject)
+WINDOWS_ONLY(cfun_exit_process)
+/* ---- end win-watchdog ---- */
 
 #endif
 
@@ -2354,6 +2406,11 @@ static const JanetReg cfuns[] = {
     {"pid-signal", cfun_pid_signal, "(pid-signal pid signal)\n\nPOSIX: kill(2) SIGNAL, a number, to PID; whether it was delivered."},
     {"pid-kill-tree", cfun_pid_kill_tree, "(pid-kill-tree pid)\n\nWindows: end PID and every process descended from it (a Toolhelp snapshot, TerminateProcess); how many ended."},
     {"shell-open", cfun_shell_open, "(shell-open target)\n\nWindows: hand TARGET, a URL or path, to the shell's open verb (ShellExecuteExW); whether it took it."},
+    /* ---- win-watchdog ---- */
+    {"console-wait", cfun_console_wait, "(console-wait ms)\n\nWindows: :ready once an input record waits on CONIN$, :timeout after MS milliseconds, nil without a console."},
+    {"console-inject", cfun_console_inject, "(console-inject records)\n\nWindows: put raw 20-byte INPUT_RECORDs on CONIN$ as if typed; how many went, nil without a console."},
+    {"exit-process", cfun_exit_process, "(exit-process code)\n\nWindows: end the process now with CODE (ExitProcess), no teardown, every thread with it."},
+    /* ---- end win-watchdog ---- */
     {NULL, NULL, NULL}
 };
 

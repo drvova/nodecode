@@ -16,6 +16,7 @@
 (import /nodecode/util)
 (import /nodecode/sys)
 (import /nodecode/term/terminal)
+(import /nodecode/term/watchdog)
 (import /nodecode/term/program)
 (import /nodecode/term/input)
 (import /nodecode/term/message :as msg)
@@ -131,6 +132,87 @@
          "the first image file an Explorer copy names")
   (check (nil? (composer/clipboard-picture [:files [(util/path-join home "notes.txt")]])) "no image file, no picture")
   (check (nil? (composer/clipboard-picture nil)) "an empty clipboard"))
+
+# --- the force-quit watchdog on the console ---------------------------------
+
+(deftest "the watchdog finds Ctrl+C in the console's records"
+  (check (= 1 (watchdog/console-ctrl-c-presses (records (record :vk 0x43 :unit 3 :state 0x08))))
+         "the C key with Left Ctrl, its character 0x03")
+  (check (= 1 (watchdog/console-ctrl-c-presses (records (record :vk 0x43 :state 0x04))))
+         "Right Ctrl, no character: the C key still")
+  (check (= 1 (watchdog/console-ctrl-c-presses (records (record :unit 3)))) "a character 0x03 alone")
+  (check (= 1 (watchdog/console-ctrl-c-presses (records (record :vk 0x43 :unit 3 :state 0x08 :reps 4))))
+         "a repeat count is one press")
+  (check (zero? (watchdog/console-ctrl-c-presses
+                  (records (record :vk 0x43 :unit 3 :state 0x08 :down false) (record :vk 0x43 :state 0x0A)
+                           (record :vk 0x43 :unit 99) (record :type 2 :unit 3) (record :vk 0x11 :state 0x08))))
+         "a release, Ctrl+Alt+C, a bare c, a mouse record and a bare Ctrl are none")
+  (check (= 2 (watchdog/console-ctrl-c-presses
+                (records (record :unit 97) (record :vk 0x43 :unit 3 :state 0x08) (record :vk 0x43 :unit 3 :state 0x08))))
+         "two in a batch"))
+
+(defn fake-console
+  "A console the watchdog thread reads off Windows: records given on the
+  thread channel FEED (:gone ends it), every write and mode it is told put
+  on the thread channel LOG."
+  [feed log]
+  @{:records (fn [seconds]
+               (if (pos? (ev/count feed))
+                 (let [r (ev/take feed)] (unless (= r :gone) r))
+                 (do (ev/sleep seconds) @"")))
+    :write (fn [bytes] (ev/give log [:write (string bytes)]))
+    :set-mode (fn [which mode] (ev/give log [:mode which mode]))
+    :set-code-pages (fn [in-cp out-cp] (ev/give log [:code-pages in-cp out-cp]))})
+
+(deftest "the watchdog thread reads the console and puts it back on a forced exit"
+  (def feed (ev/thread-chan 64))
+  (def log (ev/thread-chan 64))
+  (def exited (ev/thread-chan 4))
+  (defn taken [ch] (try (ev/with-deadline 2 (ev/take ch)) ([_] nil)))
+  (def g (watchdog/start :console (fake-console feed log) :attributes [0x1F7 0x7 437 850]
+                         :restore "RESTORE" :force-after 0.3 :window 1
+                         :exit (fn [code] (ev/give exited code))))
+  (check g "the guard starts on the console")
+  (ev/give feed (records (record :unit 104) (record :unit 105) (record :type 2)))
+  (check (= [1 "hi"] (watchdog/take-chunk g)) "the records' keys are forwarded as bytes, numbered")
+  (ev/give feed (records ;(map |(record :unit $) "\e[13;28;13;1;16;1_")))
+  (check (= [2 "\e[13;2u"] (watchdog/take-chunk g)) "a win32-input-mode report in records is its key's bytes")
+  (ev/give feed (records (record :vk 0x43 :unit 3 :state 0x08)))
+  (def [s1 k1] (watchdog/take-chunk g))
+  (check (= "\x03" k1) "Ctrl+C is forwarded as the C0 byte the decoder reads")
+  (ev/give feed (records (record :vk 0x43 :unit 3 :state 0x08)))
+  (def [s2] (watchdog/take-chunk g))
+  (watchdog/ack g s2)
+  (check (nil? (try (ev/with-deadline 0.6 (ev/take exited)) ([_] nil))) "an acknowledged pair is the loop's")
+  (ev/give feed (records ;(map |(record :unit $) "\e[67;46;3;1;8;1_\e[67;46;3;1;8;1_")))
+  (def t0 (os/clock :monotonic))
+  (watchdog/take-chunk g)
+  (check (= watchdog/forced-exit-code (taken exited)) "two win32-input-mode Ctrl+C reports unacknowledged: forced")
+  (check (< (- (os/clock :monotonic) t0) 0.7) "within the window")
+  (check (= [[:write "RESTORE"] [:mode :in 0x1F7] [:mode :out 0x7] [:code-pages 437 850]]
+            (tuple ;(seq [_ :range [0 4]] (taken log))))
+         "the exit bytes to the console, then its modes and code pages as raw mode found them")
+  (check (= :ended (watchdog/take-chunk g)) "the input ends with it")
+  # A quit the shutdown never finishes, and a console that goes away.
+  (def feed2 (ev/thread-chan 8))
+  (def log2 (ev/thread-chan 8))
+  (def g2 (watchdog/start :console (fake-console feed2 log2) :restore "Q" :force-after 0.3 :window 1
+                          :exit (fn [code] (ev/give exited code))))
+  (ev/give feed2 :gone)
+  (check (= :ended (watchdog/take-chunk g2)) "the console gone, the input ends")
+  (watchdog/arm-quit g2 "BYTES")
+  (check (= watchdog/forced-exit-code (taken exited)) "an armed quit is forced all the same")
+  (check (= [:write "BYTES"] (taken log2)) "with the program's bytes, no modes when none were saved")
+  # Paused (a hand-over), the console is not read.
+  (def feed3 (ev/thread-chan 8))
+  (def g3 (watchdog/start :console (fake-console feed3 (ev/thread-chan 8)) :exit (fn [code] (ev/give exited code))))
+  (watchdog/pause g3)
+  (ev/give feed3 (records (record :unit 97)))
+  (ev/sleep 0.1)
+  (check (= 1 (ev/count feed3)) "paused, the records wait")
+  (watchdog/resume g3)
+  (check (= [1 "a"] (watchdog/take-chunk g3)) "resumed, they come")
+  (watchdog/settle g3))
 
 # --- Janet's sockets (patches/janet-windows-connectex.patch, -orphan-read) ----
 # Both hold on every platform; on Windows they are the patched paths.
@@ -308,11 +390,39 @@
     (check (and real (util/dir? real)) (string "real-path names the folder: " real))
     (check (nil? (util/real-path (util/path-join home "nothing-here"))) "nothing there, no path")))
 
+(windows-only "the console watchdog's native calls"
+  (fn []
+    (def present (sys/console-mode :in))
+    (if (nil? present)
+      (eprint "  (not checked: no console; under wine, run test/run-wine.janet on a terminal) " current)
+      (do
+        # In raw mode, as the guard reads it; what the console held is drained.
+        (terminal/enter-raw-mode)
+        (defer (terminal/exit-raw-mode)
+          (sys/console-read)
+          (def c (watchdog/native-console))
+          (check ((c :present)) "a console is present")
+          (def idle ((c :records) 0.05))
+          # A focus or buffer-size record may come; no key does.
+          (check (and idle (empty? (first (terminal/console-records-text idle))))
+                 (string "nothing typed: no keys after the wait, "
+                         (when idle (length idle)) " bytes of records"))
+          (check (= 2 (sys/console-inject (records (record :unit 97) (record :vk 0x43 :unit 3 :state 0x08))))
+                 "records put on the input as if typed")
+          (check (= :ready (sys/console-wait 100)) "the wait sees them")
+          (def got ((c :records) 0.05))
+          (check (and got (= 1 (watchdog/console-ctrl-c-presses got))
+                      (= "a\x03" (first (terminal/console-records-text got))))
+                 "and they read back whole"))))))
+
 (windows-only "no console here: the line-mode shell"
   (fn []
-    # Under test the standard handles are pipes and no console is attached.
-    (check (not (terminal/terminal-present?)) "no console, no full-screen TUI")
-    (check (= [80 24] (terminal/terminal-size)) "the size falls back to 80 by 24")))
+    # Under test the standard handles are pipes and, unless the tests run
+    # on a terminal, no console is attached.
+    (if (sys/console-mode :in)
+      (eprint "  (not checked: a console is attached) " current)
+      (do (check (not (terminal/terminal-present?)) "no console, no full-screen TUI")
+        (check (= [80 24] (terminal/terminal-size)) "the size falls back to 80 by 24")))))
 
 (def under-wine
   "The wine version test/run-wine.janet names, when it runs this file."

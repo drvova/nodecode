@@ -67,7 +67,7 @@
 (def- enable-processed-output 0x1)
 (def- enable-virtual-terminal-processing 0x4)
 (def- disable-newline-auto-return 0x8)
-(def- utf-8-code-page 65001)
+(def utf-8-code-page "The UTF-8 code page raw mode sets on the console." 65001)
 
 (defn- enter-console-raw-mode
   "Windows: line editing, echo and Ctrl-C processing off and quick-edit off
@@ -272,20 +272,30 @@
         (set i (inc end)))))
   [(string out) tail sur])
 
+(defn console-keys
+  "The key bytes the input records in OCTETS carry, as [keys text]: TEXT
+  their characters (`console-records-text`), KEYS those with each
+  win32-input-mode report put back (`win32-input-text`).  STATE, a table,
+  carries what a batch leaves unfinished to the next: :pending, :tail and
+  :surrogate."
+  [state octets]
+  (def [text pending] (console-records-text octets (state :pending)))
+  (put state :pending pending)
+  (if (and (empty? text) (empty? (state :tail))) ["" text]
+    (let [[keys tail sur] (win32-input-text (string (state :tail) text) (state :surrogate))]
+      (put state :tail tail)
+      (put state :surrogate sur)
+      [keys text])))
+
 (defn- console-fill
   "Move the key input the console holds into BUF without waiting.  Answers
   the bytes added, or :gone once the console is."
   [tty buf]
   (def records (sys/console-read))
   (if (nil? records) :gone
-    (let [[text pending] (console-records-text records (tty :pending))]
-      (put tty :pending pending)
-      (if (and (empty? text) (empty? (tty :tail))) 0
-        (let [[keys tail sur] (win32-input-text (string (tty :tail) text) (tty :surrogate))]
-          (put tty :tail tail)
-          (put tty :surrogate sur)
-          (buffer/push buf keys)
-          (length keys))))))
+    (let [[keys] (console-keys tty records)]
+      (buffer/push buf keys)
+      (length keys))))
 
 (defn open-tty
   "A stream over the terminal, read for keys and written for frames
