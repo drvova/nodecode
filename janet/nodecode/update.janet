@@ -482,7 +482,8 @@
           (os/rename unpacked fresh)
           (util/rm-rf target)
           (os/rename fresh target)))
-      (os/touch target)
+      # Windows' os/touch refuses a folder (the C runtime's _utime).
+      (if util/windows? (sys/touch-folder target) (os/touch target))
       (def [said why] (answers (util/path-join target exe-name)))
       (unless said
         (util/rm-rf target)

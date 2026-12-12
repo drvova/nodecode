@@ -17,6 +17,7 @@
 (use /test/harness)
 (import /nodecode/util)
 (import /nodecode/archive)
+(use /test/stored-zip)
 
 (def root (scratch-home "archive"))
 (def fixtures (util/path-join (os/cwd) "test/fixtures/archive"))
@@ -53,7 +54,8 @@
 (deftest "what this writes comes back whole, and tar reads it"
   (def src (util/path-join root "src"))
   (archive/unpack (util/path-join fixtures "gnu.tar.gz") src)
-  (def deeper (string "top/" (string/repeat "x" 120) "/" (string/repeat "y" 60) "/" (string/repeat "z" 120) ".txt"))
+  # One name past ustar's 100 (a pax header), its path short of Windows' 260.
+  (def deeper (string "top/" (string/repeat "z" 110) ".txt"))
   (util/mkdirp (util/dirname (util/path-join src deeper)))
   (spit (util/path-join src deeper) "past both ustar fields\n")
   (def out (util/path-join root "mine.tar.gz"))
@@ -66,8 +68,9 @@
   (check (= "hello\n" (string (archive/gunzip (archive/gzip "hello\n")))) "gzip and back")
   (check (= "" (string (archive/gunzip (archive/gzip "")))) "an empty gzip and back")
   # Following links: the link comes as the file it names.
-  (def followed (by-name (archive/collect src "top" :follow true)))
-  (check (= :file ((followed "top/link") :type)) "followed, a link is its file")
+  (unless (not-on-windows "a link followed" "symbolic links are made on POSIX only")
+    (def followed (by-name (archive/collect src "top" :follow true)))
+    (check (= :file ((followed "top/link") :type)) "followed, a link is its file"))
   (check (deep= (archive/read-tar (archive/write-tar [@{:name "e" :type :file :data "" :mode 8r600}]))
                 @[@{:name "e" :type :file :data "" :mode 8r600 :mtime 0 :link ""}])
          "an empty file")
@@ -78,29 +81,6 @@
     (check (zero? (r :code)) (string "tar reads what this writes: " (r :err)))
     (check-tree t "tar's unpacking" true)
     (check (= "past both ustar fields\n" (string (slurp (util/path-join t deeper)))) "tar reads the pax name")))
-
-# A zip of stored entries NAMES -> CONTENT, written here: a hostile name
-# is one no zip tool writes for us.
-(defn- stored-zip [pairs]
-  (def out @"")
-  (def cd @"")
-  (defn u16 [b v] (buffer/push-byte b (band v 255) (band (brshift v 8) 255)))
-  (defn u32 [b v] (buffer/push-byte b (% v 256) (% (div v 256) 256) (% (div v 65536) 256) (% (div v 16777216) 256)))
-  (def crc32 (get-in (require "/nodecode/image/zlib") ['crc32 :value]))
-  (each [name data] pairs
-    (def off (length out))
-    (def crc (crc32 data))
-    (buffer/push out "PK\x03\x04") (u16 out 20) (u16 out 0) (u16 out 0) (u32 out 0)
-    (u32 out crc) (u32 out (length data)) (u32 out (length data)) (u16 out (length name)) (u16 out 0)
-    (buffer/push out name data)
-    (buffer/push cd "PK\x01\x02") (u16 cd 20) (u16 cd 20) (u16 cd 0) (u16 cd 0) (u32 cd 0)
-    (u32 cd crc) (u32 cd (length data)) (u32 cd (length data)) (u16 cd (length name))
-    (u16 cd 0) (u16 cd 0) (u16 cd 0) (u16 cd 0) (u32 cd 0) (u32 cd off)
-    (buffer/push cd name))
-  (def cd-off (length out))
-  (buffer/push out cd "PK\x05\x06") (u16 out 0) (u16 out 0) (u16 out (length pairs)) (u16 out (length pairs))
-  (u32 out (length cd)) (u32 out cd-off) (u16 out 0)
-  out)
 
 (defn- refused? [bytes dest]
   (def e (try (do (archive/extract (archive/read-archive bytes) dest) nil) ([e] e)))

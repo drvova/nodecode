@@ -14,6 +14,8 @@
 (import /nodecode/client)
 (import /nodecode/update)
 (import /test/http-mock)
+(import /nodecode/archive)
+(use /test/stored-zip)
 
 (def home (scratch-home "update"))
 (def root (util/path-join home "account"))
@@ -74,6 +76,33 @@
   (check (and (= 2 c2) (= "update takes VERSION and --check, not --bogus" t2)))
   (check (= 2 ((update/update-text ["a" "b"]) 1)) "one VERSION at most")
   (check (string/find "Move this home" ((update/update-text ["--help"]) 0))))
+
+(deftest "a release stages from its archive, unpacked in process"
+  # Windows' .zip and POSIX's .tar.gz alike, made here: no tar or zip runs.
+  (def lbl "fafa999")
+  (def name (string "nodecode-" lbl "-" platform))
+  (def exe (string name "/" update/exe-name))
+  (def archive-file (util/path-join host-dir (string name (if util/windows? ".zip" ".tar.gz"))))
+  (spit archive-file
+        (if util/windows?
+          (stored-zip [[(string name "/") ""] [exe (slurp built)]])
+          (archive/gzip (archive/write-tar [@{:name name :type :dir :mode 8r755}
+                                            @{:name exe :type :file :mode 8r755 :data (slurp built)}]))))
+  (spit (string archive-file ".sha256") (string (util/sha256-hex (slurp archive-file)) "  x\n"))
+  # From the folder (file://): under wine the stand-in HTTP host does not
+  # carry an executable's 13 MB whole.
+  (os/setenv "NODECODE_BASE_URL" (string "file://" host-dir))
+  (defer (os/setenv "NODECODE_BASE_URL" (server :url))
+    (def target (try (update/stage-release lbl) ([e] (update/refusal-text e))))
+    (check (util/dir? target) (string "the release stages: " target))
+    (check (util/file? (util/path-join target update/exe-name)) "the executable is laid out")
+    (check (string/has-prefix? "nodecode " (util/slurp-or (util/path-join target "version"))) "and answers")
+    (check-mode (util/path-join target update/exe-name) 8r755 "its mode is kept")
+    (spit archive-file (string/slice (slurp archive-file) 0 -100))
+    (spit (string archive-file ".sha256") (string (util/sha256-hex (slurp archive-file)) "  x\n"))
+    (util/rm-rf target)
+    (check (string/find "did not unpack" (failure |(update/stage-release lbl))) "an archive cut short is refused")
+    (check (not (util/exists? target)) "and nothing is laid out")))
 
 # An installed layout: <home>/rel/<label>/nodecode, `current' naming it, and
 # this process standing in for the executable inside it.  The layout below is

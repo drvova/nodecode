@@ -1499,6 +1499,31 @@ static Janet cfun_replace_file(int32_t argc, Janet *argv) {
     return ok ? janet_wrap_nil() : janet_wrap_number(err);
 }
 
+/* ---- win-native-archive ---- */
+
+/* (touch-folder path): PATH's last-write time made now.  The C runtime's
+ * _utime, which Janet's os/touch calls, opens its path without
+ * FILE_FLAG_BACKUP_SEMANTICS and so refuses a folder: a staged release's
+ * folder is touched here instead. */
+static Janet cfun_touch_folder(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = CreateFileW(path, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    janet_sfree(path);
+    if (h == INVALID_HANDLE_VALUE) win_panic("touch-folder");
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    BOOL ok = SetFileTime(h, NULL, &now, &now);
+    DWORD err = GetLastError();
+    CloseHandle(h);
+    if (!ok) {
+        SetLastError(err);
+        win_panic("touch-folder");
+    }
+    return janet_wrap_nil();
+}
+
 #else /* not Windows */
 
 #define WINDOWS_ONLY(name) \
@@ -1529,6 +1554,8 @@ WINDOWS_ONLY(cfun_job_enroll)
 WINDOWS_ONLY(cfun_job_kill)
 WINDOWS_ONLY(cfun_job_release)
 WINDOWS_ONLY(cfun_replace_file)
+/* ---- win-native-archive ---- */
+WINDOWS_ONLY(cfun_touch_folder)
 
 #endif
 
@@ -1584,6 +1611,8 @@ static const JanetReg cfuns[] = {
     {"job-kill", cfun_job_kill, "(job-kill pid)\n\nWindows: end the job holding PID's tree; whether there was one."},
     {"job-release", cfun_job_release, "(job-release pid)\n\nWindows: let go of PID's job."},
     {"replace-file", cfun_replace_file, "(replace-file from to)\n\nWindows: rename FROM over TO; nil, or the Windows error number."},
+    /* ---- win-native-archive ---- */
+    {"touch-folder", cfun_touch_folder, "(touch-folder path)\n\nWindows: PATH's last-write time made now, a folder's too (os/touch refuses one there)."},
     {NULL, NULL, NULL}
 };
 
