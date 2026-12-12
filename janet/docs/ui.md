@@ -10,7 +10,9 @@ module is small and stands alone; its header comment lists its API.
 | `ui/text` | Display width, cuts with an ellipsis (head, tail, path), padding and alignment, word wrap, styled segments (clip, wrap) |
 | `ui/style` | Colours (rgb, `#hex`, 256-colour index, names), style structs, merging, SGR escapes under a colour profile, the profile the environment says |
 | `ui/canvas` | A grid of cells: fill, clipped text, borders, clips, rows out, blit onto a `term/screen` buffer, washes over a screen buffer |
-| `ui/layout` | An element tree (row, column, stack, leaf) with fixed, fit and grow sizes, padding, gaps, borders, alignment; measured, arranged, painted |
+| `ui/layout` | An element tree (row, column, stack, leaf) with fixed, fit and grow sizes, bounds, priorities, padding, gaps, borders, alignment; measured, arranged, painted onto a canvas or as row strings through a pen |
+| `ui/bar` | A one-row bar: a left lane cut to fit, the first right lane of several that fits, flush or following; centring |
+| `ui/panel` | A panel on a ground, a scroll rail, a scrolled viewport, an overlay |
 | `ui/list` | A selectable list: wrapping selection past headings, the scrolled window, scrollbar, scroll marks, a fuzzy query's ranking, painting |
 | `ui/field` | One-line input: the append-only search field, and a field with a caret |
 | `ui/hints` | A key-hint bar: caps and words, shed whole when narrow, a flash flush right |
@@ -131,6 +133,90 @@ first, and a leaf's paint is clipped to its rectangle.
 `ui/toast`, `ui/progress` and `ui/table` follow the same shape: state in
 plain tables, a `paint` onto a canvas.
 
+## Components: how screens are built
+
+Every screen piece is a **component**: a function of its props (and the
+state it reads) that answers a `ui/layout` element.  Leaves size
+themselves (`:size`, or `:width`/`:height`) and paint both ways -- `:paint`
+onto a canvas and `:rows` as row strings -- so one tree serves a canvas
+(sheets, the gallery) and a screen composed as rows (the TUI's frame).
+Containers only arrange.  A component never adds up columns or rows by
+hand: the layout places it, and whoever needs to know where something
+landed asks `layout/find` for its `:rect` after `arrange`, `render` or
+`strings`.
+
+The shared blocks:
+
+| Block | Use it for |
+|---|---|
+| `layout/column`, `layout/row` | the arrangement; `:gap`, `:pad`, `:justify`, `:align` |
+| `layout/space` | rows or columns of nothing (blank rows between parts) |
+| `layout/block` | rows painted already (a child that paints itself, given its rectangle) |
+| `bar/node` | any one-row line of segments: headers, footers, key rows, status lines, a centred title |
+| `panel/panel` | a surface: its rows over a ground, padded, an optional heading row, an optional border |
+| `panel/rail`, `panel/scroll` | a scroll rail; a viewport of rows with its rail |
+| `panel/overlay`, `layout/stack` | layers: a sheet or a card over what is under it |
+
+Layout props that make this work without arithmetic:
+
+- `:min-width :max-width :min-height :max-height` bound any size;
+- `:priority` on a child: when its row's least sizes overflow, the child of
+  the lowest priority goes whole (a key row's keys before the text);
+- `:keep :end` on a row or column: when the children overflow they keep
+  their sizes and the start is cut off (the frame loses its top, never
+  its composer or footer).
+
+### Row strings and pens
+
+`(layout/strings el w h :pen pen)` lays EL in W x H and answers H row
+strings: each leaf's `:rows` (fn [el [x y w h] pen] -> strings, each W
+columns, nil for a row it leaves empty) set at its place, the gaps
+between them blank.  A **pen** says how things paint:
+
+| Key | Paints |
+|---|---|
+| `:seg` | a segment (a table with `:text` and the pen's style keys) |
+| `:blank` | N empty columns inside a row (pads, gaps, a bar's lead) |
+| `:pad` | the N columns closing a row a leaf did not fill |
+| `:empty` | a row nothing paints, W columns |
+| `:on` | the pen over a ground (`:ground` on an element switches to it) |
+
+`layout/pen` is one over `ui/style` (segments carry `:fg :bg :bold ...`);
+`layout/plain-pen` paints the text alone, so the same tree gives a row's
+plain twin.  The TUI's pen (`tui/transcript/layout`'s `pen`) paints
+segments with `seg-render` and blanks as canvas cells; its `:lines` form
+paints as a transcript line does.
+
+```janet
+(import /nodecode/ui/bar)
+(import /nodecode/ui/panel)
+
+(defn status-bar "A footer: the model left, the place right, shed as it narrows." [model-name places]
+  (bar/node {:id :footer :left [{:text model-name :link :models}] :right places :lead 1 :trail 1 :min-gap 2}))
+
+(def screen
+  (layout/column {:keep :end}
+    (layout/space :height 1)
+    (layout/block transcript-rows :id :band)        # painted elsewhere, given its rectangle
+    (panel/panel {:ground [40 44 52] :pad [0 1]}
+      (layout/row {}
+        (bar/node {:left draft-segs :min-width 10})
+        (bar/node {:left key-segs :width 12 :priority 0})))   # the keys go first
+    (status-bar "m1" [[{:text "~/src/x · gateway"}] [{:text "~/src/x"}]])))
+
+(def rows (layout/strings screen 80 24 :pen (layout/pen :profile :truecolor)))
+((layout/find screen :footer) :rect)                  # where it landed
+(bar/spans ((layout/find screen :footer) :bar) :link) # its click targets
+```
+
+A bar is `LEAD | left lane | spacer | right lane | pad`: the left lane is
+cut with an … to the room after LEAD; of the RIGHT alternatives the first
+that fits with MIN-GAP before it and TRAIL after stands; a `:flush` right
+lane ends TRAIL from the edge, else it follows the left lane; without a
+right lane `:align :center` (with `:span`, as though that wide) centres
+the left.  Spacers are segments, so a row's bytes are what the pen makes
+of its segments.
+
 ## The gallery
 
 `examples/ui-gallery.janet` puts it all on one screen through
@@ -142,6 +228,17 @@ bar, with the mouse. Run it from `janet/`:
     janet examples/ui-gallery.janet --dump 100x30   # one frame, ANSI, to stdout
 
 ## In the TUI
+
+The frame is built from these blocks: `tui/frame`'s `compose-frame` is a
+column (`:keep :end`) of spaces, the header bar, the band (a row: the
+transcript's rows, a blank column, a rail), the composer (a panel of bars
+on its surface beside the steer rail; its key row a bar dropped by
+priority), the suggestion dropdown (a panel and a rail), the status-rows
+bar and the footer bar.  The landing screen is a column of centred bars,
+the fact block centred as one span; the live turn bar is a bar whose stop
+key follows the words while it fits.  Positions the pointer needs (the
+composer's origin, the footer's row and links, a panel's top) are read off
+the arranged elements.
 
 The TUI keeps its own names for what moved here (`theme/text-display-width`
 is `text/display-width`, `sheet/canvas-put` is `canvas/write`,

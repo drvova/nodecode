@@ -2,7 +2,9 @@
 # wrap with wide glyphs and emoji, styles and their escapes, the canvas
 # and its borders, the canvas through rows into a screen buffer and back,
 # the screen passes, layout arithmetic (fixed, fit, grow, gaps, pads,
-# borders, alignment, clipping, overflow), the list's selection and
+# borders, alignment, clipping, overflow, bounds, priorities, the kept
+# end), layouts as row strings through pens, bars, panels, rails, scrolled
+# viewports and overlays, the list's selection and
 # window, the fuzzy query, the input field's caret editing, key hints, hit
 # regions, toasts, progress and tables, and the gallery's dumped frame.
 #
@@ -22,6 +24,8 @@
 (import /nodecode/ui/toast)
 (import /nodecode/ui/progress)
 (import /nodecode/ui/table)
+(import /nodecode/ui/bar)
+(import /nodecode/ui/panel)
 
 (defn plain-rows "CANVAS's rows with no styling." [c] (canvas/rows c :paint (fn [t _] t)))
 
@@ -285,6 +289,85 @@
   (def c (layout/render el 9 4))
   (check (deep= @["╭─ T ───╮" "│ hell… │" "│ 34567 │" "╰───────╯"] (plain-rows c))
          "a leaf drawing past its rectangle is clipped to it"))
+
+(deftest "bounds hold sizes, priorities shed whole children, :keep :end cuts the start"
+  (def el (layout/row {} (layout/leaf @{:width :grow :max-width 3 :id :a}) (layout/leaf @{:width :grow :id :b})))
+  (layout/arrange el [0 0 10 1])
+  (check (= 3 (get-in (layout/find el :a) [:rect 2])) "a grow held at its max")
+  (check (= [5 2] (layout/measure (layout/leaf @{:size [9 1] :max-width 5 :min-height 2}))) "fit bounded both ways")
+  (def keys (layout/row {} (layout/leaf @{:width :grow :min-width 6 :id :text}) (fixed 4 1 :keys)))
+  ((fn [k] (put k :priority 0)) (layout/find keys :keys))
+  (layout/arrange keys [0 0 10 1])
+  (check (= [6 4] [(get-in (layout/find keys :text) [:rect 2]) (get-in (layout/find keys :keys) [:rect 2])]) "both fit")
+  (layout/arrange keys [0 0 9 1])
+  (check (= 9 (get-in (layout/find keys :text) [:rect 2])) "too narrow: the keys go whole")
+  (check ((layout/find keys :keys) :dropped))
+  (layout/arrange keys [0 0 12 1])
+  (check (not ((layout/find keys :keys) :dropped)) "and come back with the room")
+  (def col (layout/column {:keep :end} (fixed 1 2 :head) (fixed 1 3 :body) (fixed 1 1 :foot)))
+  (layout/arrange col [0 0 1 4])
+  (check (= [0 -2 1 2] ((layout/find col :head) :rect)) "the start is cut off the top")
+  (check (= [0 3 1 1] ((layout/find col :foot) :rect)) "the end stays in view")
+  (layout/arrange col [0 0 1 8])
+  (check (= [0 0 1 2] ((layout/find col :head) :rect)) "with room, as any column"))
+
+(def dots @{:seg (fn [s] (string "<" (s :text) ">")) :blank |(string/repeat "." $)
+            :pad |(string/repeat "_" $) :empty |(string/repeat "~" $)})
+
+(deftest "a layout as row strings: leaves' rows side by side, gaps blank"
+  (def el (layout/column {:keep :end}
+            (layout/space :height 1)
+            (layout/row {:pad [0 0 0 1] :gap 1} (layout/block ["ab" "cd"] :width 2) (layout/block ["x"] :width 1))
+            (layout/space :height 1 :id :gap)))
+  (check (deep= @["~~~~~~" ".ab.x." ".cd..." "~~~~~~" "~~~~~~"] (layout/strings el 6 5 :pen dots))
+         "pads and gaps blank, a short leaf's rows blank, an empty row the pen's :empty")
+  (check (deep= @[".ab.x." ".cd..." "~~~~~~"] (layout/strings el 6 3 :pen dots)) "a kept end drops the first rows")
+  (check (= 2 (get-in (layout/find el :gap) [:rect 1])))
+  (def plain (layout/strings (layout/row {:pad [0 0 0 2]} (layout/block ["hi"] :width 2)) 6 1 :pen layout/plain-pen))
+  (check (deep= @["  hi  "] plain) "the plain pen's blanks are spaces")
+  (def styled (layout/strings (layout/row {:pad [0 1]} (layout/block ["ok"] :width 2)) 4 2
+                              :pen (layout/pen :profile :truecolor :ground [1 2 3])))
+  (check (deep= @["\e[48;2;1;2;3m \e[0mok\e[48;2;1;2;3m \e[0m" "\e[48;2;1;2;3m    \e[0m"] styled)
+         "ui/style's pen paints its ground"))
+
+(deftest "a bar: the left lane cut, the first right lane that fits, the pad"
+  (def left [{:text "title"}])
+  (def rights [[{:text "long right lane"}] [{:text "short"}]])
+  (def b (bar/fit left rights 20 :lead 1 :trail 1 :min-gap 2))
+  (check (= "short" (((b :right) 0) :text)) "the first alternative that fits")
+  (check (= "<title><        ><short>" (string/join (map |(string "<" ($ :text) ">") (b :segs)))) "flush right")
+  (check (= ".<title><        ><short>_" (bar/render b 20 dots)) "lead blank, spacer a segment, trail the pad")
+  (check (nil? ((bar/fit left rights 12 :lead 1 :trail 1 :min-gap 2) :right)) "none fits: the left alone")
+  (check (= "<a very l><…>" (bar/render (bar/fit [{:text "a very long title"}] nil 9) 9 dots)) "cut with its mark")
+  (def follow (bar/fit [{:text "go"}] [[{:text " esc" :link :stop}]] 10 :flush false))
+  (check (= "<go>< esc>____" (bar/render follow 10 dots)) "a following lane: no spacer")
+  (check (deep= @[[2 6 :stop]] (bar/spans follow :link)) "the spans of linked segments")
+  (check (= "<  ><mid>__" (bar/render (bar/fit [{:text "mid"}] nil 7 :align :center) 7 dots)) "centred")
+  (check (= "<  ><ab>______" (bar/render (bar/fit [{:text "ab"}] nil 10 :align :center :span 6) 10 dots))
+         "centred as though SPAN wide")
+  (def n (bar/node {:left [{:text "L"}] :right [[{:text "R"}]] :id :b}))
+  (check (deep= @["<L><  ><R>"] (layout/strings n 4 1 :pen dots)) "a bar node lays itself at its width")
+  (check (((layout/find n :b) :bar) :right) "and keeps what it laid")
+  (def c (layout/render (layout/row {} (bar/node {:left [{:text "ab"}] :right [[{:text "z"}]]})) 6 1))
+  (check (= "ab   z" ((plain-rows c) 0)) "a bar paints onto a canvas too"))
+
+(deftest "panels, rails, scrolled viewports and overlays"
+  (def pen (merge dots @{:on (fn [g] (merge dots @{:seg (fn [s] (string g (s :text)))}))}))
+  (def el (panel/panel {:ground "#" :pad [0 1] :heading (bar/node {:left [{:text "T"}]})}
+                       (bar/node {:left [{:text "body"}]})))
+  (check (deep= @[".#T_____." ".#body__."] (layout/strings el 8 2 :pen pen)) "a panel's rows paint with the pen on its ground")
+  (def r (panel/rail {:total 10 :offset 5 :thumb {:text "#"}}))
+  (check (deep= @["." "." "<#>" "."] (layout/strings r 1 4 :pen dots)) "the thumb where the offset puts it")
+  (check (deep= @["." "."] (layout/strings (panel/rail {:total 2 :offset 0 :thumb {:text "#"}}) 1 2 :pen dots))
+         "no thumb while all rows show")
+  (check (deep= @["<#>" "." "."] (layout/strings (panel/rail {:total 3 :visible 2 :offset 0 :thumb {:text "#"}}) 1 3 :pen dots))
+         "the track as long as the rows in view")
+  (def s (panel/scroll {:count 5 :offset 3 :row (fn [i w _] (string/repeat (string i) w)) :thumb {:text "#"}}))
+  (check (deep= @["33333.." "44444.." "......<#>"] (layout/strings s 7 3 :pen dots)) "a viewport and its rail")
+  (def o (panel/overlay (layout/block ["aaaa" "bbbb" "cccc"]) (layout/block ["XX"] :width 2)))
+  (check (deep= @["aaaa" ".XX." "cccc"] (layout/strings o 4 3 :pen dots)) "a layer takes the rows it paints")
+  (def c (layout/render (panel/overlay (layout/line "....") (layout/line "X")) 4 1))
+  (check (= ".X.." ((plain-rows c) 0)) "laid over the cells on a canvas"))
 
 # ------------------------------------------------------------ list
 

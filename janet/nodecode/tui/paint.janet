@@ -8,6 +8,9 @@
 # bilateral-frame-row, footer-frame-row, session-display-title) and
 # src/tui/fact-block.lisp (the landing screen's fact block).
 #
+# Built from the UI library's blocks (docs/ui.md): every chrome row is a
+# ui/bar, the landing screen a ui/layout column of centred bars.
+#
 # The mark glows: a glint crosses it a beat after launch and again on a
 # click (play-mark-glow), the frame clock repainting while it plays.
 #
@@ -16,6 +19,8 @@
 
 (import ./theme)
 (import ../ui/text)
+(import ../ui/layout)
+(import ../ui/bar)
 (import ./format)
 (import ./model :as m)
 (import ./keys)
@@ -59,28 +64,13 @@
 
 (def clip-text-to-width "TEXT in at most MAX-WIDTH columns, an … at the cut (ui/text)." text/clip)
 
-(defn bilateral-frame-row
-  "One chrome row: LEFT segs from the gutter rail, RIGHT segs ending where
-  the message boxes end; the right lane drops when it does not fit."
-  [left right width bg]
-  (def left (lay/clip-segs left (max 1 (- width 3)) :mark "…"))
-  (def lw (lay/segs-display-width left))
-  (def rw (if right (lay/segs-display-width right) 0))
-  (def inset (- width 2 (m/transcript-text-width width)))
-  (def fits (and right (<= (+ 3 lw 2 rw inset) width)))
-  (def gap (if fits (- width 3 lw rw inset) 0))
-  (def painted (if fits [;left (seg :text (lay/spaces gap)) ;right] left))
-  (def row (lay/pad-frame-row (string (lay/blank-frame-row 3 bg) (string/join (map |(lay/seg-render $ bg) painted) ""))
-                              (+ 3 lw (if fits (+ gap rw) 0)) width bg))
-  # Where each linked run stands: [FROM TO LINK], 0-based columns, TO past
-  # its last cell -- the pointer's click targets (tui/mouse).
-  (def links @[])
-  (var col 3)
-  (each s painted
-    (def w (theme/text-display-width (s :text)))
-    (when (and (s :link) (pos? w)) (array/push links [col (+ col w) (s :link)]))
-    (+= col w))
-  [row (string "   " (lay/segs-text painted)) links])
+(defn chrome-bar
+  "A chrome row for a WIDTH-column frame (ui/bar): LEFT segs from the gutter
+  rail, the first of RIGHTS (alternative seg lists) that fits ending where
+  the message boxes end, none when none fits."
+  [left rights width &named id]
+  (bar/node {:id id :left left :right rights :lead 3 :min-gap 2
+             :trail (- width 2 (m/transcript-text-width width))}))
 
 (defn format-occupancy-percent "Occupancy as a tenth-precision percent, half-up." [used window]
   (if (or (nil? window) (zero? window)) "100.0%"
@@ -137,18 +127,18 @@
 (defn home-screen? "Whether the transcript is empty: the landing screen shows." [model]
   (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state)))))
 
-(defn header-row "The header row: title (and the id in Developer), the usage lane." [model width bg]
+(defn header-bar "The header row: title (and the id in Developer), the usage lane." [model width]
   (def parts (header-status-parts model))
-  (def right (and parts (header-status-segs parts)))
+  (def right (and parts [(header-status-segs parts)]))
   (if (home-screen? model)
-    (bilateral-frame-row [] right width bg)
+    (chrome-bar [] right width)
     (let [dev (= :developer (model :tool-detail))
           sid (string (or (model :session-id) ""))
           title (session-display-title model (if dev sid ""))
           left (if (and dev (not= title sid))
                  [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
                  [(seg :text title :tone :session-title)])]
-      (bilateral-frame-row left right width bg))))
+      (chrome-bar left right width))))
 
 # --------------------------------------------------------------- the footer
 
@@ -176,10 +166,11 @@
     (string (string/ascii-lower (keys/key-chord-label chord)) " sessions")
     "/sessions"))
 
-(defn footer-row
+(defn footer-bar
   "The footer: model, effort and the sessions action left; profile, cwd
-  and the gateway right."
-  [model width bg &named connection-tone]
+  and the gateway right, shed in that order as the row narrows.  The
+  linked runs are its bar's :link spans (tui/mouse)."
+  [model width &named connection-tone]
   (def [provider model-id effort state] (footer-identity model))
   (def placeholder (cond (model :disconnected) "disconnected"
                          (= state :unconfigured) "run /setup to add a model"))
@@ -202,13 +193,10 @@
   # The nodecode.ai meter (tui/account-meter) leads while it fits: it is
   # shed after the profile and the gateway, before the folder.
   (def meter (account-meter/meter-segs model provider))
-  (def candidates
-    (if meter
-      [;(map |[;meter (seg :text " · " :tone :muted) ;$] places) (last places)]
-      places))
-  (def lw (lay/segs-display-width left))
-  (def right (find |(<= (+ 3 lw 2 (lay/segs-display-width $) (- width 2 (m/transcript-text-width width))) width) candidates))
-  (bilateral-frame-row left right width bg))
+  (chrome-bar left (if meter
+                     [;(map |[;meter (seg :text " · " :tone :muted) ;$] places) (last places)]
+                     places)
+              width :id :footer))
 
 # ------------------------------------------------------------- the live bar
 
@@ -243,14 +231,12 @@
   (defn bar-segs [mark mark-tone & tails]
     [(seg :text (lay/spaces (- ((theme/body-gutter :disclosure) 2) 1 (theme/text-display-width mark))))
      (seg :text mark :tone mark-tone) (seg :text " ") ;(mapcat identity tails)])
-  (defn bar-row [segs]
-    (def painted (lay/clip-segs segs width :mark "…"))
-    [(lay/render-row [] painted bg width) (lay/segs-text painted)])
+  (defn bar-row [segs &opt stop]
+    (def b (bar/fit segs (and stop [stop]) width :flush false))
+    [(bar/render b width (lay/pen bg :lines true)) (bar/render b width layout/plain-pen)])
   (defn stop-key [segs]
-    (def k [(seg :text "   ") (seg :text " esc " :tone :key-chip) (seg :text " stop" :tone :muted)])
-    (if (and (not (model :stopping)) (empty? (model :overlays))
-             (<= (+ (lay/segs-display-width segs) (lay/segs-display-width k)) width))
-      [;segs ;k] segs))
+    (bar-row segs (when (and (not (model :stopping)) (empty? (model :overlays)))
+                    [(seg :text "   ") (seg :text " esc " :tone :key-chip) (seg :text " stop" :tone :muted)])))
   (if (not (model :turn-in-flight))
     (when-let [resting (state :turn-resting-status)]
       (bar-row (bar-segs theme/status-mark-interrupted :danger
@@ -269,20 +255,19 @@
           quiet (and (not fresh) activity (- elapsed-ms activity-ms))
           retry (state :retry-status)
           elapsed [(seg :text (string " · " (format/format-turn-elapsed elapsed-ms)) :tone :muted)]]
-      (bar-row
-        (stop-key
-          (if retry
-            (let [[head source] (ig/retry-status-text retry)]
-              (bar-segs (theme/status-mark elapsed-ms :wait) :tool
-                        [(seg :text head :tone :tool)]
-                        (if source [(seg :text " · " :tone :muted) (seg :text source :tone :foreground)] [])
-                        elapsed (or (live-usage-meter-segs model) [])))
-            (bar-segs mark :foreground
-                      [(seg :text verb :tone :foreground)]
-                      elapsed
-                      (if (and quiet (not (model :stopping)))
-                        [(seg :text (string " · quiet " (format/format-turn-elapsed quiet)) :tone :muted)] [])
-                      (or (live-usage-meter-segs model) []))))))))
+      (stop-key
+        (if retry
+          (let [[head source] (ig/retry-status-text retry)]
+            (bar-segs (theme/status-mark elapsed-ms :wait) :tool
+                      [(seg :text head :tone :tool)]
+                      (if source [(seg :text " · " :tone :muted) (seg :text source :tone :foreground)] [])
+                      elapsed (or (live-usage-meter-segs model) [])))
+          (bar-segs mark :foreground
+                    [(seg :text verb :tone :foreground)]
+                    elapsed
+                    (if (and quiet (not (model :stopping)))
+                      [(seg :text (string " · quiet " (format/format-turn-elapsed quiet)) :tone :muted)] [])
+                    (or (live-usage-meter-segs model) [])))))))
 
 (defn retry-reason-rows
   "What the provider said of the retry the bar counts, wrapped on the bar's
@@ -411,36 +396,32 @@
 
 (defn home-band-lines
   "The landing screen as [painted plains], exactly BAND-HEIGHT rows: the
-  mark, the version, the tip, the fact block; nil on windows under 12 rows
-  or 48 columns."
+  mark, the version, the tip, the fact block, centred; nil on windows
+  under 12 rows or 48 columns."
   [model width band-height]
   (def height (model :term-height))
   (when (and (>= height 12) (>= (model :term-width) 48))
-    (def bg (lay/canvas-fill-bg))
     (var meta (home-meta-rows width))
     (defn extra [rows] (if (empty? rows) 0 (inc (length rows))))
     (defn pad [rows] (max 0 (- (home-logo-start-row height (extra rows)) 3)))
     (while (and (not (empty? meta)) (> (+ (pad meta) 6 (extra meta)) band-height))
       (set meta (array/slice meta 0 (dec (length meta)))))
-    (def lines @[]) (def plains @[])
-    (defn emit-at [p segs]
-      (array/push lines (lay/render-row [(seg :text (lay/spaces p))] segs bg width))
-      (array/push plains (string (lay/spaces p) (lay/segs-text segs))))
-    (defn blank [] (array/push lines "") (array/push plains ""))
-    (defn centred [cols] (max 0 (math/floor (/ (- width cols) 2))))
-    (defn emit [segs] (emit-at (centred (lay/segs-display-width segs)) segs))
-    (repeat (pad meta) (blank))
+    (defn line [segs &opt span id] (bar/node {:left segs :align :center :span span :id id}))
     (def heat (mark-glow-heat model))
-    (put model :home-mark-row (length lines))
-    (eachp [r line] home-mark (emit (mark-line-segs line r heat)))
-    (emit [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)])
-    (blank)
     (def [before typed after] (home-tip model))
-    (emit [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)])
-    (unless (empty? meta)
-      (blank)
-      (def p (centred (+ home-meta-label-width (max ;(map |(theme/text-display-width ($ 1)) meta)))))
-      (each [lbl value tone] meta
-        (emit-at p [(seg :text (string lbl (lay/spaces (- home-meta-label-width (length lbl)))) :tone :muted)
-                    (seg :text value :tone tone)])))
-    [(seq [i :range [0 band-height]] (get lines i "")) (seq [i :range [0 band-height]] (get plains i ""))]))
+    (def span (+ home-meta-label-width (max 0 ;(map |(theme/text-display-width ($ 1)) meta))))
+    (def screen
+      (layout/column {:pad [(pad meta) 0 0 0]}
+        ;(seq [[r l] :pairs home-mark] (line (mark-line-segs l r heat) nil (when (zero? r) :mark)))
+        (line [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)])
+        (layout/space :height 1)
+        (line [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)])
+        ;(if (empty? meta) []
+           [(layout/space :height 1)
+            ;(seq [[lbl value tone] :in meta]
+               (line [(seg :text (string lbl (lay/spaces (- home-meta-label-width (length lbl)))) :tone :muted)
+                      (seg :text value :tone tone)]
+                     span))])))
+    (def lines (layout/strings screen width band-height :pen (lay/pen (lay/canvas-fill-bg) :lines true)))
+    (put model :home-mark-row (((layout/find screen :mark) :rect) 1))
+    [lines (layout/strings screen width band-height :pen layout/plain-pen)]))

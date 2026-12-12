@@ -27,6 +27,9 @@
 (import ./composer-lanes :as lanes)
 (import ./select)
 (import ./transcript/layout :as lay)
+(import ../ui/layout)
+(import ../ui/bar)
+(import ../ui/panel)
 
 (def seg lay/seg)
 
@@ -432,36 +435,32 @@ exit 1``)
       (def widest (max 0 ;(map label-width window)))
       (def hotkeys (map |(suggestion-hotkey model $) window))
       (def key-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) hotkeys)))
-      (def bar (> count visible))
-      (def [thumb-top thumb-height] (if bar (theme/scrollbar-thumb visible visible count top) [0 0]))
-      (defn wrap [inner] (string (lay/blank-frame-row margin bg) inner (lay/blank-frame-row (max 0 (- width margin box)) bg)))
-      (defn panel-row [segs right bar-cell]
-        (def lane (if bar 5 0))
-        (def right-w (if right (lay/segs-display-width right) 0))
-        (def room (max 1 (- box lane right-w)))
-        (def clipped (lay/clip-segs segs room :mark "…"))
-        (def body (string/join (map |(lay/seg-render $ surface :force-bg true) clipped) ""))
-        (string (lay/pad-frame-row body (lay/segs-display-width clipped) room surface)
-                (if right (string/join (map |(lay/seg-render $ surface :force-bg true) right) "") "")
-                (if bar (string (lay/blank-frame-row 2 surface)
-                                (if bar-cell (lay/seg-render (seg :text "▐" :tone :muted) surface :force-bg true)
-                                  (lay/blank-frame-row 1 surface))
-                                (lay/blank-frame-row 2 surface))
-                  "")))
-      (array/concat
+      (def scrolls (> count visible))
+      (def body
         (seq [[i r] :pairs window]
           (def selected (= (+ top i) sel))
           (def target [:suggestion (+ top i)])
           (def gap (+ 2 (- widest (label-width r))))
-          (wrap (panel-row [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if (and (nil? surface) selected) "> " "  ")) :tone :user-block :target target)
-                            (seg :text (r :text) :tone :syntax-command :target target)
-                            ;(if (pos? (length (r :alias))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
-                            (seg :text (lay/spaces gap) :tone :user-block :target target)
-                            (seg :text (r :detail) :tone (if selected :user-block :muted) :target target)]
-                           (when-let [h (get hotkeys i)]
-                             [(seg :text (string (lay/spaces (- key-width (theme/text-display-width h))) h) :tone :muted)])
-                           (and bar (<= thumb-top i (+ thumb-top thumb-height -1))))))
-        @[(wrap (panel-row [] nil false))]))))
+          (def h (get hotkeys i))
+          (layout/row {}
+            (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if (and (nil? surface) selected) "> " "  ")) :tone :user-block :target target)
+                              (seg :text (r :text) :tone :syntax-command :target target)
+                              ;(if (pos? (length (r :alias))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
+                              (seg :text (lay/spaces gap) :tone :user-block :target target)
+                              (seg :text (r :detail) :tone (if selected :user-block :muted) :target target)]})
+            ;(if h [(bar/node {:left [(seg :text (string (lay/spaces (- key-width (theme/text-display-width h))) h) :tone :muted)]
+                               :width key-width})] []))))
+      # The rows on the composer's surface, under the box; the rail's lane
+      # at their right while they scroll, then a padding row.
+      (layout/strings
+        (layout/row {:pad [0 0 0 margin]}
+          (layout/row {:ground surface :width box}
+            (layout/column {:width :grow} ;body (bar/node {:left []}))
+            ;(if scrolls
+               [(layout/row {:width 5 :pad [0 2 0 2]}
+                  (panel/rail {:visible visible :total count :offset top :thumb (seg :text "▐" :tone :muted)}))]
+               [])))
+        width panel :pen (lay/pen bg)))))
 
 # ------------------------------------------------------------- the box
 
@@ -472,15 +471,6 @@ exit 1``)
                (seg :text (string " " verb "  ") :tone :muted)]
               []))
           [[:submit "steer"] [:submit-turn-queue "queue"]]))
-
-(defn- surface-row
-  "SEGS over the box SURFACE, filled out to COLS columns, every tone forced
-  onto the surface."
-  [segs cols surface]
-  (lay/render-row [] (map |(merge $ {:ground nil}) segs) surface cols))
-
-(defn- force-surface [segs surface]
-  (string/join (map |(lay/seg-render $ surface :force-bg true) segs) ""))
 
 (defn composer-rows
   "The composer band: on 12+ rows the box (a pad row, the text rows, a pad
@@ -512,20 +502,13 @@ exit 1``)
     (if (empty? spans) [(run line)]
       [(seg :text (lay/spaces indent) :tone tone)
        ;(lanes/lane-span-segs line spans (fn [t tn] (seg :text t :tone (or tn tone))))]))
-  (defn row [cols & segs]
-    (def content (string/join (map |(lay/seg-render $ surface :force-bg true) (lay/clip-segs segs cols :mark "…")) ""))
-    (lay/pad-frame-row content (min cols (lay/segs-display-width segs)) cols surface))
+  (def rows @[])
   (if (m/shell-footer? height)
-    (let [side (string (lay/blank-frame-row 1 bg)
-                       (if steering (lay/seg-render (seg :text "▐" :tone :tool) bg) (lay/blank-frame-row 1 bg)))
-          keys (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
+    (let [keys (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
                      steering (steer-key-segs model))
-          box (m/composer-box-width width)
-          right (lay/blank-frame-row (- width 2 box) bg)
           visible-count (min (length ta-lines) (- (m/composer-visible-rows model) (length under-lines)))
           [above below] (editor/hidden-lines ed)
-          pad (fn [n where] (if (pos? n) [(run (string "+" n " line" (if (= n 1) "" "s") " " where) :muted)] []))
-          rows @[]]
+          pad (fn [n where] (if (pos? n) [(run (string "+" n " line" (if (= n 1) "" "s") " " where) :muted)] []))]
       (array/push rows (pad above "above"))
       (for i 0 (max 1 visible-count)
         (def line (get ta-lines i ""))
@@ -535,15 +518,22 @@ exit 1``)
                           (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
       (array/push rows (pad below "below"))
-      (seq [[i segs] :pairs rows]
-        (string side
-                (if (and keys (= i (dec (length rows))))
-                  (let [room (- box (lay/segs-display-width keys))]
-                    (if (>= room (+ 2 (lay/segs-display-width segs)))
-                      (string (row room ;segs) (lay/render-row [] keys surface (- box room)))
-                      (row box ;segs)))
-                  (row box ;segs))
-                right)))
-    @[(if (and status (not under))
-        (row width (run (first ta-lines) hint-tone))
-        (row width (run (first ta-lines))))]))
+      # The box on its surface, the steer rail left of it; the last row
+      # names the keys at its right while they fit.
+      (def last-row (dec (length rows)))
+      (def side (if steering (lay/seg-render (seg :text "▐" :tone :tool) bg) (lay/blank-frame-row 1 bg)))
+      (layout/strings
+        (layout/row {}
+          (layout/row {:width 2 :pad [0 0 0 1]} (layout/block (array/new-filled (length rows) side) :width 1))
+          (panel/panel {:ground surface :width (m/composer-box-width width)}
+            ;(seq [[i segs] :pairs rows]
+               (if (and keys (= i last-row))
+                 (layout/row {}
+                   (bar/node {:left segs :min-width (+ 2 (lay/segs-display-width segs))})
+                   (bar/node {:left keys :width (lay/segs-display-width keys) :priority 0
+                              :pen (lay/pen surface :lines true)}))
+                 (bar/node {:left segs})))))
+        width (length rows) :pen (lay/pen bg)))
+    (layout/strings (panel/panel {:ground surface}
+                      (bar/node {:left [(run (first ta-lines) (when (and status (not under)) hint-tone))]}))
+                    width 1 :pen (lay/pen bg))))

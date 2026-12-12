@@ -110,6 +110,27 @@
   (def content (string/join (map |(seg-render $ fill-bg :shadow shadow) segs) ""))
   (if fill-bg (pad-frame-row content (segs-display-width segs) width fill-bg) content))
 
+(def- pens @{})
+
+(defn pen
+  "The ui/layout pen the TUI's rows paint with over BG: segs by
+  `seg-render` (FORCE lays BG under every tone), blanks and pads as canvas
+  cells.  LINES paints as `render-row` does a transcript line: no pad
+  without a BG, a row nothing paints empty (\"\").  A panel's ground gets
+  the pen forced onto it."
+  [bg &named force lines]
+  (def k [bg force lines (theme/effective-color-profile)])
+  (or (pens k)
+      (let [blanks @{}
+            blank (fn [n] (or (blanks n) (let [b (blank-frame-row n bg)] (put blanks n b) b)))
+            p @{:seg (if force (fn [s] (seg-render s bg :force-bg true)) (fn [s] (seg-render s bg)))
+                :blank blank
+                :pad (if (and lines (nil? bg)) (fn [_] "") blank)
+                :empty (if lines (fn [_] "") blank)
+                :on (fn [ground] (pen ground :force true :lines lines))}]
+        (put pens k p)
+        p)))
+
 (defn fragment-segs
   "Paint segments for the fragment [S E) of LINE: spans styled, hidden marker
   runs skipped, unspanned runs in the line's base style."

@@ -10,6 +10,9 @@
 # the gateway fold of src/client/client-update.lisp (lifecycle, the live
 # bar's activity verdicts, command results).
 #
+# The frame is a ui/layout column (docs/ui.md): its rows the pieces' row
+# strings, the places the pointer needs read off the arranged elements.
+#
 # An open dialog (tui/dialog.janet) docks in the composer's place and owns
 # the keys after the quit and Ctrl+C chords; a sheet (tui/sheet.janet) is
 # painted over the frame by the view.  A long slash answer opens the
@@ -25,6 +28,9 @@
 (import ../term/terminal)
 (import ../util)
 (import ./theme)
+(import ../ui/layout)
+(import ../ui/bar)
+(import ../ui/panel)
 (import ../activity)
 (import ./editor)
 (import ./keys)
@@ -186,31 +192,28 @@
 
 # ------------------------------------------------------------ the band rows
 
-(defn transcript-band-rows
-  "The band: each visible row inset 2 columns, padded to the text width,
-  then a blank column and the scroll rail's cell."
-  [model width text-width bg]
+(defn transcript-band
+  "The band as a layout row: each visible row inset 2 columns, padded to
+  the text width, then a blank column and the scroll rail."
+  [model text-width bg]
   (def w (model :band))
   (def visible (m/band-window-visible w (model :hover-row)))
   (animate/note-band-rows model visible)
-  (def inset (lay/blank-frame-row 2 bg))
-  (def gap (lay/blank-frame-row 1 bg))
-  (def bar? (pos? (m/band-window-max-offset w)))
   (def hot (or (model :rail-hover) (model :scrollbar-drag)))
-  (def thumb-cell (lay/seg-render (seg :text "▐" :tone (if hot :foreground :muted)) bg))
-  (def [thumb-top thumb-height]
-    (theme/scrollbar-thumb (w :height) (w :height) (+ (w :height) (m/band-window-max-offset w)) (m/band-window-offset w)))
-  (def selection (model :selection))
-  (seq [row :range [0 (w :height)]]
-    (def entry (get visible row))
-    (def line (if entry (entry 0) ""))
-    (def thumb (and bar? (<= thumb-top row (+ thumb-top thumb-height -1))))
-    (string inset
-            (if (= "" line) (lay/blank-frame-row text-width bg)
-              # Padding measures the painted text, never its plain twin: a
-              # prompt's fill row is wider than its words.
-              (if bg line (lay/pad-frame-row line (theme/text-display-width (lay/plain-frame-row line)) text-width nil)))
-            gap (if thumb thumb-cell gap))))
+  (layout/row {:id :band :height (w :height) :pad [0 0 0 2]}
+    (layout/leaf
+      @{:width text-width
+        :rows (fn [_ _ _]
+                (seq [row :range [0 (w :height)]]
+                  (def entry (get visible row))
+                  (def line (if entry (entry 0) ""))
+                  (if (= "" line) (lay/blank-frame-row text-width bg)
+                    # Padding measures the painted text, never its plain twin: a
+                    # prompt's fill row is wider than its words.
+                    (if bg line (lay/pad-frame-row line (theme/text-display-width (lay/plain-frame-row line)) text-width nil)))))})
+    (layout/space :width 1)
+    (panel/rail {:visible (w :height) :total (+ (w :height) (m/band-window-max-offset w))
+                 :offset (m/band-window-offset w) :thumb (seg :text "▐" :tone (if hot :foreground :muted))})))
 
 # ---------------------------------------------------------------- the frame
 
@@ -256,51 +259,57 @@
     [(lay/seg :text (string " " (string/ascii-lower (keys/key-chord-label chord)) " ") :tone :key-chip)
      (lay/seg :text (string " " (or (row :verb) (if (row :draft) "accept" "run"))) :tone :muted)]))
 
-(defn cell-rows-frame-row
+(defn cell-rows-bar
   "The frame row the status rows stand on, muted and clipped to WIDTH like
   the footer under it, the key hint of the row the accept-suggestion key
   takes on its right while the composer is empty (dropped first when both
   do not fit); nil while none stands."
-  [model width bg]
+  [model width]
   (def rows (cell-rows-for model))
   (unless (empty? rows)
     (def action (cell-row-action model))
     (def hint (and action (cell-row-hint-segs model action)))
-    (first (paint/bilateral-frame-row [(lay/seg :text (string/join (map |($ :text) rows) " · ") :tone :muted)]
-                                      hint width bg))))
+    (paint/chrome-bar [(lay/seg :text (string/join (map |($ :text) rows) " · ") :tone :muted)]
+                      (and hint [hint]) width)))
 
 (defn compose-frame
-  "The full frame as exactly TERM-HEIGHT rows: blank, header, padding, the
-  band, the gap, the composer (or a docked overlay panel), the dropdown,
-  and on 12+ rows the status gap, the footer and the final blank."
+  "The full frame as exactly TERM-HEIGHT rows, a column (ui/layout): blank,
+  header, padding, the band, the gap, the composer (or a docked overlay
+  panel), the dropdown, and on 12+ rows the status gap, the footer and the
+  final blank.  A short window drops the column's top (the dropdown took
+  its rows), never the composer or the footer."
   [model]
   (def width (max 8 (model :term-width)))
   (def height (max 4 (model :term-height)))
   (def bg (lay/canvas-fill-bg))
   (def text-width (m/transcript-text-width width))
-  (def blank (lay/blank-frame-row width bg))
-  (def [header header-plain] (with-scope model |(paint/header-row model width bg)))
+  (def header (with-scope model |(paint/header-bar model width)))
   (def overlay (m/top-overlay model))
   (def panel (and overlay (overlay :panel) ((overlay :panel) model width bg)))
   (put model :panel-height (if panel (max 0 (- (length panel) 2 (m/composer-visible-rows model))) 0))
   (composer/note-status-rows model)
   (m/sync-viewport-geometry model)
-  (def band (transcript-band-rows model width text-width bg))
-  (def foot (when (m/shell-footer? height)
-              (def [footer _ links] (paint/footer-row model width bg
-                                                      :connection-tone (connection/connection-identity-tone (model :target))))
-              (put model :footer-links links)
-              [(or (cell-rows-frame-row model width bg) blank) footer blank]))
-  (unless foot (put model :footer-links nil))
+  (def band (transcript-band model text-width bg))
+  (def footed (m/shell-footer? height))
+  (def footer (when footed (paint/footer-bar model width :connection-tone (connection/connection-identity-tone (model :target)))))
   (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   (def composer-part (or panel (composer/composer-rows model width height bg)))
-  (def head @[blank header blank])
-  # A short window drops the band's top (below), so the draft's first text
-  # cell moves up by what is cut.
-  (def cut-rows (max 0 (- (+ (length head) (length band) 1 (length composer-part) (length dropdown) (if foot 3 2)) height)))
-  (def origin-row (- (+ 3 (length band) 1 (if (m/shell-footer? height) 1 0)) cut-rows))
-  (def origin-col (+ (m/composer-left-margin height) (m/composer-text-indent height)))
+  (defn blank [] (layout/space :height 1))
+  (def composer-block (layout/block composer-part))
+  (def screen
+    (layout/column {:keep :end}
+      (blank) header (blank) band (blank)
+      composer-block
+      (layout/block dropdown)
+      ;(if footed [(or (cell-rows-bar model width) (blank)) footer (blank)] [(blank) (blank)])))
+  (def rows (layout/strings screen width height :pen (lay/pen bg)))
+  (def composer-y ((composer-block :rect) 1))
+  (put model :footer-links (when footer (bar/spans (footer :bar) :link)))
+  # The footer's row, for its click targets (tui/mouse).
+  (put model :footer-y (when footer ((footer :rect) 1)))
   # The pointer's place in the draft (tui/mouse.janet): none under a panel.
+  (def origin-row (+ composer-y (if footed 1 0)))
+  (def origin-col (+ (m/composer-left-margin height) (m/composer-text-indent height)))
   (put model :composer-origin (unless panel [origin-row origin-col]))
   (put model :parked-cursor
        (cond
@@ -312,16 +321,7 @@
            (when (< y (m/composer-visible-rows model))
              (let [r (+ origin-row y) c (+ origin-col x)]
                (when (< r height) [(min c (dec width)) r]))))))
-  (def rows @[;head ;band blank ;composer-part ;dropdown ;(or foot [blank blank])])
-  # Exactly HEIGHT rows: a short window drops the band's top (the dropdown
-  # took its rows), never the composer or the footer.
-  (def cut (max 0 (- (length rows) height)))
-  (put model :panel-top (when panel (- (+ 3 (length band) 1) cut)))
-  # The footer's row, for its click targets (tui/mouse).
-  (put model :footer-y (when foot (- (length rows) 2 cut)))
-  (def rows (cond (> (length rows) height) (array/slice rows (- (length rows) height))
-                  (< (length rows) height) [;rows ;(array/new-filled (- height (length rows)) blank)]
-                  rows))
+  (put model :panel-top (when panel composer-y))
   (sheet/settle-sheet model width height)
   (def rows (if (and overlay (overlay :frame)) ((overlay :frame) model rows width height) rows))
   (put model :frame-rows rows)
