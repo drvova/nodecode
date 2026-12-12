@@ -23,7 +23,7 @@ behaves differently or is not ported.
 | `engine/exec.lisp`, `engine/shell.lisp` | `exec.janet` | The `eval` tool, `sh`, `edit`, `write-file`, `look`, background evals |
 | `gateway/gateway.lisp` (the background-exec seam), `session/lifecycle.lisp` `record-background-shell-exit` | `execs.janet` | An eval's live `session_background_process_updated` frames, the subscribe snapshot, the backgrounding handoff and the durable exit fact |
 | `engine/provider.lisp` (the auxiliary target, the deciders, effort routing) | `side.janet` | The auxiliary model (`general.auxiliary_model`), side calls (`side_call.usage`), the decider seat (`general.decider_model`), its `/v1/systemone` ask, and effort auto (the decider picks each turn's rung over the one ladder this port has; a failure falls back to the default and stands as the `effort-auto` notice) |
-| `engine/image/` (`image-fit.lisp`, `gif.lisp`, `webp.lisp`), the PNG and JPEG codecs upstream takes from chipz, salza2 and cl-jpeg | `image/fit.janet`, `image/zlib.janet`, `image/jpeg.janet`, `image/gif.janet`, `image/webp.janet`, `image/media.janet` | `look` fits an image to provider limits as upstream does. Inflate and deflate are Janet (deflate writes fixed Huffman, as salza2 does). JPEG is also decoded in Janet (baseline and progressive, libjpeg-exact), where upstream sends JPEGs it must shrink through a transcoder |
+| `engine/image/` (`image-fit.lisp`, `gif.lisp`, `webp.lisp`), the PNG and JPEG codecs upstream takes from chipz, salza2 and cl-jpeg | `image/fit.janet`, `image/zlib.janet`, `image/jpeg.janet`, `image/gif.janet`, `image/webp.janet`, `image/media.janet` | `look` fits an image to provider limits as upstream does. Inflate and deflate are Janet (deflate writes fixed Huffman, as salza2 does; the build deflates its packs with dynamic Huffman codes, `zlib/deflate-packed`). JPEG is also decoded in Janet (baseline and progressive, libjpeg-exact), where upstream sends JPEGs it must shrink through a transcoder |
 | `term/image.lisp`, `term/raster.lisp`, the probe and choice in `tui/view.lisp`, `tui/frame.lisp` | `image/term.janet` | Kitty graphics, sixel, half blocks, sextants and octants; the line-mode shell draws a `look`'s image at the cursor |
 | `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
 | `organism/cells.lisp`, `cell-dsl.lisp`, `made-cells.lisp` | `cells.janet`, `semver.janet` | Manifests, dependencies, versions, hot load and unload; `:expose` binds a cell's functions in the eval environment, `:help` adds a `(help :TOPIC)` topic |
@@ -39,7 +39,7 @@ behaves differently or is not ported.
 | `session/checkpoint.lisp`, the turn tree of `session/lifecycle.lisp`, the gateway's navigation | `checkpoint.janet` | Turn tree, movable head, undo/redo/rewind, captures, the `/checkpoints` routes |
 | `organism/heap-image.lisp`, `image-save.lisp`, `images.lisp` | `freeze.janet`, `images.janet` | Snapshots: the organism's state frozen with `marshal` against a dictionary of the shipped program; see "Snapshots and warm images" |
 | `organism/launch.lisp` | `launch.janet` | `trial`, and the warm launch cache (`warm`, `warm-dump`) |
-| (none) | `lazy.janet` | Code the built image carries packed and unpacks on first use: the full-screen TUI; see "Launch cost" under Benchmarks |
+| (none) | `lazy.janet`, `slot.janet` | Code the built image carries packed and unpacks on first use: the full-screen TUI, and the slots -- the modules eager ones reach only when called (the import walk behind `import/entry.janet`, the JPEG, GIF and WebP decoders, the ACP agent), deflated; see "Launch cost" under Benchmarks |
 | `session/snapshot.lisp` | `snapshot.janet` | Shadow-git workspace store: capture, anchor, hash-guarded restore, diff documents |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
 | `gateway/sandbox.lisp` | `home-sandbox.janet` | The sandboxed home's mark (`<home>/sandbox/jailed.json`), the unjailed launches it refuses, `sandbox review` and `sandbox release` |
@@ -1428,27 +1428,29 @@ Upstream re-executes its organism from a warm heap image cached under
 with that image present (its normal state) and cold (the cache removed
 before the run).
 
-The Janet column is three rounds of the port as built now (2026-12-11, with
-the full-screen TUI, snapshots, the shipped cells and the rest); the upstream
+The Janet column is three rounds of the port as built now (2026-12-12, with
+the full-screen TUI, snapshots, the shipped cells, the request bodies log,
+background evals as execs and the rest; see "The regression after dc33833"
+below); the upstream
 columns are the earlier pass, three rounds of each configuration alternating.
 All rounds `--runs 20`. Each cell is the median of the three rounds, with the
 range in brackets.
 
 | Metric | Janet port | SBCL upstream, warm image | SBCL upstream, cold |
 |---|---|---|---|
-| Executable size (bytes) | 12,067,768 (12,067,768–12,067,768) | 96,613,672 (96,613,672–96,613,672) | 96,613,672 (96,613,672–96,613,672) |
-| `--version` cold start, median of 10 (ms) | 21.1 (20.7–22.2) | 24.0 (20.6–24.7) | 23.2 (21.5–23.7) |
-| Cold start to first rpc frame, organism boot included (ms) | 323 (322–323) | 405 (343–434) | 404 (337–421) |
-| Idle organism RSS (KiB) | 20,228 (20,000–20,528) | 60,252 (59,264–61,060) | 60,904 (59,460–61,144) |
-| Text turn, median of 20 (ms) | 21.5 (21.0–22.8) | 37.6 (32.8–40.0) | 36.3 (35.0–37.8) |
-| Text turn, p95 (ms) | 33.3 (32.9–33.4) | 56.5 (54.2–78.9) | 61.0 (45.8–61.7) |
-| Prompt to first streamed delta, median (ms) | 10.6 (8.1–11.4) | 23.7 (20.4–27.2) | 22.5 (20.1–22.6) |
-| Turn with one eval round trip, median (ms) | 38.1 (38.0–42.0) | 81.3 (71.9–97.0) | 74.9 (73.8–90.0) |
-| Concurrent throughput, 8 clients x 5 turns (turns/s) | 25.9 (25.8–26.0) | 18.5 (17.9–19.4) | 17.9 (16.4–18.7) |
-| Concurrent wall time (ms) | 1,542 (1,539–1,549) | 2,165 (2,064–2,240) | 2,229 (2,140–2,439) |
-| Peak organism RSS (KiB) | 41,420 (41,420–41,948) | 137,464 (137,148–142,552) | 137,364 (135,240–137,924) |
-| Full GC inside the organism (µs) | 5,536 (5,495–5,725) | 24,000 (20,000–24,000) | 24,000 (20,000–36,001) |
-| RSS after full GC (KiB) | 37,448 (36,948–37,856) | 83,492 (81,156–86,116) | 84,188 (83,800–84,316) |
+| Executable size (bytes) | 12,777,208 (12,777,208–12,777,208) | 96,613,672 (96,613,672–96,613,672) | 96,613,672 (96,613,672–96,613,672) |
+| `--version` cold start, median of 10 (ms) | 20.0 (19.6–21.6) | 24.0 (20.6–24.7) | 23.2 (21.5–23.7) |
+| Cold start to first rpc frame, organism boot included (ms) | 322 (321–322) | 405 (343–434) | 404 (337–421) |
+| Idle organism RSS (KiB) | 20,336 (20,180–20,420) | 60,252 (59,264–61,060) | 60,904 (59,460–61,144) |
+| Text turn, median of 20 (ms) | 22.1 (21.9–23.6) | 37.6 (32.8–40.0) | 36.3 (35.0–37.8) |
+| Text turn, p95 (ms) | 33.2 (32.3–39.7) | 56.5 (54.2–78.9) | 61.0 (45.8–61.7) |
+| Prompt to first streamed delta, median (ms) | 11.9 (9.4–12.4) | 23.7 (20.4–27.2) | 22.5 (20.1–22.6) |
+| Turn with one eval round trip, median (ms) | 40.0 (38.1–44.8) | 81.3 (71.9–97.0) | 74.9 (73.8–90.0) |
+| Concurrent throughput, 8 clients x 5 turns (turns/s) | 25.6 (25.3–25.7) | 18.5 (17.9–19.4) | 17.9 (16.4–18.7) |
+| Concurrent wall time (ms) | 1,566 (1,559–1,579) | 2,165 (2,064–2,240) | 2,229 (2,140–2,439) |
+| Peak organism RSS (KiB) | 41,388 (41,084–41,408) | 137,464 (137,148–142,552) | 137,364 (135,240–137,924) |
+| Full GC inside the organism (µs) | 11,509 (10,842–15,350) | 24,000 (20,000–24,000) | 24,000 (20,000–36,001) |
+| RSS after full GC (KiB) | 37,268 (36,888–37,328) | 83,492 (81,156–86,116) | 84,188 (83,800–84,316) |
 
 Notes on these results:
 - Upstream was checked again on 2026-12-11, one round with its warm image
@@ -1576,16 +1578,19 @@ idle RSS 25 → 20 MB, peak 145 → 41 MB, RSS after GC 142 → 37 MB, full GC
 
 What remains, and why:
 - **Startup is unmarshalling the eager code.**
-  - The image is 3.4 MB, against 0.35 MB at 70d0e74. About 1.7 MB of it is
-    code the organism runs: the gateway and its HTTP API, cells, turns,
-    checkpoints, snapshots, usage, import, the image decoders. Executing
+  - The image is 4.1 MB, against 0.35 MB at 70d0e74. About 1.75 MB of it
+    is code the organism runs: the gateway and its HTTP API, cells, turns,
+    checkpoints, snapshots, usage, observability. Executing
     `--version` is 80 M instructions (was 113 M): 72% unmarshalling, 17%
     freeing the heap at exit (Janet's `os/exit` always runs
     `janet_deinit`), 8% the one collection that follows.
-  - The packs (the TUI, 0.6 MB; the cells, 1.06 MB) are strings, cheap to
-    copy.
+  - The packs (the TUI, 0.82 MB; the cells, 1.34 MB; the slots, 0.21 MB)
+    are strings, cheap to copy.  The executable's 0.7 MB over dc33833's is
+    upstream's later content: the TUI's pack grew 0.21 MB, the cells' 0.27
+    MB (the channel kit's fonts, the Discord cell).
 - **Idle RSS is the image twice.** Its bytes are mapped from the executable
-  and touched as they are read; the heap holds what they unmarshal to.
+  and touched as they are read; the heap holds what they unmarshal to (but
+  the TUI's pack, which the organism lets go of).
 - **The rest of the peak is per-session state.** The peak's distance from
   idle (21 MB against 8 MB at 70d0e74) comes from sessions holding more
   state than they did: the turn tree, the capture index, the cache warmer
@@ -1595,6 +1600,90 @@ What remains, and why:
   by 0 KiB (`test/test-footprint.janet` allows 8 MiB).
 - **The turn's extra milliseconds are the workspace capture** (see the
   notes above).
+
+### The regression after dc33833, and its fixes
+
+Between the build the table above was first measured on (dc33833) and
+e2d9217, as upstream's observability, the context editor, background evals
+as execs, the channels and more TUI landed, the port had grown slower and
+larger again: `--version` 21.1 → 28–32 ms, idle RSS 20.2 → 24.1 MB, eval
+turn 38 → 51–58 ms, 25.9 → 19.8–21.5 turns/s, full GC 5.5 → 8.9–14.4 ms,
+RSS after GC 37.4 → 44 MB, the executable 12,067,768 → 13,399,800 bytes.
+Bisected, measured, and fixed without leaving out a feature:
+
+1. **The request bodies log rebuilt bodies on every round.** Each round's
+   body is kept as a delta against its session's last (`observe.janet`,
+   upstream's `store/bodies.lisp`). That last body was rebuilt along its
+   chain from the file, a read per link, whenever another session had kept
+   one in between -- every round of the bench's eight concurrent clients:
+   a run made 5,300 more `openat`, 4,700 more `lseek` and 9,000 more
+   `read` calls than at dc33833 (7bfc968 is where the turns-per-second
+   dropped). Each round also walked its whole body byte by byte, in the
+   interpreter, for the JSON path its prefix diverged in (32 ms a round
+   for a megabyte), and encoded the delta with a per-byte rolling hash.
+   - The fix: the log indexes each session's newest row and holds the
+     bodies it kept or rebuilt lately (16, at most 16 MB), so a session's
+     next body is kept against the one in memory; a rebuild that does run
+     walks back only to a held body, through one file handle.  The
+     diagnosis goes on from where the session's last scan stopped.  The
+     delta is keyed by each window's first six bytes as one number, rolled
+     a byte at a time, and runs are compared a slice at a time: a
+     megabyte's delta takes about 10 ms where it took 37, and allocates
+     0.9 MB where it allocated 2.9 (a `string` that copied every body
+     before encoding it is gone).  The body is kept off the round's path,
+     after its `turn.provider_request` fact, as upstream keeps it after
+     the fact; what the log records is unchanged.
+   - In-process (`test/test-footprint.janet`): sixteen sessions side by
+     side, eight rounds each, a keep allocated 33 bodies' worth at
+     e2d9217 and 0.15 now; twenty rounds of a megabyte-long conversation
+     took 0.68 s of diagnosis and take 0.1 s.
+2. **The image had grown by 1.3 MB, 0.55 MB of it eager.** e2d9217's image
+   was 4,737,000 bytes, 2,306,000 of them unmarshalled by every launch
+   (1,751,000 at dc33833), 4,907 tables (3,823).
+   - The cells' kit held whole module environments: every private
+     binding and every imported one, 3,279 binding tables a cell can never
+     reach.  The seal now slims the kit to each module's public bindings
+     (`cells/slim-kit!`), and the dictionary names those views.
+   - The import walk (`import/api`, `import/plan` and what they reach),
+     the JPEG, GIF and WebP decoders and the ACP agent were eager, though
+     only a call reaches them.  They are slots now (`slot.janet`): declared
+     where they are called, packed into the image at build like the TUI
+     (`lazy/pack-slots!`), deflated, and unpacked by the first call
+     (`import/entry.janet` is the import walk's one door).
+   - The shipped cells' files grew by 0.5 MB of packs (the channel kit's
+     fonts, the Discord cell).  They are deflated with dynamic Huffman codes
+     now (`zlib/deflate-packed`): 1.61 → 1.34 MB.  The TUI's pack grew
+     0.61 → 0.82 MB with the TUI itself; it stays undeflated (inflating it
+     would cost a shell's first frame 0.12 s).
+   - Now: image 4,114,000 bytes, 1,746,000 eager, 1,730 tables.
+     `test/test-footprint.janet` holds the image under 4.3 MB, its eager
+     part under 1.9 MB and 2,300 tables, every slot packed and deflated,
+     the cells deflated under half their size and the kit free of private
+     bindings.
+3. **The organism carried the TUI's pack.** A process that never opens the
+   TUI (`serve`, `rpc`, `mcp`, `acp`, `worker`) lets go of it
+   (`lazy/release!`), and the organism collects once it is up: idle
+   anonymous memory 10.5 → 9.6 MB.
+4. **Background evals sorted every eval five times a second.**
+   `execs/collect-updates` sorted all of an organism's evals on each tick
+   to find the few owed a frame; it collects those first.
+
+Allocation per turn (the collector held off, the organism's growth):
+dc33833 2,142 KiB a text turn and 4,219 an eval turn, e2d9217 2,337 and
+4,867, now 2,313 and 4,717 -- the rest is what upstream's features record
+(the activity journal, the execs, the bodies log).
+
+Bench, three rounds after these fixes (the table above): `--version` 20.0 ms,
+idle RSS 20.3 MB, text turn 22.1 ms (p95 33.2), eval turn 40.0 ms,
+25.6 turns/s, peak 41.4 MB, RSS after GC 37.3 MB.  dc33833, rebuilt and run
+alternately on the same machine the same day: `--version` 20.4 ms, idle RSS
+19.3–19.6 MB, text turn 18.0–21.8 ms, eval turn 34.1–38.1 ms,
+26.8–27.2 turns/s, peak 40.4–41.0 MB, RSS after GC 36.4–36.8 MB, full GC
+7.1–9.6 ms.  The full GC is the one number still well above the first
+table's: it is mostly the sweep of whatever garbage the last collection
+left, so it swings with where the run stops (10.8–15.3 ms here); a
+collection right after another, the live heap alone, takes 2.7 ms against
+dc33833's 2.4.
 
 
 ## Profiles and backups
