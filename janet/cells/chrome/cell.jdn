@@ -1,0 +1,6 @@
+{:name "chrome"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Drives the operator's real, signed-in Chrome through a companion extension: (chrome/snapshot), (chrome/click ...), /chrome."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

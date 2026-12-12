@@ -1,0 +1,6 @@
+{:name "template"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "The template a new cell is copied from: one section, one tool-point hook, /template, one notice at start."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

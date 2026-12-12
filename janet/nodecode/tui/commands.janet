@@ -1,0 +1,912 @@
+# commands.janet -- what a slash command does in the full-screen TUI: the
+# catalog's dispatch, the bare dialogs each command answers typed alone
+# (help, sessions, rename, export, tree, history, changes, themes, details,
+# think, evict, status, usage, account, privacy, snapshots, gateway; /fork,
+# /context, /btw, /doctor, /backup, /profile, /web, /import, /gc and /execs are
+# tui/home-commands.janet's), the cell commands the gateway serves, and the
+# `?`, Ctrl+R and Ctrl+S chords.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/commands/ (dispatch.lisp's execute-slash-command and the
+# per-command ops, bare.lisp's typed-alone dialogs, headless.lisp's /export)
+# and history.lisp's help and prompt-history dialogs.  The `!' local command
+# (local-command.lisp) is tui/local-command.janet's; a cell command's answer
+# -- its effects and the dialog it carries -- tui/cell-control.janet's
+# (cell-control.lisp, open-effect.lisp); /tree, the checkpoints picker,
+# tui/tree.janet's (tree.lisp).
+# Every dialog stands on tui/dialog.janet; what waits on the organism runs
+# off the loop (dialog/off-loop) through the gateway lane: a command, or
+# the control surface (the admin "api" op, /api/gateway/...).  A command
+# with no dialog here -- /add, /remove, /rollback, /resume, /answer and the
+# rest of the line shell's -- runs through the line shell's handlers
+# (m/slash-fallback), its words shown in the composer status or, when tall,
+# in the Answer picker.
+#
+# Narrowed, said here: /sessions folds forks under their sessions, as
+# upstream does, but has no tab of this folder against all; /status composes
+# what the Janet organism reports (version, cells, tasks, the target,
+# today's usage) without upstream's attention ranking.
+
+(import ../util)
+(import ../json)
+(import ../client)
+(import ../images)
+(import ../term/message :as msg)
+(import ./theme)
+(import ./themes)
+(import ./keys)
+(import ./model :as m)
+(import ./editor)
+(import ./history)
+(import ./composer)
+(import ./connection)
+(import ./dialog)
+(import ./slash)
+(import ./frame)
+(import ./format)
+(import ./gateway :as gw)
+(import ./transcript/layout :as lay)
+(import ./transcript/markdown :as md)
+(import ./mouse)
+(import ./models)
+(import ./setup)
+(import ./channel-setup)
+(import ./account-login)
+(import ./account-meter)
+(import ./usage-dialog)
+(import ./cells-sheet)
+(import ./cell-panels)
+(import ./settings-sheet)
+(import ./home-commands :as home)
+(import ./gc-report)
+(import ./paint)
+(import ./cell-control)
+(import ./tree)
+
+(def seg lay/seg)
+(def row dialog/picker-row)
+
+# ------------------------------------------------------------- the organism
+
+(defn lane-call
+  "Send CMD down MODEL's gateway lane off the loop; THEN gets (model result)."
+  [model cmd then &opt seconds]
+  (def lane (model :client))
+  (dialog/off-loop model
+                   (fn [] (if lane (gw/await-command lane cmd seconds)
+                            @{"status" "rejected" "message" "not connected"}))
+                   then))
+
+(defn api-value
+  "The decoded answer of an admin api RESULT, or raises its refusal."
+  [r]
+  (cond (dialog/off-loop-failure r) (error (dialog/off-loop-failure r))
+        (= "accepted" (r "status")) (json/decode (get-in r ["response" "value"] "null"))
+        (error (string (r "message")))))
+
+(defn api-call
+  "METHOD PATH BODY on the organism's control surface off the loop; THEN
+  gets (model value) with VALUE the decoded answer, or a table carrying
+  :error on a refusal.  :seconds is how long to wait (30); :detached runs
+  it on its own fiber organism-side, the lane's other commands not held
+  behind it."
+  [model method path body then &named seconds detached]
+  (lane-call model {"type" "admin" "op" "api" "args" [method path body] "detached" detached}
+             (fn [model r]
+               (def [ok v] (try [true (api-value r)] ([e] [false e])))
+               (then model (if ok (if (and (dictionary? v) (v "error"))
+                                    @{:error (or (get-in v ["error" "message"]) (string/format "%j" (v "error")))}
+                                    v)
+                             @{:error (string v)})))
+             seconds))
+
+(defn admin-call
+  "The admin OP with ARGS off the loop; THEN gets (model text error-p)."
+  [model op args then]
+  (lane-call model {"type" "admin" "op" op "args" args}
+             (fn [model r]
+               (if-let [f (dialog/off-loop-failure r)] (then model f true)
+                 (then model (string (or (get-in r ["response" "value"]) (r "message") "")) (= "rejected" (r "status")))))
+             300))
+
+(defn session-id [model] (or (get-in model [:client :session-id]) (model :session-id)))
+
+(defn show
+  "A command's answer TEXT: the composer status, the Answer picker titled
+  TITLE when it is too tall there."
+  [model text &named error-p title]
+  (def t (string/trimr (string (or text ""))))
+  (unless (empty? t) (composer/show-status model t :error-p error-p :title title))
+  nil)
+
+# -------------------------------------------------------------- /help, `?`
+
+(defn help-dialog-rows
+  "Every slash command (the gateway's cell commands too), then every keybind
+  action with its resolved chords."
+  [model]
+  [;(seq [e :in [;slash/slash-catalog ;slash/gateway-commands]]
+      (row :label (slash/command-label e)
+           :detail (if (pos? (length (e :help-detail))) (e :help-detail) (e :description))))
+   ;(seq [[action words] :in keys/keybind-actions]
+      (row :label (or (keys/keybind-chords-label (model :keymap) action) "unbound") :detail words))])
+
+(defn open-help-dialog "The keyboard help dialog: `?` and /help." [model]
+  (def rows (help-dialog-rows model))
+  (dialog/open-picker-dialog model (string "Shortcuts (" (length rows) ")") rows nil
+                             :searchable true :search-placeholder "Type to search shortcuts…"
+                             :empty-label "No shortcuts found." :footer-hints :help)
+  nil)
+
+# ------------------------------------------------------- /history, Ctrl+R
+
+(defn open-prompt-history-dialog "Every prompt this shell submitted, newest first: Enter puts one in the composer." [model]
+  (history/ensure-composer-history model)
+  (def prompts (model :prompt-history))
+  (dialog/open-picker-dialog
+    model (string "History (" (length prompts) ")")
+    (seq [p :in prompts] (row :label (string/replace-all "\n" " ⏎ " p) :value p))
+    (fn [model text]
+      (history/replace-composer-text model text)
+      (history/reset-history-navigation model)
+      nil)
+    :kind :prompt-history :searchable true :search-placeholder "Type to search prompts…"
+    :empty-label "No prompts submitted yet" :no-match-label "No prompts match this filter"
+    :hint "enter to composer  esc/ctrl+r close  ↑↓ navigate  type search")
+  nil)
+
+# ---------------------------------------------------- /sessions, Ctrl+S
+
+(defn switch-to
+  "Switch MODEL to SESSION-ID."
+  [model sid]
+  (def [_ cmd] (frame/switch-session model sid))
+  (when cmd (ev/go (fn [] (cmd))))
+  nil)
+
+(defn- session-age [at]
+  (def ms (and (string? at) (try (format/iso-8601-ms at) ([_] nil))))
+  (if ms
+    (let [s (max 0 (math/floor (- (os/time) (/ ms 1000))))]
+      (cond (< s 60) "now" (< s 3600) (string (div s 60) "m") (< s 86400) (string (div s 3600) "h")
+            (string (div s 86400) "d")))
+    ""))
+
+(defn rename-session
+  "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
+  POST it; AFTER runs once named."
+  [model sid current &opt after]
+  (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (or current "")
+                               :input-context "One line, at most 64 characters; empty gives back the name the first prompt makes"
+                               :hint "enter save  esc cancel"))
+  (put d :on-input
+       (fn [model text]
+         (dialog/set-dialog model nil)
+         (when text
+           (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" text}
+                     (fn [model v]
+                       (if (v :error) (show model (v :error) :error-p true)
+                         (do (when (= sid (session-id model)) (put model :session-title (v "title")))
+                           (show model (string "Named: " (v "title")))
+                           (when after (after model)))))))))
+  (dialog/set-dialog model d)
+  nil)
+
+(defn- local-day [ms]
+  (def d (os/date (math/floor (/ ms 1000)) true))
+  [(d :year) (d :month) (d :month-day)])
+
+(def- month-names ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
+(def- day-names ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"])
+
+(defn session-day-heading
+  "The heading over a day's sessions: Today, Yesterday, else Mon 13 Oct."
+  [ms now-ms]
+  (def day (local-day ms))
+  (cond (deep= day (local-day now-ms)) "Today"
+        (deep= day (local-day (- now-ms 86400000))) "Yesterday"
+        (let [d (os/date (math/floor (/ ms 1000)) true)]
+          (string (day-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month))))))
+
+(defn session-tree-rows
+  "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
+  (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
+  session's forks drawn only while its id is in OPEN, under a heading for
+  each day the top-level sessions moved on; HERE badged current."
+  [entries open here &opt now-ms]
+  (def now-ms (or now-ms (* 1000 (os/time))))
+  (def kids @{})
+  (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
+  (def out @[])
+  (var hide-below nil)
+  (var day nil)
+  (each e entries
+    (def depth (or (e "depth") 0))
+    (when (and hide-below (<= depth hide-below)) (set hide-below nil))
+    (unless hide-below
+      (def id (e "id"))
+      (def n (kids id))
+      (when (zero? depth)
+        (when-let [ms (try (format/iso-8601-ms (e "updated_at")) ([_] nil))]
+          (def heading (session-day-heading ms now-ms))
+          (unless (= heading day)
+            (set day heading)
+            (array/push out (row :label heading :heading true)))))
+      (def title (let [t (e "title")] (if (and (string? t) (pos? (length t))) t
+                                        (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p "(untitled)")))))
+      (array/push out (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
+                           :value id :title (e "title") :depth depth :forks n
+                           :detail (string (dialog/home-abbreviated (or (e "working_directory") "")) "  "
+                                           (session-age (e "updated_at"))
+                                           (if n (string "  " n (if (= n 1) " fork" " forks")) ""))
+                           :badge (when (= here id) ["current" :success])))
+      (when (and n (not (open id))) (set hide-below depth))))
+  out)
+
+(defn session-folder
+  "The folder the tree of session ID (in ENTRIES, by id in BY-ID) began in:
+  the working directory of the top-level session it hangs from, without a
+  trailing separator, or \"\" (upstream's sessions-fold-directory).  A fork
+  belongs to the folder its tree began in, so a tree is listed whole."
+  [by-id id]
+  (def seen @{})
+  (var at id)
+  (while (let [p (get-in by-id [at "parent_id"])]
+           (and (string? p) (by-id p) (not (seen p))))
+    (put seen at true)
+    (set at (get-in by-id [at "parent_id"])))
+  (string/trimr (or (get-in by-id [at "working_directory"]) "") "/\\"))
+
+(defn sessions-folder-tabs
+  "The /sessions tab strip over ENTRIES (nil while the read is out, and no
+  count then): the sessions opened in HERE, this shell's folder, then every
+  session.  A day's heading stands while a row under it is HERE's."
+  [entries by-id here]
+  [@{:label "This folder" :value here
+     :count (when entries (length (filter |(= here (session-folder by-id ($ "id"))) entries)))
+     :match (fn [row folder] (if (row :heading) (truthy? (index-of folder (or (row :folders) [])))
+                               (= folder (row :key))))}
+   @{:label "All" :value nil :count (when entries (length entries))}])
+
+(defn sessions-fold-rows
+  "session-tree-rows over ENTRIES (BY-ID their table by id), each session
+  row's :key the folder its tree began in, the bucket the folder tab
+  selects, and each day heading's :folders those of the rows under it."
+  [entries by-id open here &opt now-ms]
+  (def rows (session-tree-rows entries open here now-ms))
+  (var heading nil)
+  (each r rows
+    (if (r :heading)
+      (do (set heading r) (put r :folders @[]))
+      (let [folder (session-folder by-id (r :value))]
+        (put r :key folder)
+        (when (and heading (not (index-of folder (heading :folders))))
+          (array/push (heading :folders) folder)))))
+  rows)
+
+(defn open-sessions-dialog
+  "Every session in its fork tree, newest first, under the tabs This folder
+  (the sessions begun in this shell's folder) and All: Enter switches to
+  one, Right opens a session's forks and Left folds them (an arrow with
+  nothing to fold walks the tabs), Tab moves between the tabs, F2 renames."
+  [model]
+  (def open @{})
+  (var entries @[])
+  (var by-id @{})
+  (def here (string/trimr (os/cwd) "/\\"))
+  (def d (dialog/open-picker-dialog model "Sessions" @[]
+                                    (fn [model sid]
+                                      (switch-to model sid)
+                                      # The folder it works in, for the paths its calls name.
+                                      (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
+                                      nil)
+                                    :kind :sessions :searchable true :search-placeholder "Type to search sessions…"
+                                    :empty-label "Reading sessions…"
+                                    :footer-hints [["enter" "open"] ["→" "forks"] ["tab" "folder/all"] ["f2" "rename"] ["esc" "close"]]))
+  # The picker opens on this folder's sessions, and Tab reaches every one.
+  (dialog/register-picker-tabs d (sessions-folder-tabs nil by-id here))
+  (defn lay-out [model keep]
+    (put d :rows (sessions-fold-rows entries by-id open (session-id model)))
+    (dialog/forget-visible-memo d)
+    (if keep (dialog/picker-reseat-selection d keep) (dialog/picker-seat-top d))
+    true)
+  (put d :on-rename (fn [model dialog]
+                      (when-let [r (dialog/picker-highlighted-row dialog)]
+                        (rename-session model (r :value) (r :title) open-sessions-dialog))))
+  # A fold gesture with nothing to fold declines: the arrow walks the tabs.
+  (put d :on-arrow (fn [model dialog code]
+                     (when-let [r (dialog/picker-highlighted-row dialog)]
+                       (def id (r :value))
+                       (cond
+                         (and (= code :right) (r :forks) (not (open id))) (do (put open id true) (lay-out model id))
+                         (and (= code :left) (open id)) (do (put open id nil) (lay-out model id))
+                         (and (= code :left) (pos? (or (r :depth) 0)))
+                         # Left on a fork folds the session it came off.
+                         (let [parent (get (find |(= id ($ "id")) entries) "parent_id")]
+                           (when (string? parent) (put open parent nil) (lay-out model parent)))))))
+  (api-call model "GET" "/api/gateway/sessions?limit=300" nil
+            (fn [model v]
+              (when (= d (dialog/current model))
+                (if (and (dictionary? v) (v :error))
+                  (put d :empty-label (v :error))
+                  (do (set entries (if (indexed? v) v @[]))
+                    (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
+                    # The counts arrive with the rows, on the tab the
+                    # operator may already have moved to.
+                    (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (d :tab))
+                    (put d :empty-label "No sessions yet")
+                    (lay-out model nil))))))
+  nil)
+
+# ---------------------------------------------------------------- /tree
+
+(defn- navigate [model cmd]
+  (lane-call model cmd (fn [model r]
+                         (show model (or (r "message") (r "status")) :error-p (= "rejected" (r "status"))))))
+
+# --------------------------------------------------------------- /changes
+
+(defn- counts-text [e] (string "+" (e :added) " -" (e :removed)))
+
+(defn- counts-segs
+  "E's lines added and removed as the transcript's changed-file rows paint
+  them: the added in the success tone, the removed in the danger tone."
+  [e]
+  @[(seg :text (string "+" (e :added)) :tone :success) (seg :text " " :tone :muted)
+    (seg :text (string "-" (e :removed)) :tone :danger)])
+
+(var changed-file-opener
+  "(fn [uri] -> cmd) opening a changed file: tui/mouse's, the one a clicked
+  link opens with."
+  mouse/open-target)
+
+(defn session-directory "The folder MODEL's session works in." [model]
+  (or (model :session-cwd) (os/cwd)))
+
+(defn open-changed-file
+  "Open PATH, a ledger path, resolved against the session's folder, with
+  the desktop's opener; the notice."
+  [model path]
+  (def abs (if (md/absolute-path? path) path (util/path-join (session-directory model) path)))
+  (when-let [uri (md/file-uri abs) cmd (changed-file-opener uri)] (cmd))
+  (string "Opened " path))
+
+(defn- live-ledger
+  "Lay D's rows out with LAY-OUT, (fn [entries ledger]), now and again on
+  each tick the transcript moved the changes ledger while D is open."
+  [model d lay-out]
+  (var seen nil)
+  (defn again [model]
+    (def state (model :state))
+    (def entries (lay/changes-ledger state))
+    (def ledger (state :changes-ledger))
+    (unless (and seen (= ledger (seen 0)) (= (ledger :stamp) (seen 1)))
+      (set seen [ledger (ledger :stamp)])
+      (lay-out entries ledger)
+      (dialog/forget-visible-memo d)
+      true))
+  (put d :on-tick (fn [model _] (when (model :transcript-dirty) (again model))))
+  (again model)
+  d)
+
+(defn open-file-changes-dialog
+  "The calls that changed the file at PATH, newest first: each one's lines
+  added and removed, its turn and its command, live while open; Enter
+  opens the file, Esc goes BACK."
+  [model path back]
+  (def d (dialog/open-picker-dialog
+           model path @[] (fn [model path] (open-changed-file model path))
+           :kind :file-changes :empty-label "No call changed it." :on-cancel back
+           :footer-hints [["enter" "open"] ["esc" "back"]]))
+  (live-ledger
+    model d
+    (fn [entries _]
+      (def e (or (find |(= path ($ :path)) entries) {:calls [] :added 0 :removed 0}))
+      (def keep (when-let [r (dialog/picker-highlighted-row d)] (r :call)))
+      (put d :rows (seq [c :in (e :calls) :let [r (c :row) command (lay/tool-command-string (r :tool-args))]]
+                     (row :label (counts-text c) :label-segs (counts-segs c) :value path :call r
+                          :detail (string/join [;(if (c :turn) [(string "turn " (c :turn))] [])
+                                                (or (format/text? (r :tool-name)) "call")
+                                                ;(if command [(format/one-line (first (string/split "\n" (string/trim command))))] [])]
+                                               " · "))))
+      (put d :subtitle (string (length (e :calls)) " call" (if (= 1 (length (e :calls))) "" "s") " · " (counts-text e)))
+      (put d :selection (or (find-index |(= keep ($ :call)) (d :rows))
+                            (max 0 (min (d :selection) (dec (length (d :rows)))))))))
+  nil)
+
+(defn open-changes-dialog
+  "/changes: every file the session's calls changed (the changes ledger),
+  newest first, its lines added and removed summed and the turns that
+  touched it, then how many files the bounded diffs did not list; live
+  while open.  Enter opens the file, Right lists the calls that changed it;
+  SEARCH and PATH, the highlighted file, are where it opens."
+  [model &named search path]
+  (var d nil)
+  (set d (dialog/open-picker-dialog
+           model "Changes" @[] (fn [model path] (when path (open-changed-file model path)))
+           :kind :changes :searchable true :search (or search "") :search-placeholder "Type to search files…"
+           :empty-label "No call has changed a file yet." :no-match-label "No changed file matches"
+           :footer-hints [["enter" "open"] ["→" "calls"] ["esc" "close"]]
+           :on-detail (fn [model path]
+                        (def search (d :search))
+                        (when path
+                          (open-file-changes-dialog model path |(open-changes-dialog $ :search search :path path)))
+                        nil)))
+  (live-ledger
+    model d
+    (fn [entries ledger]
+      (def keep (when-let [r (dialog/picker-highlighted-row d)] (r :value)))
+      (put d :title (string "Changes (" (length entries) ")"))
+      (put d :rows @[;(seq [e :in entries :let [turns (string "  " (e :turns) " turn" (if (= 1 (e :turns)) "" "s"))]]
+                        (row :label (e :path) :value (e :path)
+                             :detail (string (counts-text e) turns)
+                             :detail-segs @[;(counts-segs e) (seg :text turns :tone :muted)]))
+                     ;(if (pos? (ledger :unlisted)) [(row :label (lay/unlisted-files-text (ledger :unlisted)) :heading true)] [])])
+      (dialog/forget-visible-memo d)
+      (dialog/picker-reseat-selection d keep)))
+  (when path (dialog/picker-reseat-selection d path))
+  nil)
+
+# --------------------------------------------------------------- /themes
+
+(defn open-themes-dialog
+  "Every theme, the engaged one marked: the highlight previews it, Enter
+  keeps it (and saves the selection), Esc goes back."
+  [model]
+  (def was themes/engaged-name)
+  (def names (try (themes/theme-catalog) ([e] (show model (string "themes: " e) :error-p true) nil)))
+  (when names
+    (def current (or was (themes/configured-theme-name)))
+    (def d (dialog/open-picker-dialog
+             model (string "Themes (" (length names) ")")
+             (seq [n :in names] (row :label n :value n :badge (when (= n current) ["current" :success])))
+             (fn [model name]
+               (try (do (themes/engage-theme :name name) (themes/save-theme-selection name)
+                      (put model :transcript-dirty true)
+                      (string "Theme: " name))
+                 ([e] (string "themes: " e))))
+             :searchable true :search-placeholder "Type to search themes…"
+             :on-highlight (fn [model row] (try (themes/engage-theme :name (row :value)) ([_] nil)) (put model :transcript-dirty true))
+             :on-cancel (fn [model] (try (themes/engage-theme :name current) ([_] nil)) (put model :transcript-dirty true))))
+    (put d :selection (or (index-of current names) 0)))
+  nil)
+
+# ---------------------------------------------------------------- /details
+
+(defn open-details-dialog "Developer or Standard viewport, the one in use marked." [model]
+  (def now (or (model :tool-detail) :standard))
+  (def d (dialog/open-picker-dialog
+           model "Viewport"
+           [(row :label "Standard" :value :standard :detail "each call as tool name plus comment" :badge (when (= now :standard) ["current" :success]))
+            (row :label "Developer" :value :developer :detail "routine calls grouped, output previewed" :badge (when (= now :developer) ["current" :success]))]
+           (fn [model v] (frame/toggle-tool-detail model v) (frame/render-state model) nil)))
+  (put d :selection (if (= now :developer) 1 0))
+  nil)
+
+# ------------------------------------------------------------ /think, /effort
+
+(defn open-effort-dialog "The target's reasoning rungs, Default first: the pick applies from the next turn." [model]
+  (def sid (session-id model))
+  (def d (dialog/open-picker-dialog
+           model "Reasoning effort" @[]
+           (fn [model effort]
+             (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= effort :default) :null effort)}
+                       (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                       (show model (string "Reasoning effort: " (if (= effort :default) "Default" effort))))))
+             nil)
+           :empty-label "Reading the target…"))
+  (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
+            (fn [model v]
+              (when (= d (dialog/current model))
+                (if (v :error) (put d :empty-label (v :error))
+                  (let [now (v "effort")]
+                    (put d :subtitle (string (or (v "provider") "") "/" (or (v "model") "")))
+                    (put d :rows (array (row :label "Default" :value :default :detail "the model's own")
+                                        ;(seq [e :in (or (v "efforts") [])]
+                                           (row :label e :value e :badge (when (= e now) ["current" :success])
+                                                :detail (when (= e "auto") "the decider picks the rung per turn")))))
+                    (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0)))))
+                (dialog/forget-visible-memo d))))
+  nil)
+
+# ------------------------------------------------------------------ /evict
+
+(defn open-evict-dialog "How much of the retained history to drop from the provider context." [model]
+  (def sid (session-id model))
+  (dialog/open-picker-dialog
+    model "Evict context"
+    [(row :label "Half" :value 50 :detail "the older half of the retained turns")
+     (row :label "A quarter" :value 25) (row :label "Three quarters" :value 75)
+     (row :label "All" :value 100 :detail "every retained turn but the newest")
+     (row :label "Through a turn you pick" :value :through :detail "the retained turns, each with what evicting through it frees")]
+    (fn [model percent]
+      (when (= percent :through) (home/open-context model "history") (break nil))
+      (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"percent" percent}
+                (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                (show model (string "Evicted " (v "evicted_turn_count") " turns from the context")))))
+      nil))
+  nil)
+
+# ------------------------------------------------------------- /privacy
+
+(defn open-privacy-dialog "Who can read a prompt to the chosen model, and how it gets there." [model]
+  (def target (or (model :target) @{}))
+  (def rows (connection/connection-dialog-rows target))
+  (dialog/open-picker-dialog
+    model "Connection"
+    (seq [r :in (or rows [])] (row ;(kvs r)))
+    nil :kind :privacy :header-rows 2 :hint "esc close"
+    :empty-label (cond (nil? (get target "model")) "No model chosen yet"
+                       (= :checking (connection/connection-checks [(get target "provider") (get target "model")])) "Checking…"
+                       "Not checked yet"))
+  nil)
+
+# ------------------------------------------------- /status, /usage, /account
+
+(defn- text-rows [text] (seq [l :in (string/split "\n" (string/trimr (or text "")))] (row :label l)))
+
+(defn open-usage-dialog "What every session spent: today, 7 days, 30 days, all." [model &opt args]
+  (usage-dialog/open-usage model args)
+  nil)
+
+(defn open-account-dialog "The nodecode.ai account's slabs, read again." [model]
+  (usage-dialog/open-account model)
+  nil)
+
+(defn open-status-dialog
+  "The serving organism right now: version, uptime, the target, cells that
+  failed, running tasks, today's usage.  Enter refreshes."
+  [model]
+  (def d (dialog/open-picker-dialog model "Status" @[] nil :kind :status :empty-label "Reading…"
+                                    :hint "enter refresh  esc close"))
+  (defn refresh [model]
+    (lane-call model {"type" "organism_report"}
+               (fn [model r]
+                 (def rep (or (r "response") {}))
+                 (def target (or (model :target) {}))
+                 (def failed (filter |(string/find "fail" $) (string/split "\n" (string (or (rep "cells") "")))))
+                 (put d :rows @[;(if (empty? failed) [] [(row :label "Needs a look" :heading true :tone :danger)
+                                                        ;(map |(row :label (string/trim $) :tone :danger) failed)])
+                                (row :label "Runtime" :heading true)
+                                (row :label (string "nodecode " (or (rep "version") "?")) :detail (string "pid " (rep "pid")))
+                                (row :label "Running tasks" :detail (string (or (rep "tasks") 0)))
+                                (row :label "Default model" :detail (string (or (get target "provider") "none") "/" (or (get target "model") "none")))
+                                (row :label "Cells" :heading true)
+                                ;(text-rows (rep "cells"))])
+                 (dialog/forget-visible-memo d)
+                 (admin-call model "usage" ["today"]
+                             (fn [model text _]
+                               (array/concat (d :rows) [(row :label "Today" :heading true) ;(text-rows text)])
+                               (dialog/forget-visible-memo d))))))
+  (put d :on-select (fn [model _] (dialog/set-dialog model d) (refresh model) nil))
+  (refresh model)
+  nil)
+
+# -------------------------------------------------------------- snapshots
+
+(defn snapshot-names "This machine's snapshots, newest first." []
+  (try (reverse (images/saved-image-names)) ([_] @[])))
+
+(defn open-snapshots-dialog
+  "The snapshots and Fresh from files: Enter switches, F2 renames, Delete
+  removes after a confirm."
+  [model]
+  (def names (snapshot-names))
+  (def d (dialog/open-picker-dialog
+           model (string "Snapshots (" (length names) ")")
+           [(row :label "Fresh from files" :value "fresh" :detail "the cells as their files say")
+            ;(seq [n :in names] (row :label n :value n))]
+           (fn [model name]
+             (admin-call model "image-switch" [name] (fn [model text error-p] (show model text :error-p error-p)))
+             nil)
+           :searchable true :empty-label "No snapshots yet: /snapshot takes one"
+           :footer-hints [["enter" "switch"] ["f2" "rename"] ["del" "delete"] ["esc" "close"]]))
+  (put d :on-delete
+       (fn [model name]
+         (unless (= name "fresh")
+           (dialog/open-picker-dialog
+             model (string "Delete " name "?")
+             [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
+             (fn [model yes]
+               (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model text :error-p error-p))))
+               nil)))
+         nil))
+  (put d :on-rename
+       (fn [model dialog]
+         (when-let [r (dialog/picker-highlighted-row dialog)]
+           (unless (= "fresh" (r :value))
+             (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
+                                          :hint "enter rename  esc cancel"))
+             (put f :on-input (fn [model text]
+                                (dialog/set-dialog model nil)
+                                (when (and text (pos? (length text)))
+                                  (admin-call model "image-rename" [(r :value) text]
+                                              (fn [model out error-p] (show model out :error-p error-p))))))
+             (dialog/set-dialog model f)))))
+  nil)
+
+# -------------------------------------------------------------- cell commands
+
+(defn refresh-gateway-commands
+  "Read the gateway's cell commands into the catalog, off the loop."
+  [model]
+  (api-call model "GET" "/api/gateway/slash" nil
+            (fn [model v] (unless (v :error) (slash/set-gateway-commands (v "commands"))))))
+
+(defn run-gateway-command
+  "Run ENTRY, a cell command the gateway serves, with ARGS: its answer's
+  effects done and the dialog it carries opened, else its text shown
+  (tui/cell-control.janet)."
+  [model entry args &named trigger]
+  (cell-control/run-gateway-command model entry args :trigger trigger))
+
+# ------------------------------------------------------------- the dispatch
+
+(def line-shell-commands
+  "The names the line shell's own handlers answer (shell/slash-command) and
+  this catalog has no dialog for."
+  @["new" "resume" "model" "effort" "state" "answer" "cancel" "add" "remove" "rollback" "channels"])
+
+(def handlers
+  "Builtin name -> (fn [model args] -> [model cmd] or nil)."
+  @{})
+
+(defn- bare
+  "A handler running F (fn [model]) when the command took no arguments, the
+  no-arguments gate's line otherwise."
+  [name f]
+  (fn [model args]
+    (if-let [refusal (slash/no-args-guard name args)]
+      (show model refusal :error-p true)
+      (f model))
+    [model nil]))
+
+(defn- fallback [model line]
+  (if m/slash-fallback (m/slash-fallback model line) [model nil]))
+
+(defn execute-slash-command
+  "Run the slash LINE: a builtin's handler, the line shell's handler where
+  the TUI has no dialog, a cell command on the gateway, or the unknown
+  line.  [model cmd]."
+  [model line]
+  (def [name args] (or (slash/parse-slash-input line) [nil ""]))
+  (cond
+    (or (nil? name) (empty? name)) [model nil]
+    (let [e (slash/find-builtin name)] (and e (handlers (e :name))))
+    ((handlers ((slash/find-builtin name) :name)) model args)
+    (slash/find-builtin name) (fallback model line)
+    # A cell command typed alone whose cell the TUI draws a panel for.
+    (and (empty? args) (slash/find-gateway-command name)
+         (cell-panels/panels ((slash/find-gateway-command name) :name)))
+    (do ((cell-panels/panels ((slash/find-gateway-command name) :name)) model) [model nil])
+    (slash/find-gateway-command name) (do (run-gateway-command model (slash/find-gateway-command name) args) [model nil])
+    (fallback model line)))
+
+(defn open-gateway-dialog
+  "/gateway typed alone: a chat channel to set up, or where the gateway
+  stands (/channels, the line shell's words)."
+  [model]
+  (dialog/open-picker-dialog
+    model "Gateway"
+    [(row :label "Set up Telegram" :value "telegram" :detail "a bot that answers you in Telegram")
+     (row :label "Set up Slack" :value "slack" :detail "an app that answers you in Slack")
+     (row :label "The channels" :value :status :detail "the chat channels and whether they run (/channels)")]
+    (fn [model v]
+      (if (= v :status) (fallback model "/channels")
+        (channel-setup/open-channel-setup model v))
+      nil)
+    :kind :gateway)
+  nil)
+
+(def settings-actions
+  "What a /settings row's Enter opens."
+  @{:theme (fn [model] (open-themes-dialog model))
+    :details (fn [model] (open-details-dialog model))
+    :models (fn [model] (models/open-models-picker model :lands :default))
+    :effort (fn [model] (open-effort-dialog model))
+    :connect (fn [model] (models/open-connect-dialog model (fn [model p] (show model (string "Connected: " p)))))
+    :channel (fn [model ch] (channel-setup/open-channel-setup model ch))
+    :login (fn [model] (account-login/open-login model))
+    :logout (fn [model] (account-login/open-logout model))})
+
+# -------------------------------------------------------------- /export
+
+(defn markdown-export-path
+  "Where an export to ARGS writes the file the gateway named NAME: ARGS as a
+  path from this shell's folder (~/ the home's), NAME inside it when it is a
+  folder, NAME in this shell's folder when ARGS is empty."
+  [args name]
+  (def args (string/trim args))
+  (def home (os/getenv "HOME"))
+  (def given (cond (empty? args) nil
+                   (and home (or (= args "~") (string/has-prefix? "~/" args)))
+                   (string home (string/slice args 1))
+                   (util/resolve-path args)))
+  (cond (nil? given) (util/path-join (os/cwd) name)
+        (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join given name)
+        given))
+
+(defn run-export
+  "/export ARGS: this shell's session as Markdown, in a file where this
+  shell runs (markdown-export-path).  The gateway writes the text, this
+  shell the file, so a shell attached from elsewhere keeps the file."
+  [model args]
+  (def lane (model :client))
+  (if (paint/home-screen? model)
+    (show model "nothing to export yet: the session has no prompt")
+    (do
+      (show model "export: writing…")
+      (dialog/off-loop
+        model
+        (fn []
+          (def [status headers body]
+            (client/http-raw (lane :port) "GET" (string "/api/gateway/sessions/" (session-id model) "/export?format=markdown")))
+          (unless (= 200 status)
+            (error (or (get-in (try (json/decode body) ([_] nil)) ["error" "message"]) (string "the gateway answered " status))))
+          (def name (or (when-let [[n] (peg/match ~(* (thru "filename=\"") (<- (some (if-not (set "\"/\\") 1))) "\"")
+                                                  (or (headers "content-disposition") ""))]
+                          n)
+                        "session.md"))
+          (def path (markdown-export-path args name))
+          (util/mkdirp (util/dirname path))
+          (spit path body)
+          (string "exported to " path))
+        (fn [model v]
+          (if-let [why (dialog/off-loop-failure v)]
+            (show model (string "export failed: " why) :error-p true)
+            (show model v))))))
+  nil)
+
+(defn open-export-dialog
+  "/export typed alone: this folder, or a folder or file it asks for."
+  [model]
+  (if (paint/home-screen? model)
+    (show model "nothing to export yet: the session has no prompt")
+    (let [here (string (os/cwd) "/")]
+      (dialog/open-picker-dialog
+        model "Export as Markdown"
+        [(row :label "Save it in this folder" :value :here :detail here)
+         (row :label "Save it somewhere else" :value :ask :detail "a folder, or the file to write")]
+        (fn [model v]
+          (if (= v :here)
+            (run-export model here)
+            (let [d (dialog/picker-dialog :title "Export as Markdown" :kind :export
+                                          :input-label "Path" :input ""
+                                          :input-context "A folder or a file, from this shell's folder"
+                                          :hint "enter save  esc cancel")]
+              (put d :on-input (fn [model text]
+                                 (dialog/set-dialog model nil)
+                                 (when text (run-export model text))))
+              (dialog/set-dialog model d)))
+          nil)
+        :subtitle "The prompts, the answers, the plans and a line per call, in a file named after the session"
+        :kind :export)))
+  nil)
+
+(defn put-handlers
+  "Fill the handler table (each command's typed-alone dialog) and hand the
+  frame its dispatch."
+  []
+  (merge-into handlers
+              @{"help" (bare "help" open-help-dialog)
+                "history" (bare "history" open-prompt-history-dialog)
+                "changes" (bare "changes" open-changes-dialog)
+                "sessions" (bare "sessions" open-sessions-dialog)
+                "clear" (bare "clear"
+                              (fn [model]
+                                (lane-call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
+                                           (fn [model r]
+                                             (if-let [sid (get-in r ["response" "session_id"])]
+                                               (switch-to model sid)
+                                               (show model (or (r "message") "could not start a session") :error-p true))))))
+                "rename" (fn [model args]
+                           (def sid (session-id model))
+                           (if (empty? args)
+                             (rename-session model sid (model :session-title))
+                             (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" args}
+                                       (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                                       (do (put model :session-title (v "title")) (show model (string "Named: " (v "title"))))))))
+                           [model nil])
+                "export" (fn [model args]
+                           (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
+                           [model nil])
+                "tree" (bare "tree" tree/open-tree-dialog)
+                "undo" (bare "undo" (fn [model] (navigate model {"type" "navigate_checkpoint" "direction" "undo"})))
+                "redo" (bare "redo" (fn [model] (navigate model {"type" "navigate_checkpoint" "direction" "redo"})))
+                "themes" (fn [model args]
+                           (if (empty? args) (open-themes-dialog model)
+                             (try (do (themes/engage-theme :name args) (themes/save-theme-selection args)
+                                    (put model :transcript-dirty true) (show model (string "Theme: " args)))
+                               ([e] (show model (string "themes: " e) :error-p true))))
+                           [model nil])
+                "details" (fn [model args]
+                            (case (string/ascii-lower args)
+                              "" (open-details-dialog model)
+                              "developer" (do (frame/toggle-tool-detail model :developer) (frame/render-state model))
+                              "standard" (do (frame/toggle-tool-detail model :standard) (frame/render-state model))
+                              (show model "Usage: /details [developer|standard]" :error-p true))
+                            [model nil])
+                "think" (bare "think" open-effort-dialog)
+                "evict" (fn [model args]
+                          # `40', `40%' or `through TURN' (the line /context's history list runs).
+                          (def t (string/trim args))
+                          (def through (when (string/has-prefix? "through " t) (string/trim (string/slice t 8))))
+                          (def percent (unless through (scan-number (string/trimr t "%"))))
+                          (cond
+                            (empty? t) (open-evict-dialog model)
+                            (or (and through (not (empty? through))) (and (int? percent) (< 0 percent 101)))
+                            (home/api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/evict")
+                                      (if through {"through" through} {"percent" percent})
+                                      (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                                      (show model (string "Evicted " (v "evicted_turn_count") " turns from the context")))))
+                            (show model (home/unoffered "evict") :error-p true))
+                          [model nil])
+                "execs" (bare "execs" home/run-execs)
+                "fork" (bare "fork" home/fork-session)
+                "context" (fn [model args] (home/open-context model (string/trim args)) [model nil])
+                "btw" (fn [model args]
+                        (if (empty? (string/trim args)) (show model "Usage: /btw QUESTION" :error-p true)
+                          (home/open-btw model (string/trim args)))
+                        [model nil])
+                "doctor" (bare "doctor" home/run-doctor)
+                "backup" (bare "backup" home/run-backup)
+                "profile" (fn [model args] (if (empty? (string/trim args)) (home/open-profiles model)
+                                             (home/profile-command model (string/trim args))) [model nil])
+                "web" (bare "web" home/run-web)
+                "import" (fn [model args]
+                           (if (empty? (string/trim args)) (home/open-import model)
+                             (home/import-preview model (string/trim args) (string/trim args)))
+                           [model nil])
+                "gc" (fn [model args] (if (empty? (string/trim args)) (home/open-gc model)
+                                        (show model (gc-report/gc-text args) :title (string "/gc " args)))
+                       [model nil])
+                "privacy" (bare "privacy" open-privacy-dialog)
+                "status" (bare "status" open-status-dialog)
+                "usage" (fn [model args] (open-usage-dialog model args) [model nil])
+                "account" (bare "account" open-account-dialog)
+                "snapshots" (fn [model args] (if (empty? args) (do (open-snapshots-dialog model) [model nil])
+                                                (fallback model (string "/snapshots " args))))
+                "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
+                "exit" (fn [model args] [model (msg/quit-cmd)])
+                "models" (bare "models" (fn [model] (models/open-models-picker model)))
+                "setup" (bare "setup" setup/open-setup)
+                "login" (bare "login" (fn [model] (account-login/open-login model)))
+                "logout" (bare "logout" account-login/open-logout)
+                "cells" (fn [model args]
+                          (def words (string/trim (or args "")))
+                          (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
+                                (or (= words "new") (string/has-prefix? "new " words))
+                                (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
+                                (fallback model (string "/cells " args))))
+                "generations" (bare "generations" cells-sheet/open-generations-sheet)
+                "settings" (bare "settings" (fn [model] (settings-sheet/open-settings-sheet model settings-actions)))
+                "gateway" (fn [model args]
+                            (def words (filter |(not (empty? $)) (string/split " " args)))
+                            (cond
+                              (empty? words) (do (open-gateway-dialog model) [model nil])
+                              (and (= "setup" (words 0)) (<= (length words) 2))
+                              (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
+                              (fallback model (string "/gateway " args))))})
+  (set home/api-call api-call)
+  (set home/admin-call admin-call)
+  (set home/switch-to switch-to)
+  (set models/api-call api-call)
+  (set setup/admin-call admin-call)
+  (set account-login/api-call api-call)
+  (set account-login/admin-call admin-call)
+  (set account-meter/api-call api-call)
+  (set account-meter/lane-call lane-call)
+  (set account-meter/switch-to switch-to)
+  (set cells-sheet/api-call api-call)
+  (set cells-sheet/admin-call admin-call)
+  (set cell-panels/api-call api-call)
+  (set cell-control/api-call api-call)
+  (set tree/navigate navigate)
+  (set frame/trigger-hook
+       (fn [model k]
+         (when-let [entry (cell-control/composer-trigger-command model k)]
+           (run-gateway-command model entry "" :trigger (entry :trigger)))))
+  (set slash/fallback-names line-shell-commands)
+  (set frame/slash-dispatch execute-slash-command)
+  handlers)

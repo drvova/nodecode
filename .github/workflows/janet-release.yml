@@ -1,0 +1,224 @@
+name: Janet release
+
+# The Janet port's release (janet/). A tag `janet-vX.Y.Z' pushed here is a
+# release of the commit it names:
+#
+#   git tag janet-v0.9.0 <commit> && git push origin janet-v0.9.0
+#
+# The tag must match `version' in janet/nodecode/organism.janet at that
+# commit (0.9.0 for "0.9.0-janet"). Every platform is built on GitHub's own
+# runners and smoked (--version); one publish job then lists the release on
+# GitHub with, for each platform, what the installers and the build's own
+# update read (janet/nodecode/update.janet):
+#
+#   stable-<platform>                         the channel pointer: the label
+#   nodecode-<label>-<platform>.tar.gz|.zip   the release, one folder
+#   nodecode-<label>-<platform>.tar.gz|.zip.sha256   its sidecar
+#
+# the label being the commit's first nine hex digits, plus install.sh and
+# install.ps1. A home installed from it reads
+# https://github.com/<repo>/releases/latest/download, so each new release
+# reaches every installed build.
+#
+# Linux x86_64 and Windows x86_64 must build for a release to be listed;
+# Linux arm64 and the two Macs are listed when they build and left out (and
+# said so in the notes) when they do not.
+#
+# Run by hand (Actions > Janet release > Run workflow) it is a rehearsal:
+# the same builds and smokes, the files kept as the run's artifacts, nothing
+# listed.
+
+on:
+  push:
+    tags: ['janet-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: janet-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    outputs:
+      label: ${{ steps.meta.outputs.label }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        name: Label and version
+        run: |
+          version=$(sed -n 's/^(def version "\(.*\)")$/\1/p' janet/nodecode/organism.janet)
+          [ -n "$version" ] || { echo "no version in janet/nodecode/organism.janet"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "label=$(git rev-parse --short=9 HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            want="janet-v${version%-janet}"
+            [ "$GITHUB_REF_NAME" = "$want" ] || { echo "tag $GITHUB_REF_NAME does not match version $version (want $want)"; exit 1; }
+          fi
+
+  unix:
+    name: Build ${{ matrix.platform }}
+    needs: check
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: x86_64-linux-janet, runner: ubuntu-22.04, optional: false }
+          - { platform: arm64-linux-janet, runner: ubuntu-22.04-arm, optional: true }
+          - { platform: arm64-darwin-janet, runner: macos-14, optional: true }
+          - { platform: x86_64-darwin-janet, runner: macos-15-intel, optional: true }
+    env:
+      LABEL: ${{ needs.check.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev git
+      - name: Toolchain (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install openssl@3
+          echo "NODECODE_SSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Janet at the pinned commit, with jpm
+        working-directory: janet
+        run: |
+          sudo WORK="$RUNNER_TEMP/janet-src" tools/build-runtime.sh /usr/local
+          git clone --depth 1 https://github.com/janet-lang/jpm.git "$RUNNER_TEMP/jpm"
+          (cd "$RUNNER_TEMP/jpm" && sudo janet bootstrap.janet)
+      - name: Build
+        working-directory: janet
+        run: jpm build
+      - name: Smoke
+        working-directory: janet
+        run: |
+          build/nodecode --version
+          build/nodecode --version | grep -q "${{ needs.check.outputs.version }}"
+      - name: Pack
+        working-directory: janet
+        run: |
+          name="nodecode-$LABEL-${{ matrix.platform }}"
+          mkdir -p "dist/$name"
+          cp build/nodecode "dist/$name/nodecode"
+          tar -czf "dist/$name.tar.gz" -C dist "$name"
+          rm -rf "dist/$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: janet/dist/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: Build x86_64-windows-janet
+    needs: check
+    runs-on: ubuntu-22.04
+    env:
+      LABEL: ${{ needs.check.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y build-essential libssl-dev git mingw-w64 wine64 wine64-preloader perl unzip zip
+      - name: Janet at the pinned commit, with jpm
+        working-directory: janet
+        run: |
+          sudo WORK="$RUNNER_TEMP/janet-src" tools/build-runtime.sh /usr/local
+          git clone --depth 1 https://github.com/janet-lang/jpm.git "$RUNNER_TEMP/jpm"
+          (cd "$RUNNER_TEMP/jpm" && sudo janet bootstrap.janet)
+      - name: Cross-build nodecode.exe
+        working-directory: janet
+        run: tools/build-windows.sh
+      - name: Smoke under wine
+        working-directory: janet
+        run: |
+          export WINEPREFIX="$PWD/build/windows/work/wineprefix" WINEDEBUG=-all
+          wine=$(command -v wine64 || echo /usr/lib/wine/wine64)
+          "$wine" build/windows/nodecode.exe --version | tee version.txt
+          grep -q "${{ needs.check.outputs.version }}" version.txt
+      - name: Pack
+        working-directory: janet
+        run: |
+          name="nodecode-$LABEL-x86_64-windows-janet"
+          mkdir -p "dist/$name"
+          cp build/windows/nodecode.exe "dist/$name/nodecode.exe"
+          (cd dist && zip -qr "$name.zip" "$name")
+          rm -rf "dist/$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-x86_64-windows-janet
+          path: janet/dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [check, unix, windows]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      LABEL: ${{ needs.check.outputs.label }}
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: out
+          merge-multiple: true
+      - name: Sidecars, pointers and installers
+        run: |
+          cd out
+          [ -f "nodecode-$LABEL-x86_64-linux-janet.tar.gz" ] || { echo "the Linux x86_64 release did not build"; exit 1; }
+          missing=""
+          for p in x86_64-linux-janet arm64-linux-janet arm64-darwin-janet x86_64-darwin-janet x86_64-windows-janet; do
+            f=$(ls "nodecode-$LABEL-$p".* 2>/dev/null | head -1 || true)
+            if [ -z "$f" ]; then missing="$missing $p"; continue; fi
+            sha256sum "$f" > "$f.sha256"
+            echo "$LABEL" > "stable-$p"
+          done
+          cp ../janet/tools/install.sh ../janet/tools/install.ps1 .
+          ls -l
+          {
+            echo "Nodecode in Janet $VERSION ($LABEL)."
+            echo
+            echo "Linux and macOS:"
+            echo
+            echo '```sh'
+            echo "curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | sh"
+            echo '```'
+            echo
+            echo "Windows (PowerShell):"
+            echo
+            echo '```powershell'
+            echo "irm https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.ps1 | iex"
+            echo '```'
+            echo
+            echo "An installed build updates itself from this repository's latest release."
+            if [ -n "$missing" ]; then echo; echo "Not built for this release:$missing."; fi
+          } > ../notes.md
+      - name: List the release
+        if: ${{ github.ref_type == 'tag' }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --title "Nodecode in Janet $VERSION" \
+            --notes-file notes.md \
+            --latest \
+            --verify-tag
+      - name: Keep the rehearsal's files
+        if: ${{ github.ref_type != 'tag' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal
+          path: |
+            out/*
+            notes.md

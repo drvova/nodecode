@@ -1,0 +1,6 @@
+{:name "link"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "This machine's page from anywhere: one line out to a relay, the browsers you allow, every request decided here"
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

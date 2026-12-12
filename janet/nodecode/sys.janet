@@ -1,0 +1,126 @@
+# sys.janet -- the one doorway to the native module (TLS, digests, the
+# primitives voice encryption needs, locks).
+#
+# SPDX-License-Identifier: MIT
+
+(import /build/ncsys :as n)
+
+(def tls-context n/context)
+(def tls-client n/client)
+(def tls-handshake n/handshake)
+(def tls-feed n/feed)
+(def tls-eof n/eof)
+(def tls-take n/take)
+(def tls-write n/write)
+(def tls-read n/read)
+(def tls-close n/close)
+(def tls-peer-facts n/peer-facts)
+(def sha1 n/sha1)
+(def sha256 n/sha256)
+(def random-bytes n/random)
+(def openssl-version n/openssl-version)
+(def try-lock n/try-lock)
+(def unlock n/unlock)
+(def lock-held? n/lock-held?)
+# Cryptographic primitives Discord voice's DAVE/MLS and transport need (see
+# native/ncsys.c): keys are raw octets, digests and ciphers keywords.
+(def hmac n/hmac)
+(def hkdf-extract n/hkdf-extract)
+(def hkdf-expand n/hkdf-expand)
+(def aead-seal n/aead-seal)
+(def aead-open n/aead-open)
+(def ec-generate n/ec-generate)
+(def ec-public n/ec-public)
+(def ec-dh n/ec-dh)
+(def ec-sign n/ec-sign)
+(def ec-verify n/ec-verify)
+# Windows (native/ncsys.c's Windows section; each refuses elsewhere): the
+# console, junctions, the directory change feed, detached and successor
+# processes, job objects, a rename over a file.
+(def console-mode n/console-mode)
+(def console-set-mode n/console-set-mode)
+(def console-code-pages n/console-code-pages)
+(def console-set-code-pages n/console-set-code-pages)
+(def console-size n/console-size)
+(def console-read n/console-read)
+(def console-wait n/console-wait)
+(def console-inject n/console-inject)
+(def exit-process n/exit-process)
+(def console-write n/console-write)
+(def console-close n/console-close)
+(def junction-create n/junction-create)
+(def link-target n/link-target)
+(def touch-folder n/touch-folder)
+(def journal-open n/journal-open)
+(def journal-harvest n/journal-harvest)
+(def journal-close n/journal-close)
+(def spawn-detached n/spawn-detached)
+(def start-successor n/start-successor)
+(def windows-stdin-kind n/stdin-kind)
+(def job-enroll n/job-enroll)
+(def job-kill n/job-kill)
+(def job-release n/job-release)
+(def replace-file n/replace-file)
+(def final-path n/final-path)
+(def self-path n/self-path)
+# The desktop (native/ncsys.c's win-native-desktop block): a bitmap's
+# pixels everywhere; the clipboard and the notice on Windows alone.
+(def dib-pixels n/dib-pixels)
+(def clipboard-image n/clipboard-image)
+(def clipboard-text n/clipboard-text)
+(def clipboard-set-text n/clipboard-set-text)
+(def clipboard-put n/clipboard-put)
+(def desktop-notice n/desktop-notice)
+
+# ---- win-native-proc: one platform layer, Win32 on Windows, POSIX
+# elsewhere (native/ncsys.c's block of that name).
+(def modified
+  "PATH's modification time in seconds since the epoch, its fraction kept
+  (os/stat's :modified is whole seconds); nil when nothing is there."
+  n/modified)
+(def pid-live?
+  "Whether process PID exists: OpenProcess and GetExitCodeProcess
+  (STILL_ACTIVE) on Windows, kill(PID, 0) on POSIX."
+  n/pid-live?)
+(def pid-signal "POSIX: kill(2) SIGNAL (a number) to PID; whether delivered." n/pid-signal)
+(def pid-kill-tree
+  "Windows: end PID and every process descended from it, the deepest first
+  (a Toolhelp snapshot, TerminateProcess); how many ended."
+  n/pid-kill-tree)
+(def shell-open "Windows: TARGET to the shell's open verb (ShellExecuteExW); whether it took." n/shell-open)
+(def pixels-png
+  "Windows: RGB (3) or RGBA (4) pixel rows as a PNG's bytes, encoded by the
+  Windows Imaging Component; nil when it could not."
+  n/pixels-png)
+
+(defn- display? []
+  (some |(let [v (os/getenv $)] (and v (not= "" (string/trim v)))) ["WAYLAND_DISPLAY" "DISPLAY"]))
+
+(defn open-argv
+  "The POSIX opener's argv for TARGET on OS (default this one): open(1) on
+  macOS, xdg-open elsewhere where WAYLAND_DISPLAY or DISPLAY names a
+  display; nil where nothing can show it (an ssh session).  Windows opens
+  through no program (`open-target`)."
+  [target &opt os]
+  (case (or os (os/which))
+    :windows nil
+    :macos ["open" target]
+    (when (display?) ["xdg-open" target])))
+
+(defn open-target
+  "Hand TARGET -- a web URL, a file URI or a path -- to the desktop's own
+  opener, detached: on Windows the shell's open verb (ShellExecuteExW), on
+  macOS open(1), elsewhere xdg-open(1) (`open-argv`), its output appended
+  to LOG when given, else dropped.  => true once the opener took it, nil
+  where none can show it or it could not start."
+  [target &opt log]
+  (when (bytes? target)
+    (if (= :windows (os/which))
+      (when (try (n/shell-open (string target)) ([_] false)) true)
+      (when-let [argv (open-argv (string target))]
+        (try
+          (with [null (file/open "/dev/null" :r)]
+            (with [sink (file/open (or log "/dev/null") (if log :ab :w))]
+              (os/spawn argv :p {:in null :out sink :err sink})
+              true))
+          ([_] nil))))))

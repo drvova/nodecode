@@ -1,0 +1,296 @@
+# text.janet -- text as a terminal paints it: display width, cuts, pads,
+# word wrap, and styled segments.
+#
+# SPDX-License-Identifier: MIT
+#
+# Part of the UI library (nodecode/ui/, see docs/ui.md).  Text is UTF-8
+# bytes; every offset here is a byte offset standing on a codepoint
+# boundary.  Width is term/width's table, the one the cell painter lays a
+# row out by, so text is never measured wider or narrower than it paints.
+# A control codepoint is shown as its Control Picture (one column), so a
+# stray byte can never move the cursor.
+#
+#   (display-text s)          s, controls pictured
+#   (char-width-at s i)       [columns bytes] of the codepoint at byte i
+#   (display-width s)         columns s paints
+#   (take-prefix s n)         the longest prefix of s fitting n columns
+#   (clip s n)                s in n columns, an … at the cut
+#   (clip-tail s n)           s's last n columns, an … leading at the cut
+#   (clip-path p n)           a path in n columns: its head, an …, whole
+#                             trailing folders
+#   (pad s n &opt align)      s padded with spaces to n columns
+#   (spaces n)                n spaces
+#   (break-fragments s w cw)  [start end] byte ranges of a greedy word wrap
+#   (wrap s w)                s's wrapped lines, trailing blanks trimmed
+#   (cap-lines lines most w)  at most MOST lines, the last marked … when cut
+#   (strip-escapes s)         s without its SGR / OSC escape sequences
+#
+# A segment is a table with a :text and whatever style keys its renderer
+# reads; these functions keep those keys as they are:
+#
+#   (segs-text segs) (segs-width segs) (clip-segs segs w &named mark)
+#   (wrap-segs segs w)        rows of segments, a greedy word wrap
+
+(import ../term/width)
+
+# ------------------------------------------------------------ controls
+
+(defn control-at
+  "The byte length of the control codepoint at I of TEXT, or nil: C0 minus
+  tab, DEL, and C1 (U+0080-U+009F, two bytes)."
+  [text i]
+  (def b (in text i))
+  (cond (and (< b 32) (not= b 9)) 1
+        (= b 127) 1
+        (and (= b 0xC2) (< (inc i) (length text)) (<= 0x80 (in text (inc i)) 0x9F)) 2))
+
+(defn display-text
+  "TEXT with every control codepoint replaced by its Control Picture: U+2400+
+  code for C0, U+2421 for DEL, U+2426 for C1."
+  [text]
+  (var any false)
+  (loop [i :range [0 (length text)] :until any]
+    (when (control-at text i) (set any true)))
+  (if (not any)
+    text
+    (let [out @""]
+      (var i 0)
+      (while (< i (length text))
+        (def n (control-at text i))
+        (def b (in text i))
+        (cond (nil? n) (do (buffer/push-byte out b) (++ i))
+              (= n 2) (do (buffer/push out "␦") (+= i 2))
+              (= b 127) (do (buffer/push out "␡") (++ i))
+              (do (buffer/push out (width/encode (+ 0x2400 b))) (++ i))))
+      (string out))))
+
+# ------------------------------------------------------------ measure
+
+(defn char-width-at
+  "[columns bytes] of the codepoint at byte I of TEXT, as painted: a control
+  codepoint is 1 column, its picture."
+  [text i]
+  (if-let [n (control-at text i)]
+    [1 n]
+    (let [[cp len] (width/decode text i)]
+      [(width/codepoint-width cp) len])))
+
+(defn display-width
+  "Columns TEXT occupies as painted."
+  [text]
+  (var w 0) (var i 0)
+  (def n (length text))
+  (while (< i n)
+    (def [c len] (char-width-at text i))
+    (+= w c) (+= i len))
+  w)
+
+(defn take-prefix
+  "The longest prefix of TEXT whose display width fits BUDGET."
+  [text budget]
+  (var w 0) (var i 0) (var cut nil)
+  (def n (length text))
+  (while (and (< i n) (nil? cut))
+    (def [c len] (char-width-at text i))
+    (+= w c)
+    (if (> w budget) (set cut i) (+= i len)))
+  (if cut (string/slice text 0 cut) text))
+
+(defn spaces "COUNT spaces (none for a count under one)." [n] (string/repeat " " (max 0 n)))
+
+(defn clip "TEXT in at most MAX-WIDTH columns, an … at the cut." [text max-width]
+  (if (<= (display-width text) (max 0 max-width))
+    text
+    (let [budget (dec max-width)]
+      (if (pos? budget) (string (take-prefix text budget) "…") ""))))
+
+(defn clip-tail "The last WIDTH columns of TEXT, an … leading when it was cut." [text w]
+  (if (<= (display-width text) w) text
+    (let [cs (width/chars text)
+          kept @[]]
+      (var used 0)
+      (var i (dec (length cs)))
+      (while (and (>= i 0) (<= (+ used (display-width (cs i))) (max 0 (dec w))))
+        (array/insert kept 0 (cs i))
+        (+= used (display-width (cs i)))
+        (-- i))
+      (string "…" (string/join kept "")))))
+
+(defn clip-path "PATH in WIDTH columns: its head, an … and whole trailing folders." [path width]
+  (if (<= (display-width path) width) path
+    (let [head (if (string/has-prefix? "~/" path) "~/" (if (string/has-prefix? "/" path) "/" ""))
+          parts (reverse (string/split "/" (string/slice path (length head))))
+          room (- width (display-width head) 1)
+          kept @[]]
+      (var used 0)
+      (var stop false)
+      (each p parts
+        (unless stop
+          (def w (+ (display-width p) (if (empty? kept) 0 1)))
+          (if (<= (+ used w) room) (do (array/insert kept 0 p) (+= used w)) (set stop true))))
+      (if (empty? kept) (clip path width) (string head "…/" (string/join kept "/"))))))
+
+(defn pad
+  "TEXT clipped (an … at the cut) and padded with spaces to exactly WIDTH
+  columns; ALIGN is :left (the default), :right or :center."
+  [text width &opt align]
+  (def t (clip text width))
+  (def room (- width (display-width t)))
+  (case align
+    :right (string (spaces room) t)
+    :center (let [l (div room 2)] (string (spaces l) t (spaces (- room l))))
+    (string t (spaces room))))
+
+# ------------------------------------------------------------ wrap
+
+(defn break-fragments
+  "Split TEXT (one logical line) into [start end] byte fragments: FIRST-WIDTH
+  columns for the first, CONT-WIDTH for the rest.  HIDDEN, an indexed
+  collection of booleans over TEXT's bytes, marks bytes never painted
+  (Markdown's markers); SOFT breaks a word wider than the row after its last
+  , - / _ or . instead of where the row runs out.  Greedy and word-aware; a
+  word wider than any row is the one hard break; empty text yields one empty
+  fragment."
+  [text first-width cont-width &named hidden soft]
+  (def len (length text))
+  (defn shown? [i] (not (and hidden (get hidden i))))
+  (if (zero? len)
+    @[[0 0]]
+    (let [out @[]]
+      (var start 0)
+      (var width (max 1 first-width))
+      (while (< start len)
+        (var fw 0) (var index start) (var break-end nil) (var stop false)
+        (while (and (< index len) (not stop))
+          (def [c n] (char-width-at text index))
+          (def delta (if (shown? index) c 0))
+          (if (and (pos? fw) (> (+ fw delta) width))
+            (set stop true)
+            (do (+= fw delta)
+              (def at index)
+              (+= index n)
+              (when (and (= (in text at) 32) (shown? at)) (set break-end index)))))
+        (defn soft-at []
+          (var found nil)
+          (var at (dec index))
+          (def floor-at (max (+ start 8) (- index 32)))
+          (while (and (> at floor-at) (nil? found))
+            (when (and (string/check-set ",-/_." (string/slice text (dec at) at)) (shown? (dec at)))
+              (set found at))
+            (-- at))
+          found)
+        (def end
+          (cond (>= index len) len
+                (and break-end (> break-end start)) break-end
+                (or (and soft (soft-at)) index)))
+        (array/push out [start end])
+        (set start end)
+        (set width (max 1 cont-width)))
+      out)))
+
+(defn wrap
+  "TEXT broken at WIDTH columns, each line's trailing blanks trimmed."
+  [text width]
+  (map (fn [[s e]] (string/trimr (string/slice text s e) " ")) (break-fragments text width width)))
+
+(defn cap-lines
+  "LINES, at most MOST of them, the last cut to WIDTH columns with an … when
+  there were more."
+  [lines most width]
+  (def kept (array/slice lines 0 (min most (length lines))))
+  (when (and (< most (length lines)) (pos? (length kept)))
+    (put kept (dec (length kept)) (string (take-prefix (last kept) (dec width)) "…")))
+  kept)
+
+# ------------------------------------------------------------ escapes
+
+(defn strip-escapes
+  "ROW with its escape sequences removed: the characters a display column
+  indexes, and what a copy carries."
+  [row]
+  (def out @"")
+  (var i 0)
+  (def n (length row))
+  (while (< i n)
+    (def b (in row i))
+    (if (= b 27)
+      (let [nb (get row (inc i))]
+        (cond
+          (= nb (chr "["))
+          (do (+= i 2) (while (and (< i n) (not (<= 64 (in row i) 126))) (++ i)) (++ i))
+          (= nb (chr "]"))
+          (do (+= i 2)
+            (while (and (< i n) (not= 7 (in row i)) (not (and (= 27 (in row i)) (= (chr "\\") (get row (inc i))))))
+              (++ i))
+            (if (and (< i n) (= 7 (in row i))) (++ i) (+= i 2)))
+          (+= i 2)))
+      (do (buffer/push-byte out b) (++ i))))
+  (string out))
+
+# ------------------------------------------------------------ segments
+
+(defn segs-text "The plain text SEGS paint." [segs] (string/join (map |($ :text) segs) ""))
+
+(defn segs-width "Columns SEGS occupy." [segs] (sum (map |(display-width ($ :text)) segs)))
+
+(defn clip-segs
+  "SEGS when they fit WIDTH, else the longest prefix that does, MARK (an …)
+  painted at the cut when it fits, in the style of the segment cut."
+  [segs width &named mark]
+  (if (<= (segs-width segs) width)
+    segs
+    (let [mark (and mark (>= width (display-width mark)) mark)
+          budget (max 0 (- width (if mark (display-width mark) 0)))
+          kept @[]]
+      (var used 0)
+      (var done false)
+      (each s segs
+        (unless done
+          (def w (display-width (s :text)))
+          (if (<= (+ used w) budget)
+            (do (array/push kept s) (+= used w))
+            (do (def head (take-prefix (s :text) (- budget used)))
+              (when (pos? (length head)) (array/push kept (merge s {:text head})))
+              (when mark (array/push kept (merge s {:text mark :link nil})))
+              (set done true)))))
+      kept)))
+
+(defn slice-segs
+  "The segments SEGS paint over bytes [FROM TO) of their joined text, each
+  cut piece keeping its style."
+  [segs from to]
+  (def out @[])
+  (var at 0)
+  (each s segs
+    (def t (s :text))
+    (def end (+ at (length t)))
+    (def a (max from at))
+    (def b (min to end))
+    (when (< a b)
+      (array/push out (if (and (= a at) (= b end)) s (merge s {:text (string/slice t (- a at) (- b at))}))))
+    (set at end))
+  out)
+
+(defn wrap-segs
+  "SEGS word-wrapped at WIDTH columns: an array of rows, each an array of
+  segments, the blanks a break falls on trimmed from the row's end and the
+  next row's start.  A newline in a segment's text starts a new row."
+  [segs width]
+  (def rows @[])
+  # Split at newlines first: each logical line wraps on its own.
+  (def lines @[@[]])
+  (each s segs
+    (def parts (string/split "\n" (s :text)))
+    (eachp [i p] parts
+      (when (pos? i) (array/push lines @[]))
+      (when (pos? (length p)) (array/push (last lines) (if (= p (s :text)) s (merge s {:text p}))))))
+  (each line lines
+    (def text (segs-text line))
+    (eachp [i [s e]] (break-fragments text width width)
+      (var s s)
+      (var e e)
+      # A continuation row does not open on the blank the break fell before.
+      (when (pos? i) (while (and (< s e) (= 32 (in text s))) (++ s)))
+      (while (and (> e s) (= 32 (in text (dec e)))) (-- e))
+      (array/push rows (slice-segs line s e))))
+  rows)

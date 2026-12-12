@@ -1,0 +1,183 @@
+# slash.janet -- the slash command catalog: every builtin's name, aliases,
+# description and help words, the gateway's cell commands beside them, the
+# dropdown's suggestions, the parse of a typed line and the no-arguments
+# gate.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/slash.lisp's catalog half.  The entries carry upstream's
+# names, aliases, descriptions and help words; what each runs lives in
+# tui/commands.janet (`slash-handlers` there) and tui/home-commands.janet,
+# the line shell's handlers (shell/slash-command) answering what has no
+# dialog.
+
+(import ../registry)
+
+(defn entry
+  "One catalog entry: NAME (no slash), DESCRIPTION, and :aliases
+  :help-detail :keybind :owner :trigger :guarded among KVS."
+  [name description & kvs]
+  (merge @{:name name :description description :aliases [] :help-detail "" :keybind nil
+           :owner nil :trigger nil :guarded false}
+         (table ;kvs)))
+
+(registry/defl slash-catalog :value
+  "The builtin catalog, in the dropdown's and the help dialog's order."
+  @[(entry "help" "Show commands and key bindings" :keybind :help)
+    (entry "clear" "Start a fresh session" :aliases ["new"])
+    (entry "sessions" "Pick a session and switch to it" :aliases ["agents"] :keybind :sessions-dialog)
+    (entry "rename" "Name this session, or show its name"
+           :help-detail "The name /sessions and the web sidebar show: one line, at most 64 characters. It shows the name, asks for a new one, or gives back the name the first prompt makes. F2 on a row in /sessions renames that session")
+    (entry "export" "Save this session as Markdown"
+           :help-detail "The prompts, the answers, the plans and one line per call, as the transcript shows them, in a file named after the session: in this shell's folder, or in a folder or at a file it asks for. Reasoning and a call's output stay out; the web page's Markdown button saves the same file")
+    (entry "execs" "Watch an exec's live output or how it ended, or interrupt it"
+           :help-detail "The band shows a pending exec in a five-line window; /execs opens the exec's retained output at panel height, live while it runs. Ctrl+X there interrupts it (the soft abort), Delete the same; Esc closes. The last execs that ended here stay listed with how each ended and its last lines. With more than one exec, a picker opens first, running ones on top, and Enter opens one")
+    (entry "tree" "Browse the session tree: continue from a turn, or rewind" :aliases ["checkpoints"] :guarded true)
+    (entry "undo" "Rewind the last turn" :guarded true)
+    (entry "redo" "Return to the branch the last rewind left" :guarded true)
+    (entry "fork" "Fork a new session at the current head")
+    (entry "changes" "List every file this session's calls changed" :guarded true
+           :help-detail "Newest first, with the lines added and removed and the turns that touched each; Enter opens the file, Right lists its calls")
+    (entry "history" "Pick a past prompt into the composer" :keybind :history-dialog :guarded true)
+    (entry "themes" "List themes or switch the active theme")
+    (entry "settings" "Browse and change settings" :guarded true
+           :help-detail "The settings this organism reads on one sheet in the middle of the window, each one's value on its row: the theme, the transcript view, the default model, its reasoning effort, the providers, the chat channels and the account. Enter opens the dialog that changes it")
+    (entry "models" "Show or change the main, auxiliary and decider models" :guarded true
+           :help-detail "Opens on providers, each with its models; a provider not connected yet asks for its key first. Main is this session's model and the one new sessions start on; after choosing one, its reasoning effort view opens too")
+    (entry "evict" "Drop the oldest turns from the provider context" :aliases ["compact"]
+           :help-detail "Force a context eviction on the active Gateway session: half, a quarter, three quarters or all of its retained history, or every retained turn through one picked from /context's history list")
+    (entry "context" "Show this session's context window and usage"
+           :help-detail "Occupancy (the newest provider round's prompt) over the effective window -- configured or the default -- split into its parts: the standing prompt, the tools and the history. A part opens to what it holds, history to its turns, where Enter evicts through one; over time charts each round's prompt from the log")
+    (entry "btw" "Ask a quick side question about this session, outside its turns"
+           :help-detail "The auxiliary model answers from the session's recent turns in a pane over the composer; nothing joins the conversation. Type a line there and Enter to follow up; Esc closes")
+    (entry "status" "Nodecode right now: attention, runtime, services and today's usage" :guarded true
+           :help-detail "A read-only overview of the serving organism: warnings first, version/profile/uptime, default model, active turns and today's API-equivalent usage across this store. Enter refreshes; Esc closes")
+    (entry "usage" "What every session spent: today, this week, 30 days or all"
+           :help-detail "Spend at catalog prices, model calls, the cache share and what it saved across every session. Tab moves between today, 7 days, 30 days and all")
+    (entry "account" "Your nodecode.ai account: the plan's requests left and the API credit" :guarded true
+           :help-detail "The plan's slab and the API credit's side by side, read again from nodecode.ai when it opens. Not signed in, it says so: /login signs in")
+    (entry "privacy" "Who can read a prompt to the chosen model, and how it gets there" :guarded true
+           :help-detail "Measured once when a model is chosen: TLS, post-quantum key exchange, interception and Cloudflare in front; then what the provider's terms say about storing, training and ZDR. Private only for NODECODE's own endpoint; a provider not on the list reads unknown")
+    (entry "login" "Sign in to your nodecode.ai account, to run on its API credit" :guarded true
+           :help-detail "nodecode.ai opens in your browser with this machine's code in the page, and you sign in with your nodecode.ai account and allow the machine. Over ssh, open the page the status line names on any device. The key is saved in this home's auth.json")
+    (entry "logout" "Sign out of your nodecode.ai account on this machine" :guarded true
+           :help-detail "Takes the account's key out of this home's auth.json and forgets the machine link, so nothing here reaches the account any more. Same as nodecode logout; /login signs in again")
+    (entry "details" "Set the Developer or Standard viewport"
+           :help-detail "Ctrl+O switches viewport modes. Developer groups routine calls and previews output. Standard (default) shows each call as tool name plus comment. It offers the two, the one in use marked")
+    (entry "cells" "Every cell: turn one on or off, see why one failed, make a new one" :guarded true
+           :help-detail "A sheet in the middle of the window: this machine's cells, those that need a look first. The chosen one is laid open beside the list: what it is for, its failure whole, the commands it adds, whether it runs, its folder. Space turns it on or off; Enter on a shipped cell not installed installs it")
+    (entry "generations" "The history of this organism, and the way back to a change in it" :guarded true
+           :help-detail "A generation is the organism as it stood once a fresh child proved its folder. A sheet of them, newest first; the one you stand on is marked, and Enter on an older one goes back to it after a confirm")
+    (entry "snapshot" "Take a snapshot: this organism frozen whole, values and all" :guarded true)
+    (entry "snapshots" "Your snapshots: switch between them, rename, delete" :guarded true
+           :help-detail "The snapshots this machine keeps, newest first, and Fresh from files. Enter switches the organism to a row in place; F2 renames a snapshot; Delete removes one after a confirm")
+    (entry "doctor" "What this organism is missing, and what to do about it"
+           :help-detail "The model pin this shell will actually bind, every cell folder that failed and why; then it looks: the store read back whole, the build, git, config.jsonc -- each with the remedy where there is one")
+    (entry "backup" "Back this home up whole: sessions, config, keys, memory, skills, cells"
+           :help-detail "One archive under ~/.nodecode/backups/, readable by you alone: a copy of the store taken while it runs, config.jsonc, auth.json and secrets/, memory, skills, SOUL.md and the cell folders. It holds your keys; the web page's Settings pane lists, downloads and restores them")
+    (entry "profile" "Profiles: walk your homes and switch to one, or run a verb on them" :aliases ["profiles"]
+           :help-detail "A profile is a home of its own -- config, secrets, store, layer -- under ~/.nodecode/profiles/<name>/. /profile opens the roster: Enter relaunches this shell in the home you picked; Right on a home offers the rest -- run it here, boot it by default, delete it -- and the row under the homes makes another")
+    (entry "gateway" "The gateway: this organism kept running in the background, and at login"
+           :help-detail "Where it stands, and a chat channel -- Telegram, Slack -- set up step by step: the bot's token, the people it answers, a test message")
+    (entry "web" "Open this organism in a browser tab"
+           :help-detail "What `nodecode web' does: the page's link, opened where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")
+    (entry "setup" "Set up the organism" :guarded true
+           :help-detail "Connect a provider, pick a model and its reasoning effort")
+    (entry "import" "Bring another coding agent's home into this one: preview first, then apply"
+           :help-detail "Reads another harness's home -- providers, instructions, memory, skills, MCP servers, channels, cron, sessions -- and shows what would land before anything does. It asks where to read from first: every agent found here, or a folder; the preview then lands it as planned")
+    (entry "think" "Open provider-native reasoning controls" :aliases ["effort"]
+           :help-detail "The model's reasoning rungs: the one picked applies from the next turn, here and in every new session; Default picks the model's own")
+    (entry "gc" "Show collection cost and stall attribution"
+           :help-detail "The collection counters and the UI spans a collection stalled, or a fresh window to count them in")
+    (entry "exit" "Exit the organism" :aliases ["quit"] :guarded true)])
+
+(var gateway-commands
+  "The cell commands the attached gateway serves, as catalog entries."
+  @[])
+
+(defn- names-of [e] [(e :name) ;(e :aliases)])
+
+(defn find-builtin "The builtin NAME or an alias of it names, else nil." [name]
+  (when (string? name)
+    (def n (string/ascii-lower name))
+    (find |(index-of n (names-of $)) slash-catalog)))
+
+(defn set-gateway-commands
+  "Replace the copy of the gateway's cell commands with ENTRIES, as GET
+  /api/gateway/slash lists them ({\"name\" \"description\" \"session\"
+  \"trigger\" \"reads\"} each); a name a builtin answers to, or a blank one,
+  is dropped.  Of a command's reads the ones this shell knows are kept
+  (:draft); a newer gateway's others drop."
+  [entries]
+  (set gateway-commands
+       (seq [e :in (or entries [])
+             :let [name (get e "name")
+                   trigger (get e "trigger")
+                   reads (get e "reads")]
+             :when (and (string? name) (pos? (length name)) (not (find-builtin name)))]
+         (entry name (let [d (get e "description")] (if (string? d) d "")) :owner :gateway
+                :session (not= false (get e "session"))
+                :trigger (when (and (string? trigger) (pos? (length trigger))) trigger)
+                :reads (if (and (indexed? reads) (index-of "draft" reads)) [:draft] [])))))
+
+(var fallback-names
+  "Names the line shell's handlers answer (tui/commands fills it): a line
+  naming one is no unknown command."
+  @[])
+
+(defn find-gateway-command "The cell command NAME names, else nil." [name]
+  (when (string? name)
+    (def n (string/ascii-lower name))
+    (find |(= n (string/ascii-lower ($ :name))) gateway-commands)))
+
+(defn find-command "The entry NAME or an alias of it names, else nil." [name]
+  (or (find-builtin name) (find-gateway-command name)))
+
+(defn command-label "ENTRY's display form, its /name." [e] (string "/" (e :name)))
+
+(defn slash-input? "Whether TEXT's first non-blank character is the command prefix." [text]
+  (string/has-prefix? "/" (string/triml (or text "") " \t")))
+
+(defn parse-slash-input
+  "[name args] of a slash TEXT, NAME lowercased without its slash, ARGS the
+  trimmed tail; nil when TEXT is no slash command."
+  [text]
+  (def t (string/trim (or text "")))
+  (when (string/has-prefix? "/" t)
+    (def rest (string/slice t 1))
+    (def end (or (find-index |(index-of $ [32 9 10 13]) rest) (length rest)))
+    [(string/ascii-lower (string/slice rest 0 end)) (string/trim (string/slice rest end))]))
+
+(defn no-args-guard
+  "nil when ARGS is empty; the usage line for a help argument; the
+  rejection line otherwise."
+  [name args]
+  (when (pos? (length (or args "")))
+    (if (or (= "help" (string/ascii-lower args)) (index-of args ["--help" "-h"]))
+      (string "Usage: /" name)
+      (string "`/" name "` does not take arguments."))))
+
+(defn- prefix? [prefix name]
+  (and (<= (length prefix) (length name))
+       (= (string/ascii-lower prefix) (string/ascii-lower (string/slice name 0 (length prefix))))))
+
+(defn suggestions
+  "Catalog entries whose name or an alias starts with TEXT's bare /prefix,
+  a whole-name match first; nil once the text holds a blank."
+  [text]
+  (def value (or text ""))
+  (when (and (string/has-prefix? "/" value) (not (find |(index-of $ [32 9 10 13]) value)))
+    (def p (string/slice value 1))
+    (def matched (filter (fn [e] (some |(prefix? p $) (names-of e))) [;slash-catalog ;gateway-commands]))
+    (def whole (filter (fn [e] (some |(= (string/ascii-lower p) (string/ascii-lower $)) (names-of e))) matched))
+    [;whole ;(filter |(not (index-of $ whole)) matched)]))
+
+(defn known-name?
+  "Whether NAME is a builtin, a gateway cell command, or one the line
+  shell's handlers answer."
+  [name]
+  (truthy? (or (find-builtin name) (find-gateway-command name)
+               (index-of (string/ascii-lower (or name "")) fallback-names))))
+
+(defn unknown-text "The words for a command nobody answers to." [name]
+  (string "unknown command /" name " — /help lists commands"))

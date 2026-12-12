@@ -1,0 +1,656 @@
+# profiles.janet -- the named homes: the roster, a new home, the one a bare
+# launch boots, a home taken away, a home as an archive and back, and a
+# home's SOUL.md.
+#
+# SPDX-License-Identifier: MIT
+#
+# Upstream `organism/profile.lisp` (the roster, create, delete, use,
+# export-home, import) and the profile routes of `gateway/control.lisp`.
+# `paths.janet` says which home runs; this module answers every other
+# question about one.
+#
+# Every entry a home holds is one row of `home-entries`, and the row is the
+# only place a question about it is answered: whether a clone carries it,
+# shares it (a link into the source home: secrets and credentials have one
+# owner), and whether an archive ships it. An entry no row claims stays
+# behind.
+#
+# Where this port differs: a `settings' clone carries every installed cell
+# folder but the layer (Janet cells keep no installer's marker telling a
+# shipped install from the operator's own), linking the knowledge cells;
+# no wrapper command is written into ~/.local/bin; a whole archive's store
+# is history.jsonl as it reads now (the log is append-only, so a copy taken
+# while the organism writes ends on a whole line or on a tail the store's
+# repair drops).
+
+(import ./util)
+(import ./json)
+(import ./paths)
+(import ./config)
+(import ./store)
+(import ./verbs)
+
+(def home-entries
+  "Every entry a home holds: [ENTRY CARRIED SHARED SHIPPED WHOSE WHAT]. A
+  clone carries CARRIED rows (SHARED ones linked), an archive ships SHIPPED
+  rows, a whole archive every CARRIED row too, and the store."
+  [["config.jsonc" true false true :settings "the operator's settings"]
+   ["SOUL.md" true false true :settings "who this organism is"]
+   ["AGENTS.md" true false true :settings "the operator's rules for every session"]
+   ["SYSTEM.md" true false true :settings "the system prompt laid over the harness"]
+   ["themes.json" true false true :settings "the operator's themes"]
+   ["cells" true false true :settings "the cell folders"]
+   ["profile.jsonc" false false true :manifest "what this profile is"]
+   ["history.jsonl*" false false false :state "the store and its sidecars"]
+   ["composer-history" false false false :state "what was typed"]
+   ["usage.jsonl" false false false :state "the use ledger the index ranks by"]
+   ["theme-selection" false false false :state "the theme in use"]
+   ["keybinds.json" false false false :state "the chords as bound"]
+   ["operator-token" false false false :state "this home's gateway token"]
+   ["generations" false false false :state "the sealed generations"]
+   ["generations.jsonl" false false false :state "the generations' record"]
+   ["release-pin" false false false :state "the release `nodecode update VERSION' holds this home at"]
+   ["release.json" false false false :state "where this home was installed from"]
+   ["import" false false false :state "the import's held record"]
+   ["mcp" false false false :state "the MCP servers' sign-ins"]
+   ["secrets" true true false :settings "the pasted secrets"]
+   ["auth.json" true true false :settings "the provider credentials"]
+   ["link" false false false :state "this machine's name at its relay, and the browsers let in"]
+   ["backups" false false false :state "the backups, each this home whole, keys and all"]
+   ["snapshots" false false false :state "the snapshots, each this organism frozen"]
+   ["nodecode.log" false false false :state "the organism's log"]
+   ["profiles" false false false :default "the named homes, under the default one"]
+   ["active-profile" false false false :default "the sticky file, under the default one"]])
+
+(defn fail
+  "Refuse a profile request: raise TEXT."
+  [& parts]
+  (error (string ;parts)))
+
+# ------------------------------------------------------------- the manifest
+
+(defn- json-object-file
+  "The JSONC file at PATH as a table, or nil."
+  [path]
+  (def text (util/slurp-or path))
+  (def v (when text (try (json/decode-jsonc text) ([_] nil))))
+  (when (dictionary? v) v))
+
+(defn read-manifest
+  "HOME's profile.jsonc as a table, or nil."
+  [home]
+  (json-object-file (util/path-join home "profile.jsonc")))
+
+(defn write-manifest
+  "HOME's profile.jsonc with PAIRS (key value ...) laid over what it holds;
+  a nil value takes its member off. => the object written."
+  [home & pairs]
+  (def object (table ;(kvs (or (read-manifest home) {}))))
+  (each [k v] (partition 2 pairs) (put object k v))
+  (spit (util/path-join home "profile.jsonc") (string (json/encode object 2) "\n"))
+  object)
+
+(defn manifest-list
+  "KEY's list out of HOME's manifest, or an empty array."
+  [home key]
+  (def v (get (read-manifest home) key))
+  (if (indexed? v) (filter string? v) @[]))
+
+# --------------------------------------------------------------- the roster
+
+(defn- same-home? [a b]
+  (= (string/trimr (string a) "/") (string/trimr (string b) "/")))
+
+(defn store-path-of "HOME's store." [home] (util/path-join home "history.jsonl"))
+
+(defn profile-facts
+  "One profile as the roster reports it: {:name :home :description :source
+  :created-at :current :sticky :pid :port}, :pid and :port those of a live
+  owner of its store."
+  [name home]
+  (def manifest (or (read-manifest home) {}))
+  (def sticky (paths/sticky-profile))
+  (def store-file (store-path-of home))
+  (def live (and (store/owned-elsewhere? store-file) (store/read-owner store-file)))
+  @{:name name :home home
+    :description (get manifest "description")
+    :source (get manifest "source")
+    :created-at (get manifest "created_at")
+    :current (same-home? home (paths/home))
+    :sticky (if (= name "default") (nil? sticky) (= name sticky))
+    :pid (when live (get live "pid"))
+    :port (when live (get live "port"))})
+
+(defn profiles
+  "Every profile: the default home first, then each named one whose folder
+  is there."
+  []
+  (array/concat
+    @[(profile-facts "default" (paths/default-home))]
+    (seq [name :in (util/list-dir (paths/profiles-dir))
+          :when (and (paths/profile-name? name) (util/dir? (paths/profile-home name)))]
+      (profile-facts name (paths/profile-home name)))))
+
+(defn check-name
+  "NAME, or a refusal when it is no profile name."
+  [name]
+  (unless (paths/profile-name? name)
+    (fail (string/format "%j" (string (or name ""))) " is not a profile name: a-z, 0-9, _ and -, 64 at most, starting with a letter or digit"))
+  name)
+
+(defn find-profile
+  "NAME's record, or nil when there is no such profile."
+  [name]
+  (check-name name)
+  (cond (= name "default") (profile-facts "default" (paths/default-home))
+        (util/dir? (paths/profile-home name)) (profile-facts name (paths/profile-home name))))
+
+(defn require-profile
+  "NAME's record, or a refusal naming the nearest profile there is."
+  [name]
+  (or (find-profile name)
+      (let [guess (util/did-you-mean name (map |($ :name) (profiles)))]
+        (fail "no profile " name (if guess (string "; did you mean " guess "?") "")))))
+
+# ------------------------------------------------------------------- create
+
+(defn- copy-tree
+  "Copy the file or folder FROM to TO, modes, links and all, as `cp -a'
+  does (util/copy-tree: in this process, on every platform)."
+  [from to]
+  (try (util/copy-tree from to)
+    ([e] (fail "copying " from " failed: " e))))
+
+(defn- link? [p] (= :link (os/lstat p :mode)))
+
+(defn- knowledge-folder?
+  "Whether the cell folder DIR is a knowledge cell."
+  [dir]
+  (def text (util/slurp-or (util/path-join dir "cell.jdn")))
+  (def m (when text (try (parse text) ([_] nil))))
+  (and (dictionary? m) (= :knowledge (get m :kind))))
+
+(defn- drop-cloned-channels
+  "Take `channels' out of the config.jsonc a clone copied into HOME: a bot
+  token belongs to one home. => \"channels\" when there was one."
+  [home]
+  (def path (util/path-join home "config.jsonc"))
+  (def tree (json-object-file path))
+  (when (and tree (get tree "channels"))
+    (config/set-in! ["channels"] :remove :file path)
+    "channels"))
+
+(defn create-profile
+  "A new profile NAME: CLONE :settings (the default) carries this home's
+  settings and cells (the knowledge cells and the shared rows linked, the
+  layer left behind), :all forks it (everything carried copied), :blank is
+  an empty home. FROM names the source profile (default: this home). Never
+  the store. => the new home."
+  [name &named clone from description]
+  (def clone (or clone :settings))
+  (check-name name)
+  (when (index-of name paths/reserved-profile-names)
+    (fail name " is reserved: the default home, its folder, or a launch verb"))
+  (unless (index-of clone [:blank :settings :all])
+    (fail "clone is settings, all or blank, not " clone))
+  (def home (paths/profile-home name))
+  (when (util/exists? home) (fail "a profile named " name " already exists at " home))
+  (def source-record (when from (require-profile from)))
+  (def source (cond source-record (source-record :home) (not= clone :blank) (paths/home)))
+  # Built in a dot-named folder and published by one rename: nothing that
+  # walks profiles/ sees a half-made home.
+  (def staging (util/path-join (paths/profiles-dir) (string ".creating-" name "-" (util/token 3))))
+  (def carried @[])
+  (def shared @[])
+  (util/mkdirp (util/path-join staging "cells"))
+  (def layer-name (paths/identity-name))
+  (try
+    (do
+      (when source
+        (each [entry carries shares] home-entries
+          (def path (util/path-join source entry))
+          (when (and carries (not= entry "cells") (util/exists? path))
+            (def copy (util/path-join staging entry))
+            # Windows has no link to make here (upstream's make-symlink
+            # answers nil there): the entry is copied, and said carried.
+            (if (and (= clone :settings) shares (not util/windows?))
+              (do (os/symlink (os/realpath path) copy) (array/push shared entry))
+              (do (copy-tree path copy) (array/push carried entry)))))
+        (def cells (util/path-join source "cells"))
+        (each cell (util/list-dir cells)
+          (def dir (util/path-join cells cell))
+          (def to (util/path-join staging "cells" cell))
+          (when (and (util/dir? dir) (not (string/has-prefix? "." cell)))
+            (cond
+              (link? dir) (do (os/symlink (os/readlink dir) to) (array/push carried (string "cells/" cell)))
+              (= clone :all) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))
+              (and (knowledge-folder? dir) (not util/windows?))
+              (do (os/symlink (os/realpath dir) to) (array/push shared (string "cells/" cell)))
+              (knowledge-folder? dir) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))
+              (not= cell layer-name) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))))))
+      (def dropped (drop-cloned-channels staging))
+      (write-manifest staging
+                      "name" name
+                      "description" (or description "")
+                      "created_at" (util/iso-time)
+                      "source" (cond source-record (source-record :name) source (paths/profile-name))
+                      "clone" (if (= clone :blank) "none" (string clone))
+                      "carried" carried
+                      "shared" shared
+                      "dropped" (if dropped @[dropped] @[]))
+      (os/rename staging home))
+    ([e] (util/rm-rf staging) (error e)))
+  home)
+
+(defn created-text
+  "What a create of NAME at HOME, cloned as CLONE from FROM, says."
+  [name home clone from]
+  (def shares (manifest-list home "shared"))
+  (def dropped (manifest-list home "dropped"))
+  (string "created " name " at " home
+          (if (= clone :blank) ""
+            (string ", " (if (= clone :all) "a fork of " "the settings of ") (or from (paths/profile-name))
+                    (if (empty? shares) "" (string ", sharing " (string/join shares ", ")))))
+          (if (empty? dropped) "" (string "; no " (string/join dropped ", ") " (a bot token belongs to one home)"))
+          "; `nodecode -p " name "' runs it"))
+
+# -------------------------------------------------------------- delete, use
+
+(defn deletable
+  "NAME's record when it may be deleted, else a refusal saying why not."
+  [name]
+  (def record (require-profile name))
+  (when (= name "default")
+    (fail "the default profile is " (paths/default-home) " itself: not deleted, emptied by hand"))
+  (when (record :current) (fail name " is this process's own profile; delete it from another"))
+  (when (record :pid)
+    (fail name " is served by pid " (record :pid) (if (record :port) (string " on port " (record :port)) "")
+          "; stop that organism first"))
+  record)
+
+(defn delete-profile
+  "Remove profile NAME's whole home, and the sticky file when it named it."
+  [name]
+  (def record (deletable name))
+  (def sticky (= name (paths/sticky-profile)))
+  (util/rm-rf (record :home))
+  (when (and sticky (util/file? (paths/active-profile-path))) (os/rm (paths/active-profile-path)))
+  true)
+
+(defn use-profile
+  "Make NAME the profile a launch that names none boots into. => NAME."
+  [name]
+  (require-profile name)
+  (if (= name "default")
+    (when (util/file? (paths/active-profile-path)) (os/rm (paths/active-profile-path)))
+    (do (util/mkdirp (paths/default-home))
+      (util/write-atomic (paths/active-profile-path) (string name "\n"))))
+  name)
+
+# ----------------------------------------------------------------- the soul
+
+(defn soul-path
+  "NAME's SOUL.md, the file the channel kit reads; refused for no profile NAME."
+  [name]
+  (util/path-join ((require-profile name) :home) "SOUL.md"))
+
+(defn save-soul
+  "NAME's SOUL.md made CONTENT, or taken out when CONTENT is blank. => what
+  came of it."
+  [name content]
+  (def path (soul-path name))
+  (cond
+    (not (util/blank? content))
+    (do (util/write-atomic path content)
+      (string name "'s SOUL.md is saved; a channel's next message reads it"))
+    (util/file? path)
+    (do (os/rm path) (string name "'s SOUL.md is taken out; its channels speak without one"))
+    (string name " has no SOUL.md")))
+
+# --------------------------------------------------------- export, import
+
+(defn- snapshot-store
+  "Copy the store at FROM to TO up to its last whole line."
+  [from to]
+  (with [i (file/open from :rb)]
+    (with [o (file/open to :wb)]
+      (def chunk @"")
+      (def held @"")
+      (while (do (buffer/clear chunk) (file/read i (* 1024 1024) chunk) (pos? (length chunk)))
+        (buffer/push held chunk)
+        (when-let [cut (last (string/find-all "\n" held))]
+          (file/write o (buffer/slice held 0 (inc cut)))
+          (def rest (buffer/slice held (inc cut)))
+          (buffer/clear held) (buffer/push held rest))))))
+
+(defn export-home
+  "HOME as a gzipped tar at PATH: the rows an archive ships, or with WHOLE
+  every row a clone carries (the secrets and credentials among them) and the
+  store at STORE. STEP is called with what it is doing. One folder in the
+  tar, so `import-archive' brings it back as a home of its own; a linked row
+  rides by its content. => [PATH entries]."
+  [home path &named whole store step]
+  (def step (or step (fn [_])))
+  (def home (string/trimr home "/"))
+  (def folder (util/basename home))
+  (def parent (util/dirname home))
+  (def path (util/resolve-path path))
+  (def entries (seq [[entry carried _ shipped] :in home-entries
+                     :when (and (or shipped (and whole carried))
+                                (not (string/has-suffix? "*" entry))
+                                (util/exists? (util/path-join home entry)))]
+                 entry))
+  (def linked (filter |(link? (util/path-join home $)) entries))
+  (def plain (filter |(not (index-of $ linked)) entries))
+  (def knowledge (if (index-of "cells" entries)
+                   (seq [c :in (util/list-dir (util/path-join home "cells"))
+                         :let [d (util/path-join home "cells" c)]
+                         :when (and (link? d) (knowledge-folder? d))]
+                     (string "cells/" c))
+                   @[]))
+  (def staging (util/path-join (util/dirname path) (string "." (util/basename path) ".making")))
+  (util/rm-rf staging)
+  (util/mkdirp (util/path-join staging folder))
+  (os/chmod staging 8r700)
+  (defer (util/rm-rf staging)
+    (def store (or store (store-path-of home)))
+    (def stored (when (and whole (util/file? store))
+                  (step "copying the store")
+                  (snapshot-store store (util/path-join staging folder "history.jsonl"))
+                  true))
+    # Packed in this process (archive.janet), as `tar -c` packs them: the
+    # plain rows with links kept as links (the knowledge cells left out),
+    # then the linked rows and the knowledge cells by their content (tar -h).
+    (step "packing")
+    (def collect (util/archive 'collect))
+    (defn under [name] (string folder "/" name))
+    (def tar-entries
+      (array/concat
+        @[]
+        (if stored (collect staging (under "history.jsonl")) [])
+        ;(seq [e :in plain] (collect parent (under e) :exclude (map under knowledge)))
+        ;(seq [e :in (array/concat @[] linked knowledge)] (collect parent (under e) :follow true))))
+    (when (empty? tar-entries) (fail home " holds nothing an archive carries"))
+    (step "compressing")
+    (def made (util/path-join staging "home.tar.gz"))
+    (try ((util/archive 'write-tar-gz) tar-entries made) ([e] (fail "packing failed: " e)))
+    (when whole (os/chmod made 8r600))
+    (util/mkdirp (util/dirname path))
+    (util/rename-over made path))
+  [path (if (and whole (util/file? (or store (store-path-of home)))) (array/concat @["history.jsonl"] entries) entries)])
+
+(defn export
+  "NAME's home as a gzipped tar at PATH (`export-home`). => PATH."
+  [name path &named whole]
+  (first (export-home ((require-profile name) :home) path :whole whole)))
+
+(defn import-archive
+  "A profile from the archive at PATH, as NAME (default: its manifest's name,
+  else its folder's). Refuses a reserved or taken name. => the name."
+  [path &named name]
+  (def path (util/resolve-path path))
+  (unless (util/file? path) (fail "no archive at " path))
+  (def staging (util/path-join (paths/cache-dir) (string "profile-import-" (util/token 4))))
+  (util/mkdirp staging)
+  (defer (util/rm-rf staging)
+    # Unpacked in this process (archive.janet): no tar is run.
+    (def entries (try ((util/archive 'read-archive) (slurp path)) ([e] (fail e))))
+    (try ((util/archive 'extract) entries staging) ([e] (fail e)))
+    (def folders (filter |(util/dir? (util/path-join staging $)) (util/list-dir staging)))
+    (unless (= 1 (length folders))
+      (fail "the archive holds " (length folders) " top-level folders, not one"))
+    (def folder (util/path-join staging (first folders)))
+    (def name (or name (get (read-manifest folder) "name") (string/triml (first folders) ".")))
+    (check-name name)
+    (when (index-of name paths/reserved-profile-names)
+      (fail name " is reserved; --name NAME picks another"))
+    (def home (paths/profile-home name))
+    (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
+    (try ((util/archive 'extract) entries home :strip 1 :only (first folders)) ([e] (fail e)))
+    (write-manifest home "name" name "imported_at" (util/iso-time) "imported_from" path)
+    name))
+
+# ------------------------------------------- distributions: a git remote
+
+(defn repository-links
+  "The symbolic links under DIRECTORY, .git/ passed over, as find prints
+  them (upstream's cells.lisp repository-links)."
+  [directory]
+  (def out @[])
+  (defn walk [d]
+    (each c (sort (util/list-dir d))
+      (def p (util/path-join d c))
+      (cond (= c ".git") nil
+            (link? p) (array/push out p)
+            (= :directory (os/lstat p :mode)) (walk p))))
+  (walk (string/trimr directory "/"))
+  out)
+
+(defn install-distribution
+  "A profile from the git repository at URL -- a distribution: a home laid
+  out like any other, with a profile.jsonc naming it -- cloned shallow, as
+  NAME (default: the manifest's name, else the repository's). A repository
+  carrying a symbolic link is refused. The remote and the install time are
+  stamped in distribution.json, never in the manifest; what the organism
+  keeps for itself is excluded from git. => the name."
+  [url &named name]
+  (def staging (util/path-join (paths/cache-dir) (string "profile-install-" (util/token 4))))
+  (util/mkdirp staging)
+  (defer (util/rm-rf staging)
+    (def repository (util/path-join staging "repository"))
+    (def r (util/run ["git" "clone" "--quiet" "--depth" "1" url repository]))
+    (unless (zero? (r :code)) (fail "git clone of " url " failed: " (util/trim (r :err))))
+    (def links (repository-links repository))
+    (unless (empty? links)
+      (fail url " carries symbolic link" (if (= 1 (length links)) "" "s") " ("
+            (string/join links ", ") "); a distribution may not"))
+    (def name (or name (get (read-manifest repository) "name")
+                  (let [tail (last (string/split "/" (string/trimr url "/")))]
+                    (if (string/has-suffix? ".git" tail) (string/slice tail 0 -5) tail))))
+    (check-name name)
+    (when (index-of name paths/reserved-profile-names)
+      (fail name " is reserved; --name NAME picks another"))
+    (def home (paths/profile-home name))
+    (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
+    (copy-tree repository home)
+    (write-manifest home "name" name)
+    # Out of the repository: the private entries, then the cell folders the
+    # organism installs and writes, which a pull must never contend for.
+    (when (util/dir? (util/path-join home ".git"))
+      (util/mkdirp (util/path-join home ".git" "info"))
+      (spit (util/path-join home ".git" "info" "exclude")
+            (string "# nodecode: what a profile keeps for itself\n"
+                    ;(seq [[entry _ _ shipped whose] :in home-entries
+                           :unless (or shipped (= whose :default))]
+                       (string "/" entry "\n"))
+                    "/cells\n")))
+    (spit (util/path-join home "distribution.json")
+          (string (json/encode @{"source" url "installed_at" (util/iso-time)}) "\n"))
+    name))
+
+(defn update-distribution
+  "Pull NAME's distribution: git pull --ff-only --autostash in its home, so
+  its owned paths move and the operator's edits ride over the top. => git's
+  last line, or `up to date'."
+  [name]
+  (def home ((require-profile name) :home))
+  (unless (and (json-object-file (util/path-join home "distribution.json"))
+               (util/dir? (util/path-join home ".git")))
+    (fail name " was not installed from a distribution; nothing to pull"))
+  (def r (util/run ["git" "-C" home "pull" "--ff-only" "--autostash" "--quiet"]))
+  (unless (zero? (r :code)) (fail "git pull in " name " failed: " (util/trim (r :err))))
+  (or (last (filter |(not (empty? $)) (util/lines (r :out)))) "up to date"))
+
+# -------------------------------------------------------------------- JSON
+
+(defn row-json
+  "RECORD as the page lists it."
+  [record]
+  (def home (record :home))
+  (def manifest (or (read-manifest home) {}))
+  (def store-file (store-path-of home))
+  (def kept (try (do (deletable (record :name)) nil) ([e] (string e))))
+  (def out @{"name" (record :name) "home" home
+             "description" (or (record :description) "")
+             "current" (record :current) "sticky" (record :sticky)
+             "soul" (util/file? (util/path-join home "SOUL.md"))})
+  (each [k v] [["source" (record :source)] ["created_at" (record :created-at)]
+               ["clone" (get manifest "clone")] ["pid" (record :pid)] ["port" (record :port)]
+               ["store_bytes" (os/stat store-file :size)] ["kept" kept]]
+    (when v (put out k v)))
+  (def shares (manifest-list home "shared"))
+  (unless (empty? shares) (put out "shares" shares))
+  out)
+
+(defn profiles-json
+  "Every profile as `row-json` says it; this home; the profiles folder; TEXT."
+  [&opt text]
+  (def out @{"this" (paths/profile-name) "home" (paths/home) "folder" (paths/profiles-dir)
+             "profiles" (map row-json (profiles))})
+  (when text (put out "text" text))
+  out)
+
+(defn list-text
+  "The roster as `nodecode profile list` prints it."
+  []
+  (string/join
+    (seq [r :in (profiles)]
+      (string (if (r :current) "* " "  ") (r :name) "  " (r :home)
+              (if (r :pid) (string "  pid " (r :pid) (if (r :port) (string " port " (r :port)) "")) "")
+              (if (r :sticky) "  boots by default" "")
+              (if (util/blank? (r :description)) "" (string "  " (r :description)))))
+    "\n"))
+
+# ------------------------------------------------------------- the verbs
+
+(var switch-performer
+  "What performs a switch: a function of NAME and the plan's argv, or nil
+  when nothing in this process can (a gateway serving every shell)."
+  nil)
+
+(defn switch-plan
+  "The argv that moves a shell to profile NAME: SELF, `-p NAME', no other
+  profile flag. Refused for no such profile and for the one running."
+  [name self]
+  (when ((require-profile name) :current) (fail "this shell is already running " name))
+  (def kept @[])
+  (var i 0)
+  (def words (tuple/slice self 1))
+  (while (< i (length words))
+    (def w (words i))
+    (if (index-of w ["-p" "--profile"]) (+= i 2) (do (array/push kept w) (++ i))))
+  [(first self) "-p" name ;kept])
+
+(defn needs-yes?
+  "Whether E is the refusal a delete nobody said yes to raises."
+  [e]
+  (and (dictionary? e) (truthy? (get e :needs-yes))))
+
+(def profile-verbs
+  "The profile verbs, in help's order: what profile-command reads, what its
+  help prints, what a mistyped verb is matched against (upstream's
+  *profile-verbs*)."
+  [(verbs/make-verb "list" "every profile, the one a bare launch boots, a live one's gateway"
+                    :detail "One line each: * marks this process's own profile, then its home, the pid and port of an organism serving it, `boots by default' for the one a launch that names none takes, and its description.")
+   (verbs/make-verb "use" "boot NAME when a launch names no profile" :arguments "NAME"
+                    :detail "Writes ~/.nodecode/active-profile; `use default' removes it. The process that runs it stays where it is: a profile is chosen when an organism starts.")
+   (verbs/make-verb "switch" "run NAME here, now: this shell comes back in that home" :arguments "NAME"
+                    :detail "The shell gives the terminal back, closes its store and relaunches itself under `-p NAME' in the same window. Where `use' moves the next bare launch, `switch' moves this one. Refused for the profile already running.")
+   (verbs/make-verb "create" "a new home sharing your memories, skills and credentials: --blank for an empty one, --clone-all for a fork that copies them"
+                    :label "create NAME"
+                    :arguments "NAME [--blank | --clone-all] [--from NAME] [--description TEXT]"
+                    :detail "Carries config.jsonc, auth.json, secrets/, SOUL.md, AGENTS.md, themes and the installed cells, the knowledge cell of your memories and skills linked: the same abilities and the same memory over a fresh store and a fresh layer, because a second profile almost always wants the first one's abilities. --blank makes an empty home instead and the setup walk runs at its first launch. --clone-all carries your own cell folders too, and the layer with its git history: a fork of the organism. --from NAME clones that profile instead of this one. Never the store.")
+   (verbs/make-verb "delete" "remove NAME's whole home: store, layer and secrets" :arguments "NAME [--yes]"
+                    :detail "Asks first on a terminal; --yes answers for a script. Refused for the default profile, for the profile this process runs, and while an organism serves it.")
+   (verbs/make-verb "export" "NAME's home as a tar.gz, without its store, secrets and credentials"
+                    :arguments "NAME PATH [--whole]"
+                    :detail "The settings, SOUL.md, AGENTS.md, themes and the cell folders, a knowledge cell among them: what the home may hand on. --whole is the home to come back to: its secrets, its credentials and a copy of its store taken while it runs, beside the rest, readable by you alone. `import' brings either back as a profile.")
+   (verbs/make-verb "import" "a profile from an archive export wrote"
+                    :label "import PATH" :arguments "PATH [--name NAME]"
+                    :detail "Named by the archive's profile.jsonc unless --name says otherwise; a name already taken is refused.")
+   (verbs/make-verb "install" "a profile from a git repository: a distribution"
+                    :label "install URL" :arguments "URL [--name NAME]"
+                    :detail "A home laid out like any other, with a profile.jsonc naming it, cloned shallow. A repository carrying a symbolic link is refused. What the organism keeps for itself, its memory and its store, stays out of the repository.")
+   (verbs/make-verb "update" "pull NAME's distribution" :arguments "NAME"
+                    :detail "git pull --ff-only --autostash in its home: the distribution's files move, your edits ride over the top, the cells and the store are never touched.")
+   (verbs/make-verb "help" "this text, or one verb's" :arguments "[VERB]")])
+
+(defn profile-usage
+  "The profile verbs' help: COMMAND's usage line and the verbs' list TEXT."
+  [command text]
+  (string "usage: " command " [VERB] [ARGUMENTS]\n\nA profile is a home of its own — its config, secrets, store, layer and gateway — and a new one reads your memories, skills and credentials where they are rather than copying them; `--clone-all' forks those too. `nodecode -p NAME' runs one; with no verb, "
+          command " lists them.\n\nverbs\n" text))
+
+(defn usage-refusal
+  "The text of E when it is a profile request its verbs cannot read (exit 2
+  on a command line), else nil."
+  [e]
+  (when (dictionary? e) (get e :usage)))
+
+(defn profile-command
+  "One `profile' verb over WORDS (a list, or one string split on spaces),
+  answered as upstream's profile-command answers it: the text it prints, or
+  a refusal.  `help [VERB]', or --help or -h anywhere, answers help instead.
+  COMMAND names the surface in what help and a refusal say (default
+  `nodecode profile').  Words the verbs cannot read raise {:usage TEXT}
+  (usage-refusal); a delete without --yes raises {:needs-yes DETAIL
+  :question Q :name NAME} (needs-yes?)."
+  [words &named command]
+  (def command (or command "nodecode profile"))
+  (def read (verbs/read-verbs words profile-verbs :usage profile-usage :noun "profile verb"
+                              :default "list" :command command))
+  (case (read 0)
+    :help (break (read 1))
+    :refused (error @{:usage (read 1)}))
+  (def [_ verb words] read)
+  (defn usage-fail [& detail] (error @{:usage (verbs/usage-fail command verb (string ;detail))}))
+  (defn flag [f] (when-let [i (index-of f words)] (array/remove words i) true))
+  (defn option [f]
+    (when-let [i (index-of f words)]
+      (def v (get words (inc i)))
+      (unless v (usage-fail f " needs a value."))
+      (array/remove words i 2)
+      v))
+  (defn nothing-more []
+    (unless (empty? words)
+      (usage-fail verb " does not take " (string/join (map |(string/format "%j" $) words) " ") ".")))
+  (defn positional [what] (if (empty? words) (usage-fail verb " needs a " what ".") (let [w (first words)] (array/remove words 0) w)))
+  (defn last-positional [what] (def w (positional what)) (nothing-more) w)
+  (case verb
+    "list" (do (nothing-more) (list-text))
+    "use" (let [name (last-positional "NAME")]
+            (use-profile name)
+            (string name " boots by default from the next launch on; this process stays on " (paths/profile-name)))
+    "switch" (let [name (last-positional "NAME")]
+               (def argv (switch-plan name ["nodecode"]))
+               (unless switch-performer
+                 (fail "nothing in this image performs a switch; `nodecode -p " name "' runs " name " in a new shell"))
+               (switch-performer name argv))
+    "create" (let [all (flag "--clone-all") blank (flag "--blank")
+                   from (option "--from") description (option "--description")
+                   name (last-positional "NAME")
+                   clone (cond all :all blank :blank :settings)]
+               (when (and all blank) (fail "create: --blank and --clone-all ask for opposite homes."))
+               (created-text name (create-profile name :clone clone :from from :description description) clone from))
+    "delete" (let [yes (flag "--yes") name (last-positional "NAME")]
+               (deletable name)
+               (unless yes
+                 (error @{:needs-yes (string "delete removes " name "'s whole home: its store, layer and secrets. \""
+                                             command " delete " name " --yes\" means it.")
+                          :question (string "Delete " name "'s whole home, with its store, layer and secrets? [y/N]")
+                          :name name}))
+               (delete-profile name)
+               (string "deleted " name))
+    "export" (let [whole (flag "--whole") name (positional "NAME") path (last-positional "PATH")]
+               (string "exported " name " to " (export name path :whole whole)
+                       (if whole ", its store and keys with it: keep it where you keep passwords" "")))
+    "import" (let [name (option "--name") path (last-positional "PATH")
+                   imported (import-archive path :name name)]
+               (string "imported " imported " from " path "; `nodecode -p " imported "' runs it"))
+    "install" (let [name (option "--name") url (last-positional "URL")
+                    installed (install-distribution url :name name)]
+                (string "installed " installed " from " url "; `nodecode -p " installed "' runs it, `profile update "
+                        installed "' pulls it"))
+    "update" (let [name (last-positional "NAME")]
+               (string name ": " (update-distribution name)))
+    "help" (error "help is answered above")))

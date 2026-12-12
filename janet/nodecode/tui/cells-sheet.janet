@@ -1,0 +1,284 @@
+# cells-sheet.janet -- /cells and /generations as sheets in the middle of
+# the window: the organism's cells, and the generations it was.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/cells-sheet.lisp and src/tui/generations.lisp over the
+# list sheet (tui/sheet.janet open-list-sheet).  /cells lists this
+# machine's cells -- those that need a look first, then the ones on, the
+# shipped ones not installed, the own and the off -- from
+# /api/gateway/cells; the chosen one is laid open beside the list: what it
+# is for, its failure whole, the commands it adds, whether it runs, its
+# folder.  Space turns it on or off, r restarts it, both answered on the
+# key row.  Its Hub tab (Tab, or Left and Right) lists the hub's entries
+# from /api/gateway/cells/hub, under the index that lists each; Space on
+# one asks in place, saying where it comes from and that it runs with the
+# operator's authority, and a second Space installs it at the commit read.
+# /generations lists the sealed generations newest first, the one the
+# organism stands on marked; Enter on an older one goes back to it after a
+# confirm (the admin rollback op).
+#
+# Home's first row, + New cell, leaves "Make a cell that " in the composer
+# (upstream's CELLS-NEW): the operator finishes the sentence and the agent
+# builds it as a made cell (made-cells.janet's new-cell); /cells new NAME
+# or /cells new WHAT IT DOES starts the sentence with them.
+#
+# Narrowed, said here: a generation is
+# shown by what it recorded (version, reason, the cell folders' heads) --
+# the Janet port seals no per-change descriptions.
+
+(import ../generations)
+(import ./sheet)
+(import ./dialog)
+(import ./composer)
+(import ./history)
+
+(var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
+(var admin-call "(fn [model op args then]): tui/commands' admin call." nil)
+
+# ------------------------------------------------------------------ /cells
+
+(defn cell-items
+  "A /api/gateway/cells answer as the sheet's items, grouped."
+  [answer]
+  (def rows (or (get answer "cells") []))
+  (defn item [r]
+    @{:label (r "name") :value (r "name") :row r :search (or (r "description") "")
+      :badge (cond (r "failures") ["failed" :danger]
+                   (r "refused") ["refused" :danger]
+                   (r "started") ["on" :success]
+                   (r "on") ["on" :muted]
+                   ["off" :muted])})
+  (def groups [["Needs a look" |(or ($ "failures") ($ "refused"))]
+               ["On" |(and ($ "on") (not ($ "failures")) (not ($ "refused")))]
+               ["Shipped with nodecode" |(and (not ($ "on")) (= "shipped" ($ "source")))]
+               ["Off" |(and (not ($ "on")) (not= "shipped" ($ "source")))]])
+  (def seen @{})
+  (def out @[])
+  (each [heading pred] groups
+    (def members (filter |(and (not (seen ($ "name"))) (pred $)) rows))
+    (unless (empty? members)
+      (array/push out @{:label heading :heading true})
+      (each r members (put seen (r "name") true) (array/push out (item r)))))
+  out)
+
+(defn hub-items
+  "A /api/gateway/cells/hub answer as the Hub tab's items, under the index
+  that lists each."
+  [answer]
+  (def rows (or (get answer "cells") []))
+  (def out @[])
+  (each [heading index] [["Nodecode's hub" "hub"] ["The community's" "community"]]
+    (def members (filter |(= index (or ($ "index") "hub")) rows))
+    (unless (empty? members)
+      (array/push out @{:label heading :heading true})
+      (each r members
+        (array/push out @{:label (r "name") :value (r "name") :row r :hub true
+                          :search (or (r "description") "")
+                          :badge (if (r "on") ["installed" :success] ["hub" :muted])}))))
+  out)
+
+(def new-cell-lines
+  "What the pane says of the new row, a paragraph each."
+  ["Say what it should do. The agent asks what it still needs, builds it as a cell of its own and turns it on here, with no restart."
+   "Enter leaves \u201cMake a cell that \u201d in the composer: finish the sentence."
+   "Anywhere else, in a room or on the web page, just ask for one."])
+
+(defn new-cell-item
+  "Home's `+ New cell' row: Enter or Space starts a cell by talking."
+  []
+  @{:label "+ New cell" :value :new :new true :search "new cell"})
+
+(defn cell-sentence
+  "The sentence a new cell starts from: `Make a cell that ', NAME and WHAT
+  it does in it when given."
+  [&opt name what]
+  (string "Make a cell " (if name (string "named " name " ") "") "that " (or what "")))
+
+(defn new-words
+  "WORDS after /cells new as [NAME WHAT]: one word names the cell; more say
+  what it does."
+  [words]
+  (def w (string/trim (or words "")))
+  (cond (empty? w) [nil nil]
+        (string/find " " w) [nil w]
+        [w nil]))
+
+(defn cells-new
+  "Start a cell by talking: close the sheet and leave the composer reading
+  `Make a cell that ', for the operator to finish."
+  [model &opt name what]
+  (when (dialog/current model) (dialog/dismiss-dialog model nil))
+  (history/replace-composer-text model (cell-sentence name what))
+  nil)
+
+(defn- short-pin [commit] (if (string? commit) (string/slice commit 0 (min 12 (length commit))) ""))
+
+(defn hub-source
+  "Where the hub's entry R comes from: its repository, the folder in it."
+  [r]
+  (string (r "git") (if (r "path") (string " (" (r "path") ")") "")))
+
+(defn cell-detail
+  "The chosen cell laid open: what it is for, its failure whole, its
+  commands, whether it runs, its folder."
+  [item]
+  (when (item :new)
+    (break (seq [p :in new-cell-lines l :in [[p :foreground] ["" nil]]] l)))
+  (def r (item :row))
+  (when (item :hub)
+    (break [[(or (r "description") "") :foreground] ["" nil]
+            [(if (r "on") "Installed" (if (= "community" (r "index")) "On the community hub" "On the hub")) :muted]
+            [(string "Source: " (hub-source r)) :muted]
+            [(string "Pinned at " (short-pin (r "commit"))) :muted]
+            ["" nil]
+            ;(if (item :asked)
+               [[(string "Install " (r "name") "?") :warning]
+                [(string "From " (hub-source r) " at " (short-pin (r "commit")) ".") :foreground]
+                ["It is code from outside this binary and runs with your authority." :foreground]
+                ["Space installs it; any other key leaves it." :muted]]
+               [["Space installs it at that commit: code from outside this binary, run with your authority." :muted]])]))
+  [[(or (r "description") "") :foreground] ["" nil]
+   ;(if-let [f (r "failures")] [["Failed" :danger] ;(seq [x :in f] [(x "text") :danger]) ["" nil]] [])
+   ;(if-let [why (r "refused")] [["Refused" :danger] [why :danger] ["" nil]] [])
+   [(string "Runs: " (cond (r "started") "yes, started" (r "on") "on, not started" "no, off")) :muted]
+   [(string "Source: " (r "source")) :muted]
+   ;(if-let [k (r "kind")] [[(string "Kind: " k) :muted]] [])
+   ;(if-let [c (r "commands")] [[(string "Commands: " (string/join (map |(string "/" $) c) " ")) :muted]] [])
+   ;(if-let [why (r "kept")] [[(string "Stays on: " why) :muted]] [])
+   ;(if-let [d (r "folder")] [[(string "Folder: " (dialog/home-abbreviated d)) :muted]] [])])
+
+(defn open-cells-sheet
+  "/cells: every cell, the chosen one laid open; the hub's on its tab."
+  [model]
+  (def s (sheet/open-list-sheet model "Cells · Home" @[] cell-detail
+                                [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                                :empty-label "Reading the cells…"))
+  (put s :tab :home)
+  (put s :home-items @[(new-cell-item)])
+  (put s :items (s :home-items))
+  (put s :hub-items nil)
+  (defn show [tab]
+    (put s :tab tab)
+    (put s :asked nil)
+    (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
+    (put s :keys (if (= tab :home)
+                   [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                   [["space" "install"] ["tab" "home"] ["esc" "close"]]))
+    (put s :items (if (= tab :home) (s :home-items) (or (s :hub-items) @[])))
+    (when (= tab :hub)
+      (put s :empty-label (cond (s :hub-failed) (string "The hub could not be read: " (s :hub-failed))
+                                (nil? (s :hub-items)) "Reading the hub…"
+                                "The hub lists nothing this machine runs")))
+    (put s :sel 0)
+    (sheet/list-sheet-move s 0)
+    (when (and (= tab :hub) (s :hub-stale))
+      (sheet/sheet-flash s (string "This is the copy last read: " (s :hub-stale)) :muted)))
+  (defn load [model answer]
+    (when (= s (dialog/current model))
+      (if (answer :error) (put s :empty-label (answer :error))
+        (do (put s :home-items @[(new-cell-item) ;(cell-items answer)])
+          (when (= :home (s :tab))
+            (put s :items (s :home-items)) (put s :empty-label "No cells")
+            # The sheet opens on a cell, so Space never starts one.
+            (unless (get-in s [:items (s :sel) :row])
+              (put s :sel (or (find-index |($ :row) (s :items)) 0)))
+            (sheet/list-sheet-move s 0))))
+      (when-let [t (and (not (answer :error)) (answer "text"))]
+        (sheet/sheet-flash s t :success))))
+  (defn load-hub [model answer]
+    (when (= s (dialog/current model))
+      (put s :hub-failed (or (answer :error) (answer "error")))
+      (put s :hub-stale (answer "stale"))
+      (put s :hub-items (if (s :hub-failed) @[] (hub-items answer)))
+      (when (= :hub (s :tab)) (show :hub))))
+  (defn switch [model s body saying]
+    (sheet/sheet-call model s (fn [] nil)
+                      (fn [model _]
+                        (api-call model "POST" "/api/gateway/cells" body
+                                  (fn [model v]
+                                    (if (v :error) (sheet/sheet-flash s (v :error) :danger) (load model v)))))
+                      saying))
+  (put s :on-space (fn [model s item]
+                     (if (item :new) (cells-new model)
+                     (unless (item :heading)
+                       (def on (truthy? (get-in item [:row "on"])))
+                       (cond
+                         (and (item :hub) on) (sheet/sheet-flash s (string (item :value) " is installed; the Home tab turns it off") :muted)
+                         (and (item :hub) (not= (s :asked) (item :value)))
+                         (do (put s :asked (item :value))
+                           (put item :asked true)
+                           (sheet/sheet-flash s (string "Space again installs " (item :value)) :warning :stays true))
+                         (item :hub)
+                         (do (put s :asked nil)
+                           ((s :hub-install) model s item))
+                         (switch model s {"name" (item :value) "on" (not on)}
+                                 (string "Turning " (item :value) (if on " off…" " on…"))))))))
+  (put s :on-enter (fn [model s item]
+                     (if (item :new) (cells-new model)
+                     (when (and (not (item :heading)) (not (get-in item [:row "on"]))
+                                (= "shipped" (get-in item [:row "source"])))
+                       (switch model s {"name" (item :value) "on" true} (string "Installing " (item :value) "…"))))))
+  (put s :on-key (fn [model s k]
+                   (unless (= " " (k :code))
+                     (put s :asked nil)
+                     (each i (s :items) (put i :asked nil)))
+                   (cond
+                     (= :tab (k :code)) (do (show (if (= :home (s :tab)) :hub :home)) true)
+                     (and (= :right (k :code)) (not (s :stacked)) (= :home (s :tab))) (do (show :hub) true)
+                     (and (= :left (k :code)) (not (s :open)) (= :hub (s :tab))) (do (show :home) true)
+                     (and (= "r" (k :code)) (= :home (s :tab)) (zero? (length (s :query))))
+                     (do (when-let [item (sheet/list-sheet-chosen s)]
+                           (unless (or (item :heading) (item :new))
+                             (switch model s {"name" (item :value)} (string "Restarting " (item :value) "…"))))
+                       true))))
+  (put s :hub-install
+       (fn [model s item]
+         (switch model s {"name" (item :value) "on" true "commit" (get-in item [:row "commit"])}
+                 (string "Installing " (item :value) " from the hub…"))
+         (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)))
+  (api-call model "GET" "/api/gateway/cells" nil load)
+  (api-call model "GET" "/api/gateway/cells/hub" nil load-hub)
+  nil)
+
+# ------------------------------------------------------------ /generations
+
+(defn generation-items
+  "The sealed generations, newest first, the one stood on marked."
+  [gens]
+  (def newest (last gens))
+  (seq [g :in (reverse gens)]
+    @{:label (string (g "n") ". " (or (g "reason") "")) :value (g "n") :gen g
+      :search (string (g "at") " " (g "version"))
+      :tone (if (= g newest) :foreground :muted)
+      :badge (when (= g newest) ["now" :success])}))
+
+(defn generation-detail [item]
+  (def g (item :gen))
+  [[(string "Sealed " (g "at")) :muted]
+   [(string "nodecode " (g "version")) :muted]
+   ["" nil]
+   ["Cell folders at" :foreground]
+   ;(seq [[name sha] :in (sort (pairs (or (g "heads") {})))] [(string "  " name "  " (string/slice sha 0 (min 12 (length sha)))) :muted])])
+
+(defn open-generations-sheet
+  "/generations: the organism's history, and the way back to a change in it."
+  [model]
+  (def gens (try (generations/all) ([_] @[])))
+  (def s (sheet/open-list-sheet model (string "Generations (" (length gens) ")") (generation-items gens) generation-detail
+                                [["enter" "go back to it"] ["esc" "close"]]
+                                :empty-label "No generation sealed yet"))
+  (put s :on-enter
+       (fn [model s item]
+         (unless (= (item :gen) (last gens))
+           (dialog/open-picker-dialog
+             model (string "Go back to generation " (item :value) "?")
+             [(dialog/picker-row :label "Stay where it is" :value false)
+              (dialog/picker-row :label (string "Restore generation " (item :value)) :value true :tone :danger)]
+             (fn [model yes]
+               (when yes
+                 (admin-call model "rollback" [(string (item :value))]
+                             (fn [model text error-p] (composer/show-status model text :error-p error-p))))
+               nil)
+             :subtitle "Every cell folder goes back to what it recorded; newer folders go to the trash."))))
+  nil)

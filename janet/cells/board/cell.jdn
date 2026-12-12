@@ -1,0 +1,6 @@
+{:name "board"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "Sessions that join a board read each other's posts at their next model request; a post that @mentions an idle session starts its turn."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

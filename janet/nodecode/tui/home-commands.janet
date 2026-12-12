@@ -1,0 +1,669 @@
+# home-commands.janet -- the slash commands about this home and this
+# shell rather than a session's turn: /fork, /context, /btw, /doctor,
+# /backup, /profile, /web, /import, /gc and /execs.
+#
+# SPDX-License-Identifier: MIT
+#
+# Ports of upstream's shell arms: client-session.lisp slash-fork-op,
+# dispatch.lisp's /context (the organism's answer over POST
+# /api/gateway/slash) and context-view.lisp's picker, headless.lisp
+# slash-doctor-op and headless-gc with bare.lisp's /gc dialog,
+# store/backup.lisp slash-backup-op (over POST/GET /api/gateway/backups),
+# dispatch.lisp's profile roster (open-profiles-picker, open-profile-actions,
+# profile-picker-delete), `nodecode web' (web-text) and the import walk
+# (setup.lisp's import stage).  Every call to the organism runs off the loop
+# through the hooks commands.janet sets (api-call, admin-call).
+#
+# Narrowed, said here: /context paints no grid picture of the window -- its
+# parts are rows marked in their tones -- and has no skills-and-memories
+# index or notes part (context.janet says why); /import reads the homes
+# found here or a folder, not a repository.
+
+(import ../util)
+(import ../term/program)
+(import ../paths)
+(import ../json)
+(import ../client)
+(import ../account)
+(import ../profiles)
+(import ../import/worlds)
+(import ./dialog)
+(import ./composer)
+(import ./transcript/layout :as lay)
+(import ./transcript/markdown :as md)
+(import ./format)
+(import ../ui/progress)
+(import ./execs :as tui-execs)
+(import ./gc-report)
+
+(def row dialog/picker-row)
+(def- seg lay/seg)
+
+(var api-call "(fn [model method path body then &named seconds detached]): the control surface, set by commands.janet." nil)
+(var admin-call "(fn [model op args then]): an admin op, set by commands.janet." nil)
+(var switch-to "(fn [model sid]): switch the shell to a session, set by commands.janet." nil)
+
+(defn- session-id [model] (or (get-in model [:client :session-id]) (model :session-id)))
+
+(defn- show [model text &named error-p title]
+  (def t (string/trimr (string (or text ""))))
+  (unless (empty? t) (composer/show-status model t :error-p error-p :title title))
+  nil)
+
+(defn unoffered "What NAME answers a line it offers no row for." [name]
+  (string "/" name " offers no such choice; /" name " alone shows what it does"))
+
+# ------------------------------------------------------------------ /fork
+
+(defn fork-session
+  "/fork: a new session at the current head of this one, switched to."
+  [model]
+  (def parent (session-id model))
+  (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
+            (fn [model v]
+              (if (v :error) (show model (string "fork: " (v :error)) :error-p true)
+                (do (switch-to model (v "session_id"))
+                  (show model (string "Forked from " parent)))))))
+
+# --------------------------------------------------------------- /context
+
+(defn- tokens-text [v]
+  (def v (or v 0))
+  (defn tenths-of [unit suffix]
+    (def tenths (math/floor (/ (+ (* v 10) (math/floor (/ unit 2))) unit)))
+    (string (math/floor (/ tenths 10)) (if (pos? (% tenths 10)) (string "." (% tenths 10)) "") suffix))
+  (cond (< v 1000) (string/format "%d" v) (< v 999950) (tenths-of 1000 "k") (tenths-of 1000000 "M")))
+
+(defn- share [n data]
+  (def whole (or (data "window") (max 1 (data "total"))))
+  (string/format "%.1f%%" (* 100 (/ n whole))))
+
+(defn context-amount "A row's detail: TOKENS and their share, aligned." [tokens data]
+  (string/format "%6s  %6s" (tokens-text tokens) (share tokens data)))
+
+(defn- part-label [part data]
+  (case (part "key")
+    "tools" (string (part "label") " · " (length (part "items")))
+    "history" (let [n (length (data "units"))] (string (part "label") " · " n " turn" (if (= 1 n) "" "s")))
+    (part "label")))
+
+(defn context-rows
+  "The /context picker's rows: each part (history always), the free room,
+  the over-time row when the log holds rounds."
+  [data]
+  [;(seq [p :in (data "parts") :when (or (= "history" (p "key")) (pos? (p "tokens")))]
+      (row :label (part-label p data) :detail (context-amount (p "tokens") data)
+           :mark "██" :mark-tone (keyword (p "tone")) :value (p "key")))
+   ;(if (data "window")
+      [(row :label "free" :detail (context-amount (max 0 (- (data "window") (data "total"))) data)
+            :mark "██" :mark-tone :context-free :value :free)]
+      [])
+   ;(if (pos? (or (data "rounds") 0))
+      [(row :label "over time" :mark "▸" :mark-tone :muted :value :time
+            :detail (string (data "rounds") " round" (if (= 1 (data "rounds")) "" "s") " · "
+                            (data "evictions") " eviction" (if (= 1 (data "evictions")) "" "s")))]
+      [])])
+
+(defn context-summary-rows
+  "The lines over /context's parts: the model (prime's `Model a/m · thinking
+  high · 200k window', each part when known, no thinking part while it is
+  off), the occupancy against the
+  window, the window as a gauge with the eviction line's tick, the summary
+  and the room left before the line; then the session's prompt cache and
+  cost when a round has billed them (MODEL's usage), and the evictions so far."
+  [model data]
+  (def total (data "total"))
+  (def window (data "window"))
+  (def ratio (or (data "trigger_ratio") 0.8))
+  (def share-of (and window (pos? window) (/ total window)))
+  (def tone (cond (nil? share-of) :muted (>= share-of ratio) :danger (>= share-of 0.75) :warn :context-prompt))
+  (def session (get-in model [:state :session-usage]))
+  (def cached (and session (session :cached)))
+  (def input (and session (session :input)))
+  (def bill (filter identity
+                    [(when (and cached (pos? cached))
+                       (string "cache hit " (format/format-cache-hit-percent input cached)
+                               " · read " (tokens-text cached) " · fresh " (tokens-text input)))
+                     (when (and session (session :cost-known))
+                       (string/format "$%.2f this session" (or (session :cost) 0)))]))
+  (def rounds (or (data "rounds") 0))
+  (def evictions (or (data "evictions") 0))
+  (def gauge-width (min 56 (max 16 (- (or (model :term-width) 80) 16))))
+  (def t (or (model :target) {}))
+  (def about (filter |(and $ (not= "" $)) [(and (t "effort") (not= "off" (t "effort")) (string "thinking " (t "effort")))
+                                          (and window (string (tokens-text window) " window"))]))
+  @[;(if (or (t "provider") (t "model"))
+       [[(seg :text "Model " :tone :muted)
+         (seg :text (string/join (filter identity [(t "provider") (t "model")]) "/") :bold true)
+         (seg :text (string/join ["" ;about] " · ") :tone :muted)]]
+       [])
+    [(seg :text (string (if (data "estimated") "~" "") (tokens-text total)
+                        (if window (string " / " (tokens-text window)) "") " tokens") :bold true)
+     (seg :text (if window (string " · " (share total data) " used") " · window unknown") :tone :muted)]
+    ;(if window
+       [(seq [[t part] :in (progress/gauge share-of gauge-width :tick ratio)]
+          (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest)))]
+       [])
+    [(seg :text (data "summary") :tone (keyword (data "summary_tone")))
+     ;(if (and window (< total (* window ratio)))
+        [(seg :text (string " · " (tokens-text (math/floor (- (* window ratio) total))) " to go") :tone :muted)]
+        [])]
+    ;(if (empty? bill) [] [[(seg :text (string/join bill " · ") :tone :muted)]])
+    ;(if (pos? evictions)
+       [[(seg :text (string evictions " eviction" (if (= 1 evictions) "" "s") " over " rounds " round" (if (= 1 rounds) "" "s")
+                            " · /context time traces them") :tone :muted)]]
+       [])])
+
+(var open-context nil)
+
+(defn history-rows
+  "The history view's rows: each retained turn by its prompt and size, in
+  the order the turns end; the selected row says what evicting through it
+  frees (Enter does it), the newest and a running turn why they stay."
+  [data]
+  (def units (data "units"))
+  (def cap (let [i (find-index |($ "terminal") (reverse units))] (if i (- (length units) i) 0)))
+  (def limit (min (dec (length units)) cap))
+  (var freed 0)
+  (seq [[i u] :pairs units]
+    (+= freed (u "tokens"))
+    (def evictable (< i limit))
+    (row :key (string "t" (u "number"))
+         :label (or (util/first-line (string/trim (or (u "prompt") ""))) "(no prompt in the window)")
+         :detail (string/format "%6s" (tokens-text (u "tokens")))
+         :suffix (cond (not evictable) (if (u "terminal") "  · kept: newest" "  · kept: running")
+                       (string "  −" (tokens-text freed) " → " (share (max 0 (- (data "total") freed)) data)))
+         :value (when evictable (u "turn_id")))))
+
+(def- part-about
+  {"prompt" "sent with every request; no eviction reaches it"
+   "tools" "each tool's schema, sent with every request; /cells unloads a cell's"
+   "history" "the conversation; the oldest turns leave first at the eviction line"})
+
+(defn open-context-part
+  "/context KEY: the part's items, largest first -- history's turns oldest
+  first, where Enter evicts through one; Esc goes back."
+  [model data key]
+  (def part (find |(= key ($ "key")) (data "parts")))
+  (def sid (session-id model))
+  (def rows (if (= key "history") (history-rows data)
+              (seq [it :in (sort-by |(- ($ "tokens")) (array ;(part "items")))]
+                (row :label (or (util/first-line (string/trim (or (it "text") ""))) "(empty)")
+                     :detail (context-amount (it "tokens") data)))))
+  (dialog/open-picker-dialog
+    model (string "Context / " (part "label")) rows
+    (when (= key "history")
+      (fn [model through]
+        (when through
+          (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" through}
+                    (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                    (show model (string "Evicted " (v "evicted_turn_count") " turns from the context"))))))
+        nil))
+    :kind :context :context (string " " (context-amount (part "tokens") data))
+    :summary (part-about key) :empty-label "Nothing here"
+    :hint (if (= key "history") "enter evict through  esc back  ↑↓ navigate" "esc back  ↑↓ navigate")
+    :on-cancel (fn [model] (open-context model ""))))
+
+(defn- context-call [model args then]
+  (api-call model "POST" "/api/gateway/slash" {"line" (string "/context" (if (empty? args) "" (string " " args)))
+                                               "session_id" (session-id model)}
+            then))
+
+(set open-context
+     (fn [model args]
+       (context-call
+         model args
+         (fn [model v]
+           (def data (and (dictionary? v) (v "context")))
+           (cond
+             (v :error) (show model (v :error) :error-p true)
+             (and data (v "part")) (open-context-part model data (v "part"))
+             (and data (empty? args))
+             (dialog/open-picker-dialog
+               model "Context" (context-rows data)
+               (fn [model key]
+                 (cond (= key :time) (context-call model "time" (fn [model v] (show model (or (v :error) (v "text")))))
+                       (= key :free) nil
+                       (open-context-part model data key))
+                 nil)
+               :kind :context
+               :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
+               :summary-rows (context-summary-rows model data)
+               :hint "enter open  esc close  ↑↓ navigate")
+             (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
+
+# ------------------------------------------------------------------- /btw
+# A side question in a docked pane over the composer: the organism answers
+# it on the auxiliary model over the session's recent turns (POST
+# /api/gateway/btw), nothing written to the session but the call's spend.
+# The pane's search row is the follow-up line, so its rows never filter;
+# Enter on a typed line asks again with the thread so far as context.
+
+(defn btw-rows
+  "THREAD's exchanges ({\"question\" \"answer\" :pending :error} each) as the
+  pane's body rows at WIDTH: the question, then its answer as the
+  transcript draws Markdown, a blank between exchanges."
+  [thread width]
+  (def out @[])
+  (defn push [segs] (array/push out (row :paint (fn [_ _] [[(seg :text " ") ;segs] nil]))))
+  (eachp [i x] thread
+    (when (pos? i) (push []))
+    (push [(seg :text "› " :tone :muted) (seg :text (x "question") :tone :foreground :bold true)])
+    (cond
+      (x :pending) (push [(seg :text "thinking…" :tone :muted)])
+      (x :error) (each l (composer/status-text-lines (x :error) width) (push [(seg :text l :tone :danger)]))
+      (each line (md/markdown-llines (string/trim (string (x "answer"))) :width width)
+        (def frags (lay/lline-fragments line width))
+        (if (empty? frags) (push [])
+          (each [s e] frags (push (lay/fragment-segs line s e)))))))
+  out)
+
+(def btw-history-count "How many earlier exchanges a /btw follow-up sends back." 4)
+
+(defn- btw-wrap-width
+  "The columns /btw's text wraps at in a panel WIDTH wide: the lane its rows
+  paint in (the scrollbar's column kept), less the lead space."
+  [width]
+  (max 1 (dec (dialog/docked-panel-room width true))))
+
+(defn- btw-show-newest
+  "D's rows drawn from THREAD again at WIDTH, its newest question selected
+  and at the window's top -- or the window at the end, when the rest is
+  shorter."
+  [d thread width]
+  (put d :btw-width width)
+  (put d :rows (btw-rows thread width))
+  (dialog/forget-visible-memo d)
+  (def at (if (one? (length thread)) 0 (inc (length (btw-rows (array/slice thread 0 -2) width)))))
+  (put d :selection at)
+  (put d :view-offset at))
+
+(defn open-btw
+  "/btw QUESTION: the pane, its answer pending while the organism is asked,
+  THREAD (the earlier exchanges, answered) above it.  The call runs on its
+  own fiber organism-side, so the lane's cancel and answers are not held
+  behind it, and waits as long as a slow model takes."
+  [model question &opt thread]
+  (def thread (array ;(or thread []) @{"question" question :pending true}))
+  (def width (btw-wrap-width (or (model :term-width) 80)))
+  (var d nil)
+  (set d (dialog/open-picker-dialog
+           model "/btw" (btw-rows thread width)
+           (fn [model _]
+             (def text (string/trim (d :search)))
+             (if (or (empty? text) (find |($ :pending) thread))
+               (dialog/set-dialog model d)
+               (open-btw model text (filter |(not ($ :error)) thread)))
+             nil)
+           :kind :btw :searchable true :search-placeholder "Ask a follow-up…"
+           :footer-hints [["enter" "follow up"] ["esc" "close"]]
+           :on-search (fn [d text] (dialog/picker-rows-filtered-for d text))
+           # The thread wraps at the width the pane paints at: a resize re-wraps it.
+           :on-width (fn [d panel]
+                       (def w (btw-wrap-width panel))
+                       (unless (= w (d :btw-width)) (btw-show-newest d thread w)))))
+  (btw-show-newest d thread width)
+  (def earlier (array/slice thread 0 -2))
+  (api-call model "POST" "/api/gateway/btw"
+            {"session_id" (session-id model) "question" question
+             "history" (seq [x :in (array/slice earlier (max 0 (- (length earlier) btw-history-count)))]
+                         {"question" (x "question") "answer" (x "answer")})}
+            (fn [model v]
+              (def x (last thread))
+              (put x :pending nil)
+              (if (v :error) (put x :error (v :error)) (put x "answer" (or (v "text") "")))
+              (btw-show-newest d thread (d :btw-width)))
+            :seconds 300 :detached true)
+  d)
+
+# ---------------------------------------------------------------- /doctor
+
+(defn doctor-text
+  "FACTS (the doctor's) as the block a report prints: each label padded,
+  its detail, and the remedy where a fact is a problem."
+  [facts]
+  (def width (max 0 ;(map |(length ($ "label")) facts)))
+  (string/join (seq [f :in facts]
+                 (string (f "label") (string/repeat " " (- width (length (f "label")))) "  " (f "detail")
+                         (if (and (f "remedy") (not= "ok" (f "tone"))) (string " — " (f "remedy")) "")))
+               "\n"))
+
+(defn run-doctor
+  "/doctor: the gateway's look, asked for off the loop; `doctor: looking…'
+  meanwhile."
+  [model]
+  (show model "doctor: looking…")
+  (api-call model "POST" "/api/gateway/doctor" {}
+            (fn [model v]
+              (if (v :error) (show model (string "doctor: " (v :error)) :error-p true)
+                (show model (doctor-text (or (v "facts") [])) :title "/doctor")))))
+
+# ---------------------------------------------------------------- /backup
+
+(defn- size-of [text] (let [i (string/find " · " (or text ""))] (when i (string/slice text (+ i (length " · "))))))
+(defn- name-of [text] (let [i (string/find " · " (or text ""))] (if i (string/slice text 0 i) text)))
+
+(defn backup-done-text
+  "What /backup says once its job FOLDER/... is done: where it went, its
+  size, and that it holds this home's keys."
+  [listing]
+  (def job (listing "job"))
+  (def folder (string/trimr (or (listing "folder") "") "/"))
+  (string "backed up to " folder "/" (name-of (job "text"))
+          (if-let [s (size-of (job "text"))] (string " (" s ")") "")
+          "; it holds this home's keys, so keep it where you keep passwords"))
+
+(var backup-poll-seconds "How often /backup reads the job while it runs." 0.5)
+
+(defn run-backup
+  "/backup: start a backup of this home on the organism (POST
+  /api/gateway/backups) and say where it went once its job is done."
+  [model]
+  (show model "backup: copying this home…")
+  (defn watch [model]
+    (api-call model "GET" "/api/gateway/backups" nil
+              (fn [model v]
+                (def job (and (dictionary? v) (v "job")))
+                (cond
+                  (v :error) (show model (string "backup: " (v :error)) :error-p true)
+                  (= "running" (and job (job "state")))
+                  (dialog/off-loop model (fn [] (ev/sleep backup-poll-seconds)) (fn [model _] (watch model)))
+                  (= "failed" (and job (job "state"))) (show model (string "backup: " (job "error")) :error-p true)
+                  job (show model (backup-done-text v))
+                  (show model "backup: the organism answered no job" :error-p true)))))
+  (api-call model "POST" "/api/gateway/backups" {}
+            (fn [model v]
+              (if (v :error) (show model (string "backup: " (v :error)) :error-p true)
+                (watch model)))))
+
+# --------------------------------------------------------------- /profile
+
+(var relaunch-profile "The home a roster's Enter relaunches this shell in, once it quits." nil)
+
+(defn- roster-detail [r]
+  (string/join (filter |(not (empty? $))
+                       [(string/trimr (r :home) "/")
+                        (if (r :pid) (string "serving pid " (r :pid) (if (r :port) (string " port " (r :port)) "")) "")
+                        (if (r :sticky) "boots by default" "")
+                        (or (r :description) "")])
+               "  ·  "))
+
+(def roster-acts
+  "The roster's rows past the homes: [LABEL DETAIL VALUE], the gestures that
+  make a home instead of entering one."
+  [["New profile" "make a home of its own, this one's settings and secrets carried over" :new]
+   ["New empty profile" "nothing carried: the setup walk runs at its first launch" :new-blank]
+   ["New fork" "your own cells and the layer copied too" :new-all]
+   ["Bring a profile in" "from an archive an export wrote" :import]
+   ["Install a distribution" "a home from a git repository" :install]])
+
+(defn profile-roster-rows "One row per home, then the rows that make one." []
+  [;(seq [r :in (profiles/profiles)]
+      (row :label (r :name) :mark (if (r :current) "*" " ") :mark-tone (if (r :current) :accent :muted)
+           :detail (roster-detail r) :value (r :name)))
+   ;(seq [[words detail value] :in roster-acts]
+      (row :label words :mark "+" :mark-tone :accent :detail detail :value value))])
+
+(var open-profiles nil)
+
+(defn- refusal-text [e] (string "profile: " (or (profiles/usage-refusal e) e)))
+
+(defn- with-refusal
+  "F's answer, or its refusal as the one line it is."
+  [f]
+  (try (f) ([e] (refusal-text e))))
+
+(defn- record-of [name] (find |(= name ($ :name)) (profiles/profiles)))
+
+(defn- switch-here
+  "Run NAME in this shell, now: app.janet starts the shell again in that
+  home once the loop ends. A refusal answers as text and ends nothing."
+  [model name]
+  (def [ok why] (try [true (profiles/switch-plan name (client/self))] ([e] [false (refusal-text e)])))
+  (if (not ok) (show model why :error-p true)
+    (do (set relaunch-profile name)
+      (when-let [prog (model :program)] (program/send prog @{:type :quit-request}))
+      (show model (string "switching to " name ": this shell comes back in that home")))))
+
+(def- create-subtitles
+  {:settings "a-z, 0-9, `-' and `_' — a home of its own that reads your memory, skills and credentials where they are"
+   :blank "a-z, 0-9, `-' and `_' — an empty home: the setup walk runs at its first launch"
+   :all "a-z, 0-9, `-' and `_' — a fork: your own cells and the layer, with its history, copied too"})
+
+(defn- open-field
+  "One field in the roster's pane under FIELD-LABEL: ENTER calls ACT with the
+  text => the notice the roster comes back with; a refusal stays on the
+  field with the words in it; Esc goes back to the roster."
+  [model context field-label subtitle act &named input-context hint]
+  (def d (dialog/picker-dialog :title "Profiles" :kind :profiles :context context :subtitle subtitle
+                               :input-label field-label :input "" :input-context (or input-context "")
+                               :hint (or hint "enter go  esc back to the roster")))
+  (put d :on-input
+       (fn [model text]
+         (if (nil? text) (open-profiles model)
+           (let [[ok v] (try [true (act model (string/trim text))] ([e] [false (string e)]))]
+             (if ok (open-profiles model :notice (v 1) :seat (v 0))
+               (do (put d :input-context v) (dialog/set-dialog model d)))))))
+  (dialog/set-dialog model d)
+  nil)
+
+(defn open-profile-create
+  "The field that names a new home: CLONE what it carries (:settings,
+  :blank or :all), FROM the profile it clones instead of this one."
+  [model &named clone from]
+  (def clone (or clone :settings))
+  (open-field model (if from (string " New from " from) " New") "New profile" (create-subtitles clone)
+              (fn [model name]
+                [name (string "created " name " at "
+                              (string/trimr (profiles/create-profile name :clone clone :from from) "/")
+                              " — ENTER takes this shell there")])
+              :input-context (string "ENTER makes " (paths/profiles-dir) "/<name>/ — sharing memory, skills and credentials; Esc goes back to the roster")
+              :hint "enter create  esc back to the roster"))
+
+(defn profile-delete
+  "The roster's Delete: refused homes say why at once; any other is asked
+  first, then the roster comes back seated where it was."
+  [model name]
+  (def [ok e] (try [true (profiles/profile-command ["delete" name] :command "/profile")] ([e] [false e])))
+  (cond
+    ok (open-profiles model :notice e)
+    (not (profiles/needs-yes? e)) (open-profiles model :seat name :notice (refusal-text e) :error-p true)
+    (dialog/open-picker-dialog
+      model "Delete profile"
+      [(row :label "Cancel" :value :cancel) (row :label (string "Delete " name) :value :delete)]
+      (fn [model answer]
+        (if (= answer :delete)
+          (let [[ok v] (try [true (do (profiles/delete-profile name) (string "deleted " name))] ([e] [false (refusal-text e)]))]
+            (open-profiles model :seat name :notice v :error-p (not ok)))
+          (open-profiles model :seat name))
+        nil)
+      :kind :profiles :context (string " " name)
+      :subtitle "Removes this profile's whole home: store, layer and secrets."
+      :hint "enter choose  esc cancel"
+      :on-cancel (fn [model] (open-profiles model :seat name)))))
+
+(defn profile-actions "What Right offers on the home R, as [label detail action]." [r]
+  (filter identity
+          [(when (not (r :current)) ["Run it here, now" "this shell comes back in that home" :switch])
+           (if (r :sticky)
+             ["Stop booting it by default" "a launch that names no profile takes the default home" :unuse]
+             ["Boot it by default" "from the next launch that names no profile" :use])
+           ["Export its home…" "settings and cells, without its store and keys" :export]
+           ["Export it whole…" "its keys and a copy of its store with it" :export-whole]
+           ["New profile from it…" "a clone of this home rather than the one running" :from]
+           # A home that is a git checkout: a distribution `update' pulls.
+           (when (and (r :home) (util/dir? (util/path-join (r :home) ".git")))
+             ["Pull its distribution" "your edits ride on top" :update])
+           (when (and (not (r :current)) (not= "default" (r :name)))
+             ["Delete its whole home" "store, layer and secrets: asked first" :delete])]))
+
+(defn- command-field [words]
+  (fn [model text] [nil (profiles/profile-command [;words text] :command "/profile")]))
+
+(defn open-profile-actions
+  "Right on the home NAME: what can be done to it; Esc goes back to the
+  roster, seated on it."
+  [model name]
+  (when-let [r (record-of name)]
+    (defn done [model notice] (open-profiles model :seat name :notice notice))
+    (dialog/open-picker-dialog
+      model "Profiles"
+      (seq [[words detail action] :in (profile-actions r)] (row :label words :detail detail :value action))
+      (fn [model action]
+        (case action
+          :switch (switch-here model name)
+          :use (done model (with-refusal |(profiles/profile-command ["use" name] :command "/profile")))
+          :unuse (done model (with-refusal |(profiles/profile-command ["use" "default"] :command "/profile")))
+          :export (open-field model (string " Export " name) "Archive path" "Where the tar.gz goes: a folder or a file"
+                              (fn [model path] [name (profiles/profile-command ["export" name path] :command "/profile")]))
+          :export-whole (open-field model (string " Export " name " whole") "Archive path"
+                                    "Its keys and store ride with it: keep it where you keep passwords"
+                                    (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")]))
+          :from (open-profile-create model :from name)
+          :update (done model (with-refusal |(profiles/profile-command ["update" name] :command "/profile")))
+          :delete (profile-delete model name))
+        nil)
+      :kind :profiles :context (string " " name)
+      :hint "enter choose  esc back to the roster  ↑↓ navigate"
+      :on-cancel (fn [model] (open-profiles model :seat name))))
+  nil)
+
+(defn- roster-act [model value]
+  (case value
+    :new (open-profile-create model)
+    :new-blank (open-profile-create model :clone :blank)
+    :new-all (open-profile-create model :clone :all)
+    :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
+                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")]))
+    :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
+                         (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile")]))))
+
+(set open-profiles
+     (fn [model &named seat notice error-p]
+       (def d (dialog/open-picker-dialog
+                model "Profiles" (profile-roster-rows)
+                (fn [model value]
+                  (if (string? value) (switch-here model value) (roster-act model value))
+                  nil)
+                :kind :profiles :searchable true :context " Homes"
+                :search-placeholder "Search profiles" :empty-label "No profiles"
+                :no-match-label "No matching profiles"
+                :hint "enter switch/create  → more  del/ctrl+x delete  esc close  ↑↓ navigate  type search"))
+       (put d :on-arrow (fn [model dialog code]
+                          (def v (dialog/picker-highlighted-value dialog))
+                          (when (and (= code :right) (string? v)) (open-profile-actions model v) true)))
+       (put d :on-delete (fn [model v] (when (string? v) (profile-delete model v)) nil))
+       (when seat (dialog/picker-reseat-selection d seat))
+       (when notice (show model notice :error-p error-p))
+       nil))
+
+(defn profile-command
+  "/profile with ARGS: a home's name alone opens what it takes; `switch
+  NAME' moves this shell; any other verb is profiles/profile-command's,
+  a delete nobody said yes to asked as the roster's delete is."
+  [model args]
+  (def words (filter |(not (empty? $)) (string/split " " args)))
+  (cond
+    (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
+    (and (= "switch" (get words 0)) (= 2 (length words))) (switch-here model (words 1))
+    (let [[ok v] (try [true (profiles/profile-command words :command "/profile")] ([e] [false e]))]
+      (cond ok (show model v)
+            (profiles/needs-yes? v) (profile-delete model (v :name))
+            (show model (refusal-text v) :error-p true)))))
+
+# ------------------------------------------------------------------- /web
+
+(defn web-text
+  "`nodecode web' for the organism on PORT: the page's link, opened where
+  there is a display => [text error-p].  The link carries the operator
+  token after its #, so it is shown here, live-only, never in the
+  transcript."
+  [port &opt open]
+  (def token (client/operator-token))
+  (def [status] (if port (try (client/http-get port "/web/") ([_] [nil])) [nil]))
+  (cond
+    (nil? port) ["nodecode is not running for this home" true]
+    (not= 200 status)
+    [(if (util/dir? (util/path-join (paths/cells-dir) "web"))
+       "the web cell is installed, and the nodecode running for this home has not loaded it: restart it (`nodecode gateway stop', then `nodecode'), then run this again"
+       "the web cell is not installed: turn web on in /cells, then run this again")
+     true]
+    (nil? token) ["this home has no operator token" true]
+    (let [link (string "http://127.0.0.1:" port "/web/#t=" token)
+          opened ((or open account/open-target) link)]
+      [(string link "\n" (if opened "opened in your browser" "no display here: open the link in a browser on this machine")
+               "; it carries the operator token, so keep it to yourself")
+       false])))
+
+(defn run-web "/web: the page's link, off the loop." [model]
+  (def port (get-in model [:client :port]))
+  (dialog/off-loop model (fn [] (web-text port))
+                   (fn [model r]
+                     (if-let [f (dialog/off-loop-failure r)] (show model (string "web: " f) :error-p true)
+                       (show model (r 0) :error-p (r 1) :title "/web")))))
+
+# ---------------------------------------------------------------- /import
+
+(defn import-preview
+  "Read SOURCE's plan (NAMED as the operator knows it) off the loop, show it, and land it on Import."
+  [model source named]
+  (def request {"source" source})
+  (show model (string "import: reading " named "…"))
+  (admin-call model "import" [request false]
+              (fn [model text error-p]
+                (if error-p (show model (string "import: " text) :error-p true)
+                  (dialog/open-picker-dialog
+                    model "Import"
+                    [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
+                    (fn [model yes]
+                      (when yes
+                        (show model "import: bringing it over…")
+                        (admin-call model "import" [request true]
+                                    (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
+                      nil)
+                    :kind :import :context (string " " named)
+                    :summary-rows (seq [l :in (array/slice (string/split "\n" (string/trimr text)) 0)]
+                                    [(lay/seg :text l :tone :muted)]))))))
+
+(defn open-import
+  "/import: where to read from -- each coding agent's home found here, or a
+  folder -- then the preview, then Import."
+  [model]
+  (def found (try (worlds/detect) ([_] @[])))
+  (dialog/open-picker-dialog
+    model "Import"
+    [;(seq [f :in found]
+        (row :label (string "Bring over " ((f :world) :label)) :value [((f :world) :name) ((f :world) :label)]
+             :detail (dialog/home-abbreviated (f :root))))
+     (row :label "A folder…" :value :folder :detail "another harness's home at a path")]
+    (fn [model v]
+      (if (= v :folder)
+        (let [d (dialog/picker-dialog :title "Import" :input-label "Folder" :input ""
+                                      :input-context "another coding agent's home: its providers, memory and skills"
+                                      :hint "enter read  esc cancel")]
+          (put d :on-input (fn [model text]
+                             (dialog/set-dialog model nil)
+                             (when (and text (not (util/blank? text)))
+                               (import-preview model (util/resolve-path (util/trim text)) (util/trim text)))))
+          (dialog/set-dialog model d))
+        (import-preview model (v 0) (v 1)))
+      nil)
+    :kind :import :subtitle "Bring another coding agent's home into this one: preview first, then apply"
+    :empty-label "No coding agent's home found here"))
+
+# -------------------------------------------------------------------- /gc
+
+(defn open-gc
+  "/gc typed alone: show the counters, or restart the window."
+  [model]
+  (dialog/open-picker-dialog
+    model "Collections"
+    [(row :label "Show the counters" :value "show" :detail "collections, their cost and the stalls they caused")
+     (row :label "Restart the window" :value "reset" :detail "count the stalls again from now")]
+    (fn [model v] (show model (gc-report/gc-text v) :title (string "/gc " v)) nil)
+    :summary "What collecting garbage cost this shell, and the spans it stalled"))
+
+# ------------------------------------------------------------------ /execs
+
+(defn run-execs "/execs: the exec view, or a picker over the execs." [model]
+  (when-let [notice (tui-execs/open-execs model)] (show model notice)))

@@ -1,0 +1,670 @@
+# test-tui-slash.janet -- the full-screen TUI's slash commands, dialogs and
+# sheets: the catalog's parse, aliases, suggestions and argument gate, the
+# dropdown under the composer, Enter's dispatch, the help dialog and its
+# search, the Answer picker, and the /cells, /generations and /settings
+# sheets over a stubbed control surface; the footer's nodecode.ai badge,
+# /account's slabs and /usage's tabs over a stubbed account read.  Cases follow upstream
+# test/tui/slash-test.lisp, bare-sheets-test.lisp, cells-sheet-test.lisp,
+# generations-test.lisp and settings-sheet-test.lisp where the Janet port
+# carries the same claim.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/generations)
+(import /nodecode/term/message :as msg)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/themes)
+(import /nodecode/tui/history)
+(import /nodecode/tui/editor)
+(import /nodecode/tui/composer)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/dialog)
+(import /nodecode/tui/sheet)
+(import /nodecode/tui/slash)
+(import /nodecode/tui/keys)
+(import /nodecode/tui/commands)
+(import /nodecode/tui/cells-sheet)
+(import /nodecode/tui/settings-sheet)
+(import /nodecode/tui/account-meter)
+(import /nodecode/tui/usage-dialog)
+(import /nodecode/tui/mouse)
+(import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/tui/transcript/ingest :as ig)
+(import /nodecode/tui/paint)
+
+(def home (scratch-home "tui-slash"))
+(os/setenv "HOME" home)
+(theme/set-color-profile! :none)
+(history/set-composer-history-path! nil)
+(commands/put-handlers)
+
+(defn frame-model [&opt w h]
+  (def model (m/make-model :session-id "s-slash"))
+  (frame/update model (msg/window-size (or w 80) (or h 24)))
+  model)
+(defn press [model code] (frame/update model (msg/key code :text (if (bytes? code) code ""))))
+(defn type-string [model text] (each c text (press model (string/from-bytes c))))
+(defn composer-value [model] (editor/value (model :editor)))
+(defn status-said [model] (get-in model [:composer-status :text] ""))
+(defn rows-carry? [rows text] (some |(string/find text $) rows))
+(defn names [entries] (map |($ :name) entries))
+(defn sheet-rows [model]
+  (frame/compose-frame model)
+  (def d (dialog/current model))
+  (if (and d (d :layout)) ((d :layout) 0) @[]))
+
+# ------------------------------------------------------------ the catalog
+
+(deftest "slash: parse splits the name from its arguments"
+  (check (deep= ["themes" "Dracula"] (slash/parse-slash-input "/themes Dracula")) "args keep their case")
+  (check (deep= ["help" ""] (slash/parse-slash-input "  /HELP  ")) "the name lowercases, padding goes")
+  (check (nil? (slash/parse-slash-input "hello /world")) "prose is no command")
+  (check (not (slash/slash-input? "hello")))
+  (check (slash/slash-input? "  /evict") "padded input is a command"))
+
+(deftest "slash: an alias resolves to its entry"
+  (check (= "exit" ((slash/find-command "quit") :name)))
+  (check (= "evict" ((slash/find-command "compact") :name)))
+  (check (= "sessions" ((slash/find-command "agents") :name)))
+  (check (nil? (slash/find-command "nonesuch")) "unknown names miss"))
+
+(deftest "slash: suggestions filter by prefix"
+  (check (= (length slash/slash-catalog) (length (slash/suggestions "/"))) "a bare slash lists every command")
+  (check (deep= @["themes" "think"] (names (slash/suggestions "/th"))) "/th matches themes and think")
+  (check (deep= @["themes"] (names (slash/suggestions "/the"))))
+  (check (deep= @["exit"] (names (slash/suggestions "/qu"))) "/qu matches the exit alias")
+  (check (nil? (slash/suggestions "/themes ")) "a blank closes the dropdown")
+  (check (empty? (slash/suggestions "/zz")) "no match, no rows")
+  (check (nil? (slash/suggestions "hello")) "prose never suggests")
+  (check (= "setup" ((first (slash/suggestions "/setup")) :name)) "a whole name leads"))
+
+(deftest "slash: the no-arguments gate"
+  (check (nil? (slash/no-args-guard "think" "")))
+  (check (= "Usage: /think" (slash/no-args-guard "think" "help")))
+  (check (= "Usage: /think" (slash/no-args-guard "think" "HELP")) "help is case-insensitive")
+  (check (= "Usage: /setup" (slash/no-args-guard "setup" "--help")))
+  (check (= "`/setup` does not take arguments." (slash/no-args-guard "setup" "now")))
+  (def model (frame-model))
+  (frame/run-slash model "/setup help")
+  (check (= "Usage: /setup" (status-said model)) "the dispatch applies the gate")
+  (check (nil? (dialog/current model)) "and opens nothing"))
+
+(deftest "slash: a gateway's cell commands join the catalog"
+  (slash/set-gateway-commands [{"name" "web" "description" "Search the web"}])
+  (check (= "web" ((slash/find-command "web") :name)))
+  (check (index-of "web" (names (slash/suggestions "/we"))))
+  (slash/set-gateway-commands []))
+
+# ------------------------------------------------------------ the dropdown
+
+(deftest "slash: the dropdown docks under the composer and completes"
+  (def model (frame-model 80 24))
+  (type-string model "/the")
+  (def rows (frame/compose-frame model))
+  (check (= 24 (length rows)) "exactly the window's rows")
+  (check (rows-carry? rows "/themes") "the match is listed")
+  (check (not (rows-carry? rows "/help")) "a miss is not")
+  (editor/reset (model :editor))
+  (check (not (rows-carry? (frame/compose-frame model) "/themes")) "an empty composer drops it")
+  (type-string model "/")
+  (press model :down)
+  (check (= 1 (model :suggestion-selection)) "Down moves the highlight")
+  (press model :up) (press model :up)
+  (check (= (dec (length slash/slash-catalog)) (model :suggestion-selection)) "Up wraps")
+  (press model :down) (press model :down)
+  (press model :tab)
+  (def second-name (string "/" ((slash/slash-catalog 1) :name)))
+  (check (= second-name (composer-value model)) "Tab writes the name alone")
+  (check (= second-name (string "/" (((composer/selected-suggestion model) :entry) :name))) "the dropdown stays on it"))
+
+(deftest "slash: Enter runs the dropdown's row, an unknown name keeps the text"
+  (def model (frame-model))
+  (type-string model "/he")
+  (press model :enter)
+  (check (string/has-prefix? "Shortcuts" ((dialog/current model) :title)) "/he runs the highlighted /help")
+  (check (= "" (composer-value model)) "the composer empties")
+  (def model (frame-model))
+  (type-string model "/frobnicate now")
+  (press model :enter)
+  (check (string/find "unknown command /frobnicate" (status-said model)))
+  (check (= "/frobnicate now" (composer-value model)) "the text stays to fix"))
+
+# ------------------------------------------------------------ dialogs
+
+(deftest "dialog: the caret parks in a docked panel the frame it opens or moves"
+  (def model (frame-model 100 30))
+  (frame/compose-frame model)
+  (commands/open-help-dialog model)
+  (frame/compose-frame model)
+  (def opened (model :parked-cursor))
+  (check opened "the first frame of the panel parks the caret in its search line")
+  (def below-top (and opened (- (opened 1) (model :panel-top))))
+  (frame/compose-frame model)
+  (check (deep= opened (model :parked-cursor)) "where the next frame has it")
+  (frame/update model (msg/window-size 100 34))
+  (frame/compose-frame model)
+  (check (= below-top (- ((model :parked-cursor) 1) (model :panel-top))) "a taller window moves it with the panel, at once"))
+
+(deftest "dialog: /help covers the catalog and searches"
+  (def model (frame-model 100 30))
+  (def labels (map |($ :label) (commands/help-dialog-rows model)))
+  (each e slash/slash-catalog
+    (check (index-of (slash/command-label e) labels) (string "help lists /" (e :name))))
+  (check (index-of "Ctrl+C" labels) "help names ctrl+c")
+  (commands/open-help-dialog model)
+  (check (rows-carry? (frame/compose-frame model) "Shortcuts") "the dialog is titled")
+  (type-string model "gener")
+  (def visible (map |($ :label) (dialog/picker-visible-rows (dialog/current model))))
+  (check (= "/generations" (first visible)) "a query narrows the list")
+  (press model :escape)
+  (check (dialog/current model) "Esc first clears the query")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "then closes"))
+
+(deftest "dialog: /changes lists the files the calls changed, Right their calls, Esc back"
+  (def model (frame-model 100 30))
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" (if turn {"turn_id" turn} {})})
+  (defn call [turn id files &opt truncated]
+    (ig/apply-event (model :state) (ev "turn.tool_call_started" {"call-id" id "tool-name" "eval" "arguments" "{}"} turn))
+    (ig/apply-event (model :state) (ev "turn.tool_result" {"call-id" id "tool-name" "eval" "result" "ok"
+                                                           "metadata" {"workspace_diff" (merge {"files" (seq [[p a r] :in files] {"path" p "added" a "removed" r})}
+                                                                                               (if truncated {"truncated" truncated} {}))}}
+                                   turn)))
+  (call "t1" "c1" [["src/a.janet" 3 1] ["README.md" 2 0]])
+  (call "t2" "c2" [["src/a.janet" 1 1]])
+  (type-string model "/changes")
+  (press model :enter)
+  (def d (dialog/current model))
+  (check (and d (= "Changes (2)" (d :title))) "the ledger opens, titled with its count")
+  (check (deep= @["src/a.janet" "README.md"] (map |($ :label) (d :rows))) "newest first")
+  (check (= "+4 -2  2 turns" ((first (d :rows)) :detail)) ((first (d :rows)) :detail))
+  (check (rows-carry? (map lay/plain-frame-row (frame/compose-frame model)) "+2 -0  1 turn") "the rows paint")
+  (def segs (dialog/dialog-entry-segs (first (d :rows)) false))
+  (check (deep= @[[:success "+4"] [:danger "-2"]] (map |[($ :tone) ($ :text)] (filter |(index-of ($ :tone) [:success :danger]) segs)))
+         "the added in the success tone, the removed in the danger tone")
+  # The picker stays live: a call that lands while it is open shows, the
+  # highlight and the query kept.
+  (type-string model "a")
+  (press model :down)
+  (check (= "README.md" (dialog/picker-highlighted-value d)) "the highlight moves to README.md")
+  (call nil "c3" [["src/new.janet" 7 0]] 4)
+  (put model :transcript-dirty true)
+  (frame/update model (msg/tick))
+  (check (= d (dialog/current model)) "the same picker")
+  (check (= "Changes (3)" (d :title)) "the new file counts")
+  (check (= "a" (d :search)) "the query kept")
+  (check (= "README.md" (dialog/picker-highlighted-value d)) "the highlight kept on its file")
+  (check (= "+4 more files not listed" ((last (d :rows)) :label)) "the bounded diff's unlisted files, a row")
+  (check ((last (d :rows)) :heading) "that cannot be picked")
+  # Right lists the highlighted file's calls; Esc comes back as it was.
+  (press model :right)
+  (def h (dialog/current model))
+  (check (and h (= "README.md" (h :title))) "Right lists the file's calls")
+  (press model :escape)
+  (def back (dialog/current model))
+  (check (and back (= "a" (back :search)) (= "README.md" (dialog/picker-highlighted-value back)))
+         "Esc goes back to the ledger, its query and highlight kept")
+  (press model :backspace)
+  (press model :down)
+  (check (= "src/a.janet" (dialog/picker-highlighted-value back)) (string (dialog/picker-highlighted-value back)))
+  (press model :right)
+  (def h (dialog/current model))
+  (check (and h (= "src/a.janet" (h :title))) "src/a.janet's calls")
+  (check (deep= @["+1 -1" "+3 -1"] (map |($ :label) (h :rows))) "newest call first")
+  (check (string/has-prefix? "turn 2 · eval" ((first (h :rows)) :detail)) ((first (h :rows)) :detail))
+  (check (deep= @[:success :danger] (map |($ :tone) (filter |(index-of ($ :tone) [:success :danger]) ((first (h :rows)) :label-segs))))
+         "a call's counts tinted too")
+  (press model :escape)
+  (press model :up)
+  (press model :right)
+  (check (= "src/new.janet" ((dialog/current model) :title)) "the call outside a turn")
+  (check (= "eval" ((first ((dialog/current model) :rows)) :detail)) "names no empty turn")
+  # Enter opens the file, resolved against the session's folder.
+  (def opened @[])
+  (def was commands/changed-file-opener)
+  (set commands/changed-file-opener (fn [uri] (fn [] (array/push opened uri) nil)))
+  (put model :session-cwd "/work/tree")
+  (press model :enter)
+  (check (deep= @["file:///work/tree/src/new.janet"] opened) (string/format "%j" opened))
+  (check (nil? (dialog/current model)) "and closes")
+  (press model :escape)
+  (type-string model "/changes")
+  (press model :enter)
+  (press model :enter)
+  (check (= "file:///work/tree/src/new.janet" (last opened)) "Enter on a ledger row opens it too")
+  (set commands/changed-file-opener was))
+
+(deftest "dialog: a tall answer opens the Answer picker, Enter on a row closes it"
+  (def model (frame-model 80 24))
+  (composer/show-status model (string/join (seq [i :range [0 40]] (string "line " i)) "\n") :title "/usage")
+  (def d (dialog/current model))
+  (check d "a picker opened")
+  (check (= "/usage" (d :title)) "titled by the command")
+  (check (rows-carry? (frame/compose-frame model) "line 0"))
+  (press model :escape)
+  (check (nil? (dialog/current model))))
+
+(deftest "dialog: a picker selects with the arrows and Enter calls its handler"
+  (def model (frame-model))
+  (var picked nil)
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1)
+                                          (dialog/picker-row :label "Two" :value 2)]
+                             (fn [model v] (set picked v) "picked"))
+  (press model :down)
+  (press model :enter)
+  (check (= 2 picked) "the highlighted row's value")
+  (check (nil? (dialog/current model)) "the dialog closed")
+  (check (= "picked" (status-said model)) "its answer stands in the status"))
+
+# ------------------------------------------------------------ /cells
+
+(def cells-answer
+  @{"cells" @[@{"name" "web" "description" "Search and fetch the web" "source" "shipped" "on" true "started" true
+                "commands" @["web"] "folder" (string home "/cells/web")}
+              @{"name" "broken" "description" "A cell that failed" "source" "own" "on" true
+                "failures" @[@{"text" "boom: no such file"}]}
+              @{"name" "voice" "description" "Voice in and out" "source" "shipped" "on" false}]})
+
+(deftest "sheet: /cells groups the cells and lays the chosen one open"
+  (def calls @[])
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (array/push calls [method path body])
+                              (then model (if (= "GET" method) cells-answer
+                                            (merge cells-answer {"text" (string (body "name") " is on")})))))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (check (dialog/sheet? s) "a sheet opened")
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "Needs a look") "the failed cell leads")
+  (check (rows-carry? rows "boom: no such file") "its failure laid open")
+  (check (rows-carry? rows "Shipped with nodecode") "the shipped cells not on")
+  (press model :down)
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "Commands: /web") "the next cell's commands")
+  (press model :down)
+  (press model " ")
+  (check (deep= ["POST" "/api/gateway/cells" {"name" "voice" "on" true}] (last calls)) "Space switches it on")
+  (check (rows-carry? (sheet-rows model) "voice is on") "the answer flashes on the key row")
+  (press model "r")
+  (check (deep= ["POST" "/api/gateway/cells" {"name" "voice"}] (last calls)) "r restarts")
+  (type-string model "web")
+  (check (= "web" ((sheet/list-sheet-chosen s) :label)) "a query narrows")
+  (press model :escape) (press model :escape)
+  (check (nil? (dialog/current model)) "Esc clears, then closes"))
+
+(deftest "sheet: /cells' + New cell row leaves the sentence a cell starts from"
+  (set cells-sheet/api-call (fn [model method path body then] (then model cells-answer)))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (check ((sheet/list-sheet-chosen s) :row) "the sheet opens on a cell, not the new row")
+  (check (rows-carry? (sheet-rows model) "+ New cell") "Home's new row shows")
+  (press model :home)
+  (while (not ((sheet/list-sheet-chosen s) :new)) (press model :up))
+  (check (rows-carry? (sheet-rows model) "Say what it should do") "the pane says how a cell is made")
+  (press model :enter)
+  (check (nil? (dialog/current model)) "the sheet closes")
+  (check (= "Make a cell that " (composer-value model)) (composer-value model))
+  (history/replace-composer-text model "")
+  (press model "/") (type-string model "cells new tokyo-time") (press model :enter)
+  (check (= "Make a cell named tokyo-time that " (composer-value model)) (composer-value model))
+  (history/replace-composer-text model "")
+  (press model "/") (type-string model "cells new tells the hour in Tokyo") (press model :enter)
+  (check (= "Make a cell that tells the hour in Tokyo" (composer-value model)) (composer-value model)))
+
+(def hub-answer
+  @{"url" "https://nodecode.ai/dl/cells/index.json"
+    "cells" @[@{"name" "notes" "description" "Notes kept for you" "source" "hub" "on" false "index" "hub"
+                "git" "https://github.com/x/cells" "commit" (string/repeat "a" 40) "path" "notes"}
+              @{"name" "theirs" "description" "Someone's cell" "source" "hub" "on" false "index" "community"
+                "git" "https://github.com/y/z" "commit" (string/repeat "b" 40)}]})
+
+(deftest "sheet: /cells has a Hub tab, and a hub cell asks before it installs"
+  (def calls @[])
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (array/push calls [method path body])
+                              (then model (cond (= path "/api/gateway/cells/hub") hub-answer
+                                                (= "GET" method) cells-answer
+                                                (merge cells-answer {"text" (string (body "name") " is on")})))))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (press model :tab)
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "Cells · Hub") "the tab is named")
+  (check (rows-carry? rows "Nodecode's hub") "entries stand under the index that lists them")
+  (check (rows-carry? rows "The community's"))
+  (check (rows-carry? rows "Source: https://github.com/x/cells (notes)") "the chosen entry says where it comes from")
+  (press model " ")
+  (check (= "GET" ((last calls) 0)) "the first Space only asks")
+  (check (rows-carry? (sheet-rows model) "Space again installs notes"))
+  (check (rows-carry? (sheet-rows model) "runs with your authority") "the question is laid open")
+  (press model " ")
+  (check (deep= ["POST" "/api/gateway/cells" {"name" "notes" "on" true "commit" (string/repeat "a" 40)}]
+                (find |(= "POST" ($ 0)) calls))
+         "the second installs it at the commit read")
+  (press model :tab)
+  (check (rows-carry? (sheet-rows model) "Cells · Home") "Tab goes back home")
+  (press model :escape))
+
+# ------------------------------------------------------------ /generations
+
+(deftest "sheet: /generations lists newest first and rolls back after a confirm"
+  (util/mkdirp (util/path-join home "cells"))
+  (spit (util/path-join home "generations.jsonl")
+        (string `{"n":1,"at":"2026-01-01T00:00:00Z","version":"0.9.0","heads":{"web":"abcdef1234567890"},"reason":"first"}` "\n"
+                `{"n":2,"at":"2026-01-02T00:00:00Z","version":"0.9.0","heads":{"web":"1234567890abcdef"},"reason":"second"}` "\n"))
+  (def ops @[])
+  (set cells-sheet/admin-call (fn [model op args then] (array/push ops [op args]) (then model "rolled back to 1" false)))
+  (def model (frame-model 120 34))
+  (frame/run-slash model "/generations")
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "Generations (2)") "the count")
+  (check (= "2. second" ((sheet/list-sheet-chosen (dialog/current model)) :label)) "the newest leads")
+  (check (rows-carry? rows "now") "the one stood on is marked")
+  (press model :enter)
+  (check (dialog/sheet? (dialog/current model)) "Enter on the current one does nothing")
+  (press model :down)
+  (press model :enter)
+  (check (= "Go back to generation 1?" ((dialog/current model) :title)) "an older one asks first")
+  (press model :down) (press model :enter)
+  (check (deep= @[["rollback" ["1"]]] ops) "then rolls back")
+  (check (= "rolled back to 1" (status-said model))))
+
+# ------------------------------------------------------------ /settings
+
+(deftest "sheet: /settings lists what the port reads, Enter opens its dialog"
+  (def model (frame-model 120 34))
+  (frame/run-slash model "/settings")
+  (def rows (sheet-rows model))
+  (each what ["Theme" "Transcript view" "Default model" "Reasoning effort" "Providers" "Telegram" "Sign in"]
+    (check (rows-carry? rows what) (string "settings lists " what)))
+  (press model :down)
+  (press model :enter)
+  (check (= "Viewport" ((dialog/current model) :title)) "Transcript view opens /details picker"))
+
+# ------------------------------------------------- the account: badge, slabs, /usage
+
+(def plan-usage
+  @{"object" "usage" "pays" "plan"
+    "plan" @{"name" "base" "label" "Base" "left" 41188 "requests" 50000 "ends_at" "2026-12-20T00:00:00Z"
+             "threads" 4 "running" 1}
+    "balance" @[@{"currency" "usd" "micros" 12400000}]})
+
+(def account-answer
+  @{"signed_in" true "meter" @{"label" "Base" "value" "41.2k" "tone" "success"}
+    "free" @{"label" "Free key" "value" "Cyber v1" "tone" "success"}
+    "usage" plan-usage "lines" @[] "error" :null "login" :null})
+
+(defn usage-answer [range]
+  @{"range" range "from" "2026-12-01T00:00:00Z"
+    "totals" @{"cost_usd" 1.25 "unpriced" 0 "calls" 12 "sessions" 2 "turns" 5 "cached_share" 0.5 "failed_turns" 1}
+    "models" @[@{"model" "cyber-v1" "calls" 12 "cached_share" 0.5 "cost_usd" 1.25}]
+    "sessions" @[@{"id" "s-costly" "title" (string "Costly " range) "folder" "/home/x/src/app" "ms" 65000 "cost_usd" 1.0 "calls" 9}
+                 @{"id" "s-cheap" "title" "" "folder" "/home/x/src/lib" "ms" 900 "cost_usd" 0.25 "calls" 3}]
+    "folders" @[@{"folder" "/home/x/src/app" "sessions" 2 "ms" 65900 "cost_usd" 1.25}]
+    "wait_p50_ms" 820 "wait_p90_ms" 2400})
+
+(defn stub-account
+  "Answer the control surface's account and usage reads; the paths asked."
+  [&opt answers]
+  (def asked @[])
+  (set account-meter/api-call
+       (fn [model method path body then]
+         (array/push asked path)
+         (then model (or (get answers path)
+                         (cond (string/has-prefix? "/api/gateway/account" path) account-answer
+                               (string/has-prefix? "/api/gateway/usage?range=" path)
+                               (usage-answer (string/slice path (length "/api/gateway/usage?range=")))
+                               @{:error "no such route"})))))
+  asked)
+
+(defn footer-text [model]
+  (def rows (frame/compose-frame model))
+  (get rows (model :footer-y) ""))
+
+(deftest "account: the footer's badge for a session on nodecode.ai, none on another provider"
+  (stub-account)
+  (def model (frame-model 220 24))
+  (put model :client @{})
+  (put model :target @{"provider" "nodecode" "model" "cyber-v1" "effort" "medium"})
+  (check (not (string/find "41.2k" (footer-text model))) "unread, no badge")
+  (account-meter/refresh model)
+  (check (string/find "Base 41.2k" (footer-text model)) "read, the plan and what is left")
+  (check (find |(deep= [:command "account"] ($ 2)) (model :footer-links)) "a link to /account")
+  (put model :target @{"provider" "nodecode-free" "model" "cyber-v1"})
+  (check (string/find "Free key Cyber v1" (footer-text model)) "the free key's on its provider")
+  (put model :target @{"provider" "openai" "model" "gpt-5"})
+  (check (not (string/find "41.2k" (footer-text model))) "another provider pays its own turns")
+  (put model :target @{"provider" "nodecode" "model" "cyber-v1" "effort" "medium"})
+  (def narrow (frame-model 60 24))
+  (put narrow :target (model :target))
+  (put narrow :account-meter (model :account-meter))
+  (check (not (string/find "41.2k" (footer-text narrow))) "shed on a narrow window")
+  # Under grounds the badge is two chips.
+  (theme/set-color-profile! :truecolor)
+  (def segs (account-meter/meter-segs model "nodecode"))
+  (theme/set-color-profile! :none)
+  (check (= 2 (length segs)) "two chips under grounds")
+  (check (= " 41.2k " ((segs 1) :text)) "the value chip")
+  (check (dictionary? ((segs 1) :tone)) "on the meter's colour"))
+
+(deftest "the footer's context gauge: the window between its lanes, a click opens /context"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
+  (def model (frame-model 120 24))
+  (def state (model :state))
+  (check (not (string/find "━" (footer-text model))) "no round yet, no gauge")
+  (put state :session-usage @{:input 1 :output 1})
+  (put state :context-usage @{:input 50000 :cached 0 :cache-write 0 :provider "mock" :model "m-gauge"})
+  (def row (lay/plain-frame-row (footer-text model)))
+  (check (string/find "━━━" row) row)
+  (check (string/find "┃" row) "the eviction line's tick")
+  (def spans (filter |(deep= [:command "context"] ($ 2)) (model :footer-links)))
+  (check (pos? (length spans)) "the gauge links to /context")
+  (def gauge-at (theme/text-display-width (string/slice row 0 (string/find "━" row))))
+  (check (some |(and (<= ($ 0) gauge-at) (< gauge-at ($ 1))) spans) "where it is drawn")
+  (check (deep= [:command "context"] (mouse/footer-link-at model (+ 2 gauge-at) (+ 1 (model :footer-y))))
+         "a click on it is /context")
+  (def narrow (frame-model 40 24))
+  (put (narrow :state) :session-usage (state :session-usage))
+  (put (narrow :state) :context-usage (state :context-usage))
+  (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
+(deftest "the header centres the title while the usage lane fits beside it"
+  (def model (frame-model 100 24))
+  (put model :session-title "A title")
+  (ig/ingest-submitted-prompt (model :state) "hi")
+  (def row (lay/plain-frame-row (get (frame/compose-frame model) 1)))
+  (def at (string/find "A title" row))
+  (check (and at (> at 40)) row)
+  (def narrow (frame-model 30 24))
+  (put narrow :session-title "A rather long title for thirty")
+  (ig/ingest-submitted-prompt (narrow :state) "hi")
+  (check (= 3 (string/find "A rather" (lay/plain-frame-row (get (frame/compose-frame narrow) 1)))) "too long: from the left"))
+
+(deftest "the status line counts the running evals, questions and queued prompts"
+  (def model (frame-model 120 24))
+  (defn status-text [] (def rows (frame/compose-frame model)) (lay/plain-frame-row (get rows (model :status-line-y) "")))
+  (check (string/find "▸ 0 evals  ·  ? 0 questions  ·  ⧗ 0 queued prompts" (status-text)) (status-text))
+  (check (= (inc (model :footer-y)) (model :status-line-y)) "under the footer")
+  (put (model :state) :background-rows @[@{:status :running} @{:status :running} @{:status :exited}])
+  (put model :questions @[@{"id" "q1"}])
+  (def row (status-text))
+  (check (string/find "▸ 2 evals" row) row)
+  (check (string/find "? 1 question " row) row)
+  (def [from] (find |(deep= [:command "execs"] ($ 2)) (model :status-line-links)))
+  (check (deep= [:command "execs"] (mouse/footer-link-at model (+ 2 from) (+ 1 (model :status-line-y))))
+         "a click on the evals is /execs"))
+
+(deftest "account: a click on the badge opens /account, its slabs read again"
+  (def asked (stub-account))
+  (def model (frame-model 220 40))
+  (put model :client @{})
+  (put model :target @{"provider" "nodecode" "model" "cyber-v1" "effort" "medium"})
+  (account-meter/refresh model)
+  (footer-text model)
+  (def [from] (find |(deep= [:command "account"] ($ 2)) (model :footer-links)))
+  (frame/update model (msg/mouse :click (+ 2 from) (+ 1 (model :footer-y)) :button :left))
+  (def d (dialog/current model))
+  (check (and d (= :account (d :kind))) "the badge opens /account")
+  (check (= "/api/gateway/account?fresh=1" (last asked)) "read again from nodecode.ai")
+  (def rows (frame/compose-frame model))
+  (each what ["nodecode.ai account" "Base plan" "● PAYING" "41,188 requests left" "of 50,000" "82%"
+              "API credit" "standby" "$12.40" "pays when the plan runs out" "top up at nodecode.ai/account/top-up"
+              "threads ●○○○ 1 of 4"]
+    (check (rows-carry? rows what) (string "the slabs say " what)))
+  (check (some |(and (string/find "Base plan" $) (string/find "API credit" $)) rows) "side by side")
+  # Signed out: the dialog says how to sign in.
+  (stub-account @{"/api/gateway/account?fresh=1" @{"signed_in" false "meter" :null "free" :null "usage" :null}})
+  (dialog/set-dialog model nil)
+  (put model :account-meter nil)
+  (commands/open-account-dialog model)
+  (check (rows-carry? (frame/compose-frame model) "Not signed in to nodecode.ai: /login signs in") "not signed in"))
+
+(deftest "account: the slabs as plan, credit and an unlimited account draw them"
+  (def model (frame-model 140 40))
+  (account-meter/note-answer model account-answer)
+  (def rows (usage-dialog/account-slab-rows model "" 0))
+  (check (= "nodecode.ai account" ((rows 0) :label)) "headed")
+  (check (all |($ :heading) (array/slice rows 1)) "the slab lines the arrows pass")
+  (check (string/find "Base plan" ((rows 2) :label)) "the plan's name on the first line")
+  (def credit-only (merge plan-usage {"pays" "balance" "plan" :null}))
+  (put model :account-meter (account-meter/meter-of (merge account-answer {"usage" credit-only})))
+  (def credit-rows (usage-dialog/account-slab-rows model ""))
+  (check (not (some |(string/find "No plan" ($ :label)) credit-rows)) "no plan is sold: the credit's slab alone")
+  (check (some |(string/find "pays for each request" ($ :label)) credit-rows) "credit pays")
+  (put model :account-meter (account-meter/meter-of (merge account-answer {"usage" @{"pays" "house" "house" @{"threads" 3 "running" 2}}})))
+  (def house (usage-dialog/account-slab-rows model ""))
+  (check (some |(string/find "Unlimited" ($ :label)) house) "unlimited")
+  (check (some |(string/find "●●○ 2 of 3" ($ :label)) house) "its threads")
+  (check (= 3 (account-meter/days-left "2026-12-20T00:00:00Z" (os/mktime {:year 2026 :month 11 :month-day 16 :hours 12}))) "days left")
+  # Under grounds each run carries its slab's ground.
+  (theme/set-color-profile! :truecolor)
+  (def line (account-meter/slab-line [[(lay/seg :text "API credit" :tone :foreground)] nil] 30 :toast-hover))
+  (theme/set-color-profile! :none)
+  (check (= 30 (lay/segs-display-width line)) "laid its width")
+  (check (all |(= ((theme/style-for-tone :toast-hover) :bg) (($ :tone) :bg)) line) "on its ground"))
+
+(deftest "usage: a tab per range, each its own read; Enter on a session opens it"
+  (def asked (stub-account @{"/api/gateway/usage?range=all" @{:error "the store is busy"}}))
+  (def switched @[])
+  (set account-meter/switch-to (fn [model sid] (array/push switched sid)))
+  (def model (frame-model 140 44))
+  (put model :client @{})
+  (frame/run-slash model "/usage today")
+  (def d (dialog/current model))
+  (check (= :usage (d :kind)) "the usage dialog")
+  (check (= 0 (d :tab)) "on the range asked for")
+  (check (deep= @["/api/gateway/usage?range=today" "/api/gateway/usage?range=7d" "/api/gateway/usage?range=30d"
+                  "/api/gateway/usage?range=all" "/api/gateway/account?fresh=1"] asked) "that range read first, then the rest")
+  (def rows [;(frame/compose-frame model)
+             ;(map |(string ($ :label) "  " ($ :detail)) (dialog/picker-visible-rows d))])
+  (each what ["Today, $1.25 across 2 sessions." "since Dec 1 · API-equivalent prices" "Spend" "$1.25  sum cost_usd"
+              "Model calls" "12  provider requests" "5 turns" "50%  cache hit" "820 ms  TTFT p50 · p90 2.4 s"
+              "Models" "cyber-v1" "Costliest sessions" "Costly today" "src/app" "Folders" "nodecode.ai account" "Base plan"]
+    (check (rows-carry? rows what) (string "today says " what)))
+  (press model :tab)
+  (check (rows-carry? (map |($ :label) (dialog/picker-visible-rows d)) "Costly 7d") "Tab moves to 7 days")
+  (press model :tab) (press model :tab)
+  (check (rows-carry? (frame/compose-frame model) "Could not read usage") "a refused read says so")
+  (press model :tab)
+  (def visible (dialog/picker-visible-rows d))
+  (put d :selection (find-index |(deep= [:session "s-costly"] ($ :value)) visible))
+  (press model :enter)
+  (check (deep= @["s-costly"] switched) "Enter opens the session")
+  (check (nil? (dialog/current model)) "and closes the dialog")
+  (frame/run-slash model "/usage fortnight")
+  (check (nil? (dialog/current model)) "a range by no name opens nothing")
+  (check (string/find "no range by that name" (status-said model)) "and says so")
+  (frame/run-slash model "/usage")
+  (check (= 1 ((dialog/current model) :tab)) "alone, seven days"))
+
+(deftest "organism.note: a bare row once a chat has begun, once per text, never on the landing screen"
+  (defn note [model text] (frame/fold-frame model @{"payload" @{"type" "organism.note" "text" text}}))
+  (defn notes [model] (filter |(= :system-notice ($ :kind)) (ig/transcript-rows (model :state))))
+  (def landing (frame-model 100 24))
+  (check (paint/home-screen? landing) "a fresh shell lands on home")
+  (note landing "I'm back -- spent on the landing screen")
+  (check (empty? (notes landing)) "the landing screen shows no note")
+  (check (paint/home-screen? landing) "and stays the landing screen")
+  (def model (frame-model 100 24))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (note model "I'm back -- spent on the landing screen")
+  (check (empty? (notes model)) "a note that came to home is spent there")
+  (note model "I'm back: the gateway restarted and your turn goes on")
+  (def rows (notes model))
+  (check (= 1 (length rows)) "a begun chat shows it")
+  (check (= "I'm back: the gateway restarted and your turn goes on" ((first rows) :text)) "in the organism's words")
+  (check (lay/row-notice-bare? (first rows)) "as a bare row")
+  (frame/compose-frame model)
+  (note model "I'm back: the gateway restarted and your turn goes on")
+  (check (= 1 (length (notes model))) "the same text again, as a later attach brings it, shows nothing new"))
+
+(deftest "account: the meter moves with the sign-in and after a turn"
+  (def asked (stub-account))
+  (def lanes @[])
+  (def switched @[])
+  (set account-meter/lane-call (fn [model cmd then] (array/push lanes cmd) (then model @{"response" @{"session_id" "s-fresh"}})))
+  (set account-meter/switch-to (fn [model sid] (array/push switched sid)))
+  (def model (frame-model 120 24))
+  (put model :client @{})
+  (frame/fold-frame model @{"payload" @{"type" "model_changed" "account" "signed_in"}})
+  (check (= "/api/gateway/account" (last asked)) "signed in: read again")
+  (check ((account-meter/meter model) :signed-in) "the meter lands")
+  (frame/fold-frame model @{"payload" @{"type" "model_changed" "account" "signed_out" "text" "Signed out of nodecode.ai on this machine"}})
+  (check (nil? (account-meter/meter model)) "signed out: the meter goes")
+  (check (= "create_session" ((first lanes) "type")) "onto a fresh session")
+  (check (deep= @["s-fresh"] switched) "switched there")
+  (check (= "Signed out of nodecode.ai on this machine" (status-said model)) "the organism's words")
+  (array/clear asked)
+  (put model :turn-in-flight "t1")
+  (frame/fold-event model @{"type" "turn.completed" "payload" @{} "metadata" @{"turn_id" "t1" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (check (deep= @["/api/gateway/account"] asked) "a finished turn reads the meter again")
+  (put model :replaying true)
+  (put model :turn-in-flight "t2")
+  (frame/fold-event model @{"type" "turn.failed" "payload" @{} "metadata" @{"turn_id" "t2" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (put model :replaying false)
+  (check (= 1 (length asked)) "a replayed one does not"))
+
+
+(deftest "the header's window is the round's model's, its line the organism's 85%"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
+  (def model (frame-model))
+  (def state (model :state))
+  (put state :session-usage @{:input 1 :output 1})
+  (put state :context-usage @{:input 80000 :cached 0 :cache-write 0 :provider "mock" :model "m-header"})
+  (def parts (map first (paint/header-status-parts model)))
+  (check (find |(= "80.0%/100k" $) parts) (string/format "%j" parts))
+  (check (find |(= "evicts at 85k" $) parts) "the line it nears, at the organism's ratio")
+  (put state :context-usage @{:input 86000 :cached 0 :cache-write 0 :provider "mock" :model "m-header2"})
+  (check (find |(= "evicts next request" $) (map first (paint/header-status-parts model))))
+  (put state :context-usage @{:input 86000 :cached 0 :cache-write 0})
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
+  (check (find |(= "ctx 86k" $) (map first (paint/header-status-parts model))) "no model named: no window, the count alone")
+  (put state :session-usage @{:input 1 :output 1 :cost-known true :cost 0.4213})
+  (check (find |(= "$0.42" $) (map first (paint/header-status-parts model))) "the session's cost, once billed"))
+
+(deftest "/themes previews the highlighted theme and Esc restores the engaged one"
+  # upstream dispatch.lisp: every highlight move engages the row's theme
+  # (picker-row-value row) without persisting; cancel puts the palette back.
+  (themes/engage-theme :name "Tungstene" :user-document false)
+  (def model (frame-model))
+  (commands/open-themes-dialog model)
+  (def d (dialog/current model))
+  (check (= "Tungstene" ((dialog/picker-highlighted-row d) :value)) "the engaged theme is selected")
+  (press model :down) (press model :down)
+  (dialog/picker-flush-highlight model)
+  (os/sleep 0.3)
+  (dialog/picker-flush-highlight model)
+  (check (= "Komorebi" themes/engaged-name) "two rows down previews Komorebi")
+  (press model :escape)
+  (check (= "Tungstene" themes/engaged-name) "Esc engages the theme the dialog opened on")
+  (check (nil? (themes/saved-theme-selection)) "a preview persists nothing")
+  (themes/engage-theme :name "Tungstene" :user-document false))
+
+(finish)

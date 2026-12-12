@@ -1,0 +1,222 @@
+# syntax.janet -- the code tokenizers a fenced block and a shell call paint by.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of the syntax section of src/tui/theme.lisp (itself the Zig
+# syntax_highlight.zig tokenizeLine / tokenizeShell).  A token is a tuple
+# [start end kind] over byte offsets; :plain runs are absent.
+
+(defn token-tone
+  "The palette tone a token KIND paints with, or nil for :plain."
+  [kind]
+  (when (and kind (not= kind :plain)) (keyword "syntax-" kind)))
+
+(defn- word-set [& words] (tabseq [w :in words] w true))
+
+(def keyword-set
+  (word-set "abstract" "as" "async" "await" "break" "case" "catch"
+            "class" "const" "continue" "default" "defer" "do" "else"
+            "enum" "export" "extends" "extern" "finally" "fn" "for"
+            "from" "function" "if" "impl" "implements" "import" "in"
+            "inline" "interface" "is" "let" "match" "mod" "module"
+            "namespace" "new" "package" "private" "protected" "public"
+            "pub" "return" "static" "struct" "switch" "this" "throw"
+            "trait" "try" "type" "union" "unsafe" "use" "using" "var"
+            "while" "with" "yield"))
+(def zig-keyword-set
+  (word-set "allowzero" "align" "and" "anyframe" "anytype" "asm"
+            "callconv" "comptime" "errdefer" "error" "linksection"
+            "noalias" "nosuspend" "opaque" "orelse" "or" "packed"
+            "resume" "suspend" "test" "threadlocal" "unreachable"
+            "usingnamespace" "volatile"))
+(def python-keyword-set
+  (word-set "assert" "def" "del" "elif" "except" "global" "lambda" "nonlocal" "pass" "raise"))
+(def shell-keyword-set
+  (word-set "case" "coproc" "done" "elif" "esac" "fi" "select" "then" "time" "until"))
+(def sql-keyword-set
+  (word-set "alter" "by" "create" "delete" "desc" "distinct" "drop"
+            "group" "having" "insert" "into" "join" "limit" "offset"
+            "order" "select" "table" "update" "values" "view" "where"))
+(def constant-set
+  (word-set "False" "Infinity" "NaN" "None" "True" "false" "nil" "null"
+            "self" "super" "true" "undefined"))
+(def builtin-type-set
+  (word-set "Array" "Bool" "Boolean" "Error" "Map" "Object" "Option"
+            "Result" "Self" "Set" "String" "Vec" "anyerror" "bool"
+            "boolean" "byte" "char" "dict" "f16" "f32" "f64" "f80"
+            "f128" "float" "i8" "i16" "i32" "i64" "i128" "isize" "list"
+            "number" "str" "string" "tuple" "u8" "u16" "u32" "u64"
+            "u128" "usize" "void"))
+(def builtin-set
+  (word-set "Array" "Boolean" "Date" "JSON" "Math" "Object" "Promise"
+            "String" "console" "dict" "echo" "eprint" "eprintln" "len"
+            "list" "map" "print" "printf" "println" "range" "set" "std"))
+(def shell-builtin-set
+  (word-set "cd" "echo" "export" "printf" "pwd" "read" "set" "source" "test" "unset"))
+(def command-prefix-set
+  (word-set "sudo" "env" "command" "time" "exec" "xargs" "nice" "nohup"
+            "then" "do" "else" "elif"))
+
+(def language-profiles
+  "[aliases profile] rows: a language's keyword and builtin sets (or builtin
+  prefix byte) and its comment family -- :hash-comments, :sql-like (--), else
+  //.  A language no row names takes no tokens."
+  [[["zig"] {:keywords zig-keyword-set :builtin-prefix (chr "@")}]
+   [["python" "py"] {:keywords python-keyword-set :hash-comments true}]
+   [["bash" "sh" "shell" "zsh" "fish"]
+    {:keywords shell-keyword-set :builtins shell-builtin-set :hash-comments true}]
+   [["sql"] {:keywords sql-keyword-set :sql-like true}]
+   [["ruby" "rb" "yaml" "yml" "toml" "make" "makefile" "r" "perl" "pl"] {:hash-comments true}]
+   [["lua" "haskell" "hs"] {:sql-like true}]
+   [["c" "h" "cc" "cpp" "c++" "hpp" "cs" "csharp" "java" "kotlin" "kt" "scala" "swift"
+     "go" "golang" "rust" "rs" "js" "javascript" "jsx" "mjs" "ts" "typescript" "tsx"
+     "json" "jsonc" "json5" "dart" "php" "css" "scss" "proto" "graphql"
+     "lisp" "cl" "common-lisp" "elisp" "emacs-lisp" "scheme" "clojure" "clj" "racket"] {}]])
+
+(defn- digit? [b] (and b (<= 48 b 57)))
+(defn- alnum? [b] (and b (or (<= 48 b 57) (<= 65 b 90) (<= 97 b 122))))
+(defn- whitespace? [b] (or (= b 32) (= b 9) (= b 10) (= b 13) (= b 12)))
+(defn- blank? [b] (or (= b 32) (= b 9) (= b 13) (= b 10)))
+(defn- in-set? [chars b] (and b (string/find (string/from-bytes b) chars)))
+(defn- char-kind [b]
+  (cond (in-set? "+-*/%=!<>&|^~?:.@" b) :operator
+        (in-set? "(){}[],;" b) :punctuation
+        :plain))
+
+(defn scan-quoted-string
+  "End of the quoted run opened at START; backslash escapes skip a byte and an
+  unterminated quote runs to the end."
+  [text start quote]
+  (def len (length text))
+  (var i (inc start))
+  (var done false)
+  (while (and (< i len) (not done))
+    (def b (in text i))
+    (set i (min (+ i (if (= b 92) 2 1)) len))
+    (when (= b quote) (set done true)))
+  i)
+
+(defn- number-start? [text i]
+  (def b (in text i))
+  (or (digit? b) (and (= b 46) (< (inc i) (length text)) (digit? (in text (inc i))))))
+
+(defn scan-run
+  "End of the run of ASCII letters, digits and the bytes of EXTRA from START."
+  [text start extra]
+  (var i start)
+  (while (and (< i (length text)) (let [b (in text i)] (or (alnum? b) (in-set? extra b)))) (++ i))
+  i)
+
+(defn- prefix-at? [text i prefix]
+  (def e (+ i (length prefix)))
+  (and (<= e (length text)) (= prefix (string/slice text i e))))
+
+(defn- collector []
+  (def tokens @[])
+  (def state @{:index 0})
+  (defn emit [start end kind]
+    (unless (or (>= start end) (= kind :plain))
+      (def l (last tokens))
+      (cond (and l (= (l 1) start) (= (l 2) kind)) (put tokens (dec (length tokens)) [(l 0) end kind])
+            (< (length tokens) 512) (array/push tokens [start end kind]))))
+  (defn take [end kind] (emit (state :index) end kind) (put state :index end))
+  [tokens state emit take])
+
+(defn- profile-for [language]
+  (when language
+    (def l (string/ascii-lower language))
+    (find |(index-of l ($ 0)) language-profiles)))
+
+(defn tokenize-line
+  "Classified tokens over one code LINE under LANGUAGE; none when no profile
+  knows LANGUAGE."
+  [line language]
+  (def [tokens st emit take] (collector))
+  (def known (profile-for language))
+  (def profile (if known (known 1) {}))
+  (def len (length line))
+  (while (and known (< (st :index) len))
+    (def i (st :index))
+    (def b (in line i))
+    (cond
+      (cond (profile :hash-comments) (and (= b 35) (or (zero? i) (whitespace? (in line (dec i)))))
+            (profile :sql-like) (prefix-at? line i "--")
+            (prefix-at? line i "//"))
+      (take len :comment)
+      (prefix-at? line i "/*")
+      (let [close (string/find "*/" line (+ i 2))] (take (if close (+ close 2) len) :comment))
+      (or (= b 34) (= b 39) (= b 96)) (take (scan-quoted-string line i b) :string)
+      (number-start? line i) (take (scan-run line i "_.+-") :number)
+      (< i (scan-run line i "_$@"))
+      (let [end (scan-run line i "_$@")
+            id (string/slice line i end)]
+        (var j end)
+        (while (and (< j len) (whitespace? (in line j))) (++ j))
+        (take end
+              (cond (constant-set id) :constant
+                    (or (keyword-set id) (get-in profile [:keywords id])) :keyword
+                    (or (builtin-type-set id) (<= 65 (in id 0) 90)) :type
+                    (or (builtin-set id) (get-in profile [:builtins id])
+                        (= (in id 0) (profile :builtin-prefix))) :builtin
+                    (and (< j len) (= (in line j) 40)) :function
+                    :plain)))
+      (take (inc i) (char-kind b))))
+  tokens)
+
+(defn- scan-shell-variable [text start]
+  (def len (length text))
+  (cond (>= (inc start) len) (inc start)
+        (= (in text (inc start)) 123)
+        (if-let [close (string/find "}" text (+ start 2))] (inc close) len)
+        (in-set? "?$!#@*" (in text (inc start))) (+ start 2)
+        (scan-run text (inc start) "_")))
+
+(def- shell-separators [["|&" 2] ["&&" 2] ["||" 2] [";;" 2] ["|" 1] [";" 1] ["&" 1]])
+(def- shell-redirects
+  [[">>" 2] ["<<" 2] ["0>>" 3] ["1>>" 3] ["2>>" 3] ["0>&" 4] ["1>&" 4] ["2>&" 4]
+   ["0>" 2] ["1>" 2] ["2>" 2] [">" 1] ["<" 1]])
+
+(defn- operator-end [text i ops]
+  (when-let [r (find |(prefix-at? text i ($ 0)) ops)] (+ i (r 1))))
+
+(defn tokenize-shell
+  "Classified tokens over full shell command TEXT, which may span newlines:
+  command position, flags, $VARs, env-assignment prefixes, redirects and #
+  comments."
+  [text]
+  (def [tokens st emit take] (collector))
+  (def len (length text))
+  (var command-position true)
+  (defn advance [end kind position] (take end kind) (set command-position position))
+  (while (< (st :index) len)
+    (def i (st :index))
+    (def b (in text i))
+    (cond
+      (blank? b) (do (when (= b 10) (set command-position true)) (put st :index (inc i)))
+      (and (= b 35) (or (zero? i) (blank? (in text (dec i)))))
+      (take (or (string/find "\n" text i) len) :comment)
+      (or (= b 34) (= b 39) (= b 96)) (advance (scan-quoted-string text i b) :string false)
+      (= b 36)
+      (cond (prefix-at? text i "$(") (advance (+ i 2) :operator true)
+            (< (inc i) (scan-shell-variable text i)) (advance (scan-shell-variable text i) :variable false)
+            (put st :index (inc i)))
+      (operator-end text i shell-separators) (advance (operator-end text i shell-separators) :operator true)
+      (operator-end text i shell-redirects) (take (operator-end text i shell-redirects) :operator)
+      (in-set? "({)}" b) (advance (inc i) :punctuation (or (in-set? "({" b) command-position))
+      (number-start? text i) (advance (scan-run text i "_.+-") :number false)
+      (< i (scan-run text i "_-./+@~:=,%"))
+      (let [end (scan-run text i "_-./+@~:=,%")
+            word (string/slice text i end)
+            eq-pos (string/find "=" word)]
+        (cond (and (= b 45) (not command-position)) (take end :flag)
+              (and command-position eq-pos (pos? eq-pos) (not (digit? (in word 0)))
+                   (= eq-pos (scan-run word 0 "_")))
+              (do (emit i (+ i eq-pos) :variable)
+                (emit (+ i eq-pos) (+ i eq-pos 1) :operator)
+                (put st :index end))
+              command-position
+              (advance end (if (or (keyword-set word) (shell-keyword-set word)) :keyword :command)
+                       (truthy? (command-prefix-set word)))
+              (take end (if (shell-keyword-set word) :keyword :plain))))
+      (take (inc i) (char-kind b))))
+  tokens)

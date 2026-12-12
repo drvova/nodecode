@@ -1,0 +1,74 @@
+--- a/src/core/net.c
++++ b/src/core/net.c
+@@ -155,11 +155,13 @@
+     GUID guid = WSAID_CONNECTEX;
+     LPFN_CONNECTEX connect_ex_ptr = NULL;
+     DWORD byte_len = 0;
+-    int success = WSAIoctl(sock, SIO_GET_EXTENSION_FUNCTION_POINTER,
+-                           (void *)&guid, sizeof(guid),
+-                           (void *)&connect_ex_ptr, sizeof(connect_ex_ptr),
+-                           &byte_len, NULL, NULL);
+-    if (success) {
++    int status = WSAIoctl(sock, SIO_GET_EXTENSION_FUNCTION_POINTER,
++                          (void *)&guid, sizeof(guid),
++                          (void *)&connect_ex_ptr, sizeof(connect_ex_ptr),
++                          &byte_len, NULL, NULL);
++    /* WSAIoctl answers 0 on success: read as a boolean, ConnectEx was never
++     * taken and every connect blocked the event loop. */
++    if (status == 0) {
+         janet_vm.connect_ex = connect_ex_ptr;
+     } else {
+         janet_vm.connect_ex = NULL;
+@@ -192,6 +194,28 @@
+             return;
+     }
+ #ifdef JANET_WINDOWS
++    NetStateConnect *cstate = (NetStateConnect *) fiber->ev_state;
++    if (cstate != NULL) {
++        /* ConnectEx is in flight: its completion says how it ended. */
++        if (event == JANET_ASYNC_EVENT_INIT) {
++            janet_async_in_flight(fiber);
++            return;
++        }
++        if (event == JANET_ASYNC_EVENT_COMPLETE) {
++            setsockopt((SOCKET) stream->handle, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0);
++            janet_schedule(fiber, janet_wrap_abstract(stream));
++        } else if (event == JANET_ASYNC_EVENT_FAILED) {
++            DWORD bytes = 0, flags = 0;
++            WSAGetOverlappedResult((SOCKET) stream->handle, &cstate->overlapped.as.wsaoverlapped,
++                                   &bytes, FALSE, &flags);
++            janet_cancel(fiber, janet_ev_lasterr());
++            stream->flags |= JANET_STREAM_TOCLOSE;
++        } else {
++            return;
++        }
++        janet_async_end(fiber);
++        return;
++    }
+     /* We should be using ConnectEx here */
+     int res = 0;
+     int size = sizeof(res);
+@@ -644,12 +668,22 @@
+     if (socktype == SOCK_STREAM && ((connect_ex = lazy_get_connectex(sock)))) {
+         /* Prefer ConnecEx as it works well with overlapped IO. */
+         janet_net_socknoblock(sock);
++        /* ConnectEx wants a bound socket: any address of the family, any port. */
++        struct sockaddr_storage local;
++        memset(&local, 0, sizeof(local));
++        local.ss_family = ((struct sockaddr *) addr)->sa_family;
++        int local_len = (local.ss_family == AF_INET6) ? (int) sizeof(struct sockaddr_in6) : (int) sizeof(struct sockaddr_in);
++        if (bind(sock, (struct sockaddr *) &local, local_len) != 0) {
++            Janet lasterr = janet_ev_lasterr();
++            freeaddrinfo(ai);
++            janet_panicf("could not connect socket (bind): %V", lasterr);
++        }
+         NetStateConnect *state = janet_malloc(sizeof(NetStateConnect));
+         memset(state, 0, sizeof(NetStateConnect));
+         BOOL success = connect_ex(sock, addr, addrlen, NULL, 0, NULL, &state->overlapped.as.overlapped);
+         freeaddrinfo(ai);
+         if (success) {
+-            /* Did not fail */
++            /* Done already; the completion port still reports it. */
+         } else {
+             int err = WSAGetLastError();
+             if (err == ERROR_IO_PENDING) {

@@ -1,0 +1,6 @@
+{:name "web"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "Use Nodecode in a browser tab served from the gateway's own port at /web/ (`nodecode web' opens it)"
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

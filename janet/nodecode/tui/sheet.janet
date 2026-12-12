@@ -1,0 +1,445 @@
+# sheet.janet -- a sheet: a dialog drawn in the middle of the frame over the
+# shell as it is, dimmed behind it; its inks, the components it is built of,
+# the cells a click acts on, the line its key row says, and the calls it runs
+# off the loop.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/sheet.lisp and the sheet half of dialog.lisp (the
+# sheet-dialog, sheet-box, settle-sheet, sheet-at, sheet-overlay).  A sheet
+# IS a picker dialog (tui/dialog.janet) with :sheet set and its own :paint,
+# :key, :paste, :click, :wheel and :hover; the frame paints its window last
+# through the view's overlay, every cell outside it dimmed toward its ground.
+#
+# A sheet is a ui/layout tree (docs/ui.md) rendered onto a canvas: lanes
+# (`sheet-lane`) of the sheet's grounds holding its parts -- a title, the
+# search field, the list, the chosen item laid open, the key row -- each a
+# leaf painting into the rectangle the layout gives it; where it stands is
+# the layout's, never counted here.
+
+(import ../term/message :as msg)
+(import ../term/screen)
+(import ./theme)
+(import ./keys)
+(import ./model :as m)
+(import ./dialog)
+(import ./transcript/layout :as lay)
+(import ../ui/text)
+(import ../ui/style)
+(import ../ui/canvas)
+(import ../ui/layout)
+(import ../ui/panel)
+(import ../ui/list)
+(import ../ui/hints)
+(import ../ui/hit)
+
+# ------------------------------------------------------------ the canvas
+
+(defn canvas-rows "CANVAS as row strings, each run of one ink styled once." [c]
+  (canvas/rows c :profile (theme/effective-color-profile)))
+
+(def- inks @{})
+(var- inks-palette nil)
+
+(defn sheet-ink
+  "TONE's ink on GROUND (an rgb or nil): its own background when it has one,
+  else GROUND's; BOLD as asked or as the tone has it.  TONE may be an rgb.
+  With EDGE, the ink of a half block of GROUND."
+  [tone &named ground bold edge]
+  (unless (= inks-palette theme/palette) (table/clear inks) (set inks-palette theme/palette))
+  (def k [tone ground bold edge])
+  (or (inks k)
+      (let [v (cond edge (theme/vstyle :fg ground)
+                    (and (indexed? tone) (number? (get tone 0))) (theme/vstyle :fg tone :bg ground :bold bold)
+                    (let [style (and tone (theme/style-for-tone tone))]
+                      (theme/vstyle :fg (and style (style :fg))
+                                    :bg (or (and style (style :bg)) ground)
+                                    :bold (or bold (and style (style :bold))))))]
+        (put inks k v)
+        v)))
+
+(defn sheet-ground "The rgb TONE's background is." [tone] ((theme/style-for-tone tone) :bg))
+
+# ------------------------------------------------------------ painting
+
+(defn sheet-hit
+  "Make cells FROM below TO of ROW a pointer target: a click runs ACTION
+  (fn [model sheet]), the pointer resting there HOVER."
+  [sheet row from to action &opt hover]
+  (hit/add (sheet :hits) row from to action hover))
+
+(defn sheet-leaf
+  "A part of the sheet: a ui/layout leaf (one row by default) of PROPS whose
+  PAINT (fn [canvas x y w h]) draws it in the rectangle it is given."
+  [props paint]
+  (layout/leaf (merge @{:height 1} props {:paint (fn [c [x y w h] _] (paint c x y w h))})))
+
+(defn sheet-lane
+  "A lane of the sheet in GROUND, PROPS :width wide: filled, its first and
+  last rows half blocks when EDGES, CHILDREN a column (PROPS :pad) between."
+  [ground edges props & children]
+  (defn edge [glyph]
+    (sheet-leaf {} (fn [c x y w _]
+                     (unless (= (theme/effective-color-profile) :none)
+                       (canvas/write c x y (string/repeat glyph w) (sheet-ink nil :ground ground :edge true))))))
+  (layout/column {:width (props :width)}
+                 ;(if edges [(edge "▄")] [])
+                 (panel/panel {:fill (sheet-ink nil :ground ground) :height :grow :pad (props :pad)} ;children)
+                 ;(if edges [(edge "▀")] [])))
+
+(defn sheet-box
+  "[x y w h edges]: where a sheet asking WANT-W x WANT-H stands on a WIDTH x
+  HEIGHT frame -- centred over the rows above the footer, a row and a margin
+  clear of their edges -- or, under 50 columns or 16 rows, or WHOLE, every
+  one of those rows from the top."
+  [width height want-w want-h &named whole]
+  (def bottom (if (m/shell-footer? height) (- height 3) height))
+  (if (or whole (< width 50) (< bottom 16))
+    [0 0 width bottom false]
+    (let [box (layout/leaf {:width want-w :height want-h})]
+      (layout/arrange (layout/stack {:pad [1 (cond (>= width 100) 6 (>= width 70) 4 2)] :align :center} box)
+                      [0 0 width bottom])
+      [;(box :rect) true])))
+
+(defn paint-sheet
+  "SHEET for a WIDTH x HEIGHT frame, SIZE the [columns rows] it asks: WIDE
+  builds it from 84 columns, STACKED narrower, each (fn [sheet edges width
+  height]) answering its ui/layout tree; a part with a caret leaves it in the sheet's
+  :caret.  [rows x y caret]."
+  [model sheet width height size wide stacked]
+  (def [x y w h edges] (sheet-box width height (size 0) (size 1) :whole (model :dialog-fullscreen)))
+  (put sheet :hits (hit/regions))
+  (put sheet :stacked (< w 84))
+  (put sheet :caret nil)
+  (def canvas (layout/render ((if (sheet :stacked) stacked wide) sheet edges w h) w h))
+  (def caret (sheet :caret))
+  [(canvas-rows canvas) x y (and caret [(+ x (caret 0)) (+ y (caret 1))])])
+
+(defn search-field
+  "SHEET's search field on GROUND: its query a column in, else PLACEHOLDER
+  quiet; the caret past the query, in SHEET's :caret."
+  [sheet placeholder ground]
+  (def query (sheet :query))
+  (sheet-leaf {}
+              (fn [c x y w _]
+                (canvas/fill c x y w 1 (sheet-ink nil :ground ground))
+                (if (pos? (length query))
+                  (put sheet :caret [(canvas/write c (inc x) y (text/clip-tail query (- w 3)) (sheet-ink :composer :ground ground)) y])
+                  (canvas/write c (inc x) y (text/clip placeholder (- w 3)) (sheet-ink :muted :ground ground))))))
+
+(defn sheet-type-query
+  "Whether key K edits the search QUERY (a printable character, Space only
+  with SPACE; Backspace, Ctrl+U, Ctrl+W while one is going); SEARCH gets
+  the edited query."
+  [query k search &named space]
+  (def code (k :code))
+  (def ctrl (msg/mod-contains (k :mod) msg/mod-ctrl))
+  (def alt (msg/mod-contains (k :mod) msg/mod-alt))
+  (when (or (and (string? code) (not ctrl) (not alt) (>= (in code 0) 32) (or space (not= code " ")))
+            (and (pos? (length query))
+                 (or (= code :backspace) (and ctrl (index-of code ["u" "w"])))))
+    (when-let [edited (dialog/edit-text-field query code :ctrl ctrl :alt alt :max keys/max-dialog-search-chars)]
+      (search edited))
+    true))
+
+(defn key-row
+  "SHEET's key row on GROUND, PROPS its leaf's (:pad): its keys as caps and
+  words, as many whole as fit, and its flash [text tone] flush right; a cap
+  naming one key is that key to click."
+  [sheet ground &opt props]
+  (def flash (sheet :flash))
+  (sheet-leaf (or props {})
+              (fn [c x y w _]
+                (hints/paint c y x (+ x w) (sheet :keys)
+                             :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
+                             :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
+                             :on-key (fn [key start end]
+                                       (when (keys/hint-key-press key)
+                                         (sheet-hit sheet y start end (fn [model sheet] (keys/hint-key-press key)))))))))
+
+# ------------------------------------------------------------ the pointer
+
+(defn sheet-target "The :action or :hover of the first target on frame cell X, Y (0-based)." [sheet x y which]
+  (when-let [[rows left top] (sheet :layout)]
+    (hit/at (sheet :hits) (- x left) (- y top) which)))
+
+(defn sheet-click "A left click on frame cell X, Y: the target there, if any." [model sheet x y]
+  (when-let [action (sheet-target sheet x y :action)] (action model sheet)))
+
+(defn sheet-hover "The pointer resting on X, Y: the hover there.  Whether it moved anything." [model sheet x y]
+  (when-let [hover (sheet-target sheet x y :hover)] (hover model sheet)))
+
+# ------------------------------------------------------------ the key row's line
+
+(def sheet-flash-ms "How long a saved line stays on the key row." 3000)
+
+(defn sheet-tick "Take a saved line down once its time is up." [model sheet]
+  (def born (get-in sheet [:flash 2]))
+  (when (or (nil? born) (>= (* 1000 (- (os/clock :monotonic) born)) sheet-flash-ms))
+    (put sheet :flash nil)
+    (put sheet :on-tick nil)
+    true))
+
+(defn sheet-flash "TEXT in TONE at the right of the key row: for a while, or while it STAYS." [sheet text tone &named stays]
+  (put sheet :flash [text tone (if stays nil (os/clock :monotonic))])
+  (put sheet :on-tick (unless stays sheet-tick)))
+
+(defn sheet-call
+  "Run THUNK off the loop, SHEET busy and SAYING so on its key row; THEN takes
+  (model answer) once it lands while SHEET is still the open dialog."
+  [model sheet thunk then saying]
+  (put sheet :busy true)
+  (sheet-flash sheet saying :muted :stays true)
+  (dialog/off-loop model thunk
+                   (fn [model answer]
+                     (when (= sheet (dialog/current model))
+                       (put sheet :busy nil)
+                       (put sheet :flash nil)
+                       (then model answer))))
+  nil)
+
+# ------------------------------------------------------------ the frame
+
+(defn settle-sheet
+  "Paint the open sheet for this WIDTH x HEIGHT frame, keep it for the
+  overlay and the pointer, park the cursor.  Whether a sheet is open."
+  [model width height]
+  (def sheet (dialog/current model))
+  (when (dialog/sheet? sheet)
+    (def [rows x y cursor] ((sheet :paint) model sheet width height))
+    (put sheet :layout [rows x y (max 0 ;(map theme/text-display-width rows))])
+    (put model :parked-cursor cursor)
+    true))
+
+(defn sheet-at "The 0-based frame cell [col row] under mouse X, Y (1-based) in the sheet, or nil." [model x y]
+  (def sheet (dialog/current model))
+  (when (and (dialog/sheet? sheet) (sheet :layout))
+    (def [rows left top w] (sheet :layout))
+    (def col (dec x))
+    (def row (dec y))
+    (when (and (<= left col (+ left w -1)) (<= top row (+ top (length rows) -1)))
+      [col row])))
+
+(def sheet-backdrop-light "Percent of its own ink the frame behind a sheet keeps." 40)
+
+(defn sheet-overlay
+  "The open sheet's window as a paint over the frame's buffer, every cell
+  outside it dimmed toward its ground; nil while no sheet is open."
+  [model]
+  (def sheet (dialog/current model))
+  (def profile (theme/effective-color-profile))
+  (when (and (dialog/sheet? sheet) (sheet :layout))
+    (def [rows left top w] (sheet :layout))
+    (def ground (or (lay/canvas-rgb) ((theme/style-for-tone :selection-ground) :bg)))
+    (def ink ((theme/style-for-tone :foreground) :fg))
+    (fn [buf]
+      (when (and ground (index-of profile [:truecolor :ansi256]))
+        (canvas/wash buf (canvas/spans-outside (buf :width) (buf :height) [left top w (length rows)])
+                     :fg (fn [fg bg]
+                           (theme/color-sgr (theme/blend-rgb (or (style/sgr-rgb fg) ink) (or (style/sgr-rgb bg) ground)
+                                                             sheet-backdrop-light)
+                                            true profile))))
+      (screen/paint-rows buf rows :x left :y top))))
+
+(defn sheet-mouse
+  "The pointer over an open sheet: a click on a target, the wheel, a hover.
+  [model cmd] when the sheet took it (every event while it is open)."
+  [model mm]
+  (def sheet (dialog/current model))
+  (when (dialog/sheet? sheet)
+    (def [x y] [(dec (mm :x)) (dec (mm :y))])
+    (def inside (sheet-at model (mm :x) (mm :y)))
+    (case (mm :kind)
+      :click (do (put sheet :pressed (and inside (= :left (mm :button)) [x y])) [model nil])
+      :release
+      (let [pressed (sheet :pressed)]
+        (put sheet :pressed nil)
+        (if (and pressed inside)
+          (let [r (sheet-click model sheet x y)]
+            (if (and (dictionary? r) (= :key (r :type)) dialog/key-handler)
+              (dialog/key-handler model r)
+              [model nil]))
+          [model nil]))
+      :wheel (do (when (and inside (sheet :wheel))
+                   ((sheet :wheel) model sheet (* (if (= (mm :direction) :up) -1 1) (or (mm :count) 1)) x y))
+               [model nil])
+      :motion (do (when (and inside (nil? (mm :button))) (sheet-hover model sheet x y)) [model nil])
+      [model nil])))
+
+(set dialog/sheet-mouse-hook sheet-mouse)
+
+(defn open-sheet
+  "Open a sheet over MODEL: TITLE, and the sheet's :paint :key :paste :click
+  :wheel :hover among KVS.  The sheet."
+  [model title & kvs]
+  (def sheet (dialog/picker-dialog :title title :sheet true :hits (hit/regions) :flash nil :busy nil :layout nil ;kvs))
+  (dialog/set-dialog model sheet)
+  sheet)
+
+# ------------------------------------------------------------ a list sheet
+# The shape the cells and generations sheets share (cells-sheet.lisp,
+# generations.lisp): a list on a rail, the chosen item laid open beside it
+# from 84 columns, one at a time narrower (Right opens it, Left goes back);
+# a query typed narrows the list; the key row at the bottom.
+
+(defn list-sheet-visible
+  "SHEET's items its query keeps, headings only over a kept item."
+  [sheet]
+  (def q (sheet :query))
+  (def items (sheet :items))
+  (if (empty? q) items
+    (let [kept (filter |(and (not ($ :heading)) (keys/search-score q [($ :label) (or ($ :search) "")])) items)]
+      kept)))
+
+(defn list-sheet-chosen "The item the selection rests on, or nil." [sheet]
+  (def v (list-sheet-visible sheet))
+  (get v (min (sheet :sel) (dec (length v)))))
+
+(defn list-sheet-move
+  "Move the selection DELTA items, past headings, clamped."
+  [sheet delta]
+  (def v (list-sheet-visible sheet))
+  (def n (length v))
+  (when (pos? n)
+    (var at (max 0 (min (dec n) (+ (sheet :sel) delta))))
+    (def step (if (neg? delta) -1 1))
+    (while (and (get v at) ((v at) :heading) (< -1 (+ at step) n)) (+= at step))
+    (when (and (get v at) ((v at) :heading))
+      (set at (or (find-index |(not ($ :heading)) v) 0)))
+    (put sheet :sel at)
+    (put sheet :detail-offset 0)))
+
+(defn- paint-item [canvas x r w item selected ground]
+  (def g (if selected (sheet-ground :panel-lift) ground))
+  (when selected
+    (canvas/fill canvas x r w 1 (sheet-ink nil :ground g))
+    (when (= (theme/effective-color-profile) :none) (canvas/write canvas x r "›" nil)))
+  (if (item :heading)
+    (canvas/write canvas (inc x) r (item :label) (sheet-ink :muted :ground ground :bold true) (+ x w))
+    (do
+      (def badge (item :badge))
+      (def bw (if badge (+ 1 (theme/text-display-width (badge 0))) 0))
+      (canvas/write canvas (inc x) r (text/clip (item :label) (max 1 (- w 2 bw)))
+                  (sheet-ink (or (item :tone) :foreground) :ground g :bold selected))
+      (when badge
+        (canvas/write canvas (- (+ x w) bw) r (badge 0) (sheet-ink (badge 1) :ground g))))))
+
+(defn- detail
+  "The chosen item laid open on GROUND: its label, its lines wrapped and
+  scrolled, a scroll mark in its last column."
+  [sheet ground &opt props]
+  (sheet-leaf
+    (merge {:height :grow} (or props {}))
+    (fn [canvas x top w h]
+      (def w (dec w))
+      (when-let [item (list-sheet-chosen sheet)]
+        (canvas/write canvas x top (text/clip (item :label) w) (sheet-ink :title :ground ground :bold true))
+        (def lines (mapcat (fn [[text tone]]
+                             (if (empty? text) [["" tone]]
+                               (map |[$ tone] (theme/wrapped-lines text w))))
+                           (or ((sheet :detail) item) [])))
+        (def room (- h 2))
+        (def offset (max 0 (min (sheet :detail-offset) (- (length lines) room))))
+        (put sheet :detail-offset offset)
+        (for i 0 (min room (- (length lines) offset))
+          (def [text tone] (lines (+ offset i)))
+          (canvas/write canvas x (+ top 2 i) text (sheet-ink (or tone :foreground) :ground ground)))
+        (list/scroll-marks canvas (+ x w) (+ top 2) (+ top h -1) offset room (length lines) (sheet-ink :muted :ground ground))))))
+
+(defn- item-list
+  "The items on GROUND, the chosen lifted, each a row to click; while there
+  are none, the empty label wrapped."
+  [sheet ground &opt props]
+  (sheet-leaf
+    (merge {:height :grow} (or props {}))
+    (fn [canvas x top w h]
+      (def v (list-sheet-visible sheet))
+      (def sel (min (sheet :sel) (dec (length v))))
+      (when (empty? v)
+        (eachp [i line] (theme/wrapped-lines (sheet :empty-label) (dec w))
+          (canvas/write canvas (inc x) (+ top i) line (sheet-ink :muted :ground ground))))
+      (put sheet :offset
+           (list/paint canvas x top w h (length v) sel (sheet :offset)
+                       (fn [at r selected]
+                         (paint-item canvas x r w (v at) selected ground)
+                         (sheet-hit sheet r x (+ x w)
+                                    (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil)))
+                       :marks-ink (sheet-ink :muted :ground ground))))))
+
+(defn- list-sheet-wide
+  "From 84 columns: the title, the search field and the list on a rail a
+  third of the sheet wide (36 at most), the chosen item and the key row in
+  the pane beside it."
+  [sheet edges width height]
+  (def [rail pane] [(sheet-ground :sheet-rail) (sheet-ground :sheet)])
+  (layout/row {}
+    (sheet-lane rail edges {:width (min 36 (math/floor (/ width 3))) :pad [1 1 2 1]}
+        (sheet-leaf {:pad [0 1]}
+                    (fn [c x y w _]
+                      (canvas/write c x y (text/clip (sheet :title) w) (sheet-ink :title :ground rail :bold true))))
+        (layout/space :height 1)
+        (search-field sheet "Type to search" (sheet-ground :composer))
+        (layout/space :height 1)
+        (item-list sheet rail))
+    (sheet-lane pane edges {:width :grow :pad [1 2 0 3]}
+        (detail sheet pane)
+        (layout/space :height 2)
+        (key-row sheet pane {:pad [0 1 0 0]}))))
+
+(defn- list-sheet-stacked
+  "Narrower: one pane -- the title (and a query typed) over the list, or the
+  chosen item laid open -- and the key row."
+  [sheet edges width height]
+  (def pane (sheet-ground :sheet))
+  (def pad (if (>= width 60) 3 2))
+  (defn header [c x y w _]
+    (canvas/write c x y (sheet :title) (sheet-ink :title :ground pane :bold true))
+    (when (pos? (length (sheet :query)))
+      (def at (canvas/write c (+ x (theme/text-display-width (sheet :title)) 2) y "Search " (sheet-ink :muted :ground pane)))
+      (canvas/write c at y (text/clip-tail (sheet :query) (max 1 (- w pad 20))) (sheet-ink :foreground :ground pane))))
+  # A row clear above and below the parts from 20 rows inside the edges.
+  (sheet-lane pane edges {:width :grow :pad (if (and edges (>= height 22)) [1 0] 0)}
+    ;(if (sheet :open)
+       [(detail sheet pane {:pad [0 (dec pad) 0 pad]}) (layout/space :height 2)]
+       [(sheet-leaf {:pad [0 0 0 pad]} header)
+        (layout/space :height 1)
+        (item-list sheet pane {:pad [0 (dec pad)]})])
+    (key-row sheet pane {:pad [0 pad]})))
+
+(defn list-sheet-key
+  "The list sheet's keys: ON-KEY first (truthy when it took K), then the
+  selection, the detail's scroll, Right/Left, Enter, Space, the query,
+  Esc."
+  [model sheet k]
+  (def code (k :code))
+  (cond
+    (and (sheet :on-key) ((sheet :on-key) model sheet k)) nil
+    (= code :up) (list-sheet-move sheet -1)
+    (= code :down) (list-sheet-move sheet 1)
+    (= code :page-up) (list-sheet-move sheet -10)
+    (= code :page-down) (list-sheet-move sheet 10)
+    (and (= code :right) (sheet :stacked) (not (sheet :open))) (put sheet :open true)
+    (and (= code :left) (sheet :open)) (put sheet :open nil)
+    (and (= code :enter) (sheet :on-enter)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-enter) model sheet i))
+    (and (= code " ") (sheet :on-space)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))
+    (sheet-type-query (sheet :query) k (fn [q] (put sheet :query q) (put sheet :sel 0) (list-sheet-move sheet 0))) nil
+    (= code :escape)
+    (cond (pos? (length (sheet :query))) (do (put sheet :query "") (list-sheet-move sheet 0))
+          (sheet :open) (put sheet :open nil)
+          (dialog/dismiss-dialog model (sheet :on-cancel)))))
+
+(defn open-list-sheet
+  "A list sheet titled TITLE: ITEMS ({:label :badge :tone :heading ...}),
+  DETAIL (fn [item] -> [[text tone] ...]), KEYS for the key row, and
+  :on-enter :on-space :on-key (fn [model sheet item-or-key]) among KVS."
+  [model title items detail keys & kvs]
+  (def sheet (open-sheet model title
+                         :items items :detail detail :keys keys :sel 0 :offset 0 :detail-offset 0
+                         :query "" :open nil :empty-label "Nothing here" ;kvs))
+  (put sheet :paint (fn [model sheet width height]
+                      (paint-sheet model sheet width height [110 32] list-sheet-wide list-sheet-stacked)))
+  (put sheet :key list-sheet-key)
+  (put sheet :paste (fn [model sheet text] (put sheet :query (string (sheet :query) text)) (put sheet :sel 0)))
+  (put sheet :wheel (fn [model sheet delta x y] (put sheet :detail-offset (max 0 (+ (sheet :detail-offset) delta)))))
+  (list-sheet-move sheet 0)
+  sheet)

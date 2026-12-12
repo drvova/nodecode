@@ -1,0 +1,757 @@
+# tree.janet -- /tree: the session's checkpoints as a picker -- the metro,
+# the turn fold, the files preview, and the confirm stage over a turn.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of src/tui/commands/tree.lisp.  The listing (GET
+# /api/gateway/sessions/ID/checkpoints) is one row per checkpoint: the
+# dialog folds a turn's tool rows under it (Right opens them, Left folds
+# them, a tool row's Left folds its turn), every turn starting closed, and
+# paints the turns as the metro -- one rail per line, the head's line the
+# leftmost, a line branched off it a rail of its own joined to the turn it
+# left by a fork -- each turn's clock time ahead of the rails and, flush
+# right, how it ended, its calls and how long it ran.  The highlighted row
+# with a capture fetches its changed files, staged on the frame clock
+# (.../checkpoints/CID/files): "· 3 file changes: a, b, c, +2 more".
+# Enter on a prompt row opens the confirm stage: continue from the turn,
+# rewind to before its message, or the same with the code changes, the
+# highlighted move drawn as a sentence over the graph the tree opened on;
+# a tool row navigates at once.
+#
+# The listing is read off the loop: the picker opens on "Reading the
+# tree…" and the rows land into it, the selection on the head.
+
+(import ../client)
+(import ./theme)
+(import ./format)
+(import ./dialog)
+(import ./transcript/layout :as lay)
+(import ./paint)
+
+(def seg lay/seg)
+
+(var navigate
+  "(fn [model cmd]): send a navigate_checkpoint COMMAND down the gateway lane,
+  its answer the notice (tui/commands sets it)."
+  nil)
+
+(var http-get
+  "(fn [model path then]): GET PATH from MODEL's gateway off the loop, THEN
+  getting (model [status body]); [0 {}] when it could not be asked."
+  (fn [model path then]
+    (def port (get-in model [:client :port]))
+    (dialog/off-loop model
+                     (fn [] (if port (client/http-get port path) [0 @{}]))
+                     (fn [model answer]
+                       (then model (if (dialog/off-loop-failure answer) [0 @{}] answer))))))
+
+(defn- session-id [model] (or (get-in model [:client :session-id]) (model :session-id)))
+(defn- str [v] (when (or (string? v) (buffer? v)) (string v)))
+(defn- yes [v] (= true v))
+
+# ---------------------------------------------- the files preview, the confirm stage
+
+(defn checkpoint-file-change-label
+  "\"N file change(s)\": the singular drops the s."
+  [count]
+  (string count " file change" (if (= 1 count) "" "s")))
+
+(defn checkpoint-file-list-label
+  "Up to MAX-PATHS paths \", \"-joined with a \", +K more\" overflow tail."
+  [paths &opt max-paths]
+  (default max-paths 3)
+  (def shown (array/slice paths 0 (min max-paths (length paths))))
+  (def overflow (- (length paths) (length shown)))
+  (string (string/join shown ", ") (if (pos? overflow) (string ", +" overflow " more") "")))
+
+(defn checkpoint-files-suffix
+  "The selected row's files chrome: \"  ·  N file changes\" bare until the
+  path list lands, then \": p1, p2, p3, +K more\".  Empty PATHS keep the bare
+  count."
+  [count &opt paths]
+  (string "  ·  " (checkpoint-file-change-label count)
+          (if (and paths (not (empty? paths))) (string ": " (checkpoint-file-list-label paths)) "")))
+
+(defn checkpoint-row-ensure-files
+  "The lazy files arm for one highlighted /tree ROW: a row without a
+  capture never fetches, a loaded row never fetches again, nor does one
+  whose fetch is out; FETCH (fn [checkpoint-id then]) hands THEN (files ok),
+  and a failed fetch leaves the row bare so the next highlight retries.
+  The files answer IS the count: the number and the list land together.
+  => ROW."
+  [row fetch]
+  (def value (row :value))
+  (def id (and value (value :checkpoint-id)))
+  (when (and id (not (value :files-loaded)) (not (value :files-pending)))
+    (put value :files-pending true)
+    (fetch id (fn [files ok]
+                (put value :files-pending nil)
+                (when ok
+                  (def count (length files))
+                  (put value :files-loaded true)
+                  (put value :files files)
+                  (put value :file-change-count count)
+                  # No files: no chrome (a bare `0 file changes' is chrome
+                  # upstream never drew either).
+                  (put row :suffix (if (pos? count) (checkpoint-files-suffix count files) ""))))))
+  row)
+
+(defn checkpoint-option-rows
+  "The moves a picked prompt row offers, in order: continue from the turn
+  (absent on the head row: the session is already there), rewind to before
+  its message, and the same rewind with the code changes when a capture
+  recorded them (VALUE's :file-change-count, the static label while unknown)."
+  [value]
+  (def count (value :file-change-count))
+  [;(if (value :head-p) []
+      [(dialog/picker-row :label "Continue from this turn" :detail "new turns branch from its answer"
+                          :value {:move :continue})])
+   (dialog/picker-row :label "Rewind to before this message" :detail "the prompt returns to the composer"
+                      :value {:move :rewind :restore-files false})
+   ;(if (value :checkpoint-id)
+      [(dialog/picker-row
+         :label (if (int? count)
+                  (string "Rewind to before this message + code changes (" count " file" (if (= 1 count) "" "s") " changed)")
+                  "Rewind to before this message + code changes")
+         :value {:move :rewind :restore-files true})]
+      [])])
+
+(defn open-checkpoint-dialog
+  "The /tree confirm stage over a picked prompt row (its VALUE): its moves as
+  options, Enter calling MOVE with the chosen kind (:continue or :rewind)
+  and its restore-files, Esc closing without moving.  PREVIEW, when given,
+  draws the highlighted move: a function of the option's value answering
+  the painted rows that stand in the header's third row, drawn again as the
+  highlight moves."
+  [model value move &named preview]
+  (def rows (checkpoint-option-rows value))
+  (def summary (value :summary))
+  (dialog/open-picker-dialog
+    model "Checkpoint" rows
+    (fn [model option] (move (option :move) (option :restore-files)) nil)
+    :context (string " " (or (value :detail) ""))
+    :subtitle (if (and (bytes? summary) (pos? (length summary))) summary
+                "Continue from this turn, or rewind to before its message")
+    :option-marker true
+    :footer-hints :checkpoint
+    ;(if preview
+       # The picture is a pure read of the graph the tree opened on, so
+       # every landing draws at once.
+       [:summary-rows (preview ((first rows) :value))
+        :highlight-delivery :live
+        :on-highlight (fn [model row]
+                        (when row (put (dialog/current model) :summary-rows (preview (row :value)))))]
+       []))
+  nil)
+
+(defn checkpoint-row-excerpt
+  "TEXT's first line cut at 48 characters -- the row's excerpt of a prompt
+  or of a tool command -- and \"\" for anything that is not a string."
+  [text]
+  (if (or (string? text) (buffer? text))
+    (let [line (string/slice text 0 (or (string/find "\n" text) (length text)))]
+      (var n 0)
+      (var cut (length line))
+      (for i 0 (length line)
+        (when (not= 0x80 (band (in line i) 0xC0))
+          (when (= n 48) (set cut i) (break))
+          (++ n)))
+      (string/slice line 0 cut))
+    ""))
+
+(defn tree-lane-prefix
+  "The tree glyphs in front of a row: a two-column cell per lane the row
+  sits inside (LANES, outermost first, true while that lane's line has more
+  forks below), `│ ' down an open lane and blank down a closed one, except
+  the innermost cell on a FORK row -- where a later line leaves its parent
+  -- which reads `├ ' with more forks below or `╰ ' as the last."
+  [fork lanes]
+  (def n (length lanes))
+  (string/join
+    (seq [[i open] :pairs lanes]
+      (def more (< (inc i) n))
+      (cond more (if open "│ " "  ")
+            (and fork open) "├ "
+            fork "╰ "
+            open "│ "
+            "  "))
+    ""))
+
+# --------------------------------------------------------------- the metro
+# The picture the /tree rows paint: the session's turns in the order they
+# ran, one row each, on a graph of one rail per line.  A reflection's recap
+# is a note on the turn it follows, never a row of its own.  The rows keep
+# their slots -- label, detail, value -- for the search, the tests and the
+# moves; the paint (a row's :paint) is only the look.
+
+(defn checkpoint-turn-entry?
+  "Whether listing ENTRY is a turn's own row: its prompt."
+  [entry]
+  (= "user_message" (entry "kind")))
+
+(defn metro-recap?
+  "Whether listing prompt ENTRY is a reflection's recap: a note on a turn."
+  [entry]
+  (= "reflection" (entry "origin")))
+
+(defn metro-clock
+  "The local HH:MM of epoch milliseconds MS; nil for nil."
+  [ms]
+  (when ms
+    (def d (os/date (math/floor (/ ms 1000)) true))
+    (string/format "%02d:%02d" (d :hours) (d :minutes))))
+
+(defn metro-span-ms
+  "Listing ENTRY's span in milliseconds, its started_at to its ended_at; nil
+  while it has no end."
+  [entry]
+  (def from (when-let [s (str (entry "started_at"))] (format/iso-8601-ms s)))
+  (def to (when-let [s (str (entry "ended_at"))] (format/iso-8601-ms s)))
+  (when (and from to) (max 0 (- to from))))
+
+(defn metro-nodes
+  "The graph's turns over the listing ENTRIES, in the order they ran: a
+  table per prompt row that is no recap -- :id :entry :parent (the nearest
+  listed turn above it that is no recap) :calls (CHILDREN's tool rows under
+  it) :head-p :on-chain :start :span :ending :position.  A recap whose turn
+  the listing does not carry stays a node.  => [nodes by-id]."
+  [entries children]
+  (def prompts @{})
+  (def by-id @{})
+  (def nodes @[])
+  (each e entries
+    (when (checkpoint-turn-entry? e) (put prompts (e "turn_id") e)))
+  (defn up [entry]
+    # The nearest listed ancestor that is no recap.
+    (var parent (entry "parent_turn_id"))
+    (var found nil)
+    (while (and (nil? found) (string? parent) (prompts parent))
+      (if (metro-recap? (prompts parent))
+        (set parent ((prompts parent) "parent_turn_id"))
+        (set found parent)))
+    found)
+  (each e entries
+    (when (checkpoint-turn-entry? e)
+      (def id (e "turn_id"))
+      (def parent (up e))
+      (unless (and parent (metro-recap? e))
+        (def start (str (e "started_at")))
+        (def node @{:id id :entry e :parent parent :calls (get children id)
+                    :head-p (yes (e "is_head")) :on-chain (yes (e "on_head_chain"))
+                    :start (and start (format/iso-8601-ms start))
+                    :span (metro-span-ms e)
+                    :ending (str (e "ending"))
+                    :position (let [p (e "log_position")] (if (int? p) p 0))})
+        (put by-id id node)
+        (array/push nodes node))))
+  # A recap at the head puts the head on its turn, the one it is read under.
+  (each e entries
+    (when (and (checkpoint-turn-entry? e) (metro-recap? e) (yes (e "is_head")))
+      (when-let [node (by-id (up e))] (put node :head-p true))))
+  [(sort-by |($ :position) nodes) by-id])
+
+(defn metro-layout
+  "NODES on rails: {:lines (the head's line first) :holder (node id -> its
+  line) :lanes (how many)}.  A node MAIN? (called with its id) puts on the
+  head's line stands on lane 0; any other continues the line of the turn it
+  left while that turn ends its line, else starts a line of its own, in the
+  first lane right of the head's whose line ended above the row it starts
+  on."
+  [nodes main?]
+  (def index @{})
+  (def holder @{})
+  (def main @{:lane 0 :main true :from nil :nodes @[] :start 0 :end -1})
+  (def lines @[main])
+  (eachp [i node] nodes
+    (def id (node :id))
+    (put index id i)
+    (def line
+      (if (main? id) main
+        (let [parent (node :parent)
+              up (and parent (holder parent))]
+          (if (and up (not (up :main)) (= parent (last (up :nodes))))
+            up
+            (let [l @{:lane 0 :main false :from parent :nodes @[] :start 0 :end -1}]
+              (array/push lines l)
+              l)))))
+    (array/push (line :nodes) id)
+    (put holder id line))
+  (each line lines
+    (unless (empty? (line :nodes))
+      (put line :start (index (first (line :nodes))))
+      (put line :end (index (last (line :nodes))))))
+  # The rail a line left runs on down to the row the line starts on.
+  (each line (slice lines 1)
+    (when-let [up (and (line :from) (holder (line :from)))]
+      (put up :end (max (up :end) (line :start)))))
+  (def ends @[(main :end)])
+  (each line (slice lines 1)
+    (var lane 1)
+    (while (and (< lane (length ends)) (>= (ends lane) (line :start))) (++ lane))
+    (put line :lane lane)
+    (if (< lane (length ends)) (put ends lane (line :end)) (array/push ends (line :end))))
+  @{:lines lines :holder holder :lanes (length ends)})
+
+(defn metro-glyph
+  "NODE's mark on its rail, [glyph tone]: the head's (its id HEAD), a failed
+  turn's, a cancelled one's, else one on the head's line (MAIN) or off it."
+  [node main head]
+  (cond (= (node :id) head) ["◉" :tool]
+        (= (node :ending) "failed") ["✕" :diff-removed]
+        (= (node :ending) "cancelled") ["◦" :muted]
+        main ["●" :dialog-accent]
+        ["○" :success]))
+
+(defn metro-cells
+  "The graph cells of row I, NODE's, two columns a lane, as [text tone]: a
+  rail down every line spanning the row, NODE's mark on its own, and on the
+  row a line starts the fork joining it to the rail it left.  SUB draws a
+  row hung under row I instead: the rails running on below it.  HEAD is the
+  head's id."
+  [layout i node &named sub head]
+  (def holder (layout :holder))
+  (def own (holder (node :id)))
+  (def cells (array/new-filled (* 2 (layout :lanes)) [" " nil]))
+  (defn rail [line] (if (line :main) :list-mark :scrollbar-rail))
+  (each line (layout :lines)
+    (when (and (not (empty? (line :nodes))) (<= (line :start) i (line :end)))
+      (def column (* 2 (line :lane)))
+      (cond (and (not sub) (= line own)) (put cells column (metro-glyph node (line :main) head))
+            (if sub (< i (line :end)) (> i (line :start))) (put cells column ["│" (rail line)]))))
+  (when-let [up (and (not sub) own (not (own :main))
+                     (= (node :id) (first (own :nodes)))
+                     (own :from)
+                     (holder (own :from)))]
+    (def from (* 2 (up :lane)))
+    (def to (* 2 (own :lane)))
+    (def last-row (>= i (up :end)))
+    (put cells from [(if (> from to) (if last-row "╯" "┤") (if last-row "╰" "├")) (rail up)])
+    (for x (inc (min from to)) (max from to) (put cells x ["─" :scrollbar-rail])))
+  cells)
+
+(defn metro-cell-segs "CELLS as segments." [cells]
+  (map (fn [[text tone]] (seg :text text :tone (or tone :muted))) cells))
+
+(defn selection-edge-seg
+  "A picker row's left edge: the accent bar on the SELECTED row, a PLAIN blank on the rest."
+  [selected plain]
+  (if selected (seg :text "▌" :tone :dialog-accent) (seg :text " " :tone plain)))
+
+(defn- lane-width [lane]
+  (sum (seq [[i cell] :pairs lane] (+ (lay/segs-display-width cell) (if (zero? i) 0 2)))))
+
+(defn- lane-segs [lane]
+  (def out @[])
+  (eachp [i cell] lane
+    (unless (zero? i) (array/push out (seg :text "  " :tone :muted)))
+    (array/concat out cell))
+  out)
+
+(defn metro-row
+  "One painted /tree row ROOM wide: LEFT, then LABEL -- SUFFIX after it, the
+  selected row's files chrome -- in the room the right lane leaves, then the
+  right lane flush right: WORDS (cells of segments, two columns apart) ahead
+  of the fixed COLUMNS.  The WORDS give way first, then the COLUMNS, before
+  the label goes under twelve columns.  => [segs ground]."
+  [left words-label suffix words columns room selected]
+  (def plain (if selected :system :muted))
+  (def lead (lay/segs-display-width left))
+  (var words (if words (array ;words) nil))
+  (var columns columns)
+  (defn right-width []
+    (+ (if (and words (not (empty? words))) (+ (lane-width words) 2) 0) (lay/segs-display-width columns)))
+  (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) 12))
+    (array/pop words))
+  (when (< (- room lead 1 (right-width)) 12) (set columns []))
+  (def right [;(if (and words (not (empty? words))) [;(lane-segs words) (seg :text "  " :tone plain)] [])
+              ;columns])
+  (def has-right (not (empty? right)))
+  (def open (max 0 (- room lead (lay/segs-display-width right) (if has-right 1 0))))
+  (def shown (lay/clip-segs words-label (if suffix (max (min 12 open) (- open (theme/text-display-width suffix))) open)
+                            :mark dialog/dialog-row-overflow-mark))
+  (def tail (and suffix (paint/clip-text-to-width suffix (max 0 (- open (lay/segs-display-width shown))))))
+  (def body [;left ;shown ;(if (and tail (pos? (length tail))) [(seg :text tail :tone :muted)] [])])
+  [[;body
+    (seg :text (string/repeat " " (max (if has-right 1 0) (- room (lay/segs-display-width body) (lay/segs-display-width right))))
+         :tone plain)
+    ;right]
+   (and selected :panel-lift)])
+
+(defn metro-node-paint
+  "The painter (a row's :paint) of NODE's /tree row ROW: the edge, its CLOCK
+  time (blank under a row of the same minute, REPEAT, unless selected), its
+  graph CELLS, the HEAD tag on the head's row, the fold's ARROW, its ask
+  and, flush right, how it ended, its calls and how long it ran.  The
+  selected row carries ROW's files chrome after the ask."
+  [row node cells &named clock repeated arrow head]
+  (default arrow "  ")
+  (fn [selected room]
+    (def plain (if selected :system :muted))
+    (def quiet :sheet-undone)
+    (def ending (node :ending))
+    (def span (node :span))
+    (def calls (length (or (node :calls) [])))
+    (def left [(selection-edge-seg selected plain)
+               (seg :text " " :tone plain)
+               (seg :text (if (and clock (or selected (not repeated))) clock "     ") :tone (if selected :system quiet))
+               (seg :text "  " :tone plain)
+               ;(metro-cell-segs cells)
+               (seg :text " " :tone plain)
+               # A chip stands on its own ground, so its tone is the
+               # resolved style (a keyword tone takes the row's).
+               ;(if head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)
+                          (seg :text " " :tone plain)] [])
+               (seg :text arrow :tone quiet)])
+    (def ask [(seg :text (checkpoint-row-excerpt ((node :entry) "prompt"))
+                     :tone (cond head :title
+                                 (= ending "cancelled") quiet
+                                 (node :on-chain) :foreground
+                                 :muted)
+                     :bold (truthy? head))])
+    (def suffix (let [t (row :suffix)] (and selected (pos? (length t)) t)))
+    (def word (cond (= ending "failed") (seg :text "failed" :tone :diff-removed)
+                    (= ending "cancelled") (seg :text "cancelled" :tone quiet)
+                    (and (node :start) (nil? ending)) (seg :text "open" :tone quiet)))
+    (def columns [(seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) ""))
+                       :tone quiet)
+                  (seg :text (string/format "  %7s " (if span (format/format-turn-elapsed span) "")) :tone plain)])
+    (metro-row left ask suffix (and word [[word]]) columns room selected)))
+
+(defn metro-call-paint
+  "The painter of a call's /tree row, listing ENTRY, hung under its turn:
+  the rails running on (CELLS), the tool's name and what it was asked to
+  do, and flush right how long the call ran."
+  [entry cells]
+  (fn [selected room]
+    (def plain (if selected :system :muted))
+    (def span (metro-span-ms entry))
+    (def left [(selection-edge-seg selected plain)
+               (seg :text "        " :tone plain)
+               ;(metro-cell-segs cells)
+               (seg :text " " :tone plain)
+               (seg :text "    ┆ " :tone :scrollbar-rail)])
+    (def name (let [n (str (entry "tool_name"))] (if (and n (pos? (length n))) n "tool")))
+    (def call [(seg :text (string name "  ") :tone :tool)
+                (seg :text (or (str (entry "tool_command")) "") :tone (if selected :foreground :muted))])
+    (def columns [(seg :text (string/format "%7s" (if span (format/format-turn-elapsed span) "")) :tone :sheet-undone)
+                  (seg :text " " :tone plain)])
+    (metro-row left call nil nil columns room selected)))
+
+(defn metro-chain
+  "ID and every turn above it by BY-ID's parents: the line a head on ID
+  stands on, as a set."
+  [by-id id]
+  (def chain @{})
+  (var node (by-id id))
+  (while node
+    (put chain (node :id) true)
+    (set node (by-id (node :parent))))
+  chain)
+
+(defn tree-move-name
+  "How a move names NODE's turn: `turn 4', `the wake'."
+  [node]
+  (def e (node :entry))
+  (cond (e "turn_number") (string "turn " (e "turn_number"))
+        (= "wake" (e "origin")) "the wake"
+        "this turn"))
+
+(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
+
+(defn tree-move-sentence
+  "OPTION's move on NODE, the turn of picked row VALUE, in a sentence: where
+  the head goes, the turns it takes off the head's line (LEAVING) and puts
+  on it (JOINING), and the files."
+  [node option value leaving joining]
+  (def name (tree-move-name node))
+  (def count (length leaving))
+  (if (= :continue (option :move))
+    (string "Continue from " name ": the head moves here"
+            (if (empty? leaving) ""
+              (let [calls (sum (map |(length (or ($ :calls) [])) leaving))
+                    ms (sum (map |(or ($ :span) 0) leaving))]
+                (string "; " (plural count "turn") " (" (plural calls "call")
+                        (if (pos? ms) (string ", " (format/format-turn-elapsed ms)) "")
+                        ") stay" (if (= 1 count) "s" "") " as a branch")))
+            (if (> (length joining) 1) (string "; " (length joining) " turns join the head line") "")
+            ".")
+    (string "Rewind to before " name ": its ask returns to the composer; "
+            (plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo returns); "
+            (let [files (value :file-change-count)]
+              (cond (not (option :restore-files)) "files stay as they are"
+                    (int? files) (string (plural files "file") " restored")
+                    "its files restored"))
+            ".")))
+
+(defn tree-move-rows
+  "The confirm stage's words for OPTION, a move on the turn whose row VALUE
+  was picked in STATE's graph: the move in a sentence, two rows ROOM wide,
+  so every option draws as many rows.  nil for a turn the graph does not
+  hold."
+  [state value option room]
+  (def by-id (state :by-id))
+  (when-let [node (by-id (value :turn-id))]
+    (def chain (metro-chain by-id (if (= :continue (option :move)) (node :id) (node :parent))))
+    (def leaving (filter |(and ($ :on-chain) (not (chain ($ :id)))) (state :nodes)))
+    (def joining (filter |(not (or ($ :on-chain) (not (chain ($ :id))))) (state :nodes)))
+    (def sentence (theme/wrapped-lines (tree-move-sentence node option value leaving joining) (max 20 (dec room))))
+    (seq [k :range [0 2]]
+      (if-let [line (get sentence k)]
+        (lay/clip-segs [(seg :text (string " " line) :tone :tool)] room :mark dialog/dialog-row-overflow-mark)
+        @[]))))
+
+(defn tree-fold-context
+  "The /tree context: how many turns, on how many lines, from the first
+  one's clock time to the last one's end."
+  [state]
+  (def nodes (state :nodes))
+  (def lines (count |(not (empty? ($ :nodes))) (get-in state [:layout :lines])))
+  (def starts (seq [n :in nodes :when (n :start)] (n :start)))
+  (def ends (seq [n :in nodes :when (n :start)] (+ (n :start) (or (n :span) 0))))
+  (string " " (plural (length nodes) "turn") " · " (plural lines "line")
+          (if (empty? starts) ""
+            (string " · " (metro-clock (min ;starts)) " → " (metro-clock (max ;ends))))))
+
+# ---------------------------------------------------------------- the fold
+# A session of 20 turns and 270 tool calls is 290 rows: the turns drown in
+# their own tool traffic.  The dialog folds it the way /sessions folds
+# forks -- a turn is one row, its tool rows the branch under it, drawn only
+# while the turn is open -- and every turn starts closed.  The fold rides
+# the dialog (:tree-fold), so Esc drops it and a reopened picker starts
+# folded.
+
+(defn checkpoint-picker-row
+  "One /tree picker row from a checkpoint listing ENTRY: its label and
+  detail are what the search reads, its value what the moves carry.  CHILD
+  hangs a tool row one indent deeper under its turn; CHILDREN the calls a
+  turn holds, OPEN whether they are drawn."
+  [entry &named child children open]
+  (def kind (entry "kind"))
+  (def user (= kind "user_message"))
+  (def head-p (yes (entry "is_head")))
+  (def on-chain (yes (entry "on_head_chain")))
+  (def lanes (let [l (entry "lanes")] (if (indexed? l) (map yes l) [])))
+  (def indent (tree-lane-prefix (yes (entry "fork")) lanes))
+  (def ask (checkpoint-row-excerpt (entry "prompt")))
+  (def command (checkpoint-row-excerpt (entry "tool_command")))
+  (def caret (if (and (not child) children) (if open "▾ " "▸ ") ""))
+  (def origin (str (entry "origin")))
+  (def text (if user
+               (string indent caret (cond head-p "●" on-chain "○" "◇") " " ask)
+               (string indent (if child "    " "  ") "· "
+                       (cond (pos? (length command)) command
+                             (str (entry "tool_name")) (str (entry "tool_name"))
+                             "tool"))))
+  # The descriptor the picked row hands the confirm stage (`turn 3 ·
+  # branch') stays clean: the calls count is the row's own display.  A turn
+  # no one asked -- a reflection's recap, an exit's wake -- carries no
+  # number: it says what it is instead.
+  (def descriptor (if user
+                    (string (case origin "reflection" "recap" "wake" "woke"
+                              (string "turn " (let [n (entry "turn_number")] (if (or (nil? n) (= :null n)) "?" n))))
+                            (if on-chain "" " · branch")
+                            (if head-p " · head" ""))
+                    (if on-chain "" "branch")))
+  (def detail (if (and user children (not open))
+                (string descriptor " · " (plural children "call"))
+                descriptor))
+  # A count the listing does not carry is unknown, not none: the confirm
+  # stage's static label stands until the files read lands it.
+  (def files (let [n (entry "file_change_count")] (when (int? n) n)))
+  (dialog/picker-row
+    :label text :detail detail
+    # The bare count renders at once; the path tail lands via the highlight fetch.
+    :suffix (if (and files (pos? files)) (checkpoint-files-suffix files) "")
+    :value @{:kind kind :turn-id (str (entry "turn_id")) :head-p head-p :on-chain on-chain
+             :detail descriptor
+             :checkpoint-id (let [c (str (entry "checkpoint_id"))] (when (and c (pos? (length c))) c))
+             # The prompt excerpt doubles as the confirm stage's third row.
+             :summary (if user ask "")
+             :file-change-count files}))
+
+(defn tree-fold-index
+  "The /tree dialog's fold over the listing ENTRIES: the turns it names and,
+  under each, the tool rows that followed it -- filed by their own turn_id,
+  against the turns seen so far, so a row never hangs under a turn the
+  listing did not list -- and the graph the rows paint.  Every turn starts
+  closed."
+  [entries]
+  (def turns @{})
+  (def children @{})
+  (each e entries
+    (def turn-id (e "turn_id"))
+    (when (string? turn-id)
+      (if (checkpoint-turn-entry? e)
+        (put turns turn-id true)
+        (when (turns turn-id)
+          (array/push (or (children turn-id) (do (put children turn-id @[]) (children turn-id))) e)))))
+  (def [nodes by-id] (metro-nodes entries children))
+  @{:entries entries :turns turns :children children :open @{}
+    :nodes nodes :by-id by-id
+    :layout (metro-layout nodes (fn [id] ((by-id id) :on-chain)))})
+
+(defn tree-fold-rows
+  "STATE's fold laid out on its graph: a turn's own row in the order the
+  turns ran, and while the turn is open its tool rows under it, the rails
+  running on beside them.  A tool row whose turn the listing never named
+  stays a row of its own, ahead of the graph, so nothing the listing
+  carried is lost."
+  [state]
+  (def turns (state :turns))
+  (def open (state :open))
+  (def layout (state :layout))
+  (def nodes (state :nodes))
+  (def head (get (find |($ :head-p) nodes) :id))
+  (def rows @[])
+  (each e (state :entries)
+    (def turn-id (e "turn_id"))
+    (unless (or (checkpoint-turn-entry? e) (and (string? turn-id) (turns turn-id)))
+      (array/push rows (checkpoint-picker-row e :child true))))
+  (var last-clock nil)
+  (eachp [i node] nodes
+    (def id (node :id))
+    (def kids (node :calls))
+    (def opened (truthy? (open id)))
+    (def r (checkpoint-picker-row (node :entry) :children (and kids (length kids)) :open opened))
+    (def clock (metro-clock (node :start)))
+    # A recap at the head puts the head on its turn: the turn's row offers
+    # what the head's does.
+    (when (node :head-p) (put (r :value) :head-p true))
+    (put r :paint (metro-node-paint r node (metro-cells layout i node :head head)
+                                    :clock clock :repeated (= clock last-clock)
+                                    :head (= id head)
+                                    :arrow (cond (not kids) "  " opened "▾ " "▸ ")))
+    (set last-clock clock)
+    (array/push rows r)
+    (when opened
+      (def under (metro-cells layout i node :sub true))
+      (each kid kids
+        (def kr (checkpoint-picker-row kid :child true))
+        (put kr :paint (metro-call-paint kid under))
+        (array/push rows kr))))
+  rows)
+
+(defn tree-fold-turn-value
+  "The row value TURN-ID's own row carries in ROWS -- the seat a gesture
+  leaves the cursor on."
+  [rows turn-id]
+  (when-let [r (find |(and (= turn-id (get-in $ [:value :turn-id])) (= "user_message" (get-in $ [:value :kind]))) rows)]
+    (r :value)))
+
+(defn fold-arrow
+  "One Left/Right over a picker fold whose OPEN table holds the ids drawn
+  open: Right opens ID when it has children (CHILDREN-P) and is closed;
+  Left closes ID when it is open, else PARENT (nil at a root) with the
+  cursor parked there.  RELAY lays the dialog's rows out again, the cursor
+  back on the id it is handed.  => true when the fold moved; a gesture with
+  nothing to fold declines, leaving the key what it was."
+  [direction id open children-p parent relay]
+  (when-let [target (case direction
+                      :right (and children-p (not (open id)) id)
+                      :left (if (open id) id parent))]
+    (if (= direction :right) (put open target true) (put open target nil))
+    (relay target)
+    true))
+
+(defn tree-fold-gesture
+  "One Left/Right on the open /tree picker DIALOG -- the fold the highlight
+  drives.  Right opens the highlighted turn's tool rows under it; Left
+  closes the highlighted turn, or -- on a tool row -- the turn it hangs
+  under, parking the cursor on that turn.  A gesture with nothing to fold
+  declines, and so does a box holding a query: the rows on screen are the
+  search's, not the fold's.  => true when the fold moved."
+  [model dialog direction]
+  (def state (dialog :tree-fold))
+  (when (and state (empty? (string/trim (or (dialog :search) ""))))
+    (def value (dialog/picker-highlighted-value dialog))
+    (def turn-id (and value (value :turn-id)))
+    (when (and (string? turn-id) ((state :turns) turn-id))
+      (fold-arrow direction turn-id (state :open)
+                  (truthy? (get-in state [:by-id turn-id :calls]))
+                  (unless (= "user_message" (value :kind)) turn-id)
+                  (fn [seat-turn]
+                    # The rows laid out again with the fold as it now
+                    # stands, the cursor back on SEAT-TURN's row.
+                    (put dialog :rows (tree-fold-rows state))
+                    (dialog/forget-visible-memo dialog)
+                    (dialog/picker-reseat-selection dialog (tree-fold-turn-value (dialog :rows) seat-turn)))))))
+
+# ------------------------------------------------------------------- /tree
+
+(defn- navigate-to [model value boundary restore-files]
+  (navigate model {"type" "navigate_checkpoint" "target_turn_id" (value :turn-id)
+                   "boundary" boundary "restore_files" restore-files}))
+
+(defn tree-select
+  "Enter on the /tree row whose value is VALUE: a prompt row opens the
+  confirm stage of its moves, drawn on STATE's graph; a tool row navigates
+  at once -- the head on the turn, the workspace at that call."
+  [model state value]
+  (cond
+    (nil? (value :turn-id)) "checkpoint carries no turn"
+    (= "user_message" (value :kind))
+    (open-checkpoint-dialog
+      model value
+      (fn [move restore-files]
+        (case move
+          :continue (navigate-to model value "turn" false)
+          :rewind (navigate-to model value "user_message" restore-files)))
+      :preview (fn [option] (tree-move-rows state value option (dialog/docked-panel-room (model :term-width)))))
+    (do (navigate-to model value "turn" true) nil)))
+
+(defn fill-tree-dialog
+  "Lay the listing ENTRIES into the open /tree DIALOG: the fold, the rows,
+  the graph's measure as its context, the selection on the head, and the
+  highlighted row's files staged."
+  [model d entries]
+  (def state (tree-fold-index entries))
+  (def rows (tree-fold-rows state))
+  (put d :tree-fold state)
+  (put d :rows rows)
+  (put d :on-select (fn [model value] (tree-select model state value)))
+  # The graph's measure: ` 18 turns · 2 lines · 13:22 → 14:31'.
+  (put d :context (tree-fold-context state))
+  (put d :empty-label "No checkpoints available")
+  (dialog/forget-visible-memo d)
+  (put d :view-offset 0)
+  (put d :selection (or (find-index |(get-in $ [:value :head-p]) rows) 0))
+  (put d :selection (dialog/past-headings (dialog/picker-visible-rows d) (d :selection) 1))
+  (dialog/picker-notify-highlight model d)
+  d)
+
+(defn open-tree-dialog
+  "/tree: the session's checkpoints as the metro, folded by turn: Enter on a
+  turn opens its moves, on a call navigates there; Right and Left fold."
+  [model]
+  (def sid (session-id model))
+  (def d (dialog/open-picker-dialog
+           model "Session tree" @[] (fn [model value] nil)
+           :searchable true
+           :search-placeholder "Search checkpoints"
+           :empty-label "Reading the tree…"
+           :no-match-label "No checkpoints match this filter"
+           :footer-hints :session-tree
+           :kind :session-tree
+           :on-arrow tree-fold-gesture
+           # The highlight fetch is a whole staged-diff read on the gateway,
+           # so it is staged, never paid between the keystroke and the rows:
+           # the selected row's files chrome lands on the frame clock.
+           :highlight-delivery :staged
+           :on-highlight
+           (fn [model row]
+             (checkpoint-row-ensure-files
+               row
+               (fn [checkpoint-id then]
+                 (http-get model (string "/api/gateway/sessions/" sid "/checkpoints/" checkpoint-id "/files")
+                           (fn [model [status body]]
+                             (if (and (= 200 status) (indexed? (get body "files")))
+                               (then (filter string? (body "files")) true)
+                               (then nil false)))))))))
+  (http-get model (string "/api/gateway/sessions/" sid "/checkpoints")
+            (fn [model [status body]]
+              (when (= d (dialog/current model))
+                (if (= 200 status)
+                  (fill-tree-dialog model d (let [c (get body "checkpoints")] (if (indexed? c) c [])))
+                  (do (put d :empty-label (string "tree: " (or (get-in body ["error" "message"]) status)))
+                    (dialog/forget-visible-memo d))))))
+  nil)

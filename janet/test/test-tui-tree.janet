@@ -1,0 +1,294 @@
+# test-tui-tree.janet -- /tree, the checkpoints picker: the metro (the turns
+# in the order they ran on one rail per line, the fork joining a branch to
+# the turn it left, the head's mark, a failed turn's), the turn fold (Right
+# opens a turn's calls, Left folds them, a call's Left folds its turn), the
+# files chrome fetched staged for the highlighted row, and the confirm stage
+# over a prompt row, the highlighted move drawn as a sentence -- over a
+# stubbed gateway.
+#
+# SPDX-License-Identifier: MIT
+#
+# Claims follow upstream src/tui/commands/tree.lisp (no upstream test file
+# carries the picker; test/session/checkpoint-test.lisp covers the listing,
+# which test-checkpoint.janet ports).
+
+(use /test/harness)
+(import /nodecode/term/message :as msg)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/history)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/dialog)
+(import /nodecode/tui/commands)
+(import /nodecode/tui/tree)
+(import /nodecode/tui/format)
+
+(def home (scratch-home "tui-tree"))
+(os/setenv "HOME" home)
+(theme/set-color-profile! :none)
+(history/set-composer-history-path! nil)
+(commands/put-handlers)
+(set dialog/picker-highlight-rest 0)
+
+(defn frame-model [&opt w h]
+  (def model (m/make-model :session-id "s-tree"))
+  (frame/update model (msg/window-size (or w 120) (or h 40)))
+  model)
+(defn press [model code] (frame/update model (msg/key code :text (if (bytes? code) code ""))))
+(defn labels [d] (map |($ :label) (dialog/picker-visible-rows d)))
+(defn texts [cells] (map first cells))
+
+# The listing as tree order hands it: turn 1, its call, the branch off it
+# (a later child, its own line right under its parent), then turn 2, the head.
+(def listing
+  @[@{"kind" "user_message" "turn_id" "t1" "log_position" 1 "on_head_chain" true "is_head" false
+      "turn_number" 1 "prompt" "first ask\nsecond line" "parent_turn_id" :null "depth" 0 "lanes" @[true] "fork" false
+      "started_at" "2026-08-03T12:00:00.000Z" "ended_at" "2026-08-03T12:00:05.000Z" "ending" "completed"
+      "checkpoint_id" "cp1"}
+    @{"kind" "tool_result" "turn_id" "t1" "log_position" 2 "on_head_chain" true "tool_name" "bash"
+      "tool_command" "ls -la" "tool_call_id" "c1" "depth" 0 "lanes" @[] "fork" false
+      "started_at" "2026-08-03T12:00:01.000Z" "ended_at" "2026-08-03T12:00:02.500Z"}
+    @{"kind" "user_message" "turn_id" "t3" "log_position" 4 "on_head_chain" false "is_head" false
+      "turn_number" 2 "prompt" "branch ask" "parent_turn_id" "t1" "depth" 1 "lanes" @[false] "fork" true
+      "started_at" "2026-08-03T12:01:00.000Z" "ended_at" "2026-08-03T12:01:01.000Z" "ending" "failed"}
+    @{"kind" "user_message" "turn_id" "t2" "log_position" 3 "on_head_chain" true "is_head" true
+      "turn_number" 2 "prompt" "second ask" "parent_turn_id" "t1" "depth" 0 "lanes" @[] "fork" false
+      "started_at" "2026-08-03T12:00:30.000Z" "ended_at" "2026-08-03T12:00:40.000Z" "ending" "completed"
+      "checkpoint_id" "cp2"}])
+
+(defn stub-gateway
+  "Answer the tree's GETs from ROUTES (path -> [status body]); every path
+  asked kept, and every navigate command sent."
+  [routes]
+  (def asked @{:paths @[] :navigates @[]})
+  (set tree/http-get (fn [model path then]
+                       (array/push (asked :paths) path)
+                       (then model (or (routes path) [404 @{"error" @{"message" "no route"}}]))))
+  (set tree/navigate (fn [model cmd] (array/push (asked :navigates) cmd)))
+  asked)
+
+(def base "/api/gateway/sessions/s-tree/checkpoints")
+
+# ------------------------------------------------------------ the pieces
+
+(deftest "tree: the files chrome's words"
+  (check (= "1 file change" (tree/checkpoint-file-change-label 1)))
+  (check (= "3 file changes" (tree/checkpoint-file-change-label 3)))
+  (check (= "a, b, c, +2 more" (tree/checkpoint-file-list-label @["a" "b" "c" "d" "e"])))
+  (check (= "a, b" (tree/checkpoint-file-list-label @["a" "b"])))
+  (check (= "  ·  2 file changes" (tree/checkpoint-files-suffix 2)) "bare until the paths land")
+  (check (= "  ·  2 file changes: a, b" (tree/checkpoint-files-suffix 2 @["a" "b"])))
+  (check (= "  ·  2 file changes" (tree/checkpoint-files-suffix 2 @[])) "empty paths keep the bare count"))
+
+(deftest "tree: the lane glyphs and the excerpt"
+  (check (= "├ " (tree/tree-lane-prefix true [true])) "a fork with more below")
+  (check (= "╰ " (tree/tree-lane-prefix true [false])) "the last fork")
+  (check (= "│ " (tree/tree-lane-prefix false [true])) "down an open lane")
+  (check (= "│   ├ " (tree/tree-lane-prefix true [true false true])) "outer lanes, then the fork")
+  (check (= "first ask" (tree/checkpoint-row-excerpt "first ask\nmore")) "the first line")
+  (check (= 48 (length (tree/checkpoint-row-excerpt (string/repeat "x" 60)))) "cut at 48")
+  (check (= 96 (length (tree/checkpoint-row-excerpt (string/repeat "é" 60)))) "48 characters, not bytes")
+  (check (= "" (tree/checkpoint-row-excerpt :null)) "nothing for a non-string"))
+
+(deftest "tree: a row's slots -- the label, the descriptor, the value"
+  (def r (tree/checkpoint-picker-row (listing 2)))
+  (check (= "╰ ◇ branch ask" (r :label)) "the lanes, the off-chain glyph, the ask")
+  (check (= "turn 2 · branch" (r :detail)))
+  (check (= "t3" (get-in r [:value :turn-id])))
+  (check (nil? (get-in r [:value :file-change-count])) "no count carried: unknown")
+  (def head (tree/checkpoint-picker-row (listing 3) :children 2 :open false))
+  (check (= "▸ ● second ask" (head :label)) "the fold's caret, the head's glyph")
+  (check (= "turn 2 · head · 2 calls" (head :detail)) "the calls the fold holds back")
+  (check (= "turn 2 · head" (get-in head [:value :detail])) "the descriptor stays clean")
+  (def call (tree/checkpoint-picker-row (listing 1) :child true))
+  (check (= "    · ls -la" (call :label)) "a call reads by its command")
+  (def recap (tree/checkpoint-picker-row @{"kind" "user_message" "turn_id" "r" "origin" "reflection" "on_head_chain" true}))
+  (check (= "recap" (recap :detail)) "a turn no one asked says what it is")
+  (def files (tree/checkpoint-picker-row @{"kind" "user_message" "turn_id" "f" "file_change_count" 3}))
+  (check (= "  ·  3 file changes" (files :suffix)) "a carried count renders at once"))
+
+# ------------------------------------------------------------ the metro
+
+(deftest "tree: the metro lays the turns out by run order on one rail per line"
+  (def state (tree/tree-fold-index listing))
+  (check (deep= @["t1" "t2" "t3"] (map |($ :id) (state :nodes))) "the order they ran")
+  (def layout (state :layout))
+  (check (= 2 (layout :lanes)) "the head's line and the branch")
+  (def [main branch] (layout :lines))
+  (check (deep= @["t1" "t2"] (main :nodes)))
+  (check (= 0 (main :lane)))
+  (check (deep= @["t3"] (branch :nodes)))
+  (check (= 1 (branch :lane)))
+  (check (= 2 (main :end)) "the rail a line left runs down to the row it starts on")
+  (def [n1 n2 n3] (state :nodes))
+  (check (deep= @["●" " " " " " "] (texts (tree/metro-cells layout 0 n1 :head "t2"))) "a turn on the head's line")
+  (check (deep= @["◉" " " " " " "] (texts (tree/metro-cells layout 1 n2 :head "t2"))) "the head's mark")
+  (check (deep= @["╰" "─" "✕" " "] (texts (tree/metro-cells layout 2 n3 :head "t2"))) "the fork joins a failed branch turn")
+  (check (deep= @["│" " " " " " "] (texts (tree/metro-cells layout 0 n1 :sub true))) "under a turn the rails run on")
+  (check (= 1 (length (n1 :calls))) "the call filed under its turn")
+  (check (= 5000 (n1 :span)))
+  (def ctx (tree/tree-fold-context state))
+  (check (string/has-prefix? " 3 turns · 2 lines · " ctx) "the graph's measure")
+  (check (string/find (tree/metro-clock (format/iso-8601-ms "2026-08-03T12:00:00.000Z")) ctx) "from the first turn's clock"))
+
+(deftest "tree: a recap is a note on its turn, and a recap at the head puts the head there"
+  (def entries
+    @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "prompt" "ask" "parent_turn_id" :null}
+      @{"kind" "user_message" "turn_id" "r" "log_position" 2 "on_head_chain" true "is_head" true "origin" "reflection"
+        "prompt" "recap" "parent_turn_id" "a"}])
+  (def state (tree/tree-fold-index entries))
+  (check (deep= @["a"] (map |($ :id) (state :nodes))) "no row of its own")
+  (check (((state :nodes) 0) :head-p) "the head on the turn it is read under")
+  (def rows (tree/tree-fold-rows state))
+  (check (get-in rows [0 :value :head-p]) "the turn's row offers what the head's does"))
+
+(deftest "tree: the move in a sentence"
+  (def state (tree/tree-fold-index listing))
+  (def by-id (state :by-id))
+  (def head-value @{:turn-id "t2" :file-change-count 2})
+  (check (= "Rewind to before turn 2: its ask returns to the composer; 1 turn leaves the head line (/redo returns); files stay as they are."
+            (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files false} head-value
+                                     [(by-id "t2")] [])))
+  (check (string/has-suffix? "; 2 files restored." (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} head-value [] [])))
+  (check (string/has-suffix? "; its files restored." (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} @{:turn-id "t2"} [] [])))
+  (check (= "Continue from turn 2: the head moves here; 1 turn (0 calls, 10.0s) stays as a branch."
+            (tree/tree-move-sentence (by-id "t3") {:move :continue} @{:turn-id "t3"} [(by-id "t2")] [(by-id "t3")])))
+  (def rows (tree/tree-move-rows state @{:turn-id "t3"} {:move :continue} 200))
+  (check (= 2 (length rows)) "two rows, so every option draws as many")
+  (check (string/find "1 turn (0 calls, 10.0s) stays as a branch" (string/join (map |($ :text) (rows 0)))) "read off the graph")
+  (check (nil? (tree/tree-move-rows state @{:turn-id "nope"} {:move :continue} 80)) "a turn the graph does not hold"))
+
+# ------------------------------------------------------------ the picker
+
+(deftest "tree: /tree opens on the head, folded, painted as the metro"
+  (def asked (stub-gateway @{base [200 @{"checkpoints" listing}]
+                             (string base "/cp2/files") [200 @{"files" @["a.txt" "b.txt" "c.txt" "d.txt"]}]}))
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (def d (dialog/current model))
+  (check (= "Session tree" (d :title)))
+  (check (deep= @["t1" "t2" "t3"] (map |(get-in $ [:value :turn-id]) (dialog/picker-visible-rows d))) "a row per turn, folded")
+  (check (= "t2" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])) "the selection opens on the head")
+  (check (string/has-prefix? " 3 turns · 2 lines" (d :context)) "the graph's measure is the context")
+  (def frame (string/join (frame/compose-frame model) "\n"))
+  (check (string/find " HEAD " frame) "the head's tag")
+  (check (string/find "◉" frame) "its mark")
+  (check (string/find "1 call" frame) "a turn's calls, flush right")
+  (check (string/find "failed" frame) "how a turn ended")
+  # The files land staged, on the frame clock.
+  (check (not (index-of (string base "/cp2/files") (asked :paths))) "never paid between the keystroke and the rows")
+  (frame/update model (msg/tick))
+  (check (index-of (string base "/cp2/files") (asked :paths)) "the tick delivers the highlight")
+  (check (= "  ·  4 file changes: a.txt, b.txt, c.txt, +1 more" ((dialog/picker-highlighted-row d) :suffix)))
+  (check (string/find "4 file changes: a.txt" (string/join (frame/compose-frame model) "\n")) "the selected row carries it")
+  (def n (length (asked :paths)))
+  (press model :up)
+  (frame/update model (msg/tick))
+  (check (= (inc n) (length (asked :paths))) "the row above has its own")
+  (press model :down)
+  (frame/update model (msg/tick))
+  (check (= (inc n) (length (asked :paths))) "a loaded row never fetches again"))
+
+(deftest "tree: a failed files read leaves the row bare and the next highlight retries"
+  (def asked (stub-gateway @{base [200 @{"checkpoints" listing}]}))
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (def d (dialog/current model))
+  (frame/update model (msg/tick))
+  (check (= "" ((dialog/picker-highlighted-row d) :suffix)) "bare")
+  (press model :down) (press model :up)
+  (frame/update model (msg/tick))
+  (check (= 2 (count |(= $ (string base "/cp2/files")) (asked :paths))) "asked again"))
+
+(deftest "tree: Right opens a turn's calls, Left folds them, a call's Left folds its turn"
+  (stub-gateway @{base [200 @{"checkpoints" listing}]})
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (def d (dialog/current model))
+  (press model :up)
+  (check (= "t1" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])))
+  (check (= 3 (length (dialog/picker-visible-rows d))))
+  (press model :right)
+  (check (= 4 (length (dialog/picker-visible-rows d))) "the call hangs under its turn")
+  (check (= "t1" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])) "the cursor stays on the turn")
+  (check (string/find "▾ ○" (get-in (dialog/picker-visible-rows d) [0 :label])) "drawn open")
+  (check (string/find "ls -la" (string/join (frame/compose-frame model) "\n")) "the call painted under it")
+  (press model :right)
+  (check (= 4 (length (dialog/picker-visible-rows d))) "Right on an open turn declines")
+  (press model :down)
+  (check (= "tool_result" (get-in (dialog/picker-highlighted-row d) [:value :kind])))
+  (press model :left)
+  (check (= 3 (length (dialog/picker-visible-rows d))) "a call's Left folds its turn")
+  (check (= "user_message" (get-in (dialog/picker-highlighted-row d) [:value :kind])) "parked on the turn")
+  (check (= "t1" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])))
+  (press model :left)
+  (check (= 3 (length (dialog/picker-visible-rows d))) "nothing to fold declines")
+  (press model "a")
+  (press model :right)
+  (check (= 3 (length (d :rows))) "the rows stand")
+  (check (not (get-in d [:tree-fold :open "t1"])) "a box holding a query: the rows are the search's"))
+
+(deftest "tree: Enter on a turn opens its moves, the highlighted one drawn; a move navigates"
+  (def asked (stub-gateway @{base [200 @{"checkpoints" listing}]
+                             (string base "/cp2/files") [200 @{"files" @["a.txt" "b.txt"]}]}))
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (frame/update model (msg/tick))
+  (press model :enter)
+  (def c (dialog/current model))
+  (check (= "Checkpoint" (c :title)) "the confirm stage")
+  (check (deep= @["Rewind to before this message" "Rewind to before this message + code changes (2 files changed)"] (labels c))
+         "the head offers no continue; the count the files read")
+  (check (= " turn 2 · head" (c :context)))
+  (check (c :option-marker))
+  (def drawn (string/join (map |($ :text) (first (c :summary-rows)))))
+  (check (string/find "Rewind to before turn 2" drawn) "the highlighted move in a sentence")
+  (check (string/find "files stay as they are" (string/join (map |($ :text) (array/concat @[] ;(c :summary-rows))))) "the rewind keeps the files")
+  (press model :down)
+  (check (string/find "2 files restored" (string/join (map |($ :text) (array/concat @[] ;(c :summary-rows))))) "drawn again as the highlight moves")
+  (check (deep= @["Rewind to before this message" "Rewind to before this message + code changes"]
+                (do (tree/open-checkpoint-dialog model @{:turn-id "t2" :head-p true :checkpoint-id "cp2"} (fn [&] nil))
+                  (labels (dialog/current model))))
+         "the static label while the count is unknown")
+  (commands/execute-slash-command model "/tree")
+  (frame/update model (msg/tick))
+  (press model :enter)
+  (press model :down)
+  (press model :enter)
+  (check (deep= @[{"type" "navigate_checkpoint" "target_turn_id" "t2" "boundary" "user_message" "restore_files" true}]
+                (asked :navigates)) "rewind with the code changes")
+  (commands/execute-slash-command model "/tree")
+  (press model :down)
+  (press model :enter)
+  (def c2 (dialog/current model))
+  (check (= "Continue from this turn" (first (labels c2))) "off the head, continue leads")
+  (check (= "branch ask" (c2 :subtitle)) "the turn's ask is its summary")
+  (press model :enter)
+  (check (deep= {"type" "navigate_checkpoint" "target_turn_id" "t3" "boundary" "turn" "restore_files" false}
+                (last (asked :navigates))) "continue: the head on the turn, conversation only")
+  (commands/execute-slash-command model "/tree")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "Esc closes without moving"))
+
+(deftest "tree: Enter on a call navigates at once"
+  (def asked (stub-gateway @{base [200 @{"checkpoints" listing}]}))
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (press model :up)
+  (press model :right)
+  (press model :down)
+  (press model :enter)
+  (check (deep= {"type" "navigate_checkpoint" "target_turn_id" "t1" "boundary" "turn" "restore_files" true}
+                (last (asked :navigates))))
+  (check (nil? (dialog/current model))))
+
+(deftest "tree: a refused listing is the empty label"
+  (stub-gateway @{base [500 @{"error" @{"message" "store busy"}}]})
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (check (= "tree: store busy" ((dialog/current model) :empty-label)))
+  (stub-gateway @{base [200 @{"checkpoints" @[]}]})
+  (commands/execute-slash-command model "/tree")
+  (check (= "No checkpoints available" ((dialog/current model) :empty-label))))
+
+(finish)

@@ -1,0 +1,49 @@
+--- a/src/core/net.c
++++ b/src/core/net.c
+@@ -65,6 +65,10 @@
+ #define JSOCKVALID(x) ((x) != INVALID_SOCKET)
+ #define JSock SOCKET
+ #define JSOCKFLAGS 0
++/* Sockets are not inherited by spawned processes, as SOCK_CLOEXEC keeps
++ * them from children on POSIX: a child that outlives a closed listener
++ * would hold its port open. */
++#define JSOCKWSAFLAGS (WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT)
+ #else
+ #define JSOCKCLOSE(x) close(x)
+ #define JSOCKDEFAULT 0
+@@ -338,7 +342,7 @@
+     if (0 == getsockname(lsock, (struct sockaddr *) &laddr, &laddr_size)) {
+         family = laddr.ss_family;
+     }
+-    SOCKET asock = WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
++    SOCKET asock = WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, NULL, 0, JSOCKWSAFLAGS);
+     if (asock == INVALID_SOCKET) {
+         *err = janet_ev_lasterr();
+         return 1;
+@@ -616,7 +620,7 @@
+         struct addrinfo *rp = NULL;
+         for (rp = ai; rp != NULL; rp = rp->ai_next) {
+ #ifdef JANET_WINDOWS
+-            sock = WSASocketW(rp->ai_family, rp->ai_socktype, rp->ai_protocol, NULL, 0, WSA_FLAG_OVERLAPPED);
++            sock = WSASocketW(rp->ai_family, rp->ai_socktype, rp->ai_protocol, NULL, 0, JSOCKWSAFLAGS);
+ #else
+             sock = socket(rp->ai_family, rp->ai_socktype | JSOCKFLAGS, rp->ai_protocol);
+ #endif
+@@ -782,7 +786,7 @@
+     struct addrinfo *rp = NULL;
+     for (rp = ai; rp != NULL; rp = rp->ai_next) {
+ #ifdef JANET_WINDOWS
+-        sfd = WSASocketW(rp->ai_family, rp->ai_socktype | JSOCKFLAGS, rp->ai_protocol, NULL, 0, WSA_FLAG_OVERLAPPED);
++        sfd = WSASocketW(rp->ai_family, rp->ai_socktype | JSOCKFLAGS, rp->ai_protocol, NULL, 0, JSOCKWSAFLAGS);
+ #else
+         sfd = socket(rp->ai_family, rp->ai_socktype | JSOCKFLAGS, rp->ai_protocol);
+ #endif
+@@ -925,7 +929,7 @@
+         struct addrinfo *rp = NULL;
+         for (rp = ai; rp != NULL; rp = rp->ai_next) {
+ #ifdef JANET_WINDOWS
+-            sfd = WSASocketW(rp->ai_family, rp->ai_socktype | JSOCKFLAGS, rp->ai_protocol, NULL, 0, WSA_FLAG_OVERLAPPED);
++            sfd = WSASocketW(rp->ai_family, rp->ai_socktype | JSOCKFLAGS, rp->ai_protocol, NULL, 0, JSOCKWSAFLAGS);
+ #else
+             sfd = socket(rp->ai_family, rp->ai_socktype | JSOCKFLAGS, rp->ai_protocol);
+ #endif

@@ -1,0 +1,545 @@
+# util.janet -- small, dependency-free helpers every module leans on.
+#
+# SPDX-License-Identifier: MIT
+
+(import ./sys)
+(import ./slot)
+
+(def windows? (= :windows (os/which)))
+
+(defn building?
+  "Whether this code is being loaded to build the executable (jpm sets
+  :build-dir in the root environment while it does), not run from source.
+  What only the built image needs packed for it is packed then."
+  []
+  (truthy? (dyn :build-dir)))
+(def sep (if windows? "\\" "/"))
+
+# ------------------------------------------------------------------ strings
+
+(defn trim [s] (string/trim (string s)))
+
+(defn blank? [s] (or (nil? s) (= "" (string/trim (string s)))))
+
+(defn truncate
+  "S cut to at most N characters, marking the cut."
+  [s n]
+  (def s (string s))
+  (if (<= (length s) n) s
+    (string (string/slice s 0 n) "\n[... " (- (length s) n) " more characters cut]")))
+
+(defn clip-utf8
+  "TEXT cut to at most N bytes, never inside a character; with TAIL, its
+  last N bytes rather than its first."
+  [text n &opt tail]
+  (if (<= (length text) n) text
+    (if tail
+      (do (var start (- (length text) n))
+        # A continuation byte opens no character: start past it.
+        (while (and (< start (length text)) (= 0x80 (band (text start) 0xC0))) (++ start))
+        (string/slice text start))
+      (do (var end n)
+        (while (and (pos? end) (= 0x80 (band (text end) 0xC0))) (-- end))
+        (string/slice text 0 end)))))
+
+(defn first-line [s]
+  (def s (string s))
+  (if-let [i (string/find "\n" s)] (string/slice s 0 i) s))
+
+(defn lines [s] (string/split "\n" (string s)))
+
+(defn count-occurrences [haystack needle]
+  (if (empty? needle) 0 (length (string/find-all needle haystack))))
+
+(defn hex [bytes]
+  (def out @"")
+  (each b bytes (buffer/push out (string/format "%02x" b)))
+  (string out))
+
+(def- b64-chars "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+
+(defn base64-encode [bytes]
+  (def out (buffer/new (* 4 (math/ceil (/ (length bytes) 3)))))
+  (def n (length bytes))
+  (var i 0)
+  (while (< i n)
+    (def b0 (get bytes i))
+    (def b1 (if (< (+ i 1) n) (get bytes (+ i 1)) 0))
+    (def b2 (if (< (+ i 2) n) (get bytes (+ i 2)) 0))
+    (def v (bor (blshift b0 16) (blshift b1 8) b2))
+    (buffer/push-byte out (get b64-chars (band (brshift v 18) 63)))
+    (buffer/push-byte out (get b64-chars (band (brshift v 12) 63)))
+    (buffer/push-byte out (if (< (+ i 1) n) (get b64-chars (band (brshift v 6) 63)) 61))
+    (buffer/push-byte out (if (< (+ i 2) n) (get b64-chars (band v 63)) 61))
+    (+= i 3))
+  (string out))
+
+(def- b64-index
+  (let [t (array/new-filled 256 -1)]
+    (eachp [i c] b64-chars (put t c i))
+    (put t (chr "-") 62)
+    (put t (chr "_") 63)
+    t))
+
+(defn base64-decode [s]
+  (def out @"")
+  (var acc 0)
+  (var bits 0)
+  (each c s
+    (def v (get b64-index c))
+    (when (>= v 0)
+      (set acc (band (bor (blshift acc 6) v) 0xFFFFFF))
+      (+= bits 6)
+      (when (>= bits 8)
+        (-= bits 8)
+        (buffer/push-byte out (band (brshift acc bits) 0xFF)))))
+  out)
+
+(defn sha256-hex [s] (hex (sys/sha256 (string s))))
+
+# ---------------------------------------------------------------------- ids
+
+(def- id-alphabet "0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+
+(defn random-id
+  "A short, readable, unguessable id: PREFIX followed by N base-32 characters."
+  [prefix &opt n]
+  (default n 8)
+  (def bytes (sys/random-bytes n))
+  (def out (buffer prefix))
+  (each b bytes (buffer/push-byte out (get id-alphabet (band b 31))))
+  (string out))
+
+(defn token [&opt n] (hex (sys/random-bytes (or n 24))))
+
+# --------------------------------------------------------------------- time
+
+(defn now-ms [] (math/floor (* 1000 (os/clock :realtime))))
+
+(defn iso-time
+  "UTC timestamp in ISO 8601 with milliseconds."
+  [&opt ms]
+  (default ms (now-ms))
+  (def d (os/date (math/floor (/ ms 1000))))
+  (string/format "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ"
+                 (d :year) (inc (d :month)) (inc (d :month-day))
+                 (d :hours) (d :minutes) (d :seconds) (% (math/floor ms) 1000)))
+
+(defn monotonic [] (os/clock :monotonic))
+
+# -------------------------------------------------------------------- paths
+
+(defn path-join [& parts]
+  (def parts (filter |(not (blank? $)) parts))
+  (var out (string (first parts)))
+  (each p (slice parts 1)
+    (set out (if (or (string/has-suffix? "/" out) (string/has-suffix? "\\" out))
+               (string out p) (string out "/" p))))
+  out)
+
+(defn- last-separator
+  "The index of P's last separator: `/', else `\\'; on Windows whichever
+  comes last, as a path there mixes the two once joined."
+  [p]
+  (def slash (last (string/find-all "/" p)))
+  (def back (last (string/find-all "\\" p)))
+  (if (and windows? slash back) (max slash back) (or slash back)))
+
+(defn dirname [p]
+  (def p (string p))
+  (def i (last-separator p))
+  (cond (nil? i) "." (zero? i) "/" (string/slice p 0 i)))
+
+(defn basename [p]
+  (def p (string p))
+  (def i (last-separator p))
+  (if i (string/slice p (inc i)) p))
+
+(defn absolute? [p]
+  (def p (string p))
+  (or (string/has-prefix? "/" p)
+      (and windows? (> (length p) 2) (= (chr ":") (get p 1)))))
+
+(defn expand-home
+  "P with a leading `~/' (on Windows `~\\' too) or a bare `~' read against
+  the operator's home."
+  [p]
+  (def p (string p))
+  (if (or (= p "~") (string/has-prefix? "~/" p) (and windows? (string/has-prefix? "~\\" p)))
+    (string (or (os/getenv "HOME") (os/getenv "USERPROFILE") ".") (string/slice p 1))
+    p))
+
+(defn resolve-path
+  "P made absolute against BASE (default the working directory)."
+  [p &opt base]
+  (def p (expand-home p))
+  (if (absolute? p) p (path-join (or base (os/cwd)) p)))
+
+(def path-separators
+  "The characters that separate a native path's steps: `/', and on Windows
+  `\\' too (lib/os.lisp +path-separators+)."
+  (if windows? "/\\" "/"))
+
+(defn path-separator?
+  "Whether the byte C separates a native path's steps."
+  [c]
+  (truthy? (and c (string/find (string/from-bytes c) path-separators))))
+
+(defn path-within?
+  "Whether the native PATH is DIRECTORY or lies beneath it, both with no
+  trailing separator but a root's (`/', `C:\\'), which keeps its own
+  (lib/os.lisp path-within-p): on Windows a step ends at `\\' or `/'."
+  [path directory]
+  (or (= path directory)
+      (and (< (length directory) (length path))
+           (string/has-prefix? directory path)
+           (or (path-separator? (get path (length directory)))
+               (and (pos? (length directory)) (path-separator? (last directory)))))))
+
+(defn real-path
+  "P with every link on the way to it followed, or nil when nothing is there
+  (lib/os.lisp real-path).  On Windows the file's own handle says where it
+  lies (GetFinalPathNameByHandle): a junction -- the installer's `current'
+  -- is followed, which os/realpath there would leave as it is."
+  [p]
+  (if windows?
+    (try (sys/final-path p) ([_] nil))
+    (try (os/realpath p) ([_] nil))))
+
+(defn temp-dir
+  "The folder temporary files go in: TMPDIR, on Windows TEMP or TMP (the
+  user's AppData\\Local\\Temp), else /tmp."
+  []
+  (def v (some |(let [v (os/getenv $)] (when (not (blank? v)) v))
+               (if windows? ["TMPDIR" "TEMP" "TMP"] ["TMPDIR"])))
+  (or v "/tmp"))
+
+(defn- mode-of
+  "P's kind, as os/stat says.  Windows' stat finds no directory named with
+  a separator after it (`dir/'), which POSIX's does: there the separators
+  are trimmed first, but a drive's root's (`C:/')."
+  [p]
+  (os/stat (if (and windows? (bytes? p) (> (length p) 1) (index-of (last p) [47 92]))
+             (let [t (string/trimr p "/\\")] (if (or (empty? t) (string/has-suffix? ":" t)) p t))
+             p)
+           :mode))
+
+(defn exists? [p] (not (nil? (mode-of p))))
+(defn file? [p] (= :file (mode-of p)))
+(defn dir? [p] (= :directory (mode-of p)))
+
+(defn folder-refusal
+  "Why no session can work in PATH (resolved), or nil (upstream's
+  missing-session-folder)."
+  [path]
+  (case (os/stat path :mode)
+    :directory nil
+    nil (string "there is no folder at " path)
+    (string path " is a file, not a folder")))
+
+(defn mkdirp [p]
+  (def p (string p))
+  (unless (or (blank? p) (dir? p))
+    (def parent (dirname p))
+    (unless (= parent p) (mkdirp parent))
+    (unless (dir? p) (os/mkdir p)))
+  p)
+
+(defn slurp-or [p &opt dflt]
+  (if (file? p) (string (slurp p)) dflt))
+
+(def rename-patience-seconds
+  "How long a rename over a file asks again while Windows refuses it because
+  another process has that file open (`rename-over`)."
+  2)
+
+(defn rename-over
+  "Rename FROM over TO, TO replaced if it exists: rename(2), and on Windows
+  MoveFileEx with replacement (sys/replace-file), asked again for up to
+  `rename-patience-seconds` while another process has TO open -- Windows
+  refuses with access denied (5) or a sharing violation (32) for as long as
+  a reader holds it, where POSIX replaces it under the reader."
+  [from to]
+  (if windows?
+    (do
+      (def deadline (+ (os/clock :monotonic) rename-patience-seconds))
+      (var err (sys/replace-file from to))
+      (while (and err (index-of err [5 32]) (< (os/clock :monotonic) deadline))
+        (ev/sleep 0.005)
+        (set err (sys/replace-file from to)))
+      (when err (errorf "cannot replace %s with %s: Windows error %d" to from err)))
+    (os/rename from to))
+  to)
+
+(defn write-atomic
+  "Write TEXT to P through a temporary file and a rename, so a reader never
+  sees half a file."
+  [p text]
+  (mkdirp (dirname p))
+  (def tmp (string p ".tmp-" (os/getpid) "-" (token 4)))
+  (spit tmp text)
+  (rename-over tmp p)
+  p)
+
+(defn rm-rf
+  "P and everything under it, gone; a link inside is removed as a link,
+  never followed.  On Windows, where Janet's lstat follows a junction (the
+  installer's `current'), a junction or symbolic link to a folder is told by
+  its reparse point and removed as itself, and a read-only file (git's
+  packs) loses that mark first, as `rmdir /s /q' takes it (upstream's
+  remove-tree there)."
+  [p]
+  (case (os/lstat p :mode)
+    :directory (if (and windows? (sys/link-target p))
+                 (os/rmdir p)
+                 (do (each e (os/dir p) (rm-rf (path-join p e))) (os/rmdir p)))
+    nil nil
+    (if windows?
+      (try (os/rm p) ([_] (os/chmod p 8r666) (os/rm p)))
+      (os/rm p))))
+
+(defn list-dir [p] (if (dir? p) (sort (os/dir p)) @[]))
+
+(defn walk-files
+  "Every regular file under ROOT, as paths relative to ROOT, sorted; dot
+  entries skipped."
+  [root]
+  (def out @[])
+  (defn walk [rel]
+    (def abs (if (= rel "") root (path-join root rel)))
+    (each e (list-dir abs)
+      (unless (string/has-prefix? "." e)
+        (def r (if (= rel "") e (string rel "/" e)))
+        (case (os/stat (path-join root r) :mode)
+          :directory (walk r)
+          :file (array/push out r)))))
+  (walk "")
+  out)
+
+# -------------------------------------------------------------- processes
+
+(defn run
+  "Run ARGV to completion. Returns {:code :out :err}. Never raises on a
+  nonzero exit."
+  [argv &named cwd env input]
+  (def opts @{:out :pipe :err :pipe})
+  (when input (put opts :in :pipe))
+  (when cwd (put opts :cd cwd))
+  (when env (merge-into opts env))
+  (def proc (os/spawn argv (if env :pe :p) opts))
+  (when input
+    (ev/write (proc :in) input)
+    (ev/close (proc :in)))
+  (def out @"")
+  (def err @"")
+  (ev/gather
+    (ev/read (proc :out) :all out)
+    (ev/read (proc :err) :all err))
+  (def code (os/proc-wait proc))
+  (os/proc-close proc)
+  {:code code :out (string out) :err (string err)})
+
+(defn- children-of [pid]
+  (def r (try (run ["pgrep" "-P" (string pid)]) ([_] {:code 1 :out ""})))
+  (if (zero? (r :code))
+    (filter identity (map scan-number (string/split "\n" (string/trim (r :out)))))
+    @[]))
+
+(defn enroll
+  "Windows: put the child PROC (an os/spawn process) in a job object of its
+  own, so `kill-tree` reaches everything it starts -- Windows keeps no
+  process group, and a shell's grandchild names a parent that has exited.
+  Elsewhere nothing.  Never raises: a child not enrolled is ended through
+  a walk of the process table instead (sys/pid-kill-tree).  Answers PROC."
+  [proc]
+  (when windows?
+    (when-let [pid (get proc :pid)] (try (sys/job-enroll pid) ([_] nil))))
+  proc)
+
+(defn release
+  "Windows: let go of the reaped child PROC's job, leaving what still runs in
+  it running (a daemon a child leaves behind on purpose lives on)."
+  [proc]
+  (when windows?
+    (when-let [pid (get proc :pid)] (try (sys/job-release pid) ([_] nil)))))
+
+(defn pid-live?
+  "Whether process PID exists (sys/pid-live?): on Windows a query handle
+  that reports it still active (or refuses access), on POSIX kill(PID, 0)."
+  [pid]
+  (and (int? pid) (pos? pid)
+       (truthy? (try (sys/pid-live? pid) ([_] false)))))
+
+(defn kill-tree
+  "Kill PROC (an os/spawn process) and every process it started: a shell's
+  children outlive a kill of the shell alone.  On Windows the job object
+  `enroll` put it in is ended, else the process table is walked from it
+  (sys/pid-kill-tree: a Toolhelp snapshot, TerminateProcess); on POSIX its
+  descendants, as pgrep -P finds them, each take SIGKILL (kill(2))."
+  [proc]
+  (def pid (get proc :pid))
+  (if windows?
+    (when pid
+      (unless (try (sys/job-kill pid) ([_] false))
+        (try (sys/pid-kill-tree pid) ([_] nil)))
+      (release proc))
+    (when pid
+      (def all @[])
+      (defn walk [p] (each c (children-of p) (array/push all c) (walk c)))
+      (walk pid)
+      (each c (reverse all) (try (sys/pid-signal c 9) ([_] nil)))))
+  (try (os/proc-kill proc) ([_] nil)))
+
+(defn run-in-place
+  "Run ARGV -- a program found on PATH, or a path -- in this process's place:
+  the exec, and on Windows, which has no exec, ARGV started as this
+  process's successor (sys/start-successor: this process's standard handles
+  and console) and this process gone, saying so, its exit code 0, as an exec
+  would have ended it (upstream's run-in-place and make-way-for).  ENV, when
+  given, is the whole environment the program gets.  Returns only the
+  refusal, as text."
+  [argv &opt env]
+  (if windows?
+    (do
+      (when env (eachp [k v] env (os/setenv k v)))
+      (flush) (eflush)
+      (def [ok pid] (try [true (sys/start-successor (map string argv))] ([e] [false e])))
+      (if ok
+        (do (print (first argv) " runs in this process's place as process " pid)
+          (flush)
+          (os/exit 0))
+        (string "start " (first argv) ": " pid)))
+    (let [[ok e] (try [true (if env (os/posix-exec argv :e env) (os/posix-exec argv :p))] ([e] [false e]))]
+      (string e))))
+
+(defn- executable-names
+  "On Windows the extensions a command named with none is looked for under,
+  each PATHEXT one in turn (npx is npx.cmd); elsewhere the name alone."
+  [prog]
+  (if windows?
+    (let [exts (filter |(not (empty? $)) (string/split ";" (or (os/getenv "PATHEXT") ".COM;.EXE;.BAT;.CMD")))
+          dot (last (string/find-all "." prog))]
+      (if (and dot (find |(= (string/ascii-lower $) (string/ascii-lower (string/slice prog dot))) exts))
+        [""]
+        exts))
+    [""]))
+
+(defn which [prog]
+  (def path (or (os/getenv "PATH") ""))
+  (def exts (executable-names prog))
+  (var found nil)
+  (each d (string/split (if windows? ";" ":") path)
+    (unless found
+      (each e exts
+        (def p (path-join d (string prog e)))
+        (when (and (not found) (file? p)) (set found p)))))
+  found)
+
+(defn windows-shell
+  "The sh.exe a Windows organism runs command strings through (upstream's
+  windows-shell-candidate): on PATH, beside the git on PATH (cmd\\git.exe by
+  bin\\sh.exe), or in Git for Windows' two homes; nil when none."
+  []
+  (defn under [root & relative]
+    (when root (some |(let [p (path-join root $)] (when (file? p) p)) relative)))
+  (or (which "sh.exe")
+      (when-let [git (which "git.exe")]
+        (under (dirname (dirname git)) "bin/sh.exe" "usr/bin/sh.exe"))
+      (some |(let [root (os/getenv $)]
+               (when (not (blank? root)) (under root "Git/bin/sh.exe" "Programs/Git/bin/sh.exe")))
+            ["ProgramFiles" "LOCALAPPDATA"])))
+
+(defn shell-argv
+  "The argv running command string CMD through the shell: sh -c CMD, on
+  Windows through Git for Windows' sh.exe (windows-shell).  An argv (an
+  indexed CMD) is itself, every element a string."
+  [cmd]
+  (if (indexed? cmd) (map string cmd)
+    (let [sh (if windows?
+               (or (windows-shell)
+                   (error "no shell to run a command through: install Git for Windows (winget install Git.Git); its sh.exe is the shell"))
+               "sh")]
+      [sh "-c" (string cmd)])))
+
+# ------------------------------------------------------------------- tables
+
+(defn get-path [x path] (reduce (fn [acc k] (when acc (get acc k))) x path))
+
+(defn deep-merge
+  "Merge B into a copy of A, recursing through tables and structs."
+  [a b]
+  (def out (if (dictionary? a) (table/clone (if (struct? a) (struct/to-table a) a)) @{}))
+  (eachp [k v] (or b {})
+    (def old (get out k))
+    (put out k (if (and (dictionary? old) (dictionary? v)) (deep-merge old v) v)))
+  out)
+
+(defn distinct-by [f xs]
+  (def seen @{})
+  (def out @[])
+  (each x xs
+    (def k (f x))
+    (unless (seen k) (put seen k true) (array/push out x)))
+  out)
+
+(defn levenshtein [a b]
+  (def la (length a))
+  (def lb (length b))
+  (var prev (range (inc lb)))
+  (for i 1 (inc la)
+    (def cur @[i])
+    (for j 1 (inc lb)
+      (array/push cur (min (inc (get prev j)) (inc (get cur (dec j)))
+                           (+ (get prev (dec j)) (if (= (get a (dec i)) (get b (dec j))) 0 1)))))
+    (set prev cur))
+  (get prev lb))
+
+(defn did-you-mean [word candidates]
+  (var best nil)
+  (var score 3)
+  (each c candidates
+    (def d (levenshtein word c))
+    (when (< d score) (set best c) (set score d)))
+  best)
+
+# ------------------------------------------------------------ connecting
+
+# Janet through 1.43.1 mishandles a collection that runs while net/connect
+# is pending: the connect callback takes the collector's mark event for
+# "writable", schedules the fiber in the middle of the collection (the task
+# queue can be reallocated under the marker, so live values go unmarked
+# and are freed) and resumes it as connected before it is.  The build
+# patches the runtime (patches/janet-net-connect-gc-mark.patch); this guard
+# keeps a stock runtime safe too: no collection starts while a connect is
+# pending.  Allocation meanwhile is bounded by the raised interval.
+(var- connecting 0)
+(var- saved-interval nil)
+
+(defn connect
+  "net/connect, with collection held off until the connection is made."
+  [host port &opt kind]
+  (when (zero? connecting)
+    (set saved-interval (gcinterval))
+    (gcsetinterval (* 1024 1024 1024)))
+  (++ connecting)
+  (defer (do (-- connecting)
+           (when (zero? connecting) (gcsetinterval saved-interval)))
+    (net/connect host port kind)))
+
+# Archives (.tar.gz, .zip), read and written in this process: archive.janet,
+# which only a release's lay-out and a profile's export and import reach,
+# rides a slot.
+(def- archive-slot
+  (slot/declare "./archive" ['read-archive 'extract 'unpack 'collect 'write-tar-gz 'copy-tree]))
+
+(defn archive
+  "archive.janet's SYM (`read-archive`, `extract`, `unpack`, `collect`,
+  `write-tar-gz`, `copy-tree`), the module unpacked the first time."
+  [sym]
+  (slot/resolve archive-slot sym))
+
+(defn copy-tree
+  "Copy FROM to TO as `cp -a' does, in this process (archive.janet's
+  copy-tree, which says how).  => TO."
+  [from to]
+  ((archive 'copy-tree) from to))

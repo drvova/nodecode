@@ -1,0 +1,6 @@
+{:name "qa"
+ :version "1.0.0"
+ :kind :peripheral
+ :description "What leaves this machine: one page of counts a week, only if qa.share says weekly; the report_issue tool's notes stay here unless shipped by hand from /qa."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

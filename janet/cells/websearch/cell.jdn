@@ -1,0 +1,6 @@
+{:name "websearch"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Web search and page fetch from eval: (web/search ...) and (web/fetch ...); no key needed."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

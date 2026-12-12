@@ -1,0 +1,6 @@
+{:name "cyber-security"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "The last two weeks' breaches, the fix for each, and checks that say whether this machine still needs it: (security/report ...)."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

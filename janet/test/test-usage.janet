@@ -1,0 +1,138 @@
+# test-usage.janet -- request timings, usage rollups and turn spans as an
+# append-only journal beside the log: what a turn records (the wait for the
+# first token, the price), the usage read over a range and its text, the
+# frequent models, the journal replayed and derived again, and the
+# gateway's GET routes in a running organism.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/store)
+(import /nodecode/organism)
+(import /nodecode/config)
+(import /nodecode/turn)
+(import /nodecode/usage)
+(import /nodecode/client)
+(import /test/mock)
+
+(def home (scratch-home "usage"))
+(def m (mock/start))
+(mock-config home (m :url) "anthropic")
+(config/invalidate)
+(def store-path (util/path-join home "history.jsonl"))
+(def st (store/open store-path))
+(put organism/state :store st)
+(usage/attach store-path st)
+
+(defn fact [sid tid type payload] (store/append st sid type payload :turn-id tid))
+
+(def sid (turn/new-session :cwd "/work/project"))
+(fact sid "t1" "turn.started" @{"provider" "mock" "model" "m1"})
+(fact sid "t1" "turn.provider_request" @{"provider" "mock" "model" "m1" "ttft-ms" 300 "stream-duration-ms" 1000})
+(fact sid "t1" "turn.usage" @{"input-tokens" 1000 "cached-input-tokens" 3000 "cache-write-tokens" 0 "output-tokens" 500
+                               "cost_known" true "cost_usd" 0.25 "model" "m1" "provider" "mock" "voided" false})
+(fact sid "t1" "turn.completed" @{"rounds" 1})
+(fact sid "t2" "turn.started" @{"provider" "mock" "model" "m1"})
+(fact sid "t2" "turn.provider_retry" @{"provider" "mock" "model" "m1" "status" 529})
+(fact sid "t2" "turn.failed" @{"error" "overloaded"})
+(fact sid nil "side_call.usage" @{"input-tokens" 50 "output-tokens" 5 "model" "m2" "provider" "mock"})
+
+(deftest "the usage read: totals, models, folders, waits"
+  (def u (usage/usage-json "7d"))
+  (def t (u "totals"))
+  (check (= 2 (t "calls")) "a round and a side call")
+  (check (= 0.25 (t "cost_usd")))
+  (check (= 1 (t "unpriced")) "the side call has no price")
+  (check (= 1 (t "sessions")))
+  (check (= 2 (t "turns")))
+  (check (= 1 (t "failed_turns")))
+  (check (= (/ 3000 4050) (t "cached_share")) "3000 of the 4050 sent came from cache")
+  (check (= 1 (get-in u ["side_calls" "calls"])))
+  (check (= 7 (length (u "days"))) "a row a day")
+  (def m1 (find |(= "m1" ($ "model")) (u "models")))
+  (check (= 2 (m1 "attempts")) "one call, one failed attempt")
+  (check (= 1 (m1 "failed")))
+  (check (= 529 (get-in m1 ["statuses" 0 "status"])))
+  (check (= 300 (m1 "wait_p50_ms")))
+  (check (= 500 (m1 "speed")) "500 tokens written in a second")
+  (check (= 300 (u "wait_p50_ms")))
+  (check (= "/work/project" (get-in u ["folders" 0 "folder"])))
+  (check (= sid (get-in u ["sessions" 0 "id"]))))
+
+(deftest "the usage read as text"
+  (def text (usage/headless-usage ""))
+  (check (string/has-prefix? "Usage · this week (since " text) text)
+  (check (string/find "\nThis week, $0.25 across 1 session.\n" text))
+  (check (string/find "1 call was side work" text))
+  (check (string/find "1 call has no price, so the spend is a floor." text))
+  (check (string/find "1 of 2 turns failed." text))
+  (check (string/find "m1" text))
+  (check (= "usage: no range by that name; /usage alone offers today, 7 days, 30 days and all"
+            (usage/headless-usage "fortnight")))
+  (check (string/find "\nAll told, $0.25 across 1 session." (usage/headless-usage "all"))))
+
+(deftest "the frequent models rank by operator turns"
+  (fact sid "t3" "turn.usage" @{"input-tokens" 1 "output-tokens" 1 "model" "m9" "provider" "mock"})
+  (fact sid "t4" "turn.usage" @{"input-tokens" 1 "output-tokens" 1 "model" "m9" "provider" "mock"})
+  (def ms ((usage/frequent-models-json) "models"))
+  (check (= "m9" (get-in ms [0 "model"])))
+  (check (= 2 (get-in ms [0 "turns"])))
+  (check (= "m1" (get-in ms [1 "model"]))))
+
+(deftest "the journal replays to the same read, and is derived again without it"
+  (def before (json/encode (usage/usage-json "all" 1800000000)))
+  (def path (usage/journal-path store-path))
+  (check (util/file? path))
+  (check (string/find "\"t\":\"timing\"" (slurp path)))
+  (usage/detach)
+  (usage/attach store-path st)
+  (check (= before (json/encode (usage/usage-json "all" 1800000000))) "replayed")
+  (usage/detach)
+  (os/rm path)
+  (usage/attach store-path st)
+  (check (= before (json/encode (usage/usage-json "all" 1800000000))) "derived from the log")
+  (check (util/file? path) "and written again"))
+
+(deftest "a turn records its wait, its streaming time and its price"
+  (array/push (m :script) {:text "a streamed answer in pieces" :chunk-delay 0.02 :input-tokens 120 :output-tokens 30})
+  (def s (turn/new-session :cwd home))
+  (def r (turn/submit s (turn/content-of "hi")))
+  (turn/await-turn s (r :turn_id) 20)
+  (def evs (store/session-events st s))
+  (def req (find |(= "turn.provider_request" ($ "type")) evs))
+  (check req "turn.provider_request is recorded")
+  (check (and req (number? (get-in req ["payload" "ttft-ms"])) (>= (get-in req ["payload" "ttft-ms"]) 0)))
+  (check (and req (pos? (get-in req ["payload" "stream-duration-ms"]))) "the deltas took time")
+  (def u (find |(= "turn.usage" ($ "type")) evs))
+  (check (= 0 (get-in u ["payload" "cache-write-tokens"])))
+  (check (= false (get-in u ["payload" "cost_known"])) "a model with no price is no cost")
+  (check (some |(= (r :turn_id) ($ :turn)) (values (usage/state :spans))) "the span is kept"))
+
+(usage/detach)
+(store/close st)
+
+(deftest "the gateway serves the reads to the operator"
+  (def sp (util/path-join home "serve.jsonl"))
+  (def proc (os/spawn [;(bin) "serve" "--store" sp] :pe
+                      (merge (os/environ) {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""
+                                           "NODECODE_ACCOUNT_URL" "http://127.0.0.1:1" :out :pipe :err :pipe})))
+  (def port (wait-until |(and (store/owned-elsewhere? sp) (get (store/read-owner sp) "port")) 20))
+  (check port "the organism serves")
+  (when port
+    (def [s1 u] (client/http-get port "/api/gateway/usage?range=today"))
+    (check (= 200 s1))
+    (check (= "today" (u "range")))
+    (check (= 0 (get-in u ["totals" "calls"])))
+    (def [s2 f] (client/http-get port "/api/gateway/models/frequent"))
+    (check (and (= 200 s2) (deep= @[] (f "models"))))
+    (def [s3 a] (client/http-get port "/api/gateway/account?fresh=1"))
+    (check (and (= 200 s3) (= false (a "signed_in"))))
+    (def [s4 rl] (client/http-get port "/api/gateway/release"))
+    (check (and (= 200 s4) (= "0.9.0-janet" (rl "label"))))
+    (def [s5 _] (client/http-get port "/api/gateway/usage" :token "wrong"))
+    (check (= 401 s5) "a wrong token is refused"))
+  (os/proc-kill proc true))
+
+(finish)

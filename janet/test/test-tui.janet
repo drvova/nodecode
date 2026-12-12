@@ -1,0 +1,1773 @@
+# test-tui.janet -- the full-screen TUI: the editor, the keymap, paste
+# collapse, markdown and transcript layout, the fold of gateway frames, the
+# frame's geometry, slash routing, and an end-to-end prompt round trip
+# through a pseudo-terminal against the mock provider.  Unit cases follow
+# upstream test/tui (editor-test, keys, composer-test, markdown and layout
+# expectations).
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/term/message :as msg)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/editor)
+(import /nodecode/tui/keys)
+(import /nodecode/tui/history)
+(import /nodecode/tui/composer)
+(import /nodecode/tui/format)
+(import /nodecode/tui/prompt-highlight :as hl)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/paint)
+(import /nodecode/tui/mouse)
+(import /nodecode/tui/view)
+(import /nodecode/tui/paint)
+(import /nodecode/tui/connection)
+(import /nodecode/tui/toast)
+(import /nodecode/tui/settings-sheet)
+(import /nodecode/tui/local-command)
+(import /nodecode/tui/external-editor)
+(import /nodecode/tui/prompt-stash)
+(import /nodecode/tui/exit-guard)
+(import /nodecode/tui/dialog)
+(import /nodecode/config)
+(import /nodecode/tui/transcript/markdown :as md)
+(import /nodecode/tui/transcript/ingest :as ig)
+(import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/ui/panel)
+(import /nodecode/shell)
+(import /test/mock)
+(import /nodecode/image/fit)
+
+(def home (scratch-home "tui"))
+(theme/set-color-profile! :none)
+(history/set-composer-history-path! nil)
+
+(defn ed-make [value &named width]
+  (def e (editor/make-editor :width (or width 40)))
+  (editor/insert e value)
+  (put e :row 0) (put e :col 0)
+  e)
+(defn ed-key [e code &opt md] (editor/handle-key e (msg/key code :mod (or md 0) :text (if (bytes? code) code ""))))
+(defn cursor [e] [(e :row) (e :col)])
+
+(deftest "editor inserts, splits lines and resets"
+  (def e (editor/make-editor))
+  (check (editor/empty-editor? e) "starts empty")
+  (editor/insert e "ab")
+  (check (deep= [0 2] (cursor e)) "insert advances the caret")
+  (editor/insert e "\ncd")
+  (check (= "ab\ncd" (editor/value e)) "a newline splits the line")
+  (check (deep= [1 2] (cursor e)))
+  (editor/reset e)
+  (check (= "" (editor/value e)) "reset empties the buffer"))
+
+(deftest "editor motion and word chords"
+  (def e (ed-make "ab\ncd"))
+  (put e :col 2)
+  (ed-key e :right)
+  (check (deep= [1 0] (cursor e)) "right wraps to the next line")
+  (ed-key e :left)
+  (check (deep= [0 2] (cursor e)) "left wraps back")
+  (def w (ed-make "alpha beta"))
+  (ed-key w "e" msg/mod-ctrl)
+  (check (deep= [0 10] (cursor w)) "ctrl+e is the line end")
+  (ed-key w "a" msg/mod-ctrl)
+  (check (deep= [0 0] (cursor w)) "ctrl+a is the line start")
+  (ed-key w :right msg/mod-ctrl)
+  (check (deep= [0 6] (cursor w)) "ctrl+right walks to the next word")
+  (ed-key w "e" msg/mod-ctrl)
+  (ed-key w "w" msg/mod-ctrl)
+  (check (= "alpha " (editor/value w)) "ctrl+w deletes the word before the caret")
+  (def k (ed-make "alpha beta"))
+  (put k :col 5)
+  (ed-key k "k" msg/mod-ctrl)
+  (check (= "alpha" (editor/value k)) "ctrl+k kills to the line end")
+  (def t (ed-make "ab"))
+  (put t :col 1)
+  (ed-key t "t" msg/mod-ctrl)
+  (check (= "ba" (editor/value t)) "ctrl+t transposes"))
+
+(deftest "editor backspace, delete and newline chords"
+  (def e (ed-make "ab\ncd"))
+  (put e :row 1)
+  (ed-key e :backspace)
+  (check (= "abcd" (editor/value e)) "backspace at a line start merges the lines")
+  (def d (ed-make "abc"))
+  (ed-key d "d" msg/mod-ctrl)
+  (check (= "bc" (editor/value d)) "ctrl+d deletes at the caret")
+  (def n (ed-make "ab"))
+  (put n :col 1)
+  (ed-key n "j" msg/mod-ctrl)
+  (check (= "a\nb" (editor/value n)) "ctrl+j splits the line")
+  (def p (editor/make-editor))
+  (check (not (ed-key p "x" msg/mod-ctrl)) "a ctrl chord the table does not name types nothing")
+  (ed-key p "x")
+  (check (= "x" (editor/value p)) "a plain character inserts"))
+
+(deftest "editor wraps at its width, caps its height, and tracks the caret cell"
+  (def e (ed-make "hello world again" :width 6))
+  (check (deep= @["hello " "world " "again"] (editor/visible-lines e)) "wrapped at six columns")
+  (put e :max-height 2)
+  (check (= 2 (editor/height e)) "the height is capped")
+  (def c (ed-make "abcdefghij" :width 5))
+  (put c :col 7)
+  (check (deep= [2 1] (editor/cursor-screen-position c)) "the caret cell is the painted cell")
+  (def s (ed-make "and d"))
+  (put s :col 5)
+  (ed-key s :left msg/mod-shift)
+  (ed-key s :left msg/mod-shift)
+  (check (= " d" (editor/selected-text s)) "shift marks as it moves"))
+
+(deftest "keymap: defaults, overrides, labels"
+  (def km (keys/resolve-keybinds []))
+  (check (keys/keybind-matches? km :quit "q" msg/mod-ctrl) "ctrl+q quits")
+  (check (keys/keybind-matches? km :submit :enter 0) "enter submits")
+  (check (keys/keybind-matches? km :toggle-viewport "o" msg/mod-ctrl) "ctrl+o toggles the viewport")
+  (check (= "Shift+Enter / Alt+Enter / Ctrl+J" (keys/keybind-chords-label km :insert-newline)))
+  (def over (keys/resolve-keybinds [[:quit "ctrl+x"] [:help "none"]]))
+  (check (keys/keybind-matches? over :quit "x" msg/mod-ctrl) "an override replaces the chords")
+  (check (not (keys/keybind-matches? over :quit "q" msg/mod-ctrl)))
+  (check (empty? (over :help)) "none unbinds"))
+
+(deftest "external editor: the Ctrl+G keybind and the editor it names"
+  (def km (keys/resolve-keybinds []))
+  (check (keys/keybind-matches? km :external-editor "g" msg/mod-ctrl) "ctrl+g opens the external editor")
+  (check (= "Ctrl+G" (keys/keybind-chords-label km :external-editor)))
+  (check (not (some (fn [[action]] (and (not= action :external-editor) (keys/keybind-matches? km action "g" msg/mod-ctrl)))
+                    keys/keybind-actions))
+         "no other action holds ctrl+g")
+  (defn env [t] (fn [name] (t name)))
+  (check (= "code -w" (external-editor/editor-command (env {"VISUAL" "code -w" "EDITOR" "nano"}))) "VISUAL first, its arguments kept")
+  (check (= "nano" (external-editor/editor-command (env {"VISUAL" "" "EDITOR" "nano"}))) "an empty VISUAL falls through to EDITOR")
+  (check (= "vi" (external-editor/editor-command (env {}))) "vi when neither is set"))
+
+(deftest "external editor: the draft goes out and comes back"
+  (unless (not-on-windows "the editor scripts" "they are POSIX shell scripts")
+    (def dir (util/path-join home "editor"))
+    (util/mkdirp dir)
+    (defn script [name body]
+      (def p (util/path-join dir name))
+      (spit p (string "#!/bin/sh\n" body "\n"))
+      (os/chmod p 8r755)
+      p)
+    # Each script notes the path it was given, so the temp file's removal
+    # can be seen.
+    (def seen (util/path-join dir "seen"))
+    (def rewrite (script "rewrite.sh" (string "printf %s \"$1\" > " seen "\nsed 's/old/new/' \"$1\" > \"$1.x\" && cat \"$1.x\" > \"$1\" && rm \"$1.x\"")))
+    (def failing (script "failing.sh" "echo junk > \"$1\"\nexit 3"))
+    (def args (script "args.sh" "printf 'got %s\\n' \"$1\" > \"$2\""))
+    (def emptying (script "emptying.sh" ": > \"$1\""))
+    (def was (os/getenv "VISUAL"))
+    (defn ctrl-g
+      "Ctrl+G on MODEL under VISUAL: the hand-over the key asks for, its
+      thunk run here (no terminal to lend), and the message folded."
+      [model visual]
+      (os/setenv "VISUAL" visual)
+      (def [_ cmd] (frame/handle-key model (msg/key "g" :mod msg/mod-ctrl)))
+      (def lend (and cmd (cmd)))
+      (when (msg/is? lend :hand-over)
+        (frame/update model ((lend :thunk))))
+      lend)
+    (defer (os/setenv "VISUAL" was)
+      (def model (m/make-model :session-id "s"))
+      (editor/insert (model :editor) "fix the old bug")
+      (check (msg/is? (ctrl-g model rewrite) :hand-over) "ctrl+g asks the loop to lend the terminal")
+      (check (= "fix the new bug" (editor/value (model :editor))) "the saved file becomes the draft, its newline dropped")
+      (def draft-file (string (slurp seen)))
+      (check (and (string/has-suffix? ".md" draft-file) (not (os/stat draft-file))) "the .md temp file is removed")
+      (check (nil? (composer/active-status model)) "a good edit says nothing")
+      (ctrl-g model failing)
+      (check (= "fix the new bug" (editor/value (model :editor))) "a nonzero exit keeps the draft")
+      (check (string/find "exited 3" (get (composer/active-status model) :text "")) "and says so in the composer status")
+      (check (get (composer/active-status model) :error-p) "as a failure")
+      (composer/show-status model nil)
+      (ctrl-g model "true")
+      (check (= "fix the new bug" (editor/value (model :editor))) "an unchanged file keeps the draft")
+      (check (nil? (composer/active-status model)) "quietly")
+      (ctrl-g model emptying)
+      (check (= "" (editor/value (model :editor))) "an emptied file clears the draft, as prime's does")
+      (ctrl-g model (string args " -w"))
+      (check (= "got -w" (editor/value (model :editor))) "the command's own arguments ride before the file")
+      (ctrl-g model (util/path-join dir "no-such-editor"))
+      (check (= "got -w" (editor/value (model :editor))) "an editor that is not there keeps the draft")
+      (check (string/find "exited 127" (get (composer/active-status model) :text "")) "and says it exited")
+      (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1)] nil)
+      (check (nil? (ctrl-g model rewrite)) "an open dialog owns ctrl+g: nothing is handed over")
+      (check (= "got -w" (editor/value (model :editor)))))))
+
+(deftest "composer: paste collapse and expansion"
+  (def model (m/make-model :session-id "s"))
+  (composer/attach-composer-paste model "short\r\npaste")
+  (check (= "short\npaste" (editor/value (model :editor))) "a small paste lands verbatim, CRLF collapsed")
+  (editor/reset (model :editor))
+  (def big (string/join (seq [i :range [0 12]] (string "line " i)) "\n"))
+  (composer/attach-composer-paste model big)
+  (check (= "[Paste #1] " (editor/value (model :editor))) "past ten lines the paste collapses to a marker")
+  (check (= (string "see " big " and [Paste #9]") (composer/expand-composer-pastes model "see [Paste #1] and [Paste #9]"))
+         "the marker expands at submit; an unknown one passes through"))
+
+(deftest "markdown: headings, emphasis, lists, fences, tables"
+  (def ls (md/markdown-llines "# Title\n\nSome **bold** and `code`.\n\n- one\n  - two\n\n```js\nlet x = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" :width 60))
+  (def texts (map |($ :text) ls))
+  (check (index-of "Title" texts) "the heading's words, its marker hidden")
+  (check (find |(and (= :heading ($ :role))) ls) "a heading role")
+  (check (find |(= "• one" ($ :text)) ls) "a bullet")
+  (check (find |(= "  ◦ two" ($ :text)) ls) "a nested bullet")
+  (check (find |(= :code ($ :role)) ls) "a fence's lines are code")
+  (check (find |(string/find "1" ($ :text)) ls) "the table's cells"))
+
+(defn fold-file [state path]
+  (each line (string/split "\n" (slurp path))
+    (def f (try (json/decode line) ([_] nil)))
+    (when (dictionary? f)
+      (def p (f "payload"))
+      (case (p "type")
+        "session_stream_event" (ig/apply-event state (get-in p ["frame" "event"]))
+        "item_delta" (ig/apply-delta state (p "delta") (p "turn_id"))))))
+
+(defn ev [type payload &opt turn]
+  {"type" type "payload" payload
+   "metadata" {"turn_id" (or turn "t1") "occurred_at" "2026-01-01T10:00:00.000Z"}})
+
+(deftest "ingest and layout: a turn folds into rows and projects"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-delta st {"type" "text" "text" "Hello **wor"} "t1")
+  (ig/apply-delta st {"type" "text" "text" "ld**"} "t1")
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(+ 1 2)\"}"}))
+  (ig/apply-event st {"type" "turn.tool_result" "payload" {"call-id" "c1" "tool-name" "eval" "result" "3"}
+                      "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:01.200Z"}})
+  (ig/apply-event st (ev "turn.assistant_message_completed" {"message" {"content" "Hello **world**"}}))
+  (ig/apply-event st (ev "turn.completed" {"rounds" 1}))
+  (def rows (ig/transcript-rows st))
+  (check (find |(and (= :text ($ :kind)) (= "user" ($ :role)) (= "hi" (string ($ :text)))) rows) "the prompt row")
+  (check (find |(and (= :tool-call ($ :kind)) (= "eval" ($ :tool-name))) rows) "the tool row")
+  (check (find |(and (ig/assistant-text? $) (= "Hello **world**" (string ($ :text)))) rows) "the answer row")
+  (put lay/scope :detail :standard)
+  (put lay/scope :expanded nil)
+  (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
+  (check (find |(string/find "Ran 1 command" $) plains) "Standard folds the call into a run")
+  (check (find |(= "✓ eval · (+ 1 2) · ↑ 1 ↓ 1 lines · 1.2s" (string/trim $)) plains)
+         "and lists its call the prime way, done, its lines in and out, its time")
+  (check (find |(string/find "Hello world" $) plains) "the answer's markdown is rendered")
+  (check (not (find |(string/find "completed" $) plains)) "the terminal divider is hidden")
+  (check (find |(= "Worked for 0.0s · 1 tool call" (string/trim $)) plains) "the turn's worked footer stands in for it")
+  (check (= "Worked for 24.8s · 2 tool calls · 40k tokens · 90.0% cached"
+            (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 24800 :tools 2
+                                   :usage {:input 3600 :cached 32400 :output 4000}}))
+         "elapse, calls, tokens and the cache's share")
+  (check (= "Cancelled after 1m 05s · 0 tool calls" (ig/turn-worked-text @{:outcome "cancelled" :elapsed-ms 65000}))
+         "a cancelled turn says so")
+  (check (= "Worked · 1 tool call · ~12 tokens"
+            (ig/turn-worked-text @{:outcome "completed" :tools 1 :usage {:input 10 :output 2 :estimated true}}))
+         "no clock, an estimate marked")
+  (put lay/scope :detail :developer)
+  (def [_ dev] (lay/transcript-line-table (lay/project-state st :width 60)))
+  (check (find |(string/find "(+ 1 2)" $) dev) "Developer shows the call's form")
+  (check (find |(string/find "⎿ 3" $) dev) "and its output behind the gutter")
+  (check (find |(string/has-suffix? "(+ 1 2) · 1.2s" (string/trimr $)) dev) "its card's header ends on its time")
+  (put lay/scope :detail :standard))
+
+(defn diff-meta [& files]
+  {"workspace_diff" {"files" (seq [[path a r] :in files] {"path" path "added" a "removed" r})}})
+
+(deftest "layout: a listed call's changed files ride under it, three then +N files"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "edit" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(spit)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "ok"
+                                              "metadata" (diff-meta ["src/a.janet" 3 1] ["src/b.janet" 0 2]
+                                                                    ["src/c.janet" 1 0] ["src/d.janet" 4 4])}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (put lay/scope :detail :standard)
+  (put lay/scope :expanded nil)
+  (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
+  (def at (find-index |(string/find "✓ eval" $) plains))
+  (check at "the call is listed")
+  (check (deep= @["▸ src/a.janet +3 -1" "▸ src/b.janet +0 -2" "▸ src/c.janet +1 -0" "+1 file"]
+                (map string/trim (array/slice plains (inc at) (+ at 5))))
+         (string/format "%j" (array/slice plains (inc at) (+ at 5))))
+  (def [line] (lay/diff-file-llines (find |(= :tool-call ($ :kind)) (ig/transcript-rows st))))
+  (check (deep= @[:diff-added :danger] (map |($ :tone) (line :spans))) "added green, removed in the danger tone")
+  (check (= "+3" (string/slice (line :text) ((first (line :spans)) :start) ((first (line :spans)) :end))) "the span is the added count")
+  (def none (ig/make-row {:kind :tool-call :tool-name "eval" :metadata {"workspace_diff" {"files" [] "truncated" 2}}}))
+  (check (deep= @["    +2 more files not listed"] (map |($ :text) (lay/diff-file-llines none))) "the diff's truncated files, a row of their own")
+  (def both (ig/make-row {:kind :tool-call :tool-name "eval"
+                          :metadata {"workspace_diff" {"files" (seq [i :range [0 5]] {"path" (string i) "added" 1 "removed" 0}) "truncated" 1}}}))
+  (check (deep= @["    +2 files" "    +1 more file not listed"] (map |($ :text) (array/slice (lay/diff-file-llines both) 3)))
+         "the listed ones past three, then the unlisted"))
+
+(deftest "layout: the changes ledger folds the session's calls, newest first, once each"
+  (def st (ig/make-state))
+  (defn call [turn id meta]
+    (ig/apply-event st (ev "turn.input_committed" {"content" "go" "disposition" "started" "role" "user"} turn))
+    (ig/apply-event st (ev "turn.tool_call_started" {"call-id" id "tool-name" "eval" "arguments" "{}"} turn))
+    (ig/apply-event st (ev "turn.tool_result" {"call-id" id "tool-name" "eval" "result" "ok" "metadata" meta} turn)))
+  (call "t1" "c1" (diff-meta ["a.txt" 3 1] ["b.txt" 2 0]))
+  (call "t2" "c2" (diff-meta ["a.txt" 1 1]))
+  (def entries (lay/changes-ledger st))
+  (check (deep= @["a.txt" "b.txt"] (map |($ :path) entries)) "the newest change first")
+  (def a (first entries))
+  (check (deep= [4 2 2] [(a :added) (a :removed) (a :turns)]) "summed over its calls, two turns")
+  (check (deep= @[[2 1 1] [1 3 1]] (map |[($ :turn) ($ :added) ($ :removed)] (a :calls))) "its calls newest first, by turn")
+  (check (deep= (map |[($ :path) ($ :added)] entries) (map |[($ :path) ($ :added)] (lay/changes-ledger st)))
+         "a second fold counts nothing twice")
+  # A result landing again on the same call recounts it in place.
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok" "metadata" (diff-meta ["c.txt" 5 0])} "t2"))
+  (def again (lay/changes-ledger st))
+  (check (deep= @["c.txt" "a.txt" "b.txt"] (map |($ :path) again)) (string/format "%j" (map |($ :path) again)))
+  (check (deep= [3 1 1] [((again 1) :added) ((again 1) :removed) ((again 1) :turns)]) "the call's old share came out")
+  # A bounded diff's unlisted files are summed, a recount taking its share back.
+  (check (zero? (get-in st [:changes-ledger :unlisted])) "nothing unlisted yet")
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok"
+                                              "metadata" {"workspace_diff" {"files" [{"path" "c.txt" "added" 5 "removed" 0}] "truncated" 9}}} "t2"))
+  (lay/changes-ledger st)
+  (check (= 9 (get-in st [:changes-ledger :unlisted])) "the cut files counted")
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok"
+                                              "metadata" {"workspace_diff" {"files" [{"path" "c.txt" "added" 5 "removed" 0}] "truncated" 3}}} "t2"))
+  (lay/changes-ledger st)
+  (check (= 3 (get-in st [:changes-ledger :unlisted])) "a recount replaces the call's share"))
+
+(deftest "layout: a backgrounded call's changes outlive its exit fact"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "go" "disposition" "started" "role" "user"} "t1"))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{}"} "t1"))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "yielded"
+                                              "metadata" (merge (diff-meta ["a.txt" 3 1]) {"background_shell" {"status" "running"}})} "t1"))
+  (def row (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
+  (check (deep= @[["a.txt" 3]] (map |[($ :path) ($ :added)] (lay/changes-ledger st))) "the handoff's diff is counted")
+  # The exit fact names no diff when the tree stood still after the yield.
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
+                                              "metadata" {"background_shell" {"status" "exited" "exit_code" 0}}} "t1"))
+  (check (deep= @[["a.txt" 3]] (map |[($ :path) ($ :added)] (lay/changes-ledger st))) "the ledger keeps the call's change")
+  (check (deep= @["  ▸ a.txt +3 -1"] (map |($ :text) (lay/diff-file-llines row))) "and so do its sub-rows")
+  # An exit fact with its own diff -- cumulative from the baseline -- replaces it.
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
+                                              "metadata" (merge (diff-meta ["a.txt" 5 2]) {"background_shell" {"status" "exited"}})} "t1"))
+  (check (deep= @[["a.txt" 5]] (map |[($ :path) ($ :added)] (lay/changes-ledger st))) "a later diff recounts the call"))
+
+(deftest "layout: a changed file's long path loses its middle, never its counts"
+  (def path "src/very/deep/tree/of/folders/that/goes/on/and/on/the-file.janet")
+  (def row (ig/make-row {:kind :tool-call :tool-name "eval" :metadata (diff-meta [path 3 1])}))
+  (def [line] (lay/diff-file-llines row 40))
+  (def [_ plains] (lay/llines-rows [line] 40))
+  (check (= 1 (length plains)) (string/format "%j" plains))
+  (check (string/has-suffix? "the-file.janet +3 -1" (string/trim (first plains))) (first plains))
+  (check (string/find "…/" (first plains)) "the cut is marked")
+  (check (= "+3" (string/slice (line :text) ((first (line :spans)) :start) ((first (line :spans)) :end))) "the spans follow the cut")
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "edit" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "ok" "metadata" (diff-meta [path 3 1])}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (put lay/scope :detail :standard)
+  (def [_ card] (lay/transcript-line-table (lay/project-state st :width 40)))
+  (def at (find-index |(string/find "the-file.janet" $) card))
+  (check (and at (string/find "▸ …/" (card at)) (string/find "+3 -1" (card at))) (string/format "%j" card))
+  (check (string/find "↓ 1 line" (card (dec at))) "the call's own counts stay on its row"))
+
+(deftest "layout: the tool output window collapses to five rows"
+  (put lay/scope :detail :developer)
+  (def row (ig/make-row {:kind :tool-call :tool-name "sh" :tool-args "{\"command\":\"seq 10\"}" :tool-status "completed"
+                         :tool-call-id "c9" :text (string/join (map string (range 1 11)) "\n")}))
+  (def [_ plains] (lay/llines-rows (lay/tool-output-llines row 60) 60))
+  (check (= 5 (length plains)) "two head rows, the omission, two tail rows")
+  (check (string/find "+6 lines (click to expand)" (plains 2)))
+  (put lay/scope :expanded (lay/tool-row-expand-key row))
+  (def [_ open] (lay/llines-rows (lay/tool-output-llines row 60) 60))
+  (check (= 10 (length open)) "an expanded card shows every line")
+  (put lay/scope :expanded nil)
+  (put lay/scope :detail :standard))
+
+(deftest "layout: an unbanded heading paints (### and a thought's #)"
+  (def [_ plains] (lay/llines-rows (md/markdown-llines "### three\n#### four") 40))
+  (check (deep= @["   three" "   four"] (map string/trimr plains)) "h3 and h4 stand in the prose gutter")
+  (def [_ thought] (lay/llines-rows (md/markdown-llines "# one" :shadow true) 40))
+  (check (= "   one" (string/trimr (first thought))) "a thought's heading is not banded"))
+
+(deftest "layout: a context eviction's divider and counts line paint"
+  (def st (ig/make-state))
+  (def ev (fn [type payload] {"type" type "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"} "payload" payload}))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (ig/apply-event st {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"} "payload" {"turns" ["t1"]}})
+  (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 80)))
+  (check (find |(string/find "◆ Context retained from here" $) plains) "the seam divider")
+  (check (find |(string/find "◆ Context evicted · 1 turn · recall: see log" $) plains) "an older fact's counts line")
+  (check (= (length lines) (length plains))))
+
+(deftest "layout: an eviction's summary says what went, how much and why"
+  (check (= "◆ Context evicted · 3 turns · ~12.4k tokens · auto · recall: log #12–#40"
+            (ig/eviction-summary-text {"turns" ["a" "b" "c"] "evicted-tokens" 12400 "reason" "budget_fill"
+                                       "evicted-start-sequence" 12 "evicted-end-sequence" 40}))
+         "prime's collapsed summary: count, tokens, reason, the span recall reads")
+  (check (= "◆ Context evicted · 1 turn · /evict · recall: log #7"
+            (ig/eviction-summary-text {"turns" ["a"] "reason" "operator_requested"
+                                       "evicted-start-sequence" 7 "evicted-end-sequence" 7}))
+         "a one-fact span, no token count")
+  (def st (ig/make-state))
+  (def ev (fn [type payload] {"type" type "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"} "payload" payload}))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (ig/apply-event st {"type" "session.context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"}
+                      "payload" {"turns" ["t1"] "evicted-tokens" 900 "reason" "provider_rejected"
+                                 "evicted-start-sequence" 1 "evicted-end-sequence" 4}})
+  (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 100)))
+  (def i (find-index |(string/find "◆ Context evicted" $) plains))
+  (check (string/find "◆ Context evicted · 1 turn · ~900 tokens · provider rejected · recall: log #1–#4" (plains i))
+         "the fact's own summary paints")
+  (check (= (length lines) (length plains))))
+
+(deftest "layout: a transcript line is an element, painted and plain from one tree"
+  (def l (lay/lline :text "hello there" :role :prose :fill :user-block :aside (lay/seg :text "9:41 AM" :tone :muted)))
+  (def [painted plains] (lay/lline-rows l 60))
+  (check (deep= [painted plains] (lay/element-rows (panel/panel {} (lay/line-node l 60)) 60))
+         "a panel of its element gives the line's rows and their plain twin")
+  (check (and (string/has-suffix? "9:41 AM" (first plains)) (= 59 (length (first plains)))) "the aside stands flush right, the right padding past it")
+  (check (= "9:41 AM" (lay/plain-row-asides (first plains))) "and the copy lane knows it")
+  (def rule (lay/lline :text "" :rule true :tone :markdown-line))
+  (check (= 1 (length (first (lay/lline-rows rule 30)))) "a rule is one row"))
+
+(deftest "frame: exactly the window's rows, each the window's width"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (each profile [:none :ansi256 :truecolor]
+    (theme/set-color-profile! profile)
+    (each [w h] [[80 24] [100 30] [60 11] [48 12]]
+      (frame/update model (msg/window-size w h))
+      (def rows (frame/compose-frame model))
+      (check (= h (length rows)) (string "rows at " w "x" h " " profile))
+      (check (all |(= w (theme/text-display-width (mouse/plain-frame-row $))) rows)
+             (string "widths at " w "x" h " " profile))))
+  # A conversation's rows under a canvas the terminal has not named (no
+  # ground of its own): a prompt's fill row pads by its painted width.
+  (def st (model :state))
+  (ig/apply-event st {"type" "turn.input_committed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}
+                      "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}})
+  (ig/apply-event st {"type" "turn.assistant_message_completed" "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:01.000Z"}
+                      "payload" {"message" {"content" "Hello **world**"}}})
+  (def ground (theme/palette :background))
+  (put theme/palette :background @{})
+  (theme/set-color-profile! :ansi256)
+  (frame/update model (msg/window-size 100 30))
+  (frame/render-state model)
+  (def rows (frame/compose-frame model))
+  (check (all |(= 100 (theme/text-display-width (mouse/plain-frame-row $))) rows)
+         "a prompt's fill rows keep the window's width on the terminal's own ground")
+  (put theme/palette :background ground)
+  (theme/set-color-profile! :none))
+
+(deftest "frame: gateway frames fold, typing lands in the composer, keys route"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"})}}))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+  (check (model :turn-in-flight) "turn.started puts a turn in flight")
+  (frame/update model (frame-of {"type" "item_delta" "turn_id" "t1" "delta" {"type" "text" "text" "Hel"}}))
+  (frame/update model (msg/tick))
+  (def text (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "Hel" text) "the streamed text shows")
+  (check (string/find "streaming" text) "the live bar names the activity")
+  (check (string/find "esc" text) "and the stop key")
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.completed" {"rounds" 1})}}))
+  (check (nil? (model :turn-in-flight)) "turn.completed settles it")
+  (each c "yo" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (= "yo" (editor/value (model :editor))) "typing lands in the composer")
+  (frame/update model (msg/key "o" :mod msg/mod-ctrl))
+  (check (= :developer (model :tool-detail)) "ctrl+o switches the viewport")
+  (def [_ cmd] (frame/update model (msg/key "q" :mod msg/mod-ctrl)))
+  (check (and (function? cmd) (msg/is? (cmd) :quit)) "ctrl+q quits"))
+
+(deftest "prompt stash: a draft stays with the session it was typed in"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 80 24))
+  (def ed (model :editor))
+  (editor/insert ed "fix the lexer\nthen ")
+  (composer/attach-composer-paste model (string/repeat "x\n" 40))
+  (composer/stage-composer-image model "image/png" "AAAA")
+  (editor/cursor-left ed)
+  (def text (editor/value ed))
+  (def at [(ed :row) (ed :col)])
+  (check (string/find "[Paste #1]" text) "the long paste collapsed to a marker")
+  (frame/switch-session model "s-b")
+  (check (editor/empty-editor? ed) "the other session opens on an empty composer")
+  (check (and (empty? (model :pastes)) (empty? (model :pending-images))) "with no attachments of the first's")
+  (editor/insert ed "b's own")
+  (frame/switch-session model "s-a")
+  (check (= text (editor/value ed)) "switching back puts the draft back")
+  (check (deep= at [(ed :row) (ed :col)]) "the caret where it was")
+  (check (string/has-prefix? "x\nx\n" (composer/expand-composer-pastes model "[Paste #1]")) "its paste marker still expands")
+  (check (= 1 (length (model :pending-images))) "its picture still staged")
+  (check (= prompt-stash/restored-status (get-in model [:composer-status :text])) "the composer says the draft came back")
+  (check (composer/composer-status-lines model 60) "shown under the draft")
+  (frame/switch-session model "s-b")
+  (check (= "b's own" (editor/value ed)) "each session keeps its own")
+  (frame/switch-session model "s-b")
+  (check (= "b's own" (editor/value ed)) "a reattach to the same session leaves the composer alone")
+  (editor/reset ed)
+  (frame/switch-session model "s-c")
+  (check (editor/empty-editor? ed) "an empty composer stashes nothing")
+  (frame/switch-session model "s-a")
+  (frame/switch-session model "s-c")
+  (frame/switch-session model "s-a")
+  (check (= text (editor/value ed)) "a restored draft is stashed again on the next switch"))
+
+(deftest "ctrl+c: clears the draft, stops the turn, twice quits"
+  (var now 100)
+  (exit-guard/set-clock! (fn [] now))
+  (defn ctrl-c [model] ((frame/update model (msg/key "c" :mod msg/mod-ctrl)) 1))
+  (defn quits? [cmd] (and (function? cmd) (msg/is? (cmd) :quit)))
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (def ed (model :editor))
+  (editor/insert ed "half a thought")
+  (put model :turn-in-flight "t-1")
+  (check (not (quits? (ctrl-c model))) "a draft never quits")
+  (check (editor/empty-editor? ed) "ctrl+c clears the draft")
+  (check (not (model :stopping)) "and leaves the running turn alone")
+  (check (nil? (model :exit-armed-at)) "nor arms the guard")
+  (frame/update model (msg/key :up))
+  (check (= "half a thought" (editor/value ed)) "up brings the cleared draft back")
+  (editor/reset ed)
+  (def stop (ctrl-c model))
+  (check (and (function? stop) (model :stopping)) "on an empty composer ctrl+c stops the turn")
+  (check (= exit-guard/exit-hint (get-in model [:composer-status :text])) "and says a second press quits")
+  (+= now 1)
+  (check (quits? (ctrl-c model)) "a second press inside the window quits")
+  (put model :turn-in-flight nil)
+  (put model :exit-armed-at nil)
+  (check (not (quits? (ctrl-c model))) "idle, the first press only arms")
+  (+= now 2)
+  (check (not (exit-guard/armed? model)) "the window closes after 1.5s")
+  (check (not (quits? (ctrl-c model))) "a late second press arms afresh")
+  (+= now 0.5)
+  (frame/update model (msg/key "x" :text "x"))
+  (check (nil? (model :exit-armed-at)) "another key disarms")
+  (check (not= exit-guard/exit-hint (get-in model [:composer-status :text])) "and takes the hint down")
+  (editor/reset ed)
+  (ctrl-c model)
+  (+= now 0.2)
+  (check (quits? (ctrl-c model)) "a quick pair quits")
+  (editor/insert ed "marked")
+  (editor/select ed [0 0] [0 6])
+  (def copy (ctrl-c model))
+  (check (and (function? copy) (= "marked" (editor/value ed))) "ctrl+c over a selection copies, the draft kept")
+  (def km (model :keymap))
+  (check (keys/keybind-matches? km :interrupt "c" msg/mod-ctrl) "ctrl+c is a keymap action")
+  (check (not (keys/keybind-matches? km :interrupt "c" (bor msg/mod-ctrl msg/mod-shift))) "ctrl+shift+c is not")
+  (check (keys/keybind-matches? km :copy-selection "c" (bor msg/mod-ctrl msg/mod-shift)) "it copies")
+  (exit-guard/set-clock! nil))
+
+(deftest "ctrl+c over an open dialog closes it as esc would, and only that"
+  (var now 100)
+  (exit-guard/set-clock! (fn [] now))
+  (defn ctrl-c [model] ((frame/update model (msg/key "c" :mod msg/mod-ctrl)) 1))
+  (defn quits? [cmd] (and (function? cmd) (msg/is? (cmd) :quit)))
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (def ed (model :editor))
+  (editor/insert ed "half a thought")
+  (put model :turn-in-flight "t-1")
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1)] nil)
+  (check (not (quits? (ctrl-c model))) "no quit")
+  (check (nil? (model :dialog)) "the picker closes")
+  (check (= "half a thought" (editor/value ed)) "the draft stays")
+  (check (not (model :stopping)) "the running turn runs on")
+  (check (nil? (model :exit-armed-at)) "the guard is not armed")
+  (check (not= exit-guard/exit-hint (get-in model [:composer-status :text])) "nor its hint said")
+  # A docked pane (/btw's, /context's) closes the same way, its Esc's way back taken.
+  (var back 0)
+  (dialog/open-picker-dialog model "/btw" [(dialog/picker-row :label "Q: why")] nil
+                             :kind :btw :searchable true :on-cancel (fn [model] (++ back)))
+  (ctrl-c model)
+  (check (nil? (model :dialog)) "the pane closes")
+  (check (= 1 back) "through its on-cancel, as esc")
+  (editor/reset ed)
+  (put model :turn-in-flight nil)
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1)] nil)
+  (ctrl-c model)
+  (check (nil? (model :exit-armed-at)) "on an empty composer too, nothing armed")
+  (check (not (quits? (ctrl-c model))) "the next press arms, it does not quit")
+  (check (model :exit-armed-at) "the guard armed by the press after")
+  (exit-guard/set-clock! nil))
+
+(deftest "a listed call: ✓ done, ✗ failed, • running, its words and its lines"
+  (defn call [& kvs] (table :kind :tool-call :tool-name "eval" ;kvs))
+  (defn parts [row] (lay/call-line-parts row))
+  (put lay/scope :now-ms nil)
+  (check (deep= ["✓" :context-tools "eval" "(+ 1 2)" "↑ 1 ↓ 2 lines" nil]
+                (parts (call :tool-args "{\"code\":\"(+ 1 2)\"}" :tool-status "complete" :text "3\n4")))
+         "done: the command's first line, the lines in and out; no clocks, no time")
+  (check (= "0.4s" ((parts (call :tool-status "complete" :started-ms 1000 :ended-ms 1400)) 5)) "a sub-second call")
+  (check (= "1m 05s" ((parts (call :tool-status "error" :started-ms 0 :ended-ms 65000)) 5)) "a long one")
+  (check (nil? ((parts (call :tool-status "running" :started-ms 0 :ended-ms 900)) 5)) "none while it runs, with no clock")
+  (check (= "✗" ((parts (call :tool-args "{\"code\":\"(error 1)\"}" :tool-status "error" :error-p true :text "boom")) 0))
+         "failed")
+  (def running (parts (call :tool-args "{\"code\":\"(a)\\n(b)\"}" :tool-status "running" :text "partial")))
+  (check (and (= "•" (running 0)) (= "↑ 2 lines" (running 4))) "running: its output not counted yet")
+  (check (nil? ((parts (call :tool-name "read" :tool-args "")) 4)) "no lines, no counts"))
+
+(deftest "an error's one-line summary: what went wrong, how many lines it stands for"
+  (check (deep= ["error: boom" 2]
+                (format/error-summary "error: boom\n  in foo [src/x.janet] on line 3, column 1\n  in bar [src/y.janet] on line 9, column 2"))
+         "a Janet trace: its `error:' line")
+  (check (deep= ["model \"x\" not found" 1]
+                (format/error-summary "HTTP 404 from provider\n{\"error\":{\"message\":\"model \\\"x\\\" not found\",\"type\":\"invalid\"}}"))
+         "a provider's JSON body: its own sentence")
+  (check (deep= ["ValueError: boom" 2]
+                (format/error-summary "Traceback (most recent call last):\n  File \"x.py\", line 1, in <module>\nValueError: boom"))
+         "a Python traceback: the line after its frames")
+  (check (deep= ["X failed" 2] (format/error-summary "X failed\n\nRun /login to sign in\nthen retry"))
+         "a message says its failure first, as prime reads it")
+  (check (deep= ["make: *** [all] Error 1" 2] (format/error-summary "cc -c x.c\n\nx.c:1: oops\nmake: *** [all] Error 1\n" :tail true))
+         "a tool's output (TAIL): the last line that says something, blanks not counted")
+  (check (deep= ["one line,  as   it is" 0] (format/error-summary "one line,  as   it is\n"))
+         "a one-line error untouched")
+  (check (deep= ["red alert" 1] (format/error-summary "\e[31mred\e[0m \e]8;;http://x\e\\alert\e]8;;\e\\\r\n  in f"))
+         "escapes, hyperlinks and a CRLF stripped")
+  (check (deep= ["a b" 2] (format/error-summary "x\na \x01\t  b  \n  in f")) "control bytes gone, blanks collapsed")
+  (def [long] (format/error-summary (string (string/repeat "é" 200) "\n  in f")))
+  (check (and (<= 158 (length long) 160) (string/has-suffix? "…" long) (= 0xC3 (in long (- (length long) 5))))
+         "cut within 160 bytes, on a codepoint")
+  (check (= 23 (length ((format/error-summary (string (string/repeat "x" 60) "\n  in f") :cap 23) 0))) "CAP overrides"))
+
+(deftest "a failed turn and a failed call: one line in Standard, every line in Developer"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"code\":\"(boom)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "failed" true
+                                             "result" "error: unknown symbol boom\n  in thunk [eval] on line 1, column 1\n  in run [cell.janet] on line 4, column 2"}))
+  (ig/apply-event st (ev "turn.failed" {"error" "provider error 500\n{\"error\":{\"message\":\"upstream overloaded\"}}\n  at fetch (net.js:1:2)"}))
+  (put lay/scope :expanded nil)
+  (defn plains [detail]
+    (put lay/scope :detail detail)
+    (map string/trim ((lay/transcript-line-table (lay/project-state st :width 80)) 1)))
+  (def std (plains :standard))
+  (check (find |(= $ "■ Error: turn failed: upstream overloaded · 2 more lines") std) (string/format "the failed turn in one line: %j" std))
+  (check (not (find |(string/find "provider error 500" $) std)) "its other lines hidden")
+  (check (find |(= $ "⎿ error: unknown symbol boom · 2 more lines") std) "the failed call's error under its line")
+  (check (not (find |(string/find "in thunk" $) std)) "its trace hidden")
+  (def dev (plains :developer))
+  (check (find |(string/find "turn failed: provider error 500" $) dev) "Developer: the turn's whole error")
+  (check (find |(string/find "upstream overloaded" $) dev) "every line of it")
+  (check (find |(string/find "in thunk [eval]" $) dev) "and the call's trace")
+  (check (not (find |(string/find "more lines" $) dev)) "no summary")
+  (put lay/scope :detail :standard)
+  (check (empty? (lay/call-error-llines (table :kind :tool-call :tool-status "complete" :text "x\ny"))) "a call that worked: none")
+  (check (= "x · 1 more line" ((first (lay/call-error-llines (table :kind :tool-call :tool-status "error" :text "x\n  y"))) :text))
+         "one hidden line")
+  (def one (ig/make-row {:kind :system-notice :text "turn failed: bad key" :error-p true}))
+  (check (deep= @["■ Error: turn failed: bad key"] (map string/trim ((lay/llines-rows (lay/row-llines one 60) 60) 1)))
+         "a one-line failure as it was"))
+
+(deftest "a several-line failure folds: its summary in Standard, ▾ over every line in Developer"
+  (put lay/scope :expanded nil)
+  (put lay/scope :folds (table/weak-keys 8))
+  (defn shown [row] (map string/trim ((lay/llines-rows (lay/row-llines row 60) 60) 1)))
+  (def notice (ig/make-row {:kind :system-notice :error-p true
+                            :text "turn failed: provider error 500\n{\"error\":{\"message\":\"overloaded\"}}"}))
+  (check (= notice (lay/fold-block notice)) "a several-line failure is a fold")
+  (check (nil? (lay/fold-block (ig/make-row {:kind :system-notice :text "turn failed: bad key" :error-p true})))
+         "a one-line one is not")
+  (put lay/scope :detail :standard)
+  (check (deep= @["■ Error: turn failed: overloaded · 1 more line"] (shown notice)) "Standard: folded to its summary")
+  (put lay/scope :detail :developer)
+  (def dev (shown notice))
+  (check (= "■ Error: turn failed: overloaded ▾" (first dev)) (string/format "Developer: unfolded, ▾: %j" dev))
+  (check (= "turn failed: provider error 500" (get dev 1)) "every line of it under its summary")
+  (lay/toggle-fold (lay/scope :folds) notice)
+  (check (deep= @["■ Error: turn failed: overloaded · 1 more line"] (shown notice)) "a flip folds it in Developer")
+  (put lay/scope :detail :standard)
+  (check (= 3 (length (shown notice))) "and unfolds it in Standard")
+  (def call (ig/make-row {:kind :tool-call :tool-status "error" :error-p true :text "error: boom\n  in f [x.janet]"}))
+  (def [l] (lay/call-error-llines call))
+  (check (= "error: boom · 1 more line" (l :text)) "a failed call: its summary")
+  (check (= call (lay/fold-block (l :owner))) "owned by a stand-in for the call's fold")
+  (check (= call (lay/fold-block @{:fold-of call})) "a stand-in names the block it folds")
+  (check (nil? ((first (lay/call-error-llines (ig/make-row {:kind :tool-call :tool-status "error" :text "boom"}))) :owner))
+         "a one-line error is no fold")
+  (lay/toggle-fold (lay/scope :folds) call)
+  (check (deep= @["error: boom ▾" "error: boom" "  in f [x.janet]"] (map |($ :text) (lay/call-error-llines call)))
+         "unfolded: ▾ over every line")
+  (def open (lay/call-error-llines call))
+  (check (all |(= ((first open) :owner) ($ :owner)) open) "each row the stand-in's")
+  (put lay/scope :folds nil))
+
+(deftest "mouse: a click on a failure's summary unfolds it, a second folds it"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 40))
+  (def st (model :state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"code\":\"(boom)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "failed" true
+                                             "result" "error: unknown symbol boom\n  in thunk [eval] on line 1, column 1\n  in run [cell.janet] on line 4, column 2"}))
+  (ig/apply-event st (ev "turn.failed" {"error" "provider error 500\n{\"error\":{\"message\":\"upstream overloaded\"}}"}))
+  (frame/render-state model)
+  (defn frame-text [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn shows [s] (find |(string/find s $) (frame-text)))
+  (defn click-on [s]
+    (def y (inc (find-index |(string/find s $) (frame-text))))
+    (frame/update model (msg/mouse :click 12 y :button :left))
+    (frame/update model (msg/mouse :release 12 y :button :left)))
+  (check (shows "turn failed: upstream overloaded · 1 more line") "Standard: the turn's failure in one line")
+  (click-on "upstream overloaded · 1 more line")
+  (check (shows "upstream overloaded ▾") "the click unfolded it")
+  (check (shows "turn failed: provider error 500") "its whole text under it")
+  (check (nil? (model :expanded-tool-call)) "the accordion is not touched")
+  (click-on "upstream overloaded ▾")
+  (check (not (shows "provider error 500")) "a second click folds it")
+  # The call's error, in its open run.
+  (click-on "Ran 1 command")
+  (def run (model :expanded-tool-call))
+  (check run "the run is open")
+  (check (shows "⎿ error: unknown symbol boom · 2 more lines") "the call's error in one line")
+  (check (not (shows "in thunk")) "its trace folded")
+  (click-on "unknown symbol boom · 2 more lines")
+  (check (shows "unknown symbol boom ▾") "the click unfolded it")
+  (check (shows "in thunk [eval]") "its trace under it")
+  (check (= run (model :expanded-tool-call)) "the run stays open")
+  (click-on "in run [cell.janet]")
+  (check (not (shows "in thunk")) "a click on its words folds it back")
+  (check (= run (model :expanded-tool-call)) "the run still open")
+  # Developer: the turn's failure unfolded, a click folds it.
+  (frame/toggle-tool-detail model :developer)
+  (frame/render-state model)
+  (check (shows "turn failed: provider error 500") "Developer: every line")
+  (click-on "upstream overloaded ▾")
+  (check (shows "upstream overloaded · 1 more line") "the click folded it to its summary")
+  (check (not (shows "provider error 500")) "its other lines gone"))
+
+(deftest "a several-line failure in the composer status: its summary, or every line in Developer"
+  (def model (m/make-model))
+  (put model :term-width 80)
+  (put model :term-height 40)
+  (composer/show-status model "error: nope\n  in f [x.janet] on line 1, column 1" :error-p true)
+  (check (= "error: nope · 1 more line" ((model :composer-status) :text)) "Standard: one line")
+  (composer/show-status model "plain\nnews" )
+  (check (= "plain\nnews" ((model :composer-status) :text)) "news is not a failure")
+  (put model :tool-detail :developer)
+  (composer/show-status model "error: nope\n  in f [x.janet] on line 1, column 1" :error-p true)
+  (check (= "error: nope\n  in f [x.janet] on line 1, column 1" ((model :composer-status) :text)) "Developer: all of it"))
+
+(deftest "a running call's time ticks from its start by the scope's clock, whole seconds"
+  (defn call [& kvs] (table :kind :tool-call :tool-name "eval" :tool-args "{\"code\":\"(sleep 9)\"}" ;kvs))
+  (defn took [row] ((lay/call-line-parts row) 5))
+  (put lay/scope :now-ms 1000)
+  (check (= "0s" (took (call :tool-status "running" :started-ms 400))) "just started")
+  (put lay/scope :now-ms 46900)
+  (check (= "45s" (took (call :tool-status "running" :started-ms 1000))) "whole seconds, no tenths")
+  (check (= "45s" (took (call :tool-status "background" :started-ms 1000))) "a backgrounded call ticks too")
+  (put lay/scope :now-ms 126999)
+  (check (= "2m 05s" (took (call :tool-status "running" :started-ms 1000))) "past a minute")
+  (check (= "0s" (took (call :tool-status "running" :started-ms 200000))) "a start ahead of the clock reads 0s")
+  (check (= "1.2s" (took (call :tool-status "complete" :started-ms 1000 :ended-ms 2200))) "an ended call keeps its own time")
+  (check (nil? (took (call :tool-status "running"))) "no start, no time")
+  (def row (call :tool-status "running" :started-ms 1000))
+  (put lay/scope :now-ms 5000)
+  (put lay/scope :detail :developer)
+  (def text |(string/join ((lay/row-display-block row :width 80) :plain-lines) "\n"))
+  (def a (text))
+  (put lay/scope :now-ms 5900)
+  (check (= a (text)) "within the same second the block is the cached one")
+  (put lay/scope :now-ms 6000)
+  (def b (text))
+  (check (and (string/find "running · 4s" a) (string/find "running · 5s" b)) "the next second repaints it")
+  (put lay/scope :detail :standard)
+  (put lay/scope :now-ms nil))
+
+(deftest "frame: a running call's time ticks once a second on the model's clock"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (put model :tool-detail :developer)
+  (frame/update model (msg/window-size 80 24))
+  (def start (format/iso-8601-ms "2026-01-01T10:00:00.000Z"))
+  (put model :now-ms (+ start 3200))
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+  (frame/update model (frame-of {"type" "session_stream_event"
+                                 "frame" {"event" (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"code\":\"(sleep 9)\"}"})}}))
+  (frame/update model (msg/tick))
+  (defn text [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "running · 3s" (text)) "the call shows how long it has run")
+  (put model :now-ms (+ start 4100))
+  (frame/update model (msg/tick))
+  (check (string/find "running · 4s" (text)) "the next second's tick repaints it")
+  (put lay/scope :now-ms nil))
+
+(deftest "ingest: a backgrounded call has no time until its eval exits"
+  (def st (ig/make-state))
+  (defn at [type payload stamp]
+    {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" stamp}})
+  (ig/apply-event st (at "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"code\":\"(sleep 60)\"}"}
+                         "2026-01-01T10:00:00.000Z"))
+  (ig/apply-event st (at "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "backgrounded"
+                                             "metadata" {"background_shell" {"status" "running"}}}
+                         "2026-01-01T10:00:02.000Z"))
+  (defn row [] (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
+  (put lay/scope :now-ms nil)
+  (check (and (nil? ((row) :ended-ms)) (nil? ((lay/call-line-parts (row)) 5))) "detached: no end, no time yet")
+  (ig/apply-event st (at "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
+                                             "metadata" {"background_shell" {"status" "exited" "exit_code" 0}}}
+                         "2026-01-01T10:01:05.500Z"))
+  (check (= "1m 05s" ((lay/call-line-parts (row)) 5)) "exited: from its start to its exit"))
+
+(deftest "a thought folds: ▸ its header in Standard, ▾ and its words in Developer"
+  (put lay/scope :expanded nil)
+  (put lay/scope :folds (table/weak-keys 8))
+  (defn shown [row] (map string/trimr ((lay/llines-rows (lay/row-llines row 60) 60) 1)))
+  (def done (ig/make-row {:kind :reasoning :text "weighed **it**\nthen more" :hydrated true :thought-ms 2100 :reasoning-tokens 120}))
+  (put lay/scope :detail :standard)
+  (check (deep= @[" ▸ Thought · weighed it"] (shown done)) "Standard: one header row, the first line its summary")
+  (check (deep= @[" ▸ Thinking… · the newest line"] (shown (ig/make-row {:kind :reasoning :text "a line\nthe newest line"})))
+         "streaming: the live word, the newest line")
+  (check (= 1 (length (shown (ig/make-row {:kind :reasoning :text (string/repeat "long words " 20) :hydrated true}))))
+         "a long summary is cut to stay one row")
+  # The bold word stops at its last byte, so the ellipsis is never cut mid-character.
+  (defn bold-end [row] (((first (lay/row-llines row 60)) :spans) 0))
+  (check (= 11 ((bold-end (ig/make-row {:kind :reasoning :text "weighing it"})) :end)) "Thinking…, bold through its …")
+  (check (= 7 ((bold-end done) :end)) "Thought, bold to its t")
+  (put lay/scope :detail :developer)
+  (check (deep= @[" ▾ Thought · 2.1s · ~120 tokens" "   weighed it" "   then more"] (shown done))
+         "Developer: expanded, its time and count over its words")
+  (check (= " ▾ Thought · ~4 tokens" (first (shown (ig/make-row {:kind :reasoning :text "a guess at this" :hydrated true}))))
+         "no count reported: a guess at its text")
+  (lay/toggle-fold (lay/scope :folds) done)
+  (check (deep= @[" ▸ Thought · weighed it"] (shown done)) "a flip collapses it in Developer")
+  (put lay/scope :detail :standard)
+  (check (= " ▾ Thought · 2.1s · ~120 tokens" (first (shown done))) "and expands it in Standard: the flip stays relative")
+  (lay/toggle-fold (lay/scope :folds) done)
+  (check (deep= @[" ▸ Thought · weighed it"] (shown done)) "a second flip gives the level back")
+  (put lay/scope :folds nil))
+
+(deftest "a thought's fold survives a re-layout and a click on its header flips it"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (def st (model :state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.assistant_message_completed"
+                         {"message" {"content" "" "reasoning" "weighing the options\nsecond thought"}}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(+ 1 2)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "3"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (frame/toggle-tool-detail model :developer)
+  (frame/render-state model)
+  (defn frame-text [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn header-y [] (inc (find-index |(string/find "▾ Thought" $) (frame-text))))
+  (check (find |(string/find "▾ Th" $) (frame-text)) "Developer: the thought shows expanded")
+  (check (find |(string/find "second thought" $) (frame-text)) "its words under its header")
+  (def y (header-y))
+  (frame/update model (msg/mouse :click 6 y :button :left))
+  (frame/update model (msg/mouse :release 6 y :button :left))
+  (check (find |(string/find "▸ Th" $) (frame-text)) "the click collapsed it")
+  (check (not (find |(string/find "second thought" $) (frame-text))) "its words are gone")
+  (check (nil? (model :expanded-tool-call)) "the accordion is not touched")
+  (frame/update model (msg/window-size 60 20))
+  (check (find |(string/find "▸ Th" $) (frame-text)) "a resize keeps the flip")
+  (frame/toggle-tool-detail model :standard)
+  (frame/render-state model)
+  # Standard folds the turn's work into its run; open it to see the thought.
+  (def run-y (inc (find-index |(string/find "Ran 1 command" $) (frame-text))))
+  (frame/update model (msg/mouse :click 6 run-y :button :left))
+  (frame/update model (msg/mouse :release 6 run-y :button :left))
+  (check (find |(string/find "▾ Th" $) (frame-text)) "in Standard the flipped thought shows expanded")
+  (def y (inc (find-index |(string/find "▾ Th" $) (frame-text))))
+  (frame/update model (msg/mouse :click 6 y :button :left))
+  (frame/update model (msg/mouse :release 6 y :button :left))
+  (check (find |(string/find "▸ Th" $) (frame-text)) "a second click folds it back")
+  (check (model :expanded-tool-call) "the run stays open"))
+
+(deftest "composer: an empty draft names the viewport key at its right"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 100 30))
+  (defn box-text [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "ctrl+o developer view" (box-text)) "Standard: the way to Developer")
+  (check (find |(string/has-prefix? "   > " $) (string/split "\n" (box-text))) "the prompt's > mark")
+  (frame/update model (msg/key "o" :mod msg/mod-ctrl))
+  (check (string/find "ctrl+o standard view" (box-text)) "and back")
+  (each c "hi" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (not (string/find "standard view" (box-text))) "a draft takes the row"))
+
+(deftest "prompt highlight: a known leading command, @paths and --flags"
+  (check (deep= @[[0 7 :syntax-command] [8 16 :success] [17 24 :link]] (hl/prompt-spans "/models @a.janet --quiet"))
+         "the command, then a path and a flag")
+  (check (deep= @[[0 4 :syntax-command]] (hl/prompt-spans "/btw what is this")) "a bare known command")
+  (check (deep= @[[0 4 :syntax-command]] (hl/prompt-spans "/NEW")) "an alias, case folded")
+  (check (deep= @[[2 9 :syntax-command]] (hl/prompt-spans "  /models")) "blanks before it are allowed")
+  (check (deep= @[[9 11 :success]] (hl/prompt-spans "/nosuch1 @x")) "an unknown command stays prose, its tokens still lit")
+  (check (empty? (hl/prompt-spans "/")) "a bare slash is nothing")
+  (check (empty? (hl/prompt-spans "see /models and a/b")) "a slash mid-text is prose")
+  (check (empty? (hl/prompt-spans "/models" :command false)) "a line that does not open the prompt has no command")
+  (check (deep= @[[0 6 :success]] (hl/prompt-spans "@src/x," :command false)) "trailing punctuation is left to the prose")
+  (check (deep= @[[4 9 :success]] (hl/prompt-spans "see @a.md.")) "a sentence's full stop too")
+  (check (deep= @[[0 13 :success]] (hl/prompt-spans "@\"my file.md\" now")) "a quoted path runs through its quote")
+  (check (deep= @[[0 5 :success]] (hl/prompt-spans "@a\\|b x")) "a backslash carries the next byte")
+  (check (deep= @[[0 2 :success]] (hl/prompt-spans "@a|b")) "a pipe ends the path")
+  (check (empty? (hl/prompt-spans "mail a@b.com x--y @ -- --")) "no boundary, no name: prose")
+  (check (deep= @[[0 7 :link]] (hl/prompt-spans "--dry-r=1")) "a flag stops at its name")
+  (check (deep= @[[2 7 :link]] (hl/prompt-spans "(\t--fix)")) "a tab is a boundary; the paren ends the flag")
+  # Multibyte text before a token: byte offsets past it, on codepoint boundaries.
+  (def text "héllo — @dé.txt --vîte")
+  (def spans (hl/prompt-spans text))
+  (check (deep= @["@dé.txt" "--v"] (map (fn [[s e]] (string/slice text s e)) spans)) "offsets are the token's bytes")
+  (check (deep= @[[4 6 :success]] (hl/prompt-spans "→ @x" :command false)) "the arrow is three bytes")
+  (check (deep= @[[0 3 :success] [5 7 :success]] (hl/merge-spans @[[0 3 :success]] @[[1 4 :link] [5 7 :success]]))
+         "a base span wins where an extra meets it")
+  (check (deep= @[[0 2 :link] [4 7 :link]] (hl/clip-spans @[[3 8 :link] [10 13 :link]] 6 13)) "clipping shifts to the row"))
+
+(deftest "prompt highlight: the composer's rows carry the tokens, across a wrap"
+  (def e (ed-make "/models @src/very/long/main.janet" :width 16))
+  (def rows (editor/visible-lines e))
+  (def spans (composer/draft-token-spans e))
+  (check (> (length rows) 2) "the draft wraps, the path cut mid-token")
+  (check (deep= [0 7 :syntax-command] (first (spans 0))) "the command on the first row")
+  (def lit (seq [i :range [0 (length rows)] [s en tone] :in (spans i) :when (= tone :success)] (string/slice (rows i) s en)))
+  (check (and (> (length lit) 1) (= "@src/very/long/main.janet" (string/join lit)))
+         "a token the wrap splits colours on every row it lands on")
+  (check (all |(and (zero? ($ 0)) (= :success ($ 2))) (map first (array/slice spans 1))) "each continuation row opens lit")
+  (def e2 (ed-make "fix it\n/models --x" :width 40))
+  (check (deep= @[@[] @[[8 11 :link]]] (composer/draft-token-spans e2)) "a second line has no command, its flag still lit")
+  # Painted: the composer's text keeps its bytes, the path paints in :success.
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 100 30))
+  (each c "/models @notes.md" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (def plain (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "> /models @notes.md" $) plain) "the plain row is unchanged")
+  (theme/set-color-profile! :truecolor)
+  (def painted (string/join (frame/compose-frame model) "\n"))
+  (def [r g b] ((theme/style-for-tone :success) :fg))
+  (theme/set-color-profile! :none)
+  (def at (string/find "@notes.md" painted))
+  (def sgr (last (string/find-all "\e[" (string/slice painted 0 at))))
+  (check (string/find (string "38;2;" r ";" g ";" b) (string/slice painted sgr at)) "the path is :success"))
+
+(deftest "prompt highlight: the transcript's user block and the queued rows"
+  (def row (ig/make-row {:kind :text :role "user" :text "/models @a.md\nthen --fast /models"}))
+  (def llines (lay/row-llines row 60))
+  (check (deep= @[[0 7 :syntax-command] [8 13 :success]]
+                (map |[($ :start) ($ :end) ($ :tone)] ((llines 0) :spans))) "the first line: command and path")
+  (check (deep= @[[5 11 :link]] (map |[($ :start) ($ :end) ($ :tone)] ((llines 1) :spans))) "a later line: no command")
+  (check (= :user-block ((llines 0) :tone)) "the block's own tone stays")
+  (def wide (ig/make-row {:kind :text :role "user" :text (string (string/repeat "word " 10) "@some/long/path.janet")}))
+  (def segs (let [l (first (lay/row-llines wide 30))] (lay/fragment-segs l 0 (length (l :text)))))
+  (check (find |(and (= :success ($ :tone)) (string/has-prefix? "@some" ($ :text))) segs) "the span paints as a segment")
+  (def [painted plains] (lay/llines-rows (lay/row-llines wide 30) 30))
+  (check (> (length plains) 1) "the long prompt wraps")
+  (check (deep= @[[8 15 :syntax-command] [16 20 :link]]
+                (map |[($ :start) ($ :end) ($ :tone)] (lay/prompt-token-spans "/models --hi" true 8))) "a lead shifts the spans")
+  (def queued @{:state @{:tail-rows @[@{:kind :pending-input :text "/btw why --short"}]}})
+  (def [qp qplain] (paint/pending-input-rows queued 60))
+  (check (string/find "queued: /btw why --short" (first qplain)) "the queued row keeps its words")
+  (theme/set-color-profile! :truecolor)
+  (def [qp] (paint/pending-input-rows queued 60))
+  (def [r g b] ((theme/style-for-tone :link) :fg))
+  (theme/set-color-profile! :none)
+  (def at (string/find "--short" (first qp)))
+  (check (string/find (string "38;2;" r ";" g ";" b) (string/slice (first qp) (last (string/find-all "\e[" (string/slice (first qp) 0 at))) at))
+         "its flag paints in :link"))
+
+(deftest "todo tray: session.todos folds, the tray docks over the composer while work is left"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn todos [items]
+    (frame/update model @{:type :gateway-frame
+                          :frame {"payload" {"type" "session_stream_event"
+                                             "frame" {"event" (ev "session.todos" {"items" items})}}}}))
+  (defn item [i status] {"text" (string "step " i) "status" status})
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn tray [] (filter |(string/find "step " $) (rows)))
+  (def band-alone (do (frame/compose-frame model) (get-in model [:band :height])))
+  (todos [(item 1 "done") (item 2 "in_progress") (item 3 "pending") {"status" "done"}])
+  (check (deep= @[{:text "step 1" :status :done} {:text "step 2" :status :in-progress} {:text "step 3" :status :pending}]
+                (get-in model [:state :todos]))
+         "the fold keeps the items, the malformed one dropped")
+  (def shown (rows))
+  (def head (find-index |(string/find "Todos 1/3" $) shown))
+  (check head "the heading counts done of all")
+  (check (deep= @["   ✓ step 1" "   ▸ step 2" "   ○ step 3"]
+                (map |(string/trimr $) (array/slice shown (inc head) (+ head 4))))
+         "a row an item, its glyph")
+  (check (string/has-prefix? "   >" (shown (+ head 5))) "the composer under it, past its pad row")
+  (check (= (- band-alone 4) (get-in model [:band :height])) "the band gives the tray its rows")
+  (check (= 24 (length shown)) "the frame keeps the window's rows")
+  (todos (seq [i :range [0 9]] (item i (cond (< i 4) "done" (= i 4) "in_progress" "pending"))))
+  (check (deep= @["   ✓ step 3" "   ▸ step 4" "   ○ step 5" "   ○ step 6" "     +5 more"]
+                (map |(string/trimr $) (let [r (rows) h (find-index |(string/find "Todos 4/9" $) r)]
+                                         (array/slice r (inc h) (+ h 6)))))
+         "a long list collapses around the item in progress")
+  (check (deep= [0 3 0] (composer/todo-tray-window [{:status :pending} {:status :pending} {:status :pending}] 5)) "short: all")
+  (check (deep= [6 10 6] (composer/todo-tray-window (seq [i :range [0 10]] {:status (if (< i 9) :done :pending)}) 5))
+         "nothing in progress: around the first not done, kept in range")
+  (frame/update model (msg/window-size 80 13))
+  (check (empty? (tray)) "a window with no room for it shows none")
+  (frame/update model (msg/window-size 80 24))
+  (todos [(item 1 "done") (item 2 "done")])
+  (check (empty? (tray)) "all done: the tray goes")
+  (check (= band-alone (get-in model [:band :height])) "and the band takes its rows back"))
+
+(deftest "todo tray: a click on its heading folds it to that row and back"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn todos [items]
+    (frame/update model @{:type :gateway-frame
+                          :frame {"payload" {"type" "session_stream_event"
+                                             "frame" {"event" (ev "session.todos" {"items" items})}}}}))
+  (defn item [i status] {"text" (string "step " i) "status" status})
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn tray [] (filter |(string/find "step " $) (rows)))
+  (defn click-heading []
+    (def y (inc (find-index |(string/find "Todos " $) (rows))))
+    (frame/update model (msg/mouse :click 6 y :button :left)))
+  (def band-alone (do (frame/compose-frame model) (get-in model [:band :height])))
+  (def four [(item 1 "done") (item 2 "in_progress") (item 3 "pending") (item 4 "pending")])
+  (todos four)
+  (check (find |(string/find "Todos 1/4 ▾" $) (rows)) "unfolded, the heading says it folds")
+  (check (= 4 (length (tray))) "a row an item")
+  (click-heading)
+  (check (find |(string/find "Todos 1/4 ▸" $) (rows)) "a click folds it to the heading")
+  (check (empty? (tray)) "the items go")
+  (check (= (dec band-alone) (get-in model [:band :height])) (string "and the transcript takes their rows: " band-alone " " (get-in model [:band :height])))
+  (todos [(item 1 "done") (item 2 "done") (item 3 "in_progress") (item 4 "pending")])
+  (check (find |(string/find "Todos 2/4 ▸" $) (rows)) "the same items moving on stay folded")
+  (click-heading)
+  (check (= 4 (length (tray))) "a second click unfolds it")
+  (click-heading)
+  (check (empty? (tray)) "folded again")
+  (todos [(item 5 "pending") (item 6 "pending")])
+  (check (= 2 (length (tray))) "a list of other items comes unfolded")
+  (check (nil? (model :todos-folded)) "the fold let go"))
+
+(deftest "session folder: every route into a session takes it from the session's own facts"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}))
+  (defn created [dir] {"event" (ev "session.created" {"cwd" dir "kind" "shell"})})
+  # The launch session's replay carries its birth.
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" [(created "/work/launch")]})
+  (check (= "/work/launch" (model :session-cwd)) "the replay's session.created folds its folder")
+  # A move-sessions moves it.
+  (payload {"type" "session_stream_event" "frame" {"event" (ev "session.moved" {"cwd" "/work/moved"})}})
+  (check (= "/work/moved" (model :session-cwd)) "a live session.moved moves it")
+  # /resume, /fork, /new and the ctrl+s picker land as a switch, then the replay.
+  (frame/update model @{:type :session-switched :session-id "s-2"})
+  (check (nil? (model :session-cwd)) "a switch lets the old folder go")
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" [(created "/work/two")]})
+  (check (= "/work/two" (model :session-cwd)) "the new session's replay brings its own")
+  (frame/switch-session model "s-3")
+  (payload {"type" "session_stream_resumed" "resumed_after" 5 "cwd" "/work/three" "accumulated_frames" []})
+  (check (= "/work/three" (model :session-cwd)) "a resume past the birth reads it from the replay's payload")
+  (payload {"type" "session_stream_resumed" "resumed_after" 9 "accumulated_frames" []})
+  (check (= "/work/three" (model :session-cwd)) "a re-attach without one keeps it"))
+
+(deftest "todo tray: the pointer over its heading lights it, moving away unlights"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (theme/set-color-profile! :ansi256)
+  (frame/update model (msg/window-size 80 24))
+  (frame/update model @{:type :gateway-frame
+                        :frame {"payload" {"type" "session_stream_event"
+                                           "frame" {"event" (ev "session.todos"
+                                                                {"items" [{"text" "step 1" "status" "in_progress"}
+                                                                          {"text" "step 2" "status" "pending"}]})}}}})
+  (defn painted [] (frame/compose-frame model))
+  (defn heading-y [] (find-index |(string/find "Todos " $) (map mouse/plain-frame-row (painted))))
+  (def y (heading-y))
+  (def dark ((painted) y))
+  (frame/update model (msg/mouse :motion 6 (inc y)))
+  (check (model :tray-hover) "resting on the heading notes the hover")
+  (def lit ((painted) y))
+  (check (not= dark lit) "the heading lights")
+  (check (string/find "Todos 0/2 ▾" (mouse/plain-frame-row lit)) "its words unchanged")
+  (frame/update model (msg/mouse :motion 6 (- y 3)))
+  (check (not (model :tray-hover)) "moving away lets the hover go")
+  (check (= dark ((painted) y)) "and the heading unlights")
+  (theme/set-color-profile! :none))
+
+(deftest "todo tray: a replay brings it back, a replay without it drops it, a short window keeps the band"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}))
+  (defn todos-ev [items] (ev "session.todos" {"items" items}))
+  (defn tray [] (filter |(string/find "step " $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (def nine (seq [i :range [0 9]] {"text" (string "step " i) "status" (if (= i 0) "in_progress" "pending")}))
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" [{"event" (todos-ev [{"text" "step a" "status" "pending"}])}]})
+  (check (deep= @[{:text "step a" :status :pending}] (get-in model [:state :todos])) "the replay folds the list")
+  (check (= 1 (length (tray))) "and docks the tray")
+  # An undo: the organism asks for a resync; the replay leaves the list out.
+  (payload {"type" "session_resync_required"})
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true "accumulated_frames" []})
+  (check (empty? (or (get-in model [:state :todos]) [])) "a replay without the list drops it")
+  (check (empty? (tray)) "and the tray")
+  (payload {"type" "session_stream_event" "frame" {"event" (todos-ev [{"text" "step b" "status" "pending"}])}})
+  (payload {"type" "session_stream_resumed" "resumed_after" 5 "accumulated_frames" []})
+  (check (= 1 (length (tray))) "a resume after a cursor keeps what it had")
+  (payload {"type" "session_stream_event" "frame" {"event" (todos-ev nine)}})
+  (each [h shown] [[16 0] [17 1]]
+    (frame/update model (msg/window-size 80 h))
+    (check (= shown (length (tray))) (string h " rows: " shown " item rows"))
+    (check (>= (get-in model [:band :height]) 4) (string h " rows: the transcript keeps 4"))))
+
+(deftest "frame: a turn that ends while the terminal is in the background rings it"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn event [e] (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "session_stream_event" "frame" {"event" e}}}}))
+  (defn written [cmd] (def out @"") (when cmd (((cmd) :thunk) out)) (string out))
+  (defn turn [] (event (ev "turn.started" {"model" "m1" "provider" "mock"})) (event (ev "turn.completed" {"rounds" 1})))
+  (check (nil? ((turn) 1)) "focused: no call back")
+  (def [_ _ quiet] (frame/update model (msg/focus false)))
+  (check quiet "a focus change paints nothing")
+  (check (= "\a" (written ((turn) 1))) "unfocused: the bell")
+  (check (nil? (model :attention)) "once")
+  (write-config home {"tui" {"notify_on_turn_end" "notification"}})
+  (config/invalidate)
+  (check (= "\e]9;nodecode: turn finished\e\\" (written ((turn) 1))) "or an OSC 9 notification")
+  (write-config home {"tui" {"notify_on_turn_end" "off"}})
+  (config/invalidate)
+  (check (nil? ((turn) 1)) "or nothing")
+  (os/rm (util/path-join home "config.jsonc"))
+  (config/invalidate)
+  (frame/update model (msg/focus true))
+  (check (nil? ((turn) 1)) "focused again: quiet")
+  # /settings steps it.
+  (def item (find |(= "Turn end" ($ :label)) (settings-sheet/settings-items model)))
+  (check (= "Bell" (get-in item [:badge 0])) "Bell by default")
+  (settings-sheet/switch-turn-end item)
+  (check (= "Notification" (get-in item [:badge 0])))
+  (settings-sheet/switch-turn-end item)
+  (check (= "off" (config/get-in ["tui" "notify_on_turn_end"])) "then off, in the config")
+  (os/rm (util/path-join home "config.jsonc"))
+  (config/invalidate))
+
+(deftest "frame: a submitted prompt paints at once; a slash line routes to the fallback"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (editor/insert (model :editor) "hello there")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (check (function? cmd) "the start_turn goes out as a command")
+  (check (find |(and (= "user" ($ :role)) (= "hello there" (string ($ :text)))) (ig/transcript-rows (model :state)))
+         "the prompt row stands before the gateway answers")
+  (def seen @[])
+  (def was m/slash-fallback)
+  (set m/slash-fallback (fn [model line] (array/push seen line) [model nil]))
+  (editor/insert (model :editor) "/sessions")
+  (frame/update model (msg/key :enter))
+  (set m/slash-fallback was)
+  (check (deep= @["/sessions"] seen) "a slash line no table entry takes goes to the line shell's handlers")
+  (put m/slash-commands "ping" (fn [model args] (composer/show-status model (string "pong " args)) [model nil]))
+  (editor/insert (model :editor) "/ping x")
+  (frame/update model (msg/key :enter))
+  (check (= "pong x" ((composer/active-status model) :text)) "a registered slash command takes its line")
+  (put m/slash-commands "ping" nil))
+
+(deftest "frame: the organism's questions show on the board, and a choice answers"
+  (def sent @[])
+  (def lane @{:session-id "s-1" :conn @{:send (fn [m] (array/push sent m))}})
+  (def model (m/make-model :session-id "s-1" :client lane))
+  (frame/update model (msg/window-size 80 24))
+  (def q @{"question_id" "q1" "session_id" "s-2" "title" "Run rm -rf build?" "choices" @["Allow" "Deny"]
+           "expires_at" (+ (os/time) 60)})
+  (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "organism.questions" "questions" @[q]}}})
+  (def d (model :dialog))
+  (check (and d (= :question (d :kind))) "the board puts the question up")
+  (def painted (string/join (frame/compose-frame model) "\n"))
+  (check (string/find "Run rm -rf build?" painted) "its title shows")
+  (check (string/find "2. Deny" painted) "with its numbered choices")
+  (frame/update model (msg/key :down))
+  (frame/update model (msg/key :enter))
+  (check (wait-until |(last sent) 2) "the answer goes out")
+  (def c (get-in (last sent) ["command"]))
+  (check (= "answer_question" (c "type")))
+  (check (= "Deny" (c "answer")) "the chosen row")
+  (check (= "s-2" (c "session_id")) "for the question's own session")
+  (check (= "answered: Deny" ((composer/active-status model) :text)))
+  (check (nil? (model :dialog)) "the board closes")
+  # Put away with Esc, a typed line naming a choice still answers.
+  (array/clear sent)
+  (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "organism.questions" "questions" @[q]}}})
+  (frame/update model (msg/key :escape))
+  (check (nil? (model :dialog)) "esc puts the board away")
+  (editor/insert (model :editor) "1")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (check (function? cmd) "a typed choice goes out as a command")
+  (cmd)
+  (check (= "Allow" (get-in (last sent) ["command" "answer"])) "choice 1 by its number"))
+
+(deftest "frame: a setup reading lines takes the typed line as its reply"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (def ch (ev/chan 1))
+  (put model :line-reader ch)
+  (editor/insert (model :editor) "  123:abc  ")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (cmd)
+  (check (= "123:abc" (ev/take ch)) "the reply, trimmed")
+  (check (= "" (editor/value (model :editor))) "the composer is cleared"))
+
+(deftest "slash-command: /gateway setup and /answer route through the shell's table"
+  (def said @[])
+  (def calls @[])
+  (def ctx @{:session (fn [] "s-1") :out (fn [& xs] (array/push said (string ;xs)))
+             :send (fn [cmd] nil) :port 0 :tree-rows @[]
+             :gateway-setup (fn [channel] (array/push calls [:setup channel]))
+             :questions (fn [] [@{"choices" @["yes"]}])
+             :answer-question (fn [text] (array/push calls [:answer text]) (= text "1"))})
+  (shell/slash-command ctx "/gateway setup telegram")
+  (shell/slash-command ctx "/gateway setup")
+  (shell/slash-command ctx "/answer 1")
+  (shell/slash-command ctx "/answer 9")
+  (check (deep= @[[:setup "telegram"] [:setup nil] [:answer "1"] [:answer "9"]] calls) (string/format "%j" calls))
+  (check (string/find "not one of its choices" (string/join said)) "a choice that is not one says so")
+  (shell/slash-command ctx "/gateway setup a b")
+  (check (string/find "takes one CHANNEL" (string/join said))))
+
+(deftest "launch: the first prompt goes once the session stands, kept when edited or refused"
+  (def sent @[])
+  (defn lane-model []
+    (def model (m/make-model :session-id "s-1" :client @{:session-id "s-1" :conn @{:send (fn [f] (array/push sent f))}}))
+    (frame/update model (msg/window-size 80 24))
+    (editor/insert (model :editor) "hello there")
+    (put model :launch-prompt @{:session-id "s-1" :composer "hello there"})
+    model)
+  (def resumed @{:type :gateway-frame :frame {"payload" {"type" "session_stream_resumed" "accumulated_frames" @[]}}})
+  (def model (lane-model))
+  (def [_ cmd] (frame/update model resumed))
+  (check (function? cmd) "the resumed session sends the launch prompt")
+  (cmd)
+  (def c (get-in (last sent) ["command"]))
+  (check (and c (= "start_turn" (c "type")) (= "hello there" (get-in c ["request" "prompt"]))) (string/format "%j" c))
+  (check (= "" (editor/value (model :editor))) "the composer is spent")
+  (check (nil? (model :launch-prompt)) "once")
+  (check (nil? ((frame/update model resumed) 1)) "a second resume sends nothing")
+  # Edited before the session stood: the prompt is the operator's now.
+  (def edited (lane-model))
+  (editor/insert (edited :editor) "!")
+  (check (nil? ((frame/update edited resumed) 1)) "an edited composer is not sent")
+  (check (= "hello there!" (editor/value (edited :editor))))
+  # Refused: said, and the prompt waits.
+  (def refused (lane-model))
+  (put refused :launch-refusal "unknown model nope.")
+  (check (nil? ((frame/update refused resumed) 1)) "a refused launch sends nothing")
+  (check (= "The launch's model was refused: unknown model nope. Nothing ran: /models picks another, and the prompt waits in the composer"
+            ((composer/active-status refused) :text)) ((composer/active-status refused) :text))
+  (check (= "hello there" (editor/value (refused :editor))) "the prompt waits")
+  # A turn already running on a resumed session: said, kept.
+  (def busy (lane-model))
+  (put busy :turn-in-flight "t-1")
+  (check (nil? ((frame/update busy resumed) 1)))
+  (check (string/has-prefix? "A turn is running: the prompt waits" ((composer/active-status busy) :text))))
+
+(deftest "toasts: placed only when tui.notification_popups is on"
+  (def model (m/make-model :session-id "s-1"))
+  (toast/toast model "news")
+  (config/invalidate)
+  (check (empty? (toast/place-toasts model 120 30)) "off by default: none placed")
+  (check (= 1 (length (model :toasts))) "but kept")
+  (write-config home {"tui" {"notification_popups" true}})
+  (config/invalidate)
+  (check (= 1 (length (toast/place-toasts model 120 30))) "on: placed")
+  (os/rm (util/path-join home "config.jsonc"))
+  (config/invalidate)
+  # /settings' Notifications page: Popups, Off, switched where it stands.
+  (def item (find |(= "Popups" ($ :label)) (settings-sheet/settings-items model)))
+  (check (and item (= "Off" (get-in item [:badge 0]))) "listed, Off")
+  (settings-sheet/switch-popups item)
+  (check (= "On" (get-in item [:badge 0])) "Enter switches it")
+  (check (= true (config/get-in ["tui" "notification_popups"])) "in the config")
+  (check (= 1 (length (toast/place-toasts model 120 30))) "the toast placed")
+  (settings-sheet/switch-popups item)
+  (check (= false (config/get-in ["tui" "notification_popups"])) "and back")
+  (os/rm (util/path-join home "config.jsonc"))
+  (config/invalidate))
+
+(deftest "!: a command runs here, its output in a view, Enter attaches it"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (check (= "git status" (local-command/draft-local-command "!  git status ")))
+  (check (nil? (local-command/draft-local-command "git")))
+  (check (= "red tab    x" (local-command/sanitize "\e[31mred\e[0m tab\tx\r")))
+  (editor/insert (model :editor) "!")
+  (frame/update model (msg/key :enter))
+  (check (= "Type a command after ! to run it here" ((composer/active-status model) :text)) "a bare ! is said")
+  (editor/reset (model :editor))
+  (editor/insert (model :editor) "!echo hi; echo there; exit 3")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (check (nil? cmd) "nothing goes to the session")
+  (def d (model :dialog))
+  (check (and d (= :local-command (d :kind))) "the view opens")
+  (check (= "" (editor/value (model :editor))) "the composer is spent")
+  (check (wait-until (fn [] ((d :on-tick) model d) (= 3 (get-in d [:rows 0 :value :exit]))) 5) "it ends")
+  (check (deep= @["hi" "there"] (map |($ :label) (d :rows))) (string/format "%j" (map |($ :label) (d :rows))))
+  (check (string/find "exit 3" (d :context)) (d :context))
+  (frame/update model (msg/key :enter))
+  (check (nil? (model :dialog)) "Enter closes the view")
+  (check (= "$ echo hi; echo there; exit 3\nhi\nthere\n[exit 3]" (editor/value (model :editor))) (editor/value (model :editor))))
+
+(deftest "mouse: a click on a run opens it, a second closes it"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (def st (model :state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(+ 1 2)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "3"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (frame/render-state model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (inc (find-index |(string/find "Ran 1 command" $) rows)))
+  (frame/update model (msg/mouse :click 6 y :button :left))
+  (frame/update model (msg/mouse :release 6 y :button :left))
+  (check (model :expanded-tool-call) "the click opened the run")
+  (def opened (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "▾" opened) "the run's disclosure turned")
+  (frame/update model (msg/mouse :click 6 y :button :left))
+  (frame/update model (msg/mouse :release 6 y :button :left))
+  (check (nil? (model :expanded-tool-call)) "the second click closed it"))
+
+(deftest "connection: the verdict over the provider terms"
+  (check (connection/host-matches? "us-aiplatform.googleapis.com" "*-aiplatform.googleapis.com"))
+  (check (connection/host-matches? "eu.api.openai.com" "api.openai.com"))
+  (check (not (connection/host-matches? "evilopenai.com" "api.openai.com")))
+  (check (= :private ((connection/connection-verdict "nodecode" @{:host "api.nodecode.ai" :https true}) :level)))
+  (check (= :not-private ((connection/connection-verdict "anthropic" @{:host "api.anthropic.com" :https true}) :level)))
+  (check (= :unknown ((connection/connection-verdict "x" @{:host "llm.example.org" :https true}) :level)))
+  (check (= :local ((connection/connection-verdict "ollama" (connection/connection-probe "http://127.0.0.1:11434/v1")) :level))))
+
+(deftest "connection: the handshake's TLS facts read as the wire and certificate rows"
+  (def facts (connection/tls-peer-facts {:version "TLSv1.3" :group "X25519MLKEM768"
+                                         :subject "/CN=api.anthropic.com" :issuer "/C=US/O=Google Trust Services/CN=WE1"
+                                         :not-before "20260101000000Z" :not-after "20270101000000Z"
+                                         :fingerprint "0123456789abcdef0123456789abcdef"}))
+  (check (= "Google Trust Services" (facts :issuer)) "the issuer reads as its organization")
+  (def rows (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true} facts) nil nil))
+  (def texts (map 1 rows))
+  (check (find |(string/has-prefix? "TLS 1.3 · PQC, not intercepted" $) texts) "the version and a post-quantum group read on the wire row")
+  (check (find |(= $ "Certificate CN=api.anthropic.com · valid 2026-01-01 to 2027-01-01 · SHA-256 0123456789abcdef…") texts)
+         "the certificate row names the subject, validity and fingerprint")
+  (check (empty? (connection/tls-peer-facts nil)) "a plain transport gives no facts"))
+
+# ---------------------------------------------------------------- end to end
+
+(def driver ``
+import pty, os, sys, select, time, re, json, fcntl, termios, struct
+W, H = 100, 30
+class Screen:
+    def __init__(s):
+        s.rows = [[' ']*W for _ in range(H)]; s.x = s.y = 0
+    def feed(s, t):
+        i = 0
+        while i < len(t):
+            c = t[i]
+            if c == '\x1b':
+                m = re.match(r'\x1b\[([0-9;?<>=]*)([ -/]*)([@-~])', t[i:])
+                if m:
+                    p, fin = m.group(1), m.group(3); i += m.end()
+                    if p[:1] in ('?', '<', '>', '='): continue
+                    nums = [int(x) if x else 0 for x in p.split(';')] if p else []
+                    n = nums[0] if nums and nums[0] else 1
+                    if fin == 'H':
+                        r = nums[0] if nums and nums[0] else 1
+                        col = nums[1] if len(nums) > 1 and nums[1] else 1
+                        s.y, s.x = min(H-1, r-1), min(W-1, col-1)
+                    elif fin == 'A': s.y = max(0, s.y-n)
+                    elif fin == 'B': s.y = min(H-1, s.y+n)
+                    elif fin == 'C': s.x = min(W-1, s.x+n)
+                    elif fin == 'D': s.x = max(0, s.x-n)
+                    elif fin == 'J' and nums[:1] == [2]: s.rows = [[' ']*W for _ in range(H)]
+                    elif fin == 'K':
+                        for xx in range(s.x, W): s.rows[s.y][xx] = ' '
+                    continue
+                m = re.match(r'\x1b\][^\x07\x1b]*(\x07|\x1b\\)', t[i:]) or re.match(r'\x1b[P_^X].*?\x1b\\', t[i:], re.S)
+                if m: i += m.end(); continue
+                i += 2; continue
+            if c == '\r': s.x = 0
+            elif c == '\n': s.y = min(H-1, s.y+1)
+            elif c == '\b': s.x = max(0, s.x-1)
+            elif ord(c) >= 32:
+                s.rows[s.y][s.x] = c
+                s.x = min(W-1, s.x+1)
+            i += 1
+    def text(s): return '\n'.join(''.join(r).rstrip() for r in s.rows)
+scr = Screen()
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', H, W, 0, 0))
+alive = True
+raw = []
+def pump(t):
+    global alive
+    end = time.time() + t
+    while alive and time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try: d = os.read(fd, 65536)
+            except OSError: alive = False; return
+            if not d: alive = False; return
+            raw.append(d)
+            # A kitty terminal's answers: the graphics query OK, its cell, DA1.
+            if b'a=q' in d: os.write(fd, b'\x1b_Gi=1;OK\x1b\\')
+            if b'\x1b[16t' in d: os.write(fd, b'\x1b[6;20;10t')
+            if b'\x1b[c' in d: os.write(fd, b'\x1b[?62;4c')
+            scr.feed(d.decode('utf-8', 'replace'))
+def raw_text(): return b''.join(raw).decode('utf-8', 'replace')
+def at(text):
+    for y, row in enumerate(scr.text().split('\n')):
+        x = row.find(text)
+        if x >= 0: return (x + 1, y + 1)
+    return None
+def wait_for(text, t):
+    end = time.time() + t
+    while time.time() < end:
+        if text in scr.text(): return True
+        if not alive: return False
+        pump(0.1)
+    return text in scr.text()
+def wait_for_raw(text, t):
+    end = time.time() + t
+    while time.time() < end:
+        if text in raw_text(): return True
+        if not alive: return False
+        pump(0.1)
+    return text in raw_text()
+def wait_for_gone(text, t):
+    end = time.time() + t
+    while time.time() < end:
+        if text not in scr.text(): return True
+        if not alive: return False
+        pump(0.1)
+    return text not in scr.text()
+res = {}
+if os.environ.get('DRIVE_MODE') == 'setup':
+    res['walk'] = wait_for('Step 1. Choose provider', 40)
+    res['first'] = scr.text()
+    os.write(fd, b'loop')
+    pump(0.5)
+    os.write(fd, b'\r')
+    res['model'] = wait_for('Step 2. Choose model', 20)
+    res['listed'] = wait_for('m1', 10)
+    # newest first (upstream model-choices): m1 leads, Down picks m0
+    os.write(fd, b'\x1b[B')
+    pump(0.3)
+    os.write(fd, b'\r')
+    res['effort'] = wait_for('Step 3. Choose reasoning effort', 20)
+    os.write(fd, b'\r')
+    res['ready'] = wait_for('Ready', 20)
+    res['named'] = wait_for('loop/m0', 5)
+    os.write(fd, b'\r')
+    pump(1)
+    res['closed'] = 'Ready' not in scr.text()
+else:
+    res['footer'] = wait_for('sessions', 40)
+    res['home'] = 'Tip' in scr.text()
+    res['first'] = scr.text()
+    # Ctrl+G lends the terminal to $VISUAL, which rewrites the draft; the
+    # frame comes back whole with the edited draft in the composer.
+    os.write(fd, b'draftword')
+    wait_for('draftword', 10)
+    before = len(raw_text())
+    os.write(fd, b'\x07')
+    res['edited'] = wait_for('editedword', 20)
+    lent = raw_text()[before:]
+    left = lent.find('\x1b[?1049l')
+    res['editor_alt'] = left >= 0 and lent.find('\x1b[?1049h', left) > left
+    os.write(fd, b'\x03')
+    wait_for_gone('editedword', 10)
+    os.write(fd, b'hi')
+    res['typed'] = wait_for('hi', 10)
+    os.write(fd, b'\r')
+    res['answer'] = wait_for('Hello world', 40)
+    res['completed'] = wait_for('Completed', 10)
+    # A drag across the answer's words marks them; the release copies (OSC 52).
+    hw = at('Hello world')
+    if hw:
+        x, y = hw
+        before = len(raw_text())
+        os.write(fd, ('\x1b[<0;%d;%dM' % (x, y)).encode()); pump(0.2)
+        os.write(fd, ('\x1b[<32;%d;%dM' % (x + 10, y)).encode()); pump(0.2)
+        os.write(fd, ('\x1b[<0;%d;%dm' % (x + 10, y)).encode())
+        pump(1)
+        res['drag_copied'] = '\x1b]52;' in raw_text()[before:]
+        # A click without a drag lets the standing mark go.
+        os.write(fd, ('\x1b[<0;%d;%dM' % (x + 40, y)).encode()); pump(0.2)
+        os.write(fd, ('\x1b[<0;%d;%dm' % (x + 40, y)).encode()); pump(0.5)
+    # Ctrl+Y opens the keyboard selection; v, $ and y mark the line and copy it.
+    os.write(fd, b'\x19')
+    res['select_mode'] = wait_for('V  lines', 10)
+    before = len(raw_text())
+    os.write(fd, b'v'); pump(0.3); os.write(fd, b'$'); pump(0.3); os.write(fd, b'y')
+    pump(1)
+    res['select_copied'] = '\x1b]52;' in raw_text()[before:]
+    res['select_closed'] = wait_for_gone('V  lines', 10)
+    os.write(fd, b'/se')
+    res['dropdown'] = wait_for('/settings', 10) and wait_for('/setup', 5)
+    os.write(fd, b'\x7f\x7f\x7f/cells\r')
+    res['sheet'] = wait_for('Type to search', 20) and wait_for('Shipped with nodecode', 10)
+    os.write(fd, b'\x1b')
+    res['sheet_closed'] = wait_for_gone('Type to search', 10)
+    pump(0.5)
+    # A long answer naming a picture: the prompt stays pinned over its words,
+    # and the picture is drawn in its band (the kitty transmission).
+    os.write(fd, b'pinme\r')
+    res['long_answer'] = wait_for('row 40', 40)
+    pump(1)
+    top = scr.text().split('\n')[3:6]
+    res['pinned'] = any('pinme' in r for r in top) and 'row 1 ' not in scr.text()
+    res['image_band'] = wait_for_raw('\x1b_G', 10) and '\x1b_Ga=p' in raw_text()
+    # A pasted image file's path stages [Image #1]; the prompt carries it.
+    png = os.environ.get('DRIVE_PNG', '')
+    os.write(fd, b'\x1b[200~' + png.encode() + b'\x1b[201~')
+    res['pasted'] = wait_for('[Image #1]', 10)
+    os.write(fd, b'describe\r')
+    res['pasted_sent'] = wait_for('A picture.', 40)
+    pump(1)
+res['screen'] = scr.text()
+os.write(fd, b'\x11')
+pump(3)
+done = False
+for _ in range(50):
+    p, status = os.waitpid(pid, os.WNOHANG)
+    if p: done = True; break
+    time.sleep(0.1)
+if not done: os.kill(pid, 9)
+res['exited'] = done
+print(json.dumps(res))
+``)
+
+(deftest "e2e: a prompt round trip renders through a pseudo-terminal"
+  (cond
+    (not-on-windows "the pseudo-terminal end to end"
+                    "python3's pty module drives a POSIX pseudo-terminal; Windows' console is ConPTY, which it cannot drive")
+    nil
+    (not (util/which "python3"))
+    (check false "python3 drives the pseudo-terminal")
+    (let [tui-home (util/path-join home "pty")
+          _ (util/mkdirp tui-home)
+          png (util/path-join tui-home "shot.png")
+          _ (spit png (fit/pixels-png (let [px (fit/pixels 64 48 3)] (for i 0 (* 64 48 3) (put (px :data) i (% (* i 7) 256))) px)))
+          mk (mock/start @[{:text "Hello **world**"}
+                           {:text (string (string/join (seq [i :range [1 41]] (string "row " i " of the long answer")) "\n\n")
+                                          "\n\n![shot](" png ")")}
+                           {:text "A picture."}])
+          script (util/path-join home "drive.py")]
+      (mock-config tui-home (mk :url))
+      (spit script driver)
+      # The editor Ctrl+G runs: it notes the terminal's settings (raw mode
+      # left: canonical input and echo back) and rewrites the draft.
+      (def visual (util/path-join tui-home "visual.sh"))
+      (def stty-seen (util/path-join tui-home "visual-stty"))
+      (spit visual (string "#!/bin/sh\nstty -a > " stty-seen " 2>&1\n"
+                           "sed 's/draftword/editedword/' \"$1\" > \"$1.x\" && cat \"$1.x\" > \"$1\" && rm \"$1.x\"\n"))
+      (os/chmod visual 8r755)
+      (def r (util/run ["python3" script ;(bin)]
+                       :env (merge (os/environ) {"NODECODE_HOME" tui-home "NODECODE_MODELS_CATALOG_URL" ""
+                                                 "TERM" "xterm-256color" "NODECODE_LINE_SHELL" "0" "VISUAL" visual
+                                                 "DRIVE_PNG" png "XDG_CACHE_HOME" (util/path-join tui-home "cache")})))
+      (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
+      (unless res (eprint (r :out) (r :err)))
+      (check (and res (res "footer")) "the full-screen frame paints its footer")
+      (check (and res (res "home")) "the landing screen shows before the first prompt")
+      (check (and res (res "edited")) "ctrl+g's editor rewrites the draft in the composer")
+      (check (and res (res "editor_alt")) "the alternate screen is left for the editor and taken back")
+      (let [seen (try (string (slurp stty-seen)) ([_] ""))]
+        (check (and (peg/find '(* (set " \n") "icanon") seen) (peg/find '(* (set " \n") "echo") seen))
+               "the editor gets a cooked terminal: raw mode left"))
+      (check (and res (res "answer")) "the mock's answer renders, its markdown painted")
+      (check (and res (res "completed")) "the turn completes in the composer status")
+      (check (and res (res "exited")) "ctrl+q leaves")
+      (check (and res (res "dropdown")) "/se drops the matching commands under the composer")
+      (check (and res (res "sheet")) "/cells opens its sheet")
+      (check (and res (res "sheet_closed")) "Esc closes the sheet")
+      (check (and res (res "drag_copied")) "a drag across the answer marks it and the release copies")
+      (check (and res (res "select_mode")) "ctrl+y opens the keyboard selection")
+      (check (and res (res "select_copied")) "v $ y marks the line and copies it")
+      (check (and res (res "select_closed")) "the copy leaves the selection")
+      (check (and res (res "long_answer")) "a long answer streams in")
+      (check (and res (res "pinned")) "its prompt stays pinned over the words under it")
+      (check (and res (res "image_band")) "the picture it names is drawn in its band (kitty)")
+      (check (and res (res "pasted")) "a pasted image file's path stages [Image #1]")
+      (check (and res (res "pasted_sent")) "the prompt carrying it runs")
+      (check (some (fn [req] (string/find "\"image\"" (string (req :body)))) (mk :requests))
+             "the pasted picture reaches the provider as image content")
+      (when (and res (not (and (res "answer") (res "footer") (res "sheet") (res "pinned") (res "pasted")))) (eprint (res "first") "\n----\n" (res "screen")))
+      (try (os/execute [;(bin) "gateway" "stop"] :pe (merge (os/environ) {"NODECODE_HOME" tui-home})) ([_] nil))
+      ((mk :close)))))
+
+(deftest "e2e: nodecode setup walks a scratch home through a pseudo-terminal"
+  (cond
+    (not-on-windows "the pseudo-terminal end to end"
+                    "python3's pty module drives a POSIX pseudo-terminal; Windows' console is ConPTY, which it cannot drive")
+    nil
+    (not (util/which "python3"))
+    (check false "python3 drives the pseudo-terminal")
+    (let [setup-home (util/path-join home "pty-setup")
+          account (util/path-join setup-home "account")
+          mk (mock/start @[])
+          script (util/path-join home "drive.py")]
+      (util/mkdirp account)
+      (write-config setup-home {"providers" {"loop" {"sdk" "anthropic" "base_url" (mk :url) "models" ["m0" "m1"]}}})
+      (spit script driver)
+      (def r (util/run ["python3" script ;(bin) "setup"]
+                       :env (merge (os/environ) {"NODECODE_HOME" setup-home "HOME" account "NODECODE_MODELS_CATALOG_URL" ""
+                                                 "TERM" "xterm-256color" "NODECODE_LINE_SHELL" "0" "DRIVE_MODE" "setup"})))
+      (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
+      (unless res (eprint (r :out) (r :err)))
+      (check (and res (res "walk")) "the walk opens on step one")
+      (check (and res (res "model")) "a provider on this machine goes on to the model")
+      (check (and res (res "listed")) "its models are listed")
+      (check (and res (res "effort")) "then the effort")
+      (check (and res (res "ready")) "the last page")
+      (check (and res (res "named")) "it names the model picked")
+      (check (and res (res "closed")) "Start closes the walk")
+      (check (and res (res "exited")) "ctrl+q leaves")
+      (when (and res (not (res "ready"))) (eprint (res "first") "\n----\n" (res "screen")))
+      (def cfg (json/decode (json/strip-jsonc (slurp (util/path-join setup-home "config.jsonc")))))
+      (check (deep= {"provider" "loop" "model" "m0"}
+                    (let [dm (get-in cfg ["general" "default_model"])] (and dm {"provider" (dm "provider") "model" (dm "model")})))
+             "the default model is saved")
+      (def r2 (util/run [;(bin) "setup"] :env (merge (os/environ) {"NODECODE_HOME" setup-home})))
+      (check (= 2 (r2 :code)) "with no terminal, exit 2")
+      (check (string/find "nodecode setup needs a terminal (no controlling tty); run it in one." (r2 :err)) "and say why")
+      (try (os/execute [;(bin) "gateway" "stop"] :pe (merge (os/environ) {"NODECODE_HOME" setup-home})) ([_] nil))
+      ((mk :close)))))
+
+
+(def resume-driver ``
+import pty, os, sys, select, time, re, json, fcntl, termios, struct
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+want = sys.argv[1]
+out = b''
+seen = False
+end = time.time() + 30
+while time.time() < end:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try: d = os.read(fd, 65536)
+        except OSError: break
+        if not d: break
+        out += d
+        if b'a=q' in d: os.write(fd, b'\x1b_Gi=1;OK\x1b\\')
+        if b'\x1b[16t' in d: os.write(fd, b'\x1b[6;20;10t')
+        if b'\x1b[c' in d: os.write(fd, b'\x1b[?62;4c')
+        text = re.sub(r'\x1b\[[0-9;?<>=]*[ -/]*[@-~]', '', out.decode('utf-8', 'replace'))
+        if want in text: seen = True; break
+time.sleep(0.3)
+os.write(fd, b'\x11')
+t = time.time() + 5
+while time.time() < t:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try:
+            if not os.read(fd, 65536): break
+        except OSError: break
+print(json.dumps({"seen": seen}))
+``)
+
+(deftest "e2e: a bare resume, or a session that is not there, opens the session picker"
+  (cond
+    (not-on-windows "the pseudo-terminal end to end"
+                    "python3's pty module drives a POSIX pseudo-terminal; Windows' console is ConPTY, which it cannot drive")
+    nil
+    (not (util/which "python3"))
+    (check false "python3 drives the pseudo-terminal")
+    (let [rhome (util/path-join home "pty-resume")
+          mk (mock/start @[{:text "the piped answer"}])
+          script (util/path-join home "resume.py")]
+      (util/mkdirp rhome)
+      (mock-config rhome (mk :url))
+      (spit script resume-driver)
+      (def env (merge (os/environ) {"NODECODE_HOME" rhome "NODECODE_MODELS_CATALOG_URL" "" "TERM" "xterm-256color"
+                                    "NODECODE_LINE_SHELL" "0" "XDG_CACHE_HOME" (util/path-join rhome "cache")}))
+      (defn drive [want & words]
+        (def r (util/run ["python3" script want ;(bin) ;words] :env env))
+        (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
+        (and res (res "seen")))
+      (check (drive "No session s-nope in this home" "resume" "s-nope") "a session that is not there: the picker says so")
+      (check (drive "Type to search sessions" "resume") "bare: the picker opens")
+      # The line shell on a terminal, stdin a pipe: the piped text leads the
+      # first prompt, and the shell reads its lines from the terminal.
+      (def r (util/run ["python3" script "the piped answer" "sh" "-c"
+                        (string "echo piped words | " (string/join (bin) " ") " -- after")]
+                       :env (merge env {"NODECODE_LINE_SHELL" "1"})))
+      (check (string/find "\"seen\": true" (r :out)) (r :out))
+      (def asked (string/join (map |(string ($ :body)) (mk :requests))))
+      (check (string/find "piped words\\n\\nafter" asked) asked)
+      (try (os/execute [;(bin) "gateway" "stop"] :pe env) ([_] nil))
+      ((mk :close)))))
+
+(deftest "side tables keyed by a row survive a collection while an equal row is shown"
+  # upstream hangs them on the row object (eq, weak); a Janet table compares
+  # strings by value and keeps the first key object it was given, so an
+  # equal row laid out again later lost its entry once that first one was
+  # collected.  Rows are interned: equal rows are one string.
+  (def call @{:tool-call-id "c-side" :tool-name "sh"})
+  (defn laid [] (lay/lline-rows (lay/lline :text "running the long build" :role :prose :ember call
+                                           :aside (lay/seg :text "9:41 AM" :tone :muted)) 60))
+  (var first-rows (laid))
+  (def [painted plains] (laid))
+  (set first-rows nil)
+  (repeat 4 (gccollect))
+  (check (= call (lay/ember-line (first painted))) "the ember still finds the shown row")
+  (check (lay/plain-row-asides (first plains)) "so does the aside a copy leaves behind")
+  (def before (length (pairs lay/plain-row-asides)))
+  (each i (range 50) (lay/lline-rows (lay/lline :text (string "gone " i) :role :prose
+                                                :aside (lay/seg :text "9:41 AM" :tone :muted)) 60))
+  (repeat 4 (gccollect))
+  (check (<= (length (pairs lay/plain-row-asides)) (+ before 2)) "rows no line shows any more let their entries go")
+  # a block's composed rows key fade-line (note-row-fades): the same holds
+  (defn block-row [] (((lay/row-display-block @{:kind :text :role "assistant" :text "a fading answer"
+                                                :retention :live-only} :width 60) :lines) 0))
+  (def fade @{:fade "sentinel"})
+  (var old-row (block-row))
+  (put lay/fade-line old-row [fade :item])
+  (def shown (block-row))
+  (set old-row nil)
+  (repeat 4 (gccollect))
+  (check (= fade (get-in lay/fade-line [shown 0])) "a fade marked on an equal block row is found on the shown one"))
+
+(deftest "view: the window title carries the session's state"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :session-title "fix the parser")
+  (check (= "fix the parser · nodecode" (view/shell-window-title model)) "idle: the session, then nodecode")
+  (put model :session-title nil)
+  (check (= "nodecode" (view/shell-window-title model)) "no session title: just nodecode")
+  (put model :session-title "fix the parser")
+  (put model :turn-in-flight "t-1")
+  (put model :turn-started-at (os/clock :monotonic))
+  (paint/note-turn-activity model "thinking" :thinking)
+  (def glyph (paint/live-mark model))
+  (check (and glyph (index-of glyph (theme/status-marks :thinking))) "the live bar's mark is the running verb's frame")
+  (check (= (string glyph " fix the parser · nodecode") (view/shell-window-title model)) "working: the live bar's mark in front")
+  (put model :questions @[@{"question_id" "q1"}])
+  (check (= "! fix the parser · nodecode" (view/shell-window-title model)) "an open question outranks the turn: `!' in front")
+  (put model :turn-in-flight nil)
+  (check (= "! fix the parser · nodecode" (view/shell-window-title model)) "and waits on the user while idle too")
+  (put model :questions @[])
+  (check (= "fix the parser · nodecode" (view/shell-window-title model)) "answered and done: idle again")
+  (check (= "fix the parser]0;x · nodecode" (view/compose-window-title "fix the parser\e]0;x\x07" :idle))
+         "C0 controls are dropped, so a title carries no escape of its own")
+  (check (= "abcd · nodecode" (view/compose-window-title "ab\x7fc\xc2\x9bd" :idle)) "DEL and C1 are dropped too")
+  (check (= "! nodecode" (view/compose-window-title "\e\a" :waiting)) "a title of controls alone is blank"))
+
+(finish)

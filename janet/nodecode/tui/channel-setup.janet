@@ -1,0 +1,145 @@
+# channel-setup.janet -- /gateway setup in the full-screen TUI: a chat
+# channel set up step by step on one panel, each finished step one line
+# over the open one.
+#
+# SPDX-License-Identifier: MIT
+#
+# Port of the sheet half of src/tui/channel-setup.lisp over the state
+# machine nodecode/channel-setup.janet keeps (its steps, calls and words):
+# the channel to set up a list, the token a secret field never shown, the
+# check's lines with Go on / Paste another token, the wait's clock asking
+# again every few seconds, a field's choices a checklist (the all row
+# first), a typed field a text field, the end a Close row.  Every step's
+# call runs off the loop through the gateway's control surface.
+#
+# Narrowed, said here: the panel is the docked dialog, not upstream's
+# centred sheet with its per-step illustrations.
+
+(import ../json)
+(import ../channel-setup :as cs)
+(import ./gateway :as gw)
+(import ./dialog)
+(import ./composer)
+(import ./transcript/layout :as lay)
+
+(def seg lay/seg)
+(def row dialog/picker-row)
+
+(defn setup-call
+  "A channel-setup CALL over the gateway lane of MODEL: blocks its fiber,
+  so only ever run off the loop."
+  [model]
+  (def lane (model :client))
+  (fn [method path body]
+    (def r (if lane (gw/await-command lane {"type" "admin" "op" "api" "args" [method path body]} 60)
+             @{"status" "rejected" "message" "not connected"}))
+    (if (= "accepted" (r "status"))
+      (json/decode (get-in r ["response" "value"] "null"))
+      (error (string (r "message"))))))
+
+(var make-call
+  "(fn [model] -> call): the CALL a walk runs its steps through; the
+  gateway lane's (setup-call) unless a test gives its own."
+  setup-call)
+
+(defn summary-rows
+  "The finished steps, a line each, then what the open step says."
+  [setup]
+  @[;(seq [[text ok] :in (setup :done)] [(seg :text (if ok "✓ " "- ") :tone (if ok :success :muted)) (seg :text text :tone :foreground)])
+    ;(if-let [[text tone] (setup :said)] [[(seg :text text :tone (or tone :danger))]] [])])
+
+(var refresh nil)
+
+(defn- act
+  "Run F (fn [setup]) on SETUP off the loop, then show where it stands."
+  [model setup f]
+  (put setup :busy true)
+  (refresh model setup)
+  (dialog/off-loop model (fn [] (f setup))
+                   (fn [model r]
+                     (put setup :busy nil)
+                     (when-let [e (dialog/off-loop-failure r)] (put setup :said [e :danger]))
+                     (if (= r :closed) (dialog/set-dialog model nil) (refresh model setup)))))
+
+(defn step-dialog
+  "The open step of SETUP as a dialog."
+  [model setup]
+  (def title (string "Set up " (cs/channel-label setup)))
+  (def summary (summary-rows setup))
+  (def common [:kind :channel-setup :summary-rows summary :header-rows (+ 3 (max 1 (length summary)))])
+  (defn reply [text] (fn [model _] (act model setup |(cs/reply $ text)) nil))
+  (cond
+    (setup :busy)
+    (dialog/picker-dialog :title title :rows @[] :empty-label "…" :hint "esc close" ;common)
+    (= :channel (setup :step))
+    (dialog/picker-dialog :title title :context "Which channel?" :hint "enter choose  esc close  ↑↓ navigate"
+                          :rows (seq [[i [id r]] :pairs (setup :cells)]
+                                  (row :label (cs/display-label id) :value (string (inc i)) :badge (if (r "on") ["on" :success] ["not installed" :muted])))
+                          :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) ;common)
+    (index-of (setup :step) [:token :input])
+    (let [[noun _ _ set] (or (cs/secret setup) ["token"])
+          field (setup :field)
+          secret (= :token (setup :step))
+          d (dialog/picker-dialog :title title :input ""
+                                  :input-label (if secret (cs/display-label noun) (string/replace-all "_" " " (field "name")))
+                                  :input-secret secret
+                                  :input-context (if secret
+                                                   (if set "set: Enter keeps it, or paste a new one" "kept in a 0600 file, never shown")
+                                                   (or (field "doc") ""))
+                                  :hint "enter save  esc close  ctrl+u clear" ;common)]
+      (put d :on-input (fn [model text]
+                         (if (nil? text) (dialog/set-dialog model nil)
+                           (act model setup |(cs/reply $ text)))))
+      d)
+    (= :check (setup :step))
+    (dialog/picker-dialog :title title :context "What the token sees"
+                          :summary-rows @[;summary ;(seq [l :in (setup :check)] [(seg :text (string "  " l) :tone :muted)])]
+                          :header-rows (+ 3 (length summary) (length (setup :check)))
+                          :rows @[(row :label "Go on" :value "") (row :label "Paste another token" :value "e")]
+                          :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) :kind :channel-setup)
+    (= :wait (setup :step))
+    (let [since (os/clock :monotonic)
+          d (dialog/picker-dialog :title title :context "Waiting" :rows @[]
+                                  :empty-label (string/replace-all "\n" " " (or (setup :wait) ""))
+                                  :hint (string "asking again every " cs/poll-seconds " s  esc close") ;common)]
+      (put d :on-tick (fn [model d]
+                        (when (and (not (setup :busy)) (>= (- (os/clock :monotonic) since) cs/poll-seconds))
+                          (act model setup |(cs/offer $ true))
+                          true)))
+      d)
+    (= :pick (setup :step))
+    (let [field (setup :field)
+          choices (setup :choices)
+          d (dialog/picker-dialog :title title :context (string/replace-all "_" " " (field "name")) :subtitle (or (field "doc") "")
+                                  :hint "space tick  enter save  esc close  ↑↓ navigate" ;common)]
+      (defn rows []
+        (put d :rows @[(row :label (string (if (and (not (empty? choices)) (all |(index-of ($ 0) (setup :picked)) choices)) "[x] " "[ ] ")
+                                           "all " (length choices)) :value 0)
+                       ;(seq [[i [id lbl]] :pairs choices]
+                          (row :label (string (if (index-of id (setup :picked)) "[x] " "[ ] ") (cs/choice-name lbl)) :value (inc i) :detail id))
+                       (row :label "Keep it as it is" :value :keep)])
+        (dialog/forget-visible-memo d))
+      (rows)
+      (put d :on-space (fn [model d]
+                         (when-let [r (dialog/picker-highlighted-row d)]
+                           (put setup :picked (cs/toggle-pick choices (setup :picked) (r :value)))
+                           (rows))
+                         true))
+      (put d :on-select (fn [model v] (act model setup |(cs/reply $ (if (= v :keep) "-" ""))) nil))
+      d)
+    (= :start (setup :step))
+    (dialog/picker-dialog :title title :rows @[] :empty-label "Starting the channels…" ;common)
+    (dialog/picker-dialog :title title :context "Done" :hint "enter close"
+                          :rows @[(row :label "Close" :value :close
+                                       :detail (if (setup :channel) (string "change it any time: /gateway setup " (setup :channel)) ""))]
+                          :on-select (fn [model _] nil) ;common)))
+
+(set refresh
+     (fn [model setup] (dialog/set-dialog model (step-dialog model setup))))
+
+(defn open-channel-setup
+  "/gateway setup [CHANNEL]: the walk over the organism's control surface."
+  [model &opt channel]
+  (def setup (cs/new-setup (make-call model) channel))
+  (act model setup cs/start)
+  nil)

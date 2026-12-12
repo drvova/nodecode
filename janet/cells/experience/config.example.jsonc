@@ -1,0 +1,20 @@
+// The `experience' section of ~/.nodecode/config.jsonc -- documentation,
+// not config. Every key is optional; the cell runs on these defaults with no
+// section at all, and "enabled": false vetoes it.
+{
+  "experience": {
+    // reflect after: "tools" (turns that ran a tool call, or ended failed
+    // or cancelled), "every" (every operator turn), "off" (only by hand)
+    "reflect": "tools",
+    // record the reflection's recap back into the session as its own note
+    "recap": true,
+    "recap_lines": 1
+    // "sources": ["gateway", "in_process"],   // invocation source kinds reflected on
+    // "provider": "mock", "model": "small"     // a reflection model of its own
+    // "verification_repair_attempts": 1        // repairs a reflection may make per failed check
+    // What a reflection may spend, any of the three; past it a call is refused and the
+    // reflection answers its recap with what it has. With none set, the cap every other
+    // turn runs under (none unless a layer sets one):
+    // "budget_seconds": 300, "budget_calls": 12, "budget_tokens": 60000
+  }
+}

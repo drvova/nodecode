@@ -1,0 +1,137 @@
+(use /test/harness)
+(import /nodecode/json)
+(import /nodecode/util)
+(import /nodecode/store)
+(import /nodecode/semver)
+(import /nodecode/http)
+(import /nodecode/sys)
+
+(def home (scratch-home "core"))
+
+(deftest "json round trip and errors"
+  (def doc `{"a":[1,2.5,-3e2,null,true,false],"b":{"c":"hé\n😀"},"e":""}`)
+  (def x (json/decode doc))
+  (check (= 2.5 (get-in x ["a" 1])))
+  (check (= :null (get-in x ["a" 3])) "null in an array keeps its place")
+  (check (= "h\xC3\xA9\n\xF0\x9F\x98\x80" (get-in x ["b" "c"])) "unicode escapes and surrogate pairs")
+  (check (deep= x (json/decode (json/encode x))) "encode then decode is identity")
+  (check (= `{"a":1,"b":[1,2]}` (json/encode (json/decode-jsonc "{\n// c\n\"b\":[1,2,], /* x */ \"a\":1,}"))) "JSONC comments and trailing commas")
+  (check (string/find "byte 0" (try (json/decode "say pong") ([e] e))) "error names the byte"))
+
+(deftest "base64 and digests"
+  (check (= "aGVsbG8gd29ybGQ=" (util/base64-encode "hello world")))
+  (check (= "hello world" (string (util/base64-decode "aGVsbG8gd29ybGQ="))))
+  (check (= "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" (util/sha256-hex "abc"))))
+
+(deftest "semver ranges"
+  (check (semver/satisfies? "1.2.3" ">=1.0.0"))
+  (check (not (semver/satisfies? "0.9.0" ">=1.0")))
+  (check (semver/satisfies? "1.4.0" "^1.2"))
+  (check (not (semver/satisfies? "2.0.0" "^1.2")))
+  (check (semver/satisfies? "1.2.9" "~1.2.0"))
+  (check (semver/satisfies? "0.9.0-janet" ">=0.9.0 <1.0")))
+
+(deftest "store: append, index, torn tail, ownership"
+  (def p (util/path-join home "h.jsonl"))
+  (def lock (store/try-own p))
+  (check lock "first owner takes the lock")
+  (def s (store/open p))
+  (store/append s "s-1" "session.created" @{"cwd" "/x"})
+  (store/append s "s-1" "turn.started" @{} :turn-id "t-1")
+  (store/append s "s-2" "session.created" @{"cwd" "/y"})
+  (store/close s)
+  (spit p (string (slurp p) `{"seq":4,"broke`))
+  (def s2 (store/open p))
+  (check (= 3 (store/cursor s2)) "a torn final line is cut")
+  (store/append s2 "s-1" "turn.completed" @{} :turn-id "t-1")
+  (check (= [2 4] (tuple ;(map |($ "seq") (store/session-events s2 "s-1" 1)))) "session events past a cursor")
+  (check (= "/x" ((store/session s2 "s-1") "cwd")))
+  (def r (util/run ["janet" "-e" (string `(import /nodecode/store) (print (store/owned-elsewhere? "` p `"))`)]))
+  (check (string/find "true" (r :out)) "another process sees the lock held"))
+
+(deftest "url parsing and no_proxy"
+  (def u (http/parse-url "https://api.example.com:8443/v1/x?y=1"))
+  (check (and (= 8443 (u :port)) (= "/v1/x?y=1" (u :path)) (u :tls)))
+  (os/setenv "HTTPS_PROXY" "http://127.0.0.1:9")
+  (os/setenv "NO_PROXY" "localhost,10.0.0.0/8,.internal")
+  (check (nil? (http/proxy-for "10.2.3.4" true)) "CIDR match")
+  (check (nil? (http/proxy-for "a.internal" true)) "suffix match")
+  (check (http/proxy-for "api.example.com" true) "others go through the proxy"))
+
+
+# --- the platform layer (sys.janet's win-native-proc part): shared helpers
+# and their POSIX paths; test-windows.janet holds the Win32 ones.
+
+(deftest "copy-tree copies a folder as cp -a does, in this process"
+  (def from (util/path-join home "tree-from"))
+  (util/mkdirp (util/path-join from "sub" "deeper"))
+  (spit (util/path-join from "a.txt") "alpha")
+  (def big (string/repeat "\x00\x01\xFE\xFF" 40000))
+  (spit (util/path-join from "sub" "deeper" "big.bin") big)
+  (spit (util/path-join from ".hidden") "dot entries too")
+  (unless util/windows?
+    (os/chmod (util/path-join from "a.txt") 8r751)
+    (os/touch (util/path-join from "a.txt") 1000000000 1000000000)
+    (os/symlink "a.txt" (util/path-join from "rel-link"))
+    (os/symlink "/nonexistent/target" (util/path-join from "dangling")))
+  (def to (util/path-join home "tree-to" "copy"))
+  (check (= to (util/copy-tree from to)) "answers TO, its parent made")
+  (check (= "alpha" (util/slurp-or (util/path-join to "a.txt"))))
+  (check (= big (util/slurp-or (util/path-join to "sub" "deeper" "big.bin"))) "past one 64 KiB piece, byte for byte")
+  (check (= "dot entries too" (util/slurp-or (util/path-join to ".hidden"))))
+  (check-mode (util/path-join to "a.txt") 8r751 "a file's mode is kept")
+  (unless util/windows?
+    (check (= 1000000000 (os/stat (util/path-join to "a.txt") :modified)) "and its modification time")
+    (check (= :link (os/lstat (util/path-join to "rel-link") :mode)) "a link stays a link")
+    (check (= "a.txt" (os/readlink (util/path-join to "rel-link"))) "naming what it named")
+    (check (= "/nonexistent/target" (os/readlink (util/path-join to "dangling"))) "even a dangling one"))
+  (def one (util/path-join home "tree-file-copy"))
+  (util/copy-tree (util/path-join from "a.txt") one)
+  (check (= "alpha" (util/slurp-or one)) "a file alone is copied too")
+  (check (try (do (util/copy-tree (util/path-join home "no-such") (util/path-join home "x")) false) ([_] true))
+         "nothing there, a refusal"))
+
+(deftest "file times to the nanosecond; processes by kill(2)"
+  (def f (util/path-join home "stamp.txt"))
+  (spit f "x")
+  (def t (sys/modified f))
+  (check (number? t) "a time")
+  (check (< (math/abs (- t (os/time))) 120) "now")
+  (check (nil? (sys/modified (util/path-join home "absent"))) "nothing there, nil")
+  (def later (util/path-join home "stamp-later.txt"))
+  (ev/sleep 0.05)
+  (spit later "y")
+  (check (> (sys/modified later) t) "a file written 50 ms later is later, within one second or not")
+  (check (util/pid-live? (os/getpid)) "this process lives")
+  (check (not (util/pid-live? 0)) "no pid 0")
+  (def gone (os/spawn [(dyn :executable) "-e" "nil"] :p))
+  (os/proc-wait gone)
+  (check (not (util/pid-live? (gone :pid))) "a reaped child does not")
+  (unless util/windows?
+    # A shell's grandchild outlives a kill of the shell alone: kill-tree
+    # finds it and sends SIGKILL itself.
+    (def proc (os/spawn ["sh" "-c" "sleep 60 & echo $!; wait"] :p {:out :pipe}))
+    (def line @"")
+    (ev/with-deadline 10 (while (not (string/find "\n" line)) (ev/read (proc :out) 64 line)))
+    (def grandchild (scan-number (util/trim line)))
+    (check (and grandchild (util/pid-live? grandchild)) "the grandchild runs")
+    (util/kill-tree proc)
+    (try (os/proc-wait proc) ([_] nil))
+    (check (wait-until |(not (util/pid-live? grandchild)) 10) "kill-tree ends it too")
+    (check (not (sys/pid-signal 0 0)) "pid 0 is never signalled")))
+
+(deftest "the desktop opener: open on a Mac, xdg-open where a display is"
+  (check (deep= ["open" "https://x"] (sys/open-argv "https://x" :macos)) "macOS: open(1)")
+  (check (nil? (sys/open-argv "https://x" :windows)) "Windows: no program (ShellExecuteExW)")
+  (def saved (seq [k :in ["DISPLAY" "WAYLAND_DISPLAY"]] [k (os/getenv k)]))
+  (defer (each [k v] saved (os/setenv k v))
+    (os/setenv "DISPLAY" nil)
+    (os/setenv "WAYLAND_DISPLAY" "")
+    (check (nil? (sys/open-argv "https://x" :linux)) "no display: nothing can show it")
+    (unless util/windows?
+      (check (nil? (sys/open-target "https://x")) "and open-target says so"))
+    (os/setenv "DISPLAY" ":0")
+    (check (deep= ["xdg-open" "https://x"] (sys/open-argv "https://x" :linux)) "a display: xdg-open"))
+  (check (nil? (sys/open-target nil)) "no target, nothing opened"))
+
+(finish)
