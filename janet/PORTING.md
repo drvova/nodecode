@@ -283,6 +283,56 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   (the call was answered at the handoff, and the wake tells the model it
   ended). No `shell_exit`: an eval's `(sh ...)` status is in its output,
   not tracked apart.
+- **Config writes.** Every writer of `config.jsonc` goes through one
+  surgical JSONC editor, `json/set-jsonc-path` (upstream's
+  `set-jsonc-path`), behind `config/set-in!`: a set or removal at a key
+  path rewrites only that member's span, so comments, order, spacing and
+  the members around it keep every byte. A value printed back as
+  `[set]` (a redacted secret) is refused rather than written; nil or
+  `:remove` removes. `config-set` (the eval verb) is upstream's: a string
+  path with a dot is refused unless such a member exists (a dot does not
+  nest a key), and the write answers a one-line diff (`general.theme:
+  replaced`). A top-level key spelled with dots, or a shared config that
+  does not read, raises the cells start notice. Not ported: `/doctor`
+  listing the dotted keys (it lives in `api.janet`, another package's).
+  Upstream has no "addons" warning in code (only a note in its docs), so
+  there is none here.
+- **Fork.** `(fork "task" ... :seconds N :from X :check C :keep NAME)` is
+  upstream's (`fork.janet`). Forks are sessions of their own, titled as
+  made, waited on together; a fork past its seconds is cancelled and
+  answers where it stands. `:from -N` or a turn id takes the forks back
+  to an earlier turn; `:from G` or `[old new]` with `:check` bisects the
+  sealed generations, each asked in a fresh process (`trial`) under a
+  throwaway home laid from the generation's cell heads; `:keep NAME`
+  races the forks' versions (and a found generation's) of a function on
+  the image's live calls, the fastest going live, held. A fork may define
+  only names of its own and keeps nothing. `session_fork_progress` frames
+  are published live; `fork/progress-snapshots` is not yet read by the
+  gateway for a shell that attaches mid-call (gateway.janet is another
+  package's). Differences: a person's steer joins the fork's running turn
+  (this port's steering), so `:steered` lists the steers, not cut turns;
+  the generations' binaries are not rebuilt (every generation runs on
+  today's binary, as upstream's `:program` verdict says).
+- **Eval verbs.** `patch`, `turn`, `models`, `select-model`,
+  `select-effort` and `soul-md` are upstream's. `(turn)` carries the
+  spend this port's turns track (seconds, rounds, calls, input, output
+  and reasoning tokens, the budget); upstream's cached-input and context
+  counts are not tracked per turn here. `(models)` reads the configured
+  lanes' listings; it does not refresh a listing (the catalog is
+  another package's). A multi-line string prints raw under `[text: N
+  lines, M characters]`. A form whose value is a read of memory is
+  watched: shown again, as `[watched FORM: old -> new]`, when an eval
+  that acted changes it. Upstream tells a memory read by the reads a
+  thread made of the box (Linux I/O counters); Janet has no per-fiber
+  count, so a watched form must call only known pure readers
+  (`exec/watch-read-operators`).
+- **Made cells.** `new-cell`, `enter-cell`, `leave-cell`, `current-cell`,
+  `move-to-cell`, `fold-cell` and `cell-drift` are upstream's
+  (`made-cells.janet`). A made cell is `<identity>-NAME/` with a
+  `cell.jdn` marked `:made` and `:entry` its code files in load order; an
+  eval in its session is a try, never kept, and `write-file` or `edit`
+  to its files reloads the cell and commits the folder. Janet has no
+  packages: a made cell's code runs in its own cell environment.
 - **Heap images and warm start.** Ported as snapshots and warm images;
   see "Snapshots and warm images" below for how they differ.
 
@@ -1090,7 +1140,8 @@ How it differs:
     upstream's generated pages.
   - `/cells` has a Hub tab (Tab, or Left and Right): the hub's entries
     under the index that lists each, Space asking in place before a second
-    Space installs one at the commit read; there is no new-cell scaffold;
+    Space installs one at the commit read; there is no new-cell scaffold
+    row (the `new-cell` eval verb makes a cell; see "Made cells");
     `/generations` shows what a generation recorded (version, reason, the
     cell folders' heads).
   - The setup walk offers a found agent home whole (preview, then Import),
