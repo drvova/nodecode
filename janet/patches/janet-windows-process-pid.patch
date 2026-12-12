@@ -1,0 +1,17 @@
+diff --git a/src/core/os.c b/src/core/os.c
+index b2e775c..752df78 100644
+--- a/src/core/os.c
++++ b/src/core/os.c
+@@ -1075,6 +1075,12 @@ static int janet_proc_get(void *p, Janet key, Janet *out) {
+         *out = janet_wrap_number(proc->pid);
+         return 1;
+     }
++#else
++    /* The process id on Windows too: what job objects and pid checks need. */
++    if (janet_keyeq(key, "pid")) {
++        *out = janet_wrap_number(GetProcessId(proc->pHandle));
++        return 1;
++    }
+ #endif
+     if ((-1 != proc->return_code) && janet_keyeq(key, "return-code")) {
+         *out = janet_wrap_integer(proc->return_code);

@@ -29,6 +29,19 @@
 #endif
 #include <janet.h>
 #include <string.h>
+/* Windows headers first: wincrypt.h defines X509_NAME and its kin, which
+ * OpenSSL's headers then take back. */
+#ifdef _WIN32
+#include <windows.h>
+#include <wincrypt.h>
+#include <winioctl.h>
+#include <io.h>
+#include <fcntl.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#endif
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <openssl/evp.h>
@@ -39,15 +52,6 @@
 #include <openssl/ec.h>
 #include <openssl/core_names.h>
 #include <openssl/param_build.h>
-#ifdef _WIN32
-#include <windows.h>
-#include <io.h>
-#include <fcntl.h>
-#else
-#include <fcntl.h>
-#include <unistd.h>
-#include <errno.h>
-#endif
 
 /* ---------------------------------------------------------------- errors */
 
@@ -78,6 +82,35 @@ static const JanetAbstractType ctx_type = {
     "tls/context", ctx_gc, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
 };
 
+#ifdef _WIN32
+/* OpenSSL's default location on Windows is a folder nobody fills: the
+ * machine's roots live in its certificate store.  A context that verifies
+ * takes the ROOT and CA system stores' certificates, as upstream's
+ * add-windows-system-certificates (src/lib/dial.lisp) and Python's
+ * ssl.load_default_certs do. */
+static void add_windows_system_certificates(SSL_CTX *ctx) {
+    static const wchar_t *const names[] = {L"ROOT", L"CA"};
+    X509_STORE *store = SSL_CTX_get_cert_store(ctx);
+    for (int i = 0; i < 2; i++) {
+        HCERTSTORE system = CertOpenSystemStoreW(0, names[i]);
+        if (!system) continue;
+        PCCERT_CONTEXT c = NULL;
+        while ((c = CertEnumCertificatesInStore(system, c)) != NULL) {
+            if (!(c->dwCertEncodingType & X509_ASN_ENCODING)) continue;
+            const unsigned char *der = c->pbCertEncoded;
+            X509 *x = d2i_X509(NULL, &der, (long) c->cbCertEncoded);
+            if (x) {
+                X509_STORE_add_cert(store, x);
+                X509_free(x);
+            }
+        }
+        CertCloseStore(system, 0);
+    }
+    /* a certificate the store held already left an error queued */
+    ERR_clear_error();
+}
+#endif
+
 /* (tls/context &opt cafile verify) */
 static Janet cfun_context(int32_t argc, Janet *argv) {
     janet_arity(argc, 0, 2);
@@ -90,6 +123,9 @@ static Janet cfun_context(int32_t argc, Janet *argv) {
         SSL_CTX_set_verify(c->ctx, SSL_VERIFY_PEER, NULL);
         /* Honours SSL_CERT_FILE / SSL_CERT_DIR, then the build's defaults. */
         SSL_CTX_set_default_verify_paths(c->ctx);
+#ifdef _WIN32
+        add_windows_system_certificates(c->ctx);
+#endif
         if (argc >= 1 && !janet_checktype(argv[0], JANET_NIL)) {
             const char *cafile = (const char *) janet_getstring(argv, 0);
             if (1 != SSL_CTX_load_verify_locations(c->ctx, cafile, NULL))
@@ -786,6 +822,701 @@ static Janet cfun_lock_held(int32_t argc, Janet *argv) {
 #endif
 }
 
+/* --------------------------------------------------------------- Windows */
+/*
+ * What Windows has in place of the POSIX calls the rest of the port reaches
+ * through programs (stty, kill, sh, symlinks), and Janet's core does not
+ * bind: the console, junctions, the directory change feed, detached and
+ * successor processes, job objects, and a rename over a file.  Each is
+ * upstream's own Win32 call (src/term/terminal.lisp, src/lib/os.lisp,
+ * src/session/workspace-journal.lisp, tools/install/install.ps1), kept as
+ * thin as the call allows: the logic around it -- the console records'
+ * text, win32-input-mode, the journal's epoch -- is Janet.  Off Windows
+ * every function here refuses: no caller reaches one there.
+ */
+
+#ifdef _WIN32
+
+/* UTF-8 -> a fresh UTF-16 string, freed by the caller. */
+static wchar_t *wide(const char *s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    if (n <= 0) janet_panicf("not UTF-8: %s", s);
+    wchar_t *w = (wchar_t *) janet_smalloc(sizeof(wchar_t) * (size_t) n);
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
+    return w;
+}
+
+/* UTF-16 (COUNT units) -> a Janet string. */
+static Janet narrow(const wchar_t *w, int count) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, count, NULL, 0, NULL, NULL);
+    if (n <= 0) return janet_cstringv("");
+    uint8_t *out = janet_string_begin(n);
+    WideCharToMultiByte(CP_UTF8, 0, w, count, (char *) out, n, NULL, NULL);
+    return janet_wrap_string(janet_string_end(out));
+}
+
+static void win_panic(const char *what) {
+    DWORD e = GetLastError();
+    char buf[256];
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, e,
+                             0, buf, sizeof(buf), NULL);
+    while (n > 0 && (buf[n - 1] == '\r' || buf[n - 1] == '\n' || buf[n - 1] == '.')) buf[--n] = 0;
+    if (n) janet_panicf("%s: %s (Windows error %d)", what, buf, (int) e);
+    janet_panicf("%s: Windows error %d", what, (int) e);
+}
+
+/* ---- the console: CONIN$ and CONOUT$, opened on first use ---- */
+
+static HANDLE console_in = INVALID_HANDLE_VALUE;
+static HANDLE console_out = INVALID_HANDLE_VALUE;
+
+static HANDLE console_handle(Janet which) {
+    int in = janet_keyeq(which, "in");
+    if (!in && !janet_keyeq(which, "out")) janet_panicf("expected :in or :out, got %v", which);
+    HANDLE *h = in ? &console_in : &console_out;
+    if (*h == INVALID_HANDLE_VALUE)
+        *h = CreateFileW(in ? L"CONIN$" : L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    return *h;
+}
+
+/* (console-mode which) -> the mode word of CONIN$ (:in) or CONOUT$ (:out),
+ * nil when this process has no console */
+static Janet cfun_console_mode(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    DWORD mode = 0;
+    HANDLE h = console_handle(argv[0]);
+    if (h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) return janet_wrap_nil();
+    return janet_wrap_number((double) mode);
+}
+
+/* (console-set-mode which mode) -> whether the console took it */
+static Janet cfun_console_set_mode(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    HANDLE h = console_handle(argv[0]);
+    DWORD mode = (DWORD) janet_getinteger64(argv, 1);
+    return janet_wrap_boolean(h != INVALID_HANDLE_VALUE && SetConsoleMode(h, mode));
+}
+
+/* (console-code-pages) -> [input output] */
+static Janet cfun_console_code_pages(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    Janet pair[2] = {janet_wrap_number(GetConsoleCP()), janet_wrap_number(GetConsoleOutputCP())};
+    return janet_wrap_tuple(janet_tuple_n(pair, 2));
+}
+
+/* (console-set-code-pages input output) */
+static Janet cfun_console_set_code_pages(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    int ok = SetConsoleCP((UINT) janet_getinteger(argv, 0));
+    ok = SetConsoleOutputCP((UINT) janet_getinteger(argv, 1)) && ok;
+    return janet_wrap_boolean(ok);
+}
+
+/* (console-size) -> [columns rows] of the screen buffer's window, or nil */
+static Janet cfun_console_size(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    HANDLE h = console_handle(janet_ckeywordv("out"));
+    if (h == INVALID_HANDLE_VALUE || !GetConsoleScreenBufferInfo(h, &info)) return janet_wrap_nil();
+    Janet pair[2] = {janet_wrap_number(info.srWindow.Right - info.srWindow.Left + 1),
+                     janet_wrap_number(info.srWindow.Bottom - info.srWindow.Top + 1)};
+    return janet_wrap_tuple(janet_tuple_n(pair, 2));
+}
+
+/* (console-read) -> every input record waiting on CONIN$, raw: a buffer of
+ * 20-byte INPUT_RECORDs, empty when none waits; nil once the console is
+ * gone.  Never blocks: only as many records as are waiting are read. */
+static Janet cfun_console_read(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    HANDLE h = console_handle(janet_ckeywordv("in"));
+    if (h == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    JanetBuffer *out = janet_buffer(0);
+    for (;;) {
+        DWORD waiting = 0, got = 0;
+        if (!GetNumberOfConsoleInputEvents(h, &waiting)) {
+            if (out->count == 0) return janet_wrap_nil();
+            break;
+        }
+        if (waiting == 0) break;
+        if (waiting > 1024) waiting = 1024;
+        janet_buffer_extra(out, (int32_t)(waiting * sizeof(INPUT_RECORD)));
+        if (!ReadConsoleInputW(h, (INPUT_RECORD *)(out->data + out->count), waiting, &got) || got == 0)
+            break;
+        out->count += (int32_t)(got * sizeof(INPUT_RECORD));
+    }
+    return janet_wrap_buffer(out);
+}
+
+/* (console-write bytes) -> the bytes written to CONOUT$, all of them */
+static Janet cfun_console_write(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    JanetByteView b = janet_getbytes(argv, 0);
+    HANDLE h = console_handle(janet_ckeywordv("out"));
+    if (h == INVALID_HANDLE_VALUE) win_panic("CONOUT$");
+    int32_t done = 0;
+    while (done < b.len) {
+        DWORD n = 0;
+        if (!WriteFile(h, b.bytes + done, (DWORD)(b.len - done), &n, NULL)) win_panic("console write");
+        done += (int32_t) n;
+    }
+    return janet_wrap_number(done);
+}
+
+/* (console-close) -> let go of CONIN$ and CONOUT$ */
+static Janet cfun_console_close(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    if (console_in != INVALID_HANDLE_VALUE) CloseHandle(console_in);
+    if (console_out != INVALID_HANDLE_VALUE) CloseHandle(console_out);
+    console_in = console_out = INVALID_HANDLE_VALUE;
+    return janet_wrap_nil();
+}
+
+/* ---- junctions: install.ps1's `current' ---- */
+
+/* REPARSE_DATA_BUFFER's mount point form, which mingw's headers keep in
+ * the driver kit. */
+typedef struct {
+    DWORD tag;
+    WORD length;
+    WORD reserved;
+    WORD substitute_offset, substitute_length, print_offset, print_length;
+    WCHAR path[1];
+} MountPointBuffer;
+
+typedef struct {
+    DWORD tag;
+    WORD length;
+    WORD reserved;
+    WORD substitute_offset, substitute_length, print_offset, print_length;
+    ULONG flags;
+    WCHAR path[1];
+} SymlinkBuffer;
+
+#ifndef IO_REPARSE_TAG_MOUNT_POINT
+#define IO_REPARSE_TAG_MOUNT_POINT 0xA0000003L
+#endif
+#ifndef IO_REPARSE_TAG_SYMLINK
+#define IO_REPARSE_TAG_SYMLINK 0xA000000CL
+#endif
+
+/* (junction-create link target): a junction at LINK, a new folder, naming
+ * the folder TARGET (absolute) -- New-Item -ItemType Junction. */
+static Janet cfun_junction_create(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    wchar_t *link = wide((const char *) janet_getstring(argv, 0));
+    wchar_t *target = wide((const char *) janet_getstring(argv, 1));
+    wchar_t full[MAX_PATH * 4];
+    DWORD n = GetFullPathNameW(target, MAX_PATH * 4, full, NULL);
+    janet_sfree(target);
+    if (n == 0 || n >= MAX_PATH * 4) { janet_sfree(link); win_panic("junction target"); }
+    while (n > 3 && (full[n - 1] == L'\\' || full[n - 1] == L'/')) full[--n] = 0;
+    for (DWORD i = 0; i < n; i++) if (full[i] == L'/') full[i] = L'\\';
+    /* SubstituteName \??\C:\path, then PrintName C:\path, each terminated */
+    size_t sub = (4 + n) * sizeof(WCHAR), print = n * sizeof(WCHAR);
+    size_t size = offsetof(MountPointBuffer, path) + sub + print + 2 * sizeof(WCHAR);
+    MountPointBuffer *rb = (MountPointBuffer *) janet_smalloc(size);
+    memset(rb, 0, size);
+    rb->tag = IO_REPARSE_TAG_MOUNT_POINT;
+    rb->length = (WORD)(size - 8);
+    rb->substitute_offset = 0;
+    rb->substitute_length = (WORD) sub;
+    rb->print_offset = (WORD)(sub + sizeof(WCHAR));
+    rb->print_length = (WORD) print;
+    memcpy(rb->path, L"\\??\\", 4 * sizeof(WCHAR));
+    memcpy(rb->path + 4, full, n * sizeof(WCHAR));
+    memcpy((char *) rb->path + rb->print_offset, full, print);
+    if (!CreateDirectoryW(link, NULL)) {
+        janet_sfree(rb); janet_sfree(link);
+        win_panic("junction folder");
+    }
+    HANDLE h = CreateFileW(link, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    DWORD ret = 0;
+    BOOL ok = h != INVALID_HANDLE_VALUE &&
+              DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, rb, (DWORD) size, NULL, 0, &ret, NULL);
+    DWORD err = GetLastError();
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    janet_sfree(rb);
+    if (!ok) {
+        RemoveDirectoryW(link);
+        janet_sfree(link);
+        SetLastError(err);
+        win_panic("junction");
+    }
+    janet_sfree(link);
+    return janet_wrap_nil();
+}
+
+/* (link-target path) -> the folder the junction or symbolic link at PATH
+ * names, or nil when PATH is neither */
+static Janet cfun_link_target(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    janet_sfree(path);
+    if (h == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    union { MountPointBuffer m; SymlinkBuffer s; char bytes[16 * 1024]; } rb;
+    DWORD got = 0;
+    BOOL ok = DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, NULL, 0, &rb, sizeof(rb), &got, NULL);
+    CloseHandle(h);
+    if (!ok) return janet_wrap_nil();
+    const WCHAR *base;
+    WORD off, len;
+    if (rb.m.tag == IO_REPARSE_TAG_MOUNT_POINT) {
+        base = rb.m.path; off = rb.m.substitute_offset; len = rb.m.substitute_length;
+        if (rb.m.print_length) { off = rb.m.print_offset; len = rb.m.print_length; }
+    } else if (rb.s.tag == IO_REPARSE_TAG_SYMLINK) {
+        base = rb.s.path; off = rb.s.substitute_offset; len = rb.s.substitute_length;
+        if (rb.s.print_length) { off = rb.s.print_offset; len = rb.s.print_length; }
+    } else {
+        return janet_wrap_nil();
+    }
+    const WCHAR *w = (const WCHAR *)((const char *) base + off);
+    int count = len / sizeof(WCHAR);
+    if (count >= 4 && w[0] == L'\\' && w[1] == L'?' && w[2] == L'?' && w[3] == L'\\') {
+        w += 4;
+        count -= 4;
+    }
+    return narrow(w, count);
+}
+
+static Janet final_path_of(HANDLE h) {
+    wchar_t name[4096];
+    DWORD n = GetFinalPathNameByHandleW(h, name, 4096, 0);
+    CloseHandle(h);
+    if (n == 0 || n >= 4096) return janet_wrap_nil();
+    if (n >= 8 && !wcsncmp(name, L"\\\\?\\UNC\\", 8)) {
+        name[6] = L'\\';
+        return narrow(name + 6, (int) n - 6);
+    }
+    if (n >= 4 && !wcsncmp(name, L"\\\\?\\", 4)) return narrow(name + 4, (int) n - 4);
+    return narrow(name, (int) n);
+}
+
+static HANDLE open_for_name(const wchar_t *path) {
+    return CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+/* (self-path) -> the executable this process runs, links and junctions
+ * followed: what /proc/self/exe reads on Linux */
+static Janet cfun_self_path(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    wchar_t module[4096];
+    DWORD n = GetModuleFileNameW(NULL, module, 4096);
+    if (n == 0 || n >= 4096) return janet_wrap_nil();
+    HANDLE h = open_for_name(module);
+    if (h == INVALID_HANDLE_VALUE) return narrow(module, (int) n);
+    return final_path_of(h);
+}
+
+/* (final-path path) -> PATH with every link and junction on the way to it
+ * followed, as its own handle names it (GetFinalPathNameByHandleW, upstream's
+ * real-path): a binary started through the installer's `current' junction
+ * reads the release folder it lies in.  nil when nothing is there. */
+static Janet cfun_final_path(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = open_for_name(path);
+    janet_sfree(path);
+    if (h == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    return final_path_of(h);
+}
+
+/* ---- the workspace journal: ReadDirectoryChangesW over a tree ---- */
+
+#define JOURNAL_BUFFER 65536
+#define JOURNAL_FILTER 0x5F /* FILE_NOTIFY_CHANGE_ FILE_NAME DIR_NAME ATTRIBUTES SIZE LAST_WRITE CREATION */
+
+typedef struct {
+    HANDLE dir, port;
+    OVERLAPPED ov;
+    DWORD process;
+    int open;
+    DWORD buffer[JOURNAL_BUFFER / sizeof(DWORD)];
+} Journal;
+
+static void journal_close(Journal *j) {
+    if (j->open) {
+        CloseHandle(j->dir);
+        CloseHandle(j->port);
+        j->open = 0;
+    }
+}
+
+static int journal_gc(void *p, size_t len) {
+    (void) len;
+    journal_close((Journal *) p);
+    return 0;
+}
+
+static const JanetAbstractType journal_type = {
+    "ncsys/journal", journal_gc, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+};
+
+static int journal_arm(Journal *j) {
+    memset(&j->ov, 0, sizeof(j->ov));
+    return ReadDirectoryChangesW(j->dir, j->buffer, JOURNAL_BUFFER, TRUE, JOURNAL_FILTER, NULL, &j->ov, NULL) != 0;
+}
+
+/* (journal-open root) -> the change feed of the tree at ROOT, armed, or nil
+ * when Windows gives none */
+static Janet cfun_journal_open(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *root = wide((const char *) janet_getstring(argv, 0));
+    size_t n = wcslen(root);
+    while (n > 3 && (root[n - 1] == L'\\' || root[n - 1] == L'/')) root[--n] = 0;
+    HANDLE dir = CreateFileW(root, FILE_LIST_DIRECTORY,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
+    janet_sfree(root);
+    if (dir == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    HANDLE port = CreateIoCompletionPort(dir, NULL, 1, 1);
+    if (!port) {
+        CloseHandle(dir);
+        return janet_wrap_nil();
+    }
+    Journal *j = (Journal *) janet_abstract(&journal_type, sizeof(Journal));
+    memset(j, 0, offsetof(Journal, buffer));
+    j->dir = dir;
+    j->port = port;
+    j->open = 1;
+    j->process = GetCurrentProcessId();
+    if (!journal_arm(j)) {
+        journal_close(j);
+        return janet_wrap_nil();
+    }
+    return janet_wrap_abstract(j);
+}
+
+/* (journal-harvest journal) -> what the feed's completed reads say, without
+ * waiting: an array with, per read, the tuple of the relative paths it named
+ * (a backslash between folders), or :unknown for a read that failed or
+ * overflowed, and a last :unknown when 64 reads did not drain it; nil once
+ * the journal cannot be re-armed, or belongs to another process. */
+static Janet cfun_journal_harvest(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    Journal *j = (Journal *) janet_getabstract(argv, 0, &journal_type);
+    if (!j->open || j->process != GetCurrentProcessId()) return janet_wrap_nil();
+    JanetArray *out = janet_array(0);
+    for (int round = 0;; round++) {
+        if (round == 64) {
+            janet_array_push(out, janet_ckeywordv("unknown"));
+            break;
+        }
+        DWORD bytes = 0;
+        ULONG_PTR key = 0;
+        LPOVERLAPPED done = NULL;
+        BOOL ok = GetQueuedCompletionStatus(j->port, &bytes, &key, &done, 0);
+        if (!ok && !done) break; /* nothing completed */
+        if (!ok || bytes == 0) {
+            janet_array_push(out, janet_ckeywordv("unknown"));
+        } else {
+            JanetArray *names = janet_array(0);
+            const char *base = (const char *) j->buffer;
+            DWORD at = 0;
+            for (;;) {
+                const FILE_NOTIFY_INFORMATION *fni = (const FILE_NOTIFY_INFORMATION *)(base + at);
+                DWORD len = fni->FileNameLength;
+                if (at + 12 + len > bytes) len = bytes > at + 12 ? bytes - at - 12 : 0;
+                janet_array_push(names, narrow(fni->FileName, (int)(len / sizeof(WCHAR))));
+                if (fni->NextEntryOffset == 0 || at + fni->NextEntryOffset >= bytes) break;
+                at += fni->NextEntryOffset;
+            }
+            janet_array_push(out, janet_wrap_tuple(janet_tuple_n(names->data, names->count)));
+        }
+        if (!journal_arm(j)) return janet_wrap_nil();
+    }
+    return janet_wrap_array(out);
+}
+
+/* (journal-close journal) */
+static Janet cfun_journal_close(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    journal_close((Journal *) janet_getabstract(argv, 0, &journal_type));
+    return janet_wrap_nil();
+}
+
+/* ---- processes ---- */
+
+/* ARGV quoted the way the C runtime unquotes it (CommandLineToArgvW):
+ * an argument that is empty or holds a space, a tab or a quote is quoted,
+ * and the backslashes before a quote doubled. */
+static wchar_t *command_line(JanetView args) {
+    JanetBuffer *b = janet_buffer(64);
+    for (int32_t i = 0; i < args.len; i++) {
+        const uint8_t *a = janet_to_string(args.items[i]);
+        int32_t n = janet_string_length(a);
+        if (i) janet_buffer_push_u8(b, ' ');
+        int quote = n == 0;
+        for (int32_t k = 0; k < n; k++)
+            if (a[k] == ' ' || a[k] == '\t' || a[k] == '"' || a[k] == '\n' || a[k] == '\v') quote = 1;
+        if (!quote) {
+            janet_buffer_push_bytes(b, a, n);
+            continue;
+        }
+        janet_buffer_push_u8(b, '"');
+        for (int32_t k = 0; k < n; k++) {
+            int32_t slashes = 0;
+            while (k < n && a[k] == '\\') { slashes++; k++; }
+            if (k == n) {
+                for (int32_t s = 0; s < 2 * slashes; s++) janet_buffer_push_u8(b, '\\');
+                break;
+            }
+            if (a[k] == '"') {
+                for (int32_t s = 0; s < 2 * slashes + 1; s++) janet_buffer_push_u8(b, '\\');
+            } else {
+                for (int32_t s = 0; s < slashes; s++) janet_buffer_push_u8(b, '\\');
+            }
+            janet_buffer_push_u8(b, a[k]);
+        }
+        janet_buffer_push_u8(b, '"');
+    }
+    janet_buffer_push_u8(b, 0);
+    return wide((const char *) b->data);
+}
+
+/* Start ARGV under FLAGS with the three inheritable HANDLES as its standard
+ * input, output and error, and no other handle of this process.  => pid */
+static DWORD start_process(JanetView args, HANDLE std[3], DWORD flags) {
+    if (args.len < 1) janet_panic("empty command");
+    wchar_t *line = command_line(args);
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    LPPROC_THREAD_ATTRIBUTE_LIST attrs = (LPPROC_THREAD_ATTRIBUTE_LIST) janet_smalloc(size);
+    HANDLE inherit[3];
+    int count = 0;
+    for (int i = 0; i < 3; i++) {
+        int seen = 0;
+        for (int k = 0; k < count; k++) if (inherit[k] == std[i]) seen = 1;
+        if (!seen) inherit[count++] = std[i];
+    }
+    InitializeProcThreadAttributeList(attrs, 1, 0, &size);
+    UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit,
+                              (SIZE_T) count * sizeof(HANDLE), NULL, NULL);
+    STARTUPINFOEXW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = std[0];
+    si.StartupInfo.hStdOutput = std[1];
+    si.StartupInfo.hStdError = std[2];
+    si.lpAttributeList = attrs;
+    BOOL ok = CreateProcessW(NULL, line, NULL, NULL, TRUE,
+                             flags | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                             NULL, NULL, &si.StartupInfo, &pi);
+    DWORD err = GetLastError();
+    DeleteProcThreadAttributeList(attrs);
+    janet_sfree(attrs);
+    janet_sfree(line);
+    if (!ok) {
+        SetLastError(err);
+        win_panic("CreateProcess");
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return pi.dwProcessId;
+}
+
+static HANDLE inheritable(HANDLE h) {
+    HANDLE copy = INVALID_HANDLE_VALUE;
+    if (h == NULL || h == INVALID_HANDLE_VALUE ||
+        !DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS))
+        return INVALID_HANDLE_VALUE;
+    return copy;
+}
+
+static HANDLE open_null(int write) {
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+    return CreateFileW(L"NUL", write ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       &sa, OPEN_EXISTING, 0, NULL);
+}
+
+/* (spawn-detached argv log) -> pid: ARGV started with DETACHED_PROCESS --
+ * no console, so the console that closes over this process takes nothing
+ * with it -- stdin NUL, stdout and stderr appended to LOG. */
+static Janet cfun_spawn_detached(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    JanetView args = janet_getindexed(argv, 0);
+    wchar_t *log = wide((const char *) janet_getstring(argv, 1));
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+    HANDLE out = CreateFileW(log, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    janet_sfree(log);
+    if (out == INVALID_HANDLE_VALUE) win_panic("log");
+    HANDLE in = open_null(0);
+    HANDLE std[3] = {in, out, out};
+    DWORD pid = 0;
+    JanetTryState t;
+    janet_try_init(&t);
+    if (!setjmp(t.buf)) {
+        pid = start_process(args, std, DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        janet_restore(&t);
+    } else {
+        janet_restore(&t);
+        CloseHandle(in);
+        CloseHandle(out);
+        janet_panicv(t.payload);
+    }
+    CloseHandle(in);
+    CloseHandle(out);
+    return janet_wrap_number(pid);
+}
+
+/* (start-successor argv) -> pid: ARGV started as an exec would run it in
+ * this process's place: this process's standard handles (NUL for one it
+ * lacks), on its console when it has one, detached when it has none (else
+ * Windows would hand it a console window of its own). */
+static Janet cfun_start_successor(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    JanetView args = janet_getindexed(argv, 0);
+    DWORD ids[1];
+    DWORD flags = GetConsoleProcessList(ids, 1) == 0 ? DETACHED_PROCESS : 0;
+    HANDLE std[3];
+    DWORD which[3] = {STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    for (int i = 0; i < 3; i++) {
+        std[i] = inheritable(GetStdHandle(which[i]));
+        if (std[i] == INVALID_HANDLE_VALUE) std[i] = open_null(i != 0);
+    }
+    DWORD pid = 0;
+    JanetTryState t;
+    janet_try_init(&t);
+    if (!setjmp(t.buf)) {
+        pid = start_process(args, std, flags);
+        janet_restore(&t);
+    } else {
+        janet_restore(&t);
+        for (int i = 0; i < 3; i++) CloseHandle(std[i]);
+        janet_panicv(t.payload);
+    }
+    for (int i = 0; i < 3; i++) CloseHandle(std[i]);
+    return janet_wrap_number(pid);
+}
+
+/* (pid-live? pid) -> whether process PID exists: a query handle reporting
+ * STILL_ACTIVE, or an access refusal, which names a process that is there */
+static Janet cfun_pid_live(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    DWORD pid = (DWORD) janet_getinteger64(argv, 0);
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return janet_wrap_boolean(GetLastError() == ERROR_ACCESS_DENIED);
+    DWORD code = 0;
+    BOOL ok = GetExitCodeProcess(p, &code);
+    CloseHandle(p);
+    return janet_wrap_boolean(ok && code == STILL_ACTIVE);
+}
+
+/* Job objects: PID -> the job holding that child's tree (os.lisp's
+ * *child-jobs*).  Windows keeps no process group, and a shell's grandchild
+ * names a parent that has exited: a job holds every process started inside
+ * it, whatever became of its parent. */
+typedef struct JobEntry { DWORD pid; HANDLE job; struct JobEntry *next; } JobEntry;
+static JobEntry *jobs = NULL;
+
+static JobEntry **job_find(DWORD pid) {
+    JobEntry **e = &jobs;
+    while (*e && (*e)->pid != pid) e = &(*e)->next;
+    return e;
+}
+
+/* (job-enroll pid) -> whether the child PID now runs in a job of its own */
+static Janet cfun_job_enroll(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    DWORD pid = (DWORD) janet_getinteger64(argv, 0);
+    if (*job_find(pid)) return janet_wrap_true();
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (!job) return janet_wrap_false();
+    HANDLE p = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, pid);
+    if (!p || !AssignProcessToJobObject(job, p)) {
+        if (p) CloseHandle(p);
+        CloseHandle(job);
+        return janet_wrap_false();
+    }
+    CloseHandle(p);
+    JobEntry *e = (JobEntry *) janet_malloc(sizeof(JobEntry));
+    e->pid = pid;
+    e->job = job;
+    e->next = jobs;
+    jobs = e;
+    return janet_wrap_true();
+}
+
+/* (job-kill pid) -> whether the job holding PID's tree was ended */
+static Janet cfun_job_kill(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    JobEntry *e = *job_find((DWORD) janet_getinteger64(argv, 0));
+    return janet_wrap_boolean(e && TerminateJobObject(e->job, 1));
+}
+
+/* (job-release pid) -> let go of the reaped child PID's job, leaving what
+ * still runs in it running */
+static Janet cfun_job_release(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    JobEntry **at = job_find((DWORD) janet_getinteger64(argv, 0));
+    if (*at) {
+        JobEntry *e = *at;
+        *at = e->next;
+        CloseHandle(e->job);
+        janet_free(e);
+    }
+    return janet_wrap_nil();
+}
+
+/* (replace-file from to) -> FROM renamed over TO in one step
+ * (MoveFileExW, REPLACE_EXISTING): nil, or the Windows error number when
+ * refused, for the caller's retry of a file another process holds */
+static Janet cfun_replace_file(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    wchar_t *from = wide((const char *) janet_getstring(argv, 0));
+    wchar_t *to = wide((const char *) janet_getstring(argv, 1));
+    BOOL ok = MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    DWORD err = GetLastError();
+    janet_sfree(from);
+    janet_sfree(to);
+    return ok ? janet_wrap_nil() : janet_wrap_number(err);
+}
+
+#else /* not Windows */
+
+#define WINDOWS_ONLY(name) \
+    static Janet name(int32_t argc, Janet *argv) { \
+        (void) argc; (void) argv; \
+        janet_panic("ncsys: a Windows call, and this is not Windows"); \
+    }
+WINDOWS_ONLY(cfun_console_mode)
+WINDOWS_ONLY(cfun_console_set_mode)
+WINDOWS_ONLY(cfun_console_code_pages)
+WINDOWS_ONLY(cfun_console_set_code_pages)
+WINDOWS_ONLY(cfun_console_size)
+WINDOWS_ONLY(cfun_console_read)
+WINDOWS_ONLY(cfun_console_write)
+WINDOWS_ONLY(cfun_console_close)
+WINDOWS_ONLY(cfun_junction_create)
+WINDOWS_ONLY(cfun_link_target)
+WINDOWS_ONLY(cfun_final_path)
+WINDOWS_ONLY(cfun_self_path)
+WINDOWS_ONLY(cfun_journal_open)
+WINDOWS_ONLY(cfun_journal_harvest)
+WINDOWS_ONLY(cfun_journal_close)
+WINDOWS_ONLY(cfun_spawn_detached)
+WINDOWS_ONLY(cfun_start_successor)
+WINDOWS_ONLY(cfun_pid_live)
+WINDOWS_ONLY(cfun_job_enroll)
+WINDOWS_ONLY(cfun_job_kill)
+WINDOWS_ONLY(cfun_job_release)
+WINDOWS_ONLY(cfun_replace_file)
+
+#endif
+
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
     {"client", cfun_client, "(tls/client ctx hostname)\n\nA client session bound to memory BIOs, with SNI and hostname checks."},
@@ -815,6 +1546,28 @@ static const JanetReg cfuns[] = {
     {"try-lock", cfun_try_lock, "(try-lock path)\n\nTake an exclusive OS lock on path, or nil when another process holds it."},
     {"unlock", cfun_unlock, "(unlock lock)"},
     {"lock-held?", cfun_lock_held, "(lock-held? path)\n\nWhether another process holds the lock on path."},
+    {"console-mode", cfun_console_mode, "(console-mode which)\n\nWindows: the mode word of CONIN$ (:in) or CONOUT$ (:out), nil without a console."},
+    {"console-set-mode", cfun_console_set_mode, "(console-set-mode which mode)\n\nWindows: set the console mode of :in or :out; whether it took."},
+    {"console-code-pages", cfun_console_code_pages, "(console-code-pages)\n\nWindows: [input output] code pages."},
+    {"console-set-code-pages", cfun_console_set_code_pages, "(console-set-code-pages input output)\n\nWindows: set both code pages."},
+    {"console-size", cfun_console_size, "(console-size)\n\nWindows: [columns rows] of the console window, or nil."},
+    {"console-read", cfun_console_read, "(console-read)\n\nWindows: every input record waiting on CONIN$ as raw 20-byte INPUT_RECORDs, without waiting; nil once the console is gone."},
+    {"console-write", cfun_console_write, "(console-write bytes)\n\nWindows: write BYTES whole to CONOUT$."},
+    {"console-close", cfun_console_close, "(console-close)\n\nWindows: close CONIN$ and CONOUT$."},
+    {"junction-create", cfun_junction_create, "(junction-create link target)\n\nWindows: a junction at LINK naming the folder TARGET."},
+    {"link-target", cfun_link_target, "(link-target path)\n\nWindows: the folder the junction or symbolic link at PATH names, or nil."},
+    {"self-path", cfun_self_path, "(self-path)\n\nWindows: the executable this process runs, links and junctions followed."},
+    {"final-path", cfun_final_path, "(final-path path)\n\nWindows: PATH with every link and junction followed (GetFinalPathNameByHandleW), or nil."},
+    {"journal-open", cfun_journal_open, "(journal-open root)\n\nWindows: an armed ReadDirectoryChangesW feed over the tree at ROOT, or nil."},
+    {"journal-harvest", cfun_journal_harvest, "(journal-harvest journal)\n\nWindows: per completed read, the tuple of relative paths it named or :unknown; nil once the feed failed."},
+    {"journal-close", cfun_journal_close, "(journal-close journal)"},
+    {"spawn-detached", cfun_spawn_detached, "(spawn-detached argv log)\n\nWindows: start ARGV with no console, stdin NUL, output appended to LOG; its pid."},
+    {"start-successor", cfun_start_successor, "(start-successor argv)\n\nWindows: start ARGV in this process's place, on its standard handles and console; its pid."},
+    {"pid-live?", cfun_pid_live, "(pid-live? pid)\n\nWindows: whether process PID exists."},
+    {"job-enroll", cfun_job_enroll, "(job-enroll pid)\n\nWindows: put the child PID in a job object of its own."},
+    {"job-kill", cfun_job_kill, "(job-kill pid)\n\nWindows: end the job holding PID's tree; whether there was one."},
+    {"job-release", cfun_job_release, "(job-release pid)\n\nWindows: let go of PID's job."},
+    {"replace-file", cfun_replace_file, "(replace-file from to)\n\nWindows: rename FROM over TO; nil, or the Windows error number."},
     {NULL, NULL, NULL}
 };
 

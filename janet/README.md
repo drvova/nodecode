@@ -28,6 +28,7 @@ jpm install                # optional: put nodecode on PATH
 | Linux, shared OpenSSL | `NODECODE_SSL=shared jpm build` | Built and tested |
 | macOS (x86-64, ARM64) | `NODECODE_SSL_PREFIX=$(brew --prefix openssl@3) jpm build` | Recipe only; untested |
 | Windows x86-64 (MSVC) | `set NODECODE_SSL_PREFIX=C:\Program Files\OpenSSL` then `jpm build` | Recipe only; untested |
+| Windows x86-64, cross-built on Linux (mingw-w64) | `tools/build-windows.sh` (needs mingw-w64, and wine to build the image) | Built here; `janet test/run-wine.janet` runs the Windows test subset under wine (PORTING.md, "Windows") |
 
 A fully static Linux binary (`-static`) is not the default: glibc's resolver
 (`getaddrinfo`) needs NSS modules at runtime. Link against musl if you need

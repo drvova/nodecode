@@ -1,0 +1,26 @@
+diff --git a/src/core/net.c b/src/core/net.c
+index ab4f551..24a329d 100644
+--- a/src/core/net.c
++++ b/src/core/net.c
+@@ -305,11 +305,16 @@ JANET_NO_RETURN static void janet_sched_accept(JanetStream *stream, JanetFunctio
+ 
+ static int net_sched_accept_impl(NetStateAccept *state, JanetFiber *fiber, Janet *err) {
+     SOCKET lsock = (SOCKET) state->lstream->handle;
+-#ifdef JANET_NO_IPV6
+-    SOCKET asock = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+-#else
+-    SOCKET asock = WSASocketW(AF_INET6, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+-#endif
++    /* AcceptEx wants an accepting socket of the listening socket's family:
++     * an IPv6 one for an IPv4 listener fails with WSAEAFNOSUPPORT on stacks
++     * that check (wine's among them). */
++    SOCKADDR_STORAGE laddr;
++    int laddr_size = sizeof(laddr);
++    int family = AF_INET;
++    if (0 == getsockname(lsock, (struct sockaddr *) &laddr, &laddr_size)) {
++        family = laddr.ss_family;
++    }
++    SOCKET asock = WSASocketW(family, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+     if (asock == INVALID_SOCKET) {
+         *err = janet_ev_lasterr();
+         return 1;

@@ -1,0 +1,21 @@
+diff --git a/src/core/net.c b/src/core/net.c
+index 24a329d..bbbd22d 100644
+--- a/src/core/net.c
++++ b/src/core/net.c
+@@ -697,8 +697,16 @@ JANET_CORE_FN(cfun_net_connect,
+     if (status == -1) {
+         if (err != EINPROGRESS) {
+ #endif
++#ifdef JANET_WINDOWS
++            /* The connect's own error, read before closesocket resets the
++             * thread's last error (wine reports "Success." otherwise). */
++            SetLastError(err);
++            Janet lasterr = janet_ev_lasterr();
++            JSOCKCLOSE(sock);
++#else
+             JSOCKCLOSE(sock);
+             Janet lasterr = janet_ev_lasterr();
++#endif
+             janet_panicf("could not connect socket: %V", lasterr);
+         }
+     }

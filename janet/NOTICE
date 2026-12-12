@@ -11,7 +11,14 @@ Third-party components linked into the executable:
 - OpenSSL (https://www.openssl.org), linked statically by default for TLS,
   SHA-1/SHA-256 and the CSPRNG (native/ncsys.c). Apache License 2.0,
   Copyright (c) The OpenSSL Project Authors. Binaries built with
-  NODECODE_SSL=shared link the system's OpenSSL instead.
+  NODECODE_SSL=shared link the system's OpenSSL instead. The Windows
+  executable (tools/build-windows.sh) links OpenSSL statically too, built
+  from the 3.5.10 release tarball.
+- The mingw-w64 runtime, linked statically into the Windows executable
+  (tools/build-windows.sh links with -static): the mingw-w64 CRT and
+  winpthreads (https://www.mingw-w64.org; ZPL 2.1 and MIT-style terms,
+  Copyright (c) the mingw-w64 project) and GCC's libgcc (GPL 3 with the
+  GCC Runtime Library Exception, which permits this linking).
 
 Derived code:
 - nodecode/loop-guard.janet ports oh-my-pi's thinking-loop guard
