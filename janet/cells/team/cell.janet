@@ -277,7 +277,7 @@ printf '%s\n' "$line"
   [dir]
   (def dir (string dir))
   (def cwd (when (session-id) (get (session-info (session-id)) "cwd")))
-  (def merged (if (and cwd (not (string/has-prefix? "/" dir))) (join cwd dir) dir))
+  (def merged (if (and cwd (not (util/absolute? dir))) (join cwd dir) dir))
   (def real (or (try (os/realpath merged) ([_] nil)) merged))
   (if (string/has-suffix? "/" real) real (string real "/")))
 
@@ -493,7 +493,10 @@ printf '%s\n' "$line"
   "One run of DIR's ./verify on REF as slot `parent' => [score met], score
   nil when it printed none, an hour at most."
   [dir ref]
-  (def r (run-bounded ["./verify" "parent" ref] :directory dir :seconds 3600))
+  # A shell script: on Windows Git for Windows' sh.exe runs it, as it runs
+  # every command (util/shell-argv).
+  (def r (run-bounded [;(if util/windows? [(util/windows-shell)] []) "./verify" "parent" ref]
+                      :directory dir :seconds 3600))
   (def m (peg/match ~(* (any (if-not "score=" 1)) "score=" (<- ,number-peg) " met=") (r :out)))
   [(when m (scan-number (m 0))) (= 0 (r :code))])
 

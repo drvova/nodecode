@@ -329,8 +329,13 @@
 (defn glob
   "The existing paths matching PATTERN, whose segments may hold * and ?."
   [pattern]
-  (def parts (filter |(not (empty? $)) (string/split "/" pattern)))
-  (var found @[(if (string/has-prefix? "/" pattern) "/" ".")])
+  # A Windows path starts at its drive (C:/), and takes either separator.
+  (def drive (when (and util/windows? (peg/match ~(* (range "AZ" "az") ":" (set "/\\")) pattern))
+               (string (string/slice pattern 0 2) "/")))
+  (def rest (if drive (string/slice pattern 3) pattern))
+  (def parts (filter |(not (empty? $)) (if util/windows? (string/split "/" (string/replace-all "\\" "/" rest))
+                                           (string/split "/" rest))))
+  (var found @[(cond drive drive (string/has-prefix? "/" pattern) "/" ".")])
   (each part parts
     (def next @[])
     (each base found

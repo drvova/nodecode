@@ -84,11 +84,15 @@
   (def bang @{:line line :directory (or directory (os/cwd)) :lines @[] :written 0 :exit nil :stopped false})
   (try
     (let [[r w] (os/pipe)
-          null (file/open (if util/windows? "NUL" "/dev/null") :rb)
-          sh (if util/windows? (or (util/which "sh") "sh.exe") "sh")
-          proc (os/spawn [sh "-c" line] :p {:in null :out w :err w :cd (bang :directory)})]
+          # Windows: Janet makes the spawn's stdio files streams, and NUL
+          # takes no completion port ("failed to listen for events"): a pipe
+          # closed at once is the same empty stdin.
+          null (unless util/windows? (file/open "/dev/null" :rb))
+          sh (if util/windows? (util/shell-argv "") "sh")
+          proc (os/spawn [(if util/windows? (first sh) sh) "-c" line] :p
+                         {:in (or null :pipe) :out w :err w :cd (bang :directory)})]
       (:close w)
-      (file/close null)
+      (if null (file/close null) (ev/close (proc :in)))
       (put bang :proc proc)
       (ev/go (fn []
                (def buf @"")
