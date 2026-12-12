@@ -25,6 +25,7 @@
 (import ./model :as m)
 (import ./slash)
 (import ./composer-lanes :as lanes)
+(import ./prompt-highlight :as hl)
 (import ./select)
 (import ./transcript/layout :as lay)
 (import ../ui/layout)
@@ -528,6 +529,14 @@ exit 1``)
      (seg :text (if (= :developer (model :tool-detail)) "standard view  " "developer view  ") :tone :muted :dim true)]
     []))
 
+(defn draft-token-spans
+  "Each visible row of ED's draft, its prompt tokens (prompt-highlight.janet)
+  as [START END TONE] on the row's bytes: found on the whole logical line
+  and cut to the row, so a token a wrap splits colours on both rows."
+  [ed]
+  (seq [r :in (editor/visible-ranges ed)]
+    (if-let [[line from to row] r] (hl/clip-spans (hl/prompt-spans line :command (zero? row)) from to) [])))
+
 (defn composer-rows
   "The composer band: on 12+ rows the box (a pad row, the text rows, a pad
   row naming the keys while steering, the lines scrolled out of view
@@ -553,8 +562,10 @@ exit 1``)
   (defn run [line &opt run-tone] (seg :text (string (lay/spaces indent) line) :tone (or run-tone tone)))
   # A lane token paints recognised or unresolved (composer-lanes.janet).
   (def lane-spans (if (and (not status) (not (model :dialog))) (lanes/visible-lane-spans model ta-lines) []))
+  # A lane's own span wins where it meets a prompt token.
+  (def token-spans (if (and status (not under)) [] (draft-token-spans ed)))
   (defn text-run [i line]
-    (def spans (get lane-spans i []))
+    (def spans (hl/merge-spans (get lane-spans i []) (get token-spans i [])))
     (if (empty? spans) [(run line)]
       [(seg :text (lay/spaces indent) :tone tone)
        ;(lanes/lane-span-segs line spans (fn [t tn] (seg :text t :tone (or tn tone))))]))
@@ -601,5 +612,5 @@ exit 1``)
                  (bar/node {:left segs})))))
         width (length rows) :pen (lay/pen bg)))
     (layout/strings (panel/panel {:ground surface}
-                      (bar/node {:left [(run (first ta-lines) (when (and status (not under)) hint-tone))]}))
+                      (bar/node {:left (if (and status (not under)) [(run (first ta-lines) hint-tone)] (text-run 0 (first ta-lines)))}))
                     width 1 :pen (lay/pen bg))))

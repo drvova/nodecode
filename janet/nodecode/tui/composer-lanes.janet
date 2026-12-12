@@ -126,13 +126,15 @@
 
 (defn lane-span-segs
   "LINE cut at SPANS into the runs MAKE-RUN builds, (MAKE-RUN text tone):
-  nil tone between the spans, :lane-recognised or :lane-unresolved on them."
+  nil tone between the spans, :lane-recognised or :lane-unresolved on them;
+  a span whose third slot is another tone (tui/prompt-highlight.janet's)
+  paints in it."
   [line spans make-run]
   (var at 0)
   (def segs @[])
   (each [from to state] spans
     (when (> from at) (array/push segs (make-run (string/slice line at from) nil)))
-    (array/push segs (make-run (string/slice line from to) (if (= state :recognised) :lane-recognised :lane-unresolved)))
+    (array/push segs (make-run (string/slice line from to) (case state :recognised :lane-recognised :unresolved :lane-unresolved state)))
     (set at to))
   (when (< at (length line)) (array/push segs (make-run (string/slice line at) nil)))
   segs)

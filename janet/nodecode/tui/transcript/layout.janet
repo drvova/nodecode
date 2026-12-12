@@ -35,6 +35,7 @@
 (import ../../activity)
 (import ./pictures)
 (import ./fades)
+(import ../prompt-highlight :as hl)
 (import ../../json)
 (import ../../ui/layout)
 (import ../../ui/bar)
@@ -878,6 +879,14 @@
       @[(mspan 0 3 :tone :context-tools :bold true) (mspan 4 word-end :tone :foreground :bold true)])
     @[]))
 
+(defn prompt-token-spans
+  "LINE's prompt tokens (prompt-highlight.janet) as spans, moved OFFSET
+  bytes along when LINE stands after a lead; FIRST when it opens the
+  prompt, where a leading /command may stand."
+  [line first &opt offset]
+  (default offset 0)
+  (seq [[s e tone] :in (hl/prompt-spans line :command first)] (mspan (+ offset s) (+ offset e) :tone tone)))
+
 (defn row-llines
   "The logical lines for ROW under the row-chrome table."
   [row width]
@@ -890,8 +899,9 @@
               (pictures/answer-llines row (row-markdown-llines row text :width width) width (scope :image-protocol))
               (= (row :role) "user")
               (pictures/prompt-llines row
-                                      (map |(lline :text $ :tone :user-block :fill :user-block)
-                                           (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t))))
+                                      (seq [[i t] :pairs (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t)))]
+                                        (lline :text t :tone :user-block :fill :user-block
+                                               :spans (prompt-token-spans t (zero? i))))
                                       width (scope :image-protocol))
               (system-notice-llines (string/trim text) nil))
         :reasoning

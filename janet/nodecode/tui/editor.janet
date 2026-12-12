@@ -296,12 +296,13 @@
       "")))
 
 (defn visible-ranges
-  "The visible rows as [line start end], nil past the content."
+  "The visible rows as [line start end row], ROW the logical line's index,
+  nil past the content."
   [e]
   (def vs (settle e))
   (seq [i :range [0 (height e)] :let [vi (+ (e :offset) i)]]
     (when (< vi (length vs))
-      (let [[r s en] (vs vi)] [((e :lines) r) s en]))))
+      (let [[r s en] (vs vi)] [((e :lines) r) s en r]))))
 
 (defn hidden-lines
   "[above below]: the logical lines that start above the visible rows and

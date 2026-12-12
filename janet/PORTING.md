@@ -1521,6 +1521,11 @@ How it differs:
   (the cell clauses are keyword/value pairs); the
   organism lists them at `/api/gateway/lanes` and the composer recognises
   their sigils (`tui/composer-lanes.janet`).
+- **Prompt token highlighting.** After prime-agent's
+  `prompt_highlight.rs`: a leading slash command the catalog knows, `@path`
+  and `--flag` tokens paint in their own tones in the composer's draft, the
+  transcript's user block and the queued-prompt rows
+  (`tui/prompt-highlight.janet`).
 - **The activity engine.** `activity.janet` ports the per-tool
   summarizers, their verbs and the shell grammar as one engine, as
   upstream's `tool-summary.lisp` is: the cards, the live bar and the
