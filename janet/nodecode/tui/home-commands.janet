@@ -106,7 +106,8 @@
 
 (defn context-summary-rows
   "The lines over /context's parts: the model (prime's `Model a/m · thinking
-  high · 200k window', each part when known), the occupancy against the
+  high · 200k window', each part when known, no thinking part while it is
+  off), the occupancy against the
   window, the window as a gauge with the eviction line's tick, the summary
   and the room left before the line; then the session's prompt cache and
   cost when a round has billed them (MODEL's usage), and the evictions so far."
@@ -129,7 +130,7 @@
   (def evictions (or (data "evictions") 0))
   (def gauge-width (min 56 (max 16 (- (or (model :term-width) 80) 16))))
   (def t (or (model :target) {}))
-  (def about (filter |(and $ (not= "" $)) [(and (t "effort") (string "thinking " (t "effort")))
+  (def about (filter |(and $ (not= "" $)) [(and (t "effort") (not= "off" (t "effort")) (string "thinking " (t "effort")))
                                           (and window (string (tokens-text window) " window"))]))
   @[;(if (or (t "provider") (t "model"))
        [[(seg :text "Model " :tone :muted)
