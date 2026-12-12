@@ -415,8 +415,12 @@
   (check (= 1 (length (lm :requests))) "nothing ran on the default instead")
   # A bare resume, or a session that is not there: the sessions to pick
   # from, the shell on a fresh one.
+  # (Each on an organism of its own: the last one's, left with no shell,
+  # may be on its way out.)
+  (util/run [;self "gateway" "stop"] :env lenv)
   (def [ok3 out3] (launch "/resume SESSION-ID opens one" "resume" "s-nope"))
   (check (and ok3 (string/find "No session s-nope in this home" out3)) out3)
+  (util/run [;self "gateway" "stop"] :env lenv)
   (def [ok4 out4] (launch "/resume SESSION-ID opens one" "resume"))
   (check (and ok4 (string/find "Sessions" out4)) out4)
   # No terminal and no line shell asked for: upstream's refusal.
