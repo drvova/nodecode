@@ -61,6 +61,11 @@
   serialized with rendering."
   [thunk]
   @{:type :terminal-io :thunk thunk})
+(defn hand-over
+  "Have the loop lend the terminal to THUNK (program/hand-over): every mode
+  undone while it runs, and the message it answers, if any, sent on."
+  [thunk]
+  @{:type :hand-over :thunk thunk})
 
 (defn is? "Whether MSG is a message of TYPE." [msg type] (and (dictionary? msg) (= type (msg :type))))
 
@@ -87,3 +92,8 @@
   "A command that has the loop call WRITE with the terminal output buffer."
   [write]
   (fn [] (terminal-io write)))
+
+(defn hand-over-cmd
+  "A command that has the loop lend the terminal to THUNK (`hand-over`)."
+  [thunk]
+  (fn [] (hand-over thunk)))

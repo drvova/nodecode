@@ -57,6 +57,7 @@
 (import ./transcript/layout :as lay)
 (import ./execs :as tui-execs)
 (import ./local-command)
+(import ./external-editor)
 
 (def seg lay/seg)
 
@@ -739,6 +740,7 @@
     (matches :copy-selection) (when-let [t (or (select/mark-text model) (model :selection-text))] (set cmd (copy-command t)))
     (matches :toggle-viewport) (do (toggle-tool-detail model) (render-state model))
     (matches :paste-image) (composer/paste-clipboard-image model)
+    (matches :external-editor) (set cmd (external-editor/external-editor-command model))
     (matches :insert-newline) (editor/insert ed "\n")
     (and (composer/composer-suggestions model)
          (let [dk (cond (matches :history-previous) :up
@@ -860,6 +862,7 @@
     :terminal-version (do (images/fold-terminal-answer model m) (render-state model))
     :cell-size (do (images/fold-terminal-answer model m) (render-state model))
     :quit-request (set cmd (msg/quit-cmd))
+    :external-edited (external-editor/take-edit model m)
     # DEC 1004: whether a turn's end should call the person back.
     :focus (do (put model :unfocused (not (m :in))) (set quiet true)))
   # A turn ended while the terminal was in the background: the bell (or

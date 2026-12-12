@@ -17,6 +17,13 @@
 # `terminal/tty-read` and `terminal/tty-write`, and there is no suspend.  SIGTSTP asks the loop to suspend and SIGHUP hangs up, both by a
 # message: a handler never touches the terminal.
 #
+# The terminal can be lent out (`hand-over`): to the shell for a suspend,
+# to the person's editor for Ctrl+G.  Every mode is undone, raw mode left,
+# and the input fiber held off the tty -- Janet's os/execute waits on the
+# event loop, so an input fiber left reading would take the editor's keys
+# -- until the borrower is done; then the modes come back and the next
+# frame paints whole.
+#
 # The model protocol is three functions a program is made with: INIT
 # (model -> command or nil), UPDATE (model msg -> [model command quiet];
 # QUIET true says the fold changed nothing a frame would show) and VIEW
@@ -168,11 +175,50 @@
     (when (vs :alt-screen) (terminal/exit-alt-screen out)))
   (flush-out program out))
 
+(defn- hold-input
+  "Wait out a hand-over, when one holds the input fiber (`hand-over`)."
+  [program]
+  (when-let [hold (program :input-hold)] (ev/take hold)))
+
+(defn hand-over
+  "Lend PROGRAM's terminal to THUNK and answer what it answers: the view's
+  modes and the session's undone, raw mode left and the input fiber held
+  off the tty while THUNK runs, so what it starts (a stopped process, an
+  editor) has the terminal as a shell would; then raw mode and the modes
+  back, the input let go and the renderer forgotten, so the next frame
+  paints whole.  An error in THUNK, or in giving the terminal back, is
+  reported and the rest of the way back still walked.  PROGRAM's :raw-mode,
+  when set, is [enter exit] standing in for the terminal's (a test's)."
+  [program thunk]
+  (def [enter-raw exit-raw] (or (program :raw-mode) [terminal/enter-raw-mode terminal/exit-raw-mode]))
+  (def hold (ev/chan 1))
+  (put program :input-hold hold)
+  # A read already waiting on the tty is called off; the fiber then waits
+  # out the hold before it reads again.  First, as the writes below wait
+  # on the loop.
+  (when-let [f (program :input-fiber)]
+    (when (index-of (fiber/status f) [:pending :suspended]) (ev/cancel f :hand-over)))
+  (undo-view-modes program)
+  (def out @"")
+  (terminal/exit-modes out)
+  (flush-out program out)
+  (try (exit-raw) ([e f] (report-error program :hand-over e f)))
+  (def result (try (thunk) ([e f] (report-error program :hand-over e f) nil)))
+  (try (enter-raw) ([e f] (report-error program :hand-over e f)))
+  (terminal/enter-modes out)
+  (flush-out program out)
+  (put program :input-hold nil)
+  (ev/give hold true)
+  (render/forget (program :renderer))
+  (resize program)
+  result)
+
 (defn handle-messages
   "Fold MESSAGES into the model and queue the commands they answer.  A quit
   message stops the program; :suspend hands the terminal back and stops the
-  process until SIGCONT; a terminal-io message runs its thunk with the
-  output buffer; a window-size message resizes the renderer before the
+  process until SIGCONT; a hand-over message lends the terminal to its
+  thunk (`hand-over`) and sends on the message the thunk answers; a
+  terminal-io message runs its thunk with the output buffer; a window-size message resizes the renderer before the
   model sees it.  A fold that fails costs its own message: it is reported
   and the batch goes on.  Answers whether a frame is owed."
   [program messages]
@@ -183,14 +229,12 @@
       (program :hung-up) (break)
       (msg/is? m :quit) (do (put program :running false) (break))
       (= m :suspend)
-      (do (undo-view-modes program)
-        (def out @"") (terminal/exit-modes out) (flush-out program out)
-        (terminal/exit-raw-mode)
-        (unless (= :windows (os/which)) (os/execute ["kill" "-STOP" (string (os/getpid))] :p))
-        (terminal/enter-raw-mode)
-        (terminal/enter-modes out) (flush-out program out)
-        (render/forget (program :renderer))
-        (resize program)
+      (do (hand-over program (fn [] (unless (= :windows (os/which))
+                                      (os/execute ["kill" "-STOP" (string (os/getpid))] :p))))
+        (set updated true))
+      (msg/is? m :hand-over)
+      (let [r (hand-over program (m :thunk))]
+        (when (dictionary? r) (send program r))
         (set updated true))
       (msg/is? m :terminal-io)
       (let [out @""]
@@ -251,12 +295,16 @@
   (def src (input/source ""))
   (put src :more (fn [gap]
                    (def before (length (src :buf)))
-                   (def r (try (terminal/tty-read tty 4096 (src :buf) gap) ([_] :timeout)))
+                   (def r (try (terminal/tty-read tty 4096 (src :buf) gap)
+                            ([e] (when (= e :hand-over) (hold-input program)) :timeout)))
                    (when (nil? r) (put src :ended true))
                    (> (length (src :buf)) before)))
   (while (and (program :running) (not (src :ended)))
     (input/compact! src)
-    (def r (try (terminal/tty-read tty 4096 (src :buf)) ([_] nil)))
+    # A read a hand-over calls off is no end: the bytes it took, if any,
+    # are in the buffer, and reading goes on once the terminal is back.
+    (def r (try (terminal/tty-read tty 4096 (src :buf))
+             ([e] (when (= e :hand-over) (hold-input program) :held))))
     (if (nil? r)
       (put src :ended true)
       (forever
@@ -305,7 +353,8 @@
     (try (os/sigaction :tstp (fn [] (mailbox/post! (program :mailbox) :suspend)) true) ([_] nil))
     (try (os/sigaction :hup (fn [] (hang-up program hang-up-grace-seconds)) true) ([_] nil))
     (array/push fibers (ev/go (fn [] (worker program))))
-    (array/push fibers (ev/go (fn [] (input-loop program))))
+    (put program :input-fiber (ev/go (fn [] (input-loop program))))
+    (array/push fibers (program :input-fiber))
     (resize program)
     (array/push fibers (ev/go (fn [] (size-loop program))))
     (run-command program ((program :init) (program :model)))

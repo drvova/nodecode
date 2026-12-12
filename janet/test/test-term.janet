@@ -1,5 +1,6 @@
 # test-term.janet -- the terminal core: the key decoder, display widths,
-# the styled-row parser, the painter's diff, the program's wheel coalescing.
+# the styled-row parser, the painter's diff, the program's wheel coalescing
+# and its hand-over of the terminal.
 # Cases ported from upstream test/term/input-test.lisp and screen-test.lisp.
 #
 # SPDX-License-Identifier: MIT
@@ -178,5 +179,53 @@
   (def r (program/coalesce-wheel ms))
   (check (= 3 (length r)))
   (check (= 2 ((r 0) :count)) "two notches up fold into one message"))
+
+(deftest "program lends the terminal out and takes it back whole"
+  # The terminal is one end of a loopback connection: the frames written
+  # to it are read at the other end, and the keys written there are what
+  # the input fiber reads.
+  (def server (net/server "127.0.0.1" 0))
+  (def [_ port] (net/localname server))
+  (def tty (net/connect "127.0.0.1" port))
+  (def far (net/accept server))
+  (def raw @[])
+  (def errors @[])
+  (def p (program/make-program @{} :update (fn [model m] [model nil true]) :view (fn [_] nil)
+                               :errors (fn [where err fiber] (array/push errors [where err]))))
+  (put p :tty tty)
+  (put p :running true)
+  (put p :raw-mode [(fn [] (array/push raw :enter)) (fn [] (array/push raw :exit))])
+  (put-in p [:renderer :last-view] @{:alt-screen true :mouse-mode :cell-motion :keyboard-enhancements true})
+  (put-in p [:renderer :last-buffer] @{:width 80 :height 24})
+  (put p :input-fiber (ev/go (fn [] (program/input-loop p))))
+  (ev/sleep 0.05)
+  (var depth-while-lent nil)
+  (def answer
+    (program/hand-over
+      p (fn []
+          (array/push raw :borrowed)
+          # A key typed while the terminal is lent is the borrower's.
+          (ev/write far "a")
+          (ev/sleep 0.1)
+          (set depth-while-lent (length ((p :mailbox) :items)))
+          {:type :lent})))
+  (check (= :lent (answer :type)) "the borrower's answer comes back")
+  (check (deep= @[:exit :borrowed :enter] raw) "raw mode left for the borrower and entered after")
+  (check (= 0 depth-while-lent) "the input fiber reads nothing while the terminal is lent")
+  (check (nil? (get-in p [:renderer :last-buffer])) "the next frame paints whole")
+  (check (nil? (p :input-hold)) "the input is let go")
+  (def written @"")
+  (while (not (string/find "\e[?1004h" written))
+    (ev/read far 4096 written 2))
+  (def left (string/find "\e[?1049l" written))
+  (check (and left (string/find "\e[?1002l" written) (string/find "\e[<u" written))
+         "the alternate screen, mouse and kitty keyboard are undone")
+  (check (and left (< left (string/find "\e[?1004l" written)) (< (string/find "\e[?1004l" written) (string/find "\e[?1004h" written)))
+         "focus reports off before the borrower, back after")
+  (check (wait-until (fn [] (find |(and (msg/is? $ :key) (= "a" ($ :code))) ((p :mailbox) :items))) 2)
+         "the input fiber reads again once the terminal is back")
+  (check (empty? errors) "nothing was reported")
+  (put p :running false)
+  (:close far) (:close tty) (:close server))
 
 (finish)

@@ -24,6 +24,8 @@
 (import /nodecode/tui/toast)
 (import /nodecode/tui/settings-sheet)
 (import /nodecode/tui/local-command)
+(import /nodecode/tui/external-editor)
+(import /nodecode/tui/dialog)
 (import /nodecode/config)
 (import /nodecode/tui/transcript/markdown :as md)
 (import /nodecode/tui/transcript/ingest :as ig)
@@ -123,6 +125,72 @@
   (check (keys/keybind-matches? over :quit "x" msg/mod-ctrl) "an override replaces the chords")
   (check (not (keys/keybind-matches? over :quit "q" msg/mod-ctrl)))
   (check (empty? (over :help)) "none unbinds"))
+
+(deftest "external editor: the Ctrl+G keybind and the editor it names"
+  (def km (keys/resolve-keybinds []))
+  (check (keys/keybind-matches? km :external-editor "g" msg/mod-ctrl) "ctrl+g opens the external editor")
+  (check (= "Ctrl+G" (keys/keybind-chords-label km :external-editor)))
+  (check (not (some (fn [[action]] (and (not= action :external-editor) (keys/keybind-matches? km action "g" msg/mod-ctrl)))
+                    keys/keybind-actions))
+         "no other action holds ctrl+g")
+  (defn env [t] (fn [name] (t name)))
+  (check (= "code -w" (external-editor/editor-command (env {"VISUAL" "code -w" "EDITOR" "nano"}))) "VISUAL first, its arguments kept")
+  (check (= "nano" (external-editor/editor-command (env {"VISUAL" "" "EDITOR" "nano"}))) "an empty VISUAL falls through to EDITOR")
+  (check (= "vi" (external-editor/editor-command (env {}))) "vi when neither is set"))
+
+(deftest "external editor: the draft goes out and comes back"
+  (unless (not-on-windows "the editor scripts" "they are POSIX shell scripts")
+    (def dir (util/path-join home "editor"))
+    (util/mkdirp dir)
+    (defn script [name body]
+      (def p (util/path-join dir name))
+      (spit p (string "#!/bin/sh\n" body "\n"))
+      (os/chmod p 8r755)
+      p)
+    # Each script notes the path it was given, so the temp file's removal
+    # can be seen.
+    (def seen (util/path-join dir "seen"))
+    (def rewrite (script "rewrite.sh" (string "printf %s \"$1\" > " seen "\nsed 's/old/new/' \"$1\" > \"$1.x\" && cat \"$1.x\" > \"$1\" && rm \"$1.x\"")))
+    (def failing (script "failing.sh" "echo junk > \"$1\"\nexit 3"))
+    (def args (script "args.sh" "printf 'got %s\\n' \"$1\" > \"$2\""))
+    (def emptying (script "emptying.sh" ": > \"$1\""))
+    (def was (os/getenv "VISUAL"))
+    (defn ctrl-g
+      "Ctrl+G on MODEL under VISUAL: the hand-over the key asks for, its
+      thunk run here (no terminal to lend), and the message folded."
+      [model visual]
+      (os/setenv "VISUAL" visual)
+      (def [_ cmd] (frame/handle-key model (msg/key "g" :mod msg/mod-ctrl)))
+      (def lend (and cmd (cmd)))
+      (when (msg/is? lend :hand-over)
+        (frame/update model ((lend :thunk))))
+      lend)
+    (defer (os/setenv "VISUAL" was)
+      (def model (m/make-model :session-id "s"))
+      (editor/insert (model :editor) "fix the old bug")
+      (check (msg/is? (ctrl-g model rewrite) :hand-over) "ctrl+g asks the loop to lend the terminal")
+      (check (= "fix the new bug" (editor/value (model :editor))) "the saved file becomes the draft, its newline dropped")
+      (def draft-file (string (slurp seen)))
+      (check (and (string/has-suffix? ".md" draft-file) (not (os/stat draft-file))) "the .md temp file is removed")
+      (check (nil? (composer/active-status model)) "a good edit says nothing")
+      (ctrl-g model failing)
+      (check (= "fix the new bug" (editor/value (model :editor))) "a nonzero exit keeps the draft")
+      (check (string/find "exited 3" (get (composer/active-status model) :text "")) "and says so in the composer status")
+      (check (get (composer/active-status model) :error-p) "as a failure")
+      (composer/show-status model nil)
+      (ctrl-g model "true")
+      (check (= "fix the new bug" (editor/value (model :editor))) "an unchanged file keeps the draft")
+      (check (nil? (composer/active-status model)) "quietly")
+      (ctrl-g model emptying)
+      (check (= "fix the new bug" (editor/value (model :editor))) "an emptied file keeps the draft")
+      (ctrl-g model (string args " -w"))
+      (check (= "got -w" (editor/value (model :editor))) "the command's own arguments ride before the file")
+      (ctrl-g model (util/path-join dir "no-such-editor"))
+      (check (= "got -w" (editor/value (model :editor))) "an editor that is not there keeps the draft")
+      (check (string/find "exited 127" (get (composer/active-status model) :text "")) "and says it exited")
+      (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1)] nil)
+      (check (nil? (ctrl-g model rewrite)) "an open dialog owns ctrl+g: nothing is handed over")
+      (check (= "got -w" (editor/value (model :editor)))))))
 
 (deftest "composer: paste collapse and expansion"
   (def model (m/make-model :session-id "s"))
@@ -856,6 +924,18 @@ else:
     res['footer'] = wait_for('sessions', 40)
     res['home'] = 'Tip' in scr.text()
     res['first'] = scr.text()
+    # Ctrl+G lends the terminal to $VISUAL, which rewrites the draft; the
+    # frame comes back whole with the edited draft in the composer.
+    os.write(fd, b'draftword')
+    wait_for('draftword', 10)
+    before = len(raw_text())
+    os.write(fd, b'\x07')
+    res['edited'] = wait_for('editedword', 20)
+    lent = raw_text()[before:]
+    left = lent.find('\x1b[?1049l')
+    res['editor_alt'] = left >= 0 and lent.find('\x1b[?1049h', left) > left
+    os.write(fd, b'\x03')
+    wait_for_gone('editedword', 10)
     os.write(fd, b'hi')
     res['typed'] = wait_for('hi', 10)
     os.write(fd, b'\r')
@@ -935,14 +1015,26 @@ print(json.dumps(res))
           script (util/path-join home "drive.py")]
       (mock-config tui-home (mk :url))
       (spit script driver)
+      # The editor Ctrl+G runs: it notes the terminal's settings (raw mode
+      # left: canonical input and echo back) and rewrites the draft.
+      (def visual (util/path-join tui-home "visual.sh"))
+      (def stty-seen (util/path-join tui-home "visual-stty"))
+      (spit visual (string "#!/bin/sh\nstty -a > " stty-seen " 2>&1\n"
+                           "sed 's/draftword/editedword/' \"$1\" > \"$1.x\" && cat \"$1.x\" > \"$1\" && rm \"$1.x\"\n"))
+      (os/chmod visual 8r755)
       (def r (util/run ["python3" script ;(bin)]
                        :env (merge (os/environ) {"NODECODE_HOME" tui-home "NODECODE_MODELS_CATALOG_URL" ""
-                                                 "TERM" "xterm-256color" "NODECODE_LINE_SHELL" "0"
+                                                 "TERM" "xterm-256color" "NODECODE_LINE_SHELL" "0" "VISUAL" visual
                                                  "DRIVE_PNG" png "XDG_CACHE_HOME" (util/path-join tui-home "cache")})))
       (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
       (unless res (eprint (r :out) (r :err)))
       (check (and res (res "footer")) "the full-screen frame paints its footer")
       (check (and res (res "home")) "the landing screen shows before the first prompt")
+      (check (and res (res "edited")) "ctrl+g's editor rewrites the draft in the composer")
+      (check (and res (res "editor_alt")) "the alternate screen is left for the editor and taken back")
+      (let [seen (try (string (slurp stty-seen)) ([_] ""))]
+        (check (and (peg/find '(* (set " \n") "icanon") seen) (peg/find '(* (set " \n") "echo") seen))
+               "the editor gets a cooked terminal: raw mode left"))
       (check (and res (res "answer")) "the mock's answer renders, its markdown painted")
       (check (and res (res "completed")) "the turn completes in the composer status")
       (check (and res (res "exited")) "ctrl+q leaves")
