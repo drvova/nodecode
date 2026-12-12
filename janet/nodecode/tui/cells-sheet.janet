@@ -18,7 +18,12 @@
 # organism stands on marked; Enter on an older one goes back to it after a
 # confirm (the admin rollback op).
 #
-# Narrowed, said here: /cells has no new-cell scaffold; a generation is
+# Home's first row, + New cell, leaves "Make a cell that " in the composer
+# (upstream's CELLS-NEW): the operator finishes the sentence and the agent
+# builds it as a made cell (made-cells.janet's new-cell); /cells new NAME
+# or /cells new WHAT IT DOES starts the sentence with them.
+#
+# Narrowed, said here: a generation is
 # shown by what it recorded (version, reason, the cell folders' heads) --
 # the Janet port seals no per-change descriptions.
 
@@ -26,6 +31,7 @@
 (import ./sheet)
 (import ./dialog)
 (import ./composer)
+(import ./history)
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 (var admin-call "(fn [model op args then]): tui/commands' admin call." nil)
@@ -72,6 +78,40 @@
                           :badge (if (r "on") ["installed" :success] ["hub" :muted])}))))
   out)
 
+(def new-cell-lines
+  "What the pane says of the new row, a paragraph each."
+  ["Say what it should do. The agent asks what it still needs, builds it as a cell of its own and turns it on here, with no restart."
+   "Enter leaves \u201cMake a cell that \u201d in the composer: finish the sentence."
+   "Anywhere else, in a room or on the web page, just ask for one."])
+
+(defn new-cell-item
+  "Home's `+ New cell' row: Enter or Space starts a cell by talking."
+  []
+  @{:label "+ New cell" :value :new :new true :search "new cell"})
+
+(defn cell-sentence
+  "The sentence a new cell starts from: `Make a cell that ', NAME and WHAT
+  it does in it when given."
+  [&opt name what]
+  (string "Make a cell " (if name (string "named " name " ") "") "that " (or what "")))
+
+(defn new-words
+  "WORDS after /cells new as [NAME WHAT]: one word names the cell; more say
+  what it does."
+  [words]
+  (def w (string/trim (or words "")))
+  (cond (empty? w) [nil nil]
+        (string/find " " w) [nil w]
+        [w nil]))
+
+(defn cells-new
+  "Start a cell by talking: close the sheet and leave the composer reading
+  `Make a cell that ', for the operator to finish."
+  [model &opt name what]
+  (when (dialog/current model) (dialog/dismiss-dialog model nil))
+  (history/replace-composer-text model (cell-sentence name what))
+  nil)
+
 (defn- short-pin [commit] (if (string? commit) (string/slice commit 0 (min 12 (length commit))) ""))
 
 (defn hub-source
@@ -83,6 +123,8 @@
   "The chosen cell laid open: what it is for, its failure whole, its
   commands, whether it runs, its folder."
   [item]
+  (when (item :new)
+    (break (seq [p :in new-cell-lines l :in [[p :foreground] ["" nil]]] l)))
   (def r (item :row))
   (when (item :hub)
     (break [[(or (r "description") "") :foreground] ["" nil]
@@ -113,7 +155,8 @@
                                 [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
                                 :empty-label "Reading the cells…"))
   (put s :tab :home)
-  (put s :home-items @[])
+  (put s :home-items @[(new-cell-item)])
+  (put s :items (s :home-items))
   (put s :hub-items nil)
   (defn show [tab]
     (put s :tab tab)
@@ -134,9 +177,12 @@
   (defn load [model answer]
     (when (= s (dialog/current model))
       (if (answer :error) (put s :empty-label (answer :error))
-        (do (put s :home-items (cell-items answer))
+        (do (put s :home-items @[(new-cell-item) ;(cell-items answer)])
           (when (= :home (s :tab))
             (put s :items (s :home-items)) (put s :empty-label "No cells")
+            # The sheet opens on a cell, so Space never starts one.
+            (unless (get-in s [:items (s :sel) :row])
+              (put s :sel (or (find-index |($ :row) (s :items)) 0)))
             (sheet/list-sheet-move s 0))))
       (when-let [t (and (not (answer :error)) (answer "text"))]
         (sheet/sheet-flash s t :success))))
@@ -154,6 +200,7 @@
                                     (if (v :error) (sheet/sheet-flash s (v :error) :danger) (load model v)))))
                       saying))
   (put s :on-space (fn [model s item]
+                     (if (item :new) (cells-new model)
                      (unless (item :heading)
                        (def on (truthy? (get-in item [:row "on"])))
                        (cond
@@ -166,11 +213,12 @@
                          (do (put s :asked nil)
                            ((s :hub-install) model s item))
                          (switch model s {"name" (item :value) "on" (not on)}
-                                 (string "Turning " (item :value) (if on " off…" " on…")))))))
+                                 (string "Turning " (item :value) (if on " off…" " on…"))))))))
   (put s :on-enter (fn [model s item]
+                     (if (item :new) (cells-new model)
                      (when (and (not (item :heading)) (not (get-in item [:row "on"]))
                                 (= "shipped" (get-in item [:row "source"])))
-                       (switch model s {"name" (item :value) "on" true} (string "Installing " (item :value) "…")))))
+                       (switch model s {"name" (item :value) "on" true} (string "Installing " (item :value) "…"))))))
   (put s :on-key (fn [model s k]
                    (unless (= " " (k :code))
                      (put s :asked nil)
@@ -181,7 +229,7 @@
                      (and (= :left (k :code)) (not (s :open)) (= :hub (s :tab))) (do (show :home) true)
                      (and (= "r" (k :code)) (= :home (s :tab)) (zero? (length (s :query))))
                      (do (when-let [item (sheet/list-sheet-chosen s)]
-                           (unless (item :heading)
+                           (unless (or (item :heading) (item :new))
                              (switch model s {"name" (item :value)} (string "Restarting " (item :value) "…"))))
                        true))))
   (put s :hub-install

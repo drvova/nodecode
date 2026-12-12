@@ -746,8 +746,12 @@
                 "setup" (bare "setup" setup/open-setup)
                 "login" (bare "login" (fn [model] (account-login/open-login model)))
                 "logout" (bare "logout" account-login/open-logout)
-                "cells" (fn [model args] (if (empty? args) (do (cells-sheet/open-cells-sheet model) [model nil])
-                                            (fallback model (string "/cells " args))))
+                "cells" (fn [model args]
+                          (def words (string/trim (or args "")))
+                          (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
+                                (or (= words "new") (string/has-prefix? "new " words))
+                                (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
+                                (fallback model (string "/cells " args))))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (settings-sheet/open-settings-sheet model settings-actions)))
                 "gateway" (fn [model args]
