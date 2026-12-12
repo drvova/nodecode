@@ -10,7 +10,6 @@
 # :key, :paste, :click, :wheel and :hover; the frame paints its window last
 # through the view's overlay, every cell outside it dimmed toward its ground.
 
-(import ../term/width)
 (import ../term/message :as msg)
 (import ../term/screen)
 (import ./theme)
@@ -19,69 +18,29 @@
 (import ./dialog)
 (import ./paint)
 (import ./transcript/layout :as lay)
+(import ../ui/text)
+(import ../ui/style)
+(import ../ui/canvas)
+(import ../ui/list)
+(import ../ui/hints)
+(import ../ui/hit)
 
 # ------------------------------------------------------------ the canvas
 
-(defn make-sheet-canvas "A WIDTH x HEIGHT canvas of blank cells." [width height]
-  @{:width width :height height
-    :chars (seq [_ :range [0 height]] (array/new-filled width " "))
-    :inks (seq [_ :range [0 height]] (array/new-filled width nil))})
+# A sheet paints onto a UI-library canvas (ui/canvas), under the names the
+# sheets have always called it by.
 
-(defn- unseat [canvas x y]
-  (def chars ((canvas :chars) y))
-  (def ch (chars x))
-  (cond (and (nil? ch) (pos? x)) (put chars (dec x) " ")
-        (and (string? ch) (= 2 (theme/text-display-width ch)) (< (inc x) (canvas :width)))
-        (put chars (inc x) " ")))
+(def make-sheet-canvas "A WIDTH x HEIGHT canvas of blank cells (ui/canvas)." canvas/make)
+(def canvas-fill "Blank WIDTH x HEIGHT cells from X, Y in INK (ui/canvas)." canvas/fill)
 
-(defn canvas-fill "Blank WIDTH x HEIGHT cells from X, Y in INK." [canvas x y w h ink]
-  (for row (max 0 y) (min (canvas :height) (+ y h))
-    (for col (max 0 x) (min (canvas :width) (+ x w))
-      (unseat canvas col row)
-      (put ((canvas :chars) row) col " ")
-      (put ((canvas :inks) row) col ink))))
-
-(defn canvas-put
+(def canvas-put
   "TEXT in INK from column X of row Y, stopping at the first glyph that would
-  pass END (the right edge by default).  The column after the last painted."
-  [canvas x y text ink &opt end]
-  (def end (min (or end (canvas :width)) (canvas :width)))
-  (var x x)
-  (var stop false)
-  (each ch (width/chars (theme/display-text (string text)))
-    (unless stop
-      (def w (theme/text-display-width ch))
-      (if (> (+ x w) end)
-        (set stop true)
-        (when (pos? w)
-          (when (and (<= 0 x) (< -1 y (canvas :height)))
-            (unseat canvas x y)
-            (put ((canvas :chars) y) x ch)
-            (put ((canvas :inks) y) x ink)
-            (when (= w 2)
-              (unseat canvas (inc x) y)
-              (put ((canvas :chars) y) (inc x) nil)
-              (put ((canvas :inks) y) (inc x) ink)))
-          (+= x w)))))
-  x)
+  pass END (the right edge by default).  The column after the last painted
+  (ui/canvas)."
+  canvas/write)
 
-(defn canvas-rows "CANVAS as row strings, each run of one ink styled once." [canvas]
-  (seq [row :range [0 (canvas :height)]]
-    (def out @"")
-    (def run @"")
-    (var ink :none)
-    (defn flush []
-      (when (pos? (length run))
-        (buffer/push out (theme/styled (string run) (if (dictionary? ink) ink nil)))
-        (buffer/clear run)))
-    (for col 0 (canvas :width)
-      (def ch (((canvas :chars) row) col))
-      (when ch
-        (def i (((canvas :inks) row) col))
-        (unless (= ink i) (flush) (set ink i))
-        (buffer/push run ch)))
-    (flush)
-    (string out)))
+(defn canvas-rows "CANVAS as row strings, each run of one ink styled once." [c]
+  (canvas/rows c :profile (theme/effective-color-profile)))
 
 (def- inks @{})
 (var- inks-palette nil)
@@ -111,7 +70,7 @@
   "Make cells FROM below TO of ROW a pointer target: a click runs ACTION
   (fn [model sheet]), the pointer resting there HOVER."
   [sheet row from to action &opt hover]
-  (array/push (sheet :hits) [row from to action hover]))
+  (hit/add (sheet :hits) row from to action hover))
 
 (defn paint-lanes
   "Fill each [X WIDTH GROUND] of LANES down CANVAS; with EDGES the first and
@@ -170,7 +129,7 @@
   [model sheet width height size wide stacked]
   (def [x y w h edges] (sheet-box width height (size 0) (size 1) :whole (model :dialog-fullscreen)))
   (def canvas (make-sheet-canvas w h))
-  (put sheet :hits @[])
+  (put sheet :hits (hit/regions))
   (put sheet :stacked (< w 84))
   (def caret ((if (sheet :stacked) stacked wide) sheet canvas edges))
   [(canvas-rows canvas) x y (and caret [(+ x (caret 0)) (+ y (caret 1))])])
@@ -182,17 +141,7 @@
   (canvas-fill canvas x r w 1 (sheet-ink nil :ground ground))
   (when (= (theme/effective-color-profile) :none) (canvas-put canvas x r "›" nil)))
 
-(defn clip-tail "The last WIDTH columns of TEXT, an … leading when it was cut." [text w]
-  (if (<= (theme/text-display-width text) w) text
-    (let [cs (width/chars text)
-          kept @[]]
-      (var used 0)
-      (var i (dec (length cs)))
-      (while (and (>= i 0) (<= (+ used (theme/text-display-width (cs i))) (max 0 (dec w))))
-        (array/insert kept 0 (cs i))
-        (+= used (theme/text-display-width (cs i)))
-        (-- i))
-      (string "…" (string/join kept "")))))
+(def clip-tail "The last WIDTH columns of TEXT, an … leading when it was cut (ui/text)." text/clip-tail)
 
 (defn paint-search-field
   "The search field W wide from X on ROW: QUERY, else PLACEHOLDER quiet.  The
@@ -223,46 +172,25 @@
     true))
 
 (defn paint-scroll-marks "A ▴ on TOP when lines stand above OFFSET, a ▾ on BOTTOM when more follow." [canvas x top bottom offset rows count ground]
-  (when (pos? offset) (canvas-put canvas x top "▴" (sheet-ink :muted :ground ground)))
-  (when (< (+ offset rows) count) (canvas-put canvas x bottom "▾" (sheet-ink :muted :ground ground))))
+  (list/scroll-marks canvas x top bottom offset rows count (sheet-ink :muted :ground ground)))
 
 (defn paint-keys
   "KEYS, [KEY WORD] pairs, as caps and words on ROW from FROM, as many whole
   as fit before TO and FLASH [text tone] flush against TO; a cap naming one
   key is that key to click."
   [sheet canvas row from to keys flash ground]
-  (def flash-text (and flash (flash 0)))
-  (def room (- to from (if flash-text (+ 2 (theme/text-display-width flash-text)) 0)))
-  (var used 0)
-  (var at from)
-  (var stop false)
-  (each [key word] keys
-    (unless stop
-      (def w (+ (theme/text-display-width key) 3 (theme/text-display-width word) (if (pos? used) 2 0)))
-      (if (> (+ used w) room)
-        (set stop true)
-        (do (when (pos? used) (+= at 2))
-          (def start at)
-          (set at (canvas-put canvas at row (string " " key " ") (sheet-ink :key-chip)))
-          (set at (canvas-put canvas at row (string " " word) (sheet-ink :muted :ground ground)))
-          (when (keys/hint-key-press key)
-            (sheet-hit sheet row start at (fn [model sheet] (keys/hint-key-press key))))
-          (+= used w)))))
-  (when (and flash-text (<= from (- to (theme/text-display-width flash-text))))
-    (canvas-put canvas (- to (theme/text-display-width flash-text)) row flash-text
-                (sheet-ink (flash 1) :ground ground))))
+  (hints/paint canvas row from to keys
+               :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
+               :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
+               :on-key (fn [key start end]
+                         (when (keys/hint-key-press key)
+                           (sheet-hit sheet row start end (fn [model sheet] (keys/hint-key-press key)))))))
 
 # ------------------------------------------------------------ the pointer
 
 (defn sheet-target "The :action or :hover of the first target on frame cell X, Y (0-based)." [sheet x y which]
   (when-let [[rows left top] (sheet :layout)]
-    (def col (- x left))
-    (def row (- y top))
-    (var found nil)
-    (each [at from to action hover] (sheet :hits)
-      (def t (if (= which :hover) hover action))
-      (when (and (nil? found) t (= at row) (<= from col) (< col to)) (set found t)))
-    found))
+    (hit/at (sheet :hits) (- x left) (- y top) which)))
 
 (defn sheet-click "A left click on frame cell X, Y: the target there, if any." [model sheet x y]
   (when-let [action (sheet-target sheet x y :action)] (action model sheet)))
@@ -323,12 +251,6 @@
 
 (def sheet-backdrop-light "Percent of its own ink the frame behind a sheet keeps." 40)
 
-(defn- sgr-rgb [sgr]
-  (when (and sgr (> (length sgr) 3))
-    (def parts (string/split ";" sgr))
-    (cond (and (= "2" (get parts 1)) (= 5 (length parts))) (map scan-number (array/slice parts 2))
-          (= "5" (get parts 1)) (let [n (scan-number (get parts 2 ""))] (when n (theme/ansi256-rgb n))))))
-
 (defn sheet-overlay
   "The open sheet's window as a paint over the frame's buffer, every cell
   outside it dimmed toward its ground; nil while no sheet is open."
@@ -337,26 +259,15 @@
   (def profile (theme/effective-color-profile))
   (when (and (dialog/sheet? sheet) (sheet :layout))
     (def [rows left top w] (sheet :layout))
-    (def canvas (or (lay/canvas-rgb) ((theme/style-for-tone :selection-ground) :bg)))
+    (def ground (or (lay/canvas-rgb) ((theme/style-for-tone :selection-ground) :bg)))
     (def ink ((theme/style-for-tone :foreground) :fg))
-    (def dimmed @{})
     (fn [buf]
-      (when (and canvas (index-of profile [:truecolor :ansi256]))
-        (def bw (buf :width))
-        (for row 0 (buf :height)
-          (for col 0 bw
-            (unless (and (<= top row (+ top (length rows) -1)) (<= left col (+ left w -1)))
-              (def i (+ (* row bw) col))
-              (def fg (in (buf :fg) i))
-              (def bg (in (buf :bg) i))
-              (def k [fg bg])
-              (put (buf :fg) i
-                   (or (dimmed k)
-                       (let [v (theme/color-sgr (theme/blend-rgb (or (sgr-rgb fg) ink) (or (sgr-rgb bg) canvas)
-                                                                 sheet-backdrop-light)
-                                                true profile)]
-                         (put dimmed k v)
-                         v)))))))
+      (when (and ground (index-of profile [:truecolor :ansi256]))
+        (canvas/wash buf (canvas/spans-outside (buf :width) (buf :height) [left top w (length rows)])
+                     :fg (fn [fg bg]
+                           (theme/color-sgr (theme/blend-rgb (or (style/sgr-rgb fg) ink) (or (style/sgr-rgb bg) ground)
+                                                             sheet-backdrop-light)
+                                            true profile))))
       (screen/paint-rows buf rows :x left :y top))))
 
 (defn sheet-mouse
@@ -390,7 +301,7 @@
   "Open a sheet over MODEL: TITLE, and the sheet's :paint :key :paste :click
   :wheel :hover among KVS.  The sheet."
   [model title & kvs]
-  (def sheet (dialog/picker-dialog :title title :sheet true :hits @[] :flash nil :busy nil :layout nil ;kvs))
+  (def sheet (dialog/picker-dialog :title title :sheet true :hits (hit/regions) :flash nil :busy nil :layout nil ;kvs))
   (dialog/set-dialog model sheet)
   sheet)
 
@@ -459,17 +370,15 @@
 (defn- paint-list [sheet canvas x top w h ground]
   (def v (list-sheet-visible sheet))
   (def sel (min (sheet :sel) (dec (length v))))
-  (def offset (max 0 (min (sheet :offset) sel (max 0 (- (length v) h)))))
-  (def offset (if (>= sel (+ offset h)) (- sel h -1) offset))
-  (put sheet :offset offset)
-  (if (empty? v)
-    (canvas-put canvas (inc x) top (sheet :empty-label) (sheet-ink :muted :ground ground))
-    (for i 0 (min h (- (length v) offset))
-      (def at (+ offset i))
-      (paint-item canvas x (+ top i) w (v at) (= at sel) ground)
-      (sheet-hit sheet (+ top i) x (+ x w)
-                 (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil))))
-  (paint-scroll-marks canvas (+ x w -1) top (+ top h -1) offset h (length v) ground))
+  (when (empty? v)
+    (canvas-put canvas (inc x) top (sheet :empty-label) (sheet-ink :muted :ground ground)))
+  (put sheet :offset
+       (list/paint canvas x top w h (length v) sel (sheet :offset)
+                   (fn [at r selected]
+                     (paint-item canvas x r w (v at) selected ground)
+                     (sheet-hit sheet r x (+ x w)
+                                (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil)))
+                   :marks-ink (sheet-ink :muted :ground ground))))
 
 (defn- list-sheet-wide [sheet canvas edges]
   (def l (wide-sheet canvas edges (min 36 (math/floor (/ (canvas :width) 3)))))

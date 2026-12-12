@@ -25,6 +25,7 @@
 (import ../sys)
 (import ./media)
 (import ./fit)
+(import ../ui/style)
 
 (def- esc "\e")
 
@@ -58,61 +59,22 @@
   (cond (env "TMUX") :tmux
         (string/has-prefix? "screen" (or (env "TERM") "")) :screen))
 
-(defn color-profile
+(def color-profile
   "The colour profile the environment says: :truecolor, :ansi256, :ansi or
-  :none (upstream's detect-color-profile). IS-TTY false is :none."
-  [&named is-tty getenv]
-  (def env (or getenv os/getenv))
-  (def term (env "TERM"))
-  (defn has [hay & needles]
-    (and hay (some |(string/find $ (string/ascii-lower hay)) needles)))
-  (cond
-    (or (false? is-tty) (= term "dumb")) :none
-    (env "NO_COLOR") :ansi
-    (or (env "WT_SESSION") (env "TERM_PROGRAM")
-        (has (env "COLORTERM") "truecolor" "24bit" "direct")
-        (has term "truecolor" "24bit" "direct" "kitty" "ghostty" "wezterm" "alacritty" "foot" "konsole" "iterm"))
-    :truecolor
-    (has term "256color") :ansi256
-    (has term "color" "ansi" "xterm" "screen") :ansi
-    :ansi256))
+  :none (upstream's detect-color-profile). IS-TTY false is :none (ui/style)."
+  style/color-profile)
 
-(defn rgb-to-ansi256
-  "The nearest xterm-256 index to R G B: the 6x6x6 cube against the grey ramp."
-  [r g b]
-  (defn cube [v] (cond (< v 48) 0 (< v 115) 1 (max 0 (min 5 (div (- v 35) 40)))))
-  (def levels [0 0x5f 0x87 0xaf 0xd7 0xff])
-  (def [cr cg cb] [(cube r) (cube g) (cube b)])
-  (def gray (min 23 (div (+ r g b 6) 30)))
-  (def gv (+ 8 (* 10 gray)))
-  (defn d2 [a b c x y z] (+ (* (- a x) (- a x)) (* (- b y) (- b y)) (* (- c z) (- c z))))
-  (if (<= (d2 r g b (levels cr) (levels cg) (levels cb)) (d2 r g b gv gv gv))
-    (+ 16 (* 36 cr) (* 6 cg) cb)
-    (+ 232 gray)))
+(def rgb-to-ansi256
+  "The nearest xterm-256 index to R G B: the 6x6x6 cube against the grey ramp (ui/style)."
+  style/rgb-to-ansi256)
 
-(def ansi16
-  "The sixteen base colours as xterm paints them."
-  [[0 0 0] [205 0 0] [0 205 0] [205 205 0] [0 0 205] [205 0 205] [0 205 205] [229 229 229]
-   [127 127 127] [255 0 0] [0 255 0] [255 255 0] [92 92 255] [255 0 255] [0 255 255] [255 255 255]])
+(def ansi16 "The sixteen base colours as xterm paints them (ui/style)." style/ansi16)
 
 (defn color-sgr
   "The SGR parameters for the packed RGB COLOR under PROFILE, foreground when
   FG; nil under :none."
   [color fg profile]
-  (def r (band (brshift color 16) 255))
-  (def g (band (brshift color 8) 255))
-  (def b (band color 255))
-  (case profile
-    :truecolor (string (if fg 38 48) ";2;" r ";" g ";" b)
-    :ansi256 (string (if fg 38 48) ";5;" (rgb-to-ansi256 r g b))
-    :ansi (let [best (reduce (fn [best i]
-                               (def [x y z] (ansi16 i))
-                               (def d (+ (* (- r x) (- r x)) (* (- g y) (- g y)) (* (- b z) (- b z))))
-                               (if (< d (best 1)) [i d] best))
-                             [0 math/inf] (range 16))
-                i (best 0)]
-            (string (+ (if fg 30 40) (* 60 (div i 8)) (% i 8))))
-    nil))
+  (style/color-sgr [(band (brshift color 16) 255) (band (brshift color 8) 255) (band color 255)] fg profile))
 
 # ------------------------------------------------------------- kitty graphics
 

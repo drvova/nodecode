@@ -23,6 +23,8 @@
 (import ./theme)
 (import ./model :as m)
 (import ./transcript/layout :as lay)
+(import ../ui/style)
+(import ../ui/canvas :as ui-canvas)
 
 (def band-top "The frame row (0-based) the transcript band starts on." 3)
 (def double-click-ms "How soon a second press on the same cell marks its word." 400)
@@ -157,12 +159,7 @@
           :when (and l (<= l1 l l2))]
       [(+ top r) (+ left (if (= l l1) c1 0)) (if (= l l2) (+ left c2) right)])))
 
-(defn sgr-rgb "The rgb an SGR colour text names (truecolor or 256), or nil." [sgr]
-  (def codes (map scan-number (string/split ";" (or sgr ""))))
-  (case (length codes)
-    5 (tuple ;(array/slice codes 2))
-    3 (theme/ansi256-rgb (codes 2))
-    nil))
+(def sgr-rgb "The rgb an SGR colour text names (truecolor or 256), or nil (ui/style)." style/sgr-rgb)
 
 (defn wash-cells
   "The overlay washing CELLS ([row first last] each) in the :selection
@@ -172,22 +169,13 @@
   (def profile (theme/effective-color-profile))
   (def sel ((theme/style-for-tone :selection) :bg))
   (def canvas (or (lay/canvas-rgb) [0 0 0]))
-  (def washes @{})
   (fn [buf]
-    (def width (buf :width))
-    (each [row first last] cells
-      (when (< row (buf :height))
-        (for col (max 0 first) (min width (inc last))
-          (def i (+ (* row width) col))
-          (if (or (= profile :none) (nil? sel))
-            (put (buf :attrs) i (bor (in (buf :attrs) i) 8))
-            (let [under (in (buf :bg) i)
-                  k (or under :canvas)]
-              (put (buf :bg) i (or (washes k)
-                                   (let [v (theme/color-sgr (theme/blend-rgb sel (or (sgr-rgb under) canvas) selection-overlay-alpha)
-                                                            false profile)]
-                                     (put washes k v)
-                                     v))))))))))
+    (if (or (= profile :none) (nil? sel))
+      (ui-canvas/wash buf cells :attrs |(bor $ 8))
+      (ui-canvas/wash buf cells
+                      :bg (fn [under]
+                            (theme/color-sgr (theme/blend-rgb sel (or (sgr-rgb under) canvas) selection-overlay-alpha)
+                                             false profile))))))
 
 # ------------------------------------------------------------- the drag edge
 

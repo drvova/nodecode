@@ -17,29 +17,18 @@
 # the per-theme answer hues) lives in themes.janet, which replaces
 # `palette' when a theme is engaged.
 
-(import ../term/width)
 (import ../image/term :as picture)
+(import ../ui/style)
+(import ../ui/text)
+(import ../ui/list)
+(import ../ui/progress)
 
-(defn vstyle
-  "One resolved style: optional fg/bg rgb plus attributes."
-  [&named fg bg bold dim italic underline strike]
-  (def t @{})
-  (when fg (put t :fg (tuple ;fg)))
-  (when bg (put t :bg (tuple ;bg)))
-  (each [k v] [[:bold bold] [:dim dim] [:italic italic] [:underline underline] [:strike strike]]
-    (when v (put t k true)))
-  (table/to-struct t))
+(def vstyle "One resolved style: optional fg/bg rgb plus attributes (ui/style)." style/vstyle)
 
-(defn style-with
+(def style-with
   "A copy of STYLE with the given slots replaced; an attribute given as
-  false clears it."
-  [style & kvs]
-  (def t (merge (or style {})))
-  (each [k v] (partition 2 kvs)
-    (cond (or (= k :fg) (= k :bg)) (when v (put t k v))
-          v (put t k true)
-          (put t k nil)))
-  (table/to-struct t))
+  false clears it (ui/style)."
+  style/style-with)
 
 # --------------------------------------------------------------- the palette
 
@@ -154,12 +143,7 @@
 
 # --------------------------------------- blending, contrast, the dim primitive
 
-(defn blend-rgb
-  "PERCENT parts FG over BG, integer math rounded."
-  [fg bg percent]
-  (cond (nil? fg) bg
-        (nil? bg) fg
-        (tuple ;(map (fn [f b] (math/floor (/ (+ (* f percent) (* b (- 100 percent)) 50) 100))) fg bg))))
+(def blend-rgb "PERCENT parts FG over BG, integer math rounded (ui/style)." style/blend-rgb)
 
 (defn relative-luminance
   "WCAG relative luminance of RGB, 0 for black to 1 for white."
@@ -194,16 +178,9 @@
   found)
 
 (defn rgb-to-ansi256 "The nearest xterm-256 index to RGB." [rgb]
-  (picture/rgb-to-ansi256 ;rgb))
+  (style/rgb-to-ansi256 ;rgb))
 
-(defn ansi256-rgb
-  "The rgb xterm paints for 256-colour INDEX, nil out of range."
-  [index]
-  (def scale [0 0x5f 0x87 0xaf 0xd7 0xff])
-  (cond (or (not (int? index)) (neg? index) (> index 255)) nil
-        (< index 16) (tuple ;(picture/ansi16 index))
-        (< index 232) (let [i (- index 16)] [(scale (div i 36)) (scale (% (div i 6) 6)) (scale (% i 6))])
-        (let [v (+ 8 (* 10 (- index 232)))] [v v v])))
+(def ansi256-rgb "The rgb xterm paints for 256-colour INDEX, nil out of range (ui/style)." style/ansi256-rgb)
 
 (def text-grounds
   "The tones whose backgrounds text is painted on."
@@ -268,71 +245,24 @@
 (defn color-sgr
   "SGR parameter string for RGB under PROFILE, or nil when colourless."
   [rgb fg profile]
-  (picture/color-sgr (bor (blshift (rgb 0) 16) (blshift (rgb 1) 8) (rgb 2)) fg
-                     (if (= profile :auto) :truecolor profile)))
+  (style/color-sgr rgb fg (if (= profile :auto) :truecolor profile)))
 
-(def sgr-reset "\e[0m")
-(def- sgr-cache @{})
+(def sgr-reset style/sgr-reset)
 
-(defn sgr-prefix
-  "The full SGR escape prefix for STYLE under PROFILE, \"\" when bare."
-  [style profile]
-  (def key [style profile])
-  (or (sgr-cache key)
-      (let [parts @[]]
-        (unless (= profile :none)
-          (when (style :bold) (array/push parts "1"))
-          (when (style :dim) (array/push parts "2"))
-          (when (style :italic) (array/push parts "3"))
-          (when (style :underline) (array/push parts "4"))
-          (when (style :strike) (array/push parts "9"))
-          (when (style :fg) (array/push parts (color-sgr (style :fg) true profile)))
-          (when (style :bg) (array/push parts (color-sgr (style :bg) false profile))))
-        (def v (if (empty? parts) "" (string "\e[" (string/join parts ";") "m")))
-        (put sgr-cache key v)
-        v)))
+(def sgr-prefix "The full SGR escape prefix for STYLE under PROFILE, \"\" when bare (ui/style)." style/sgr-prefix)
 
 # --------------------------------------------------------- display authority
 
-(defn- control-at
-  "The byte length of the control codepoint at I of TEXT, or nil: C0 minus
-  tab, DEL, and C1 (U+0080-U+009F, two bytes)."
-  [text i]
-  (def b (in text i))
-  (cond (and (< b 32) (not= b 9)) 1
-        (= b 127) 1
-        (and (= b 0xC2) (< (inc i) (length text)) (<= 0x80 (in text (inc i)) 0x9F)) 2))
-
-(defn display-text
-  "TEXT with every control codepoint replaced by its Control Picture: U+2400+
-  code for C0, U+2421 for DEL, U+2426 for C1."
-  [text]
-  (var any false)
-  (loop [i :range [0 (length text)] :until any]
-    (when (control-at text i) (set any true)))
-  (if (not any)
-    text
-    (let [out @""]
-      (var i 0)
-      (while (< i (length text))
-        (def n (control-at text i))
-        (def b (in text i))
-        (cond (nil? n) (do (buffer/push-byte out b) (++ i))
-              (= n 2) (do (buffer/push out "␦") (+= i 2))
-              (= b 127) (do (buffer/push out "␡") (++ i))
-              (do (buffer/push out (width/encode (+ 0x2400 b))) (++ i))))
-      (string out))))
+(def display-text
+  "TEXT with every control codepoint replaced by its Control Picture
+  (ui/text)."
+  text/display-text)
 
 (defn styled
   "TEXT, every control codepoint pictured, wrapped in the SGR sequence for
   STYLE; plain under :none."
   [text style &opt profile]
-  (default profile (effective-color-profile))
-  (def t (display-text text))
-  (def prefix (and style (sgr-prefix style profile)))
-  (if (and prefix (pos? (length prefix)) (pos? (length t)))
-    (string prefix t sgr-reset)
-    t))
+  (style/styled text style (or profile (effective-color-profile))))
 
 (defn blank-byte? "Space, tab, CR or LF." [b] (or (= b 32) (= b 9) (= b 13) (= b 10)))
 
@@ -341,94 +271,15 @@
 
 # --------------------------------------------- display width, the line breaker
 
-(defn char-width-at
-  "[columns bytes] of the codepoint at byte I of TEXT, as painted: a control
-  codepoint is 1 column, its picture."
-  [text i]
-  (if-let [n (control-at text i)]
-    [1 n]
-    (let [[cp len] (width/decode text i)]
-      [(width/codepoint-width cp) len])))
+# The measure and the line breaker are the UI library's (ui/text), under
+# the names the TUI has always called them by.
 
-(defn text-display-width
-  "Columns TEXT occupies as painted."
-  [text]
-  (var w 0) (var i 0)
-  (def n (length text))
-  (while (< i n)
-    (def [c len] (char-width-at text i))
-    (+= w c) (+= i len))
-  w)
-
-(defn take-display-prefix
-  "The longest prefix of TEXT whose display width fits BUDGET."
-  [text budget]
-  (var w 0) (var i 0) (var cut nil)
-  (def n (length text))
-  (while (and (< i n) (nil? cut))
-    (def [c len] (char-width-at text i))
-    (+= w c)
-    (if (> w budget) (set cut i) (+= i len)))
-  (if cut (string/slice text 0 cut) text))
-
-(defn break-fragments
-  "Split TEXT (one logical line) into [start end] byte fragments: FIRST-WIDTH
-  columns for the first, CONT-WIDTH for the rest.  HIDDEN, an indexed
-  collection of booleans over TEXT's bytes, marks bytes never painted
-  (Markdown's markers); SOFT breaks a word wider than the row after its last
-  , - / _ or . instead of where the row runs out.  Greedy and word-aware; a
-  word wider than any row is the one hard break; empty text yields one empty
-  fragment."
-  [text first-width cont-width &named hidden soft]
-  (def len (length text))
-  (defn shown? [i] (not (and hidden (get hidden i))))
-  (if (zero? len)
-    @[[0 0]]
-    (let [out @[]]
-      (var start 0)
-      (var width (max 1 first-width))
-      (while (< start len)
-        (var fw 0) (var index start) (var break-end nil) (var stop false)
-        (while (and (< index len) (not stop))
-          (def [c n] (char-width-at text index))
-          (def delta (if (shown? index) c 0))
-          (if (and (pos? fw) (> (+ fw delta) width))
-            (set stop true)
-            (do (+= fw delta)
-              (def at index)
-              (+= index n)
-              (when (and (= (in text at) 32) (shown? at)) (set break-end index)))))
-        (defn soft-at []
-          (var found nil)
-          (var at (dec index))
-          (def floor-at (max (+ start 8) (- index 32)))
-          (while (and (> at floor-at) (nil? found))
-            (when (and (string/check-set ",-/_." (string/slice text (dec at) at)) (shown? (dec at)))
-              (set found at))
-            (-- at))
-          found)
-        (def end
-          (cond (>= index len) len
-                (and break-end (> break-end start)) break-end
-                (or (and soft (soft-at)) index)))
-        (array/push out [start end])
-        (set start end)
-        (set width (max 1 cont-width)))
-      out)))
-
-(defn wrapped-lines
-  "TEXT broken at WIDTH columns, each line's trailing blanks trimmed."
-  [text width]
-  (map (fn [[s e]] (string/trimr (string/slice text s e) " ")) (break-fragments text width width)))
-
-(defn cap-lines
-  "LINES, at most MOST of them, the last cut to WIDTH columns with an … when
-  there were more."
-  [lines most width]
-  (def kept (array/slice lines 0 (min most (length lines))))
-  (when (and (< most (length lines)) (pos? (length kept)))
-    (put kept (dec (length kept)) (string (take-display-prefix (last kept) (dec width)) "…")))
-  kept)
+(def char-width-at "[columns bytes] of the codepoint at byte I of TEXT, as painted (ui/text)." text/char-width-at)
+(def text-display-width "Columns TEXT occupies as painted (ui/text)." text/display-width)
+(def take-display-prefix "The longest prefix of TEXT whose display width fits BUDGET (ui/text)." text/take-prefix)
+(def break-fragments "TEXT's greedy word-wrap fragments as [start end] byte ranges (ui/text)." text/break-fragments)
+(def wrapped-lines "TEXT broken at WIDTH columns, each line's trailing blanks trimmed (ui/text)." text/wrap)
+(def cap-lines "LINES, at most MOST, the last marked … when cut (ui/text)." text/cap-lines)
 
 # ---------------------------------------------------- body gutter geometry
 
@@ -494,23 +345,11 @@
 (defn status-mark
   "KIND's live mark at ELAPSED-MS into the turn."
   [elapsed-ms &opt kind]
-  (def frames (or (status-marks (or kind :default)) (status-marks :default)))
-  (frames (% (math/trunc (/ elapsed-ms status-running-frame-ms)) (length frames))))
+  (progress/spinner (or (status-marks (or kind :default)) (status-marks :default)) elapsed-ms status-running-frame-ms))
 
 # --------------------------------------------------------- scrollbar geometry
 
-(defn scrollbar-thumb
-  "The thumb for a track of TRACK-HEIGHT rows over TOTAL-ROWS of content with
-  VISIBLE-ROWS in view, scrolled to SCROLL: [top height].  ROUND-FN is floor
-  (the transcript) or ceil (the docked picker); FITS-NIL answers [nil nil]
-  while the content fits."
-  [track-height visible-rows total-rows scroll &named round-fn fits-nil]
-  (default round-fn math/floor)
-  (if (or (zero? track-height) (and fits-nil (<= total-rows visible-rows)))
-    (if fits-nil [nil nil] [0 0])
-    (let [total (max total-rows visible-rows)
-          height (min track-height (max 1 (round-fn (/ (* track-height visible-rows) (max total 1)))))
-          max-scroll (max 0 (- total visible-rows))
-          top (if (zero? max-scroll) 0
-                (math/floor (/ (* (min scroll max-scroll) (- track-height height)) max-scroll)))]
-      [top height])))
+(def scrollbar-thumb
+  "The thumb for a track of TRACK-HEIGHT rows over TOTAL-ROWS with
+  VISIBLE-ROWS in view, scrolled to SCROLL: [top height] (ui/list)."
+  list/scrollbar-thumb)
