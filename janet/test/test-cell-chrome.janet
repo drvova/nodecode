@@ -807,7 +807,7 @@
   (check (= (ch "bridge-token") (b :secret)) "the bridge holds this home's secret")
   (check (= (ch "bridge-token") (ch "bridge-token")) "minted once")
   (check (= 64 (length (ch "bridge-token"))))
-  (check (= 8r600 (band 8r777 (os/stat (ch "secret-file") :int-permissions))) "kept 0600")
+  (check-mode (ch "secret-file") 8r600 "kept 0600")
   (check (= (ch "unpacked-extension-origin" (ch "extension-directory")) (b :extension-origin))
          "the extension loaded from the folder is pinned")
   (check (= 401 ((bridge-http port "POST" "/command" :body {"action" "tab.list"}) 0)))
@@ -946,6 +946,10 @@
 (deftest "chrome: the vendored extension drives a real headless Chromium"
   (cond
     (not (util/file? chromium)) (eprint "  skipped: no Chromium at " chromium)
+    # Under wine the Linux Chromium would run, and take the Windows paths it
+    # is given for relative ones.
+    (and util/windows? (not (string/has-suffix? ".exe" (string/ascii-lower chromium))))
+    (eprint "  skipped: " chromium " is no Windows program (NODECODE_TEST_CHROMIUM names a chrome.exe)")
     (port-open? 17318) (eprint "  skipped: 127.0.0.1:17318 is already served")
     (do
       (def rec (start-chrome 17318 {"background" true}))

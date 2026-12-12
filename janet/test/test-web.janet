@@ -359,14 +359,16 @@
 (def node (or (util/which "node") (find util/file? ["/opt/node22/bin/node"])))
 
 (defn playwright-usable? []
-  (and node
+  # A Windows test runs a Windows node.exe: under wine the Linux one would
+  # run, and take the Windows paths it is given for relative ones.
+  (and node (or (not util/windows?) (string/has-suffix? ".exe" (string/ascii-lower node)))
        (zero? ((util/run [node "-e" "require('playwright')"] :env {"NODE_PATH" (or (os/getenv "NODE_PATH") "/opt/node-tools/node_modules")
                                                                    "PATH" (os/getenv "PATH")}) :code))
        (some |(string/has-prefix? "chromium" $) (util/list-dir "/opt/pw-browsers"))))
 
 (deftest "a browser loads the page, sends a prompt and sees the answer"
   (if (not (playwright-usable?))
-    (eprint "    (skipped: no Chromium or Playwright here)")
+    (eprint "    (skipped: no Chromium or Playwright here" (if util/windows? ", nor a Windows node.exe" "") ")")
     (do
       (array/push (m :script) {:text "The browser got its answer." :chunk-delay 0.01})
       (def r (util/run [node (util/path-join (os/cwd) "test" "web-smoke.mjs")
