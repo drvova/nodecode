@@ -291,12 +291,12 @@
         (pos? m) (string m "m") (string s "s")))
 
 (defn- round-window
-  "The window a round on PROVIDER's MODEL runs under: the configured
-  context.window, else what the model takes, else the default."
+  "The window a round on PROVIDER's MODEL runs under: the context read's
+  belief for that model (configured, learned or the default), nil when no
+  source knows it."
   [p m]
-  (or (config/get-in ["context" "window"])
-      (try ((provider/capability p m) :context) ([_] nil))
-      (context/window)))
+  (when (and (string? p) (string? m))
+    (try (context/window {"provider" p "model" m}) ([_] nil))))
 
 (defn- note-round-context
   "Fold a round's usage U into LIVE past its token counts (upstream's

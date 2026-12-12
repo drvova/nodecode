@@ -21,7 +21,7 @@
 (def home (scratch-home "eval-verbs"))
 (def catalog-file (util/path-join home "models-api.json"))
 (spit catalog-file (json/encode {"mock" {"id" "mock" "models" {"m1" {"id" "m1" "modalities" {"input" ["text"]}}
-                                                               "m2" {"id" "m2" "reasoning" true "modalities" {"input" ["text" "image"]}}}}}))
+                                                               "m2" {"id" "m2" "reasoning" true "limit" {"context" 200000} "modalities" {"input" ["text" "image"]}}}}}))
 (os/setenv "NODECODE_MODELS_CATALOG" catalog-file)
 (def m (mock/start))
 (mock-config home (m :url) "anthropic"
@@ -121,7 +121,7 @@
   (check (string/find "true" (string said)))
   (check (string/find ":ctx 100" (string said)) "the prompt the round placed in the window: input and cache reads")
   (check (string/find ":win " (string said)))
-  (check (not (string/find ":win nil" (string said))) "the window it ran under")
+  (check (string/find ":win 200000" (string said)) (string "the window it ran under: " said))
   (check (string/find ":cached 0" (string said)))
   (check (string/find ":quiet true" (string said))))
 
