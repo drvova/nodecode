@@ -20,6 +20,7 @@
 (import ../term/program)
 (import ../image/facts)
 (import ./theme)
+(import ./format)
 (import ./editor)
 (import ./keys)
 (import ./model :as m)
@@ -55,9 +56,15 @@
   composer moves off the draft it was said over; news stands 5 seconds.
   Text taller than the composer may grow opens as a searchable list titled
   TITLE (the Answer picker) while no dialog is open; under one it is cut to
-  what fits, the last line saying how many lines were cut."
+  what fits, the last line saying how many lines were cut.  A several-line
+  failure says its one-line summary in the Standard viewport (` · N more
+  lines' after it), every line in Developer."
   [model text &named error-p title]
   (def text (and (bytes? text) (string/trimr text)))
+  (def text (if (and text error-p (not= :developer (model :tool-detail)))
+              (let [[said hidden] (format/error-summary text)]
+                (if (pos? hidden) (string said (lay/hidden-lines-text hidden)) text))
+              text))
   (def width (m/composer-text-width (model :term-width)))
   (def lines (and text (pos? (length text)) (status-text-lines text width)))
   (cond

@@ -489,6 +489,23 @@
       (put line :spans @[;(line :spans) (mspan start (length (line :text)) ;style)])))
   line)
 
+(defn hidden-lines-text "The muted note a summary ends on: ` · N more lines'." [hidden]
+  (string " · " hidden " more line" (if (= hidden 1) "" "s")))
+
+(defn error-summary-lline
+  "An error's TEXT as one lline, the way the Standard viewport says a
+  failure: its summary (format/error-summary) in TONE, ` · N more lines'
+  muted after it when it stands for more; KEEP (`turn failed: ') kept
+  ahead of a summary that dropped it.  Nil for a blank TEXT."
+  [text &named tone role gutter-tone keep dim italic]
+  (def [said hidden] (format/error-summary text))
+  (unless (empty? said)
+    (def said (if (and keep (string/has-prefix? keep (string/triml text)) (not (string/has-prefix? keep said)))
+                (string keep said) said))
+    (def l (lline :text said :tone tone :role role :gutter-tone (or gutter-tone tone) :dim dim :italic italic
+                  :gutter-italic italic :fill (and (= tone :diagnostic-block) tone)))
+    (if (pos? hidden) (append-lline-run l (hidden-lines-text hidden) :tone :muted) l)))
+
 (defn tool-row-expand-key "The expand key of a tool row." [row]
   [:tool (or (row :tool-call-id) row)])
 
@@ -750,6 +767,18 @@
     (build (string (theme/take-display-prefix words (dec keep)) "…"))
     line))
 
+(defn call-error-llines
+  "A failed call's answer as the Standard viewport says it, under its line:
+  one ⎿ row of its error's summary (`error: boom · 4 more lines'), in ROLE;
+  none for a call that did not fail or said nothing, nor in Developer,
+  whose card shows the output itself."
+  [row &named role]
+  (def failed (and (not (ember-call? row)) (or (row :error-p) (= "error" (row :tool-status)))))
+  (if-let [l (and failed (= (scope :detail) :standard)
+                  (error-summary-lline (row :text) :tone :danger :role (or role :tool) :gutter-tone :danger :dim true))]
+    [l]
+    []))
+
 (defn cut-lline "A copy of LINE carrying only [START END) of its text and spans." [line &named start end role]
   (def start (or start 0))
   (def end (or end (length (line :text))))
@@ -927,7 +956,7 @@
                  ;(if thinking (llines-window (filter |(not (blank? ($ :text))) prose) width thinking-tail-rows :from-end true) [])]))
         :tool-call
         (cond (and (= (scope :detail) :standard) (not (detail-open? (tool-row-expand-key row))))
-              [(tool-summary-lline row)]
+              [(tool-summary-lline row) ;(call-error-llines row)]
               [;(if (= (scope :detail) :standard)
                   [(tool-summary-lline row) ;(if (tool-command-string (row :tool-args)) (tool-command-llines row) [])]
                   (tool-header-llines row))
@@ -947,7 +976,11 @@
               (if (row-notice-bare? row)
                 (map |(lline :text $ :tone :system :italic true :role :system-cont :spans (notice-url-spans $))
                      (if (empty? t) @[""] (string/split "\n" t)))
-                (system-notice-llines t (row :error-p))))))
+                (if (and (row :error-p) (= (scope :detail) :standard) (pos? ((format/error-summary t) 1)))
+                  # Standard says a several-line failure in one line;
+                  # Developer (ctrl+o) keeps every line of it.
+                  [(error-summary-lline t :tone :diagnostic-block :role :diagnostic :italic true :keep "turn failed: ")]
+                  (system-notice-llines t (row :error-p)))))))
         :finish-divider (let [t (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))]
                           [(lline :text t :tone :muted :role :status :hang 2 :spans (diamond-spans t))])
         :eviction-divider (let [t (string/trim text)]
@@ -1158,7 +1191,7 @@
                           [(run-tail-lline row width :role [:prose 2]) ;(diff-file-llines row width :role [:prose 2])
                            ;(if (detail-open? (tool-row-expand-key row))
                               [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
-                              [])]
+                              (call-error-llines row))]
                           (row-llines row width)))
               (nodes (map |(copy-lline $ :role (if (= ($ :role) :prose) [:prose 2] ($ :role))) (or body @[])) row))
             listing))

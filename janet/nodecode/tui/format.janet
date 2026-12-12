@@ -135,6 +135,59 @@
                 (if (get m 1) "" "…")))
       detail))
 
+(def- terminal-escape
+  ~(+ (* "\e[" (any (range "0?")) (any (range " /")) (range "@~"))
+      (* "\e]" (any (if-not (+ "\a" "\e\\") 1)) (+ "\a" "\e\\" -1))
+      (* "\e" (? 1))))
+
+(defn plain-error-text
+  "TEXT with its terminal escapes and control bytes gone (a tab kept, a CR
+  read as a line break), trailing blanks trimmed: what an error says."
+  [text]
+  (def t (peg/replace-all terminal-escape "" (string/replace-all "\r\n" "\n" (string (or text "")))))
+  (string/trimr (string/join (seq [b :in t :when (or (>= b 32) (= b 9) (= b 10) (= b 13))]
+                               (if (= b 13) "\n" (if (= b 127) "" (string/from-bytes b)))) "")))
+
+(defn- stack-context?
+  "Whether LINE (raw, its indent kept) is a trace's context rather than what
+  went wrong: indented (Janet's `  in f [file] on line N', a Python frame),
+  a `Traceback' head, a `File \"x\", line N' frame, a `---->' pointer, a
+  JavaScript `at f (file:1:2)'."
+  [line]
+  (def t (string/triml line))
+  (or (string/has-prefix? " " line) (string/has-prefix? "\t" line)
+      (string/has-prefix? "Traceback " t) (string/has-prefix? "---->" t)
+      (and (string/has-prefix? "File " t) (truthy? (string/find ", line " t)))
+      (truthy? (peg/match ~(* "at " (thru "(") (thru ":") :d+ (? (* ":" :d+)) ")" -1) t))))
+
+(defn- cut-bytes
+  "TEXT cut to at most CAP bytes on a codepoint boundary, ending in …."
+  [text cap]
+  (if (<= (length text) cap)
+    text
+    (do (var end (max 0 (- cap 3)))
+      (while (and (pos? end) (= 0x80 (band (in text end) 0xC0))) (-- end))
+      (string (string/trimr (string/slice text 0 end)) "…"))))
+
+(defn error-summary
+  "[line hidden] for an error's TEXT: the one line that says what went
+  wrong and how many other lines it stands for.  A one-line error is that
+  line as it is, hidden 0.  Of several lines: Janet's `error: …' line,
+  else the provider's own sentence in a JSON body, else the last line
+  that is not a trace's context; blanks collapsed, escapes and control
+  bytes stripped, cut to CAP bytes (160) with an ellipsis."
+  [text &named cap]
+  (def plain (plain-error-text text))
+  (def lines (filter |(not (empty? (string/trim $))) (string/split "\n" plain)))
+  (if (<= (length lines) 1)
+    [(string/trim (or (first lines) "")) 0]
+    (let [said (provider-said plain)
+          line (or (find |(string/has-prefix? "error: " (string/triml $)) lines)
+                   (and (not= said plain) said)
+                   (find |(not (stack-context? $)) (reverse lines))
+                   (first lines))]
+      [(cut-bytes (one-line line) (or cap 160)) (dec (length lines))])))
+
 (defn content-text
   "The text of a message content: a string, or the text parts of a part array."
   [content]

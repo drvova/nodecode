@@ -16,6 +16,7 @@
 (import /nodecode/tui/keys)
 (import /nodecode/tui/history)
 (import /nodecode/tui/composer)
+(import /nodecode/tui/format)
 (import /nodecode/tui/model :as m)
 (import /nodecode/tui/frame)
 (import /nodecode/tui/mouse)
@@ -390,6 +391,70 @@
   (def running (parts (call :tool-args "{\"code\":\"(a)\\n(b)\"}" :tool-status "running" :text "partial")))
   (check (and (= "•" (running 0)) (= "↑ 2 lines" (running 4))) "running: its output not counted yet")
   (check (nil? ((parts (call :tool-name "read" :tool-args "")) 4)) "no lines, no counts"))
+
+(deftest "an error's one-line summary: what went wrong, how many lines it stands for"
+  (check (deep= ["error: boom" 2]
+                (format/error-summary "error: boom\n  in foo [src/x.janet] on line 3, column 1\n  in bar [src/y.janet] on line 9, column 2"))
+         "a Janet trace: its `error:' line")
+  (check (deep= ["model \"x\" not found" 1]
+                (format/error-summary "HTTP 404 from provider\n{\"error\":{\"message\":\"model \\\"x\\\" not found\",\"type\":\"invalid\"}}"))
+         "a provider's JSON body: its own sentence")
+  (check (deep= ["ValueError: boom" 2]
+                (format/error-summary "Traceback (most recent call last):\n  File \"x.py\", line 1, in <module>\nValueError: boom"))
+         "a Python traceback: the line after its frames")
+  (check (deep= ["make: *** [all] Error 1" 2] (format/error-summary "cc -c x.c\n\nx.c:1: oops\nmake: *** [all] Error 1\n"))
+         "plain lines: the last that says something, blanks not counted")
+  (check (deep= ["one line,  as   it is" 0] (format/error-summary "one line,  as   it is\n"))
+         "a one-line error untouched")
+  (check (deep= ["red alert" 1] (format/error-summary "\e[31mred\e[0m \e]8;;http://x\e\\alert\e]8;;\e\\\r\n  in f"))
+         "escapes, hyperlinks and a CRLF stripped")
+  (check (deep= ["a b" 2] (format/error-summary "x\na \x01\t  b  \n  in f")) "control bytes gone, blanks collapsed")
+  (def [long] (format/error-summary (string (string/repeat "é" 200) "\n  in f")))
+  (check (and (<= 158 (length long) 160) (string/has-suffix? "…" long) (= 0xC3 (in long (- (length long) 5))))
+         "cut within 160 bytes, on a codepoint")
+  (check (= 23 (length ((format/error-summary (string (string/repeat "x" 60) "\n  in f") :cap 23) 0))) "CAP overrides"))
+
+(deftest "a failed turn and a failed call: one line in Standard, every line in Developer"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"code\":\"(boom)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "failed" true
+                                             "result" "error: unknown symbol boom\n  in thunk [eval] on line 1, column 1\n  in run [cell.janet] on line 4, column 2"}))
+  (ig/apply-event st (ev "turn.failed" {"error" "provider error 500\n{\"error\":{\"message\":\"upstream overloaded\"}}\n  at fetch (net.js:1:2)"}))
+  (put lay/scope :expanded nil)
+  (defn plains [detail]
+    (put lay/scope :detail detail)
+    (map string/trim ((lay/transcript-line-table (lay/project-state st :width 80)) 1)))
+  (def std (plains :standard))
+  (check (find |(= $ "■ Error: turn failed: upstream overloaded · 2 more lines") std) (string/format "the failed turn in one line: %j" std))
+  (check (not (find |(string/find "provider error 500" $) std)) "its other lines hidden")
+  (check (find |(= $ "⎿ error: unknown symbol boom · 2 more lines") std) "the failed call's error under its line")
+  (check (not (find |(string/find "in thunk" $) std)) "its trace hidden")
+  (def dev (plains :developer))
+  (check (find |(string/find "turn failed: provider error 500" $) dev) "Developer: the turn's whole error")
+  (check (find |(string/find "upstream overloaded" $) dev) "every line of it")
+  (check (find |(string/find "in thunk [eval]" $) dev) "and the call's trace")
+  (check (not (find |(string/find "more lines" $) dev)) "no summary")
+  (put lay/scope :detail :standard)
+  (check (empty? (lay/call-error-llines (table :kind :tool-call :tool-status "complete" :text "x\ny"))) "a call that worked: none")
+  (check (= "x · 1 more line" ((first (lay/call-error-llines (table :kind :tool-call :tool-status "error" :text "x\n  y"))) :text))
+         "one hidden line")
+  (def one (ig/make-row {:kind :system-notice :text "turn failed: bad key" :error-p true}))
+  (check (deep= @["■ Error: turn failed: bad key"] (map string/trim ((lay/llines-rows (lay/row-llines one 60) 60) 1)))
+         "a one-line failure as it was"))
+
+(deftest "a several-line failure in the composer status: its summary, or every line in Developer"
+  (def model (m/make-model))
+  (put model :term-width 80)
+  (put model :term-height 40)
+  (composer/show-status model "error: nope\n  in f [x.janet] on line 1, column 1" :error-p true)
+  (check (= "error: nope · 1 more line" ((model :composer-status) :text)) "Standard: one line")
+  (composer/show-status model "plain\nnews" )
+  (check (= "plain\nnews" ((model :composer-status) :text)) "news is not a failure")
+  (put model :tool-detail :developer)
+  (composer/show-status model "error: nope\n  in f [x.janet] on line 1, column 1" :error-p true)
+  (check (= "error: nope\n  in f [x.janet] on line 1, column 1" ((model :composer-status) :text)) "Developer: all of it"))
 
 (deftest "ingest: a backgrounded call has no time until its eval exits"
   (def st (ig/make-state))
