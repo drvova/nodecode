@@ -135,6 +135,84 @@
   (check (= ["adaptive" "low"] [(get-in second ["thinking" "type"]) (get-in second ["output_config" "effort"])])
          "a model that always thinks runs at its weakest rung"))
 
+(deftest "adaptive thinking replays only behind the prefix it was signed against"
+  (mock-cfg "anthropic" "m1"
+            {"general" {"default_model" {"provider" "mock" "model" "m1" "effort" "high"}}
+             "providers" {"mock" {"models" [{"id" "m1" "reasoning_options" [{"type" "effort" "values" ["low" "high" "max"]}]}
+                                            {"id" "m2" "reasoning_options" [{"type" "effort" "values" ["low" "high"]}]}]}}})
+  (reset)
+  (array/push (m :script) {:reasoning "ponder" :signature "S1" :tools [{:name "eval" :input {"form" "1"}}]})
+  (def tools @[{"name" "eval" "description" "d" "input_schema" {}}])
+  (def t (provider/target))
+  (def r1 (provider/complete t "sys" @[(user "hi")] tools (fn [_])))
+  (def th (get-in r1 ["content" 0]))
+  (check (= ["thinking" "S1"] [(th "type") (th "signature")]))
+  (check (string? (th "reasoning_prefix")) "the reply's signed block carries its request's prefix")
+  (def call (get-in r1 ["content" 1]))
+  (def history @[(user "hi") @{"role" "assistant" "content" (r1 "content")}
+                 @{"role" "tool" "content" @[@{"type" "tool_result" "id" (call "id") "name" "eval" "text" "1"}]}])
+  (defn sent [system msgs tls &opt model]
+    (def b (json/decode ((((provider/dialects "anthropic") :request) system msgs tls
+                          (merge (provider/target (if model {"model" model} {})) {"key" "k" "effort" "high"})) :body)))
+    (def a (find |(= "assistant" ($ "role")) (b "messages")))
+    (map |($ "type") (a "content")))
+  (check (deep= @["thinking" "tool_use"] (sent "sys" history tools)) "an unchanged prefix replays the block")
+  (check (deep= @["tool_use"] (sent "another system" history tools)) "a changed system prompt sheds it")
+  (check (deep= @["tool_use"] (sent "sys" history @[;tools {"name" "read" "description" "r" "input_schema" {}}]))
+         "another tool sheds it")
+  (check (deep= @["thinking" "tool_use"] (sent "sys" history @[;(reverse tools)])) "the tools bind as a set")
+  (def moved @[(user "evicted") ;history])
+  (check (deep= @["tool_use"] (sent "sys" moved tools)) "a change ahead of the message sheds it")
+  (check (deep= @["thinking" "tool_use"] (sent "sys" moved tools "m2")) "budget thinking binds nothing: every signed block replays")
+  (def unbound @[(user "hi") @{"role" "assistant" "content" (map |(put (table/clone $) "reasoning_prefix" nil) (r1 "content"))}])
+  (check (deep= @["tool_use"] (sent "sys" unbound tools)) "an unbound block never replays to an adaptive model")
+  (def redacted @[(user "hi") @{"role" "assistant"
+                                "content" @[@{"type" "opaque" "dialect" "anthropic" "item" {"type" "redacted_thinking" "data" "xyz"}
+                                              "reasoning_prefix" (th "reasoning_prefix")}
+                                            @{"type" "text" "text" "ok"}]}])
+  (def rb (json/decode ((((provider/dialects "anthropic") :request) "sys" redacted tools
+                         (merge (provider/target) {"key" "k" "effort" "high"})) :body)))
+  (check (= {"type" "redacted_thinking" "data" "xyz"} (freeze (get-in rb ["messages" 1 "content" 0])))
+         "redacted thinking replays verbatim behind its prefix"))
+
+(deftest "the Models API says up front how a model takes thinking off"
+  (def ladder [{"type" "effort" "values" ["low" "high" "max"]}])
+  (mock-cfg "anthropic" "t1"
+            {"providers" {"mock" {"models" (seq [id :in ["t1" "t2" "t3" "t4" "t5"]] {"id" id "reasoning_options" ladder})}}})
+  (def asked @[])
+  (def answers @{(string (m :url) "/models/t1")
+                 {:status 200 :body (json/encode {"id" "t1" "capabilities" {"thinking" {"types" {"adaptive" {"supported" true} "between_tools" {"supported" true}
+                                                                                                "disabled" {"supported" false}}}}})}
+                 (string (m :url) "/models/t2")
+                 {:status 200 :body (json/encode {"capabilities" {"thinking" {"types" {"adaptive" {"supported" true} "disabled" {"supported" false}}}}})}
+                 (string (m :url) "/models/t3") {:status 503 :body ""}})
+  (def old provider/listing-get)
+  (set provider/listing-get (fn [url headers proxy] (array/push asked [url headers]) (or (answers url) {:status 404 :body ""})))
+  (defn body [model]
+    (json/decode ((((provider/dialects "anthropic") :request) "s" @[(user "hi")] @[]
+                   (merge (provider/target {"model" model}) {"key" "k" "effort" "off"})) :body)))
+  (check (= "disabled" (get-in (body "t1") ["thinking" "type"])) "the hermetic posture asks nothing")
+  (check (empty? asked))
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" (util/path-join home "provider-models.json"))
+  (check (= "between_tools" (get-in (body "t1") ["thinking" "type"])) "the declared spelling, with no refused round first")
+  (check (= "k" (get-in asked [0 1 "x-api-key"])) "asked with the provider's own key")
+  (body "t1")
+  (check (= 1 (length asked)) "asked once per endpoint and model")
+  (def t2 (body "t2"))
+  (check (= ["adaptive" "low"] [(get-in t2 ["thinking" "type"]) (get-in t2 ["output_config" "effort"])])
+         "a model declaring it always thinks runs at its weakest rung")
+  (check (= "disabled" (get-in (body "t3") ["thinking" "type"])) "an endpoint that did not answer: disabled")
+  (body "t3")
+  (check (= 4 (length asked)) "a 503 is no answer: asked again")
+  (body "t4") (body "t4")
+  (check (= 5 (length asked)) "a 404 is the endpoint's answer, kept")
+  (array/clear asked)
+  (((provider/dialects "anthropic") :request) "s" @[(user "hi")] @[]
+    (merge (provider/target {"model" "t5"}) {"key" "k" "effort" "high"}))
+  (check (empty? asked) "a request that thinks asks nothing")
+  (set provider/listing-get old)
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" ""))
+
 (deftest "anthropic_cache TTLs and the tools breakpoint"
   (defn body [&opt messages]
     (json/decode ((((provider/dialects "anthropic") :request) "s" (or messages @[(user "hi")])
@@ -175,6 +253,35 @@
   (check (< (- (os/clock :monotonic) t0) 5) "left within seconds, not after the slow stream")
   (check (find |(= :fallback ($ :kind)) events))
   (check (= "slow_start" (provider/failover-trigger {:slow-start true :provider-error "x"}))))
+
+(deftest "a room's press skips an attempt waiting for its first token"
+  (reset)
+  (mock-cfg "anthropic" "m1" {"failover" {"chain" [{"provider" "mock2" "model" "b1"}] "first_token_seconds" 0}})
+  (array/push (m :script) {:text "late" :chunk-delay 3})
+  (array/push (m2 :script) {:text "from the backup"})
+  (def events @[])
+  (def seen @{})
+  (ev/go (fn []
+           (for i 0 100
+             (when-let [next (provider/provider-attempt-next "skip-s")]
+               (put seen :next next)
+               (put seen :skip (provider/skip-provider-attempt "skip-s" "skipped from the room"))
+               (put seen :again (provider/provider-attempt-next "skip-s"))
+               (put seen :second (provider/skip-provider-attempt "skip-s"))
+               (break))
+             (ev/sleep 0.05))))
+  (def t0 (os/clock :monotonic))
+  (def r (provider/complete (provider/target) "sys" @[(user "hi")] @[] (fn [_]) :session "skip-s"
+                            :on-event |(array/push events $)))
+  (check (= "from the backup" (text-of r)))
+  (check (< (- (os/clock :monotonic) t0) 2.9) "left within a second of the press")
+  (check (deep= {"provider" "mock2" "model" "b1"} (seen :next)) "the waiting attempt names its candidate")
+  (check (deep= (seen :next) (seen :skip)) "a skip answers where the round goes")
+  (check (nil? (seen :again)) "a skipped wait offers no second skip")
+  (check (nil? (seen :second)))
+  (check (= "skipped from the room" ((find |(= :fallback ($ :kind)) events) :reason)) "the cut's words")
+  (check (nil? (provider/provider-attempt-next "skip-s")) "nothing waits once the round is done")
+  (check (nil? (provider/skip-provider-attempt "nobody")) "nothing to skip"))
 
 # ------------------------------------------------ continuation
 
@@ -221,6 +328,7 @@
 
 (deftest "provider listings: fetched, cached, failures kept beside rows"
   (mock-cfg "openai-completions" "m1" {"providers" {"mock" {"models" [{"id" "hand-typed"}]}}})
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" (util/path-join home "provider-models.json"))
   (def asked @[])
   (def answers @{(string (m :url) "/models")
                  {:status 200 :body (json/encode {"data" [{"id" "b-model" "context_length" 131072} {"id" "a-model"} {"id" "a-model"}]})}})
@@ -232,7 +340,8 @@
   (check (= 131072 (provider/listed-context-window "b-model" "mock")) "the listing's window")
   (check (= 131072 ((provider/capability "mock" "b-model") :context)) "and the capability reads it")
   (def [rows] (provider/model-choices))
-  (check (deep= @["hand-typed" "a-model" "b-model"] (seq [r :in rows :when (= "mock" (r "provider"))] (r "model"))))
+  (check (deep= @["a-model" "b-model" "hand-typed"] (seq [r :in rows :when (= "mock" (r "provider"))] (r "model")))
+         "undated rows by id")
   (check (not (index-of "mock" (provider/stale-provider-ids))) "fresh for ten minutes")
   (each u (provider/listing-urls (m :url))
     (put answers u {:status 401 :body (json/encode {"error" {"code" "invalid_api_key"}})}))
@@ -245,7 +354,43 @@
   (check (deep= [@[@{"id" "gemini-x" "display" "G"}] nil]
                 (provider/parse-listing (json/encode {"models" [{"name" "models/gemini-x" "displayName" "G"}]}))))
   (check (deep= [@[] nil] (provider/parse-listing `{"object":"list","data":null}`)) "ollama with nothing pulled")
-  (set provider/listing-get old))
+  (set provider/listing-get old)
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" ""))
+
+(deftest "/models' rows: the catalog's turn models of retained providers, own first, newest first"
+  (mock-cfg "openai-completions" "m1"
+            {"providers" {"mock" {"models" [{"id" "vendor/acme-old"}]}
+                          "nodecode" {"sdk" "openai-completions" "base_url" "http://127.0.0.1:9/v1" "api_key" "x"
+                                      "models" [{"id" "cyber-1"}]}}})
+  (def tool-text {"tool_call" true "modalities" {"input" ["text"] "output" ["text"]}})
+  (use-catalog {"acme" {"npm" "@ai-sdk/openai-compatible" "api" "https://acme.example/v1" "name" "Acme"
+                        "models" {"acme-2" (merge tool-text {"name" "Acme 2" "release_date" "2026-05-01" "limit" {"context" 200000}})
+                                  "acme-10" (merge tool-text {"name" "Acme 10" "release_date" "2026-05-01"})
+                                  "acme-old" (merge tool-text {"name" "Acme Old" "release_date" "2025-01-01"})
+                                  "speech" {"tool_call" true "modalities" {"output" ["audio"]} "release_date" "2026-09-01"}
+                                  "notool" {"tool_call" false "release_date" "2026-09-01"}}}
+                "nolane" {"npm" "@ai-sdk/elsewhere" "api" "https://nolane.example" "models" {"nl-1" tool-text}}
+                "other" {"npm" "@ai-sdk/openai-compatible" "api" "https://other.example/v1" "models" {"o-1" tool-text}}})
+  (os/setenv "ACME_API_KEY" "a")
+  (os/setenv "NOLANE_API_KEY" "n")
+  (def [rows] (provider/model-choices))
+  (def ids (map |(string ($ "provider") "/" ($ "model")) rows))
+  (check (= "nodecode/cyber-1" (first ids)) "nodecode.ai's own lead")
+  (check (deep= @["acme/acme-10" "acme/acme-2" "acme/acme-old" "mock/vendor/acme-old"]
+                (filter |(or (string/has-prefix? "acme/" $) (= "mock/vendor/acme-old" $)) ids))
+         "newest first: a release date, then the higher version; a router's row dated by its bare id, then by provider")
+  (check (not (find |(string/has-prefix? "other/" $) ids)) "a provider nothing connects is not retained")
+  (check (not (find |(string/has-prefix? "nolane/" $) ids)) "a provider no lane drives lists nothing")
+  (check (not (find |(index-of $ ["acme/speech" "acme/notool"]) ids)) "only models a turn can run on")
+  (def row (fn [id] (find |(= id (string ($ "provider") "/" ($ "model"))) rows)))
+  (check (= ["Acme 2" 200000] [((row "acme/acme-2") "name") ((row "acme/acme-2") "context")]) "the catalog's name and window")
+  (check (= "Acme Old" ((row "mock/vendor/acme-old") "name")) "an unnamed row takes the catalog's name")
+  (check (provider/newer-version? "opus-4-6" "opus-4-5"))
+  (check (provider/newer-version? "z-10" "z-2"))
+  (check (provider/newer-version? "gpt-5.1" "gpt-5") "an id above its own prefix")
+  (os/setenv "ACME_API_KEY" nil)
+  (os/setenv "NOLANE_API_KEY" nil)
+  (os/setenv "NODECODE_MODELS_CATALOG" nil))
 
 (deftest "Ollama answers at OLLAMA_HOST with no config entry"
   (mock-cfg "anthropic")

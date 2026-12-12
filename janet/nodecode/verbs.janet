@@ -1,169 +1,167 @@
-# verbs.janet -- the eval verbs over the session an eval runs for: the
-# running turn as a value, the model catalog, and the model and effort
-# picks a shell's /models and /think make.
+# verbs.janet -- a command line's words: one table, every reader.
 #
 # SPDX-License-Identifier: MIT
 #
-# Upstream: engine/meter.lisp (TURN), tui/commands/dispatch.lisp (MODELS),
-# gateway/gateway.lisp (SELECT-MODEL, SELECT-EFFORT).  A pick lands as a
-# picker pick does: the session's pin (session.model_selected), the default
-# new sessions start on (general.default_model, written through the config
-# writer), and a model_changed frame every attached shell's footer follows.
+# Upstream's lib/verbs.lisp.  A command line is a small language: its verbs
+# and options, the other spellings each answers to, what each takes and what
+# it is for.  Here it is a table of verbs, and every reader derives from the
+# one table: the parser resolves a word and its aliases (find-verb), help
+# renders the public entries (verbs-text, verb-help-text), a refusal names
+# the nearest spelling (unknown-word-text).  The launch's tables are
+# main.janet's; the profile verbs' profiles.janet's; the gateway verbs'
+# background.janet's.
 
-(import ./util)
-(import ./registry)
-(import ./exec)
-(import ./config)
-(import ./store)
-(import ./organism)
-(import ./provider)
-(import ./side)
-(import ./evolve)
-(import ./turn)
+(defn make-verb
+  "One word a command line reads: a verb, or an option spelled with its
+  dashes.  NAME is the spelling help shows; ALIASES the others the parser
+  also accepts; ARGUMENTS what follows it, as its usage line writes them;
+  LABEL the left column of a list when that is not NAME and ARGUMENTS;
+  SUMMARY one line; DETAIL the paragraph its own help adds; INTERNAL for a
+  verb help never lists and no suggestion offers; TERMINAL for a verb that
+  draws on the controlling terminal."
+  [name summary &keys o]
+  {:name name :summary summary :aliases (or (o :aliases) []) :arguments (or (o :arguments) "")
+   :label (o :label) :detail (o :detail) :internal (o :internal) :terminal (o :terminal)})
 
-(defn- eval-session [] (get (dyn :nc/ctx) :session-id))
+(defn find-verb
+  "The entry of VERBS that WORD names, by its name or an alias, or nil."
+  [word verbs]
+  (when (string? word)
+    (find |(or (= word ($ :name)) (index-of word ($ :aliases))) verbs)))
 
-# ------------------------------------------------------------------- turn
+(defn help-flag?
+  "Whether WORD asks for help the way every command line does: --help, -h."
+  [word]
+  (truthy? (index-of word ["--help" "-h"])))
 
-(defn current-turn
-  "(turn) -- the turn this eval is working for, as a table, or nil outside
-  one: :session-id, :turn-id and :parent (the session this one was forked
-  from); its spend, :seconds since it opened, provider :rounds, tool
-  :calls and the :input-tokens, :output-tokens and :reasoning-tokens its
-  rounds reported; and :budget, the limits it runs under (:seconds :calls
-  :tokens, each optional), or nil. A fresh table on every call."
-  []
-  (def sid (eval-session))
-  (def t (when sid (turn/running-turn sid)))
-  (def live (when t (t :live)))
-  (when live
-    (def s (turn/session sid))
-    @{:session-id sid :turn-id (t :id) :parent (get s "parent")
-      :seconds (math/floor (/ (- (util/now-ms) (live :started)) 1000))
-      :rounds (live :rounds) :calls (live :calls)
-      :input-tokens (live :input) :output-tokens (live :output) :reasoning-tokens (live :reasoning)
-      :budget (when (live :budget) (table/clone (live :budget)))}))
+# ------------------------------------------------------- the nearest spelling
 
-# ----------------------------------------------------------------- models
+(defn edit-distance
+  "How many single-character edits turn A into B: an insertion, a deletion,
+  a substitution, or two neighbours swapped each count one (the optimal
+  string alignment distance), so `porfile' is one step from `profile'."
+  [a b]
+  (def la (length a))
+  (def lb (length b))
+  (def d (seq [_ :range [0 (inc la)]] (array/new-filled (inc lb) 0)))
+  (for i 0 (inc la)
+    (for j 0 (inc lb)
+      (put (d i) j
+           (if (zero? (min i j))
+             (max i j)
+             (min (inc (get-in d [(dec i) j]))
+                  (inc (get-in d [i (dec j)]))
+                  (+ (get-in d [(dec i) (dec j)]) (if (= (a (dec i)) (b (dec j))) 0 1))
+                  (if (and (> i 1) (> j 1)
+                           (= (a (dec i)) (b (- j 2)))
+                           (= (a (- i 2)) (b (dec j))))
+                    (inc (get-in d [(- i 2) (- j 2)]))
+                    (+ i j)))))))
+  (get-in d [la lb]))
 
-(defn- listed-ids
-  "The model ids PROVIDER's entry lists."
-  [spec]
-  (seq [m :in (or (get spec "models") [])
-        :let [id (if (dictionary? m) (get m "id") m)]
-        :when (string? id)]
-    id))
+(defn nearest-words
+  "The CANDIDATES a mistyped WORD most likely meant, in CANDIDATES' order,
+  at most LIMIT (3): those at the smallest edit distance, when that is
+  within a third of WORD's length (one edit at least); else the one
+  candidate WORD begins, when exactly one does.  Nil when nothing is close."
+  [word candidates &opt limit]
+  (def limit (or limit 3))
+  (when (and (string? word) (pos? (length word)))
+    (def candidates (distinct candidates))
+    (def allowed (max 1 (math/floor (/ (length word) 3))))
+    (def scored (seq [c :in candidates
+                      :let [dist (edit-distance word c)]
+                      :when (<= dist allowed)]
+                  [dist c]))
+    (if (empty? scored)
+      (let [begun (filter |(and (>= (length word) 2) (> (length $) (length word))
+                                (string/has-prefix? word $))
+                          candidates)]
+        (when (= 1 (length begun)) begun))
+      (let [best (min ;(map first scored))]
+        (take limit (seq [[dist c] :in scored :when (= dist best)] c))))))
 
-(defn models
-  "(models) -- each configured provider with its model count, as [provider
-  count] pairs, the catalog the shell's /models picker shows; (models
-  \"provider\") -- that provider's model ids. An unconfigured provider
-  refuses, naming the configured set."
-  [&opt provider-name]
-  (def ps (provider/providers))
-  (def known (sort (keys ps)))
-  (when (and provider-name (not (ps provider-name)))
-    (error (string "no provider " (string/format "%j" provider-name) " is configured"
-                   (if (empty? known) "" (string " (configured: " (string/join known ", ") ")")))))
-  (if provider-name
-    (listed-ids (ps provider-name))
-    (seq [id :in known] [id (length (listed-ids (ps id)))])))
+(defn- quoted [s] (string/format "%j" s))
 
-(defn- refusal-of
-  "Why PROVIDER cannot serve MODEL, or nil: no such provider, or a listing
-  that does not offer the id."
-  [provider-name model]
-  (def spec (get (provider/providers) provider-name))
+(defn or-list
+  "WORDS quoted and joined as upstream's ~{~s~#[~; or ~:;, ~]~} joins them:
+  \"a\", \"b\" or \"c\"."
+  [words]
+  (def q (map quoted words))
+  (case (length q)
+    1 (q 0)
+    (string (string/join (slice q 0 -2) ", ") " or " (last q))))
+
+(defn unknown-word-text
+  "What a refusal of WORD says, in one line: `no KIND \"WORD\".', then `Did
+  you mean \"X\"?' when the public entries of VERBS hold a spelling close to
+  it."
+  [kind word verbs]
+  (def public (filter |(not ($ :internal)) verbs))
+  (def near (nearest-words word [;(map |($ :name) public) ;(mapcat |($ :aliases) public)]))
+  (string "no " kind " " (quoted word) "."
+          (if near (string " Did you mean " (or-list near) "?") "")))
+
+# ----------------------------------------------------------------------- help
+
+(defn verbs-text
+  "The public entries of VERBS, one line each: the left column indented by
+  INDENT (2), then the summary starting at COLUMN (26), or two spaces after
+  a left column that reaches it."
+  [verbs &named indent column]
+  (def indent (or indent 2))
+  (def column (or column 26))
+  (def out @"")
+  (each v (filter |(not ($ :internal)) verbs)
+    (def left (string (string/repeat " " indent)
+                      (or (v :label) (string/trimr (string (v :name) " " (v :arguments)) " "))))
+    (buffer/push out left (string/repeat " " (max 2 (- column (length left)))) (v :summary) "\n"))
+  (string out))
+
+(defn verb-help-text
+  "One entry's own help: its usage line under COMMAND (\"nodecode\",
+  \"nodecode profile\"), its summary as a sentence, its detail."
+  [verb &named command]
+  (def command (or command ""))
+  (def usage (string/trimr (string (if (pos? (length command)) (string command " ") "")
+                                   (verb :name) " " (verb :arguments))
+                           " "))
+  (var summary (verb :summary))
+  (when (pos? (length summary))
+    (set summary (string (string/ascii-upper (string/slice summary 0 1)) (string/slice summary 1)))
+    (unless (index-of (last summary) (string/bytes ".?!"))
+      (set summary (string summary "."))))
+  (string "usage: " usage "\n\n" summary (if (verb :detail) (string "\n\n" (verb :detail)) "") "\n"))
+
+(defn read-verbs
+  "Read WORDS (a list, or one string split on spaces) against VERBS, as
+  upstream's with-verbs does: `help [VERB]', or --help or -h anywhere,
+  answers [:help TEXT] -- VERB's own help, or USAGE (a function of COMMAND
+  and the verbs' list) -- a word no entry names [:refused DETAIL], DETAIL
+  pointing at the help, NOUN naming what was looked for; else [:verb NAME
+  REST], NAME DEFAULT when WORDS are empty.  USAGE-FAIL below words the
+  refusals the same way."
+  [words verbs &keys {:usage usage :noun noun :default dflt :command command}]
+  (def words (if (string? words) (filter |(not (empty? $)) (string/split " " words)) (array ;words)))
+  (def entry (when (not (empty? words)) (find-verb (first words) verbs)))
+  (def verb (if entry (entry :name) dflt))
+  (defn help [about]
+    (if about (verb-help-text about :command command) (usage command (verbs-text verbs))))
+  (defn fail [detail]
+    [:refused (string detail " Run \"" command " help\" to see the verbs.")])
   (cond
-    (nil? (get (provider/target {"provider" provider-name "model" "x"}) "spec"))
-    (string "no provider named " provider-name " is configured")
-    (and model spec (not (empty? (listed-ids spec))) (not (index-of model (listed-ids spec))))
-    (string provider-name " does not offer " model "; it offers: " (string/join (listed-ids spec) ", "))))
+    (and entry (= verb "help"))
+    (let [topic (get words 1)
+          about (when topic (find-verb topic verbs))]
+      (if (or (nil? topic) about) [:help (help about)] (fail (unknown-word-text noun topic verbs))))
+    (some help-flag? words) [:help (help entry)]
+    (and (not (empty? words)) (nil? entry)) (fail (unknown-word-text noun (first words) verbs))
+    [:verb verb (if (empty? words) @[] (array/slice words 1))]))
 
-(defn- pin-of [sid]
-  (def s (or (store/session (organism/store) sid) {}))
-  @{"provider" (s "provider") "model" (s "model") "effort" (s "effort")})
-
-(defn- persist
-  "[ok detail] of one config write: the shared config's outcome."
-  [path value]
-  (try (do (config/set-in! path value) [true nil]) ([e] [false (string e)])))
-
-(defn- check-session [sid verb]
-  (unless (string? sid)
-    (error (string verb " has no ambient session here -- pass :session-id \"s-...\"")))
-  (unless (store/session (organism/store) sid)
-    (error (string "no session " (string/format "%j" sid) " in the open store"))))
-
-(defn select-model
-  "(select-model \"model\" :provider \"p\") -- land a model selection the way
-  a /models pick does: durably pin SESSION-ID -- by default the session this
-  eval runs for -- and make it the default new sessions start on; every
-  attached shell's footer follows. MODEL alone keeps the current lane.
-  (select-model nil) clears the pin so the session takes the default again
-  at its next turn. An unknown lane, or a model its listing does not offer,
-  refuses before anything moves. => one line saying what landed."
-  [model &named provider session-id]
-  (def sid (or session-id (eval-session)))
-  (check-session sid "select-model")
-  (def pin (pin-of sid))
-  (def fallback (provider/target))
-  (if (nil? model)
-    (do
-      (store/append (organism/store) sid "session.model_selected" @{"provider" nil "model" nil "effort" (pin "effort")})
-      (organism/publish @{"type" "model_changed" "session_id" sid})
-      (string "session " sid " takes the default again from its next turn ("
-              (fallback "provider") "/" (fallback "model") ")"))
-    (let [p (or provider (pin "provider") (fallback "provider"))]
-      (unless (string? model) (error "select-model takes a model id, a string, or nil"))
-      (when-let [why (refusal-of p model)] (error why))
-      (def [ok detail] (persist ["general" "default_model"] @{"provider" p "model" model}))
-      # The retired flat partner goes with the write that supersedes it.
-      (when ok (persist ["general" "default_provider"] :remove))
-      (def effort (let [e (pin "effort")] (when (and e (nil? (side/effort-refusal e))) e)))
-      (store/append (organism/store) sid "session.model_selected" @{"provider" p "model" model "effort" effort})
-      (organism/publish @{"type" "model_changed"})
-      (string "session " sid " pinned to " p "/" model ", the default for new sessions now"
-              (if ok "" (string " (shared config NOT saved -- " detail ")"))
-              "; sessions already begun keep theirs; attached shells follow"))))
-
-(defn select-effort
-  "(select-effort \"medium\") -- land a reasoning-effort pick the way the
-  shell's /think dialog does: pinned on SESSION-ID -- by default the session
-  this eval runs for -- checked against the ladder, made the default new
-  sessions start on; every attached shell's footer follows. (select-effort
-  nil) picks the model's own reasoning. An off-ladder rung refuses and
-  names the ladder. A pick binds at admission, so the running turn keeps
-  its effort. => one line saying what landed."
-  [effort &named session-id]
-  (def sid (or session-id (eval-session)))
-  (check-session sid "select-effort")
-  (unless (or (nil? effort) (string? effort)) (error "select-effort takes a rung, a string, or nil"))
-  (when-let [why (side/effort-refusal effort)] (error why))
-  (def pin (pin-of sid))
-  (def target (turn/session-target sid))
-  (def old (pin "effort"))
-  (def [ok detail] (persist ["general" "default_model" "effort"] (or effort :remove)))
-  (store/append (organism/store) sid "session.model_selected"
-                @{"provider" (pin "provider") "model" (pin "model") "effort" effort})
-  (organism/publish @{"type" "model_changed" "session_id" sid})
-  (string "reasoning effort for " (target "provider") "/" (target "model") ": "
-          (or old "provider default") " -> " (or effort "provider default")
-          ", the default for new sessions now"
-          (if ok "" (string " (shared config NOT saved -- " detail ")"))
-          "; applies from the next turn; sessions already begun keep theirs"))
-
-# ------------------------------------------------------------------ look
-
-(registry/add-hook! 'look-refusal :verbs
-  (fn [next sid]
-    (def t (when (and (string? sid) (store/session (organism/store) sid)) (turn/session-target sid)))
-    (def model (when t (t "model")))
-    (if (and model (= false (provider/model-reads-images (t "provider") model)))
-      (string model " reads text only, by models.dev; (select-model ...) one whose input includes image, then look again")
-      (next sid))))
-
-(evolve/expose 'turn current-turn (get (dyn 'current-turn) :doc))
-(evolve/expose 'models models (get (dyn 'models) :doc))
-(evolve/expose 'select-model select-model (get (dyn 'select-model) :doc))
-(evolve/expose 'select-effort select-effort (get (dyn 'select-effort) :doc))
+(defn usage-fail
+  "The refusal of a verb's words: DETAIL, then where VERB's usage is read
+  (`Run \"COMMAND help VERB\" to see its usage.'), or the verbs' list with
+  no VERB."
+  [command verb detail]
+  (string detail " Run \"" command " help" (if verb (string " " verb) "") "\" to see "
+          (if verb "its usage" "the verbs") "."))

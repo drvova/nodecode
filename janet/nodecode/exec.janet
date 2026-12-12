@@ -144,7 +144,7 @@
 
 (registry/defl look-refusal
   "Why the model SESSION-ID's turns run on cannot be shown an image, or nil.
-  verbs.janet hooks it with the session's target: a model models.dev says
+  eval-verbs.janet hooks it with the session's target: a model models.dev says
   reads text only is refused (upstream's MODEL-READS-IMAGES-P gate); one
   the catalog does not know is tried."
   [session-id]

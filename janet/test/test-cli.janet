@@ -1,8 +1,10 @@
 # test-cli.janet -- the built program end to end: `serve` owning a store,
 # the gateway's handshake, scopes and guest isolation over JSON lines and
 # WebSocket, turns through the gateway, persistence across a restart, crash
-# recovery from a torn store, `rpc`, `mcp`, the CLI's refusals, and what the
-# executable links against.
+# recovery from a torn store, `rpc`, `mcp`, the CLI's refusals, its help
+# (the whole, a verb's, an option's, profile's and gateway's own), the
+# launch's options (--provider, --model, --effort, @FILE, --prompt-file,
+# text piped in) and `add --wait', and what the executable links against.
 #
 # SPDX-License-Identifier: MIT
 
@@ -12,6 +14,8 @@
 (import /nodecode/store)
 (import /nodecode/client)
 (import /nodecode/websocket)
+(import /nodecode/launch-args)
+(import /nodecode/image/fit)
 (import /test/mock)
 
 (def home (scratch-home "cli"))
@@ -274,6 +278,143 @@
   (def g (nc "generations"))
   (check (zero? (g :code)))
   (check (string/find "boot" (g :out)) "generations are listed"))
+
+(deftest "help: the whole, a command's, an option's, and the verbs' own"
+  (def all (nc "--help"))
+  (check (zero? (all :code)))
+  (check (string/has-prefix? "usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [@FILE...] [-- PROMPT]" (all :out)))
+  (check (string/find "  --model M               open the shell's fresh session on model M: [PROVIDER/]MODEL[:EFFORT]" (all :out)))
+  (check (string/find "  add nc://NAME           install a cell from the hub" (all :out)))
+  (check (not (string/find "secrets" (all :out))) "a withheld verb is not listed")
+  (check (string/find "Run \"nodecode help COMMAND\" to read one command." (all :out)))
+  (def add (nc "help" "add"))
+  (check (string/has-prefix? "usage: nodecode add nc://NAME [--yes] [--wait SECONDS]\n\nInstall a cell" (add :out)) (add :out))
+  (check (= (add :out) ((nc "add" "--help") :out)) "VERB --help is help VERB")
+  (check (= (add :out) ((nc "--help" "add") :out)) "and --help ahead of it too")
+  (check (string/find "--wait is how long add waits, 600 s" (add :out)))
+  (def serve (nc "help" "serve"))
+  (check (string/has-prefix? "usage: nodecode serve [--store PATH]\n\nRun this home's organism headless" (serve :out)) (serve :out))
+  (def model (nc "help" "--model"))
+  (check (string/has-prefix? "usage: nodecode --model M\n\nOpen the shell's fresh session on model M: [PROVIDER/]MODEL[:EFFORT].\n" (model :out)))
+  (def nope (nc "help" "nope"))
+  (check (= 2 (nope :code)))
+  (check (string/has-prefix? "nodecode: no command \"nope\".\nRun \"nodecode --help\"" (nope :err)) (nope :err))
+  (def p (nc "profile" "--help"))
+  (check (string/find "usage: nodecode profile [VERB] [ARGUMENTS]" (p :out)))
+  (check (string/find "  use NAME                boot NAME when a launch names no profile" (p :out)))
+  (check (string/find "usage: nodecode profile use NAME" ((nc "help" "profile" "use") :out)))
+  (def pl (nc "profile" "lst"))
+  (check (= 2 (pl :code)))
+  (check (= "nodecode: no profile verb \"lst\". Did you mean \"list\"? Run \"nodecode profile help\" to see the verbs.\n" (pl :err)) (pl :err))
+  (check (= "nodecode: use needs a NAME. Run \"nodecode profile help use\" to see its usage.\n" ((nc "profile" "use") :err)))
+  (def g (nc "gateway" "--help"))
+  (check (string/find "usage: nodecode gateway [VERB]" (g :out)))
+  (check (string/find "  logs [--follow]         its recent log" (g :out)))
+  (check (string/has-prefix? "usage: nodecode gateway setup [CHANNEL]" ((nc "gateway" "setup" "--help") :out)))
+  (def gf (nc "gateway" "foo"))
+  (check (= 2 (gf :code)))
+  (check (= "nodecode: no gateway verb \"foo\". Run \"nodecode gateway help\" to see the verbs.\n" (gf :err)) (gf :err))
+  (check (= "nodecode: status does not take \"x\". Run \"nodecode gateway help status\" to see its usage.\n"
+            ((nc "gateway" "status" "x") :err))))
+
+(deftest "a mistyped option names the nearest one; the launch's options refuse as upstream's"
+  (def r (nc "--modle"))
+  (check (= 2 (r :code)))
+  (check (= "nodecode: no option \"--modle\". Did you mean \"--model\"?\nRun \"nodecode --help\" to see every command.\n" (r :err)) (r :err))
+  (check (string/find "no option \"--stor\". Did you mean \"--store\"?" ((nc "--stor" "x") :err)))
+  (defn said [& args] (def x (nc ;args)) (check (= 2 (x :code)) (string/join args " ")) (x :err))
+  (check (string/find "-- needs the PROMPT after it" (said "--")))
+  (check (string/find "--model needs a MODEL\n" (said "--model")))
+  (check (string/find "--model needs a MODEL, not \"-x\"" (said "--model" "-x")))
+  (check (string/find "--model names a second model, b; a session runs on one" (said "--model" "a" "--model" "b")))
+  (check (string/find "a first prompt is the shell's: nodecode [-p NAME] [--provider P] [--model M] [--effort E] [@FILE...] -- PROMPT"
+                      (said "serve" "--" "hi")))
+  (check (string/find "--effort is the shell's" (said "--effort" "high" "sessions")))
+  (check (string/find "resume keeps the model the session began on" (said "--effort" "high" "resume")))
+  (check (string/find "a launch opens one session" (said "-c" "resume")))
+  (check (string/find "a launch sends one first prompt: -- PROMPT or --prompt-file FILE" (said "--prompt-file" "x" "--" "y")))
+  (check (string/find "@ needs a FILE right after it" (said "@")))
+  (check (string/find "@/nonexistent-wp1: there is no file /nonexistent-wp1" (said "@/nonexistent-wp1")))
+  (check (string/find (string "@" home " is a folder; name a file in it") (said (string "@" home))))
+  (def empty (util/path-join home "empty-prompt.txt"))
+  (spit empty "\n\n")
+  (check (string/find "holds no prompt" (said "--prompt-file" empty)))
+  (check (= "nodecode: add takes one cell: nodecode add nc://NAME [--yes] [--wait SECONDS]\n" ((nc "add") :err)))
+  (check (= "nodecode: --wait takes the seconds add waits, a whole number above 0\n" ((nc "add" "web" "--wait" "0") :err)))
+  (check (= 2 ((nc "add" "web" "--wait" "x") :code))))
+
+(deftest "launch-args: @FILE blocks, images, --prompt-file, the spec, piped stdin"
+  (def note (util/path-join home "note.txt"))
+  (spit note "\xEF\xBB\xBFa note\n\n")
+  (def png (util/path-join home "dot.png"))
+  (spit png (fit/pixels-png (fit/pixels 2 2 3)))
+  (spit (util/path-join home "zero.txt") "")
+  (def [text images] (launch-args/launch-files [note png (util/path-join home "zero.txt")] "go"))
+  (check (= text (string "<file name=\"" note "\">\na note\n</file>\n<file name=\"" png "\">[Image #1]</file>")) text)
+  (check (= "image/png" (get-in images [0 0])) "the image rides beside its block")
+  (check (= (string text "\n\ngo") (launch-args/prompt-text text "go")) "parts join with a blank line")
+  (def bin-file (util/path-join home "nul.bin"))
+  (spit bin-file "a\0b")
+  (check (= "@x is neither UTF-8 text nor an image (png, jpeg, gif, webp)"
+            (try (launch-args/launch-files [bin-file]) ([e] (string/replace bin-file "x" (launch-args/usage-refusal e))))))
+  (def big (string/repeat "x" 100001))
+  (check (string/find "the first prompt comes to 100,001 characters (the prompt 100,001); a turn takes at most 100,000"
+                      (try (launch-args/launch-files [] big) ([e] (launch-args/usage-refusal e)))))
+  (spit (util/path-join home "pf.txt") "do the thing\n\n")
+  (check (= "do the thing" (launch-args/prompt-file (util/path-join home "pf.txt"))) "its trailing newlines go")
+  (check (deep= @{"provider" "mock" "model" "m2" "effort" "high"} (launch-args/target-from-spec @{"model" "mock/m2:high"})))
+  (check (deep= @{"model" "deepseek/r1:free"} (launch-args/target-from-spec @{"model" "deepseek/r1:free"}))
+         "a prefix that names no provider of this home stays, and :free is no rung")
+  (check (deep= @{"model" "m3:high" "effort" "low"} (launch-args/target-from-spec @{"model" "m3:high" "effort" "low"}))
+         "an effort said outright keeps the suffix the id's")
+  (check (string/find "provider other was named without a model, and the default model mock/m1 is another provider's"
+                      (launch-args/unnamed-model-refusal @{"provider" "other"})))
+  (check (nil? (launch-args/unnamed-model-refusal @{"provider" "mock"})) "the default's own provider runs its model")
+  # Text piped into the launch leads its first prompt.
+  (def script ``(import /nodecode/launch-args) (prin (launch-args/piped "review this"))``)
+  (def r (util/run ["janet" "-e" script] :input "diff --git a b\n"))
+  (check (= "diff --git a b\n\nreview this" (r :out)) (string (r :out) (r :err)))
+  (def blank (util/run ["janet" "-e" script] :input "  \n"))
+  (check (= "review this" (blank :out)) "only blanks piped: the prompt alone")
+  (def bad (util/run ["janet" "-e" ``(import /nodecode/launch-args) (prin (try (launch-args/piped nil) ([e] (launch-args/usage-refusal e))))``]
+                     :input "a\0b"))
+  (check (= "stdin is not UTF-8 text; @FILE attaches an image" (bad :out)) (bad :out)))
+
+(deftest "the line shell's launch: the target pinned, @FILE text and images in the first prompt"
+  (def lm (mock/start @[{:text "first answer"}]))
+  (def lhome (util/path-join home "launch"))
+  (util/mkdirp lhome)
+  (mock-config lhome (lm :url))
+  (def lenv (merge (os/environ) {"NODECODE_HOME" lhome "NODECODE_MODELS_CATALOG_URL" "" "NODECODE_LINE_SHELL" "1"}))
+  (spit (util/path-join lhome "note.txt") "a note\n")
+  (spit (util/path-join lhome "dot.png") (fit/pixels-png (fit/pixels 2 2 3)))
+  (defn launch [until & args]
+    (def p (os/spawn [;self ;args] :pe (merge lenv {:in :pipe :out :pipe :err :pipe})))
+    (def out @"")
+    (ev/go (fn [] (while (ev/read (p :out) 4096 out))))
+    (ev/go (fn [] (while (ev/read (p :err) 4096 out))))
+    (def seen (wait-until |(string/find until out) 30))
+    (ev/close (p :in))
+    (os/proc-wait p)
+    [seen (string out)])
+  (def [ok out] (launch "first answer" "--model" "mock/m2:high"
+                        (string "@" (util/path-join lhome "note.txt")) (string "@" (util/path-join lhome "dot.png"))
+                        "--" "hello" "there"))
+  (check ok out)
+  (def body (json/decode ((first (lm :requests)) :body)))
+  (check (= "m2" (body "model")) "the session runs on the model the spec named")
+  (check (= 16000 (get-in body ["thinking" "budget_tokens"])) (string/format "%j" (body "thinking")))
+  (def content (get (last (body "messages")) "content"))
+  (def said (string/join (seq [c :in content :when (= "text" (c "type"))] (c "text"))))
+  (check (string/find (string "<file name=\"" (util/path-join lhome "note.txt") "\">\na note\n</file>") said) said)
+  (check (string/find "[Image #1]</file>\n\nhello there" said) "the words come last")
+  (check (find |(= "image" ($ "type")) content) "the image rides the message")
+  (def [ok2 out2] (launch "refused" "--provider" "other" "--" "x"))
+  (check ok2 out2)
+  (check (string/find "the launch's model was refused: provider other was named without a model" out2))
+  (check (= 1 (length (lm :requests))) "nothing ran on the default instead")
+  (util/run [;self "gateway" "stop"] :env lenv)
+  ((lm :close)))
 
 (deftest "the executable links only the C library"
   (def b (first self))

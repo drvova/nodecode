@@ -108,7 +108,7 @@
 # read found is kept per id until the file changes.
 (def- facts
   "The members of a catalog row its readers ask."
-  ["family" "cost" "limit" "limits" "modalities" "reasoning" "reasoning_options" "tool_call"])
+  ["family" "cost" "limit" "limits" "modalities" "reasoning" "reasoning_options" "tool_call" "name" "release_date"])
 
 (defn- json-string [raw]
   (if (string/find "\\" raw) (json/decode raw) (string/slice raw 1 -2)))
@@ -198,6 +198,65 @@
         (do (unless memo (set memo [p (st :modified) (st :size) @{} false]))
           (merge-into (memo 3) found)
           (found id))))))
+
+(defn every-row
+  "Every model id -> its [provider-id entry] rows, provider-id order: the
+  whole catalog, read once per file identity; nil when the cache is absent,
+  oversized or unparseable. What /models lists from."
+  []
+  (def p (catalog-path))
+  (def st (os/stat p))
+  (maybe-refresh (when st (st :modified)))
+  (def same (and memo st (= p (memo 0)) (= (st :modified) (memo 1)) (= (st :size) (memo 2))))
+  (cond
+    (or (nil? st) (not= :file (st :mode)) (> (st :size) max-bytes)) nil
+    (and same (= false (memo 3))) nil
+    (and same (memo 4)) (memo 3)
+    (let [found (try (read-rows (slurp p) :all) ([_] nil))]
+      (set memo [p (st :modified) (st :size) (or found false) (truthy? found)])
+      found)))
+
+(defn bare-id
+  "ID as models.dev keys the model under any provider: lowercase, past its
+  last / (a router's vendor prefix) and short of its first : (a variant
+  such as :free)."
+  [id]
+  (def id (string/ascii-lower (or id "")))
+  (def start (inc (or (last (string/find-all "/" id)) -1)))
+  (def colon (string/find ":" id start))
+  (string/slice id start (or colon (length id))))
+
+(var- release-memo nil) # [every-row table index]
+
+(defn release-date
+  "When MODEL was released, as models.dev dates it: its own row under
+  PROVIDER, else the earliest date any provider gives its bare id (a
+  router's listing carries none of its own); nil when none does."
+  [provider model]
+  (when-let [every (every-row)]
+    (def own (get (find |(= provider ($ 0)) (or (every model) [])) 1))
+    (def d (when own (own "release_date")))
+    (if (and (string? d) (not (empty? d)))
+      d
+      (do
+        (unless (and release-memo (= every (release-memo 0)))
+          (def index @{})
+          (eachp [id rs] every
+            (def b (bare-id id))
+            (each [_ e] rs
+              (def date (e "release_date"))
+              (when (and (string? date) (not (empty? date))
+                         (or (nil? (index b)) (< date (index b))))
+                (put index b date))))
+          (set release-memo [every index]))
+        ((release-memo 1) (bare-id model))))))
+
+(defn turn-model?
+  "Whether a turn can run on catalog ENTRY: it takes tool calls and answers
+  in text alone."
+  [e]
+  (and (= true (e "tool_call"))
+       (all |(= "text" $) (or (get-in e ["modalities" "output"]) []))))
 
 (defn rows
   "Every [provider-id entry] carrying MODEL-ID, in provider-id order: the
@@ -377,3 +436,9 @@
         (put t (json-string pid) e))
       (set providers-memo [p (st :modified) (st :size) t]))
     (get (providers-memo 3) id)))
+
+(defn provider-ids
+  "Every provider id the catalog carries, sorted; empty when it is absent."
+  []
+  (provider-info "")
+  (sort (if (and providers-memo (os/stat (catalog-path))) (keys (providers-memo 3)) @[])))

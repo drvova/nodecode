@@ -20,7 +20,7 @@
 (import ./turn)
 (import ./context)
 (import ./config)
-(import ./verbs)
+(import ./eval-verbs)
 (import ./made-cells)
 
 (def hooks
