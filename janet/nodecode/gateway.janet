@@ -44,6 +44,7 @@
 (import ./checkpoint)
 (import ./rows)
 (import ./questions)
+(import ./fork)
 
 (def protocol-version 1)
 (def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil
@@ -266,7 +267,9 @@
             (replay! client sid (when (dictionary? s) (s "cursor")))
             # The band is live-only: replay never seeds it, so the evals
             # still running come as one snapshot frame each.
-            (each payload (execs/session-snapshots sid) (send! client payload sid)))))
+            (each payload (execs/session-snapshots sid) (send! client payload sid))
+            # A call's forks still running, as their last frame said.
+            (each payload (try (fork/progress-snapshots sid) ([_] [])) (send! client payload sid)))))
       (send! client @{"type" "sync_protocol_error" "message" (string "no session " sid)})))
   # What was already running before this client attached.
   (send! client (activity-payload))

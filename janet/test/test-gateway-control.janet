@@ -27,6 +27,7 @@
 (import /nodecode/client)
 (import /nodecode/notify)
 (import /nodecode/api)
+(import /nodecode/fork)
 (import /test/mock)
 
 (def home (scratch-home "gateway-control"))
@@ -269,6 +270,19 @@
   ((c :close)))
 
 # ------------------------------------------------------------- notify
+
+(deftest "a shell attaching mid-fork is sent each running call's last progress frame"
+  (def sid (turn/new-session :cwd (workspace)))
+  (def frame {"type" "session_fork_progress" "session_id" sid "tool_call_id" "call-9"
+              "forks" [{"index" 1 "task" "look"}]})
+  (put-in fork/state [:calls "call-9"] @{:session sid :sent (json/encode frame)})
+  (def conn (attach sid))
+  (wait-until |(index-of "session_fork_progress" (kinds conn)) 5)
+  (def got (find |(= "session_fork_progress" (get-in $ ["payload" "type"])) (conn :frames)))
+  (check (= "call-9" (get-in got ["payload" "tool_call_id"])))
+  (check (= sid (get-in got ["payload" "session_id"])))
+  (put-in fork/state [:calls "call-9"] nil)
+  ((conn :close)))
 
 (deftest "notify: a turn's end pops once, by scope, its words"
   (def launched @[])
