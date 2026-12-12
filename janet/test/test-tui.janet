@@ -385,7 +385,29 @@
   (ig/apply-event st {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"} "payload" {"turns" ["t1"]}})
   (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 80)))
   (check (find |(string/find "◆ Context retained from here" $) plains) "the seam divider")
-  (check (find |(string/find "◆ Context evicted · 1 turn" $) plains) "the counts line")
+  (check (find |(string/find "◆ Context evicted · 1 turn · recall: see log" $) plains) "an older fact's counts line")
+  (check (= (length lines) (length plains))))
+
+(deftest "layout: an eviction's summary says what went, how much and why"
+  (check (= "◆ Context evicted · 3 turns · ~12.4k tokens · auto · recall: log #12–#40"
+            (ig/eviction-summary-text {"turns" ["a" "b" "c"] "evicted-tokens" 12400 "reason" "budget_fill"
+                                       "evicted-start-sequence" 12 "evicted-end-sequence" 40}))
+         "prime's collapsed summary: count, tokens, reason, the span recall reads")
+  (check (= "◆ Context evicted · 1 turn · /evict · recall: log #7"
+            (ig/eviction-summary-text {"turns" ["a"] "reason" "operator_requested"
+                                       "evicted-start-sequence" 7 "evicted-end-sequence" 7}))
+         "a one-fact span, no token count")
+  (def st (ig/make-state))
+  (def ev (fn [type payload] {"type" type "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"} "payload" payload}))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (ig/apply-event st {"type" "session.context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"}
+                      "payload" {"turns" ["t1"] "evicted-tokens" 900 "reason" "provider_rejected"
+                                 "evicted-start-sequence" 1 "evicted-end-sequence" 4}})
+  (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 100)))
+  (def i (find-index |(string/find "◆ Context evicted" $) plains))
+  (check (string/find "◆ Context evicted · 1 turn · ~900 tokens · provider rejected · recall: log #1–#4" (plains i))
+         "the fact's own summary paints")
   (check (= (length lines) (length plains))))
 
 (deftest "layout: a transcript line is an element, painted and plain from one tree"

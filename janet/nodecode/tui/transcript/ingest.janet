@@ -500,10 +500,33 @@
   (put state :turn-retries nil)
   (settle-tail-rows state))
 
+(def- eviction-reason-text
+  "What asked for an eviction, by the fact's reason."
+  {"budget_fill" "auto" "provider_rejected" "provider rejected" "operator_requested" "/evict"})
+
+(defn eviction-summary-text
+  "The eviction's collapsed summary, prime's `◆ Context compacted` row
+  adapted: `◆ Context evicted · 3 turns · ~12.4k tokens · auto · recall:
+  log #12–#40', each part the fact P carries (an older fact has only the
+  turns)."
+  [p]
+  (def p (or p {}))
+  (def n (length (or (p "turns") [])))
+  (def tokens (p "evicted-tokens"))
+  (def why (eviction-reason-text (p "reason")))
+  (def [start end] [(p "evicted-start-sequence") (p "evicted-end-sequence")])
+  (string "◆ Context evicted · " n " turn" (if (= n 1) "" "s")
+          (if (and (number? tokens) (pos? tokens)) (string " · ~" (format/format-token-count tokens) " tokens") "")
+          (if why (string " · " why) "")
+          " · recall: "
+          (cond (and (int? start) (int? end) (not= start end)) (string "log #" start "–#" end)
+                (int? start) (string "log #" start)
+                "see log")))
+
 (defn ingest-context-eviction
   "Dim every row of the evicted TURNS, rest the seam divider just past the
-  last of them, and append the fact's own counts line."
-  [state &named turns log-position]
+  last of them, and append the fact's own summary line (PAYLOAD, the fact's)."
+  [state &named turns log-position payload]
   (def evicted (tabseq [t :in (or turns [])] t true))
   (defn evicted? [row] (truthy? (and (row :turn-id) (evicted (row :turn-id)))))
   (def divider (make-row {:kind :eviction-divider :role "system" :hydrated true :log-position log-position
@@ -517,9 +540,8 @@
       true))
   (or (rest-divider :tail-rows) (rest-divider :history-rows)
       (array/insert (state :history-rows) 0 divider))
-  (def n (length (or turns [])))
   (tail-row state {:kind :finish-divider :role "system" :hydrated true :log-position log-position
-                   :text (string "◆ Context evicted · " n " turn" (if (= n 1) "" "s") " · recall: see log")})
+                   :text (eviction-summary-text (merge (or payload {}) {"turns" (or turns [])}))})
   state)
 
 (defn stamp-unpositioned-rows
@@ -730,12 +752,12 @@
                                      :reason (p "reason") :turn-id (meta event "turn_id")))
     "context.evicted"
     (fn [state event]
-      (ingest-context-eviction state :turns (get-in event ["payload" "turns"])
+      (ingest-context-eviction state :turns (get-in event ["payload" "turns"]) :payload (event "payload")
                                :log-position (meta event "log_position")))
     # upstream's name for the fact; context.evicted is what older logs hold
     "session.context.evicted"
     (fn [state event]
-      (ingest-context-eviction state :turns (get-in event ["payload" "turns"])
+      (ingest-context-eviction state :turns (get-in event ["payload" "turns"]) :payload (event "payload")
                                :log-position (meta event "log_position")))})
 
 (defn apply-event
