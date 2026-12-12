@@ -347,8 +347,8 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     organism refuses is said, the first prompt not sent;
   - bare `resume` opens the session picker (`/sessions`) on a fresh
     session, as does a SESSION-ID the home holds no session under, the
-    picker titled `No session ID in this home`; this port's picker has no
-    This folder and All tabs;
+    picker titled `No session ID in this home`, on its This folder tab
+    (All every session);
   - `add --wait SECONDS` (default 600) bounds the organism's install of the
     cell by an `ev/with-deadline` of the time less the switch margin
     (`min(30, SECONDS/2)`), and the shell says it stopped waiting after the
@@ -459,8 +459,10 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   path with a dot is refused unless such a member exists (a dot does not
   nest a key), and the write answers a one-line diff (`general.theme:
   replaced`). A top-level key spelled with dots, or a shared config that
-  does not read, raises the cells start notice. Not ported: `/doctor`
-  listing the dotted keys (it lives in `api.janet`, another package's).
+  does not read, raises the cells start notice, and `/doctor` (upstream
+  health.lisp's `config-facts`) lists it: whether config.jsonc parses,
+  each dotted key with its nested spelling as the remedy, and each
+  declared section left wanting.
   Upstream has no "addons" warning in code (only a note in its docs), so
   there is none here.
 - **Fork.** `(fork "task" ... :seconds N :from X :check C :keep NAME)` is
@@ -473,9 +475,9 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   races the forks' versions (and a found generation's) of a function on
   the image's live calls, the fastest going live, held. A fork may define
   only names of its own and keeps nothing. `session_fork_progress` frames
-  are published live; `fork/progress-snapshots` is not yet read by the
-  gateway for a shell that attaches mid-call (gateway.janet is another
-  package's). Differences: a person's steer joins the fork's running turn
+  are published live, and a shell that attaches mid-call is sent each
+  running call's last frame (`fork/progress-snapshots`, after the band's
+  snapshots, as upstream's subscribe). Differences: a person's steer joins the fork's running turn
   (this port's steering), so `:steered` lists the steers, not cut turns;
   the generations' binaries are not rebuilt (every generation runs on
   today's binary, as upstream's `:program` verdict says).
@@ -484,12 +486,13 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   models.dev says reads text only, in upstream's words (one the catalog
   does not know is tried). A top-level `(patch ...)` in a snippet has its
   forms quoted before it runs: `patch` is a function, since a macro in the
-  shared environment would capture a cell's local of that name. `(turn)` carries the
-  spend this port's turns track (seconds, rounds, calls, input, output
-  and reasoning tokens, the budget); upstream's cached-input and context
-  counts are not tracked per turn here. `(models)` reads the configured
-  lanes' listings; it does not refresh a listing (the catalog is
-  another package's). A multi-line string prints raw under `[text: N
+  shared environment would capture a cell's local of that name. `(turn)` is
+  upstream's plist as a table, every key: each round folds its cache
+  reads, the prompt it placed in the window against the window it ran
+  under (context.window, else the model's own, else the default) and,
+  when it said something, the clock `:quiet-seconds` counts from.
+  `(models)` refreshes stale or absent provider listings first, as
+  upstream's does, and counts the picker's rows. A multi-line string prints raw under `[text: N
   lines, M characters]`. A form whose value is a read of memory is
   watched: shown again, as `[watched FORM: old -> new]`, when an eval
   that acted changes it. Upstream tells a memory read by the reads a
@@ -947,23 +950,36 @@ same dictionary lets the image carry the full-screen TUI packed (see
     upstream's headless.lisp and SLASH): `GET /api/gateway/slash` lists the
     builtins a caller with no shell runs, in /help order (help, clear,
     rename, undo, redo, models, evict, context, status, usage, cells,
-    generations, snapshot, snapshots, doctor, backup, profile, think), then
+    generations, snapshot, snapshots, doctor, backup, profile, import,
+    think), then
     each cell's command a builtin does not shadow, each with `session`, and
     `trigger` and `reads` where declared; `/index` is the core's, on `$`.
     `POST` `{line, session_id?, effects?, draft?}` answers `{text, dialog?,
-    effects?}`: typed alone, rename, evict and think answer their bare
-    dialog; undo, redo and clear move the head conversation-only; a shell's
+    effects?}`: typed alone, rename, evict, think, models (Main,
+    Auxiliary and Decider tabs), usage (its ranges), cells (its report as
+    rows), profile (the homes; a home's name opens what it takes) and import
+    (what to read) answer their bare dialog; undo, redo and clear move the head conversation-only; a shell's
     own command says it needs an interactive shell. ACP's and a client's
     `list_commands` / `run_command` run the same catalog. A cell declares a
     command's `:trigger`, `:reads [:draft]` and `:session false`, and
     answers `[TEXT DIALOG EFFECTS]` (`[:clipboard TEXT]`, `[:draft TEXT :how
     :set|:insert|:append]`, `[:open SESSION :prompt TEXT]`); the effects a
-    caller names it performs are `(dyn :slash-effects)`. Differences: no
-    bare dialog for models, usage, cells, profile or import (they answer
-    text); `/status`, `/cells`, `/generations` and `/doctor` answer shorter
-    text over the same facts; `/import` is not in the catalog (the walk is
-    the shells'); a model pick is not checked against the provider's
-    listing.
+    caller names it performs are `(dyn :slash-effects)`. `/status` is
+    status.lisp's overview text (needs attention, runtime, connections and
+    cells, work now, today); `/cells` render-cells' report; `/generations`
+    the history in words and as a card, `N` the question before going
+    there, `N go|keep|discard` the restore; `/doctor` the facts with
+    upstream's config facts; `/import` the walk's own headless entry
+    (`import/slash.janet`, upstream's RUN-SLASH: a preview's summary and
+    report path, its dialog landing it, `--sources`, `--remove LABEL`).
+    A model pick -- the default's, a session's, the auxiliary, `/models` --
+    is checked against the provider's own listing (upstream's
+    check-model-offered): an id it lists, a `providers.<id>.models` entry
+    or its models.dev row passes; one the listing lacks is refused naming
+    twelve it lists; no listing passes any. Difference: a generation is
+    one change of the history (this port's list carries no kinds, days or
+    files), and a cell's line says its public bindings for its
+    definitions.
   - Also served, as upstream: `config` and `config/probe` over the declared
     sections, `update`, `account/login` and `account/logout`, `overview`
     (identity, mode, health, notices, activity, the target), `prompts`
@@ -973,7 +989,10 @@ same dictionary lets the image carry the full-screen TUI packed (see
     notices' texts and the runtime folder; `health` adds the gateway's
     unit, the sessions the store holds and the requests kept.
   - The wire: a client's first subscribe is sent the standing board
-    (`organism.notices`, then an `organism.notice` per entry not quiet),
+    (`organism.notices`, then an `organism.notice` per entry not quiet;
+    its `rows` the status rows a cell sets with `organism/status-row`,
+    upstream's nle:status-row: key, text, session, draft or run, verb; a
+    row a cell's start set goes when the cell stops),
     as is every client when the board moves; the shipped cells not yet
     installed stand on it once per home (`<home>/cells-named`). A command
     result carries its session beside it (sequence 0). `turn.provider_request`
@@ -1335,8 +1354,10 @@ How it differs:
   surface through the admin `api` op. Narrowed, with the reason:
   - `/sessions` folds forks under the session they came off (Right opens
     them, Left folds them) under a heading per day, from
-    `GET /api/gateway/sessions`; it has no per-folder tab and no running
-    clock on a row.
+    `GET /api/gateway/sessions`, under upstream's tabs: This folder (the
+    trees begun in this shell's folder, a day heading kept over its own
+    rows) and All, each counted; Tab moves between them, as does an arrow
+    with nothing to fold. It has no running clock on a row.
   - `/status` shows what the Janet organism reports (version, cells,
     tasks, the target, today's usage): there is no attention ranking.
   - `/usage` and `/account` are upstream's (`tui/usage-dialog.janet`):
@@ -1386,8 +1407,9 @@ How it differs:
     `/api/gateway/config`; the TUI draws no generated page from them.
   - `/cells` has a Hub tab (Tab, or Left and Right): the hub's entries
     under the index that lists each, Space asking in place before a second
-    Space installs one at the commit read; there is no new-cell scaffold
-    row (the `new-cell` eval verb makes a cell; see "Made cells");
+    Space installs one at the commit read; Home's first row, `+ New
+    cell`, and `/cells new [NAME | WHAT IT DOES]` leave "Make a cell
+    that " in the composer for the agent to build (see "Made cells");
     `/generations` shows what a generation recorded (version, reason, the
     cell folders' heads).
   - The setup walk offers a found agent home whole (preview, then Import),
@@ -2050,8 +2072,11 @@ Bisected, measured, and fixed without leaving out a feature:
      after its `turn.provider_request` fact, as upstream keeps it after
      the fact; what the log records is unchanged.
    - In-process (`test/test-footprint.janet`): sixteen sessions side by
-     side, eight rounds each, a keep allocated 33 bodies' worth at
-     e2d9217 and 0.15 now; twenty rounds of a megabyte-long conversation
+     side, eight rounds each, a keep allocates 47 bodies' worth at
+     e2d9217 and 5.8 now, counted by malloc (mallinfo2, the collector held
+     off): the process's RSS growth it read before depended on the heap it
+     ran in (0.3 to 3.4 bodies for the same code), the count is the same
+     in any heap and at every commit since the fix; twenty rounds of a megabyte-long conversation
      took 0.68 s of diagnosis and take 0.1 s.
 2. **The image had grown by 1.3 MB, 0.55 MB of it eager.** e2d9217's image
    was 4,737,000 bytes, 2,306,000 of them unmarshalled by every launch

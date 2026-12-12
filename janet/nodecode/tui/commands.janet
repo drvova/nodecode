@@ -237,23 +237,72 @@
       (when (and n (not (open id))) (set hide-below depth))))
   out)
 
+(defn session-folder
+  "The folder the tree of session ID (in ENTRIES, by id in BY-ID) began in:
+  the working directory of the top-level session it hangs from, without a
+  trailing separator, or \"\" (upstream's sessions-fold-directory).  A fork
+  belongs to the folder its tree began in, so a tree is listed whole."
+  [by-id id]
+  (def seen @{})
+  (var at id)
+  (while (let [p (get-in by-id [at "parent_id"])]
+           (and (string? p) (by-id p) (not (seen p))))
+    (put seen at true)
+    (set at (get-in by-id [at "parent_id"])))
+  (string/trimr (or (get-in by-id [at "working_directory"]) "") "/\\"))
+
+(defn sessions-folder-tabs
+  "The /sessions tab strip over ENTRIES (nil while the read is out, and no
+  count then): the sessions opened in HERE, this shell's folder, then every
+  session.  A day's heading stands while a row under it is HERE's."
+  [entries by-id here]
+  [@{:label "This folder" :value here
+     :count (when entries (length (filter |(= here (session-folder by-id ($ "id"))) entries)))
+     :match (fn [row folder] (if (row :heading) (truthy? (index-of folder (or (row :folders) [])))
+                               (= folder (row :key))))}
+   @{:label "All" :value nil :count (when entries (length entries))}])
+
+(defn sessions-fold-rows
+  "session-tree-rows over ENTRIES (BY-ID their table by id), each session
+  row's :key the folder its tree began in, the bucket the folder tab
+  selects, and each day heading's :folders those of the rows under it."
+  [entries by-id open here &opt now-ms]
+  (def rows (session-tree-rows entries open here now-ms))
+  (var heading nil)
+  (each r rows
+    (if (r :heading)
+      (do (set heading r) (put r :folders @[]))
+      (let [folder (session-folder by-id (r :value))]
+        (put r :key folder)
+        (when (and heading (not (index-of folder (heading :folders))))
+          (array/push (heading :folders) folder)))))
+  rows)
+
 (defn open-sessions-dialog
-  "Every session in its fork tree, newest first: Enter switches to one,
-  Right opens a session's forks and Left folds them, F2 renames it."
+  "Every session in its fork tree, newest first, under the tabs This folder
+  (the sessions begun in this shell's folder) and All: Enter switches to
+  one, Right opens a session's forks and Left folds them (an arrow with
+  nothing to fold walks the tabs), Tab moves between the tabs, F2 renames."
   [model]
   (def open @{})
   (var entries @[])
+  (var by-id @{})
+  (def here (string/trimr (os/cwd) "/\\"))
   (def d (dialog/open-picker-dialog model "Sessions" @[] (fn [model sid] (switch-to model sid) nil)
                                     :kind :sessions :searchable true :search-placeholder "Type to search sessions…"
                                     :empty-label "Reading sessions…"
-                                    :footer-hints [["enter" "open"] ["→" "forks"] ["f2" "rename"] ["esc" "close"]]))
+                                    :footer-hints [["enter" "open"] ["→" "forks"] ["tab" "folder/all"] ["f2" "rename"] ["esc" "close"]]))
+  # The picker opens on this folder's sessions, and Tab reaches every one.
+  (dialog/register-picker-tabs d (sessions-folder-tabs nil by-id here))
   (defn lay-out [model keep]
-    (put d :rows (session-tree-rows entries open (session-id model)))
+    (put d :rows (sessions-fold-rows entries by-id open (session-id model)))
     (dialog/forget-visible-memo d)
-    (if keep (dialog/picker-reseat-selection d keep) (dialog/picker-seat-top d)))
+    (if keep (dialog/picker-reseat-selection d keep) (dialog/picker-seat-top d))
+    true)
   (put d :on-rename (fn [model dialog]
                       (when-let [r (dialog/picker-highlighted-row dialog)]
                         (rename-session model (r :value) (r :title) open-sessions-dialog))))
+  # A fold gesture with nothing to fold declines: the arrow walks the tabs.
   (put d :on-arrow (fn [model dialog code]
                      (when-let [r (dialog/picker-highlighted-row dialog)]
                        (def id (r :value))
@@ -263,14 +312,17 @@
                          (and (= code :left) (pos? (or (r :depth) 0)))
                          # Left on a fork folds the session it came off.
                          (let [parent (get (find |(= id ($ "id")) entries) "parent_id")]
-                           (when (string? parent) (put open parent nil) (lay-out model parent)))))
-                     true))
+                           (when (string? parent) (put open parent nil) (lay-out model parent)))))))
   (api-call model "GET" "/api/gateway/sessions?limit=300" nil
             (fn [model v]
               (when (= d (dialog/current model))
                 (if (and (dictionary? v) (v :error))
                   (put d :empty-label (v :error))
                   (do (set entries (if (indexed? v) v @[]))
+                    (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
+                    # The counts arrive with the rows, on the tab the
+                    # operator may already have moved to.
+                    (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (d :tab))
                     (put d :empty-label "No sessions yet")
                     (lay-out model nil))))))
   nil)
@@ -746,8 +798,12 @@
                 "setup" (bare "setup" setup/open-setup)
                 "login" (bare "login" (fn [model] (account-login/open-login model)))
                 "logout" (bare "logout" account-login/open-logout)
-                "cells" (fn [model args] (if (empty? args) (do (cells-sheet/open-cells-sheet model) [model nil])
-                                            (fallback model (string "/cells " args))))
+                "cells" (fn [model args]
+                          (def words (string/trim (or args "")))
+                          (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
+                                (or (= words "new") (string/has-prefix? "new " words))
+                                (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
+                                (fallback model (string "/cells " args))))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (settings-sheet/open-settings-sheet model settings-actions)))
                 "gateway" (fn [model args]
