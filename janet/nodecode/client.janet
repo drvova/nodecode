@@ -162,22 +162,67 @@
       (when on-frame (on-frame f))))
   result)
 
-(defn http-get
-  "GET PATH from the gateway on PORT with the operator's Bearer token.
-  Returns [status decoded-json-body]."
-  [port path &named token]
+(defn http-raw
+  "METHOD PATH on the gateway on PORT with the operator's Bearer token, BODY
+  (a value) sent as JSON.  Returns [status headers body]: HEADERS a table
+  of lower-cased names, BODY the bytes as sent."
+  [port method path &named token body]
   (def token (or token (operator-token) ""))
+  (def payload (if (nil? body) "" (json/encode body)))
   (def stream (util/connect "127.0.0.1" port))
   (defer (try (net/close stream) ([_] nil))
-    (net/write stream (string "GET " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " token
-                              "\r\nConnection: close\r\n\r\n"))
+    (net/write stream (string method " " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " token
+                              (if (nil? body) "" (string "\r\nContent-Type: application/json\r\nContent-Length: " (length payload)))
+                              "\r\nConnection: close\r\n\r\n" payload))
     (net/flush stream)
     (def buf @"")
     (while (net/read stream 65536 buf))
     (def text (string buf))
     (def split (or (string/find "\r\n\r\n" text) (length text)))
-    (def status (scan-number (get (string/split " " (string/slice text 0 (or (string/find "\r\n" text) split))) 1 "0")))
-    [status (try (json/decode (string/slice text (min (length text) (+ 4 split)))) ([_] nil))]))
+    (def head-lines (string/split "\r\n" (string/slice text 0 split)))
+    (def status (scan-number (get (string/split " " (first head-lines)) 1 "0")))
+    (def headers @{})
+    (each l (slice head-lines 1)
+      (when-let [i (string/find ":" l)]
+        (put headers (string/ascii-lower (string/trim (string/slice l 0 i))) (string/trim (string/slice l (inc i))))))
+    [status headers (string/slice text (min (length text) (+ 4 split)))]))
+
+(defn http-request
+  "METHOD PATH on the gateway on PORT with the operator's Bearer token, BODY
+  (a value) sent as JSON.  Returns [status decoded-json-body]."
+  [port method path &named token body]
+  (def [status _ text] (http-raw port method path :token token :body body))
+  [status (try (json/decode text) ([_] nil))])
+
+(defn http-get
+  "GET PATH from the gateway on PORT with the operator's Bearer token.
+  Returns [status decoded-json-body]."
+  [port path &named token]
+  (http-request port "GET" path :token token))
+
+(def launch-target-refusals
+  "The codes a session's mint answers a target it cannot run on with."
+  ["unknown_provider" "effort_unsupported"])
+
+(defn mint-session
+  "A fresh session minted standing by on the organism on PORT, in CWD,
+  pinned to TARGET (a table of \"provider\", \"model\" and \"effort\") --
+  upstream's ensure-gateway-session.  One the organism refuses is minted
+  without it, the refusal said back.  => [SESSION-ID REFUSAL]."
+  [port cwd target]
+  (def sid (util/random-id "s-" 8))
+  (defn mint [t]
+    (http-request port "POST" "/api/gateway/sessions" :body (merge {"session_id" sid "cwd" cwd} (or t {}))))
+  (def [status answer] (mint target))
+  (def refusal (get answer "error"))
+  (cond
+    (= 200 status) [sid nil]
+    (and target (dictionary? refusal) (index-of (refusal "code") launch-target-refusals))
+    (let [[again _] (mint nil)]
+      (unless (= 200 again) (error (string "the organism would not open a session (" again ")")))
+      [sid (refusal "message")])
+    (error (string "the organism would not open a session: "
+                   (or (and (dictionary? refusal) (refusal "message")) status)))))
 
 # ------------------------------------------------------- the reconnect ladder
 # Upstream's client/client-update.lisp: when the stream to the organism dies

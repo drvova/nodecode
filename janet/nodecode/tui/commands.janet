@@ -1,6 +1,6 @@
 # commands.janet -- what a slash command does in the full-screen TUI: the
 # catalog's dispatch, the bare dialogs each command answers typed alone
-# (help, sessions, rename, tree, history, themes, details, think, evict,
+# (help, sessions, rename, export, tree, history, themes, details, think, evict,
 # status, usage, account, privacy, snapshots, gateway; /fork, /context,
 # /doctor, /backup, /profile, /web, /import, /gc and /execs are
 # tui/home-commands.janet's), the cell commands the gateway serves, and the
@@ -9,8 +9,11 @@
 # SPDX-License-Identifier: MIT
 #
 # Port of src/tui/commands/ (dispatch.lisp's execute-slash-command and the
-# per-command ops, bare.lisp's typed-alone dialogs, local-command.lisp,
-# open-effect.lisp) and history.lisp's help and prompt-history dialogs.
+# per-command ops, bare.lisp's typed-alone dialogs, headless.lisp's /export)
+# and history.lisp's help and prompt-history dialogs.  The `!' local command
+# (local-command.lisp) is tui/local-command.janet's.  open-effect.lisp, a
+# cell command's (:open SESSION :prompt ...) effect, is not ported: this
+# port's cell commands answer text alone (PORTING.md).
 # Every dialog stands on tui/dialog.janet; what waits on the organism runs
 # off the loop (dialog/off-loop) through the gateway lane: a command, or
 # the control surface (the admin "api" op, /api/gateway/...).  A command
@@ -55,6 +58,7 @@
 (import ./settings-sheet)
 (import ./home-commands :as home)
 (import ./gc-report)
+(import ./paint)
 
 (def seg lay/seg)
 (def row dialog/picker-row)
@@ -584,6 +588,80 @@
     :login (fn [model] (account-login/open-login model))
     :logout (fn [model] (account-login/open-logout model))})
 
+# -------------------------------------------------------------- /export
+
+(defn markdown-export-path
+  "Where an export to ARGS writes the file the gateway named NAME: ARGS as a
+  path from this shell's folder (~/ the home's), NAME inside it when it is a
+  folder, NAME in this shell's folder when ARGS is empty."
+  [args name]
+  (def args (string/trim args))
+  (def home (os/getenv "HOME"))
+  (def given (cond (empty? args) nil
+                   (and home (or (= args "~") (string/has-prefix? "~/" args)))
+                   (string home (string/slice args 1))
+                   (util/resolve-path args)))
+  (cond (nil? given) (util/path-join (os/cwd) name)
+        (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join given name)
+        given))
+
+(defn run-export
+  "/export ARGS: this shell's session as Markdown, in a file where this
+  shell runs (markdown-export-path).  The gateway writes the text, this
+  shell the file, so a shell attached from elsewhere keeps the file."
+  [model args]
+  (def lane (model :client))
+  (if (paint/home-screen? model)
+    (show model "nothing to export yet: the session has no prompt")
+    (do
+      (show model "export: writing…")
+      (dialog/off-loop
+        model
+        (fn []
+          (def [status headers body]
+            (client/http-raw (lane :port) "GET" (string "/api/gateway/sessions/" (session-id model) "/export?format=markdown")))
+          (unless (= 200 status)
+            (error (or (get-in (try (json/decode body) ([_] nil)) ["error" "message"]) (string "the gateway answered " status))))
+          (def name (or (when-let [[n] (peg/match ~(* (thru "filename=\"") (<- (some (if-not (set "\"/\\") 1))) "\"")
+                                                  (or (headers "content-disposition") ""))]
+                          n)
+                        "session.md"))
+          (def path (markdown-export-path args name))
+          (util/mkdirp (util/dirname path))
+          (spit path body)
+          (string "exported to " path))
+        (fn [model v]
+          (if-let [why (dialog/off-loop-failure v)]
+            (show model (string "export failed: " why) :error-p true)
+            (show model v))))))
+  nil)
+
+(defn open-export-dialog
+  "/export typed alone: this folder, or a folder or file it asks for."
+  [model]
+  (if (paint/home-screen? model)
+    (show model "nothing to export yet: the session has no prompt")
+    (let [here (string (os/cwd) "/")]
+      (dialog/open-picker-dialog
+        model "Export as Markdown"
+        [(row :label "Save it in this folder" :value :here :detail here)
+         (row :label "Save it somewhere else" :value :ask :detail "a folder, or the file to write")]
+        (fn [model v]
+          (if (= v :here)
+            (run-export model here)
+            (let [d (dialog/picker-dialog :title "Export as Markdown" :kind :export
+                                          :input-label "Path" :input ""
+                                          :input-context "A folder or a file, from this shell's folder"
+                                          :hint "enter save  esc cancel")]
+              (put d :on-input (fn [model text]
+                                 (dialog/set-dialog model nil)
+                                 (when text (run-export model text))))
+              (dialog/set-dialog model d)))
+          nil)
+        :subtitle "The prompts, the answers, the plans and a line per call, in a file named after the session"
+        :kind :export)))
+  nil)
+
 (defn put-handlers
   "Fill the handler table (each command's typed-alone dialog) and hand the
   frame its dispatch."
@@ -606,6 +684,9 @@
                              (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" args}
                                        (fn [model v] (if (v :error) (show model (v :error) :error-p true)
                                                        (do (put model :session-title (v "title")) (show model (string "Named: " (v "title"))))))))
+                           [model nil])
+                "export" (fn [model args]
+                           (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
                            [model nil])
                 "tree" (bare "tree" open-tree-dialog)
                 "undo" (bare "undo" (fn [model] (navigate model {"type" "navigate_checkpoint" "direction" "undo"})))

@@ -27,6 +27,7 @@
 (import ./json)
 (import ./paths)
 (import ./store)
+(import ./verbs)
 
 (def home-entries
   "Every entry a home holds: [ENTRY CARRIED SHARED SHIPPED WHOSE WHAT]. A
@@ -475,26 +476,70 @@
   [e]
   (and (dictionary? e) (truthy? (get e :needs-yes))))
 
+(def profile-verbs
+  "The profile verbs, in help's order: what profile-command reads, what its
+  help prints, what a mistyped verb is matched against (upstream's
+  *profile-verbs*, less install and update, which this port has not)."
+  [(verbs/make-verb "list" "every profile, the one a bare launch boots, a live one's gateway"
+                    :detail "One line each: * marks this process's own profile, then its home, the pid and port of an organism serving it, `boots by default' for the one a launch that names none takes, and its description.")
+   (verbs/make-verb "use" "boot NAME when a launch names no profile" :arguments "NAME"
+                    :detail "Writes ~/.nodecode/active-profile; `use default' removes it. The process that runs it stays where it is: a profile is chosen when an organism starts.")
+   (verbs/make-verb "switch" "run NAME here, now: this shell comes back in that home" :arguments "NAME"
+                    :detail "The shell gives the terminal back, closes its store and relaunches itself under `-p NAME' in the same window. Where `use' moves the next bare launch, `switch' moves this one. Refused for the profile already running.")
+   (verbs/make-verb "create" "a new home sharing your memories, skills and credentials: --blank for an empty one, --clone-all for a fork that copies them"
+                    :label "create NAME"
+                    :arguments "NAME [--blank | --clone-all] [--from NAME] [--description TEXT]"
+                    :detail "Carries config.jsonc, auth.json, secrets/, SOUL.md, AGENTS.md, themes and the installed cells, the knowledge cell of your memories and skills linked: the same abilities and the same memory over a fresh store and a fresh layer, because a second profile almost always wants the first one's abilities. --blank makes an empty home instead and the setup walk runs at its first launch. --clone-all carries your own cell folders too, and the layer with its git history: a fork of the organism. --from NAME clones that profile instead of this one. Never the store.")
+   (verbs/make-verb "delete" "remove NAME's whole home: store, layer and secrets" :arguments "NAME [--yes]"
+                    :detail "Asks first on a terminal; --yes answers for a script. Refused for the default profile, for the profile this process runs, and while an organism serves it.")
+   (verbs/make-verb "export" "NAME's home as a tar.gz, without its store, secrets and credentials"
+                    :arguments "NAME PATH [--whole]"
+                    :detail "The settings, SOUL.md, AGENTS.md, themes and the cell folders, a knowledge cell among them: what the home may hand on. --whole is the home to come back to: its secrets, its credentials and a copy of its store taken while it runs, beside the rest, readable by you alone. `import' brings either back as a profile.")
+   (verbs/make-verb "import" "a profile from an archive export wrote"
+                    :label "import PATH" :arguments "PATH [--name NAME]"
+                    :detail "Named by the archive's profile.jsonc unless --name says otherwise; a name already taken is refused.")
+   (verbs/make-verb "help" "this text, or one verb's" :arguments "[VERB]")])
+
+(defn profile-usage
+  "The profile verbs' help: COMMAND's usage line and the verbs' list TEXT."
+  [command text]
+  (string "usage: " command " [VERB] [ARGUMENTS]\n\nA profile is a home of its own — its config, secrets, store, layer and gateway — and a new one reads your memories, skills and credentials where they are rather than copying them; `--clone-all' forks those too. `nodecode -p NAME' runs one; with no verb, "
+          command " lists them.\n\nverbs\n" text))
+
+(defn usage-refusal
+  "The text of E when it is a profile request its verbs cannot read (exit 2
+  on a command line), else nil."
+  [e]
+  (when (dictionary? e) (get e :usage)))
+
 (defn profile-command
   "One `profile' verb over WORDS (a list, or one string split on spaces),
   answered as upstream's profile-command answers it: the text it prints, or
-  a refusal. COMMAND names the surface in what a refusal says (default
-  `nodecode profile'). A delete without --yes raises {:needs-yes DETAIL
+  a refusal.  `help [VERB]', or --help or -h anywhere, answers help instead.
+  COMMAND names the surface in what help and a refusal say (default
+  `nodecode profile').  Words the verbs cannot read raise {:usage TEXT}
+  (usage-refusal); a delete without --yes raises {:needs-yes DETAIL
   :question Q :name NAME} (needs-yes?)."
   [words &named command]
   (def command (or command "nodecode profile"))
-  (def words (array ;(if (string? words) (filter |(not (empty? $)) (string/split " " words)) words)))
-  (def verb (if (empty? words) "list" (string (first words))))
-  (unless (empty? words) (array/remove words 0))
+  (def read (verbs/read-verbs words profile-verbs :usage profile-usage :noun "profile verb"
+                              :default "list" :command command))
+  (case (read 0)
+    :help (break (read 1))
+    :refused (error @{:usage (read 1)}))
+  (def [_ verb words] read)
+  (defn usage-fail [& detail] (error @{:usage (verbs/usage-fail command verb (string ;detail))}))
   (defn flag [f] (when-let [i (index-of f words)] (array/remove words i) true))
   (defn option [f]
     (when-let [i (index-of f words)]
       (def v (get words (inc i)))
-      (unless v (fail verb ": " f " needs a value."))
+      (unless v (usage-fail f " needs a value."))
       (array/remove words i 2)
       v))
-  (defn nothing-more [] (unless (empty? words) (fail verb " takes no more than that: " (string/join words " "))))
-  (defn positional [what] (if (empty? words) (fail verb " needs a " what ".") (let [w (first words)] (array/remove words 0) w)))
+  (defn nothing-more []
+    (unless (empty? words)
+      (usage-fail verb " does not take " (string/join (map |(string/format "%j" $) words) " ") ".")))
+  (defn positional [what] (if (empty? words) (usage-fail verb " needs a " what ".") (let [w (first words)] (array/remove words 0) w)))
   (defn last-positional [what] (def w (positional what)) (nothing-more) w)
   (case verb
     "list" (do (nothing-more) (list-text))
@@ -527,4 +572,4 @@
     "import" (let [name (option "--name") path (last-positional "PATH")
                    imported (import-archive path :name name)]
                (string "imported " imported " from " path "; `nodecode -p " imported "' runs it"))
-    (fail "profile takes list, use, switch, create, delete, export or import, not " verb)))
+    "help" (error "help is answered above")))

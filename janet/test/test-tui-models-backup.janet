@@ -76,8 +76,13 @@
   (check (nil? (config/get-in ["general" "decider_model"]))))
 
 # The TUI over the in-process control surface.
+# The listing refresh an open asks for is recorded, not fetched: the
+# provider's base is no host.
+(def calls @[])
 (set models/api-call (fn [model method path body then]
-                       (then model (try (cells/api method path body) ([e] @{:error (string e)})))))
+                       (array/push calls [method path body])
+                       (then model (if (= path "/api/gateway/provider-models/refresh") @{"refreshed" (body "ids")}
+                                     (try (cells/api method path body) ([e] @{:error (string e)}))))))
 
 (defn press [model code] (frame/update model (msg/key code :text (if (bytes? code) code ""))))
 (defn visible [model] (filter |(and $ (not (empty? $))) (map |($ :label) (dialog/picker-visible-rows (dialog/current model)))))
@@ -187,5 +192,17 @@
   (array/push (mk :script) {:text "from the backup"})
   (def r (provider/complete t "s" [] [] (fn [_])))
   (check (= "backup" (r "model")) "an outage walks the chain"))
+
+(deftest "/models: an open refreshes the stale listings, then reads the list again"
+  (array/clear calls)
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (models/open-models-picker model)
+  (def paths (map |($ 1) calls))
+  (def at (index-of "/api/gateway/provider-models/refresh" paths))
+  (check at (string/format "%j" paths))
+  (check (index-of "acme" (get-in calls [at 2 "ids"])) (string/format "%j" (get-in calls [at 2 "ids"])))
+  (check (= "/api/gateway/models" (last paths)) "the list read again after it")
+  (check (< 1 (length (filter |(= "/api/gateway/models" $) paths))) "twice in all"))
 
 (finish)
