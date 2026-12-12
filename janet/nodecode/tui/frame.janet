@@ -214,6 +214,61 @@
 
 # ---------------------------------------------------------------- the frame
 
+# ------------------------------------------------------------ status rows
+# Upstream's frame.lisp status rows: the line a cell keeps in every shell's
+# frame (organism/status-row), from the last organism.notices payload.  It
+# takes the blank between the composer and the footer, so no geometry moves.
+# Several cells share the one line, in the order they first spoke.
+
+(defn note-cell-rows
+  "Keep the status rows BOARD, an organism.notices payload, carries: every
+  row, its session's or not (cell-rows-for filters per frame)."
+  [model board]
+  (put model :cell-rows
+       (seq [r :in (or (get board "rows") [])
+             :when (and (dictionary? r) (string? (r "text")) (not (empty? (r "text"))))]
+         (def row @{:text (r "text")})
+         (each [k f] [[:session-id "session_id"] [:draft "draft"] [:run "run"] [:verb "verb"]]
+           (when (string? (r f)) (put row k (r f))))
+         row)))
+
+(defn cell-rows-for
+  "The status rows MODEL draws: every row without a session, and those of
+  the session it shows."
+  [model]
+  (filter |(let [owner ($ :session-id)] (or (nil? owner) (= owner (model :session-id))))
+          (or (model :cell-rows) [])))
+
+(defn cell-row-action
+  "The row whose :draft or :run the accept-suggestion key takes while the
+  composer is empty and no dialog is open: the first drawn row that has
+  one, else nil."
+  [model]
+  (and (editor/empty-editor? (model :editor))
+       (nil? (model :dialog))
+       (find |(or ($ :draft) ($ :run)) (cell-rows-for model))))
+
+(defn cell-row-hint-segs
+  "The key hint for ROW's action, a filled cap before its verb: the
+  accept-suggestion chord, nil while it is unbound."
+  [model row]
+  (when-let [chord (first (get (model :keymap) :accept-suggestion []))]
+    [(lay/seg :text (string " " (string/ascii-lower (keys/key-chord-label chord)) " ") :tone :key-chip)
+     (lay/seg :text (string " " (or (row :verb) (if (row :draft) "accept" "run"))) :tone :muted)]))
+
+(defn cell-rows-frame-row
+  "The frame row the status rows stand on, muted and clipped to WIDTH like
+  the footer under it, the key hint of the row the accept-suggestion key
+  takes on its right while the composer is empty (dropped first when both
+  do not fit); nil while none stands."
+  [model width bg]
+  (def rows (cell-rows-for model))
+  (unless (empty? rows)
+    (def action (cell-row-action model))
+    (def hint (and action (cell-row-hint-segs model action)))
+    (first (paint/bilateral-frame-row [(lay/seg :text (string/join (map |($ :text) rows) " · ") :tone :muted)]
+                                      hint width bg))))
+
 (defn compose-frame
   "The full frame as exactly TERM-HEIGHT rows: blank, header, padding, the
   band, the gap, the composer (or a docked overlay panel), the dropdown,
@@ -235,7 +290,7 @@
               (def [footer _ links] (paint/footer-row model width bg
                                                       :connection-tone (connection/connection-identity-tone (model :target))))
               (put model :footer-links links)
-              [blank footer blank]))
+              [(or (cell-rows-frame-row model width bg) blank) footer blank]))
   (unless foot (put model :footer-links nil))
   (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   (def composer-part (or panel (composer/composer-rows model width height bg)))
@@ -299,6 +354,17 @@
         slash-dispatch (or (slash-dispatch model line) [model nil])
         m/slash-fallback (m/slash-fallback model line)
         (do (composer/show-status model (slash/unknown-text name) :error-p true) [model nil])))
+
+(defn take-cell-row
+  "Do what ROW, a status row with an action, says: put its :draft in the
+  composer (pictured as a paste is), or run its :run line as if typed.
+  => the command to run after the update, or nil."
+  [model row]
+  (if-let [draft (row :draft)]
+    (do (editor/insert (model :editor) (keys/pictured-text draft))
+      (history/reset-history-navigation model)
+      nil)
+    ((run-slash model (row :run)) 1)))
 
 (defn submit
   "Send the composer's text: a slash line to its command, a prompt to the
@@ -515,6 +581,8 @@
       (questions/show-questions model))
     # The sign-in moved: the meter goes, or is read again.
     "model_changed" (when-let [a (p "account")] (account-meter/land-account-change model a (p "text")))
+    # The board whole: the cells' status rows, the line over the footer.
+    "organism.notices" (note-cell-rows model p)
     "organism.notice" (toast/toast model (string (p "text")) :key (p "key")
                                    :error-p (index-of (p "level") ["danger" "error"]))
     # A note the organism says once, in the model's words (a boot that is
@@ -630,6 +698,11 @@
                         (or (matches :history-next) (and ctrl (= code "n"))) :down
                         (matches :accept-suggestion) :tab)]
            (and dk (composer/composer-dropdown-key model dk)))) nil
+    # Accept-suggestion on an empty composer takes the status row that
+    # offers something (cell-row-action): its draft goes into the composer,
+    # or its slash line runs as a bound chord's does.
+    (and (matches :accept-suggestion)
+         (when-let [row (cell-row-action model)] (set cmd (take-cell-row model row)) true)) nil
     (or (and (matches :history-previous) (history/composer-history-previous model))
         (and (matches :history-next) (history/composer-history-next model))) nil
     (when-let [action (cond (matches :page-up) :page-up (matches :page-down) :page-down

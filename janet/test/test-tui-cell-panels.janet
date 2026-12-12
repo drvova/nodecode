@@ -16,6 +16,13 @@
 (import /nodecode/tui/slash)
 (import /nodecode/tui/commands)
 (import /nodecode/tui/cell-panels)
+(import /nodecode/tui/editor)
+(import /nodecode/tui/composer)
+(import /nodecode/util)
+(import /nodecode/store)
+(import /nodecode/boot)
+(import /nodecode/cells)
+(import /nodecode/organism)
 
 (def home (scratch-home "tui-cell-panels"))
 (os/setenv "HOME" home)
@@ -140,5 +147,48 @@
   (check (deep= ["‖" :muted] ((items 1) :badge)) "paused")
   (check (deep= ["●" :success] ((items 0) :badge)))
   (check (deep= ["!" :danger] (cell-panels/job-mark {"state" "active" "last" {"status" "failed"}}))))
+
+
+# ------------------------------------------------------------ status rows
+
+(deftest "status rows: a cell's row over the footer, Tab takes its draft or runs its line"
+  (write-config home {"general" {"default_model" {"provider" "none" "model" "none"}}})
+  (def store-path (util/path-join home "history.jsonl"))
+  (store/try-own store-path)
+  (boot/start store-path)
+  (def src (util/path-join home "src" "ticker"))
+  (util/mkdirp src)
+  (spit (util/path-join src "cell.jdn") (string/format "%j" {:name "ticker"}))
+  (spit (util/path-join src "cell.janet") ```
+(define-cell ticker
+  :start (fn [cfg]
+           (organism/status-row "BTC 91k" :key "btc" :run "/btc open" :verb "open")
+           (organism/status-row "next: run the tests" :key "guess" :session-id "s-panels" :draft "run the tests")
+           (organism/status-row "elsewhere" :key "other" :session-id "s-other" :draft "not here")
+           (fn [] (organism/status-row nil :key "btc"))))
+```)
+  (check (= :loaded ((cells/install src) :status)) "the cell loads")
+  (def model (frame-model 100 30))
+  (frame/update model @{:type :gateway-frame :frame {"payload" (organism/notices-payload)}})
+  (def text (string/join (frame/compose-frame model) "\n"))
+  (check (string/find "BTC 91k · next: run the tests" text) "the rows on the line over the footer, joined")
+  (check (not (string/find "elsewhere" text)) "another session's row is not drawn")
+  (check (string/find " tab  open" text) "the hint: the key and the first action row's verb")
+  # Tab on an empty composer runs the first row's slash line.
+  (def ran @[])
+  (put m/slash-commands "btc" (fn [model args] (array/push ran args) [model nil]))
+  (press model :tab)
+  (check (deep= @["open"] ran) "its /btc open runs as typed")
+  (put m/slash-commands "btc" nil)
+  # The cell stopped: its run row goes, the draft row's first now.
+  (cells/unload-cell "ticker")
+  (organism/end-cell-rows "ticker")
+  (frame/update model @{:type :gateway-frame :frame {"payload" (organism/notices-payload)}})
+  (def after (string/join (frame/compose-frame model) "\n"))
+  (check (not (string/find "BTC 91k" after)) "a stopped cell's row goes")
+  (check (string/find " tab  accept" after) "the draft row's hint")
+  (press model :tab)
+  (check (= "run the tests" (editor/value (model :editor))) "Tab puts the draft in the composer")
+  (check (not (string/find " tab  accept" (string/join (frame/compose-frame model) "\n"))) "no hint once the composer holds text"))
 
 (finish)
