@@ -190,8 +190,18 @@
           (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest) :link [:command "context"]))
        (seg :text " ")])))
 
+(defn running-evals-segs
+  "` · ▸ 2 evals': the backgrounded evals still running, a link to /execs;
+  none while none runs."
+  [model]
+  (def n (count |(= :running ($ :status)) (or (get-in model [:state :background-rows]) [])))
+  (if (pos? n)
+    [(seg :text " · " :tone :muted)
+     (seg :text (string "▸ " n " eval" (if (= 1 n) "" "s")) :tone :warn :link [:command "execs"])]
+    []))
+
 (defn footer-bar
-  "The footer: model, effort and the sessions action left; profile, cwd
+  "The footer: model, effort, the sessions action and the running evals left; profile, cwd
   and the gateway right, shed in that order as the row narrows; between
   them the context gauge once a round has measured the window.  The
   linked runs are its bar's :link spans (tui/mouse)."
@@ -204,12 +214,13 @@
           (let [mid (if (string/has-prefix? (string provider "/") model-id) (string/slice model-id (inc (length provider))) model-id)]
             (if (= mid (format/status-identity-label provider mid)) mid (string provider " " mid)))
           (or model-id provider)))
-  (def left (if placeholder
+  (def left [;(if placeholder
               [(seg :text placeholder :tone :muted)]
               [;(if identity [(seg :text identity :tone (or connection-tone :muted) :link [:command "models"])] [])
                ;(if (and provider model-id effort) [(seg :text (string " (" effort ")") :tone :muted :link [:command "think"])] [])
                (seg :text " · " :tone :muted)
-               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])]))
+               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])])
+              ;(running-evals-segs model)])
   (def profile (paths/profile-name))
   (def places
     [[(seg :text (string profile " · " (workspace-footer-label) " · gateway") :tone :muted)]

@@ -401,6 +401,14 @@
   (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "the footer counts the running evals, a click opens /execs"
+  (def model (frame-model 120 24))
+  (check (not (string/find "eval" (lay/plain-frame-row (footer-text model)))) "none runs, none said")
+  (put (model :state) :background-rows @[@{:status :running} @{:status :running} @{:status :exited}])
+  (def row (lay/plain-frame-row (footer-text model)))
+  (check (string/find "▸ 2 evals" row) row)
+  (check (find |(deep= [:command "execs"] ($ 2)) (model :footer-links)) "a link to /execs"))
+
 (deftest "account: a click on the badge opens /account, its slabs read again"
   (def asked (stub-account))
   (def model (frame-model 220 40))

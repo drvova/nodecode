@@ -705,9 +705,9 @@
 
 (defn redundant-finish-divider?
   "A terminal turn divider (the live bar at rest says it), not the eviction
-  count notice sharing its shape."
+  count notice sharing its shape, nor a turn's worked footer."
   [row]
-  (and (dictionary? row) (= :finish-divider (row :kind)) (truthy? (row :outcome))))
+  (and (dictionary? row) (= :finish-divider (row :kind)) (truthy? (row :outcome)) (not (row :worked))))
 
 (defn message-timestamp-row? "Only user/assistant message blocks carry timestamps." [row]
   (and (dictionary? row) (= :text (row :kind)) (truthy? (index-of (row :role) ["user" "assistant"]))))
@@ -825,7 +825,8 @@
                 (map |(lline :text $ :tone :system :italic true :role :system-cont :spans (notice-url-spans $))
                      (if (empty? t) @[""] (string/split "\n" t)))
                 (system-notice-llines t (row :error-p))))))
-        :finish-divider [(lline :text (string/trim text) :tone :muted :role :status :hang 2)]
+        :finish-divider [(lline :text (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))
+                                :tone :muted :role :status :hang 2)]
         :eviction-divider [(lline :text (string/trim text) :tone :muted :role :status :hang 2 :dim true)]
         :pending-input nil
         nil))

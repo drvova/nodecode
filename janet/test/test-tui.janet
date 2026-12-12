@@ -178,6 +178,16 @@
   (check (find |(string/find "Ran 1 command" $) plains) "Standard folds the call into a run")
   (check (find |(string/find "Hello world" $) plains) "the answer's markdown is rendered")
   (check (not (find |(string/find "completed" $) plains)) "the terminal divider is hidden")
+  (check (find |(= "Worked for 0.0s · 1 tool call" (string/trim $)) plains) "the turn's worked footer stands in for it")
+  (check (= "Worked for 24.8s · 2 tool calls · 40k tokens · 90.0% cached"
+            (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 24800 :tools 2
+                                   :usage {:input 3600 :cached 32400 :output 4000}}))
+         "elapse, calls, tokens and the cache's share")
+  (check (= "Cancelled after 1m 05s · 0 tool calls" (ig/turn-worked-text @{:outcome "cancelled" :elapsed-ms 65000}))
+         "a cancelled turn says so")
+  (check (= "Worked · 1 tool call · ~12 tokens"
+            (ig/turn-worked-text @{:outcome "completed" :tools 1 :usage {:input 10 :output 2 :estimated true}}))
+         "no clock, an estimate marked")
   (put lay/scope :detail :developer)
   (def [_ dev] (lay/transcript-line-table (lay/project-state st :width 60)))
   (check (find |(string/find "(+ 1 2)" $) dev) "Developer shows the call's form")

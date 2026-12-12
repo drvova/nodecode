@@ -421,6 +421,25 @@
             " ↓" mark (format/format-token-count (or output 0))
             (if (and reasoning (pos? reasoning)) (string " r" mark (format/format-token-count reasoning)) ""))))
 
+(defn turn-worked-text
+  "A finished turn's footer from WORKED (@{:outcome :elapsed-ms :tools
+  :usage}): `Worked for 24.8s · 2 tool calls · 27k tokens · 32% cached',
+  a cancelled or steered turn saying so; each fact only when known."
+  [worked]
+  (def usage (or (worked :usage) {}))
+  (def {:input input :output output :cached cached} usage)
+  (def tokens (+ (or input 0) (or cached 0) (or output 0)))
+  (def elapsed (worked :elapsed-ms))
+  (def lead (case (worked :outcome)
+              "cancelled" (if elapsed "Cancelled after " "Cancelled")
+              "steered" (if elapsed "Steered after " "Steered")
+              (if elapsed "Worked for " "Worked")))
+  (def n (or (worked :tools) 0))
+  (string lead (if elapsed (format/format-turn-elapsed elapsed) "")
+          " · " n " tool call" (if (= 1 n) "" "s")
+          (if (pos? tokens) (string " · " (if (usage :estimated) "~" "") (format/format-token-count tokens) " tokens") "")
+          (if (and cached (pos? cached)) (string " · " (format/format-cache-hit-percent input cached) " cached") "")))
+
 (defn turn-finish-divider-text
   "`• provider/model→served (high) · 24.8s completed (11:29 AM) (length)'."
   [outcome &named usage elapsed-ms ended-at-ms]
@@ -442,6 +461,7 @@
                        :text (retry-tally-text tally)})))
   (def started (state :turn-started-at-ms))
   (def elapsed (and started ended-at-ms (<= started ended-at-ms) (- ended-at-ms started)))
+  (var worked nil)
   (def divider
     (cond
       (= kind "failed")
@@ -459,10 +479,14 @@
         (def line (turn-finish-divider-text "recorded" :usage (or facts {}) :ended-at-ms ended-at-ms))
         (if recorder (string "• " recorder " · " (string/slice line (length "• "))) line))
       (do (put state :turn-resting-status nil)
+        (set worked @{:outcome kind :elapsed-ms elapsed :usage (state :usage)
+                      :tools (count |(and (= :tool-call ($ :kind)) (not ($ :voided)) (row-turn-matches? $ turn-id))
+                                    (state :tail-rows))})
         (turn-finish-divider-text (if (index-of kind ["cancelled" "steered"]) kind "completed")
                                   :usage (state :usage) :elapsed-ms elapsed :ended-at-ms ended-at-ms))))
   (when divider
-    (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true :outcome kind :text divider}))
+    (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true :outcome kind :text divider
+                     :worked worked}))
   (put state :turn-started-at-ms nil)
   (put state :retry-status nil)
   (put state :turn-retries nil)
