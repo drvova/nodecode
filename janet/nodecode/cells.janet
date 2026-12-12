@@ -535,6 +535,7 @@
   "Load every enabled cell in dependency order (layers and knowledge are data
   here; the layer loads after, from evolve/boot-layer)."
   []
+  (when-let [t (config/start-notice)] (organism/notice t :level :warning :key "shared config"))
   (def found (discover))
   (each c found
     (when (c :error) (put-in state [:cells (c :name)] @{:name (c :name) :dir (c :dir) :status :failed :error (c :error)})))

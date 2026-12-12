@@ -20,6 +20,7 @@
 (import ./turn)
 (import ./context)
 (import ./config)
+(import ./verbs)
 
 (def hooks
   "Seams later modules fill, each (fn [] ...):
