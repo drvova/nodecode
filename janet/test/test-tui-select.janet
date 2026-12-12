@@ -19,6 +19,7 @@
 (import /nodecode/tui/editor)
 (import /nodecode/tui/mouse)
 (import /nodecode/tui/history)
+(import /nodecode/term/screen)
 
 (theme/set-color-profile! :none)
 
@@ -262,5 +263,12 @@
   (mouse :click 2 3)
   (check (nil? (model :composer-drag)) "a press below the draft's rows is not the draft's")
   (mouse :release 2 3))
+
+(deftest "under :none the selection wash is reverse video, nothing else"
+  (def buf (screen/make-buffer 6 2))
+  ((select/wash-cells [[0 1 3]]) buf)
+  (def attrs (buf :attrs))
+  (check (deep= @[0 16 16 16 0 0] (map |(get attrs $) (range 6))) "row 0, columns 1-3 reversed")
+  (check (zero? (band (get attrs 1) screen/attr-blink)) "never blink"))
 
 (finish)

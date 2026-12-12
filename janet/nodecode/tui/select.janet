@@ -25,6 +25,7 @@
 (import ./transcript/layout :as lay)
 (import ../ui/style)
 (import ../ui/canvas :as ui-canvas)
+(import ../term/screen)
 
 (def band-top "The frame row (0-based) the transcript band starts on." 3)
 (def double-click-ms "How soon a second press on the same cell marks its word." 400)
@@ -171,7 +172,7 @@
   (def canvas (or (lay/canvas-rgb) [0 0 0]))
   (fn [buf]
     (if (or (= profile :none) (nil? sel))
-      (ui-canvas/wash buf cells :attrs |(bor $ 8))
+      (ui-canvas/wash buf cells :attrs |(bor $ screen/attr-reverse))
       (ui-canvas/wash buf cells
                       :bg (fn [under]
                             (theme/color-sgr (theme/blend-rgb sel (or (sgr-rgb under) canvas) selection-overlay-alpha)
