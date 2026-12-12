@@ -21,6 +21,7 @@
 (import ./context)
 (import ./config)
 (import ./verbs)
+(import ./fork)
 
 (def hooks
   "Seams later modules fill, each (fn [] ...):
