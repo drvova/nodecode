@@ -198,7 +198,9 @@
       (def keep @[])
       (each b (or (p "blocks") [])
         (def kind (case (b "type") "text" "text" "thinking" "reasoning" "tool_call" "tool_call" nil))
-        (when kind
+        # An empty thinking block only marks that the chat wire carried the
+        # reasoning key (it is replayed): nothing to show.
+        (when (and kind (not (and (= kind "reasoning") (empty? (or (b "text") "")))))
           (def reuse (when-let [r (first live)] (when (= kind (r :kind)) (array/remove live 0) r)))
           (def row (or reuse (row! view kind "assistant" {:turn-id tid})))
           (put row :live false)

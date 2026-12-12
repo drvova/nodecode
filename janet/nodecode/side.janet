@@ -79,8 +79,11 @@
           t (provider/target {"provider" p "model" model})]
       (when (or (nil? p) (nil? (t "spec")))
         (error (string "no provider named " (or p "(none)") " is configured")))
-      (when (and effort-given effort (not (index-of effort provider/efforts)))
-        (error {:effort-refusal (string "this target's rungs are " (string/join provider/efforts ", "))}))
+      (when (and effort-given effort)
+        (def ladder (provider/effort-ladder p model))
+        (unless (and ladder (index-of effort ladder))
+          (error {:effort-refusal (if ladder (string "this target's rungs are " (string/join ladder ", "))
+                                    (string p "/" model " does not reason: it has no effort to pick"))})))
       (def old (pin-of "auxiliary_model"))
       (def e (if effort-given effort (and old (old "effort"))))
       (config/set-in! ["general" "auxiliary_model"] nil)
@@ -115,12 +118,14 @@
   The answer's text. :session-id ID runs it for session ID and charges its
   spend there; :purpose names what it was for (\"side\"). A configured
   auxiliary model that fails is retried once on the session's own target
-  unless :fallback false."
-  [system user &named session-id purpose fallback]
+  unless :fallback false. :max-tokens is this call's completion ceiling,
+  else the ambient one (NODECODE_MAX_TOKENS, the model's own)."
+  [system user &named session-id purpose fallback max-tokens]
   (def sid (or session-id (get (dyn :nc/ctx) :session-id)))
   (def [p m effort configured] (auxiliary-model sid))
   (defn ask [p m effort]
     (def t (provider/target {"provider" p "model" m "effort" effort}))
+    (when max-tokens (put t "max-tokens" max-tokens))
     (when (t "unconfigured") (error (string "no model is configured for side work (" (or p "?") "/" (or m "?") ")")))
     (def r (provider/complete t (or system "") [@{"role" "user" "content" [@{"type" "text" "text" (string user)}]}] []
                               (fn [_])))
@@ -216,24 +221,40 @@
   [value]
   (and (string? value) (= (string/ascii-lower value) auto-effort)))
 
+(defn- ladder-of
+  "The (PROVIDER, MODEL) target's own rungs (provider/effort-ladder), the
+  default target's when neither is given; nil when it does not reason."
+  [provider-name model]
+  (def t (if (or provider-name model) {"provider" provider-name "model" model} (provider/target)))
+  (if (and (t "provider") (t "model"))
+    (provider/effort-ladder (t "provider") (t "model"))
+    provider/efforts))
+
 (defn effort-choices
-  "What an effort pick may name: the rungs, then auto while a decider is
-  pinned to resolve it."
-  []
-  (if (decider-model) [;provider/efforts auto-effort] provider/efforts))
+  "What an effort pick on the (PROVIDER, MODEL) target (the default's when
+  none is given) may name: its ladder, then auto while a decider is pinned
+  to resolve it."
+  [&named provider model]
+  (def ladder (ladder-of provider model))
+  (if (and ladder (decider-model)) [;ladder auto-effort] (or ladder @[])))
 
 (defn effort-refusal
-  "Why EFFORT may not be picked, or nil: nil clears a pick, a rung is
-  taken, auto only while a decider is pinned (with AUTO false, never)."
-  [effort &named no-auto]
+  "Why EFFORT may not be picked on the (PROVIDER, MODEL) target (the
+  default's when none is given), or nil: nil clears a pick, a rung of the
+  target's own ladder is taken, auto only while a decider is pinned (with
+  NO-AUTO, never)."
+  [effort &named no-auto provider model]
+  (def ladder (ladder-of provider model))
+  (def t (if (or provider model) {"provider" provider "model" model} (provider/target)))
   (cond
     (nil? effort) nil
+    (nil? ladder) (string (t "provider") "/" (t "model") " does not reason: it has no effort to pick")
     (and (auto-effort? effort) (not no-auto))
     (unless (decider-model)
       "auto lets the decider pick each turn's effort, and none is pinned: /models' Decider tab picks one (general.decider_model)")
-    (index-of effort provider/efforts) nil
-    (string (describe effort) " is not a reasoning effort; the ladder: "
-            (string/join (if no-auto provider/efforts (effort-choices)) " "))))
+    (index-of effort ladder) nil
+    (string (describe effort) " is not a reasoning effort " (t "provider") "/" (t "model") " offers; the ladder: "
+            (string/join (if no-auto ladder (effort-choices :provider provider :model model)) " "))))
 
 (registry/defl effort-rubrics
   "Each rung's rubric for the decider; a rung not here goes by its label alone."
