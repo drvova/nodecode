@@ -70,7 +70,13 @@
 (import ./tui/format :as tfmt)
 (import ./import/route :as import-route)
 
-(def- route gateway/route)
+# The routes are kept here as the module loads and put on the gateway's
+# table by `install!`, which the gateway calls the first time it is asked
+# (gateway.janet): in the built executable this module rides the image
+# packed (slot.janet), so a launch that never asks the gateway -- every
+# client command, the organism idle -- never unpacks it.
+(def- routes "[path f] for each route, in the order declared." @[])
+(defn- route [path f] (array/push routes [path f]) path)
 (def- response gateway/response)
 (def- error-response gateway/error-response)
 (def- refuse gateway/refuse)
@@ -590,19 +596,6 @@
 
 # ------------------------------------------------------------- cells
 
-(registry/defl cell-off-refusal
-  "Why the cell NAME cannot be turned off from here, or nil: the cells that
-  require it. A cell that must stay for a reason of its own hooks this (the
-  web cell does, for the page it serves)."
-  [name]
-  (def needers (seq [[n rec] :pairs (cells/state :cells)
-                     :when (and (= :loaded (rec :status))
-                                (get-in rec [:manifest :requires name]))]
-                 n))
-  (unless (empty? needers)
-    (string (string/join (sort needers) ", ") (if (= 1 (length needers)) " needs" " need")
-            " it: turn " (if (= 1 (length needers)) "that" "those") " off first")))
-
 (defn- cell-row [name]
   (def rec (get-in cells/state [:cells name]))
   (def dir (util/path-join (paths/cells-dir) name))
@@ -631,7 +624,7 @@
     (put row "git" git) (put row "commit" commit)
     (unless (util/blank? path) (put row "path" path)))
   (when (and present (= :loaded status))
-    (when-let [why (cell-off-refusal name)] (put row "kept" why)))
+    (when-let [why (cells/cell-off-refusal name)] (put row "kept" why)))
   row)
 
 (defn cells-json
@@ -659,7 +652,7 @@
           (if (and rec (rec :error)) (string "; it did not start: " (util/first-line (rec :error))) "")))
 
 (defn switch-cell-off [name]
-  (when-let [why (cell-off-refusal name)] (refuse 400 "refused" (string name " stays on: " why)))
+  (when-let [why (cells/cell-off-refusal name)] (refuse 400 "refused" (string name " stays on: " why)))
   (unless (util/dir? (util/path-join (paths/cells-dir) name))
     (refuse 400 "refused" (string name " is not in " (paths/cells-dir))))
   (cells/remove-cell name)
@@ -2318,7 +2311,7 @@
 
 (var- headless-help "The /help arm, set once the catalog is." nil)
 
-(defn- index-slash
+(defn index-slash
   "/index: bare, the meter and the picker; `reload' pins the index again at
   this conversation's next request (this port composes it fresh at every
   one); other text searches what is kept (upstream turn.lisp's INDEX-SLASH)."
@@ -2364,13 +2357,6 @@
                                (string (e :name) " [" (cell-of e) (if (cold? e) ", cold" "") "] — " (or (e :summary) "")))
                              "\n")
                 (if (> (length hits) 20) (string "\n(" (- (length hits) 20) " more: a longer text narrows it)") ""))))))
-
-# The index's command, ahead of every cell's: the composer's `$' opens the
-# first command that names it (upstream registers it as the gateway serves).
-(put-in cells/state [:commands "index"]
-        (cells/command-entry "index" index-slash
-                             "What you keep: the meter, the picker, a search through it, a fresh pin"
-                             [:trigger "$"]))
 
 # The bare dialogs (bare.lisp): what a builtin typed alone answers.
 (def- room-model-picks "The most models one provider's row offers as picks." 25)
@@ -2589,9 +2575,6 @@
         (when (a :effects) (put out "effects" (a :effects)))
         out))))
 
-(put gateway/state :slash slash)
-(put gateway/state :slash-catalog slash-catalog)
-
 (route "/api/gateway/slash"
        (fn [req]
          (case (method req)
@@ -2617,11 +2600,6 @@
 # holds them: the core's and every cell's): GET the sheet, POST a write
 # {path, value | remove: true | secret}, POST /probe a field's choices or a
 # section's check.
-
-(set settings/cell-refusal
-     (fn [name]
-       (when-let [rec (get-in cells/state [:cells name])]
-         (when (index-of (rec :status) [:failed :refused]) (string (rec :error))))))
 
 (route "/api/gateway/config"
        (fn [req]
@@ -2787,3 +2765,17 @@
        (fn [req sid]
          (unless (store/session (st) sid) (refuse 404 "unknown_session" "session does not exist"))
          (session-header-json sid)))
+
+# ------------------------------------------------------------- install
+
+(defn install!
+  "Put this module's routes, control.janet's and backup.janet's on the
+  gateway, and its headless slash commands where the gateway's rpc reads
+  them: what loading this module did before it rode the image packed.
+  The gateway calls it once, the first time it is asked (gateway.janet's
+  `ensure-routes!`)."
+  []
+  (control/install!)
+  (each [path f] routes (gateway/route path f))
+  (put gateway/state :slash slash)
+  (put gateway/state :slash-catalog slash-catalog))

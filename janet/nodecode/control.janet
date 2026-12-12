@@ -39,7 +39,10 @@
 (import ./hub)
 (import ./import/route :as import-route)
 
-(def- route gateway/route)
+# Kept as the module loads, put on the gateway by `install!` (api.janet's
+# calls it): this module rides the image packed with api.janet's.
+(def- routes "[path f] for each route, in the order declared." @[])
+(defn- route [path f] (array/push routes [path f]) path)
 (def- response gateway/response)
 (def- error-response gateway/error-response)
 (def- refuse gateway/refuse)
@@ -430,3 +433,9 @@
            (error-response 413 "request_too_large"
                            (string "a session file this route reads is at most " (div session-import-bytes (* 1024 1024)) " MiB"))
            (import-sessions (st) body))))
+
+(defn install!
+  "Put this module's routes on the gateway (backup.janet's first, as loading them did)."
+  []
+  (backup/install!)
+  (each [path f] routes (gateway/route path f)))

@@ -9,7 +9,8 @@
 #     upgrade -- the framing the upstream gateway speaks, for browsers;
 #   - HTTP/1.1 requests (keep-alive, bodies by content-length): the
 #     gateway's routes (`route`, upstream's define-gateway-route; api.janet
-#     declares them), /healthz, and the routes cells declare (:route).
+#     declares them, put here the first time the gateway is asked:
+#     `ensure-routes!`), /healthz, and the routes cells declare (:route).
 # Every request must name 127.0.0.1 or localhost as its Host (a page on
 # another name that resolves here -- DNS rebinding -- is refused), and an
 # upgrade a page opens must come from the page's own origin.  Every route
@@ -45,12 +46,37 @@
 (import ./rows)
 (import ./questions)
 (import ./fork)
+(import ./slot)
 
 (def protocol-version 1)
 (def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil
              :routes @{}       # path or session op -> (fn [request & args]), api.janet's
              :running @{}      # session id -> the ISO stamp its running turn started at
              :standby @{}})    # session id -> what a minted, not yet spoken-in session names
+
+# api.janet's routes (with control.janet's and backup.janet's) and its
+# headless slash commands.  The built executable carries that module packed
+# (slot.janet) and puts it on the gateway the first time the gateway is
+# asked -- an HTTP request, an in-process `api` call, an rpc client listing
+# or running a command -- so a launch that never asks (every client
+# command, the organism before anything reads it) never unpacks it.
+(def- api-slot (slot/declare "./api" ['install! 'index-slash]))
+
+(defn ensure-routes!
+  "Put api.janet's routes and headless commands on the gateway, once."
+  []
+  (unless (state :routes-installed)
+    ((slot/resolve api-slot 'install!))
+    (put state :routes-installed true)))
+
+# The index's command, ahead of every cell's: the composer's `$' opens the
+# first command that names it (upstream registers it as the gateway
+# serves).  It stands from the start -- a channel's room lists and runs the
+# commands without asking the gateway -- and reaches api.janet's when run.
+(put-in cells/state [:commands "index"]
+        (cells/command-entry "index" (fn index-slash [args sid] ((slot/resolve api-slot 'index-slash) args sid))
+                             "What you keep: the meter, the picker, a search through it, a fresh pin"
+                             [:trigger "$"]))
 
 (defn operator-token
   "The operator token, resolved once as upstream's boot does: the
@@ -336,6 +362,7 @@
   # page's start_turn and steer_turn do.
   (when (and (nil? (cmd "session_id")) (dictionary? (cmd "request")) (string? (get-in cmd ["request" "session_id"])))
     (put cmd "session_id" (get-in cmd ["request" "session_id"])))
+  (when (index-of kind ["list_commands" "run_command"]) (ensure-routes!))
   (cond
     (or (not (string? kind)) (empty? kind))
     (send! client @{"type" "sync_protocol_error" "message" "type must be a non-empty string"})
@@ -631,6 +658,7 @@
   "The answer to REQ from the routes: the gateway's own, then the cells'.
   TRUSTED (an in-process call, `api`) skips the host and Bearer checks."
   [req &opt trusted]
+  (ensure-routes!)
   (def path (req :path))
   (def parts (filter |(not (empty? $)) (string/split "/" path)))
   (def session-route (and (>= (length parts) 4) (deep= @["api" "gateway" "sessions"] (array/slice parts 0 3))))

@@ -31,7 +31,10 @@
 (import ./organism)
 (import ./store)
 
-(def- route gateway/route)
+# Kept as the module loads, put on the gateway by `install!` (api.janet's
+# calls it): this module rides the image packed with api.janet's.
+(def- routes "[path f] for each route, in the order declared." @[])
+(defn- route [path f] (array/push routes [path f]) path)
 (def- refuse gateway/refuse)
 
 (defn backups-dir "Where this home keeps its backups." [] (paths/home "backups"))
@@ -247,3 +250,8 @@
                (gateway/response 200 (slurp path)
                                  @{"content-type" "application/gzip"
                                    "content-disposition" (string "attachment; filename=\"nodecode-profile-" name ".tar.gz\"")}))))))
+
+(defn install!
+  "Put this module's routes on the gateway."
+  []
+  (each [path f] routes (gateway/route path f)))

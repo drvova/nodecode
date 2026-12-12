@@ -21,11 +21,16 @@
 (import ./registry)
 (import ./secrets)
 (import ./loop-guard)
-(import ./provider-websocket)
+(import ./slot)
 (import ./body-wire)
 (import ./catalog)
 (import ./store)
 (import ./organism)
+
+# The WebSocket API nodecode.ai's own endpoint rides: a module the image
+# carries packed (slot.janet), unpacked the first time a request is sent.
+(def- websocket-slot (slot/declare "./provider-websocket" ['post]))
+(slot/stubs websocket-slot "provider-websocket" [post])
 
 (def efforts ["off" "minimal" "low" "medium" "high" "xhigh" "max"])
 

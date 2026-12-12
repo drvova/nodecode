@@ -628,6 +628,29 @@
                               (if (rec :error) (string ": " (util/first-line (rec :error))) ""))))
   (string/join lines "\n"))
 
+# What the settings sheet and the cells switch ask of a cell (api.janet
+# answers both over the gateway; they stand here, eager, because a cell
+# hooks the one -- the web cell, at boot -- and the sheet reads the other
+# before the gateway has been asked anything).
+
+(registry/defl cell-off-refusal
+  "Why the cell NAME cannot be turned off from here, or nil: the cells that
+  require it. A cell that must stay for a reason of its own hooks this (the
+  web cell does, for the page it serves)."
+  [name]
+  (def needers (seq [[n rec] :pairs (state :cells)
+                     :when (and (= :loaded (rec :status))
+                                (get-in rec [:manifest :requires name]))]
+                 n))
+  (unless (empty? needers)
+    (string (string/join (sort needers) ", ") (if (= 1 (length needers)) " needs" " need")
+            " it: turn " (if (= 1 (length needers)) "that" "those") " off first")))
+
+(set settings/cell-refusal
+     (fn [name]
+       (when-let [rec (get-in state [:cells name])]
+         (when (index-of (rec :status) [:failed :refused]) (string (rec :error))))))
+
 (defn quiesce!
   "Stop every loaded cell and take back what its declaration added, newest
   first, keeping its record (env, declaration) whole: what a snapshot does

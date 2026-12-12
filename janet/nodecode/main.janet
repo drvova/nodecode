@@ -19,7 +19,6 @@
 (import ./generations)
 (import ./boot)
 (import ./gateway)
-(import ./api :as gateway-api)
 (import ./observe)
 (import ./profiles)
 (import ./crash)
@@ -33,6 +32,11 @@
 (import ./mcp)
 (import ./slot)
 (import ./tui/slash)
+# Eager for what a slot's pack and the eager image share: the cells hub
+# (cells install reaches it with no gateway asked) and the time formats
+# both the TUI's pack and api.janet's read.
+(import ./hub)
+(import ./tui/format)
 # The activity engine (the gateway's reads, the cards and the live bar)
 # registers its head table (registry/defl), so it loads before the seal, as
 # the slash catalog does; the rest of the TUI is packed.
@@ -59,7 +63,8 @@
 (freeze/seal-shipped!)
 
 # The modules eager ones reach through a slot (slot.janet) -- the import
-# walk, the image codecs, the ACP agent -- packed into the image now.
+# walk, the image codecs, the ACP agent, the gateway's HTTP routes
+# (api.janet) -- packed into the image now.
 (def- acp (slot/declare "./acp" ['main]))
 (def- jail (slot/declare "./jail" ['preflight]))
 (lazy/pack-slots!)
