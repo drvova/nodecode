@@ -187,6 +187,25 @@
   (def s (find |(= "sessions" ($ "key")) facts))
   (check (and s (scan-number (s "detail"))) (string/format "%j" facts)))
 
+(deftest "doctor: the config parses, each dotted key nothing reads, each section wanting"
+  (def path (paths/config-path))
+  (def text (slurp path))
+  (def cfg (json/decode-jsonc text))
+  (put cfg "goal.check_seconds" 1920)
+  (spit path (json/encode cfg 2))
+  (config/invalidate)
+  (def facts ((cells/api "POST" "/api/gateway/doctor") "facts"))
+  (def c (find |(= "config" ($ "key")) facts))
+  (check (string/has-prefix? "parses · " (c "detail")) (c "detail"))
+  (def mk (find |(= "misplaced-key" ($ "key")) facts))
+  (check (= "goal.check_seconds" (get mk "label")))
+  (check (= "read by nothing: a dot does not nest a key" (get mk "detail")))
+  (check (= "write it nested: \"goal\": {\"check_seconds\": 1920}" (get mk "remedy")) (get mk "remedy"))
+  (def said ((slash "/doctor") "text"))
+  (check (string/find "goal.check_seconds" said) said)
+  (spit path text)
+  (config/invalidate))
+
 (deftest "overview: each section of its own"
   (def o (cells/api "GET" "/api/gateway/overview"))
   (each k ["as_of" "identity" "mode" "health" "notices" "activity"] (check (has-key? o k) k))

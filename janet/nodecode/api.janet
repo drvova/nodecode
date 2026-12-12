@@ -1345,9 +1345,10 @@
     (buffer/push-byte out c))
   (string out))
 
-(defn- fact [key lane detail &named tone remedy]
+(defn- fact [key lane detail &named tone remedy section]
   (def out @{"key" key "label" lane "detail" detail "tone" (string (or tone :ok))})
   (when (and remedy (not= :ok (or tone :ok))) (put out "remedy" remedy))
+  (when section (put out "section" section))
   out)
 
 (defn health-facts
@@ -1399,6 +1400,36 @@
                                   " · request_bodies.keep_mb"))))
   out)
 
+(defn config-facts
+  "Upstream health.lisp's: whether config.jsonc parses, then every member it
+  holds that nothing reads (a top-level key spelled with dots) and every
+  declared section it leaves wanting, each in the words /settings shows."
+  []
+  (def text (util/slurp-or (paths/config-path)))
+  (def [ok cfg] (if (or (nil? text) (util/blank? text)) [true nil]
+                  (try [true (json/decode-jsonc text)] ([e] [false (string e)]))))
+  (if (not ok)
+    @[(fact "config" "config" "config.jsonc does not parse, so nothing reads it"
+            :tone :danger :remedy cfg)]
+    (let [sections (settings/sections)
+          table-of (fn [d] (let [t (util/get-path cfg (d :path))] (when (dictionary? t) t)))
+          wanting (filter (fn [d] (def t (table-of d))
+                            (and (or (nil? t) (not= false (t "enabled")))
+                                 (not (empty? (settings/section-gaps d t)))))
+                          sections)
+          n (length sections)]
+      @[(fact "config" "config"
+              (cond (or (nil? cfg) (empty? cfg)) "no config.jsonc yet"
+                    (not (empty? wanting))
+                    (string "parses · " (length wanting) " of " n " declared section" (if (= 1 n) "" "s") " incomplete")
+                    (string "parses · " n " declared section" (if (= 1 n) "" "s") ", all complete")))
+        ;(seq [[name path] :in (config/misplaced-keys cfg)]
+           (fact "misplaced-key" name "read by nothing: a dot does not nest a key" :tone :warn
+                 :remedy (string "write it nested: " (config/nested-spelling path (get cfg name)))))
+        ;(seq [d :in wanting]
+           (fact "section" (d :key) (settings/section-needs d (table-of d)) :tone :warn :section (d :key)
+                 :remedy "/settings sets it; or set it in config.jsonc and restart its cell"))])))
+
 (defn doctor-facts
   "The health facts and every look a doctor takes."
   []
@@ -1412,9 +1443,7 @@
   (array/push out (fact "build" "build" (string "nodecode " organism/version " (Janet " janet/version ")")))
   (array/push out (if (util/which "git") (fact "git" "git" (util/which "git"))
                     (fact "git" "git" "missing" :tone :warn :remedy "install git: the layer and generations need it")))
-  (def [cok cv] (try [true (config/load)] ([e] [false (string e)])))
-  (array/push out (if cok (fact "config" "config.jsonc" (string (paths/config-path) " reads"))
-                    (fact "config" "config.jsonc" cv :tone :danger :remedy "fix the file, or edit it whole on the web page's Settings")))
+  (array/concat out (config-facts))
   out)
 
 (route "/api/gateway/health"

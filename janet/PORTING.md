@@ -424,8 +424,10 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   path with a dot is refused unless such a member exists (a dot does not
   nest a key), and the write answers a one-line diff (`general.theme:
   replaced`). A top-level key spelled with dots, or a shared config that
-  does not read, raises the cells start notice. Not ported: `/doctor`
-  listing the dotted keys (it lives in `api.janet`, another package's).
+  does not read, raises the cells start notice, and `/doctor` (upstream
+  health.lisp's `config-facts`) lists it: whether config.jsonc parses,
+  each dotted key with its nested spelling as the remedy, and each
+  declared section left wanting.
   Upstream has no "addons" warning in code (only a note in its docs), so
   there is none here.
 - **Fork.** `(fork "task" ... :seconds N :from X :check C :keep NAME)` is
