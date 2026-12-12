@@ -306,7 +306,7 @@
     # Each session's draft left on a switch (tui/prompt-stash), and the
     # first Ctrl+C's time while it arms the quit (tui/exit-guard).
     :prompt-stashes @{} :exit-armed-at nil
-    :hover-row nil :hover-target nil :rail-hover false
+    :hover-row nil :hover-target nil :rail-hover false :tray-hover false
     :selection nil :selection-anchor nil :selection-dragged false
     :scrollbar-drag nil :pressed-row nil :pressed-link nil
     :composer-status nil :toasts @[]

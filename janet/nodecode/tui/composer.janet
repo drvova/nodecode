@@ -513,8 +513,9 @@ exit 1``)
   in progress in the tool tone, ○ pending -- collapsed around the item in
   progress with +N more, in at most ROOM rows (none under 2, nor under 3
   for a list of more than one).  Folded (todo-tray-folded?) the heading
-  alone, `Todos 1/4 ▸', in one row.  Painted rows, or nil while nothing is
-  left to do."
+  alone, `Todos 1/4 ▸', in one row.  The heading lights in the disclosure
+  hover tone while the pointer rests on it (:tray-hover).  Painted rows, or
+  nil while nothing is left to do."
   [model width bg room]
   (def items (or (get-in model [:state :todos]) []))
   (def done (count |(= :done ($ :status)) items))
@@ -534,9 +535,10 @@ exit 1``)
     (when (pos? hidden) (array/push body (bar/node {:left [(seg :text (string "  +" hidden " more") :tone :muted)]})))
     (layout/strings
       (panel/panel {:pad [0 (max 0 (- width (m/composer-left-margin height) (m/composer-box-width width))) 0 lead]
-                    :heading (bar/node {:left [(seg :text "Todos" :tone :title)
-                                               (seg :text (string " " done "/" (length items)) :tone :muted)
-                                               (seg :text (if folded " ▸" " ▾") :tone :muted)]})}
+                    :heading (let [lit (model :tray-hover)]
+                               (bar/node {:left [(seg :text "Todos" :tone (if lit :disclosure-hover :title))
+                                                 (seg :text (string " " done "/" (length items)) :tone (if lit :disclosure-hover :muted))
+                                                 (seg :text (if folded " ▸" " ▾") :tone (if lit :disclosure-hover :muted))]}))}
         ;body)
       width (inc (length body)) :pen (lay/pen bg))))
 

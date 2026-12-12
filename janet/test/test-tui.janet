@@ -1018,6 +1018,30 @@
   (check (= 2 (length (tray))) "a list of other items comes unfolded")
   (check (nil? (model :todos-folded)) "the fold let go"))
 
+(deftest "todo tray: the pointer over its heading lights it, moving away unlights"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (theme/set-color-profile! :ansi256)
+  (frame/update model (msg/window-size 80 24))
+  (frame/update model @{:type :gateway-frame
+                        :frame {"payload" {"type" "session_stream_event"
+                                           "frame" {"event" (ev "session.todos"
+                                                                {"items" [{"text" "step 1" "status" "in_progress"}
+                                                                          {"text" "step 2" "status" "pending"}]})}}}})
+  (defn painted [] (frame/compose-frame model))
+  (defn heading-y [] (find-index |(string/find "Todos " $) (map mouse/plain-frame-row (painted))))
+  (def y (heading-y))
+  (def dark ((painted) y))
+  (frame/update model (msg/mouse :motion 6 (inc y)))
+  (check (model :tray-hover) "resting on the heading notes the hover")
+  (def lit ((painted) y))
+  (check (not= dark lit) "the heading lights")
+  (check (string/find "Todos 0/2 ▾" (mouse/plain-frame-row lit)) "its words unchanged")
+  (frame/update model (msg/mouse :motion 6 (- y 3)))
+  (check (not (model :tray-hover)) "moving away lets the hover go")
+  (check (= dark ((painted) y)) "and the heading unlights")
+  (theme/set-color-profile! :none))
+
 (deftest "todo tray: a replay brings it back, a replay without it drops it, a short window keeps the band"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

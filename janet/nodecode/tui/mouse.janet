@@ -313,9 +313,11 @@
             target (and item (link-at model x y))
             clock (timestamps/note-message-timestamp-hover model mm)
             foot (footer-link-at model x y)
+            tray (= :toggle-todo-tray (hit/at (or (model :tray-hits) []) (dec x) (dec y)))
             moved (or clock (not= rail (model :rail-hover)) (not= item (model :hover-row)) (not= target (model :hover-target))
-                      (not (deep= foot (model :footer-hover))))]
+                      (not (deep= foot (model :footer-hover))) (not= tray (model :tray-hover)))]
         (put model :footer-hover foot)
+        (put model :tray-hover tray)
         (put model :rail-hover rail)
         (put model :hover-row (and item (clickable? item) item))
         (put model :hover-target target)
