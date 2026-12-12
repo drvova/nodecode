@@ -22,7 +22,7 @@
 
 (deftest "sh merges output and reports the exit"
   (def [t] (ev "(sh \"echo out; echo err >&2; exit 3\")"))
-  (check (string/find "out\\nerr\\n[exit 3]" t))
+  (check (string/find "[text: 3 lines, 16 characters]\nout\nerr\n[exit 3]" t) "multi-line text prints raw, as a file reads")
   (def [t2] (ev "(sh [\"pwd\"])"))
   (check (string/find home t2) "runs in the session's folder"))
 
@@ -36,7 +36,7 @@
 
 (deftest "strings carry literal text"
   (def [t] (ev "($ \"s\")" 5000 {"s" "back\\slash \"q\"\n"}))
-  (check (string/find `"back\\slash \"q\"\n"` t)))
+  (check (string/find "[text: 1 line, 15 characters]\nback\\slash \"q\"" t) "raw: no quotes, no escapes"))
 
 (deftest "a form past yield_time_ms continues in the background"
   (def [t _ e] (ev "(ev/sleep 0.4)\n(print \"late\")\n99" 50))
