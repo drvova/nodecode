@@ -50,6 +50,7 @@ behaves differently or is not ported.
 | `gateway/background.lisp` (the gateway unit, `gateway on/off/restart/status/logs/run`), `keep-running` of `gateway/gateway.lisp` | `background.janet`, `organism.janet`, `main.janet` | This home's organism kept running by systemd (a user unit) or launchd (a LaunchAgent); see "Background gateway" |
 | `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1), on Windows through the console's modes and screen buffer, its keys read as input records (win32-input-mode); the Elm program loop on fibers; the cell diff painter |
 | `session/workspace-journal.lisp` | `workspace-journal.janet` | Windows only: a `ReadDirectoryChangesW` epoch per workspace, so an unmoved one skips its capture's walk |
+| (none: this port's own) | `ui/*.janet` | The UI library the TUI draws with: text measure and wrap, styles and SGR, the cell canvas and its borders and washes, a box layout, list, field, key hints, hit regions, toasts, progress and tables; pure Janet, packed with the TUI. See `docs/ui.md`; `examples/ui-gallery.janet` shows it |
 | `tui/` core (model, view, frame, paint, theme, keys, mouse, editor, composer, status, timestamps, history, connection, fact-block, `transcript/`) | `tui/*.janet`, `tui/transcript/*.janet` | The full-screen TUI, the default at a terminal; see "Full-screen TUI" |
 | `tui/slash.lisp`, `tui/commands/`, `tui/history.lisp`'s dialogs | `tui/slash.janet`, `tui/commands.janet` | The slash catalog, its dropdown and Tab completion, Enter's dispatch and each command's typed-alone dialog; a command with no dialog runs the line shell's handler (`shell.janet`), which stays the front end behind `NODECODE_LINE_SHELL=1` and whenever stdout is not a terminal |
 | `tui/dialog.lisp`, `tui/sheet.lisp` | `tui/dialog.janet`, `tui/sheet.janet` | The docked picker (search, tabs, checklists, input fields, the Answer picker) and the sheet in the middle of the window, with a generic list sheet |
@@ -1341,6 +1342,12 @@ and lays them out (`layout.janet`, `markdown.janet`). It sends `start_turn`,
 defaults (`tui.keybinds`), the Standard and Developer viewports (Ctrl+O), the
 thresholds (a 5-row tool output window, 10-line paste collapse, a 5-second
 status, 3 toasts) and the messages are upstream's.
+
+What is generic in it -- measuring and cutting text, colour and SGR, the
+sheets' cell canvas, the screen washes behind a sheet and under a
+selection, a list's selection and window and its fuzzy query, the search
+field, the key-hint bar, hit regions, the toast stack -- is the UI library's
+(`ui/`, `docs/ui.md`); the TUI's modules keep their names for it.
 
 How it differs:
 

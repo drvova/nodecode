@@ -15,6 +15,7 @@
 # shells, which the Janet organism does not stream) is not drawn.
 
 (import ./theme)
+(import ../ui/text)
 (import ./format)
 (import ./model :as m)
 (import ./keys)
@@ -56,11 +57,7 @@
 
 # ------------------------------------------------------------------ rows
 
-(defn clip-text-to-width "TEXT in at most MAX-WIDTH columns, an … at the cut." [text max-width]
-  (if (<= (theme/text-display-width text) (max 0 max-width))
-    text
-    (let [budget (dec max-width)]
-      (if (pos? budget) (string (theme/take-display-prefix text budget) "…") ""))))
+(def clip-text-to-width "TEXT in at most MAX-WIDTH columns, an … at the cut (ui/text)." text/clip)
 
 (defn bilateral-frame-row
   "One chrome row: LEFT segs from the gutter rail, RIGHT segs ending where
@@ -399,19 +396,7 @@
         (put model :home-tip tip)
         tip)))
 
-(defn clipped-path "PATH in WIDTH columns: its head, an … and whole trailing folders." [path width]
-  (if (<= (theme/text-display-width path) width) path
-    (let [head (if (string/has-prefix? "~/" path) "~/" (if (string/has-prefix? "/" path) "/" ""))
-          parts (reverse (string/split "/" (string/slice path (length head))))
-          room (- width (theme/text-display-width head) 1)
-          kept @[]]
-      (var used 0)
-      (var stop false)
-      (each p parts
-        (unless stop
-          (def w (+ (theme/text-display-width p) (if (empty? kept) 0 1)))
-          (if (<= (+ used w) room) (do (array/insert kept 0 p) (+= used w)) (set stop true))))
-      (if (empty? kept) (clip-text-to-width path width) (string head "…" (if (empty? kept) "" "/") (string/join kept "/"))))))
+(def clipped-path "PATH in WIDTH columns: its head, an … and whole trailing folders (ui/text)." text/clip-path)
 
 (defn home-meta-rows "The fact block: [[label value tone command] ...]." [width]
   (def lane (max 12 (min (- width home-meta-label-width 4) home-meta-value-width)))

@@ -20,6 +20,7 @@
 # are not drawn.
 
 (import ../theme)
+(import ../../ui/text)
 (import ../format)
 (import ./markdown :as md)
 (import ./ingest :as ig)
@@ -81,59 +82,26 @@
     (osc8-wrap painted (s :link))
     painted))
 
-(defn segs-text "The plain text SEGS paint." [segs] (string/join (map |($ :text) segs) ""))
-(defn segs-display-width "Columns SEGS occupy." [segs] (sum (map |(theme/text-display-width ($ :text)) segs)))
-(defn spaces "COUNT spaces." [n] (string/repeat " " (max 0 n)))
+(def segs-text "The plain text SEGS paint (ui/text)." text/segs-text)
+(def segs-display-width "Columns SEGS occupy (ui/text)." text/segs-width)
+(def spaces "COUNT spaces (ui/text)." text/spaces)
 
 (defn blank-frame-row "A full-WIDTH canvas row." [width bg]
   (if bg (theme/styled (spaces width) (theme/vstyle :bg bg)) (spaces width)))
 
-(defn plain-frame-row "ROW with its escape sequences removed: the characters a display
-  column indexes, and what a copy carries." [row]
-  (def out @"")
-  (var i 0)
-  (def n (length row))
-  (while (< i n)
-    (def b (in row i))
-    (if (= b 27)
-      (let [nb (get row (inc i))]
-        (cond
-          (= nb (chr "["))
-          (do (+= i 2) (while (and (< i n) (not (<= 64 (in row i) 126))) (++ i)) (++ i))
-          (= nb (chr "]"))
-          (do (+= i 2)
-            (while (and (< i n) (not= 7 (in row i)) (not (and (= 27 (in row i)) (= (chr "\\") (get row (inc i))))))
-              (++ i))
-            (if (and (< i n) (= 7 (in row i))) (++ i) (+= i 2)))
-          (+= i 2)))
-      (do (buffer/push-byte out b) (++ i))))
-  (string out))
+(def plain-frame-row
+  "ROW with its escape sequences removed: the characters a display column
+  indexes, and what a copy carries (ui/text)."
+  text/strip-escapes)
 
 (defn pad-frame-row "CONTENT, USED columns wide, padded to WIDTH with canvas cells." [content used width bg]
   (def pad (- width used))
   (if (pos? pad) (string content (blank-frame-row pad bg)) content))
 
-(defn clip-segs
+(def clip-segs
   "SEGS when they fit WIDTH, else the longest prefix that does, MARK (an …)
-  painted at the cut when it fits."
-  [segs width &named mark]
-  (if (<= (segs-display-width segs) width)
-    segs
-    (let [mark (and mark (>= width (theme/text-display-width mark)) mark)
-          budget (max 0 (- width (if mark (theme/text-display-width mark) 0)))
-          kept @[]]
-      (var used 0)
-      (var done false)
-      (each s segs
-        (unless done
-          (def w (theme/text-display-width (s :text)))
-          (if (<= (+ used w) budget)
-            (do (array/push kept s) (+= used w))
-            (do (def head (theme/take-display-prefix (s :text) (- budget used)))
-              (when (pos? (length head)) (array/push kept (merge s {:text head})))
-              (when mark (array/push kept (merge s {:text mark :link nil})))
-              (set done true)))))
-      kept)))
+  painted at the cut when it fits (ui/text)."
+  text/clip-segs)
 
 (defn render-row
   "One painted row, never wider than WIDTH; a fill paints to WIDTH."

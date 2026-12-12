@@ -1,0 +1,186 @@
+# list.janet -- a selectable list: the selection's moves, the window that
+# keeps it in view, the scrollbar and scroll marks, a fuzzy query's ranking,
+# and the list painted onto a canvas.
+#
+# SPDX-License-Identifier: MIT
+#
+# Part of the UI library (nodecode/ui/, see docs/ui.md).  A list here is an
+# indexed collection of items; an item that is a table with a truthy
+# :heading is a heading the selection steps past.  The state a list keeps
+# is two numbers: the selection and the offset (the first item in view).
+#
+#   (wrap-selection sel count delta)   SEL moved DELTA, wrapping
+#   (selected-of items sel)            the item SEL points at, clamped
+#   (past-headings items at delta)     AT, or the first item from it that
+#                                      is no heading, stepping DELTA
+#   (scroll-offset count sel offset h) the offset keeping SEL in H rows,
+#                                      moved as little as it can be
+#   (viewport total sel offset h)      [sel offset visible]
+#   (scrollbar-thumb track visible total scroll &named round-fn fits-nil)
+#   (scrollbar-cell top height row)    :thumb, :track or nil
+#   (scroll-marks canvas x top bottom offset rows count ink)
+#   (match-score query fields)         how well an item answers a query
+#   (rank items query fields-of)       the items answering, best first
+#   (paint canvas x y w h count sel offset paint-row &named marks-ink hits on-click)
+
+(import ./canvas)
+(import ./hit)
+
+# ------------------------------------------------------------ the selection
+
+(defn wrap-selection "SELECTION moved by DELTA over COUNT rows, wrapping." [selection count delta]
+  (if (pos? count) (% (+ (% (+ (min selection (dec count)) delta) count) count) count) 0))
+
+(defn selected-of "The row SELECTION points at, clamped, or nil." [rows selection]
+  (when (pos? (length rows)) (rows (min (max 0 selection) (dec (length rows))))))
+
+(defn past-headings "AT, or the first index from it that is no heading, stepping DELTA." [rows at delta]
+  (var at at)
+  (def n (length rows))
+  (var i 0)
+  (while (and (< i n) (get (get rows at) :heading))
+    (set at (wrap-selection at n delta))
+    (++ i))
+  at)
+
+# ------------------------------------------------------------ the window
+
+(defn scroll-offset
+  "The first of COUNT items a window of H rows shows so it holds SEL: OFFSET
+  when it already does, else moved just far enough."
+  [count sel offset h]
+  (def o (max 0 (min offset sel (max 0 (- count h)))))
+  (if (>= sel (+ o h)) (- sel h -1) o))
+
+(defn viewport
+  "[selected offset visible] for TOTAL rows in a HEIGHT-row window, SELECTED
+  clamped and the window pulled just far enough to keep it in view."
+  [total selected offset height]
+  (if (or (zero? total) (zero? height)) [0 0 0]
+    (let [visible (min total height)
+          selected (min selected (dec total))]
+      [selected (scroll-offset total selected offset visible) visible])))
+
+(defn scrollbar-thumb
+  "The thumb for a track of TRACK-HEIGHT rows over TOTAL-ROWS of content with
+  VISIBLE-ROWS in view, scrolled to SCROLL: [top height].  ROUND-FN rounds
+  the thumb's height (math/floor by default); FITS-NIL answers [nil nil]
+  while the content fits."
+  [track-height visible-rows total-rows scroll &named round-fn fits-nil]
+  (default round-fn math/floor)
+  (if (or (zero? track-height) (and fits-nil (<= total-rows visible-rows)))
+    (if fits-nil [nil nil] [0 0])
+    (let [total (max total-rows visible-rows)
+          height (min track-height (max 1 (round-fn (/ (* track-height visible-rows) (max total 1)))))
+          max-scroll (max 0 (- total visible-rows))
+          top (if (zero? max-scroll) 0
+                (math/floor (/ (* (min scroll max-scroll) (- track-height height)) max-scroll)))]
+      [top height])))
+
+(defn scrollbar-cell "What a row's bar lane paints at ROW: :thumb, :track or nil." [thumb-top thumb-height row]
+  (when thumb-height (if (<= thumb-top row (+ thumb-top thumb-height -1)) :thumb :track)))
+
+(defn scroll-marks
+  "A ▴ at X on row TOP when items stand above OFFSET, a ▾ on row BOTTOM when
+  more than ROWS follow it, of COUNT; in INK."
+  [c x top bottom offset rows count ink]
+  (when (pos? offset) (canvas/write c x top "▴" ink))
+  (when (< (+ offset rows) count) (canvas/write c x bottom "▾" ink)))
+
+# ------------------------------------------------------------ the query
+
+(defn- sep? [b] (and b (or (= b 32) (= b 9) (= b 13) (= b 10) (= b 47) (= b 92) (= b 95) (= b 45) (= b 46) (= b 58))))
+(defn- upper? [b] (and b (<= 65 b 90)))
+(defn- lower-byte [b] (if (upper? b) (+ b 32) b))
+
+(defn word-start?
+  "Whether TEXT's byte at INDEX opens a word: the first, the one after a
+  separator, or the upper of a camelCase hump."
+  [text index]
+  (and (< index (length text))
+       (or (zero? index) (sep? (in text (dec index)))
+           (and (upper? (in text index)) (not (upper? (in text (dec index))))))))
+
+(defn subsequence?
+  "Whether NEEDLE's bytes appear in HAYSTACK in order, case insensitively;
+  separators in NEEDLE are ignored; WORD-STARTS restricts every match to a
+  word start."
+  [needle haystack &opt word-starts]
+  (var pos 0)
+  (var ok true)
+  (each ch needle
+    (when ok
+      (unless (sep? ch)
+        (var found false)
+        (var at pos)
+        (while (and (not found) (< at (length haystack)))
+          (when (and (= (lower-byte ch) (lower-byte (in haystack at)))
+                     (or (not word-starts) (word-start? haystack at)))
+            (set found true) (set pos (inc at)))
+          (++ at))
+        (unless found (set ok false)))))
+  ok)
+
+(defn- find-ci [needle hay]
+  (string/find (string/ascii-lower needle) (string/ascii-lower hay)))
+
+(defn- lead-tier [needle field at]
+  (and (= at 0) (if (= (length needle) (length field)) 5 4)))
+
+(defn- strip-seps [s] (string/from-bytes ;(filter |(not (sep? $)) s)))
+
+(defn match-score
+  "How well an item exposing FIELDS (priority order) answers QUERY: a number
+  to rank by, or nil when some query token answers no field.  A token found
+  whole at a field's start ranks above one at a word start, above one
+  inside a word, above its letters in order."
+  [search fields]
+  (def tokens (array/slice (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or search "")))) 0))
+  (var total 0)
+  (var rejected false)
+  (loop [[count token] :pairs (array/slice tokens 0 (min 16 (length tokens))) :until rejected]
+    (def scores @[])
+    (eachp [index field] fields
+      (def field (or field ""))
+      (def at (find-ci token field))
+      (def tier
+        (cond (zero? (length field)) nil
+              (lead-tier token field at) (lead-tier token field at)
+              at (if (word-start? field at) 3 2)
+              (let [bare (strip-seps token) plain (strip-seps field)
+                    bat (and (pos? (length bare)) (find-ci bare plain))]
+                (cond (lead-tier bare plain bat) (lead-tier bare plain bat)
+                      (subsequence? token field true) 3
+                      bat 2
+                      (subsequence? token field) 1))))
+      (when tier (array/push scores (- (* 4 tier) index))))
+    (if (empty? scores) (set rejected true) (+= total (max ;scores))))
+  (unless rejected total))
+
+(defn rank
+  "The ITEMS that answer QUERY, best first, items of equal standing in their
+  order; FIELDS-OF gives an item's fields (nil leaves it out)."
+  [items query fields-of]
+  (map |($ 2)
+       (sort (seq [[i item] :pairs items
+                   :let [fields (fields-of item)
+                         score (and fields (match-score query fields))]
+                   :when score]
+               [score i item])
+             (fn [a b] (if (= (a 0) (b 0)) (< (a 1) (b 1)) (> (a 0) (b 0)))))))
+
+# ------------------------------------------------------------ painting
+
+(defn paint
+  "COUNT items in the W x H window from X, Y of canvas C, SEL chosen, from
+  OFFSET as `scroll-offset` settles it: (PAINT-ROW index row selected) draws
+  each; with HITS (ui/hit regions) a click on a row runs (ON-CLICK index);
+  scroll marks in MARKS-INK at the right edge.  The offset painted from."
+  [c x y w h count sel offset paint-row &named marks-ink hits on-click]
+  (def offset (scroll-offset count sel offset h))
+  (for i 0 (min h (- count offset))
+    (def at (+ offset i))
+    (paint-row at (+ y i) (= at sel))
+    (when (and hits on-click) (hit/add hits (+ y i) x (+ x w) (fn [& _] (on-click at)))))
+  (when marks-ink (scroll-marks c (+ x w -1) y (+ y h -1) offset h count marks-ink))
+  offset)

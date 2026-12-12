@@ -22,6 +22,10 @@
 (import ../term/message :as msg)
 (import ../term/program)
 (import ./theme)
+(import ../ui/list)
+(import ../ui/field)
+(import ../ui/hints)
+(import ../ui/hit)
 (import ./keys)
 (import ./model :as m)
 (import ./composer)
@@ -93,43 +97,14 @@
 
 # ----------------------------------------------------------- selection math
 
-(defn wrap-selection "SELECTION moved by DELTA over COUNT rows, wrapping." [selection count delta]
-  (if (pos? count) (% (+ (% (+ (min selection (dec count)) delta) count) count) count) 0))
+(def wrap-selection "SELECTION moved by DELTA over COUNT rows, wrapping (ui/list)." list/wrap-selection)
+(def selected-of "The row SELECTION points at, clamped, or nil (ui/list)." list/selected-of)
+(def past-headings "AT, or the first index from it that is no heading, stepping DELTA (ui/list)." list/past-headings)
 
-(defn selected-of "The row SELECTION points at, clamped, or nil." [rows selection]
-  (when (pos? (length rows)) (rows (min (max 0 selection) (dec (length rows))))))
-
-(defn past-headings "AT, or the first index from it that is no heading, stepping DELTA." [rows at delta]
-  (var at at)
-  (def n (length rows))
-  (var i 0)
-  (while (and (< i n) (get (get rows at) :heading))
-    (set at (wrap-selection at n delta))
-    (++ i))
-  at)
-
-# Backspace by codepoint: the offset the last codepoint of TEXT starts at.
-(defn- last-char-start [text]
-  (var i (dec (length text)))
-  (while (and (pos? i) (= 0x80 (band (in text i) 0xC0))) (-- i))
-  (max 0 i))
-
-(defn edit-text-field
+(def edit-text-field
   "One keystroke against a one-line field: its new TEXT, or nil when the key
-  is none of the field's.  Ctrl+U clears, Ctrl+W and Ctrl/Alt+Backspace drop
-  the trailing word and the blanks after it, Backspace a character, a
-  printable key appends while the field is shorter than MAX."
-  [text code &named ctrl alt max]
-  (cond
-    (and ctrl (= code "u")) ""
-    (or (and ctrl (= code "w")) (and (= code :backspace) (or ctrl alt)))
-    (let [t (string/trimr text " \t")
-          cut (reduce (fn [acc i] (if (index-of (in t i) [32 9]) (inc i) acc)) 0 (range (length t)))]
-      (string/slice t 0 cut))
-    (= code :backspace)
-    (when (pos? (length text)) (string/slice text 0 (last-char-start text)))
-    (and (string? code) (not ctrl) (not alt) (pos? (length code)) (>= (in code 0) 32) (not= (in code 0) 127))
-    (if (or (nil? max) (< (length text) max)) (string text code) text)))
+  is none of the field's (ui/field)."
+  field/edit)
 
 (def text-field-edit "EDIT-TEXT-FIELD (one name for both spellings)." edit-text-field)
 
@@ -184,13 +159,7 @@
         (let [tab-match (get (get (dialog :tabs) (dialog :tab)) :match)
               shown (if tab (filter |(if tab-match (tab-match $ tab) (= ($ :key) tab)) rows) rows)
               out (if (empty? search) shown
-                    (map |($ 2)
-                         (sort (seq [[i row] :pairs shown
-                                     :let [score (and (not (row :heading))
-                                                      (keys/search-score search [(row :label) (row :key) (row :detail)]))]
-                                     :when score]
-                                 [score i row])
-                               (fn [a b] (if (= (a 0) (b 0)) (< (a 1) (b 1)) (> (a 0) (b 0)))))))]
+                    (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail)])))]
           (put dialog :visible-memo [rows search tab (length rows) (array ;out)])
           (array ;out))))))
 
@@ -324,8 +293,7 @@
 (defn docked-panel-surface-bg "The panel's fill, or nil under :none." []
   (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :composer) :bg)))
 
-(defn scrollbar-cell "What a row's bar lane paints at ROW: :thumb, :track or nil." [thumb-top thumb-height row]
-  (when thumb-height (if (<= thumb-top row (+ thumb-top thumb-height -1)) :thumb :track)))
+(def scrollbar-cell "What a row's bar lane paints at ROW: :thumb, :track or nil (ui/list)." list/scrollbar-cell)
 
 (defn docked-panel-row
   "One full-WIDTH panel row: PAD-LEFT of fill, SEGS at COL clipped to the
@@ -374,14 +342,10 @@
 (defn docked-panel-room "The columns a panel row gives its SEGS at WIDTH." [width &opt scrollbar]
   (max 0 (- width docked-panel-pad-left docked-panel-content-col docked-panel-pad-right (if scrollbar 1 0))))
 
-(defn dialog-list-viewport
+(def dialog-list-viewport
   "[selected offset visible] for TOTAL rows in a HEIGHT-row body, the window
-  pulled just far enough to keep SELECTED in it."
-  [total selected offset height]
-  (if (or (zero? total) (zero? height)) [0 0 0]
-    (let [visible (min total height)
-          selected (min selected (dec total))]
-      [selected (max (- selected (dec visible)) (min selected (min offset (- total visible)))) visible])))
+  pulled just far enough to keep SELECTED in it (ui/list)."
+  list/viewport)
 
 (defn dialog-body-viewport
   "[selection offset visible] for DIALOG's list in a HEIGHT-row body; the
@@ -679,25 +643,10 @@
   "HINT's two-space runs as units: [KEY WORDS] for a run led by a cap, the
   run itself otherwise."
   [hint]
-  (seq [run :in (filter |(pos? (length $)) (map string/trim (string/split "  " (string/trim (or hint "")))))]
-    (def sp (string/find " " run))
-    (if (and sp (keys/hint-key-label? (string/slice run 0 sp)))
-      [(string/slice run 0 sp) (string/slice run (inc sp))]
-      run)))
+  (hints/units hint keys/hint-key-label?))
 
 (defn fitted-hint-segs "UNITS two columns apart, as many from the first as ROOM holds." [units room]
-  (def out @[])
-  (var used 0)
-  (var stop false)
-  (each unit units
-    (unless stop
-      (def w (+ (lay/segs-display-width unit) (if (empty? out) 0 2)))
-      (if (and (not (empty? out)) (> (+ used w) room))
-        (set stop true)
-        (do (unless (empty? out) (array/push out (seg :text "  " :tone :muted)))
-          (array/concat out unit)
-          (+= used w)))))
-  out)
+  (hints/fit units room (seg :text "  " :tone :muted)))
 
 (def footer-hint-sets
   "The key-hint sets by dialog kind."
@@ -919,14 +868,7 @@
     (def inner (- panel 2))
     (def header (min (dialog-header-row-count dialog) inner))
     (def footer (min (dialog-footer-row-count dialog) (- inner header)))
-    (defn hit [segs start]
-      (var at start)
-      (var found nil)
-      (each s segs
-        (def w (theme/text-display-width (s :text)))
-        (when (and (s :target) (<= at x) (< x (+ at w))) (set found (s :target)))
-        (+= at w))
-      found)
+    (defn hit [segs start] (hit/seg-at segs start x))
     (cond
       (and (= r 1) (dialog :tabs))
       (hit [;(if (pos? (length (dialog :title))) [(seg :text (string " " (dialog :title) "  "))] []) ;(dialog-tab-segs dialog)]

@@ -11,76 +11,28 @@
 (import ../paths)
 (import ../json)
 (import ./theme)
+(import ../ui/list)
 
 # ---------------------------------------------------------------- dialog search
 
 (def max-dialog-search-chars "Bound on one dialog's search buffer." 128)
 
-(defn- sep? [b] (and b (or (= b 32) (= b 9) (= b 13) (= b 10) (= b 47) (= b 92) (= b 95) (= b 45) (= b 46) (= b 58))))
+# The matcher is the UI library's list query (ui/list).
+
 (defn- upper? [b] (and b (<= 65 b 90)))
-(defn- lower-byte [b] (if (upper? b) (+ b 32) b))
 
-(defn search-word-start?
-  "Whether TEXT's byte at INDEX opens a word: the first, the one after a
-  separator, or the upper of a camelCase hump."
-  [text index]
-  (and (< index (length text))
-       (or (zero? index) (sep? (in text (dec index)))
-           (and (upper? (in text index)) (not (upper? (in text (dec index))))))))
+(def search-word-start?
+  "Whether TEXT's byte at INDEX opens a word (ui/list)."
+  list/word-start?)
 
-(defn search-subsequence?
-  "Whether NEEDLE's bytes appear in HAYSTACK in order, case insensitively;
-  separators in NEEDLE are ignored; WORD-STARTS restricts every match to a
-  word start."
-  [needle haystack &opt word-starts]
-  (var pos 0)
-  (var ok true)
-  (each ch needle
-    (when ok
-      (unless (sep? ch)
-        (var found false)
-        (var at pos)
-        (while (and (not found) (< at (length haystack)))
-          (when (and (= (lower-byte ch) (lower-byte (in haystack at)))
-                     (or (not word-starts) (search-word-start? haystack at)))
-            (set found true) (set pos (inc at)))
-          (++ at))
-        (unless found (set ok false)))))
-  ok)
+(def search-subsequence?
+  "Whether NEEDLE's bytes appear in HAYSTACK in order (ui/list)."
+  list/subsequence?)
 
-(defn- find-ci [needle hay]
-  (string/find (string/ascii-lower needle) (string/ascii-lower hay)))
-
-(defn- lead-tier [needle field at]
-  (and (= at 0) (if (= (length needle) (length field)) 5 4)))
-
-(defn- strip-seps [s] (string/from-bytes ;(filter |(not (sep? $)) s)))
-
-(defn search-score
+(def search-score
   "How well a row exposing FIELDS (priority order) answers SEARCH: a number
-  to rank by, or nil when some query token answers no field."
-  [search fields]
-  (def tokens (array/slice (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or search "")))) 0))
-  (var total 0)
-  (var rejected false)
-  (loop [[count token] :pairs (array/slice tokens 0 (min 16 (length tokens))) :until rejected]
-    (def scores @[])
-    (eachp [index field] fields
-      (def field (or field ""))
-      (def at (find-ci token field))
-      (def tier
-        (cond (zero? (length field)) nil
-              (lead-tier token field at) (lead-tier token field at)
-              at (if (search-word-start? field at) 3 2)
-              (let [bare (strip-seps token) plain (strip-seps field)
-                    bat (and (pos? (length bare)) (find-ci bare plain))]
-                (cond (lead-tier bare plain bat) (lead-tier bare plain bat)
-                      (search-subsequence? token field true) 3
-                      bat 2
-                      (search-subsequence? token field) 1))))
-      (when tier (array/push scores (- (* 4 tier) index))))
-    (if (empty? scores) (set rejected true) (+= total (max ;scores))))
-  (unless rejected total))
+  to rank by, or nil when some query token answers no field (ui/list)."
+  list/match-score)
 
 # ---------------------------------------------------------------------- keybinds
 
