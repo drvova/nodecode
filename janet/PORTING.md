@@ -1797,7 +1797,8 @@ in as `bash` (tools/build-windows.sh copies it so), and each file gets a
 test root of its own, named from its drive (`Z:/tmp/ncw-PID/N`): wine
 hands every process the same few pids, so scratch homes named by pid
 would meet. With no argument it runs every test file but the seven
-`windows-excluded` names below: 80 files, every check holding.
+`windows-excluded` names below: 80 files, 8,637 checks, every one
+holding.
 
 A check that asserts what Windows does not do is not run there, and says
 so (`not-on-windows` and `check-mode` in test/harness.janet print "(not
