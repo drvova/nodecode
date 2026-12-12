@@ -354,13 +354,16 @@
       (lay/llines-rows (map |(lay/lline :text $ :tone :foreground :role :prose) (string/split "\n" reason)) width))))
 
 (defn pending-input-rows
-  "Queued follow-up prompts, under the live bar: `⌎ queued: TEXT'."
+  "Queued follow-up prompts, under the live bar: `⌎ queued: TEXT', its
+  tokens lit as the composer lights them."
   [model width]
   (def rows (filter |(= :pending-input ($ :kind)) ((model :state) :tail-rows)))
   (unless (empty? rows)
     (lay/llines-rows (seq [r :in rows]
-                       (lay/lline :text (string "queued: " (format/one-line (string (r :text)) :cap 200))
-                                  :tone :muted :role :steer-band))
+                       (let [lead "queued: "
+                             text (format/one-line (string (r :text)) :cap 200)]
+                         (lay/lline :text (string lead text) :tone :muted :role :steer-band
+                                    :spans (lay/prompt-token-spans text true (length lead)))))
                      width)))
 
 # ----------------------------------------------------------- the home screen
