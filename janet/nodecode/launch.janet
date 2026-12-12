@@ -97,11 +97,7 @@
 (defn- sentinel-path [key] (util/path-join (warm-key-directory key) ".warming"))
 (defn- receipt-path [key &opt pid] (util/path-join (warm-key-directory key) (string "booting." (or pid (os/getpid)))))
 
-(defn- pid-live? [pid]
-  (cond
-    (= :linux (os/which)) (util/exists? (string "/proc/" pid))
-    util/windows? (util/pid-live? pid)
-    (zero? (os/execute ["kill" "-0" (string pid)] :p {:err (file/open "/dev/null" :w)}))))
+(defn- pid-live? [pid] (util/pid-live? pid))
 
 (defn- dead-receipts [key]
   (seq [f :in (util/list-dir (warm-key-directory key))

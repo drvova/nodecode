@@ -1,6 +1,6 @@
 # test-windows.janet -- what the port does on Windows: the console's keys
-# (input records, win32-input-mode), the clipboard picture's PowerShell
-# command, and, run under Windows (test/run-wine.janet
+# (input records, win32-input-mode), the clipboard picture as the clipboard
+# API hands it over, and, run under Windows (test/run-wine.janet
 # runs it under wine against the Windows build), junctions and the release
 # layout's `current', the workspace journal, processes (detached, a
 # successor in this process's place, job objects, pid checks), a rename over
@@ -101,19 +101,18 @@
   (check (and (msg/is? m :key) (= :enter (m :code)) (= msg/mod-shift (m :mod)))
          "the decoder reads the translated Shift+Enter as Shift+Enter"))
 
-(deftest "the clipboard's picture comes through PowerShell"
-  (def argv (composer/windows-clipboard-image-argv))
-  (check (= ["powershell.exe" "-NoProfile" "-NonInteractive" "-STA" "-EncodedCommand"] (tuple/slice argv 0 5))
-         "Windows PowerShell, single-threaded, the script encoded")
-  (def utf16 (util/base64-decode (argv 5)))
-  (check (= (* 2 (length composer/windows-clipboard-image)) (length utf16)) "two bytes a character")
-  (check (= composer/windows-clipboard-image
-            (string/from-bytes ;(seq [i :range [0 (length utf16) 2]] (utf16 i))))
-         "the encoded command is the script, UTF-16LE")
-  (check (= ["image/png" "iVBOR"] (composer/clipboard-image-line "image/png iVBOR")) "type and payload")
-  (check (nil? (composer/clipboard-image-line "image/png ")) "no payload, no picture")
-  (check (nil? (composer/clipboard-image-line "text/plain abc")) "not a picture type")
-  (check (nil? (composer/clipboard-image-line nil)) "nothing printed"))
+(deftest "the clipboard's picture is what the clipboard API hands over"
+  (check (= ["image/png" "iVBORw=="] (composer/windows-clipboard-picture [:png "\x89PNG"]))
+         "a PNG goes as itself")
+  (check (nil? (composer/windows-clipboard-picture [:png ""])) "no payload, no picture")
+  (def pic (util/path-join home "copied.PNG"))
+  (spit pic "\x89PNG")
+  (check (= ["image/png" "iVBORw=="]
+            (composer/windows-clipboard-picture [:files [(util/path-join home "notes.txt") pic]]))
+         "the first copied file a picture type names, read whole")
+  (check (nil? (composer/windows-clipboard-picture [:files [(util/path-join home "notes.txt")]]))
+         "no picture among the files")
+  (check (nil? (composer/windows-clipboard-picture nil)) "an empty clipboard"))
 
 # --- Janet's sockets (patches/janet-windows-connectex.patch, -orphan-read) ----
 # Both hold on every platform; on Windows they are the patched paths.
@@ -370,25 +369,60 @@
     (try (os/proc-wait proc) ([_] nil))
     (check (wait-until |(not (util/pid-live? grandchild)) 10) "kill-tree ends the job: the grandchild too")))
 
-(deftest "a profile's folders copy with robocopy as upstream calls it"
-  (check (deep= ["robocopy" "\\tmp\\a" "C:\\x\\b" "/E" "/NFL" "/NDL" "/NJH" "/NJS" "/NP"]
-                (profiles/robocopy-argv "/tmp/a/" "C:/x\\b"))
-         "native separators, no trailing one: a leading / is no option")
-  (check (all profiles/robocopy-copied? (range 0 8)) "robocopy's 0-7 are success")
-  (check (not (some profiles/robocopy-copied? [8 16 -1 nil])) "8 and above, or no code, a failure"))
-
-(windows-only "robocopy copies a folder whole"
+(windows-only "a profile's folders copy in this process"
   (fn []
     (def from (util/path-join home "rc-from"))
-    (util/mkdirp (util/path-join from "sub"))
+    (util/mkdirp (util/path-join from "sub" "deeper"))
     (spit (util/path-join from "sub" "f.txt") "copied")
+    (spit (util/path-join from "sub" "deeper" "g.bin") (string/repeat "\x00\xFF" 70000))
     (def to (util/path-join home "rc-to"))
-    (def r (util/run (profiles/robocopy-argv from to)))
-    (if (and under-wine (= 16 (r :code)) (not (util/exists? to)))
-      (eprint "  (not checked: " under-wine "'s robocopy is a stub, exit 16 for any copy) robocopy copies a folder whole")
-      (do
-        (check (profiles/robocopy-copied? (r :code)) (string "robocopy exit " (r :code)))
-        (check (= "copied" (util/slurp-or (util/path-join to "sub" "f.txt"))) "the tree arrives")))))
+    (util/copy-tree from to)
+    (check (= "copied" (util/slurp-or (util/path-join to "sub" "f.txt"))) "the tree arrives")
+    (check (= (string/repeat "\x00\xFF" 70000) (util/slurp-or (util/path-join to "sub" "deeper" "g.bin")))
+           "a file past one 64 KiB piece, byte for byte")
+    (check (= "copied" (util/slurp-or (util/path-join to "sub" "f.txt"))) "nothing left behind")))
+
+(junction-test "a junction inside a copied folder is copied as a junction"
+  (fn []
+    (def target (util/path-join home "rc-target"))
+    (util/mkdirp target)
+    (spit (util/path-join target "t.txt") "through the junction")
+    (def link (util/path-join home "rc-linked"))
+    (util/mkdirp link)
+    (sys/junction-create (util/path-join link "j") target)
+    (def to (util/path-join home "rc-linked-to"))
+    (util/copy-tree link to)
+    (check (sys/link-target (util/path-join to "j")) "the copy is a junction again")
+    (check (= "through the junction" (util/slurp-or (util/path-join to "j" "t.txt")))
+           "reaching the same folder")))
+
+(windows-only "the desktop opener, the process table and file times are Win32's"
+  (fn []
+    (check (nil? (sys/open-argv "https://example.com")) "Windows opens through no program")
+    (check (false? (sys/shell-open (util/path-join home "no-such-file.nodecode-test")))
+           "ShellExecuteExW refuses a file that is not there")
+    (check (nil? (sys/open-target (util/path-join home "no-such-file.nodecode-test")))
+           "and open-target says it could not")
+    (def clip (sys/clipboard-image))
+    (check (or (nil? clip) (and (tuple? clip) (index-of (first clip) [:png :files])))
+           (string/format "the clipboard answers a picture or nothing: %j" clip))
+    (def f (util/path-join home "stamped.txt"))
+    (spit f "x")
+    (def t (sys/modified f))
+    (check (< (math/abs (- t (os/time))) 120) (string "a fresh file's time is now: " t))
+    (check (nil? (sys/modified (util/path-join home "nothing-here"))) "nothing there, no time")
+    # A tree no job holds: the process table is walked from its root.
+    (def proc (os/spawn [janet-exe "-e"
+                         (string/format "(def p (os/spawn [%j \"-e\" \"(ev/sleep 60)\"] :p)) (print (p :pid)) (flush) (ev/sleep 60)" janet-exe)]
+                        :p {:out :pipe}))
+    (def line @"")
+    (ev/with-deadline 20 (while (not (string/find "\n" line)) (ev/read (proc :out) 64 line)))
+    (def grandchild (scan-number (util/trim line)))
+    (check (and grandchild (sys/pid-live? grandchild)) "the grandchild runs")
+    (check (>= (sys/pid-kill-tree (proc :pid)) 2) "the walk ends the child and the grandchild")
+    (try (os/proc-wait proc) ([_] nil))
+    (check (wait-until |(not (sys/pid-live? grandchild)) 10) "the grandchild is gone")
+    (check (zero? (sys/pid-kill-tree (os/getpid))) "never this process")))
 
 (windows-only "a rename over a file waits out its reader"
   (fn []

@@ -52,7 +52,6 @@
 (def journal-close n/journal-close)
 (def spawn-detached n/spawn-detached)
 (def start-successor n/start-successor)
-(def windows-pid-live? n/pid-live?)
 (def windows-stdin-kind n/stdin-kind)
 (def job-enroll n/job-enroll)
 (def job-kill n/job-kill)
@@ -60,3 +59,56 @@
 (def replace-file n/replace-file)
 (def final-path n/final-path)
 (def self-path n/self-path)
+
+# ---- win-native-proc: one platform layer, Win32 on Windows, POSIX
+# elsewhere (native/ncsys.c's block of that name).
+(def modified
+  "PATH's modification time in seconds since the epoch, its fraction kept
+  (os/stat's :modified is whole seconds); nil when nothing is there."
+  n/modified)
+(def pid-live?
+  "Whether process PID exists: OpenProcess and GetExitCodeProcess
+  (STILL_ACTIVE) on Windows, kill(PID, 0) on POSIX."
+  n/pid-live?)
+(def pid-signal "POSIX: kill(2) SIGNAL (a number) to PID; whether delivered." n/pid-signal)
+(def pid-kill-tree
+  "Windows: end PID and every process descended from it, the deepest first
+  (a Toolhelp snapshot, TerminateProcess); how many ended."
+  n/pid-kill-tree)
+(def shell-open "Windows: TARGET to the shell's open verb (ShellExecuteExW); whether it took." n/shell-open)
+(def clipboard-image
+  "Windows: the clipboard's picture as [:png BYTES], or [:files PATHS] for
+  files copied in Explorer; nil when it holds neither."
+  n/clipboard-image)
+
+(defn- display? []
+  (some |(let [v (os/getenv $)] (and v (not= "" (string/trim v)))) ["WAYLAND_DISPLAY" "DISPLAY"]))
+
+(defn open-argv
+  "The POSIX opener's argv for TARGET on OS (default this one): open(1) on
+  macOS, xdg-open elsewhere where WAYLAND_DISPLAY or DISPLAY names a
+  display; nil where nothing can show it (an ssh session).  Windows opens
+  through no program (`open-target`)."
+  [target &opt os]
+  (case (or os (os/which))
+    :windows nil
+    :macos ["open" target]
+    (when (display?) ["xdg-open" target])))
+
+(defn open-target
+  "Hand TARGET -- a web URL, a file URI or a path -- to the desktop's own
+  opener, detached: on Windows the shell's open verb (ShellExecuteExW), on
+  macOS open(1), elsewhere xdg-open(1) (`open-argv`), its output appended
+  to LOG when given, else dropped.  => true once the opener took it, nil
+  where none can show it or it could not start."
+  [target &opt log]
+  (when (bytes? target)
+    (if (= :windows (os/which))
+      (when (try (n/shell-open (string target)) ([_] false)) true)
+      (when-let [argv (open-argv (string target))]
+        (try
+          (with [null (file/open "/dev/null" :r)]
+            (with [sink (file/open (or log "/dev/null") (if log :ab :w))]
+              (os/spawn argv :p {:in null :out sink :err sink})
+              true))
+          ([_] nil))))))

@@ -17,6 +17,7 @@
 # form in a capability-dropped process; this one guards a whole home.
 
 (import ./util)
+(import ./sys)
 (import ./json)
 (import ./paths)
 (import ./registry)
@@ -99,12 +100,21 @@
   (if (and n (= n (math/floor n))) n nil))
 
 (defn- files-newer
-  "Files under DIR (.git pruned) modified after REFERENCE, one per line."
+  "Files under DIR (.git pruned) modified after REFERENCE, one per line, as
+  `find DIR -path '*/.git' -prune -o -type f -newer REFERENCE -print' names
+  them: a walk in this process, links not followed, times to the
+  nanosecond (sys/modified)."
   [dir reference]
-  (def r (try (util/run ["find" dir "-path" "*/.git" "-prune" "-o" "-type" "f"
-                         "-newer" reference "-print"])
-           ([_] {:out ""})))
-  (util/trim (or (r :out) "")))
+  (def since (sys/modified reference))
+  (def out @[])
+  (defn walk [d]
+    (each e (sort (os/dir d))
+      (def p (util/path-join d e))
+      (case (if (= e ".git") :pruned (os/lstat p :mode))
+        :directory (unless (and util/windows? (sys/link-target p)) (walk p))
+        :file (when (and since (> (or (sys/modified p) 0) since)) (array/push out p)))))
+  (when (util/dir? dir) (try (walk dir) ([_] nil)))
+  (string/join out "\n"))
 
 (registry/defl review-text
   "What HOME's cells/ gained since its mark: each new folder, and each

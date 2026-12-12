@@ -14,6 +14,7 @@
 # text for that: the line that opens the session by hand.
 
 (import ../util)
+(import ../sys)
 (import ../paths)
 (import ../term/program)
 
@@ -91,9 +92,14 @@
   (try (os/proc-close proc) ([_] nil))
   [status (string err)])
 
-(defn- spawn-detached [command log]
+(defn- spawn-detached
+  "Start COMMAND apart from this process, its output appended to LOG: on
+  Windows one CreateProcess (sys/spawn-detached), on POSIX through sh's &."
+  [command log]
   (util/mkdirp (util/dirname log))
-  (os/execute ["/bin/sh" "-c" "\"$@\" </dev/null >>\"$0\" 2>&1 &" log ;command] :p))
+  (if util/windows?
+    (sys/spawn-detached (map string command) log)
+    (os/execute ["/bin/sh" "-c" "\"$@\" </dev/null >>\"$0\" 2>&1 &" log ;command] :p)))
 
 (defn open-session-tab
   "Open SESSION in a new tab of this shell's terminal, PROMPT its first

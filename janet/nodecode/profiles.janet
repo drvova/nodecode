@@ -155,33 +155,12 @@
 
 # ------------------------------------------------------------------- create
 
-(defn robocopy-argv
-  "The robocopy argv that copies the folder FROM under TO (upstream's
-  copy-tree-preserving on Windows), in native separators: robocopy reads an
-  argument that starts with / as one of its options."
-  [from to]
-  (def native |(string/replace-all "/" "\\" (string/trimr $ "/\\")))
-  ["robocopy" (native from) (native to) "/E" "/NFL" "/NDL" "/NJH" "/NJS" "/NP"])
-
-(defn robocopy-copied?
-  "Whether robocopy's exit CODE is a success: 0-7 are, 8 and above failures."
-  [code]
-  (and (int? code) (<= 0 code 7)))
-
 (defn- copy-tree
-  "Copy the file or folder FROM to TO, modes, links and all: `cp -a', on
-  Windows robocopy for a folder (upstream's copy-tree-preserving) and a
-  plain copy for a file."
+  "Copy the file or folder FROM to TO, modes, links and all, as `cp -a'
+  does (util/copy-tree: in this process, on every platform)."
   [from to]
-  (util/mkdirp (util/dirname to))
-  (if util/windows?
-    (if (util/dir? from)
-      (let [r (util/run (robocopy-argv from to))]
-        (unless (robocopy-copied? (r :code))
-          (fail "copying " from " failed: " (util/trim (string (r :out) (r :err))))))
-      (spit to (slurp from)))
-    (let [r (util/run ["cp" "-a" from to])]
-      (unless (zero? (r :code)) (fail "copying " from " failed: " (util/trim (r :err)))))))
+  (try (util/copy-tree from to)
+    ([e] (fail "copying " from " failed: " e))))
 
 (defn- link? [p] (= :link (os/lstat p :mode)))
 

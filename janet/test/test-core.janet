@@ -4,6 +4,7 @@
 (import /nodecode/store)
 (import /nodecode/semver)
 (import /nodecode/http)
+(import /nodecode/sys)
 
 (def home (scratch-home "core"))
 
@@ -56,5 +57,81 @@
   (check (nil? (http/proxy-for "10.2.3.4" true)) "CIDR match")
   (check (nil? (http/proxy-for "a.internal" true)) "suffix match")
   (check (http/proxy-for "api.example.com" true) "others go through the proxy"))
+
+
+# --- the platform layer (sys.janet's win-native-proc part): shared helpers
+# and their POSIX paths; test-windows.janet holds the Win32 ones.
+
+(deftest "copy-tree copies a folder as cp -a does, in this process"
+  (def from (util/path-join home "tree-from"))
+  (util/mkdirp (util/path-join from "sub" "deeper"))
+  (spit (util/path-join from "a.txt") "alpha")
+  (def big (string/repeat "\x00\x01\xFE\xFF" 40000))
+  (spit (util/path-join from "sub" "deeper" "big.bin") big)
+  (spit (util/path-join from ".hidden") "dot entries too")
+  (unless util/windows?
+    (os/chmod (util/path-join from "a.txt") 8r751)
+    (os/touch (util/path-join from "a.txt") 1000000000 1000000000)
+    (os/symlink "a.txt" (util/path-join from "rel-link"))
+    (os/symlink "/nonexistent/target" (util/path-join from "dangling")))
+  (def to (util/path-join home "tree-to" "copy"))
+  (check (= to (util/copy-tree from to)) "answers TO, its parent made")
+  (check (= "alpha" (util/slurp-or (util/path-join to "a.txt"))))
+  (check (= big (util/slurp-or (util/path-join to "sub" "deeper" "big.bin"))) "past one 64 KiB piece, byte for byte")
+  (check (= "dot entries too" (util/slurp-or (util/path-join to ".hidden"))))
+  (check-mode (util/path-join to "a.txt") 8r751 "a file's mode is kept")
+  (unless util/windows?
+    (check (= 1000000000 (os/stat (util/path-join to "a.txt") :modified)) "and its modification time")
+    (check (= :link (os/lstat (util/path-join to "rel-link") :mode)) "a link stays a link")
+    (check (= "a.txt" (os/readlink (util/path-join to "rel-link"))) "naming what it named")
+    (check (= "/nonexistent/target" (os/readlink (util/path-join to "dangling"))) "even a dangling one"))
+  (def one (util/path-join home "tree-file-copy"))
+  (util/copy-tree (util/path-join from "a.txt") one)
+  (check (= "alpha" (util/slurp-or one)) "a file alone is copied too")
+  (check (try (do (util/copy-tree (util/path-join home "no-such") (util/path-join home "x")) false) ([_] true))
+         "nothing there, a refusal"))
+
+(deftest "file times to the nanosecond; processes by kill(2)"
+  (def f (util/path-join home "stamp.txt"))
+  (spit f "x")
+  (def t (sys/modified f))
+  (check (number? t) "a time")
+  (check (< (math/abs (- t (os/time))) 120) "now")
+  (check (nil? (sys/modified (util/path-join home "absent"))) "nothing there, nil")
+  (def later (util/path-join home "stamp-later.txt"))
+  (ev/sleep 0.05)
+  (spit later "y")
+  (check (> (sys/modified later) t) "a file written 50 ms later is later, within one second or not")
+  (check (util/pid-live? (os/getpid)) "this process lives")
+  (check (not (util/pid-live? 0)) "no pid 0")
+  (def gone (os/spawn [(dyn :executable) "-e" "nil"] :p))
+  (os/proc-wait gone)
+  (check (not (util/pid-live? (gone :pid))) "a reaped child does not")
+  (unless util/windows?
+    # A shell's grandchild outlives a kill of the shell alone: kill-tree
+    # finds it and sends SIGKILL itself.
+    (def proc (os/spawn ["sh" "-c" "sleep 60 & echo $!; wait"] :p {:out :pipe}))
+    (def line @"")
+    (ev/with-deadline 10 (while (not (string/find "\n" line)) (ev/read (proc :out) 64 line)))
+    (def grandchild (scan-number (util/trim line)))
+    (check (and grandchild (util/pid-live? grandchild)) "the grandchild runs")
+    (util/kill-tree proc)
+    (try (os/proc-wait proc) ([_] nil))
+    (check (wait-until |(not (util/pid-live? grandchild)) 10) "kill-tree ends it too")
+    (check (not (sys/pid-signal 0 0)) "pid 0 is never signalled")))
+
+(deftest "the desktop opener: open on a Mac, xdg-open where a display is"
+  (check (deep= ["open" "https://x"] (sys/open-argv "https://x" :macos)) "macOS: open(1)")
+  (check (nil? (sys/open-argv "https://x" :windows)) "Windows: no program (ShellExecuteExW)")
+  (def saved (seq [k :in ["DISPLAY" "WAYLAND_DISPLAY"]] [k (os/getenv k)]))
+  (defer (each [k v] saved (os/setenv k v))
+    (os/setenv "DISPLAY" nil)
+    (os/setenv "WAYLAND_DISPLAY" "")
+    (check (nil? (sys/open-argv "https://x" :linux)) "no display: nothing can show it")
+    (unless util/windows?
+      (check (nil? (sys/open-target "https://x")) "and open-target says so"))
+    (os/setenv "DISPLAY" ":0")
+    (check (deep= ["xdg-open" "https://x"] (sys/open-argv "https://x" :linux)) "a display: xdg-open"))
+  (check (nil? (sys/open-target nil)) "no target, nothing opened"))
 
 (finish)

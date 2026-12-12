@@ -28,6 +28,7 @@
 # file once `nodecode secrets split` moved it there).
 
 (import ./util)
+(import ./sys)
 (import ./json)
 (import ./http)
 (import ./paths)
@@ -691,17 +692,12 @@
 # ------------------------------------------------- the verbs, on stdout
 
 (defn open-target
-  "Hand URL to the platform's own opener, detached. => true when the opener
-  started, nil where none can show it (no display: an ssh session)."
+  "Hand URL to the platform's own opener, detached (sys/open-target: the
+  shell's open verb on Windows, open or xdg-open elsewhere). => true when
+  the opener took it, nil where none can show it (no display: an ssh
+  session)."
   [url]
-  (def argv
-    (case (os/which)
-      :macos ["open" url]
-      :windows ["cmd" "/c" "start" "" url]
-      (when (or (not (util/blank? (os/getenv "DISPLAY"))) (not (util/blank? (os/getenv "WAYLAND_DISPLAY"))))
-        (when (util/which "xdg-open") ["xdg-open" url]))))
-  (when argv
-    (try (do (os/spawn argv :p {:in :pipe :out :pipe :err :pipe}) true) ([_] nil))))
+  (sys/open-target url))
 
 (defn next-step
   "What a sign-in prints last: the default model it chose, LEAD on

@@ -32,15 +32,22 @@
 /* Windows headers first: wincrypt.h defines X509_NAME and its kin, which
  * OpenSSL's headers then take back. */
 #ifdef _WIN32
+#define COBJMACROS
 #include <windows.h>
 #include <wincrypt.h>
 #include <winioctl.h>
+#include <shellapi.h>
+#include <tlhelp32.h>
+#include <wincodec.h>
 #include <io.h>
 #include <fcntl.h>
 #else
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <signal.h>
+#include <sys/types.h>
+#include <sys/stat.h>
 #endif
 #include <openssl/ssl.h>
 #include <openssl/err.h>
@@ -1523,7 +1530,6 @@ WINDOWS_ONLY(cfun_journal_harvest)
 WINDOWS_ONLY(cfun_journal_close)
 WINDOWS_ONLY(cfun_spawn_detached)
 WINDOWS_ONLY(cfun_start_successor)
-WINDOWS_ONLY(cfun_pid_live)
 WINDOWS_ONLY(cfun_stdin_kind)
 WINDOWS_ONLY(cfun_job_enroll)
 WINDOWS_ONLY(cfun_job_kill)
@@ -1531,6 +1537,277 @@ WINDOWS_ONLY(cfun_job_release)
 WINDOWS_ONLY(cfun_replace_file)
 
 #endif
+
+/* ---- win-native-proc ---- */
+/*
+ * The platform layer under the calls that once went through a program:
+ * opening a URL or file with the desktop's handler, asking whether a
+ * process lives, ending a process tree, a file's modification time to the
+ * nanosecond, and the clipboard's picture.  On Windows each is the Win32
+ * call itself (ShellExecuteExW, OpenProcess/GetExitCodeProcess, a
+ * CreateToolhelp32Snapshot walk with TerminateProcess, the clipboard with
+ * WIC for its bitmap); on POSIX the POSIX call (kill(2), stat(2)'s
+ * st_mtim).  What a platform has no call for refuses there.
+ */
+
+/* (modified path) -> PATH's modification time in seconds since the epoch,
+ * its fraction kept (stat(2)'s st_mtim; on Windows the last write time
+ * GetFileAttributesExW reads), links followed; nil when nothing is there.
+ * Janet's os/stat answers whole seconds, too coarse for "written since". */
+static Janet cfun_modified(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+#ifdef _WIN32
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    BOOL ok = GetFileAttributesExW(path, GetFileExInfoStandard, &d);
+    janet_sfree(path);
+    if (!ok) return janet_wrap_nil();
+    ULARGE_INTEGER t;
+    t.LowPart = d.ftLastWriteTime.dwLowDateTime;
+    t.HighPart = d.ftLastWriteTime.dwHighDateTime;
+    /* 100 ns units since 1601-01-01 */
+    long long since_epoch = (long long) t.QuadPart - 116444736000000000LL;
+    return janet_wrap_number((double) (since_epoch / 10000000LL) + (double) (since_epoch % 10000000LL) / 1e7);
+#else
+    struct stat st;
+    if (stat((const char *) janet_getstring(argv, 0), &st) != 0) return janet_wrap_nil();
+#ifdef __APPLE__
+    return janet_wrap_number((double) st.st_mtimespec.tv_sec + (double) st.st_mtimespec.tv_nsec / 1e9);
+#else
+    return janet_wrap_number((double) st.st_mtim.tv_sec + (double) st.st_mtim.tv_nsec / 1e9);
+#endif
+#endif
+}
+
+#ifdef _WIN32
+
+/* (shell-open target) -> whether the shell's open verb took TARGET -- a web
+ * URL, a file URI or a path -- and handed it to the handler the desktop
+ * associates with it (ShellExecuteExW; what `start' and url.dll call).
+ * Waits only for the hand-over, never for the handler. */
+static Janet cfun_shell_open(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *target = wide((const char *) janet_getstring(argv, 0));
+    /* The shell's handlers may be COM objects: an apartment, as the
+     * documentation asks, unless this thread already has one. */
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    SHELLEXECUTEINFOW info;
+    memset(&info, 0, sizeof(info));
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.lpVerb = L"open";
+    info.lpFile = target;
+    info.nShow = SW_SHOWNORMAL;
+    BOOL ok = ShellExecuteExW(&info);
+    if (SUCCEEDED(co)) CoUninitialize();
+    janet_sfree(target);
+    return janet_wrap_boolean(ok);
+}
+
+static int creation_time(DWORD pid, ULONGLONG *out) {
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return 0;
+    FILETIME created, exited, kernel, user;
+    BOOL ok = GetProcessTimes(p, &created, &exited, &kernel, &user);
+    CloseHandle(p);
+    if (!ok) return 0;
+    *out = ((ULONGLONG) created.dwHighDateTime << 32) | created.dwLowDateTime;
+    return 1;
+}
+
+/* (pid-kill-tree pid) -> how many processes of PID's tree were ended: PID
+ * and every process descended from it, as one CreateToolhelp32Snapshot
+ * finds them, the deepest first, each by TerminateProcess -- what
+ * `taskkill /T /F' does, for a child no job object holds.  A process whose
+ * parent's pid was reused is no descendant: a child is counted only when it
+ * started after the parent it names. */
+static Janet cfun_pid_kill_tree(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    DWORD root = (DWORD) janet_getinteger64(argv, 0);
+    DWORD self = GetCurrentProcessId();
+    if (root == 0 || root == self) return janet_wrap_number(0);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) win_panic("CreateToolhelp32Snapshot");
+    int32_t cap = 256, n = 0;
+    DWORD *pids = (DWORD *) janet_malloc(sizeof(DWORD) * 2 * (size_t) cap);
+    PROCESSENTRY32W pe;
+    pe.dwSize = sizeof(pe);
+    for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe)) {
+        if (n == cap) {
+            cap *= 2;
+            pids = (DWORD *) janet_realloc(pids, sizeof(DWORD) * 2 * (size_t) cap);
+        }
+        pids[2 * n] = pe.th32ProcessID;
+        pids[2 * n + 1] = pe.th32ParentProcessID;
+        n++;
+    }
+    CloseHandle(snap);
+    /* The tree, breadth first: tree[0] is the root. */
+    DWORD *tree = (DWORD *) janet_malloc(sizeof(DWORD) * ((size_t) n + 1));
+    int32_t count = 0;
+    tree[count++] = root;
+    for (int32_t at = 0; at < count; at++) {
+        ULONGLONG parent_born = 0;
+        int known = creation_time(tree[at], &parent_born);
+        for (int32_t i = 0; i < n; i++) {
+            DWORD pid = pids[2 * i];
+            if (pids[2 * i + 1] != tree[at] || pid == self || pid == 0 || pid == tree[at]) continue;
+            int seen = 0;
+            for (int32_t k = 0; k < count && !seen; k++) seen = tree[k] == pid;
+            if (seen || count > n) continue;
+            ULONGLONG born = 0;
+            if (known && creation_time(pid, &born) && born < parent_born) continue;
+            tree[count++] = pid;
+        }
+    }
+    janet_free(pids);
+    int32_t ended = 0;
+    for (int32_t k = count - 1; k >= 0; k--) {
+        HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, tree[k]);
+        if (!p) continue;
+        if (TerminateProcess(p, 1)) ended++;
+        CloseHandle(p);
+    }
+    janet_free(tree);
+    return janet_wrap_number(ended);
+}
+
+/* The clipboard's bitmap (CF_BITMAP, which Windows makes from any DIB put
+ * there) as the bytes of a PNG, by the Windows Imaging Component; nil when
+ * a step fails. */
+static Janet bitmap_png(HBITMAP bitmap) {
+    Janet result = janet_wrap_nil();
+    IWICImagingFactory *factory = NULL;
+    IWICBitmap *source = NULL;
+    IStream *stream = NULL;
+    IWICBitmapEncoder *encoder = NULL;
+    IWICBitmapFrameEncode *frame = NULL;
+    IPropertyBag2 *props = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IWICImagingFactory, (void **) &factory))) goto done;
+    if (FAILED(IWICImagingFactory_CreateBitmapFromHBITMAP(factory, bitmap, NULL, WICBitmapIgnoreAlpha, &source))) goto done;
+    if (FAILED(CreateStreamOnHGlobal(NULL, TRUE, &stream))) goto done;
+    if (FAILED(IWICImagingFactory_CreateEncoder(factory, &GUID_ContainerFormatPng, NULL, &encoder))) goto done;
+    if (FAILED(IWICBitmapEncoder_Initialize(encoder, stream, WICBitmapEncoderNoCache))) goto done;
+    if (FAILED(IWICBitmapEncoder_CreateNewFrame(encoder, &frame, &props))) goto done;
+    if (FAILED(IWICBitmapFrameEncode_Initialize(frame, props))) goto done;
+    if (FAILED(IWICBitmapFrameEncode_WriteSource(frame, (IWICBitmapSource *) source, NULL))) goto done;
+    if (FAILED(IWICBitmapFrameEncode_Commit(frame))) goto done;
+    if (FAILED(IWICBitmapEncoder_Commit(encoder))) goto done;
+    {
+        LARGE_INTEGER zero;
+        ULARGE_INTEGER end;
+        zero.QuadPart = 0;
+        if (FAILED(IStream_Seek(stream, zero, STREAM_SEEK_CUR, &end))) goto done;
+        HGLOBAL g = NULL;
+        if (FAILED(GetHGlobalFromStream(stream, &g))) goto done;
+        void *bytes = GlobalLock(g);
+        if (bytes && end.QuadPart <= (ULONGLONG) GlobalSize(g) && end.QuadPart < 0x7fffffff) {
+            result = janet_stringv((const uint8_t *) bytes, (int32_t) end.QuadPart);
+        }
+        if (bytes) GlobalUnlock(g);
+    }
+done:
+    if (props) IPropertyBag2_Release(props);
+    if (frame) IWICBitmapFrameEncode_Release(frame);
+    if (encoder) IWICBitmapEncoder_Release(encoder);
+    if (stream) IStream_Release(stream);
+    if (source) IWICBitmap_Release(source);
+    if (factory) IWICImagingFactory_Release(factory);
+    return result;
+}
+
+/* (clipboard-image) -> what the clipboard holds as a picture: [:png BYTES]
+ * for the PNG a browser or the snipping tool registers, else [:files PATHS]
+ * for files copied in Explorer (CF_HDROP; the caller picks the image), else
+ * [:png BYTES] for the bitmap a screenshot key leaves, encoded by WIC; nil
+ * when it holds none of them, or another program holds it open. */
+static Janet cfun_clipboard_image(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    int open = 0;
+    for (int tries = 0; tries < 10 && !(open = OpenClipboard(NULL)); tries++) Sleep(10);
+    if (!open) return janet_wrap_nil();
+    Janet result = janet_wrap_nil();
+    UINT png = RegisterClipboardFormatW(L"PNG");
+    if (png && IsClipboardFormatAvailable(png)) {
+        HANDLE h = GetClipboardData(png);
+        void *bytes = h ? GlobalLock(h) : NULL;
+        if (bytes) {
+            SIZE_T size = GlobalSize(h);
+            if (size > 0 && size < 0x7fffffff) {
+                Janet pair[2] = {janet_ckeywordv("png"), janet_stringv((const uint8_t *) bytes, (int32_t) size)};
+                result = janet_wrap_tuple(janet_tuple_n(pair, 2));
+            }
+            GlobalUnlock(h);
+        }
+    }
+    if (janet_checktype(result, JANET_NIL) && IsClipboardFormatAvailable(CF_HDROP)) {
+        HDROP drop = (HDROP) GetClipboardData(CF_HDROP);
+        UINT files = drop ? DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0) : 0;
+        if (files > 0) {
+            JanetArray *paths = janet_array((int32_t) files);
+            for (UINT i = 0; i < files; i++) {
+                UINT len = DragQueryFileW(drop, i, NULL, 0);
+                wchar_t *name = (wchar_t *) janet_smalloc(sizeof(wchar_t) * (len + 1));
+                if (DragQueryFileW(drop, i, name, len + 1) == len) janet_array_push(paths, narrow(name, (int) len));
+                janet_sfree(name);
+            }
+            Janet pair[2] = {janet_ckeywordv("files"), janet_wrap_tuple(janet_tuple_n(paths->data, paths->count))};
+            result = janet_wrap_tuple(janet_tuple_n(pair, 2));
+        }
+    }
+    if (janet_checktype(result, JANET_NIL) && IsClipboardFormatAvailable(CF_BITMAP)) {
+        HBITMAP bitmap = (HBITMAP) GetClipboardData(CF_BITMAP);
+        if (bitmap) {
+            HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            Janet bytes = bitmap_png(bitmap);
+            if (SUCCEEDED(co)) CoUninitialize();
+            if (!janet_checktype(bytes, JANET_NIL)) {
+                Janet pair[2] = {janet_ckeywordv("png"), bytes};
+                result = janet_wrap_tuple(janet_tuple_n(pair, 2));
+            }
+        }
+    }
+    CloseClipboard();
+    return result;
+}
+
+#define POSIX_ONLY(name) \
+    static Janet name(int32_t argc, Janet *argv) { \
+        (void) argc; (void) argv; \
+        janet_panic("ncsys: a POSIX call, and this is Windows"); \
+    }
+POSIX_ONLY(cfun_pid_signal)
+
+#else /* POSIX */
+
+/* (pid-live? pid) -> whether process PID exists: kill(PID, 0), which an
+ * EPERM answers for a process that is there but not this user's */
+static Janet cfun_pid_live(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int64_t pid = janet_getinteger64(argv, 0);
+    if (pid <= 0) return janet_wrap_false();
+    if (kill((pid_t) pid, 0) == 0) return janet_wrap_true();
+    return janet_wrap_boolean(errno == EPERM);
+}
+
+/* (pid-signal pid signal) -> whether kill(2) delivered SIGNAL (a number) to
+ * process PID */
+static Janet cfun_pid_signal(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    int64_t pid = janet_getinteger64(argv, 0);
+    int sig = janet_getinteger(argv, 1);
+    if (pid <= 0) return janet_wrap_false();
+    return janet_wrap_boolean(kill((pid_t) pid, sig) == 0);
+}
+
+WINDOWS_ONLY(cfun_shell_open)
+WINDOWS_ONLY(cfun_pid_kill_tree)
+WINDOWS_ONLY(cfun_clipboard_image)
+
+#endif
+/* ---- end win-native-proc ---- */
 
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
@@ -1579,11 +1856,17 @@ static const JanetReg cfuns[] = {
     {"spawn-detached", cfun_spawn_detached, "(spawn-detached argv log)\n\nWindows: start ARGV with no console, stdin NUL, output appended to LOG; its pid."},
     {"start-successor", cfun_start_successor, "(start-successor argv)\n\nWindows: start ARGV in this process's place, on its standard handles and console; its pid."},
     {"stdin-kind", cfun_stdin_kind, "(stdin-kind)\n\nWindows: :pipe or :file for what stdin's handle is (GetFileType), nil for a console or nothing."},
-    {"pid-live?", cfun_pid_live, "(pid-live? pid)\n\nWindows: whether process PID exists."},
     {"job-enroll", cfun_job_enroll, "(job-enroll pid)\n\nWindows: put the child PID in a job object of its own."},
     {"job-kill", cfun_job_kill, "(job-kill pid)\n\nWindows: end the job holding PID's tree; whether there was one."},
     {"job-release", cfun_job_release, "(job-release pid)\n\nWindows: let go of PID's job."},
     {"replace-file", cfun_replace_file, "(replace-file from to)\n\nWindows: rename FROM over TO; nil, or the Windows error number."},
+    /* ---- win-native-proc ---- */
+    {"modified", cfun_modified, "(modified path)\n\nPATH's modification time in seconds since the epoch, its fraction kept; nil when nothing is there."},
+    {"pid-live?", cfun_pid_live, "(pid-live? pid)\n\nWhether process PID exists: OpenProcess and GetExitCodeProcess on Windows, kill(PID, 0) on POSIX."},
+    {"pid-signal", cfun_pid_signal, "(pid-signal pid signal)\n\nPOSIX: kill(2) SIGNAL, a number, to PID; whether it was delivered."},
+    {"pid-kill-tree", cfun_pid_kill_tree, "(pid-kill-tree pid)\n\nWindows: end PID and every process descended from it (a Toolhelp snapshot, TerminateProcess); how many ended."},
+    {"shell-open", cfun_shell_open, "(shell-open target)\n\nWindows: hand TARGET, a URL or path, to the shell's open verb (ShellExecuteExW); whether it took it."},
+    {"clipboard-image", cfun_clipboard_image, "(clipboard-image)\n\nWindows: [:png BYTES] or [:files PATHS] for the clipboard's picture, or nil."},
     {NULL, NULL, NULL}
 };
 

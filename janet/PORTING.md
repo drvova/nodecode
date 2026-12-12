@@ -1739,8 +1739,11 @@ What is ported, file by file:
   kitty flags) reports turned back into the legacy bytes the decoder reads,
   surrogate pairs joined. The size comes from the screen buffer, polled
   every 0.1 s; there is no SIGSTOP, so suspend only restores the console.
-  The clipboard is written with OSC 52 alone, and its picture is read
-  through Windows PowerShell (`composer.lisp`'s script, -EncodedCommand).
+  The clipboard is written with OSC 52 alone, and its picture is read in
+  this process (ncsys's `clipboard-image`): the registered PNG format, else
+  the files CF_HDROP names (the first with a picture's extension, read
+  whole), else CF_BITMAP encoded as PNG by WIC -- what upstream's
+  PowerShell script asks .NET for, without starting PowerShell.
 - **The release layout** (`update.janet`, from `install.ps1` and
   `client-update.lisp`). Releases are .zip archives unpacked with
   `tar -xf` (Windows' bsdtar); `current` is a junction, removed and made
@@ -1757,8 +1760,14 @@ What is ported, file by file:
   and the TUI's relaunch). Detached children use DETACHED_PROCESS and a new
   process group with NUL stdin and the log for output. A tool shell and
   its children are enrolled in a job object, so `kill-tree` ends the tree
-  whole (`taskkill /T /F` when the job is gone). A pid is live when
-  OpenProcess finds it still active (or refuses access). The shell is Git
+  whole; a child no job holds is ended with its descendants by a walk of
+  a CreateToolhelp32Snapshot, deepest first, TerminateProcess each
+  (ncsys's `pid-kill-tree`; no taskkill). A pid is live when OpenProcess
+  finds it still active (or refuses access); on POSIX, when kill(PID, 0)
+  says so (ncsys's `pid-live?`, `pid-signal` for kill-tree's SIGKILL). A
+  URL or file is opened by the shell's open verb (ShellExecuteExW, ncsys's
+  `shell-open`, behind `sys/open-target`; macOS `open`, elsewhere
+  `xdg-open`), not by `cmd /c start` or url.dll. The shell is Git
   for Windows' sh.exe (on PATH, beside git.exe, or under Program Files or
   LOCALAPPDATA); without it a shell call is refused with "install Git for
   Windows (winget install Git.Git); its sh.exe is the shell". `which`
@@ -1782,7 +1791,12 @@ What is ported, file by file:
   Winsock's own words (`account.janet`).
 - **Profiles** (`profiles.janet`, from `organism/profile.lisp`): Windows
   makes no symbolic link without a privilege, so what POSIX links is
-  copied and recorded as carried; folders copy with robocopy.
+  copied and recorded as carried. Folders copy in this process on every
+  platform (`util/copy-tree`, what `cp -a` and robocopy did): bytes in
+  64 KiB pieces, on POSIX modes and modification times kept and links
+  made again, on Windows a junction made again as a junction. `sandbox
+  review`'s files written since the mark are a walk too, by times to the
+  nanosecond (ncsys's `modified`), not find(1).
 - **The standard streams** are binary (`ncsys` sets them so as it loads):
   a "\n" is written as itself, as upstream writes it, never "\r\n".
   Files appended to are opened binary too (Janet's `:a` is text mode on
@@ -1894,7 +1908,9 @@ Windows paths they were given for relative ones).
 
 Verified under wine: the console's key translation and records (pure);
 the platform's paths; the workspace journal (ReadDirectoryChangesW works
-in wine); detached processes, run-in-place, a job killing a grandchild,
+in wine); detached processes, run-in-place, a job killing a grandchild, a
+Toolhelp walk ending a tree no job holds, folder copies in this process,
+file times to the nanosecond,
 pid checks; a rename over a file another process holds open; the TLS
 context with the system stores; the shell through MinGit's sh.exe;
 nodecode.exe `serve`, `rpc`, `acp`, `mcp`, `web --print`, checkpoints
@@ -1904,21 +1920,21 @@ Compiled, not verified under wine:
 - Junctions, and so the release layout's `current`: wine 9.0 answers
   FSCTL_SET_REPARSE_POINT with ERROR_NOT_SUPPORTED (50). test-windows
   skips those two tests under wine, saying so, and runs them on Windows.
-- robocopy: wine 9.0's is a stub ("fixme:robocopy:wmain robocopy stub",
-  exit 16 for any copy). The port's call is upstream's (`robocopy SRC DST
-  /E /NFL /NDL /NJH /NJS /NP`, native paths, codes 0-7 a success);
-  test-windows checks the argv and the reading of its codes, and the real
-  copy where robocopy is real.
 - The console itself: the tests run with pipes for standard handles and
   no console attached, so raw mode, the console's size and ReadConsoleInputW
   are not exercised (the records' decoding is).
-- The clipboard picture through PowerShell (no PowerShell in wine).
+- ShellExecuteExW's success (it would start a handler); its refusal of a
+  file that is not there is checked. The clipboard picture's three
+  formats were seen under wine once, by a probe that set each, not by the
+  suite (which sets nothing on the clipboard).
 
 The files left out (`windows-excluded`), each for a reason checked under
 wine:
-- test-backup: the settings clone copies with robocopy, wine's stub.
-- test-tui-home-commands: /profile copies with robocopy; /backup runs
-  `tar`, which wine has not (Windows 10 and later ship tar.exe).
+- test-backup: the settings clone is checked for POSIX's links (Windows
+  copies what POSIX links), and archives and backups run `tar`, which wine
+  has not (Windows 10 and later ship tar.exe).
+- test-tui-home-commands: /profile export and /backup run `tar`, which
+  wine has not.
 - test-channel-cards (its voice card) and test-discord-voice: ffmpeg
   encodes the spoken answer; it is not on wine's PATH.
 - test-channel-peers: the promote script runs `flock`, which MinGit's

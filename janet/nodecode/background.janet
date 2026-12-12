@@ -64,8 +64,11 @@
     :launchd (util/path-join (account-dir) "Library" "LaunchAgents")
     nil))
 
-(defn- uid []
+(defn- uid
+  "This process's POSIX user id; nil on Windows, which has none."
+  []
   (or (os/stat "/proc/self" :uid)
+      (when util/windows? (break nil))
       (let [r (try (util/run ["id" "-u"]) ([_] nil))]
         (when (and r (zero? (r :code))) (scan-number (util/trim (r :out)))))))
 
@@ -211,9 +214,11 @@
   (while (and (agent-loaded? name) (< (os/clock :monotonic) deadline)) (ev/sleep 0.2)))
 
 (defn account-name
-  "This process's login name: $USER, else id -un's."
+  "This process's login name: $USER, else id -un's; on Windows %USERNAME%,
+  which the logon sets, and no program."
   []
-  (or (when-let [u (os/getenv "USER")] (unless (util/blank? u) u))
+  (or (when-let [u (os/getenv (if util/windows? "USERNAME" "USER"))] (unless (util/blank? u) u))
+      (when util/windows? (break nil))
       (let [r (try (util/run ["id" "-un"]) ([_] nil))]
         (when (and r (zero? (r :code))) (util/trim (r :out))))))
 
