@@ -500,15 +500,23 @@
   failure: its summary (format/error-summary) in TONE, ` · N more lines'
   muted after it when it stands for more; KEEP (`turn failed: ') kept
   ahead of a summary that dropped it; TAIL reads a tool's output from its
-  end.  Nil for a blank TEXT."
-  [text &named tone role gutter-tone keep dim italic tail]
+  end; OPEN, the header of an unfolded failure, ends on a muted ` ▾'
+  instead of the count.  Nil for a blank TEXT."
+  [text &named tone role gutter-tone keep dim italic tail open]
   (def [said hidden] (format/error-summary text :tail tail))
   (unless (empty? said)
     (def said (if (and keep (string/has-prefix? keep (string/triml text)) (not (string/has-prefix? keep said)))
                 (string keep said) said))
     (def l (lline :text said :tone tone :role role :gutter-tone (or gutter-tone tone) :dim dim :italic italic
                   :gutter-italic italic :fill (and (= tone :diagnostic-block) tone)))
-    (if (pos? hidden) (append-lline-run l (hidden-lines-text hidden) :tone :muted) l)))
+    (cond open (append-lline-run l " ▾" :tone :muted)
+          (pos? hidden) (append-lline-run l (hidden-lines-text hidden) :tone :muted)
+          l)))
+
+(defn- notice-meta [row k] (and (dictionary? (row :metadata)) ((row :metadata) k)))
+(defn row-notice-summary [row] (and (= :system-notice (row :kind)) (not (row :error-p)) (dictionary? (notice-meta row "summary")) (notice-meta row "summary")))
+(defn row-notice-label [row] (and (= :system-notice (row :kind)) (not (row :error-p)) (format/text? (notice-meta row "label"))))
+(defn row-notice-bare? [row] (and (= :system-notice (row :kind)) (truthy? (notice-meta row "bare"))))
 
 (defn tool-row-expand-key "The expand key of a tool row." [row]
   [:tool (or (row :tool-call-id) row)])
@@ -523,13 +531,27 @@
 # Developer expanded, Standard collapsed -- and a click on a header flips
 # that block alone.  The flipped blocks are the model's fold set (scope
 # :folds), keyed by the block's row table, so a flip outlives repaints and
-# resizes and stays relative when the level switches.  A thought is the
-# one block so far.
+# resizes and stays relative when the level switches.  The blocks: a
+# thought; a failed turn's several-line notice (its summary row over its
+# whole text); a failed call's output in Standard (its `⎿ error … · N more
+# lines' row over its whole text).  A call's rows lie in its run's card,
+# where a click on the call works the accordion, so its error's rows are
+# owned by a stand-in, @{:fold-of row}, that names the block a click on
+# them flips.
+
+(defn notice-fold?
+  "Whether ROW is a failed turn's notice of several lines: a fold."
+  [row]
+  (and (= :system-notice (row :kind)) (truthy? (row :error-p)) (not (row-notice-bare? row))
+       (pos? ((format/error-summary (string/trim (string (or (row :text) "")))) 1))))
 
 (defn fold-block
-  "The collapsible block a click on ITEM flips -- a thought's row -- or nil."
+  "The collapsible block a click on ITEM flips -- a thought's row, a
+  several-line failure's notice, the call a stand-in folds for -- or nil."
   [item]
-  (when (and (dictionary? item) (not (item :group)) (= :reasoning (item :kind))) item))
+  (when (and (dictionary? item) (not (item :group)))
+    (cond (item :fold-of) (item :fold-of)
+          (or (= :reasoning (item :kind)) (notice-fold? item)) item)))
 
 (defn fold-flipped? "Whether a click has flipped BLOCK from the level's default." [block]
   (truthy? (get (or (scope :folds) {}) block)))
@@ -822,14 +844,26 @@
 
 (defn call-error-llines
   "A failed call's answer as the Standard viewport says it, under its line:
-  one ⎿ row of its error's summary (`error: boom · 4 more lines'), in ROLE;
-  none for a call that did not fail or said nothing, nor in Developer,
-  whose card shows the output itself."
+  a fold (ROW the block), one ⎿ row of its error's summary (`error: boom ·
+  4 more lines') in ROLE while folded, that row ▾ over every line of its
+  output once a click unfolds it; its rows owned (:owner) by a stand-in
+  for the fold (a one-line error is no fold).  None for a call that did not fail or said nothing, nor in
+  Developer, whose card shows the output itself."
   [row &named role]
   (def failed (and (not (ember-call? row)) (or (row :error-p) (= "error" (row :tool-status)))))
+  (def role (or role :tool))
+  (def text (string (or (row :text) "")))
+  (def folds (pos? ((format/error-summary text :tail true) 1)))
+  (def open (and folds (fold-open? row)))
   (if-let [l (and failed (= (scope :detail) :standard)
-                  (error-summary-lline (row :text) :tone :danger :role (or role :tool) :gutter-tone :danger :dim true :tail true))]
-    [l]
+                  (error-summary-lline text :tone :danger :role role :gutter-tone :danger :dim true :tail true :open open))]
+    (let [owner (when folds @{:fold-of row})]
+      (map |(put $ :owner owner)
+           [l ;(if open
+                 (map |(lline :text $ :tone :danger :dim true :gutter-tone :danger
+                              :role (if (indexed? role) [:tool-cont (role 1)] :tool-cont))
+                      (string/split "\n" (string/trim text)))
+                 [])]))
     []))
 
 (defn cut-lline "A copy of LINE carrying only [START END) of its text and spans." [line &named start end role]
@@ -928,10 +962,6 @@
 (defn thinking? "Whether ROW is a thought still arriving." [row]
   (and (not (row :hydrated)) (not (row :voided)) (nil? (row :thought-ms))))
 
-(defn- notice-meta [row k] (and (dictionary? (row :metadata)) ((row :metadata) k)))
-(defn row-notice-summary [row] (and (= :system-notice (row :kind)) (not (row :error-p)) (dictionary? (notice-meta row "summary")) (notice-meta row "summary")))
-(defn row-notice-label [row] (and (= :system-notice (row :kind)) (not (row :error-p)) (format/text? (notice-meta row "label"))))
-(defn row-notice-bare? [row] (and (= :system-notice (row :kind)) (truthy? (notice-meta row "bare"))))
 
 (def- md-cache (table/weak-keys 64))
 
@@ -1032,10 +1062,13 @@
               (if (row-notice-bare? row)
                 (map |(lline :text $ :tone :system :italic true :role :system-cont :spans (notice-url-spans $))
                      (if (empty? t) @[""] (string/split "\n" t)))
-                (if (and (row :error-p) (= (scope :detail) :standard) (pos? ((format/error-summary t) 1)))
-                  # Standard says a several-line failure in one line;
-                  # Developer (ctrl+o) keeps every line of it.
-                  [(error-summary-lline t :tone :diagnostic-block :role :diagnostic :italic true :keep "turn failed: ")]
+                (if (notice-fold? row)
+                  # A several-line failure is a fold: its one-line summary
+                  # (Standard's default), ▾ over every line of it once
+                  # unfolded (Developer's).
+                  (let [open (fold-open? row)]
+                    [(error-summary-lline t :tone :diagnostic-block :role :diagnostic :italic true :keep "turn failed: " :open open)
+                     ;(if open (map |(copy-lline $ :role :system-cont) (system-notice-llines t true)) [])])
                   (system-notice-llines t (row :error-p)))))))
         :finish-divider (let [t (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))]
                           [(lline :text t :tone :muted :role :status :hang 2 :spans (diamond-spans t))])
@@ -1084,10 +1117,13 @@
     (and (= :text (row :kind)) (= "user" (row :role)))
     (map |(copy-lline $ :fill :user-block-hover :tone (if (= :user-block ($ :tone)) :user-block-hover ($ :tone))) llines)
     (or (fold-block row) (and (= (scope :detail) :standard) (or (= :tool-call (row :kind)) (row-notice-summary row))))
-    (if (empty? llines) llines
-      [(copy-lline (first llines) :tone :disclosure-hover :shadow nil
-                   :spans (map |(merge $ {:tone :disclosure-hover}) ((first llines) :spans)))
-       ;(array/slice llines 1)])
+    # The header lights: the first line with words, past a block's pad.
+    (if-let [i (find-index |(not (blank? ($ :text))) llines)]
+      [;(array/slice llines 0 i)
+       (copy-lline (llines i) :tone :disclosure-hover :shadow nil
+                   :spans (map |(merge $ {:tone :disclosure-hover}) ((llines i) :spans)))
+       ;(array/slice llines (inc i))]
+      llines)
     (map |(copy-lline $ :fill (or ($ :fill) :hover)) llines)))
 
 (defn display-block
@@ -1148,8 +1184,11 @@
           nodes (map |(line-node $ width) (row-hover-llines row llines))
           [lines plains] (element-rows (panel/panel {} ;nodes) width)
           images (seq [n :in nodes :when ((n :line) :image)] [((n :rect) 1) ((n :line) :image)])
+          # A line a stand-in owns (a call's error fold) answers for it.
+          refs (when (some |(($ :line) :owner) nodes)
+                 (mapcat |(array/new-filled (($ :rect) 3) (or (($ :line) :owner) row)) nodes))
           b (display-block :retention (row :retention) :kind (row :kind) :row row :fill fill
-                           :lines lines :plain-lines plains :images images)]
+                           :lines lines :plain-lines plains :images images :refs refs)]
       (put block-cache row [key b])
       (note-row-fades row b))))
 
@@ -1239,7 +1278,7 @@
                                        (and (= :reasoning ($ :kind)) (not (blank? ($ :text))))) (group :members))
                      (group :live) (newest-round (group :members))
                      (filter |(= :tool-call ($ :kind)) (group :members))))
-  (defn nodes [llines owner] (map |(put (line-node $ width) :owner owner) llines))
+  (defn nodes [llines owner] (map |(put (line-node $ width) :owner (or ($ :owner) owner)) llines))
   (def members
     (mapcat (fn [row]
               (def body (if (= :tool-call (row :kind))
