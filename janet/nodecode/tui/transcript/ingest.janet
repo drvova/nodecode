@@ -339,21 +339,24 @@
   state)
 
 (defn ingest-tool-call-fact
-  "Record a durable tool call, hydrating the oldest streamed row of its name."
-  [state call-id name arguments &named turn-id]
+  "Record a durable tool call, hydrating the oldest streamed row of its name;
+  AT-MS, the fact's clock, is when the call started."
+  [state call-id name arguments &named turn-id at-ms]
   (def row (or (open-tail-row state :tool-call turn-id :name (or name "") :oldest true)
                (tail-row state {:kind :tool-call :role "assistant" :turn-id turn-id :tool-name (or name "")})))
   (put row :tool-call-id call-id)
   (put row :tool-args (or arguments ""))
   (put row :tool-status "running")
+  (when (and at-ms (nil? (row :started-ms))) (put row :started-ms at-ms))
   (put row :retention :persisted-history)
   (put row :hydrated true)
   state)
 
 (defn ingest-tool-result-fact
   "Record a tool result on the row its call opened (by call id, else by an
-  id-less row of its name), replacing any streamed output."
-  [state call-id name result &named turn-id error-p metadata]
+  id-less row of its name), replacing any streamed output; AT-MS, the
+  fact's clock, is when the call ended."
+  [state call-id name result &named turn-id error-p metadata at-ms]
   (defn newest [pred] (find-last |(and (= :tool-call ($ :kind)) (row-turn-matches? $ turn-id) (pred $)) (state :tail-rows)))
   (def row (or (and call-id (newest |(= call-id ($ :tool-call-id))))
                (newest |(and (nil? ($ :tool-call-id)) (= (or name "") ($ :tool-name))))
@@ -382,6 +385,8 @@
   # yield; else the handoff's diff still says what the call changed.
   (def kept (and exited (not (get metadata "workspace_diff")) (get (row :metadata) "workspace_diff")))
   (put row :metadata (and (dictionary? metadata) (if kept (merge metadata {"workspace_diff" kept}) metadata)))
+  # A backgrounded call ends when its eval exits, not when it detached.
+  (when (and at-ms (not= "background" (row :tool-status))) (put row :ended-ms at-ms))
   (put row :retention :persisted-history)
   (put row :hydrated true)
   state)
@@ -659,12 +664,14 @@
       (def p (event "payload"))
       (ingest-tool-call-fact state (p "call-id") (p "tool-name")
                              (let [a (p "arguments")] (if (bytes? a) a (json/encode (or a {}))))
-                             :turn-id (meta event "turn_id")))
+                             :turn-id (meta event "turn_id")
+                             :at-ms (format/iso-8601-ms (meta event "occurred_at"))))
     "turn.tool_result"
     (fn [state event]
       (def p (event "payload"))
       (ingest-tool-result-fact state (p "call-id") (p "tool-name") (p "result")
-                               :turn-id (meta event "turn_id") :error-p (p "failed") :metadata (p "metadata")))
+                               :turn-id (meta event "turn_id") :error-p (p "failed") :metadata (p "metadata")
+                               :at-ms (format/iso-8601-ms (meta event "occurred_at"))))
     # The session's todo list, whole each time (eval-verbs' todos): the
     # tray over the composer reads it.
     "session.todos"

@@ -696,11 +696,17 @@
   (def t (string/trimr (string (or text ""))))
   (if (empty? t) 0 (inc (length (string/find-all "\n" t)))))
 
+(defn call-duration
+  "How long call ROW took, `1.2s', by its facts' clocks; nil while it runs."
+  [row]
+  (def [from to] [(row :started-ms) (row :ended-ms)])
+  (when (and from to (<= from to) (not (ember-call? row))) (format/format-turn-elapsed (- to from))))
+
 (defn call-line-parts
-  "A listed call's parts: [mark mark-tone name words counts] -- ✓ done, ✗
-  failed or stopped, • while it runs; the tool's name; what it did (its
-  words, else its command's first line); `↑ 3 ↓ 2 lines', the lines it was
-  handed and the lines it answered."
+  "A listed call's parts: [mark mark-tone name words counts took] -- ✓
+  done, ✗ failed or stopped, • while it runs; the tool's name; what it did
+  (its words, else its command's first line); `↑ 3 ↓ 2 lines', the lines it
+  was handed and the lines it answered; its time."
   [row]
   (def status (row :tool-status))
   (def [mark tone] (cond (ember-call? row) ["•" :tool]
@@ -716,16 +722,16 @@
   (def counts (cond (and (pos? up) (pos? down)) (string "↑ " up " ↓ " down " lines")
                     (pos? up) (string "↑ " up " line" (if (= 1 up) "" "s"))
                     (pos? down) (string "↓ " down " line" (if (= 1 down) "" "s"))))
-  [mark tone name (and words (not= words name) words) counts])
+  [mark tone name (and words (not= words name) words) counts (call-duration row)])
 
 (defn run-tail-lline
   "A call ROW as one line under its run, the way prime lists a call:
-  `✓ eval · Listed src · ↑ 1 ↓ 4 lines', amber while it runs; the words
-  cut inside so the counts and the status stay whole on one row, laid in
-  ROLE's gutter."
+  `✓ eval · Listed src · ↑ 1 ↓ 4 lines · 1.2s', amber while it runs; the
+  words cut inside so the rest stays whole on one row, laid in ROLE's
+  gutter."
   [row width &named role]
   (def status (tool-status-text (row :tool-status)))
-  (def [mark mark-tone name words counts] (call-line-parts row))
+  (def [mark mark-tone name words counts took] (call-line-parts row))
   (def lead (string mark " " name))
   (def tail (if counts (string " · " counts) ""))
   (defn build [w]
@@ -733,7 +739,8 @@
     (def l (lline :text text :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row) :role (or role :prose)
                   :spans @[(mspan 0 (length mark) :tone mark-tone :bold true)
                            (mspan (inc (length mark)) (length lead) :tone (if (ember-call? row) :tool :foreground))]))
-    (append-status-text l (row :tool-status) status))
+    (append-status-text l (row :tool-status) status)
+    (if took (append-lline-run l (string " · " took) :tone :muted) l))
   (def words (and words (format/one-line words)))
   (def line (build words))
   (def room ((lline-widths line width) 0))
@@ -797,11 +804,13 @@
 
 (defn tool-header-llines
   "The Developer card's header: the call as it went, its note in the title
-  when it has one, the snippet under it while open."
+  when it has one, the snippet under it while open; its time last."
   [row]
+  (def took (if-let [t (call-duration row)] (string " · " t) ""))
   (if (tool-note row)
-    [(tool-summary-lline row) ;(if (detail-open? (tool-row-expand-key row)) (tool-command-llines row) [])]
-    (tool-command-llines row)))
+    [(append-lline-run (tool-summary-lline row) took :tone :muted)
+     ;(if (detail-open? (tool-row-expand-key row)) (tool-command-llines row) [])]
+    (tool-command-llines row :status-text (string (tool-status-text (row :tool-status)) took))))
 
 # ------------------------------------------------------------------ row chrome
 
@@ -906,11 +915,15 @@
                                :spans @[(mspan 0 5 :tone :thought :bold true)
                                         (mspan 5 (length prefix) :tone :muted :italic true)
                                         ;(map |(md/shifted-span $ (length prefix)) (body :spans))])])
+                # ~: the turn's reasoning count spans all its thoughts; with
+                # none reported, four bytes a token.
                 [(lline :text (if thinking "Thinking…"
-                                (string "Thought" (if (row :thought-ms) (string " for " (format/format-turn-elapsed (row :thought-ms))) "")
-                                        (if (and (row :reasoning-tokens) (pos? (row :reasoning-tokens)))
-                                          (string " · " (format/format-token-count (row :reasoning-tokens)) " tokens") "")))
-                        :tone :muted :italic true :spans @[(mspan 0 (if thinking 9 7) :tone :thought :bold true)])
+                                (let [n (or (row :reasoning-tokens) 0)
+                                      n (if (pos? n) n (math/ceil (/ (length (string/trim text)) 4)))]
+                                  (string "Thought" (if (row :thought-ms) (string " for " (format/format-turn-elapsed (row :thought-ms))) "")
+                                          (if (pos? n) (string " · ~" (format/format-token-count n) " tokens") ""))))
+                        :tone :muted :italic true :role :disclosure :gutter-tone :muted
+                        :spans @[(mspan 0 (if thinking 8 7) :tone :thought :bold true)])
                  ;(if thinking (llines-window (filter |(not (blank? ($ :text))) prose) width thinking-tail-rows :from-end true) [])]))
         :tool-call
         (cond (and (= (scope :detail) :standard) (not (detail-open? (tool-row-expand-key row))))
@@ -1001,7 +1014,7 @@
   [row]
   [(row :kind) (row :role) (row :text) (row :text-rev) (row :tool-name) (row :tool-args) (row :tool-status)
    (row :metadata) (row :hydrated) (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms)
-   (row :reasoning-tokens)])
+   (row :reasoning-tokens) (row :started-ms) (row :ended-ms)])
 
 (def- block-cache (table/weak-keys 256))
 
