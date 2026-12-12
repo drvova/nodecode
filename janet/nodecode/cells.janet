@@ -487,6 +487,8 @@
 
 (defn- unapply! [rec]
   (each u (reverse (or (rec :undo) [])) (try (u) ([e] (eprint "cell " (rec :name) " stop: " e))))
+  # The status rows its start set go with it, whatever its stop cleared.
+  (organism/end-cell-rows (rec :name))
   (put rec :undo nil))
 
 # ------------------------------------------------------------- loading

@@ -14,6 +14,7 @@
     :started (util/now-ms)
     :live @[]          # (fn [frame]) for non-durable frames
     :notices @{}       # key -> {:text :level}
+    :rows @[]          # [key text options] status rows, first-posting order
     :boot @{}          # what the boot loaded and skipped
     :help-topics @[]}) # [topic summary text] the running cells put on the manual
 
@@ -49,13 +50,69 @@
 
 (defn notices-payload
   "The standing board whole, quiet entries included, as organism.notices
-  carries it (upstream's standing-notices-payload): its rows are the status
-  rows a shell draws, none here."
+  carries it (upstream's standing-notices-payload), and the status rows
+  every shell draws (status-row): key, text, and its session, draft, run
+  and verb when it has them."
   []
   @{"type" "organism.notices"
     "notices" (seq [[k n] :in (sort (pairs (state :notices)))]
                 (notice-payload (n :text) (n :level) k))
-    "rows" @[]})
+    "rows" (seq [[k text o] :in (state :rows)]
+             (def r @{"key" k "text" text})
+             (each [kw f] [[:session-id "session_id"] [:draft "draft"] [:run "run"] [:verb "verb"]]
+               (when (o kw) (put r f (o kw))))
+             r)})
+
+(defn- one-line-row-text [text]
+  (string/join (map |(if (index-of $ [10 13 9]) " " (string/from-bytes $)) text)))
+
+(defn note-status-row
+  "Make TEXT, with OPTIONS, the status row under KEY, or clear KEY when TEXT
+  is nil or empty; CELL, the cell whose start set it, owns it, and a clear
+  made under another cell leaves it. Publishes the board when it moved."
+  [key text &opt options cell]
+  (def rows (state :rows))
+  (def before (string/format "%j" rows))
+  (def i (find-index |(= key ($ 0)) rows))
+  (if (and text (not (empty? text)))
+    (let [row [key (one-line-row-text text) (merge (or options {}) (if cell {:cell cell} {}))]]
+      (if i (put rows i row) (array/push rows row)))
+    (when (and i (let [owner (get-in rows [i 2 :cell])] (or (nil? cell) (nil? owner) (= owner cell))))
+      (array/remove rows i)))
+  (unless (= before (string/format "%j" rows))
+    (publish (notices-payload))))
+
+(defn status-row
+  "Keep TEXT as one line in every attached shell's frame, under KEY, until a
+  later call under KEY replaces it or a nil (or empty) TEXT clears it
+  (upstream's nle:status-row). SESSION-ID keeps it to the shells showing
+  that session; DRAFT, a text, or RUN, a slash line, is what the row does
+  when the person takes it, VERB the one word its hint names that by. A row
+  set from a cell's start is that cell's, and goes when the cell stops. It
+  is no notice: the model, /cells and the toasts never carry it. => TEXT."
+  [text &named key session-id draft run verb]
+  (unless (string? key) (error "a status row needs a :key, a string"))
+  (unless (or (nil? text) (string? text)) (error "a status row's text is a string, or nil to clear it"))
+  (when (and draft run) (error "a status row does one thing on its key: :draft or :run, not both"))
+  (when (and run (not (string/has-prefix? "/" (string/triml run))))
+    (error (string "a status row's :run is a slash line, as \"/weather Oslo\": " (describe run))))
+  (when (and verb (not (or draft run))) (error "a status row's :verb names its :draft or :run, and it has neither"))
+  (def cell (when-let [r (dyn :nc/cell)] (r :name)))
+  (note-status-row key text
+                   (table/to-struct (merge (if session-id {:session-id session-id} {}) (if draft {:draft draft} {})
+                                           (if run {:run run} {}) (if verb {:verb (one-line-row-text verb)} {})))
+                   cell)
+  text)
+
+(defn end-cell-rows
+  "Take the status rows cell NAME's start set out of every shell."
+  [name]
+  (def rows (state :rows))
+  (def n (length rows))
+  (var i 0)
+  (while (< i (length rows))
+    (if (= name (get-in rows [i 2 :cell])) (array/remove rows i) (++ i)))
+  (unless (= n (length rows)) (publish (notices-payload))))
 
 (defn note-standing
   "Make TEXT the board's entry under KEY (nil takes it off) at LEVEL
