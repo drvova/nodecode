@@ -550,6 +550,28 @@
   (check (deep= [1 1] (table/paint d 0 0 10 2 [{:title "N" :width 3}] rows :offset 1)) "from the offset, as many as fit")
   (check (= "日… " (string/slice ((plain-rows d) 1) 0 (length "日… "))) "a cell cut with its mark"))
 
+(deftest "a table row as segments, and a table as a layout element"
+  (check (deep= [3 0] (table/place 2 5 :right)) "right: the room before")
+  (check (deep= [1 2] (table/place 2 5 :center)) "centred: the odd column after")
+  (check (deep= [0 0] (table/place 7 5 :left)) "a cell wider than its column has no room")
+  (def cols [{:align :left} {:align :right} {:align :center}])
+  (def sep {:text " | " :tone :rule})
+  (def row (table/row-segs [[{:text "a"}] [{:text "22" :bold true}] [{:text "x"}]] [3 4 5] cols :sep sep))
+  (check (= "a   |   22 |   x  " (text/segs-text row)) "placed in their columns, the separator between")
+  (check (find |(and ($ :bold) (= "22" ($ :text))) row) "a cell's segments keep their keys")
+  (check (= "a   |   22 |   x" (text/segs-text (table/row-segs [[{:text "a"}] [{:text "22"}] [{:text "x"}]] [3 4 5] cols :sep sep :open true)))
+         "open: the last cell's trailing blanks left to the pad")
+  (def el (table/node {:columns [{:title "Name"} {:title "N" :align :right}] :header {:bold true}
+                       :rows [["alpha" "1"] [[{:text "日本" :fg [1 2 3]}] "22"]] :id :t}))
+  (check (deep= [9 3] (layout/measure el)) "as wide as its fitted columns and gap, a row each and the header")
+  (check (deep= @["Name    N" "alpha   1" "日本   22"] (layout/strings el 12 3 :pen layout/plain-pen))
+         "the plain pen: the last cell open, nothing after it")
+  (def painted (layout/strings el 12 3 :pen (layout/pen :profile :none)))
+  (check (deep= @["Name    N   " "alpha   1   " "日本   22   "] painted) "a pen's pad closes each row")
+  (check (deep= @["N…  " "a…  " "…   "] (layout/strings el 4 3 :pen (layout/pen :profile :none))) "cells cut with an … to their columns when narrow")
+  (def c (layout/render el 12 3))
+  (check (deep= @["Name    N   " "alpha   1   " "日本   22   "] (plain-rows c)) "and onto a canvas"))
+
 # ------------------------------------------------------------ the gallery
 
 (deftest "the gallery dumps one frame"

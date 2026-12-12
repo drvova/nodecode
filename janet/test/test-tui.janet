@@ -28,6 +28,7 @@
 (import /nodecode/tui/transcript/markdown :as md)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/ui/panel)
 (import /nodecode/shell)
 (import /test/mock)
 (import /nodecode/image/fit)
@@ -212,6 +213,16 @@
   (check (find |(string/find "context retained from here" $) plains) "the seam divider")
   (check (find |(string/find "evicted 1 turn" $) plains) "the counts line")
   (check (= (length lines) (length plains))))
+
+(deftest "layout: a transcript line is an element, painted and plain from one tree"
+  (def l (lay/lline :text "hello there" :role :prose :fill :user-block :aside (lay/seg :text "9:41 AM" :tone :muted)))
+  (def [painted plains] (lay/lline-rows l 60))
+  (check (deep= [painted plains] (lay/element-rows (panel/panel {} (lay/line-node l 60)) 60))
+         "a panel of its element gives the line's rows and their plain twin")
+  (check (and (string/has-suffix? "9:41 AM" (first plains)) (= 59 (length (first plains)))) "the aside stands flush right, the right padding past it")
+  (check (= "9:41 AM" (lay/plain-row-asides (first plains))) "and the copy lane knows it")
+  (def rule (lay/lline :text "" :rule true :tone :markdown-line))
+  (check (= 1 (length (first (lay/lline-rows rule 30)))) "a rule is one row"))
 
 (deftest "frame: exactly the window's rows, each the window's width"
   (def model (m/make-model :session-id "s-1"))

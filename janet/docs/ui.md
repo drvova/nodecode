@@ -131,7 +131,9 @@ first, and a leaf's paint is clipped to its rectangle.
 ```
 
 `ui/toast`, `ui/progress` and `ui/table` follow the same shape: state in
-plain tables, a `paint` onto a canvas.
+plain tables, a `paint` onto a canvas; `table/node` is the table as an
+element (header and rows as row strings through a pen, the last cell open
+so the pen's pad closes each row).
 
 ## Components: how screens are built
 
@@ -156,6 +158,7 @@ The shared blocks:
 | `panel/panel` | a surface: its rows over a ground, padded, an optional heading row, an optional border |
 | `panel/rail`, `panel/scroll` | a scroll rail; a viewport of rows with its rail |
 | `panel/overlay`, `layout/stack` | layers: a sheet or a card over what is under it |
+| `table/node`, `table/row-segs` | columns of cells: a table as an element, or one row placed in its columns as segments |
 
 Layout props that make this work without arithmetic:
 
@@ -239,6 +242,24 @@ the fact block centred as one span; the live turn bar is a bar whose stop
 key follows the words while it fits.  Positions the pointer needs (the
 composer's origin, the footer's row and links, a panel's top) are read off
 the arranged elements.
+
+The transcript is built from the same blocks.  A transcript line (an
+lline: its text, spans, gutter role, hang, ground, aside) is an element,
+`line-node`: a leaf as tall as its wrapped rows, each row a bar -- the
+gutter (a role's lead and mark, or the hang and its marks under them) and
+the words in the left lane, a message's clock in the right lane, flush
+with the right padding past it.  The line stands on a ground of its own
+(its fill and shadow), which the TUI's pen turns into the pen it paints
+with; a heading's band, a code slab's ground and the table header's band
+are laid under the bar's segments (they fade into the canvas, and an
+inline chip keeps its own ground), not a panel's ground, which would
+force one colour under every segment.  A row's display block is a panel
+of its lines, a run's card a panel whose heading is its title line; their
+rows come out of `layout/strings` through the transcript's pen, their
+plain twin through `layout/plain-pen`, and where a picture's band or a
+listed call's rows stand is read off the arranged lines.  A Markdown
+table's rows are placed by `table/row-segs` in `table/widths` columns.
+A message clock's tooltip is a panel of bars.
 
 The TUI keeps its own names for what moved here (`theme/text-display-width`
 is `text/display-width`, `sheet/canvas-put` is `canvas/write`,

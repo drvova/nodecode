@@ -21,6 +21,9 @@
 (import ./transcript/layout :as lay)
 (import ./transcript/ingest :as ig)
 (import ../term/screen)
+(import ../ui/layout)
+(import ../ui/bar)
+(import ../ui/panel)
 
 (defn format-message-elapsed
   "ELAPSED-MS as whole seconds, `<1s' under one, `1d 2h 3m 4s' with each
@@ -93,13 +96,10 @@
   "TEXTS painted as a WIDTH-column tooltip on the toast ground: each wrapped
   inside two-column margins, between a blank row above and one below."
   [texts width]
-  (def bg ((theme/style-for-tone :toast) :bg))
-  [(lay/blank-frame-row width bg)
-   ;(mapcat (fn [text]
-              (map |(lay/render-row [] [(lay/seg :text (string "  " $ "  ") :tone :foreground)] bg width)
-                   (theme/wrapped-lines text (max 1 (- width 4)))))
-            texts)
-   (lay/blank-frame-row width bg)])
+  (def lines (mapcat |(theme/wrapped-lines $ (max 1 (- width 4))) texts))
+  (layout/strings (panel/panel {:pad [1 0]}
+                    ;(map |(bar/node {:left [(lay/seg :text (string "  " $ "  ") :tone :foreground)]}) lines))
+                  width (+ 2 (length lines)) :pen (lay/pen ((theme/style-for-tone :toast) :bg))))
 
 (defn session-detail-text
   "The header's usage lane as Developer reads it, the tooltip's Session line."

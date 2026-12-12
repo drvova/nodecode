@@ -8,7 +8,8 @@
 # fact read as it comes, string keys), image-preview-payload,
 # image-preview-rows, image-card-detail, image-band-llines and
 # answer-llines, and of row-body-llines' band note (the offsets the
-# placement reads).  A band is reserved only while the terminal said how
+# placement reads, which transcript/layout reads off the band's arranged
+# lines).  A band is reserved only while the terminal said how
 # it takes a picture (the render scope's :image-protocol); the caption
 # stands either way.  An answer's pictures stand under the line that names
 # each, one no line names under the last; a prompt's pasted pictures under
@@ -111,14 +112,3 @@
       (eachp [n image] images
         (unless (shown n) (array/concat out (image-band-llines image width protocol :user-block))))
       out)))
-
-(defn band-offsets
-  "[[OFFSET IMAGE] ...]: the painted row each picture band of LLINES opens
-  on, counted from the first, ROWS-OF (fn [lline]) counting an lline's rows."
-  [llines rows-of]
-  (var at 0)
-  (def out @[])
-  (each line llines
-    (when (line :image) (array/push out [at (line :image)]))
-    (+= at (rows-of line)))
-  out)

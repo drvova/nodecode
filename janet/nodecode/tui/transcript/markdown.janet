@@ -12,6 +12,7 @@
 (import ../theme)
 (import ../syntax)
 (import ../../util)
+(import ../../ui/table)
 
 (defn mspan
   "A styled span over [START END) of a logical line."
@@ -420,9 +421,11 @@
 
 (def min-table-key-value-width 8)
 
-(defn table-column-widths [all-rows &opt columns]
-  (def n (or columns (max 0 ;(map length all-rows))))
-  (seq [c :range [0 n]] (max 0 ;(map |(theme/text-display-width (get $ c "")) all-rows))))
+(defn table-column-widths
+  "Each column's width over ALL-ROWS, the widest of its cells (ui/table's
+  fitted columns): COLUMNS of them, as many as the longest row by default."
+  [all-rows &opt columns]
+  (table/widths (seq [_ :range [0 (or columns (max 0 ;(map length all-rows)))]] {}) all-rows math/inf :gap 0))
 
 (defn pack-lines
   "ITEMS joined into lines of at most WIDTH columns, greedily."
@@ -489,19 +492,17 @@
       out)
     (let [widths (table-column-widths grid (length header))
           alignments (table-alignments separator-line)]
+      (def columns (map |{:align $} alignments))
       (defn grid-lline [cells & style]
+        # The row as ui/table lays it, its segments back into the line's
+        # text and spans.
         (def out @"")
         (def spans @[])
-        (eachp [column width] widths
-          (def [text cell-spans] (get cells column ["" @[]]))
-          (def pad (- width (theme/text-display-width text)))
-          (def before (case (get alignments column) :right pad :center (math/floor (/ pad 2)) 0))
-          (unless (zero? column)
-            (array/push spans (mspan (length out) (+ (length out) (length " │ ")) :tone :markdown-line))
-            (buffer/push out " │ "))
-          (buffer/push out (string/repeat " " before))
-          (each s cell-spans (array/push spans (shifted-span s (length out))))
-          (buffer/push out text (string/repeat " " (- pad before))))
+        (each s (table/row-segs (map (fn [[t sp]] [@{:text t :spans sp}]) cells) widths columns
+                                :sep @{:text " │ " :tone :markdown-line})
+          (when (s :tone) (array/push spans (mspan (length out) (+ (length out) (length (s :text))) :tone (s :tone))))
+          (each sp (or (s :spans) []) (array/push spans (shifted-span sp (length out))))
+          (buffer/push out (s :text)))
         (lline :text (string out) :spans spans :grid true ;style))
       (def head (grid-lline header :tone :heading :bold true))
       (put head :ground [:heading-band 3 (+ 3 (theme/text-display-width (head :text))) nil])

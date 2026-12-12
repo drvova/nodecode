@@ -9,6 +9,14 @@
 # groups.lisp (the Standard viewport's per-turn work trail, the projection
 # and the transcript rhythm) and the timestamp stamping of timestamps.lisp.
 #
+# Built from the UI library's components (docs/ui.md): a transcript line
+# is an element (`line-node`) whose rows are bars -- the gutter and words
+# in the left lane, a message's clock in the right -- on the ground of its
+# fill; a row's block is a panel of its lines, a run's card a panel headed
+# by its title; their rows and plain twins come out of layout/strings, and
+# where a picture's band or a call's rows stand is read off the arranged
+# lines.
+#
 # Render-scope state lives in the `scope` table, set by the model before a
 # projection (upstream binds specials): :detail (:standard / :developer),
 # :expanded (the expand key of the one clicked-open card or run), :hover-row
@@ -28,6 +36,9 @@
 (import ./pictures)
 (import ./fades)
 (import ../../json)
+(import ../../ui/layout)
+(import ../../ui/bar)
+(import ../../ui/panel)
 
 (def scope
   "Render-scope state: :detail, :expanded, :hover-row, :hover-target,
@@ -103,33 +114,36 @@
   painted at the cut when it fits (ui/text)."
   text/clip-segs)
 
-(defn render-row
-  "One painted row, never wider than WIDTH; a fill paints to WIDTH."
-  [prefix-segs body-segs fill-bg width &named shadow]
-  (def segs (clip-segs [;prefix-segs ;body-segs] width :mark "…"))
-  (def content (string/join (map |(seg-render $ fill-bg :shadow shadow) segs) ""))
-  (if fill-bg (pad-frame-row content (segs-display-width segs) width fill-bg) content))
-
 (def- pens @{})
 
 (defn pen
   "The ui/layout pen the TUI's rows paint with over BG: segs by
-  `seg-render` (FORCE lays BG under every tone), blanks and pads as canvas
-  cells.  LINES paints as `render-row` does a transcript line: no pad
-  without a BG, a row nothing paints empty (\"\").  A panel's ground gets
-  the pen forced onto it."
-  [bg &named force lines]
-  (def k [bg force lines (theme/effective-color-profile)])
+  `seg-render` (FORCE lays BG under every tone, SHADOW lays the shadow over
+  each), blanks and pads as canvas cells.  LINES paints as a transcript
+  line does: no pad without a BG, a row nothing paints empty (\"\").  A
+  panel's ground gets the pen forced onto it; a line's ground, {:bg
+  :shadow}, the pen of its fill and shadow."
+  [bg &named force lines shadow]
+  (def k [bg force lines shadow (theme/effective-color-profile)])
   (or (pens k)
       (let [blanks @{}
             blank (fn [n] (or (blanks n) (let [b (blank-frame-row n bg)] (put blanks n b) b)))
-            p @{:seg (if force (fn [s] (seg-render s bg :force-bg true)) (fn [s] (seg-render s bg)))
+            p @{:seg (fn [s] (seg-render s bg :force-bg force :shadow shadow))
                 :blank blank
                 :pad (if (and lines (nil? bg)) (fn [_] "") blank)
                 :empty (if lines (fn [_] "") blank)
-                :on (fn [ground] (pen ground :force true :lines lines))}]
+                :on (fn [ground]
+                      (if (dictionary? ground)
+                        (pen (ground :bg) :lines lines :shadow (ground :shadow))
+                        (pen ground :force true :lines lines)))}]
         (put pens k p)
         p)))
+
+(defn render-row
+  "One painted row, a bar of PREFIX-SEGS and BODY-SEGS cut with an … to
+  WIDTH; a fill paints to WIDTH."
+  [prefix-segs body-segs fill-bg width &named shadow]
+  (bar/render (bar/fit [;prefix-segs ;body-segs] nil width) width (pen fill-bg :lines true :shadow shadow)))
 
 (defn fragment-segs
   "Paint segments for the fragment [S E) of LINE: spans styled, hidden marker
@@ -289,77 +303,114 @@
     (array/push out (merge s {:text (string/slice text start) :ground (or (s :ground) (ground-of k))})))
   out)
 
-(defn lline-rows
-  "Wrap LINE at WIDTH: [painted plain], the painted rows and the style-free
-  text of each (the hit-test and copy lane), from one walk."
+(defn line-fill-bg
+  "The rgb LINE's rows stand on: its :fill's, else the canvas's; nil under
+  :none."
+  [line]
+  (unless (= (theme/effective-color-profile) :none)
+    (or (and (line :fill) ((theme/style-for-tone (line :fill)) :bg)) (canvas-fill-bg))))
+
+(defn- line-bars
+  "LINE wrapped at WIDTH as bars (ui/bar), one per row: the gutter (lead and
+  mark, or the hang under them) and the words in the left lane, the aside
+  in the right lane, flush, the right padding past it.  Each row is
+  [bar plain-bar facts]: BAR with the line's ground laid under its
+  segments, PLAIN-BAR the words alone, FACTS [ember glints links
+  continues aside] the side tables want."
   [line width]
   (def [lead mark first-indent cont-indent] (theme/body-gutter (line :role)))
-  (def fill-bg (if (= (theme/effective-color-profile) :none) nil
-                  (or (and (line :fill) ((theme/style-for-tone (line :fill)) :bg)) (canvas-fill-bg))))
   (def ground (and (line :ground) (not (line :shadow)) (not (line :dim)) (grounds-shown?) (line :ground)))
   (def gutter [(seg :text lead) (seg :text mark :tone (or (line :gutter-tone) (line :tone)) :italic (line :gutter-italic))])
   (def marks (let [m (line :hang-mark)] (cond (nil? m) [] (indexed? m) m [m])))
   (def cont [(seg :text (spaces cont-indent)) ;marks (seg :text (spaces (- (or (line :hang) 0) (segs-display-width marks))))])
   (if (line :rule)
-    (let [rule (string/repeat "─" ((lline-widths line width) 0))]
-      [@[(render-row [(seg :text lead)] [(seg :text rule :tone (line :tone) :dim (line :dim))] fill-bg width :shadow (line :shadow))]
-       @[(string lead rule)]])
+    (let [b (bar/fit [(seg :text lead) (seg :text (string/repeat "─" ((lline-widths line width) 0)) :tone (line :tone) :dim (line :dim))] nil width)]
+      [[b b [nil [] [] nil nil]]])
     (let [aside (lline-aside-shown line width)
-          painted @[] plains @[]]
-      (def frags (lline-fragments line width))
-      (eachp [row [s e]] frags
+          frags (lline-fragments line width)]
+      (seq [[row [s e]] :pairs frags]
         (def firstp (zero? row))
         (def prefix (if firstp gutter cont))
         (def words (fragment-segs line s e))
-        (def segs (if (and firstp aside)
-                    [;words (seg :text (spaces (max 2 (- width first-indent theme/transcript-right-padding
-                                                         (segs-display-width words) (theme/text-display-width (aside :text))))))
-                     aside]
-                    words))
-        (def paint (if (and ground (or firstp (not (int? (ground 2)))))
-                     (ground-segs [;prefix ;segs] ground (+ (segs-display-width prefix) (segs-display-width words)) width)
-                     [;prefix ;segs]))
-        (def painted-row (render-row [] paint fill-bg width :shadow (line :shadow)))
-        (array/push painted painted-row)
-        (when (line :ember) (put ember-line painted-row (line :ember)))
-        (var gx (segs-display-width prefix))
-        (def glints @[])
-        (each sg segs
-          (def sw (theme/text-display-width (sg :text)))
-          (when (sg :glint) (array/push glints [gx (+ gx sw) (sg :glint)]))
-          (+= gx sw))
-        (unless (empty? glints) (put row-glints painted-row glints))
-        (def ptext (if firstp (string lead mark) (segs-text cont)))
-        (def plain (string ptext (segs-text segs)))
-        (def links (seg-links segs (length ptext)))
-        (unless (empty? links) (put plain-row-links plain links))
-        (unless firstp
-          (put plain-row-continues plain (string/slice (line :text) ((frags (dec row)) 1) s)))
-        (when (and firstp aside) (put plain-row-asides plain (aside :text)))
-        (array/push plains plain))
-      [painted plains])))
+        (def b (bar/fit [;prefix ;words] (when (and firstp aside) [[aside]]) width
+                        :trail theme/transcript-right-padding :min-gap 2))
+        (def text-end (+ (segs-display-width prefix) (segs-display-width words)))
+        (def grounded (if (and ground (or firstp (not (int? (ground 2)))))
+                        (let [g (ground-segs (b :segs) ground text-end width)]
+                          (merge b {:segs g :used (segs-display-width g)}))
+                        b))
+        # The plain twin is never cut: a copy carries the whole line.
+        [grounded (if (> text-end width) (merge b {:segs [;prefix ;words]}) b)
+         [(line :ember) (if (some |($ :glint) words) (bar/spans b :glint) []) (seg-links (b :segs) 0)
+          (unless firstp (string/slice (line :text) ((frags (dec row)) 1) s))
+          (and (b :right) (aside :text))]]))))
 
 (def- render-cache (table/weak-keys 256))
 
-(defn lline-render
-  "[rows plain-rows] for LINE at WIDTH, memoized on the lline's identity,
-  the width, the palette, the profile and the hovered link it carries."
+(defn- line-laid
+  "LINE's layout at WIDTH, memoized on the lline's identity, the width, the
+  palette, the profile and the hovered link it carries: :count its rows,
+  :rows them by pen, :bars its bars (`line-bars`) until its painted rows
+  and their plain twin are both made."
   [line width]
   (def hovered (and (scope :hover-target) (find |(= ($ :link) (scope :hover-target)) (line :spans)) (scope :hover-target)))
   (def key [width theme/palette (theme/effective-color-profile) hovered])
   (def hit (render-cache line))
-  (if (and hit (deep= (hit 0) key))
-    (hit 1)
-    (let [v (lline-rows line width)]
-      (put render-cache line [key v])
+  (if (and hit (= (hit :key) key))
+    hit
+    (let [bars (line-bars line width)
+          v @{:key key :bars bars :count (length bars) :rows @{}}]
+      (put render-cache line v)
       v)))
 
+(defn line-rows
+  "LINE's rows at WIDTH through PEN (layout/plain-pen for the plain twin,
+  the hit-test and copy lane): its bars rendered, the side tables noted for
+  the rows they key; memoized (`line-laid`)."
+  [line width pen]
+  (def hit (line-laid line width))
+  (def by-pen (hit :rows))
+  (or (by-pen pen)
+      (let [plain (= pen layout/plain-pen)
+            bars (or (hit :bars) (put hit :bars (line-bars line width)) (hit :bars))
+            rows (seq [[b pb [ember glints links continues aside]] :in bars]
+                   (def r (bar/render (if plain pb b) width pen))
+                   (if plain
+                     (do (unless (empty? links) (put plain-row-links r links))
+                       (when continues (put plain-row-continues r continues))
+                       (when aside (put plain-row-asides r aside)))
+                     (do (when ember (put ember-line r ember))
+                       (unless (empty? glints) (put row-glints r glints))))
+                   r)]
+        (put by-pen pen rows)
+        (when (by-pen layout/plain-pen) (when (= 2 (length by-pen)) (put hit :bars nil)))
+        rows)))
+
+(defn line-node
+  "LINE (an lline) as a ui/layout element WIDTH wide: a leaf as tall as its
+  wrapped rows, on the ground of its fill and shadow, painting its bars
+  through the pen it is given; :line names the lline."
+  [line width]
+  (layout/leaf @{:width :grow :height ((line-laid line width) :count) :line line
+                 :ground {:bg (line-fill-bg line) :shadow (line :shadow)}
+                 :rows (fn [_ [_ _ w _] pen] (line-rows line w pen))}))
+
+(defn lline-rows
+  "[painted plain] for LINE at WIDTH, the painted rows and the style-free
+  text of each (the hit-test and copy lane)."
+  [line width]
+  (def b (pen (line-fill-bg line) :lines true :shadow (line :shadow)))
+  [(line-rows line width b) (line-rows line width layout/plain-pen)])
+
+(defn element-rows
+  "[painted plains]: EL, a column of line elements, laid WIDTH wide as row
+  strings through the transcript's pen and through layout/plain-pen."
+  [el width]
+  (def h ((layout/measure el) 1))
+  [(layout/strings el width h :pen (pen nil :lines true)) (layout/strings el width h :pen layout/plain-pen)])
+
 (defn llines-rows "[painted plain] for a list of llines at WIDTH." [llines width]
-  (def painted @[]) (def plains @[])
-  (each l llines
-    (def [r p] (lline-render l width))
-    (array/concat painted r) (array/concat plains p))
-  [painted plains])
+  (element-rows (layout/column {} ;(map |(line-node $ width) llines)) width))
 
 (def- pads @{})
 (defn block-pad-lline
@@ -816,6 +867,13 @@
   (each [k v] (partition 2 kvs) (put t k v))
   t)
 
+(defn- row-key
+  "The fields of ROW its display is a function of."
+  [row]
+  [(row :kind) (row :role) (row :text) (row :text-rev) (row :tool-name) (row :tool-args) (row :tool-status)
+   (row :metadata) (row :hydrated) (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms)
+   (row :reasoning-tokens)])
+
 (def- block-cache (table/weak-keys 256))
 
 (defn- mark-fading-rows [lines fade item]
@@ -846,10 +904,7 @@
   [row &named width]
   (def width (or width 80))
   (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
-            (= row (scope :hover-row)) (scope :hover-target) (row :kind) (row :role) (row :text) (row :text-rev)
-            (row :tool-name) (row :tool-args) (row :tool-status) (row :metadata) (row :hydrated)
-            (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms) (row :reasoning-tokens)
-            (scope :image-protocol)])
+            (= row (scope :hover-row)) (scope :hover-target) (scope :image-protocol) (row-key row)])
   (def hit (block-cache row))
   (if (and hit (deep= (hit 0) key))
     (note-row-fades row (hit 1))
@@ -859,9 +914,9 @@
                        (some |(or ($ :rule) (not (blank? ($ :text)))) body)
                        [(block-pad-lline fill) ;body (block-pad-lline fill)]
                        @[])
-          shown (row-hover-llines row llines)
-          [lines plains] (llines-rows shown width)
-          images (pictures/band-offsets shown |(length ((lline-render $ width) 0)))
+          nodes (map |(line-node $ width) (row-hover-llines row llines))
+          [lines plains] (element-rows (panel/panel {} ;nodes) width)
+          images (seq [n :in nodes :when ((n :line) :image)] [((n :rect) 1) ((n :line) :image)])
           b (display-block :retention (row :retention) :kind (row :kind) :row row :fill fill
                            :lines lines :plain-lines plains :images images)]
       (put block-cache row [key b])
@@ -940,9 +995,11 @@
         (some |(and (= :reasoning ($ :kind)) (thinking? $)) members) "Thinking…"
         "Thought"))
 
-(defn group-display-block
-  "A run rendered: its title (▸ shut, ▾ open), then its calls listed one line
-  each while open, or while it is live the newest round under the title."
+(def- group-cache (table/weak-keys 64))
+
+(defn- group-card
+  "A run's card: its title the heading of a panel of its listed calls, each
+  line an element owned by the row it shows."
   [group width]
   (def open (detail-open? (group :key)))
   (def title (lline :text (group-title group) :tone :muted :role (if open :disclosure-open :disclosure) :gutter-tone :muted))
@@ -951,21 +1008,36 @@
                                        (and (= :reasoning ($ :kind)) (not (blank? ($ :text))))) (group :members))
                      (group :live) (newest-round (group :members))
                      @[]))
-  (def lines @[]) (def plains @[]) (def refs @[])
-  (defn add [llines owner]
-    (def [ls ps] (llines-rows llines width))
-    (array/concat lines ls) (array/concat plains ps)
-    (each _ ls (array/push refs owner)))
-  (add [title] group)
-  (each row listing
-    (def body (if (= :tool-call (row :kind))
-                [(run-tail-lline row width)
-                 ;(if (detail-open? (tool-row-expand-key row))
-                    [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
-                    [])]
-                (row-llines row width)))
-    (add (map |(copy-lline $ :role (if (= ($ :role) :prose) [:prose 2] ($ :role))) (or body @[])) row))
-  (display-block :kind :tool-call :row group :lines lines :plain-lines plains :refs refs))
+  (defn nodes [llines owner] (map |(put (line-node $ width) :owner owner) llines))
+  (def members
+    (mapcat (fn [row]
+              (def body (if (= :tool-call (row :kind))
+                          [(run-tail-lline row width)
+                           ;(if (detail-open? (tool-row-expand-key row))
+                              [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
+                              [])]
+                          (row-llines row width)))
+              (nodes (map |(copy-lline $ :role (if (= ($ :role) :prose) [:prose 2] ($ :role))) (or body @[])) row))
+            listing))
+  (def card (panel/panel {:heading (first (nodes [title] :group))} ;members))
+  (def [lines plains] (element-rows card width))
+  [lines plains (mapcat |(array/new-filled (($ :rect) 3) ($ :owner)) (card :children))])
+
+(defn group-display-block
+  "A run rendered: its title (▸ shut, ▾ open), then its calls listed one line
+  each while open, or while it is live the newest round under the title.
+  Memoized on its first row, keyed on everything the card is a function
+  of; the run's own table is new each projection, so its rows own refs."
+  [group width]
+  (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
+            (= group (scope :hover-row)) (scope :hover-target) (scope :image-protocol) (group :live)
+            ;(map row-key (group :members))])
+  (def members (tuple ;(group :members)))
+  (def hit (group-cache (first members)))
+  (def [lines plains refs] (if (and hit (= (hit 1) members) (deep= (hit 0) key)) (hit 2)
+                             (let [v (group-card group width)] (put group-cache (first members) [key members v]) v)))
+  (display-block :kind :tool-call :row group :lines lines :plain-lines plains
+                 :refs (map |(if (= $ :group) group $) refs)))
 
 (defn project-state
   "Project STATE's conversation in order at WIDTH: one display block per
