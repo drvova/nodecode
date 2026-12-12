@@ -243,6 +243,45 @@
   (check (deep= @["c.txt" "a.txt" "b.txt"] (map |($ :path) again)) (string/format "%j" (map |($ :path) again)))
   (check (deep= [3 1 1] [((again 1) :added) ((again 1) :removed) ((again 1) :turns)]) "the call's old share came out"))
 
+(deftest "layout: a backgrounded call's changes outlive its exit fact"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "go" "disposition" "started" "role" "user"} "t1"))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{}"} "t1"))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "yielded"
+                                              "metadata" (merge (diff-meta ["a.txt" 3 1]) {"background_shell" {"status" "running"}})} "t1"))
+  (def row (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
+  (check (deep= @[["a.txt" 3]] (map |[($ :path) ($ :added)] (lay/changes-ledger st))) "the handoff's diff is counted")
+  # The exit fact names no diff when the tree stood still after the yield.
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
+                                              "metadata" {"background_shell" {"status" "exited" "exit_code" 0}}} "t1"))
+  (check (deep= @[["a.txt" 3]] (map |[($ :path) ($ :added)] (lay/changes-ledger st))) "the ledger keeps the call's change")
+  (check (deep= @["  ▸ a.txt +3 -1"] (map |($ :text) (lay/diff-file-llines row))) "and so do its sub-rows")
+  # An exit fact with its own diff -- cumulative from the baseline -- replaces it.
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
+                                              "metadata" (merge (diff-meta ["a.txt" 5 2]) {"background_shell" {"status" "exited"}})} "t1"))
+  (check (deep= @[["a.txt" 5]] (map |[($ :path) ($ :added)] (lay/changes-ledger st))) "a later diff recounts the call"))
+
+(deftest "layout: a changed file's long path loses its middle, never its counts"
+  (def path "src/very/deep/tree/of/folders/that/goes/on/and/on/the-file.janet")
+  (def row (ig/make-row {:kind :tool-call :tool-name "eval" :metadata (diff-meta [path 3 1])}))
+  (def [line] (lay/diff-file-llines row 40))
+  (def [_ plains] (lay/llines-rows [line] 40))
+  (check (= 1 (length plains)) (string/format "%j" plains))
+  (check (string/has-suffix? "the-file.janet +3 -1" (string/trim (first plains))) (first plains))
+  (check (string/find "…/" (first plains)) "the cut is marked")
+  (check (= "+3" (string/slice (line :text) ((first (line :spans)) :start) ((first (line :spans)) :end))) "the spans follow the cut")
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "edit" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "ok" "metadata" (diff-meta [path 3 1])}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (put lay/scope :detail :standard)
+  (def [_ card] (lay/transcript-line-table (lay/project-state st :width 40)))
+  (def at (find-index |(string/find "the-file.janet" $) card))
+  (check (and at (string/find "▸ …/" (card at)) (string/find "+3 -1" (card at))) (string/format "%j" card))
+  (check (string/find "↓ 1 line" (card (dec at))) "the call's own counts stay on its row"))
+
 (deftest "layout: the tool output window collapses to five rows"
   (put lay/scope :detail :developer)
   (def row (ig/make-row {:kind :tool-call :tool-name "sh" :tool-args "{\"command\":\"seq 10\"}" :tool-status "completed"

@@ -594,19 +594,27 @@
   "A listed call's changed files, prime's sub-rows under its line:
   `  ▸ src/x.janet +3 -1', the path muted, the added green, the removed in
   the danger tone; the first three, then `+N files' for the rest (the
-  diff's own truncated ones counted)."
-  [row]
+  diff's own truncated ones counted).  At WIDTH, laid in ROLE's gutter, a
+  long path loses its middle folders so the counts stay on its row."
+  [row &opt width &named role]
   (def files (row-diff-files row))
   (def cut (get-in row [:metadata "workspace_diff" "truncated"]))
   (def more (+ (max 0 (- (length files) diff-files-shown)) (if (number? cut) cut 0)))
-  [;(seq [f :in (take diff-files-shown files)
-          :let [lead (string "  ▸ " (or (format/text? (f "path")) "…"))
-                plus (string "+" (or (f "added") 0))
-                text (string lead " " plus " -" (or (f "removed") 0))]]
-      (lline :text text :tone :muted
-             :spans @[(mspan (inc (length lead)) (+ 1 (length lead) (length plus)) :tone :diff-added)
-                      (mspan (+ 2 (length lead) (length plus)) (length text) :tone :danger)]))
-   ;(if (pos? more) [(lline :text (string "    +" more " file" (if (= 1 more) "" "s")) :tone :muted)] [])])
+  (defn build [path f]
+    (def lead (string "  ▸ " path))
+    (def plus (string "+" (or (f "added") 0)))
+    (def text (string lead " " plus " -" (or (f "removed") 0)))
+    (lline :text text :tone :muted :role (or role :prose)
+           :spans @[(mspan (inc (length lead)) (+ 1 (length lead) (length plus)) :tone :diff-added)
+                    (mspan (+ 2 (length lead) (length plus)) (length text) :tone :danger)]))
+  (defn fit [f]
+    (def path (or (format/text? (f "path")) "…"))
+    (def line (build path f))
+    (def over (if width (- (theme/text-display-width (line :text)) ((lline-widths line width) 0)) 0))
+    (def keep (- (theme/text-display-width path) over))
+    (if (pos? over) (build (text/clip-path path (max 8 keep)) f) line))
+  [;(map fit (take diff-files-shown files))
+   ;(if (pos? more) [(lline :text (string "    +" more " file" (if (= 1 more) "" "s")) :tone :muted :role (or role :prose))] [])])
 
 (defn changes-ledger
   "The session's changes ledger, folded from STATE's rows into the table
@@ -713,15 +721,16 @@
 (defn run-tail-lline
   "A call ROW as one line under its run, the way prime lists a call:
   `✓ eval · Listed src · ↑ 1 ↓ 4 lines', amber while it runs; the words
-  cut inside so the counts and the status stay whole on one row."
-  [row width]
+  cut inside so the counts and the status stay whole on one row, laid in
+  ROLE's gutter."
+  [row width &named role]
   (def status (tool-status-text (row :tool-status)))
   (def [mark mark-tone name words counts] (call-line-parts row))
   (def lead (string mark " " name))
   (def tail (if counts (string " · " counts) ""))
   (defn build [w]
     (def text (string lead (if w (string " · " w) "") tail))
-    (def l (lline :text text :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row)
+    (def l (lline :text text :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row) :role (or role :prose)
                   :spans @[(mspan 0 (length mark) :tone mark-tone :bold true)
                            (mspan (inc (length mark)) (length lead) :tone (if (ember-call? row) :tool :foreground))]))
     (append-status-text l (row :tool-status) status))
@@ -1132,7 +1141,8 @@
   (def members
     (mapcat (fn [row]
               (def body (if (= :tool-call (row :kind))
-                          [(run-tail-lline row width) ;(diff-file-llines row)
+                          # Measured in the card's inset gutter, the row it is laid in.
+                          [(run-tail-lline row width :role [:prose 2]) ;(diff-file-llines row width :role [:prose 2])
                            ;(if (detail-open? (tool-row-expand-key row))
                               [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
                               [])]
