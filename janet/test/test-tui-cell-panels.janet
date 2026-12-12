@@ -153,6 +153,25 @@
   (check (string/find "…     inbox" row) "the pane's own title stands clear of it")
   (press model :escape))
 
+(deftest "/cron: an empty list's word wraps in the list, never run into the pane"
+  (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
+  (set cell-panels/api-call (fn [model method path body then] (then model @{"jobs" @[]})))
+  (def model (frame-model 120 34))
+  (slash-line model "/cron")
+  (def rows (sheet-rows model))
+  (def at (find-index |(string/find "No jobs" $) rows))
+  (check (not (string/find "inbox" (rows at))) "its first row holds what the rail holds")
+  (check (string/find "as in “every weekday at 9am, sum" (rows (+ at 1))) "the rest on the rows under it")
+  (check (string/find "up my inbox”" (rows (+ at 2))))
+  (press model :escape))
+
+(deftest "sheet: a badge wider than its row is cut at the row's edge"
+  (def model (frame-model 8 20))
+  (frame/run-slash model "/settings")
+  (def rows (sheet-rows model))
+  (check (all |(or (= "" $) (= 32 (in $ 0))) (array/slice rows 3 -3)) "nothing paints left of the list")
+  (press model :escape))
+
 (deftest "/cron: the order and marks"
   (def items (cell-panels/job-items cron-answer NOW))
   (check (deep= @["inbox" "flaky"] (map |($ :label) items)))

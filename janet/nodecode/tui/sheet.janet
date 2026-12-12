@@ -370,15 +370,21 @@
 (defn- paint-list [sheet canvas x top w h ground]
   (def v (list-sheet-visible sheet))
   (def sel (min (sheet :sel) (dec (length v))))
-  (when (empty? v)
-    (canvas-put canvas (inc x) top (sheet :empty-label) (sheet-ink :muted :ground ground)))
-  (put sheet :offset
-       (list/paint canvas x top w h (length v) sel (sheet :offset)
-                   (fn [at r selected]
-                     (paint-item canvas x r w (v at) selected ground)
-                     (sheet-hit sheet r x (+ x w)
-                                (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil)))
-                   :marks-ink (sheet-ink :muted :ground ground))))
+  # The list paints inside its rectangle: an empty label wraps in it, a
+  # badge wider than its row is cut at the row's edge.
+  (canvas/with-clip
+    canvas [x top w h]
+    (fn []
+      (when (empty? v)
+        (eachp [i line] (theme/wrapped-lines (sheet :empty-label) (dec w))
+          (canvas-put canvas (inc x) (+ top i) line (sheet-ink :muted :ground ground))))
+      (put sheet :offset
+           (list/paint canvas x top w h (length v) sel (sheet :offset)
+                       (fn [at r selected]
+                         (paint-item canvas x r w (v at) selected ground)
+                         (sheet-hit sheet r x (+ x w)
+                                    (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil)))
+                       :marks-ink (sheet-ink :muted :ground ground))))))
 
 (defn- list-sheet-wide [sheet canvas edges]
   (def l (wide-sheet canvas edges (min 36 (math/floor (/ (canvas :width) 3)))))
