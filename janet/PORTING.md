@@ -1537,7 +1537,16 @@ How it differs:
   nothing else; on an empty composer it stops a running turn and says
   `Press ctrl+c again to quit`, and a second press within 1.5 seconds
   quits (`tui/exit-guard.janet`). It is the keymap's `interrupt` action.
-  Narrowed: no watchdog thread force-quits a wedged loop.
+  The force-quit guard is prime's too (`term/watchdog.janet`): an OS
+  thread (`ev/thread`) is the terminal's only reader, relaying chunks to
+  the input fiber; two Ctrl+C presses (0x03 or kitty's `CSI 99;5u`) within
+  1.5 seconds that the loop does not acknowledge within 1.5 more, or a quit
+  the shutdown does not finish within 1.5 seconds, write the exit path's
+  bytes (`terminal/exit-sequence`), restore the stty attributes saved
+  before raw mode (`stty sane` without them) and exit with status 1
+  (prime exits 0). Narrowed: POSIX only (on Windows the console is read
+  as before and nothing force-quits), and prime's exit-progress grace for
+  a slow terminal draining is not ported.
 - **The activity engine.** `activity.janet` ports the per-tool
   summarizers, their verbs and the shell grammar as one engine, as
   upstream's `tool-summary.lisp` is: the cards, the live bar and the

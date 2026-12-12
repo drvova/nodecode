@@ -8,13 +8,15 @@
 # ctrl+c again to quit' in the composer status; a second press inside the
 # window quits.  Any other key disarms it.
 #
-# Narrowed: prime's reader-thread watchdog that force-quits a wedged
-# runtime has no counterpart -- the loop that reads the second press is the
-# loop that quits.
+# The force-quit half is term/watchdog.janet, under the program loop: an
+# OS thread that reads the terminal sees the pair even while a fiber spins
+# and the loop never runs, and once quit is decided (here, Ctrl+Q, Ctrl+D,
+# /exit) the process is gone within its window, the terminal handed back.
 
 (import ./composer)
+(import ../term/watchdog)
 
-(def exit-window "Seconds the second Ctrl+C has to land." 1.5)
+(def exit-window "Seconds the second Ctrl+C has to land: the watchdog's pair window." watchdog/pair-window)
 
 (def exit-hint "What the composer says while the guard is armed." "Press ctrl+c again to quit")
 

@@ -24,6 +24,13 @@
 # -- until the borrower is done; then the modes come back and the next
 # frame paints whole.
 #
+# The force-quit watchdog (term/watchdog.janet) runs on an OS thread of
+# its own beside the loop: it is the terminal's reader, the input fiber
+# taking its chunks through a relay fiber, and the loop acknowledges each
+# chunk once a fold has run after it.  A quit arms it (`arm-quit`); a
+# double Ctrl+C the loop never acknowledges arms it too; either way the
+# process is gone within its window, the terminal handed back.
+#
 # The model protocol is three functions a program is made with: INIT
 # (model -> command or nil), UPDATE (model msg -> [model command quiet];
 # QUIET true says the fold changed nothing a frame would show) and VIEW
@@ -34,6 +41,7 @@
 (import ./input)
 (import ./terminal)
 (import ./render)
+(import ./watchdog)
 
 (def frame-period-seconds
   "Maximum physical terminal paint rate: 120 frames a second."
@@ -95,11 +103,22 @@
                   (file/write f (string "  (it came back " (seen 1) " times since its last report)\n"))))))))
       ([_] nil))))
 
+(defn- kitty-images? [program]
+  (truthy? (find |(= :kitty (get-in $ [:image :protocol])) (get-in program [:renderer :last-images] []))))
+
+(defn arm-quit
+  "PROGRAM is quitting: from here the watchdog, when one runs, sees the
+  process gone within its window, the last frame's modes undone."
+  [program]
+  (when-let [g (program :guard)]
+    (watchdog/arm-quit g (terminal/exit-sequence (get-in program [:renderer :last-view]) (kitty-images? program)))))
+
 (defn hang-up
   "PROGRAM's terminal is gone: quit, and stop ahead of everything still
   queued once GRACE seconds have passed (at once when GRACE is 0)."
   [program &opt grace]
   (default grace 0)
+  (arm-quit program)
   (defn stop [] (put program :hung-up true) (put program :running false))
   (when (zero? grace) (stop))
   (mailbox/post! (program :mailbox) (msg/quit))
@@ -164,15 +183,9 @@
   [w h])
 
 (defn- undo-view-modes [program]
-  (def vs (get-in program [:renderer :last-view]))
   (def out @"")
-  (when vs
-    (when (vs :mouse-mode) (terminal/disable-mouse out))
-    (when (vs :keyboard-enhancements) (terminal/pop-kitty-keyboard out))
-    (when (find |(= :kitty (get-in $ [:image :protocol])) (get-in program [:renderer :last-images] []))
-      (buffer/push out "\e_Ga=d\e\\"))
-    (when (vs :title) (terminal/restore-window-title out))
-    (when (vs :alt-screen) (terminal/exit-alt-screen out)))
+  (when-let [vs (get-in program [:renderer :last-view])]
+    (terminal/undo-view-modes out vs (kitty-images? program)))
   (flush-out program out))
 
 (defn- hold-input
@@ -193,6 +206,9 @@
   (def [enter-raw exit-raw] (or (program :raw-mode) [terminal/enter-raw-mode terminal/exit-raw-mode]))
   (def hold (ev/chan 1))
   (put program :input-hold hold)
+  # The watchdog's reader lets go of the tty too, so the keys are the
+  # borrower's.
+  (when-let [g (program :guard)] (watchdog/pause g))
   # A read already waiting on the tty is called off; the fiber then waits
   # out the hold before it reads again.  First, as the writes below wait
   # on the loop.
@@ -207,6 +223,7 @@
   (try (enter-raw) ([e f] (report-error program :hand-over e f)))
   (terminal/enter-modes out)
   (flush-out program out)
+  (when-let [g (program :guard)] (watchdog/resume g))
   (put program :input-hold nil)
   (ev/give hold true)
   (render/forget (program :renderer))
@@ -227,7 +244,7 @@
   (each m (coalesce-wheel messages)
     (cond
       (program :hung-up) (break)
-      (msg/is? m :quit) (do (put program :running false) (break))
+      (msg/is? m :quit) (do (arm-quit program) (put program :running false) (break))
       (= m :suspend)
       (do (hand-over program (fn [] (unless (= :windows (os/which))
                                       (os/execute ["kill" "-STOP" (string (os/getpid))] :p))))
@@ -282,20 +299,49 @@
     (def messages (drain program timeout))
     (when (and (not (empty? messages)) (handle-messages program messages))
       (set pending true))
+    # The heartbeat: every chunk the input fiber decoded has been folded.
+    (when-let [g (program :guard)
+               serial (program :input-serial)]
+      (unless (= serial (program :acked-serial))
+        (put program :acked-serial serial)
+        (watchdog/ack g serial)))
     (when (and pending (program :running) (not (program :hung-up))
                (or (nil? last-painted) (>= (- (os/clock :monotonic) last-painted) frame-period-seconds)))
       (set pending false)
       (paint program)
       (set last-painted (os/clock :monotonic)))))
 
+(defn- guard-read
+  "Under the watchdog, the input fiber's read: the next chunk its relay
+  holds, pushed onto BUF; nil at the end; an error past TIMEOUT seconds."
+  [program buf &opt timeout]
+  (def ch (program :input-chan))
+  (def item (if timeout (ev/with-deadline timeout (ev/take ch)) (ev/take ch)))
+  (unless (= item :ended)
+    (put program :input-taken (item 0))
+    (buffer/push buf (item 1))))
+
+(defn relay
+  "Carry the watchdog thread's chunks to the input fiber's channel."
+  [program]
+  (def g (program :guard))
+  (forever
+    (def item (watchdog/take-chunk g))
+    (ev/give (program :input-chan) item)
+    (when (= item :ended) (break))))
+
 (defn input-loop
-  "Decode the tty into messages until the program stops or the tty ends."
+  "Decode the tty into messages until the program stops or the tty ends:
+  the watchdog's chunks when it runs, the tty itself otherwise."
   [program]
   (def tty (program :tty))
+  (def read (if (program :guard)
+              (fn [buf &opt timeout] (guard-read program buf timeout))
+              (fn [buf &opt timeout] (terminal/tty-read tty 4096 buf timeout))))
   (def src (input/source ""))
   (put src :more (fn [gap]
                    (def before (length (src :buf)))
-                   (def r (try (terminal/tty-read tty 4096 (src :buf) gap)
+                   (def r (try (read (src :buf) gap)
                             ([e] (when (= e :hand-over) (hold-input program)) :timeout)))
                    (when (nil? r) (put src :ended true))
                    (> (length (src :buf)) before)))
@@ -303,15 +349,17 @@
     (input/compact! src)
     # A read a hand-over calls off is no end: the bytes it took, if any,
     # are in the buffer, and reading goes on once the terminal is back.
-    (def r (try (terminal/tty-read tty 4096 (src :buf))
+    (def r (try (read (src :buf))
              ([e] (when (= e :hand-over) (hold-input program) :held))))
     (if (nil? r)
       (put src :ended true)
-      (forever
-        (def m (input/read-key src :ended))
-        (cond (= m :ended) (break)
-              (nil? m) (when (>= (src :pos) (length (src :buf))) (break))
-              (send program m)))))
+      (do
+        (forever
+          (def m (input/read-key src :ended))
+          (cond (= m :ended) (break)
+                (nil? m) (when (>= (src :pos) (length (src :buf))) (break))
+                (send program m)))
+        (put program :input-serial (program :input-taken)))))
   (when (program :running) (hang-up program hang-up-grace-seconds)))
 
 (defn- size-loop [program]
@@ -329,23 +377,40 @@
   session modes, the worker, input and size fibers, the first window size,
   the model's init command, the first frame, then the loop.  On the way out
   -- an error included -- every mode is undone, raw mode left and the tty
-  closed."
+  closed.  The watchdog (term/watchdog.janet) starts after raw mode unless
+  PROGRAM's :watchdog is false, POSIX only; from the moment the program
+  quits -- an error included -- the process has its window to get through
+  run, and through what follows it when PROGRAM's :exits-after-run says the
+  caller exits the process once run returns."
   [program]
   (def tty (terminal/open-tty))
   (put program :tty tty)
   (def fibers @[])
   (defer (do
+           (arm-quit program)
            (put program :running false)
            (try (undo-view-modes program) ([_] nil))
            (def out @"")
            (terminal/exit-modes out)
            (try (terminal/tty-write tty out) ([_] nil))
            (try (terminal/exit-raw-mode) ([_] nil))
+           # The deadline outlives the run only for a caller that exits
+           # the process once run returns (:exits-after-run, the TUI's): a
+           # thread still waiting would hold up anyone else's exit.
+           (when-let [g (program :guard)]
+             (watchdog/restored g)
+             (if (program :exits-after-run) (watchdog/stop g) (watchdog/settle g)))
            (mailbox/post! (program :commands) :stop)
            (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
            (try (:close tty) ([_] nil))
            (put program :tty nil))
     (terminal/enter-raw-mode)
+    (when (and (not= :windows (os/which)) (not= false (program :watchdog)))
+      (when-let [g (try (watchdog/start :attributes (terminal/saved-attributes))
+                     ([e f] (report-error program :watchdog e f) nil))]
+        (put program :guard g)
+        (put program :input-chan (ev/chan 256))
+        (array/push fibers (ev/go (fn [] (relay program))))))
     (def out @"")
     (terminal/enter-modes out)
     (flush-out program out)
