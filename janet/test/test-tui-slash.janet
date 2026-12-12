@@ -495,3 +495,18 @@
   (check (= 1 (length asked)) "a replayed one does not"))
 
 (finish)
+
+(deftest "the header's window is the round's model's, its line the organism's 85%"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
+  (def model (frame-model))
+  (def state (model :state))
+  (put state :session-usage @{:input 1 :output 1})
+  (put state :context-usage @{:input 80000 :cached 0 :cache-write 0 :provider "mock" :model "m-header"})
+  (def parts (map first (paint/header-status-parts model)))
+  (check (find |(= "80.0%/100k" $) parts) (string/format "%j" parts))
+  (check (find |(= "evicts at 85k" $) parts) "the line it nears, at the organism's ratio")
+  (put state :context-usage @{:input 86000 :cached 0 :cache-write 0 :provider "mock" :model "m-header2"})
+  (check (find |(= "evicts next request" $) (map first (paint/header-status-parts model))))
+  (put state :context-usage @{:input 86000 :cached 0 :cache-write 0})
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
+  (check (find |(= "ctx 86k" $) (map first (paint/header-status-parts model))) "no model named: no window, the count alone"))

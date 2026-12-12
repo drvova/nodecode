@@ -556,7 +556,8 @@
   (put state :usage u)
   (put state :session-usage (plus-round (state :session-usage)))
   (put state :context-usage @{:input input :cached cached :cache-write cache-write
-                              :model (or (format/text? model) (get-in state [:context-usage :model]))})
+                              :model (or (format/text? model) (get-in state [:context-usage :model]))
+                              :provider (or (format/text? provider) (get-in state [:context-usage :provider]))})
   (def row (find-last |(not (assistant-text? $)) (state :tail-rows)))
   (when (and (int? reasoning) row (= :reasoning (row :kind)) (nil? (row :reasoning-tokens)))
     (put row :reasoning-tokens reasoning))

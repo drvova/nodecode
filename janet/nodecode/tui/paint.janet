@@ -12,8 +12,7 @@
 # click (play-mark-glow), the frame clock repainting while it plays.
 #
 # Narrowed, each said: the background-process band (exec.lisp's live
-# shells, which the Janet organism does not stream) is not drawn; the context window is the Janet organism's own
-# (context.window, default 200000) and its eviction line its own 0.8.
+# shells, which the Janet organism does not stream) is not drawn.
 
 (import ./theme)
 (import ./format)
@@ -24,6 +23,7 @@
 (import ../paths)
 (import ../config)
 (import ../provider)
+(import ../context)
 (import ../organism)
 (import ../generations)
 (import ../cells)
@@ -33,16 +33,26 @@
 
 (def- window-memo @{})
 (defn context-window
-  "The prompt window the organism evicts against: context.window, else
-  200000; read from the config at most every 5 seconds."
-  []
-  (def now (os/clock :monotonic))
-  (when (or (nil? (window-memo :at)) (> (- now (window-memo :at)) 5))
-    (put window-memo :at now)
-    (put window-memo :v (or (try (config/get-in ["context" "window"]) ([_] nil)) 200000)))
-  (window-memo :v))
+  "The window of the model the newest round ran on (CONTEXT-USAGE's
+  :provider and :model), as its sources declare it (upstream's
+  model-context-tokens: the variable, the operator's row, the listing, the
+  catalog), nil when none knows it; read at most every 5 seconds a model."
+  [context-usage]
+  (def p (get context-usage :provider))
+  (def mid (get context-usage :model))
+  (when (and p mid)
+    (def key [p mid])
+    (def now (os/clock :monotonic))
+    (def hit (window-memo key))
+    (if (and hit (<= (- now (hit 0)) 5))
+      (hit 1)
+      (let [w (try ((provider/prior-window {"provider" p "model" mid}) 0) ([_] nil))]
+        (put window-memo key [now w])
+        w))))
 
-(def context-eviction-trigger-ratio "The share of the window the organism evicts at." 0.8)
+(def context-eviction-trigger-ratio
+  "The share of the window the organism evicts at (context.janet's)."
+  context/eviction-trigger-ratio)
 
 # ------------------------------------------------------------------ rows
 
@@ -89,7 +99,7 @@
   (def session (state :session-usage))
   (when session
     (def used (ig/context-occupancy-tokens (state :context-usage)))
-    (def window (context-window))
+    (def window (context-window (state :context-usage)))
     (def share (and window (pos? window) (/ used window)))
     (def past (and share (>= share context-eviction-trigger-ratio)))
     (def near (and share (>= share 0.75)))
@@ -217,7 +227,7 @@
   (when usage
     (def text (and (= :developer (model :tool-detail)) (ig/usage-meter-text usage)))
     (def used (ig/context-occupancy-tokens (state :context-usage)))
-    (def window (context-window))
+    (def window (context-window (state :context-usage)))
     (def percent (and window (pos? used) (min 999 (math/floor (/ (* used 100) window)))))
     [;(if text [(seg :text text :tone :muted :dim true)] [])
      ;(if (and percent (>= percent 75))
