@@ -129,6 +129,8 @@
     # ctrl+c's ladder, live call times, the live /changes picker, the
     # tray's fold and hover, the session's folder) took it to 4,760,700,
     # the eager part to 1,926,600: the limit moved with the pack again.
+    # The force-quit watchdog (term/watchdog, the tty's reader thread) took
+    # it to 4,775,600, 900 of that eager.
     (check (< (x :image) 4790000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))
