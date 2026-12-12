@@ -276,6 +276,32 @@
           [(seg :text " · ") (seg :text (string "ctx " percent "%") :tone (if danger :danger :muted) :dim (not danger))])
         [])]))
 
+(defn live-turn-clock
+  "Where the running turn stands now: :elapsed-ms since it started, the
+  :activity stamp and its :activity-ms, and whether that activity is
+  :fresh (a tool still running, or the stream heard from within the last
+  2s)."
+  [model]
+  (def started (model :turn-started-at))
+  (def elapsed-ms (if started (math/floor (* 1000 (- (os/clock :monotonic) started))) 0))
+  (def activity (model :turn-activity))
+  (def activity-ms (if (and started activity) (math/floor (* 1000 (- (activity 2) started))) elapsed-ms))
+  (def last-row (ig/last-tail-row (model :state)))
+  (def tool-running (and activity last-row (= :tool-call (last-row :kind)) (= "running" (last-row :tool-status))))
+  {:elapsed-ms elapsed-ms :activity activity :activity-ms activity-ms
+   :fresh (truthy? (and activity (or tool-running (<= (- elapsed-ms activity-ms) theme/status-waiting-after-ms))))})
+
+(defn live-mark
+  "The live bar's mark this frame: the running verb's spinner while its
+  activity is fresh (the wait's otherwise, and through a retry), nil out
+  of flight.  The window title (tui/view) leads with the same glyph."
+  [model]
+  (when (model :turn-in-flight)
+    (def {:elapsed-ms elapsed-ms :activity activity :fresh fresh} (live-turn-clock model))
+    (if (and fresh (not ((model :state) :retry-status)))
+      (theme/status-mark elapsed-ms (activity 1))
+      (theme/status-mark elapsed-ms :wait))))
+
 (defn live-status-line
   "The live turn bar: the mark, the verb (or `waiting on the model' once
   the stream is quiet past 2s), the elapsed clock, the quiet's elapse, the
@@ -298,15 +324,8 @@
       (bar-row (bar-segs theme/status-mark-interrupted :danger
                          [(seg :text (ig/turn-rest-text (or (resting :outcome) "failed") (resting :elapsed-ms) (resting :ended-at-ms))
                                :tone :muted)])))
-    (let [now (os/clock :monotonic)
-          started (model :turn-started-at)
-          elapsed-ms (if started (math/floor (* 1000 (- now started))) 0)
-          activity (model :turn-activity)
-          activity-ms (if (and started activity) (math/floor (* 1000 (- (activity 2) started))) elapsed-ms)
-          last-row (ig/last-tail-row state)
-          tool-running (and activity last-row (= :tool-call (last-row :kind)) (= "running" (last-row :tool-status)))
-          fresh (and activity (or tool-running (<= (- elapsed-ms activity-ms) theme/status-waiting-after-ms)))
-          mark (if fresh (theme/status-mark elapsed-ms (activity 1)) (theme/status-mark elapsed-ms :wait))
+    (let [{:elapsed-ms elapsed-ms :activity activity :activity-ms activity-ms :fresh fresh} (live-turn-clock model)
+          mark (live-mark model)
           verb (cond (model :stopping) "stopping…" fresh (activity 0) "waiting on the model")
           quiet (and (not fresh) activity (- elapsed-ms activity-ms))
           retry (state :retry-status)
@@ -314,7 +333,7 @@
       (stop-key
         (if retry
           (let [[head source] (ig/retry-status-text retry)]
-            (bar-segs (theme/status-mark elapsed-ms :wait) :tool
+            (bar-segs mark :tool
                       [(seg :text head :tone :tool)]
                       (if source [(seg :text " · " :tone :muted) (seg :text source :tone :foreground)] [])
                       elapsed (or (live-usage-meter-segs model) [])))

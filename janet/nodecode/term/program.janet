@@ -164,7 +164,7 @@
     (when (vs :keyboard-enhancements) (terminal/pop-kitty-keyboard out))
     (when (find |(= :kitty (get-in $ [:image :protocol])) (get-in program [:renderer :last-images] []))
       (buffer/push out "\e_Ga=d\e\\"))
-    (when (vs :title) (terminal/reset-window-title out))
+    (when (vs :title) (terminal/restore-window-title out))
     (when (vs :alt-screen) (terminal/exit-alt-screen out)))
   (flush-out program out))
 

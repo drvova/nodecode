@@ -24,10 +24,47 @@
 (import ./timestamps)
 (import ./images)
 (import ./animate)
+(import ./paint)
+
+# The window title carries the session's state, so a background tab reads
+# it at a glance: `TITLE · nodecode' idle, the live bar's mark in front
+# while a turn runs, `!' when an organism question waits on the user.  It
+# is recomposed every frame and written only when its text moves
+# (term/terminal's transitions), so it ticks with the live bar's repaints
+# and never while idle.
+
+(def- title-controls
+  "C0, DEL and C1 (UTF-8 encoded): what a title must never carry."
+  (peg/compile ~(+ (range "\0\x1f") "\x7f" (* "\xc2" (range "\x80\x9f")))))
+
+(defn sanitize-title
+  "TEXT with its control characters dropped, so a session title can never
+  carry an escape sequence of its own."
+  [text]
+  (string (peg/replace-all title-controls "" (or text ""))))
+
+(defn title-state
+  "What the title says of MODEL: :waiting while an organism question is
+  open (it outranks a running turn), [:working GLYPH] while a turn runs,
+  GLYPH the live bar's mark, else :idle."
+  [model]
+  (cond (pos? (length (or (model :questions) []))) :waiting
+        (model :turn-in-flight) [:working (paint/live-mark model)]
+        :idle))
+
+(defn compose-window-title
+  "The title text: SESSION (sanitized; blank names just `nodecode') behind
+  STATE's lead."
+  [session state]
+  (def session (sanitize-title session))
+  (def base (if (empty? (string/trim session)) "nodecode" (string session " · nodecode")))
+  (match state
+    :waiting (string "! " base)
+    [:working glyph] (string glyph " " base)
+    _ base))
 
 (defn shell-window-title "The terminal window's title." [model]
-  (def title (or (model :session-title) ""))
-  (if (pos? (length title)) (string "nodecode · " title) "nodecode"))
+  (compose-window-title (model :session-title) (title-state model)))
 
 (defn view
   "MODEL's view-state: the frame, the parked cursor, the alt screen with

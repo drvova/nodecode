@@ -345,6 +345,23 @@
 (defn reset-window-title "An empty OSC 2: the window back to whatever names it." [out]
   (buffer/push out "\e]2;\e\\"))
 
+(defn push-window-title
+  "Save the terminal's own icon and window titles on its title stack
+  (XTWINOPS 22;0), before the first OSC 2; a terminal without a stack
+  ignores it."
+  [out]
+  (buffer/push out "\e[22;0t"))
+
+(defn pop-window-title "Hand back the titles `push-window-title' saved (XTWINOPS 23;0)." [out]
+  (buffer/push out "\e[23;0t"))
+
+(defn restore-window-title
+  "The terminal's own title back: an empty OSC 2 for a terminal without a
+  title stack, then the pop for one with it."
+  [out]
+  (reset-window-title out)
+  (pop-window-title out))
+
 (defn push-kitty-keyboard
   "The kitty keyboard's disambiguation, flag 1.  On Windows win32-input-mode
   too, which is how Windows Terminal and conhost tell Shift+Enter from
@@ -380,12 +397,14 @@
   "Append to OUT the mode changes between view-states PREVIOUS (nil for the
   first frame) and CURRENT: the alternate screen, the mouse mode, the
   cursor shape when a cursor appears, the kitty keyboard flags pushed when
-  they come and popped when they go, the window title when it moved."
+  they come and popped when they go, the window title when it moved (the
+  terminal's own pushed before the first, restored when it goes)."
   [previous current out]
   (def was (or previous @{}))
+  (when (and (current :title) (not (was :title))) (push-window-title out))
   (when (and (current :title) (not= (was :title) (current :title)))
     (set-window-title out (current :title)))
-  (when (and (was :title) (not (current :title))) (reset-window-title out))
+  (when (and (was :title) (not (current :title))) (restore-window-title out))
   (when (and (current :alt-screen) (not (was :alt-screen))) (enter-alt-screen out))
   (when (and (was :alt-screen) (not (current :alt-screen))) (exit-alt-screen out))
   (unless (= (was :mouse-mode) (current :mouse-mode))

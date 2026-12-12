@@ -10,6 +10,7 @@
 (import /nodecode/term/screen)
 (import /nodecode/term/width)
 (import /nodecode/term/program)
+(import /nodecode/term/terminal)
 
 (defn key-from [& bytes] (input/read-key (input/string-source (string/from-bytes ;bytes)) true))
 (defn key-from-string [s] (input/read-key (input/string-source s) true))
@@ -178,5 +179,16 @@
   (def r (program/coalesce-wheel ms))
   (check (= 3 (length r)))
   (check (= 2 ((r 0) :count)) "two notches up fold into one message"))
+
+(deftest "terminal pushes its own window title before the first and pops it at the end"
+  (defn moves [was current] (def out @"") (terminal/apply-terminal-transitions was current out) (string out))
+  (check (= "\e[22;0t\e]2;a · nodecode\e\\" (moves nil {:title "a · nodecode"}))
+         "the first frame pushes the terminal's title, then writes OSC 2")
+  (check (= "" (moves {:title "a"} {:title "a"})) "an unchanged title writes nothing")
+  (check (= "\e]2;b\e\\" (moves {:title "a"} {:title "b"})) "a moved title is written, never pushed again")
+  (check (= "\e]2;\e\\\e[23;0t" (moves {:title "a"} {})) "a title that goes resets and pops")
+  (def out @"")
+  (terminal/restore-window-title out)
+  (check (= "\e]2;\e\\\e[23;0t" (string out)) "the exit restore: an empty OSC 2, then the pop"))
 
 (finish)
