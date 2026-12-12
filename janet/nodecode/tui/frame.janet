@@ -745,6 +745,11 @@
     (and ctrl (not alt) (index-of code ["c" "x"]) (editor/selection ed))
     (do (set cmd (copy-command (editor/selected-text ed)))
       (when (= code "x") (editor/delete-selection ed) (history/reset-history-navigation model)))
+    # Ctrl+C over an open dialog (a docked pane too) is its Esc, and only
+    # that: no draft cleared, no turn stopped, the quit guard not armed.
+    (and dlg (matches :interrupt) (not (matches :copy-selection)))
+    (do (exit-guard/disarm! model)
+      (dialog/picker-dialog-key model (merge k {:code :escape :mod 0})))
     # Ctrl+C: a draft goes (Up brings it back) and nothing else happens;
     # on an empty composer a second press inside the window quits, the
     # first stops a running turn and arms the guard (tui/exit-guard).

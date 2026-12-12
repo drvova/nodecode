@@ -6,7 +6,8 @@
 # draft clears it (recallable with Up), and does nothing else; on an empty
 # composer it stops a running turn and arms the guard, saying `Press
 # ctrl+c again to quit' in the composer status; a second press inside the
-# window quits.  Any other key disarms it.
+# window quits.  Any other key disarms it.  Over an open dialog Ctrl+C is
+# the dialog's Esc and arms nothing (tui/frame's handle-key).
 #
 # Narrowed: prime's reader-thread watchdog that force-quits a wedged
 # runtime has no counterpart -- the loop that reads the second press is the
