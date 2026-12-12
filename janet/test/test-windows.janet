@@ -165,6 +165,19 @@
   (check (all |(= "hi" $) (seq [_ :range [0 8]] (ev/with-deadline 10 (ev/take got)))) "eight connects at once all land")
   (:close s))
 
+(deftest "a closed listener's port is free though a child outlives it"
+  # patches/janet-windows-socket-no-inherit.patch: a socket is not handed to
+  # spawned processes (SOCK_CLOEXEC's part on POSIX), so a child started
+  # while a listener was open does not keep its port bound after it closes.
+  (def s (net/listen "127.0.0.1" 0))
+  (def [h p] (net/localname s))
+  (def child (os/spawn [(dyn :executable) "-e" "(ev/sleep 5)"] :p))
+  (ev/sleep 0.2)
+  (:close s)
+  (check (= :bound (try (do (:close (net/listen h p)) :bound) ([e] e))) "the port binds again")
+  (check (try (do (:close (net/connect h p)) false) ([_] true)) "and nothing answers there")
+  (os/proc-kill child true))
+
 (deftest "requests cancelled in flight, their streams left to the collector"
   # A cancelled read stays in flight on Windows until its socket closes; its
   # stream is kept until then, so the completion never names a freed one.
