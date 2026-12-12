@@ -479,42 +479,6 @@
       (util/write-atomic path (json/encode r))
       (set listing-memo nil))))
 
-(defn model-choices
-  "[MODELS UNLISTED]: the (provider, model) rows a turn can run on -- each
-  provider's configured models[], then its cached listing -- each
-  {provider model name context}; and one {provider reason} per provider
-  whose listing failed and kept no row."
-  []
-  (def rows @[])
-  (def seen @{})
-  (def unlisted @[])
-  (defn fold [p id name ctx]
-    (def k [(string/ascii-lower p) (string/ascii-lower id)])
-    (if-let [hit (seen k)]
-      (do (when (and name (nil? (hit "name"))) (put hit "name" name))
-        (when (and ctx (nil? (hit "context"))) (put hit "context" ctx)))
-      (let [row @{"provider" p "model" id}]
-        (when name (put row "name" name))
-        (when ctx (put row "context" ctx))
-        (put seen k row)
-        (array/push rows row))))
-  (def all (providers))
-  (each [p spec] (sort-by first (pairs all))
-    (each m (or (get spec "models") [])
-      (def id (if (dictionary? m) (m "id") m))
-      (when (string? id)
-        (fold p id (when (dictionary? m) (or (m "name") (m "display_name")))
-              (when (dictionary? m) (or (m "context") (m "context_window")))))))
-  (each p (distinct [;(listable-provider-ids) ;(sort (keys all))])
-    (when-let [e (provider-models-entry p)]
-      (each r (e :models)
-        (when (and (dictionary? r) (string? (r "id")) (not= "image" (r "kind")))
-          (fold p (r "id") (r "display") (r "context_window"))))
-      # A local runtime that is not running is no provider of this home.
-      (when (and (e :error) (empty? (e :models)) (not (index-of p (implicit-local-runtime-ids))))
-        (array/push unlisted @{"provider" p "reason" (e :error)}))))
-  [rows unlisted])
-
 # ------------------------------------------------- model capability
 # One seam for what a model can take, each field in authority order: the
 # operator's own word (NODECODE_CONTEXT_TOKENS, providers.<id>.models[]),
@@ -567,6 +531,139 @@
         (when (spec "base_url")
           (string (string/trimr (spec "base_url") "/") (get dialect-paths (spec "sdk") ""))))))
 
+# ------------------------------------------------- model choices
+
+(defn connected-provider-ids
+  "The providers a turn can authenticate to: each one a key is kept for (the
+  config's api_key, its secrets file, auth.json, its api_key_env or its own
+  <ID>_API_KEY) whose wire this build speaks -- a catalog provider no config
+  names included. The SDK family's shared variable (OPENAI_API_KEY ...)
+  connects no provider of its own: it rides only to its vendor."
+  []
+  (defn env [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
+  (def a (config/auth))
+  (def all (providers))
+  (sort (seq [id :in (distinct [;(keys all) ;(keys (or (get a "api_keys") {})) ;(catalog/provider-ids)])
+              :let [spec (or (all id) (catalog-provider-spec id))]
+              :when (and (string? id) spec (dialect-of id spec)
+                         (or (not (util/blank? (get spec "api_key")))
+                             (try (secrets/provider-secret-key id) ([_] nil))
+                             (get-in a ["api_keys" id "key"])
+                             (when-let [v (get spec "api_key_env")] (env v))
+                             (env (string (string/ascii-upper (string/replace-all "-" "_" id)) "_API_KEY"))))]
+          id)))
+
+(defn newer-version?
+  "Whether model id A lists above B: where they first differ, a run of
+  digits lists the higher number first (opus-4-6 above opus-4-5), any
+  other character in alphabetical order, case-insensitively; an id lists
+  above its own prefix (gpt-5.1 above gpt-5)."
+  [a b]
+  (def a (string/ascii-lower a))
+  (def b (string/ascii-lower b))
+  (defn digit? [c] (and c (<= 48 c 57)))
+  (defn run-end [s i] (var j i) (while (digit? (get s j)) (++ j)) j)
+  (var i 0) (var j 0) (var answer :none)
+  (while (= answer :none)
+    (cond
+      (>= j (length b)) (set answer (< i (length a)))
+      (>= i (length a)) (set answer false)
+      (let [x (a i) y (b j)]
+        (if (and (digit? x) (digit? y))
+          (let [ea (run-end a i) eb (run-end b j)
+                m (scan-number (string/slice a i ea)) n (scan-number (string/slice b j eb))]
+            (if (not= m n) (set answer (> m n)) (do (set i ea) (set j eb))))
+          (if (not= x y) (set answer (< x y)) (do (++ i) (++ j)))))))
+  answer)
+
+(defn newer-model?
+  "Whether model A, as [date bare-id provider id], lists above B: the later
+  release date first, a dated model above an undated one; then by the bare
+  id (newer-version?), the provider, the id."
+  [a b]
+  (def [da ba pa ia] a)
+  (def [db bb pb ib] b)
+  (cond (not= da db) (or (nil? db) (and da (> da db)))
+        (not= ba bb) (newer-version? ba bb)
+        (not= (string/ascii-lower pa) (string/ascii-lower pb)) (< (string/ascii-lower pa) (string/ascii-lower pb))
+        (newer-version? ia ib)))
+
+(def own-provider "nodecode.ai's own provider id: its models lead every model list." "nodecode")
+(def free-provider "The free key's provider id beside it: its rows lead ours." "nodecode-free")
+
+(defn model-choices
+  "[MODELS UNLISTED]: the (provider, model) rows a turn can run on, each
+  {provider model name context}: the models.dev catalog's turn models of
+  every retained provider a lane drives (connected or listable; every one
+  when none is), each provider's cached listing, then its configured
+  models[] -- a row sized as a turn on it is (configured window, then the
+  listing's, then the catalog's) -- nodecode.ai's own first, then newest
+  first (newer-model?). UNLISTED: one {provider reason} per provider whose
+  listing failed and kept no row."
+  []
+  (def rows @[])
+  (def seen @{})
+  (def unlisted @[])
+  (defn fold [p id name ctx &opt outranks]
+    (def k [(string/ascii-lower p) (string/ascii-lower id)])
+    (def name (when (and (string? name) (not (util/blank? name))) name))
+    (if-let [hit (seen k)]
+      (do (when (and name (nil? (hit "name"))) (put hit "name" name))
+        (when (and ctx (or outranks (nil? (hit "context")))) (put hit "context" ctx)))
+      (let [row @{"provider" p "model" id}]
+        (when name (put row "name" name))
+        (when ctx (put row "context" ctx))
+        (put seen k row)
+        (array/push rows row))))
+  (def all (providers))
+  (def listable (listable-provider-ids))
+  (def retained (tabseq [id :in [;(connected-provider-ids) ;listable]] (string/ascii-lower id) true))
+  (def lane @{})
+  (defn lane? [p]
+    (when (nil? (lane p))
+      (put lane p (truthy? (when-let [spec (or (all p) (catalog-provider-spec p))] (dialect-of p spec)))))
+    (lane p))
+  (def every (catalog/every-row))
+  (when every
+    (each id (sort (keys every))
+      (each [p e] (every id)
+        (when (and (or (empty? retained) (retained (string/ascii-lower p))) (catalog/turn-model? e) (lane? p))
+          (def c (get-in e ["limit" "context"]))
+          (fold p id (e "name") (when (and (number? c) (pos? c)) c))))))
+  (each p (distinct [;listable ;(sort (keys all))])
+    (when-let [e (provider-models-entry p)]
+      (each r (e :models)
+        (when (and (dictionary? r) (string? (r "id")) (not= "image" (r "kind")))
+          (fold p (r "id") (r "display") (r "context_window") true)))
+      # A local runtime that is not running is no provider of this home.
+      (when (and (e :error) (empty? (e :models)) (not (index-of p (implicit-local-runtime-ids))))
+        (array/push unlisted @{"provider" p "reason" (e :error)}))))
+  (each [p spec] (sort-by first (pairs all))
+    (each m (or (get spec "models") [])
+      (def id (if (dictionary? m) (m "id") m))
+      (when (string? id)
+        (fold p id (when (dictionary? m) (or (m "name") (m "display_name")))
+              (when (dictionary? m) (or (m "context") (m "context_window"))) true))))
+  # A row no source named or sized takes the name most catalog rows give
+  # its id and the window a turn on it resolves.
+  (each row rows
+    (unless (row "name")
+      (def names (seq [[_ e] :in (or (catalog/rows (row "model")) []) :when (and (string? (e "name")) (not (util/blank? (e "name"))))]
+                   (e "name")))
+      (unless (empty? names)
+        (def counts (frequencies names))
+        (put row "name" (reduce (fn [best n] (if (> (counts n) (counts best)) n best)) (first names) names))))
+    (unless (row "context")
+      (def c (try ((capability (row "provider") (row "model")) :context) ([_] nil)))
+      (when (and (number? c) (pos? c)) (put row "context" c))))
+  (def keyed (map (fn [r] [[(catalog/release-date (r "provider") (r "model")) (catalog/bare-id (r "model"))
+                           (r "provider") (r "model")] r]) rows))
+  (def newest (map |($ 1) (sort keyed (fn [a b] (newer-model? (a 0) (b 0))))))
+  (defn of [p] (filter |(= p (string/ascii-lower ($ "provider"))) newest))
+  [@[;(of free-provider) ;(of own-provider)
+     ;(filter |(not (index-of (string/ascii-lower ($ "provider")) [own-provider free-provider])) newest)]
+   (sort-by |($ "provider") unlisted)])
+
 # --------------------------------------------------------- helper shapes
 
 (defn- text-of [blocks]
@@ -596,13 +693,23 @@
 
 # ------------------------------------------------------------- anthropic
 
-(defn- anthropic-content [b]
+(defn- redacted-thinking? [b]
+  (and (= "opaque" (b "type")) (= "anthropic" (b "dialect"))
+       (= "redacted_thinking" (get-in b ["item" "type"]))))
+
+(defn- anthropic-content
+  "Block B on the Messages wire, or nil. Signed thinking and redacted
+  thinking only under REPLAY: unsigned reasoning (a chat lane's) cannot
+  replay as thinking."
+  [b &opt replay]
   (case (b "type")
     "text" {"type" "text" "text" (b "text")}
     "image" {"type" "image" "source" {"type" "base64" "media_type" (b "media_type") "data" (b "data")}}
-    "thinking" (if (b "signature")
-                 {"type" "thinking" "thinking" (b "text") "signature" (b "signature")}
+    "thinking" (if (and replay (b "signature"))
+                 {"type" "thinking" "thinking" (or (b "text") "") "signature" (b "signature")}
                  nil)
+    "opaque" (when (and replay (redacted-thinking? b))
+               {"type" "redacted_thinking" "data" (get-in b ["item" "data"])})
     "tool_call" {"type" "tool_use" "id" (b "id") "name" (b "name") "input" (or (b "input") @{})}
     "tool_result" {"type" "tool_result" "tool_use_id" (b "id") "content" (b "text") "is_error" (truthy? (b "is_error"))}
     nil))
@@ -681,17 +788,76 @@
 
 # Adaptive thinking: a model whose declared ladder reaches above high
 # decides how much to think, and the request names only the effort; others
-# spend a budget.  A request turning an adaptive model's thinking off says
-# so in its own spelling: "disabled", unless the endpoint refused that once
-# and said what it takes instead (learned per endpoint and model).
+# spend a budget.  The adaptive models disagree on how a request turns
+# thinking off: most take {"type": "disabled"}, some refuse it and take
+# {"type": "between_tools"}, some always think and refuse both (a 400).
+# Anthropic's Models API declares what each takes
+# (capabilities.thinking.types), so a request about to take thinking off
+# asks it first, once per endpoint and model -- the hermetic posture (no
+# listing cache) dials nothing.  An endpoint declaring nothing (a relay with
+# no Models API) is sent "disabled", and its 400 is the declaration
+# instead: the refusal names what the model takes, that is kept as if the
+# endpoint had declared it, and the round goes again.
 
-(def- anthropic-thinking-types @{})
+(def- anthropic-thinking-types
+  "[MODELS-URL MODEL] -> the thinking types the endpoint declares MODEL
+  takes, or a refusal from it named; :undeclared when its answer declared
+  none."
+  @{})
 
 (defn- adaptive? [levels]
   (truthy? (some |(> (or (effort-rank $) -1) (effort-rank "high")) (or levels []))))
 
+(defn anthropic-models-url
+  "The Models API beside T's Messages endpoint, or nil when the endpoint is
+  no .../messages URL."
+  [t]
+  (def e (endpoint (t "spec") "/messages"))
+  (when (string/has-suffix? "/messages" e)
+    (string (string/slice e 0 (- (length e) (length "/messages"))) "/models")))
+
+(defn- thinking-types-key [t]
+  [(or (anthropic-models-url t) (get-in t ["spec" "base_url"])) (t "model")])
+
+(defn- fetch-anthropic-thinking-types
+  "[TYPES DEFINITE]: the thinking types GET URL/<model> declares T's model
+  takes (nil when it declares none), and whether that answer is the
+  endpoint's own to keep. A refusal is its answer too; a timeout, a 408, a
+  429 or a 5xx is not, and the next request asks again."
+  [t url]
+  (def model (string/join (map |(if (or (<= 48 $ 57) (<= 65 $ 90) (<= 97 $ 122) (index-of $ (string/bytes "-._~")))
+                                  (string/from-bytes $) (string/format "%%%02X" $))
+                               (string/bytes (t "model"))) ""))
+  (def proxy (let [p (get-in t ["spec" "proxy"])] (unless (util/blank? p) (string/trim p))))
+  (def resp (try (listing-get (string url "/" model) (auth-headers "anthropic" (t "key")) proxy) ([_] nil)))
+  (def status (get resp :status))
+  (cond
+    (nil? status) [nil false]
+    (<= 200 status 299)
+    (let [d (try (json/decode (resp :body)) ([_] nil))
+          types (when (dictionary? d) (get-in d ["capabilities" "thinking" "types"]))]
+      [(when (dictionary? types)
+         (let [names (sort (seq [[k v] :pairs types :when (and (dictionary? v) (= true (v "supported")))] k))]
+           (unless (empty? names) names)))
+       true])
+    [nil (and (<= 400 status 499) (not (index-of status [408 429])))]))
+
+(defn- anthropic-thinking-types-of
+  "The thinking types T's endpoint declares its model takes, or nil when it
+  declares none or was never asked. FETCH asks it when no answer is kept."
+  [t &opt fetch]
+  (def k (thinking-types-key t))
+  (def kept (get anthropic-thinking-types k))
+  (def url (anthropic-models-url t))
+  (cond
+    kept (when (indexed? kept) kept)
+    (and fetch url (provider-models-path))
+    (let [[types definite] (fetch-anthropic-thinking-types t url)]
+      (when definite (put anthropic-thinking-types k (or types :undeclared)))
+      types)))
+
 (defn- anthropic-thinking-off [t]
-  (def types (get anthropic-thinking-types [(get-in t ["spec" "base_url"]) (t "model")]))
+  (def types (anthropic-thinking-types-of t))
   (cond (or (nil? types) (index-of "disabled" types)) "disabled"
         (index-of "between_tools" types) "between_tools"))
 
@@ -716,9 +882,9 @@
                                             1))
                                     (or (v :provider-error) ""))))
     (when (index-of sent named)
-      (def k [(get-in t ["spec" "base_url"]) (t "model")])
+      (def k (thinking-types-key t))
       (def instead (filter |(not= sent $) named))
-      (def known (or (get anthropic-thinking-types k) ["adaptive" "between_tools" "disabled" "enabled"]))
+      (def known (or (anthropic-thinking-types-of t) ["adaptive" "between_tools" "disabled" "enabled"]))
       (put anthropic-thinking-types k (distinct ["adaptive" ;(if (empty? instead) (filter |(not= sent $) known) instead)]))
       (def off (anthropic-thinking-off t))
       (cond (= off sent) nil
@@ -789,10 +955,42 @@
       (spend static (body "tools"))))
   betas)
 
+# The prefix a thinking block is bound to.  The adaptive models sign each
+# thinking block against the conversation that produced it: provider and
+# model, the system prompt, the tools as a set, every block ahead of it
+# (the thinking that replayed included).  A request whose prefix changed
+# behind a replayed block is refused (400 "Invalid signature in thinking
+# block"); an eviction, another pinned section, another tool, a failover to
+# another provider serving the model all change it.  So the request digests
+# its prefix, the reply's signed blocks carry the digest
+# ("reasoning_prefix"), and a block replays only while the prefix ahead of
+# its message still digests the same; a changed one sheds every block behind
+# the change.  Budget thinking binds nothing and replays every signed block.
+
+(defn anthropic-prefix
+  "PREFIX, the digest of a request up to here, extended by ITEM: a string
+  as itself, a block or a tool declaration as its JSON."
+  [prefix item]
+  (util/sha256-hex (string prefix (if (string? item) item (json/encode item)))))
+
+(defn anthropic-frame-prefix
+  "The digest an adaptive request's messages extend: PROVIDER, MODEL,
+  SYSTEM, then the TOOLS declarations by name (their order is no change)."
+  [provider model system tools]
+  (reduce anthropic-prefix
+          (anthropic-prefix (anthropic-prefix (anthropic-prefix "" (or provider "")) (or model "")) (or system ""))
+          (sort-by |(or ($ "name") "") (array ;(or tools [])))))
+
 (defn anthropic-request [system messages tools t]
   (def spec (t "spec"))
   (def ctl (controls))
   (def msgs @[])
+  (def levels ((capability (t "provider") (t "model")) :efforts))
+  (def adaptive (adaptive? levels))
+  (def wire-tools (unless (empty? tools)
+                    (map (fn [x] @{"name" (x "name") "description" (x "description") "input_schema" (x "input_schema")}) tools)))
+  (var prefix (when adaptive (anthropic-frame-prefix (t "provider") (t "model") system wire-tools)))
+  (var role-before nil)
   # The turns ahead of the live one: a turn opens at a user message; the
   # live turn at the newest, the one before it at the one before that.
   (def openings (seq [[i m] :pairs messages :when (= "user" (m "role"))] i))
@@ -801,7 +999,13 @@
   (def end-at @{})
   (eachp [i m] messages
     (def role (if (= "assistant" (m "role")) "assistant" "user"))
-    (def content (filter identity (map anthropic-content (m "content"))))
+    (def bound (when prefix (some |($ "reasoning_prefix") (m "content"))))
+    (def replay (or (nil? prefix) (= prefix bound)))
+    (def content (filter identity (map |(anthropic-content $ replay) (m "content"))))
+    (when (and prefix (not (empty? content)))
+      (unless (= role role-before) (set prefix (anthropic-prefix prefix role)))
+      (each b content (set prefix (anthropic-prefix prefix b))))
+    (unless (empty? content) (set role-before role))
     (unless (empty? content)
       (if (and (not (empty? msgs)) (= role ((last msgs) "role")))
         (array/concat ((last msgs) "content") content)
@@ -810,9 +1014,9 @@
       (put end-at i [(dec (length msgs)) (dec (length ((last msgs) "content")))])))
   (def max-tokens (output-cap t system messages tools))
   (def effort (t "effort"))
-  (def levels ((capability (t "provider") (t "model")) :efforts))
   (def thinking (thinking-on? effort))
-  (def adaptive (adaptive? levels))
+  # A request about to take thinking off first learns how its model spells that.
+  (when (and adaptive (not thinking)) (anthropic-thinking-types-of t true))
   (def off (when (and adaptive (not thinking)) (anthropic-thinking-off t)))
   (def adaptive-effort (when adaptive (if thinking effort (when (nil? off) (lowest-effort levels)))))
   # 1024 tokens of answer headroom inside max_tokens, and 1024 the wire's minimum budget
@@ -826,8 +1030,7 @@
               "system" @[@{"type" "text" "text" system}]
               "messages" msgs
               "stream" true})
-  (unless (empty? tools)
-    (put body "tools" (map (fn [x] @{"name" (x "name") "description" (x "description") "input_schema" (x "input_schema")}) tools)))
+  (when wire-tools (put body "tools" wire-tools))
   (when choice (put body "tool_choice" {"type" choice}))
   (cond adaptive-effort (do (put body "thinking" {"type" "adaptive" "display" "summarized"})
                           (put body "output_config" {"effort" adaptive-effort}))
@@ -846,7 +1049,8 @@
                     "x-api-key" (t "key")}
                    (if (empty? betas) {} {"anthropic-beta" (string/join betas ",")})
                    (or (spec "headers") {}))
-   :body (json/encode body)})
+   :body (json/encode body)
+   :reasoning-prefix prefix})
 
 (defn anthropic-folder [on-delta]
   (def blocks @{})
@@ -1271,8 +1475,9 @@
   it and HTTPS + SSE otherwise. Returns the assistant message, or raises
   {:provider-error text :status n :retryable bool :retry-after s}.
   FIRST-TOKEN-SECONDS, when given, cuts an attempt that streamed no token by
-  then as a slow start (a failover candidate stands behind it)."
-  [t system messages tools on-delta &named idle-seconds total-seconds session first-token-seconds]
+  then as a slow start (a failover candidate stands behind it); WATCH, an
+  attempt watch (skip-provider-attempt), cuts it so at a skip."
+  [t system messages tools on-delta &named idle-seconds total-seconds session first-token-seconds watch]
   (def spec (t "spec"))
   (def d (or (dialects (spec "sdk"))
              (error {:provider-error (string "unknown dialect " (spec "sdk")) :retryable false})))
@@ -1283,7 +1488,9 @@
   (def req (merge req0 {:headers (merge (req0 :headers) (attribution-headers (req0 :url) (spec "headers")))
                         :proxy proxy}))
   (var token false)
-  (def folder ((d :folder) (fn [x] (set token true) (on-delta x))))
+  (def folder ((d :folder) (fn [x]
+                             (unless token (set token true) (when watch (put watch :token true)))
+                             (on-delta x))))
   # The root: the fiber the event loop resumes (`try` and the deadline run
   # the stream in child fibers, and a cancel aimed at a child is lost).
   (def me (fiber/root))
@@ -1303,6 +1510,9 @@
                         (>= (- (util/monotonic) sent-at) first-token-seconds))
                    (do (ev/cancel me {:provider-error (string "no first token in " first-token-seconds " s")
                                       :retryable false :slow-start true})
+                     (break))
+                   (and watch (watch :skip) (not token))
+                   (do (ev/cancel me {:provider-error (watch :skip) :retryable false :slow-start true})
                      (break))))
                ([_] nil)))))
   (defn on-event [e] (set last-byte (util/monotonic)) ((folder :on-event) e))
@@ -1325,8 +1535,15 @@
               :status (resp :status)
               :retryable (retryable-status? (resp :status))
               :retry-after (when-let [ra (get-in resp [:headers "retry-after"])] (scan-number ra))}))
+    (def result ((folder :result)))
+    # The reply's signed and redacted thinking replays only behind the
+    # prefix its request digested (anthropic-request).
+    (when-let [p (req0 :reasoning-prefix)]
+      (each b (or (result "content") [])
+        (when (or (and (= "thinking" (b "type")) (b "signature")) (redacted-thinking? b))
+          (put b "reasoning_prefix" p))))
     # The request rides out with the message: cache warming repeats it.
-    (merge ((folder :result)) {:request req :dialect (spec "sdk") :sent-at sent-at})))
+    (merge result {:request req :dialect (spec "sdk") :sent-at sent-at})))
 
 (defn normalize-error [e]
   (cond
@@ -1361,7 +1578,7 @@
   "One attempt on target TT under its loop guard. Returns the message, or
   raises; STREAMED collects its text and reasoning, for a voided attempt,
   and when its first delta came (:first)."
-  [tt system messages tools on-delta idle streamed session first-token-seconds]
+  [tt system messages tools on-delta idle streamed session first-token-seconds &opt watch]
   (def guard (loop-guard/attempt-guard tt))
   (def observed
     (fn [d]
@@ -1373,7 +1590,7 @@
       # read last, so a loop it cuts was streamed whole
       (when guard (loop-guard/observe guard d))))
   (def v (stream-once tt system messages tools observed :idle-seconds idle :session session
-                      :first-token-seconds first-token-seconds))
+                      :first-token-seconds first-token-seconds :watch watch))
   # A server that detects the loop itself stops the generation and says so
   # (vLLM's finish_reason "repetition"): the guard's failure at any level.
   (when (= "repetition" (v "stop_reason"))
@@ -1558,6 +1775,33 @@
   (def v (config/get-in ["failover" "first_token_seconds"]))
   (if (and (number? v) (>= v 0)) v first-token-seconds-default))
 
+# A room's press: an attempt waiting for its first token, with a failover
+# candidate behind it, can be cut at once rather than at its deadline.
+# One attempt is in flight per session at a time; its watch is kept here.
+
+(def- attempt-watches "Session -> the watch of its attempt in flight." @{})
+
+(defn- waiting-attempt [session]
+  (when-let [w (get attempt-watches session)] (unless (w :token) w)))
+
+(defn provider-attempt-next
+  "The candidate {\"provider\" P \"model\" M} SESSION's attempt would leave
+  for, while it waits for its first token unskipped; nil when nothing waits
+  so, or no candidate stands behind it."
+  [session]
+  (when-let [w (waiting-attempt session)] (unless (w :skip) (w :next))))
+
+(defn skip-provider-attempt
+  "Cut SESSION's provider attempt while it waits for its first token, so its
+  round leaves for the failover candidate within a second; REASON (default
+  \"skipped\") is the cut's words. Returns that candidate, or nil when no
+  such wait stood to cut."
+  [session &opt reason]
+  (when-let [w (waiting-attempt session)]
+    (unless (w :skip)
+      (put w :skip (or reason "skipped"))
+      (w :next))))
+
 (registry/defl complete
   "Stream one assistant message for SYSTEM, MESSAGES and TOOLS on target T,
   climbing the retry ladder, then the backup models. ON-EVENT receives
@@ -1609,10 +1853,16 @@
       (def watch (when (< (inc ti) (length targets)) (first-token-seconds)))
       (def continuing (not (and (empty? sealed-reasoning) (empty? sealed-text))))
       (def sent (if continuing (continuation-messages tt messages sealed-reasoning sealed-text) messages))
+      (def candidate (when watch (get targets (inc ti))))
+      (def attempt-watch (when (and session candidate)
+                           @{:next {"provider" (candidate "provider") "model" (candidate "model")}}))
+      (when attempt-watch (put attempt-watches session attempt-watch))
       (def [ok v] (try [true (if-let [refusal (no-output-room tt system sent tools)]
                                (error refusal)
-                               (run-attempt tt system sent tools on-delta idle streamed session watch))]
+                               (run-attempt tt system sent tools on-delta idle streamed session watch attempt-watch))]
                     ([e] [false (normalize-error e)])))
+      (when (and attempt-watch (= attempt-watch (get attempt-watches session)))
+        (put attempt-watches session nil))
       (when (= v registry/cancel-signal) (error v))
       (defn void [disposition]
         # What the failed attempt streamed is sealed, not wiped.

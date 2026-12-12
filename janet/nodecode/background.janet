@@ -35,6 +35,7 @@
 (import ./paths)
 (import ./store)
 (import ./client)
+(import ./verbs)
 
 # ------------------------------------------------- where the unit lives, who is asked
 
@@ -866,3 +867,46 @@
                       (string (state :unit) " — `" command " logs` reads its log")]))
   (def width (max ;(map |(length ($ 0)) rows)))
   (string/join (map (fn [[head text]] (string head (string/repeat " " (- width (length head))) "  " text)) rows) "\n"))
+
+# ------------------------------------------------------------ the verbs
+
+(def gateway-verbs
+  "The gateway verbs, in help's order: what `nodecode gateway' reads, what
+  its help prints, what a mistyped verb is matched against (upstream's
+  *gateway-verbs*, with this port's `stop')."
+  [(verbs/make-verb "status" "whether it runs, what it serves, whether it starts at login"
+                    :detail "What the command prints with no verb: serving, waiting for a shell to close, starting, stopped or failed; its pid and port; whether it starts at login and keeps running after a logout.")
+   (verbs/make-verb "setup" "connect a bot to it: Discord, Telegram, Slack" :arguments "[CHANNEL]"
+                    :detail "Opens the shell straight on a sheet that sets one channel up step by step (in a shell already open, /gateway's Set up rows), over the organism serving this home. It switches the channel's cell on, keeps the pasted bot token in a 0600 file in this home's secrets folder (or names the environment variable that holds it) and checks it against the platform, has the rooms and people it answers picked, and starts the channel. CHANNEL skips the choice: `setup discord'. Open it again to change one.")
+   (verbs/make-verb "on" "run it in the background from now on, and at every login"
+                    :detail "Writes the unit the operating system runs — a systemd user unit on Linux, a LaunchAgent on macOS; nodecode-gateway, nodecode-gateway-NAME for a profile — enables and starts it, and on Linux asks logind to keep it running after you log out. While a shell runs the organism the gateway waits, and takes over when that shell closes; every shell opened after attaches to it.")
+   (verbs/make-verb "off" "stop it, and stop starting it at login" :arguments "[--force]"
+                    :detail "Disables and stops the unit and removes it; nothing turns it back on by itself after that. A shell attached to it takes the organism over. Run from inside the gateway it would stop (an agent's tool shell, a script that shell started) it refuses, since the stop would end it part way; --force stops it anyway.")
+   (verbs/make-verb "restart" "restart it on this build, with the config as it is now" :arguments "[--force]"
+                    :detail "Rewrites the unit first when the binary or PATH it runs has changed, then restarts it. Run from inside that gateway it refuses, since the restart would end it part way; --force restarts it anyway.")
+   (verbs/make-verb "logs" "its recent log" :arguments "[--follow]"
+                    :detail "The last 60 lines of its journal on Linux, of its log file on macOS; --follow, on the command line, keeps printing.")
+   (verbs/make-verb "run" "the gateway in the foreground: what the unit runs"
+                    :detail "Serves this home's organism headless until stopped. While another process owns the store it waits, and takes the organism over when that one lets go.")
+   (verbs/make-verb "stop" "stop the organism serving this home, whatever started it"
+                    :detail "Asks the organism that owns this home's store to shut down; says `not running' when none does. A gateway that is on starts again at its unit's next start; `off' stops it for good.")
+   (verbs/make-verb "help" "this text, or one verb's" :arguments "[VERB]")])
+
+(defn gateway-usage
+  "The gateway verbs' help: COMMAND's usage line and the verbs' list TEXT."
+  [command text]
+  (string "usage: " command " [VERB]\n\nThe gateway is this home's organism kept running by the operating system: in the background, at every login, after a crash. With no verb, "
+          command " says where it stands.\n\nverbs\n" text))
+
+(defn read-gateway-words
+  "WORDS, the words after `gateway', read against gateway-verbs:
+  [:help TEXT], [:refused DETAIL] or [:verb NAME REST]."
+  [words &named command]
+  (verbs/read-verbs words gateway-verbs :usage gateway-usage :noun "gateway verb"
+                    :default "status" :command (or command "nodecode gateway")))
+
+(defn gateway-help
+  "The gateway verbs' help for WORDS (`help [VERB]'), or a refusal raised."
+  [words &named command]
+  (def [kind text] (read-gateway-words words :command command))
+  (if (= kind :help) text (error text)))

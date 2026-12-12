@@ -9,7 +9,8 @@
 #   {:status 529 :body "..."}             an HTTP error
 #   {:fn (fn [req] reply)}                computed from the request
 #   :stop "length"                        the stop reason a reply ends on
-#   :reasoning "..."                      reasoning_content first (chat completions)
+#   :reasoning "..."                      reasoning_content first (chat completions);
+#                                         a signed thinking block (anthropic, :signature)
 # :chunk-delay (seconds) spaces the stream's chunks.
 
 (import /nodecode/json)
@@ -40,6 +41,12 @@
     (let [out @[]]
       (array/push out ["message_start" {"type" "message_start" "message" {"usage" {"input_tokens" usage-in "cache_read_input_tokens" 0}}}])
       (var i 0)
+      (when-let [r (reply :reasoning)]
+        (array/push out ["content_block_start" {"type" "content_block_start" "index" i "content_block" {"type" "thinking" "thinking" ""}}])
+        (each p (pieces r 7) (array/push out ["content_block_delta" {"type" "content_block_delta" "index" i "delta" {"type" "thinking_delta" "thinking" p}}]))
+        (array/push out ["content_block_delta" {"type" "content_block_delta" "index" i "delta" {"type" "signature_delta" "signature" (or (reply :signature) "sig")}}])
+        (array/push out ["content_block_stop" {"type" "content_block_stop" "index" i}])
+        (++ i))
       (when text
         (array/push out ["content_block_start" {"type" "content_block_start" "index" i "content_block" {"type" "text" "text" ""}}])
         (each p (pieces text 7) (array/push out ["content_block_delta" {"type" "content_block_delta" "index" i "delta" {"type" "text_delta" "text" p}}]))

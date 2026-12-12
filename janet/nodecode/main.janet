@@ -52,6 +52,8 @@
 (import ./import/takeover :as import-takeover)
 (import ./lazy)
 (import ./background)
+(import ./verbs)
+(import ./launch-args)
 
 # Seal the shipped organism into the snapshot dictionary now: in the built
 # executable this runs at build time, so the dictionary ships in the image.
@@ -84,148 +86,183 @@
   stays (jail.janet, secrets.janet, home-sandbox.janet), run by its tests."
   false)
 
-(def commands
-  ["serve" "rpc" "mcp" "resume" "add" "remove" "cells" "profile" "profiles" "gateway"
-   "generations" "rollback" "sessions" "help" "version" "worker" "update" "login" "logout"
-   "machine" "web" "import" "setup" "snapshot" "snapshots" "acp" "secrets" "sandbox" "doctor"
-   "trial" "warm" "warm-dump"])
 
 (defn full-screen?
-  "Whether the shell is the full-screen TUI: stdin and stdout are terminals,
-  /dev/tty opens, and NODECODE_LINE_SHELL is not set to 1.  Otherwise the
-  line-mode shell runs (piped input, a dumb pipe, or the operator's choice)."
+  "Whether the shell is the full-screen TUI: stdout is a terminal, /dev/tty
+  opens, and NODECODE_LINE_SHELL is not set to 1.  The TUI draws on and reads
+  /dev/tty, so stdin is free: text piped into it leads the first prompt, as
+  upstream's does.  Otherwise the line-mode shell runs on stdin (a dumb
+  pipe, no terminal, or the operator's choice)."
   []
-  (and (os/isatty stdin) (os/isatty stdout)
+  (and (os/isatty stdout)
        (not= "1" (os/getenv "NODECODE_LINE_SHELL"))
        (terminal/terminal-present?)))
 
-(def usage
-  ``Usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [-- PROMPT]
+(defn- verb [& args] (verbs/make-verb ;args))
 
-Commands:
-  (none)                  Open the shell on this home's organism; start it if none runs.
-                          On a terminal the shell is full-screen; NODECODE_LINE_SHELL=1,
-                          or no terminal, gives the line-mode shell.
-  serve [--store PATH]    Run the organism with no shell.
-  resume [SESSION-ID]     Open the shell on a session.
-  rpc [SESSION-ID [--cursor N]] [--store PATH | --ephemeral]
-                          Drive the organism from a program: JSON lines in and out.
-  mcp                     Serve the organism as an MCP tool on stdio.
-  acp [--store PATH | --ephemeral]
-                          Run this home's organism as an agent in Zed, JetBrains or any ACP client.
-  add NAME|PATH|URL [--yes]  Install a cell (live when the organism runs).
-  remove NAME             Remove a cell.
-  cells                   List the cells.
-  sessions                List this home's sessions.
-  generations             List the sealed generations.
-  rollback N              Restore generation N.
-  snapshot [NAME]         Take a snapshot: this home's running organism frozen whole, values and all.
-  snapshots [VERB]        List this home's snapshots, and switch between them:
-                          [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
-  profile [list|use|create|delete|export|import] NAME
-                          create NAME [--blank | --clone-all] [--from NAME] [--description TEXT];
-                          export NAME PATH [--whole]; import PATH [--name NAME]
-  setup                   Open the setup walk on the first frame.
-  gateway [status|on|off|restart|logs|run|stop]
-                          The organism serving this home; on keeps it running in the
-                          background and at every login (a systemd user unit, a LaunchAgent).
-  gateway setup [CHANNEL] Set a chat channel (telegram, slack, discord) up in the shell.
-  secrets [split | list]  Keep each API key in a file of its own, out of auth.json.
-  sandbox [review | release]
-                          Review what a sandboxed organism wrote, or release the home.
-  import [WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]
-                          Read another coding agent's home into this one; a preview until --yes.
-  import --sources | --remove LABEL
-                          The repositories an import holds skills and MCP servers from; take one back.
-  web [--print]           Open this home's organism in a browser tab (the web cell).
-  login [--api]           Sign in to your nodecode.ai account, to run on its API credit.
-  logout                  Sign this machine out of your nodecode.ai account.
-  machine link [CODE]     Link this machine to your account with a code from its Machines page.
-  update [VERSION] [--check]
-                          Move this home to the latest release, or to VERSION.
-  doctor                  Check the build: TLS, git, the home.
-  help [COMMAND]          This help.
+(def launch-verbs
+  "The executable's commands, in help's order: what parse-args resolves,
+  what `nodecode --help' prints, what a mistyped command is matched against
+  (upstream's *launch-verbs*, with this port's own commands beside them)."
+  [(verb "serve" "run this home's organism headless: a gateway and no shell"
+         :arguments "[--store PATH]"
+         :detail "It owns the store and serves its gateway until stopped, or exits at once when another process already owns it. A reconnecting shell spawns one; it is also the way to run an organism with no terminal.")
+   (verb "login" "sign in to your nodecode.ai account, to run on its API credit"
+         :detail "Opens nodecode.ai in your browser with this machine's code in the page, and waits there for you to sign in with your nodecode.ai account and allow the machine; over ssh, open the printed page on any device. The key is saved locally and the account's meter printed. No terminal UI or session is opened. /login does the same from inside the shell; /models is for other providers.")
+   (verb "logout" "sign this machine out of your nodecode.ai account"
+         :detail "Takes the account's key out of this home's auth.json and forgets the machine link; the key stays on the account until you remove the machine at https://nodecode.ai/account/machines. No terminal UI or session is opened. /logout does the same from inside the shell; nodecode login signs in again.")
+   (verb "machine" "link this machine to your nodecode.ai account with a code from its Machines page"
+         :label "machine link [CODE]" :arguments "link [CODE]"
+         :detail "Bring the code from https://nodecode.ai/account/machines, or omit CODE to get one to type there. Approve the machine on the account page; its key is saved locally. No terminal UI or session is opened. nodecode login signs in with a browser instead.")
+   (verb "setup" "open the setup walk on the first frame" :terminal true
+         :detail "Connect a provider, pick a model and its reasoning effort. /setup does the same from inside the shell.")
+   (verb "import" "read another coding agent's home into this one; a preview until --yes"
+         :label "import [WORLD]"
+         :arguments "[WORLD] [--source PATH] [--only KINDS] [--dry-run] [--overwrite] [--keep-running] [--yes]")
+   (verb "add" "install a cell from the hub, or one this release ships, and turn it on"
+         :label "add nc://NAME" :arguments "nc://NAME [--yes] [--wait SECONDS]"
+         :detail "NAME is the cell's name, its nodecode- prefix optional: nc://channel-slack; a cell's folder or a git URL (#REF pinning a commit) installs too. Code from outside this release is asked about first and installed on a yes; --yes says it on the line, and with no terminal to ask nothing is installed without it. With the organism running it is turned on there, live in every attached shell; with none running it loads at the next launch. --wait is how long add waits, 600 s unless it says: the organism fits the turn-on into it, keeping up to 30 s for loading and answering, and when the rest runs out it stops and says so rather than go on after add has stopped waiting.")
+   (verb "profile" "list, create, use, delete, export and import profiles"
+         :aliases ["profiles"] :label "profile [VERB]" :arguments "[VERB] [ARGUMENTS]")
+   (verb "secrets" "keep each API key in a file of its own, out of auth.json"
+         :label "secrets [split | list]" :arguments "split [--dry-run] | list"
+         :detail "split moves every api_keys entry of auth.json into secrets/providers.<id>.api_key, one 0600 file per key, and leaves the rest of auth.json (sign-in tokens) where it is; --dry-run says what would move. list names the files, never a value. --sandbox needs it: a key in a file of its own is a stand-in inside the jail, and the real one is put back only on its way to that provider.")
+   (verb "sandbox" "review what a sandboxed organism wrote, or release the home"
+         :label "sandbox [review | release]" :arguments "review | release [--yes]"
+         :detail "A home that has run under --sandbox is marked: a launch that would load its folder outside the jail refuses, since the jail could have written code into the layer or cells. review lists what cells/ gained since the mark -- new folders, new commits and the files they touch; release --yes lifts the mark after you have read it.")
+   (verb "gateway" "keep this home's organism running in the background, and at login"
+         :label "gateway [VERB]" :arguments "[VERB]")
+   (verb "update" "move this home's organism to the latest release, or to VERSION"
+         :label "update [VERSION]" :arguments "[VERSION] [--check]"
+         :detail "The release is fetched beside the running build, checked against the sha256 its release publishes, unpacked and probed where it lies; then `current' moves to it and the next launch runs it. A Janet release is one executable, so nothing goes live in a running organism: one serving headless (nodecode serve) hands this home to it once no turn is in flight, and a shell's organism keeps its build until the shell's next launch. --check stages without linking. Naming a VERSION holds this home there -- the way back after an update -- until a bare `update' lifts it. The organism also looks at the release channel by itself: `update.mode' in the config sets auto (the default for an installed build), ask, or off.")
+   (verb "generations" "list the sealed generations of this home's organism"
+         :detail "A generation is the organism as it stood once its folder was proven: the binary's version and the layer at its revision, numbered from 1 and never pruned (~/.nodecode/generations/). (generations) inside the shell answers the same.")
+   (verb "rollback" "restore this home's organism to generation N"
+         :label "rollback N" :arguments "N"
+         :detail "The layer goes back to what generation N recorded, in one commit whose tree is N's (its history kept, so forward is the same verb). With the organism running it rolls back there once no turn is in flight; with none running, the next launch runs N. (rollback N) inside the shell does the same.")
+   (verb "snapshot" "take a snapshot: this home's running organism frozen whole, values and all"
+         :label "snapshot [NAME]" :arguments "[NAME]"
+         :detail "A snapshot is the running organism's state frozen as it stands -- its values, closures and definitions no file holds -- kept under ~/.nodecode/snapshots/NAME/ beside the folder, which loads, keeps and shares as before. It stops the organism's cells for a moment, keeps its state under NAME or a dated name, and runs straight on from that snapshot in place: the same process, the shells attached staying attached. A value that cannot be frozen (a socket, a running fiber, an OS handle) is named in the answer and left out. A snapshot holds whatever the organism held, its secrets among them, so it never leaves this machine: no profile export, clone or backup carries it.")
+   (verb "snapshots" "list this home's snapshots, and switch between them"
+         :label "snapshots [VERB]" :arguments "[switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]"
+         :detail "Bare, it prints the list. switch NAME has the running organism become that snapshot in place, and switch fresh takes it back to fresh from files. restore NAME has the next launch that owns the organism boot that snapshot in place of the folder, once (with one running, it exits once no turn is in flight for it); delete removes one; rename gives one a new name. A snapshot boots only on the build that took it: one from another build is refused, naming it.")
+   (verb "web" "open this home's organism in a browser tab"
+         :arguments "[--print]"
+         :detail "Prints the page's link and opens it where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the organism running (nodecode, or nodecode serve) and the web cell: nodecode add web. --print prints the link alone and opens nothing: the line a program reads.")
+   (verb "resume" "open the shell on that session, or pick one"
+         :label "resume [SESSION-ID]" :arguments "[SESSION-ID]" :terminal true
+         :detail "With no SESSION-ID the shell opens on the newest session begun in this folder, as -c does, and /sessions in the shell picks another. -c (--continue) opens the newest session begun in this folder without asking. The shell prints the resume line when it exits.")
+   (verb "rpc" "drive this home's organism from a program: JSON lines in and out"
+         :label "rpc [SESSION-ID]" :arguments "[SESSION-ID [--cursor N]] [--store PATH | --ephemeral]"
+         :detail "Each line on stdin is one gateway command, the object a client_command frame carries: {\"type\":\"start_turn\",\"request\":{\"prompt\":\"...\"}}, which may also name the provider, model and effort a session not yet begun runs on (the default stays where it is), or steer_turn, cancel_turn, withdraw_prompt, interrupt_exec, navigate_checkpoint, get_state (the session as it stands, in its result), set_session_subscriptions. A command_id is minted when a line names none, and a command naming no session_id goes to SESSION-ID, or to a fresh session. Each line on stdout is one gateway frame as the gateway sent it: the session's replay first, then its facts as they land (session_stream_event; turn.completed, turn.failed or turn.cancelled ends a turn), each command's gateway_turn_command_result, and a sync_protocol_error for a line that is not a command. --cursor N, the newest cursor a program read, resumes: the replay carries only what landed past it. With no organism running it starts one, which stops when stdin closes; one already running keeps running.")
+   (verb "acp" "run this home's organism as an agent in Zed, JetBrains or any ACP client"
+         :label "acp" :arguments "[--store PATH | --ephemeral]"
+         :detail "Speaks the Agent Client Protocol (agentclientprotocol.com, version 1) on stdin and stdout, one JSON-RPC message a line: the editor starts it and talks to it, and nothing else should write to it. Each session the editor opens is one of this home's sessions, which the shell and the web page show too: session/new opens one in the editor's folder, session/load sends one's conversation again, session/list lists them, and a session's model and reasoning effort are its config options. A question the organism puts to whoever watches -- the guard's ask -- is the editor's permission prompt. With no organism running it starts one, which stops when stdin closes; one already running keeps running.")
+   (verb "mcp" "serve this home's organism as a Model Context Protocol server on stdio"
+         :label "mcp" :arguments "[--store PATH | --ephemeral]"
+         :detail "Speaks the Model Context Protocol (modelcontextprotocol.io, version 2024-11-05) on stdin and stdout, one JSON-RPC message a line: another agent (Claude Code, Codex, Cline, any MCP host) starts it and talks to it, and nothing else should write to it. One tool is advertised, `evaluate-in-nodecode', whose argument is a prompt: the call becomes a start_turn on a fresh session this shell mints, and the session's final assistant message answers the call, so the caller's own model delegates to this organism's model, cells and kept definitions. With no organism running it starts one, which stops when stdin closes; one already running keeps running. Register in the MCP host as: command=nodecode args=[\"mcp\"].")
+   # This port's own commands.
+   (verb "remove" "take a cell out of this home" :arguments "NAME"
+         :detail "Moves the cell's folder aside (the answer names where) and unloads it from the organism when one runs.")
+   (verb "cells" "list this home's cells"
+         :detail "Each cell's name and version, or why it is broken; with the organism running, its report of what loaded.")
+   (verb "sessions" "list this home's sessions"
+         :detail "The newest 50: each session's id, when it began, its folder and its title.")
+   (verb "doctor" "check the build: TLS, git, the home"
+         :detail "Prints the version, the OpenSSL it links, the home, git, and one HTTPS request's answer.")
+   (verb "help" "this text, or one command's" :arguments "[COMMAND]")
+   (verb "version" "the version" :internal true)
+   (verb "worker" "an isolated evaluator (sandbox.janet)" :internal true)
+   (verb "trial" "a fresh process of the folder that answers one form (launch.janet)" :internal true)
+   (verb "warm" "the warm-image supervisor (launch.janet)" :internal true)
+   (verb "warm-dump" "build a warm image at PATH (launch.janet)" :arguments "PATH" :internal true)])
 
-Options:
-  -p, --profile NAME      Run profile NAME.
-  -c, --continue          Open the newest session begun in this folder.
-  --store PATH            Run on the store at PATH.
-  --ephemeral             Run on a throwaway store.
-  --pristine              Run the binary alone: no cells, no layer, keeps refused.
-  --sandbox               Run the organism in an OS jail; the shell stays outside.
-                          Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime),
-                          bubblewrap and socat; <home>/sandbox.jsonc adds allowed_domains,
-                          deny_read, allow_read and allow_write.
-  -h, --help              Print help.
-  --version               Print the version.``)
-
-(def- withheld-usage
-  "The lines of `usage` that name what `offer-sandbox` holds back."
-  ["  secrets [split | list]  Keep each API key in a file of its own, out of auth.json.\n"
-   "  sandbox [review | release]\n                          Review what a sandboxed organism wrote, or release the home.\n"
-   "  --sandbox               Run the organism in an OS jail; the shell stays outside.\n                          Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime),\n                          bubblewrap and socat; <home>/sandbox.jsonc adds allowed_domains,\n                          deny_read, allow_read and allow_write.\n"])
-
-(defn usage-text
-  "`nodecode --help`: `usage`, without what `offer-sandbox` holds back."
-  []
-  (if offer-sandbox
-    usage
-    (reduce (fn [text line] (string/replace line "" text)) usage withheld-usage)))
+(def launch-options
+  "The executable's options, in help's order (upstream's *launch-options*)."
+  [(verb "--profile" "run profile NAME: its own home and its own organism"
+         :aliases ["-p"] :arguments "NAME" :label "-p, --profile NAME"
+         :detail "Read anywhere on the line. $NODECODE_HOME names a home the same way; with neither, the profile `nodecode profile use' chose boots, else ~/.nodecode/.")
+   (verb "--continue" "open the shell on the newest session begun in this folder"
+         :aliases ["-c"] :label "-c, --continue"
+         :detail "The newest session a shell, the web page or a program began in this folder. With none yet, the shell opens on a fresh session and says so. -- PROMPT sends a prompt in the session it opens.")
+   (verb "--store" "run on the store at PATH" :arguments "PATH")
+   (verb "--ephemeral" "run on a throwaway store of this process's own"
+         :detail "The store only: config, the layer and the knowledge cells are still this profile's. HOME=$(mktemp -d) nodecode is a throwaway organism.")
+   (verb "--pristine" "run generation 0: the binary alone, no folder loaded"
+         :detail "Nothing of the cell folder loads, and keeps are refused while it runs: the floor to stand on when the folder itself is the problem. (generations) lists what was sealed and (rollback N) restores one, the next launch running it.")
+   (verb "--sandbox" "run the organism in an OS jail; the shell stays outside"
+         :detail "Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime), bubblewrap and socat. The organism's eval, sh and file verbs can write only this folder, the home and the caches, read nothing of ~/.ssh, cloud credentials or other agents' homes, and reach only the providers configured, nodecode.ai and GitHub; a key kept in secrets/ is a stand-in inside and the real one is put back only on its way to that provider. <home>/sandbox.jsonc adds allowed_domains, deny_read, allow_read and allow_write. The shell runs the binary alone, outside, and loads nothing the organism writes; it refuses a home an unsandboxed organism or the background gateway already runs.")
+   (verb "--provider" "open the shell's fresh session on provider P"
+         :arguments "P" :label "--provider P"
+         :detail "--model PROVIDER/MODEL says the same; this says it outright, for a model id whose own prefix names a provider. Alone it runs the default model only when that is P's own; another provider's default is refused, naming P's models, so name one with --model.")
+   (verb "--model" "open the shell's fresh session on model M: [PROVIDER/]MODEL[:EFFORT]"
+         :arguments "M" :label "--model M"
+         :detail "This session alone runs on it: the default and every other session stay where they are. M is a model id as /models lists it, behind PROVIDER/ for another provider and before :EFFORT for a reasoning effort: --model openai-codex/gpt-6.1-sol:high. A prefix is the provider only when it names one, and a suffix the effort only when it names a rung and the id without it is no listed model, so ids like openrouter's deepseek/deepseek-r1:free stay whole; --provider and --effort say either part outright. The organism checks the target before the session opens; one it refuses is said in the shell, and nothing runs on the default instead.")
+   (verb "--effort" "open the shell's fresh session at reasoning effort E"
+         :arguments "E" :label "--effort E"
+         :detail "--model MODEL:E says the same; this says it outright.")
+   (verb "@FILE" "add FILE to the shell's first prompt: its text, or an image"
+         :label "@FILE..."
+         :detail "Each @FILE ahead of `--' joins the first prompt in its order, after any text piped in and before the prompt itself: a text file as a <file name=\"PATH\"> block holding its text, an image (png, jpeg, gif or webp, 5 MB at most) attached to the message, its block naming it [Image #N]. PATH is the file's absolute path; a relative FILE is the caller's folder's, ~/ the home's, and @<(command) a command's output. Read before anything starts: a FILE that is missing, a folder, no plain file, neither UTF-8 text nor an image, or a first prompt past the 100,000 characters a turn takes refuses the launch; an empty one adds nothing. After `--' an @ is the prompt's own word.")
+   (verb "--prompt-file" "send FILE's text as the shell's first prompt"
+         :arguments "FILE" :label "--prompt-file FILE"
+         :detail "Read before anything starts; one that cannot be read, or holds no text, refuses the launch. Its trailing newlines go, as $(cat FILE) drops them. Keeps a long prompt off the command line.")
+   (verb "--" "send every word after it as the shell's first prompt"
+         :arguments "PROMPT..." :label "-- PROMPT..."
+         :detail "The words join with one space; quote the prompt to keep it exactly. Nothing after it is read as a command or an option, -p and --help included. The prompt sends once the session stands, as if typed; edited in the composer before then, it waits there instead. nodecode resume SESSION-ID -- PROMPT sends it in that session. Text piped in -- git diff | nodecode -- review this, nodecode < notes.md -- leads the first prompt, ahead of any @FILE, and the full-screen shell still runs on the terminal.")
+   (verb "--help" "this text" :aliases ["-h"] :label "-h, --help")
+   (verb "--version" "the version")])
 
 (defn withheld?
-  "Whether WORD, a command or option, is held back while `offer-sandbox` is
-  off: `--sandbox` and `secrets` (`sandbox` is still taken)."
-  [word]
-  (and (not offer-sandbox) (truthy? (index-of word ["--sandbox" "secrets"]))))
+  "Whether NAME, a launch command or option, is held back from help and its
+  suggestions: `--sandbox', `sandbox' or `secrets' while offer-sandbox is
+  off (upstream's withheld-launch-verb-p)."
+  [name]
+  (and (not offer-sandbox) (truthy? (index-of name ["--sandbox" "sandbox" "secrets"]))))
 
-(def- verb-helps
-  "help VERB for the verbs that take their own words (import's is the
-  walk's own: `verb-help`)."
-  {"update" update/help
-   "login" ``nodecode login [--api]
-  Sign in to your nodecode.ai account, to run on its API credit.
+(defn offered
+  "TABLE, a launch table, without the verbs held back (withheld?): what help
+  lists and a refusal suggests from."
+  [table]
+  (filter |(not (withheld? ($ :name))) table))
 
-  Opens nodecode.ai in your browser with this machine's code in the page, and waits there for you to sign in with your nodecode.ai account and allow the machine; over ssh, open the printed page on any device. The key is saved locally and the account's meter printed. No terminal UI or session is opened. /login does the same from inside the shell; /models is for other providers.``
-   "setup" ``nodecode setup
-  Open the setup walk on the first frame.
+(defn launch-name
+  "The name of the launch command or option WORD spells in TABLES, its
+  aliases resolved, or nil -- nil too for a verb held back that the parser
+  refuses (offer-sandbox): every one but `sandbox', which a marked home
+  needs to lift its mark."
+  [word & tables]
+  (when-let [v (some |(verbs/find-verb word $) tables)]
+    (unless (and (withheld? (v :name)) (not= "sandbox" (v :name)))
+      (v :name))))
 
-  Connect a provider, pick a model and its reasoning effort. /setup does the same from inside the shell.``
-   "logout" ``nodecode logout
-  Sign this machine out of your nodecode.ai account.
+(defn usage
+  "`nodecode --help': the commands and options offered."
+  []
+  (string "usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [@FILE...] [-- PROMPT]\n\n"
+          "With no command, nodecode opens the shell on this home's organism, and starts the organism first when none is running. --model M -- PROMPT opens it on a fresh session running on M, its first prompt sent; @FILE adds a file to that prompt, and text piped in leads it. On a terminal the shell is full-screen; NODECODE_LINE_SHELL=1, or no terminal, gives the line-mode shell."
+          "\n\ncommands\n" (verbs/verbs-text (offered launch-verbs))
+          "\noptions\n" (verbs/verbs-text (offered launch-options))
+          "\nRun \"nodecode help COMMAND\" to read one command.\n"))
 
-  Takes the account's key out of this home's auth.json and forgets the machine link; the key stays on the account until you remove the machine at https://nodecode.ai/account/machines. No terminal UI or session is opened. /logout does the same from inside the shell; nodecode login signs in again.``
-   "machine" ``nodecode machine link [CODE]
-  Link this machine to your nodecode.ai account with a code from its Machines page.
-
-  Bring the code from https://nodecode.ai/account/machines, or omit CODE to get one to type there. Approve the machine on the account page; its key is saved locally. No terminal UI or session is opened. nodecode login signs in with a browser instead.``
-   "secrets" ``nodecode secrets split [--dry-run] | list
-  Keep each API key in a file of its own, out of auth.json.
-
-  split moves every api_keys entry of auth.json into secrets/providers.<id>.api_key, one 0600 file per key, and leaves the rest of auth.json (sign-in tokens) where it is; --dry-run says what would move. list names the files, never a value. --sandbox needs it: a key in a file of its own is a stand-in inside the jail, and the real one is put back only on its way to that provider.``
-   "web" ``nodecode web [--print]
-  Open this home's organism in a browser tab.
-
-  Prints the page's link and opens it where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the organism running (nodecode, or nodecode serve) and the web cell: nodecode add web. --print prints the link alone and opens nothing: the line a program reads.``
-   "sandbox" ``nodecode sandbox review | release [--yes]
-  Review what a sandboxed organism wrote, or release the home.
-
-  A home that has run under --sandbox is marked: a launch that would load its folder outside the jail refuses, since the jail could have written code into the layer or cells. review lists what cells/ gained since the mark -- new folders, new commits and the files they touch; release --yes lifts the mark after you have read it.``
-   "snapshot" ``nodecode snapshot [NAME]
-  Take a snapshot: this home's running organism frozen whole, values and all.
-
-  A snapshot is the running organism's state frozen as it stands -- its values, closures and definitions no file holds -- kept under ~/.nodecode/snapshots/NAME/ beside the folder, which loads, keeps and shares as before. It stops the organism's cells for a moment, keeps its state under NAME or a dated name, and runs straight on from that snapshot in place: the same process, the shells attached staying attached. A value that cannot be frozen (a socket, a running fiber, an OS handle) is named in the answer and left out. A snapshot holds whatever the organism held, its secrets among them, so it never leaves this machine: no profile export, clone or backup carries it.``
-   "snapshots" ``nodecode snapshots [switch NAME|fresh | restore NAME | delete NAME | rename NAME NEW]
-  List this home's snapshots, and switch between them.
-
-  Bare, it prints the list. switch NAME has the running organism become that snapshot in place, and switch fresh takes it back to fresh from files. restore NAME has the next launch that owns the organism boot that snapshot in place of the folder, once (with one running, it exits once no turn is in flight for it); delete removes one; rename gives one a new name. A snapshot boots only on the build that took it: one from another build is refused, naming it.``})
+(defn launch-help-text
+  "`nodecode --help': the commands and the options, from the tables; or
+  TOPIC's own help, a command's or an option's.  MORE is the words after a
+  `profile' or `gateway' topic, theirs to read."
+  [&opt topic more]
+  (cond
+    (nil? topic) (usage)
+    (= topic "profile") (try (profiles/profile-command ["help" ;(or more [])] :command "nodecode profile")
+                          ([e] (error (or (profiles/usage-refusal e) e))))
+    (= topic "gateway") (background/gateway-help ["help" ;(or more [])] :command "nodecode gateway")
+    (= topic "import") (import-route/entry 'help)
+    (verbs/verb-help-text (or (verbs/find-verb topic launch-verbs) (verbs/find-verb topic launch-options))
+                          :command "nodecode")))
 
 (defn verb-help
-  "help VERB's text for a verb that takes its own words, or nil."
+  "help VERB's text, or nil for no such verb."
   [verb]
-  (cond
-    (withheld? verb) nil
-    (= verb "import") (import-route/entry 'help)
-    (get verb-helps verb)))
+  (when (launch-name verb launch-verbs launch-options) (launch-help-text (launch-name verb launch-verbs launch-options))))
 
 (defn- answer-and-quit
   "Print TEXT -- on stdout for an :output answer, as a refusal on stderr
@@ -242,47 +279,156 @@ Options:
   (when (= code 2) (eprint "Run \"nodecode --help\" to see every command."))
   (os/exit code))
 
+(def- own-words
+  "The commands the rest of the line belongs to: their flags are their own
+  and the launch parser has no business reading them."
+  ["secrets" "sandbox" "web" "login" "logout" "machine" "update" "profile" "add" "generations"
+   "rollback" "snapshot" "snapshots"])
+
+(def- shell-commands
+  "The commands that open a shell, which a launch's target and first prompt are for."
+  [nil "resume" "setup"])
+
 (defn parse-args
-  "The command line as a table, or a refusal."
+  "The command line as a table, or a refusal (upstream's
+  parse-launch-arguments): :command and :rest, the options read, :prompt
+  the first prompt and :images its @FILE images, :target the session's
+  --provider, --model and --effort, :help [TOPIC MORE] for a help request."
   [args]
   (def o @{:positional @[] :prompt nil})
+  (var args (array ;args))
+  # Every word after the first `--' is the prompt's, cut off before any pass
+  # reads the line: no word of a prompt is ever a profile, a help request or
+  # a command.
+  (when-let [cut (index-of "--" args)]
+    (put o :prompt (string/join (slice args (inc cut)) " "))
+    (set args (array/slice args 0 cut))
+    (when (util/blank? (o :prompt))
+      (refuse 2 "-- needs the PROMPT after it: nodecode -- \"what the session should do\"")))
+  # -p NAME comes out wherever it sits.
+  (def kept @[])
   (var i 0)
+  (while (< i (length args))
+    (def a (args i))
+    (if (index-of a ["-p" "--profile"])
+      (let [v (or (get args (inc i)) (refuse 2 a " needs a NAME"))]
+        (when (o :profile) (refuse 2 a " names a second profile, " v "; a launch runs one"))
+        (unless (paths/profile-name? v)
+          (refuse 2 "\"" v "\" is not a profile name: a-z, 0-9, _ and -, 64 at most, starting with a letter or digit"))
+        (put o :profile v)
+        (+= i 2))
+      (do (array/push kept a) (++ i))))
+  (set args kept)
+  # --help or -h anywhere ahead of a `profile', a `gateway' or a `help'
+  # (each reads its own) is help for the first command on the line;
+  # --version is the version.  Both outrank the rest of the line.
+  (def head (take-while |(not (index-of (launch-name $ launch-verbs) ["profile" "gateway" "help"])) args))
+  (cond
+    (some verbs/help-flag? head)
+    (do (put o :help [(some |(launch-name $ launch-verbs) args)]) (break o))
+    (index-of "--version" head) (do (put o :version true) (break o)))
+  (def target @{})
+  (def files @[])
+  (var prompt-file nil)
+  (set i 0)
   (def n (length args))
+  (defn value-for [refusal] (or (get args (++ i)) (refuse 2 refusal)))
   (while (< i n)
     (def a (args i))
+    (def name (launch-name a launch-verbs launch-options))
     (cond
-      (= a "--") (do (put o :prompt (string/join (slice args (inc i)) " ")) (set i n))
-      (index-of a ["-p" "--profile"])
-      (do (when (o :profile) (refuse 2 "-p names a second profile, " (get args (inc i) "?") "; a launch runs one"))
-        (put o :profile (or (get args (inc i)) (refuse 2 a " needs a profile name"))) (+= i 2))
-      (index-of a ["-c" "--continue"]) (do (put o :continue true) (++ i))
-      (= a "--store") (do (put o :store (or (get args (inc i)) (refuse 2 "--store needs a PATH"))) (+= i 2))
+      # @FILE, a file the first prompt carries.
+      (string/has-prefix? "@" a) (array/push files (string/slice a 1))
+      (index-of a ["-c" "--continue"])
+      (do (when (or (o :continue) (and (= "resume" (first (o :positional)))))
+            (refuse 2 "a launch opens one session: nodecode resume [SESSION-ID], or nodecode -c"))
+        (put o :continue true))
+      (= a "--store") (put o :store (value-for "--store needs a PATH"))
       (= a "--cursor")
-      (do (def v (get args (inc i)))
-        (put o :cursor (or (and v (scan-number v)) (refuse 2 "--cursor takes a log position, not \"" (or v "") "\"")))
-        (+= i 2))
-      (= a "--policy") (do (put o :policy (get args (inc i))) (+= i 2))
-      (= a "--ephemeral") (do (put o :ephemeral true) (++ i))
-      (= a "--pristine") (do (put o :pristine true) (++ i))
-      (and (= a "--sandbox") (not (withheld? a))) (do (put o :sandbox true) (++ i))
-      (= a "--yes") (do (put o :yes true) (++ i))
-      (= a "--source") (do (put o :source (or (get args (inc i)) (refuse 2 "--source needs a PATH"))) (+= i 2))
-      (= a "--only") (do (put o :only (or (get args (inc i)) (refuse 2 "--only needs KINDS, comma-separated"))) (+= i 2))
-      (= a "--overwrite") (do (put o :overwrite true) (++ i))
-      (= a "--keep-running") (do (put o :keep-running true) (++ i))
-      (= a "--dry-run") (do (put o :dry-run true) (++ i))
-      (= a "--sources") (do (put o :sources true) (++ i))
-      (= a "--remove") (do (put o :remove (or (get args (inc i)) (refuse 2 "--remove needs a source's label"))) (+= i 2))
-      (index-of a ["-h" "--help"]) (do (put o :help true) (++ i))
-      (= a "--version") (do (put o :version true) (++ i))
-      (string/has-prefix? "-" a) (refuse 2 "no option " a)
-      # The rest of the line is the verb's own: its flags are its to read.
-      (and (empty? (o :positional)) (index-of a ["secrets" "sandbox" "web" "login" "logout" "machine" "update" "profile" "profiles"]))
-      (do (array/push (o :positional) a) (put o :words (slice args (inc i))) (set i n))
-      (do (array/push (o :positional) a) (++ i))))
+      (let [v (value-for "--cursor needs N, the newest cursor read")]
+        (put o :cursor (or (scan-number v) (refuse 2 "--cursor takes a log position, not \"" v "\""))))
+      (= a "--policy") (put o :policy (value-for "--policy needs a policy"))
+      (= a "--ephemeral") (put o :ephemeral true)
+      (= a "--pristine") (put o :pristine true)
+      (= name "--sandbox") (put o :sandbox true)
+      (= a "--yes") (put o :yes true)
+      (= a "--source") (put o :source (value-for "--source needs a PATH"))
+      (= a "--only") (put o :only (value-for "--only needs KINDS, comma-separated"))
+      (= a "--overwrite") (put o :overwrite true)
+      (= a "--keep-running") (put o :keep-running true)
+      (= a "--dry-run") (put o :dry-run true)
+      (= a "--sources") (put o :sources true)
+      (= a "--remove") (put o :remove (value-for "--remove needs a source's label"))
+      (index-of name ["--provider" "--model" "--effort"])
+      (let [noun (string/ascii-upper (string/slice name 2))
+            key (string/slice name 2)
+            v (value-for (string name " needs a " noun))]
+        (when (target key) (refuse 2 name " names a second " key ", " v "; a session runs on one"))
+        (when (or (util/blank? v) (string/has-prefix? "-" v))
+          (refuse 2 name " needs a " noun ", not \"" v "\""))
+        (put target key v))
+      (= name "--prompt-file")
+      (do (when prompt-file (refuse 2 "--prompt-file names a second FILE; a launch sends one first prompt"))
+        (set prompt-file (value-for "--prompt-file needs a FILE")))
+      (string/has-prefix? "-" a)
+      (refuse 2 (verbs/unknown-word-text "option" a (offered launch-options)))
+      (empty? (o :positional))
+      (let [verb (or name (refuse 2 (verbs/unknown-word-text "command" a (offered launch-verbs))))]
+        (when (and (= verb "resume") (o :continue))
+          (refuse 2 "a launch opens one session: nodecode resume [SESSION-ID], or nodecode -c"))
+        (array/push (o :positional) verb)
+        # `help WORD': WORD's own help, a command's or an option's, or a refusal.
+        (when (= verb "help")
+          (def word (get args (inc i)))
+          (put o :help [(when word (or (launch-name word launch-verbs launch-options)
+                                       (refuse 2 (verbs/unknown-word-text
+                                                   (if (string/has-prefix? "-" word) "option" "command")
+                                                   word (offered (if (string/has-prefix? "-" word) launch-options launch-verbs))))))
+                        (slice args (min n (+ i 2)))])
+          (break))
+        # The rest of the line is the verb's own: its flags are its to read.
+        # `gateway run' and `gateway setup' are the launch's to read on.
+        (when (or (index-of verb own-words)
+                  (and (= verb "gateway") (or (not (index-of (get args (inc i)) ["run" "setup"]))
+                                              (some verbs/help-flag? (slice args (inc i))))))
+          (def words (slice args (inc i)))
+          (put o :words words)
+          (array/concat (o :positional) words)
+          (set i n)))
+      (array/push (o :positional) a))
+    (++ i))
   (def pos (o :positional))
-  (put o :command (when (not (empty? pos)) (pos 0)))
+  (put o :command (first pos))
   (put o :rest (if (empty? pos) @[] (slice pos 1)))
+  (when (o :help) (break o))
+  (def words-prompt (o :prompt))
+  (when (and words-prompt prompt-file)
+    (refuse 2 "a launch sends one first prompt: -- PROMPT or --prompt-file FILE"))
+  (def cmd (o :command))
+  (when (or (not (empty? target)) words-prompt prompt-file (not (empty? files)))
+    (unless (index-of cmd shell-commands)
+      (refuse 2 (cond (not (empty? target)) (string "--" (first (filter target ["provider" "model" "effort"])))
+                      prompt-file "--prompt-file"
+                      (not (empty? files)) (string "@" (first files))
+                      "a first prompt")
+              " is the shell's: nodecode [-p NAME] [--provider P] [--model M] [--effort E] [@FILE...] -- PROMPT"))
+    (when (and (not (empty? target)) (or (= cmd "resume") (o :continue)))
+      (refuse 2 "resume keeps the model " (or (get (o :rest) 0) "the session")
+              " began on: /models in the shell picks another"))
+    (when (and (= cmd "resume") (empty? (o :rest)) (not (o :continue)) (or words-prompt prompt-file (not (empty? files))))
+      (refuse 2 "a bare resume opens the picker, and a first prompt needs its session: nodecode resume SESSION-ID -- PROMPT, or nodecode -c -- PROMPT")))
+  # Read now, before anything boots: a prompt that cannot be had stops the
+  # launch here, with nothing started.
+  (try
+    (do
+      (def said (if prompt-file (launch-args/prompt-file prompt-file) words-prompt))
+      (if (or said (not (empty? files)))
+        (let [[text images] (launch-args/launch-files files said)]
+          (put o :prompt (launch-args/prompt-text text said))
+          (unless (empty? images) (put o :images images)))
+        (put o :prompt said)))
+    ([e] (refuse 2 (or (launch-args/usage-refusal e) e))))
+  (unless (empty? target) (put o :target target))
   o)
 
 (defn- store-of [o]
@@ -294,9 +440,30 @@ Options:
 
 # ------------------------------------------------------------------ serve
 
+(def cell-switch-seconds
+  "The seconds `nodecode add' waits for a cell's turn-on unless --wait says
+  otherwise (upstream's *cell-switch-seconds*)."
+  600)
+
+(defn cell-switch-deadline
+  "The seconds the organism gives a turn-on whose waiter waits SECONDS: all
+  but a margin of 30 s, or half of SECONDS when that is less, kept for the
+  load and the answer."
+  [seconds]
+  (- seconds (min 30 (math/floor (/ seconds 2)))))
+
+(defn- install-within
+  "Install SRC (cells/install) within SECONDS, the deadline a waiter of
+  WAIT seconds leaves it; past it, the install stops and says so."
+  [src wait]
+  (def given (cell-switch-deadline wait))
+  (def cell (string/replace "nodecode-" "" (string/replace "nc://" "" src)))
+  (try (ev/with-deadline given (cells/install src))
+    ([e] (error (if (= e "deadline expired") (string cell " was not installed within " given " s") e)))))
+
 (defn admin [op args]
   (case op
-    "install" (let [r (cells/install (get args 0))] (string (r :name) " " (r :status) (if (r :error) (string ": " (r :error)) "")))
+    "install" (let [r (install-within (get args 0) (let [w (get args 1)] (if (and (number? w) (pos? w)) w cell-switch-seconds)))] (string (r :name) " " (r :status) (if (r :error) (string ": " (r :error)) "")))
     "remove" (string "moved to " (cells/remove-cell (get args 0)))
     "cells" (cells/report)
     "restart-cells" (cells/restart-cells (get args 0))
@@ -417,10 +584,25 @@ Options:
     (do (print (get-in r ["response" "value"] (r "message"))) 0)
     (do (eprint "nodecode: " (r "message")) 1)))
 
-(defn cmd-add [o]
-  (def src (or (get (o :rest) 0) (refuse 2 "add needs a cell: nodecode add NAME|PATH|URL")))
+(defn cmd-add
+  "nodecode add nc://NAME [--yes] [--wait SECONDS]: the cell installed and
+  turned on -- by the organism serving this home when one does -- within
+  SECONDS (600 unless said)."
+  [o]
+  (def words (or (o :words) []))
+  (def at (index-of "--wait" words))
+  (def given (when at (get words (inc at))))
+  (def wait (cond (nil? at) cell-switch-seconds
+                  (and given (peg/match ~(* (some :d) -1) given)) (scan-number given)))
+  (unless (and wait (pos? wait))
+    (answer-and-quit ["--wait takes the seconds add waits, a whole number above 0" 2 :error]))
+  (def named (filter |(not= "--yes" $) (if at [;(slice words 0 at) ;(slice words (min (length words) (+ at 2)))] words)))
+  (def yes (or (o :yes) (truthy? (index-of "--yes" words))))
+  (unless (and (= 1 (length named)) (not (string/has-prefix? "-" (first named))))
+    (answer-and-quit ["add takes one cell: nodecode add nc://NAME [--yes] [--wait SECONDS]" 2 :error]))
+  (def src (first named))
   (def bare (string/replace "nodecode-" "" (string/replace "nc://" "" src)))
-  (when (and (not (cells/shipped bare)) (not (o :yes)) (not (util/dir? (util/resolve-path src))))
+  (when (and (not (cells/shipped bare)) (not yes) (not (util/dir? (util/resolve-path src))))
     (if (os/isatty stdin)
       (do (prin "nodecode: " src " is code from outside this binary and runs with your authority. Install it? [y/N] ")
         (flush)
@@ -429,9 +611,19 @@ Options:
       (refuse 1 src " is code from outside this binary and there is no terminal to ask: nothing was installed; add --yes to install it")))
   (with-organism (paths/store-path)
     (fn [conn]
-      (if conn (admin-call conn "install" [src])
+      (if conn
+        (let [pid (get (store/read-owner (paths/store-path)) "pid")
+              [ok r] (try [true (ev/with-deadline wait (client/command conn {"type" "admin" "op" "install" "args" [src wait]}))]
+                       ([e] [false e]))]
+          (cond
+            (not ok) (refuse 1 (if (= r "deadline expired")
+                                 (string "the nodecode serving this home" (if pid (string " (pid " pid ")") "")
+                                         " did not answer within " wait " s; " bare " may still be coming on there")
+                                 r))
+            (= "accepted" (r "status")) (do (print (get-in r ["response" "value"] (r "message"))) 0)
+            (do (eprint "nodecode: " (r "message")) 1)))
         # No organism runs: the cell is installed now and loads at the next launch.
-        (let [rec (try (cells/install src) ([e] (refuse 1 e)))]
+        (let [rec (try (install-within src wait) ([e] (refuse 1 e)))]
           (print (rec :name) " installed; it loads at the next launch")
           0)))))
 
@@ -508,41 +700,50 @@ Options:
   (store/close st)
   0)
 
-(defn cmd-gateway [o store-path]
-  (def words (array/slice (o :rest) 1))
-  (def verb (get (o :rest) 0 "status"))
-  (def force (truthy? (index-of "--force" words)))
+(defn cmd-gateway
+  "nodecode gateway [VERB]: the verbs of background/gateway-verbs; with
+  none, where the gateway stands.  A refusal of the words exits 2, one of
+  the act 1."
+  [o store-path]
+  (def [kind verb rest] (background/read-gateway-words (o :rest)))
+  (case kind
+    :help (answer-and-quit [verb 0 :output])
+    :refused (answer-and-quit [verb 2 :error]))
+  (def force (truthy? (and (index-of verb ["off" "restart"]) (index-of "--force" rest))))
+  (def words (if force (filter |(not= "--force" $) rest) rest))
   (def command (background/gateway-command-name))
   (defn report [state] (print (background/gateway-report state :command command)))
   (defn act [f]
     (def [ok v] (try [true (f)] ([e] [false e])))
     (if ok v (refuse 1 "gateway " verb ": " v)))
-  (defn only [& allowed]
-    (when-let [w (find |(not (index-of $ allowed)) words)]
-      (refuse 2 "gateway " verb " takes no " w)))
+  (defn nothing-more []
+    (unless (empty? words)
+      (answer-and-quit [(verbs/usage-fail "nodecode gateway" verb
+                                          (string verb " does not take " (string/join (map |(string/format "%j" $) words) " ") "."))
+                        2 :error])))
   (case verb
-    "status" (do (only) (report (background/gateway-state)) 0)
-    "run" (do (only) (background/await-free-store store-path) (serve store-path))
-    "stop" (with-organism store-path
-             (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
-                          (do (print "not running") 0))))
-    "setup" (do (when (> (length (o :rest)) 2)
+    "status" (do (nothing-more) (report (background/gateway-state)) 0)
+    "run" (do (nothing-more) (background/await-free-store store-path) (serve store-path))
+    "stop" (do (nothing-more)
+             (with-organism store-path
+               (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
+                            (do (print "not running") 0)))))
+    "setup" (do (when (> (length words) 1)
                   (refuse 2 "gateway setup takes one CHANNEL: nodecode gateway setup discord"))
               (unless (and (os/isatty stdin) (os/isatty stdout))
                 (refuse 2 "nodecode gateway setup needs a terminal (no controlling tty); run it in one."))
-              (shell/main store-path :setup (or (get (o :rest) 1) true)))
-    "on" (do (only) (def st (act |(background/gateway-on)))
+              (shell/main store-path :setup (or (get words 0) true)))
+    "on" (do (nothing-more) (def st (act |(background/gateway-on)))
            (print "the gateway is on") (report st) 0)
-    "off" (do (only "--force") (def st (act |(background/gateway-off :force force)))
+    "off" (do (nothing-more) (def st (act |(background/gateway-off :force force)))
             (print "the gateway is off") (report st) 0)
-    "restart" (do (only "--force") (def st (act |(background/gateway-restart :force force)))
+    "restart" (do (nothing-more) (def st (act |(background/gateway-restart :force force)))
                 (print "the gateway restarted") (report st) 0)
-    "logs" (do (only "--follow")
-             (if (index-of "--follow" words)
+    "logs" (let [follow (some |(index-of $ ["--follow" "-f"]) words)]
+             (if follow
                (do (unless (background/gateway-unit-path) (refuse 1 "gateway logs: " (background/platform-reason)))
                  (os/execute (background/gateway-log-argv :follow true) :p))
-               (do (print (act |(background/gateway-log-text))) 0)))
-    (refuse 2 "gateway takes status, on, off, restart, logs, run, stop or setup [CHANNEL]")))
+               (do (nothing-more) (print (act |(background/gateway-log-text))) 0)))))
 
 (defn- head-status
   "The status a HEAD of PATH on 127.0.0.1:PORT answers, or nil."
@@ -607,9 +808,10 @@ Options:
   (set profiles/switch-performer
        (fn [name _] (os/posix-exec (profiles/switch-plan name (client/self)) :p)
          (string "switched to " name)))
-  (try (do (print (profiles/profile-command words)) 0)
-    ([e] (if (profiles/needs-yes? e) (refuse 1 (e :needs-yes))
-           (do (eprint "nodecode: " e) 1)))))
+  (try (do (print (string/trimr (profiles/profile-command words) "\n")) 0)
+    ([e] (cond (profiles/needs-yes? e) (refuse 1 (e :needs-yes))
+               (profiles/usage-refusal e) (answer-and-quit [(profiles/usage-refusal e) 2 :error])
+               (do (eprint "nodecode: " e) 1)))))
 
 (defn cmd-import
   "nodecode import: the preview, landed on --yes or when the operator says
@@ -730,6 +932,20 @@ Options:
   (print "https: " (if ok (string "ok (" v ")") (string "failed: " v)))
   0)
 
+(defn- shell-launch
+  "Open the shell O's line asks for -- full-screen on a terminal, else the
+  line-mode shell -- with its first prompt and the target its fresh session
+  runs on.  The full-screen shell reads the text piped into stdin first: it
+  leads the first prompt (launch-args/piped); the line shell reads its lines
+  from stdin instead."
+  [o &named session continue setup]
+  (if (full-screen?)
+    (let [first-prompt (try (launch-args/piped (o :prompt))
+                         ([e] (refuse 2 (or (launch-args/usage-refusal e) e))))]
+      (tui-run (store-of o) :session session :continue continue :setup setup
+               :first-prompt first-prompt :images (o :images) :target (o :target)))
+    (shell/main (store-of o) :session session :continue continue
+                :first-prompt (o :prompt) :images (o :images) :target (o :target))))
 
 (defn main [& argv]
   (def args (slice argv 1))
@@ -743,21 +959,19 @@ Options:
                 (when-let [a (first argv)] (if (string/find "/" a) (util/resolve-path a) (util/which a)))
                 "nodecode")])))
   (def o (parse-args args))
+  # Help and the version read no home, so a profile that does not exist yet
+  # never stands between an operator and the help.
   (when (o :version) (print "nodecode " organism/version) (os/exit 0))
-  (when (and (o :help) (nil? (o :command))) (print (usage-text)) (os/exit 0))
+  (when-let [[topic more] (o :help)]
+    (answer-and-quit (try [(launch-help-text topic more) 0 :output]
+                       ([e] [(string e) 2 :error]))))
   (when-let [p (o :profile)]
-    (unless (paths/profile-name? p)
-      (refuse 2 "\"" p "\" is not a profile name: a-z, 0-9, _ and -, 64 at most, starting with a letter or digit"))
     (unless (or (= p "default") (util/dir? (paths/profile-home p)))
       (refuse 2 "no profile \"" p "\". \"nodecode profile create " p "\" makes one."))
     (set paths/*profile-flag* p))
   (paths/set-home!)
   (when (o :pristine) (os/setenv "NODECODE_PRISTINE" "1"))
   (def cmd (o :command))
-  (when (and cmd (or (not (index-of cmd commands)) (withheld? cmd)))
-    (def guess (util/did-you-mean cmd (filter |(not (withheld? $)) commands)))
-    (refuse 2 "no command \"" cmd "\"." (if guess (string " Did you mean \"" guess "\"?") "")))
-  (when (and (o :help) cmd) (print (or (verb-help cmd) (usage-text))) (os/exit 0))
   (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "snapshot" "snapshots" "trial" "warm" "warm-dump" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
   # The jail fronts the organism a shell starts: a serve, rpc or one-shot
@@ -784,23 +998,19 @@ Options:
   (when (index-of cmd ["serve" "rpc" "mcp" "acp" "worker"]) (lazy/release! tui))
   (def code
     (case cmd
-      nil (if (full-screen?)
-            (tui-run (store-of o) :first-prompt (o :prompt) :continue (o :continue))
-            (shell/main (store-of o) :first-prompt (o :prompt) :continue (o :continue)))
+      nil (shell-launch o :continue (o :continue))
       # The shell with the setup walk on its first frame: the full-screen
       # shell only, as upstream's verb that says TERMINAL.
       "setup" (do (unless (empty? (o :rest)) (refuse 2 "setup takes no arguments: nodecode setup"))
                 (unless (full-screen?)
                   (eprint "nodecode setup needs a terminal (no controlling tty); run it in one.")
                   (os/exit 2))
-                (tui-run (store-of o) :setup true))
+                (shell-launch o :setup true))
       "resume" (do (when (o :ephemeral) (refuse 2 "--ephemeral cannot resume: a fresh store has no session; resume one with --store PATH"))
                  (when (and (o :continue) (not (empty? (o :rest)))) (refuse 2 "a launch opens one session: nodecode resume [SESSION-ID], or nodecode -c"))
                  (when (and (o :prompt) (empty? (o :rest)))
                    (refuse 2 "a bare resume opens the picker, and a first prompt needs its session: nodecode resume SESSION-ID -- PROMPT, or nodecode -c -- PROMPT"))
-                 (if (full-screen?)
-                   (tui-run (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))
-                   (shell/main (store-of o) :session (get (o :rest) 0) :first-prompt (o :prompt) :continue (empty? (o :rest)))))
+                 (shell-launch o :session (get (o :rest) 0) :continue (empty? (o :rest))))
       "serve" (do (when (o :ephemeral) (refuse 2 "--ephemeral is a shell's flag: a headless owner names its store with --store PATH"))
                 (let [sp (store-of o)] (crash/guarding sp |(serve sp))))
       "rpc" (do (when (and (o :cursor) (empty? (o :rest)))
@@ -837,7 +1047,7 @@ Options:
                                    (secrets/answer (o :words))))
       "sandbox" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "sandbox") 0 :output]
                                    (home-sandbox/answer (o :words))))
-      "help" (do (print (or (verb-help (get (o :rest) 0)) (usage-text))) 0)
+      "help" (do (prin (launch-help-text (get (o :rest) 0))) 0)
       "version" (do (print "nodecode " organism/version) 0)
       (refuse 2 "no command " cmd)))
   # Exit at once: a reader thread blocked on a terminal must not hold up

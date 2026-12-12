@@ -46,7 +46,7 @@
 (deftest "the gate is off: --sandbox and secrets refused, help naming neither"
   (def r (nc "--sandbox"))
   (check (= 2 (r :code)))
-  (check (string/has-prefix? "nodecode: no option --sandbox\n" (r :err)) (r :err))
+  (check (string/has-prefix? "nodecode: no option \"--sandbox\".\n" (r :err)) (r :err))
   (def s (nc "secrets" "list"))
   (check (= 2 (s :code)))
   (check (string/has-prefix? "nodecode: no command \"secrets\"." (s :err)) (s :err))
@@ -61,7 +61,7 @@
 
 (deftest "the gate on: --sandbox and secrets offered, --sandbox a shell's flag"
   (def h (nc-offered "--help"))
-  (check (string/find "  --sandbox               Run the organism in an OS jail" (h :out)) (h :out))
+  (check (string/find "  --sandbox               run the organism in an OS jail; the shell stays outside" (h :out)) (h :out))
   (check (string/find "  secrets [split | list]" (h :out)))
   (check (string/find "  sandbox [review | release]" (h :out)))
   (check (= "secrets/ holds no file\n" ((nc-offered "secrets" "list") :out)))
