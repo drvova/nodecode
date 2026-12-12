@@ -1125,7 +1125,7 @@
   (def started (or (record :started-at) (get (first (record :exchanges)) :at)))
   (append-at st id "session.created" @{"cwd" (record :cwd) "kind" "import" "recorder" (record :world)
                                       "model" (when (string? (record :model)) (record :model))} started)
-  (when (record :title) (append-at st id "session.titled" @{"title" (record :title)} started))
+  (when (record :title) (append-at st id "session.title" @{"title" (record :title)} started))
   (eachp [i x] (record :exchanges)
     (def tid (util/random-id "t-" 8))
     (def cid (util/random-id "c-" 8))

@@ -10,6 +10,14 @@
 (import ./paths)
 (import ./git)
 (import ./organism)
+(import ./store)
+
+(defn- record-fact
+  "Append one generation fact (upstream's record-generation-fact) when a
+  store is open: TYPE with PAYLOAD, on no session."
+  [type payload]
+  (when-let [st (organism/state :store)]
+    (try (store/append st nil type payload) ([e] (eprint "generation fact: " e)))))
 
 (defn- file [] (paths/home "generations.jsonl"))
 
@@ -42,6 +50,9 @@
       (def f (file/open (file) :ab))
       (file/write f (string (json/encode g) "\n"))
       (file/close f)
+      (record-fact "organism.generation_sealed"
+                   @{"number" (g "n") "binary" organism/version
+                     "rows" (seq [[name sha] :in (sort (pairs h))] (string name " " sha))})
       g)))
 
 (defn find-gen [n] (find |(= n ($ "n")) (all)))
@@ -72,4 +83,6 @@
       (do (git/restore-tree d sha (string "rollback to generation " n))
         (array/push changed (string "restored " name)))
       (unless (util/dir? d) (array/push changed (string "could not restore " name ": its history is gone")))))
+  (record-fact "organism.generation_restored"
+               @{"to" n "from" (or (get (last (all)) "n") :null) "session" :null "lines" changed})
   changed)

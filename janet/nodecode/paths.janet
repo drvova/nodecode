@@ -65,7 +65,9 @@
 (defn auth-path [] (home "auth.json"))
 (defn cells-dir [] (home "cells"))
 (defn generations-dir [] (home "generations"))
-(defn token-path [] (home "gateway.token"))
+(defn token-path
+  "The operator token's file (upstream's <home>/operator-token)."
+  [] (home "operator-token"))
 (defn log-path [] (home "nodecode.log"))
 
 (defn cache-dir

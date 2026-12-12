@@ -238,7 +238,7 @@
     (def events (checkpoint/composed-events st room))
     (def [visible _] (checkpoint/visible-turn-set st room))
     (def evicted @{})
-    (each e events (when (= "context.evicted" (e "type")) (each t (or (get-in e ["payload" "turns"]) []) (put evicted t true))))
+    (each e events (when (context/eviction-fact? e) (each t (or (get-in e ["payload" "turns"]) []) (put evicted t true))))
     (def sizes @{})
     (def order @[])
     (each e events
@@ -252,8 +252,7 @@
       (def keep (div budget 2))
       (each t order (when (> total keep) (array/push out t) (-= total (sizes t))))
       (unless (empty? out)
-        (store/append st room "context.evicted" @{"turns" out "reason" "room_budget"})
-        out))))
+        (context/record-eviction st room out "room_budget")))))
 
 (def unasked-prompt "[no new message: this answer follows on from the exchange above]")
 

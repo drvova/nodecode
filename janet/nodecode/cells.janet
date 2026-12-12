@@ -61,6 +61,7 @@
 (import ./questions)
 (import ./regex)
 (import ./image/zlib)
+(import ./settings)
 
 (def state @{:cells @{} :commands @{} :routes @{} :lanes @[] :no-start false :api nil :hub-source nil})
 # :cells name -> record; :commands slash command -> {:fn :description :cell};
@@ -111,7 +112,7 @@
                   ["textrules" (require "./textrules")] ["questions" (require "./questions")]
                   ["regex" (require "./regex")] ["usage" (require "./usage")]
                   ["catalog" (require "./catalog")] ["image" (require "./image/fit")]
-                  ["account" (require "./account")]]
+                  ["account" (require "./account")] ["settings" (require "./settings")]]
   (provide prefix m))
 
 (defn kit
@@ -224,12 +225,40 @@
 
 # ----------------------------------------------------------- define-cell
 
+(defn command-entry
+  "The catalog entry of the command NAME a cell declares: F answering it,
+  DESCRIPTION, and OPTS (:trigger :reads :session, as define-cell takes
+  them) checked here, where the cell's mistake can still be named."
+  [name f desc opts &opt cell]
+  (def o (table ;(or opts [])))
+  (each k (keys o)
+    (unless (index-of k [:trigger :reads :session])
+      (error (string "/" name ": a command takes :trigger, :reads and :session, not " k))))
+  (def trigger (o :trigger))
+  (unless (or (nil? trigger) (and (string? trigger) (= 1 (length trigger))))
+    (error (string "/" name ": :trigger is one character, as \"$\"")))
+  (def reads (or (o :reads) []))
+  (unless (and (indexed? reads) (all |(= :draft $) reads))
+    (error (string "/" name ": :reads takes a list of :draft, not " (string/format "%j" reads))))
+  {:fn f :description (or desc "") :cell cell :trigger trigger :reads (tuple ;reads)
+   :session (not= false (o :session))})
+
 (defn define-cell
   "Declare what this cell adds. Clauses, any number of each:
     :hook [name key (fn [next & args] ...)]
     :tool [name description schema (fn [input ctx] ...)]
     :provider [name spec]
-    :command [name (fn [args session-id] ...) description]
+    :command [name (fn [args session-id] ...) description & opts]  a slash
+        command, run through POST /api/gateway/slash, a room, ACP. Opts:
+        :trigger `$` -- the one character a shell's composer opens it on
+        as the draft's first; :reads [:draft] -- it is handed the
+        composer's text as a :draft keyword argument; :session false --
+        it acts on no session, so a client with none open runs it as it
+        is.  It answers TEXT, or [TEXT DIALOG] (list-dialog), or [TEXT
+        DIALOG EFFECTS], each effect what the shell that ran it does:
+        [:clipboard TEXT] copies TEXT, [:draft TEXT :how :set|:insert|:append]
+        puts it in the composer, [:open SESSION :prompt TEXT] opens that
+        session in a new tab.
     :route [METHOD? path (fn [request] ...) & opts]  a route on the control
         surface: the gateway's port and `api`. METHOD (\"GET\", \"POST\", ...)
         is optional: without it the route answers every method. A PATH
@@ -438,8 +467,8 @@
       (def topic (keyword topic))
       (organism/set-help-topic topic summary text)
       (array/push undo (fn [] (organism/set-help-topic topic nil))))
-    (each [n f desc] (decl :commands)
-      (put-in state [:commands (string n)] {:fn f :description desc :cell (rec :name)})
+    (each [n f desc & opts] (decl :commands)
+      (put-in state [:commands (string n)] (command-entry n f desc opts (rec :name)))
       (array/push undo (fn [] (put-in state [:commands (string n)] nil))))
     (each [n sigil rows & opts] (or (decl :lanes) [])
       (register-composer-lane (rec :name) n sigil rows ;opts)
@@ -458,6 +487,8 @@
 
 (defn- unapply! [rec]
   (each u (reverse (or (rec :undo) [])) (try (u) ([e] (eprint "cell " (rec :name) " stop: " e))))
+  # The status rows its start set go with it, whatever its stop cleared.
+  (organism/end-cell-rows (rec :name))
   (put rec :undo nil))
 
 # ------------------------------------------------------------- loading
@@ -531,10 +562,34 @@
   (each d (reverse (dependents name)) (unload-one d))
   (unload-one name))
 
+(defn refresh-shipped-cell-notice
+  "Keep the board's notice of the shipped cells not installed yet (upstream
+  cells.lisp's refresh-shipped-cell-notice): each named once per home, the
+  names kept in <home>/cells-named, so a home that chose few is not told on
+  every launch; cleared once none is new. Nothing while the cells folder is
+  not there."
+  []
+  (def root (paths/cells-dir))
+  (when (util/dir? root)
+    (def named-path (paths/home "cells-named"))
+    (def named (filter |(not (empty? $)) (map util/trim (string/split "\n" (or (util/slurp-or named-path) "")))))
+    (def missing (seq [n :in (sort (keys shipped))
+                       :when (and (not (util/exists? (util/path-join root n))) (not (index-of n named)))]
+                   n))
+    (unless (empty? missing)
+      (try (util/write-atomic named-path (string (string/join [;named ;missing] "\n") "\n")) ([_] nil)))
+    (organism/note-standing
+      "nodecode-shipped-cells"
+      (unless (empty? missing)
+        (string (length missing) " cell" (if (= 1 (length missing)) "" "s") " not installed yet: "
+                (string/join missing ", ") " · /cells turns any of them on"))
+      :info)))
+
 (defn load-all
   "Load every enabled cell in dependency order (layers and knowledge are data
   here; the layer loads after, from evolve/boot-layer)."
   []
+  (when-let [t (config/start-notice)] (organism/notice t :level :warning :key "shared config"))
   (def found (discover))
   (each c found
     (when (c :error) (put-in state [:cells (c :name)] @{:name (c :name) :dir (c :dir) :status :failed :error (c :error)})))
@@ -542,6 +597,7 @@
   (each r refused
     (put-in state [:cells (r :name)] @{:name (r :name) :status :refused :error (r :reason)}))
   (each c order (load-cell c))
+  (refresh-shipped-cell-notice)
   (values (state :cells)))
 
 (defn reload-cell
@@ -675,6 +731,7 @@
     (do (put-in state [:cells (c :name)] @{:name (c :name) :dir dir :status :refused :error (r :reason)})
       (get-in state [:cells (c :name)]))
     (let [rec (load-cell c)]
+      (refresh-shipped-cell-notice)
       (when (organism/state :store)
         (organism/publish @{"type" "organism.cells" "text" (report)}))
       rec)))
@@ -690,6 +747,7 @@
   (util/mkdirp trash)
   (def dest (util/path-join trash (string name "-" (util/now-ms))))
   (os/rename d dest)
+  (refresh-shipped-cell-notice)
   dest)
 
 # ------------------------------------------------------- sharing code
@@ -721,46 +779,153 @@
   (merge-module (loading-env "use-cell") env (or prefix "") false)
   name)
 # A command typed alone answers its text and a dialog: a row for each thing
-# it does (upstream's list-dialog, run-row and ask-row).  The line-mode
-# clients draw no dialog, so its rows are written under the text, each with
-# the line it runs.
+# it does (upstream's list-dialog, run-row and ask-row, gateway.lisp and
+# tui/commands/bare.lisp).  A surface that draws a panel -- the web page, a
+# shell -- reads the dialog as JSON (`dialog-json`); a line-mode client
+# draws none, so its rows are written under the text, each with the line
+# it runs.
 
 (defn run-row
-  "A dialog row that runs LINE: {:label :line :detail}."
-  [title line &named detail mark]
-  {:kind :run :label title :line line :detail detail :mark mark})
+  "A dialog row whose Enter runs LINE: {:label :line :detail ...}; KVS are
+  the rest of a row's vocabulary -- :mark :mark-tone :key :verb :suffix."
+  [title line &named detail mark mark-tone key verb suffix]
+  {:kind :run :label title :line line :detail detail :mark mark :mark-tone mark-tone
+   :key key :verb verb :suffix suffix})
 
 (defn ask-row
-  "A dialog row that asks for WHAT (its PLACEHOLDER) and runs LINE with it."
-  [title what line &named placeholder verb detail]
-  {:kind :ask :label title :what what :line line :placeholder placeholder :detail detail})
+  "A dialog row that asks for WHAT (its PLACEHOLDER) and runs LINE with it:
+  VERB the word Enter does there."
+  [title what line &named placeholder verb detail mark key]
+  {:kind :ask :label title :what what :line line :placeholder placeholder :detail detail
+   :verb verb :mark mark :key key})
 
 (defn list-dialog
-  "A dialog: TITLE, SUMMARY, ROWS."
-  [&named title summary rows]
-  {:dialog true :title title :summary summary :rows (or rows [])})
+  "A dialog: TITLE, SUMMARY, ROWS, and the rest of upstream's LIST-DIALOG
+  -- CONTEXT the muted label beside the title, TABS ({:label :count
+  :value} each, a row's :key the tab it shows under), SEARCHABLE and its
+  SEARCH-PLACEHOLDER, EMPTY-LABEL, HINT, TONE, PICTURE."
+  [&named title summary rows context tabs searchable search-placeholder empty-label
+   no-match-label hint tone summary-tone picture]
+  {:dialog true :title title :summary summary :rows (or rows []) :context context :tabs tabs
+   :searchable searchable :search-placeholder search-placeholder :empty-label empty-label
+   :no-match-label no-match-label :hint hint :tone tone :summary-tone summary-tone :picture picture})
+
+(defn dialog?
+  "Whether V is a dialog list-dialog made."
+  [v]
+  (and (dictionary? v) (truthy? (v :dialog))))
+
+(defn- tone-name [t] (when t (string/ascii-lower (string t))))
+
+(defn dialog-json
+  "DIALOG (list-dialog's) as the JSON object an answer carries; a member
+  it leaves nil is absent."
+  [d]
+  (def out @{"title" (or (d :title) "") "context" (or (d :context) "")
+             "searchable" (truthy? (d :searchable))
+             "search_placeholder" (or (d :search-placeholder) "") "empty_label" (or (d :empty-label) "")})
+  (each [k j] [[:no-match-label "no_match_label"] [:hint "hint"] [:summary "summary"]]
+    (when (d k) (put out j (d k))))
+  (when-let [t (tone-name (d :summary-tone))] (put out "summary_tone" t))
+  (when-let [t (tone-name (d :tone))] (put out "tone" t))
+  (when-let [tabs (d :tabs)]
+    (put out "tabs" (seq [tab :in tabs]
+                      (def o @{"label" (or (tab :label) "")})
+                      (when (tab :count) (put o "count" (tab :count)))
+                      (when (tab :value) (put o "value" (tab :value)))
+                      o)))
+  (when-let [p (d :picture)]
+    (def o @{"rows" (or (p :rows) @[]) "label" (or (p :label) "")})
+    (when (p :palette) (put o "palette" (p :palette)))
+    (when (p :beside) (put o "beside" true))
+    (when (p :strip) (put o "strip" (p :strip)))
+    (put out "picture" o))
+  (put out "rows"
+       (seq [r :in (d :rows)]
+         (def o @{"key" (or (r :key) "") "label" (or (r :label) "") "detail" (or (r :detail) "")
+                  "mark" (or (r :mark) "")})
+         (each k [:suffix :value :verb] (when (r k) (put o (string k) (r k))))
+         (case (r :kind)
+           :run (put o "run" @{"enter" (r :line)})
+           :ask (let [a @{"label" (or (r :what) "Text") "line" (r :line)}]
+                  (when (r :placeholder) (put a "placeholder" (r :placeholder)))
+                  (when (r :verb) (put a "verb" (r :verb)))
+                  (put o "ask" a))
+           nil)
+         (when (r :run) (put o "run" (r :run)))
+         (when-let [t (tone-name (r :mark-tone))] (put o "mark_tone" t))
+         (when (r :heading) (put o "heading" true))
+         (when-let [opts (r :options)]
+           (put o "options" (seq [x :in opts]
+                              (def oo @{"label" (or (x :label) "") "detail" (or (x :detail) "")
+                                        "mark" (or (x :mark) "")})
+                              (when (x :line) (put oo "run" @{"enter" (x :line)}))
+                              oo)))
+         o))
+  out)
 
 (defn dialog-text
   "DIALOG's rows as lines: each row's label, the line it runs, its detail."
   [dialog]
   (string/join
     (seq [r :in (dialog :rows)]
-      (string "  " (if (r :mark) (string (r :mark) " ") "") (r :label) ": " (r :line)
+      (string "  " (if (r :mark) (string (r :mark) " ") "") (r :label)
+              (if (r :line) (string ": " (r :line)) "")
               (if (= :ask (r :kind)) (string " <" (or (r :placeholder) (r :what)) ">") "")
               (if (r :detail) (string "  -- " (r :detail)) "")))
     "\n"))
 
-(defn run-command
-  "Run the slash command NAME that a cell declared. A command answering
-  [text dialog] answers its text with the dialog's rows under it."
-  [name args session-id]
+(def effect-names
+  "The effects there are, as a caller names them in POST /api/gateway/slash."
+  ["clipboard" "draft" "dismiss" "open"])
+
+(defn effects-json
+  "EFFECTS, a command's third answer, as the JSON array an answer carries:
+  each effect a tuple of keyword and value pairs read as an object, keys
+  and keyword values lowercased, - read as _ ([:draft TEXT :how :insert] ->
+  {draft: TEXT, how: insert}).  A malformed effect raises, naming it."
+  [effects]
+  (seq [e :in effects]
+    (def kv (if (dictionary? e) (mapcat identity (pairs e)) e))
+    (unless (and (indexed? kv) (even? (length kv)) (all keyword? (seq [i :range [0 (length kv) 2]] (kv i))))
+      (error (string "a command's effect is keyword and value pairs, as [:clipboard TEXT]: " (string/format "%j" e))))
+    (tabseq [i :range [0 (length kv) 2]
+             :let [k (kv i) v (kv (inc i))]]
+      (string/replace-all "-" "_" (string/ascii-lower (string k)))
+      (if (keyword? v) (string/ascii-lower (string v)) v))))
+
+(defn command-answer
+  "Run the slash command NAME a cell declared with ARGS for SESSION-ID --
+  DRAFT, the composer's text, handed only to a command that reads it --
+  and answer {:text :dialog :effects}: TEXT what every caller shows, DIALOG
+  and EFFECTS as JSON, nil when it answered none."
+  [name args session-id &named draft]
   (def c (get-in state [:commands name]))
   (unless c (error (string "no command /" name)))
-  (def v ((c :fn) args session-id))
-  (if (and (indexed? v) (= 2 (length v)) (dictionary? (v 1)) ((v 1) :dialog))
-    (let [rows (dialog-text (v 1))]
-      (if (empty? rows) (string (v 0)) (string (v 0) "\n" rows)))
-    v))
+  (def v (if (index-of :draft (or (c :reads) []))
+           ((c :fn) args session-id :draft draft)
+           ((c :fn) args session-id)))
+  (def [text dialog effects]
+    (cond
+      (and (indexed? v) (<= 2 (length v) 3) (or (dialog? (v 1)) (nil? (v 1))))
+      [(v 0) (v 1) (get v 2)]
+      # A room's card controls beside the words: the words alone here.
+      (and (indexed? v) (= 2 (length v)) (or (indexed? (v 1)) (= :clear (v 1))))
+      [(v 0) nil nil]
+      [v nil nil]))
+  {:text (cond (nil? text) (string "/" name " done") (string? text) text (buffer? text) (string text)
+               (string/format "%j" text))
+   :dialog (when dialog (dialog-json dialog))
+   :effects (when (and effects (not (empty? effects))) (effects-json effects))
+   :rows (when dialog (dialog-text dialog))})
+
+(defn run-command
+  "Run the slash command NAME that a cell declared. A command answering
+  [text dialog] answers its text with the dialog's rows under it, for a
+  caller that draws no panel."
+  [name args session-id]
+  (def a (command-answer name args session-id))
+  (if (and (a :rows) (not (empty? (a :rows)))) (string (a :text) "\n" (a :rows)) (a :text)))
 
 (evolve/expose 'run-row run-row "(run-row label line :detail text): a dialog row that runs LINE.")
 (evolve/expose 'ask-row ask-row "(ask-row label what line :placeholder text): a dialog row that asks, then runs LINE.")

@@ -707,7 +707,7 @@
         (put lane :stop-detail nil)
         (note-turn-ended lane tid)
         (enqueue host (lane :session-id) (fn [] (finish-turn host lane d))))))
-  (when (and (= kind "context.evicted") (lane :digest) (not= "room_budget" (p "reason")))
+  (when (and (index-of kind ["session.context.evicted" "context.evicted"]) (lane :digest) (not= "room_budget" (p "reason")))
     (digest-note-evicted (lane :digest) (length (or (p "turns") [])) (p "reason"))))
 
 (defn fold-live

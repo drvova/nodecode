@@ -1,5 +1,6 @@
 # catalog.janet -- what the models.dev catalog says of a model: the family
-# it is filed under and what a million of its tokens cost.
+# it is filed under, what a million of its tokens cost, its window and
+# output limit, its reasoning ladder and the inputs it reads.
 #
 # SPDX-License-Identifier: MIT
 #
@@ -107,7 +108,7 @@
 # read found is kept per id until the file changes.
 (def- facts
   "The members of a catalog row its readers ask."
-  ["family" "cost"])
+  ["family" "cost" "limit" "limits" "modalities" "reasoning" "reasoning_options" "tool_call" "name" "release_date"])
 
 (defn- json-string [raw]
   (if (string/find "\\" raw) (json/decode raw) (string/slice raw 1 -2)))
@@ -198,6 +199,65 @@
           (merge-into (memo 3) found)
           (found id))))))
 
+(defn every-row
+  "Every model id -> its [provider-id entry] rows, provider-id order: the
+  whole catalog, read once per file identity; nil when the cache is absent,
+  oversized or unparseable. What /models lists from."
+  []
+  (def p (catalog-path))
+  (def st (os/stat p))
+  (maybe-refresh (when st (st :modified)))
+  (def same (and memo st (= p (memo 0)) (= (st :modified) (memo 1)) (= (st :size) (memo 2))))
+  (cond
+    (or (nil? st) (not= :file (st :mode)) (> (st :size) max-bytes)) nil
+    (and same (= false (memo 3))) nil
+    (and same (memo 4)) (memo 3)
+    (let [found (try (read-rows (slurp p) :all) ([_] nil))]
+      (set memo [p (st :modified) (st :size) (or found false) (truthy? found)])
+      found)))
+
+(defn bare-id
+  "ID as models.dev keys the model under any provider: lowercase, past its
+  last / (a router's vendor prefix) and short of its first : (a variant
+  such as :free)."
+  [id]
+  (def id (string/ascii-lower (or id "")))
+  (def start (inc (or (last (string/find-all "/" id)) -1)))
+  (def colon (string/find ":" id start))
+  (string/slice id start (or colon (length id))))
+
+(var- release-memo nil) # [every-row table index]
+
+(defn release-date
+  "When MODEL was released, as models.dev dates it: its own row under
+  PROVIDER, else the earliest date any provider gives its bare id (a
+  router's listing carries none of its own); nil when none does."
+  [provider model]
+  (when-let [every (every-row)]
+    (def own (get (find |(= provider ($ 0)) (or (every model) [])) 1))
+    (def d (when own (own "release_date")))
+    (if (and (string? d) (not (empty? d)))
+      d
+      (do
+        (unless (and release-memo (= every (release-memo 0)))
+          (def index @{})
+          (eachp [id rs] every
+            (def b (bare-id id))
+            (each [_ e] rs
+              (def date (e "release_date"))
+              (when (and (string? date) (not (empty? date))
+                         (or (nil? (index b)) (< date (index b))))
+                (put index b date))))
+          (set release-memo [every index]))
+        ((release-memo 1) (bare-id model))))))
+
+(defn turn-model?
+  "Whether a turn can run on catalog ENTRY: it takes tool calls and answers
+  in text alone."
+  [e]
+  (and (= true (e "tool_call"))
+       (all |(= "text" $) (or (get-in e ["modalities" "output"]) []))))
+
 (defn rows
   "Every [provider-id entry] carrying MODEL-ID, in provider-id order: the
   exact id first, then the id after a reseller prefix (\"kr/claude-x\")."
@@ -213,7 +273,8 @@
 
 (defn entry
   "The catalog row for MODEL-ID: PROVIDER's own, else the first in id order.
-  A row holds the members its readers ask: \"family\" and \"cost\"."
+  A row holds the members its readers ask: family, cost, limit(s),
+  modalities, reasoning, reasoning_options and tool_call."
   [model-id &opt provider]
   (def rs (rows model-id))
   (when rs
@@ -280,3 +341,104 @@
           (* (or cache-write-tokens 0) (or cache-write input))
           (* (or output-tokens 0) output))
        1000000)))
+
+# ----------------------------------------------------------- capability
+
+(defn limit
+  "The first of KEYS row E carries as an integer, within limit then limits
+  (context reads context, input, context_input in that order; output reads
+  output), or nil."
+  [e & ks]
+  (some (fn [table]
+          (some (fn [k] (let [v (get-in e [table k])] (when (and (number? v) (= v (math/floor v))) v))) ks))
+        ["limit" "limits"]))
+
+(def effort-ladder "Every reasoning rung, weakest to strongest." ["off" "minimal" "low" "medium" "high" "xhigh" "max"])
+
+(defn effort-rank "VALUE's rank in the ladder, or nil." [v]
+  (when (string? v) (index-of (string/ascii-lower v) effort-ladder)))
+
+(defn effort-levels
+  "Row (or a config models[] entry) E's declared reasoning rungs, weakest
+  first, or nil when it declares no effort option: the effort values of its
+  reasoning_options, in models.dev's shape, \"none\" read as off."
+  [e]
+  (def levels @[])
+  (each o (let [x (get e "reasoning_options")] (if (indexed? x) x []))
+    (when (and (dictionary? o) (= "effort" (o "type")))
+      (each v (or (o "values") [])
+        (def rung (when (string? v) (if (= "none" (string/ascii-lower v)) "off" (string/ascii-lower v))))
+        (when (and (effort-rank rung) (not (index-of rung levels))) (array/push levels rung)))))
+  (unless (empty? levels) (sort-by effort-rank levels)))
+
+(defn declared-efforts
+  "The ladder MODEL-ID declares for PROVIDER, or nil: PROVIDER's own row
+  whenever one is (its silence is a fact), else the ladder the most rows
+  agree on, the wider on a tie."
+  [model-id provider]
+  (def rs (or (rows model-id) []))
+  (def own (find |(= provider ($ 0)) rs))
+  (if own
+    (effort-levels (own 1))
+    (let [ladders (filter identity (map |(effort-levels ($ 1)) rs))
+          uniq (util/distinct-by |(string/format "%j" $) ladders)]
+      (var best nil)
+      (defn score [l] (+ (* 10 (count |(deep= $ l) ladders)) (length l)))
+      (each l uniq (when (or (nil? best) (> (score l) (score best))) (set best l)))
+      best)))
+
+(defn inputs
+  "The input modalities MODEL-ID's row for PROVIDER publishes, or nil."
+  [model-id &opt provider]
+  (def e (entry model-id provider))
+  (def i (when e (get-in e ["modalities" "input"])))
+  (when (indexed? i) i))
+
+# ------------------------------------------------- catalog providers
+# A models.dev provider no config entry names is reachable all the same:
+# its npm package names the wire and its api the base (blanks ${NAME} and
+# all).  The provider-level members are read apart from the rows, once per
+# file.
+
+(def- provider-facts ["api" "npm" "name"])
+
+(def- providers-peg
+  (peg/compile
+    ~{:ws (any (set " \t\r\n"))
+      :string (* "\"" (any (+ (some (if-not (set "\"\\") 1)) (* "\\" 1))) "\"")
+      :number (* (? "-") (+ "0" (* (range "19") (any (range "09"))))
+                 (? (* "." (some (range "09")))) (? (* (set "eE") (? (set "+-")) (some (range "09")))))
+      :member (* :ws :string :ws ":" :value)
+      :object (* "{" :ws (? (* :member (any (* "," :member)))) "}")
+      :array (* "[" :ws (? (* :value (any (* "," :value)))) "]")
+      :value (* :ws (+ :object :array :string :number "true" "false" "null") :ws)
+      :pfield (+ (* :ws (<- (+ ,;(map |(string "\"" $ "\"") provider-facts))) :ws ":" :ws (<- :string) :ws) :member)
+      :provider (group (* "{" :ws (? (* :pfield (any (* "," :pfield)))) "}"))
+      :pmember (+ (group (* :ws (<- :string) :ws ":" :ws :provider :ws)) :member)
+      :main (* :ws "{" :ws (? (* :pmember (any (* "," :pmember)))) "}" :ws -1)}))
+
+(var- providers-memo nil) # [path mtime size table]
+
+(defn provider-info
+  "What the catalog says of provider ID: {\"api\" \"npm\" \"name\"} as
+  published, or nil when the catalog is absent or carries no such provider."
+  [id]
+  (def p (catalog-path))
+  (def st (os/stat p))
+  (when (and st (= :file (st :mode)) (<= (st :size) max-bytes))
+    (unless (and providers-memo (= p (providers-memo 0)) (= (st :modified) (providers-memo 1))
+                 (= (st :size) (providers-memo 2)))
+      (def found (try (peg/match providers-peg (slurp p)) ([_] nil)))
+      (def t @{})
+      (each [pid members] (or found [])
+        (def e @{})
+        (each [k v] (partition 2 members) (put e (json-string k) (json-string v)))
+        (put t (json-string pid) e))
+      (set providers-memo [p (st :modified) (st :size) t]))
+    (get (providers-memo 3) id)))
+
+(defn provider-ids
+  "Every provider id the catalog carries, sorted; empty when it is absent."
+  []
+  (provider-info "")
+  (sort (if (and providers-memo (os/stat (catalog-path))) (keys (providers-memo 3)) @[])))

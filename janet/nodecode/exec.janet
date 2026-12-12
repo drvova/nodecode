@@ -125,6 +125,14 @@
     (if ok (string "live here: " (util/basename p))
       (string "not live: " err))))
 
+(registry/defl written-file
+  "Told that the file at P was written by write-file or edit: what that
+  made live, as the call's words, or nil to let the default say (a cell's
+  or the layer's .janet file is loaded).  A made cell hooks it to reload
+  itself and commit its folder."
+  [p]
+  nil)
+
 (defn write-file
   "(write-file path text) -- writes the whole file, creating parent folders."
   [path text]
@@ -132,7 +140,7 @@
   (def p (resolve path))
   (util/mkdirp (util/dirname p))
   (spit p text)
-  (def live (reload-if-live p))
+  (def live (or (written-file p) (reload-if-live p)))
   (string "wrote " p " (" (length text) " bytes)" (if live (string "; " live) "")))
 
 (defn edit
@@ -149,8 +157,16 @@
     (error (string "edit: the text to replace occurs " n " times in " p "; give more context")))
   (def i (string/find old text))
   (spit p (string (string/slice text 0 i) new (string/slice text (+ i (length old)))))
-  (def live (reload-if-live p))
+  (def live (or (written-file p) (reload-if-live p)))
   (string "edited " p (if live (string "; " live) "")))
+
+(registry/defl look-refusal
+  "Why the model SESSION-ID's turns run on cannot be shown an image, or nil.
+  eval-verbs.janet hooks it with the session's target: a model models.dev says
+  reads text only is refused (upstream's MODEL-READS-IMAGES-P gate); one
+  the catalog does not know is tried."
+  [session-id]
+  nil)
 
 (defn look
   "(look path) -- show yourself the image file at PATH (PNG, JPEG, GIF or
@@ -170,6 +186,7 @@
   (def media (media/media-type (or b "")))
   (unless media
     (error (string "look: " p " is not an image this verb can show: its bytes open no PNG, JPEG, GIF or WebP")))
+  (when-let [why (look-refusal (get (ctx) :session-id))] (error why))
   (when (> size ceiling)
     (error (string "look: " p " is " (fit/commas size) " bytes, over the " (fit/commas ceiling)
                    "-byte ceiling one image may take; shrink it first")))
@@ -189,11 +206,128 @@
             (string ", sent shrunk to " sent-type " " sent-width "x" sent-height ", " (fit/commas (length sent)) " bytes"))
           "; shown to you from the next round until this turn ends]"))
 
+# ------------------------------------------------------------------ patch
+
+(defn- replace-subform
+  "[FORM with every subform deep= OLD replaced by NEW, how many there were]."
+  [old new form]
+  (var n 0)
+  (defn walk [x]
+    (cond
+      (deep= x old) (do (++ n) new)
+      (tuple? x) (let [t (tuple/slice (map walk x))]
+                   (if (= :brackets (tuple/type x)) (tuple/brackets ;t) t))
+      (array? x) (map walk x)
+      (struct? x) (struct ;(mapcat (fn [[k v]] [(walk k) (walk v)]) (pairs x)))
+      (table? x) (table ;(mapcat (fn [[k v]] [(walk k) (walk v)]) (pairs x)))
+      x))
+  (def out (walk form))
+  [out n])
+
+(defn- comment-outside-strings?
+  "Whether TEXT, Janet source, carries a # comment outside every string."
+  [text]
+  (var in nil)
+  (var i 0)
+  (var found false)
+  (def n (length text))
+  (while (and (not found) (< i n))
+    (def c (get text i))
+    (cond
+      (= in 34) (cond (= c 92) (++ i) (= c 34) (set in nil))
+      (= in 96) (when (= c 96) (set in nil))
+      (= c 34) (set in 34)
+      (= c 96) (set in 96)
+      (= c 92) (++ i)
+      (= c 35) (set found true))
+    (++ i))
+  found)
+
+(defn- kept-body
+  "A layer file's text without the header lines it opens with."
+  [text]
+  (def ls (string/split "\n" text))
+  (def start (or (find-index |(not (string/has-prefix? "# " $)) ls) (length ls)))
+  (string/trim (string/join (slice ls start) "\n")))
+
+(defn- source-text [form] (util/truncate (string/format "%j" form) 400))
+
+(defn patch-definition
+  "The function behind patch: NAME's kept definition with its one subform
+  OLD replaced by NEW, evaluated and kept again. Answers NAME."
+  [name old new]
+  (receipt "patch" (string name))
+  (def path (layer/path-for name))
+  (unless (util/file? path)
+    (error (string name " has no kept definition to patch; eval the whole definition instead")))
+  (def text (kept-body (string (slurp path))))
+  (def forms (try (parse-all text) ([e] (error (string name "'s kept definition does not read: " e)))))
+  (unless (= 1 (length forms))
+    (error (string name " has " (length forms) " kept forms; eval the one you mean whole")))
+  (def form (forms 0))
+  (when (comment-outside-strings? text)
+    (error (string name "'s kept definition carries # prose a patch would erase; (edit "
+                   (string/format "%j" path) " old new) changes its file")))
+  (when (deep= old form)
+    (error (string (source-text old) " is the whole of " name "; eval the new definition itself")))
+  (def [patched occurrences] (replace-subform old new form))
+  (cond
+    (zero? occurrences)
+    (error (string (source-text old) " is not a subform of " name "'s kept definition, which reads:\n"
+                   (util/truncate text 400)))
+    (> occurrences 1)
+    (error (string (source-text old) " occurs " occurrences " times in " name
+                   "; give a larger subform that names one place")))
+  (def new-text (string/format "%j" patched))
+  (def c (ctx))
+  (evolve/eval-form (evolve/rewrite patched new-text c))
+  (print "[patched " name "]")
+  name)
+
+(defn patch
+  "(patch name old new) -- change one subform of NAME's kept definition and
+  keep the result: OLD, written as it stands in the definition, is replaced
+  by NEW -- both forms, neither evaluated -- and the patched definition is
+  evaluated and kept again, as if written whole.  Zero occurrences errors
+  showing the definition, several error with the count: widen OLD until it
+  names one place."
+  [name old new]
+  (patch-definition name old new))
+
+(defn- quote-patch
+  "A snippet's top-level (patch name old new), its three forms quoted, so
+  none is evaluated.  A function, not a macro, in the shared environment:
+  a macro named patch would capture every cell's local `patch'."
+  [form]
+  (if (and (tuple? form) (= 'patch (get form 0)) (= 4 (length form)))
+    (tuple 'patch ;(map |(tuple 'quote $) (slice form 1)))
+    form))
+
 # ------------------------------------------------------------- formatting
 
+(defn- characters
+  "How many characters TEXT holds: its UTF-8 sequences, not its bytes."
+  [text]
+  (count |(not= 0x80 (band $ 0xC0)) text))
+
+(defn text-block
+  "TEXT, a string with a newline in it, as the model reads a file (upstream's
+  TEXT-BLOCK): a header naming it as text with its size, then the text itself,
+  no quotes and no escapes -- an escaped OLD pasted into (edit ...) would not
+  match."
+  [text]
+  (def n (count |(= 10 $) text))
+  (def lines (+ n (if (= 10 (last text)) 0 1)))
+  (string "[text: " (fit/commas lines) " line" (if (= 1 lines) "" "s") ", "
+          (fit/commas (characters text)) " characters]\n" text))
+
+(defn- multi-line-text? [x] (and (bytes? x) (not (symbol? x)) (not (keyword? x)) (string/find "\n" x)))
+
 (defn show [x &opt full]
-  (def s (string/format (if full "%m" "%q") x))
-  (if full s (util/first-line s)))
+  (cond
+    (and full (multi-line-text? x)) (text-block (string x))
+    full (string/format "%m" x)
+    (util/first-line (string/format "%q" x))))
 
 (defn- format-result [ev]
   (def out @"")
@@ -211,6 +345,191 @@
       (buffer/push out "=> " (show v (= i (dec (length vals)))) "\n")))
   (when-let [err (ev :error)] (buffer/push out err "\n"))
   (util/truncate (string/trimr (string out)) (limits :result-chars)))
+
+# ------------------------------------------------------- watched snippets
+# A snippet that only read stays open (upstream engine/turn.lisp's watched
+# snippets): its last form is run again after each later snippet of its
+# session that reached outside the image, and the model sees it again only
+# when its value changed, as [watched FORM: OLD -> NEW].  Nothing marks a
+# snippet to watch: its last form is watched when it finished inside
+# watch-seconds and inside its eval call, printed whole inside watch-size,
+# names something that can change (a binding beyond Janet's own), and calls
+# only known memory reads (watch-read-operators) -- so no verb, no file,
+# no process, no assignment, no definition.  A run again that stamps a verb
+# or takes five times watch-seconds is closed.  Live only, watch-limit a
+# session.
+
+(def watch-limits
+  "How many snippets a session watches, the characters a value shows whole
+  in, the characters it may print in, and how long it may take (seconds)."
+  @{:limit 8 :width 120 :size 2000 :seconds 0.2})
+
+(def watch-read-operators
+  "The operators a watched form may call: known memory reads and simple
+  control forms.  Unknown functions, macros and indirect calls stay one-shot."
+  @{'quote true 'let true 'if true 'do true 'and true 'or true 'when true 'unless true
+    'cond true 'case true 'not true
+    '+ true '- true '* true '/ true 'inc true 'dec true '= true 'not= true '< true '> true
+    '<= true '>= true 'min true 'max true 'mod true '% true 'rem true 'div true
+    'math/abs true 'math/floor true 'math/ceil true 'math/round true 'math/trunc true
+    'zero? true 'pos? true 'neg? true 'even? true 'odd? true 'nil? true 'deep= true 'compare true
+    'number? true 'string? true 'table? true 'array? true 'tuple? true 'keyword? true 'symbol? true
+    'length true 'get true 'in true 'get-in true 'first true 'last true 'slice true 'array/slice true
+    'tuple/slice true 'string/slice true 'keys true 'values true 'pairs true 'has-key? true
+    'has-value? true 'index-of true 'empty? true 'tuple true 'array true 'struct true 'string true})
+
+(def- watches @{})   # session id -> watches, newest first
+(var- watch-tick 0)
+
+(defn- form-names-moving?
+  "Whether FORM may be watched: every call is one of watch-read-operators,
+  and it names a binding that can change -- one beyond Janet's root."
+  [form]
+  (var budget 4096)
+  (var moving false)
+  (def root (getproto (evolve/env)))
+  (defn walk [x]
+    (cond
+      (neg? (-- budget)) false
+      # _ moves under every snippet: its watch would print under every result.
+      (= x '_) false
+      (symbol? x) (do (unless (and root (get root x)) (set moving true)) true)
+      (and (tuple? x) (= :brackets (tuple/type x))) (all walk x)
+      (tuple? x)
+      (let [head (get x 0)]
+        (cond
+          (= head 'quote) true
+          (not (and (symbol? head) (watch-read-operators head))) false
+          (= head 'let) (and (indexed? (get x 1))
+                             (all walk (seq [[i b] :pairs (get x 1) :when (odd? i)] b))
+                             (all walk (slice x 2)))
+          (all walk (slice x 1))))
+      (or (array? x) (dictionary? x)) false
+      true))
+  (and (walk form) moving))
+
+(defn- value-text
+  "VALUE printed as a watched snippet keeps it, and whether it printed whole
+  inside the size and readably: a value worth watching."
+  [value]
+  (def [ok text] (try [true (string/format "%j" value)] ([_] [false nil])))
+  (if ok [text (<= (length text) (watch-limits :size))] [nil false]))
+
+(defn- one-line [text &opt cap]
+  (def t (string/join (filter |(not (empty? $)) (map string/trim (string/split "\n" text))) " "))
+  (if (and cap (> (length t) cap)) (string (string/slice t 0 (dec cap)) "…") t))
+
+(defn- printed [x] ((value-text x) 0))
+
+(defn- changes
+  "What changed from OLD to NEW, one entry per place: two lists of one
+  length place by place, named by index path [i j]; two lists of different
+  lengths say what came (+) and what went (-); anything else old -> new."
+  [old new &opt path whole]
+  (def at (when path (string "[" (string/join (map string (reverse path)) " ") "] ")))
+  (cond
+    (deep= old new) @[]
+    (or whole (not (and (indexed? old) (indexed? new) (not (bytes? old)))))
+    @[(string (or at "") (printed old) " -> " (printed new))]
+    (= (length old) (length new))
+    (mapcat (fn [i] (let [a (old i) b (new i)]
+                      (if (deep= a b) []
+                        (changes a b [i ;(or path [])]
+                                 (not (and (indexed? a) (indexed? b)
+                                           (> (length (or (printed a) "")) (watch-limits :width))))))))
+            (range (length old)))
+    (let [came (filter (fn [x] (not (find |(deep= x $) old))) new)
+          went (filter (fn [x] (not (find |(deep= x $) new))) old)]
+      @[(string (or at "") (if (empty? came) "" (string "+" (printed came)))
+                (if (and (not (empty? came)) (not (empty? went))) " " "")
+                (if (empty? went) "" (string "-" (printed went))))])))
+
+(defn- change-text [w text object]
+  (def width (watch-limits :width))
+  (if (<= (length text) width)
+    (string (one-line (w :value) width) " -> " (one-line text))
+    (let [places (string/join (changes (w :object) object) "; ")]
+      (if (and (pos? (length places)) (< (length places) (min (length text) (* 4 width))))
+        (one-line places)
+        (string "now " (one-line text))))))
+
+(defn- watch-label [w] (one-line (w :text) 60))
+
+(defn- stamp-watched [c entry]
+  (when c
+    (unless (c :calls) (put c :calls @[]))
+    (array/push (c :calls) (merge {"verb" "watched"} entry))))
+
+(defn- rerun-watch
+  "W's value as it prints now and the value, or [nil why] when the run
+  reached outside the image or took too long, which closes it."
+  [w]
+  (if (not (form-names-moving? (w :form)))
+    [nil "its form is not a known memory read"]
+    (let [c @{:receipts @[] :calls @[] :attachments @[] :watching true}
+          out @""
+          t0 (util/monotonic)
+          fib (fiber/new (fn [] (evolve/eval-form (w :form))) :e)]
+      (fiber/setenv fib (table/setproto @{:nc/ctx c :out out :err out} (evolve/env)))
+      (def v (resume fib))
+      (def value (if (= :error (fiber/status fib)) (string "ERROR: " v) v))
+      (cond
+        (or (not (empty? (c :calls))) (not (empty? (c :receipts)))) [nil "it reached outside the image"]
+        (> (- (util/monotonic) t0) (* 5 (watch-limits :seconds))) [nil "it ran too long"]
+        (let [[text] (value-text value)]
+          (if text [text nil value] [nil "its value no longer prints"]))))))
+
+(defn- run-watches
+  "Run SID's watched snippets again, oldest first, all but the one written
+  EXCEPT: the line of each that changed, or that is closed."
+  [sid c &opt except]
+  (def lines @[])
+  (each w (reverse (filter |(not= except ($ :text)) (get watches sid @[])))
+    (def [text why value] (rerun-watch w))
+    (cond
+      why (do (put watches sid (filter |(not= w $) (get watches sid @[])))
+            (stamp-watched c {"form" (w :text) "closed" why})
+            (array/push lines (string "[no longer watching " (watch-label w) ": " why "]")))
+      (not= text (w :value))
+      (do (stamp-watched c {"form" (w :text) "value" (one-line text (watch-limits :width))})
+        (array/push lines (string "[watched " (watch-label w) ": " (change-text w text value) "]"))
+        (put w :value text)
+        (put w :object value)
+        (put w :changed (++ watch-tick)))))
+  lines)
+
+(defn- watch-snippet [sid c line form text value]
+  (def w @{:text line :form form :value text :object value :changed (++ watch-tick)})
+  (var ws (filter |(not= line ($ :text)) (get watches sid @[])))
+  (def out @[])
+  (when (>= (length ws) (watch-limits :limit))
+    (def stale (reduce (fn [a b] (if (< (b :changed) (a :changed)) b a)) (ws 0) ws))
+    (set ws (filter |(not= stale $) ws))
+    (stamp-watched c {"form" (stale :text) "closed" "the cap"})
+    (array/push out (string "[no longer watching " (watch-label stale) ": " (watch-limits :limit) " others changed since]")))
+  (put watches sid @[w ;ws])
+  (stamp-watched c {"form" line "value" (one-line text (watch-limits :width))})
+  (array/push out "[watching: shown again when its value changes]")
+  out)
+
+(defn- watched-lines
+  "What EV's session's watched snippets say under its result: its last form
+  watched from now on when eligible; the others run again when it reached
+  outside the image, or its last form is not watched."
+  [ev]
+  (def c (ev :ctx))
+  (def sid (c :session-id))
+  (def last-form (ev :last-form))
+  (when (and sid (not (c :watching)))
+    (def eligible (and last-form (not (ev :error)) (not (ev :background))
+                       (not (last-form :touched))
+                       (< (last-form :seconds) (watch-limits :seconds))
+                       (form-names-moving? (last-form :form))))
+    (def [text whole] (if eligible (value-text (last (ev :values))) [nil false]))
+    (def line (when whole (one-line (last-form :text))))
+    (array/concat
+      (if (or (ev :acted) (not whole)) (run-watches sid c line) @[])
+      (if whole (watch-snippet sid c line (last-form :form) text (last (ev :values))) @[]))))
 
 # ---------------------------------------------------------------- running
 
@@ -240,9 +559,16 @@
   (def c (ev :ctx))
   (while (< i n)
     (def f (forms i))
+    (def stamps (+ (length (c :calls)) (length (c :receipts))))
+    (def t0 (util/monotonic))
     (def [ok v fib]
-      (try [true (evolve/eval-form (evolve/rewrite (f :form) (f :text) c)) nil]
+      (try [true (evolve/eval-form (evolve/rewrite (quote-patch (f :form)) (f :text) c)) nil]
         ([e fib] [false e fib])))
+    # What the form did, for the watched snippets: whether it stamped a verb
+    # or kept a definition (reached outside the image), and how long it took.
+    (def touched (not= stamps (+ (length (c :calls)) (length (c :receipts)))))
+    (when touched (put ev :acted true))
+    (put ev :last-form {:form (f :form) :text (f :text) :touched touched :seconds (- (util/monotonic) t0)})
     (if ok
       (do (array/push (ev :values) v)
           (put (evolve/env) '_ @{:value v}))
@@ -265,7 +591,11 @@
 (defn- finish [ev status]
   (put ev :status status)
   (put ev :finished (util/now-ms))
-  (put ev :result (format-result ev))
+  (when (ev :error) (put ev :acted true))
+  (def watched (try (watched-lines ev) ([e] nil)))
+  (put ev :result (if (and watched (not (empty? watched)))
+                    (string (format-result ev) "\n" (string/join watched "\n"))
+                    (format-result ev)))
   (ev/give (ev :done) status)
   (when-let [f (get-in ev [:ctx :on-exit])]
     (when (ev :background) (try (f ev) ([e] (eprint "eval exit hook: " e))))))
@@ -422,16 +752,26 @@
 
 (def tool-spec
   {"name" "eval"
-   "description" (string "Evaluate Janet forms in the running Nodecode organism. Definitions you make "
-                         "(defn, def, var, defmacro, define-hook, define-memory, define-skill) at top level "
-                         "are live at once and kept in your layer across restarts. Helpers: (sh cmd), "
-                         "(edit path old new), (write-file path text), (read-file path), (look path), "
-                         "($ name), (help). Returns one => line per form.")
+   # upstream's eval description (exec.lisp), said of Janet
+   "description" (string "Evaluate Janet forms in the running organism and return their printed values: one => line per form, only the last value prints in full. "
+                         "(sh \"ls -la\") runs a shell command and returns its output. "
+                         "(edit path ($ \"old\") ($ \"new\")) with strings {\"old\": \"<the text now in the file>\", \"new\": \"<its replacement>\"} replaces the one occurrence of old in the file; "
+                         "(write-file path ($ \"text\")) with strings {\"text\": \"<the whole file>\"} writes a whole file, parents created. "
+                         "$ takes an entry's name, never the text itself. (look path) shows you an image file. "
+                         "Text dense with backslashes, double quotes or newlines goes in the strings object, whichever verb takes it, "
+                         "or into the form as a long string: ``text`` holds every byte up to the matching run of backticks, nothing escaped; "
+                         "a shell command carrying a heredoc goes there whole: strings {\"script\": \"...\"} with (sh ($ \"script\")). "
+                         "Definitions you make at top level (defn, def, var, defmacro, define-hook, define-memory, define-skill) "
+                         "are live at once and kept in your layer across restarts. "
+                         "A snippet's opening # line is its note, kept past eviction: write what you would resume from. "
+                         "When you use eval for work, begin the form with one concise leading # progress comment naming what you are about to do; "
+                         "this comment becomes the live activity label in channel cards and the TUI. "
+                         "(help :eval) has the rest.")
    "input_schema" {"type" "object"
                    "properties" {"form" {"type" "string" "description" "One or more Janet forms, evaluated in order."}
-                                 "yield_time_ms" {"type" "integer" "description" "Milliseconds to wait before the form continues in the background. Default 30000, max 600000."}
+                                 "yield_time_ms" {"type" "integer" "description" "Milliseconds to wait before the form continues in the background (never killed; the harness reads its exit to you when it lands). Default 30000, max 600000; also bounds an (eval-await N) park."}
                                  "strings" {"type" "object" "additionalProperties" {"type" "string"}
-                                            "description" "Named literal texts, read inside the form with ($ \"name\")."}}
+                                            "description" "Named literal texts sent beside the form, as {\"old\": \"...\"}: the form reads each by its key, ($ \"old\"), exactly as sent, with only JSON escaping. A key is a short name you choose, never the text."}}
                    "required" ["form"]}})
 
 # ---------------------------------------------------------------- exposure
@@ -454,4 +794,7 @@
 (evolve/expose 'revert (fn [name] (registry/revert! name)) "Put back the previous definition.")
 (evolve/expose 'definition-text evolve/definition-text "The live definition's text.")
 (evolve/expose 'definition-location evolve/definition-location "Where a definition lives.")
+(evolve/expose 'patch patch (get (dyn 'patch) :doc))
+(evolve/expose 'soul-md (fn [] (paths/home "SOUL.md"))
+               "The path of the home's SOUL.md, the persona a channel reads before every message unless its soul_file names another: (edit (soul-md) old new).")
 (evolve/expose 'hook (fn [name key f] (registry/add-hook! name key f)) "Live-only advice around a function.")

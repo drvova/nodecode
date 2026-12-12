@@ -9,6 +9,8 @@
 #   {:status 529 :body "..."}             an HTTP error
 #   {:fn (fn [req] reply)}                computed from the request
 #   :stop "length"                        the stop reason a reply ends on
+#   :reasoning "..."                      reasoning_content first (chat completions);
+#                                         a signed thinking block (anthropic, :signature)
 # :chunk-delay (seconds) spaces the stream's chunks.
 
 (import /nodecode/json)
@@ -39,6 +41,12 @@
     (let [out @[]]
       (array/push out ["message_start" {"type" "message_start" "message" {"usage" {"input_tokens" usage-in "cache_read_input_tokens" 0}}}])
       (var i 0)
+      (when-let [r (reply :reasoning)]
+        (array/push out ["content_block_start" {"type" "content_block_start" "index" i "content_block" {"type" "thinking" "thinking" ""}}])
+        (each p (pieces r 7) (array/push out ["content_block_delta" {"type" "content_block_delta" "index" i "delta" {"type" "thinking_delta" "thinking" p}}]))
+        (array/push out ["content_block_delta" {"type" "content_block_delta" "index" i "delta" {"type" "signature_delta" "signature" (or (reply :signature) "sig")}}])
+        (array/push out ["content_block_stop" {"type" "content_block_stop" "index" i}])
+        (++ i))
       (when text
         (array/push out ["content_block_start" {"type" "content_block_start" "index" i "content_block" {"type" "text" "text" ""}}])
         (each p (pieces text 7) (array/push out ["content_block_delta" {"type" "content_block_delta" "index" i "delta" {"type" "text_delta" "text" p}}]))
@@ -54,6 +62,8 @@
       out)
     "openai-completions"
     (let [out @[]]
+      (when-let [r (reply :reasoning)]
+        (each p (pieces r 7) (array/push out [nil {"choices" [{"index" 0 "delta" {"reasoning_content" p}}]}])))
       (when text (each p (pieces text 7) (array/push out [nil {"choices" [{"index" 0 "delta" {"content" p}}]}])))
       (eachp [i c] calls
         (array/push out [nil {"choices" [{"index" 0 "delta" {"tool_calls" [{"index" i "id" (c :id) "type" "function" "function" {"name" (c :name) "arguments" ""}}]}}]}])
@@ -90,9 +100,11 @@
     @[]))
 
 (defn- write-chunk [stream data]
-  # One write per chunk, sent at once, as a real provider's stream arrives.
-  (net/write stream (string (string/format "%x\r\n" (length data)) data "\r\n"))
-  (net/flush stream))
+  # One write per chunk, sent at once, as a real provider's stream arrives;
+  # a client that hung up (a cut attempt) is no error of the mock's.
+  (try (do (net/write stream (string (string/format "%x\r\n" (length data)) data "\r\n"))
+         (net/flush stream))
+    ([_] nil)))
 
 (defn- read-request [stream]
   (def buf @"")
@@ -121,6 +133,9 @@
   # answered apart: it consumes no scripted reply and is kept in :notes, so
   # a test's script and requests are its turns' alone.
   (def notes @[])
+  (def titles @[])
+  (def title-state @{})
+  (defn script-title [] (title-state :title))
   (def server (net/listen "127.0.0.1" 0))
   (def [_ port] (net/localname server))
   (def handler
@@ -130,11 +145,15 @@
           (def dialect (dialect-of (req :path)))
           (def parsed (try (json/decode (req :body)) ([_] nil)))
           (def note? (truthy? (string/find "a note your own runtime wrote about you" (req :body))))
-          (array/push (if note? notes requests) (merge req {:dialect dialect :json parsed}))
+          # So is the side call that names a session (turn/name-session):
+          # kept in :titles, answered with a title of its own.
+          (def title? (truthy? (string/find "You name conversations." (req :body))))
+          (array/push (cond note? notes title? titles requests) (merge req {:dialect dialect :json parsed}))
           (var reply (cond note? {:text "Back on my feet, none the worse for the nap."}
+                           title? {:text (or (script-title) "Mock conversation title")}
                            (empty? script) {:text "(script exhausted)"}
                            (first script)))
-          (unless (or note? (empty? script)) (array/remove script 0))
+          (unless (or note? title? (empty? script)) (array/remove script 0))
           (when (reply :fn) (set reply ((reply :fn) (merge req {:dialect dialect :json parsed}))))
           (if-let [status (reply :status)]
             (let [body (or (reply :body) (json/encode {"error" {"message" (string "mock error " status)}}))]
@@ -151,7 +170,7 @@
               (when (reply :hang) (ev/sleep (reply :hang)))
               (net/write stream "0\r\n\r\n")))))))
   (def server-fiber (ev/go (fn [] (net/accept-loop server handler))))
-  @{:port port :script script :requests requests :notes notes
+  @{:port port :script script :requests requests :notes notes :titles titles :title-state title-state
     :url (string "http://127.0.0.1:" port)
     :close (fn [] (net/close server))})
 

@@ -42,6 +42,7 @@
 (import ./turn)
 (import ./cells)
 (import ./provider)
+(import ./catalog)
 (import ./checkpoint)
 (import ./context)
 (import ./gateway)
@@ -56,6 +57,18 @@
 (import ./side)
 (import ./control)
 (import ./hub)
+(import ./images)
+(import ./usage)
+(import ./backup)
+(import ./profiles)
+(import ./knowledge)
+(import ./settings)
+(import ./update)
+(import ./observe)
+(import ./background)
+(import ./tui/slash :as tslash)
+(import ./tui/format :as tfmt)
+(import ./import/route :as import-route)
 
 (def- route gateway/route)
 (def- response gateway/response)
@@ -207,6 +220,39 @@
     (when (nil? (t "spec"))
       (string "no provider named " provider-name " is configured"))))
 
+(defn- offered-model-ids
+  "The ids PROVIDER's own model listing offers: the cached one while it is
+  fresh, else asked now within the listing deadline -- or nil when no
+  listing answers. An answer asked here is not written to the cache."
+  [p]
+  (def e (provider/provider-models-entry p))
+  (def rows
+    (if (and e (e :fresh) (nil? (e :error)))
+      (e :models)
+      (when (and (provider/provider-models-path) (index-of p (provider/listable-provider-ids)))
+        (try (first (ev/with-deadline provider/provider-models-fetch-seconds
+                      (provider/list-provider-models p)))
+          ([_] nil)))))
+  (def ids (seq [r :in (or rows []) :when (and (dictionary? r) (string? (r "id")))] (r "id")))
+  (unless (empty? ids) ids))
+
+(defn model-unoffered
+  "Upstream's check-model-offered as a refusal: why PROVIDER cannot be asked
+  for MODEL -- its listing answers and lacks the id -- or nil when it can:
+  an id providers.<id>.models declares, its own models.dev entry holds or
+  its listing offers, or any id when no listing answers."
+  [p m]
+  (unless (or (nil? p) (nil? m)
+              (find |(and (dictionary? $) (= m ($ "id"))) (or (config/get-in ["providers" p "models"]) []))
+              (find |(= p ($ 0)) (or (catalog/rows m) [])))
+    (when-let [ids (offered-model-ids p)]
+      (unless (index-of m ids)
+        (def shown (sort (array ;ids)))
+        (string p " lists no model " (describe m) "; pick one it lists: "
+                (string/join (array/slice shown 0 (min 12 (length shown))) ", ")
+                (if (> (length shown) 12) (string " and " (- (length shown) 12) " more") "")
+                " (or declare it under providers." p ".models if " p " serves it unlisted)")))))
+
 (defn- mint
   "POST /api/gateway/sessions: a session minted standing by."
   [req]
@@ -237,7 +283,7 @@
     (unless (and (string? v) (not (empty? v)))
       (refuse 400 "invalid_request" "provider, model and effort are non-empty strings when given")))
   (when-let [why (target-refusal (target "provider"))] (refuse 400 "unknown_provider" why))
-  (when-let [why (side/effort-refusal (target "effort"))]
+  (when-let [why (side/effort-refusal (target "effort") :provider (target "provider") :model (target "model"))]
     (refuse 400 "effort_unsupported" why))
   (put-in gateway/state [:standby id]
           @{:cwd cwd :parent parent :anchor anchor :kind "client"
@@ -310,7 +356,7 @@
   name its first prompt makes. Returns the name now in effect."
   [sid title]
   (def t (clip (one-line title) 64))
-  (store/append (st) sid "session.titled" @{"title" t})
+  (store/append (st) sid "session.title" @{"title" t})
   (def named (or ((store/session (st) sid) "title") ""))
   (unless (empty? named)
     (organism/publish @{"type" "session_titled" "session_id" sid "title" named} nil))
@@ -341,8 +387,7 @@
     (let [s (store/session (st) sid)]
       (if s {"provider" (s "provider") "model" (s "model") "effort" (s "effort")} {}))))
 
-(defn- endpoint-of [t]
-  (when-let [spec (t "spec")] (or (spec "endpoint") (spec "base_url"))))
+(defn- endpoint-of [t] (provider/endpoint-url t))
 
 (defn target-json
   "The target SID's next turn binds, as GET /api/gateway/target answers it:
@@ -363,7 +408,7 @@
     "pin" (if (or (pin "provider") (pin "model"))
             @{"provider" (or (pin "provider") :null) "model" (or (pin "model") :null)} :null)
     "effort" (or (t "effort") :null)
-    "efforts" (filter |(not= "off" $) (side/effort-choices))
+    "efforts" (side/effort-choices :provider (t "provider") :model (t "model"))
     "running" (if running @{"effort" (or (t "effort") :null)} :null)
     "refusal" (cond (nil? (t "provider")) "no provider is chosen: pick a model"
                     (nil? (t "spec")) (string "no provider named " (t "provider") " is configured")
@@ -404,6 +449,9 @@
              (refuse 400 "invalid_request" "provider and model must be non-empty strings")))
          (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
          (def old (pin-of sid))
+         (when m
+           (when-let [why (model-unoffered (or p (old "provider") ((provider/target) "provider")) m)]
+             (refuse 400 "unknown_provider" why)))
          (pin! sid @{"provider" p "model" m "effort" (old "effort")})
          (def [ok why] (if (or p m) (try (do (set-default! p m nil) [true nil]) ([e] [false (string e)])) [nil nil]))
          (broadcast-model-changed sid)
@@ -418,7 +466,8 @@
          (def effort ((request-json req) "effort"))
          (unless (or (nil? effort) (string? effort))
            (refuse 400 "invalid_request" "effort must be a string or null"))
-         (when-let [why (side/effort-refusal effort)]
+         (when-let [why (let [p (provider/target (tabseq [[k v] :pairs (pin-of sid) :when v] k v))]
+                          (side/effort-refusal effort :provider (p "provider") :model (p "model")))]
            (refuse 400 "effort_unsupported" why))
          (def old (pin-of sid))
          (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
@@ -447,6 +496,9 @@
                     (unless (or p m ep)
                       (refuse 400 "invalid_request" "at least one of provider, model, endpoint is required"))
                     (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
+                    (when m
+                      (when-let [why (model-unoffered (or p ((provider/target) "provider")) m)]
+                        (refuse 400 "unknown_provider" why)))
                     (def [ok why] (try (do (set-default! p m nil)
                                          (when ep
                                            (def lane (or p ((provider/target) "provider")
@@ -463,66 +515,28 @@
 
 (route "/api/gateway/models"
        (fn [req]
-         (def models @[])
+         (def [models unlisted] (provider/model-choices))
+         (def listable (provider/listable-provider-ids))
          (def ps @[])
          (each [p spec] (sort-by first (pairs (provider/providers)))
-           (each m (or (get spec "models") [])
-             (def id (if (dictionary? m) (m "id") m))
-             (when (string? id)
-               (def row @{"provider" p "model" id})
-               (when (and (dictionary? m) (m "name")) (put row "name" (m "name")))
-               (when (and (dictionary? m) (m "context")) (put row "context" (m "context")))
-               (array/push models row)))
            (def key (try (provider/credential p spec) ([_] nil)))
            (def base (or (get spec "base_url") ""))
            (def refusal (target-refusal p))
-           (def row @{"id" p "connected" (and (string? key) (not= key "public")) "listable" (truthy? (get spec "models"))
-                      "local" (truthy? (or (string/find "127.0.0.1" base) (string/find "localhost" base)))
+           (def row @{"id" p "connected" (and (string? key) (not= key "public"))
+                      "listable" (truthy? (or (get spec "models") (index-of p listable)))
+                      "local" (provider/local-endpoint? base)
                       "ready" (nil? refusal)})
            (when refusal (put row "refusal" refusal))
            (array/push ps row))
-         @{"models" models "unlisted" @[] "providers" ps "offers" @[]}))
+         @{"models" models "unlisted" unlisted "providers" ps "offers" @[]}))
 
-# ------------------------------------------------------------- slash
-
-(defn context-slash-answer
-  "/context for SID with ARGS: the readout and the breakdown a shell draws
-  (context/context-answer), over the session's standing prompt, tools and
-  target."
-  [sid args]
-  (unless (and (string? sid) (store/session (st) sid))
-    (refuse 400 "invalid_request" "context needs a session: session_id names one"))
-  (def s (turn/session sid))
-  (def t (turn/session-target sid))
-  (context/context-answer (st) sid args
-                          :system (context/compose-system s) :tools (turn/tool-specs s)
-                          :running (turn/running-turn sid)
-                          :about (when (t "model") (string (t "provider") "/" (t "model")
-                                                           (if (t "effort") (string " · " (t "effort")) "")))))
-
-(route "/api/gateway/slash"
+(route "/api/gateway/provider-models/refresh"
        (fn [req]
-         (case (method req)
-           "GET" @{"commands" (seq [[n c] :in (sort-by first (pairs (cells/state :commands)))]
-                                @{"name" n "description" (or (c :description) "") "session" true})}
-           "POST" (let [body (request-json req)
-                        line (body "line")]
-                    (unless (and (string? line) (not (empty? (util/trim line))))
-                      (refuse 400 "invalid_request" "line must be a non-empty string"))
-                    (def text (string/triml (util/trim line) "/"))
-                    (def i (string/find " " text))
-                    (def name (if i (string/slice text 0 i) text))
-                    (def args (if i (util/trim (string/slice text (inc i))) ""))
-                    # /context is the organism's own (upstream's headless arm): its
-                    # estimate and the window read this store, which a shell holds not.
-                    (when (and (= name "context") (not (get-in cells/state [:commands name])))
-                      (break (context-slash-answer (body "session_id") args)))
-                    (unless (get-in cells/state [:commands name])
-                      (refuse 400 "unknown_command" (string "no command /" name)))
-                    (def [ok v] (try [true (cells/run-command name args (body "session_id"))] ([e] [false e])))
-                    (unless ok (refuse 400 "command_failed" (string v)))
-                    @{"text" (if (string? v) v (string/format "%j" v))})
-           (error-response 405 "method_not_allowed" "slash is a GET or a POST"))))
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "provider-models/refresh is a POST"))
+         (def ids ((request-json req) "ids"))
+         (unless (and (indexed? ids) (not (empty? ids)) (all string? ids))
+           (refuse 400 "invalid_request" "ids must be a non-empty array of provider ids"))
+         @{"refreshed" (or (provider/refresh-provider-models ids) @[])}))
 
 # ------------------------------------------------------------- lanes
 
@@ -540,19 +554,23 @@
 
 # ------------------------------------------------------------- identity, logs
 
-(route "/api/gateway/identity"
-       (fn [req]
-         @{"service" "nodecode-gateway"
-           "protocol_version" gateway/protocol-version
-           "pid" (os/getpid)
-           "store_open" (truthy? (organism/state :store))
-           "tools" (sort (map string (keys turn/tools)))
-           "version" organism/version
-           "build" organism/version
-           "runtime" :null
-           "profile" (paths/profile-name)
-           "started_at" (or (gateway/state :started-at) :null)
-           "notices" @[]}))
+(defn identity-json
+  "Who serves: the identity route and the overview share it."
+  []
+  @{"service" "nodecode-gateway"
+    "protocol_version" gateway/protocol-version
+    "pid" (os/getpid)
+    "store_open" (truthy? (organism/state :store))
+    # eval is the turn's own tool; the rest are what cells registered.
+    "tools" @["eval" ;(sort (filter |(not= "eval" $) (map string (keys turn/tools))))]
+    "version" organism/version
+    "build" organism/version
+    "runtime" (or (update/runtime-directory) :null)
+    "profile" (paths/profile-name)
+    "started_at" (or (gateway/state :started-at) :null)
+    "notices" (seq [[_ n] :in (sort (pairs (organism/state :notices)))] (n :text))})
+
+(route "/api/gateway/identity" (fn [req] (identity-json)))
 
 (def- log-window (* 1024 1024))
 
@@ -902,6 +920,27 @@
 
 # ------------------------------------------------------------- history
 
+(defn evict!
+  "Fold SID's oldest turns out of its context: PERCENT of the turns it holds
+  (half by default, never the newest) or THROUGH a turn. {:count :ids :kept},
+  or the refusal."
+  [sid percent through]
+  (def events (events-of sid))
+  (def gone @{})
+  (each e events (when (context/eviction-fact? e) (each t (get-in e ["payload" "turns"] []) (put gone t true))))
+  (def kept (filter |(not (gone $)) (context/turn-order events)))
+  (def chosen
+    (if through
+      (let [i (index-of through kept)]
+        (unless i (refuse 400 "invalid_request" (string through " is not a turn this context holds")))
+        (array/slice kept 0 (inc i)))
+      # By default half the turns the context holds, never the newest.
+      (let [n (math/floor (/ (* (length kept) (or percent 50)) 100))]
+        (array/slice kept 0 (min n (max 0 (dec (length kept))))))))
+  (when (empty? chosen) (refuse 409 "nothing_to_evict" "the context holds no turn to drop"))
+  (context/record-eviction (st) sid chosen "operator_requested")
+  {:count (length chosen) :ids chosen :kept (- (length kept) (length chosen))})
+
 (route "evict"
        (fn [req sid]
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "evict is a POST"))
@@ -914,22 +953,8 @@
            (refuse 400 "invalid_request" "percent must be an integer between 1 and 100"))
          (unless (or (nil? through) (and (string? through) (not (empty? through))))
            (refuse 400 "invalid_request" "through must be a turn id"))
-         (def events (events-of sid))
-         (def gone @{})
-         (each e events (when (= "context.evicted" (e "type")) (each t (get-in e ["payload" "turns"] []) (put gone t true))))
-         (def kept (filter |(not (gone $)) (context/turn-order events)))
-         (def chosen
-           (if through
-             (let [i (index-of through kept)]
-               (unless i (refuse 400 "invalid_request" (string through " is not a turn this context holds")))
-               (array/slice kept 0 (inc i)))
-             # By default half the turns the context holds, never the newest.
-             (let [n (math/floor (/ (* (length kept) (or percent 50)) 100))]
-               (array/slice kept 0 (min n (max 0 (dec (length kept))))))))
-         (if (empty? chosen)
-           (error-response 409 "nothing_to_evict" "the context holds no turn to drop")
-           (do (store/append (st) sid "context.evicted" @{"turns" chosen "reason" "asked"})
-             @{"session_id" sid "evicted_turn_count" (length chosen) "evicted_turn_ids" chosen}))))
+         (def r (evict! sid percent through))
+         @{"session_id" sid "evicted_turn_count" (r :count) "evicted_turn_ids" (r :ids)}))
 
 (defn- local-stamp [iso]
   (when (and (string? iso) (>= (length iso) 16))
@@ -1319,9 +1344,28 @@
 # doctor's further looks: the store read back whole, the build, git, the
 # home's disk and config.jsonc.  A fact is {key label detail tone remedy?}.
 
-(defn- fact [key lane detail &named tone remedy]
+(defn- size-words
+  "N bytes as upstream's size-text says them."
+  [n]
+  (cond (>= n (* 1024 1024 1024)) (string/format "%.1f GB" (/ n 1024 1024 1024))
+        (>= n (* 1024 1024)) (string/format "%.1f MB" (/ n 1024 1024))
+        (>= n 1024) (string/format "%d KB" (math/round (/ n 1024)))
+        (string n " B")))
+
+(defn- thousands
+  "N with its thousands grouped by commas, as ~:d prints it."
+  [n]
+  (def d (string n))
+  (def out @"")
+  (eachp [i c] d
+    (when (and (pos? i) (zero? (% (- (length d) i) 3))) (buffer/push out ","))
+    (buffer/push-byte out c))
+  (string out))
+
+(defn- fact [key lane detail &named tone remedy section]
   (def out @{"key" key "label" lane "detail" detail "tone" (string (or tone :ok))})
   (when (and remedy (not= :ok (or tone :ok))) (put out "remedy" remedy))
+  (when section (put out "section" section))
   out)
 
 (defn health-facts
@@ -1348,7 +1392,60 @@
                   (fact "credential" "provider key" (string (t "provider") " has no key") :tone :warn
                         :remedy "add one: Settings on the web page, /models in a shell")
                   (fact "credential" "provider key" (string (t "provider") ": " source)))))
+  # What keeps the organism running once its last shell closes (upstream
+  # health.lisp): where the platform has a unit at all.
+  (when (background/gateway-unit-path)
+    (def owner (cond (organism/state :store) (os/getpid)
+                     (store/owned-elsewhere? (paths/store-path)) (get (store/read-owner (paths/store-path)) "pid")))
+    (array/push out
+                (cond
+                  (not (background/gateway-installed?))
+                  (fact "gateway" "gateway" "off — nothing keeps this organism running once its last shell closes; `nodecode gateway on' does")
+                  (and owner (string/find (background/gateway-unit-name) (or (background/process-cgroup owner) "")))
+                  (fact "gateway" "gateway" (string "on — serving, pid " owner))
+                  owner (fact "gateway" "gateway" (string "on — takes the organism over when pid " owner " closes"))
+                  (fact "gateway" "gateway" "on, but nothing serves the store" :tone :warn
+                        :remedy "`nodecode gateway' says where it stands, `nodecode gateway logs' why"))))
+  # What this store holds: orientation, not a problem.
+  (array/push out (fact "sessions" "sessions" (string (if (organism/state :store) (length (store/sessions (st))) 0))))
+  # What the exact request bodies take, beside what they were as sent and the cap.
+  (def [bytes n size] (observe/request-bodies-size))
+  (when (pos? n)
+    (array/push out (fact "requests" "requests kept"
+                          (string (thousands n) " call" (if (= 1 n) "" "s") " in " (size-words bytes)
+                                  " (" (size-words size) " as sent), up to " (size-words (observe/bodies-cap))
+                                  " · request_bodies.keep_mb"))))
   out)
+
+(defn config-facts
+  "Upstream health.lisp's: whether config.jsonc parses, then every member it
+  holds that nothing reads (a top-level key spelled with dots) and every
+  declared section it leaves wanting, each in the words /settings shows."
+  []
+  (def text (util/slurp-or (paths/config-path)))
+  (def [ok cfg] (if (or (nil? text) (util/blank? text)) [true nil]
+                  (try [true (json/decode-jsonc text)] ([e] [false (string e)]))))
+  (if (not ok)
+    @[(fact "config" "config" "config.jsonc does not parse, so nothing reads it"
+            :tone :danger :remedy cfg)]
+    (let [sections (settings/sections)
+          table-of (fn [d] (let [t (util/get-path cfg (d :path))] (when (dictionary? t) t)))
+          wanting (filter (fn [d] (def t (table-of d))
+                            (and (or (nil? t) (not= false (t "enabled")))
+                                 (not (empty? (settings/section-gaps d t)))))
+                          sections)
+          n (length sections)]
+      @[(fact "config" "config"
+              (cond (or (nil? cfg) (empty? cfg)) "no config.jsonc yet"
+                    (not (empty? wanting))
+                    (string "parses · " (length wanting) " of " n " declared section" (if (= 1 n) "" "s") " incomplete")
+                    (string "parses · " n " declared section" (if (= 1 n) "" "s") ", all complete")))
+        ;(seq [[name path] :in (config/misplaced-keys cfg)]
+           (fact "misplaced-key" name "read by nothing: a dot does not nest a key" :tone :warn
+                 :remedy (string "write it nested: " (config/nested-spelling path (get cfg name)))))
+        ;(seq [d :in wanting]
+           (fact "section" (d :key) (settings/section-needs d (table-of d)) :tone :warn :section (d :key)
+                 :remedy "/settings sets it; or set it in config.jsonc and restart its cell"))])))
 
 (defn doctor-facts
   "The health facts and every look a doctor takes."
@@ -1363,9 +1460,7 @@
   (array/push out (fact "build" "build" (string "nodecode " organism/version " (Janet " janet/version ")")))
   (array/push out (if (util/which "git") (fact "git" "git" (util/which "git"))
                     (fact "git" "git" "missing" :tone :warn :remedy "install git: the layer and generations need it")))
-  (def [cok cv] (try [true (config/load)] ([e] [false (string e)])))
-  (array/push out (if cok (fact "config" "config.jsonc" (string (paths/config-path) " reads"))
-                    (fact "config" "config.jsonc" cv :tone :danger :remedy "fix the file, or edit it whole on the web page's Settings")))
+  (array/concat out (config-facts))
   out)
 
 (route "/api/gateway/health"
@@ -1514,6 +1609,9 @@
                     (def effort (body "effort"))
                     (unless (or (nil? effort) (string? effort))
                       (refuse 400 "invalid_request" "effort must be a string or null"))
+                    (when m
+                      (when-let [why (model-unoffered (or p ((provider/target) "provider")) m)]
+                        (refuse 400 "unknown_provider" why)))
                     (try (side/select-auxiliary-model m :provider p :effort effort :effort-given (names? req "effort"))
                       ([e] (if (and (dictionary? e) (e :effort-refusal))
                              (refuse 400 "effort_unsupported" (e :effort-refusal))
@@ -1545,3 +1643,1153 @@
                       ([e] (refuse 400 "unknown_provider" (string e))))
                     (decider-json))
            (error-response 405 "method_not_allowed" "decider-model is a GET or a POST"))))
+
+# ------------------------------------------------------------- slash
+# Upstream headless.lisp, context-view.lisp's SLASH and bare.lisp: the
+# catalog a caller with no shell runs -- the web page's composer, ACP, a
+# room -- the builtins with a headless arm, then each cell's command (one
+# shadowing a builtin left out). A command typed alone answers the dialog
+# it files where it has one; an operation's failure is the caller's
+# refusal.
+
+(defn context-slash-answer
+  "/context for SID with ARGS: the readout and the breakdown a shell draws
+  (context/context-answer), over the session's standing prompt, tools and
+  target."
+  [sid args]
+  (unless (and (string? sid) (store/session (st) sid))
+    (refuse 400 "invalid_request" "context needs a session: session_id names one"))
+  (def s (turn/session sid))
+  (def t (turn/session-target sid))
+  (context/context-answer (st) sid args
+                          :system (context/system-message (st) s) :tools (turn/tool-specs s)
+                          :target t
+                          :running (turn/running-turn sid)
+                          :about (when (t "model") (string (t "provider") "/" (t "model")
+                                                           (if (t "effort") (string " · " (t "effort")) "")))))
+
+(defn- words-of [args] (filter |(not (empty? $)) (string/split " " (util/trim (or args "")))))
+
+(defn- unoffered [name] (string "/" name " offers no such choice; /" name " alone shows what it does"))
+
+(defn- require-session
+  "SID when it names a session of the open store (or one standing by), else
+  the error upstream's REQUIRE-HEADLESS-SESSION raises."
+  [sid name]
+  (unless (string? sid)
+    (error (string "/" name " has no ambient session here — pass :session-id \"s-...\"")))
+  (unless (or (store/session (st) sid) (standby sid))
+    (error (string "no session " (string/format "%j" sid) " in the open store")))
+  sid)
+
+(defn dialog-words
+  "DIALOG (list-dialog's) as the text a caller that draws no panel reads:
+  its title and summary, then a line a row (upstream's DIALOG-WORDS)."
+  [d]
+  (string/join [(or (d :title) "")
+                ;(if (util/blank? (d :summary)) [] [(d :summary)])
+                ;(seq [r :in (d :rows)]
+                   (string "- " (r :label) (if (util/blank? (r :detail)) "" (string " -- " (r :detail)))))]
+               "\n"))
+
+(defn- head-move
+  "The head move a headless /undo, /redo, /clear makes: conversation-only
+  (no workspace restore), refused while a turn runs."
+  [sid req]
+  (when (turn/running-turn sid)
+    (error (string "a turn is in flight on " sid "; cancel or await it first")))
+  (def r (turn/navigate sid (merge {"restore_files" false} req)))
+  (unless (= "accepted" (r :status)) (error (r :message)))
+  r)
+
+(defn- turn-prompt [sid turn-id]
+  (when-let [e (find |(and (= turn-id ($ "turn_id")) (= "turn.input_committed" ($ "type"))) (events-of sid))]
+    (get-in e ["payload" "message"])))
+
+(defn- headless-undo [args sid]
+  (require-session sid "undo")
+  (if-let [head (checkpoint/head-turn-id (st) sid)]
+    (let [flat (util/trim (string/replace-all "\n" " " (or (turn-prompt sid head) head)))]
+      (head-move sid {"direction" "undo"})
+      (string "rewound to before: " (clip flat 120)))
+    "nothing to undo"))
+
+(defn- headless-redo [args sid]
+  (require-session sid "redo")
+  (if-let [origin (checkpoint/redo-origin (st) sid)]
+    (do (head-move sid {"direction" "redo"})
+      (string "redone: the head is back on " origin))
+    "nothing to redo"))
+
+(defn- headless-clear [args sid]
+  (require-session sid "clear")
+  (if (nil? (checkpoint/head-turn-id (st) sid))
+    "nothing to clear: the session is at its start"
+    (do (head-move sid {"target_turn_id" nil "boundary" "turn"})
+      "cleared: the session is back at its start; /redo returns")))
+
+(defn- headless-rename [args sid]
+  (require-session sid "rename")
+  (cond
+    (standby sid) "nothing to name yet: a session is named once it has a prompt"
+    (empty? args) (string "this session is named " (string/format "%j" (or ((store/session (st) sid) "title") "")))
+    (string "renamed: " (set-title! sid (if (= "default" (string/ascii-lower args)) "" args)))))
+
+(defn- auxiliary-summary []
+  (def [p m effort configured] (side/auxiliary-model))
+  (if configured
+    (string "auxiliary model: " p "/" m (if effort (string " (" effort ")") ""))
+    "auxiliary model: same as main — naming, recaps and summaries run on each session's own model at its lightest effort"))
+
+(defn- decider-summary []
+  (if-let [d (side/decider-model)]
+    (string "decider model: " (d :id) "/" (d :model))
+    "decider model: none — /models' Decider tab picks one"))
+
+(defn- model-selection-summary []
+  (def t (provider/target))
+  (string "provider: " (or (t "provider") "nil") "\nmodel: " (or (t "model") "nil")
+          "\nendpoint: " (or (endpoint-of t)
+                             (string "none: " (cond (nil? (t "provider")) "no provider is chosen"
+                                                    (nil? (t "spec")) (string "no provider named " (t "provider") " is configured")
+                                                    "no endpoint")))
+          "\n" (auxiliary-summary)))
+
+(defn- shared-config-note [f]
+  (def [ok why] (try (do (f) [true nil]) ([e] [false (string e)])))
+  (unless ok (string " (shared config NOT saved — " why ")")))
+
+(defn- select-model [sid p m]
+  (when-let [why (target-refusal p)] (error why))
+  (def old (pin-of sid))
+  (def p (or p (and m ((provider/target (if (old "provider") {"provider" (old "provider")} {})) "provider"))))
+  (when-let [why (model-unoffered p m)] (error why))
+  (pin! sid @{"provider" p "model" m "effort" (old "effort")})
+  (def note (when m (shared-config-note |(set-default! p m nil))))
+  (broadcast-model-changed sid)
+  (if m
+    (string "session " sid " pinned to " p "/" m ", the default for new sessions now" (or note "")
+            "; sessions already begun keep theirs; attached shells follow")
+    (let [t (provider/target)]
+      (string "session " sid " takes the default again from its next turn (" (t "provider") "/" (t "model") ")"))))
+
+(defn- model-list-text [p]
+  (def listing ((cells/api "GET" "/api/gateway/models") "models"))
+  (if p
+    (let [ids (seq [r :in listing :when (= p (r "provider"))] (r "model"))]
+      (string p ": " (length ids) " model" (if (= 1 (length ids)) "" "s")
+              ;(map |(string "\n  " $) ids)))
+    (let [counts @{}]
+      (each r listing (put counts (r "provider") (inc (get counts (r "provider") 0))))
+      (each [p] (pairs (provider/providers)) (unless (counts p) (put counts p 0)))
+      (string/join (seq [[p n] :in (sort-by first (pairs counts))]
+                     (string p ": " n " model" (if (= 1 n) "" "s")))
+                   "\n"))))
+
+(defn- headless-models [args sid]
+  (def tokens (words-of args))
+  (def aux (= "aux" (string/ascii-lower (or (first tokens) ""))))
+  (def picks (if aux (tuple/slice tokens 1) tokens))
+  (cond
+    (and (not aux) (= "list" (string/ascii-lower (or (first tokens) "")))) (model-list-text (get tokens 1))
+    (and (= "decider" (string/ascii-lower (or (first tokens) ""))) (<= (length tokens) 3))
+    (let [picks (tuple/slice tokens 1)
+          note (cond (empty? picks) nil
+                     (= ["none"] (map string/ascii-lower picks)) (shared-config-note |(side/select-decider-model nil))
+                     (shared-config-note |(side/select-decider-model (first picks) :model (get picks 1))))]
+      (string (decider-summary) (if note (string "\nshared config: NOT saved — " (string/slice note 26 -2)) "")))
+    (> (length picks) 2) (unoffered "models")
+    (and aux (empty? picks)) (auxiliary-summary)
+    aux (let [note (if (= ["default"] (map string/ascii-lower picks))
+                     (shared-config-note |(side/select-auxiliary-model nil))
+                     (let [ap (if (= 2 (length picks)) (first picks) ((provider/target) "provider"))]
+                       (when-let [why (model-unoffered ap (last picks))] (error why))
+                       (shared-config-note |(side/select-auxiliary-model (last picks) :provider (when (= 2 (length picks)) (first picks))))))]
+          (string (auxiliary-summary) (if note (string "\nshared config: NOT saved — " (string/slice note 26 -2)) "")))
+    (empty? tokens)
+    (let [pin (pin-of (when (string? sid) sid))]
+      (string (model-selection-summary)
+              (if (or (pin "provider") (pin "model"))
+                (string "\nsession pin: " (or (pin "provider") "-") "/" (or (pin "model") "-")) "")))
+    (do (require-session sid "models")
+      (select-model sid (when (= 2 (length tokens)) (first tokens)) (last tokens)))))
+
+(defn- effort-ladder
+  "The rungs the target T (target-json's) offers: its model's own ladder."
+  [t]
+  (side/effort-choices :provider (unless (= :null (t "provider")) (t "provider"))
+                       :model (unless (= :null (t "model")) (t "model"))))
+
+(defn- headless-think [args sid]
+  (def rung (util/trim (or args "")))
+  (def t (target-json (when (string? sid) sid)))
+  (def ladder (effort-ladder t))
+  (if (empty? rung)
+    (if (empty? ladder)
+      (string (t "provider") "/" (t "model") " offers no reasoning control")
+      (string "reasoning effort for " (t "provider") "/" (t "model") ": "
+              (if (= :null (t "effort")) "provider default" (t "effort"))
+              "\nladder: " (string/join ladder " ")))
+    (do
+      (require-session sid "think")
+      (def effort (unless (= "default" (string/ascii-lower rung)) rung))
+      (when-let [why (side/effort-refusal effort :provider (unless (= :null (t "provider")) (t "provider"))
+                                                    :model (unless (= :null (t "model")) (t "model")))] (error why))
+      (def old (pin-of sid))
+      (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
+      (def note (when effort (shared-config-note |(set-default! nil nil effort))))
+      (broadcast-model-changed sid)
+      (string "reasoning effort for " (t "provider") "/" (t "model") ": "
+              (or (old "effort") "provider default") " -> " (or effort "provider default")
+              ", the default for new sessions now" (or note "")
+              "; applies from the next turn; sessions already begun keep theirs"))))
+
+(defn- headless-evict [args sid]
+  (require-session sid "evict")
+  (def w (words-of args))
+  (def percent (when (= 1 (length w)) (let [n (scan-number (first w))] (when (and (int? n) (< 0 n 101)) n))))
+  (cond
+    (and (not (empty? w)) (nil? percent)) (unoffered "evict")
+    (turn/running-turn sid) "a turn is in flight; cancel or await it first"
+    (let [[ok v] (try [true (evict! sid percent nil)] ([e] [false e]))]
+      (cond
+        (and (not ok) (dictionary? v) (v :refusal)) "nothing to evict"
+        (not ok) (error v)
+        (let [n (v :count)]
+          (string "Evicted " n " turn" (if (= 1 n) "" "s") " (" (or percent 50) "% of history context) · "
+                  (v :kept) " turn" (if (= 1 (v :kept)) "" "s") " retained"))))))
+
+(defn- headless-context [args sid]
+  (require-session sid "context")
+  (def a (context-slash-answer sid args))
+  (if (dictionary? a) a {"text" (string a)}))
+
+(defn- read-section [f]
+  (try (f) ([e] @{"error" (if (and (dictionary? e) (e :refusal)) (get-in e [:refusal :body "error" "message"] "refused") (string e))})))
+
+(defn overview-json
+  "The serving organism's cheap overview (upstream status.lisp's
+  status-json): each section can fail on its own."
+  [&opt sid]
+  (def out @{"as_of" (os/time)
+             "identity" (read-section identity-json)
+             "mode" (read-section control/serving-mode)
+             "health" (read-section health-facts)
+             "notices" (read-section |((organism/notices-payload) "notices"))
+             "activity" (read-section gateway/activity-payload)})
+  (when sid (put out "target" (read-section |(target-json sid))))
+  out)
+
+(defn- capped
+  "V on one line, cut to CAP - 1 characters and the ellipsis when longer."
+  [v cap]
+  (def t (one-line (if (nil? v) "" v)))
+  (if (> (length t) cap) (string (string/slice t 0 (dec cap)) "…") t))
+
+(defn- status-error [v] (when (dictionary? v) (let [e (v "error")] (when (string? e) e))))
+(defn- field [o k] (when (dictionary? o) (let [v (get o k)] (unless (= :null v) v))))
+
+(defn status-lines
+  "Upstream status.lisp's one overview for the panel and headless text, from
+  the overview SNAPSHOT and today's USAGE: [label detail tone action] rows,
+  a blank label between sections; absent is never zero."
+  [snapshot usage &named usage-at now]
+  (def now (or now (os/time)))
+  (def rows @[])
+  (defn row [lbl detail &opt tone action]
+    (array/push rows [(capped lbl 1000) (capped detail 200) (or tone :muted) action]))
+  (defn section [lbl detail &opt action]
+    (unless (empty? rows) (row "" ""))
+    (row lbl detail :accent action))
+  (defn unavailable [lbl v]
+    (row lbl (string "unavailable" (if-let [e (status-error v)] (string " — " e) "")) :warn))
+  (defn problem? [w] (index-of w ["warn" "warning" "danger" "error"]))
+  (defn tone [w] (cond (index-of w ["danger" "error"]) :danger (problem? w) :warn :muted))
+  (defn fact-row [f]
+    (row (field f "label")
+         (string (capped (field f "detail") 120)
+                 (if-let [r (field f "remedy")] (string " — " (capped r 70)) ""))
+         (tone (field f "tone"))
+         [:command (cond (index-of (field f "key") ["cell" "cells"]) "cells"
+                         (= "model" (field f "key")) "models"
+                         "doctor")]))
+  (def identity (field snapshot "identity"))
+  (def health (field snapshot "health"))
+  (def notices (field snapshot "notices"))
+  (def activity (field snapshot "activity"))
+  (def stamp (field snapshot "as_of"))
+  (def stream (field snapshot "stream"))
+  (section "Needs attention" "known runtime facts · no diagnostic probes")
+  (cond
+    (nil? snapshot) (row "Runtime" "Reading the gateway…")
+    (status-error snapshot) (unavailable "Gateway" snapshot)
+    (do
+      (if (indexed? health)
+        (each f health (when (problem? (field f "tone")) (fact-row f)))
+        (unavailable "Health" health))
+      (if (indexed? notices)
+        (each n notices
+          (when (problem? (field n "level"))
+            (row (field n "key") (field n "text") (tone (field n "level")) [:command "cells"])))
+        (unavailable "Standing notices" notices))
+      (when (and (or (nil? stream) (= stream "connected")) (= 1 (length rows)))
+        (row "No reported warnings" "in the reported health facts and standing notices"))))
+  (when (and stream (not= stream "connected"))
+    (row "Live updates unavailable" (string stream " · snapshot sections may be stale") :warn))
+  (section "Runtime" (if (number? stamp) (string "snapshot " (util/iso-time (* 1000 stamp))) "snapshot unavailable"))
+  (cond
+    (not (dictionary? identity)) (unavailable "Identity" snapshot)
+    (status-error identity) (unavailable "Identity" identity)
+    (do
+      (row "Version" (or (field identity "version") "unavailable"))
+      (when-let [b (field identity "build")]
+        (unless (= b (field identity "version")) (row "Binary build" b)))
+      (row "Profile" (or (field identity "profile") "unavailable"))
+      (let [start (field identity "started_at") mode (field snapshot "mode")]
+        (row "Serving" (string (if (string? mode) mode "unavailable") " · uptime "
+                               (if (number? start) (usage/duration-text (max 0 (- now start))) "unavailable"))))))
+  (def facts (if (indexed? health) health []))
+  (each f facts
+    (case (field f "key")
+      "model" (row "Default model" (field f "detail") (tone (field f "tone")) [:command "models"])
+      "sessions" (row "Saved sessions" (field f "detail") :muted [:command "sessions"])))
+  (let [target (field snapshot "target") pin (field target "pin") d (field target "default")]
+    (when (and (dictionary? pin)
+               (or (not= (field target "model") (field d "model"))
+                   (not= (field target "provider") (field d "provider"))))
+      (row "This session's model" (string (field target "model") " on " (field target "provider"))
+           :muted [:command "models"])))
+  (section "Connections & cells" "standing board · cell-owned status")
+  (each f facts
+    (unless (index-of (field f "key") ["model" "sessions" "gateway" "requests" "cell"]) (fact-row f)))
+  (each n (if (indexed? notices) notices [])
+    (unless (problem? (field n "level")) (row (field n "key") (field n "text") :muted [:command "cells"])))
+  (section "Work now" (string "live set · elapsed shown " (util/iso-time (* 1000 now))) [:command "sessions"])
+  (def sessions (field activity "sessions"))
+  (cond
+    (or (nil? activity) (status-error activity)) (unavailable "Activity" (or activity snapshot))
+    (not (indexed? sessions)) (unavailable "Activity" activity)
+    (do
+      (row "Active sessions" (string (length sessions)) :muted [:command "sessions"])
+      (each s sessions
+        (def at (field s "started_at"))
+        (def started (cond (number? at) at (string? at) (try (usage/iso-epoch-ms at) ([_] nil))))
+        (row (field s "id")
+             (if (number? started) (string "running " (usage/duration-text (max 0 (- now (/ started 1000)))))
+               "elapsed unavailable")
+             :muted [:session (field s "id")]))))
+  (section "Today · this store" (string "API-equivalent estimates"
+                                        (if usage-at (string " · read " (util/iso-time (* 1000 usage-at))) ""))
+           [:command "usage" "today"])
+  (cond
+    (nil? usage) (row "Usage" "Adding it up…")
+    (status-error usage) (unavailable "Usage" usage)
+    (let [totals (field usage "totals") cost (field totals "cost_usd")
+          unpriced (let [n (field totals "unpriced")] (when (and (number? n) (pos? n)) n))
+          today (fn [lbl detail] (row lbl detail :muted [:command "usage" "today"]))]
+      (today "Estimated spend"
+             (string (if (number? cost) (string (if unpriced "at least " "") (usage/usd-text cost)) "unavailable")
+                     (if unpriced (string " · " unpriced " unpriced calls") "")))
+      (today "Calls / turns / failed"
+             (string/join (seq [k :in ["calls" "turns" "failed_turns"]] (string (or (field totals k) "unavailable"))) " / "))
+      (today "Cache / TTFT p50 / p90"
+             (string (usage/share-text (field totals "cached_share")) " / " (usage/ms-text (field usage "wait_p50_ms"))
+                     " / " (usage/ms-text (field usage "wait_p90_ms"))))))
+  (row "Refresh snapshots" "Enter · activity and notices update from the runtime stream" :muted :refresh)
+  rows)
+
+(defn status-report-text
+  "The same overview without a terminal or a session."
+  [snapshot usage &named usage-at now]
+  (def out @"Nodecode status\n")
+  (each [lbl detail tone action] (status-lines snapshot usage :usage-at usage-at :now now)
+    (cond (= :refresh action) nil
+          (= "" lbl) (buffer/push out "\n")
+          (buffer/push out (if (index-of tone [:warn :danger]) "! " "") lbl "  " detail "\n")))
+  (string out))
+
+(defn- headless-status [args sid]
+  (or (tslash/no-args-guard "status" args)
+      (let [snapshot (overview-json (when (string? sid) sid))
+            u (try (usage/usage-json "today") ([e] @{"error" (string e)}))]
+        (status-report-text snapshot u :usage-at (os/time)))))
+
+(defn render-cells
+  "Upstream slash.lisp's /cells listing: a line per cell -- its kind, the
+  definitions it holds, whether it started or refused, or why it failed --
+  then every standing notice this process's parts posted, or the empty
+  folder's note."
+  []
+  (def recs (sort-by |($ :name) (values (cells/state :cells))))
+  (if (empty? recs)
+    (if (paths/cells-dir)
+      (string "no cells: " (paths/cells-dir) " holds no cell folder")
+      "no cells: the folder is disabled in this process")
+    (string/join
+      [;(seq [r :in recs]
+          (def n (if-let [env (r :env)]
+                   (length (seq [[k b] :pairs env :when (and (symbol? k) (table? b) (not (b :private)))] k))
+                   0))
+          (def kind (string/ascii-lower (string (or (r :kind) :code))))
+          (case (r :status)
+            :failed (string "cell " (r :name) ": FAILED " (or (r :error) "did not load"))
+            (string "cell " (r :name) ": " kind ", " n " definition" (if (= 1 n) "" "s")
+                    (case (r :status)
+                      :loaded ", started"
+                      :refused (string ", REFUSED" (if (r :error) (string ", " (r :error)) ""))
+                      :disabled ", disabled"
+                      :library ", a library"
+                      :unloaded ", unloaded"
+                      ""))))
+       ;(seq [[_ e] :in (sort (pairs (organism/state :notices))) :when (e :text)] (e :text))]
+      "\n")))
+
+(defn- headless-cells [args sid]
+  (def w (util/trim (or args "")))
+  (def i (string/find " " w))
+  (if (= "new" (string/ascii-lower (if i (string/slice w 0 i) w)))
+    (let [rest (util/trim (if i (string/slice w i) ""))
+          [name what] (cond (empty? rest) [nil nil] (string/find " " rest) [nil rest] [rest nil])]
+      (string "Say what it should do, starting “Make a cell " (if name (string "named " name " ") "")
+              "that " (or what "") "…”: the agent asks what it still needs, then builds it as a cell of its own, on at once."))
+    (render-cells)))
+
+# Upstream tui/generations.lisp's history in words and as a card, for a
+# caller with no shell.  A change here is one sealed generation (from = to,
+# its reason the title): this port's list carries no kinds, days or files.
+
+(def- history-said "The changes the words name before `… N older'." 20)
+
+(defn- history-of
+  "The generations list as the history the words read: :changes newest
+  first, each {:n :title :at :clock :day-label :day-long}, and :now."
+  [&opt now]
+  (def now (or now (os/time)))
+  (def g (generations-json))
+  (def [today] (tfmt/local-date now))
+  (def [yesterday] (tfmt/local-date (- now 86400)))
+  @{:now (unless (= :null (g "now")) (g "now"))
+    :changes (seq [c :in (g "changes")]
+               (def at (or (usage/iso-epoch (or (c "at") "")) 0))
+               (def [key words] (tfmt/local-date at))
+               (def near (cond (deep= key today) "Today" (deep= key yesterday) "Yesterday"))
+               @{:n (c "n") :title (or (c "reason") "") :at at :clock (tfmt/format-clock-minute (* 1000 at))
+                 :day-label (or near words) :day-long (if near (string near ", " words) words)})})
+
+(defn- history-holding [h n] (find-index |(= n ($ :n)) (h :changes)))
+(defn- history-current [h] (when (h :now) (history-holding h (h :now))))
+
+(defn- history-context [h]
+  (def changes (h :changes))
+  (def newest (if (empty? changes) 0 ((first changes) :n)))
+  (def n (length changes))
+  (string (if (h :now) (string "on #" (h :now)) (string "past #" newest ", unsealed"))
+          " · " n " change" (if (= 1 n) "" "s") " · " newest " generation" (if (= 1 newest) "" "s")))
+
+(defn- history-row [h index current]
+  (def c ((h :changes) index))
+  (cells/run-row (string "#" (c :n) " " (c :title)) (string "/generations " (c :n))
+                 :detail (string (if (= index current) "you are here · " "") (c :day-label) " " (c :clock))
+                 :mark "•"))
+
+(defn- history-dialog [h]
+  (def current (history-current h))
+  (cells/list-dialog :title "Generations" :context (history-context h)
+                     :hint "enter go back to  esc close" :empty-label "No generation sealed yet"
+                     :rows (seq [i :range [0 (length (h :changes))]] (history-row h i current))))
+
+(defn- history-words [h]
+  (def changes (h :changes))
+  (def current (history-current h))
+  (def said (min history-said (length changes)))
+  (if (empty? changes)
+    "No generation sealed yet: the first is sealed once a launch's folder proves."
+    (string "Generations · " (history-context h)
+            ;(seq [i :range [0 said] :let [r (history-row h i current)]]
+               (string "\n" (r :mark) " " (r :label) " · " (r :detail)))
+            "\n" (if (> (length changes) said) (string "… " (- (length changes) said) " older; ") "")
+            "a pick asks before going back to it.")))
+
+(defn- edits-words [edits]
+  (if (> (length edits) 1)
+    (string (string/join (map first edits) ", ") " have uncommitted edits")
+    (let [[name n] (first edits)] (string name " has " n " uncommitted edit" (if (= 1 n) "" "s")))))
+
+(defn- edits-them [edits] (if (or (> (length edits) 1) (not= 1 ((first edits) 1))) "them" "it"))
+
+(defn- capitalized [t] (if (empty? t) t (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
+
+(defn- history-ask-answer [h index number plan]
+  (def c ((h :changes) index))
+  (def current (history-current h))
+  (def forward (and current (< index current)))
+  (def go (if forward "go forward" "go back"))
+  (def stamp (string (c :day-long) ", " (if (= number (c :n)) (c :clock) (string "generation " number))))
+  (def context (string "generation " number " · " (c :title)))
+  (def refusal (let [r (plan "refusal")] (when (string? r) r)))
+  (def edits (seq [e :in (or (plan "edits") [])] [(e "name") (or (e "count") 0)]))
+  (def moves (seq [l :in (or (plan "lines") [])]
+               {:label (peg/replace-all ~(* "the checkout at " (some (if-not " " 1)) " has") "the checkout has" l)}))
+  (defn runs [lbl how] (cells/run-row lbl (string "/generations " number " " how)))
+  (defn answer [d how]
+    @{"text" (string (d :title) (if (d :context) (string " · " (d :context)) "")
+                     (if (d :summary) (string "\n" (d :summary)) "")
+                     ;(seq [r :in (d :rows) :when (nil? (r :line))] (string "\n" (r :label)))
+                     (if how (string "\n" how) ""))
+      "dialog" (cells/dialog-json d)})
+  (cond
+    refusal
+    (answer (cells/list-dialog :title (string "Can't go back to " stamp) :context context
+                               :summary (string (capitalized refusal) ".") :tone :danger :hint "esc back"
+                               :empty-label "Pick a change above the red line.")
+            "Pick a change above the red line.")
+    (and (= number (h :now)) (empty? edits))
+    (answer (cells/list-dialog :title (string "You are on " stamp) :context context
+                               :summary "Nothing moves: the folder stands here." :hint "esc back"
+                               :empty-label "Pick another change to go to.")
+            nil)
+    (let [cur (or current -1)
+          back (> index cur)
+          between (- (max index cur) (max 0 (min index cur)))
+          cost (cond (pos? between)
+                     (string (if back "Undoes " "Redoes ") between " change" (if (= 1 between) "" "s")
+                             (if (and back (nil? current)) ", and what changed since the last seal" ""))
+                     (and back (nil? current)) "Undoes what changed since the last seal"
+                     "Nothing of yours moves")]
+      (answer (cells/list-dialog :title (string (capitalized go) " to " stamp "?") :context context
+                                 :summary cost :tone :warn :hint (string "enter " go "  esc stay")
+                                 :rows [;(if (empty? edits) []
+                                           [{:label (string (edits-words edits) ", and going back would lose " (edits-them edits) ".")}])
+                                        ;moves
+                                        ;(if (empty? edits)
+                                           [{:label "Sessions, memory and settings stay; nodecode restarts on it once nothing is running."}
+                                            (runs (string (capitalized go) " to #" number) "go")]
+                                           [(runs "Keep the edits first, as a change you can come back to" "keep")
+                                            (runs "Discard the edits into git stash first" "discard")])])
+              (if (empty? edits)
+                (string (capitalized go) " to #" number " does it.")
+                "Keep the edits first, as a change you can come back to, or discard them into git stash; then it goes.")))))
+
+(defn- history-go-words [number how]
+  (def said @[])
+  (try
+    (do
+      (unless (= "go" how)
+        (each e (or ((cells/api "GET" (string "/api/gateway/generations/plan?to=" number)) "edits") [])
+          (array/push said ((cells/api "POST" "/api/gateway/generations/edits" {"name" (e "name") "action" how}) "text"))))
+      (string ;(map |(string $ ". ") said)
+              ((cells/api "POST" "/api/gateway/generations/rollback" {"number" number}) "text")))
+    ([e] (string ;(map |(string $ ". ") said)
+                 (if (and (dictionary? e) (e :refusal)) (get-in e [:refusal :body "error" "message"] e) e)))))
+
+(defn- headless-generations [args sid]
+  (def tokens (words-of args))
+  (def number (when (first tokens) (let [n (scan-number (first tokens))] (when (int? n) n))))
+  (def how (when (get tokens 1) (string/ascii-lower (tokens 1))))
+  (try
+    (cond
+      (empty? tokens) (let [h (history-of)] @{"text" (history-words h) "dialog" (cells/dialog-json (history-dialog h))})
+      (and number (= 1 (length tokens)))
+      (let [h (history-of)]
+        (if-let [index (history-holding h number)]
+          (history-ask-answer h index number (cells/api "GET" (string "/api/gateway/generations/plan?to=" number)))
+          (if (empty? (h :changes))
+            (string "There is no generation " number ": none is sealed yet")
+            (string "There is no generation " number ": 1 to " ((first (h :changes)) :n) " are sealed"))))
+      (and number (= 2 (length tokens)) (index-of how ["go" "keep" "discard"])) (history-go-words number how)
+      "generations: no such change; /generations alone lists them")
+    ([e] (string e))))
+
+(defn- headless-snapshot [args sid]
+  (try (images/save-image (images/dated-image-name)) ([e] (string "snapshot: " e))))
+
+(defn- headless-snapshots [args sid]
+  (def w (words-of args))
+  (try (if (empty? w) (images/saved-images-text) (images/snapshots-command w))
+    ([e] (string "snapshots: " (if (and (dictionary? e) (e :refusal)) (get-in e [:refusal :body "error" "message"] e) e)))))
+
+(defn health-report-text
+  "FACTS as the block a report prints (upstream's health-report-text): each
+  label padded to the widest, its detail, and a problem's remedy."
+  [facts]
+  (def width (max 0 ;(map |(length ($ "label")) facts)))
+  (string/join (seq [f :in facts]
+                 (string (f "label") (string/repeat " " (- width (length (f "label")))) "  " (f "detail")
+                         (if (and (f "remedy") (not= "ok" (f "tone"))) (string " — " (f "remedy")) "")))
+               "\n"))
+
+(defn- headless-doctor [args sid] (health-report-text (doctor-facts)))
+
+(defn- headless-backup [args sid]
+  (or (tslash/no-args-guard "backup" args)
+      (let [path (backup/backup-file (backup/make-backup))]
+        (string "backed up to " path " (" (size-words (os/stat path :size))
+                "); it holds this home's keys, so keep it where you keep passwords"))))
+
+# --- /profile without a terminal (upstream bare-sheets.lisp, dispatch.lisp)
+
+(defn- profile-row-facts [r]
+  (string/join (filter |(not (util/blank? $))
+                       [(if (r :current) "this one" "") (if (r :sticky) "boots by default" "") (or (r :description) "")])
+               " · "))
+
+(defn- profile-named [name] (find |(= name ($ :name)) (profiles/profiles)))
+
+(defn- profile-git-home? [r] (truthy? (and (r :home) (util/dir? (util/path-join (r :home) ".git")))))
+
+(defn- profile-home-dialog
+  "What can be done to R's home without a terminal, the dialog its row in
+  /profile opens: booted by default, exported, cloned, pulled, deleted."
+  [r]
+  (def name (r :name))
+  (cells/list-dialog
+    :title name :summary (profile-row-facts r)
+    :rows [(if (r :sticky)
+             (cells/run-row "Stop booting it by default" "/profile use default"
+                            :detail "a launch that names no profile takes the default home")
+             (cells/run-row "Boot it by default" (string "/profile use " name)
+                            :detail "from the next launch that names no profile"))
+           (cells/ask-row "Export its home" "Archive path" (string "/profile export " name)
+                          :detail "settings and cells, without its store and keys"
+                          :placeholder "where the tar.gz goes" :verb "export")
+           (cells/ask-row "Export it whole" "Archive path" (string "/profile export " name " --whole")
+                          :detail "its keys and a copy of its store with it"
+                          :placeholder "where the tar.gz goes" :verb "export")
+           (cells/ask-row "New profile from it" "Name" (string "/profile create --from " name)
+                          :detail "a clone of this home rather than the one running"
+                          :placeholder "a-z, 0-9, - and _" :verb "create")
+           ;(if (profile-git-home? r)
+              [(cells/run-row "Pull its distribution" (string "/profile update " name) :detail "your edits ride on top")] [])
+           ;(if (or (r :current) (= name "default")) []
+              [(cells/run-row "Delete its whole home" (string "/profile delete " name)
+                              :detail "store, layer and secrets: asked first")])]))
+
+(defn- profile-room-dialog []
+  (def records (profiles/profiles))
+  (defn create-row [lbl line detail]
+    (cells/ask-row lbl "Name" line :detail detail :placeholder "a-z, 0-9, - and _" :verb "create"))
+  (cells/list-dialog
+    :title "Profiles"
+    :summary (string (length records) " home" (if (= 1 (length records)) "" "s") " · this one is " (paths/profile-name))
+    :searchable true :search-placeholder "Search profiles"
+    :rows [;(seq [r :in records]
+              (cells/run-row (r :name) (string "/profile " (r :name)) :detail (profile-row-facts r)
+                             :mark (if (r :current) "*" " ") :mark-tone :accent))
+           (create-row "+ New profile" "/profile create" "sharing your memories, skills and credentials")
+           (create-row "+ New empty profile" "/profile create --blank" "nothing carried: the setup walk runs at its first launch")
+           (create-row "+ New fork" "/profile create --clone-all" "your own cells and the layer copied too")
+           (cells/ask-row "Bring a profile in" "Archive" "/profile import" :detail "from an archive an export wrote"
+                          :placeholder "the tar.gz's path" :verb "import")
+           (cells/ask-row "Install a distribution" "Repository" "/profile install" :detail "a home from a git repository"
+                          :placeholder "its URL" :verb "install")]))
+
+(defn- headless-profile [args sid]
+  (def w (words-of args))
+  (def verb? |(find (fn [v] (= $ (v :name))) profiles/profile-verbs))
+  (cond
+    (and (= 1 (length w)) (not (verb? (first w))) (profile-named (first w)))
+    (let [r (profile-named (first w)) facts (profile-row-facts r)]
+      @{"text" (string (r :name) (if (empty? facts) "" (string " · " facts)))
+        "dialog" (cells/dialog-json (profile-home-dialog r))})
+    (= "switch" (string/ascii-lower (or (first w) "")))
+    (let [name (get w 1)
+          out @{"text" (string "profile: switching relaunches the terminal it runs in, and this organism has none: /profile in a shell switches"
+                               (if name (string "; booting " name " by default moves the next launch instead") ""))}]
+      (when name
+        (put out "dialog" (cells/dialog-json
+                            (cells/list-dialog :title (string "Switch to " name)
+                                               :summary "Only a shell switches: this organism has no terminal"
+                                               :rows [(cells/run-row (string "Boot " name " by default") (string "/profile use " name)
+                                                                     :detail "from the next launch that names no profile")]))))
+      out)
+    (try (profiles/profile-command w :command "/profile")
+      ([e] (cond
+             (and (dictionary? e) (e :needs-yes))
+             (let [name (or (e :name) (last w))]
+               @{"text" (string "profile: deleting " name " removes its whole home: its store, layer and secrets")
+                 "dialog" (cells/dialog-json
+                            (cells/list-dialog :title (string "Delete " name "?")
+                                               :summary "Its whole home goes: store, layer and secrets" :tone :danger
+                                               :rows [(cells/run-row (string "Delete " name) (string "/profile delete " name " --yes")
+                                                                     :detail "nothing of it comes back")]))})
+             (string "profile: " e))))))
+
+# --- /import without a shell: the walk's own headless entry (import/slash.janet)
+
+(defn- headless-import [args sid]
+  (def [text d] ((import-route/entry 'run-slash) args (organism/store)))
+  (def out @{"text" text})
+  (when d (put out "dialog" (cells/dialog-json d)))
+  out)
+
+(var- headless-help "The /help arm, set once the catalog is." nil)
+
+(defn- index-slash
+  "/index: bare, the meter and the picker; `reload' pins the index again at
+  this conversation's next request (this port composes it fresh at every
+  one); other text searches what is kept (upstream turn.lisp's INDEX-SLASH)."
+  [args sid]
+  (def args (util/trim (or args "")))
+  (def {:stale-days stale} (knowledge/index-settings))
+  (def stats (knowledge/knowledge-stats stale))
+  (def [hot cold] (knowledge/hot-knowledge (knowledge/entries) stats stale))
+  (defn cell-of [e] (or (e :cell) (e :kind)))
+  (def meter (string (length hot) " hot · " (length cold) " cold · "
+                     (let [n (length (distinct (map cell-of [;hot ;cold])))] (string n " cell" (if (= 1 n) "" "s")))))
+  (cond
+    (empty? args)
+    (let [rows @[;(map |{:key (cell-of $) :label ($ :name) :detail (or ($ :summary) "") :value (string "$" ($ :name) " ")
+                         :mark "• " :mark-tone :success} hot)
+                 ;(map |{:key (cell-of $) :label ($ :name) :detail (or ($ :summary) "") :value (string "$" ($ :name) " ")
+                         :mark "  " :mark-tone :success} cold)]
+          labels (distinct (map |($ :key) rows))]
+      [meter
+       (cells/list-dialog
+         :title "Index" :context meter
+         :tabs [{:label "all" :count (length rows)} ;(map (fn [l] {:label l :value l :count (count |(= l ($ :key)) rows)}) labels)]
+         :searchable true :search-placeholder "Type to filter what is kept…"
+         :empty-label "Nothing kept yet — (help :layer) says how to keep a memory or a skill"
+         :hint "esc close  up/down navigate  enter insert $name  tab cell  type search"
+         :rows [;rows
+                (cells/ask-row "Search what is kept" "Search" "/index"
+                               :detail "names, descriptions and the files' own text, hot and cold"
+                               :placeholder "Words to look for" :verb "search")
+                (cells/run-row "Pin the index again" "/index reload"
+                               :detail "this conversation reads it fresh at its next request")])])
+    (= "reload" (string/ascii-lower args)) "index: pinned again at this conversation's next request"
+    (let [needle (string/ascii-lower args)
+          text-of |(string/ascii-lower (or (try (slurp ($ :path)) ([_] nil)) ""))
+          hits (filter |(or (string/find needle ($ :name)) (string/find needle (string/ascii-lower (or ($ :summary) "")))
+                            (and ($ :path) (string/find needle (text-of $))))
+                       [;hot ;cold])
+          hits [;(filter |($ :project) hits) ;(filter |(not ($ :project)) hits)]
+          cold? (tabseq [e :in cold] e true)]
+      (if (empty? hits)
+        (string "nothing kept mentions " (string/format "%j" args) "; (help :layer) says how to keep it")
+        (string (string/join (seq [e :in (array/slice hits 0 (min 20 (length hits)))]
+                               (string (e :name) " [" (cell-of e) (if (cold? e) ", cold" "") "] — " (or (e :summary) "")))
+                             "\n")
+                (if (> (length hits) 20) (string "\n(" (- (length hits) 20) " more: a longer text narrows it)") ""))))))
+
+# The index's command, ahead of every cell's: the composer's `$' opens the
+# first command that names it (upstream registers it as the gateway serves).
+(put-in cells/state [:commands "index"]
+        (cells/command-entry "index" index-slash
+                             "What you keep: the meter, the picker, a search through it, a fresh pin"
+                             [:trigger "$"]))
+
+# The bare dialogs (bare.lisp): what a builtin typed alone answers.
+(def- room-model-picks "The most models one provider's row offers as picks." 25)
+(def- room-frequent-models "The most models /models' Frequently used rows name." 8)
+
+(defn- room-frequent []
+  (def rows (try ((usage/frequent-models-json) "models") ([_] [])))
+  (def pairs (seq [r :in rows :when (and (string? (r "provider")) (string? (r "model")))] [(r "provider") (r "model")]))
+  (array/slice pairs 0 (min room-frequent-models (length pairs))))
+
+(defn- room-model-rows [key head pairs in-use]
+  (def seen @{})
+  (seq [[p id] :in pairs :when (not (seen [p id])) :before (put seen [p id] true)]
+    (def here (deep= [p id] in-use))
+    (merge (cells/run-row id (string head " " p " " id) :detail (string (if here "in use · " "") p)
+                          :mark (if here "●" "") :mark-tone :accent)
+           {:key key})))
+
+(defn- room-provider-rows [key head]
+  (def [models] (try (provider/model-choices) ([_] [[]])))
+  (def by @{})
+  (each r models
+    (when (string? (r "provider"))
+      (unless (by (r "provider")) (put by (r "provider") @[]))
+      (array/push (by (r "provider")) (r "model"))))
+  (seq [[p ids] :in (sort (pairs by)) :when (pos? (length ids))]
+    {:key key :label p :detail (string (length ids) " model" (if (= 1 (length ids)) "" "s"))
+     :run @{"enter" (string "/models list " p)}
+     :options (seq [id :in (array/slice ids 0 (min room-model-picks (length ids)))]
+                {:label id :line (string head " " p " " id)})}))
+
+(defn- models-room-dialog
+  "/models typed alone in a room or the web page: Main, Auxiliary and Decider,
+  the shell's tabs, each the frequently used models, every provider's own,
+  and a field for any other."
+  [sid]
+  (def t (target-json (when (string? sid) sid)))
+  (def main-in [(t "provider") (t "model")])
+  (def [ap am _ configured] (side/auxiliary-model))
+  (def aux-in (when configured [ap am]))
+  (def d (side/decider-model))
+  (def decider (when d (d :id)))
+  (def frequent (room-frequent))
+  (defn another [key line]
+    (merge (cells/ask-row "Another model" "Model" line :detail "any model a provider here serves"
+                          :placeholder "its id, or its provider and id" :verb "switch")
+           {:key key}))
+  (cells/list-dialog
+    :title "Models"
+    :summary (string "Main " (t "provider") "/" (t "model") " · auxiliary "
+                     (if aux-in (string (aux-in 0) "/" (aux-in 1)) "same as main")
+                     " · decider " (or decider "none"))
+    :searchable true :search-placeholder "Search models"
+    :tabs [{:label "Main" :value "main"} {:label "Auxiliary" :value "aux"} {:label "Decider" :value "decider"}]
+    :rows [;(room-model-rows "main" "/models" [main-in ;frequent] main-in)
+           ;(room-provider-rows "main" "/models")
+           (another "main" "/models")
+           (merge (cells/run-row "Same as main" "/models aux default"
+                                 :detail (string (if aux-in "" "in use · ") "each session's own model")
+                                 :mark (if aux-in "" "●") :mark-tone :accent)
+                  {:key "aux"})
+           ;(room-model-rows "aux" "/models aux" [;(if aux-in [aux-in] []) ;frequent] aux-in)
+           ;(room-provider-rows "aux" "/models aux")
+           (another "aux" "/models aux")
+           ;(seq [c :in (side/decider-choices) :let [here (= (c :id) decider)]]
+              (merge (cells/run-row (c :name) (string "/models decider " (c :id))
+                                    :detail (string (if here "in use · " "") (c :model) " · " (side/decider-address (c :base)))
+                                    :mark (if here "●" "") :mark-tone :accent)
+                     {:key "decider"}))
+           (merge (cells/run-row "None" "/models decider none"
+                                 :detail (string (if decider "" "in use · ") "nothing decides")
+                                 :mark (if decider "" "●") :mark-tone :accent)
+                  {:key "decider"})]))
+
+(defn- cells-room-dialog []
+  (def recs (sort-by |($ :name) (values (cells/state :cells))))
+  (def failed (count |(index-of ($ :status) [:failed]) recs))
+  (def report (string/split "\n" (render-cells)))
+  (defn detail-of [r]
+    (def lead (string "cell " (r :name) ": "))
+    (string/join (seq [l :in report :when (string/has-prefix? lead l)] (string/slice l (length lead))) " · "))
+  (cells/list-dialog
+    :title "Cells"
+    :summary (if (empty? recs) (render-cells)
+               (string (length recs) " cell" (if (= 1 (length recs)) "" "s") (if (pos? failed) (string " · " failed " failed") "")))
+    :searchable true :search-placeholder "Search cells"
+    :rows [;(seq [r :in recs] {:label (r :name) :detail (detail-of r)})
+           ;(seq [[_ e] :in (sort (pairs (organism/state :notices))) :when (e :text)] {:label "notice" :detail (e :text)})
+           (cells/run-row "+ New cell" "/cells new" :detail "made by talking: the agent asks what it still needs")]))
+
+(def- bare-dialogs
+  @{"models" (fn [sid] (models-room-dialog sid))
+    "usage"
+    (fn [sid]
+      (cells/list-dialog
+        :title "Usage"
+        :summary "What every session spent at catalog prices: calls, the cache, the waits, by day, model, session and folder"
+        :rows (seq [[l w] :in [["Today" "today"] ["The last 7 days" "7d"] ["The last 30 days" "30d"] ["All of it" "all"]]]
+                (cells/run-row l (string "/usage " w)))))
+    "cells" (fn [sid] (cells-room-dialog))
+    "profile" (fn [sid] (profile-room-dialog))
+    "import" (fn [sid] ((import-route/entry 'import-dialog)))
+    "rename"
+    (fn [sid]
+      (def title (when-let [s (and (string? sid) (store/session (st) sid))] (s "title")))
+      (cells/list-dialog
+        :title "Name this session"
+        :summary (if (util/blank? title) "No name yet" (string "Now: " title))
+        :rows [(cells/ask-row "Type a new name" "Name" "/rename" :detail "one line, 64 characters at most"
+                              :placeholder "The session's new name" :verb "rename")
+               (cells/run-row "The name the first prompt makes" "/rename default" :detail "give the made name back")]))
+    "evict"
+    (fn [sid]
+      (cells/list-dialog
+        :title "Evict context"
+        :summary "Drop the oldest turns from what the model is sent; the transcript keeps them"
+        :rows [;(seq [[p l] :in [[50 "Half the history"] [25 "A quarter of it"] [75 "Three quarters of it"] [100 "All of it that can go"]]]
+                  (cells/run-row l (string "/evict " p) :detail (string p "% of the retained turns, oldest first")))
+               (cells/run-row "Through a turn you pick" "/context history"
+                              :detail "the retained turns, each with what evicting through it frees")]))
+    "think"
+    (fn [sid]
+      (def t (target-json (when (string? sid) sid)))
+      (def ladder (effort-ladder t))
+      (def now (unless (= :null (t "effort")) (t "effort")))
+      (unless (empty? ladder)
+        (cells/list-dialog
+          :title "Reasoning effort"
+          :summary (string (t "provider") "/" (t "model") ", from the next turn, here and in every new session")
+          :rows [(cells/run-row "Default" "/think default" :detail "the model's own" :mark (if (nil? now) "●" "") :mark-tone :accent)
+                 ;(seq [r :in ladder]
+                    (cells/run-row r (string "/think " r)
+                                   :detail (cond (= r "off") "answer without reasoning"
+                                                 (side/auto-effort? r) "the decider picks the rung per turn" "")
+                                   :mark (if (= r now) "●" "") :mark-tone :accent))])))})
+
+(def headless-builtins
+  "The builtins a caller with no shell runs, in /help order: [name aliases
+  session? arm], ARM (fn [args sid]) answering text, or {text dialog}."
+  [["help" [] false (fn [a s] (headless-help a s))]
+   ["clear" ["new"] true headless-clear]
+   ["rename" [] true headless-rename]
+   ["undo" [] true headless-undo]
+   ["redo" [] true headless-redo]
+   ["models" [] true headless-models]
+   ["evict" ["compact"] true headless-evict]
+   ["context" [] true headless-context]
+   ["status" [] false headless-status]
+   ["usage" [] false (fn [a s] (usage/headless-usage a))]
+   ["cells" [] false headless-cells]
+   ["generations" [] false headless-generations]
+   ["snapshot" [] false headless-snapshot]
+   ["snapshots" [] false headless-snapshots]
+   ["doctor" [] false headless-doctor]
+   ["backup" [] false headless-backup]
+   ["profile" ["profiles"] true headless-profile]
+   ["import" [] false headless-import]
+   ["think" ["effort"] true headless-think]])
+
+(defn- find-builtin [name]
+  (def n (string/ascii-lower name))
+  (find |(or (= n ($ 0)) (index-of n ($ 1))) headless-builtins))
+
+(defn- builtin-description [name]
+  (or (get (tslash/find-builtin name) :description) ""))
+
+(defn slash-catalog
+  "Every command a caller with no shell runs, in /help order: the builtins
+  with a headless arm, then each cell's command a builtin does not shadow.
+  {name description session trigger? reads?} each, as GET
+  /api/gateway/slash lists them."
+  []
+  @[;(seq [[n _ session] :in headless-builtins]
+       @{"name" n "description" (builtin-description n) "session" session})
+    ;(seq [[n c] :in (sort-by first (pairs (cells/state :commands)))
+           :when (not (find-builtin n))]
+       (def o @{"name" n "description" (or (c :description) "") "session" (not= false (c :session))})
+       (when (c :trigger) (put o "trigger" (c :trigger)))
+       (unless (empty? (or (c :reads) [])) (put o "reads" (map |(string/ascii-lower (string $)) (c :reads))))
+       o)])
+
+(set headless-help
+     (fn [args sid]
+       (string/join (seq [e :in (slash-catalog)] (string "/" (e "name") " — " (e "description"))) "\n")))
+
+(defn slash
+  "Run one slash command LINE without a shell for SID: {text dialog?
+  effects?}, as POST /api/gateway/slash answers. EFFECTS names those the
+  caller performs (bound as (dyn :slash-effects)); DRAFT the caller's input
+  box, handed only to a command that reads it."
+  [line sid &named effects draft]
+  (def text (util/trim line))
+  (unless (string/has-prefix? "/" text) (error (string "not a slash command: " (string/format "%j" line))))
+  (def text (string/slice text 1))
+  (def i (string/find " " text))
+  (def name (string/ascii-lower (if i (string/slice text 0 i) text)))
+  (def args (if i (util/trim (string/slice text (inc i))) ""))
+  (def builtin (find-builtin name))
+  (def command (unless builtin (get-in cells/state [:commands name])))
+  (with-dyns [:slash-effects (or effects [])]
+    (cond
+      (and (nil? builtin) (nil? command))
+      (if (tslash/find-builtin name)
+        @{"text" (string "/" ((tslash/find-builtin name) :name) " needs an interactive shell")}
+        @{"text" (string "unknown command /" name "; /help lists them")})
+      builtin
+      (let [[n _ _ arm] builtin
+            bare (when (empty? args) (when-let [f (bare-dialogs n)] (f sid)))]
+        (if bare
+          @{"text" (dialog-words bare) "dialog" (cells/dialog-json bare)}
+          (let [v (arm args sid)]
+            (if (dictionary? v) v @{"text" (string v)}))))
+      (let [a (cells/command-answer name args sid :draft draft)
+            out @{"text" (a :text)}]
+        (when (a :dialog) (put out "dialog" (a :dialog)))
+        (when (a :effects) (put out "effects" (a :effects)))
+        out))))
+
+(put gateway/state :slash slash)
+(put gateway/state :slash-catalog slash-catalog)
+
+(route "/api/gateway/slash"
+       (fn [req]
+         (case (method req)
+           "GET" @{"commands" (slash-catalog)}
+           "POST" (let [body (request-json req)
+                        line (body "line")]
+                    (unless (and (string? line) (not (empty? (util/trim line))))
+                      (refuse 400 "invalid_request" "line must be a non-empty string"))
+                    (def line (if (string/has-prefix? "/" (util/trim line)) line (string "/" (util/trim line))))
+                    (def effects (seq [n :in (if (indexed? (body "effects")) (body "effects") [])
+                                       :when (index-of n cells/effect-names)]
+                                   (keyword n)))
+                    (def draft (when (string? (body "draft")) (body "draft")))
+                    (def sid (when (string? (body "session_id")) (body "session_id")))
+                    (def [ok v] (try [true (slash line sid :effects effects :draft draft)] ([e] [false e])))
+                    (unless ok
+                      (if (and (dictionary? v) (v :refusal)) (error v) (refuse 400 "command_failed" (string v))))
+                    v)
+           (error-response 405 "method_not_allowed" "slash is a GET or a POST"))))
+
+# ------------------------------------------------------------- settings
+# Upstream settings.lisp's routes over the declared sections (settings.janet
+# holds them: the core's and every cell's): GET the sheet, POST a write
+# {path, value | remove: true | secret}, POST /probe a field's choices or a
+# section's check.
+
+(set settings/cell-refusal
+     (fn [name]
+       (when-let [rec (get-in cells/state [:cells name])]
+         (when (index-of (rec :status) [:failed :refused]) (string (rec :error))))))
+
+(route "/api/gateway/config"
+       (fn [req]
+         (case (method req)
+           "GET" (settings/settings-json)
+           "POST" (settings/settings-json (settings/write! (request-json req)))
+           (error-response 405 "method_not_allowed" "config is a GET or a POST"))))
+
+(route "/api/gateway/config/probe"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "probe is a POST"))
+         (settings/probe (request-json req))))
+
+# ------------------------------------------------------------- update, account
+# Upstream update.lisp's and account-login.lisp's routes: the organism's
+# update applied (or checked), and the browser sign-in begun or ended here.
+
+(route "/api/gateway/update"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "update is a POST"))
+         (def body (request-json req))
+         (def version (when (string? (body "version")) (body "version")))
+         (def check (= true (body "check")))
+         (if (and (not (update/installed-build?)) (not (update/current-label)))
+           @{"from" (update/effective-label) "to" (update/effective-label) "verdict" "same" "applied" "current"
+             "text" (update/no-install-text version) "held" @[]}
+           (let [result (try (update/upgrade-organism :version version :hold (truthy? version) :check check :apply true)
+                          ([e] (refuse 400 "update_refused" (string e))))]
+             @{"from" (result :from) "to" (result :to)
+               "verdict" (string (or (result :verdict) (if (= :current (result :applied)) "same" "restart")))
+               "applied" (string (result :applied))
+               "text" (update/update-answer-text result)
+               "held" (seq [[what why] :in (or (result :held) [])] (string what " — " why))}))))
+
+(defn- account-refusal [e]
+  (if (account/upstream-error? e)
+    (refuse (if (= "upstream_timeout" (e :code)) 504 502) (e :code) (e :account-error))
+    (refuse 400 "invalid_request" (account/error-text e))))
+
+(route "/api/gateway/account/login"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "account sign-in is a POST"))
+         (def mode ((request-json req) "mode"))
+         (unless (index-of mode account/account-modes)
+           (refuse 400 "invalid_request" "mode must be \"subscription\" or \"api\""))
+         (def [ok e] (try [true (account/login-start mode)] ([e] [false e])))
+         (unless ok (account-refusal e))
+         (account/account-json)))
+
+(route "/api/gateway/account/logout"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "account sign-out is a POST"))
+         (account/organism-logout)))
+
+# ------------------------------------------------------------- overview, prompts
+
+(route "/api/gateway/overview"
+       (fn [req] (overview-json (get-in req [:query "session_id"]))))
+
+(def prompt-history-rows "The most input facts the prompt history reads." 5000)
+
+(defn prompt-history
+  "Every prompt committed to a turn on this store, newest first, as [LANE
+  TEXT] (upstream history.lisp): the lane read off the session id, a
+  follow-up's second commit and the reflection's own words left out."
+  []
+  (def events (store/events-of-type (st) "turn.input_committed"))
+  (def out @[])
+  (loop [i :down-to [(dec (length events)) (max 0 (- (length events) prompt-history-rows))]
+         :let [e (events i) p (or (e "payload") {}) sid (or (e "session_id") "")]
+         :unless (or (= "follow-up" (p "disposition"))
+                     (string/has-prefix? "experience:" (string (or (p "prompt-id") "")))
+                     (string/has-prefix? "experience" sid))]
+    (def m (p "message"))
+    (array/push out [(or (find |(string/has-prefix? $ sid) ["discord" "telegram" "cron"]) "tui")
+                     (cond (string? m) m
+                           (indexed? m) (string/join (seq [c :in m :when (and (dictionary? c) (string? (c "text")))] (c "text")) "")
+                           "")]))
+  out)
+
+(route "/api/gateway/prompts"
+       (fn [req] @{"prompts" (seq [[lane text] :in (prompt-history)] @{"lane" lane "text" text})}))
+
+# ------------------------------------------------------------- images
+
+(route "/api/gateway/images"
+       (fn [req]
+         (def out @{"text" (images/saved-images-text)})
+         (when-let [img (organism/state :image)]
+           (when (img :name) (put out "running" (img :name)))
+           (when (img :saved) (put out "running_saved" (img :saved))))
+         out))
+
+(defn- image-name [req what]
+  (def name ((request-json req) "name"))
+  (def why (images/image-name-refusal name))
+  (when why (refuse 400 "invalid_request" (if (string? name) why (string what " takes {\"name\": NAME}"))))
+  name)
+
+(route "/api/gateway/images/save"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "save is a POST"))
+         @{"text" (images/save-image (image-name req "save"))}))
+
+(route "/api/gateway/images/restore"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "restore is a POST"))
+         @{"text" (images/restore-image (image-name req "restore") :restart true)}))
+
+(route "/api/gateway/images/switch"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "switch is a POST"))
+         (def name ((request-json req) "name"))
+         (def name (when (string? name) name))
+         (when-let [why (and name (images/image-name-refusal name))] (refuse 400 "invalid_request" why))
+         (when-let [why (images/switch-refusal name)] (refuse 400 "invalid_request" why))
+         @{"text" (images/switch-image name)}))
+
+# ------------------------------------------------------------- history, header
+
+(route "history"
+       (fn [req sid]
+         (unless (store/session (st) sid) (refuse 404 "unknown_session" "session does not exist"))
+         (def all (events-of sid))
+         (def before (or (query-integer req "before") (inc (store/session-cursor (st) sid))))
+         (def limit (min (or (query-integer req "limit") 128) 512))
+         (def below (filter |(< ($ "seq") before) all))
+         (def rows (array/slice below (max 0 (- (length below) limit))))
+         (def floor (if (empty? rows) 0 ((first rows) "seq")))
+         (def [visible _] (checkpoint/visible-turn-set (st) sid))
+         @{"session_id" sid
+           "frames" (seq [e :in rows :when (and (gateway/streamed? (e "type"))
+                                                 (checkpoint/turn-visible? (e "turn_id") visible))]
+                      (store/accumulated-frame e))
+           "next_before" floor
+           "has_more" (and (not (empty? rows)) (truthy? (find |(< ($ "seq") floor) all)))}))
+
+(defn- usage-slot [p]
+  (tabseq [[k v] :pairs (or p {}) :when (number? v)] (string/replace-all "-" "_" k) v))
+
+(defn session-header-json
+  "What the header of a shell on SID shows (upstream's session-header-json):
+  its title, what the whole session spent, what its newest round put in the
+  window, and the log position of the newest round they cover."
+  [sid]
+  (def [visible _] (checkpoint/visible-turn-set (st) sid))
+  (def spent @{})
+  (var newest nil)
+  (var through 0)
+  (each e (events-of sid)
+    (when (and (= "turn.usage" (e "type")) (checkpoint/turn-visible? (e "turn_id") visible))
+      (def slot (usage-slot (e "payload")))
+      (eachp [k v] slot (put spent k (+ v (get spent k 0))))
+      (set newest slot)
+      (set through (e "seq"))))
+  @{"session_id" sid
+    "title" (or (get (store/session (st) sid) "title") (prompt-line (events-of sid)) "")
+    "session_usage" spent
+    "context_usage" (or newest @{})
+    "through" through})
+
+(route "header"
+       (fn [req sid]
+         (unless (store/session (st) sid) (refuse 404 "unknown_session" "session does not exist"))
+         (session-header-json sid)))

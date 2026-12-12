@@ -587,7 +587,7 @@
   [job &opt target]
   (when (and (store-open?) (not (session-exists? (job :session))))
     (turn/new-session :id (job :session) :cwd (job :cwd) :kind "cron" :target (or target (job :target)))
-    (store/append (organism/store) (job :session) "session.titled"
+    (store/append (organism/store) (job :session) "session.title"
                   @{"title" (string (job :name) " · " ((job :schedule) :display))})))
 
 (defn post

@@ -77,4 +77,54 @@
   (check (= "tok" (provider/credential "anthropic" {"sdk" "anthropic"})) "ANTHROPIC_AUTH_TOKEN for anthropic")
   (check (= "from-dialect" (provider/credential "other" {"sdk" "openai-completions"}))))
 
+(defn chat-body [model base messages]
+  (json/decode ((provider/completions-request "sys" messages @[]
+                  @{"model" model "effort" "off" "key" "k"
+                    "spec" {"sdk" "openai-completions" "base_url" base}}) :body)))
+
+(def history
+  @[@{"role" "user" "content" [@{"type" "text" "text" "hi"}]}
+    @{"role" "assistant" "content" [@{"type" "text" "text" "plain"}]}
+    @{"role" "user" "content" [@{"type" "text" "text" ""}]}
+    @{"role" "assistant" "content" [@{"type" "thinking" "text" "hmm"} @{"type" "text" "text" "a"}
+                                    @{"type" "tool_call" "id" "c1" "name" "eval" "input" @{}}]}
+    @{"role" "tool" "content" [@{"type" "tool_result" "id" "c1" "name" "eval" "text" "ok"}]}])
+
+(defn assistants [body] (filter |(= "assistant" ($ "role")) (body "messages")))
+
+(deftest "chat wire: reasoning_content rides back on every assistant message"
+  (def b (chat-body "deepseek-chat" "https://api.deepseek.com/v1" history))
+  (check (deep= @["" "hmm"] (map |($ "reasoning_content") (assistants b))) "backfilled \"\" and carried")
+  (check (= 1 (length (filter |(= "user" ($ "role")) (b "messages")))) "an empty user message is left out")
+  (def k (chat-body "kimi-k2-thinking" "https://api.moonshot.ai/v1" (slice history 0 2)))
+  (check (deep= @[""] (map |($ "reasoning_content") (assistants k))) "a Kimi thinking model: backfilled")
+  (def plain (chat-body "gpt-x" "https://x.test/v1" (slice history 0 2)))
+  (check (nil? ((first (assistants plain)) "reasoning_content")) "no thinking model, no reasoning: no key")
+  (def other (chat-body "gpt-x" "https://x.test/v1" history))
+  (check (deep= @["" "hmm"] (map |($ "reasoning_content") (assistants other))) "a history carrying reasoning backfills"))
+
+(deftest "chat wire: Mistral gets no reasoning_content"
+  (def b (chat-body "magistral-medium" "https://api.mistral.ai/v1" history))
+  (check (all |(nil? ($ "reasoning_content")) (assistants b)))
+  (def d (chat-body "deepseek-r1" "https://api.mistral.ai/v1" history))
+  (check (all |(nil? ($ "reasoning_content")) (assistants d)) "even for a thinking-mode model"))
+
+(defn fold [events]
+  (def f (provider/completions-folder (fn [_])))
+  (each e events ((f :on-event) {:data (json/encode e)}))
+  ((f :result)))
+
+(deftest "chat stream: reasoning keys, presence and Mistral's typed chunks"
+  (def r (fold [{"choices" [{"delta" {"reasoning_content" "" "reasoning" "deep"}}]}
+                {"choices" [{"delta" {"content" "ans"} "finish_reason" "stop"}]}]))
+  (check (= "deep" (get-in r ["content" 0 "text"])) "the first non-empty key")
+  (def e (fold [{"choices" [{"delta" {"reasoning_content" ""}}]}
+                {"choices" [{"delta" {"content" "ans"}}]}]))
+  (check (deep= @{"type" "thinking" "text" ""} (get-in e ["content" 0])) "an empty key is kept")
+  (def m (fold [{"choices" [{"delta" {"content" [{"type" "thinking" "thinking" [{"type" "text" "text" "think "}]}]}}]}
+                {"choices" [{"delta" {"content" [{"type" "thinking" "thinking" [{"type" "text" "text" "more"}]}
+                                                 {"type" "text" "text" "Hel"}]}}]}
+                {"choices" [{"delta" {"content" "lo"}}]}]))
+  (check (deep= @["think more" "Hello"] (map |($ "text") (m "content"))) "thinking chunks, then text"))
+
 (finish)

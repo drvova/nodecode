@@ -16,10 +16,8 @@
 #
 # Narrowed, said here: /context paints no grid picture of the window -- its
 # parts are rows marked in their tones -- and has no skills-and-memories
-# index or notes part (context.janet says why); /profile has no
-# "Install a distribution" row and no "Pull its distribution" action, since
-# profiles.janet installs no home from a git repository; /import reads the
-# homes found here or a folder, not a repository.
+# index or notes part (context.janet says why); /import reads the homes
+# found here or a folder, not a repository.
 
 (import ../util)
 (import ../term/program)
@@ -261,7 +259,8 @@
   [["New profile" "make a home of its own, this one's settings and secrets carried over" :new]
    ["New empty profile" "nothing carried: the setup walk runs at its first launch" :new-blank]
    ["New fork" "your own cells and the layer copied too" :new-all]
-   ["Bring a profile in" "from an archive an export wrote" :import]])
+   ["Bring a profile in" "from an archive an export wrote" :import]
+   ["Install a distribution" "a home from a git repository" :install]])
 
 (defn profile-roster-rows "One row per home, then the rows that make one." []
   [;(seq [r :in (profiles/profiles)]
@@ -272,7 +271,7 @@
 
 (var open-profiles nil)
 
-(defn- refusal-text [e] (string "profile: " e))
+(defn- refusal-text [e] (string "profile: " (or (profiles/usage-refusal e) e)))
 
 (defn- with-refusal
   "F's answer, or its refusal as the one line it is."
@@ -357,6 +356,9 @@
            ["Export its home…" "settings and cells, without its store and keys" :export]
            ["Export it whole…" "its keys and a copy of its store with it" :export-whole]
            ["New profile from it…" "a clone of this home rather than the one running" :from]
+           # A home that is a git checkout: a distribution `update' pulls.
+           (when (and (r :home) (util/dir? (util/path-join (r :home) ".git")))
+             ["Pull its distribution" "your edits ride on top" :update])
            (when (and (not (r :current)) (not= "default" (r :name)))
              ["Delete its whole home" "store, layer and secrets: asked first" :delete])]))
 
@@ -383,6 +385,7 @@
                                     "Its keys and store ride with it: keep it where you keep passwords"
                                     (fn [model path] [name (profiles/profile-command ["export" name path "--whole"] :command "/profile")]))
           :from (open-profile-create model :from name)
+          :update (done model (with-refusal |(profiles/profile-command ["update" name] :command "/profile")))
           :delete (profile-delete model name))
         nil)
       :kind :profiles :context (string " " name)
@@ -396,7 +399,9 @@
     :new-blank (open-profile-create model :clone :blank)
     :new-all (open-profile-create model :clone :all)
     :import (open-field model " Bring in" "Archive" "The tar.gz an export wrote: the profile is named as it says"
-                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")]))))
+                        (fn [model path] [nil (profiles/profile-command ["import" path] :command "/profile")]))
+    :install (open-field model " Install" "Repository" "A git repository laid out as a home, with a profile.jsonc naming it"
+                         (fn [model url] [nil (profiles/profile-command ["install" url] :command "/profile")]))))
 
 (set open-profiles
      (fn [model &named seat notice error-p]
@@ -439,7 +444,7 @@
   token after its #, so it is shown here, live-only, never in the
   transcript."
   [port &opt open]
-  (def token (let [t (util/slurp-or (paths/token-path))] (unless (util/blank? t) (util/trim t))))
+  (def token (client/operator-token))
   (def [status] (if port (try (client/http-get port "/web/") ([_] [nil])) [nil]))
   (cond
     (nil? port) ["nodecode is not running for this home" true]

@@ -28,6 +28,7 @@
 (import ./config)
 (import ./layer)
 (import ./registry)
+(import ./slot)
 
 (defn ledger-path "The use ledger." [] (paths/home "usage.jsonl"))
 
@@ -242,3 +243,14 @@
            "definitions" @[;(map |(definition-json $ stats true) hot) ;(map |(definition-json $ stats false) cold)]})
   (when said (put o "text" said))
   o)
+
+# ------------------------------------------------------- what a session reads
+# The index a session reads rides knowledge-index.janet, a slot: the image
+# carries it packed until a conversation first pins its prompt.
+
+(def- index-slot (slot/declare "./knowledge-index" ['knowledge-surface]))
+
+(defn knowledge-surface
+  "The index a session in CWD reads (knowledge-index.janet)."
+  [cwd]
+  ((slot/resolve index-slot 'knowledge-surface) cwd))

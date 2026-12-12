@@ -53,7 +53,7 @@
   "The facts a session's timeline is folded from."
   ["turn.started" "turn.completed" "turn.failed" "turn.cancelled" "turn.usage" "turn.provider_request"
    "turn.tool_call_started" "turn.tool_result" "turn.provider_retry" "turn.provider_fallback"
-   "context.evicted" "turn.context_evicted"])
+   "session.context.evicted" "context.evicted" "turn.context_evicted"])
 
 (defn- at-ms [ev] (usage/iso-epoch-ms (ev "occurred_at")))
 (defn- num [x] (when (number? x) x))

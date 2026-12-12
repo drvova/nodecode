@@ -110,11 +110,8 @@
   (def servers (source-servers folder settings))
   (each link (links-into folder) (os/rm link))
   (unless (empty? servers)
-    # Taken out of the file as it is written: a merge would keep them.
-    (def tree (json/decode-jsonc (or (util/slurp-or (paths/config-path)) "{}")))
-    (each n servers (put (get-in tree ["mcp" "servers"]) n nil))
-    (util/write-atomic (paths/config-path) (string (json/encode tree 2) "\n"))
-    (config/invalidate))
+    # Taken out of the file one member each: a merge would keep them.
+    (each n servers (config/set-in! ["mcp" "servers" n] :remove)))
   (util/rm-rf folder)
   (string source-label " removed: " (text/plural (length skills) "skill")
           (if (empty? skills) "" (string " (" (string/join skills ", ") ")"))

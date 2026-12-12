@@ -82,7 +82,11 @@
 ```)
 
 (deftest "the built image packs the TUI and the shipped cells, and stays small"
-  (def r (util/run ["janet" "-e" image-script]))
+  # Run from a file, not -e: a -e script defines into root-env itself, so
+  # the image dictionary would name `mainf` and marshal it as a reference.
+  (def script (util/path-join home "image.janet"))
+  (spit script image-script)
+  (def r (util/run ["janet" script]))
   (def line (last (filter |(string/has-prefix? "{" $) (util/lines (r :out)))))
   (check line (string "the image build ran: " (r :err)))
   (when line
@@ -92,6 +96,9 @@
     # image codecs and the ACP agent unpacked in every launch, and the kit
     # holding whole module environments -- 4,900 tables each collection
     # marks, where 1,730 are the organism's own.
+    # A measure that marshalled a reference, not the program, reads small.
+    (check (> (x :image) 1000000) (string "the image was measured: " (x :image) " bytes"))
+    (check (> (x :eager) 500000) (string "the eager part was measured: " (x :eager) " bytes"))
     (check (< (x :image) 4300000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1900000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2300) (string "the eager image holds " (x :tables) " tables"))
@@ -221,18 +228,42 @@
 # walked each body byte by byte, in the interpreter, for the path its
 # prefix diverged in: per round, O(the history) twice over.
 
+# What THUNK allocates is counted by malloc itself (glibc's mallinfo2: the
+# bytes in use in the arena plus those in mmapped chunks), the collector
+# held off so nothing it allocates is freed before the count.  The
+# process's RSS was no such count: space malloc already held is reused
+# without growing it, and a chunk past glibc's moving mmap threshold grows
+# it at once, so the same keeps measured 0.3 bodies in one heap and 3.4 in
+# another.  The count is the same in any heap: 5.8 bodies a keep here,
+# 47.4 on e2d9217's bodies code.
+(def- mallinfo-struct
+  "mallinfo2's ten size_t members; kept bound, as a signature does not keep
+  its return type from the collector."
+  (ffi/struct ;(seq [_ :range [0 10]] :size)))
+
+(def- mallinfo
+  (try
+    (let [f (ffi/lookup (ffi/native nil) "mallinfo2")
+          sig (ffi/signature :default mallinfo-struct)]
+      (when f (fn [] (let [r (ffi/call f sig)] (+ (int/to-number (r 7)) (int/to-number (r 4)))))))
+    ([_] nil)))
+
 (defn- allocated-kib
-  "What THUNK allocates, in KiB, the collector held off: the process's growth."
+  "What THUNK allocates, in KiB: malloc's bytes in use after it beyond those
+  before, counted before the collector may run again."
   [thunk]
   (gccollect)
   (def saved (gcinterval))
   (gcsetinterval 2000000000)
-  (def before (rss-kib))
-  (defer (gcsetinterval saved) (thunk))
-  (- (rss-kib) before))
+  (def before (mallinfo))
+  (def after (defer (gcsetinterval saved) (thunk) (mallinfo)))
+  (/ (- after before) 1024))
+
+(unless mallinfo
+  (eprint "  test-footprint: malloc has no mallinfo2 here (not glibc): the bodies keep allocation check does not run"))
 
 (deftest "sessions side by side keep their bodies without rebuilding them"
-  (when (rss-kib)
+  (when mallinfo
     (observe/attach-bodies (util/path-join home "side.jsonl"))
     # Sixteen sessions, eight rounds each, a round's body its session's last
     # and one message more.
@@ -246,10 +277,11 @@
                  (eachp [round bodies] rounds
                    (eachp [s body] bodies
                      (observe/keep-request-body (string "side-" s) "t" round body (* 64 1024 1024)))))))
-    # Rebuilt along their chains, every keep would allocate several bodies'
-    # worth; kept against the held body, about one.
+    # Rebuilt along their chains, every keep allocates dozens of bodies'
+    # worth (47 on e2d9217's code); kept against the held body, a few: the
+    # delta's encoding, the digest, the row written.
     (def per (/ (* 1024 kib) 128 size))
-    (check (< per 2) (string "a keep allocated " per " bodies' worth"))
+    (check (< per 12) (string "a keep allocated " per " bodies' worth"))
     (check (= ((rounds 7) 5) (observe/last-request-body "side-5")))))
 
 (deftest "a round's prefix diagnosis does not walk the history again"

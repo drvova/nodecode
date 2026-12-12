@@ -9,7 +9,7 @@
 (import ./layer)
 (import ./knowledge)
 
-(def state @{:pristine false :boot-shipped @{} :keep-hook nil})
+(def state @{:pristine false :boot-shipped @{} :keep-hook nil :forget-hook nil})
 
 (defn env
   "The eval environment: Janet's root, every shipped evolvable and helper,
@@ -138,6 +138,26 @@
   [ctx]
   (not (or (state :pristine) (ctx :no-keep))))
 
+(registry/defl definition-fence
+  "Asked before a top-level definition or forget of NAME, written as FORM, is
+  made in the eval context CTX: nil lets it through, a string refuses it with
+  that text and nothing is defined (upstream's DEFINITION-ESCROW asking
+  FORK-FENCE).  A hook (fn [next ctx name form]) fences a session's own."
+  [ctx name form]
+  nil)
+
+(registry/defl kept-elsewhere
+  "Asked as NAME, defined in the eval context CTX, would be written to the
+  layer: nil writes it; a string leaves it live and unwritten, and is the
+  eval's receipt for it -- a made cell's files are its record, so a try in
+  its session, or a fix to a name its file holds, is never copied into the
+  layer (upstream's CELL-SESSION-RECORD).  A hook (fn [next ctx name])."
+  [ctx name]
+  nil)
+
+(defn- fence! [ctx name form]
+  (when-let [why (definition-fence ctx name form)] (error why)))
+
 (defn- record! [ctx name kind text overrides &opt key]
   (when (may-keep? ctx)
     (def p (layer/keep! name text :kind kind :overrides overrides :session (ctx :session-id) :key key))
@@ -148,6 +168,7 @@
 (defn keep-definition
   "The target of every rewritten top-level definition."
   [ctx name value form text &named macro kind]
+  (fence! ctx name form)
   (def e (registry/entry name))
   (def overrides (when e (get-in e [:shipped :hash])))
   (def strings (or (ctx :strings) {}))
@@ -157,14 +178,17 @@
       # A value from a call is kept as the value, so loading never calls again.
       (string "(" (if (= 'var (get form 0)) "var" "def") " " name " " (string/format "%j" value) ")")
       (keep-text form text strings)))
+  (def elsewhere (when (may-keep? ctx) (kept-elsewhere ctx name)))
   (def r (registry/define! name value
                            :kind (or kind (cond macro :macro (function? value) :fn :value))
                            :macro macro :form form :session (ctx :session-id) :origin :eval
-                           :on-commit (fn [] (record! ctx name (cond macro :macro (function? value) :fn :value) kept-text overrides))
+                           :on-commit (fn [] (unless elsewhere
+                                               (record! ctx name (cond macro :macro (function? value) :fn :value) kept-text overrides)))
                            :on-fail (fn [err]
                                       (when-let [f (ctx :on-held-failure)] (f name err)))))
   (add-receipt ctx
     (cond
+      elsewhere elsewhere
       (not (may-keep? ctx)) (string "[layer: " name " live here, not kept" (if (state :pristine) " (pristine)" "") "]")
       (= (r :status) :held) (string "[layer: " name " is running; held until it returns once]")
       (string "[layer: kept " name "]")))
@@ -178,13 +202,16 @@
   name)
 
 (defn forget-definition [ctx name]
+  (fence! ctx name ['forget name])
   (def e (registry/entry name))
   (unless e (error (string "nothing named " name " to forget")))
   (def hook-keys (keys (or (e :hooks) {})))
   (registry/forget! name)
   (when (may-keep? ctx)
     (each k hook-keys (layer/unkeep! name :kind :hook :key k :session (ctx :session-id)))
-    (layer/unkeep! name :session (ctx :session-id)))
+    (layer/unkeep! name :session (ctx :session-id))
+    (when-let [f (state :forget-hook)]
+      (f {:names [(string name)] :operator "forget" :session (ctx :session-id)})))
   (add-receipt ctx (string "[layer: forgot " name "]"))
   name)
 

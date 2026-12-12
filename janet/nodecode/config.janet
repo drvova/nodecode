@@ -3,9 +3,11 @@
 # SPDX-License-Identifier: MIT
 #
 # The config is JSONC the operator edits by hand; it is read whole, cached
-# by mtime, and every reader asks for a path into it.  Writes go through
-# config-set, which merges an object value and replaces anything else, and
-# replace the file atomically.  Secrets never live in the config: a provider
+# by mtime, and every reader asks for a path into it.  Every write goes
+# through set-in!, a splice of one member (json/set-jsonc-path): comments,
+# key order and every other byte of the file are kept, an object value
+# merges and anything else replaces, and the file is replaced atomically,
+# readable by its owner alone.  Secrets never live in the config: a provider
 # names an environment variable or an entry of auth.json.
 
 (import ./util)
@@ -47,22 +49,163 @@
   (def v (util/get-path (load) (map string path)))
   (if (nil? v) dflt v))
 
-(defn set-in!
-  "Write VALUE at PATH: an object merges its members in, anything else
-  replaces. Returns the new config."
+(def redacted-secret
+  "What a reader answers in place of a secret's value, and the one string
+  set-in! will not write where a secret belongs."
+  "[set]")
+
+(def secret-key-suffixes
+  "Member names whose string values hold a secret, matched with case, `_'
+  and `-' set aside: api_key, apiKey and X-Api-Key alike."
+  @["api_key" "token" "secret" "password" "passwd" "passphrase"
+    "access_key" "private_key" "authorization" "cookie"])
+
+(defn secret-key?
+  "Whether KEY, a member name, holds a secret (upstream's SECRET-KEY-P)."
+  [key]
+  (defn bare [s] (string/ascii-lower (string/replace-all "-" "" (string/replace-all "_" "" (string s)))))
+  (def name (bare key))
+  (truthy? (some |(string/has-suffix? (bare $) name) secret-key-suffixes)))
+
+(defn- redacted-leaves
+  "The dotted paths where VALUE, written at PATH, would put the redaction
+  sentinel over a secret: a secret-named member's (or its list's) leaf
+  reading \"[set]\", or a URL carrying it anywhere."
   [path value]
-  (def path (map string path))
-  (def tree (read-file))
-  (var node tree)
-  (each k (slice path 0 -2)
-    (unless (dictionary? (get node k)) (put node k @{}))
-    (set node (get node k)))
-  (def k (last path))
-  (def old (get node k))
-  (put node k (if (and (dictionary? old) (dictionary? value)) (util/deep-merge old value) value))
-  (util/write-atomic (paths/config-path) (string (json/encode tree 2) "\n"))
-  (invalidate)
-  (load))
+  (def found @[])
+  (defn walk [x keys]
+    (cond
+      (dictionary? x) (eachp [k v] x (walk v [;keys (string k)]))
+      (indexed? x) (eachp [i v] x (walk v [;keys i]))
+      (bytes? x)
+      (let [name (find string? (reverse keys))]
+        (when (if (and name (secret-key? name))
+                (= (string x) redacted-secret)
+                (and (string/find "://" x) (string/find redacted-secret x)))
+          (array/push found (string/join (map string keys) "."))))))
+  (walk value (map string path))
+  found)
+
+(defn misplaced-keys
+  "Every top-level member of CONFIG named with a dot -- \"goal.check_seconds\"
+  -- which nothing reads, since a dot does not nest a key: [name path] each,
+  PATH the member it meant, by name."
+  [config]
+  (sort-by first
+           (seq [k :keys (or config {}) :when (and (string? k) (string/find "." k))]
+             [k (filter |(not= "" $) (string/split "." k))])))
+
+(defn nested-spelling
+  "The member at PATH holding VALUE as config.jsonc spells it nested:
+  \"goal\": {\"check_seconds\": 1920}."
+  [path value]
+  (def leaf (cond (nil? value) "null"
+                  (let [t (json/encode value)]
+                    (cond (<= (length t) 60) t
+                          (dictionary? value) "{...}"
+                          "[...]"))))
+  (defn spell [p] (string (json/encode (p 0)) ": "
+                          (if (> (length p) 1) (string "{" (spell (slice p 1)) "}") leaf)))
+  (spell (if (empty? path) [""] path)))
+
+(defn misplaced-text
+  "One line naming each misplaced member of CONFIG and the nested member it
+  meant, or nil when there is none."
+  [config]
+  (def m (misplaced-keys config))
+  (unless (empty? m)
+    (string "config.jsonc: "
+            (string/join (seq [[name path] :in m]
+                           (string (json/encode name) " is read by nothing, since a dot does not nest a key: write "
+                                   (nested-spelling path (get config name))))
+                         "; "))))
+
+(defn start-notice
+  "What starting the cells says of the config (upstream's %START-CELLS
+  notice): a file that does not read, or the members it holds that nothing
+  reads; nil when there is nothing to say."
+  []
+  (def [ok v] (try [true (read-file)] ([e] [false e])))
+  (if ok (misplaced-text v)
+    (string "cells started without shared config: " v)))
+
+(defn- diff-line
+  "The write's one-line diff: `channels.discord: set enabled, bot_token_env
+  (2 added, 0 replaced)', ending with how many secret-named members moved."
+  [path added replaced removed]
+  (def dotted (string/join path "."))
+  (def prefix (string dotted "."))
+  (defn relative [leaf]
+    (cond (= leaf dotted) nil
+          (string/has-prefix? prefix leaf) (string/slice leaf (length prefix))
+          leaf))
+  (def moved [;added ;replaced])
+  (def secrets (count |(secret-key? (last (string/split "." $))) [;moved ;removed]))
+  (string dotted ": "
+          (cond
+            (not (empty? removed)) "removed"
+            (empty? moved) "unchanged"
+            (and (= 1 (length moved)) (nil? (relative (moved 0))))
+            (if (empty? added) "replaced" "added")
+            (string "set " (string/join (map |(or (relative $) "value") moved) ", ")
+                    " (" (length added) " added, " (length replaced) " replaced)"))
+          (if (pos? secrets) (string "; " secrets " secret" (if (= 1 secrets) "" "s")) "")))
+
+(defn set-in!
+  "Write VALUE at PATH -- a list of member keys from the root -- into the
+  config (or FILE, another JSONC document): one atomic write, every comment
+  and every other byte of the file kept.  An object value merges into what
+  is there member by member, never removing one; anything else replaces the
+  member; :remove (or nil) takes the member out, separator and all.  A value
+  that would write the redaction sentinel [set] over a secret, a document
+  that does not read, or a path through a member that is not an object is
+  refused and nothing is written.  The file is left alone when it already
+  says VALUE.  => the one-line diff: `general.theme: replaced'."
+  [path value &named file]
+  (def path (if (bytes? path) [(string path)] (map string path)))
+  (def value (if (nil? value) :remove value))
+  (def bad (if (= value :remove) [] (redacted-leaves path value)))
+  (unless (empty? bad)
+    (error (string (string/join bad ", ") " would be written carrying \"" redacted-secret
+                   "\", the string a secret reads as -- write only the members you mean to change, or :remove to take one out")))
+  (def p (or file (paths/config-path)))
+  (def existing (util/slurp-or p))
+  (def [text added replaced removed] (json/set-jsonc-path (or existing "") path value))
+  (unless (and (empty? added) (empty? replaced) (empty? removed))
+    (util/mkdirp (util/dirname p))
+    (def tmp (string p ".tmp-" (os/getpid) "-" (util/token 4)))
+    (spit tmp text)
+    (os/chmod tmp 8r600)
+    (when (and util/windows? (util/exists? p)) (os/rm p))
+    (os/rename tmp p)
+    (unless file (invalidate)))
+  (diff-line path added replaced removed))
+
+(defn config-set
+  "(config-set path value) -- write VALUE into config.jsonc at PATH, a list
+  of keys (\'(\"goal\" \"check_seconds\")) or one key, and answer the diff it
+  made as one line.  An object (a table or struct) merges into what is
+  there, member by member; anything else replaces the member; :remove takes
+  it out -- the only way one leaves.  Comments and every other byte of the
+  file are kept.  A string path with dots is one top-level member nothing
+  reads, so it is refused unless the file already holds that member; a
+  value that would write [set] back over a secret is refused."
+  [path value]
+  (def steps
+    (cond
+      (bytes? path)
+      (let [k (string path)
+            config (try (read-file) ([_] nil))]
+        (when (and (string/find "." k) (not (and (dictionary? config) (has-key? config k))))
+          (error (string (string/format "%j" k) " would be one top-level member named with dots, and nothing reads it: a dot does not nest a key. A path is a list of keys: '("
+                         (string/join (map |(string/format "%j" $) (filter |(not= "" $) (string/split "." k))) " ") ")")))
+        [k])
+      (indexed? path) (map string path)
+      (error (string/format "a config path is a list of member keys, not %q" path))))
+  (when (nil? value)
+    (error "config-set: nil is ambiguous: write :null, false, or @[] for an empty array -- or :remove to take the member out"))
+  (try (set-in! steps value)
+    ([e] (error (string "config-set " (string/join steps ".") ": " e)))))
 
 # --------------------------------------------------------------------- auth
 

@@ -72,7 +72,8 @@ Keys come from `NODECODE_API_KEY`, then the provider's `api_key` (a leading
 `OPENAI_API_KEY`, `GEMINI_API_KEY`). `nodecode secrets split` moves every
 `api_keys` entry of `auth.json` into such a file (0600, in a 0700 folder);
 `--dry-run` says what would move, and `nodecode secrets list` names the
-files, never a value. `NODECODE_PROVIDER`, `NODECODE_MODEL`,
+files, never a value (the `secrets` command is offered, as upstream, only
+in a build with `--sandbox` turned on: see PORTING.md, "The OS jail"). `NODECODE_PROVIDER`, `NODECODE_MODEL`,
 `NODECODE_ENDPOINT` and `NODECODE_REASONING_EFFORT` override the configured
 model.
 

@@ -30,6 +30,8 @@
 (import ./store)
 (import ./paths)
 (import ./config)
+(import ./client)
+(import ./notify)
 (import ./organism)
 (import ./turn)
 (import ./tasks)
@@ -42,6 +44,7 @@
 (import ./checkpoint)
 (import ./rows)
 (import ./questions)
+(import ./fork)
 
 (def protocol-version 1)
 (def state @{:clients @{} :next-client 0 :server nil :port nil :token nil :stop nil
@@ -50,12 +53,15 @@
              :standby @{}})    # session id -> what a minted, not yet spoken-in session names
 
 (defn operator-token
-  "This home's operator token, made on first use (mode 0600)."
+  "The operator token, resolved once as upstream's boot does: the
+  environment's, the operator-token file's, the shared config's
+  gateway.operator_token (client/operator-token), else one minted into this
+  home's operator-token (mode 0600) for every local surface to share."
   []
   (or (state :token)
-      (let [p (paths/token-path)
-            t (or (let [x (util/slurp-or p)] (unless (util/blank? x) (util/trim x)))
-                  (let [t (util/token 32)]
+      (let [t (or (client/operator-token)
+                  (let [p (paths/token-path)
+                        t (util/token 32)]
                     (util/write-atomic p (string t "\n"))
                     (os/chmod p 8r600)
                     t))]
@@ -117,7 +123,24 @@
                   "result" @{"command_id" (or (cmd "command_id") "") "correlation_id" (or (cmd "correlation_id") (cmd "command_id") "")
                              "session_id" (or (cmd "session_id") "") "command" (cmd "type")
                              "status" status "code" code "message" (or message status)
-                             "response" (or response (when turn-id @{"turn_id" turn-id}))}}))
+                             "response" (or response (when turn-id @{"turn_id" turn-id}))}}
+         # Outside the session's sequence (0), the session named beside it as
+         # upstream's encode-command-result does.
+         nil (when (and (string? (cmd "session_id")) (not (empty? (cmd "session_id"))))
+               @{"session_id" (cmd "session_id")})))
+
+(def unstreamed
+  "Facts kept as evidence only: neither streamed nor replayed (upstream's
+  turn.provider_request, and its session.title, which this port names
+  session.titled -- a rename reaches clients as the live session_titled)."
+  {"turn.provider_request" true "session.titled" true})
+
+(defn streamed? [kind] (not (or (checkpoint/replay-suppressed kind) (unstreamed kind))))
+
+(def replay-chunk-bytes
+  "The most frame bytes one replay chunk carries: upstream's
+  +max-sync-frame-bytes+ (16 MiB) less room for the envelope."
+  (- 16777216 65536))
 
 (defn- replay! [client sid &opt cursor]
   (def st (organism/store))
@@ -128,16 +151,33 @@
   (def resume (and cursor (<= cursor head-cursor) (> cursor 0)
                    (<= (checkpoint/head-stamp st sid) cursor)))
   (def [visible _] (checkpoint/visible-turn-set st sid))
-  (def events (filter |(and (not (checkpoint/replay-suppressed ($ "type")))
+  (def events (filter |(and (streamed? ($ "type"))
                             (checkpoint/turn-visible? ($ "turn_id") visible))
                       (store/session-events st sid (if resume cursor 0))))
-  (def payload @{"type" "session_stream_resumed" "session_id" sid
-                 "accumulated_frames" (map store/accumulated-frame events)
-                 "admission_state" (if (turn/running-turn sid) "active" "ready")
-                 "replay_chunk_index" 0 "replay_chunk_final" true})
-  (when (and s (s "title")) (put payload "title" (s "title")))
-  (when resume (put payload "resumed_after" cursor))
-  (send! client payload sid @{"cursor" head-cursor}))
+  # Chunked as upstream bounds a sync frame (16 MiB): every chunk carries
+  # the one sequence, the last alone the cursor.
+  (def frames (map store/accumulated-frame events))
+  (def chunks @[@[]])
+  (var size 0)
+  (each f frames
+    (def n (+ 1 (length (json/encode f))))
+    (when (and (not (empty? (last chunks))) (> (+ size n) replay-chunk-bytes))
+      (array/push chunks @[])
+      (set size 0))
+    (array/push (last chunks) f)
+    (+= size n))
+  (def sequence (let [n (inc (get-in client [:seqs sid] 0))] (put-in client [:seqs sid] n) n))
+  (eachp [i chunk] chunks
+    (def final (= i (dec (length chunks))))
+    (def payload @{"type" "session_stream_resumed" "session_id" sid
+                   "accumulated_frames" chunk
+                   "admission_state" (if (turn/running-turn sid) "active" "ready")
+                   "replay_chunk_index" i "replay_chunk_final" final})
+    (when (and s (s "title")) (put payload "title" (s "title")))
+    (when resume (put payload "resumed_after" cursor))
+    (def frame @{"sequence" sequence "payload" payload "session_id" sid})
+    (when final (put frame "cursor" head-cursor))
+    (enqueue! client (json/encode frame))))
 
 (defn- may-touch?
   "Whether CLIENT may read or drive session SID. A guest reaches only the
@@ -187,7 +227,7 @@
 
 # ------------------------------------------------------------ activity
 
-(defn- activity-payload []
+(defn activity-payload []
   @{"type" "organism.activity"
     "sessions" (seq [[id at] :in (sort (pairs (state :running)))] @{"id" id "started_at" at})})
 
@@ -227,10 +267,20 @@
             (replay! client sid (when (dictionary? s) (s "cursor")))
             # The band is live-only: replay never seeds it, so the evals
             # still running come as one snapshot frame each.
-            (each payload (execs/session-snapshots sid) (send! client payload sid)))))
+            (each payload (execs/session-snapshots sid) (send! client payload sid))
+            # A call's forks still running, as their last frame said.
+            (each payload (try (fork/progress-snapshots sid) ([_] [])) (send! client payload sid)))))
       (send! client @{"type" "sync_protocol_error" "message" (string "no session " sid)})))
   # What was already running before this client attached.
   (send! client (activity-payload))
+  # The standing board once to each client: whole (quiet entries too), then
+  # each entry it may say as a notice of its own (upstream's board-sent).
+  (unless (client :board-sent)
+    (put client :board-sent true)
+    (send! client (organism/notices-payload))
+    (each [k n] (sort (pairs (organism/state :notices)))
+      (unless (= :quiet (n :level))
+        (send! client (organism/notice-payload (n :text) (n :level) k)))))
   # And the note the organism last said while it is fresh (a boot's, in
   # the model's words), once to each client.
   (when-let [words (and (not (client :note-sent)) (organism/note))]
@@ -387,12 +437,26 @@
                                         :when (string? id)]
                                     @{"provider" p "model" id "name" (or (when (dictionary? m) (m "name")) id)})})
     (= kind "list_commands")
+    # The headless catalog (api.janet's slash-catalog): the builtins a
+    # caller with no shell runs, then each cell's command.
     (result! client cmd "accepted"
-             :response @{"commands" (seq [[n c] :in (sort (pairs (cells/state :commands)))]
-                                      @{"name" (string "/" n) "description" (or (c :description) "")})})
+             :response @{"commands" (seq [c :in (if-let [f (state :slash-catalog)] (f)
+                                                  (seq [[n c] :in (sort (pairs (cells/state :commands)))]
+                                                    @{"name" n "description" (or (c :description) "")}))]
+                                      (merge c @{"name" (string "/" (c "name"))}))})
     (= kind "run_command")
-    (let [[ok v] (try [true (cells/run-command (cmd "name") (cmd "args") (cmd "session_id"))] ([e] [false (string e)]))]
-      (result! client cmd (if ok "accepted" "rejected") :message (string v)))
+    (let [line (string "/" (string/triml (string (cmd "name")) "/")
+                       (if (util/blank? (cmd "args")) "" (string " " (cmd "args"))))
+          [ok v] (try [true (if-let [f (state :slash)]
+                              (f line (cmd "session_id"))
+                              @{"text" (cells/run-command (cmd "name") (cmd "args") (cmd "session_id"))})]
+                   ([e] [false (if (and (dictionary? e) (e :refusal))
+                                 (get-in e [:refusal :body "error" "message"] (string/format "%j" e))
+                                 (string e))]))]
+      (if ok
+        (result! client cmd "accepted" :message (v "text")
+                 :response (tabseq [[k x] :pairs v :when (not= k "text")] k x))
+        (result! client cmd "rejected" :message v)))
     (= kind "admin")
     (if-let [f (state :admin)]
       (let [[ok v] (try [true (f (cmd "op") (or (cmd "args") []))] ([e] [false (string e)]))]
@@ -803,14 +867,18 @@
 
 (defn- on-fact [ev]
   (def sid (ev "session_id"))
+  (var delivered false)
   (unless (or (nil? sid) (checkpoint/replay-suppressed (ev "type")))
     (eachp [_ c] (state :clients)
-      (when (get-in c [:subs sid])
+      (when (and (get-in c [:subs sid]) (not (unstreamed (ev "type"))))
+        (set delivered true)
         (send! c @{"type" "session_stream_event" "frame" (store/accumulated-frame ev)} sid
                @{"cursor" (ev "seq") "durable" true}))
       (when-let [view (get-in c [:rows sid])]
         (rows/fold-event! view ev)
         (send-rows! c sid))))
+  # A turn's end pops the desktop notice the notify section asks for.
+  (when sid (notify/turn-end ev delivered))
   # A turn a boot resumed runs again: its claim, evidence, is no frame.
   (when sid (note-activity! ev)))
 
@@ -851,16 +919,43 @@
         (try (net/listen host port) ([_] nil)))
       (net/listen host 0)))
 
+(defn port-from-environment
+  "The port NODECODE_GATEWAY_PORT names, 1 to 65535, or nil: how a sandboxed
+  shell tells the jailed gateway which loopback port its bridge serves."
+  []
+  (def p (scan-number (or (os/getenv "NODECODE_GATEWAY_PORT") "")))
+  (when (and (int? p) (< 0 p 65536)) p))
+
+(def image-help-summary
+  "The line the help section carries for (help :image) while the gateway
+  serves."
+  "this process, its store and home, the operator's shells")
+
+(defn image-help-text
+  "(help :image): what this process owns and serves, that the operator's
+  shells attach to it, each a process of its own, and the rule that follows
+  (upstream's image-help-text, as this port's shells are). Nothing that
+  moves stands in it: the line rides every request's help section."
+  []
+  (def st (organism/state :store))
+  (string "This organism "
+          (if st (string "owns the store " (st :path) " and serves its gateway") "serves the gateway")
+          ". Its home is " (string/trimr (paths/home) "/") " (profile " (paths/profile-name) "): config.jsonc, secrets/, and under cells/ the layer and the knowledge cell of memories and skills live there; another profile is another home and another organism, run with `nodecode -p NAME'. The operator's shells attach to this gateway, each in a process of its own that holds no organism, and (os/getpid) is this process. A definition evaluated here changes this process, and every attached shell reads what it changed through the gateway; a change to shipped source reaches this process through a release rebuild and a relaunch."))
+
 (defn start
-  "Listen on 127.0.0.1 and serve clients: on PORT when it is free (the port
-  this store's gateway had last, so a client finds a restarted organism
-  where it was), else on one the kernel picks. Returns the port."
+  "Listen on 127.0.0.1 and serve clients: on the port NODECODE_GATEWAY_PORT
+  names, else on PORT when it is free (the port this store's gateway had
+  last, so a client finds a restarted organism where it was), else on one
+  the kernel picks. Returns the port."
   [&named port on-stop]
   (operator-token)
-  (def server (listen (or (config/get-in ["gateway" "host"]) "127.0.0.1") port))
+  (def host (or (config/get-in ["gateway" "host"]) "127.0.0.1"))
+  (def server (if-let [p (port-from-environment)] (net/listen host p) (listen host port)))
   (def [_ p] (net/localname server))
   (put state :server server)
   (put state :port p)
+  # What this process is, on the manual while this gateway serves.
+  (organism/set-help-topic :image image-help-summary image-help-text)
   (put state :stop on-stop)
   (put state :started-at (os/time))
   (store/listen (organism/store) on-fact)
@@ -872,6 +967,7 @@
   p)
 
 (defn stop []
+  (organism/set-help-topic :image nil)
   (when-let [s (state :server)] (net/close s) (put state :server nil))
   (eachp [_ c] (state :clients) (try (net/close (c :stream)) ([_] nil))))
 

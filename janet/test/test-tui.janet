@@ -21,6 +21,10 @@
 (import /nodecode/tui/mouse)
 (import /nodecode/tui/view)
 (import /nodecode/tui/connection)
+(import /nodecode/tui/toast)
+(import /nodecode/tui/settings-sheet)
+(import /nodecode/tui/local-command)
+(import /nodecode/config)
 (import /nodecode/tui/transcript/markdown :as md)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/transcript/layout :as lay)
@@ -326,6 +330,88 @@
   (shell/slash-command ctx "/gateway setup a b")
   (check (string/find "takes one CHANNEL" (string/join said))))
 
+(deftest "launch: the first prompt goes once the session stands, kept when edited or refused"
+  (def sent @[])
+  (defn lane-model []
+    (def model (m/make-model :session-id "s-1" :client @{:session-id "s-1" :conn @{:send (fn [f] (array/push sent f))}}))
+    (frame/update model (msg/window-size 80 24))
+    (editor/insert (model :editor) "hello there")
+    (put model :launch-prompt @{:session-id "s-1" :composer "hello there"})
+    model)
+  (def resumed @{:type :gateway-frame :frame {"payload" {"type" "session_stream_resumed" "accumulated_frames" @[]}}})
+  (def model (lane-model))
+  (def [_ cmd] (frame/update model resumed))
+  (check (function? cmd) "the resumed session sends the launch prompt")
+  (cmd)
+  (def c (get-in (last sent) ["command"]))
+  (check (and c (= "start_turn" (c "type")) (= "hello there" (get-in c ["request" "prompt"]))) (string/format "%j" c))
+  (check (= "" (editor/value (model :editor))) "the composer is spent")
+  (check (nil? (model :launch-prompt)) "once")
+  (check (nil? ((frame/update model resumed) 1)) "a second resume sends nothing")
+  # Edited before the session stood: the prompt is the operator's now.
+  (def edited (lane-model))
+  (editor/insert (edited :editor) "!")
+  (check (nil? ((frame/update edited resumed) 1)) "an edited composer is not sent")
+  (check (= "hello there!" (editor/value (edited :editor))))
+  # Refused: said, and the prompt waits.
+  (def refused (lane-model))
+  (put refused :launch-refusal "unknown model nope.")
+  (check (nil? ((frame/update refused resumed) 1)) "a refused launch sends nothing")
+  (check (= "The launch's model was refused: unknown model nope. Nothing ran: /models picks another, and the prompt waits in the composer"
+            ((composer/active-status refused) :text)) ((composer/active-status refused) :text))
+  (check (= "hello there" (editor/value (refused :editor))) "the prompt waits")
+  # A turn already running on a resumed session: said, kept.
+  (def busy (lane-model))
+  (put busy :turn-in-flight "t-1")
+  (check (nil? ((frame/update busy resumed) 1)))
+  (check (string/has-prefix? "A turn is running: the prompt waits" ((composer/active-status busy) :text))))
+
+(deftest "toasts: placed only when tui.notification_popups is on"
+  (def model (m/make-model :session-id "s-1"))
+  (toast/toast model "news")
+  (config/invalidate)
+  (check (empty? (toast/place-toasts model 120 30)) "off by default: none placed")
+  (check (= 1 (length (model :toasts))) "but kept")
+  (write-config home {"tui" {"notification_popups" true}})
+  (config/invalidate)
+  (check (= 1 (length (toast/place-toasts model 120 30))) "on: placed")
+  (os/rm (util/path-join home "config.jsonc"))
+  (config/invalidate)
+  # /settings' Notifications page: Popups, Off, switched where it stands.
+  (def item (find |(= "Popups" ($ :label)) (settings-sheet/settings-items model)))
+  (check (and item (= "Off" (get-in item [:badge 0]))) "listed, Off")
+  (settings-sheet/switch-popups item)
+  (check (= "On" (get-in item [:badge 0])) "Enter switches it")
+  (check (= true (config/get-in ["tui" "notification_popups"])) "in the config")
+  (check (= 1 (length (toast/place-toasts model 120 30))) "the toast placed")
+  (settings-sheet/switch-popups item)
+  (check (= false (config/get-in ["tui" "notification_popups"])) "and back")
+  (os/rm (util/path-join home "config.jsonc"))
+  (config/invalidate))
+
+(deftest "!: a command runs here, its output in a view, Enter attaches it"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (check (= "git status" (local-command/draft-local-command "!  git status ")))
+  (check (nil? (local-command/draft-local-command "git")))
+  (check (= "red tab    x" (local-command/sanitize "\e[31mred\e[0m tab\tx\r")))
+  (editor/insert (model :editor) "!")
+  (frame/update model (msg/key :enter))
+  (check (= "Type a command after ! to run it here" ((composer/active-status model) :text)) "a bare ! is said")
+  (editor/reset (model :editor))
+  (editor/insert (model :editor) "!echo hi; echo there; exit 3")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (check (nil? cmd) "nothing goes to the session")
+  (def d (model :dialog))
+  (check (and d (= :local-command (d :kind))) "the view opens")
+  (check (= "" (editor/value (model :editor))) "the composer is spent")
+  (check (wait-until (fn [] ((d :on-tick) model d) (= 3 (get-in d [:rows 0 :value :exit]))) 5) "it ends")
+  (check (deep= @["hi" "there"] (map |($ :label) (d :rows))) (string/format "%j" (map |($ :label) (d :rows))))
+  (check (string/find "exit 3" (d :context)) (d :context))
+  (frame/update model (msg/key :enter))
+  (check (nil? (model :dialog)) "Enter closes the view")
+  (check (= "$ echo hi; echo there; exit 3\nhi\nthere\n[exit 3]" (editor/value (model :editor))) (editor/value (model :editor))))
+
 (deftest "mouse: a click on a run opens it, a second closes it"
   (def model (m/make-model :session-id "s-1"))
   (frame/update model (msg/window-size 80 24))
@@ -469,13 +555,14 @@ if os.environ.get('DRIVE_MODE') == 'setup':
     os.write(fd, b'\r')
     res['model'] = wait_for('Step 2. Choose model', 20)
     res['listed'] = wait_for('m1', 10)
+    # newest first (upstream model-choices): m1 leads, Down picks m0
     os.write(fd, b'\x1b[B')
     pump(0.3)
     os.write(fd, b'\r')
     res['effort'] = wait_for('Step 3. Choose reasoning effort', 20)
     os.write(fd, b'\r')
     res['ready'] = wait_for('Ready', 20)
-    res['named'] = wait_for('loop/m1', 5)
+    res['named'] = wait_for('loop/m0', 5)
     os.write(fd, b'\r')
     pump(1)
     res['closed'] = 'Ready' not in scr.text()
@@ -612,13 +699,76 @@ print(json.dumps(res))
       (check (and res (res "exited")) "ctrl+q leaves")
       (when (and res (not (res "ready"))) (eprint (res "first") "\n----\n" (res "screen")))
       (def cfg (json/decode (json/strip-jsonc (slurp (util/path-join setup-home "config.jsonc")))))
-      (check (deep= {"provider" "loop" "model" "m1"}
+      (check (deep= {"provider" "loop" "model" "m0"}
                     (let [dm (get-in cfg ["general" "default_model"])] (and dm {"provider" (dm "provider") "model" (dm "model")})))
              "the default model is saved")
       (def r2 (util/run [;(bin) "setup"] :env (merge (os/environ) {"NODECODE_HOME" setup-home})))
       (check (= 2 (r2 :code)) "with no terminal, exit 2")
       (check (string/find "nodecode setup needs a terminal (no controlling tty); run it in one." (r2 :err)) "and say why")
       (try (os/execute [;(bin) "gateway" "stop"] :pe (merge (os/environ) {"NODECODE_HOME" setup-home})) ([_] nil))
+      ((mk :close)))))
+
+
+(def resume-driver ``
+import pty, os, sys, select, time, re, json, fcntl, termios, struct
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+want = sys.argv[1]
+out = b''
+seen = False
+end = time.time() + 30
+while time.time() < end:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try: d = os.read(fd, 65536)
+        except OSError: break
+        if not d: break
+        out += d
+        if b'a=q' in d: os.write(fd, b'\x1b_Gi=1;OK\x1b\\')
+        if b'\x1b[16t' in d: os.write(fd, b'\x1b[6;20;10t')
+        if b'\x1b[c' in d: os.write(fd, b'\x1b[?62;4c')
+        text = re.sub(r'\x1b\[[0-9;?<>=]*[ -/]*[@-~]', '', out.decode('utf-8', 'replace'))
+        if want in text: seen = True; break
+time.sleep(0.3)
+os.write(fd, b'\x11')
+t = time.time() + 5
+while time.time() < t:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try:
+            if not os.read(fd, 65536): break
+        except OSError: break
+print(json.dumps({"seen": seen}))
+``)
+
+(deftest "e2e: a bare resume, or a session that is not there, opens the session picker"
+  (if (not (util/which "python3"))
+    (check false "python3 drives the pseudo-terminal")
+    (let [rhome (util/path-join home "pty-resume")
+          mk (mock/start @[{:text "the piped answer"}])
+          script (util/path-join home "resume.py")]
+      (util/mkdirp rhome)
+      (mock-config rhome (mk :url))
+      (spit script resume-driver)
+      (def env (merge (os/environ) {"NODECODE_HOME" rhome "NODECODE_MODELS_CATALOG_URL" "" "TERM" "xterm-256color"
+                                    "NODECODE_LINE_SHELL" "0" "XDG_CACHE_HOME" (util/path-join rhome "cache")}))
+      (defn drive [want & words]
+        (def r (util/run ["python3" script want ;(bin) ;words] :env env))
+        (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
+        (and res (res "seen")))
+      (check (drive "No session s-nope in this home" "resume" "s-nope") "a session that is not there: the picker says so")
+      (check (drive "Type to search sessions" "resume") "bare: the picker opens")
+      # The line shell on a terminal, stdin a pipe: the piped text leads the
+      # first prompt, and the shell reads its lines from the terminal.
+      (def r (util/run ["python3" script "the piped answer" "sh" "-c"
+                        (string "echo piped words | " (string/join (bin) " ") " -- after")]
+                       :env (merge env {"NODECODE_LINE_SHELL" "1"})))
+      (check (string/find "\"seen\": true" (r :out)) (r :out))
+      (def asked (string/join (map |(string ($ :body)) (mk :requests))))
+      (check (string/find "piped words\\n\\nafter" asked) asked)
+      (try (os/execute [;(bin) "gateway" "stop"] :pe env) ([_] nil))
       ((mk :close)))))
 
 (finish)

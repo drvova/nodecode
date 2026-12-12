@@ -37,9 +37,26 @@
         (ev/give ch (string/trimr (string l) "\r\n")))))
   ch)
 
+(defn- device-lines
+  "The lines of the terminal at PATH, read on an OS thread, PROMPT-TEXT
+  written before each: the line shell whose stdin was a pipe."
+  [prompt-text path]
+  (def ch (ev/thread-chan 64))
+  (ev/spawn-thread
+    (def f (file/open path :r))
+    (forever
+      (when prompt-text (eprin prompt-text) (eflush))
+      (def l (and f (file/read f :line)))
+      (if (nil? l)
+        (do (ev/give ch :eof) (break))
+        (ev/give ch (string/trimr (string l) "\r\n")))))
+  ch)
+
 (defn lines
-  "A channel of stdin's lines (strings without the newline), then :eof."
-  [&opt prompt-text]
+  "A channel of stdin's lines (strings without the newline), then :eof;
+  with FROM, a terminal's path, that terminal's instead."
+  [&opt prompt-text from]
+  (when from (break (device-lines prompt-text from)))
   (def tty (os/isatty stdin))
   (def stream (when (and (not tty) (not= :windows (os/which)))
                 (try (os/open "/dev/stdin" :r) ([_] nil))))

@@ -240,9 +240,9 @@
   # the naming
   (def named (session "named"))
   (turn/name-session "experience-s-op-t1" "[reflect] the turn")
-  (check (empty? (facts-of "experience-s-op-t1" "session.titled")) "a reflection is never named")
+  (check (empty? (facts-of "experience-s-op-t1" "session.title")) "a reflection is never named")
   (turn/name-session named "fix it")
-  (check (= 1 (length (facts-of named "session.titled")))))
+  (check (= 1 (length (facts-of named "session.title")))))
 
 # --- the recap ---------------------------------------------------------------------------------
 
@@ -355,7 +355,7 @@
   (def outs (map |(get-in $ ["payload" "result"]) (facts-of child "turn.tool_result")))
   (check (string/find "sighted call loop-helper for" (outs 0)) (string (outs 0)))
   (check (string/find "refused by nodecode-experience" (outs 1)) "the fence held")
-  (check (empty? (facts-of child "session.titled")) "the reflection is unnamed")
+  (check (empty? (facts-of child "session.title")) "the reflection is unnamed")
   (check (= "landed" (get-in (last (facts-of child "experience.recap")) ["payload" "outcome"])))
   (def head (head-turn so))
   (check (= (cell-fn 'recap-input) (input-of so head)))

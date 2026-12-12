@@ -59,3 +59,12 @@
   "Whether SLOT's module has been unpacked or required."
   [slot]
   (truthy? (slot :exports)))
+
+(defmacro stubs
+  "Define, privately, PREFIX/SYM for each of SYMS: a function that calls
+  SLOT's SYM with its arguments, so a module calls a slotted one as its
+  import would have named it.  Each SYM must be a function of the slot."
+  [slot prefix syms]
+  ~(upscope
+     ,;(seq [s :in syms]
+         ~(defn- ,(symbol prefix "/" s) [& args] ((,resolve ,slot ',s) ;args)))))

@@ -207,6 +207,26 @@
   (press model :escape) (press model :escape)
   (check (nil? (dialog/current model)) "Esc clears, then closes"))
 
+(deftest "sheet: /cells' + New cell row leaves the sentence a cell starts from"
+  (set cells-sheet/api-call (fn [model method path body then] (then model cells-answer)))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (check ((sheet/list-sheet-chosen s) :row) "the sheet opens on a cell, not the new row")
+  (check (rows-carry? (sheet-rows model) "+ New cell") "Home's new row shows")
+  (press model :home)
+  (while (not ((sheet/list-sheet-chosen s) :new)) (press model :up))
+  (check (rows-carry? (sheet-rows model) "Say what it should do") "the pane says how a cell is made")
+  (press model :enter)
+  (check (nil? (dialog/current model)) "the sheet closes")
+  (check (= "Make a cell that " (composer-value model)) (composer-value model))
+  (history/replace-composer-text model "")
+  (press model "/") (type-string model "cells new tokyo-time") (press model :enter)
+  (check (= "Make a cell named tokyo-time that " (composer-value model)) (composer-value model))
+  (history/replace-composer-text model "")
+  (press model "/") (type-string model "cells new tells the hour in Tokyo") (press model :enter)
+  (check (= "Make a cell that tells the hour in Tokyo" (composer-value model)) (composer-value model)))
+
 (def hub-answer
   @{"url" "https://nodecode.ai/dl/cells/index.json"
     "cells" @[@{"name" "notes" "description" "Notes kept for you" "source" "hub" "on" false "index" "hub"
@@ -475,3 +495,18 @@
   (check (= 1 (length asked)) "a replayed one does not"))
 
 (finish)
+
+(deftest "the header's window is the round's model's, its line the organism's 85%"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
+  (def model (frame-model))
+  (def state (model :state))
+  (put state :session-usage @{:input 1 :output 1})
+  (put state :context-usage @{:input 80000 :cached 0 :cache-write 0 :provider "mock" :model "m-header"})
+  (def parts (map first (paint/header-status-parts model)))
+  (check (find |(= "80.0%/100k" $) parts) (string/format "%j" parts))
+  (check (find |(= "evicts at 85k" $) parts) "the line it nears, at the organism's ratio")
+  (put state :context-usage @{:input 86000 :cached 0 :cache-write 0 :provider "mock" :model "m-header2"})
+  (check (find |(= "evicts next request" $) (map first (paint/header-status-parts model))))
+  (put state :context-usage @{:input 86000 :cached 0 :cache-write 0})
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
+  (check (find |(= "ctx 86k" $) (map first (paint/header-status-parts model))) "no model named: no window, the count alone"))

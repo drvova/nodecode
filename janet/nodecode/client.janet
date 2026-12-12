@@ -7,6 +7,7 @@
 (import ./util)
 (import ./json)
 (import ./paths)
+(import ./config)
 (import ./store)
 
 (var self-argv
@@ -14,6 +15,25 @@
   nil)
 
 (defn self [] (or self-argv [(or (dyn :executable) "nodecode")]))
+
+(var jail
+  "In a sandboxed shell (jail.janet's preflight), how its organism is
+  spawned: {:wrap (fn [argv]) giving the jailed argv, :stdout (fn [f]) calling
+  F with the listener the jail's stdout must be}; nil everywhere else."
+  nil)
+
+(defn operator-token
+  "The gateway's operator token as upstream's gateway-configured-operator-token
+  resolves it, without the store: the environment's
+  (NODECODE_GATEWAY_OPERATOR_TOKEN, then NODECODE_OPERATOR_TOKEN -- what a
+  sandboxed shell mints for its jail), else the first line of this home's
+  operator-token file, else the shared config's gateway.operator_token; nil
+  when none says one."
+  []
+  (defn text [v] (when (string? v) (let [t (util/trim v)] (unless (empty? t) t))))
+  (or (some |(text (os/getenv $)) ["NODECODE_GATEWAY_OPERATOR_TOKEN" "NODECODE_OPERATOR_TOKEN"])
+      (text (first (string/split "\n" (or (util/slurp-or (paths/token-path)) ""))))
+      (text (try (config/get-in ["gateway" "operator_token"]) ([_] nil)))))
 
 (defn- owner-port [store-path]
   (when (store/owned-elsewhere? store-path)
@@ -31,7 +51,10 @@
   never starts an organism of its own in that gap."
   [store-path]
   (def owner (store/read-owner store-path))
-  (truthy? (and (dictionary? owner) (owner "handover") (pid-alive? (owner "pid")))))
+  # A jailed owner names its pid in the jail's own pid namespace, which
+  # means nothing here: its lock vouches.
+  (truthy? (and (dictionary? owner) (owner "handover")
+                (if jail (store/owned-elsewhere? store-path) (pid-alive? (owner "pid"))))))
 
 (defn serve-program
   "The executable a client starts an organism with: in the installer's
@@ -53,8 +76,17 @@
   (util/mkdirp (util/dirname log))
   (def out (file/open log :ab))
   (def env (merge (os/environ) {"NODECODE_HOME" (paths/home)} (or extra-env {})))
-  (def proc (os/spawn [;(serve-program) "serve" "--store" store-path] :pe
-                      (merge env {:in :pipe :out out :err out})))
+  (def argv [;(serve-program) "serve" "--store" store-path])
+  # A jailed serve's stdout is the listener the jail is reached by, and its
+  # stderr the log (jail.janet).  Detached: srt outlives this shell until
+  # the organism it jails ends, and then takes down what it set up (its
+  # proxy, its placeholders in the folder) -- killed with the shell, it
+  # would leave them behind.
+  (def proc (if jail
+              ((jail :stdout) (fn [listener]
+                                (os/spawn ((jail :wrap) argv) :pde
+                                          (merge env {:in :pipe :out listener :err out}))))
+              (os/spawn argv :pe (merge env {:in :pipe :out out :err out}))))
   (file/close out)
   proc)
 
@@ -63,7 +95,15 @@
   (and none is handing over to its successor). Returns [port
   started-proc-or-nil]."
   [store-path &named seconds no-start extra-env]
-  (var port (owner-port store-path))
+  # A port counts once it answers: the .owner a new organism finds still
+  # names its predecessor's port until it writes its own, and between the
+  # two a stale port refuses the connection.
+  (defn answering [port]
+    (when port
+      (when-let [c (try (util/connect "127.0.0.1" port) ([_] nil))]
+        (net/close c)
+        port)))
+  (var port (answering (owner-port store-path)))
   (var proc nil)
   (def deadline (+ (util/monotonic) (or seconds 30)))
   (while (and (nil? port) (< (util/monotonic) deadline))
@@ -71,7 +111,7 @@
                (not (handing-over? store-path)))
       (set proc (spawn-organism store-path extra-env)))
     (ev/sleep 0.05)
-    (set port (owner-port store-path)))
+    (set port (answering (owner-port store-path))))
   (unless port
     (when proc (try (os/proc-kill proc) ([_] nil)))
     (error (string "no organism serves " store-path)))
@@ -102,7 +142,7 @@
   (send {"type" "gateway_connect" "challenge_nonce" (challenge "challenge_nonce")
          "client" {"id" (or client-id "nodecode-cli") "version" "1" "mode" "cli"
                    "platform" (string (os/which)) "instance_id" (util/token 6)}
-         "auth" {"operator_token" (or token (util/trim (or (util/slurp-or (paths/token-path)) "")))}
+         "auth" {"operator_token" (or token (operator-token) "")}
          "requested_scopes" (or scopes ["sync.read" "sync.write"])})
   (def ack (recv))
   (unless (and ack (= "gateway_connect_ack" (ack "type")))
@@ -127,22 +167,74 @@
       (when on-frame (on-frame f))))
   result)
 
-(defn http-get
-  "GET PATH from the gateway on PORT with the operator's Bearer token.
-  Returns [status decoded-json-body]."
-  [port path &named token]
-  (def token (or token (util/trim (or (util/slurp-or (paths/token-path)) ""))))
+(defn http-raw
+  "METHOD PATH on the gateway on PORT with the operator's Bearer token, BODY
+  (a value) sent as JSON.  Returns [status headers body]: HEADERS a table
+  of lower-cased names, BODY the bytes as sent."
+  [port method path &named token body]
+  (def token (or token (operator-token) ""))
+  (def payload (if (nil? body) "" (json/encode body)))
   (def stream (util/connect "127.0.0.1" port))
   (defer (try (net/close stream) ([_] nil))
-    (net/write stream (string "GET " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " token
-                              "\r\nConnection: close\r\n\r\n"))
+    (net/write stream (string method " " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " token
+                              (if (nil? body) "" (string "\r\nContent-Type: application/json\r\nContent-Length: " (length payload)))
+                              "\r\nConnection: close\r\n\r\n" payload))
     (net/flush stream)
     (def buf @"")
     (while (net/read stream 65536 buf))
     (def text (string buf))
     (def split (or (string/find "\r\n\r\n" text) (length text)))
-    (def status (scan-number (get (string/split " " (string/slice text 0 (or (string/find "\r\n" text) split))) 1 "0")))
-    [status (try (json/decode (string/slice text (min (length text) (+ 4 split)))) ([_] nil))]))
+    (def head-lines (string/split "\r\n" (string/slice text 0 split)))
+    (def status (scan-number (get (string/split " " (first head-lines)) 1 "0")))
+    (def headers @{})
+    (each l (slice head-lines 1)
+      (when-let [i (string/find ":" l)]
+        (put headers (string/ascii-lower (string/trim (string/slice l 0 i))) (string/trim (string/slice l (inc i))))))
+    [status headers (string/slice text (min (length text) (+ 4 split)))]))
+
+(defn http-request
+  "METHOD PATH on the gateway on PORT with the operator's Bearer token, BODY
+  (a value) sent as JSON.  Returns [status decoded-json-body]."
+  [port method path &named token body]
+  (def [status _ text] (http-raw port method path :token token :body body))
+  [status (try (json/decode text) ([_] nil))])
+
+(defn unknown-session?
+  "Whether the organism on PORT holds no session SID: its control surface
+  answers 404 unknown_session.  Any other answer, or none, is not that."
+  [port sid]
+  (def [status body] (try (http-request port "GET" (string "/api/gateway/sessions/" sid)) ([_] [nil nil])))
+  (and (= 404 status) (= "unknown_session" (get-in body ["error" "code"]))))
+
+(defn http-get
+  "GET PATH from the gateway on PORT with the operator's Bearer token.
+  Returns [status decoded-json-body]."
+  [port path &named token]
+  (http-request port "GET" path :token token))
+
+(def launch-target-refusals
+  "The codes a session's mint answers a target it cannot run on with."
+  ["unknown_provider" "effort_unsupported"])
+
+(defn mint-session
+  "A fresh session minted standing by on the organism on PORT, in CWD,
+  pinned to TARGET (a table of \"provider\", \"model\" and \"effort\") --
+  upstream's ensure-gateway-session.  One the organism refuses is minted
+  without it, the refusal said back.  => [SESSION-ID REFUSAL]."
+  [port cwd target]
+  (def sid (util/random-id "s-" 8))
+  (defn mint [t]
+    (http-request port "POST" "/api/gateway/sessions" :body (merge {"session_id" sid "cwd" cwd} (or t {}))))
+  (def [status answer] (mint target))
+  (def refusal (get answer "error"))
+  (cond
+    (= 200 status) [sid nil]
+    (and target (dictionary? refusal) (index-of (refusal "code") launch-target-refusals))
+    (let [[again _] (mint nil)]
+      (unless (= 200 again) (error (string "the organism would not open a session (" again ")")))
+      [sid (refusal "message")])
+    (error (string "the organism would not open a session: "
+                   (or (and (dictionary? refusal) (refusal "message")) status)))))
 
 # ------------------------------------------------------- the reconnect ladder
 # Upstream's client/client-update.lisp: when the stream to the organism dies

@@ -24,7 +24,8 @@
 # The walk itself is wanted only when an import runs: the built executable
 # carries it packed (slot.janet, entry.janet), unpacked then.
 (def- walk (slot/declare "./entry" ['help 'settings 'run-import 'request-of 'admin-op 'command
-                                    'sources 'remove-source 'plan-json 'item-json]))
+                                    'sources 'remove-source 'plan-json 'item-json
+                                    'run-slash 'import-dialog]))
 
 (defn entry
   "The import walk's entry point SYM (entry.janet's), the walk loaded the

@@ -556,7 +556,8 @@
   (put state :usage u)
   (put state :session-usage (plus-round (state :session-usage)))
   (put state :context-usage @{:input input :cached cached :cache-write cache-write
-                              :model (or (format/text? model) (get-in state [:context-usage :model]))})
+                              :model (or (format/text? model) (get-in state [:context-usage :model]))
+                              :provider (or (format/text? provider) (get-in state [:context-usage :provider]))})
   (def row (find-last |(not (assistant-text? $)) (state :tail-rows)))
   (when (and (int? reasoning) row (= :reasoning (row :kind)) (nil? (row :reasoning-tokens)))
     (put row :reasoning-tokens reasoning))
@@ -685,6 +686,11 @@
                                      :to-model (or (p "to-model") (p "model"))
                                      :reason (p "reason") :turn-id (meta event "turn_id")))
     "context.evicted"
+    (fn [state event]
+      (ingest-context-eviction state :turns (get-in event ["payload" "turns"])
+                               :log-position (meta event "log_position")))
+    # upstream's name for the fact; context.evicted is what older logs hold
+    "session.context.evicted"
     (fn [state event]
       (ingest-context-eviction state :turns (get-in event ["payload" "turns"])
                                :log-position (meta event "log_position")))})

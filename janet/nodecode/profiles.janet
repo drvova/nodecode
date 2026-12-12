@@ -26,7 +26,9 @@
 (import ./util)
 (import ./json)
 (import ./paths)
+(import ./config)
 (import ./store)
+(import ./verbs)
 
 (def home-entries
   "Every entry a home holds: [ENTRY CARRIED SHARED SHIPPED WHOSE WHAT]. A
@@ -44,7 +46,7 @@
    ["usage.jsonl" false false false :state "the use ledger the index ranks by"]
    ["theme-selection" false false false :state "the theme in use"]
    ["keybinds.json" false false false :state "the chords as bound"]
-   ["gateway.token" false false false :state "this home's gateway token"]
+   ["operator-token" false false false :state "this home's gateway token"]
    ["generations" false false false :state "the sealed generations"]
    ["generations.jsonl" false false false :state "the generations' record"]
    ["release-pin" false false false :state "the release `nodecode update VERSION' holds this home at"]
@@ -183,9 +185,7 @@
   (def path (util/path-join home "config.jsonc"))
   (def tree (json-object-file path))
   (when (and tree (get tree "channels"))
-    (def kept (table ;(kvs tree)))
-    (put kept "channels" nil)
-    (util/write-atomic path (string (json/encode kept 2) "\n"))
+    (config/set-in! ["channels"] :remove :file path)
     "channels"))
 
 (defn create-profile
@@ -421,6 +421,77 @@
     (write-manifest home "name" name "imported_at" (util/iso-time) "imported_from" path)
     name))
 
+# ------------------------------------------- distributions: a git remote
+
+(defn repository-links
+  "The symbolic links under DIRECTORY, .git/ passed over, as find prints
+  them (upstream's cells.lisp repository-links)."
+  [directory]
+  (def out @[])
+  (defn walk [d]
+    (each c (sort (util/list-dir d))
+      (def p (util/path-join d c))
+      (cond (= c ".git") nil
+            (link? p) (array/push out p)
+            (= :directory (os/lstat p :mode)) (walk p))))
+  (walk (string/trimr directory "/"))
+  out)
+
+(defn install-distribution
+  "A profile from the git repository at URL -- a distribution: a home laid
+  out like any other, with a profile.jsonc naming it -- cloned shallow, as
+  NAME (default: the manifest's name, else the repository's). A repository
+  carrying a symbolic link is refused. The remote and the install time are
+  stamped in distribution.json, never in the manifest; what the organism
+  keeps for itself is excluded from git. => the name."
+  [url &named name]
+  (def staging (util/path-join (paths/cache-dir) (string "profile-install-" (util/token 4))))
+  (util/mkdirp staging)
+  (defer (util/rm-rf staging)
+    (def repository (util/path-join staging "repository"))
+    (def r (util/run ["git" "clone" "--quiet" "--depth" "1" url repository]))
+    (unless (zero? (r :code)) (fail "git clone of " url " failed: " (util/trim (r :err))))
+    (def links (repository-links repository))
+    (unless (empty? links)
+      (fail url " carries symbolic link" (if (= 1 (length links)) "" "s") " ("
+            (string/join links ", ") "); a distribution may not"))
+    (def name (or name (get (read-manifest repository) "name")
+                  (let [tail (last (string/split "/" (string/trimr url "/")))]
+                    (if (string/has-suffix? ".git" tail) (string/slice tail 0 -5) tail))))
+    (check-name name)
+    (when (index-of name paths/reserved-profile-names)
+      (fail name " is reserved; --name NAME picks another"))
+    (def home (paths/profile-home name))
+    (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
+    (copy-tree repository home)
+    (write-manifest home "name" name)
+    # Out of the repository: the private entries, then the cell folders the
+    # organism installs and writes, which a pull must never contend for.
+    (when (util/dir? (util/path-join home ".git"))
+      (util/mkdirp (util/path-join home ".git" "info"))
+      (spit (util/path-join home ".git" "info" "exclude")
+            (string "# nodecode: what a profile keeps for itself\n"
+                    ;(seq [[entry _ _ shipped whose] :in home-entries
+                           :unless (or shipped (= whose :default))]
+                       (string "/" entry "\n"))
+                    "/cells\n")))
+    (spit (util/path-join home "distribution.json")
+          (string (json/encode @{"source" url "installed_at" (util/iso-time)}) "\n"))
+    name))
+
+(defn update-distribution
+  "Pull NAME's distribution: git pull --ff-only --autostash in its home, so
+  its owned paths move and the operator's edits ride over the top. => git's
+  last line, or `up to date'."
+  [name]
+  (def home ((require-profile name) :home))
+  (unless (and (json-object-file (util/path-join home "distribution.json"))
+               (util/dir? (util/path-join home ".git")))
+    (fail name " was not installed from a distribution; nothing to pull"))
+  (def r (util/run ["git" "-C" home "pull" "--ff-only" "--autostash" "--quiet"]))
+  (unless (zero? (r :code)) (fail "git pull in " name " failed: " (util/trim (r :err))))
+  (or (last (filter |(not (empty? $)) (util/lines (r :out)))) "up to date"))
+
 # -------------------------------------------------------------------- JSON
 
 (defn row-json
@@ -486,26 +557,75 @@
   [e]
   (and (dictionary? e) (truthy? (get e :needs-yes))))
 
+(def profile-verbs
+  "The profile verbs, in help's order: what profile-command reads, what its
+  help prints, what a mistyped verb is matched against (upstream's
+  *profile-verbs*)."
+  [(verbs/make-verb "list" "every profile, the one a bare launch boots, a live one's gateway"
+                    :detail "One line each: * marks this process's own profile, then its home, the pid and port of an organism serving it, `boots by default' for the one a launch that names none takes, and its description.")
+   (verbs/make-verb "use" "boot NAME when a launch names no profile" :arguments "NAME"
+                    :detail "Writes ~/.nodecode/active-profile; `use default' removes it. The process that runs it stays where it is: a profile is chosen when an organism starts.")
+   (verbs/make-verb "switch" "run NAME here, now: this shell comes back in that home" :arguments "NAME"
+                    :detail "The shell gives the terminal back, closes its store and relaunches itself under `-p NAME' in the same window. Where `use' moves the next bare launch, `switch' moves this one. Refused for the profile already running.")
+   (verbs/make-verb "create" "a new home sharing your memories, skills and credentials: --blank for an empty one, --clone-all for a fork that copies them"
+                    :label "create NAME"
+                    :arguments "NAME [--blank | --clone-all] [--from NAME] [--description TEXT]"
+                    :detail "Carries config.jsonc, auth.json, secrets/, SOUL.md, AGENTS.md, themes and the installed cells, the knowledge cell of your memories and skills linked: the same abilities and the same memory over a fresh store and a fresh layer, because a second profile almost always wants the first one's abilities. --blank makes an empty home instead and the setup walk runs at its first launch. --clone-all carries your own cell folders too, and the layer with its git history: a fork of the organism. --from NAME clones that profile instead of this one. Never the store.")
+   (verbs/make-verb "delete" "remove NAME's whole home: store, layer and secrets" :arguments "NAME [--yes]"
+                    :detail "Asks first on a terminal; --yes answers for a script. Refused for the default profile, for the profile this process runs, and while an organism serves it.")
+   (verbs/make-verb "export" "NAME's home as a tar.gz, without its store, secrets and credentials"
+                    :arguments "NAME PATH [--whole]"
+                    :detail "The settings, SOUL.md, AGENTS.md, themes and the cell folders, a knowledge cell among them: what the home may hand on. --whole is the home to come back to: its secrets, its credentials and a copy of its store taken while it runs, beside the rest, readable by you alone. `import' brings either back as a profile.")
+   (verbs/make-verb "import" "a profile from an archive export wrote"
+                    :label "import PATH" :arguments "PATH [--name NAME]"
+                    :detail "Named by the archive's profile.jsonc unless --name says otherwise; a name already taken is refused.")
+   (verbs/make-verb "install" "a profile from a git repository: a distribution"
+                    :label "install URL" :arguments "URL [--name NAME]"
+                    :detail "A home laid out like any other, with a profile.jsonc naming it, cloned shallow. A repository carrying a symbolic link is refused. What the organism keeps for itself, its memory and its store, stays out of the repository.")
+   (verbs/make-verb "update" "pull NAME's distribution" :arguments "NAME"
+                    :detail "git pull --ff-only --autostash in its home: the distribution's files move, your edits ride over the top, the cells and the store are never touched.")
+   (verbs/make-verb "help" "this text, or one verb's" :arguments "[VERB]")])
+
+(defn profile-usage
+  "The profile verbs' help: COMMAND's usage line and the verbs' list TEXT."
+  [command text]
+  (string "usage: " command " [VERB] [ARGUMENTS]\n\nA profile is a home of its own — its config, secrets, store, layer and gateway — and a new one reads your memories, skills and credentials where they are rather than copying them; `--clone-all' forks those too. `nodecode -p NAME' runs one; with no verb, "
+          command " lists them.\n\nverbs\n" text))
+
+(defn usage-refusal
+  "The text of E when it is a profile request its verbs cannot read (exit 2
+  on a command line), else nil."
+  [e]
+  (when (dictionary? e) (get e :usage)))
+
 (defn profile-command
   "One `profile' verb over WORDS (a list, or one string split on spaces),
   answered as upstream's profile-command answers it: the text it prints, or
-  a refusal. COMMAND names the surface in what a refusal says (default
-  `nodecode profile'). A delete without --yes raises {:needs-yes DETAIL
+  a refusal.  `help [VERB]', or --help or -h anywhere, answers help instead.
+  COMMAND names the surface in what help and a refusal say (default
+  `nodecode profile').  Words the verbs cannot read raise {:usage TEXT}
+  (usage-refusal); a delete without --yes raises {:needs-yes DETAIL
   :question Q :name NAME} (needs-yes?)."
   [words &named command]
   (def command (or command "nodecode profile"))
-  (def words (array ;(if (string? words) (filter |(not (empty? $)) (string/split " " words)) words)))
-  (def verb (if (empty? words) "list" (string (first words))))
-  (unless (empty? words) (array/remove words 0))
+  (def read (verbs/read-verbs words profile-verbs :usage profile-usage :noun "profile verb"
+                              :default "list" :command command))
+  (case (read 0)
+    :help (break (read 1))
+    :refused (error @{:usage (read 1)}))
+  (def [_ verb words] read)
+  (defn usage-fail [& detail] (error @{:usage (verbs/usage-fail command verb (string ;detail))}))
   (defn flag [f] (when-let [i (index-of f words)] (array/remove words i) true))
   (defn option [f]
     (when-let [i (index-of f words)]
       (def v (get words (inc i)))
-      (unless v (fail verb ": " f " needs a value."))
+      (unless v (usage-fail f " needs a value."))
       (array/remove words i 2)
       v))
-  (defn nothing-more [] (unless (empty? words) (fail verb " takes no more than that: " (string/join words " "))))
-  (defn positional [what] (if (empty? words) (fail verb " needs a " what ".") (let [w (first words)] (array/remove words 0) w)))
+  (defn nothing-more []
+    (unless (empty? words)
+      (usage-fail verb " does not take " (string/join (map |(string/format "%j" $) words) " ") ".")))
+  (defn positional [what] (if (empty? words) (usage-fail verb " needs a " what ".") (let [w (first words)] (array/remove words 0) w)))
   (defn last-positional [what] (def w (positional what)) (nothing-more) w)
   (case verb
     "list" (do (nothing-more) (list-text))
@@ -538,4 +658,10 @@
     "import" (let [name (option "--name") path (last-positional "PATH")
                    imported (import-archive path :name name)]
                (string "imported " imported " from " path "; `nodecode -p " imported "' runs it"))
-    (fail "profile takes list, use, switch, create, delete, export or import, not " verb)))
+    "install" (let [name (option "--name") url (last-positional "URL")
+                    installed (install-distribution url :name name)]
+                (string "installed " installed " from " url "; `nodecode -p " installed "' runs it, `profile update "
+                        installed "' pulls it"))
+    "update" (let [name (last-positional "NAME")]
+               (string name ": " (update-distribution name)))
+    "help" (error "help is answered above")))

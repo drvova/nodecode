@@ -694,7 +694,8 @@
     (check (= text ((m "primer-text"))) (string "the same bytes with both " st)))
   (check (= "mcp/SERVER/TOOL calls a tool of a configured MCP server: dead, off, probe"
             (get (find |(= :mcp ($ 0)) (organism/state :help-topics)) 1)) "the help topics name it")
-  (check (string/find "Topics:" (ev "(help)")))
+  (check (string/find "topics" (ev "(help)")))
+  (check (string/find ":mcp - mcp/SERVER/TOOL" (ev "(help)")) "the index lists it with the core's")
   (stop))
 
 (deftest "primer: degrades under the budget"

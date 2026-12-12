@@ -174,7 +174,9 @@
   [view ev]
   (def p (or (ev "payload") {}))
   (def tid (ev "turn_id"))
-  (case (ev "type")
+  # session.context.evicted is upstream's name for the eviction fact;
+  # older logs hold context.evicted, and both read as one.
+  (case (let [k (ev "type")] (if (= k "session.context.evicted") "context.evicted" k))
     "turn.input_committed"
     (case (p "disposition")
       "attached" nil
@@ -198,7 +200,9 @@
       (def keep @[])
       (each b (or (p "blocks") [])
         (def kind (case (b "type") "text" "text" "thinking" "reasoning" "tool_call" "tool_call" nil))
-        (when kind
+        # An empty thinking block only marks that the chat wire carried the
+        # reasoning key (it is replayed): nothing to show.
+        (when (and kind (not (and (= kind "reasoning") (empty? (or (b "text") "")))))
           (def reuse (when-let [r (first live)] (when (= kind (r :kind)) (array/remove live 0) r)))
           (def row (or reuse (row! view kind "assistant" {:turn-id tid})))
           (put row :live false)

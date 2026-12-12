@@ -10,6 +10,7 @@
 (import ./api)
 (import ./sources)
 (import ./plan)
+(import ./slash)
 
 (def help "nodecode import's help." api/help)
 (def settings "api.janet's settings." api/settings)
@@ -21,3 +22,5 @@
 (def remove-source "sources.janet's remove-source." sources/remove-source)
 (def plan-json "plan.janet's plan-json." plan/plan-json)
 (def item-json "plan.janet's item-json." plan/item-json)
+(def run-slash "slash.janet's run-slash: /import without a shell." slash/run-slash)
+(def import-dialog "slash.janet's import-dialog: bare /import's offer." slash/import-dialog)
