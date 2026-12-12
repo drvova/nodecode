@@ -1378,8 +1378,9 @@
   it and HTTPS + SSE otherwise. Returns the assistant message, or raises
   {:provider-error text :status n :retryable bool :retry-after s}.
   FIRST-TOKEN-SECONDS, when given, cuts an attempt that streamed no token by
-  then as a slow start (a failover candidate stands behind it)."
-  [t system messages tools on-delta &named idle-seconds total-seconds session first-token-seconds]
+  then as a slow start (a failover candidate stands behind it); WATCH, an
+  attempt watch (skip-provider-attempt), cuts it so at a skip."
+  [t system messages tools on-delta &named idle-seconds total-seconds session first-token-seconds watch]
   (def spec (t "spec"))
   (def d (or (dialects (spec "sdk"))
              (error {:provider-error (string "unknown dialect " (spec "sdk")) :retryable false})))
@@ -1390,7 +1391,9 @@
   (def req (merge req0 {:headers (merge (req0 :headers) (attribution-headers (req0 :url) (spec "headers")))
                         :proxy proxy}))
   (var token false)
-  (def folder ((d :folder) (fn [x] (set token true) (on-delta x))))
+  (def folder ((d :folder) (fn [x]
+                             (unless token (set token true) (when watch (put watch :token true)))
+                             (on-delta x))))
   # The root: the fiber the event loop resumes (`try` and the deadline run
   # the stream in child fibers, and a cancel aimed at a child is lost).
   (def me (fiber/root))
@@ -1410,6 +1413,9 @@
                         (>= (- (util/monotonic) sent-at) first-token-seconds))
                    (do (ev/cancel me {:provider-error (string "no first token in " first-token-seconds " s")
                                       :retryable false :slow-start true})
+                     (break))
+                   (and watch (watch :skip) (not token))
+                   (do (ev/cancel me {:provider-error (watch :skip) :retryable false :slow-start true})
                      (break))))
                ([_] nil)))))
   (defn on-event [e] (set last-byte (util/monotonic)) ((folder :on-event) e))
@@ -1475,7 +1481,7 @@
   "One attempt on target TT under its loop guard. Returns the message, or
   raises; STREAMED collects its text and reasoning, for a voided attempt,
   and when its first delta came (:first)."
-  [tt system messages tools on-delta idle streamed session first-token-seconds]
+  [tt system messages tools on-delta idle streamed session first-token-seconds &opt watch]
   (def guard (loop-guard/attempt-guard tt))
   (def observed
     (fn [d]
@@ -1487,7 +1493,7 @@
       # read last, so a loop it cuts was streamed whole
       (when guard (loop-guard/observe guard d))))
   (def v (stream-once tt system messages tools observed :idle-seconds idle :session session
-                      :first-token-seconds first-token-seconds))
+                      :first-token-seconds first-token-seconds :watch watch))
   # A server that detects the loop itself stops the generation and says so
   # (vLLM's finish_reason "repetition"): the guard's failure at any level.
   (when (= "repetition" (v "stop_reason"))
@@ -1672,6 +1678,33 @@
   (def v (config/get-in ["failover" "first_token_seconds"]))
   (if (and (number? v) (>= v 0)) v first-token-seconds-default))
 
+# A room's press: an attempt waiting for its first token, with a failover
+# candidate behind it, can be cut at once rather than at its deadline.
+# One attempt is in flight per session at a time; its watch is kept here.
+
+(def- attempt-watches "Session -> the watch of its attempt in flight." @{})
+
+(defn- waiting-attempt [session]
+  (when-let [w (get attempt-watches session)] (unless (w :token) w)))
+
+(defn provider-attempt-next
+  "The candidate {\"provider\" P \"model\" M} SESSION's attempt would leave
+  for, while it waits for its first token unskipped; nil when nothing waits
+  so, or no candidate stands behind it."
+  [session]
+  (when-let [w (waiting-attempt session)] (unless (w :skip) (w :next))))
+
+(defn skip-provider-attempt
+  "Cut SESSION's provider attempt while it waits for its first token, so its
+  round leaves for the failover candidate within a second; REASON (default
+  \"skipped\") is the cut's words. Returns that candidate, or nil when no
+  such wait stood to cut."
+  [session &opt reason]
+  (when-let [w (waiting-attempt session)]
+    (unless (w :skip)
+      (put w :skip (or reason "skipped"))
+      (w :next))))
+
 (registry/defl complete
   "Stream one assistant message for SYSTEM, MESSAGES and TOOLS on target T,
   climbing the retry ladder, then the backup models. ON-EVENT receives
@@ -1723,10 +1756,16 @@
       (def watch (when (< (inc ti) (length targets)) (first-token-seconds)))
       (def continuing (not (and (empty? sealed-reasoning) (empty? sealed-text))))
       (def sent (if continuing (continuation-messages tt messages sealed-reasoning sealed-text) messages))
+      (def candidate (when watch (get targets (inc ti))))
+      (def attempt-watch (when (and session candidate)
+                           @{:next {"provider" (candidate "provider") "model" (candidate "model")}}))
+      (when attempt-watch (put attempt-watches session attempt-watch))
       (def [ok v] (try [true (if-let [refusal (no-output-room tt system sent tools)]
                                (error refusal)
-                               (run-attempt tt system sent tools on-delta idle streamed session watch))]
+                               (run-attempt tt system sent tools on-delta idle streamed session watch attempt-watch))]
                     ([e] [false (normalize-error e)])))
+      (when (and attempt-watch (= attempt-watch (get attempt-watches session)))
+        (put attempt-watches session nil))
       (when (= v registry/cancel-signal) (error v))
       (defn void [disposition]
         # What the failed attempt streamed is sealed, not wiped.

@@ -254,6 +254,35 @@
   (check (find |(= :fallback ($ :kind)) events))
   (check (= "slow_start" (provider/failover-trigger {:slow-start true :provider-error "x"}))))
 
+(deftest "a room's press skips an attempt waiting for its first token"
+  (reset)
+  (mock-cfg "anthropic" "m1" {"failover" {"chain" [{"provider" "mock2" "model" "b1"}] "first_token_seconds" 0}})
+  (array/push (m :script) {:text "late" :chunk-delay 3})
+  (array/push (m2 :script) {:text "from the backup"})
+  (def events @[])
+  (def seen @{})
+  (ev/go (fn []
+           (for i 0 100
+             (when-let [next (provider/provider-attempt-next "skip-s")]
+               (put seen :next next)
+               (put seen :skip (provider/skip-provider-attempt "skip-s" "skipped from the room"))
+               (put seen :again (provider/provider-attempt-next "skip-s"))
+               (put seen :second (provider/skip-provider-attempt "skip-s"))
+               (break))
+             (ev/sleep 0.05))))
+  (def t0 (os/clock :monotonic))
+  (def r (provider/complete (provider/target) "sys" @[(user "hi")] @[] (fn [_]) :session "skip-s"
+                            :on-event |(array/push events $)))
+  (check (= "from the backup" (text-of r)))
+  (check (< (- (os/clock :monotonic) t0) 2.9) "left within a second of the press")
+  (check (deep= {"provider" "mock2" "model" "b1"} (seen :next)) "the waiting attempt names its candidate")
+  (check (deep= (seen :next) (seen :skip)) "a skip answers where the round goes")
+  (check (nil? (seen :again)) "a skipped wait offers no second skip")
+  (check (nil? (seen :second)))
+  (check (= "skipped from the room" ((find |(= :fallback ($ :kind)) events) :reason)) "the cut's words")
+  (check (nil? (provider/provider-attempt-next "skip-s")) "nothing waits once the round is done")
+  (check (nil? (provider/skip-provider-attempt "nobody")) "nothing to skip"))
+
 # ------------------------------------------------ continuation
 
 (deftest "a stream cut past the rerun ceiling is continued, not re-run"
