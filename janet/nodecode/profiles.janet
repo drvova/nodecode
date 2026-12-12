@@ -153,11 +153,19 @@
 # ------------------------------------------------------------------- create
 
 (defn- copy-tree
-  "Copy the file or folder FROM to TO, modes, links and all."
+  "Copy the file or folder FROM to TO, modes, links and all: `cp -a', on
+  Windows robocopy for a folder (upstream's copy-tree-preserving; its codes
+  0-7 are success) and a plain copy for a file."
   [from to]
   (util/mkdirp (util/dirname to))
-  (def r (util/run ["cp" "-a" from to]))
-  (unless (zero? (r :code)) (fail "copying " from " failed: " (util/trim (r :err)))))
+  (if util/windows?
+    (if (util/dir? from)
+      (let [r (util/run ["robocopy" (string/trimr from "/\\") (string/trimr to "/\\")
+                         "/E" "/NFL" "/NDL" "/NJH" "/NJS" "/NP"])]
+        (unless (< (r :code) 8) (fail "copying " from " failed: " (util/trim (string (r :out) (r :err))))))
+      (spit to (slurp from)))
+    (let [r (util/run ["cp" "-a" from to])]
+      (unless (zero? (r :code)) (fail "copying " from " failed: " (util/trim (r :err)))))))
 
 (defn- link? [p] (= :link (os/lstat p :mode)))
 
@@ -211,7 +219,9 @@
           (def path (util/path-join source entry))
           (when (and carries (not= entry "cells") (util/exists? path))
             (def copy (util/path-join staging entry))
-            (if (and (= clone :settings) shares)
+            # Windows has no link to make here (upstream's make-symlink
+            # answers nil there): the entry is copied, and said carried.
+            (if (and (= clone :settings) shares (not util/windows?))
               (do (os/symlink (os/realpath path) copy) (array/push shared entry))
               (do (copy-tree path copy) (array/push carried entry)))))
         (def cells (util/path-join source "cells"))
@@ -222,8 +232,9 @@
             (cond
               (link? dir) (do (os/symlink (os/readlink dir) to) (array/push carried (string "cells/" cell)))
               (= clone :all) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))
-              (knowledge-folder? dir)
+              (and (knowledge-folder? dir) (not util/windows?))
               (do (os/symlink (os/realpath dir) to) (array/push shared (string "cells/" cell)))
+              (knowledge-folder? dir) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))
               (not= cell layer-name) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))))))
       (def dropped (drop-cloned-channels staging))
       (write-manifest staging
@@ -378,7 +389,7 @@
     (run-checked ["gzip" "-n" tar] "compressing")
     (when whole (os/chmod (string tar ".gz") 8r600))
     (util/mkdirp (util/dirname path))
-    (os/rename (string tar ".gz") path))
+    (util/rename-over (string tar ".gz") path))
   [path (if (and whole (util/file? (or store (store-path-of home)))) (array/concat @["history.jsonl"] entries) entries)])
 
 (defn export

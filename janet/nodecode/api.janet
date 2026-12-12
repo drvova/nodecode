@@ -692,27 +692,39 @@
   (def cwd (or (when-let [s (store/session (st) sid)] (s "cwd"))
                (when-let [sb (standby sid)] (sb :cwd))))
   (cond
-    (not (and (string? cwd) (string/has-prefix? "/" cwd))) (refuse 404 "no_folder" "this session names no folder")
-    (not= :directory (os/stat cwd :mode))
+    # Never an empty or a relative one; on Windows an absolute one leads with
+    # a drive, C:\ or C:/, or a share's \\ (files.lisp session-workspace-directory).
+    (not (and (string? cwd) (pos? (length cwd))
+              (or (util/path-separator? (cwd 0))
+                  (and util/windows? (> (length cwd) 2) (= (chr ":") (cwd 1))
+                       (util/path-separator? (cwd 2))))))
+    (refuse 404 "no_folder" "this session names no folder")
+    (not (and (= :directory (os/stat cwd :mode)) (util/real-path cwd)))
     (refuse 404 "no_folder" (string "this session's folder, " cwd ", does not exist"))
-    (os/realpath cwd)))
+    (util/real-path cwd)))
 
-(defn- folder-steps [rel]
+(defn- folder-steps
+  "The steps of REL, a path relative to a session's folder, the empty ones
+  and `.' dropped.  Refused when REL is absolute, climbs, or holds a NUL --
+  or on Windows a `:', a drive's or a stream's; there `\\' separates steps
+  too, so `..\\..\\x' climbs and is refused."
+  [rel]
   (when (string/find "\0" rel) (refuse 400 "invalid_path" "a path holds no NUL"))
-  (def steps (filter |(not (index-of $ ["" "."])) (string/split "/" rel)))
-  (when (or (string/has-prefix? "/" rel) (index-of ".." steps))
+  (when (and util/windows? (string/find ":" rel)) (refuse 400 "invalid_path" "a path holds no colon"))
+  (def steps (filter |(not (index-of $ ["" "."]))
+                     (if util/windows? (string/split "/" (string/replace-all "\\" "/" rel)) (string/split "/" rel))))
+  (when (or (and (pos? (length rel)) (util/path-separator? (rel 0))) (index-of ".." steps))
     (refuse 403 "outside_folder" (string "the path " rel " leads outside the session's folder")))
   steps)
 
-(defn- within? [path folder]
-  (or (= path folder) (string/has-prefix? (if (= folder "/") "/" (string folder "/")) path)))
+(defn- within? [path folder] (util/path-within? path folder))
 
 (defn- folder-resolve
   "[path kind stat] for STEPS under FOLDER, every link followed; refused when
   nothing is there or it lies outside FOLDER."
   [folder steps]
   (def rel (string/join steps "/"))
-  (def real (try (os/realpath (if (empty? steps) folder (util/path-join folder rel))) ([_] nil)))
+  (def real (util/real-path (if (empty? steps) folder (util/path-join folder rel))))
   (unless real
     (when (> (length steps) 1) (folder-resolve folder (array/slice steps 0 -2)))
     (refuse 404 "not_found" (string "nothing is at " rel)))
@@ -730,7 +742,7 @@
   (when l
     (if (not= :link (l :mode))
       [name (case (l :mode) :directory :directory :file :file :other) l nil]
-      (let [target (try (os/realpath path) ([_] nil))
+      (let [target (util/real-path path)
             inside (and target (within? target folder))
             s (and inside (os/stat target))]
         (if s
@@ -827,6 +839,9 @@
   (cond
     (util/blank? name) (refuse 400 "invalid_name" "name the file (name=...)")
     (string/find "/" name) (refuse 400 "invalid_name" "a file's name holds no slash")
+    # Windows walks `\' as `/': `..\x' was written in the folder above.
+    (and util/windows? (string/find "\\" name)) (refuse 400 "invalid_name" "a file's name holds no backslash")
+    (and util/windows? (string/find ":" name)) (refuse 400 "invalid_name" "a file's name holds no colon")
     (string/find "\0" name) (refuse 400 "invalid_name" "a file's name holds no NUL")
     (index-of name ["." ".."]) (refuse 400 "invalid_name" "a file's name is not . or .."))
   (def body (or (req :body) ""))

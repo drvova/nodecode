@@ -69,7 +69,7 @@
     (unless util/windows? (os/chmod tmp 8r600))
     (file/write f (json/encode {"since" (util/iso-time) "cells" cells}))
     (file/close f)
-    (os/rename tmp path))
+    (util/rename-over tmp path))
   path)
 
 (defn mark-object

@@ -111,8 +111,18 @@
   "[pattern label transient unsent] for each failure below HTTP a request can
   meet, matched against the error's words: what it is called, whether one
   more attempt can plausibly succeed, and whether the request never left
-  this machine."
+  this machine.  The Windows rows are Winsock's own words (FormatMessage of
+  WSATRY_AGAIN, WSAECONNREFUSED, WSAHOST_NOT_FOUND, WSANO_DATA,
+  WSAEHOSTUNREACH, WSAENETUNREACH, WSAECONNRESET), as Janet's errors carry
+  them there."
   [["Temporary failure in name resolution" "temporary DNS failure" true true]
+   ["temporary error during hostname resolution" "temporary DNS failure" true true]
+   ["actively refused" "connection refused" false true]
+   ["No such host is known" "host not found" false true]
+   ["no data of the requested type" "host not found" false true]
+   ["unreachable host" "host unreachable" false true]
+   ["unreachable network" "network unreachable" false true]
+   ["forcibly closed by the remote host" "connection reset" true false]
    ["Connection refused" "connection refused" false true]
    ["Name or service not known" "host not found" false true]
    ["nodename nor servname" "host not found" false true]
@@ -328,8 +338,7 @@
   (unless util/windows? (os/chmod tmp 8r600))
   (file/write f (json/encode auth 2) "\n")
   (file/close f)
-  (when (and util/windows? (util/exists? path)) (os/rm path))
-  (os/rename tmp path))
+  (util/rename-over tmp path))
 
 (defn update-auth-file
   "Call CHANGE on the auth.json object -- a fresh one when the file is
@@ -725,9 +734,17 @@
   (buffer/push out (next-step lead prov))
   (string out))
 
-(defn- home-abbreviated [p]
+(defn- home-abbreviated
+  "P with the operator's home written `~' (lib/paths.lisp home-abbreviated):
+  a Windows path comes spelled with `\\' or `/' and in either case, so the
+  home is found in it whatever its spelling, and the rest is written with `/'."
+  [p]
   (def h (paths/account-home))
-  (if (and h (string/has-prefix? (string h "/") p)) (string "~" (string/slice p (length h))) p))
+  (defn slashed [t] (if util/windows? (string/replace-all "\\" "/" t) t))
+  (defn folded [t] (if util/windows? (string/ascii-lower (slashed t)) t))
+  (if (and h (pos? (length h)) (string/has-prefix? (string (folded h) "/") (folded p)))
+    (string "~" (slashed (string/slice p (length h))))
+    p))
 
 (defn login
   "Sign this machine in: with MODE, in a browser -- the page opened where

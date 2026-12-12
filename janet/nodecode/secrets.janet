@@ -95,8 +95,7 @@
   (unless util/windows? (os/chmod tmp 8r600))
   (file/write f (string text "\n"))
   (file/close f)
-  (when (and util/windows? (util/exists? file)) (os/rm file))
-  (os/rename tmp file)
+  (util/rename-over tmp file)
   file)
 
 # ------------------------------------------------------------ auth.json
@@ -129,8 +128,7 @@
   (unless util/windows? (os/chmod tmp 8r600))
   (file/write f (json/encode auth 2) "\n")
   (file/close f)
-  (when (and util/windows? (util/exists? path)) (os/rm path))
-  (os/rename tmp path))
+  (util/rename-over tmp path))
 
 (defn inline-config-key-providers
   "The provider ids whose config.jsonc api_key is the key itself, not a

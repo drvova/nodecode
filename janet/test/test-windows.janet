@@ -1,0 +1,304 @@
+# test-windows.janet -- what the port does on Windows: the console's keys
+# (input records, win32-input-mode), the clipboard picture's PowerShell
+# command, and, run under Windows (test/run-wine.janet
+# runs it under wine against the Windows build), junctions and the release
+# layout's `current', the workspace journal, processes (detached, a
+# successor in this process's place, job objects, pid checks), a rename over
+# a file another process holds, the TLS context's system roots, the shell's
+# refusal and the paths.  Off Windows the platform checks are skipped and
+# said so; the key translation runs everywhere.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/sys)
+(import /nodecode/term/terminal)
+(import /nodecode/term/program)
+(import /nodecode/term/input)
+(import /nodecode/term/message :as msg)
+(import /nodecode/workspace-journal :as journal)
+(import /nodecode/update)
+(import /nodecode/exec)
+(import /nodecode/tui/composer)
+(import /nodecode/paths)
+(import /nodecode/tui/transcript/markdown)
+(import /nodecode/image/facts)
+
+(def home (scratch-home "windows"))
+
+# --- the console's keys -----------------------------------------------------
+
+(defn record
+  "One INPUT_RECORD: a key event (TYPE 1) with DOWN, REPEAT, VK and UNIT, or
+  another event type with nothing in it."
+  [&named type down reps vk unit state]
+  (def b (buffer/new-filled terminal/console-record-bytes 0))
+  (defn u16 [at v] (put b at (band v 0xFF)) (put b (inc at) (band (brshift v 8) 0xFF)))
+  (u16 0 (or type 1))
+  (u16 4 (if (= down false) 0 1))
+  (u16 8 (or reps 1))
+  (u16 10 (or vk 0))
+  (u16 14 (or unit 0))
+  (u16 16 (or state 0))
+  b)
+
+(defn records [& rs] (buffer ;rs))
+
+(deftest "console records carry the characters of key-down events"
+  (check (= ["ab" nil] (terminal/console-records-text (records (record :unit 97) (record :unit 98))))
+         "each key-down record is its character")
+  (check (= ["a" nil] (terminal/console-records-text (records (record :unit 97) (record :unit 98 :down false))))
+         "a release carries nothing")
+  (check (= ["xxx" nil] (terminal/console-records-text (records (record :unit 120 :reps 3))))
+         "a character repeats its record's repeat count")
+  (check (= ["" nil] (terminal/console-records-text (records (record :type 2 :unit 97) (record :vk 16))))
+         "a mouse record and a bare modifier carry nothing")
+  (def [first-half pending] (terminal/console-records-text (records (record :unit 97) (record :unit 0xD83D))))
+  (check (and (= "a" first-half) (= 0xD83D pending)) "a high surrogate waits for its low half")
+  (check (= ["\xF0\x9F\x98\x80" nil] (terminal/console-records-text (records (record :unit 0xDE00)) pending))
+         "the low half read in the next batch completes the character")
+  (check (= ["\xC3\xA9" nil] (terminal/console-records-text (records (record :unit 0xE9)))) "UTF-8 out"))
+
+(deftest "win32-input-mode keys go back into their legacy bytes"
+  (check (= "\r" (terminal/win32-key-text 13 13 0)) "Enter is CR")
+  (check (= "\e[13;2u" (terminal/win32-key-text 13 13 0x10)) "Shift+Enter is the kitty CSI 13;2u")
+  (check (= "\n" (terminal/win32-key-text 13 13 0x08)) "Ctrl+Enter is LF")
+  (check (= "\e\r" (terminal/win32-key-text 13 13 0x02)) "Alt+Enter is ESC CR")
+  (check (= "\e[A" (terminal/win32-key-text 38 0 0)) "Up")
+  (check (= "\e[1;5D" (terminal/win32-key-text 37 0 0x08)) "Ctrl+Left")
+  (check (= "\eOP" (terminal/win32-key-text 112 0 0)) "F1 is SS3 P")
+  (check (= "\e[1;2P" (terminal/win32-key-text 112 0 0x10)) "Shift+F1")
+  (check (= "\e[3~" (terminal/win32-key-text 46 0 0)) "Delete")
+  (check (= "\e[15;3~" (terminal/win32-key-text 116 0 0x02)) "Alt+F5")
+  (check (= "\x7F" (terminal/win32-key-text 8 8 0)) "Backspace is DEL")
+  (check (= "\x08" (terminal/win32-key-text 8 8 0x08)) "Ctrl+Backspace is BS")
+  (check (= "\e[Z" (terminal/win32-key-text 9 9 0x10)) "Shift+Tab")
+  (check (= "\ea" (terminal/win32-key-text 65 97 0x02)) "Alt+a is ESC a")
+  (check (= "@" (terminal/win32-key-text 81 64 0x09)) "AltGr's composed character takes no ESC")
+  (check (nil? (terminal/win32-key-text 32 32 0x08)) "Ctrl+Space sends nothing")
+  (check (nil? (terminal/win32-key-text 16 0 0x10)) "a bare modifier sends nothing"))
+
+(deftest "win32-input-mode reports in a batch"
+  (def [t1 tail1 s1] (terminal/win32-input-text "a\e[13;28;13;1;16;1_b"))
+  (check (and (= "a\e[13;2ub" t1) (= "" tail1) (nil? s1)) "a Shift+Enter report between plain text")
+  (check (= "aaa" (first (terminal/win32-input-text "\e[65;30;97;1;0;3_"))) "a report repeats its count")
+  (check (= "" (first (terminal/win32-input-text "\e[65;30;97;0;0;1_"))) "a release sends nothing")
+  (def [t2 tail2] (terminal/win32-input-text "x\e[65;30;9"))
+  (check (and (= "x" t2) (= "\e[65;30;9" tail2)) "a report cut at the batch's end leads the next")
+  (check (= "a" (first (terminal/win32-input-text (string tail2 "7;1;0;1_")))) "and completes there")
+  (check (= ["\e[" "" nil] (terminal/win32-input-text "\e[")) "Alt+[ at the end is passed on, not held")
+  (check (= "\e[<0;3;4M" (first (terminal/win32-input-text "\e[<0;3;4M"))) "an SGR mouse report passes through")
+  (def [_ _ high] (terminal/win32-input-text "\e[0;0;55357;1;0;1_"))
+  (check (= 55357 high) "a high surrogate report waits")
+  (check (= "\xF0\x9F\x98\x80" (first (terminal/win32-input-text "\e[0;0;56832;1;0;1_" high)))
+         "its low half completes the character")
+  (check (= "\xC3\xA9" (first (terminal/win32-input-text "\e[0;0;233;1;0;1_"))) "a character with no key")
+  (def m (input/read-key (input/string-source (first (terminal/win32-input-text "\e[13;28;13;1;16;1_"))) true))
+  (check (and (msg/is? m :key) (= :enter (m :code)) (= msg/mod-shift (m :mod)))
+         "the decoder reads the translated Shift+Enter as Shift+Enter"))
+
+(deftest "the clipboard's picture comes through PowerShell"
+  (def argv (composer/windows-clipboard-image-argv))
+  (check (= ["powershell.exe" "-NoProfile" "-NonInteractive" "-STA" "-EncodedCommand"] (tuple/slice argv 0 5))
+         "Windows PowerShell, single-threaded, the script encoded")
+  (def utf16 (util/base64-decode (argv 5)))
+  (check (= (* 2 (length composer/windows-clipboard-image)) (length utf16)) "two bytes a character")
+  (check (= composer/windows-clipboard-image
+            (string/from-bytes ;(seq [i :range [0 (length utf16) 2]] (utf16 i))))
+         "the encoded command is the script, UTF-16LE")
+  (check (= ["image/png" "iVBOR"] (composer/clipboard-image-line "image/png iVBOR")) "type and payload")
+  (check (nil? (composer/clipboard-image-line "image/png ")) "no payload, no picture")
+  (check (nil? (composer/clipboard-image-line "text/plain abc")) "not a picture type")
+  (check (nil? (composer/clipboard-image-line nil)) "nothing printed"))
+
+# --- Windows itself -----------------------------------------------------------
+
+(defn windows-only [name f]
+  (if util/windows?
+    (deftest name (f))
+    (eprint "  (skipped off Windows) " name)))
+
+(def janet-exe (dyn :executable))
+(def nodecode-exe (os/getenv "NODECODE_BIN"))
+
+(windows-only "the platform reads as Windows"
+  (fn []
+    (check (= :windows (os/which)) "a mingw janet built with JANET_OS_NAME=windows says :windows")
+    (check (= "\\" util/sep))
+    (check (= 0.1 program/size-poll-seconds) "the console is measured every tenth of a second")
+    (check (= "C:\\a\\b" (util/dirname "C:\\a\\b/c")) "dirname takes the last separator of either kind")
+    (check (= "c" (util/basename "C:\\a/b\\c")))
+    (check (string/find "\e[?9001h" (terminal/push-kitty-keyboard @"")) "win32-input-mode beside the kitty flags")
+    (check (string/find "\e[?9001l" (terminal/pop-kitty-keyboard @"")))
+    (check (empty? terminal/clipboard-helpers) "OSC 52 alone writes the clipboard")))
+
+(windows-only "paths: either separator, a drive, the cache under LOCALAPPDATA"
+  (fn []
+    (check (util/path-within? "C:\\w\\a\\b.txt" "C:\\w") "a step ends at a backslash")
+    (check (util/path-within? "C:\\w/a" "C:\\w") "or a slash")
+    (check (util/path-within? "C:\\x" "C:\\") "a drive's root keeps its own separator")
+    (check (not (util/path-within? "C:\\wx" "C:\\w")) "a longer name is not beneath")
+    (check (= (string (or (os/getenv "HOME") (os/getenv "USERPROFILE")) "\\notes") (util/expand-home "~\\notes"))
+           "~\\ reads against the home, as ~/ does")
+    (def saved-xdg (os/getenv "XDG_CACHE_HOME"))
+    (os/setenv "XDG_CACHE_HOME" nil)
+    (check (= (util/path-join (os/getenv "LOCALAPPDATA") "nodecode") (paths/cache-dir)) "the cache under LOCALAPPDATA")
+    (os/setenv "XDG_CACHE_HOME" saved-xdg)
+    (check (= "C:\\x\\y.png" (markdown/file-uri-path "file:///C:/x/y.png")) "a file: URI's path is native")
+    (check (= "C:/x.png" (facts/target-path "file:///C:/x.png")) "an answer's file:///C:/ image is C:/")
+    (check (= "C:/x.png" (facts/target-path "file://C:/x.png")) "and so is file://C:/")
+    (def real (util/real-path home))
+    (check (and real (util/dir? real)) (string "real-path names the folder: " real))
+    (check (nil? (util/real-path (util/path-join home "nothing-here"))) "nothing there, no path")))
+
+(windows-only "no console here: the line-mode shell"
+  (fn []
+    # Under test the standard handles are pipes and no console is attached.
+    (check (not (terminal/terminal-present?)) "no console, no full-screen TUI")
+    (check (= [80 24] (terminal/terminal-size)) "the size falls back to 80 by 24")))
+
+(def under-wine
+  "The wine version test/run-wine.janet names, when it runs this file."
+  (os/getenv "NODECODE_UNDER_WINE"))
+
+(defn junctions-made?
+  "Whether this system makes junctions.  Wine (9.0 at least) answers
+  FSCTL_SET_REPARSE_POINT with ERROR_NOT_SUPPORTED (Windows error 50); only
+  under wine is that a skip rather than a failure."
+  []
+  (def dir (util/path-join home "junction-probe"))
+  (util/mkdirp (util/path-join dir "a"))
+  (def made
+    (try (do (sys/junction-create (util/path-join dir "j") (util/path-join dir "a")) true)
+      ([e] (not (and under-wine (string/find "Windows error 50" (string e)))))))
+  (util/rm-rf dir)
+  made)
+
+(defn junction-test
+  "A Windows test that needs junctions: skipped, and said so, under a wine
+  that cannot make them."
+  [name f]
+  (if (and util/windows? (not (junctions-made?)))
+    (eprint "  (skipped: " under-wine " does not implement FSCTL_SET_REPARSE_POINT) " name)
+    (windows-only name f)))
+
+(junction-test "junctions: made, read, followed, removed as themselves"
+  (fn []
+    (def dir (util/path-join home "junctions"))
+    (def a (util/path-join dir "a"))
+    (def link (util/path-join dir "current"))
+    (util/mkdirp a)
+    (spit (util/path-join a "file.txt") "in a")
+    (sys/junction-create link a)
+    (check (= "in a" (string (slurp (util/path-join link "file.txt")))) "a file reads through the junction")
+    (def target (sys/link-target link))
+    (check (and target (= "a" (util/basename target))) (string "link-target names the folder: " target))
+    (check (nil? (sys/link-target a)) "a plain folder is no link")
+    (def final (sys/final-path (util/path-join link "file.txt")))
+    (check (and final (string/has-suffix? "a\\file.txt" final)) (string "final-path follows it: " final))
+    (util/rm-rf dir)
+    (check (not (util/exists? dir)) "rm-rf takes the folder")
+    (util/mkdirp a)
+    (spit (util/path-join a "file.txt") "kept")
+    (def holder (util/path-join home "holder"))
+    (util/mkdirp holder)
+    (sys/junction-create (util/path-join holder "into-a") a)
+    (util/rm-rf holder)
+    (check (= "kept" (string (slurp (util/path-join a "file.txt"))))
+           "rm-rf removes a junction as itself, never what it names")))
+
+(junction-test "the release layout's current is a junction"
+  (fn []
+    (def account (util/path-join home "account"))
+    (util/mkdirp account)
+    (def saved-home (os/getenv "HOME"))
+    (os/setenv "HOME" account)
+    (def root (update/release-directory))
+    (each lbl ["aaaaaaa1" "bbbbbbb2"]
+      (util/mkdirp (util/path-join root lbl))
+      (spit (util/path-join root lbl "nodecode.exe") (slurp nodecode-exe)))
+    (check (nil? (update/link-release "aaaaaaa1")) "a first link has no previous release")
+    (check (= "aaaaaaa1" (update/current-label)) "current names it")
+    (check (sys/link-target (util/path-join root "current")) "current is a junction")
+    (check (= "aaaaaaa1" (update/link-release "bbbbbbb2")) "linking again answers the release it named")
+    (check (= "bbbbbbb2" (update/current-label)))
+    (def r (util/run [(util/path-join root "current" "nodecode.exe") "--version"]))
+    (check (string/has-prefix? (r :out) "nodecode ") "the executable runs through current")
+    (check (util/dir? (util/path-join root "aaaaaaa1")) "the release current named before is kept")
+    (os/setenv "HOME" saved-home)))
+
+(windows-only "the workspace journal counts what moved"
+  (fn []
+    (def ws (util/path-join home "workspace"))
+    (util/mkdirp (util/path-join ws ".git"))
+    (util/mkdirp (util/path-join ws "store"))
+    (spit (util/path-join ws "a.txt") "one")
+    (def e0 (journal/epoch ws :ignored ["store"]))
+    (check (= 0 e0) "a fresh journal stands at 0")
+    (check (= e0 (journal/epoch ws)) "nothing moved, the same epoch")
+    (spit (util/path-join ws "a.txt") "two")
+    (ev/sleep 0.2)
+    (def e1 (journal/epoch ws))
+    (check (> e1 e0) "a write moves it")
+    (spit (util/path-join ws ".git" "index") "x")
+    (spit (util/path-join ws "store" "obj") "y")
+    (ev/sleep 0.2)
+    (check (= e1 (journal/epoch ws)) "writes under .git and the snapshot storage do not")
+    (util/mkdirp (util/path-join ws "sub"))
+    (spit (util/path-join ws "sub" "b.txt") "deep")
+    (ev/sleep 0.2)
+    (check (> (journal/epoch ws) e1) "the whole tree is watched")
+    (check (nil? (journal/epoch (util/path-join home "no-such-folder"))) "no folder, no journal")))
+
+(windows-only "processes: detached, in this process's place, and a tree ended whole"
+  (fn []
+    (check (util/pid-live? (os/getpid)) "this process is live")
+    (check (not (util/pid-live? 4000000)) "no such process")
+    (def log (util/path-join home "detached.log"))
+    (def pid (sys/spawn-detached [nodecode-exe "--version"] log))
+    (check (pos? pid) "a detached child has a pid")
+    (check (wait-until |(string/has-prefix? (util/slurp-or log "") "nodecode ") 20)
+           "its output lands in the log")
+    # A successor in this process's place: a child janet runs nodecode
+    # --version through run-in-place and is gone, its successor answering on
+    # the same stdout.
+    (def r (util/run [janet-exe "-e"
+                      (string/format "(import /nodecode/util) (util/run-in-place [%j \"--version\"])" nodecode-exe)]))
+    (check (string/find "runs in this process's place as process" (r :out)) (string "the exec says so: " (r :out)))
+    (check (zero? (r :code)) "and exits 0")
+    (check (wait-until |(string/find "nodecode " (util/slurp-or log "")) 5))
+    # A job object holds the tree: the grandchild dies with it.
+    (def proc (util/enroll (os/spawn [janet-exe "-e"
+                                      (string/format "(def p (os/spawn [%j \"-e\" \"(ev/sleep 60)\"] :p)) (print (p :pid)) (flush) (ev/sleep 60)" janet-exe)]
+                                     :p {:out :pipe})))
+    (def line @"")
+    (ev/with-deadline 20 (while (not (string/find "\n" line)) (ev/read (proc :out) 64 line)))
+    (def grandchild (scan-number (util/trim line)))
+    (check (and grandchild (util/pid-live? grandchild)) "the grandchild runs")
+    (util/kill-tree proc)
+    (try (os/proc-wait proc) ([_] nil))
+    (check (wait-until |(not (util/pid-live? grandchild)) 10) "kill-tree ends the job: the grandchild too")))
+
+(windows-only "a rename over a file waits out its reader"
+  (fn []
+    (def p (util/path-join home "held.txt"))
+    (util/write-atomic p "first")
+    (util/write-atomic p "second")
+    (check (= "second" (string (slurp p))) "write-atomic replaces a file in one rename")
+    (def held (file/open p :r))
+    (ev/spawn (ev/sleep 0.3) (file/close held))
+    (util/write-atomic p "third")
+    (check (= "third" (string (slurp p))) "and waits for a reader that holds it")))
+
+(windows-only "TLS takes Windows' system roots; the shell is Git for Windows'"
+  (fn []
+    (check (sys/tls-context) "a verifying context loads the system stores")
+    (if (exec/windows-shell)
+      (do
+        (check (string/has-suffix? "sh.exe" (exec/windows-shell)) "Git for Windows' sh.exe")
+        (check (string/find "hi there" (string (exec/sh "echo hi there" :directory home))) "a command runs through it"))
+      (check (string/find "install Git for Windows" (try (exec/sh "echo hi") ([e] (string e))))
+             "no Git for Windows: the shell is refused with the fix"))))
+
+(finish)

@@ -666,7 +666,7 @@
     (util/mkdirp (util/dirname file))
     (def tmp (util/path-join (util/dirname file) (string ".nodecode-unit-" (os/getpid) ".tmp")))
     (spit tmp text)
-    (os/rename tmp file)
+    (util/rename-over tmp file)
     true))
 
 (defn- require-supported [state] (unless (state :supported) (error (state :reason))) state)

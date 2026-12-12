@@ -102,11 +102,18 @@
 
 (defn target-path
   "The file an answer's image TARGET names: a file: URL's path, a name with
-  no scheme itself; nil for anything else, which is somewhere this never reaches."
+  no scheme itself; nil for anything else, which is somewhere this never reaches.
+  On Windows the URL's path leads its drive with a slash, file:///C:/x, and
+  file://C:/x is how one is often written: both are C:/x."
   [target]
   (cond (peg/match ~(* (+ "file:" "FILE:" "File:")) target)
-        (let [m (peg/match ~(* (+ "file:" "FILE:" "File:") (? (* "//" (? "localhost") (> 0 "/"))) (<- (any 1))) target)]
-          (and m (m 0)))
+        (let [m (peg/match ~(* (+ "file:" "FILE:" "File:") (? (* "//" (? "localhost") (> 0 "/"))) (<- (any 1))) target)
+              path (and m (m 0))]
+          (if (and path (= :windows (os/which)))
+            (if-let [d (peg/match ~(* (between 1 2 "/") (<- (* (range "AZ" "az") ":" (set "/\\") (any 1))) -1) path)]
+              (d 0)
+              path)
+            path))
         (peg/match ~(* (range "AZ" "az") (some (+ (range "AZ" "az" "09") (set "+.-"))) ":") target) nil
         target))
 

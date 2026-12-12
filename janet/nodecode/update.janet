@@ -19,6 +19,13 @@
 #           it named before, one laid out within the hour and any a process
 #           runs from
 #
+# On Windows the layout is install.ps1's: releases are zips
+# (nodecode-<label>-<platform>.zip, unpacked by the tar.exe Windows ships)
+# under a `current' junction (sys/junction-create), which a link replaces
+# as install.ps1's Set-Current does -- removed, made again, retried while
+# another install holds it -- and a release something runs from (an
+# executable of it that will not open for writing) is kept by the prune.
+#
 # Upstream's release is an SBCL image with its source tree, and an update
 # classifies the tree's definitions and evaluates those it can into the
 # running image.  A Janet release is one executable: the platform name
@@ -42,6 +49,7 @@
 (import ./tasks)
 (import ./client)
 (import ./registry)
+(import ./sys)
 
 (defn upgrade-fail
   "Refuse an update that cannot proceed as asked; nothing changed."
@@ -56,6 +64,14 @@
 # ---------------------------------------------------------- where releases live
 
 (def exe-name (if util/windows? "nodecode.exe" "nodecode"))
+
+(defn link-target
+  "What the link at PATH names: a symbolic link's target, on Windows the
+  folder a junction (install.ps1's `current') names; nil for no link."
+  [path]
+  (if util/windows?
+    (try (sys/link-target path) ([_] nil))
+    (try (os/readlink path) ([_] nil))))
 
 (defn runtime-directory
   "The folder this executable runs from, or nil when this process is the
@@ -72,7 +88,7 @@
   (when-let [rt (runtime-directory)]
     (def parent (util/dirname rt))
     (when (or (util/exists? (util/path-join parent "current"))
-              (try (os/readlink (util/path-join parent "current")) ([_] nil)))
+              (link-target (util/path-join parent "current")))
       parent)))
 
 (defn installed-build?
@@ -125,8 +141,8 @@
 (defn current-label
   "The release `current' names under the release directory, or nil."
   []
-  (when-let [t (try (os/readlink (util/path-join (release-directory) "current")) ([_] nil))]
-    (util/basename (string/trimr t "/"))))
+  (when-let [t (link-target (util/path-join (release-directory) "current"))]
+    (util/basename (string/trimr t "/\\"))))
 
 (defn release-number
   "The version the release laid out here for LABEL reported when it was
@@ -364,7 +380,9 @@
   (and (util/file? exe) (truthy? (first (answers exe)))))
 
 (defn- alive? [pid]
-  (if (util/dir? "/proc/self")
+  (cond
+    util/windows? (sys/windows-pid-live? pid)
+    (util/dir? "/proc/self")
     (util/dir? (string "/proc/" pid))
     (zero? ((util/run ["kill" "-0" (string pid)]) :code))))
 
@@ -401,7 +419,8 @@
   (def target (release-version-directory version))
   (unless (laid-out? target)
     (def name (string "nodecode-" version "-" (release-platform)))
-    (def url (string (release-url) "/" name ".tar.gz"))
+    (def archive-name (if util/windows? "release.zip" "release.tar.gz"))
+    (def url (string (release-url) "/" name (if util/windows? ".zip" ".tar.gz")))
     (def [archive reason] (fetch url 1800))
     (unless archive (upgrade-fail "staging " version " failed: download failed: " url " (" reason ")"))
     (def [sidecar _] (fetch (string url ".sha256")))
@@ -419,8 +438,8 @@
         (def work (util/path-join dir (string ".work-" (os/getpid) "-" (util/token 4))))
         (util/mkdirp work)
         (defer (util/rm-rf work)
-          (spit (util/path-join work "release.tar.gz") archive)
-          (def r (util/run ["tar" "-xzf" (util/path-join work "release.tar.gz") "-C" work]))
+          (spit (util/path-join work archive-name) archive)
+          (def r (util/run ["tar" (if util/windows? "-xf" "-xzf") (util/path-join work archive-name) "-C" work]))
           (unless (zero? (r :code))
             (upgrade-fail "staging " version " failed: the archive did not unpack: " (util/first-line (util/trim (r :err)))))
           (def unpacked (util/path-join work name))
@@ -441,10 +460,29 @@
       (spit (util/path-join target "version") (string said "\n"))))
   target)
 
+(defn- in-use?
+  "Windows: whether something runs from the folder DIR -- an executable or
+  DLL of it that will not open for writing, as install.ps1's Test-InUse
+  reads it (Windows holds a running image's file, whichever path started
+  it)."
+  [dir]
+  (some (fn [name]
+          (def lower (string/ascii-lower name))
+          (and (or (string/has-suffix? ".exe" lower) (string/has-suffix? ".dll" lower))
+               (let [f (try (file/open (util/path-join dir name) :r+) ([_] nil))]
+                 (if f (do (file/close f) false) true))))
+        (util/list-dir dir)))
+
 (defn- held-releases
   "The release folders under ROOT something runs from or holds open, by
-  /proc; nil where nothing lists them."
+  /proc (on Windows by `in-use?`); nil where nothing lists them."
   [root]
+  (when util/windows?
+    (def out @{})
+    (each name (util/list-dir root)
+      (def p (util/path-join root name))
+      (when (and (util/dir? p) (not (link-target p)) (in-use? p)) (put out name true)))
+    (break out))
   (when (util/dir? "/proc/self")
     (def out @{})
     (def prefix (string root "/"))
@@ -479,7 +517,8 @@
   (when held
     (each name (util/list-dir root)
       (def p (util/path-join root name))
-      (when (and (= :directory (os/lstat p :mode)) (release-folder-name? name)
+      (when (and (= :directory (os/lstat p :mode)) (not (and util/windows? (link-target p)))
+                 (release-folder-name? name)
                  (not= name version) (not= name previous) (not (held name))
                  (not (util/file? (util/path-join p ".install-lock")))
                  (or (string/find "." name) (> (- (os/time) (or (os/stat p :modified) 0)) 3600)))
@@ -501,10 +540,22 @@
   (def current (util/path-join dir "current"))
   (def previous (current-label))
   (defn point [lbl]
-    (def tmp (string current ".new-" (os/getpid)))
-    (when (or (util/exists? tmp) (try (os/readlink tmp) ([_] nil))) (os/rm tmp))
-    (os/symlink lbl tmp)
-    (os/rename tmp current))
+    (if util/windows?
+      # install.ps1's Set-Current, under its Invoke-Retried: the junction
+      # removed and made again (a junction cannot be renamed over), retried
+      # while another install holds it.
+      (do
+        (var tries 0)
+        (while (not (try (do (when (link-target current) (os/rmdir current))
+                             (sys/junction-create current (release-version-directory lbl))
+                             true)
+                      ([e] (when (>= (++ tries) 20) (error e)) false)))
+          (ev/sleep 0.15)))
+      (do
+        (def tmp (string current ".new-" (os/getpid)))
+        (when (or (util/exists? tmp) (try (os/readlink tmp) ([_] nil))) (os/rm tmp))
+        (os/symlink lbl tmp)
+        (os/rename tmp current))))
   (def release (take-lock dir))
   (defer (release)
     (point version)

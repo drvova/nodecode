@@ -29,7 +29,8 @@
 # A successor that dies, or does not answer within handover-seconds, is
 # stopped; `current' is pointed back at the release this process runs, and
 # this process runs its own executable again in its place (exec: same pid,
-# same stdio), which records the rollback and leaves the release be until
+# same stdio; on Windows, which has no exec, a successor on the same stdio
+# and console, this process gone -- util/run-in-place), which records the rollback and leaves the release be until
 # it is asked for again.  What survives is what a launch reads: the store
 # (sessions, turns, history), the layer, the cells and their state, the
 # generations, the config and the token; snapshots do not carry across
@@ -272,7 +273,7 @@
                   {"NODECODE_HOME" (paths/home)
                    "NODECODE_RESTART_ROLLBACK" (json/encode {"from" from "to" to "why" why})}))
   (def self (client/self))
-  (def [ok e] (try [true (os/posix-exec [;self "serve" "--store" path] :e env)] ([e] [false e])))
+  (def e (util/run-in-place [;self "serve" "--store" path] env))
   # Still here: the kernel refused the exec.
   (tasks/log "restart refused: exec " (first self) ": " e)
   (os/exit 1))
@@ -332,7 +333,7 @@
   (def env (merge (os/environ) {"NODECODE_HOME" (paths/home)}
                   (if (serving :auto-exit) {"NODECODE_AUTO_EXIT" "1"} {})))
   (def self (client/self))
-  (def [ok e] (try [true (os/posix-exec [;self "serve" "--store" path] :e env)] ([e] [false e])))
+  (def e (util/run-in-place [;self "serve" "--store" path] env))
   (tasks/log "restart refused: exec " (first self) ": " e)
   (os/exit 1))
 

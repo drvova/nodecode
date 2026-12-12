@@ -59,9 +59,26 @@
                                 (string/join (map string (keys strings)) ", "))))
   v)
 
+(defn windows-shell
+  "The sh.exe a Windows organism runs command strings through (upstream's
+  windows-shell-candidate): on PATH, beside the git on PATH (cmd\\git.exe by
+  bin\\sh.exe), or in Git for Windows' two homes; nil when none."
+  []
+  (defn under [root & relative]
+    (when root (some |(let [p (util/path-join root $)] (when (util/file? p) p)) relative)))
+  (or (util/which "sh.exe")
+      (when-let [git (util/which "git.exe")]
+        (under (util/dirname (util/dirname git)) "bin/sh.exe" "usr/bin/sh.exe"))
+      (some |(let [root (os/getenv $)]
+               (when (not (util/blank? root)) (under root "Git/bin/sh.exe" "Programs/Git/bin/sh.exe")))
+            ["ProgramFiles" "LOCALAPPDATA"])))
+
 (defn- shell-argv [cmd]
   (if (indexed? cmd) (map string cmd)
-    (let [sh (if util/windows? (or (util/which "sh") "sh.exe") "sh")]
+    (let [sh (if util/windows?
+               (or (windows-shell)
+                   (error "no shell to run a command through: install Git for Windows (winget install Git.Git); its sh.exe is the shell"))
+               "sh")]
       [sh "-c" (string cmd)])))
 
 (defn sh
@@ -72,7 +89,7 @@
   (receipt "sh" (if (indexed? cmd) (string/join (map string cmd) " ") cmd))
   (def cwd (if directory (resolve directory) (session-cwd)))
   (def [r w] (os/pipe))
-  (def proc (os/spawn (shell-argv cmd) :p {:in :pipe :out w :err w :cd cwd}))
+  (def proc (util/enroll (os/spawn (shell-argv cmd) :p {:in :pipe :out w :err w :cd cwd})))
   (ev/close w)
   (ev/close (proc :in))
   (def out @"")
@@ -81,6 +98,7 @@
   (var exited false)
   (defer (do (unless exited (util/kill-tree proc))
              (try (os/proc-close proc) ([_] nil))
+             (util/release proc)
              (ev/close r))
     (while (and (not killed) (ev/read r 65536 out))
       (when (> (length out) cap)

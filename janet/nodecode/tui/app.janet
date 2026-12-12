@@ -20,6 +20,7 @@
 (import ../term/program)
 (import ../term/message :as msg)
 (import ../paths)
+(import ../util)
 (import ../shell)
 (import ../channel-setup)
 (import ../json)
@@ -162,6 +163,6 @@
     (program/run prog))
   # /profile's Enter: this shell again, in the home it picked.
   (when-let [name home-commands/relaunch-profile]
-    (os/posix-exec [;(client/self) "-p" name] :p))
+    (util/run-in-place [;(client/self) "-p" name]))
   (print "resume with: nodecode resume " (lane :session-id))
   0)

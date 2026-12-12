@@ -22,6 +22,7 @@
 # (`inline-image`).
 
 (import ../util)
+(import ../sys)
 (import ./media)
 (import ./fit)
 
@@ -711,12 +712,15 @@
           (put (probe-replies got) :multiplexer mux))))))
 
 (defn terminal-columns
-  "The columns of the terminal on /dev/tty, by stty, else $COLUMNS, else 80."
+  "The columns of the terminal on /dev/tty, by stty (on Windows the
+  console's window), else $COLUMNS, else 80."
   []
   (def size (unless (= :windows (os/which))
               (try (get (util/run ["sh" "-c" "stty size < /dev/tty 2>/dev/null"]) :out) ([_] nil))))
   (def m (when size (peg/match ~(* :d+ :s+ (<- :d+)) size)))
-  (def n (when m (scan-number (m 0))))
+  (def n (if (= :windows (os/which))
+           (get (try (sys/console-size) ([_] nil)) 0)
+           (when m (scan-number (m 0)))))
   (def env (scan-number (or (os/getenv "COLUMNS") "")))
   (cond (and n (pos? n)) n
         (and env (pos? env)) env

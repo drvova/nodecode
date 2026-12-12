@@ -122,14 +122,22 @@
                (string out p) (string out "/" p))))
   out)
 
+(defn- last-separator
+  "The index of P's last separator: `/', else `\\'; on Windows whichever
+  comes last, as a path there mixes the two once joined."
+  [p]
+  (def slash (last (string/find-all "/" p)))
+  (def back (last (string/find-all "\\" p)))
+  (if (and windows? slash back) (max slash back) (or slash back)))
+
 (defn dirname [p]
   (def p (string p))
-  (def i (or (last (string/find-all "/" p)) (last (string/find-all "\\" p))))
+  (def i (last-separator p))
   (cond (nil? i) "." (zero? i) "/" (string/slice p 0 i)))
 
 (defn basename [p]
   (def p (string p))
-  (def i (or (last (string/find-all "/" p)) (last (string/find-all "\\" p))))
+  (def i (last-separator p))
   (if i (string/slice p (inc i)) p))
 
 (defn absolute? [p]
@@ -137,9 +145,12 @@
   (or (string/has-prefix? "/" p)
       (and windows? (> (length p) 2) (= (chr ":") (get p 1)))))
 
-(defn expand-home [p]
+(defn expand-home
+  "P with a leading `~/' (on Windows `~\\' too) or a bare `~' read against
+  the operator's home."
+  [p]
   (def p (string p))
-  (if (or (= p "~") (string/has-prefix? "~/" p))
+  (if (or (= p "~") (string/has-prefix? "~/" p) (and windows? (string/has-prefix? "~\\" p)))
     (string (or (os/getenv "HOME") (os/getenv "USERPROFILE") ".") (string/slice p 1))
     p))
 
@@ -148,6 +159,37 @@
   [p &opt base]
   (def p (expand-home p))
   (if (absolute? p) p (path-join (or base (os/cwd)) p)))
+
+(def path-separators
+  "The characters that separate a native path's steps: `/', and on Windows
+  `\\' too (lib/os.lisp +path-separators+)."
+  (if windows? "/\\" "/"))
+
+(defn path-separator?
+  "Whether the byte C separates a native path's steps."
+  [c]
+  (truthy? (and c (string/find (string/from-bytes c) path-separators))))
+
+(defn path-within?
+  "Whether the native PATH is DIRECTORY or lies beneath it, both with no
+  trailing separator but a root's (`/', `C:\\'), which keeps its own
+  (lib/os.lisp path-within-p): on Windows a step ends at `\\' or `/'."
+  [path directory]
+  (or (= path directory)
+      (and (< (length directory) (length path))
+           (string/has-prefix? directory path)
+           (or (path-separator? (get path (length directory)))
+               (and (pos? (length directory)) (path-separator? (last directory)))))))
+
+(defn real-path
+  "P with every link on the way to it followed, or nil when nothing is there
+  (lib/os.lisp real-path).  On Windows the file's own handle says where it
+  lies (GetFinalPathNameByHandle): a junction -- the installer's `current'
+  -- is followed, which os/realpath there would leave as it is."
+  [p]
+  (if windows?
+    (try (sys/final-path p) ([_] nil))
+    (try (os/realpath p) ([_] nil))))
 
 (defn exists? [p] (not (nil? (os/stat p :mode))))
 (defn file? [p] (= :file (os/stat p :mode)))
@@ -164,6 +206,29 @@
 (defn slurp-or [p &opt dflt]
   (if (file? p) (string (slurp p)) dflt))
 
+(def rename-patience-seconds
+  "How long a rename over a file asks again while Windows refuses it because
+  another process has that file open (`rename-over`)."
+  2)
+
+(defn rename-over
+  "Rename FROM over TO, TO replaced if it exists: rename(2), and on Windows
+  MoveFileEx with replacement (sys/replace-file), asked again for up to
+  `rename-patience-seconds` while another process has TO open -- Windows
+  refuses with access denied (5) or a sharing violation (32) for as long as
+  a reader holds it, where POSIX replaces it under the reader."
+  [from to]
+  (if windows?
+    (do
+      (def deadline (+ (os/clock :monotonic) rename-patience-seconds))
+      (var err (sys/replace-file from to))
+      (while (and err (index-of err [5 32]) (< (os/clock :monotonic) deadline))
+        (ev/sleep 0.005)
+        (set err (sys/replace-file from to)))
+      (when err (errorf "cannot replace %s with %s: Windows error %d" to from err)))
+    (os/rename from to))
+  to)
+
 (defn write-atomic
   "Write TEXT to P through a temporary file and a rename, so a reader never
   sees half a file."
@@ -171,13 +236,19 @@
   (mkdirp (dirname p))
   (def tmp (string p ".tmp-" (os/getpid) "-" (token 4)))
   (spit tmp text)
-  (when (and windows? (exists? p)) (os/rm p))
-  (os/rename tmp p)
+  (rename-over tmp p)
   p)
 
-(defn rm-rf [p]
+(defn rm-rf
+  "P and everything under it, gone; a link inside is removed as a link,
+  never followed.  On Windows, where Janet's lstat follows a junction (the
+  installer's `current'), a junction or symbolic link to a folder is told by
+  its reparse point and removed as itself."
+  [p]
   (case (os/lstat p :mode)
-    :directory (do (each e (os/dir p) (rm-rf (path-join p e))) (os/rmdir p))
+    :directory (if (and windows? (sys/link-target p))
+                 (os/rmdir p)
+                 (do (each e (os/dir p) (rm-rf (path-join p e))) (os/rmdir p)))
     nil nil
     (os/rm p)))
 
@@ -228,13 +299,45 @@
     (filter identity (map scan-number (string/split "\n" (string/trim (r :out)))))
     @[]))
 
+(defn enroll
+  "Windows: put the child PROC (an os/spawn process) in a job object of its
+  own, so `kill-tree` reaches everything it starts -- Windows keeps no
+  process group, and a shell's grandchild names a parent that has exited.
+  Elsewhere nothing.  Never raises: a child not enrolled is ended through
+  `taskkill /T` instead.  Answers PROC."
+  [proc]
+  (when windows?
+    (when-let [pid (get proc :pid)] (try (sys/job-enroll pid) ([_] nil))))
+  proc)
+
+(defn release
+  "Windows: let go of the reaped child PROC's job, leaving what still runs in
+  it running (a daemon a child leaves behind on purpose lives on)."
+  [proc]
+  (when windows?
+    (when-let [pid (get proc :pid)] (try (sys/job-release pid) ([_] nil)))))
+
+(defn pid-live?
+  "Whether process PID exists: on Linux /proc, on Windows a query handle
+  that reports it still active (or refuses access), else kill -0."
+  [pid]
+  (and (int? pid) (pos? pid)
+       (cond
+         windows? (truthy? (try (sys/windows-pid-live? pid) ([_] false)))
+         (os/stat "/proc/self") (truthy? (os/stat (string "/proc/" pid)))
+         (zero? (try (os/execute ["kill" "-0" (string pid)] :p) ([_] 1))))))
+
 (defn kill-tree
   "Kill PROC (an os/spawn process) and every process it started: a shell's
-  children outlive a kill of the shell alone."
+  children outlive a kill of the shell alone.  On Windows the job object
+  `enroll` put it in is ended, else `taskkill /T /F` walks the tree."
   [proc]
   (def pid (get proc :pid))
   (if windows?
-    (when pid (try (run ["taskkill" "/T" "/F" "/PID" (string pid)]) ([_] nil)))
+    (when pid
+      (unless (try (sys/job-kill pid) ([_] false))
+        (try (run ["taskkill" "/T" "/F" "/PID" (string pid)]) ([_] nil)))
+      (release proc))
     (when pid
       (def all @[])
       (defn walk [p] (each c (children-of p) (array/push all c) (walk c)))
@@ -242,9 +345,43 @@
       (each c (reverse all) (try (os/execute ["kill" "-9" (string c)] :p) ([_] nil)))))
   (try (os/proc-kill proc) ([_] nil)))
 
+(defn run-in-place
+  "Run ARGV -- a program found on PATH, or a path -- in this process's place:
+  the exec, and on Windows, which has no exec, ARGV started as this
+  process's successor (sys/start-successor: this process's standard handles
+  and console) and this process gone, saying so, its exit code 0, as an exec
+  would have ended it (upstream's run-in-place and make-way-for).  ENV, when
+  given, is the whole environment the program gets.  Returns only the
+  refusal, as text."
+  [argv &opt env]
+  (if windows?
+    (do
+      (when env (eachp [k v] env (os/setenv k v)))
+      (flush) (eflush)
+      (def [ok pid] (try [true (sys/start-successor (map string argv))] ([e] [false e])))
+      (if ok
+        (do (print (first argv) " runs in this process's place as process " pid)
+          (flush)
+          (os/exit 0))
+        (string "start " (first argv) ": " pid)))
+    (let [[ok e] (try [true (if env (os/posix-exec argv :e env) (os/posix-exec argv :p))] ([e] [false e]))]
+      (string e))))
+
+(defn- executable-names
+  "On Windows the extensions a command named with none is looked for under,
+  each PATHEXT one in turn (npx is npx.cmd); elsewhere the name alone."
+  [prog]
+  (if windows?
+    (let [exts (filter |(not (empty? $)) (string/split ";" (or (os/getenv "PATHEXT") ".COM;.EXE;.BAT;.CMD")))
+          dot (last (string/find-all "." prog))]
+      (if (and dot (find |(= (string/ascii-lower $) (string/ascii-lower (string/slice prog dot))) exts))
+        [""]
+        exts))
+    [""]))
+
 (defn which [prog]
   (def path (or (os/getenv "PATH") ""))
-  (def exts (if windows? ["" ".exe" ".cmd" ".bat"] [""]))
+  (def exts (executable-names prog))
   (var found nil)
   (each d (string/split (if windows? ";" ":") path)
     (unless found

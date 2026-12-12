@@ -22,10 +22,7 @@
 (defn pid-alive?
   "Whether process PID runs."
   [pid]
-  (and (int? pid) (pos? pid)
-       (if (os/stat "/proc/self")
-         (truthy? (os/stat (string "/proc/" pid)))
-         (zero? (try (os/execute ["kill" "-0" (string pid)] :p) ([_] 1))))))
+  (util/pid-live? pid))
 
 (defn handing-over?
   "Whether the organism serving STORE-PATH is between itself and its

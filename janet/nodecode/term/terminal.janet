@@ -10,24 +10,32 @@
 # it is given; the program writes that buffer to the terminal.
 #
 # The terminal is /dev/tty, opened directly so the TUI keeps working while
-# the process's own stdio are pipes.  Janet has no termios binding and this
-# port adds no C, so raw mode and the size are set and read through stty(1)
-# with the terminal as its stdin: `stty -g` saves the attributes, the raw
-# set is cfmakeraw's (keeping OPOST, as upstream does), and `stty size` is
-# TIOCGWINSZ.  Windows' console path (CONIN$/CONOUT$, win32-input-mode) is
-# not ported: a Windows build falls back to the line-mode shell.
+# the process's own stdio are pipes.  Janet has no termios binding, so raw
+# mode and the size are set and read through stty(1) with the terminal as
+# its stdin: `stty -g` saves the attributes, the raw set is cfmakeraw's
+# (keeping OPOST, as upstream does), and `stty size` is TIOCGWINSZ.
+#
+# On Windows the terminal is the console, as upstream's: CONIN$ and CONOUT$
+# through the console calls native/ncsys.c binds (Janet's core has none).
+# Raw mode is upstream's console modes and UTF-8 code pages; the size is the
+# screen buffer's window; keys are read as upstream reads them, the input
+# records waiting on CONIN$ (ReadConsoleInputW, never blocking), their
+# characters taken by `console-records-text` and win32-input-mode's reports
+# put back into their keys' bytes by `win32-input-text`.
 
 (import ../util)
+(import ../sys)
 
-(def terminal-device "/dev/tty")
+(def terminal-device (if util/windows? "CONOUT$" "/dev/tty"))
 
 (defn terminal-present?
-  "Whether this process has a terminal to draw on."
+  "Whether this process has a terminal to draw on: on Windows, a console."
   []
-  (and (not= :windows (os/which))
-       (if-let [f (try (file/open terminal-device :r+) ([_] nil))]
-         (do (file/close f) true)
-         false)))
+  (if util/windows?
+    (truthy? (try (sys/console-mode :out) ([_] nil)))
+    (if-let [f (try (file/open terminal-device :r+) ([_] nil))]
+      (do (file/close f) true)
+      false)))
 
 (defn- stty
   "Run stty with ARGS, the terminal as its stdin.  Returns [code out]."
@@ -42,41 +50,271 @@
     (os/proc-close proc)
     [code (string/trim (string out))]))
 
-(var- original-attributes "The terminal attributes before raw mode, restored on exit." nil)
+(var- original-attributes
+  "The terminal attributes before raw mode, restored on exit: stty's saved
+  settings, or on Windows [in-mode out-mode in-cp out-cp]."
+  nil)
+
+# The console's mode bits (wincon.h).
+(def- enable-processed-input 0x1)
+(def- enable-line-input 0x2)
+(def- enable-echo-input 0x4)
+(def- enable-window-input 0x8)
+(def- enable-mouse-input 0x10)
+(def- enable-quick-edit-mode 0x40)
+(def- enable-extended-flags 0x80)
+(def- enable-virtual-terminal-input 0x200)
+(def- enable-processed-output 0x1)
+(def- enable-virtual-terminal-processing 0x4)
+(def- disable-newline-auto-return 0x8)
+(def- utf-8-code-page 65001)
+
+(defn- enter-console-raw-mode
+  "Windows: line editing, echo and Ctrl-C processing off and quick-edit off
+  (so the mouse reaches the program) on CONIN$, virtual-terminal sequences
+  on both sides, a newline that does not also return, and UTF-8 code pages
+  both ways."
+  []
+  (def in-mode (sys/console-mode :in))
+  (def out-mode (sys/console-mode :out))
+  (unless (and in-mode out-mode) (error "no console"))
+  (unless original-attributes
+    (set original-attributes [in-mode out-mode ;(sys/console-code-pages)]))
+  (sys/console-set-mode :in (bor (band in-mode (bnot (bor enable-processed-input enable-line-input
+                                                          enable-echo-input enable-quick-edit-mode)))
+                                 enable-extended-flags enable-window-input enable-mouse-input
+                                 enable-virtual-terminal-input))
+  (sys/console-set-mode :out (bor out-mode enable-processed-output enable-virtual-terminal-processing
+                                  disable-newline-auto-return))
+  (sys/console-set-code-pages utf-8-code-page utf-8-code-page))
 
 (defn enter-raw-mode
   "Put the terminal in raw mode: no canonical buffering, no echo, no signal
   keys, no flow control, no CR/NL translation, 8-bit characters, one byte
-  at a time; output processing kept, so a newline still carries its return."
+  at a time; output processing kept, so a newline still carries its return.
+  On Windows, the console's equivalent (`enter-console-raw-mode`)."
   []
-  (unless original-attributes
-    (def [code saved] (stty "-g"))
-    (when (zero? code) (set original-attributes saved)))
-  (stty "-icanon" "-echo" "-echoe" "-echok" "-echonl" "-isig" "-iexten"
-        "-ignbrk" "-brkint" "-parmrk" "-istrip" "-inlcr" "-igncr" "-icrnl" "-ixon"
-        "-parenb" "cs8" "min" "1" "time" "0"))
+  (if util/windows?
+    (enter-console-raw-mode)
+    (do
+      (unless original-attributes
+        (def [code saved] (stty "-g"))
+        (when (zero? code) (set original-attributes saved)))
+      (stty "-icanon" "-echo" "-echoe" "-echok" "-echonl" "-isig" "-iexten"
+            "-ignbrk" "-brkint" "-parmrk" "-istrip" "-inlcr" "-igncr" "-icrnl" "-ixon"
+            "-parenb" "cs8" "min" "1" "time" "0"))))
 
 (defn exit-raw-mode
   "Restore the attributes `enter-raw-mode` saved."
   []
   (when original-attributes
-    (stty original-attributes)
+    (if util/windows?
+      (let [[in-mode out-mode in-cp out-cp] original-attributes]
+        (sys/console-set-mode :in in-mode)
+        (sys/console-set-mode :out out-mode)
+        (sys/console-set-code-pages in-cp out-cp))
+      (stty original-attributes))
     (set original-attributes nil)))
+
+(defn set-echo
+  "Turn the terminal's echo ON or off: stty on /dev/tty, the console's echo
+  bit on Windows.  Answers whether the terminal took it."
+  [on]
+  (if util/windows?
+    (try
+      (let [mode (sys/console-mode :in)]
+        (and mode (sys/console-set-mode :in (if on (bor mode enable-echo-input)
+                                              (band mode (bnot enable-echo-input))))))
+      ([_] false))
+    (try (zero? (first (stty (if on "echo" "-echo")))) ([_] false))))
 
 (defn terminal-size
   "The terminal's size as [width height] in cells; 80 by 24 when there is
-  no terminal or it reports no size."
+  no terminal or it reports no size.  On Windows the console window's."
   []
-  (def [code out] (try (stty "size") ([_] [1 ""])))
-  (def parts (map scan-number (string/split " " out)))
-  (if (and (zero? code) (= 2 (length parts)) (all |(and $ (pos? $)) parts))
-    [(parts 1) (parts 0)]
-    [80 24]))
+  (if util/windows?
+    (let [size (try (sys/console-size) ([_] nil))]
+      (if (and size (all pos? size)) [(size 0) (size 1)] [80 24]))
+    (do
+      (def [code out] (try (stty "size") ([_] [1 ""])))
+      (def parts (map scan-number (string/split " " out)))
+      (if (and (zero? code) (= 2 (length parts)) (all |(and $ (pos? $)) parts))
+        [(parts 1) (parts 0)]
+        [80 24]))))
+
+# --- the console's keys (Windows) ------------------------------------------
+
+(def console-record-bytes
+  "sizeof (INPUT_RECORD): a WORD event type, two bytes of padding, then the
+  16-byte event union, whose KEY_EVENT_RECORD is bKeyDown (4), wRepeatCount
+  (2), wVirtualKeyCode (2), wVirtualScanCode (2), uChar (2) and
+  dwControlKeyState (4)."
+  20)
+
+(defn- utf8 "The UTF-8 bytes of the code point CODE." [code]
+  (cond
+    (< code 0x80) (string/from-bytes code)
+    (< code 0x800) (string/from-bytes (bor 0xC0 (brshift code 6)) (bor 0x80 (band code 0x3F)))
+    (< code 0x10000) (string/from-bytes (bor 0xE0 (brshift code 12)) (bor 0x80 (band (brshift code 6) 0x3F))
+                                        (bor 0x80 (band code 0x3F)))
+    (string/from-bytes (bor 0xF0 (brshift code 18)) (bor 0x80 (band (brshift code 12) 0x3F))
+                       (bor 0x80 (band (brshift code 6) 0x3F)) (bor 0x80 (band code 0x3F)))))
+
+(defn console-records-text
+  "The text the input records in OCTETS carry, as [text pending]: only
+  key-down key events with a character count -- releases, bare modifier
+  keys, and mouse, focus, menu and buffer-size records carry nothing; a
+  character repeats its record's repeat count; a surrogate pair is one
+  character, and a high half whose low half has not been read yet comes
+  back as PENDING, to be passed in with the next batch."
+  [octets &opt pending]
+  (defn u16 [at] (bor (get octets at) (blshift (get octets (inc at)) 8)))
+  (def out @"")
+  (var pend pending)
+  (loop [base :range [0 (- (length octets) (dec console-record-bytes)) console-record-bytes]
+         :when (and (= 1 (u16 base))
+                    (or (pos? (u16 (+ base 4))) (pos? (u16 (+ base 6)))))]
+    (def reps (max 1 (u16 (+ base 8))))
+    (def unit (u16 (+ base 14)))
+    (defn emit [code] (repeat reps (buffer/push out (utf8 code))))
+    (cond (zero? unit) nil
+          (<= 0xD800 unit 0xDBFF) (set pend unit)
+          (and pend (<= 0xDC00 unit 0xDFFF))
+          (do (emit (+ 0x10000 (blshift (- pend 0xD800) 10) (- unit 0xDC00))) (set pend nil))
+          (do (set pend nil) (emit unit))))
+  [(string out) pend])
+
+# win32-input-mode (DEC 9001): virtual-terminal input encodes a key the
+# legacy way, which has no Shift+Enter: Windows Terminal and conhost send it
+# as the bare CR Enter is, and neither takes the kitty keyboard flags that
+# would tell the two apart.  With 9001 on (beside the kitty flags) every key
+# event arrives as ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _ -- the virtual key,
+# scan code, character, down flag, modifier state and repeat count of one
+# record -- and each report is put back into the bytes the legacy encoding
+# gives its key, but Shift+Enter, which becomes the kitty CSI 13;2u the
+# decoder already reads.  A paste and a mouse report still arrive as plain
+# text and pass through, as does everything a terminal that ignores 9001
+# sends.
+
+(defn win32-key-text
+  "The legacy virtual-terminal bytes of the key-down report VK UNIT STATE,
+  Shift+Enter as CSI 13;2u; nil for a key that sends nothing.  STATE is
+  dwControlKeyState: SHIFT_PRESSED 0x10, either Ctrl 0x0C, either Alt 0x03;
+  AltGr reports itself as Right Alt with Left Ctrl, and its character is the
+  one composed, so it takes no ESC prefix."
+  [vk unit state]
+  (def shift (pos? (band state 0x10)))
+  (def ctrl (pos? (band state 0x0C)))
+  (def alt (pos? (band state 0x03)))
+  (def alt-gr (and (pos? (band state 0x01)) (pos? (band state 0x08))))
+  (def mods (bor (if shift 1 0) (if alt 2 0) (if ctrl 4 0)))
+  (def final ({38 "A" 40 "B" 39 "C" 37 "D" 36 "H" 35 "F" 112 "P" 113 "Q" 114 "R" 115 "S"} vk))
+  (def tilde ({45 2 46 3 33 5 34 6 116 15 117 17 118 18 119 19 120 20 121 21 122 23 123 24} vk))
+  (defn alt-prefixed [code] (if (and alt (not alt-gr)) (string "\e" (utf8 code)) (utf8 code)))
+  (cond
+    (= vk 13) (cond (and shift (not ctrl)) (string "\e[13;" (inc mods) "u")
+                    ctrl (alt-prefixed 10)
+                    (alt-prefixed 13))
+    final (cond (pos? mods) (string "\e[1;" (inc mods) final)
+                (string/find final "PQRS") (string "\eO" final)
+                (string "\e[" final))
+    tilde (if (pos? mods) (string "\e[" tilde ";" (inc mods) "~") (string "\e[" tilde "~"))
+    (= vk 8) (alt-prefixed (if ctrl 8 127))
+    (and (= vk 9) shift) "\e[Z"
+    (or (zero? unit) (and ctrl (not alt-gr) (= unit 32))) nil
+    (alt-prefixed unit)))
+
+(defn win32-input-text
+  "TEXT with each win32-input-mode report in it put back into its key's
+  bytes, as [translated tail surrogate]: TAIL a report cut off at TEXT's end,
+  to lead the next batch; SURROGATE a high half whose low half has not been
+  read yet, to be passed back in.  A report needs a digit after ESC [, so an
+  Alt+[ a legacy terminal sends at the end of a batch is passed on rather
+  than held."
+  [text &opt surrogate]
+  (def n (length text))
+  (def out @"")
+  (var sur surrogate)
+  (var i 0)
+  (var tail "")
+  (defn digit? [c] (and c (<= 48 c 57)))
+  (defn report-end [at]
+    (when (and (= 27 (text at)) (< (inc at) n) (= 91 (text (inc at)))
+               (< (+ at 2) n) (digit? (text (+ at 2))))
+      (var e (+ at 2))
+      (while (and (< e n) (or (digit? (text e)) (= 59 (text e)))) (++ e))
+      (cond (= e n) :cut
+            (= 95 (text e)) e)))
+  (while (< i n)
+    (def end (report-end i))
+    (cond
+      (= end :cut) (do (set tail (string/slice text i)) (break))
+      (nil? end) (do (buffer/push-byte out (text i)) (++ i))
+      (do
+        (def fields (map |(if (empty? $) 0 (scan-number $)) (string/split ";" (string/slice text (+ i 2) end))))
+        (def [vk _ unit down state reps] [;fields ;(array/new-filled (max 0 (- 6 (length fields))) nil)])
+        (default vk 0) (default unit 0) (default down 0) (default state 0) (default reps 1)
+        (when (and (pos? down) (<= unit 0xFFFF))
+          (def key
+            (cond (<= 0xD800 unit 0xDBFF) (do (set sur unit) nil)
+                  (and sur (<= 0xDC00 unit 0xDFFF))
+                  (let [k (utf8 (+ 0x10000 (blshift (- sur 0xD800) 10) (- unit 0xDC00)))] (set sur nil) k)
+                  (<= 0xDC00 unit 0xDFFF) nil
+                  (zero? vk) (do (set sur nil) (when (pos? unit) (utf8 unit)))
+                  (do (set sur nil) (win32-key-text vk unit state))))
+          (when key (repeat (max 1 reps) (buffer/push out key))))
+        (set i (inc end)))))
+  [(string out) tail sur])
+
+(defn- console-fill
+  "Move the key input the console holds into BUF without waiting.  Answers
+  the bytes added, or :gone once the console is."
+  [tty buf]
+  (def records (sys/console-read))
+  (if (nil? records) :gone
+    (let [[text pending] (console-records-text records (tty :pending))]
+      (put tty :pending pending)
+      (if (and (empty? text) (empty? (tty :tail))) 0
+        (let [[keys tail sur] (win32-input-text (string (tty :tail) text) (tty :surrogate))]
+          (put tty :tail tail)
+          (put tty :surrogate sur)
+          (buffer/push buf keys)
+          (length keys))))))
 
 (defn open-tty
-  "A stream over the terminal, read for keys and written for frames."
+  "A stream over the terminal, read for keys and written for frames
+  (`tty-read`, `tty-write`); on Windows the console, as a table whose
+  :close lets go of CONIN$ and CONOUT$."
   []
-  (os/open terminal-device :rw))
+  (if util/windows?
+    @{:console true :pending nil :tail "" :surrogate nil
+      :close (fn [_] (sys/console-close))}
+    (os/open terminal-device :rw)))
+
+(defn tty-write
+  "Write OUT to TTY whole."
+  [tty out]
+  (if (and (table? tty) (tty :console))
+    (sys/console-write out)
+    (ev/write tty out)))
+
+(defn tty-read
+  "Read keys from TTY into BUF as ev/read does: BUF once something came, nil
+  at the end, an error past TIMEOUT seconds.  The console is polled every
+  5 ms, as upstream's reader sleeps between looks."
+  [tty n buf &opt timeout]
+  (if (and (table? tty) (tty :console))
+    (do
+      (def deadline (when timeout (+ (os/clock :monotonic) timeout)))
+      (var result :none)
+      (while (= result :none)
+        (def got (console-fill tty buf))
+        (cond (= got :gone) (set result nil)
+              (pos? got) (set result buf)
+              (and deadline (>= (os/clock :monotonic) deadline)) (error "timeout")
+              (ev/sleep 0.005)))
+      result)
+    (ev/read tty n buf timeout)))
 
 # --- the DEC modes ---------------------------------------------------------
 
@@ -107,8 +345,13 @@
 (defn reset-window-title "An empty OSC 2: the window back to whatever names it." [out]
   (buffer/push out "\e]2;\e\\"))
 
-(defn push-kitty-keyboard "The kitty keyboard's disambiguation, flag 1." [out] (buffer/push out "\e[>1u"))
-(defn pop-kitty-keyboard [out] (buffer/push out "\e[<u"))
+(defn push-kitty-keyboard
+  "The kitty keyboard's disambiguation, flag 1.  On Windows win32-input-mode
+  too, which is how Windows Terminal and conhost tell Shift+Enter from
+  Enter (`win32-input-text`)."
+  [out]
+  (buffer/push out "\e[>1u" (if util/windows? "\e[?9001h" "")))
+(defn pop-kitty-keyboard [out] (buffer/push out "\e[<u" (if util/windows? "\e[?9001l" "")))
 
 (defn request-truecolor
   "Ask the terminal whether its SGR honors 24-bit colour: a sentinel RGB
@@ -176,8 +419,11 @@
 
 (def clipboard-helpers
   "Each helper an argv fed the text on stdin: macOS's pasteboard, else
-  Wayland's and X11's."
-  (if (= :macos (os/which)) [["pbcopy"]]
+  Wayland's and X11's; none on Windows, where OSC 52 alone writes the
+  clipboard (upstream's *clipboard-use-command* is off there)."
+  (case (os/which)
+    :macos [["pbcopy"]]
+    :windows []
     [["wl-copy"] ["xclip" "-selection" "clipboard"] ["xsel" "--clipboard" "--input"]]))
 
 (defn copy-text-command

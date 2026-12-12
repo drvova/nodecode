@@ -78,9 +78,18 @@
     (string "file://" (percent-encode (if (string/has-prefix? "/" slashed) slashed (string "/" slashed)))
             (if (and place (pos? (length place))) (string "#" (percent-encode place)) ""))))
 
-(defn file-uri-path "The path a file: URI names, or nil." [uri]
+(defn file-uri-path
+  "The path a file: URI names, or nil.  On Windows it is native: `/C:/x' is
+  C:\\x (display.lisp file-uri-path)."
+  [uri]
   (when (and (bytes? uri) (string/has-prefix? "file://" uri))
-    (percent-decode (string/slice uri 7 (or (string/find "#" uri) (length uri))))))
+    (def path (percent-decode (string/slice uri 7 (or (string/find "#" uri) (length uri)))))
+    (if (= :windows (os/which))
+      (string/replace-all "/" "\\"
+                          (if (and (> (length path) 2) (= (chr "/") (path 0)) (= (chr ":") (path 2)))
+                            (string/slice path 1)
+                            path))
+      path)))
 
 (defn cited-place
   "[path place] of TEXT: `x#L12' or a trailing `:12', `:12:5', `:10-20'."

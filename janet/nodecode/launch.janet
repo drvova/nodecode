@@ -37,6 +37,7 @@
 #   ~/.cache/nodecode/warm/<folder>/folder                          the cell directory it answers
 
 (import ./util)
+(import ./sys)
 (import ./json)
 (import ./paths)
 (import ./store)
@@ -95,8 +96,9 @@
 (defn- receipt-path [key &opt pid] (util/path-join (warm-key-directory key) (string "booting." (or pid (os/getpid)))))
 
 (defn- pid-live? [pid]
-  (if (= :linux (os/which))
-    (util/exists? (string "/proc/" pid))
+  (cond
+    (= :linux (os/which)) (util/exists? (string "/proc/" pid))
+    util/windows? (util/pid-live? pid)
     (zero? (os/execute ["kill" "-0" (string pid)] :p {:err (file/open "/dev/null" :w)}))))
 
 (defn- dead-receipts [key]
@@ -180,7 +182,7 @@
   [number-or-nil detail]. ENV is laid over this process's environment. A
   child still running at DEADLINE seconds is killed, its whole tree."
   [command form deadline &named env]
-  (def proc (os/spawn command :pe (merge (os/environ) (or env {}) {:in :pipe :out :pipe :err :pipe})))
+  (def proc (util/enroll (os/spawn command :pe (merge (os/environ) (or env {}) {:in :pipe :out :pipe :err :pipe}))))
   (ev/write (proc :in) (string form "\n"))
   (ev/close (proc :in))
   (def out @"")
@@ -191,6 +193,7 @@
         [:exited (os/proc-wait proc)])
       ([_] (util/kill-tree proc) [:timeout nil])))
   (try (os/proc-close proc) ([_] nil))
+  (util/release proc)
   # The last marked line that reads as a number; a killed child's is not taken.
   (def score
     (unless (= status :timeout)
@@ -223,10 +226,14 @@
 
 (defn- spawn-detached
   "Start COMMAND apart from this process -- its own, outliving it, reaped by
-  the system -- with its output appended to LOG."
+  the system -- with its output appended to LOG.  On Windows one
+  CreateProcess with DETACHED_PROCESS (upstream's spawn-detached): no
+  console, stdin NUL, both outputs the log."
   [command log]
   (util/mkdirp (util/dirname log))
-  (os/execute ["/bin/sh" "-c" "\"$@\" </dev/null >>\"$0\" 2>&1 &" log ;command] :p))
+  (if util/windows?
+    (sys/spawn-detached (map string command) log)
+    (os/execute ["/bin/sh" "-c" "\"$@\" </dev/null >>\"$0\" 2>&1 &" log ;command] :p)))
 
 # --------------------------------------------------------------- a launch
 
@@ -360,7 +367,7 @@
 (defn- run-bounded
   "Run COMMAND to its end or DEADLINE seconds: [status err-text]."
   [command deadline]
-  (def proc (os/spawn command :p {:in :pipe :out :pipe :err :pipe}))
+  (def proc (util/enroll (os/spawn command :p {:in :pipe :out :pipe :err :pipe})))
   (ev/close (proc :in))
   (def err @"")
   (def status
@@ -370,6 +377,7 @@
         (os/proc-wait proc))
       ([_] (util/kill-tree proc) :timeout)))
   (try (os/proc-close proc) ([_] nil))
+  (util/release proc)
   [status (string err)])
 
 (defn build-warm-image
@@ -404,7 +412,7 @@
       (if (not= 1 score)
         (fail (string "verify: " detail))
         (do
-          (os/rename tmp (warm-image-path key))
+          (util/rename-over tmp (warm-image-path key))
           (util/write-atomic (owner-path) (string (paths/cells-dir) "\n"))
           (prune-warm-cache)
           (print "warm: published " key)

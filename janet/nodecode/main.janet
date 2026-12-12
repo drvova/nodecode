@@ -567,7 +567,7 @@ Options:
   # A switch from the command line replaces this process with the launch
   # that runs the profile, as upstream's launch performs it.
   (set profiles/switch-performer
-       (fn [name _] (os/posix-exec (profiles/switch-plan name (client/self)) :p)
+       (fn [name _] (util/run-in-place (profiles/switch-plan name (client/self)))
          (string "switched to " name)))
   (try (do (print (profiles/profile-command words)) 0)
     ([e] (if (profiles/needs-yes? e) (refuse 1 (e :needs-yes))
@@ -702,6 +702,7 @@ Options:
          (if (and file (string/has-suffix? "main.janet" (string file)) exe (not (string/find "nodecode" (util/basename exe))))
            [exe (util/resolve-path file)]
            [(or (when (= :linux (os/which)) (try (os/readlink "/proc/self/exe") ([_] nil)))
+                (when util/windows? (try (sys/self-path) ([_] nil)))
                 (when-let [a (first argv)] (if (string/find "/" a) (util/resolve-path a) (util/which a)))
                 "nodecode")])))
   (def o (parse-args args))

@@ -22,10 +22,9 @@
 #   - a capture never fails a turn: every failure degrades to a durable
 #     session.workspace_captured fact with no tree and an unavailable-reason
 #
-# Upstream also keeps a per-workspace change journal on Windows
-# (`workspace-journal.lisp`) so an unmoved workspace skips the walk; off
-# Windows it answers nothing and every capture walks, which is what this
-# port does everywhere (see PORTING.md).
+# On Windows a per-workspace change journal (workspace-journal.janet, as
+# upstream's `workspace-journal.lisp`) lets an unmoved workspace skip the
+# walk; off Windows it answers nothing and every capture walks.
 
 (import ./util)
 (import ./json)
@@ -33,6 +32,7 @@
 (import ./config)
 (import ./organism)
 (import ./store)
+(import ./workspace-journal :as journal)
 
 (def anchor-ref "refs/nodecode/checkpoints")
 (def empty-tree
@@ -315,22 +315,46 @@
   (when-let [text (util/slurp-or (store :index-path))]
     (when (<= (length text) (* 32 1024 1024)) (util/sha256-hex text))))
 
+(def- quiet-trees @{})     # index path -> [epoch digest tree]: the tree the walk read at that journal epoch
+
+(defn journal-ignored-paths
+  "What STORE's workspace journal leaves out beside .git: the home's snapshot
+  storage when it sits inside the workspace, as a relative Windows path."
+  [store]
+  (when-let [storage (storage-path store)]
+    (unless (= storage ".")
+      [(string/replace-all "/" "\\" (string/trimr storage "/"))])))
+
 (defn capture-tree
   "Stage the whole workspace and return its tree sha. An unchanged workspace
-  yields the previous sha."
+  yields the previous sha. Where the workspace keeps a journal
+  (workspace-journal.janet, Windows) a capture that finds it unmoved since
+  this index's last walk -- the same epoch, the index as that walk left it --
+  answers that walk's tree and starts no git. The epoch is read before the
+  walk, so a write landing while git reads the tree moves it for the next
+  capture."
   [store]
   (def key (store :index-path))
   (def lock (or (capture-locks key) (let [l (ev/lock)] (put capture-locks key l) l)))
   (ev/acquire-lock lock)
   (defer (ev/release-lock lock)
-    (stage store)
-    (def digest (index-digest store))
-    (def entry (index-trees key))
-    (if (and digest entry (= digest (entry 0)))
-      (entry 1)
-      (let [tree (git-line store ["write-tree"])]
-        (unless (tree-sha? tree) (fail :invalid-tree (string "not a tree sha: " tree)))
-        (when-let [settled (index-digest store)] (put index-trees key [settled tree]))
+    (def epoch (journal/epoch (store :workspace) :ignored (fn [] (journal-ignored-paths store))))
+    (def quiet (quiet-trees key))
+    (if (and epoch quiet (= epoch (quiet 0)) (= (quiet 1) (index-digest store)))
+      (quiet 2)
+      (do
+        (stage store)
+        (def digest (index-digest store))
+        (def entry (index-trees key))
+        (def tree
+          (if (and digest entry (= digest (entry 0)))
+            (entry 1)
+            (let [tree (git-line store ["write-tree"])]
+              (unless (tree-sha? tree) (fail :invalid-tree (string "not a tree sha: " tree)))
+              (when-let [settled (index-digest store)] (put index-trees key [settled tree]))
+              tree)))
+        (when-let [settled (and epoch (index-digest store))]
+          (put quiet-trees key [epoch settled tree]))
         tree))))
 
 (def- anchor-tips @{})     # git-dir -> [commit tree] last known anchor tip

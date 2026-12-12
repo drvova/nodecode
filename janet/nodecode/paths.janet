@@ -68,8 +68,14 @@
 (defn token-path [] (home "gateway.token"))
 (defn log-path [] (home "nodecode.log"))
 
-(defn cache-dir []
-  (util/path-join (or (os/getenv "XDG_CACHE_HOME") (util/path-join (account-home) ".cache")) "nodecode"))
+(defn cache-dir
+  "$XDG_CACHE_HOME/nodecode, else %LOCALAPPDATA%/nodecode on Windows, else
+  ~/.cache/nodecode (lib/paths.lisp cache-path)."
+  []
+  (util/path-join (or (os/getenv "XDG_CACHE_HOME")
+                      (when util/windows? (let [l (os/getenv "LOCALAPPDATA")] (unless (util/blank? l) l)))
+                      (util/path-join (account-home) ".cache"))
+                  "nodecode"))
 
 (defn identity-name
   "The layer's folder name: git user.name, else $USER, else `you`, lowercased

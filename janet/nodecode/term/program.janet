@@ -12,7 +12,9 @@
 #
 # Janet has no SIGWINCH binding, so a size fiber measures the terminal
 # every `size-poll-seconds` instead, as upstream's Windows path measures its
-# console.  SIGTSTP asks the loop to suspend and SIGHUP hangs up, both by a
+# console (every tenth of a second there, as upstream's).  On Windows the
+# tty is the console (terminal.janet): read and written through
+# `terminal/tty-read` and `terminal/tty-write`, and there is no suspend.  SIGTSTP asks the loop to suspend and SIGHUP hangs up, both by a
 # message: a handler never touches the terminal.
 #
 # The model protocol is three functions a program is made with: INIT
@@ -30,7 +32,10 @@
   "Maximum physical terminal paint rate: 120 frames a second."
   (/ 1 120))
 
-(def size-poll-seconds "How often the terminal's size is measured." 0.25)
+(def size-poll-seconds
+  "How often the terminal's size is measured: a tenth of a second on
+  Windows, as upstream's input loop measures its console."
+  (if (= :windows (os/which)) 0.1 0.25))
 
 (def hang-up-grace-seconds
   "How long a program whose terminal hung up folds what it had queued
@@ -98,7 +103,7 @@
   "Write what OUT holds to the terminal."
   [program out]
   (when (and (pos? (length out)) (program :tty))
-    (try (ev/write (program :tty) out)
+    (try (terminal/tty-write (program :tty) out)
       ([_] (hang-up program)))
     (buffer/clear out)))
 
@@ -181,7 +186,7 @@
       (do (undo-view-modes program)
         (def out @"") (terminal/exit-modes out) (flush-out program out)
         (terminal/exit-raw-mode)
-        (os/execute ["kill" "-STOP" (string (os/getpid))] :p)
+        (unless (= :windows (os/which)) (os/execute ["kill" "-STOP" (string (os/getpid))] :p))
         (terminal/enter-raw-mode)
         (terminal/enter-modes out) (flush-out program out)
         (render/forget (program :renderer))
@@ -246,12 +251,12 @@
   (def src (input/source ""))
   (put src :more (fn [gap]
                    (def before (length (src :buf)))
-                   (def r (try (ev/read tty 4096 (src :buf) gap) ([_] :timeout)))
+                   (def r (try (terminal/tty-read tty 4096 (src :buf) gap) ([_] :timeout)))
                    (when (nil? r) (put src :ended true))
                    (> (length (src :buf)) before)))
   (while (and (program :running) (not (src :ended)))
     (input/compact! src)
-    (def r (try (ev/read tty 4096 (src :buf)) ([_] nil)))
+    (def r (try (terminal/tty-read tty 4096 (src :buf)) ([_] nil)))
     (if (nil? r)
       (put src :ended true)
       (forever
@@ -286,7 +291,7 @@
            (try (undo-view-modes program) ([_] nil))
            (def out @"")
            (terminal/exit-modes out)
-           (try (ev/write tty out) ([_] nil))
+           (try (terminal/tty-write tty out) ([_] nil))
            (try (terminal/exit-raw-mode) ([_] nil))
            (mailbox/post! (program :commands) :stop)
            (each f fibers (try (ev/cancel f "stopped") ([_] nil)))

@@ -26,6 +26,7 @@
 # a refusal's text.
 
 (import ./util)
+(import ./term/terminal)
 
 (def poll-seconds
   "How long a setup waits between asks while the platform has nothing to
@@ -473,18 +474,11 @@
       nil)))
 
 (defn tty-echo
-  "Turn the terminal's echo ON or off (stty on /dev/tty): while a token is
-  pasted at the :token step the line shell types nothing back. Answers
-  whether stty took it."
+  "Turn the terminal's echo ON or off (stty on /dev/tty; the console's echo
+  bit on Windows): while a token is pasted at the :token step the line shell
+  types nothing back. Answers whether the terminal took it."
   [on]
-  (try
-    (with [tty (file/open "/dev/tty" :r+)]
-      (def proc (os/spawn ["stty" (if on "echo" "-echo")] :p {:in tty :out :pipe :err :pipe}))
-      (ev/gather (ev/read (proc :out) :all) (ev/read (proc :err) :all))
-      (def code (os/proc-wait proc))
-      (os/proc-close proc)
-      (zero? code))
-    ([_] false)))
+  (terminal/set-echo on))
 
 (defn masked
   "TEXT as the line shell shows a pasted secret: a dot a character."

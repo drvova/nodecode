@@ -165,6 +165,53 @@ if (d.isNil()) { var t = p.dataForType('public.tiff');
   if (!t.isNil()) d = $.NSBitmapImageRep.imageRepWithData(t).representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({})); }
 d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 
+(def windows-clipboard-image
+  "The Windows clipboard's image as one `MEDIA-TYPE BASE64' line, through
+  Windows PowerShell: the PNG a browser or the snipping tool puts there, else
+  the first image file copied in Explorer, else the bitmap a screenshot key
+  leaves, re-encoded as PNG.  Nothing is printed, and the exit is 1, when the
+  clipboard holds no image.  No cmdlet runs, so no module loads: a cold run
+  is the .NET start alone, about a fifth of a second."
+  ``$ProgressPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
+[void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms')
+[void][Reflection.Assembly]::LoadWithPartialName('System.Drawing')
+$types = @{ '.png' = 'image/png'; '.jpg' = 'image/jpeg'; '.jpeg' = 'image/jpeg'; '.gif' = 'image/gif'; '.webp' = 'image/webp' }
+$d = [Windows.Forms.Clipboard]::GetDataObject()
+if ($d -eq $null) { exit 1 }
+$png = $d.GetData('PNG')
+if ($png -is [IO.MemoryStream]) { 'image/png ' + [Convert]::ToBase64String($png.ToArray()); exit 0 }
+if ($d.GetDataPresent([Windows.Forms.DataFormats]::FileDrop)) {
+  foreach ($f in $d.GetData([Windows.Forms.DataFormats]::FileDrop)) {
+    $t = $types[[IO.Path]::GetExtension($f).ToLowerInvariant()]
+    if ($t) { $t + ' ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); exit 0 }
+  }
+}
+$i = [Windows.Forms.Clipboard]::GetImage()
+if ($i -ne $null) { $m = [IO.MemoryStream]::new(); $i.Save($m, [Drawing.Imaging.ImageFormat]::Png); 'image/png ' + [Convert]::ToBase64String($m.ToArray()); exit 0 }
+exit 1``)
+
+(defn windows-clipboard-image-argv
+  "The argv that runs `windows-clipboard-image': Windows PowerShell, which
+  every Windows box carries, single-threaded as the clipboard requires, the
+  script passed as -EncodedCommand (UTF-16LE base64) so no quote of it meets
+  the command line.  The script is ASCII, so each byte is one UTF-16 unit."
+  []
+  (def utf16le (buffer/new (* 2 (length windows-clipboard-image))))
+  (each b windows-clipboard-image (buffer/push-byte utf16le b 0))
+  ["powershell.exe" "-NoProfile" "-NonInteractive" "-STA" "-EncodedCommand"
+   (util/base64-encode utf16le)])
+
+(defn clipboard-image-line
+  "LINE as `windows-clipboard-image' prints it => [MEDIA-TYPE BASE64], or nil
+  when it names no image type or carries no payload."
+  [line]
+  (when-let [space (and line (string/find " " line))]
+    (def media-type (string/slice line 0 space))
+    (def base64 (string/slice line (inc space)))
+    (when (and (index-of media-type image-media-types) (pos? (length base64)))
+      [media-type base64])))
+
 (defn- command-output
   "The output of the first of ARGVS that exits 0 with some, trimmed; nil."
   [argvs]
@@ -179,9 +226,12 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 
 (defn read-clipboard-image-base64
   "[MEDIA-TYPE BASE64] for the system clipboard's picture, or nil: a Mac
-  answers PNG from its pasteboard; elsewhere wl-paste, then xclip, are
+  answers PNG from its pasteboard; Windows answers the type and the payload
+  together, in one PowerShell run; elsewhere wl-paste, then xclip, are
   asked for each type in turn, captured through base64."
   []
+  (when (= :windows (os/which))
+    (break (clipboard-image-line (command-output [(windows-clipboard-image-argv)]))))
   (var found nil)
   (each media-type image-media-types
     (unless found

@@ -62,7 +62,7 @@
   (util/mkdirp (util/dirname path))
   (def tmp (string path ".part-" (util/token 4)))
   (spit tmp body)
-  (os/rename tmp path)
+  (util/rename-over tmp path)
   (set memo nil)
   path)
 
