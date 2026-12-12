@@ -7,6 +7,57 @@ and needs no SBCL, Common Lisp, ASDF or Quicklisp. The Common Lisp source in
 `../src` is the behavioral reference. `PORTING.md` maps one onto the other
 and lists every difference.
 
+## Install
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/drvova/nodecode/releases/latest/download/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://github.com/drvova/nodecode/releases/latest/download/install.ps1 | iex
+```
+
+The installers (`tools/install.sh`, `tools/install.ps1`) read the latest
+[release](https://github.com/drvova/nodecode/releases/latest), check the
+archive against its published sha256, and lay it out the way the build's own
+update expects: `~/.local/share/nodecode/<label>/` with a `current` link and
+`~/.local/bin/nodecode` on Linux and macOS, `%LOCALAPPDATA%\Programs\nodecode\<label>\`
+with a `current` junction on the user PATH on Windows. An installed build
+updates itself from the same releases (`nodecode update`, or `update.mode` in
+the config); it polls every half hour, as GitHub serves no release feed.
+Git is needed at run time (on Windows: `winget install --id Git.Git -e`).
+
+| Variable | Does |
+|---|---|
+| `NODECODE_VERSION` | install this label (a commit's first nine hex digits) instead of the latest |
+| `NODECODE_REPO` | install from another fork's releases (`owner/name`) |
+| `NODECODE_BASE_URL` | install from another host (`https://` or `file://`) |
+| `NODECODE_INSTALL_DIR` | lay releases out here |
+| `NODECODE_NO_MODIFY_PATH=1` | Windows: leave the user PATH alone |
+
+To uninstall: delete `~/.local/share/nodecode/` and `~/.local/bin/nodecode`
+(Windows: `%LOCALAPPDATA%\Programs\nodecode\` and its user PATH entry);
+delete `~/.nodecode/` only to remove your sessions and keys too.
+
+### Releases
+
+`.github/workflows/janet-release.yml` builds and lists a release when a tag
+`janet-vX.Y.Z` matching `version` in `nodecode/organism.janet` is pushed:
+
+```sh
+git tag janet-v0.9.0 && git push origin janet-v0.9.0
+```
+
+It builds Linux x86_64 and arm64, macOS arm64 and x86_64 and Windows x86_64
+(cross-built with mingw-w64, smoked under wine) on GitHub's runners, and
+lists each archive with its sha256 sidecar and channel pointer, and both
+installers. Linux x86_64 and Windows must build; the others are listed when
+they do. Running the workflow by hand is a rehearsal that lists nothing.
+
 ## Build
 
 Requirements: Janet 1.43.1 (tested; `tools/build-runtime.sh` builds it) with `jpm`, a C compiler, and OpenSSL 3 headers

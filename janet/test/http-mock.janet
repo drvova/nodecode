@@ -26,7 +26,8 @@
 
 (defn start
   "Serve HANDLER, a function of a request ({:method :path :headers :body
-  :json}) answering [STATUS BODY], BODY a string or a value sent as JSON.
+  :json}) answering [STATUS BODY] or [STATUS BODY HEADERS], BODY a string
+  or a value sent as JSON, HEADERS a table of extra response headers.
   => @{:url :requests :close}."
   [handler]
   (def requests @[])
@@ -38,8 +39,9 @@
                               (defer (net/close stream)
                                 (when-let [req (read-request stream)]
                                   (array/push requests req)
-                                  (def [status body] (handler req))
+                                  (def [status body extra] (handler req))
                                   (def text (if (bytes? body) body (json/encode body)))
+                                  (def more (string/join (seq [[k v] :pairs (or extra {})] (string k ": " v "\r\n")) ""))
                                   (net/write stream (string "HTTP/1.1 " status " X\r\ncontent-length: " (length text)
-                                                            "\r\nconnection: close\r\n\r\n" text))))))))
+                                                            "\r\n" more "connection: close\r\n\r\n" text))))))))
   @{:url (string "http://127.0.0.1:" port) :requests requests :close (fn [] (net/close server))})

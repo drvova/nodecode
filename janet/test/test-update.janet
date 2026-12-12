@@ -169,6 +169,35 @@
   (spit (util/path-join home "pointer") "abc1234\n")
   (check (= "abc1234\n" ((update/release-fetch (string "file://" (util/path-join home "pointer"))) 0))))
 
+(deftest "a release fetch follows a redirect, as GitHub's downloads answer"
+  (var hop-url nil)
+  (def hops
+    (http-mock/start
+      (fn [req]
+        (case (req :path)
+          "/latest/download/stable-x" [302 "" {"location" "/storage/one"}]
+          "/storage/one" [307 "" {"location" (string hop-url "/storage/two")}]
+          "/storage/two" [200 "abc1234\n"]
+          "/loop" [302 "" {"location" "/loop"}]
+          "/away" [302 "" {"location" "http://example.com/x"}]
+          [404 "no such file"]))))
+  (set hop-url (hops :url))
+  (defer ((hops :close))
+    (check (deep= ["abc1234\n" nil] (update/release-fetch (string (hops :url) "/latest/download/stable-x")))
+           "a path, then a whole URL, each followed")
+    (def [_ why] (update/release-fetch (string (hops :url) "/loop")))
+    (check (string/find "too often" why) "a redirect loop ends")
+    (def [_ why2] (update/release-fetch (string (hops :url) "/away")))
+    (check (string/find "redirected to a host no release is fetched from" why2) "never to plain http off this machine")))
+
+(deftest "a home installed from GitHub's releases polls: no feed"
+  (os/setenv "NODECODE_BASE_URL" "https://github.com/someone/nodecode/releases/latest/download")
+  (defer (os/setenv "NODECODE_BASE_URL" (server :url))
+    (def s (update/update-settings))
+    (check (= "off" (s :feed)) "GitHub serves no release feed")
+    (check (= 30 (s :minutes)) "so the poller looks every half hour")
+    (check (= "https://github.com/someone/nodecode/releases/latest/download" (s :url)))))
+
 (deftest "nodecode update from the installed executable"
   (publish "cccc333" built)
   (point "stable" "cccc333")
@@ -179,6 +208,31 @@
   (check (= 0 (r :code)) (r :err))
   (check (string/has-prefix? "updated to 0.9.0-janet (cccc333)" (r :out)) (r :out))
   (check (= "cccc333" (update/current-label))))
+
+(deftest "install.sh lays a release out the way the update reads it"
+  (unless (= :windows (os/which))
+    (publish "dddd444" built)
+    (point "stable" "dddd444")
+    (def account (util/path-join home "installer-account"))
+    (def env (merge (os/environ) {"HOME" account "NODECODE_BASE_URL" (string "file://" host-dir)}))
+    (def script (util/path-join (os/cwd) "tools" "install.sh"))
+    (def r (util/run ["sh" script] :env env))
+    (check (= 0 (r :code)) (r :err))
+    (def at (util/path-join account ".local" "share" "nodecode"))
+    (check (= "dddd444" (os/readlink (util/path-join at "current"))) "current names the label")
+    (check (string/has-prefix? "nodecode 0.9.0-janet" (util/slurp-or (util/path-join at "dddd444" "version"))))
+    (check (= (string "file://" host-dir "\n") (util/slurp-or (util/path-join at "base-url"))) "the host it came from")
+    (def launcher (util/path-join account ".local" "bin" "nodecode"))
+    (check (= (util/path-join at "current" "nodecode") (os/readlink launcher)) "the launcher link")
+    (def again (util/run ["sh" script] :env env))
+    (check (string/find "already laid out" (again :out)) "a second run downloads nothing")
+    (spit (util/path-join host-dir (string "nodecode-eeee777-" platform ".tar.gz.sha256")) "00  x\n")
+    (spit (util/path-join host-dir (string "nodecode-eeee777-" platform ".tar.gz")) "not it")
+    (point "stable" "eeee777")
+    (def bad (util/run ["sh" script] :env env))
+    (check (not= 0 (bad :code)) "a mismatched archive is refused")
+    (check (string/find "sha256 mismatch" (bad :err)) (bad :err))
+    (check (= "dddd444" (os/readlink (util/path-join at "current"))) "and current stays")))
 
 ((server :close))
 (finish)

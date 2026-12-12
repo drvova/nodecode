@@ -199,13 +199,18 @@
   "{:mode :channel :minutes :url :feed} from the config's `update' section:
   auto (off for a build outside the installer's layout), stable, 360 where
   a feed can say the moment a release lands -- else 30 -- the release host,
-  and the feed's host unless it says otherwise."
+  and the feed's host unless it says otherwise (none for GitHub releases)."
   []
   (def s (or (try (config/get-in ["update"]) ([_] nil)) {}))
   (def s (if (dictionary? s) s {}))
   (def url (string/trimr (or (when (string? (s "url")) (s "url")) (default-release-url)) "/"))
   (def feed0 (string/trimr (or (when (string? (s "feed")) (s "feed")) "") "/"))
-  (def feed (cond (not (empty? feed0)) feed0 (string/has-prefix? "https://" url) url "off"))
+  # GitHub's release downloads serve no feed: a home installed from them
+  # polls on its own clock.
+  (def feed (cond (not (empty? feed0)) feed0
+                  (string/has-prefix? "https://github.com/" url) "off"
+                  (string/has-prefix? "https://" url) url
+                  "off"))
   (def mode (if (index-of (s "mode") ["auto" "ask" "off"]) (s "mode") (if (installed-build?) "auto" "off")))
   {:mode mode
    :channel (or (when (string? (s "channel")) (s "channel")) "stable")
@@ -234,18 +239,44 @@
            (let [u (try (http/parse-url url) ([_] nil))]
              (and u (truthy? (index-of (u :host) ["127.0.0.1" "localhost" "::1"])))))))
 
+(def max-redirects
+  "How many redirects a release fetch follows: GitHub's release downloads
+  answer 302 to the storage host that serves the bytes."
+  5)
+
+(defn- redirect-target
+  "Where a redirect's LOCATION sends a fetch of URL: absolute as given, a
+  path against URL's scheme and host; nil for none."
+  [url location]
+  (cond (not (string? location)) nil
+        (or (string/has-prefix? "https://" location) (string/has-prefix? "http://" location)) location
+        (string/has-prefix? "/" location)
+        (let [i (string/find "/" url (+ 3 (or (string/find "://" url) 0)))]
+          (string (if i (string/slice url 0 i) url) location))))
+
 (defn release-fetch
   "GET URL => [BODY nil], or [nil REASON]. A file:// URL reads the file; a
-  host release-host? refuses is not asked."
+  host release-host? refuses is not asked, nor is one a redirect names --
+  a redirect is followed only to a host release-host? would ask itself."
   [url &opt timeout]
   (cond
     (string/has-prefix? "file://" url)
     (if-let [b (try (slurp (string/slice url 7)) ([_] nil))] [(string b) nil] [nil "no such file"])
     (release-host? url)
-    (let [[ok r] (try [true (http/request {:url url :timeout (or timeout 20)})] ([e] [false (string e)]))]
-      (cond (not ok) [nil r]
-            (= 200 (r :status)) [(r :body) nil]
-            [nil (string "HTTP " (r :status))]))
+    (do
+      (var at url)
+      (var answer nil)
+      (for hop 0 (inc max-redirects)
+        (def [ok r] (try [true (http/request {:url at :timeout (or timeout 20)})] ([e] [false (string e)])))
+        (def next-url (and ok (index-of (r :status) [301 302 303 307 308])
+                           (redirect-target at (get-in r [:headers "location"]))))
+        (cond
+          (not ok) (do (set answer [nil r]) (break))
+          (= 200 (r :status)) (do (set answer [(r :body) nil]) (break))
+          (and next-url (release-host? next-url) (< hop max-redirects)) (set at next-url)
+          next-url (do (set answer [nil (string "HTTP " (r :status) ": redirected to a host no release is fetched from, or too often")]) (break))
+          (do (set answer [nil (string "HTTP " (r :status))]) (break))))
+      answer)
     [nil "a release host is https:// or a folder (file://)"]))
 
 (var fetch
