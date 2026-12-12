@@ -97,7 +97,8 @@
 (defn fork-session?
   "Whether SID is a fork a fork call made."
   [sid]
-  (def s (when (string? sid) (turn/session sid)))
+  # An eval with no open store (a route's, a test's) runs for no fork.
+  (def s (when (string? sid) (try (turn/session sid) ([_] nil))))
   (truthy? (or (and (string? sid) (string/has-prefix? "fork-t-" sid))
                (and s (= "fork" (s "kind"))))))
 

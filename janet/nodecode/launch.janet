@@ -49,6 +49,7 @@
 (import ./boot)
 (import ./client)
 (import ./freeze)
+# The fork verb: loaded here, beside the trial runner its checks use.
 (import ./fork)
 
 (def state @{:keeper nil :stamp nil :key nil})

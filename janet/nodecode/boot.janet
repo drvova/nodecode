@@ -21,7 +21,6 @@
 (import ./context)
 (import ./config)
 (import ./verbs)
-(import ./fork)
 (import ./made-cells)
 
 (def hooks
