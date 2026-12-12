@@ -1062,7 +1062,7 @@
   (check (deep= @["100"] (configured "allowed_channels")))
   (check (deep= @["42"] (configured "owner")))
   (check (= token (string/trim (slurp (configured "bot_token_file")))) "the token is in its file")
-  (check (= 8r600 (band 8r777 ((os/stat (configured "bot_token_file")) :int-permissions))) "mode 0600")
+  (check-mode (configured "bot_token_file") 8r600 "mode 0600")
   (check (wait-until |(string/find "discord: running, connected" (lane-line)) 5)))
 
 ((discord :close))

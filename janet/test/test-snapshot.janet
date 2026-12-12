@@ -40,9 +40,8 @@
   (check (string/find "snapshot first taken" said) said)
   (check (util/file? (images/image-path "first")) "the image is written under the home")
   (check (util/file? (images/manifest-path "first")) "with its manifest")
-  (unless util/windows?
-    (check (= "rwx------" (os/stat (images/image-directory "first") :permissions)) "its directory is private")
-    (check (= "rw-------" (os/stat (images/manifest-path "first") :permissions)) "its manifest too"))
+  (check-mode (images/image-directory "first") 8r700 "its directory is private")
+  (check-mode (images/manifest-path "first") 8r600 "its manifest too")
   # The organism goes on, and moves away from what was frozen.
   (check (= "3" (ev "(tick)")) "the closure runs on after the save")
   (ev "(bump)\n(put table-value :a :changed)")
@@ -295,6 +294,12 @@
   (check (and (nil? s3) (string/find "killed at deadline" d3)) d3))
 
 # ------------------------------------------------------ the warm launch cache
+
+# Upstream keeps no warm launch images on Windows (launch.lisp: no exec
+# there), and neither does the port (launch/warm-cache-directory).
+(when (not-on-windows "the warm launch cache" "upstream keeps no warm launch images on Windows, and neither does the port")
+  ((m :close))
+  (finish))
 
 (def home3 (util/path-join (os/getenv "NODECODE_TEST_ROOT" "/tmp/nodecode-tests") (string "snapshot-warm-" (os/getpid))))
 (util/rm-rf home3)

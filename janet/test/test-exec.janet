@@ -4,6 +4,15 @@
 
 (def home (scratch-home "exec"))
 
+# An argv that prints the folder it runs in: pwd, on Windows (where pwd is
+# a shell's built-in, not a program) janet printing os/cwd, which names the
+# folder natively (a drive, backslashes): there its last part is looked for.
+(def pwd-argv
+  (if util/windows?
+    (string/format "[%j \"-e\" \"(print (os/cwd))\"]" (dyn :executable))
+    "[\"pwd\"]"))
+(def home-said (if util/windows? (util/basename home) home))
+
 (defn ev [form &opt ms strings]
   (exec/run @{"form" form "yield_time_ms" (or ms 5000) "strings" strings} :session-id "s-X" :cwd home))
 
@@ -23,8 +32,8 @@
 (deftest "sh merges output and reports the exit"
   (def [t] (ev "(sh \"echo out; echo err >&2; exit 3\")"))
   (check (string/find "[text: 3 lines, 16 characters]\nout\nerr\n[exit 3]" t) "multi-line text prints raw, as a file reads")
-  (def [t2] (ev "(sh [\"pwd\"])"))
-  (check (string/find home t2) "runs in the session's folder"))
+  (def [t2] (ev (string "(sh " pwd-argv ")")))
+  (check (string/find home-said t2) "runs in the session's folder"))
 
 (deftest "sh in a folder that is gone names the move that brings it back"
   (def gone (util/path-join home "gone"))
@@ -33,8 +42,8 @@
   (check (string/find (string "this session's folder cannot be worked in: there is no folder at " gone
                               ". If it moved, (move-sessions \"" gone "\" \"NEW-FOLDER\") moves every session recorded there;"
                               " :directory runs one command elsewhere.") t) t)
-  (def [t2 e2] (exec/run @{"form" "(sh [\"pwd\"] :directory \"/\")" "yield_time_ms" 5000} :session-id "s-X" :cwd gone))
-  (check (and (not e2) (string/find "/" t2)) ":directory still runs one elsewhere"))
+  (def [t2 e2] (exec/run @{"form" (string "(sh " pwd-argv " :directory \"/\")") "yield_time_ms" 5000} :session-id "s-X" :cwd gone))
+  (check (and (not e2) (or (string/find "/" t2) (string/find "\\" t2))) ":directory still runs one elsewhere"))
 
 (deftest "edit and write-file"
   (ev "(write-file \"f.txt\" \"one two\")")

@@ -275,8 +275,8 @@
   (def state-file (util/path-join home "link" "state.json"))
   (def kept (json/decode (slurp state-file)))
   (check (= "s3cret" (kept "secret")) "the minted secret is kept")
-  (check (= 8r600 (band 8r777 ((os/stat state-file) :int-permissions))) "the state is the operator's alone")
-  (check (= 8r700 (band 8r777 ((os/stat (util/path-join home "link")) :int-permissions))))
+  (check-mode state-file 8r600 "the state is the operator's alone")
+  (check-mode (util/path-join home "link") 8r700)
   # The address as a QR code: version 3, two light modules either side.
   (def rows (v "qr"))
   (check (= 33 (length rows)))

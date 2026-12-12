@@ -685,7 +685,10 @@
   (start)
   (def conv (cell-var "pdf-converter"))
   (def real (get-in conv [:ref 0]))
-  (put-in conv [:ref 0] (fn [path] ["cat" path]))
+  # A converter that prints the file: cat, on Windows (no cat there) janet.
+  (put-in conv [:ref 0] (fn [path] (if util/windows?
+                                     [(dyn :executable) "-e" (string/format "(prin (slurp %j))" path)]
+                                     ["cat" path])))
   (scripted :type "application/pdf" :body "%PDF-1.4 hello pdf text")
   (def text (fetch (page "paper.pdf")))
   (check (string/has-prefix? (string "(pdf)\n" (page "paper.pdf") "\n\n") text))

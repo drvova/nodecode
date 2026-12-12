@@ -123,7 +123,7 @@
   (check (= 1 (b "sessions")))
   (check (index-of "auth.json" (b "holds")) "a backup holds the keys")
   (check (index-of "history.jsonl" (b "holds")) "and the store")
-  (check (= 8r700 (band 8r777 (os/stat (backup/backups-dir) :int-permissions))))
+  (check-mode (backup/backups-dir) 8r700)
   (check (string/find name (get-in listed ["job" "text"])))
   (def f (raw "GET" (string "/api/gateway/backups/file?name=" name)))
   (check (= (f :file) (util/path-join (backup/backups-dir) name)) "sent from its file")

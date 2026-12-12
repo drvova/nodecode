@@ -438,7 +438,7 @@
   (check (= "operator-token" (util/basename (paths/token-path))) "upstream's file name")
   (check (= file-token (client/operator-token)) "the file")
   (check (= file-token (gateway/operator-token)) "the gateway minted it there")
-  (check (= 8r600 (band 8r777 ((os/stat (paths/token-path)) :int-permissions))))
+  (check-mode (paths/token-path) 8r600)
   (os/setenv "NODECODE_OPERATOR_TOKEN" "from-env-2")
   (check (= "from-env-2" (client/operator-token)))
   (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" "from-env-1")

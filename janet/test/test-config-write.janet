@@ -141,7 +141,7 @@
   (spit p src)
   (check (= "zz.a: added" (config/set-in! ["zz" "a"] 1)))
   (check (= (string (slurp p)) (replace-once src "{\"b\": 2}" "{\"b\": 2, \"a\": 1}")) (slurp p))
-  (check (= 8r600 (band 8r777 (os/stat p :int-permissions))) "the file is its owner's")
+  (check-mode p 8r600 "the file is its owner's")
   (check (= 1 (config/get-in ["zz" "a"])) "the cache follows the write")
   (check (= "general.theme: replaced" (config/set-in! ["general" "theme"] "light")))
   (check (= "general.theme: unchanged" (config/set-in! ["general" "theme"] "light")))

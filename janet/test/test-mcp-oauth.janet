@@ -207,7 +207,6 @@
   (browse (sign-in-address))
   answer)
 
-(defn mode-of [path] (band 8r777 (os/stat path :int-permissions)))
 
 # ------------------------------------------------------------------ units
 
@@ -300,7 +299,7 @@
   (check (= (fx :resource) (authorize :resource)) "and the RFC 8707 resource")
   (check (and code (code :ok) (= "ok" (code :pkce))) "the code exchange proves the verifier")
   (check (= (fx :resource) (code :resource)) "for the same resource")
-  (check (= 8r600 (mode-of store)) "the kept sign-in is the owner's alone")
+  (check-mode store 8r600 "the kept sign-in is the owner's alone")
   (each e (events fx :token)
     (each token [(e :access) (e :refresh)]
       (when token

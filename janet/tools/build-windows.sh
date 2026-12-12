@@ -122,11 +122,11 @@ cp "$stage/build/ncsys.dll" "$here/build/ncsys.dll"
 
 # --- 5. Git for Windows, for the tests --------------------------------------
 # MinGit (busybox flavour), unpacked into WORK/mingit: test/run-wine.janet
-# puts its git.exe and its busybox as sh.exe on the tests' Windows PATH, the
-# Git for Windows a Windows install of nodecode asks for.  Not part of the
-# executable.
+# puts its git.exe and its busybox as sh.exe and bash.exe (full Git for
+# Windows' bin\ has both) on the tests' Windows PATH, the Git for Windows a
+# Windows install of nodecode asks for.  Not part of the executable.
 mingit="$work/mingit"
-if [ ! -f "$mingit/mingw64/bin/sh.exe" ]; then
+if [ ! -f "$mingit/mingw64/bin/bash.exe" ]; then
   zip="$work/mingit-$mingit_version.zip"
   [ -f "$zip" ] || curl -fsSL -o "$zip" \
     "https://github.com/git-for-windows/git/releases/download/v$mingit_version.windows.1/MinGit-$mingit_version-busybox-64-bit.zip"
@@ -134,5 +134,6 @@ if [ ! -f "$mingit/mingw64/bin/sh.exe" ]; then
   rm -rf "$mingit" && mkdir -p "$mingit"
   unzip -q "$zip" -d "$mingit"
   cp "$mingit/mingw64/bin/busybox.exe" "$mingit/mingw64/bin/sh.exe"
+  cp "$mingit/mingw64/bin/busybox.exe" "$mingit/mingw64/bin/bash.exe"
 fi
 ls -l "$out/nodecode.exe"

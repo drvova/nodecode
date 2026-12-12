@@ -384,8 +384,14 @@
       (with-fake port (fn [_] [true {"label" text}])
         (fn [] (check (= text ((ch "bridge-send" b "page.snapshot" nil :timeout 10) "label")))))
       (def raw (string `{"id":"x","pad":"` (string/repeat "a" (cell-fn "max-body-bytes")) `"}`))
-      (check (= 413 ((bridge-http port "POST" "/result" :origin fake-origin :secret (b :secret) :raw raw :timeout 60) 0))
-             "a body past the cap is refused unread"))))
+      (def got (try ((bridge-http port "POST" "/result" :origin fake-origin :secret (b :secret) :raw raw :timeout 60) 0)
+                 ([e] e)))
+      # Windows resets a connection closed with its request unread: the
+      # sender's write fails before the 413 can be read.
+      (when (and util/windows? (= "disconnect" (string got)))
+        (eprint "  (on Windows) a body past the cap: the refusal reads as a reset, not a 413"))
+      (check (or (= 413 got) (and util/windows? (= "disconnect" (string got))))
+             (string "a body past the cap is refused unread, not " got)))))
 
 (deftest "chrome: POST /command round-trips for local processes"
   (with-bridge
@@ -463,8 +469,11 @@
 (deftest "chrome: the unpacked extension's origin is Chrome's id for the folder"
   (check (= "jpignaibiiemhngfjkcpokkamffknabf" (ch "extension-id-for-path" "test")) "Chromium's own vector")
   (def folder (os/realpath home))
-  (check (= (string "chrome-extension://" (ch "extension-id-for-path" folder))
-            (ch "unpacked-extension-origin" (string home "/")))))
+  (if util/windows?
+    # Unproved there: the bridge pins the first authenticated Origin.
+    (check (nil? (ch "unpacked-extension-origin" (string home "/"))) "on Windows no origin is computed")
+    (check (= (string "chrome-extension://" (ch "extension-id-for-path" folder))
+              (ch "unpacked-extension-origin" (string home "/"))))))
 
 (deftest "chrome: stop fails pending sends and closes the port"
   (def port (free-port))
@@ -844,7 +853,7 @@
 
 (deftest "chrome: screenshot_dir expands the home"
   (def dir (fn [text] ((ch "read-settings" {"screenshot_dir" text}) :screenshot-dir)))
-  (check (= (string (os/getenv "HOME") "/shots") (dir "~/shots")))
+  (check (= (string (util/expand-home "~") "/shots") (dir "~/shots")))
   (check (= "/tmp/x" (dir "/tmp/x/")))
   (check (= (paths/home "chrome-screenshots") ((ch "read-settings" {}) :screenshot-dir)) "the default is under the home"))
 

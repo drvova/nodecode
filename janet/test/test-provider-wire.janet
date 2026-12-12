@@ -191,8 +191,10 @@
   (defn body [model]
     (json/decode ((((provider/dialects "anthropic") :request) "s" @[(user "hi")] @[]
                    (merge (provider/target {"model" model}) {"key" "k" "effort" "off"})) :body)))
-  (check (= "disabled" (get-in (body "t1") ["thinking" "type"])) "the hermetic posture asks nothing")
-  (check (empty? asked))
+  (unless (not-on-windows "the hermetic posture asks nothing"
+                          "the posture is an empty NODECODE_PROVIDER_MODELS_CACHE, and Windows holds no empty environment variable")
+    (check (= "disabled" (get-in (body "t1") ["thinking" "type"])) "the hermetic posture asks nothing")
+    (check (empty? asked)))
   (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" (util/path-join home "provider-models.json"))
   (check (= "between_tools" (get-in (body "t1") ["thinking" "type"])) "the declared spelling, with no refused round first")
   (check (= "k" (get-in asked [0 1 "x-api-key"])) "asked with the provider's own key")

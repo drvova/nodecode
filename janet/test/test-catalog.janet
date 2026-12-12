@@ -66,9 +66,11 @@
   (check (= (inc hits) (served :hits)) "not again inside the retry window"))
 
 (deftest "an empty source fetches nothing"
-  (os/setenv "NODECODE_MODELS_CATALOG_URL" "")
-  (check (nil? (catalog/catalog-url)))
-  (check (nil? (catalog/refresh))))
+  (unless (not-on-windows "an empty NODECODE_MODELS_CATALOG_URL"
+                          "Windows holds no empty environment variable: setting one to \"\" removes it")
+    (os/setenv "NODECODE_MODELS_CATALOG_URL" "")
+    (check (nil? (catalog/catalog-url)))
+    (check (nil? (catalog/refresh)))))
 
 (net/close server)
 (finish)

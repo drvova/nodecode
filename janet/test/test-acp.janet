@@ -229,6 +229,8 @@
 
 (deftest "another client's prompt in the session is a user message"
   (def p (os/spawn [;self "rpc" sid] :pe (merge (os/environ) env {:in :pipe :out :pipe :err :pipe})))
+  # Drained: what rpc prints would fill a Windows pipe (4 KiB) and hold it.
+  (each s [(p :out) (p :err)] (ev/spawn (try (ev/read s :all) ([_] nil))))
   (array/push (m :script) {:text "answer to rpc"})
   (ev/write (p :in) (string (json/encode {"type" "start_turn" "request" {"prompt" "from rpc"}}) "\n"))
   (check ((c :until) |(= "from rpc" (get-in $ ["params" "update" "content" "text"]))) "the other prompt shows")
@@ -265,7 +267,7 @@
   # The organism the death leaves behind resumes the turn (as upstream's
   # boot does), and the prompt waiting on it is answered when it ends.
   (array/push (m :script) {:text "resumed after the death"})
-  (os/execute ["kill" "-9" (string pid)] :p)
+  (os/execute (if util/windows? ["taskkill" "/F" "/PID" (string pid)] ["kill" "-9" (string pid)]) :p)
   (def resumed ((c :until) |(= 200 ($ "id")) 30))
   (check (= "end_turn" (get-in resumed ["result" "stopReason"]))
          (string/format "the prompt whose turn the death cut off ends with its resumed turn: %j" resumed))

@@ -442,7 +442,11 @@ print(json.dumps(res))
 ``)
 
 (deftest "e2e: a backgrounded eval on the band, /execs live, Ctrl+X stops it, /gc and /context"
-  (if (not (util/which "python3"))
+  (cond
+    (not-on-windows "the pseudo-terminal end to end"
+                    "python3's pty module drives a POSIX pseudo-terminal; Windows' console is ConPTY, which it cannot drive")
+    nil
+    (not (util/which "python3"))
     (check false "python3 drives the pseudo-terminal")
     (let [tui-home (util/path-join home-dir "pty")
           _ (util/mkdirp tui-home)

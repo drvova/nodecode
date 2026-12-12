@@ -295,7 +295,7 @@
   (check (string/find "the token is in" (r "said")))
   (def file (config/get-in ["channels" "testchat" "token_file"]))
   (check (= "s3cret\n" (string (slurp file))) "trimmed, in its file")
-  (check (= 8r600 (band 8r777 ((os/stat file) :int-permissions))) "mode 0600")
+  (check-mode file 8r600 "mode 0600")
   (check (not (string/find "s3cret" (json/encode (cells/api "GET" "/api/gateway/config")))) "never shown")
   (cells/api "POST" "/api/gateway/config" @{"path" ["channels" "testchat" "allowed_users"] "value" ["1"]})
   (check (= "complete" ((find |(= "channels.testchat" ($ "key")) ((cells/api "GET" "/api/gateway/config") "sections")) "needs")))

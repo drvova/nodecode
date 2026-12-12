@@ -19,7 +19,6 @@
 (def auth-file (util/path-join home "auth.json"))
 (defn put-auth [x] (spit auth-file (json/encode x)))
 (defn read-auth [] (json/decode (slurp auth-file)))
-(defn mode [p] (os/stat p :permissions))
 (defn reset []
   (util/rm-rf sdir)
   (when (util/exists? auth-file) (os/rm auth-file))
@@ -48,9 +47,8 @@
   (check (= "k-1" (secrets/provider-secret-key "local")))
   (check (= "first" (secrets/provider-secret-key "two")))
   (check (nil? (secrets/provider-secret-key "absent")) "no file: none")
-  (unless util/windows?
-    (check (= "rw-------" (mode (secrets/provider-secret-file "local"))) "the file is 0600")
-    (check (= "rwx------" (mode sdir)) "the folder is 0700"))
+  (check-mode (secrets/provider-secret-file "local") 8r600 "the file is 0600")
+  (check-mode sdir 8r700 "the folder is 0700")
   (spit (secrets/provider-secret-file "blank") "  \n")
   (check (nil? (secrets/provider-secret-key "blank" :probe true)) "probed, an empty file reads as none")
   (def err (try (do (secrets/provider-secret-key "blank") nil) ([e] e)))
@@ -103,9 +101,8 @@
   (def a (read-auth))
   (check (= "t" (get-in a ["oauth_tokens" "codex" "access"])) "sign-in tokens stay")
   (check (= ["empty"] (tuple ;(keys (a "api_keys")))) "only the moved entries leave")
-  (unless util/windows?
-    (check (= "rw-------" (mode auth-file)) "auth.json stays 0600")
-    (check (= "rw-------" (mode (secrets/provider-secret-file "openai"))))))
+  (check-mode auth-file 8r600 "auth.json stays 0600")
+  (check-mode (secrets/provider-secret-file "openai") 8r600 "the moved key's file is 0600"))
 
 (deftest "split drops api_keys once it is empty, and finishes a half-done split"
   (reset)

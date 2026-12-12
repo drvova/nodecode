@@ -194,7 +194,7 @@
   (check (not (string/find "[seq " text)) "the header names a result; its seq line stays out")
   (check (not (string/find "CURRENT ASK" text)) "the running turn's ask is protected")
   (check (util/file? (util/path-join (util/dirname path) "context.export.json")))
-  (check (= "rw-------" (os/stat path :permissions)) "the working copy is the operator's alone")
+  (check-mode path 8r600 "the working copy is the operator's alone")
   (check (nil? (sync "cf-export")) "an unedited file is no edit"))
 
 (deftest "context.txt: a deleted block drops its message, a result takes its call"

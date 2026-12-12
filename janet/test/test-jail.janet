@@ -227,6 +227,9 @@
     (os/setenv "NODECODE_SANDBOXED" "1")
     (check (nil? (secrets/read-auth-file)) "inside the jail it is no store")
     (os/setenv "NODECODE_SANDBOXED" nil))
+  # Writable again first: on Windows mode 000 is the read-only mark, which
+  # refuses a delete.
+  (os/chmod (util/path-join home "auth.json") 8r600)
   (os/rm (util/path-join home "auth.json")))
 
 # ------------------------------------------------------------ the jail

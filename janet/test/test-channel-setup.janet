@@ -96,7 +96,7 @@
   (check (deep= @["42"] (section "allowed_chats")))
   (check (deep= @["42"] (section "owner")))
   (check (= token (string/trim (slurp (section "token_file")))) "the token is in its file")
-  (check (= 8r600 (band 8r777 ((os/stat (section "token_file")) :int-permissions))) "mode 0600")
+  (check-mode (section "token_file") 8r600 "mode 0600")
   (check (wait-until |(string/find "telegram: running, connected" (cells/run-command "channels" "" "s")) 5)))
 
 ((tg :close))

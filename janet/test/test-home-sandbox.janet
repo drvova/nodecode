@@ -50,8 +50,7 @@
   (check (string? (m "since")))
   (check (= old-head (get-in m ["cells" "alpha"])) "a repository's HEAD")
   (check (= :null (get-in m ["cells" "plain"])) "a plain folder recorded as null")
-  (unless util/windows?
-    (check (= "rw-------" (os/stat path :permissions)) "the mark is 0600"))
+  (check-mode path 8r600 "the mark is 0600")
   (def since (m "since"))
   (ev/sleep 0.05)
   (hs/mark! home)
@@ -60,7 +59,9 @@
 (deftest "review says nothing changed when cells/ is as the mark found it"
   (def t (hs/review-text home))
   (check (string/has-prefix? "under --sandbox since " t) t)
-  (check (string/find "Written in the jail since then:\n- nothing: cells/ is as the mark found it" t) t))
+  (unless (not-on-windows "nothing written"
+            "the files written are listed by find(1), as upstream lists them; on Windows find is FIND.EXE, a text search, there as under upstream")
+    (check (string/find "Written in the jail since then:\n- nothing: cells/ is as the mark found it" t) t)))
 
 (deftest "review names new folders, new commits and files written since the mark"
   (ev/sleep 0.05)
@@ -74,12 +75,14 @@
   (check (string/find "- cells/alpha: 1 commit since the mark" t) t)
   (check (string/find "jail wrote this" t) "the commit's subject")
   (check (string/find "evil.janet" t) "the files it touches")
-  (check (string/find "- cells/alpha: files written since the mark:" t))
   (check (string/find "- cells/newcell: a new folder, 1 commit" t))
-  (check (string/find "- cells/plain: files written since the mark:" t))
-  (check (string/find "later.txt" t))
-  (check (not (string/find "notes.txt" t)) "a file older than the mark is not named")
-  (check (not (string/find "nothing:" t))))
+  (unless (not-on-windows "the files written since the mark"
+            "the files written are listed by find(1), as upstream lists them; on Windows find is FIND.EXE, a text search, there as under upstream")
+    (check (string/find "- cells/alpha: files written since the mark:" t))
+    (check (string/find "- cells/plain: files written since the mark:" t))
+    (check (string/find "later.txt" t))
+    (check (not (string/find "notes.txt" t)) "a file older than the mark is not named")
+    (check (not (string/find "nothing:" t)))))
 
 (deftest "a marked home refuses every launch that loads its folder outside the jail"
   (def why (hs/jailed-refusal home :loads true))

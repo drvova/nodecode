@@ -72,9 +72,7 @@
   (check (string/find "bad operator token" (try (connect port "nope") ([e] e)))))
 
 (deftest "the token file is private"
-  (unless util/windows?
-    (def mode (os/stat (util/path-join home "operator-token") :permissions))
-    (check (= "rw-------" mode) mode)))
+  (check-mode (util/path-join home "operator-token") 8r600 "the operator token is 0600"))
 
 (deftest "a turn through the gateway streams frames to its end"
   (def conn (connect port))
@@ -353,7 +351,7 @@
   (check (= text (string "<file name=\"" note "\">\na note\n</file>\n<file name=\"" png "\">[Image #1]</file>")) text)
   (check (= "image/png" (get-in images [0 0])) "the image rides beside its block")
   (check (= (string text "\n\ngo") (launch-args/prompt-text text "go")) "parts join with a blank line")
-  (def bin-file (util/path-join home "nul.bin"))
+  (def bin-file (util/path-join home "has-nul.bin"))  # not nul.bin: Windows reads NUL.* as its null device
   (spit bin-file "a\0b")
   (check (= "@x is neither UTF-8 text nor an image (png, jpeg, gif, webp)"
             (try (launch-args/launch-files [bin-file]) ([e] (string/replace bin-file "x" (launch-args/usage-refusal e))))))
@@ -425,9 +423,11 @@
   (check (and ok4 (string/find "Sessions" out4)) out4)
   # No terminal and no line shell asked for: upstream's refusal.
   # (setsid: no controlling terminal even where the suite runs at one.)
-  (def bare (util/run [;(if (util/which "setsid") ["setsid"] []) ;self "resume"] :env (merge lenv {"NODECODE_LINE_SHELL" ""})))
-  (check (= 2 (bare :code)))
-  (check (= "nodecode resume needs a terminal (no controlling tty); run it in one.\n" (bare :err)) (bare :err))
+  (unless (not-on-windows "the no-terminal refusal"
+                          "on Windows the console is the line shell's, and nothing is refused (main.janet's shell-launch)")
+    (def bare (util/run [;(if (util/which "setsid") ["setsid"] []) ;self "resume"] :env (merge lenv {"NODECODE_LINE_SHELL" ""})))
+    (check (= 2 (bare :code)))
+    (check (= "nodecode resume needs a terminal (no controlling tty); run it in one.\n" (bare :err)) (bare :err)))
   (util/run [;self "gateway" "stop"] :env lenv)
   ((lm :close)))
 

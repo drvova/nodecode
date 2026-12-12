@@ -265,7 +265,12 @@
     (check (string/find "no ImageMagick, ffmpeg or sips here opens it" reason) reason)
     (def picture (util/path-join home "fit-transcoded.png"))
     (spit picture (fit/pixels-png (flat-pixels 16 8)))
-    (array/push media/png-transcoders ["cp" picture :target])
+    # The stand-in transcoder copies a ready picture: cp, and on Windows
+    # (no cp there) a janet script doing the same.
+    (def copier (util/path-join home "copy.janet"))
+    (spit copier "(defn main [_ from to] (spit to (slurp from)))")
+    (array/push media/png-transcoders
+                (if util/windows? ["janet" copier picture :target] ["cp" picture :target]))
     (def [b2 kind2 w2 h2] (fit/fit-image arithmetic :max-side 8))
     (check (and (= kind2 "image/png") (= w2 8) (= h2 4) (deep= [8 4] (media/dimensions b2))))))
 

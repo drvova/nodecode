@@ -1716,16 +1716,32 @@ What is ported, file by file:
   copied and recorded as carried; folders copy with robocopy.
 - **The standard streams** are binary (`ncsys` sets them so as it loads):
   a "\n" is written as itself, as upstream writes it, never "\r\n".
+  Files appended to are opened binary too (Janet's `:a` is text mode on
+  Windows). Piped stdin is told from a console by the handle's type
+  (GetFileType, ncsys's `stdin-kind`, as upstream asks it).
+- **Stat and temporary files** (`util.janet`): `exists?`, `file?` and
+  `dir?` trim a trailing separator first (Windows' stat finds no `dir/`);
+  `temp-dir` is TMPDIR, else TEMP or TMP, else /tmp.
+- **Cells**: cron's check runs through `util/shell-argv` (Git for Windows'
+  sh.exe, as exec's `sh`); board, team, link and chrome replace files with
+  `rename-over`; mcp's `${file:PATH}` takes a drive-qualified path, and its
+  child's stderr starts at the log's end.
 
 Differences from upstream on Windows:
 - Upstream refuses snapshots on Windows ("Windows has no fork"); the
   port's snapshots are frozen in place (`freeze.janet`), so they work.
 - Upstream's git redirector (a perf shortcut around `git.exe`'s start
   cost) is not ported: git is run as on POSIX.
-- Janet 1.43.1's `net/connect` on Windows is a blocking connect (its
-  ConnectEx lookup tests the wrong return value, so the overlapped path is
-  never taken): a connect to a host that does not answer holds the event
-  loop until Winsock gives up. Not patched here; noted for the next Janet.
+- Windows has no signals Janet can catch (`os/sigaction` refuses there):
+  `serve` stops on the shutdown command or is ended whole, and the line
+  shell's Ctrl-C ends the shell rather than cancelling the running turn.
+- No warm launch images on Windows (`launch/warm-cache-directory`), as
+  upstream keeps none there.
+- Text piped into a launch is read to its end without the one-second
+  "reading the first prompt from stdin" notice.
+- A profile archive is gzipped in process on Windows (Windows has tar but
+  no gzip), as upstream's gzip-file does everywhere; on POSIX the port runs
+  `gzip -n`.
 - POSIX file modes (0600, 0700) are not set on Windows, as upstream sets
   none there; the files sit in the user's profile.
 
@@ -1733,7 +1749,7 @@ Differences from upstream on Windows:
 
 `tools/build-windows.sh` cross-compiles `build/windows/nodecode.exe` with
 mingw-w64 (its header says what it needs and each step). The Janet runtime
-is the pinned commit with every patch in `patches/`, three of them for
+is the pinned commit with every patch in `patches/`, six of them for
 Windows:
 - `janet-windows-process-pid.patch`: a process's `:pid` (Janet had none on
   Windows), for job objects and pid checks.
@@ -1742,6 +1758,30 @@ Windows:
   for an IPv4 listener with WSAEAFNOSUPPORT, error 10047).
 - `janet-windows-connect-error.patch`: a failed connect reports its own
   error, read before closesocket resets it ("Success." otherwise).
+- `janet-windows-connectex.patch`: the ConnectEx lookup tested
+  WSAIoctl's result the wrong way round (0 is success), so every
+  `net/connect` fell back to a blocking WSAConnect that held the event
+  loop. The overlapped path is taken now (the socket bound to its family's
+  wildcard first, as ConnectEx requires), its completion handled in
+  `net_callback_connect`.
+- `janet-windows-orphan-read.patch`: a read cut off by its deadline
+  (`net/read` with a timeout, `ev/with-deadline`) left its overlapped read
+  in flight, and what it read was dropped when it completed: the next read
+  waited for bytes that had come already. The gateway's 0.25 s sniff of a
+  new connection lost the client's handshake this way, which hung every
+  test that dialled an organism. The cut-off read is kept as the stream's
+  orphan and its bytes (or its end) go to the stream's next read; a closing
+  stream drops its orphans. The same patch keeps a stream rooted while any
+  cancelled operation on it is still in flight: Janet unrooted it at once,
+  and a collected stream's completion read freed memory (four held HTTP
+  requests cancelled in a row crashed janet.exe under wine, every time).
+  test-windows checks these patches (on Linux the same checks hold
+  unpatched).
+- `janet-windows-socket-no-inherit.patch`: sockets are made with
+  WSA_FLAG_NO_HANDLE_INHERIT, as SOCK_CLOEXEC makes them on POSIX. They
+  were inheritable, so a child started while a listener was open kept its
+  port bound after the listener closed, and a dial there connected and was
+  never answered (test-link's relay that nothing answers).
 
 It is built with `JANET_OS_NAME=windows`, since a mingw Janet otherwise
 says `(os/which)` is `:mingw`. The image is made by the Windows janet.exe
@@ -1751,64 +1791,87 @@ alone).
 
 `janet test/run-wine.janet` runs test files under wine (9.0 here), each
 with the Windows janet.exe from source, with `NODECODE_BIN` naming
-nodecode.exe and MinGit (busybox) as Git for Windows. With no argument it
-runs `windows-suite`: 40 files
-(test-windows and test-term among them, the TUI's, the cells' guard, QA,
-Slack, Telegram, PRs, experience and cyber-security, crypto and MLS,
-the footprint), 3,369 checks. Under wine 9.0 every one passes but
-test-footprint's two size bounds (the image under 4.3 MB, its eager part
-under 1.9 MB), which the Linux run misses alike at this merge.
+nodecode.exe and MinGit (busybox) as Git for Windows. The tests' `janet`
+is that janet.exe (build/windows is on wine's PATH), busybox also stands
+in as `bash` (tools/build-windows.sh copies it so), and each file gets a
+test root of its own, named from its drive (`Z:/tmp/ncw-PID/N`): wine
+hands every process the same few pids, so scratch homes named by pid
+would meet. With no argument it runs every test file but the seven
+`windows-excluded` names below: 80 files, every check holding.
+
+A check that asserts what Windows does not do is not run there, and says
+so (`not-on-windows` and `check-mode` in test/harness.janet print "(not
+checked on Windows) ... -- why"): POSIX modes (0600, 0700), which upstream
+does not set on Windows; systemd, launchd and the notify socket
+(test-background); the installed layout's symlinks and the restart
+script stand-in (test-update, test-restart: test-windows covers the
+Windows layout); python3's pty (the TUI's end-to-end tests); ulimit
+(test-sandbox's memory cap); an empty environment variable, which
+`_putenv("X=")` removes (test-catalog); find(1) (test-home-sandbox,
+where `find` is Windows' FIND, under upstream too); the warm launch cache,
+which upstream keeps none of on Windows (test-snapshot); the no-terminal
+refusal (on Windows the console is the line shell's); the hermetic
+posture (test-provider-wire); `web`'s no-display answer (Windows has no
+DISPLAY: the page goes to the default browser). Where Windows has its own
+answer the test checks that instead: test-observe empties the journal a
+handle holds open rather than removing it; test-hub's "other platform" is
+Linux; test-exec reads the working folder through janet; the chrome
+bridge's over-cap body reads as a reset (Windows resets a connection
+closed with its request unread) and its unpacked-extension origin is nil
+(the bridge pins the first authenticated origin there); the browser tests
+want a .exe browser and node (under wine the Linux ones ran, and took the
+Windows paths they were given for relative ones).
 
 Verified under wine: the console's key translation and records (pure);
 the platform's paths; the workspace journal (ReadDirectoryChangesW works
 in wine); detached processes, run-in-place, a job killing a grandchild,
 pid checks; a rename over a file another process holds open; the TLS
 context with the system stores; the shell through MinGit's sh.exe;
-nodecode.exe `--version` and `--help`.
+nodecode.exe `serve`, `rpc`, `acp`, `mcp`, `web --print`, checkpoints
+across its restart; every cell's suite but team's.
 
 Compiled, not verified under wine:
 - Junctions, and so the release layout's `current`: wine 9.0 answers
   FSCTL_SET_REPARSE_POINT with ERROR_NOT_SUPPORTED (50). test-windows
   skips those two tests under wine, saying so, and runs them on Windows.
+- robocopy: wine 9.0's is a stub ("fixme:robocopy:wmain robocopy stub",
+  exit 16 for any copy). The port's call is upstream's (`robocopy SRC DST
+  /E /NFL /NDL /NJH /NJS /NP`, native paths, codes 0-7 a success);
+  test-windows checks the argv and the reading of its codes, and the real
+  copy where robocopy is real.
 - The console itself: the tests run with pipes for standard handles and
   no console attached, so raw mode, the console's size and ReadConsoleInputW
   are not exercised (the records' decoding is).
 - The clipboard picture through PowerShell (no PowerShell in wine).
 
-The other test files, and why each fails under wine:
-- POSIX modes asserted (a file 0600, "only the owner reads it"), which
-  Windows does not keep and upstream does not set there: test-account,
-  test-cell-channels, test-cell-discord, test-channel-setup,
-  test-cell-board, test-mcp-oauth, test-context-edit (one check each,
-  two in test-cell-board; every other check passes).
-- POSIX tools or services the test drives: test-background (systemctl,
-  launchctl, a unix notify socket), test-update (the test makes its
-  layout with `os/symlink`, which Janet has not on Windows; test-windows
-  covers the Windows layout), test-restart (a shell script stands in for
-  nodecode: "Bad EXE format"), test-tui and test-tui-home-commands' e2e
-  (python3 drives a pty), test-discord-voice and test-channel-cards'
-  voice (ffmpeg), test-image (a transcoder), test-cell-websearch (a PDF
-  reader), test-import, test-channel-peers and test-cell-mcp (programs
-  that are not on wine's PATH: "failed to create process: File not
-  found"), test-exec (busybox's `pwd` spells the folder its own way),
-  test-home-sandbox (`find` is Windows' FIND, under upstream too).
-- Wine's robocopy exits 16 for any copy, so a profile's folders are not
-  copied: test-backup, test-tui-home-commands (/profile, /backup).
-- Windows semantics the test assumes away: test-catalog (an empty
-  variable cannot be set on Windows: `_putenv("X=")` removes it),
-  test-observe (a file another handle holds open cannot be removed),
-  test-hub (its "another platform" entry is Windows'; two more checks
-  not diagnosed).
-- Cells that still assume POSIX: test-cell-cron (its check runs
-  `/bin/sh`), test-cell-team (a write renames over an existing file with
-  `os/rename`), test-cell-goal (its copies, two checks), test-cell-chrome
-  (a browser profile folder left in use).
-- Not diagnosed: test-tui-setup (the walk does not find the other agents'
-  homes the test lays out); test-acp, test-checkpoint (wine reports
-  "Network name deleted." on its sockets), test-cli, test-execs,
-  test-link, test-questions, test-snapshot and test-web stop at the
-  150 s bound under wine. test-channel-rooms passes or fails one timing
-  check from run to run.
+The files left out (`windows-excluded`), each for a reason checked under
+wine:
+- test-backup: the settings clone copies with robocopy, wine's stub.
+- test-tui-home-commands: /profile copies with robocopy; /backup runs
+  `tar`, which wine has not (Windows 10 and later ship tar.exe).
+- test-channel-cards (its voice card) and test-discord-voice: ffmpeg
+  encodes the spoken answer; it is not on wine's PATH.
+- test-channel-peers: the promote script runs `flock`, which MinGit's
+  busybox has not ("flock: not found").
+- test-import: its fixtures' SQLite databases are written by python3, not
+  on wine's PATH.
+- test-cell-team: a team folder holds the appender `./log` and its file
+  `LOG`, one file on a file system that ignores case (Windows'), so each
+  write of LOG replaces the script; its `flock` is busybox's missing one
+  too. A layout question for the cell, not a test's; the rest of its
+  Windows port (the folder named by drive, ./verify through sh.exe, the
+  rename over a held file) holds.
+
+What the wine runs found and fixed, besides the patches above: the
+organism's serve refused to stop (`os/sigaction`, which Windows has not,
+raised in its main fiber); a turn's cancel landing in a workspace
+capture's git call was taken for a missing git (git starts slowly under
+wine, so the cancel landed there every time); a pack named its native
+functions by names only the building process knew, so in nodecode.exe the
+workspace journal's functions were nil and no capture ever ran; `stat`
+refused a path ending in a separator (the import walk, the setup walk);
+files appended in text mode; an MCP server's log rewritten from its start;
+a test reading a pipe it never drained.
 
 ## The OS jail (`--sandbox`)
 

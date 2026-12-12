@@ -65,7 +65,8 @@
   (check (string/find "deadline" t))
   (check (< (- (os/clock :monotonic) t0) 5) "promptly"))
 
-(unless util/windows?
+(unless (not-on-windows "the memory limit holds"
+                        "a worker's memory is bounded by sh's ulimit -v, which Windows has not; no bound is set there")
   (deftest "the memory limit holds"
     (def [t e] (iso "(def b (buffer/new 0))\n(repeat 64 (buffer/push b (string/repeat \"x\" (* 4 1024 1024))))\n(length b)" "pure" :memory-mb 128))
     (check e (string "a 256 MiB buffer under a 128 MiB limit: " t))))

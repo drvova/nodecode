@@ -549,11 +549,11 @@ mcp_servers:
   (check (not (has? (reason p "channels" "channels.discord") "waits in config.jsonc")) "its section does not wait")
   (check (= fixture-key (auth-key "subrouter-1")))
   (check (= fixture-key-2 (auth-key "openrouter")))
-  (check (= 8r600 (os/stat (paths/auth-path) :int-permissions)) "auth.json is the operator's alone")
+  (check-mode (paths/auth-path) 8r600 "auth.json is the operator's alone")
   (check (= "## hermes — SOUL.md\n\nSpeak plainly. Never flatter.\n" (string (slurp (util/path-join home "SOUL.md")))) (string/format "%j" (slurp (util/path-join home "SOUL.md"))))
   (def secret (util/path-join home "secrets/channels.telegram.token_file"))
   (check (= fixture-token (string/trim (or (util/slurp-or secret) ""))) "the bot token is a file of its own")
-  (check (= 8r600 (os/stat secret :int-permissions)))
+  (check-mode secret 8r600)
   (def config-text (slurp (paths/config-path)))
   (each s [fixture-key fixture-token "FAKE-not-a-token-github" "FAKE-not-a-token-docs"]
     (check (not (has? config-text s)) "no secret in config.jsonc"))

@@ -113,7 +113,9 @@
   (def dir (util/path-join home (string "repo-" name fresh)))
   (util/mkdirp dir)
   (spit (util/path-join dir "README") "start\n")
-  (sh dir "git init -q && git add -A && git -c user.name=t -c user.email=t@t.invalid commit -qm start")
+  # Bytes as written: Git for Windows checks text out with CRLF by default
+  # (core.autocrlf), and these checks compare a copy's bytes.
+  (sh dir "git init -q && git config core.autocrlf false && git add -A && git -c user.name=t -c user.email=t@t.invalid commit -qm start")
   (spit (util/path-join dir "README") "start\nedited\n")
   (spit (util/path-join dir "draft.txt") "draft\n")
   [(turn/new-session :id (string name fresh) :cwd dir) dir])

@@ -76,7 +76,12 @@
   (check (string/find "Move this home" ((update/update-text ["--help"]) 0))))
 
 # An installed layout: <home>/rel/<label>/nodecode, `current' naming it, and
-# this process standing in for the executable inside it.
+# this process standing in for the executable inside it.  The layout below is
+# POSIX's (a symbolic link, tarballs, sh scripts for builds); Windows' (a
+# junction, .zip releases) is test-windows'.
+(when (not-on-windows "the installed layout's tests"
+                      "they lay out POSIX's release layout (os/symlink, sh scripts); test-windows covers Windows' junction layout")
+  (finish))
 (def rel (util/path-join home "rel"))
 (defn lay-out [lbl exe]
   (def d (util/path-join rel lbl))

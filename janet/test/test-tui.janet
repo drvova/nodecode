@@ -632,7 +632,11 @@ print(json.dumps(res))
 ``)
 
 (deftest "e2e: a prompt round trip renders through a pseudo-terminal"
-  (if (not (util/which "python3"))
+  (cond
+    (not-on-windows "the pseudo-terminal end to end"
+                    "python3's pty module drives a POSIX pseudo-terminal; Windows' console is ConPTY, which it cannot drive")
+    nil
+    (not (util/which "python3"))
     (check false "python3 drives the pseudo-terminal")
     (let [tui-home (util/path-join home "pty")
           _ (util/mkdirp tui-home)
@@ -675,7 +679,11 @@ print(json.dumps(res))
       ((mk :close)))))
 
 (deftest "e2e: nodecode setup walks a scratch home through a pseudo-terminal"
-  (if (not (util/which "python3"))
+  (cond
+    (not-on-windows "the pseudo-terminal end to end"
+                    "python3's pty module drives a POSIX pseudo-terminal; Windows' console is ConPTY, which it cannot drive")
+    nil
+    (not (util/which "python3"))
     (check false "python3 drives the pseudo-terminal")
     (let [setup-home (util/path-join home "pty-setup")
           account (util/path-join setup-home "account")
@@ -744,7 +752,11 @@ print(json.dumps({"seen": seen}))
 ``)
 
 (deftest "e2e: a bare resume, or a session that is not there, opens the session picker"
-  (if (not (util/which "python3"))
+  (cond
+    (not-on-windows "the pseudo-terminal end to end"
+                    "python3's pty module drives a POSIX pseudo-terminal; Windows' console is ConPTY, which it cannot drive")
+    nil
+    (not (util/which "python3"))
     (check false "python3 drives the pseudo-terminal")
     (let [rhome (util/path-join home "pty-resume")
           mk (mock/start @[{:text "the piped answer"}])

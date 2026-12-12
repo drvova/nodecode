@@ -54,6 +54,23 @@
          (array/push (results :failures) (string current ": " ,(or msg (string/format "%j" x))))
          (eprint "  FAIL " current ": " ,(or msg (string/format "%j" x)))))))
 
+(defn not-on-windows
+  "True on Windows, after printing that WHAT is not checked there and WHY
+  (a skipped check is said, never passed in silence); false elsewhere."
+  [what why]
+  (when util/windows?
+    (eprint "  (not checked on Windows) " current ": " what " -- " why)
+    true))
+
+(defmacro check-mode
+  "Check that PATH's permission bits are MODE (8r600, ...), except on
+  Windows, which keeps no POSIX modes (upstream sets none there): there the
+  check is skipped, saying so."
+  [path mode &opt msg]
+  ~(unless (,not-on-windows ,(or msg (string/format "mode %o" mode))
+             "Windows keeps no POSIX modes, and upstream sets none there")
+     (check (= ,mode (band 8r777 (os/stat ,path :int-permissions))) ,msg)))
+
 (defmacro deftest [name & body]
   ~(do
      (set current ,name)

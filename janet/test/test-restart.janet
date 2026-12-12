@@ -19,6 +19,10 @@
 (import /nodecode/tui/frame)
 (import /test/mock)
 
+(when (not-on-windows "the restart end to end"
+                      "its layout links current with os/symlink and a sh script plays the dying build; test-windows covers Windows' junction layout")
+  (finish))
+
 (def home (scratch-home "restart"))
 (def account (util/path-join home "account"))
 (util/mkdirp account)

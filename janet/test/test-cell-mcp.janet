@@ -62,7 +62,7 @@
 (defn tool-fn [name & args] ((get-in (evolve/env) [(symbol "mcp/" name) :value]) ;args))
 (defn caught [f] (try (do (f) nil) ([e] (string e))))
 (defn slash [args] (cells/run-command "mcp" args "s1"))
-(defn pid-live? [pid] (zero? ((util/run ["kill" "-0" (string pid)]) :code)))
+(defn pid-live? [pid] (util/pid-live? pid))
 (defn child-pid [name] (get-in (server name) [:client :transport :proc :pid]))
 
 # ------------------------------------------------------------- config

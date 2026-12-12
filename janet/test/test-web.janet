@@ -348,9 +348,11 @@
   (def r (nc "web" "--print"))
   (check (zero? (r :code)) (r :err))
   (check (= (string "http://127.0.0.1:" port "/web/#t=" token) (util/trim (r :out))))
-  (def r2 (util/run [;self "web"] :env (merge env {"DISPLAY" "" "WAYLAND_DISPLAY" ""})))
-  (check (string/find "no display here" (r2 :out)) (r2 :out))
-  (check (string/find "keep it to yourself" (r2 :out)))
+  (unless (not-on-windows "the no-display answer"
+                          "Windows has no DISPLAY: `web` hands the page to the default browser there")
+    (def r2 (util/run [;self "web"] :env (merge env {"DISPLAY" "" "WAYLAND_DISPLAY" ""})))
+    (check (string/find "no display here" (r2 :out)) (r2 :out))
+    (check (string/find "keep it to yourself" (r2 :out))))
   (check (= 2 ((nc "web" "--bogus") :code))))
 
 # ------------------------------------------------------------ a real browser

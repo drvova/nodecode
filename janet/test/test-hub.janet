@@ -40,7 +40,7 @@
 
 (var own {"format" 1 "cells" [(entry "janet-notes" "janet-notes")
                                (entry "lisp-tool" "lisp-tool")
-                               (entry "windows-only" "x" {"platforms" ["windows"]})
+                               (entry "elsewhere-only" "x" {"platforms" [(if (= "windows" hub/platform) "linux" "windows")]})
                                (entry "web" "web")]})
 (var theirs {"format" 1 "cells" [(entry "janet-notes" "janet-notes" {"description" "a community copy"})
                                   (entry "theirs" "janet-notes")]})
@@ -102,7 +102,10 @@
   (check ((find |(= "janet-notes" ($ "name")) rows) "on") "an installed entry is on")
   (check (= "hub" ((first rows) "source")))
   (os/setenv "NODECODE_HUB_INDEX" "http://127.0.0.1:1/none.json")
-  (os/setenv "NODECODE_COMMUNITY_INDEX" "")
+  # An empty variable reads as no index; Windows holds no empty variable
+  # (setting one to "" removes it, and the default index is read), so there
+  # the community index is a port nothing answers on, unread alike.
+  (os/setenv "NODECODE_COMMUNITY_INDEX" (if util/windows? "http://127.0.0.1:1/none.json" ""))
   (def failed (gateway/api "GET" "/api/gateway/cells/hub"))
   (check (string/find "could not be read" (failed "error")))
   (check (empty? (failed "cells"))))

@@ -125,7 +125,7 @@
   (check (string/find "Free key: Cyber v1" text))
   (check (string/find "Default model: nodecode nc-lead. Run nodecode to start." text))
   (check (= ["nk-account" (string url "/v1")] (account/credential)))
-  (check (unless util/windows? (= "rw-------" (os/stat auth-file :permissions))) "auth.json is 0600"))
+  (check-mode auth-file 8r600 "auth.json is 0600"))
 
 (deftest "a grant off https is refused, nothing saved"
   (reset)

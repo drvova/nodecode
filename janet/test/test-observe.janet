@@ -136,7 +136,12 @@
   (check (util/file? path))
   (observe/attach-activity store-path st)
   (check (= before (json/encode (observe/activity-json "all"))) "replayed")
-  (os/rm path)
+  # Windows removes no file another handle holds (the journal's own append
+  # handle here): there it is emptied, which derives it again alike.
+  (if (not-on-windows "the journal removed under its open handle"
+                      "Windows removes no file another handle holds open; it is emptied instead")
+    (spit path "")
+    (os/rm path))
   (observe/attach-activity store-path st)
   (check (= before (json/encode (observe/activity-json "all"))) "derived from the log"))
 
