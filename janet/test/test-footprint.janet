@@ -82,7 +82,11 @@
 ```)
 
 (deftest "the built image packs the TUI and the shipped cells, and stays small"
-  (def r (util/run ["janet" "-e" image-script]))
+  # Run from a file, not -e: a -e script defines into root-env itself, so
+  # the image dictionary would name `mainf` and marshal it as a reference.
+  (def script (util/path-join home "image.janet"))
+  (spit script image-script)
+  (def r (util/run ["janet" script]))
   (def line (last (filter |(string/has-prefix? "{" $) (util/lines (r :out)))))
   (check line (string "the image build ran: " (r :err)))
   (when line
@@ -92,6 +96,9 @@
     # image codecs and the ACP agent unpacked in every launch, and the kit
     # holding whole module environments -- 4,900 tables each collection
     # marks, where 1,730 are the organism's own.
+    # A measure that marshalled a reference, not the program, reads small.
+    (check (> (x :image) 1000000) (string "the image was measured: " (x :image) " bytes"))
+    (check (> (x :eager) 500000) (string "the eager part was measured: " (x :eager) " bytes"))
     (check (< (x :image) 4300000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1900000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2300) (string "the eager image holds " (x :tables) " tables"))

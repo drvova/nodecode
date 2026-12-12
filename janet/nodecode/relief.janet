@@ -20,9 +20,6 @@
 
 (def live-whole-rounds context/live-whole-rounds)
 (def turn-eviction-kind context/turn-eviction-kind)
-(def thin-result? context/thin-result?)
-(def thinned-result-text context/thinned-result-text)
-(def estimate-tokens context/estimate-tokens)
 
 (defn- live-rounds
   "Turn TID's retained rounds as @[start whole bare thin messages], oldest
@@ -39,20 +36,20 @@
         turn-eviction-kind (set relief p)
         "turn.assistant_message_completed"
         (let [blocks (or (p "blocks") [])
-              whole (estimate-tokens blocks)
-              bare (estimate-tokens (filter |(not= "thinking" ($ "type")) blocks))]
+              whole (context/estimate-tokens blocks)
+              bare (context/estimate-tokens (filter |(not= "thinking" ($ "type")) blocks))]
           (array/push rounds @[(e "seq") whole bare bare 1]))
         "turn.tool_result"
         (when-let [r (last rounds)]
           (def text (string (p "result")))
-          (def whole (estimate-tokens text))
+          (def whole (context/estimate-tokens text))
           (+= (r 1) whole)
           (+= (r 2) whole)
-          (+= (r 3) (if (thin-result? text) (estimate-tokens (thinned-result-text text (e "seq"))) whole))
+          (+= (r 3) (if (context/thin-result? text) (context/estimate-tokens (context/thinned-result-text text (e "seq"))) whole))
           (++ (r 4)))
         "turn.input_committed"
         (when-let [r (last rounds)]
-          (def whole (estimate-tokens (or (p "content") [])))
+          (def whole (context/estimate-tokens (or (p "content") [])))
           (each i [1 2 3] (+= (r i) whole))
           (++ (r 4))))))
   (def watermark (or (get relief "watermark") 0))

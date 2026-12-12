@@ -30,7 +30,20 @@
 (import ./json)
 (import ./store)
 (import ./organism)
-(import ./snapshot)
+(import ./slot)
+# The shadow-repository snapshot engine rides a slot (slot.janet): only a
+# turn that captures its workspace unpacks it.
+(def- snapshot-slot
+  (slot/declare "./snapshot" ['anchor-tree 'capture-anchored 'capture-tree 'enabled? 'ensure-store
+                              'note-anchoring-capture 'restore 'stage 'staged-changed-paths
+                              'staged-tree-diffs-batched 'workspace-diff-document]))
+(slot/stubs snapshot-slot "snapshot"
+            [anchor-tree capture-anchored capture-tree enabled? ensure-store
+             note-anchoring-capture restore stage staged-changed-paths
+             staged-tree-diffs-batched workspace-diff-document])
+(def- snapshot/empty-tree
+  "The empty tree, hardwired inside git itself (snapshot.janet's)."
+  "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
 
 (def kind-head-moved "session.head_moved")
 (def kind-captured "session.workspace_captured")

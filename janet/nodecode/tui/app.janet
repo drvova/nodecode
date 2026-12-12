@@ -43,6 +43,11 @@
 (import ./home-commands)
 (import ../client)
 
+(def line-shell
+  "The line-mode shell's entry (shell.janet's main): it rides this pack, so
+  main reaches it here."
+  shell/main)
+
 (def frame-clock-seconds "The frame clock's period." (/ 1 30))
 
 (defn init

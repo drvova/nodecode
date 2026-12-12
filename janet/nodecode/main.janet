@@ -32,7 +32,6 @@
 (import ./rpc)
 (import ./mcp)
 (import ./slot)
-(import ./shell)
 (import ./tui/slash)
 # The activity engine (the gateway's reads, the cards and the live bar)
 # registers its head table (registry/defl), so it loads before the seal, as
@@ -69,8 +68,11 @@
 # (lazy.janet), unpacked when a shell opens, so no other command -- and no
 # organism -- loads it.  Its slash catalog is an evolvable definition, so it
 # loads eagerly above.
-(def- tui (lazy/pack "./tui/app" ['run]))
+(def- tui (lazy/pack "./tui/app" ['run 'line-shell]))
 (defn- tui-run [& args] ((lazy/resolve tui 'run) ;args))
+# The line shell is a client's alone too, and the TUI's own modules hold
+# it: it rides the TUI's pack.
+(defn- shell/main [& args] ((lazy/resolve tui 'line-shell) ;args))
 
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
