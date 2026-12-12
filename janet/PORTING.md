@@ -1526,6 +1526,18 @@ How it differs:
   and `--flag` tokens paint in their own tones in the composer's draft, the
   transcript's user block and the queued-prompt rows
   (`tui/prompt-highlight.janet`).
+- **A draft per session.** After prime-agent's `prompt_stash.rs`: a
+  draft left in the composer when the shell switches session (the
+  sessions picker, `/resume`, `/fork`, `/new`) is kept under the session
+  it was typed in, with its pastes and staged pictures, in this process
+  only; opening that session again puts it back, the caret where it was,
+  and says `Draft restored` (`tui/prompt-stash.janet`).
+- **Ctrl+C's ladder.** After prime-agent's `exit_guard.rs`: over a marked
+  draft it copies; on a draft it clears it (Up brings it back) and does
+  nothing else; on an empty composer it stops a running turn and says
+  `Press ctrl+c again to quit`, and a second press within 1.5 seconds
+  quits (`tui/exit-guard.janet`). It is the keymap's `interrupt` action.
+  Narrowed: no watchdog thread force-quits a wedged loop.
 - **The activity engine.** `activity.janet` ports the per-tool
   summarizers, their verbs and the shell grammar as one engine, as
   upstream's `tool-summary.lisp` is: the cards, the live bar and the

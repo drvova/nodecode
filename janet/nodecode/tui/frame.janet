@@ -58,6 +58,8 @@
 (import ./execs :as tui-execs)
 (import ./local-command)
 (import ./external-editor)
+(import ./prompt-stash)
+(import ./exit-guard)
 
 (def seg lay/seg)
 
@@ -650,6 +652,8 @@
   [model session-id &opt position]
   (def lane (model :client))
   (when lane (put lane :session-id session-id))
+  # The draft stays with the session it was typed in.
+  (prompt-stash/switch-draft model (model :session-id) session-id)
   (put model :session-id session-id)
   (put model :state (ig/make-state))
   (put model :session-title nil)
@@ -699,6 +703,7 @@
   (defn matches [action] (keys/keybind-matches? keymap action code md))
   (var cmd nil)
   (var pass false)
+  (unless (matches :interrupt) (exit-guard/disarm! model))
   (cond
     # The keyboard selection owns every key but the quit chord while it runs.
     (and (model :select) (not dlg)
@@ -713,10 +718,14 @@
     (and ctrl (not alt) (index-of code ["c" "x"]) (editor/selection ed))
     (do (set cmd (copy-command (editor/selected-text ed)))
       (when (= code "x") (editor/delete-selection ed) (history/reset-history-navigation model)))
-    (and ctrl (= code "c"))
-    (cond (not empty) (editor/reset ed)
-          (model :turn-in-flight) (set cmd (interrupt-turn model))
-          (set cmd (msg/quit-cmd)))
+    # Ctrl+C: a draft goes (Up brings it back) and nothing else happens;
+    # on an empty composer a second press inside the window quits, the
+    # first stops a running turn and arms the guard (tui/exit-guard).
+    (and (matches :interrupt) (not (matches :copy-selection)))
+    (cond (not empty) (do (history/note-cleared-draft model (editor/value ed))
+                        (editor/reset ed) (exit-guard/disarm! model))
+          (exit-guard/armed? model) (set cmd (msg/quit-cmd))
+          (do (set cmd (interrupt-turn model)) (exit-guard/arm! model)))
     # Ctrl+F over an open dialog flips it between docked and every row.
     (and dlg (matches :toggle-dialog-fullscreen))
     (put model :dialog-fullscreen (not (model :dialog-fullscreen)))

@@ -49,15 +49,21 @@
   (put model :history-index nil)
   (put model :history-stash ""))
 
-(defn note-submitted-prompt
-  "Record TEXT on submit: dedupe to the front, cap, persist, reset the walk."
+(defn note-cleared-draft
+  "Keep TEXT, a draft Ctrl+C cleared, recallable with Up: dedupe to the
+  front, cap, reset the walk -- in this process only, as it was never sent."
   [model text]
   (ensure-composer-history model)
   (def entries @[text ;(filter |(not= $ text) (model :prompt-history))])
   (put model :prompt-history (array/slice entries 0 (min (length entries) max-composer-history-entries)))
-  (when-let [f (history-file)]
-    (try (with [out (file/open f :ab)] (file/write out (json/encode text) "\n")) ([_] nil)))
   (reset-history-navigation model))
+
+(defn note-submitted-prompt
+  "Record TEXT on submit: dedupe to the front, cap, persist, reset the walk."
+  [model text]
+  (note-cleared-draft model text)
+  (when-let [f (history-file)]
+    (try (with [out (file/open f :ab)] (file/write out (json/encode text) "\n")) ([_] nil))))
 
 (defn composer-cursor-at-end?
   "Whether the caret sits at the very end of the composer text."

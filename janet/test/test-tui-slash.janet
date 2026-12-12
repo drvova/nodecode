@@ -153,6 +153,7 @@
   (def labels (map |($ :label) (commands/help-dialog-rows model)))
   (each e slash/slash-catalog
     (check (index-of (slash/command-label e) labels) (string "help lists /" (e :name))))
+  (check (index-of "Ctrl+C" labels) "help names ctrl+c")
   (commands/open-help-dialog model)
   (check (rows-carry? (frame/compose-frame model) "Shortcuts") "the dialog is titled")
   (type-string model "gener")

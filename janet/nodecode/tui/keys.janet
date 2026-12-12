@@ -109,6 +109,7 @@
 (def keybind-actions
   "The declarative default keymap: [action label default-chord-strings]."
   [[:quit "Quit" ["ctrl+q" "ctrl+d"]]
+   [:interrupt "Clear the draft, else stop the turn; twice quits" ["ctrl+c"]]
    [:submit "Submit message" ["enter"]]
    [:submit-turn-queue "Submit turn-queue message" ["tab"]]
    [:insert-newline "Insert newline" ["shift+enter" "alt+enter" "ctrl+j"]]

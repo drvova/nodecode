@@ -303,6 +303,9 @@
     :keymap (keys/resolve-keybinds)
     :pastes @[] :paste-counter 0 :pending-images @[]
     :prompt-history @[] :history-loaded false :history-index nil :history-stash ""
+    # Each session's draft left on a switch (tui/prompt-stash), and the
+    # first Ctrl+C's time while it arms the quit (tui/exit-guard).
+    :prompt-stashes @{} :exit-armed-at nil
     :hover-row nil :hover-target nil :rail-hover false
     :selection nil :selection-anchor nil :selection-dragged false
     :scrollbar-drag nil :pressed-row nil :pressed-link nil
