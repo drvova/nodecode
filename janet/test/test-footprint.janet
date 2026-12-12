@@ -131,9 +131,16 @@
     # the eager part to 1,926,600: the limit moved with the pack again.
     # The force-quit watchdog (term/watchdog, the tty's reader thread) took
     # it to 4,775,600, 900 of that eager.
-    (check (< (x :image) 4790000) (string "the image is " (x :image) " bytes"))
+    # Windows made native (Win32 in place of PowerShell, taskkill, rundll32,
+    # robocopy and tar; the watchdog on the console) took it to 4,798,800,
+    # the eager part to 1,933,500, 2,348 tables: no module landed eager --
+    # archive.janet and copy-tree ride a slot -- but sys.janet binds about
+    # twenty more natives (processes, the clipboard, the opener, the
+    # console, WIC), one or two tables each.  The image's and the tables'
+    # limits moved with them, their room kept.
+    (check (< (x :image) 4830000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
-    (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))
+    (check (< (x :tables) 2380) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
     (check (= (x :slots) (x :slots-deflated)) "every slot is packed, deflated")
