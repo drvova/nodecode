@@ -345,7 +345,9 @@
   (check (= b ((turn/session s1) "cwd")) "the folder the session reads now")
   (check (= (util/path-join b "sub") ((turn/session s2) "cwd")))
   (check (= proj ((turn/session other) "cwd")) "a session elsewhere stays")
-  (check (= a (get-in (first (events-of s1 "session.moved")) ["payload" "from"])) "the fact keeps where it was"))
+  (check (= a (get-in (first (events-of s1 "session.moved")) ["payload" "from"])) "the fact keeps where it was")
+  (def child (turn/new-session :parent s1 :kind "fork"))
+  (check (= b ((turn/session child) "cwd")) "a child made after the move inherits the folder its parent has now"))
 
 (deftest "past the fill threshold every [seq] line says how full the window is"
   (use-mock)

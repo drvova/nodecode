@@ -78,12 +78,15 @@
 (defn new-session
   "Make a session. Returns its id: ID when one is given (a client that
   minted it, or a name the caller keeps, as a channel room's), else a
-  fresh one."
+  fresh one. Without CWD a child takes the folder its PARENT has now (a
+  move-sessions since its parent's birth included), any other session the
+  process's."
   [&named id cwd parent kind fork-cursor anchor-turn-id target owner]
   (def sid (or id (util/random-id "s-" 8)))
   (def t (or target {}))
+  (def cwd (or cwd (when parent (get (store/session (organism/store) parent) "cwd")) (os/cwd)))
   (store/append (organism/store) sid "session.created"
-                @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell") "owner" owner
+                @{"cwd" cwd "parent" parent "kind" (or kind "shell") "owner" owner
                   "fork_cursor" fork-cursor "anchor-turn-id" anchor-turn-id
                   "provider" (t "provider") "model" (t "model") "effort" (t "effort")})
   sid)
