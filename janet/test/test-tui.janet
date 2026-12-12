@@ -28,6 +28,7 @@
 (import /nodecode/tui/transcript/markdown :as md)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/ui/panel)
 (import /nodecode/shell)
 (import /test/mock)
 (import /nodecode/image/fit)
@@ -195,6 +196,33 @@
   (check (= 10 (length open)) "an expanded card shows every line")
   (put lay/scope :expanded nil)
   (put lay/scope :detail :standard))
+
+(deftest "layout: an unbanded heading paints (### and a thought's #)"
+  (def [_ plains] (lay/llines-rows (md/markdown-llines "### three\n#### four") 40))
+  (check (deep= @["   three" "   four"] (map string/trimr plains)) "h3 and h4 stand in the prose gutter")
+  (def [_ thought] (lay/llines-rows (md/markdown-llines "# one" :shadow true) 40))
+  (check (= "   one" (string/trimr (first thought))) "a thought's heading is not banded"))
+
+(deftest "layout: a context eviction's divider and counts line paint"
+  (def st (ig/make-state))
+  (def ev (fn [type payload] {"type" type "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"} "payload" payload}))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (ig/apply-event st {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"} "payload" {"turns" ["t1"]}})
+  (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 80)))
+  (check (find |(string/find "context retained from here" $) plains) "the seam divider")
+  (check (find |(string/find "evicted 1 turn" $) plains) "the counts line")
+  (check (= (length lines) (length plains))))
+
+(deftest "layout: a transcript line is an element, painted and plain from one tree"
+  (def l (lay/lline :text "hello there" :role :prose :fill :user-block :aside (lay/seg :text "9:41 AM" :tone :muted)))
+  (def [painted plains] (lay/lline-rows l 60))
+  (check (deep= [painted plains] (lay/element-rows (panel/panel {} (lay/line-node l 60)) 60))
+         "a panel of its element gives the line's rows and their plain twin")
+  (check (and (string/has-suffix? "9:41 AM" (first plains)) (= 59 (length (first plains)))) "the aside stands flush right, the right padding past it")
+  (check (= "9:41 AM" (lay/plain-row-asides (first plains))) "and the copy lane knows it")
+  (def rule (lay/lline :text "" :rule true :tone :markdown-line))
+  (check (= 1 (length (first (lay/lline-rows rule 30)))) "a rule is one row"))
 
 (deftest "frame: exactly the window's rows, each the window's width"
   (def model (m/make-model :session-id "s-1"))
@@ -782,5 +810,35 @@ print(json.dumps({"seen": seen}))
       (check (string/find "piped words\\n\\nafter" asked) asked)
       (try (os/execute [;(bin) "gateway" "stop"] :pe env) ([_] nil))
       ((mk :close)))))
+
+(deftest "side tables keyed by a row survive a collection while an equal row is shown"
+  # upstream hangs them on the row object (eq, weak); a Janet table compares
+  # strings by value and keeps the first key object it was given, so an
+  # equal row laid out again later lost its entry once that first one was
+  # collected.  Rows are interned: equal rows are one string.
+  (def call @{:tool-call-id "c-side" :tool-name "sh"})
+  (defn laid [] (lay/lline-rows (lay/lline :text "running the long build" :role :prose :ember call
+                                           :aside (lay/seg :text "9:41 AM" :tone :muted)) 60))
+  (var first-rows (laid))
+  (def [painted plains] (laid))
+  (set first-rows nil)
+  (repeat 4 (gccollect))
+  (check (= call (lay/ember-line (first painted))) "the ember still finds the shown row")
+  (check (lay/plain-row-asides (first plains)) "so does the aside a copy leaves behind")
+  (def before (length (pairs lay/plain-row-asides)))
+  (each i (range 50) (lay/lline-rows (lay/lline :text (string "gone " i) :role :prose
+                                                :aside (lay/seg :text "9:41 AM" :tone :muted)) 60))
+  (repeat 4 (gccollect))
+  (check (<= (length (pairs lay/plain-row-asides)) (+ before 2)) "rows no line shows any more let their entries go")
+  # a block's composed rows key fade-line (note-row-fades): the same holds
+  (defn block-row [] (((lay/row-display-block @{:kind :text :role "assistant" :text "a fading answer"
+                                                :retention :live-only} :width 60) :lines) 0))
+  (def fade @{:fade "sentinel"})
+  (var old-row (block-row))
+  (put lay/fade-line old-row [fade :item])
+  (def shown (block-row))
+  (set old-row nil)
+  (repeat 4 (gccollect))
+  (check (= fade (get-in lay/fade-line [shown 0])) "a fade marked on an equal block row is found on the shown one"))
 
 (finish)

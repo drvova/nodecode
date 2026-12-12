@@ -45,22 +45,26 @@
   (default lead 0) (default trail 0) (default min-gap 0) (default flush true)
   (def left (text/clip-segs left (max 1 (- width lead)) :mark "…"))
   (def lw (text/segs-width left))
-  (def chosen (find |(<= (+ lead lw min-gap (text/segs-width $) trail) width) (or right [])))
+  (var rw 0)
+  (def chosen (find |(<= (+ lead lw min-gap (set rw (text/segs-width $)) trail) width) (or right [])))
   (def segs @[])
+  (var used (+ lead lw))
   (cond
     chosen
-    (let [rw (text/segs-width chosen)
-          gap (if flush (- width lead lw rw trail) min-gap)]
+    (let [gap (if flush (- width lead lw rw trail) min-gap)]
       (array/concat segs left)
-      (when (pos? gap) (array/push segs (spacer gap)))
-      (array/concat segs chosen))
+      (when (pos? gap) (array/push segs (spacer gap)) (+= used gap))
+      (array/concat segs chosen)
+      (+= used rw))
     (and align (not= align :start))
     (let [room (- width lead trail)
-          slack (max 0 (- room (or span lw)))]
-      (array/push segs (spacer (if (= align :center) (math/floor (/ slack 2)) slack)))
+          slack (max 0 (- room (or span lw)))
+          lag (if (= align :center) (math/floor (/ slack 2)) slack)]
+      (array/push segs (spacer lag))
+      (+= used lag)
       (array/concat segs left))
     (array/concat segs left))
-  @{:segs segs :used (+ lead (text/segs-width segs)) :right chosen :lead lead})
+  @{:segs segs :used used :right chosen :lead lead})
 
 (defn render
   "BAR, laid by `fit` in WIDTH columns, as one row string through PEN (a
