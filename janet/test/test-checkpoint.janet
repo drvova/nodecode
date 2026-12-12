@@ -18,6 +18,7 @@
 (import /nodecode/snapshot)
 (import /nodecode/gateway)
 (import /nodecode/client)
+(import /nodecode/registry)
 (import /test/mock)
 
 (def home (scratch-home "checkpoint"))
@@ -281,6 +282,22 @@
   (check (= "zed" (file off-ws "z.txt")) "the file stays")
   (snapshot/set-enabled! nil))
 
+(deftest "a turn's cancel landing in a capture's git call goes on through"
+  # Where git starts slowly (under wine, every time) a cancel lands in the
+  # capture: it is the turn's cancel, never "git is missing".
+  (var landed 0)
+  (for attempt 0 20
+    (def ws (workspace))
+    (def f (ev/spawn (snapshot/ensure-store ws (string "s-cancel-" attempt))))
+    (ev/sleep 0.001)
+    (when (= :suspended (fiber/status f))
+      (++ landed)
+      (ev/cancel f registry/cancel-signal)
+      (ev/sleep 0.05)
+      (check (and (= :error (fiber/status f)) (= registry/cancel-signal (fiber/last-value f)))
+             (string/format "the cancel goes on through, not %q" (fiber/last-value f)))))
+  (check (pos? landed) "a cancel landed while git ran"))
+
 (deftest "a home or system folder is never a workspace"
   (def s (turn/new-session :cwd home))
   (array/push (m :script) {:text "hi"})
@@ -291,7 +308,9 @@
   (check (= 1 (length caps)) "the refusal is recorded once per session")
   (check (= "workspace-too-large" (get-in caps [0 "unavailable-reason"])))
   (check (nil? (get-in caps [0 "tree-sha"])))
-  (check (= :workspace-too-large ((snapshot/ensure-store "/tmp" "s-x") 1)) "/tmp is refused"))
+  # The temporary folder: /tmp, or Windows' %TEMP%.
+  (def tmp (if util/windows? (util/temp-dir) "/tmp"))
+  (check (= :workspace-too-large ((snapshot/ensure-store tmp "s-x") 1)) (string tmp " is refused")))
 
 (deftest "one process diffs every tree as the per-tree calls do"
   (def ws (workspace))

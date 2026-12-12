@@ -31,6 +31,7 @@
 (import ./store)
 (import ./organism)
 (import ./slot)
+(import ./registry)
 # The shadow-repository snapshot engine rides a slot (slot.janet): only a
 # turn that captures its workspace unpacks it.
 (def- snapshot-slot
@@ -330,10 +331,12 @@
           (cond
             (nil? shadow) (record nil nil unavailable)
             tree-sha (try (do (snapshot/anchor-tree shadow tree-sha note) (record shadow tree-sha nil))
-                       ([_] (record shadow nil :capture-failed)))
+                       ([e] (when (= e registry/cancel-signal) (error e))
+                         (record shadow nil :capture-failed)))
             (let [[tree refusal] (snapshot/capture-anchored shadow note)]
               (record shadow tree refusal)))))
-      ([e] (eprint "workspace capture skipped: " e) nil))))
+      ([e] (when (= e registry/cancel-signal) (error e))
+        (eprint "workspace capture skipped: " e) nil))))
 
 (defn open-bracket
   "Open a mutation window over SID's workspace: a walk of its own, anchored.

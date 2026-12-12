@@ -28,6 +28,7 @@
 
 (import ./util)
 (import ./json)
+(import ./registry)
 (import ./paths)
 (import ./config)
 (import ./organism)
@@ -85,6 +86,10 @@
 
 (defn- snapshot-error? [e] (and (dictionary? e) (e :snapshot)))
 
+# A cancelled turn's cancel goes on through: a git call it lands in is not
+# a git failure (a slow spawn, as under wine, is where it lands).
+(defn- pass-cancel [e] (when (= e registry/cancel-signal) (error e)))
+
 (defn- git-env [store with-work-tree]
   (def env @{"GIT_DIR" (store :git-dir)
              "GIT_INDEX_FILE" (store :index-path)
@@ -108,7 +113,7 @@
   (array/concat argv args)
   (def r (try (util/run argv :env (git-env store (not no-work-tree))
                         :cwd (if no-work-tree (store :git-dir) (store :workspace)))
-           ([e] (fail :git-unavailable (string "git spawn failed: " e)))))
+           ([e] (pass-cancel e) (fail :git-unavailable (string "git spawn failed: " e)))))
   (unless (zero? (r :code))
     (fail :git-failed (string "git " (string/join args " ") " exited " (r :code) ": " (r :err))))
   (when (> (length (r :out)) max-output-bytes)
@@ -261,7 +266,7 @@
             (home-folder? root))
         [nil :workspace-too-large]
         [(open-store root (git-dir-for root) sid) nil]))
-    ([e] [nil (if (and (snapshot-error? e) (= :git-unavailable (e :snapshot))) :git-missing :store-init-failed)])))
+    ([e] (pass-cancel e) [nil (if (and (snapshot-error? e) (= :git-unavailable (e :snapshot))) :git-missing :store-init-failed)])))
 
 # ------------------------------------------------------------ the walk
 
@@ -371,7 +376,7 @@
     (unless out
       (def tip (or (anchor-tips gd)
                    (let [shas (try (filter |(not (empty? $)) (util/lines (run-git store ["rev-parse" anchor-ref (string anchor-ref "^{tree}")])))
-                                ([_] []))
+                                ([e] (pass-cancel e) []))
                          tip (if (and (= 2 (length shas)) (all tree-sha? shas)) [(shas 0) (shas 1)] [nil nil])]
                      (put anchor-tips gd tip)
                      tip)))
@@ -379,7 +384,7 @@
         (set out (tip 0))
         (let [commit (git-line store ["commit-tree" tree ;(if (tip 0) ["-p" (tip 0)] []) "-m" message])]
           (if (try (do (run-git store ["update-ref" anchor-ref commit (or (tip 0) "")]) true)
-                ([_] (put anchor-tips gd nil) false))
+                ([e] (pass-cancel e) (put anchor-tips gd nil) false))
             (do (put anchor-tips gd [commit tree]) (set out commit)))))))
   (or out (fail :git-failed "anchor update-ref lost the compare-and-swap twice")))
 
@@ -402,6 +407,7 @@
         (anchor-tree store tree message)
         [tree nil])
       ([e]
+        (pass-cancel e)
         (if (and (snapshot-error? e) (= :walk-too-large (e :snapshot)))
           (do (put refusals (store :index-path) [:workspace-too-large (os/time)])
             (eprint "WARNING: workspace capture skipped: " (e :detail))
