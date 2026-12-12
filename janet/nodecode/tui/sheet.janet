@@ -1,6 +1,7 @@
 # sheet.janet -- a sheet: a dialog drawn in the middle of the frame over the
-# shell as it is, dimmed behind it; its canvas, inks, the cells a click acts
-# on, the line its key row says, and the calls it runs off the loop.
+# shell as it is, dimmed behind it; its inks, the components it is built of,
+# the cells a click acts on, the line its key row says, and the calls it runs
+# off the loop.
 #
 # SPDX-License-Identifier: MIT
 #
@@ -9,6 +10,12 @@
 # IS a picker dialog (tui/dialog.janet) with :sheet set and its own :paint,
 # :key, :paste, :click, :wheel and :hover; the frame paints its window last
 # through the view's overlay, every cell outside it dimmed toward its ground.
+#
+# A sheet is a ui/layout tree (docs/ui.md) rendered onto a canvas: lanes
+# (`sheet-lane`) of the sheet's grounds holding its parts -- a title, the
+# search field, the list, the chosen item laid open, the key row -- each a
+# leaf painting into the rectangle the layout gives it; where it stands is
+# the layout's, never counted here.
 
 (import ../term/message :as msg)
 (import ../term/screen)
@@ -16,28 +23,17 @@
 (import ./keys)
 (import ./model :as m)
 (import ./dialog)
-(import ./paint)
 (import ./transcript/layout :as lay)
 (import ../ui/text)
 (import ../ui/style)
 (import ../ui/canvas)
+(import ../ui/layout)
+(import ../ui/panel)
 (import ../ui/list)
 (import ../ui/hints)
 (import ../ui/hit)
 
 # ------------------------------------------------------------ the canvas
-
-# A sheet paints onto a UI-library canvas (ui/canvas), under the names the
-# sheets have always called it by.
-
-(def make-sheet-canvas "A WIDTH x HEIGHT canvas of blank cells (ui/canvas)." canvas/make)
-(def canvas-fill "Blank WIDTH x HEIGHT cells from X, Y in INK (ui/canvas)." canvas/fill)
-
-(def canvas-put
-  "TEXT in INK from column X of row Y, stopping at the first glyph that would
-  pass END (the right edge by default).  The column after the last painted
-  (ui/canvas)."
-  canvas/write)
 
 (defn canvas-rows "CANVAS as row strings, each run of one ink styled once." [c]
   (canvas/rows c :profile (theme/effective-color-profile)))
@@ -72,89 +68,64 @@
   [sheet row from to action &opt hover]
   (hit/add (sheet :hits) row from to action hover))
 
-(defn paint-lanes
-  "Fill each [X WIDTH GROUND] of LANES down CANVAS; with EDGES the first and
-  last rows are half blocks.  [top inner]."
-  [canvas edges lanes]
-  (def none (= (theme/effective-color-profile) :none))
-  (def height (canvas :height))
-  (each [x w ground] lanes
-    (if edges
-      (do (canvas-fill canvas x 1 w (- height 2) (sheet-ink nil :ground ground))
-        (unless none
-          (canvas-put canvas x 0 (string/repeat "▄" w) (sheet-ink nil :ground ground :edge true))
-          (canvas-put canvas x (dec height) (string/repeat "▀" w) (sheet-ink nil :ground ground :edge true))))
-      (canvas-fill canvas x 0 w height (sheet-ink nil :ground ground))))
-  (if edges [1 (- height 2)] [0 height]))
+(defn sheet-leaf
+  "A part of the sheet: a ui/layout leaf (one row by default) of PROPS whose
+  PAINT (fn [canvas x y w h]) draws it in the rectangle it is given."
+  [props paint]
+  (layout/leaf (merge @{:height 1} props {:paint (fn [c [x y w h] _] (paint c x y w h))})))
 
-(defn wide-sheet
-  "CANVAS laid as a rail RAIL-WIDTH wide beside a pane: a table of :width
-  :rail-width :pane :rail :field :top :inner :px :pw."
-  [canvas edges rail-width]
-  (def w (canvas :width))
-  (def pane (sheet-ground :sheet))
-  (def rail (sheet-ground :sheet-rail))
-  (def [top inner] (paint-lanes canvas edges [[0 rail-width rail] [rail-width (- w rail-width) pane]]))
-  @{:width w :rail-width rail-width :pane pane :rail rail :field (sheet-ground :composer)
-    :top top :inner inner :px (+ rail-width 3) :pw (- w rail-width 6)})
-
-(defn stacked-sheet
-  "CANVAS laid as one pane: :width :pane :top :inner :px :pw :pad-row
-  :header-row :hint-row."
-  [canvas edges]
-  (def w (canvas :width))
-  (def pane (sheet-ground :sheet))
-  (def [top inner] (paint-lanes canvas edges [[0 w pane]]))
-  (def pad (if (>= w 60) 3 2))
-  (def pad-row (if (and edges (>= inner 20)) 1 0))
-  @{:width w :pane pane :top top :inner inner :px pad :pw (- w (* 2 pad)) :pad-row pad-row
-    :header-row (+ top pad-row) :hint-row (- (+ top inner) 1 pad-row) :field (sheet-ground :composer)})
+(defn sheet-lane
+  "A lane of the sheet in GROUND, PROPS :width wide: filled, its first and
+  last rows half blocks when EDGES, CHILDREN a column (PROPS :pad) between."
+  [ground edges props & children]
+  (defn edge [glyph]
+    (sheet-leaf {} (fn [c x y w _]
+                     (unless (= (theme/effective-color-profile) :none)
+                       (canvas/write c x y (string/repeat glyph w) (sheet-ink nil :ground ground :edge true))))))
+  (layout/column {:width (props :width)}
+                 ;(if edges [(edge "▄")] [])
+                 (panel/panel {:fill (sheet-ink nil :ground ground) :height :grow :pad (props :pad)} ;children)
+                 ;(if edges [(edge "▀")] [])))
 
 (defn sheet-box
   "[x y w h edges]: where a sheet asking WANT-W x WANT-H stands on a WIDTH x
-  HEIGHT frame -- centred over the rows above the footer -- or, under 50
-  columns or 16 rows, or WHOLE, every one of those rows from the top."
+  HEIGHT frame -- centred over the rows above the footer, a row and a margin
+  clear of their edges -- or, under 50 columns or 16 rows, or WHOLE, every
+  one of those rows from the top."
   [width height want-w want-h &named whole]
   (def bottom (if (m/shell-footer? height) (- height 3) height))
   (if (or whole (< width 50) (< bottom 16))
     [0 0 width bottom false]
-    (let [w (min want-w (- width (* 2 (cond (>= width 100) 6 (>= width 70) 4 2))))
-          h (min want-h (- bottom 2))]
-      [(math/floor (/ (- width w) 2)) (max 1 (math/floor (/ (- bottom h) 2))) w h true])))
+    (let [box (layout/leaf {:width want-w :height want-h})]
+      (layout/arrange (layout/stack {:pad [1 (cond (>= width 100) 6 (>= width 70) 4 2)] :align :center} box)
+                      [0 0 width bottom])
+      [;(box :rect) true])))
 
 (defn paint-sheet
   "SHEET for a WIDTH x HEIGHT frame, SIZE the [columns rows] it asks: WIDE
-  paints it from 84 columns, STACKED narrower, each (fn [sheet canvas edges])
-  answering the caret's [x y] or nil.  [rows x y caret]."
+  builds it from 84 columns, STACKED narrower, each (fn [sheet edges width
+  height]) answering its ui/layout tree; a part with a caret leaves it in the sheet's
+  :caret.  [rows x y caret]."
   [model sheet width height size wide stacked]
   (def [x y w h edges] (sheet-box width height (size 0) (size 1) :whole (model :dialog-fullscreen)))
-  (def canvas (make-sheet-canvas w h))
   (put sheet :hits (hit/regions))
   (put sheet :stacked (< w 84))
-  (def caret ((if (sheet :stacked) stacked wide) sheet canvas edges))
+  (put sheet :caret nil)
+  (def canvas (layout/render ((if (sheet :stacked) stacked wide) sheet edges w h) w h))
+  (def caret (sheet :caret))
   [(canvas-rows canvas) x y (and caret [(+ x (caret 0)) (+ y (caret 1))])])
 
-(defn sheet-painter "A sheet's :paint over SIZE, WIDE and STACKED." [size wide stacked]
-  (fn [model sheet width height] (paint-sheet model sheet width height size wide stacked)))
-
-(defn paint-lift "Row R from X, WIDTH wide, on GROUND as the chosen row." [canvas x r w ground]
-  (canvas-fill canvas x r w 1 (sheet-ink nil :ground ground))
-  (when (= (theme/effective-color-profile) :none) (canvas-put canvas x r "›" nil)))
-
-(def clip-tail "The last WIDTH columns of TEXT, an … leading when it was cut (ui/text)." text/clip-tail)
-
-(defn paint-search-field
-  "The search field W wide from X on ROW: QUERY, else PLACEHOLDER quiet.  The
-  caret's cell, or nil."
-  [canvas x row w query placeholder ground]
-  (canvas-fill canvas (dec x) row (+ w 2) 1 (sheet-ink nil :ground ground))
-  (if (pos? (length query))
-    [(canvas-put canvas x row (clip-tail query (dec w)) (sheet-ink :composer :ground ground)) row]
-    (do (canvas-put canvas x row (paint/clip-text-to-width placeholder (dec w)) (sheet-ink :muted :ground ground)) nil)))
-
-(defn paint-search-line "A stacked sheet's header while QUERY is typed.  The caret's cell." [canvas x row w query ground room]
-  (def at (canvas-put canvas x row "Search " (sheet-ink :muted :ground ground)))
-  [(canvas-put canvas at row (clip-tail query (max 1 (- w room))) (sheet-ink :foreground :ground ground)) row])
+(defn search-field
+  "SHEET's search field on GROUND: its query a column in, else PLACEHOLDER
+  quiet; the caret past the query, in SHEET's :caret."
+  [sheet placeholder ground]
+  (def query (sheet :query))
+  (sheet-leaf {}
+              (fn [c x y w _]
+                (canvas/fill c x y w 1 (sheet-ink nil :ground ground))
+                (if (pos? (length query))
+                  (put sheet :caret [(canvas/write c (inc x) y (text/clip-tail query (- w 3)) (sheet-ink :composer :ground ground)) y])
+                  (canvas/write c (inc x) y (text/clip placeholder (- w 3)) (sheet-ink :muted :ground ground))))))
 
 (defn sheet-type-query
   "Whether key K edits the search QUERY (a printable character, Space only
@@ -171,20 +142,20 @@
       (search edited))
     true))
 
-(defn paint-scroll-marks "A ▴ on TOP when lines stand above OFFSET, a ▾ on BOTTOM when more follow." [canvas x top bottom offset rows count ground]
-  (list/scroll-marks canvas x top bottom offset rows count (sheet-ink :muted :ground ground)))
-
-(defn paint-keys
-  "KEYS, [KEY WORD] pairs, as caps and words on ROW from FROM, as many whole
-  as fit before TO and FLASH [text tone] flush against TO; a cap naming one
-  key is that key to click."
-  [sheet canvas row from to keys flash ground]
-  (hints/paint canvas row from to keys
-               :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
-               :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
-               :on-key (fn [key start end]
-                         (when (keys/hint-key-press key)
-                           (sheet-hit sheet row start end (fn [model sheet] (keys/hint-key-press key)))))))
+(defn key-row
+  "SHEET's key row on GROUND, PROPS its leaf's (:pad): its keys as caps and
+  words, as many whole as fit, and its flash [text tone] flush right; a cap
+  naming one key is that key to click."
+  [sheet ground &opt props]
+  (def flash (sheet :flash))
+  (sheet-leaf (or props {})
+              (fn [c x y w _]
+                (hints/paint c y x (+ x w) (sheet :keys)
+                             :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
+                             :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
+                             :on-key (fn [key start end]
+                                       (when (keys/hint-key-press key)
+                                         (sheet-hit sheet y start end (fn [model sheet] (keys/hint-key-press key)))))))))
 
 # ------------------------------------------------------------ the pointer
 
@@ -340,44 +311,53 @@
 
 (defn- paint-item [canvas x r w item selected ground]
   (def g (if selected (sheet-ground :panel-lift) ground))
-  (when selected (paint-lift canvas x r w g))
+  (when selected
+    (canvas/fill canvas x r w 1 (sheet-ink nil :ground g))
+    (when (= (theme/effective-color-profile) :none) (canvas/write canvas x r "›" nil)))
   (if (item :heading)
-    (canvas-put canvas (inc x) r (item :label) (sheet-ink :muted :ground ground :bold true) (+ x w))
+    (canvas/write canvas (inc x) r (item :label) (sheet-ink :muted :ground ground :bold true) (+ x w))
     (do
       (def badge (item :badge))
       (def bw (if badge (+ 1 (theme/text-display-width (badge 0))) 0))
-      (canvas-put canvas (inc x) r (paint/clip-text-to-width (item :label) (max 1 (- w 2 bw)))
+      (canvas/write canvas (inc x) r (text/clip (item :label) (max 1 (- w 2 bw)))
                   (sheet-ink (or (item :tone) :foreground) :ground g :bold selected))
       (when badge
-        (canvas-put canvas (- (+ x w) bw) r (badge 0) (sheet-ink (badge 1) :ground g))))))
+        (canvas/write canvas (- (+ x w) bw) r (badge 0) (sheet-ink (badge 1) :ground g))))))
 
-(defn- paint-detail [sheet canvas x top w h ground]
-  (def item (list-sheet-chosen sheet))
-  (when item
-    (canvas-put canvas x top (paint/clip-text-to-width (item :label) w) (sheet-ink :title :ground ground :bold true))
-    (def lines (mapcat (fn [[text tone]]
-                         (if (empty? text) [["" tone]]
-                           (map |[$ tone] (theme/wrapped-lines text w))))
-                       (or ((sheet :detail) item) [])))
-    (def room (- h 2))
-    (def offset (max 0 (min (sheet :detail-offset) (- (length lines) room))))
-    (put sheet :detail-offset offset)
-    (for i 0 (min room (- (length lines) offset))
-      (def [text tone] (lines (+ offset i)))
-      (canvas-put canvas x (+ top 2 i) text (sheet-ink (or tone :foreground) :ground ground)))
-    (paint-scroll-marks canvas (+ x w) (+ top 2) (+ top h -1) offset room (length lines) ground)))
+(defn- detail
+  "The chosen item laid open on GROUND: its label, its lines wrapped and
+  scrolled, a scroll mark in its last column."
+  [sheet ground &opt props]
+  (sheet-leaf
+    (merge {:height :grow} (or props {}))
+    (fn [canvas x top w h]
+      (def w (dec w))
+      (when-let [item (list-sheet-chosen sheet)]
+        (canvas/write canvas x top (text/clip (item :label) w) (sheet-ink :title :ground ground :bold true))
+        (def lines (mapcat (fn [[text tone]]
+                             (if (empty? text) [["" tone]]
+                               (map |[$ tone] (theme/wrapped-lines text w))))
+                           (or ((sheet :detail) item) [])))
+        (def room (- h 2))
+        (def offset (max 0 (min (sheet :detail-offset) (- (length lines) room))))
+        (put sheet :detail-offset offset)
+        (for i 0 (min room (- (length lines) offset))
+          (def [text tone] (lines (+ offset i)))
+          (canvas/write canvas x (+ top 2 i) text (sheet-ink (or tone :foreground) :ground ground)))
+        (list/scroll-marks canvas (+ x w) (+ top 2) (+ top h -1) offset room (length lines) (sheet-ink :muted :ground ground))))))
 
-(defn- paint-list [sheet canvas x top w h ground]
-  (def v (list-sheet-visible sheet))
-  (def sel (min (sheet :sel) (dec (length v))))
-  # The list paints inside its rectangle: an empty label wraps in it, a
-  # badge wider than its row is cut at the row's edge.
-  (canvas/with-clip
-    canvas [x top w h]
-    (fn []
+(defn- item-list
+  "The items on GROUND, the chosen lifted, each a row to click; while there
+  are none, the empty label wrapped."
+  [sheet ground &opt props]
+  (sheet-leaf
+    (merge {:height :grow} (or props {}))
+    (fn [canvas x top w h]
+      (def v (list-sheet-visible sheet))
+      (def sel (min (sheet :sel) (dec (length v))))
       (when (empty? v)
         (eachp [i line] (theme/wrapped-lines (sheet :empty-label) (dec w))
-          (canvas-put canvas (inc x) (+ top i) line (sheet-ink :muted :ground ground))))
+          (canvas/write canvas (inc x) (+ top i) line (sheet-ink :muted :ground ground))))
       (put sheet :offset
            (list/paint canvas x top w h (length v) sel (sheet :offset)
                        (fn [at r selected]
@@ -386,30 +366,45 @@
                                     (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil)))
                        :marks-ink (sheet-ink :muted :ground ground))))))
 
-(defn- list-sheet-wide [sheet canvas edges]
-  (def l (wide-sheet canvas edges (min 36 (math/floor (/ (canvas :width) 3)))))
-  (def top (l :top))
-  (def inner (l :inner))
-  (def rail (l :rail-width))
-  (canvas-put canvas 2 (inc top) (paint/clip-text-to-width (sheet :title) (- rail 4)) (sheet-ink :title :ground (l :rail) :bold true))
-  (def caret (paint-search-field canvas 2 (+ top 3) (- rail 4) (sheet :query) "Type to search" (l :field)))
-  (paint-list sheet canvas 1 (+ top 5) (- rail 2) (- inner 7) (l :rail))
-  (paint-detail sheet canvas (l :px) (inc top) (l :pw) (- inner 4) (l :pane))
-  (paint-keys sheet canvas (+ top inner -1) (l :px) (+ (l :px) (l :pw)) (sheet :keys) (sheet :flash) (l :pane))
-  caret)
+(defn- list-sheet-wide
+  "From 84 columns: the title, the search field and the list on a rail a
+  third of the sheet wide (36 at most), the chosen item and the key row in
+  the pane beside it."
+  [sheet edges width height]
+  (def [rail pane] [(sheet-ground :sheet-rail) (sheet-ground :sheet)])
+  (layout/row {}
+    (sheet-lane rail edges {:width (min 36 (math/floor (/ width 3))) :pad [1 1 2 1]}
+        (sheet-leaf {:pad [0 1]}
+                    (fn [c x y w _]
+                      (canvas/write c x y (text/clip (sheet :title) w) (sheet-ink :title :ground rail :bold true))))
+        (layout/space :height 1)
+        (search-field sheet "Type to search" (sheet-ground :composer))
+        (layout/space :height 1)
+        (item-list sheet rail))
+    (sheet-lane pane edges {:width :grow :pad [1 2 0 3]}
+        (detail sheet pane)
+        (layout/space :height 2)
+        (key-row sheet pane {:pad [0 1 0 0]}))))
 
-(defn- list-sheet-stacked [sheet canvas edges]
-  (def l (stacked-sheet canvas edges))
-  (def top (l :header-row))
-  (def h (- (l :hint-row) top 2))
-  (if (sheet :open)
-    (paint-detail sheet canvas (l :px) top (l :pw) h (l :pane))
-    (do (canvas-put canvas (l :px) top (sheet :title) (sheet-ink :title :ground (l :pane) :bold true))
-      (when (pos? (length (sheet :query)))
-        (paint-search-line canvas (+ (l :px) (theme/text-display-width (sheet :title)) 2) top (l :pw) (sheet :query) (l :pane) 20))
-      (paint-list sheet canvas (dec (l :px)) (+ top 2) (+ (l :pw) 2) h (l :pane))))
-  (paint-keys sheet canvas (l :hint-row) (l :px) (+ (l :px) (l :pw)) (sheet :keys) (sheet :flash) (l :pane))
-  nil)
+(defn- list-sheet-stacked
+  "Narrower: one pane -- the title (and a query typed) over the list, or the
+  chosen item laid open -- and the key row."
+  [sheet edges width height]
+  (def pane (sheet-ground :sheet))
+  (def pad (if (>= width 60) 3 2))
+  (defn header [c x y w _]
+    (canvas/write c x y (sheet :title) (sheet-ink :title :ground pane :bold true))
+    (when (pos? (length (sheet :query)))
+      (def at (canvas/write c (+ x (theme/text-display-width (sheet :title)) 2) y "Search " (sheet-ink :muted :ground pane)))
+      (canvas/write c at y (text/clip-tail (sheet :query) (max 1 (- w pad 20))) (sheet-ink :foreground :ground pane))))
+  # A row clear above and below the parts from 20 rows inside the edges.
+  (sheet-lane pane edges {:width :grow :pad (if (and edges (>= height 22)) [1 0] 0)}
+    ;(if (sheet :open)
+       [(detail sheet pane {:pad [0 (dec pad) 0 pad]}) (layout/space :height 2)]
+       [(sheet-leaf {:pad [0 0 0 pad]} header)
+        (layout/space :height 1)
+        (item-list sheet pane {:pad [0 (dec pad)]})])
+    (key-row sheet pane {:pad [0 pad]})))
 
 (defn list-sheet-key
   "The list sheet's keys: ON-KEY first (truthy when it took K), then the
@@ -417,7 +412,6 @@
   Esc."
   [model sheet k]
   (def code (k :code))
-  (def page (max 1 (- (m/shell-overhead (model :term-height)) 0)))
   (cond
     (and (sheet :on-key) ((sheet :on-key) model sheet k)) nil
     (= code :up) (list-sheet-move sheet -1)
@@ -442,7 +436,8 @@
   (def sheet (open-sheet model title
                          :items items :detail detail :keys keys :sel 0 :offset 0 :detail-offset 0
                          :query "" :open nil :empty-label "Nothing here" ;kvs))
-  (put sheet :paint (sheet-painter [110 32] list-sheet-wide list-sheet-stacked))
+  (put sheet :paint (fn [model sheet width height]
+                      (paint-sheet model sheet width height [110 32] list-sheet-wide list-sheet-stacked)))
   (put sheet :key list-sheet-key)
   (put sheet :paste (fn [model sheet text] (put sheet :query (string (sheet :query) text)) (put sheet :sel 0)))
   (put sheet :wheel (fn [model sheet delta x y] (put sheet :detail-offset (max 0 (+ (sheet :detail-offset) delta)))))

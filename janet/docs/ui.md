@@ -240,8 +240,21 @@ key follows the words while it fits.  Positions the pointer needs (the
 composer's origin, the footer's row and links, a panel's top) are read off
 the arranged elements.
 
+Sheets and docked dialogs are built the same way.  A sheet (`tui/sheet`)
+is a tree rendered onto a canvas: `sheet-box` centres it with a stack,
+`sheet-lane`s of its grounds (a filled column, half-block edges) hold its
+parts -- the title, the search field, the list, the chosen item laid open,
+the key row (`ui/hints`) -- each a leaf painting into the rectangle it is
+given and recording its click targets (`ui/hit`) as it paints.  A docked
+dialog (`tui/dialog`) is a column of panel lines: a blank, the header
+(the title or tab strip, the summary or search row), the body (the picture
+and the list, laid out in the rows the body is given) and the footer's key
+row; a short panel cuts the footer, then the header.  The caret's cell,
+the list rows the pointer hovers and wheels, and the tab chips and key
+caps a click lands on are read off that column's arranged lines.
+
 The TUI keeps its own names for what moved here (`theme/text-display-width`
-is `text/display-width`, `sheet/canvas-put` is `canvas/write`,
+is `text/display-width`, `paint/clip-text-to-width` is `text/clip`,
 `dialog/wrap-selection` is `list/wrap-selection`, `keys/search-score` is
 `list/match-score` ...), so its paints are byte for byte what they were.
 The library rides the TUI's pack in the built executable (`lazy.janet`):

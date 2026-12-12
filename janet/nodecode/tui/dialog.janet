@@ -22,6 +22,7 @@
 (import ../term/message :as msg)
 (import ../term/program)
 (import ./theme)
+(import ../ui/layout)
 (import ../ui/list)
 (import ../ui/field)
 (import ../ui/hints)
@@ -37,11 +38,9 @@
 # ------------------------------------------------------------ the geometry
 
 (def dialog-frame-max-height "Tallest docked panel." 20)
-(def docked-dialog-footer-rows "Footer rows a docked panel reserves." 3)
 (def docked-panel-pad-left "Columns of panel fill left of the content." 3)
 (def docked-panel-pad-right "Columns of panel fill right of the content." 4)
 (def docked-panel-content-col "Content column inside the padded rect." 1)
-(def docked-panel-search-row "Header row carrying the search or summary text." 2)
 (def dialog-row-overflow-mark "What an entry too long for its row wears at the cut." " … ")
 (def docked-panel-lane-gap "Columns between a row's left flow and its right lane." 2)
 (def dialog-input-field-gap "Columns between an input field's label and its value." 2)
@@ -296,48 +295,38 @@
 (def scrollbar-cell "What a row's bar lane paints at ROW: :thumb, :track or nil (ui/list)." list/scrollbar-cell)
 
 (defn docked-panel-row
-  "One full-WIDTH panel row: PAD-LEFT of fill, SEGS at COL clipped to the
-  rect (MARK at a cut), RIGHT flush right, the SCROLLBAR cell (:thumb or
+  "One full-WIDTH panel row: the left pad, SEGS at COL clipped to the rect
+  (MARK at a cut), RIGHT flush right, the SCROLLBAR cell (:thumb or
   :track), then the right pad.  GROUND, an rgb, lifts a chosen row; LEAD,
   LEAD-WIDTH columns, stands left of the text (a picture beside a list)."
-  [segs width surface &named col scrollbar pad-left pad-right bar-gap mark right lead lead-width ground]
+  [segs width surface &named col scrollbar mark right lead lead-width ground]
   (default col docked-panel-content-col)
-  (default pad-left docked-panel-pad-left)
-  (default pad-right docked-panel-pad-right)
-  (default bar-gap 0)
-  (default lead-width 0)
   (default ground surface)
-  (def pad-left (min pad-left (max 0 width)))
-  (def pad-right (min pad-right (- width pad-left)))
-  (def lead-width (max 0 (min lead-width (- width pad-left pad-right))))
-  (def lead (and (pos? lead-width) (lay/clip-segs (or lead []) lead-width)))
+  (def pad-left (min docked-panel-pad-left width))
+  (def pad-right (min docked-panel-pad-right (- width pad-left)))
+  (def lead-width (max 0 (min (or lead-width 0) (- width pad-left pad-right))))
+  (def lead (lay/clip-segs (or lead []) lead-width))
   (def inner (- width pad-left pad-right lead-width))
   (def col (min col inner))
-  (def lane (+ 1 (* 2 bar-gap)))
-  (def bar (and scrollbar (> (- inner col) (if (pos? bar-gap) lane 0))))
-  (def room (- inner col (if bar lane 0)))
+  (def bar (and scrollbar (> inner col)))
+  (def room (- inner col (if bar 1 0)))
   (def right (lay/clip-segs (or right []) (max 0 room)))
   (def right-width (lay/segs-display-width right))
-  (def gap (if (pos? right-width) docked-panel-lane-gap 0))
-  (def kept (lay/clip-segs (or segs []) (max 0 (- room right-width gap)) :mark mark))
-  (defn fill-run [n &opt fill] (lay/blank-frame-row (max 0 n) (if (nil? fill) surface fill)))
-  (defn paint [lane &opt fill]
-    (def fill (if (nil? fill) surface fill))
-    (string/join (map |(lay/seg-render $ fill :force-bg (not (dictionary? ($ :tone)))) lane) ""))
+  (def kept (lay/clip-segs (or segs []) (max 0 (- room right-width (if (pos? right-width) docked-panel-lane-gap 0))) :mark mark))
+  (defn fill [n &opt g] (lay/blank-frame-row (max 0 n) (or g surface)))
+  (defn paint [lane g] (string/join (map |(lay/seg-render $ g :force-bg (not (dictionary? ($ :tone)))) lane)))
   (def lift (if (deep= ground surface) 0 col))
   (def thumb (if (= scrollbar :thumb) "█" " "))
-  (string (if (pos? lead-width) (string (fill-run pad-left) (paint lead)) "")
-          (fill-run (+ (if (pos? lead-width) (- lead-width (lay/segs-display-width lead)) pad-left) (- col lift)))
-          (fill-run lift ground)
+  (string (if (pos? lead-width) (string (fill pad-left) (paint lead surface)) "")
+          (fill (+ (if (pos? lead-width) (- lead-width (lay/segs-display-width lead)) pad-left) (- col lift)))
+          (fill lift ground)
           (paint kept ground)
-          (fill-run (- room (lay/segs-display-width kept) right-width) ground)
+          (fill (- room (lay/segs-display-width kept) right-width) ground)
           (paint right ground)
-          (if bar
-            (string (fill-run bar-gap)
-                    (if surface (theme/styled thumb (theme/style-for-tone (if (= scrollbar :thumb) :scrollbar-thumb :scrollbar-track))) thumb)
-                    (fill-run bar-gap))
-            "")
-          (fill-run pad-right)))
+          (cond (not bar) ""
+                surface (theme/styled thumb (theme/style-for-tone (if (= scrollbar :thumb) :scrollbar-thumb :scrollbar-track)))
+                thumb)
+          (fill pad-right)))
 
 (defn docked-panel-room "The columns a panel row gives its SEGS at WIDTH." [width &opt scrollbar]
   (max 0 (- width docked-panel-pad-left docked-panel-content-col docked-panel-pad-right (if scrollbar 1 0))))
@@ -400,25 +389,17 @@
 (defn dialog-header-row-count "Header rows: tab row, blank, summary (or its rows), blank." [dialog]
   (or (dialog :header-rows) (+ 3 (max 1 (length (dialog :summary-rows))))))
 
-(defn dialog-footer-row-count "Footer rows; :none removes them." [dialog]
-  (if (= :none (dialog :footer-hints)) 0 docked-dialog-footer-rows))
 
 (defn dialog-input-field "[label shown] of a dialog in input mode, or nil." [dialog]
   (when (and dialog (dialog :input-label))
     [(dialog :input-label)
      (if (dialog :input-secret) (string/repeat "*" (length (dialog :input))) (dialog :input))]))
 
-(var field-rows-hook
-  "(fn [dialog width surface] -> rows or nil): the body a wizard step shows in
-  a list's place (tui/models-wizard.janet sets it)."
-  nil)
-
 (defn dialog-field-rows
-  "The rows DIALOG's body shows in place of a list: the input mode's field --
-  or a wizard step's check or result -- else nil."
+  "The rows DIALOG's body shows in place of a list in the input mode: the
+  field, else nil."
   [dialog width surface]
-  (cond
-    (dialog :input-label)
+  (when (dialog :input-label)
     (let [[field-label value] (dialog-input-field dialog)]
       (array/concat
         @[(docked-panel-row [(seg :text field-label :tone :system) (seg :text (lay/spaces dialog-input-field-gap) :tone :system)
@@ -426,8 +407,7 @@
                             width surface)
           (docked-panel-row [] width surface)]
         (if (pos? (length (dialog :input-context)))
-          @[(docked-panel-row [(seg :text (dialog :input-context) :tone :muted)] width surface)] @[])))
-    field-rows-hook (field-rows-hook dialog width surface)))
+          @[(docked-panel-row [(seg :text (dialog :input-context) :tone :muted)] width surface)] @[])))))
 
 (defn dialog-content-rows "Body rows DIALOG's content fills at WIDTH." [dialog width]
   (if-let [field (dialog-field-rows dialog width nil)]
@@ -517,26 +497,35 @@
         (pos? (length (dialog :search))) [(seg :text (dialog :search) :tone :composer)]
         [(seg :text (if (pos? (length (dialog :search-placeholder))) (dialog :search-placeholder) "Type to search") :tone :muted)]))
 
-(defn docked-dialog-header-rows "The panel header, cut to COUNT rows." [dialog width surface count]
+(defn- line
+  "A panel line, a one-row ui/layout leaf named ID: `docked-panel-row` of
+  SEGS on SURFACE with OPTS, at its width.  SEGS stay in its :segs for the
+  pointer."
+  [id segs surface & opts]
+  (layout/leaf @{:id id :height 1 :segs segs
+                 :rows (fn [_ [_ _ w _] _] [(docked-panel-row segs w surface ;opts)])}))
+
+(defn- docked-header
+  "The panel's header: the title (or the tab strip), a blank, the summary's
+  rows or the search row (or the subtitle), a blank; cut to :header-rows."
+  [dialog surface]
   (def tabs (dialog :tabs))
-  (def title-tone (if tabs :muted (dialog :title-tone)))
-  (def bold (and (not tabs) (not= (dialog :title-tone) :dialog-accent)))
   (def context (string/trim (dialog :context)))
-  (def rows
-    @[(docked-panel-row
-        [;(if (or (not tabs) (pos? (length (dialog :title))))
-            [(seg :text (string " " (dialog :title) " " (if tabs " " "")) :tone title-tone :bold bold)] [])
-         ;(dialog-tab-segs dialog)
-         ;(if (and (not tabs) (pos? (length (dialog :context)))) [(seg :text (dialog :context) :tone :muted)] [])]
-        width surface :col 0
-        :right (when (and tabs (pos? (length context))) [(seg :text context :tone :muted)]))
-      (docked-panel-row [] width surface)
-      ;(if (pos? (length (dialog :summary-rows)))
-         (map |(docked-panel-row $ width surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
-         [(docked-panel-row (third-row-segs dialog) width surface
-                            :mark (and (not (dialog :searchable)) dialog-row-overflow-mark))])
-      (docked-panel-row [] width surface)])
-  (array/slice rows 0 (min count (length rows))))
+  (layout/column
+    {:height (dialog :header-rows)}
+    (line :title
+          [;(if (or (not tabs) (pos? (length (dialog :title))))
+              [(seg :text (string " " (dialog :title) " " (if tabs " " "")) :tone (if tabs :muted (dialog :title-tone))
+                    :bold (and (not tabs) (not= (dialog :title-tone) :dialog-accent)))] [])
+           ;(dialog-tab-segs dialog)
+           ;(if (and (not tabs) (pos? (length (dialog :context)))) [(seg :text (dialog :context) :tone :muted)] [])]
+          surface :col 0 :right (when (and tabs (pos? (length context))) [(seg :text context :tone :muted)]))
+    (line nil [] surface)
+    ;(if (pos? (length (dialog :summary-rows)))
+       (map |(line nil $ surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
+       [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
+              :mark (and (not (dialog :searchable)) dialog-row-overflow-mark))])
+    (line nil [] surface)))
 
 (defn docked-dialog-list-rows
   "The body's list: the windowed rows with the scrollbar, the input body, or
@@ -574,49 +563,50 @@
                   (def index (+ offset r))
                   (def entry (and (< index (+ offset visible)) (get rows index)))
                   (def row-room (- (docked-panel-room width thumb-height) lead-width))
-                  (if-let [paint (and entry (entry :paint))]
-                    (let [lane (- (+ row-room docked-panel-content-col) (if thumb-height 1 0))
-                          [segs ground] (paint (= index selection) lane)
-                          kept (lay/clip-segs segs lane :mark dialog-row-overflow-mark)]
-                      (docked-panel-row (if thumb-height
-                                          [;kept (seg :text (lay/spaces (- lane (lay/segs-display-width kept))) :tone :muted)
-                                           (seg :text " " :tone (if surface (theme/vstyle :bg surface) :muted))]
-                                          segs)
-                                        width surface :col 0
-                                        :ground (if (and surface ground) ((theme/style-for-tone ground) :bg) surface)
-                                        :scrollbar (scrollbar-cell thumb-top thumb-height r)
-                                        :mark dialog-row-overflow-mark :lead (get lead r) :lead-width lead-width))
-                    (docked-panel-row (when entry
-                                        (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns
-                                                           :marker (or (nil? surface) (dialog :option-marker)) :room row-room))
-                                      width surface
-                                      :scrollbar (scrollbar-cell thumb-top thumb-height r)
-                                      :mark dialog-row-overflow-mark :lead (get lead r) :lead-width lead-width))))))))
+                  (def paint (and entry (entry :paint)))
+                  (def [segs ground]
+                    (if paint
+                      (let [lane (- (+ row-room docked-panel-content-col) (if thumb-height 1 0))
+                            [segs ground] (paint (= index selection) lane)
+                            kept (lay/clip-segs segs lane :mark dialog-row-overflow-mark)]
+                        [(if thumb-height
+                           [;kept (seg :text (lay/spaces (- lane (lay/segs-display-width kept))) :tone :muted)
+                            (seg :text " " :tone (if surface (theme/vstyle :bg surface) :muted))]
+                           segs)
+                         (when (and surface ground) ((theme/style-for-tone ground) :bg))])
+                      [(when entry
+                         (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns
+                                            :marker (or (nil? surface) (dialog :option-marker)) :room row-room))]))
+                  (docked-panel-row segs width surface :col (and paint 0) :ground ground
+                                    :scrollbar (scrollbar-cell thumb-top thumb-height r)
+                                    :mark dialog-row-overflow-mark :lead (get lead r) :lead-width lead-width)))))))
     (seq [r :range [0 count]]
       (or (get rows r) (docked-panel-row [] width surface :lead (get lead r) :lead-width lead-width)))))
 
-(defn docked-dialog-body-rows "The body, exactly COUNT rows: the picture, then the list." [dialog width surface count]
-  (def [picture whole lead] (dialog-picture-rows dialog count width))
-  (if lead
-    (docked-dialog-list-rows dialog width surface count :lead (picture-segs (dialog :picture) surface) :lead-width lead)
-    (array/concat
-      (if (pos? picture)
-        (array/concat
-          (if whole
-            (map |(docked-panel-row $ width surface) (picture-segs (dialog :picture) surface))
-            @[(docked-panel-row [(seg :text (string (if (pos? (length (or (get-in dialog [:picture :label]) "")))
-                                                     (get-in dialog [:picture :label]) "The picture")
-                                                   ": a larger window shows it") :tone :muted)] width surface)])
-          @[(docked-panel-row [] width surface)])
-        @[])
-      (or (docked-dialog-list-rows dialog width surface (- count picture)) @[]))))
+(defn- docked-body
+  "The body W x H: the picture -- beside the list, whole above it, or named
+  when it does not fit -- then the list (:list)."
+  [dialog surface w h]
+  (def [picture whole lead] (dialog-picture-rows dialog h w))
+  (layout/column
+    {}
+    ;(cond (or lead (zero? picture)) []
+           whole [;(map |(line nil $ surface) (picture-segs (dialog :picture) surface)) (line nil [] surface)]
+           [(line nil [(seg :text (string (if (pos? (length (or (get-in dialog [:picture :label]) "")))
+                                            (get-in dialog [:picture :label]) "The picture")
+                                          ": a larger window shows it") :tone :muted)] surface)
+            (line nil [] surface)])
+    (layout/leaf @{:id :list :height :grow
+                   :rows (fn [_ [_ _ w h] _]
+                           (docked-dialog-list-rows dialog w surface h :lead-width lead
+                                                    :lead (and lead (picture-segs (dialog :picture) surface))))})))
 
 (defn docked-dialog-heights
   "[docked reach whole] for DIALOG in MODEL's window."
   [model dialog]
   (def height (max 4 (model :term-height)))
   (def reach (if (m/shell-footer? height) (- height 5) (- height 3)))
-  (def chrome (+ (dialog-header-row-count dialog) (dialog-footer-row-count dialog) 2))
+  (def chrome (+ (dialog-header-row-count dialog) (if (= :none (dialog :footer-hints)) 0 3) 2))
   (def width (max 8 (model :term-width)))
   (def [picture whole lead] (dialog-picture-rows dialog (- reach chrome) width))
   (def beside (if lead (math/ceil (/ (length (get-in dialog [:picture :rows])) 2)) 0))
@@ -655,40 +645,60 @@
    :checkpoint [["enter" "select"] ["esc" "close"] ["up/down" "navigate"]]
    :help [["esc" "close"] ["up/down" "navigate"]]})
 
+(defn- docked-footer
+  "The panel's footer: a blank, the key row (:keys) -- the hints that fit,
+  or a status said in the last five seconds -- a blank."
+  [model dialog width surface]
+  (def hints (if (indexed? (dialog :footer-hints)) (dialog :footer-hints) (get footer-hint-sets (dialog :footer-hints))))
+  (def said (let [s (composer/active-status model)] (and s (< (- (os/clock :monotonic) (s :born)) 5) s)))
+  (def hint (or (dialog :hint)
+                (cond (dialog :searchable) "esc close  up/down navigate  type search"
+                      (dialog :on-detail) "enter select  i details  esc close"
+                      "esc close  up/down navigate")))
+  (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
+  (def units (seq [unit :in [;(or hints (hint-key-units hint))
+                             ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
+               (if (indexed? unit)
+                 (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]
+                   [(seg :text (string " " (unit 0) " ") :tone (theme/style-for-tone :key-chip) :target target)
+                    (seg :text (string " " (unit 1)) :tone (tone target) :target target)])
+                 [(seg :text unit :tone :muted)])))
+  (layout/column
+    {}
+    (line nil [] surface)
+    (line :keys (if said
+                  [(seg :text (string/replace-all "\n" " " (said :text)) :tone (if (said :error-p) :danger :muted))]
+                  (fitted-hint-segs units (docked-panel-room width)))
+          surface :mark dialog-row-overflow-mark)
+    (line nil [] surface)))
+
+(defn- docked-panel
+  "The open docked DIALOG's panel WIDTH wide, a ui/layout column: a blank,
+  the header, the body (:body, the rest), the footer.  A short panel cuts
+  the footer, then the header."
+  [model dialog width]
+  (def surface (docked-panel-surface-bg))
+  (layout/column
+    {}
+    (line nil [] surface)
+    (docked-header dialog surface)
+    (layout/leaf @{:id :body :height :grow
+                   :rows (fn [_ [_ _ w h] pen] (layout/strings (docked-body dialog surface w h) w h :pen pen))})
+    ;(if (= :none (dialog :footer-hints)) [] [(docked-footer model dialog width surface)])))
+
 (defn dialog-panel-rows
   "The open docked dialog's panel rows (one fewer than it spans), or nil."
   [model width bg]
-  (def dialog (current model))
-  (def panel (docked-dialog-panel-height model))
-  (when (and dialog panel)
-    (def surface (docked-panel-surface-bg))
-    (def inner (- panel 2))
-    (def header (min (dialog-header-row-count dialog) inner))
-    (def footer (min (dialog-footer-row-count dialog) (- inner header)))
-    (def hints (if (indexed? (dialog :footer-hints)) (dialog :footer-hints) (get footer-hint-sets (dialog :footer-hints))))
-    (def said (let [s (composer/active-status model)] (and s (< (- (os/clock :monotonic) (s :born)) 5) s)))
-    (def hint (or (dialog :hint)
-                  (cond (dialog :searchable) "esc close  up/down navigate  type search"
-                        (dialog :on-detail) "enter select  i details  esc close"
-                        "esc close  up/down navigate")))
-    (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
-    (def units (seq [unit :in [;(or hints (hint-key-units hint))
-                               ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
-                 (if (indexed? unit)
-                   (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]
-                     [(seg :text (string " " (unit 0) " ") :tone (theme/style-for-tone :key-chip) :target target)
-                      (seg :text (string " " (unit 1)) :tone (tone target) :target target)])
-                   [(seg :text unit :tone :muted)])))
-    (def key-row (if said
-                   (docked-panel-row [(seg :text (string/replace-all "\n" " " (said :text)) :tone (if (said :error-p) :danger :muted))]
-                                     width surface :mark dialog-row-overflow-mark)
-                   (docked-panel-row (fitted-hint-segs units (docked-panel-room width)) width surface
-                                     :mark dialog-row-overflow-mark)))
-    (def foot @[(docked-panel-row [] width surface) key-row (docked-panel-row [] width surface)])
-    (array/concat @[(docked-panel-row [] width surface)]
-                  (docked-dialog-header-rows dialog width surface header)
-                  (docked-dialog-body-rows dialog width surface (- inner header footer))
-                  (array/slice foot 0 (min footer 3)))))
+  (when-let [panel (docked-dialog-panel-height model)]
+    (layout/strings (docked-panel model (current model) width) width (dec panel) :pen (lay/pen (docked-panel-surface-bg)))))
+
+(defn- docked-layout
+  "The open docked panel arranged where this frame stands it, or nil."
+  [model]
+  (when-let [panel (docked-dialog-panel-height model)
+             top (model :panel-top)]
+    (def width (max 8 (model :term-width)))
+    (layout/arrange (docked-panel model (current model) width) [0 top width (dec panel)])))
 
 # ---------------------------------------------------- where things stand
 
@@ -697,16 +707,15 @@
        (or (nil? (dialog :step)) (= :provider (dialog :step)))))
 
 (defn dialog-body-band
-  "[first-row height]: the 0-based frame row the list body starts on and its
+  "[first-row height]: the 0-based frame row the list starts on and its
   rows, or nil while no panel fits."
   [model dialog]
-  (when-let [panel (docked-dialog-panel-height model)
-             top (model :panel-top)]
-    (def inner (- panel 2))
-    (def header (min (dialog-header-row-count dialog) inner))
-    (def body (- inner header (min (dialog-footer-row-count dialog) (- inner header))))
-    (def [picture] (dialog-picture-rows dialog body (max 8 (model :term-width))))
-    [(+ top 1 header picture) (- body picture)]))
+  (when-let [el (docked-layout model)]
+    (def body (layout/find el :body))
+    (def [_ _ w h] (body :rect))
+    (def inner (layout/arrange (docked-body dialog (docked-panel-surface-bg) w h) (body :rect)))
+    (def [_ y _ height] ((layout/find inner :list) :rect))
+    [y height]))
 
 (defn dialog-hover-index "The visible-row index under frame row Y (0-based), or nil." [model y]
   (def dialog (current model))
@@ -731,20 +740,17 @@
   searchable list, or past an input field's value."
   [model]
   (def dialog (current model))
-  (when-let [panel (docked-dialog-panel-height model)
-             top (model :panel-top)]
-    (def inner (- panel 2))
-    (def header (min (dialog-header-row-count dialog) inner))
+  (when-let [el (docked-layout model)]
     (def col0 (+ docked-panel-pad-left docked-panel-content-col))
+    (defn past [id & texts]
+      (def [_ y _ h] ((layout/find el id) :rect))
+      (when (pos? h)
+        [(min (dec (model :term-width)) (+ col0 ;(map theme/text-display-width texts))) y]))
     (cond
       (dialog :input-label)
       (let [[field-label value] (dialog-input-field dialog)]
-        (when (> (- inner header (dialog-footer-row-count dialog)) 0)
-          [(min (dec (model :term-width)) (+ col0 (theme/text-display-width field-label) dialog-input-field-gap (theme/text-display-width value)))
-           (+ top 1 header)]))
-      (and (dialog :searchable) (> header docked-panel-search-row) (empty? (dialog :summary-rows)))
-      [(min (dec (model :term-width)) (+ col0 (theme/text-display-width (dialog :search))))
-       (+ top 1 docked-panel-search-row)])))
+        (past :body field-label (lay/spaces dialog-input-field-gap) value))
+      (layout/find el :search) (past :search (dialog :search)))))
 
 # ------------------------------------------------------------- the keys
 
@@ -859,29 +865,14 @@
 
 (defn- panel-target-at
   "The target a panel row painted under 0-based X, Y: a tab chip or a key's
-  hint, read off the row's plain text."
+  hint, read off the segments of the line there."
   [model x y]
-  (def dialog (current model))
-  (when-let [panel (docked-dialog-panel-height model) top (model :panel-top)]
-    (def r (- y top))
-    (def width (max 8 (model :term-width)))
-    (def inner (- panel 2))
-    (def header (min (dialog-header-row-count dialog) inner))
-    (def footer (min (dialog-footer-row-count dialog) (- inner header)))
-    (defn hit [segs start] (hit/seg-at segs start x))
-    (cond
-      (and (= r 1) (dialog :tabs))
-      (hit [;(if (pos? (length (dialog :title))) [(seg :text (string " " (dialog :title) "  "))] []) ;(dialog-tab-segs dialog)]
-           docked-panel-pad-left)
-      (and (pos? footer) (= r (+ 1 inner (- footer) 1)) (not (composer/active-status model)))
-      (let [hints (if (indexed? (dialog :footer-hints)) (dialog :footer-hints) (get footer-hint-sets (dialog :footer-hints)))
-            units (seq [u :in [;(or hints (hint-key-units (or (dialog :hint) "esc close  up/down navigate")))
-                               ;(if-let [p (dialog-fullscreen-hint model dialog)] [p] [])]]
-                    (if (indexed? u)
-                      (let [t (and (keys/hint-key-press (u 0)) [:key (u 0)])]
-                        [(seg :text (string " " (u 0) " ") :target t) (seg :text (string " " (u 1)) :target t)])
-                      [(seg :text u)]))]
-        (hit (fitted-hint-segs units (docked-panel-room width)) (+ docked-panel-pad-left docked-panel-content-col))))))
+  (when-let [el (docked-layout model)]
+    (defn on [id from]
+      (def l (layout/find el id))
+      (when (and l (hit/inside? (l :rect) x y)) (hit/seg-at (l :segs) from x)))
+    (or (when ((current model) :tabs) (on :title docked-panel-pad-left))
+        (unless (composer/active-status model) (on :keys (+ docked-panel-pad-left docked-panel-content-col))))))
 
 (var key-handler "(fn [model key-msg] -> [model cmd]): the frame's key ladder, for a clicked key hint." nil)
 
