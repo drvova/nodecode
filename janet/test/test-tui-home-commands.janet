@@ -245,6 +245,29 @@
                 (get-in (last calls) [2 "history"]))
          "a follow-up sends only the newest exchanges back"))
 
+(deftest "/btw: the thread wraps at the width the pane paints at, a resize re-wraps it"
+  (stub)
+  (def held @[])
+  (set home/api-call (fn [model method path body then & _] (array/push calls [method path body]) (array/push held then)))
+  (def model (frame-model 100 30))
+  (defn screen [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (run-line model "/btw why?")
+  (def words (string/join (seq [i :range [0 24]] (string "word" i)) " "))
+  ((last held) model @{"text" words})
+  (defn answer-rows []
+    (filter |(string/find "word" $) (screen)))
+  (def wide (answer-rows))
+  (def d (dialog/current model))
+  (check (= 2 (length wide)) (string "two rows at 100 columns: " (length wide)))
+  (frame/update model (msg/window-size 60 30))
+  (def narrow (answer-rows))
+  (check (= 4 (length narrow)) (string "four rows at 60 columns: " (length narrow)))
+  (check (all |(not (string/find "…" $)) narrow) "re-wrapped, not cut")
+  (check (string/find "word23" (string/join narrow " ")) "the last word still shows")
+  (check (= (d :btw-width) (do (screen) (d :btw-width))) "a frame at the same width wraps nothing again")
+  (frame/update model (msg/window-size 100 30))
+  (check (deep= wide (answer-rows)) "back at 100 columns: the first wrap again"))
+
 # ------------------------------------------------------------ /doctor, /backup
 
 (deftest "/doctor shows the facts, remedies on the problems"

@@ -260,10 +260,18 @@
 
 (def btw-history-count "How many earlier exchanges a /btw follow-up sends back." 4)
 
+(defn- btw-wrap-width
+  "The columns /btw's text wraps at in a panel WIDTH wide: the lane its rows
+  paint in (the scrollbar's column kept), less the lead space."
+  [width]
+  (max 1 (dec (dialog/docked-panel-room width true))))
+
 (defn- btw-show-newest
-  "D's rows drawn from THREAD again, its newest question selected and at
-  the window's top -- or the window at the end, when the rest is shorter."
+  "D's rows drawn from THREAD again at WIDTH, its newest question selected
+  and at the window's top -- or the window at the end, when the rest is
+  shorter."
   [d thread width]
+  (put d :btw-width width)
   (put d :rows (btw-rows thread width))
   (dialog/forget-visible-memo d)
   (def at (if (one? (length thread)) 0 (inc (length (btw-rows (array/slice thread 0 -2) width)))))
@@ -277,7 +285,7 @@
   behind it, and waits as long as a slow model takes."
   [model question &opt thread]
   (def thread (array ;(or thread []) @{"question" question :pending true}))
-  (def width (max 1 (dec (dialog/docked-panel-room (or (model :term-width) 80) true))))
+  (def width (btw-wrap-width (or (model :term-width) 80)))
   (var d nil)
   (set d (dialog/open-picker-dialog
            model "/btw" (btw-rows thread width)
@@ -289,7 +297,11 @@
              nil)
            :kind :btw :searchable true :search-placeholder "Ask a follow-up…"
            :footer-hints [["enter" "follow up"] ["esc" "close"]]
-           :on-search (fn [d text] (dialog/picker-rows-filtered-for d text))))
+           :on-search (fn [d text] (dialog/picker-rows-filtered-for d text))
+           # The thread wraps at the width the pane paints at: a resize re-wraps it.
+           :on-width (fn [d panel]
+                       (def w (btw-wrap-width panel))
+                       (unless (= w (d :btw-width)) (btw-show-newest d thread w)))))
   (btw-show-newest d thread width)
   (def earlier (array/slice thread 0 -2))
   (api-call model "POST" "/api/gateway/btw"
@@ -300,7 +312,7 @@
               (def x (last thread))
               (put x :pending nil)
               (if (v :error) (put x :error (v :error)) (put x "answer" (or (v "text") "")))
-              (btw-show-newest d thread width))
+              (btw-show-newest d thread (d :btw-width)))
             :seconds 300 :detached true)
   d)
 
