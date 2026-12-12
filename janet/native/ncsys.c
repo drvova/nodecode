@@ -29,6 +29,7 @@
 #endif
 #include <janet.h>
 #include <string.h>
+#include <stdlib.h>
 /* Windows headers first: wincrypt.h defines X509_NAME and its kin, which
  * OpenSSL's headers then take back. */
 #ifdef _WIN32
@@ -36,6 +37,7 @@
 #include <wincrypt.h>
 #include <winioctl.h>
 #include <io.h>
+#include <shellapi.h>
 #include <fcntl.h>
 #else
 #include <fcntl.h>
@@ -1532,6 +1534,486 @@ WINDOWS_ONLY(cfun_replace_file)
 
 #endif
 
+/* ---- win-native-desktop ---- */
+/*
+ * The desktop's own calls on Windows, in place of the Windows PowerShell
+ * the port once started for them: the clipboard (its picture, its text)
+ * and a notice when a turn ends.  POSIX keeps its programs (wl-paste,
+ * xclip, osascript, notify-send); only `dib-pixels' runs everywhere, a pure
+ * transform the tests check on any platform.
+ *
+ * The clipboard's picture is handed up as the clipboard holds it: the
+ * registered "PNG" format's bytes as they are, the files an Explorer copy
+ * names, or a device-independent bitmap (CF_DIBV5, else CF_DIB), which
+ * `dib-pixels' turns into the pixels image/fit.janet writes as PNG with the
+ * port's own deflate (image/zlib.janet).
+ *
+ * The notice is a notification-area balloon (Shell_NotifyIconW, NIF_INFO),
+ * which Windows 10 and 11 show as a toast: a thread of its own holds a
+ * message-only window and the icon until the balloon times out, is
+ * clicked or closed, or a bound passes, then removes both.  Not the WinRT
+ * toast API: from C that is hand-written COM vtables, an AppUserModelID
+ * the toast is filed under (unregistered, Windows drops it), and an
+ * apartment on the calling thread; the balloon needs shell32 alone.
+ */
+
+static uint32_t le32(const uint8_t *p) {
+    return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+}
+
+static uint32_t le16(const uint8_t *p) {
+    return (uint32_t) p[0] | ((uint32_t) p[1] << 8);
+}
+
+/* A colour mask's lowest set bit and its width. */
+static void mask_shape(uint32_t mask, int *shift, int *bits) {
+    *shift = 0;
+    *bits = 0;
+    if (!mask) return;
+    while (!(mask & 1u)) { mask >>= 1; (*shift)++; }
+    while (mask & 1u) { mask >>= 1; (*bits)++; }
+}
+
+/* The sample MASK picks out of V, scaled to eight bits. */
+static uint8_t mask_sample(uint32_t v, uint32_t mask, int shift, int bits) {
+    if (!bits) return 0;
+    uint32_t s = (v & mask) >> shift;
+    if (bits == 8) return (uint8_t) s;
+    if (bits > 8) return (uint8_t) (s >> (bits - 8));
+    return (uint8_t) ((s * 255u + ((1u << bits) - 1u) / 2u) / ((1u << bits) - 1u));
+}
+
+#define DIB_RGB 0
+#define DIB_BITFIELDS 3
+#define DIB_ALPHABITFIELDS 6
+#define DIB_MAX_PIXELS (8000.0 * 8000.0)
+
+/* (dib-pixels bytes) */
+static Janet cfun_dib_pixels(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    JanetByteView bv = janet_getbytes(argv, 0);
+    const uint8_t *b = bv.bytes;
+    size_t len = (size_t) bv.len;
+    if (len < 40) janet_panic("dib-pixels: shorter than a BITMAPINFOHEADER");
+    uint32_t hsize = le32(b);
+    if (hsize < 40 || hsize > len) janet_panicf("dib-pixels: a header of %d bytes is not one read here", (int) hsize);
+    int32_t width = (int32_t) le32(b + 4);
+    int32_t sheight = (int32_t) le32(b + 8);
+    uint32_t bpp = le16(b + 14);
+    uint32_t comp = le32(b + 16);
+    uint32_t sizeimage = le32(b + 20);
+    uint32_t used = le32(b + 32);
+    int top_down = sheight < 0;
+    int64_t height = sheight < 0 ? -(int64_t) sheight : sheight;
+    if (width <= 0 || height <= 0) janet_panic("dib-pixels: no pixels");
+    if ((double) width * (double) height > DIB_MAX_PIXELS)
+        janet_panicf("dib-pixels: %dx%d is over the pixels one image is opened at", (int) width, (int) height);
+    if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+        janet_panicf("dib-pixels: %d bits a pixel is not one read here", (int) bpp);
+    size_t off = hsize;
+    uint32_t rmask = 0, gmask = 0, bmask = 0, amask = 0;
+    if (comp == DIB_BITFIELDS || comp == DIB_ALPHABITFIELDS) {
+        if (bpp != 16 && bpp != 32) janet_panic("dib-pixels: bit fields at a depth that has none");
+        int count = comp == DIB_ALPHABITFIELDS ? 4 : 3;
+        if (hsize >= 52) {
+            rmask = le32(b + 40); gmask = le32(b + 44); bmask = le32(b + 48);
+            if (hsize >= 56) amask = le32(b + 52);
+            /* Some writers repeat the masks after a V4/V5 header, as a
+             * BITMAPINFOHEADER's would follow it. */
+            if (len >= off + 12 && le32(b + off) == rmask && le32(b + off + 4) == gmask
+                && le32(b + off + 8) == bmask
+                && (!sizeimage || len >= off + 12 + sizeimage))
+                off += 12;
+        } else {
+            if (len < off + 4 * (size_t) count) janet_panic("dib-pixels: its bit fields are cut off");
+            rmask = le32(b + off); gmask = le32(b + off + 4); bmask = le32(b + off + 8);
+            if (count == 4) amask = le32(b + off + 12);
+            off += 4 * (size_t) count;
+        }
+    } else if (comp == DIB_RGB) {
+        if (bpp == 16) { rmask = 0x7C00; gmask = 0x03E0; bmask = 0x001F; }
+        /* BI_RGB's fourth byte is "reserved"; writers put alpha there, or
+         * zero, so it is taken as alpha unless every pixel's is zero. */
+        if (bpp == 32) { rmask = 0x00FF0000; gmask = 0x0000FF00; bmask = 0x000000FF; amask = 0xFF000000; }
+    } else {
+        janet_panicf("dib-pixels: compression %d is not one read here", (int) comp);
+    }
+    const uint8_t *palette = NULL;
+    uint32_t colours = 0;
+    if (bpp <= 8) {
+        colours = used ? used : (1u << bpp);
+        if (colours > 256) colours = 256;
+        if (len < off + 4 * (size_t) colours) janet_panic("dib-pixels: its palette is cut off");
+        palette = b + off;
+        off += 4 * (size_t) colours;
+    }
+    size_t stride = (((size_t) width * bpp + 31) / 32) * 4;
+    if (len < off || (len - off) / stride < (size_t) height) janet_panic("dib-pixels: its pixels are cut off");
+    int rs, rb, gs, gb, bs, bb, as, ab;
+    mask_shape(rmask, &rs, &rb); mask_shape(gmask, &gs, &gb);
+    mask_shape(bmask, &bs, &bb); mask_shape(amask, &as, &ab);
+    /* What the alpha holds: all zero, all opaque, or a picture's. */
+    int channels = 3;
+    if (amask) {
+        int any_set = 0, any_clear = 0;
+        for (int64_t y = 0; y < height && !(any_set && any_clear); y++) {
+            const uint8_t *row = b + off + (size_t) y * stride;
+            for (int32_t x = 0; x < width; x++) {
+                uint32_t v = bpp == 32 ? le32(row + 4 * (size_t) x) : le16(row + 2 * (size_t) x);
+                uint8_t a = mask_sample(v, amask, as, ab);
+                if (a) any_set = 1;
+                if (a != 255) any_clear = 1;
+            }
+        }
+        if (any_set && any_clear) channels = 4;
+    }
+    size_t total = (size_t) width * (size_t) height * (size_t) channels;
+    JanetBuffer *out = janet_buffer((int32_t) total);
+    uint8_t *d = out->data;
+    for (int64_t y = 0; y < height; y++) {
+        int64_t sy = top_down ? y : height - 1 - y;
+        const uint8_t *row = b + off + (size_t) sy * stride;
+        uint8_t *o = d + (size_t) y * (size_t) width * (size_t) channels;
+        for (int32_t x = 0; x < width; x++, o += channels) {
+            uint8_t r, g, bl, a = 255;
+            if (bpp <= 8) {
+                uint32_t bit = (uint32_t) x * bpp;
+                uint32_t idx = (row[bit >> 3] >> (8 - bpp - (bit & 7))) & ((1u << bpp) - 1u);
+                if (idx >= colours) idx = 0;
+                bl = palette[4 * idx]; g = palette[4 * idx + 1]; r = palette[4 * idx + 2];
+            } else if (bpp == 24) {
+                bl = row[3 * (size_t) x]; g = row[3 * (size_t) x + 1]; r = row[3 * (size_t) x + 2];
+            } else {
+                uint32_t v = bpp == 32 ? le32(row + 4 * (size_t) x) : le16(row + 2 * (size_t) x);
+                r = mask_sample(v, rmask, rs, rb);
+                g = mask_sample(v, gmask, gs, gb);
+                bl = mask_sample(v, bmask, bs, bb);
+                if (channels == 4) a = mask_sample(v, amask, as, ab);
+            }
+            o[0] = r; o[1] = g; o[2] = bl;
+            if (channels == 4) o[3] = a;
+        }
+    }
+    out->count = (int32_t) total;
+    JanetTable *t = janet_table(4);
+    janet_table_put(t, janet_ckeywordv("width"), janet_wrap_integer(width));
+    janet_table_put(t, janet_ckeywordv("height"), janet_wrap_integer((int32_t) height));
+    janet_table_put(t, janet_ckeywordv("channels"), janet_wrap_integer(channels));
+    janet_table_put(t, janet_ckeywordv("data"), janet_wrap_buffer(out));
+    return janet_wrap_table(t);
+}
+
+#ifdef _WIN32
+
+/* OpenClipboard, tried for a fifth of a second while another program has
+ * it open. */
+static int clipboard_open(HWND owner) {
+    for (int i = 0; i < 20; i++) {
+        if (OpenClipboard(owner)) return 1;
+        Sleep(10);
+    }
+    return 0;
+}
+
+/* A message-only window to own what is put on the clipboard (with a NULL
+ * owner, EmptyClipboard leaves none and SetClipboardData may refuse). */
+static HWND clipboard_owner(void) {
+    return CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, GetModuleHandleW(NULL), NULL);
+}
+
+/* The bytes of FORMAT's global memory as a Janet string, or nil. */
+static Janet clipboard_bytes(UINT format) {
+    HANDLE h = GetClipboardData(format);
+    if (!h) return janet_wrap_nil();
+    SIZE_T n = GlobalSize(h);
+    const void *p = GlobalLock(h);
+    if (!p) return janet_wrap_nil();
+    Janet v = janet_stringv((const uint8_t *) p, (int32_t) n);
+    GlobalUnlock(h);
+    return v;
+}
+
+/* (clipboard-image) */
+static Janet cfun_clipboard_image(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    UINT png = RegisterClipboardFormatW(L"PNG");
+    if (!clipboard_open(NULL)) return janet_wrap_nil();
+    Janet kind = janet_wrap_nil(), value = janet_wrap_nil();
+    if (png && IsClipboardFormatAvailable(png)) {
+        value = clipboard_bytes(png);
+        kind = janet_ckeywordv("png");
+    }
+    if (janet_checktype(value, JANET_NIL) && IsClipboardFormatAvailable(CF_HDROP)) {
+        HDROP drop = (HDROP) GetClipboardData(CF_HDROP);
+        UINT count = drop ? DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0) : 0;
+        if (count) {
+            JanetArray *paths = janet_array((int32_t) count);
+            for (UINT i = 0; i < count; i++) {
+                UINT n = DragQueryFileW(drop, i, NULL, 0);
+                wchar_t *w = (wchar_t *) janet_smalloc(sizeof(wchar_t) * (n + 1));
+                DragQueryFileW(drop, i, w, n + 1);
+                janet_array_push(paths, narrow(w, (int) n));
+                janet_sfree(w);
+            }
+            value = janet_wrap_tuple(janet_tuple_n(paths->data, paths->count));
+            kind = janet_ckeywordv("files");
+        }
+    }
+    if (janet_checktype(value, JANET_NIL)) {
+        UINT formats[2] = {CF_DIBV5, CF_DIB};
+        for (int i = 0; i < 2 && janet_checktype(value, JANET_NIL); i++)
+            if (IsClipboardFormatAvailable(formats[i])) value = clipboard_bytes(formats[i]);
+        kind = janet_ckeywordv("dib");
+    }
+    CloseClipboard();
+    if (janet_checktype(value, JANET_NIL)) return value;
+    Janet pair[2] = {kind, value};
+    return janet_wrap_tuple(janet_tuple_n(pair, 2));
+}
+
+/* (clipboard-text) */
+static Janet cfun_clipboard_text(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    if (!clipboard_open(NULL)) return janet_wrap_nil();
+    Janet v = janet_wrap_nil();
+    HANDLE h = IsClipboardFormatAvailable(CF_UNICODETEXT) ? GetClipboardData(CF_UNICODETEXT) : NULL;
+    const wchar_t *w = h ? (const wchar_t *) GlobalLock(h) : NULL;
+    if (w) {
+        SIZE_T cap = GlobalSize(h) / sizeof(wchar_t), n = 0;
+        while (n < cap && w[n]) n++;
+        v = narrow(w, (int) n);
+        GlobalUnlock(h);
+    }
+    CloseClipboard();
+    return v;
+}
+
+/* Global memory holding N bytes of P (and ZEROS zero bytes after), or NULL. */
+static HGLOBAL global_copy(const void *p, size_t n, size_t zeros) {
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, n + zeros + (n + zeros == 0));
+    if (!g) return NULL;
+    uint8_t *d = (uint8_t *) GlobalLock(g);
+    if (!d) { GlobalFree(g); return NULL; }
+    if (n) memcpy(d, p, n);
+    memset(d + n, 0, zeros);
+    GlobalUnlock(g);
+    return g;
+}
+
+/* (clipboard-put & format bytes) */
+static Janet cfun_clipboard_put(int32_t argc, Janet *argv) {
+    if (argc % 2) janet_panic("clipboard-put: a format and its bytes, in pairs");
+    UINT formats[16];
+    HGLOBAL data[16];
+    int n = argc / 2;
+    if (n > 16) janet_panic("clipboard-put: at most 16 formats");
+    for (int i = 0; i < n; i++) {
+        Janet f = argv[2 * i];
+        JanetByteView bv = janet_getbytes(argv, 2 * i + 1);
+        if (janet_checktype(f, JANET_KEYWORD)) {
+            const char *k = (const char *) janet_unwrap_keyword(f);
+            if (!strcmp(k, "dib")) formats[i] = CF_DIB;
+            else if (!strcmp(k, "dibv5")) formats[i] = CF_DIBV5;
+            else if (!strcmp(k, "hdrop")) formats[i] = CF_HDROP;
+            else if (!strcmp(k, "text")) formats[i] = CF_UNICODETEXT;
+            else janet_panicf("clipboard-put: no format %v", f);
+        } else {
+            wchar_t *w = wide((const char *) janet_getstring(argv, 2 * i));
+            formats[i] = RegisterClipboardFormatW(w);
+            janet_sfree(w);
+            if (!formats[i]) win_panic("RegisterClipboardFormatW");
+        }
+        if (formats[i] == CF_UNICODETEXT) {
+            int units = MultiByteToWideChar(CP_UTF8, 0, (const char *) bv.bytes, bv.len, NULL, 0);
+            wchar_t *w = (wchar_t *) janet_smalloc(sizeof(wchar_t) * (size_t) (units + 1));
+            MultiByteToWideChar(CP_UTF8, 0, (const char *) bv.bytes, bv.len, w, units);
+            data[i] = global_copy(w, sizeof(wchar_t) * (size_t) units, sizeof(wchar_t));
+            janet_sfree(w);
+        } else {
+            data[i] = global_copy(bv.bytes, (size_t) bv.len, 0);
+        }
+        if (!data[i]) {
+            for (int j = 0; j < i; j++) GlobalFree(data[j]);
+            janet_panic("clipboard-put: out of memory");
+        }
+    }
+    HWND owner = clipboard_owner();
+    int ok = clipboard_open(owner) && EmptyClipboard();
+    int i = 0;
+    if (ok)
+        for (; i < n; i++)
+            if (!SetClipboardData(formats[i], data[i])) { ok = 0; break; }
+    /* What SetClipboardData took is the system's; the rest is ours. */
+    for (; i < n; i++) GlobalFree(data[i]);
+    CloseClipboard();
+    if (owner) DestroyWindow(owner);
+    return janet_wrap_boolean(ok);
+}
+
+/* (clipboard-set-text text) */
+static Janet cfun_clipboard_set_text(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    Janet pair[2] = {janet_ckeywordv("text"), argv[0]};
+    janet_getbytes(argv, 0);
+    return cfun_clipboard_put(2, pair);
+}
+
+/* ---- the desktop notice ---- */
+
+#define NOTICE_CALLBACK (WM_APP + 1)
+#ifndef NIN_BALLOONHIDE
+#define NIN_BALLOONHIDE (WM_USER + 3)
+#define NIN_BALLOONTIMEOUT (WM_USER + 4)
+#define NIN_BALLOONUSERCLICK (WM_USER + 5)
+#endif
+
+typedef struct {
+    volatile LONG refs;
+    HANDLE ready;
+    volatile LONG ok;
+    DWORD ms;
+    wchar_t title[64];
+    wchar_t body[256];
+} NoticeJob;
+
+static void notice_release(NoticeJob *j) {
+    if (InterlockedDecrement(&j->refs) == 0) {
+        CloseHandle(j->ready);
+        free(j);
+    }
+}
+
+static LRESULT CALLBACK notice_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case NOTICE_CALLBACK: {
+        UINT ev = LOWORD(l);
+        if (ev == NIN_BALLOONTIMEOUT || ev == NIN_BALLOONUSERCLICK || ev == NIN_BALLOONHIDE) DestroyWindow(h);
+        return 0;
+    }
+    case WM_TIMER:
+        DestroyWindow(h);
+        return 0;
+    case WM_DESTROY: {
+        NOTIFYICONDATAW nid;
+        memset(&nid, 0, sizeof(nid));
+        nid.cbSize = sizeof(nid);
+        nid.hWnd = h;
+        nid.uID = 1;
+        Shell_NotifyIconW(NIM_DELETE, &nid);
+        PostQuitMessage(0);
+        return 0;
+    }
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+static DWORD WINAPI notice_thread(LPVOID p) {
+    NoticeJob *j = (NoticeJob *) p;
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = notice_proc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"NodecodeNotice";
+    RegisterClassExW(&wc); /* a second notice finds it registered */
+    HWND h = CreateWindowExW(0, L"NodecodeNotice", L"Nodecode", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, inst, NULL);
+    HICON icon = NULL, own = NULL;
+    BOOL ok = FALSE;
+    if (h) {
+        wchar_t exe[MAX_PATH];
+        if (GetModuleFileNameW(NULL, exe, MAX_PATH) && ExtractIconExW(exe, 0, NULL, &own, 1) && own) icon = own;
+        if (!icon) icon = LoadIconW(NULL, (LPCWSTR) IDI_INFORMATION);
+        NOTIFYICONDATAW nid;
+        memset(&nid, 0, sizeof(nid));
+        nid.cbSize = sizeof(nid);
+        nid.hWnd = h;
+        nid.uID = 1;
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
+        nid.uCallbackMessage = NOTICE_CALLBACK;
+        nid.hIcon = icon;
+        wcsncpy(nid.szTip, j->title, 63);
+        wcsncpy(nid.szInfoTitle, j->title, 63);
+        wcsncpy(nid.szInfo, j->body, 255);
+        nid.dwInfoFlags = NIIF_INFO;
+        ok = Shell_NotifyIconW(NIM_ADD, &nid);
+        if (ok) {
+            nid.uVersion = NOTIFYICON_VERSION_4;
+            Shell_NotifyIconW(NIM_SETVERSION, &nid);
+            SetTimer(h, 1, j->ms, NULL);
+        }
+    }
+    j->ok = ok ? 1 : 0;
+    SetEvent(j->ready);
+    if (h && ok) {
+        MSG msg;
+        while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    } else if (h) {
+        DestroyWindow(h);
+    }
+    if (own) DestroyIcon(own);
+    notice_release(j);
+    return 0;
+}
+
+/* UTF-8 S into the CAP-unit array OUT, cut short at a whole character. */
+static void wide_into(wchar_t *out, size_t cap, const char *s) {
+    wchar_t *w = wide(s);
+    size_t n = wcslen(w);
+    if (n > cap - 1) {
+        n = cap - 1;
+        if (n && w[n - 1] >= 0xD800 && w[n - 1] < 0xDC00) n--;
+    }
+    memcpy(out, w, n * sizeof(wchar_t));
+    out[n] = 0;
+    janet_sfree(w);
+}
+
+/* (desktop-notice title body &opt seconds) */
+static Janet cfun_desktop_notice(int32_t argc, Janet *argv) {
+    janet_arity(argc, 2, 3);
+    const char *title = (const char *) janet_getstring(argv, 0);
+    const char *body = (const char *) janet_getstring(argv, 1);
+    double seconds = janet_optnumber(argv, argc, 2, 10.0);
+    if (seconds < 0.1) seconds = 0.1;
+    if (seconds > 600) seconds = 600;
+    NoticeJob *j = (NoticeJob *) calloc(1, sizeof(NoticeJob));
+    if (!j) janet_panic("desktop-notice: out of memory");
+    wide_into(j->title, 64, title);
+    wide_into(j->body, 256, body);
+    j->ms = (DWORD) (seconds * 1000);
+    j->refs = 2;
+    j->ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!j->ready) { free(j); win_panic("CreateEventW"); }
+    HANDLE t = CreateThread(NULL, 0, notice_thread, j, 0, NULL);
+    if (!t) {
+        CloseHandle(j->ready);
+        free(j);
+        win_panic("CreateThread");
+    }
+    CloseHandle(t);
+    /* The shell answers NIM_ADD at once; five seconds is a hung one. */
+    DWORD waited = WaitForSingleObject(j->ready, 5000);
+    int ok = waited == WAIT_OBJECT_0 && j->ok;
+    notice_release(j);
+    return janet_wrap_boolean(ok);
+}
+
+#else /* not Windows */
+
+WINDOWS_ONLY(cfun_clipboard_image)
+WINDOWS_ONLY(cfun_clipboard_text)
+WINDOWS_ONLY(cfun_clipboard_put)
+WINDOWS_ONLY(cfun_clipboard_set_text)
+WINDOWS_ONLY(cfun_desktop_notice)
+
+#endif
+
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
     {"client", cfun_client, "(tls/client ctx hostname)\n\nA client session bound to memory BIOs, with SNI and hostname checks."},
@@ -1584,6 +2066,13 @@ static const JanetReg cfuns[] = {
     {"job-kill", cfun_job_kill, "(job-kill pid)\n\nWindows: end the job holding PID's tree; whether there was one."},
     {"job-release", cfun_job_release, "(job-release pid)\n\nWindows: let go of PID's job."},
     {"replace-file", cfun_replace_file, "(replace-file from to)\n\nWindows: rename FROM over TO; nil, or the Windows error number."},
+    /* ---- win-native-desktop ---- */
+    {"dib-pixels", cfun_dib_pixels, "(dib-pixels bytes)\n\nA device-independent bitmap (CF_DIB or CF_DIBV5: its header, masks, palette and rows; 1, 4, 8, 16, 24 or 32 bits a pixel, BI_RGB or bit fields, bottom-up or top-down) as pixels {:width :height :channels :data}: RGB, or RGBA when its alpha shows something. Every platform."},
+    {"clipboard-image", cfun_clipboard_image, "(clipboard-image)\n\nWindows: the clipboard's picture as it holds it -- [:png bytes] (the registered PNG format), [:files paths] (an Explorer copy), [:dib bytes] (CF_DIBV5, else CF_DIB) -- or nil."},
+    {"clipboard-text", cfun_clipboard_text, "(clipboard-text)\n\nWindows: the clipboard's CF_UNICODETEXT as UTF-8, or nil."},
+    {"clipboard-set-text", cfun_clipboard_set_text, "(clipboard-set-text text)\n\nWindows: put TEXT (UTF-8) on the clipboard as CF_UNICODETEXT; whether it took."},
+    {"clipboard-put", cfun_clipboard_put, "(clipboard-put & format bytes)\n\nWindows: empty the clipboard and put each FORMAT's BYTES: :dib, :dibv5, :hdrop, :text (UTF-8, put as CF_UNICODETEXT) or a registered format's name; whether it took."},
+    {"desktop-notice", cfun_desktop_notice, "(desktop-notice title body &opt seconds)\n\nWindows: a notification-area balloon (a toast on Windows 10 and 11) of TITLE and BODY, removed once it times out or is dismissed, or after SECONDS (10); whether the shell took it."},
     {NULL, NULL, NULL}
 };
 

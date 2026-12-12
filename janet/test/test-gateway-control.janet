@@ -507,6 +507,8 @@
   (notify/turn-end @{"type" "turn.cancelled" "turn_id" "t-y" "session_id" sid} true)
   (check (= 2 (length launched)) "a cancel is silent")
   (check (deep= ["notify-send" "--app-name=Nodecode" "{title}" "{body}"] (notify/default-command "b" :linux)))
+  (check (nil? (notify/default-command "b" :windows)) "Windows: no program, its own notice")
+  (check (= "powershell.exe" (first (notify/default-command "b" :wsl))) "WSL crosses into Windows through PowerShell")
   (config/set-in! ["notify"] nil)
   (set notify/launch real))
 

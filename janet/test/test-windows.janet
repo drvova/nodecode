@@ -1,7 +1,9 @@
 # test-windows.janet -- what the port does on Windows: the console's keys
-# (input records, win32-input-mode), the clipboard picture's PowerShell
-# command, and, run under Windows (test/run-wine.janet
-# runs it under wine against the Windows build), junctions and the release
+# (input records, win32-input-mode), the clipboard's picture as Windows'
+# own clipboard hands it over, and, run under Windows (test/run-wine.janet
+# runs it under wine against the Windows build), the clipboard itself
+# (a bitmap, PNG, files, text) and the turn's notice through Windows' own
+# calls, junctions and the release
 # layout's `current', the workspace journal, processes (detached, a
 # successor in this process's place, job objects, pid checks), a rename over
 # a file another process holds, the TLS context's system roots, the shell's
@@ -24,6 +26,9 @@
 (import /nodecode/paths)
 (import /nodecode/tui/transcript/markdown)
 (import /nodecode/image/facts)
+(import /nodecode/image/fit)
+(import /nodecode/notify)
+(import /nodecode/config)
 (import /nodecode/profiles)
 (import /nodecode/http)
 (import /test/mock)
@@ -101,19 +106,31 @@
   (check (and (msg/is? m :key) (= :enter (m :code)) (= msg/mod-shift (m :mod)))
          "the decoder reads the translated Shift+Enter as Shift+Enter"))
 
-(deftest "the clipboard's picture comes through PowerShell"
-  (def argv (composer/windows-clipboard-image-argv))
-  (check (= ["powershell.exe" "-NoProfile" "-NonInteractive" "-STA" "-EncodedCommand"] (tuple/slice argv 0 5))
-         "Windows PowerShell, single-threaded, the script encoded")
-  (def utf16 (util/base64-decode (argv 5)))
-  (check (= (* 2 (length composer/windows-clipboard-image)) (length utf16)) "two bytes a character")
-  (check (= composer/windows-clipboard-image
-            (string/from-bytes ;(seq [i :range [0 (length utf16) 2]] (utf16 i))))
-         "the encoded command is the script, UTF-16LE")
-  (check (= ["image/png" "iVBOR"] (composer/clipboard-image-line "image/png iVBOR")) "type and payload")
-  (check (nil? (composer/clipboard-image-line "image/png ")) "no payload, no picture")
-  (check (nil? (composer/clipboard-image-line "text/plain abc")) "not a picture type")
-  (check (nil? (composer/clipboard-image-line nil)) "nothing printed"))
+(defn- le32 [v] (buffer/push-word @"" v))
+
+(defn bitmap
+  "A 2x1 BI_RGB 24-bit DIB, red then blue."
+  []
+  (buffer (le32 40) (le32 2) (le32 1) "\x01\x00\x18\x00" (le32 0) (le32 8) (le32 0) (le32 0) (le32 0) (le32 0)
+          "\x00\x00\xff\xff\x00\x00\x00\x00"))
+
+(deftest "the clipboard's picture as Windows' own clipboard hands it over"
+  (def png (fit/pixels-png (fit/pixels 1 1 3 (buffer "\x01\x02\x03"))))
+  (check (= ["image/png" (util/base64-encode png)] (composer/clipboard-picture [:png png])) "PNG bytes as they are")
+  (check (= ["image/png" (util/base64-encode png)] (composer/clipboard-picture [:png (string png "\0\0\0\0")]))
+         "clipboard memory's rounding cut off after IEND")
+  (def [kind data] (composer/clipboard-picture [:dib (bitmap)]))
+  (check (= "image/png" kind) "a bitmap goes as PNG")
+  (def px (fit/png-pixels (util/base64-decode data)))
+  (check (and (= 2 (px :width)) (= 1 (px :height)) (= "\xff\x00\x00\x00\x00\xff" (string (px :data))))
+         "its pixels, red then blue")
+  (def file (util/path-join home "copied.png"))
+  (spit file png)
+  (check (= ["image/png" (util/base64-encode png)]
+            (composer/clipboard-picture [:files [(util/path-join home "notes.txt") file]]))
+         "the first image file an Explorer copy names")
+  (check (nil? (composer/clipboard-picture [:files [(util/path-join home "notes.txt")]])) "no image file, no picture")
+  (check (nil? (composer/clipboard-picture nil)) "an empty clipboard"))
 
 # --- Janet's sockets (patches/janet-windows-connectex.patch, -orphan-read) ----
 # Both hold on every platform; on Windows they are the patched paths.
@@ -221,7 +238,56 @@
     (check (= "c" (util/basename "C:\\a/b\\c")))
     (check (string/find "\e[?9001h" (terminal/push-kitty-keyboard @"")) "win32-input-mode beside the kitty flags")
     (check (string/find "\e[?9001l" (terminal/pop-kitty-keyboard @"")))
-    (check (empty? terminal/clipboard-helpers) "OSC 52 alone writes the clipboard")))
+    (check (empty? terminal/clipboard-helpers) "no helper program: Windows' own clipboard and OSC 52")))
+
+(windows-only "the clipboard through Windows' own calls: a picture, files, text"
+  (fn []
+    (check (sys/clipboard-put :dib (bitmap)) "a bitmap put, as a screenshot key leaves it")
+    (def [kind dib] (sys/clipboard-image))
+    (check (= :dib kind) (string/format "read back as a bitmap: %j" kind))
+    (def px (sys/dib-pixels dib))
+    (check (and (= 2 (px :width)) (= "\xff\x00\x00\x00\x00\xff" (string (px :data)))) "its pixels")
+    (def [media-type b64] (composer/read-clipboard-image-base64))
+    (check (and (= "image/png" media-type) (deep= px (fit/png-pixels (util/base64-decode b64))))
+           "the paste key's read: the bitmap as PNG")
+    (def png (fit/pixels-png (fit/pixels 1 1 3 (buffer "\x09\x08\x07"))))
+    (check (sys/clipboard-put :dib (bitmap) "PNG" png) "a bitmap and the registered PNG format, as a browser puts them")
+    (check (= ["image/png" (util/base64-encode png)] (composer/read-clipboard-image-base64)) "PNG is preferred, as it is")
+    (def file (util/path-join home "explorer copy.png"))
+    (spit file png)
+    (def wide (buffer ;(seq [c :in file] (string/from-bytes c 0))))
+    # DROPFILES: pFiles 20, pt 0 0, fNC 0, fWide 1, then the paths, double-NUL ended.
+    (def drop (buffer (le32 20) (le32 0) (le32 0) (le32 0) (le32 1) wide "\0\0\0\0"))
+    (check (sys/clipboard-put :hdrop drop) "an Explorer file copy")
+    (check (deep= [:files [file]] (sys/clipboard-image)) "its paths")
+    (check (= ["image/png" (util/base64-encode png)] (composer/read-clipboard-image-base64)) "the file's picture")
+    (check (sys/clipboard-set-text "héllo — 😀") "text put")
+    (check (= "héllo — 😀" (sys/clipboard-text)) "read back as UTF-8, a surrogate pair whole")
+    (check (nil? (sys/clipboard-image)) "text is no picture")
+    (check (= "windows" (terminal/copy-text-command "copied")) "the copy command takes Windows' clipboard")
+    (check (= "copied" (sys/clipboard-text)))))
+
+(windows-only "a turn's notice is Windows' own: a notification-area balloon, no program"
+  (fn []
+    (check (nil? (notify/default-command "b")) "no argv: no PowerShell")
+    (def shown @[])
+    (def real-native notify/show-native)
+    (def real-launch notify/launch)
+    (set notify/show-native (fn [title body] (array/push shown [title body])))
+    (set notify/launch (fn [argv] (error (string "launched " (string/format "%j" argv)))))
+    (config/set-in! ["notify"] @{"scope" "all"})
+    (def said (notify/turn-end @{"type" "turn.completed" "turn_id" "t-win" "session_id" "s-win"} true))
+    (config/set-in! ["notify"] nil)
+    (set notify/show-native real-native)
+    (set notify/launch real-launch)
+    (check (deep= @[["Nodecode" "Ready for input — s-win"]] shown) (string/format "the native notice, no launch: %j" shown))
+    (check (= :desktop-notice (first said)))
+    (def took (sys/desktop-notice "Nodecode" "Ready for input — test" 1))
+    (check (boolean? took) "the shell answers whether it took the balloon")
+    (eprint "    (the shell took the balloon: " took ")")
+    (ev/sleep 1.5)
+    (check (boolean? (sys/desktop-notice (string/repeat "t" 100) (string/repeat "😀" 300) 0.2))
+           "a title and body past the balloon's room are cut at a whole character")))
 
 (windows-only "paths: either separator, a drive, the cache under LOCALAPPDATA"
   (fn []

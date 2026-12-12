@@ -20,8 +20,8 @@
     (= os-name :windows)
     (if prefix
       [(string prefix "/lib/libssl.lib") (string prefix "/lib/libcrypto.lib")
-       "ws2_32.lib" "crypt32.lib" "advapi32.lib" "user32.lib" "gdi32.lib"]
-      ["libssl.lib" "libcrypto.lib" "ws2_32.lib" "crypt32.lib" "advapi32.lib" "user32.lib" "gdi32.lib"])
+       "ws2_32.lib" "crypt32.lib" "advapi32.lib" "user32.lib" "gdi32.lib" "shell32.lib"]
+      ["libssl.lib" "libcrypto.lib" "ws2_32.lib" "crypt32.lib" "advapi32.lib" "user32.lib" "gdi32.lib" "shell32.lib"])
     shared-ssl
     [;(if prefix [(string "-L" prefix "/lib")] []) "-lssl" "-lcrypto"]
     prefix

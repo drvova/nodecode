@@ -469,22 +469,26 @@
 
 (def clipboard-helpers
   "Each helper an argv fed the text on stdin: macOS's pasteboard, else
-  Wayland's and X11's; none on Windows, where OSC 52 alone writes the
-  clipboard (upstream's *clipboard-use-command* is off there)."
+  Wayland's and X11's; none on Windows, where the clipboard is Windows'
+  own call (`copy-text-command')."
   (case (os/which)
     :macos [["pbcopy"]]
     :windows []
     [["wl-copy"] ["xclip" "-selection" "clipboard"] ["xsel" "--clipboard" "--input"]]))
 
 (defn copy-text-command
-  "Try the helper chain with CONTENT: the name of the helper that took it,
-  or nil.  A helper with no display to reach exits nonzero."
+  "Put CONTENT on the clipboard without the terminal: on Windows through
+  its own clipboard (CF_UNICODETEXT, native/ncsys.c), answering \"windows\";
+  elsewhere the helper chain, answering the name of the helper that took
+  it.  Nil when none did.  A helper with no display to reach exits nonzero."
   [content]
-  (some (fn [argv]
-          (and (util/which (first argv))
-               (zero? ((util/run argv :input content) :code))
-               (first argv)))
-        clipboard-helpers))
+  (if (= :windows (os/which))
+    (when (sys/clipboard-set-text (string content)) "windows")
+    (some (fn [argv]
+            (and (util/which (first argv))
+                 (zero? ((util/run argv :input content) :code))
+                 (first argv)))
+          clipboard-helpers)))
 
 (defn copy-to-clipboard
   "Append to OUT the OSC 52 write of CONTENT, wrapped for the MULTIPLEXER

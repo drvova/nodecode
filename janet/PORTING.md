@@ -1035,7 +1035,9 @@ same dictionary lets the image carry the full-screen TUI packed (see
     carrying the cursor.
   - A desktop notice when a turn ends (`notify.janet`, upstream's
     notify.lisp): the `notify` section's `command` (`{title}`, `{body}`)
-    or notify-send, osascript, the Windows toast; `scope` attached or all;
+    or notify-send, osascript, on Windows its own notification-area
+    balloon (Shell_NotifyIconW, a toast on Windows 10 and 11; no program),
+    under WSL a toast through Windows PowerShell; `scope` attached or all;
     once a turn; a cancel is silent.
   - The operator token resolves as upstream's: `NODECODE_GATEWAY_OPERATOR_TOKEN`,
     `NODECODE_OPERATOR_TOKEN`, the first line of `<home>/operator-token`,
@@ -1739,8 +1741,15 @@ What is ported, file by file:
   kitty flags) reports turned back into the legacy bytes the decoder reads,
   surrogate pairs joined. The size comes from the screen buffer, polled
   every 0.1 s; there is no SIGSTOP, so suspend only restores the console.
-  The clipboard is written with OSC 52 alone, and its picture is read
-  through Windows PowerShell (`composer.lisp`'s script, -EncodedCommand).
+  The clipboard is Windows' own (native/ncsys.c's win-native-desktop
+  block): text is written as CF_UNICODETEXT beside the OSC 52 write; the
+  picture is read as the registered PNG format's bytes, else the first
+  image file of an Explorer copy (CF_HDROP), else the bitmap (CF_DIBV5,
+  CF_DIB: 1 to 32 bits, BI_RGB or bit fields, either row order, alpha kept
+  when it shows something) as pixels written as PNG with the port's own
+  deflate. A turn's desktop notice is a notification-area balloon from a
+  message-only window on a thread of its own, removed when it times out.
+  No PowerShell is started on Windows.
 - **The release layout** (`update.janet`, from `install.ps1` and
   `client-update.lisp`). Releases are .zip archives unpacked with
   `tar -xf` (Windows' bsdtar); `current` is a junction, removed and made
@@ -1912,7 +1921,9 @@ Compiled, not verified under wine:
 - The console itself: the tests run with pipes for standard handles and
   no console attached, so raw mode, the console's size and ReadConsoleInputW
   are not exercised (the records' decoding is).
-- The clipboard picture through PowerShell (no PowerShell in wine).
+- The desktop notice: headless wine has no notification area, so the
+  shell refuses the balloon (test-windows checks the answer is a boolean;
+  under Xvfb with wine's explorer running it is taken and removed).
 
 The files left out (`windows-excluded`), each for a reason checked under
 wine:

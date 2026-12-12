@@ -5,8 +5,11 @@
 # Port of src/gateway/notify.lisp.  The `notify' section of config.jsonc
 # (declared in settings.janet) turns it on by being there: COMMAND the argv
 # to spawn, {title} and {body} filled into every word -- notify-send under
-# the app name when unset, osascript's notice on a Mac, a toast on Windows
-# and under WSL -- and SCOPE, attached (the default: only when a client
+# the app name when unset, osascript's notice on a Mac, Windows' own
+# notification-area balloon (a toast on Windows 10 and 11, through
+# native/ncsys.c's desktop-notice; no program is started), a toast through
+# Windows PowerShell under WSL, whose Linux has no call into Windows' shell
+# -- and SCOPE, attached (the default: only when a client
 # received the turn's end) or all.  A turn that completed says "Ready for
 # input -- LABEL", one that failed "Turn failed -- LABEL: its first line";
 # a cancelled turn is silent.  One notice a turn; a command that cannot
@@ -18,8 +21,9 @@
 (import ./config)
 (import ./organism)
 (import ./store)
+(import ./sys)
 
-(def- windows-toast
+(def- wsl-toast
   `$d = { param($s) [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s)) }
 $m = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
 $x = $m::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
@@ -63,14 +67,13 @@ $m::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShel
     p))
 
 (defn default-command
-  "The argv an operator who named none gets for BODY on HOST."
+  "The argv an operator who named none gets for BODY on HOST; nil on
+  Windows, where the notice is Windows' own call (`show-native')."
   [body &opt on]
   (case (or on (host))
-    :windows ["powershell.exe" "-NoProfile" "-NonInteractive" "-EncodedCommand"
-              (util/base64-encode (utf16le (string/format windows-toast (util/base64-encode "Nodecode")
-                                                          (util/base64-encode body))))]
+    :windows nil
     :wsl ["powershell.exe" "-NoProfile" "-NonInteractive" "-EncodedCommand"
-          (util/base64-encode (utf16le (string/format windows-toast (util/base64-encode "Nodecode")
+          (util/base64-encode (utf16le (string/format wsl-toast (util/base64-encode "Nodecode")
                                                       (util/base64-encode body))))]
     :macos ["osascript" "-e" "on run argv"
             "-e" "display notification (item 2 of argv) with title (item 1 of argv)"
@@ -88,6 +91,14 @@ $m::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShel
     (file/close sink)
     (ev/spawn (try (os/proc-wait proc) ([_] nil)))))
 
+(var show-native
+  "(fn [title body]): Windows' own notice of TITLE and BODY, a balloon from
+  the notification area that Windows 10 and 11 show as a toast; raises
+  when the shell does not take it. A test stands in."
+  (fn [title body]
+    (unless (sys/desktop-notice title body)
+      (error "the Windows shell took no notification-area notice"))))
+
 (defn settings
   "The notify section's settings, {:command :scope}, or nil when it is
   not there or is turned off."
@@ -100,7 +111,8 @@ $m::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShel
 (defn turn-end
   "Pop the desktop notice for EV, a fact let out to the clients, when it is
   a turn's end the notify section asks for; DELIVERED is whether a client
-  received it. => the argv launched, or nil."
+  received it. => the argv launched ([:desktop-notice TITLE BODY] for
+  Windows' own notice), or nil."
   [ev delivered]
   (try
     (when (index-of (ev "type") ["turn.completed" "turn.failed"])
@@ -116,10 +128,13 @@ $m::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShel
           (def body (if (= "turn.failed" (ev "type"))
                       (string "Turn failed — " who ": " (let [l (util/first-line detail)] (if (> (length l) 120) (string/slice l 0 120) l)))
                       (string "Ready for input — " who)))
-          (def argv (map |(string/replace-all "{body}" body (string/replace-all "{title}" "Nodecode" $))
-                         (or (s :command) (default-command body))))
-          (launch argv)
-          argv)))
+          (if-let [command (or (s :command) (default-command body))]
+            (let [argv (map |(string/replace-all "{body}" body (string/replace-all "{title}" "Nodecode" $))
+                            command)]
+              (launch argv)
+              argv)
+            (do (show-native "Nodecode" body)
+              [:desktop-notice "Nodecode" body])))))
     ([e]
       (unless (state :failure-said)
         (put state :failure-said true)

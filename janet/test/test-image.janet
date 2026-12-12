@@ -19,6 +19,7 @@
 (import /nodecode/image/webp)
 (import /nodecode/image/fit)
 (import /nodecode/image/term)
+(import /nodecode/sys)
 
 (def home (scratch-home "image"))
 (def fixtures (util/path-join (os/cwd) "test/fixtures"))
@@ -418,5 +419,102 @@
   (check (and b (string/find "\e[0;38;5;" b) (= 1 (length (util/lines (string/trimr b))))) "a 24x16 picture is one row of half blocks")
   (check (nil? (term/inline-image "not an image" :kitty 80)))
   (check (nil? (term/inline-image png nil 80)) "no protocol, no picture"))
+
+# --- the clipboard's bitmap (sys/dib-pixels, native/ncsys.c) ----------------
+# A Windows screenshot reaches the clipboard as a device-independent bitmap;
+# its pixels are written as PNG (tui/composer.janet's clipboard-picture).
+
+(defn- le [n v]
+  (def b @"")
+  (var x (if (< v 0) (+ v (math/pow 2 (* 8 n))) v))
+  (for _ 0 n (buffer/push-byte b (mod x 256)) (set x (math/floor (/ x 256))))
+  b)
+
+(defn dib
+  "A DIB of W x H at BPP bits: ROWS (top to bottom, each row's bytes before
+  padding) after a HEADER-byte header (40, or 124 for a BITMAPV5HEADER),
+  COMP, MASKS [r g b a] (in the V5 header, or after a 40-byte one),
+  PALETTE bytes, TOP-DOWN as a negative height, REPEAT the masks after a
+  V5 header as some writers do."
+  [w h bpp rows &named header comp masks palette top-down repeat-masks]
+  (default header 40)
+  (default comp 0)
+  (def stride (* 4 (div (+ (* w bpp) 31) 32)))
+  (def b @"")
+  (buffer/push b (le 4 header) (le 4 w) (le 4 (if top-down (- h) h)) (le 2 1) (le 2 bpp) (le 4 comp)
+               (le 4 (* stride h)) (le 4 2835) (le 4 2835)
+               (le 4 (if palette (div (length palette) 4) 0)) (le 4 0))
+  (when (= header 124)
+    (def [r g bl a] (or masks [0 0 0 0]))
+    (buffer/push b (le 4 r) (le 4 g) (le 4 bl) (le 4 a) "BGRs")
+    (buffer/push b (buffer/new-filled (- 124 60) 0)))
+  (when (and masks (or (= header 40) repeat-masks))
+    (each m (if (= comp 6) masks (take 3 masks)) (buffer/push b (le 4 m))))
+  (when palette (buffer/push b palette))
+  (def ordered (if top-down rows (reverse rows)))
+  (each r ordered
+    (buffer/push b r)
+    (buffer/push b (buffer/new-filled (- stride (length r)) 0)))
+  b)
+
+(defn- px-bytes [px] (string (px :data)))
+
+(defn- fails? [f] (try (do (f) false) ([_] true)))
+
+(defn round-trips?
+  "Whether PX written as PNG reads back as PX."
+  [px]
+  (def back (fit/png-pixels (fit/pixels-png px)))
+  (and (= (px :width) (back :width)) (= (px :height) (back :height))
+       (= (px :channels) (back :channels)) (= (string (px :data)) (string (back :data)))))
+
+(deftest "a clipboard bitmap's pixels, every layout a screenshot comes in"
+  # 24 bits, bottom-up, rows padded to four bytes (3 px = 9 bytes, 12 a row)
+  (def b24 (dib 3 2 24 [(buffer "\x03\x02\x01" "\x06\x05\x04" "\x09\x08\x07")
+                        (buffer "\x0c\x0b\x0a" "\x0f\x0e\x0d" "\x12\x11\x10")]))
+  (def p24 (sys/dib-pixels b24))
+  (check (= [3 2 3] [(p24 :width) (p24 :height) (p24 :channels)]) "RGB, its size")
+  (check (= (string/from-bytes 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18) (px-bytes p24))
+         "BGR turned RGB, the bottom-up rows put top first, the padding left out")
+  (check (round-trips? p24) "written as PNG, read back the same")
+  (check (deep= p24 (sys/dib-pixels (dib 3 2 24 [(buffer "\x03\x02\x01" "\x06\x05\x04" "\x09\x08\x07")
+                                                (buffer "\x0c\x0b\x0a" "\x0f\x0e\x0d" "\x12\x11\x10")]
+                                         :top-down true)))
+         "a top-down bitmap reads the same")
+  # 32 bits BI_RGB: the fourth byte zero everywhere is no alpha
+  (def zero-alpha (sys/dib-pixels (dib 2 1 32 [(buffer "\x30\x20\x10\x00" "\x60\x50\x40\x00")] :top-down true)))
+  (check (= 3 (zero-alpha :channels)) "all-zero alpha: opaque RGB")
+  (check (= (string/from-bytes 0x10 0x20 0x30 0x40 0x50 0x60) (px-bytes zero-alpha)))
+  (check (= 3 ((sys/dib-pixels (dib 1 1 32 [(buffer "\x01\x02\x03\xff")])) :channels)) "all-opaque alpha: RGB")
+  (def alpha (sys/dib-pixels (dib 2 1 32 [(buffer "\x30\x20\x10\x80" "\x60\x50\x40\xff")])))
+  (check (= 4 (alpha :channels)) "alpha that shows something: RGBA")
+  (check (= (string/from-bytes 0x10 0x20 0x30 0x80 0x40 0x50 0x60 0xff) (px-bytes alpha)))
+  (check (round-trips? alpha) "RGBA through PNG")
+  # 32 bits BI_BITFIELDS after a 40-byte header, the channels in another order
+  (def fields (sys/dib-pixels (dib 1 1 32 [(buffer "\x11\x22\x33\x00")] :comp 3
+                                   :masks [0x000000FF 0x0000FF00 0x00FF0000 0])))
+  (check (= (string/from-bytes 0x11 0x22 0x33) (px-bytes fields)) "the masks place each channel")
+  # BITMAPV5HEADER with bit fields and an alpha mask, bottom-up
+  (def v5-rows [(buffer "\x01\x02\x03\x40") (buffer "\x04\x05\x06\xff")])
+  (def v5 (sys/dib-pixels (dib 1 2 32 v5-rows :header 124 :comp 3 :masks [0xFF0000 0xFF00 0xFF 0xFF000000])))
+  (check (= 4 (v5 :channels)) "the V5 header's alpha mask")
+  (check (= (string/from-bytes 3 2 1 0x40 6 5 4 0xff) (px-bytes v5)))
+  (check (deep= v5 (sys/dib-pixels (dib 1 2 32 v5-rows :header 124 :comp 3 :repeat-masks true
+                                        :masks [0xFF0000 0xFF00 0xFF 0xFF000000])))
+         "masks repeated after a V5 header are stepped over")
+  # 16 bits, BI_RGB's 5-5-5
+  (def p16 (sys/dib-pixels (dib 2 1 16 [(buffer "\x00\x7c" "\x1f\x00")])))
+  (check (= (string/from-bytes 255 0 0 0 0 255) (px-bytes p16)) "5-5-5 scaled to eight bits")
+  # 8 and 1 bits through a palette
+  (def pal (buffer "\x00\x00\xff\x00" "\x00\xff\x00\x00"))
+  (check (= (string/from-bytes 255 0 0 0 255 0 255 0 0) (px-bytes (sys/dib-pixels (dib 3 1 8 [(buffer "\x00\x01\x00")] :palette pal))))
+         "8 bits: palette indices")
+  (check (= (string/from-bytes 0 255 0 255 0 0 0 255 0) (px-bytes (sys/dib-pixels (dib 3 1 1 [(buffer "\xa0")] :palette pal))))
+         "1 bit: the high bit first")
+  # what is not a bitmap read here
+  (check (fails? (fn [] (sys/dib-pixels (string/slice b24 0 50)))) "rows cut off")
+  (check (fails? (fn [] (sys/dib-pixels "short"))) "no header")
+  (check (fails? (fn [] (sys/dib-pixels (dib 1 1 24 [(buffer "\x00\x00\x00")] :comp 1)))) "RLE is not read")
+  (check (fails? (fn [] (sys/dib-pixels (dib 1 1 24 [] :top-down true)))) "no rows at all"))
 
 (finish)

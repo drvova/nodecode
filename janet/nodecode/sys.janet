@@ -60,3 +60,11 @@
 (def replace-file n/replace-file)
 (def final-path n/final-path)
 (def self-path n/self-path)
+# The desktop (native/ncsys.c's win-native-desktop block): a bitmap's
+# pixels everywhere; the clipboard and the notice on Windows alone.
+(def dib-pixels n/dib-pixels)
+(def clipboard-image n/clipboard-image)
+(def clipboard-text n/clipboard-text)
+(def clipboard-set-text n/clipboard-set-text)
+(def clipboard-put n/clipboard-put)
+(def desktop-notice n/desktop-notice)
