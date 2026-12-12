@@ -2,7 +2,7 @@
 # catalog's dispatch, the bare dialogs each command answers typed alone
 # (help, sessions, rename, export, tree, history, themes, details, think, evict,
 # status, usage, account, privacy, snapshots, gateway; /fork, /context,
-# /doctor, /backup, /profile, /web, /import, /gc and /execs are
+# /btw, /doctor, /backup, /profile, /web, /import, /gc and /execs are
 # tui/home-commands.janet's), the cell commands the gateway serves, and the
 # `?`, Ctrl+R and Ctrl+S chords.
 #
@@ -86,15 +86,18 @@
 (defn api-call
   "METHOD PATH BODY on the organism's control surface off the loop; THEN
   gets (model value) with VALUE the decoded answer, or a table carrying
-  :error on a refusal."
-  [model method path body then]
-  (lane-call model {"type" "admin" "op" "api" "args" [method path body]}
+  :error on a refusal.  :seconds is how long to wait (30); :detached runs
+  it on its own fiber organism-side, the lane's other commands not held
+  behind it."
+  [model method path body then &named seconds detached]
+  (lane-call model {"type" "admin" "op" "api" "args" [method path body] "detached" detached}
              (fn [model r]
                (def [ok v] (try [true (api-value r)] ([e] [false e])))
                (then model (if ok (if (and (dictionary? v) (v "error"))
                                     @{:error (or (get-in v ["error" "message"]) (string/format "%j" (v "error")))}
                                     v)
-                             @{:error (string v)})))))
+                             @{:error (string v)})))
+             seconds))
 
 (defn admin-call
   "The admin OP with ARGS off the loop; THEN gets (model text error-p)."
@@ -731,6 +734,10 @@
                 "execs" (bare "execs" home/run-execs)
                 "fork" (bare "fork" home/fork-session)
                 "context" (fn [model args] (home/open-context model (string/trim args)) [model nil])
+                "btw" (fn [model args]
+                        (if (empty? (string/trim args)) (show model "Usage: /btw QUESTION" :error-p true)
+                          (home/open-btw model (string/trim args)))
+                        [model nil])
                 "doctor" (bare "doctor" home/run-doctor)
                 "backup" (bare "backup" home/run-backup)
                 "profile" (fn [model args] (if (empty? (string/trim args)) (home/open-profiles model)

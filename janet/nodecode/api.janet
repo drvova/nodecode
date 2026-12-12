@@ -20,7 +20,8 @@
 #   .../sessions/ID/evict        POST folds history out of the context
 #   .../sessions/ID/request|timeline  (control.janet)
 #   /api/gateway/sessions/prune|search
-#   /api/gateway/target, models, model, slash, folder, identity, logs, cells
+#   /api/gateway/target, models, model, slash, btw, folder, identity, logs,
+#   cells
 # A route answers JSON, or the gateway's refusal {error: {code, message}}.
 # control.janet adds the timeline, /request, activity, service, the
 # generations' plan and edits, the index and session file import;
@@ -1655,6 +1656,63 @@
                           :about (when (t "model") (string (t "provider") "/" (t "model")
                                                            (if (t "effort") (string " · " (t "effort")) "")))))
 
+# --- /btw: a side question about a session, answered by one side call
+# over a compact transcript of its recent turns; nothing is written to the
+# session but the call's spend (side/complete's side_call.usage fact).
+
+(def btw-context-cap "The most bytes of a session's recent turns a /btw question reads." 12000)
+
+(def btw-question-cap "The most bytes a /btw question may hold." 4000)
+
+(def btw-thread-cap "The most bytes of a side thread's earlier exchanges a /btw question carries." 8000)
+
+(def btw-max-tokens "A /btw answer's completion ceiling: the instruction asks for a brief one." 2048)
+
+(def btw-instruction
+  "The /btw call's whole instruction."
+  "You answer a quick side question about an ongoing coding session between a person and an assistant. The session's recent turns are given for reference; you cannot act, call tools or change anything. Answer the question directly and briefly, in Markdown, from what the session shows; say so when it does not tell.")
+
+(defn- clip-front
+  "TEXT's newest CAP bytes, never inside a character, \"…\" marking a cut."
+  [text cap]
+  (if (> (length text) cap) (string "…" (util/clip-utf8 text cap true)) text))
+
+(defn btw-context
+  "SID's recent turns as plain text: each prompt's and answer's words the
+  conversation still holds -- its head's chain, a fork's inherited turns
+  ahead of its own -- cut from the front to the newest btw-context-cap
+  bytes."
+  [sid]
+  (def [visible _] (checkpoint/visible-turn-set (st) sid))
+  (def parts @[])
+  (each e (checkpoint/composed-events (st) sid)
+    (def p (or (e "payload") {}))
+    (when (checkpoint/turn-visible? (e "turn_id") visible)
+      (case (e "type")
+        "turn.input_committed"
+        (when (and (string? (p "message")) (not (index-of (p "disposition") ["limit" "attached"])))
+          (array/push parts (string "Person: " (p "message"))))
+        "turn.assistant_message_completed"
+        (let [t (string/join (seq [b :in (or (p "blocks") []) :when (= "text" (b "type"))] (b "text")) "")]
+          (unless (util/blank? t) (array/push parts (string "Assistant: " t)))))))
+  (clip-front (string/join parts "\n\n") btw-context-cap))
+
+(defn btw-answer
+  "Answer QUESTION about session SID on the auxiliary model, the session
+  untouched: its recent turns (btw-context) and HISTORY, this side thread's
+  earlier exchanges ({question answer} each, the newest btw-thread-cap bytes
+  of them), as the one message."
+  [sid question &opt history]
+  (when (util/blank? question) (error "/btw needs a question: /btw QUESTION"))
+  (when (> (length question) btw-question-cap)
+    (error (string "a /btw question holds at most " btw-question-cap " bytes")))
+  (def thread (seq [h :in (or history []) :when (dictionary? h)]
+                (string "Side question: " (h "question") "\nYour answer: " (h "answer") "\n\n")))
+  (side/complete btw-instruction
+                 (string "<session>\n" (btw-context sid) "\n</session>\n\n"
+                         (clip-front (string ;thread) btw-thread-cap) "Side question: " question)
+                 :session-id sid :purpose "btw" :max-tokens btw-max-tokens))
+
 (defn- words-of [args] (filter |(not (empty? $)) (string/split " " (util/trim (or args "")))))
 
 (defn- unoffered [name] (string "/" name " offers no such choice; /" name " alone shows what it does"))
@@ -2514,7 +2572,8 @@
    ["backup" [] false headless-backup]
    ["profile" ["profiles"] true headless-profile]
    ["import" [] false headless-import]
-   ["think" ["effort"] true headless-think]])
+   ["think" ["effort"] true headless-think]
+   ["btw" [] true (fn [a s] (btw-answer (require-session s "btw") a))]])
 
 (defn- find-builtin [name]
   (def n (string/ascii-lower name))
@@ -2594,6 +2653,22 @@
                       (if (and (dictionary? v) (v :refusal)) (error v) (refuse 400 "command_failed" (string v))))
                     v)
            (error-response 405 "method_not_allowed" "slash is a GET or a POST"))))
+
+(route "/api/gateway/btw"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "btw is a POST"))
+         (def body (request-json req))
+         (def sid (body "session_id"))
+         (unless (and (string? sid) (store/session (st) sid))
+           (refuse 400 "invalid_request" "btw needs a session: session_id names one"))
+         (unless (and (string? (body "question")) (not (util/blank? (body "question"))))
+           (refuse 400 "invalid_request" "question must be a non-empty string"))
+         (when (> (length (body "question")) btw-question-cap)
+           (refuse 400 "invalid_request" (string "question holds at most " btw-question-cap " bytes")))
+         (def history (if (indexed? (body "history")) (body "history") []))
+         (def [ok v] (try [true (btw-answer sid (body "question") history)] ([e] [false e])))
+         (unless ok (refuse 502 "btw_failed" (string v)))
+         @{"text" v}))
 
 # ------------------------------------------------------------- settings
 # Upstream settings.lisp's routes over the declared sections (settings.janet

@@ -486,10 +486,15 @@
         (result! client cmd "rejected" :message v)))
     (= kind "admin")
     (if-let [f (state :admin)]
-      (let [[ok v] (try [true (f (cmd "op") (or (cmd "args") []))] ([e] [false (string e)]))]
-        (if ok (result! client cmd "accepted" :message (if (string? v) v (string/format "%m" v))
-                        :response @{"value" (if (string? v) v (string/format "%m" v))})
-          (result! client cmd "rejected" :code "admin" :message v)))
+      (let [run (fn []
+                  (let [[ok v] (try [true (f (cmd "op") (or (cmd "args") []))] ([e] [false (string e)]))]
+                    (if ok (result! client cmd "accepted" :message (if (string? v) v (string/format "%m" v))
+                                    :response @{"value" (if (string? v) v (string/format "%m" v))})
+                      (result! client cmd "rejected" :code "admin" :message v))))]
+        # A "detached" op (a model round trip, as /btw's) runs on its own
+        # fiber: the client's later commands -- a cancel, an answer -- are
+        # not held behind it.  The rest run inline, in the order sent.
+        (if (cmd "detached") (ev/spawn (run)) (run)))
       (result! client cmd "rejected" :code "admin" :message "no admin handler"))
     (= kind "organism_report")
     (result! client cmd "accepted"

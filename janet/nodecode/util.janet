@@ -27,6 +27,20 @@
   (if (<= (length s) n) s
     (string (string/slice s 0 n) "\n[... " (- (length s) n) " more characters cut]")))
 
+(defn clip-utf8
+  "TEXT cut to at most N bytes, never inside a character; with TAIL, its
+  last N bytes rather than its first."
+  [text n &opt tail]
+  (if (<= (length text) n) text
+    (if tail
+      (do (var start (- (length text) n))
+        # A continuation byte opens no character: start past it.
+        (while (and (< start (length text)) (= 0x80 (band (text start) 0xC0))) (++ start))
+        (string/slice text start))
+      (do (var end n)
+        (while (and (pos? end) (= 0x80 (band (text end) 0xC0))) (-- end))
+        (string/slice text 0 end)))))
+
 (defn first-line [s]
   (def s (string s))
   (if-let [i (string/find "\n" s)] (string/slice s 0 i) s))

@@ -440,14 +440,6 @@
 (defn- split-words [text]
   (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text ""))))))))
 
-(defn- clip-utf8
-  "TEXT cut to at most N bytes, never inside a character."
-  [text n]
-  (if (<= (length text) n) text
-    (do (var end n)
-      (while (and (pos? end) (= 0x80 (band (text end) 0xC0))) (-- end))
-      (string/slice text 0 end))))
-
 (def- title-slot (slot/declare "./title" ['title-instruction 'title-request 'written-title]))
 
 (defn written-title
@@ -460,7 +452,7 @@
   name its first prompt makes.  Every attached surface is told the name now
   in effect.  Returns it."
   [sid title]
-  (def t (clip-utf8 (string/join (split-words title) " ") 64))
+  (def t (util/clip-utf8 (string/join (split-words title) " ") 64))
   (store/append (organism/store) sid title-kind @{"title" t})
   (def named (or (get (store/session (organism/store) sid) "title") ""))
   (unless (empty? named)
@@ -480,7 +472,7 @@
   (def title (if (<= (length words) 5)
                (unless (empty? words) (string/join words " "))
                (written-title (side/complete (slot/resolve title-slot 'title-instruction)
-                                             ((slot/resolve title-slot 'title-request) (clip-utf8 text 1000))
+                                             ((slot/resolve title-slot 'title-request) (util/clip-utf8 text 1000))
                                              :session-id sid :purpose "title"))))
   (when (and title (not (titled? sid)))
     (set-session-title sid title)))

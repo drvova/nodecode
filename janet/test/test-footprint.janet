@@ -116,9 +116,11 @@
     # The TUI's pack (lazy, not deflated) grew 938,000 -> 989,000 bytes with
     # /tree's picker and a cell command's answer dialog and effects
     # (tui/tree, tui/cell-control, tui/open-effect): 4,659,000 in all, the
-    # eager part unmoved, so the image's limit moved with it.  The todo
-    # verb and the tray over the composer (4,699,900 -> 4,706,500, 2,900
-    # of it eager) moved it again.
+    # eager part unmoved, so the image's limit moved with it.  The prime
+    # round -- the todo verb and tray, /btw's pane and route, the changes
+    # ledger and call durations -- took it from 4,699,900 to the size
+    # checked below; 2,900 of that is eager (the todo verb), the rest the
+    # TUI pack and the api slot.
     (check (< (x :image) 4710000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))

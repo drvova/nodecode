@@ -46,6 +46,8 @@
            :help-detail "Force a context eviction on the active Gateway session: half, a quarter, three quarters or all of its retained history, or every retained turn through one picked from /context's history list")
     (entry "context" "Show this session's context window and usage"
            :help-detail "Occupancy (the newest provider round's prompt) over the effective window -- configured or the default -- split into its parts: the standing prompt, the tools and the history. A part opens to what it holds, history to its turns, where Enter evicts through one; over time charts each round's prompt from the log")
+    (entry "btw" "Ask a quick side question about this session, outside its turns"
+           :help-detail "The auxiliary model answers from the session's recent turns in a pane over the composer; nothing joins the conversation. Type a line there and Enter to follow up; Esc closes")
     (entry "status" "Nodecode right now: attention, runtime, services and today's usage" :guarded true
            :help-detail "A read-only overview of the serving organism: warnings first, version/profile/uptime, default model, active turns and today's API-equivalent usage across this store. Enter refreshes; Esc closes")
     (entry "usage" "What every session spent: today, this week, 30 days or all"
