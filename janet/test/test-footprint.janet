@@ -1,8 +1,12 @@
 # test-footprint.janet -- what every launch and every turn costs: the built
-# image stays small (the TUI and the shipped cells' files packed, the
-# snapshot dictionary carrying no module environment nothing else holds),
-# the models.dev catalog is read for the rows asked and never held whole,
-# and turns leave no memory behind.
+# image stays small (the TUI, the slots and the shipped cells' files
+# packed, the eager rest within its size and table count, the kit holding
+# public bindings alone, the snapshot dictionary carrying no module
+# environment nothing else holds), a process that never opens the TUI lets
+# go of its pack, the models.dev catalog is read for the rows asked and
+# never held whole, the request bodies of sessions side by side are kept
+# without rebuilding them and a round's prefix diagnosis without walking
+# the history again, and turns leave no memory behind.
 #
 # SPDX-License-Identifier: MIT
 
@@ -14,6 +18,8 @@
 (import /nodecode/organism)
 (import /nodecode/turn)
 (import /nodecode/config)
+(import /nodecode/observe)
+(import /nodecode/lazy)
 (import /test/mock)
 
 (def home (scratch-home "footprint"))
@@ -49,8 +55,26 @@
 (def packed (tui :bytes))
 (def run ((v lazy 'resolve) tui 'run))
 (def web ((v cells 'shipped) "web"))
+# What rides the image as packs, and what the eager rest of it holds.
+(def slot (require "/nodecode/slot"))
+(def slots (v slot 'slots))
+(def slot-values (seq [s :in slots p :in (or (s :modules) []) [k b] :pairs (or (module/cache p) {})
+                       :when (and (table? b) (not (string/find "/" (string k))) ((v freeze 'mutable?) (b :value)))]
+                   (b :value)))
+(def cell-packs (values (v cells 'shipped-packs)))
+(def pack-bytes (+ (length packed) (sum (map |(length (or ($ :bytes) "")) slots))
+                   (sum (map |(if (tuple? $) (length ($ 1)) 0) cell-packs))))
+(def kit (v cells 'kit-modules))
 (print (string/format "%j"
   {:image (length image) :packed (length packed) :modules (tui :modules)
+   :eager (- (length image) pack-bytes) :tables (count table? (keys reach))
+   :slots (length slots) :slots-deflated (count |(and ($ :size) ($ :bytes) (< (length ($ :bytes)) ($ :size))) slots)
+   :slot-modules (sum (map |(length (or ($ :modules) [])) slots))
+   :slots-in-image (count |(reach $) slot-values) :slot-values (length slot-values)
+   :cells-packed (all tuple? cell-packs)
+   :cells-ratio (/ (sum (map |(length ($ 1)) cell-packs)) (sum (map |($ 0) cell-packs)))
+   :kit-private (count |(get $ :private) (seq [e :in (values kit) b :in (values e) :when (table? b)] b))
+   :kit-modules (length kit)
    :tui-in-image (count |(reach $) tui-values) :tui-values (length tui-values)
    :run (function? run)
    :web-held (sort (keys web)) :web-files (length ((v cells 'shipped-files) "web"))
@@ -64,7 +88,20 @@
   (when line
     (def x (parse line))
     # 25116ae shipped a 5.2 MB image: every module, every cell's files.
-    (check (< (x :image) 4500000) (string "the image is " (x :image) " bytes"))
+    # e2d9217 shipped 4.7 MB, 2.3 MB of it eager: the import walk, the
+    # image codecs and the ACP agent unpacked in every launch, and the kit
+    # holding whole module environments -- 4,900 tables each collection
+    # marks, where 1,730 are the organism's own.
+    (check (< (x :image) 4300000) (string "the image is " (x :image) " bytes"))
+    (check (< (x :eager) 1900000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
+    (check (< (x :tables) 2300) (string "the eager image holds " (x :tables) " tables"))
+    (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
+    (check (= (x :slots) (x :slots-deflated)) "every slot is packed, deflated")
+    (check (pos? (x :slot-values)))
+    (check (zero? (x :slots-in-image)) "main reaches none of a slot's values unpacked")
+    (check (x :cells-packed) "every shipped cell's files are packed")
+    (check (< (x :cells-ratio) 0.5) (string "and deflated: " (x :cells-ratio) " of their size"))
+    (check (zero? (x :kit-private)) "the kit holds its modules' public bindings, no module's private or imported ones")
     (check (> (x :packed) 100000) "the TUI rides the image packed")
     (check (index-of "nodecode/tui/app.janet" (map |(string/slice $ (or (string/find "nodecode/" $) 0)) (x :modules)))
            "the pack holds the TUI's modules")
@@ -76,6 +113,15 @@
     (check (= (length (util/walk-files "cells/web")) (x :web-files)) "and unpack whole")
     (check (x :kit-env-named) "the dictionary names a module environment the kit hands out")
     (check (not (x :tui-slash-env-named)) "and no other")))
+
+(deftest "a process that never opens the TUI lets go of its pack"
+  # The organism carried the TUI's pack -- 800 KB -- its whole life.
+  (def pack @{:path "./tui/app" :bytes "packed" :size nil})
+  (lazy/release! pack)
+  (check (nil? (pack :bytes)) "the bytes are garbage now")
+  (check (string/find "released" (string (try (lazy/resolve pack 'run) ([e] e)))) "and asking for it says why")
+  (check (string/find "(lazy/release! tui)" (slurp "nodecode/main.janet")) "main lets go of it")
+  (check (string/find "(gccollect)" (slurp "nodecode/main.janet")) "and the organism collects once it is up"))
 
 # ------------------------------------------------------------ the catalog
 
@@ -168,6 +214,55 @@
                  "limit" {"context" 200000 "output" 64000} "release_date" "2026-01-01"
                  "cost" {"input" 1 "output" 2 "cache_read" 0.1 "cache_write" 1.25}}))
   (json/encode (tabseq [p :range [0 4]] (string "prov-" p) {"id" (string "prov-" p) "models" models})))
+
+# The request bodies log keeps every round's body as a delta against its
+# session's last.  e2d9217 rebuilt that last body along its chain, a file
+# read per link, on every round of sessions running side by side, and
+# walked each body byte by byte, in the interpreter, for the path its
+# prefix diverged in: per round, O(the history) twice over.
+
+(defn- allocated-kib
+  "What THUNK allocates, in KiB, the collector held off: the process's growth."
+  [thunk]
+  (gccollect)
+  (def saved (gcinterval))
+  (gcsetinterval 2000000000)
+  (def before (rss-kib))
+  (defer (gcsetinterval saved) (thunk))
+  (- (rss-kib) before))
+
+(deftest "sessions side by side keep their bodies without rebuilding them"
+  (when (rss-kib)
+    (observe/attach-bodies (util/path-join home "side.jsonl"))
+    # Sixteen sessions, eight rounds each, a round's body its session's last
+    # and one message more.
+    (def rounds (seq [round :range [0 8]]
+                  (seq [s :range [0 16]]
+                    (string (string/repeat "{\"system\": \"you are a model\"}" 1000)
+                            ;(seq [r :range [0 (inc round)]] (string ",{\"round\": " r ", \"s\": " s "}"))))))
+    (def size (/ (sum (map |(sum (map length $)) rounds)) 128))
+    (def kib (allocated-kib
+               (fn []
+                 (eachp [round bodies] rounds
+                   (eachp [s body] bodies
+                     (observe/keep-request-body (string "side-" s) "t" round body (* 64 1024 1024)))))))
+    # Rebuilt along their chains, every keep would allocate several bodies'
+    # worth; kept against the held body, about one.
+    (def per (/ (* 1024 kib) 128 size))
+    (check (< per 2) (string "a keep allocated " per " bodies' worth"))
+    (check (= ((rounds 7) 5) (observe/last-request-body "side-5")))))
+
+(deftest "a round's prefix diagnosis does not walk the history again"
+  # Twenty rounds of a megabyte-long conversation, each adding a message.
+  (var body (string "{\"system\": \"s\", \"messages\": [" (string/repeat "{\"role\": \"user\", \"text\": \"a b c\"}, " 25000) "1]}"))
+  (def t0 (os/clock :cputime))
+  (each i (range 20)
+    (def next-body (string (string/slice body 0 (- (length body) 2)) ", " i "]}"))
+    (def [shared path] (observe/request-prefix-diagnosis body next-body "long-session"))
+    (unless (= path (string "messages[" (+ 25001 i) "]")) (check false (string "round " i " diverged in " path)))
+    (set body next-body))
+  (def took (- (os/clock :cputime) t0))
+  (check (< took 0.25) (string "twenty rounds took " took " s")))
 
 (deftest "turns leave no memory behind, the catalog's included"
   (when (rss-kib)
