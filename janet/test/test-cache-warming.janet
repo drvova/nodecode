@@ -82,7 +82,7 @@
   (check (= 2 (length (m :requests))))
   (def [round refresh] (m :requests))
   (check (= 1 (get-in refresh [:json "max_tokens"])))
-  (check (= (refresh :body) (string/replace `"max_tokens":16000` `"max_tokens":1` (round :body))) "byte for byte")
+  (check (= (refresh :body) (string/replace `"max_tokens":32000` `"max_tokens":1` (round :body))) "byte for byte")
   (check (= "k" (get-in refresh [:headers "x-api-key"])))
   (check (= 1 (w :refreshes)))
   (check (= 1 (outcome :refreshed)))

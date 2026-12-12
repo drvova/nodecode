@@ -23,11 +23,50 @@
 (import ./loop-guard)
 (import ./provider-websocket)
 (import ./body-wire)
+(import ./catalog)
+(import ./store)
+(import ./organism)
 
 (def efforts ["off" "minimal" "low" "medium" "high" "xhigh" "max"])
 
 (def- thinking-budgets
-  {"minimal" 1024 "low" 2048 "medium" 8192 "high" 16384 "xhigh" 32000 "max" 64000})
+  "Effort to Anthropic thinking budget_tokens, for the models that spend
+  thinking as a token budget (an extended rung clamps to high)."
+  {"minimal" 1024 "low" 4000 "medium" 8000 "high" 16000})
+
+(defn effort-rank "EFFORT's rank in the ladder, or nil." [e] (catalog/effort-rank e))
+
+(defn clamp-effort
+  "EFFORT when it ranks at or below CEILING, else CEILING; a word the
+  ladder does not know passes untouched."
+  [effort ceiling]
+  (def r (effort-rank effort))
+  (if (and r (> r (effort-rank ceiling))) ceiling effort))
+
+# ------------------------------------------------- request controls
+# Each is read from the environment, as upstream's startup parameters are:
+# an unset control is an absent key, never a default the operator did not set.
+
+(defn- env-number
+  "The number environment variable NAME holds (an integer when INTEGER), or nil."
+  [name &opt integer]
+  (def v (os/getenv name))
+  (def n (when (and v (not (empty? (string/trim v)))) (scan-number (string/trim v))))
+  (when (and (number? n) (or (not integer) (= n (math/floor n)))) n))
+
+(defn controls
+  "The request controls the environment sets: :temperature
+  (NODECODE_TEMPERATURE), :top-p (NODECODE_TOP_P), :max-tokens
+  (NODECODE_MAX_TOKENS, the completion ceiling), :tool-choice
+  (NODECODE_TOOL_CHOICE: auto, none, required) and :context-tokens
+  (NODECODE_CONTEXT_TOKENS, the operator's window)."
+  []
+  (def choice (os/getenv "NODECODE_TOOL_CHOICE"))
+  {:temperature (env-number "NODECODE_TEMPERATURE")
+   :top-p (env-number "NODECODE_TOP_P")
+   :max-tokens (env-number "NODECODE_MAX_TOKENS" true)
+   :tool-choice (unless (empty? (or choice "")) choice)
+   :context-tokens (env-number "NODECODE_CONTEXT_TOKENS" true)})
 
 # ----------------------------------------------------------- providers
 
@@ -53,15 +92,80 @@
   [name spec]
   (put registered-providers (string name) spec))
 
+# A model server on the operator's own machine needs no providers.<id>
+# entry: Ollama answers at OLLAMA_HOST, read the way its own CLI reads it
+# (a bare host, host:port, :port, [v6]:port or a URL; a wildcard listen
+# address dialled as loopback), else 127.0.0.1:11434.
+(def local-runtimes
+  "The local runtimes looked for without a config entry: [ID NAME HOST-ENV PORT PATH]."
+  [["ollama" "Ollama" "OLLAMA_HOST" 11434 "/v1"]])
+
+(defn local-runtime-base-url
+  "The OpenAI-compatible base the local runtime ID answers at, or nil when
+  ID names none."
+  [id]
+  (when-let [[_ _ host-env port path] (find |(= id ($ 0)) local-runtimes)]
+    (def raw (string/trim (or (os/getenv host-env) "")))
+    (def cut (string/find "://" raw))
+    (def scheme (if cut (string/ascii-lower (string/slice raw 0 cut)) "http"))
+    (def rest (if cut (string/slice raw (+ cut 3)) raw))
+    (def slash (string/find "/" rest))
+    (def hostport (if slash (string/slice rest 0 slash) rest))
+    (def prefix (if slash (string/trimr (string/slice rest slash) "/") ""))
+    (def default-port (cond (not cut) port (= scheme "https") 443 80))
+    (def m (peg/match ~(* (+ (* "[" (<- (any (if-not "]" 1))) "]") (<- (any (if-not (set ":[]") 1))))
+                          (? (* ":" (<- (between 1 5 (range "09"))))) -1) hostport))
+    (def host0 (if m (m 0) (string/trim hostport "[]")))
+    (def n (when (and m (> (length m) 1)) (scan-number (m 1))))
+    (def host (if (index-of host0 ["" "0.0.0.0" "::"]) "127.0.0.1" host0))
+    (string scheme "://" (if (string/find ":" host) (string "[" host "]") host) ":"
+            (if (and n (<= n 65535)) n default-port) prefix path)))
+
+(defn implicit-local-runtime-ids
+  "The local runtimes the config names no entry for."
+  []
+  (seq [[id] :in local-runtimes :unless (config/get-in ["providers" id])] id))
+
 (defn providers
-  "Every provider: shipped, registered by cells, then the config's own."
+  "Every provider: shipped, registered by cells, then the config's own; a
+  local runtime the config names no entry for at the address it answers on."
   []
   (def out @{})
   (eachp [k v] builtin-providers (put out k v))
+  (each id (implicit-local-runtime-ids)
+    (put out id {"sdk" "openai-completions" "base_url" (local-runtime-base-url id)}))
   (eachp [k v] registered-providers (put out k v))
   (eachp [k v] (or (config/get-in ["providers"]) {})
     (put out k (if (out k) (util/deep-merge (out k) v) v)))
   out)
+
+(def npm-dialects
+  "The models.dev npm packages each dialect rides, for a catalog provider
+  with no config entry."
+  {"@ai-sdk/openai-compatible" "openai-completions" "@openrouter/ai-sdk-provider" "openai-completions"
+   "@ai-sdk/anthropic" "anthropic" "@ai-sdk/google" "google" "@ai-sdk/openai" "openai-responses"})
+
+(defn- url-blank-value
+  "auth.json api_keys.<PROVIDER>.vars.<NAME>, else the environment's NAME."
+  [provider name]
+  (def v (or (get-in (config/auth) ["api_keys" provider "vars" name]) (os/getenv name)))
+  (unless (util/blank? v) (string/trimr (string/trim v) "/")))
+
+(defn catalog-provider-spec
+  "The spec a models.dev provider NAME no config entry names stands for:
+  its npm package's dialect on its api base, its ${NAME} blanks filled from
+  the key's saved vars or the environment. Nil when the catalog does not
+  carry it, names no wire this build speaks, or a blank stays unfilled."
+  [name]
+  (when-let [info (catalog/provider-info name)
+             d (npm-dialects (info "npm"))
+             api (info "api")]
+    (var missing false)
+    (def base (peg/replace-all ~(* "${" (<- (some (if-not "}" 1))) "}")
+                               (fn [_ blank]
+                                 (or (url-blank-value name blank) (do (set missing true) "")))
+                               api))
+    (unless missing {"sdk" d "base_url" (string base) "catalog" true})))
 
 (defn dialect-of
   "The wire dialect of provider NAME's SPEC for MODEL: models[].sdk, the
@@ -72,14 +176,34 @@
       (when (default-endpoints name) name)
       (when (= name "openai") "openai-responses")))
 
+(var credential-command-seconds "How long a !command key may run." 10)
+
 (defn- key-command
-  "A key that starts with ! is a shell command whose trimmed output is the key."
+  "A key that starts with ! is a shell command (sh -lc, under a 10 second
+  bound, at every resolution) whose trimmed output is the key."
   [k]
+  (defn fail [why] (error {:provider-error why :retryable false}))
   (if (and (string? k) (string/has-prefix? "!" k))
-    (let [r (util/run ["sh" "-lc" (string/slice k 1)])]
-      (def out (util/trim (r :out)))
-      (if (and (zero? (r :code)) (not (util/blank? out))) out
-        (error {:provider-error (string "the key command for this provider failed (exit " (r :code) ")") :retryable false})))
+    (let [cmd (util/trim (string/slice k 1))]
+      (when (empty? cmd) (fail "empty credential command"))
+      (def proc (try (os/spawn ["sh" "-lc" cmd] :p {:out :pipe :err :pipe})
+                  ([e] (fail (string "credential command failed to run: " e)))))
+      (def out @"")
+      (def done
+        (try (ev/with-deadline credential-command-seconds
+               (ev/gather (ev/read (proc :out) :all out) (ev/read (proc :err) :all @""))
+               (os/proc-wait proc))
+          ([_] nil)))
+      (unless done
+        (try (util/kill-tree proc) ([_] nil))
+        (try (os/proc-wait proc) ([_] nil))
+        (try (os/proc-close proc) ([_] nil))
+        (fail (string "credential command ran past " credential-command-seconds " seconds")))
+      (os/proc-close proc)
+      (unless (zero? done) (fail (string "credential command exited with status " done)))
+      (def key (util/trim out))
+      (when (empty? key) (fail "credential command produced no output"))
+      key)
     k))
 
 (defn credential
@@ -118,7 +242,8 @@
   (def name (or (get o "provider") (env-or "NODECODE_PROVIDER") (dm "provider") (get c "provider")))
   (def model (or (get o "model") (env-or "NODECODE_MODEL") (dm "model") (get c "model")))
   (def effort (or (get o "effort") (env-or "NODECODE_REASONING_EFFORT") (dm "effort") (get c "effort") "medium"))
-  (def spec0 (when name (get (providers) name (when (default-endpoints name) {}))))
+  (def spec0 (when name (or (get (providers) name) (when (default-endpoints name) {})
+                            (catalog-provider-spec name))))
   (def d (when spec0 (dialect-of name spec0 model)))
   (def spec (when (and spec0 d)
               (merge spec0 {"sdk" d
@@ -126,6 +251,321 @@
                             "endpoint" (env-or "NODECODE_ENDPOINT")})))
   @{"provider" name "model" model "effort" effort "spec" spec
     "unconfigured" (or (nil? name) (nil? model) (nil? spec) (nil? (spec "base_url")))})
+
+# ------------------------------------------------- provider listings
+# Each provider's own GET <base>/models, cached in one file every reader
+# shares (provider-models.json beside the models.dev cache): its rows name
+# the models a turn can run on and, when the endpoint says, the window it
+# serves.  A fetch never raises: a failure is recorded beside the rows the
+# last answer kept, and the picker shows why.
+
+(def provider-models-ttl "How long a cached listing is trusted." 600)
+(def provider-models-failure-ttl "How long a recorded listing failure is trusted." 60)
+(def local-provider-models-ttl "How long a listing from the operator's own machine is trusted." 10)
+(def provider-models-fetch-seconds "The deadline of one listing GET." 5)
+
+(defn provider-models-path
+  "Where fetched provider listings live: NODECODE_PROVIDER_MODELS_CACHE,
+  else nodecode/provider-models.json beside the models.dev cache; nil (the
+  variable set empty) disables the cache and every fetch."
+  []
+  (def v (os/getenv "NODECODE_PROVIDER_MODELS_CACHE"))
+  (cond (nil? v) (util/path-join (util/dirname (util/dirname (catalog/catalog-path))) "provider-models.json")
+        (util/blank? v) nil
+        v))
+
+(var- listing-memo nil) # [path mtime size root]
+
+(defn- provider-models-cache []
+  (when-let [p (provider-models-path) st (os/stat p)]
+    (unless (and listing-memo (= p (listing-memo 0)) (= (st :modified) (listing-memo 1)) (= (st :size) (listing-memo 2)))
+      (set listing-memo [p (st :modified) (st :size)
+                         (or (try (let [d (json/decode (slurp p))] (when (dictionary? d) d)) ([_] nil)) @{})]))
+    (listing-memo 3)))
+
+(defn local-endpoint?
+  "Whether URL's host is a machine of the operator's own: localhost, a
+  .local, .localhost or .ts.net name, or a loopback, private, tailnet or
+  link-local address."
+  [url]
+  (def host (string/ascii-lower (string/trim (or (try ((http/parse-url (or url "")) :host) ([_] nil)) "") "[]")))
+  (def o (map scan-number (string/split "." host)))
+  (and (not (empty? host))
+       (truthy?
+         (or (index-of host ["localhost" "::1"])
+             (some |(string/has-suffix? $ host) [".localhost" ".local" ".ts.net"])
+             (and (string/find ":" host) (index-of (string/slice host 0 (min 2 (length host))) ["fc" "fd"]))
+             (and (= 4 (length o)) (all number? o)
+                  (let [[a b] o]
+                    (or (= a 127) (= a 10) (and (= a 172) (<= 16 b 31)) (and (= a 192) (= b 168))
+                        (and (= a 100) (<= 64 b 127)) (and (= a 169) (= b 254)))))))))
+
+(defn provider-listing-base
+  "The base PROVIDER's listing is fetched against: its base_url (the config's,
+  a local runtime's, or a catalog provider's), else anthropic's default
+  endpoint for the anthropic dialect's own provider (its Models API lists
+  chat models alone); nil when none."
+  [name]
+  (def spec (or (get (providers) name) (catalog-provider-spec name)))
+  (or (when spec (spec "base_url"))
+      (when (and spec (= "anthropic" (dialect-of name spec)) (= name "anthropic")) (default-endpoints "anthropic"))))
+
+(defn listing-urls
+  "The URLs a listing GET tries: <BASE>/models, and <BASE>/v1/models after it
+  when BASE names no version segment of its own."
+  [base]
+  (def b (string/trimr base "/"))
+  (def last-seg (last (string/split "/" b)))
+  (def versioned (peg/match ~(* (set "vV") (range "09")) (or last-seg "")))
+  (if versioned [(string b "/models")] [(string b "/models") (string b "/v1/models")]))
+
+(defn parse-listing
+  "[ROWS ERROR] of listing body TEXT: rows {id display context_window
+  owned_by kind}, sorted and deduplicated, from data[] (openai, anthropic)
+  or models[] (google, its models/ prefix stripped)."
+  [text]
+  (def d (try (json/decode text) ([_] nil)))
+  (def entries (when (dictionary? d) (let [x (or (d "data") (d "models"))] (when (indexed? x) x))))
+  (cond
+    (not (dictionary? d)) [nil "unparseable listing"]
+    # Ollama with nothing pulled answers data: null -- a server holding no
+    # model, not a listing gone wrong.
+    (and (nil? entries)
+         (peg/find ~(* "\"" (+ "data" "models") "\"" (any (set " \t\r\n")) ":" (any (set " \t\r\n")) "null") text)) [@[] nil]
+    (nil? entries) [nil "listing carries neither data[] nor models[]"]
+    (let [rows @{}]
+      (each e entries
+        (when (dictionary? e)
+          (def raw (or (when (string? (e "id")) (e "id")) (when (string? (e "name")) (e "name"))))
+          (def id (when raw (string/trim (if (and (string/has-prefix? "models/" raw) (> (length raw) 7)) (string/slice raw 7) raw))))
+          (def window (some |(let [v (get-in e $)] (when (and (number? v) (pos? v) (= v (math/floor v))) v))
+                            [["max_model_len"] ["context_length"] ["inputTokenLimit"] ["meta" "n_ctx_train"] ["max_input_tokens"]]))
+          (when (and id (not (empty? id)) (nil? (rows id)))
+            (def row @{"id" id})
+            (each [k v] [["display" (or (e "display_name") (e "displayName"))] ["context_window" window]
+                         ["owned_by" (e "owned_by")] ["kind" (e "kind")]]
+              (when (or (string? v) (number? v)) (put row k v)))
+            (put rows id row))))
+      [(map rows (sort-by string/ascii-lower (keys rows))) nil])))
+
+(var listing-get
+  "The GET a listing makes: (listing-get URL HEADERS PROXY) => {:status :body}
+  or raises. A var, so a test can stand a mock in."
+  (fn [url headers proxy]
+    (ev/with-deadline provider-models-fetch-seconds
+      (http/request {:url url :headers headers :proxy proxy :timeout provider-models-fetch-seconds}))))
+
+(defn- auth-headers [d key]
+  (case d
+    "anthropic" {"x-api-key" key "anthropic-version" "2023-06-01"}
+    "google" {"x-goog-api-key" key}
+    {"authorization" (string "Bearer " key)}))
+
+(defn list-provider-models
+  "[ROWS ERROR]: GET provider NAME's model listing from BASE (its listing
+  base), with KEY in place of its credential when given. Never raises."
+  [name &named key base]
+  (def base (or base (provider-listing-base name)))
+  (def spec (or (get (providers) name) (catalog-provider-spec name) {}))
+  (def d (dialect-of name spec))
+  (cond
+    (nil? base) [nil "no base_url configured"]
+    (nil? d) [nil (string "providers." name ".sdk names no wire: set it to one of anthropic, openai-completions, openai-responses, google")]
+    (let [k (or key (try (credential name spec) ([_] nil)) "public")
+          headers (auth-headers d k)
+          proxy (let [p (spec "proxy")] (unless (util/blank? p) (string/trim p)))]
+      (var last-error nil)
+      (var out nil)
+      (each url (listing-urls base)
+        (unless out
+          (defn fetch [] (try (listing-get url headers proxy) ([e] {:error (string e)})))
+          (var r (fetch))
+          # a transient failure earns one immediate second attempt
+          (when (r :error) (set r (fetch)))
+          (cond
+            (r :error) (set last-error (util/truncate (r :error) 80))
+            (>= (r :status) 400)
+            (set last-error (string "HTTP " (r :status)
+                                    (let [b (try (json/decode (or (r :body) "")) ([_] nil))
+                                          c (when (dictionary? b) (or (get-in b ["error" "code"]) (get-in b ["error" "type"])))]
+                                      (if (string? c) (string " " c) ""))))
+            (util/blank? (r :body)) (set last-error "empty listing")
+            (let [[rows err] (parse-listing (r :body))]
+              (if err (set last-error err) (set out [rows nil]))))))
+      (or out [nil last-error]))))
+
+(defn provider-models-entry
+  "PROVIDER's cached listing {:models :error :fetched-at :fresh}, or nil when
+  none is cached or it was fetched from another base than the one now."
+  [name]
+  (def e (get (or (provider-models-cache) {}) name))
+  (def base (provider-listing-base name))
+  (when (and (dictionary? e) (= (e "base_url") base))
+    (def at (e "fetched_at"))
+    (def err (e "error"))
+    (def ttl (min (if err provider-models-failure-ttl provider-models-ttl)
+                  (if (local-endpoint? base) local-provider-models-ttl math/inf)))
+    {:models (or (e "models") @[]) :error err :fetched-at at
+     :fresh (and (number? at) (< (- (os/time) at) ttl))}))
+
+(defn listed-context-window
+  "The window PROVIDER's own cached listing gives MODEL, or nil."
+  [model name]
+  (when-let [e (and (string? model) (string? name) (provider-models-entry name))
+             row (find |(= model ($ "id")) (e :models))]
+    (row "context_window")))
+
+(defn listable-provider-ids
+  "The providers a listing can be fetched for: config entries carrying a
+  base_url, every credentialed provider whose base the catalog supplies, and
+  a local runtime nothing configures once its last listing answered."
+  []
+  (def ids @{})
+  (eachp [id e] (or (config/get-in ["providers"]) {})
+    (when (and (dictionary? e) (not (util/blank? (e "base_url")))) (put ids id true)))
+  (each id (implicit-local-runtime-ids)
+    (when-let [e (provider-models-entry id)] (unless (e :error) (put ids id true))))
+  (def a (config/auth))
+  (each id (distinct [;(keys (or (get a "api_keys") {})) ;(keys (or (config/get-in ["providers"]) {}))])
+    (when (and (string? id) (provider-listing-base id)
+               (let [spec (get (providers) id)]
+                 (or (get-in a ["api_keys" id "key"]) (and spec (spec "api_key")))))
+      (put ids id true)))
+  (sort (keys ids)))
+
+(defn stale-provider-ids
+  "The listable providers, and the local runtimes nothing configures, whose
+  cached listing is absent or past its TTL: what a /models open refreshes."
+  []
+  (def listable (listable-provider-ids))
+  (distinct (seq [id :in [;listable ;(implicit-local-runtime-ids)]
+                  :unless (when-let [e (provider-models-entry id)] (e :fresh))]
+              id)))
+
+(var- listing-lock-cell nil) # made at first use: a lock cannot be marshalled into the image
+(defn- listing-lock [] (or listing-lock-cell (set listing-lock-cell (ev/lock))))
+
+(defn refresh-provider-models
+  "Fetch every provider in IDS at once and merge the answers into the cache
+  in one write. A failure is recorded beside the rows the last answer from
+  the same base carried. Returns the ids written."
+  [ids]
+  (def path (provider-models-path))
+  (when (and path (not (empty? ids)))
+    (def ids (distinct ids))
+    (def ch (ev/chan (length ids)))
+    (each id ids (ev/spawn (ev/give ch [id ;(try (list-provider-models id) ([e] [nil (string e)]))])))
+    (def answers (seq [_ :in ids] (ev/take ch)))
+    (ev/with-lock (listing-lock)
+      (def root (table ;(kvs (or (provider-models-cache) {}))))
+      (each [id rows err] answers
+        (def base (provider-listing-base id))
+        (def prior (get root id))
+        (def kept (when (and err (dictionary? prior) (= base (prior "base_url"))) (prior "models")))
+        (put root id @{"fetched_at" (os/time) "base_url" (or base :null) "error" (or err :null)
+                       "models" (or rows kept @[])}))
+      (util/mkdirp (util/dirname path))
+      (util/write-atomic path (json/encode root))
+      (set listing-memo nil))
+    (map first answers)))
+
+(defn drop-provider-models
+  "Forget the cached listings of IDS, so the next open refetches them."
+  [ids]
+  (when-let [path (provider-models-path) root (provider-models-cache)]
+    (ev/with-lock (listing-lock)
+      (def r (table ;(kvs root)))
+      (each id ids (put r id nil))
+      (util/write-atomic path (json/encode r))
+      (set listing-memo nil))))
+
+(defn model-choices
+  "[MODELS UNLISTED]: the (provider, model) rows a turn can run on -- each
+  provider's configured models[], then its cached listing -- each
+  {provider model name context}; and one {provider reason} per provider
+  whose listing failed and kept no row."
+  []
+  (def rows @[])
+  (def seen @{})
+  (def unlisted @[])
+  (defn fold [p id name ctx]
+    (def k [(string/ascii-lower p) (string/ascii-lower id)])
+    (if-let [hit (seen k)]
+      (do (when (and name (nil? (hit "name"))) (put hit "name" name))
+        (when (and ctx (nil? (hit "context"))) (put hit "context" ctx)))
+      (let [row @{"provider" p "model" id}]
+        (when name (put row "name" name))
+        (when ctx (put row "context" ctx))
+        (put seen k row)
+        (array/push rows row))))
+  (def all (providers))
+  (each [p spec] (sort-by first (pairs all))
+    (each m (or (get spec "models") [])
+      (def id (if (dictionary? m) (m "id") m))
+      (when (string? id)
+        (fold p id (when (dictionary? m) (or (m "name") (m "display_name")))
+              (when (dictionary? m) (or (m "context") (m "context_window")))))))
+  (each p (distinct [;(listable-provider-ids) ;(sort (keys all))])
+    (when-let [e (provider-models-entry p)]
+      (each r (e :models)
+        (when (and (dictionary? r) (string? (r "id")) (not= "image" (r "kind")))
+          (fold p (r "id") (r "display") (r "context_window"))))
+      # A local runtime that is not running is no provider of this home.
+      (when (and (e :error) (empty? (e :models)) (not (index-of p (implicit-local-runtime-ids))))
+        (array/push unlisted @{"provider" p "reason" (e :error)}))))
+  [rows unlisted])
+
+# ------------------------------------------------- model capability
+# One seam for what a model can take, each field in authority order: the
+# operator's own word (NODECODE_CONTEXT_TOKENS, providers.<id>.models[]),
+# then the provider's own listing (the window it serves), then models.dev.
+# Unknown stays unknown: no field is a guess.
+
+(defn- model-entry [name model]
+  (when (and name model)
+    (find |(and (dictionary? $) (= model ($ "id"))) (or (get-in (providers) [name "models"]) []))))
+
+(defn capability
+  "What NAME's MODEL takes: {:context :context-operator :output :efforts
+  :reasoning :known}, nil where no source answers."
+  [name model]
+  (def me (model-entry name model))
+  (def cw (when me (let [v (me "context_window")] (when (and (number? v) (pos? v) (= v (math/floor v))) v))))
+  (def entry (when model (try (catalog/entry model name) ([_] nil))))
+  (def operator (or ((controls) :context-tokens) cw))
+  (def configured-levels (when me (catalog/effort-levels me)))
+  (def levels (or configured-levels (when model (try (catalog/declared-efforts model name) ([_] nil)))))
+  {:context (or operator (listed-context-window model name)
+                (when entry (catalog/limit entry "context" "input" "context_input")))
+   :context-operator (truthy? operator)
+   :output (when entry (catalog/limit entry "output"))
+   :efforts levels
+   :reasoning (cond configured-levels true
+                    entry (truthy? (entry "reasoning"))
+                    (truthy? levels))
+   :known (truthy? entry)})
+
+(defn effort-ladder
+  "The rungs NAME's MODEL admits, weakest first, off among them, or nil
+  when the catalog says the model does not reason."
+  [name model]
+  (def c (capability name model))
+  (when (or (not (c :known)) (c :reasoning))
+    (def l (or (c :efforts) efforts))
+    (if (index-of "off" l) (array ;l) @["off" ;l])))
+
+(def dialect-paths
+  "The path each dialect appends to its base (google appends its model per request)."
+  {"anthropic" "/messages" "openai-completions" "/chat/completions" "openai-responses" "/responses" "google" ""})
+
+(defn endpoint-url
+  "The full endpoint target T dials: NODECODE_ENDPOINT whole when set, else
+  its base_url with its dialect's path; nil when it has no spec."
+  [t]
+  (when-let [spec (t "spec")]
+    (or (spec "endpoint")
+        (when (spec "base_url")
+          (string (string/trimr (spec "base_url") "/") (get dialect-paths (spec "sdk") ""))))))
 
 # --------------------------------------------------------- helper shapes
 
@@ -167,42 +607,244 @@
     "tool_result" {"type" "tool_result" "tool_use_id" (b "id") "content" (b "text") "is_error" (truthy? (b "is_error"))}
     nil))
 
+(def image-estimated-tokens
+  "What one attached image costs the context estimate, whatever its bytes:
+  the loosest of the lanes' own per-image ceilings."
+  1600)
+
+(defn estimate-tokens
+  "The request-shaped token estimate of SYSTEM, MESSAGES and TOOLS: a token
+  per four characters of their JSON, each image charged as an image
+  (image-estimated-tokens) rather than as the base64 it serializes to."
+  [system messages tools]
+  (var chars (+ (length (json/encode (or system ""))) (length (json/encode (or messages @[])))
+                (length (json/encode (or tools @[])))))
+  (var images 0)
+  (each m (or messages [])
+    (each b (or (m "content") [])
+      (when (= "image" (b "type"))
+        (-= chars (length (or (b "data") "")))
+        (++ images))))
+  (+ (math/ceil (/ (max 0 chars) 4)) (* images image-estimated-tokens)))
+
+(def min-usable-output-tokens "The smallest window-derived output cap worth sending." 512)
+(def output-safety-tokens "Headroom the shrink-to-fit leaves under the window." 4096)
+
+(defn output-room
+  "[CAP SHRUNK]: the max_tokens a request for target T with SYSTEM, MESSAGES
+  and TOOLS should carry. The operator's ceiling first (T's \"max-tokens\",
+  a side call's own, else NODECODE_MAX_TOKENS); else the model's output
+  limit shrunk to what its window holds above the estimated prompt and 4096
+  tokens of headroom; nil when neither is known. SHRUNK is true only when
+  the window, not the model's own limit, set CAP."
+  [t &opt system messages tools]
+  (if-let [configured (or (t "max-tokens") ((controls) :max-tokens))]
+    [configured false]
+    (let [c (capability (t "provider") (t "model"))
+          out (c :output)
+          ctx (c :context)]
+      (if (and out ctx)
+        (let [available (max 0 (- ctx (estimate-tokens system messages tools) output-safety-tokens))]
+          (if (< available out) [available true] [out false]))
+        [out false]))))
+
 (defn output-cap
-  "The max_tokens the request for target T sends, or nil when its dialect
-  sends none (only anthropic's messages API requires one)."
-  [t]
-  (when (= "anthropic" (get-in t ["spec" "sdk"]))
-    (+ (or (config/get-in ["turn" "max_tokens"]) 16000) (or (get thinking-budgets (t "effort")) 0))))
+  "The max_tokens the request for target T sends (OUTPUT-ROOM's cap), or
+  nil when its dialect sends none for want of a number; anthropic's wire
+  requires one, and falls back to 32000."
+  [t &opt system messages tools]
+  (def [cap] (output-room t system messages tools))
+  (if (= "anthropic" (get-in t ["spec" "sdk"])) (or cap 32000) cap))
+
+(defn no-output-room
+  "The refusal a request for T leaves no room to answer in, or nil: a
+  shrink-to-fit cap under 512 tokens. Refused before it is sent, as a
+  request filling the window could only answer with an empty length cut."
+  [t system messages tools]
+  (def [cap shrunk] (output-room t system messages tools))
+  (when (and shrunk (< cap min-usable-output-tokens))
+    (def est (estimate-tokens system messages tools))
+    (def window ((capability (t "provider") (t "model")) :context))
+    (defn commas [n]
+      (def s (string (math/floor n)))
+      (def out @"")
+      (eachp [i c] s
+        (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
+        (buffer/push-byte out c))
+      (string out))
+    {:provider-error (string "this request leaves " cap " token" (if (= 1 cap) "" "s") " for output: "
+                             (commas est) " estimated prompt tokens against a " (commas (or window 0))
+                             "-token context window, and an answer needs " min-usable-output-tokens)
+     :retryable false :no-output-room true}))
 
 (def length-finishes "The stop reasons that say the output was cut at a length." ["max_tokens" "length" "MAX_TOKENS"])
 
+# Adaptive thinking: a model whose declared ladder reaches above high
+# decides how much to think, and the request names only the effort; others
+# spend a budget.  A request turning an adaptive model's thinking off says
+# so in its own spelling: "disabled", unless the endpoint refused that once
+# and said what it takes instead (learned per endpoint and model).
+
+(def- anthropic-thinking-types @{})
+
+(defn- adaptive? [levels]
+  (truthy? (some |(> (or (effort-rank $) -1) (effort-rank "high")) (or levels []))))
+
+(defn- anthropic-thinking-off [t]
+  (def types (get anthropic-thinking-types [(get-in t ["spec" "base_url"]) (t "model")]))
+  (cond (or (nil? types) (index-of "disabled" types)) "disabled"
+        (index-of "between_tools" types) "between_tools"))
+
+(defn- lowest-effort [levels]
+  (def rungs (filter |(pos? (or (effort-rank $) 0)) (or levels [])))
+  (unless (empty? rungs) (first (sort-by effort-rank rungs))))
+
+(defn- thinking-on? [effort] (and (string? effort) (not= "off" (string/ascii-lower effort))))
+
+(defn learn-thinking-refusal
+  "When failure V is T's adaptive model refusing the spelling its request
+  took thinking off with (a 400 naming thinking types), keep what it says
+  the model takes and answer the words for what the next request does
+  instead; nil for any other failure."
+  [t v]
+  (def levels ((capability (t "provider") (t "model")) :efforts))
+  (def sent (and (= "anthropic" (get-in t ["spec" "sdk"])) (adaptive? levels)
+                 (not (thinking-on? (t "effort"))) (anthropic-thinking-off t)))
+  (when (and sent (= 400 (v :status)))
+    (def named (distinct (peg/match ~(any (+ (* (+ "thinking.type." (* "\"type\"" (any " ") ":" (any " ") "\""))
+                                               (<- (+ "adaptive" "between_tools" "disabled" "enabled")))
+                                            1))
+                                    (or (v :provider-error) ""))))
+    (when (index-of sent named)
+      (def k [(get-in t ["spec" "base_url"]) (t "model")])
+      (def instead (filter |(not= sent $) named))
+      (def known (or (get anthropic-thinking-types k) ["adaptive" "between_tools" "disabled" "enabled"]))
+      (put anthropic-thinking-types k (distinct ["adaptive" ;(if (empty? instead) (filter |(not= sent $) known) instead)]))
+      (def off (anthropic-thinking-off t))
+      (cond (= off sent) nil
+            off (string "this model turns thinking off with " off)
+            (string "this model always thinks, so it runs at effort " (lowest-effort levels))))))
+
+(defn anthropic-cache-policy
+  "The cache TTLs a request of SESSION places, from the anthropic_cache
+  section: {:static :conversation}, each \"5m\" or \"1h\". room_ttl covers
+  both in a channel's sessions when set. A section that refuses
+  (conversation_ttl 1h without static_ttl 1h) reads as its defaults."
+  [&opt session]
+  (def c (or (config/get-in ["anthropic_cache"]) {}))
+  (defn ttl [k] (let [v (get c k)] (when (index-of v ["5m" "1h"]) v)))
+  (def static (or (ttl "static_ttl") "5m"))
+  (def conversation (or (ttl "conversation_ttl") "5m"))
+  (def room (ttl "room_ttl"))
+  (def channel (and room session
+                    (try (= "channel" (get (store/session (organism/store) session) "kind")) ([_] false))))
+  (cond channel {:static room :conversation room}
+        (and (= conversation "1h") (not= static "1h")) {:static "5m" :conversation "5m"}
+        {:static static :conversation conversation}))
+
+(defn- apply-cache-breakpoints
+  "Place at most four cache_control breakpoints on BODY per POLICY, in
+  upstream's spend order, ENDS the wire positions [message block] of the
+  last message of the turn ahead of the live one and of the turn before
+  that. Returns the anthropic-beta values the TTLs need."
+  [body policy ends]
+  (def betas @[])
+  (var remaining 4)
+  (def conversation (policy :conversation))
+  (def static (if (= conversation "1h") "1h" (policy :static)))
+  (def messages (body "messages"))
+  (def [pre-turn earlier] ends)
+  (defn content [i] (when (and i (< -1 i (length messages))) ((messages i) "content")))
+  (defn spend [ttl blocks &opt at]
+    (def at (if (nil? at) (when blocks (dec (length blocks))) at))
+    (when (and ttl (pos? remaining) blocks at (< -1 at (length blocks)))
+      (def b (blocks at))
+      (unless (b "cache_control")
+        (def hour (= ttl "1h"))
+        (when (and hour (not (index-of "extended-cache-ttl-2025-04-11" betas)))
+          (array/push betas "extended-cache-ttl-2025-04-11"))
+        (put blocks at (merge b {"cache_control" (if hour {"type" "ephemeral" "ttl" "1h"} {"type" "ephemeral"})}))
+        (-- remaining))))
+  (defn spend-end [e] (when e (spend conversation (content (e 0)) (e 1))))
+  (def previous-round
+    (do (var i (- (length messages) 2)) (var found nil)
+      (while (and (nil? found) (>= i 0))
+        (when (= "user" ((messages i) "role")) (set found i))
+        (-- i))
+      found))
+  (spend conversation (content (dec (length messages))))
+  (if pre-turn
+    (do (spend-end pre-turn)
+      (spend static (body "system"))
+      (when (and previous-round
+                 (or (> previous-round (pre-turn 0))
+                     (and (= previous-round (pre-turn 0))
+                          (> (length (content previous-round)) (inc (pre-turn 1))))))
+        (spend conversation (content previous-round)))
+      (spend-end earlier)
+      (spend conversation (content previous-round))
+      (spend static (body "tools")))
+    (do (spend conversation (content previous-round))
+      (spend static (body "system"))
+      (spend static (body "tools"))))
+  betas)
+
 (defn anthropic-request [system messages tools t]
   (def spec (t "spec"))
+  (def ctl (controls))
   (def msgs @[])
-  (each m messages
+  # The turns ahead of the live one: a turn opens at a user message; the
+  # live turn at the newest, the one before it at the one before that.
+  (def openings (seq [[i m] :pairs messages :when (= "user" (m "role"))] i))
+  (def live (last openings))
+  (def before (when (> (length openings) 1) (openings (- (length openings) 2))))
+  (def end-at @{})
+  (eachp [i m] messages
     (def role (if (= "assistant" (m "role")) "assistant" "user"))
     (def content (filter identity (map anthropic-content (m "content"))))
     (unless (empty? content)
       (if (and (not (empty? msgs)) (= role ((last msgs) "role")))
         (array/concat ((last msgs) "content") content)
-        (array/push msgs @{"role" role "content" (array ;content)}))))
-  # Prompt caching: the system prompt and the newest message are breakpoints.
-  (when-let [lm (last msgs) lc (last (lm "content"))]
-    (put (lm "content") (dec (length (lm "content"))) (merge lc {"cache_control" {"type" "ephemeral"}})))
+        (array/push msgs @{"role" role "content" (array ;content)})))
+    (when (and (not (empty? msgs)) (or (= i (and live (pos? live) (dec live))) (= i (and before (pos? before) (dec before)))))
+      (put end-at i [(dec (length msgs)) (dec (length ((last msgs) "content")))])))
+  (def max-tokens (output-cap t system messages tools))
   (def effort (t "effort"))
-  (def budget (get thinking-budgets effort))
+  (def levels ((capability (t "provider") (t "model")) :efforts))
+  (def thinking (thinking-on? effort))
+  (def adaptive (adaptive? levels))
+  (def off (when (and adaptive (not thinking)) (anthropic-thinking-off t)))
+  (def adaptive-effort (when adaptive (if thinking effort (when (nil? off) (lowest-effort levels)))))
+  # 1024 tokens of answer headroom inside max_tokens, and 1024 the wire's minimum budget
+  (def tier (when (and (not adaptive) thinking) (get thinking-budgets (clamp-effort effort "high"))))
+  (def budget (when tier (let [b (min tier (max 0 (- max-tokens 1024)))] (when (>= b 1024) b))))
+  (def choice (when (and (not (empty? tools)) (ctl :tool-choice))
+                ({"auto" "auto" "required" "any" "any" "any" "none" "none"} (string/ascii-lower (ctl :tool-choice)))))
+  (def sampling (not (or budget adaptive-effort)))
   (def body @{"model" (t "model")
-              "max_tokens" (output-cap t)
-              "system" [{"type" "text" "text" system "cache_control" {"type" "ephemeral"}}]
+              "max_tokens" max-tokens
+              "system" @[@{"type" "text" "text" system}]
               "messages" msgs
               "stream" true})
   (unless (empty? tools)
-    (put body "tools" (map (fn [x] {"name" (x "name") "description" (x "description") "input_schema" (x "input_schema")}) tools)))
-  (when budget (put body "thinking" {"type" "enabled" "budget_tokens" budget}))
+    (put body "tools" (map (fn [x] @{"name" (x "name") "description" (x "description") "input_schema" (x "input_schema")}) tools)))
+  (when choice (put body "tool_choice" {"type" choice}))
+  (cond adaptive-effort (do (put body "thinking" {"type" "adaptive" "display" "summarized"})
+                          (put body "output_config" {"effort" adaptive-effort}))
+        off (put body "thinking" {"type" off})
+        budget (put body "thinking" {"type" "enabled" "budget_tokens" budget}))
+  (when sampling
+    (when (ctl :temperature) (put body "temperature" (ctl :temperature)))
+    (when (ctl :top-p) (put body "top_p" (ctl :top-p))))
+  # Prompt caching: tools -> system -> messages, at most four breakpoints.
+  (def betas (apply-cache-breakpoints body (anthropic-cache-policy (t "session"))
+                                      [(when (and live (pos? live)) (end-at (dec live)))
+                                       (when (and before (pos? before)) (end-at (dec before)))]))
   {:url (endpoint spec "/messages")
    :headers (merge {"content-type" "application/json"
                     "anthropic-version" "2023-06-01"
                     "x-api-key" (t "key")}
+                   (if (empty? betas) {} {"anthropic-beta" (string/join betas ",")})
                    (or (spec "headers") {}))
    :body (json/encode body)})
 
@@ -268,6 +910,19 @@
   (def host (string/ascii-lower (or (try ((http/parse-url (or url "")) :host) ([_] nil)) "")))
   (or (= host domain) (string/has-suffix? (string "." domain) host)))
 
+(defn attribution-headers
+  "The app-attribution headers URL's host reads, each unless HEADERS (the
+  provider's own) sets it: OpenRouter credits a request's tokens to the app
+  its HTTP-Referer names. Any other host gets none."
+  [url &opt headers]
+  (if (on-domain? url "openrouter.ai")
+    (let [own (map string/ascii-lower (keys (or headers {})))]
+      (tabseq [[k v] :in [["HTTP-Referer" "https://nodecode.ai"] ["X-OpenRouter-Title" "NODECODE"]
+                          ["X-OpenRouter-Categories" "cli-agent,personal-agent"]]
+               :unless (index-of (string/ascii-lower k) own)]
+        k v))
+    {}))
+
 (defn thinking-mode-model?
   "Whether MODEL's family thinks as endpoint configuration, whatever the
   request asks, and so wants reasoning on every assistant message it is
@@ -329,15 +984,26 @@
                     (array/push msgs msg))
       "tool" (each b (m "content")
                (array/push msgs @{"role" "tool" "tool_call_id" (b "id") "content" (or (b "text") "")}))))
+  (def ctl (controls))
   (def body @{"model" (t "model") "messages" msgs "stream" true
               "stream_options" {"include_usage" true}})
   (unless (empty? tools)
     (put body "tools" (map (fn [x] {"type" "function"
                                     "function" {"name" (x "name") "description" (x "description")
-                                                "parameters" (x "input_schema")}}) tools)))
+                                                "parameters" (x "input_schema")}}) tools))
+    (when (ctl :tool-choice) (put body "tool_choice" (ctl :tool-choice))))
+  (when (ctl :temperature) (put body "temperature" (ctl :temperature)))
+  (when (ctl :top-p) (put body "top_p" (ctl :top-p)))
+  (when-let [cap (output-cap t system messages tools)] (put body "max_tokens" cap))
   (def effort (t "effort"))
-  (when (and effort (not= effort "off") (spec "reasoning"))
-    (put body "reasoning_effort" (case effort "minimal" "minimal" "xhigh" "high" "max" "high" effort)))
+  (def cap (capability (t "provider") (t "model")))
+  # A model that declares its rungs (models[].reasoning_options, the
+  # catalog) is sent its own; else only a spec marked "reasoning" is sent one.
+  (when (and effort (not= effort "off") (or (spec "reasoning") (cap :efforts) (cap :reasoning)))
+    (put body "reasoning_effort"
+         (if (or (index-of effort (or (cap :efforts) [])) (and (cap :reasoning) (nil? (cap :efforts))))
+           effort
+           (case effort "xhigh" "high" "max" "high" effort))))
   {:url (endpoint spec "/chat/completions")
    :headers (merge {"content-type" "application/json" "authorization" (string "Bearer " (t "key"))}
                    (or (spec "headers") {}))
@@ -431,14 +1097,25 @@
                       nil))
       "tool" (each b (m "content")
                (array/push input {"type" "function_call_output" "call_id" (b "id") "output" (or (b "text") "")}))))
+  (def ctl (controls))
   (def body @{"model" (t "model") "instructions" system "input" input "stream" true "store" false})
   (unless (empty? tools)
     (put body "tools" (map (fn [x] {"type" "function" "name" (x "name") "description" (x "description")
-                                    "parameters" (x "input_schema")}) tools)))
-  (def effort (t "effort"))
-  (when (and effort (not= effort "off"))
-    (put body "reasoning" {"effort" (case effort "xhigh" "high" "max" "high" effort)})
-    (put body "include" ["reasoning.encrypted_content"]))
+                                    "parameters" (x "input_schema")}) tools))
+    (when (ctl :tool-choice) (put body "tool_choice" (ctl :tool-choice))))
+  # Off is an explicit disable the Responses API spells "none"; only no
+  # effort at all leaves the control absent.
+  (def effort (let [e (t "effort")] (if (= e "off") "none" e)))
+  (def reasoning (and (string? effort) (not= effort "none")))
+  (when (and (ctl :temperature) (not reasoning)) (put body "temperature" (ctl :temperature)))
+  (when-let [cap (output-cap t system messages tools)] (put body "max_output_tokens" cap))
+  (def summary (let [asked (spec "reasoning_summary")]
+                 (cond (nil? asked) "auto"
+                       (index-of (string/ascii-lower (string asked)) ["off" "none" "false"]) nil
+                       asked)))
+  (when effort
+    (put body "reasoning" (merge {"effort" effort} (if (and reasoning summary) {"summary" summary} {}))))
+  (when reasoning (put body "include" ["reasoning.encrypted_content"]))
   {:url (endpoint spec "/responses")
    :headers (merge {"content-type" "application/json" "authorization" (string "Bearer " (t "key"))}
                    (or (spec "headers") {}))
@@ -512,13 +1189,22 @@
       (if (and (not (empty? contents)) (= role ((last contents) "role")))
         (array/concat ((last contents) "parts") parts)
         (array/push contents @{"role" role "parts" (array ;parts)}))))
-  (def body @{"contents" contents "systemInstruction" {"parts" [{"text" system}]}})
+  (def ctl (controls))
+  # generationConfig is always present, even empty; topP is never sent.
+  (def gc @{})
+  (when (ctl :temperature) (put gc "temperature" (ctl :temperature)))
+  (when-let [cap (output-cap t system messages tools)] (put gc "maxOutputTokens" cap))
+  # Effort becomes a thinkingLevel, clamped at high (Gemini has no rung
+  # above it); off still crosses the wire, with thoughts suppressed.
+  (when-let [effort (t "effort")]
+    (put gc "thinkingConfig" {"includeThoughts" (not= "off" effort) "thinkingLevel" (clamp-effort effort "high")}))
+  (def body @{"contents" contents "systemInstruction" {"parts" [{"text" system}]} "generationConfig" gc})
   (unless (empty? tools)
     (put body "tools" [{"functionDeclarations"
                         (map (fn [x] {"name" (x "name") "description" (x "description")
-                                      "parameters" (strip-schema (x "input_schema"))}) tools)}]))
-  (def budget (get thinking-budgets (t "effort")))
-  (when budget (put body "generationConfig" {"thinkingConfig" {"thinkingBudget" (min budget 32768) "includeThoughts" true}}))
+                                      "parameters" (strip-schema (x "input_schema"))}) tools)}])
+    (when-let [c (ctl :tool-choice)]
+      (put body "toolConfig" {"functionCallingConfig" {"mode" (case c "none" "NONE" "required" "ANY" "AUTO")}})))
   {:url (endpoint spec (string "/models/" (t "model") ":streamGenerateContent?alt=sse"))
    :headers (merge {"content-type" "application/json" "x-goog-api-key" (t "key")} (or (spec "headers") {}))
    :body (json/encode body)})
@@ -583,12 +1269,21 @@
 (defn stream-once
   "One request to target T, over nodecode.ai's WebSocket when it is there for
   it and HTTPS + SSE otherwise. Returns the assistant message, or raises
-  {:provider-error text :status n :retryable bool :retry-after s}."
-  [t system messages tools on-delta &named idle-seconds total-seconds session]
-  (def d (or (dialects ((t "spec") "sdk"))
-             (error {:provider-error (string "unknown dialect " ((t "spec") "sdk")) :retryable false})))
-  (def req ((d :request) system messages tools t))
-  (def folder ((d :folder) on-delta))
+  {:provider-error text :status n :retryable bool :retry-after s}.
+  FIRST-TOKEN-SECONDS, when given, cuts an attempt that streamed no token by
+  then as a slow start (a failover candidate stands behind it)."
+  [t system messages tools on-delta &named idle-seconds total-seconds session first-token-seconds]
+  (def spec (t "spec"))
+  (def d (or (dialects (spec "sdk"))
+             (error {:provider-error (string "unknown dialect " (spec "sdk")) :retryable false})))
+  (def req0 ((d :request) system messages tools t))
+  # providers.<id>.proxy: an http:// or socks5:// proxy for an endpoint with
+  # no direct route; the app's name for a host that ranks apps.
+  (def proxy (let [p (spec "proxy")] (unless (util/blank? p) (string/trim p))))
+  (def req (merge req0 {:headers (merge (req0 :headers) (attribution-headers (req0 :url) (spec "headers")))
+                        :proxy proxy}))
+  (var token false)
+  (def folder ((d :folder) (fn [x] (set token true) (on-delta x))))
   # The root: the fiber the event loop resumes (`try` and the deadline run
   # the stream in child fibers, and a cancel aimed at a child is lost).
   (def me (fiber/root))
@@ -600,9 +1295,15 @@
              (try
                (forever
                  (ev/sleep 1)
-                 (when (> (- (util/monotonic) last-byte) idle)
-                   (ev/cancel me {:provider-error (string "no bytes from the provider for " idle " seconds") :retryable true})
-                   (break)))
+                 (cond
+                   (> (- (util/monotonic) last-byte) idle)
+                   (do (ev/cancel me {:provider-error (string "no bytes from the provider for " idle " seconds") :retryable true})
+                     (break))
+                   (and first-token-seconds (pos? first-token-seconds) (not token)
+                        (>= (- (util/monotonic) sent-at) first-token-seconds))
+                   (do (ev/cancel me {:provider-error (string "no first token in " first-token-seconds " s")
+                                      :retryable false :slow-start true})
+                     (break))))
                ([_] nil)))))
   (defn on-event [e] (set last-byte (util/monotonic)) ((folder :on-event) e))
   (defer (ev/cancel watchdog :done)
@@ -610,7 +1311,7 @@
       (ev/with-deadline (or total-seconds 1800)
         # nodecode.ai's own API rides its WebSocket when the socket is there
         # for it (provider-websocket.janet), and HTTP otherwise.
-        (if-let [r (provider-websocket/post (req :url) (req :body) (req :headers) session)]
+        (if-let [r (unless proxy (provider-websocket/post (req :url) (req :body) (req :headers) session))]
           (if (r :whole)
             r
             (do (def feed (http/sse-parser on-event))
@@ -625,7 +1326,7 @@
               :retryable (retryable-status? (resp :status))
               :retry-after (when-let [ra (get-in resp [:headers "retry-after"])] (scan-number ra))}))
     # The request rides out with the message: cache warming repeats it.
-    (merge ((folder :result)) {:request req :dialect ((t "spec") "sdk") :sent-at sent-at})))
+    (merge ((folder :result)) {:request req :dialect (spec "sdk") :sent-at sent-at})))
 
 (defn normalize-error [e]
   (cond
@@ -658,24 +1359,144 @@
 
 (defn- run-attempt
   "One attempt on target TT under its loop guard. Returns the message, or
-  raises; STREAMED collects its text and reasoning, for a voided attempt."
-  [tt system messages tools on-delta idle streamed session]
+  raises; STREAMED collects its text and reasoning, for a voided attempt,
+  and when its first delta came (:first)."
+  [tt system messages tools on-delta idle streamed session first-token-seconds]
   (def guard (loop-guard/attempt-guard tt))
   (def observed
     (fn [d]
+      (unless (streamed :first) (put streamed :first (util/monotonic)))
       (case (d "kind")
         "text" (buffer/push (streamed :text) (or (d "text") ""))
         "thinking" (buffer/push (streamed :reasoning) (or (d "text") "")))
       (on-delta d)
       # read last, so a loop it cuts was streamed whole
       (when guard (loop-guard/observe guard d))))
-  (def v (stream-once tt system messages tools observed :idle-seconds idle :session session))
+  (def v (stream-once tt system messages tools observed :idle-seconds idle :session session
+                      :first-token-seconds first-token-seconds))
   # A server that detects the loop itself stops the generation and says so
   # (vLLM's finish_reason "repetition"): the guard's failure at any level.
   (when (= "repetition" (v "stop_reason"))
     (error (loop-guard/loop-error "the server stopped it for repetition")))
   (when guard (loop-guard/observe guard :finish))
   v)
+
+# ------------------------------------------------- stream continuation
+# A stream retry is a fresh request: no lane resumes a generation.  Under
+# the rerun ceiling a re-run is a blip; past it, the next attempt continues
+# instead: what streamed goes back as the model's own cut-off reply, a nudge
+# asks it to go on, and the round's message is the seal merged with what the
+# continuation streams.
+
+(def stream-rerun-ceiling "Seconds of streamed output past which a cut attempt is continued." 120)
+
+(def continuation-reasoning-prompt
+  "Your previous reply was cut off mid-stream after %d characters of reasoning — the connection ended, not your answer, and nothing of your final answer was sent yet. Pick your reasoning up from where it stopped without restarting or repeating it. Then write your final answer in full, self-contained from its first word, exactly as you would have had nothing been cut.")
+
+(def continuation-reply-prompt
+  "Your previous reply was cut off mid-stream after %d characters — the connection ended, not your answer. Continue exactly from where your reply left off; do not restart, and do not repeat what you already wrote.")
+
+(defn rerun-ceiling
+  "Target T's rerun ceiling in seconds: providers.<id>.stream_rerun_ceiling_seconds
+  (0 disables continuation), else 120; nil when disabled."
+  [t]
+  (def v (get-in t ["spec" "stream_rerun_ceiling_seconds"]))
+  (def c (if (and (number? v) (>= v 0)) v stream-rerun-ceiling))
+  (when (pos? c) c))
+
+(defn continuation-messages
+  "MESSAGES followed by the sealed REASONING and TEXT as the assistant's own
+  cut-off reply and the nudge to go on: reasoning rides as reasoning on the
+  chat wire, which replays unsigned thinking, and as prose elsewhere."
+  [t messages reasoning text]
+  (def chat (= "openai-completions" (get-in t ["spec" "sdk"])))
+  (def assistant
+    (if chat
+      @{"role" "assistant" "content" (array/concat (if (empty? reasoning) @[] @[@{"type" "thinking" "text" reasoning}])
+                                                   (if (empty? text) @[] @[@{"type" "text" "text" text}]))}
+      @{"role" "assistant" "content" @[@{"type" "text" "text" (cond (empty? reasoning) text (empty? text) reasoning
+                                                                     (string reasoning "\n\n" text))}]}))
+  (def nudge (if (empty? text)
+               (string/format continuation-reasoning-prompt (length reasoning))
+               (string/format continuation-reply-prompt (+ (length reasoning) (length text)))))
+  [;messages assistant @{"role" "user" "content" @[@{"type" "text" "text" nudge}]}])
+
+(defn- merge-continuation
+  "Message V with the seal restored in front: reasoning on its own line,
+  text joined bare."
+  [v reasoning text]
+  (if (and (empty? reasoning) (empty? text))
+    v
+    (let [content @[]
+          prefix (if (empty? reasoning) "" (string reasoning "\n"))
+          blocks (or (v "content") [])]
+      (def thought (string/join (seq [b :in blocks :when (= "thinking" (b "type"))] (or (b "text") "")) ""))
+      (def said (string/join (seq [b :in blocks :when (= "text" (b "type"))] (or (b "text") "")) ""))
+      (unless (and (empty? prefix) (empty? thought))
+        (array/push content @{"type" "thinking" "text" (string prefix thought)}))
+      (unless (and (empty? text) (empty? said))
+        (array/push content @{"type" "text" "text" (string text said)}))
+      (each b blocks (unless (index-of (b "type") ["thinking" "text"]) (array/push content b)))
+      (merge v {"content" content "continued_from" {"reasoning" (length prefix) "content" (length text)}}))))
+
+# ------------------------------------------------- image withholding
+# A request carrying images that fails is re-sent at once without them, a
+# note where each stood: a relay reports a refused image as the same
+# failure as an outage, and the request minus its images tells the two
+# apart in one attempt.  The first failure withholds them from that round
+# alone; the second withholds them for good (this port keeps images in the
+# log, so "for good" is the rest of the session's process, not the turn).
+
+(def- refused-images @{})   # session -> @{image-data true}
+(def- image-failures @{})   # session -> count
+
+(defn withheld-images-note
+  "The text that stands where COUNT images stood in the request failure V
+  (on T) failed; LATCHED, the second such failure, says they are withheld
+  for good."
+  [t v count latched]
+  (def one (= 1 count))
+  (def detail (util/truncate (string/replace-all "\n" " " (or (v :provider-error) "")) 200))
+  (string "[" count " image" (if one "" "s") " withheld" (if latched "" " from this request") ": "
+          (t "provider") " " (t "model") " did not accept the request that carried " (if one "it" "them")
+          (if (v :status) (string " (status " (v :status) ")") "")
+          (if (empty? detail) "" (string ": " detail))
+          (if latched ", the second this turn to carry images and fail" "")
+          ". The request was sent again without " (if one "it" "them") ". "
+          (if latched
+            "This model may read text only here: work from the file another way, its text, its dimensions, a DOM or OCR, or (select-model ...) one whose input includes image and look again."
+            (string "The failure may have nothing to do with images, so the next request carries " (if one "it" "them")
+                    " again; only a second failed request carrying this turn's images withholds them for the rest of the turn."))
+          "]"))
+
+(defn- image-count [messages]
+  (sum (seq [m :in messages] (count |(= "image" ($ "type")) (or (m "content") [])))))
+
+(defn- without-images
+  "MESSAGES with each image block WANTED? picks replaced by NOTE-FN's text
+  for the count of them in its message. => [messages count]."
+  [messages wanted? note-fn]
+  (var n 0)
+  (def out
+    (seq [m :in messages]
+      (def imgs (filter |(and (= "image" ($ "type")) (wanted? $)) (or (m "content") [])))
+      (if (empty? imgs) m
+        (do (+= n (length imgs))
+          (def kept @[])
+          (var noted false)
+          (each b (m "content")
+            (if (index-of b imgs)
+              (unless noted (set noted true) (array/push kept @{"type" "text" "text" (note-fn (length imgs))}))
+              (array/push kept b)))
+          (merge m {"content" kept})))))
+  [out n])
+
+(defn model-reads-images
+  "Whether NAME's MODEL takes image input, by its models.dev row: true, false
+  when the row says text only, :unknown when no row or no modalities say."
+  [name model]
+  (def i (try (catalog/inputs model name) ([_] nil)))
+  (if i (truthy? (index-of "image" i)) :unknown))
 
 # ------------------------------------------------- failover triggers
 # The chain is walked off the selection only for a failure whose trigger
@@ -725,6 +1546,18 @@
       [true nil (took)])
     ([e] [false (if (dictionary? e) (or (e :provider-error) (string/format "%j" e)) (string e)) (took)])))
 
+(def first-token-seconds-default
+  "Seconds a watched attempt waits for its first token before it leaves for
+  its failover candidate, unless failover.first_token_seconds says otherwise."
+  60)
+
+(defn first-token-seconds
+  "failover.first_token_seconds when it is a number of 0 or more (0 never
+  cuts), else 60."
+  []
+  (def v (config/get-in ["failover" "first_token_seconds"]))
+  (if (and (number? v) (>= v 0)) v first-token-seconds-default))
+
 (registry/defl complete
   "Stream one assistant message for SYSTEM, MESSAGES and TOOLS on target T,
   climbing the retry ladder, then the backup models. ON-EVENT receives
@@ -737,6 +1570,12 @@
   (each b (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) [])
     (def bt (target {"provider" (b "provider") "model" (b "model") "effort" (t "effort")}))
     (unless (bt "unconfigured") (array/push targets bt)))
+  # Images a provider refused twice stay withheld, their note in place.
+  (def refused (get refused-images session))
+  (var messages (if (and refused (not (empty? refused)))
+                  ((without-images messages |(refused ($ "data")) (refused :note)) 0)
+                  messages))
+  (var images-withheld false)
   (var result nil)
   (var last-err nil)
   (var ti 0)
@@ -745,6 +1584,8 @@
   (while (and (nil? result) (< ti (length targets)))
     (def tt (targets ti))
     (put tt "key" (credential (tt "provider") (tt "spec")))
+    (when session (put tt "session" session))
+    (when (t "max-tokens") (put tt "max-tokens" (t "max-tokens")))
     # request_max_retries (default 4) rungs of 1, 2, 4, 8 ... seconds.
     (def retries (or (get-in tt ["spec" "request_max_retries"]) 4))
     (def ladder (seq [i :range [0 retries]] (math/pow 2 i)))
@@ -752,14 +1593,25 @@
     # stream_max_retries (default 5), and refills the request one.
     (def stream-retries (or (get-in tt ["spec" "stream_max_retries"]) 5))
     (def idle (/ (or (get-in tt ["spec" "stream_idle_timeout_ms"]) 120000) 1000))
+    (def ceiling (rerun-ceiling tt))
     (when (> ti 0)
       (on-event {:kind :fallback :provider (tt "provider") :model (tt "model") :reason (get last-err :provider-error)}))
     (var request-retries-used 0)
     (var stream-attempt 1)
     (var going true)
+    (var relearned false)
+    # What cut attempts past the rerun ceiling streamed: the next attempt
+    # continues from it. A candidate answers from scratch.
+    (var sealed-reasoning "")
+    (var sealed-text "")
     (while (and going (nil? result))
       (def streamed @{:text @"" :reasoning @"" :started (util/monotonic)})
-      (def [ok v] (try [true (run-attempt tt system messages tools on-delta idle streamed session)]
+      (def watch (when (< (inc ti) (length targets)) (first-token-seconds)))
+      (def continuing (not (and (empty? sealed-reasoning) (empty? sealed-text))))
+      (def sent (if continuing (continuation-messages tt messages sealed-reasoning sealed-text) messages))
+      (def [ok v] (try [true (if-let [refusal (no-output-room tt system sent tools)]
+                               (error refusal)
+                               (run-attempt tt system sent tools on-delta idle streamed session watch))]
                     ([e] [false (normalize-error e)])))
       (when (= v registry/cancel-signal) (error v))
       (defn void [disposition]
@@ -769,21 +1621,64 @@
                      :reasoning (string (streamed :reasoning)) :text (string (streamed :text))
                      :detail (v :provider-error) :disposition disposition
                      :stream-duration-ms (math/round (* 1000 (- (util/monotonic) (streamed :started))))})))
+      (defn rerun-at-once [scope detail]
+        (void "rerun")
+        (on-event {:kind :retry :attempt provider-attempt :scope scope
+                   :stream-attempt stream-attempt :request-retries-used request-retries-used
+                   :status (v :status) :delay-seconds 0 :detail detail
+                   :provider (tt "provider") :model (tt "model")})
+        (++ provider-attempt))
       (def contract (and (not ok) (= :contract (v :scope))))
       (def can-retry (and (not ok) (v :retryable)
                           (if contract (< (dec stream-attempt) stream-retries)
                             (< request-retries-used (length ladder)))))
+      (def relearn (when (and (not ok) (not relearned)) (learn-thinking-refusal tt v)))
+      (def image-n (when (and (not ok) (not images-withheld)
+                              (not (and (v :transport) (string/find "refused" (string (v :provider-error))))))
+                     (image-count sent)))
       (cond
-        ok (set result (merge v {"provider" (tt "provider") "model" (tt "model")}))
+        ok (set result (merge (merge-continuation v sealed-reasoning sealed-text)
+                              {"provider" (tt "provider") "model" (tt "model")}))
+        # The endpoint declared how it takes thinking off: the round goes
+        # again at once, rebuilt the way the model takes.
+        relearn (do (set relearned true) (set last-err v) (rerun-at-once "provider_relearn" relearn))
+        # The request carried images and failed: re-sent at once without them.
+        (and image-n (pos? image-n))
+        (let [prior (get image-failures session 0)
+              latched (pos? prior)
+              note (fn [n] (withheld-images-note tt v n latched))]
+          (set images-withheld true)
+          (set last-err v)
+          (when session (put image-failures session (inc prior)))
+          (when (and latched session)
+            (unless (get refused-images session) (put refused-images session @{}))
+            (def r (get refused-images session))
+            (each m sent (each b (or (m "content") []) (when (= "image" (b "type")) (put r (b "data") true))))
+            (put r :note note))
+          (def [stripped] (without-images messages |(= "image" ($ "type")) note))
+          (set messages stripped)
+          (rerun-at-once (scope-name v) (string image-n " image" (if (= 1 image-n) "" "s") " withheld after: " (v :provider-error))))
+        (v :no-output-room) (do (set last-err v) (set going false) (set ti (length targets)))
         can-retry
         (let [wait (if contract
                      (retry-delay stream-attempt 0.2 :retry-after (v :retry-after) :status (v :status))
-                     (or (v :retry-after) (ladder request-retries-used)))]
+                     (or (v :retry-after) (ladder request-retries-used)))
+              # Past the rerun ceiling a cut attempt is continued, not
+              # re-run; a loop never is, wherever it was cut.
+              continue (and (not contract) ceiling (streamed :first)
+                            (not (and (empty? (streamed :text)) (empty? (streamed :reasoning))))
+                            (>= (- (util/monotonic) (streamed :first)) ceiling))]
           (set last-err v)
-          (void "rerun")
+          (void (if continue "continued" "rerun"))
+          (when continue
+            (unless (empty? (streamed :reasoning))
+              (set sealed-reasoning (if (empty? sealed-reasoning) (string (streamed :reasoning))
+                                      (string sealed-reasoning "\n" (streamed :reasoning)))))
+            (set sealed-text (string sealed-text (streamed :text))))
           (on-event {:kind :retry :attempt provider-attempt :scope (scope-name v)
                      :stream-attempt stream-attempt :request-retries-used request-retries-used
                      :status (v :status) :delay-seconds wait :detail (v :provider-error)
+                     :continued (truthy? continue)
                      :provider (tt "provider") :model (tt "model")})
           (if contract
             (do (++ stream-attempt) (set request-retries-used 0))

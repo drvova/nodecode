@@ -9,6 +9,7 @@
 #   {:status 529 :body "..."}             an HTTP error
 #   {:fn (fn [req] reply)}                computed from the request
 #   :stop "length"                        the stop reason a reply ends on
+#   :reasoning "..."                      reasoning_content first (chat completions)
 # :chunk-delay (seconds) spaces the stream's chunks.
 
 (import /nodecode/json)
@@ -54,6 +55,8 @@
       out)
     "openai-completions"
     (let [out @[]]
+      (when-let [r (reply :reasoning)]
+        (each p (pieces r 7) (array/push out [nil {"choices" [{"index" 0 "delta" {"reasoning_content" p}}]}])))
       (when text (each p (pieces text 7) (array/push out [nil {"choices" [{"index" 0 "delta" {"content" p}}]}])))
       (eachp [i c] calls
         (array/push out [nil {"choices" [{"index" 0 "delta" {"tool_calls" [{"index" i "id" (c :id) "type" "function" "function" {"name" (c :name) "arguments" ""}}]}}]}])
@@ -90,9 +93,11 @@
     @[]))
 
 (defn- write-chunk [stream data]
-  # One write per chunk, sent at once, as a real provider's stream arrives.
-  (net/write stream (string (string/format "%x\r\n" (length data)) data "\r\n"))
-  (net/flush stream))
+  # One write per chunk, sent at once, as a real provider's stream arrives;
+  # a client that hung up (a cut attempt) is no error of the mock's.
+  (try (do (net/write stream (string (string/format "%x\r\n" (length data)) data "\r\n"))
+         (net/flush stream))
+    ([_] nil)))
 
 (defn- read-request [stream]
   (def buf @"")
