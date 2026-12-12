@@ -1343,6 +1343,15 @@ How it differs:
   2,000 characters, terminal controls removed), Ctrl+X or Esc stops it,
   and Enter on the ended view puts the command and its output in the
   composer. Nothing goes to the session.
+- **Status rows.** The rows a cell keeps with `organism/status-row`
+  (carried in `organism.notices`' `rows`) stand on the line between the
+  composer and the footer, as upstream's frame draws them: muted, joined
+  with ` · `, every row without a session and those of the session shown.
+  While the composer is empty and no dialog is open, the first row with a
+  draft or a run puts its key hint on the right (` tab  VERB`, `accept` or
+  `run` by default), and the accept-suggestion key takes it: a draft goes
+  into the composer, a run's slash line runs as typed. The line shell
+  draws none, as upstream has no line shell to draw them in.
 - **Notification popups.** `tui.notification_popups` (default false), as
   upstream: off, toasts are kept and expire but none is painted. `/settings`
   lists it as Notifications › Popups, Enter switching it.
