@@ -439,6 +439,21 @@
   (check (nil? (tui-execs/find-band-row (model :state) 7)) "an ended exec leaves the band")
   (check (= 7 ((first ((model :state) :ended-band-rows)) :id)) "and is listed among those that ended"))
 
+(deftest "band: an eval's end leaves its settled result on the card"
+  # A failed eval prints nothing: its error rides the tool result, which
+  # the process's empty output must not overwrite.
+  (def model (frame-model))
+  (def card @{:kind :tool-call :tool-call-id "call-8" :tool-name "eval" :text "ERROR in form 1 of 1: boom"
+              :text-rev 1 :tool-status "error"})
+  (array/push (get-in model [:state :tail-rows]) card)
+  (fold model (frame-of 8 "exited" "" 0 {"exit_code" 1}))
+  (check (= "ERROR in form 1 of 1: boom" (card :text)) "the error stands")
+  (check (= 1 (card :text-rev)) "the card untouched")
+  (def bg @{:kind :tool-call :tool-call-id "call-9" :tool-name "eval" :text "" :text-rev 0 :tool-status "background"})
+  (array/push (get-in model [:state :tail-rows]) bg)
+  (fold model (frame-of 9 "running" "tick\n" 0))
+  (check (= "tick" (bg :text)) "a backgrounded call's card still follows its output"))
+
 (deftest "/execs: one opens its view, live; Ctrl+X interrupts; more open a picker"
   (array/clear sent)
   (def model (frame-model))

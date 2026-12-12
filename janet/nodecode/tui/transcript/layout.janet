@@ -1247,7 +1247,7 @@
                           [(run-tail-lline row width :role [:prose 2]) ;(diff-file-llines row width :role [:prose 2])
                            ;(if (detail-open? (tool-row-expand-key row))
                               [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
-                              (call-error-llines row))]
+                              (call-error-llines row :role [:tool 2]))]
                           (row-llines row width :inset 2)))
               (nodes (map |(copy-lline $ :role (if (index-of ($ :role) [:prose :disclosure :disclosure-open]) [($ :role) 2] ($ :role)))
                           (or body @[]))

@@ -92,9 +92,12 @@
         (last (filter mine (or (state :history-rows) []))))))
 
 (defn- show-on-card
-  "Lay ROW's retained output on its call's card, the band's window."
+  "Lay ROW's retained output on its call's card, the band's window, while
+  the call still runs: once its result stands the result says it -- an
+  eval that failed printing nothing keeps its error, not the empty output."
   [state row]
-  (when-let [card (tool-row-of state (row :tool-call-id))]
+  (when-let [card (tool-row-of state (row :tool-call-id))
+             _ (index-of (card :tool-status) [nil "running" "background"])]
     (def [lines] (row-output-lines row))
     (def text (string/join lines "\n"))
     (unless (= text (card :text))
