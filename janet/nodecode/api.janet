@@ -68,6 +68,7 @@
 (import ./background)
 (import ./tui/slash :as tslash)
 (import ./tui/format :as tfmt)
+(import ./import/route :as import-route)
 
 (def- route gateway/route)
 (def- response gateway/response)
@@ -2209,13 +2210,101 @@
         (string "backed up to " path " (" (size-words (os/stat path :size))
                 "); it holds this home's keys, so keep it where you keep passwords"))))
 
+# --- /profile without a terminal (upstream bare-sheets.lisp, dispatch.lisp)
+
+(defn- profile-row-facts [r]
+  (string/join (filter |(not (util/blank? $))
+                       [(if (r :current) "this one" "") (if (r :sticky) "boots by default" "") (or (r :description) "")])
+               " · "))
+
+(defn- profile-named [name] (find |(= name ($ :name)) (profiles/profiles)))
+
+(defn- profile-git-home? [r] (truthy? (and (r :home) (util/dir? (util/path-join (r :home) ".git")))))
+
+(defn- profile-home-dialog
+  "What can be done to R's home without a terminal, the dialog its row in
+  /profile opens: booted by default, exported, cloned, pulled, deleted."
+  [r]
+  (def name (r :name))
+  (cells/list-dialog
+    :title name :summary (profile-row-facts r)
+    :rows [(if (r :sticky)
+             (cells/run-row "Stop booting it by default" "/profile use default"
+                            :detail "a launch that names no profile takes the default home")
+             (cells/run-row "Boot it by default" (string "/profile use " name)
+                            :detail "from the next launch that names no profile"))
+           (cells/ask-row "Export its home" "Archive path" (string "/profile export " name)
+                          :detail "settings and cells, without its store and keys"
+                          :placeholder "where the tar.gz goes" :verb "export")
+           (cells/ask-row "Export it whole" "Archive path" (string "/profile export " name " --whole")
+                          :detail "its keys and a copy of its store with it"
+                          :placeholder "where the tar.gz goes" :verb "export")
+           (cells/ask-row "New profile from it" "Name" (string "/profile create --from " name)
+                          :detail "a clone of this home rather than the one running"
+                          :placeholder "a-z, 0-9, - and _" :verb "create")
+           ;(if (profile-git-home? r)
+              [(cells/run-row "Pull its distribution" (string "/profile update " name) :detail "your edits ride on top")] [])
+           ;(if (or (r :current) (= name "default")) []
+              [(cells/run-row "Delete its whole home" (string "/profile delete " name)
+                              :detail "store, layer and secrets: asked first")])]))
+
+(defn- profile-room-dialog []
+  (def records (profiles/profiles))
+  (defn create-row [lbl line detail]
+    (cells/ask-row lbl "Name" line :detail detail :placeholder "a-z, 0-9, - and _" :verb "create"))
+  (cells/list-dialog
+    :title "Profiles"
+    :summary (string (length records) " home" (if (= 1 (length records)) "" "s") " · this one is " (paths/profile-name))
+    :searchable true :search-placeholder "Search profiles"
+    :rows [;(seq [r :in records]
+              (cells/run-row (r :name) (string "/profile " (r :name)) :detail (profile-row-facts r)
+                             :mark (if (r :current) "*" " ") :mark-tone :accent))
+           (create-row "+ New profile" "/profile create" "sharing your memories, skills and credentials")
+           (create-row "+ New empty profile" "/profile create --blank" "nothing carried: the setup walk runs at its first launch")
+           (create-row "+ New fork" "/profile create --clone-all" "your own cells and the layer copied too")
+           (cells/ask-row "Bring a profile in" "Archive" "/profile import" :detail "from an archive an export wrote"
+                          :placeholder "the tar.gz's path" :verb "import")
+           (cells/ask-row "Install a distribution" "Repository" "/profile install" :detail "a home from a git repository"
+                          :placeholder "its URL" :verb "install")]))
+
 (defn- headless-profile [args sid]
   (def w (words-of args))
-  (if (= "switch" (string/ascii-lower (or (first w) "")))
-    (string "profile: switching relaunches the terminal it runs in, and this organism has none: /profile in a shell switches"
-            (if (get w 1) (string "; `nodecode --profile " (get w 1) "' starts one there") ""))
+  (def verb? |(find (fn [v] (= $ (v :name))) profiles/profile-verbs))
+  (cond
+    (and (= 1 (length w)) (not (verb? (first w))) (profile-named (first w)))
+    (let [r (profile-named (first w)) facts (profile-row-facts r)]
+      @{"text" (string (r :name) (if (empty? facts) "" (string " · " facts)))
+        "dialog" (cells/dialog-json (profile-home-dialog r))})
+    (= "switch" (string/ascii-lower (or (first w) "")))
+    (let [name (get w 1)
+          out @{"text" (string "profile: switching relaunches the terminal it runs in, and this organism has none: /profile in a shell switches"
+                               (if name (string "; booting " name " by default moves the next launch instead") ""))}]
+      (when name
+        (put out "dialog" (cells/dialog-json
+                            (cells/list-dialog :title (string "Switch to " name)
+                                               :summary "Only a shell switches: this organism has no terminal"
+                                               :rows [(cells/run-row (string "Boot " name " by default") (string "/profile use " name)
+                                                                     :detail "from the next launch that names no profile")]))))
+      out)
     (try (profiles/profile-command w :command "/profile")
-      ([e] (if (and (dictionary? e) (e :needs-yes)) (string (e :question)) (error e))))))
+      ([e] (cond
+             (and (dictionary? e) (e :needs-yes))
+             (let [name (or (e :name) (last w))]
+               @{"text" (string "profile: deleting " name " removes its whole home: its store, layer and secrets")
+                 "dialog" (cells/dialog-json
+                            (cells/list-dialog :title (string "Delete " name "?")
+                                               :summary "Its whole home goes: store, layer and secrets" :tone :danger
+                                               :rows [(cells/run-row (string "Delete " name) (string "/profile delete " name " --yes")
+                                                                     :detail "nothing of it comes back")]))})
+             (string "profile: " e))))))
+
+# --- /import without a shell: the walk's own headless entry (import/slash.janet)
+
+(defn- headless-import [args sid]
+  (def [text d] ((import-route/entry 'run-slash) args (organism/store)))
+  (def out @{"text" text})
+  (when d (put out "dialog" (cells/dialog-json d)))
+  out)
 
 (var- headless-help "The /help arm, set once the catalog is." nil)
 
@@ -2274,8 +2363,107 @@
                              [:trigger "$"]))
 
 # The bare dialogs (bare.lisp): what a builtin typed alone answers.
+(def- room-model-picks "The most models one provider's row offers as picks." 25)
+(def- room-frequent-models "The most models /models' Frequently used rows name." 8)
+
+(defn- room-frequent []
+  (def rows (try ((usage/frequent-models-json) "models") ([_] [])))
+  (def pairs (seq [r :in rows :when (and (string? (r "provider")) (string? (r "model")))] [(r "provider") (r "model")]))
+  (array/slice pairs 0 (min room-frequent-models (length pairs))))
+
+(defn- room-model-rows [key head pairs in-use]
+  (def seen @{})
+  (seq [[p id] :in pairs :when (not (seen [p id])) :before (put seen [p id] true)]
+    (def here (deep= [p id] in-use))
+    (merge (cells/run-row id (string head " " p " " id) :detail (string (if here "in use · " "") p)
+                          :mark (if here "●" "") :mark-tone :accent)
+           {:key key})))
+
+(defn- room-provider-rows [key head]
+  (def [models] (try (provider/model-choices) ([_] [[]])))
+  (def by @{})
+  (each r models
+    (when (string? (r "provider"))
+      (unless (by (r "provider")) (put by (r "provider") @[]))
+      (array/push (by (r "provider")) (r "model"))))
+  (seq [[p ids] :in (sort (pairs by)) :when (pos? (length ids))]
+    {:key key :label p :detail (string (length ids) " model" (if (= 1 (length ids)) "" "s"))
+     :run @{"enter" (string "/models list " p)}
+     :options (seq [id :in (array/slice ids 0 (min room-model-picks (length ids)))]
+                {:label id :line (string head " " p " " id)})}))
+
+(defn- models-room-dialog
+  "/models typed alone in a room or the web page: Main, Auxiliary and Decider,
+  the shell's tabs, each the frequently used models, every provider's own,
+  and a field for any other."
+  [sid]
+  (def t (target-json (when (string? sid) sid)))
+  (def main-in [(t "provider") (t "model")])
+  (def [ap am _ configured] (side/auxiliary-model))
+  (def aux-in (when configured [ap am]))
+  (def d (side/decider-model))
+  (def decider (when d (d :id)))
+  (def frequent (room-frequent))
+  (defn another [key line]
+    (merge (cells/ask-row "Another model" "Model" line :detail "any model a provider here serves"
+                          :placeholder "its id, or its provider and id" :verb "switch")
+           {:key key}))
+  (cells/list-dialog
+    :title "Models"
+    :summary (string "Main " (t "provider") "/" (t "model") " · auxiliary "
+                     (if aux-in (string (aux-in 0) "/" (aux-in 1)) "same as main")
+                     " · decider " (or decider "none"))
+    :searchable true :search-placeholder "Search models"
+    :tabs [{:label "Main" :value "main"} {:label "Auxiliary" :value "aux"} {:label "Decider" :value "decider"}]
+    :rows [;(room-model-rows "main" "/models" [main-in ;frequent] main-in)
+           ;(room-provider-rows "main" "/models")
+           (another "main" "/models")
+           (merge (cells/run-row "Same as main" "/models aux default"
+                                 :detail (string (if aux-in "" "in use · ") "each session's own model")
+                                 :mark (if aux-in "" "●") :mark-tone :accent)
+                  {:key "aux"})
+           ;(room-model-rows "aux" "/models aux" [;(if aux-in [aux-in] []) ;frequent] aux-in)
+           ;(room-provider-rows "aux" "/models aux")
+           (another "aux" "/models aux")
+           ;(seq [c :in (side/decider-choices) :let [here (= (c :id) decider)]]
+              (merge (cells/run-row (c :name) (string "/models decider " (c :id))
+                                    :detail (string (if here "in use · " "") (c :model) " · " (side/decider-address (c :base)))
+                                    :mark (if here "●" "") :mark-tone :accent)
+                     {:key "decider"}))
+           (merge (cells/run-row "None" "/models decider none"
+                                 :detail (string (if decider "" "in use · ") "nothing decides")
+                                 :mark (if decider "" "●") :mark-tone :accent)
+                  {:key "decider"})]))
+
+(defn- cells-room-dialog []
+  (def recs (sort-by |($ :name) (values (cells/state :cells))))
+  (def failed (count |(index-of ($ :status) [:failed]) recs))
+  (def report (string/split "\n" (render-cells)))
+  (defn detail-of [r]
+    (def lead (string "cell " (r :name) ": "))
+    (string/join (seq [l :in report :when (string/has-prefix? lead l)] (string/slice l (length lead))) " · "))
+  (cells/list-dialog
+    :title "Cells"
+    :summary (if (empty? recs) (render-cells)
+               (string (length recs) " cell" (if (= 1 (length recs)) "" "s") (if (pos? failed) (string " · " failed " failed") "")))
+    :searchable true :search-placeholder "Search cells"
+    :rows [;(seq [r :in recs] {:label (r :name) :detail (detail-of r)})
+           ;(seq [[_ e] :in (sort (pairs (organism/state :notices))) :when (e :text)] {:label "notice" :detail (e :text)})
+           (cells/run-row "+ New cell" "/cells new" :detail "made by talking: the agent asks what it still needs")]))
+
 (def- bare-dialogs
-  @{"rename"
+  @{"models" (fn [sid] (models-room-dialog sid))
+    "usage"
+    (fn [sid]
+      (cells/list-dialog
+        :title "Usage"
+        :summary "What every session spent at catalog prices: calls, the cache, the waits, by day, model, session and folder"
+        :rows (seq [[l w] :in [["Today" "today"] ["The last 7 days" "7d"] ["The last 30 days" "30d"] ["All of it" "all"]]]
+                (cells/run-row l (string "/usage " w)))))
+    "cells" (fn [sid] (cells-room-dialog))
+    "profile" (fn [sid] (profile-room-dialog))
+    "import" (fn [sid] ((import-route/entry 'import-dialog)))
+    "rename"
     (fn [sid]
       (def title (when-let [s (and (string? sid) (store/session (st) sid))] (s "title")))
       (cells/list-dialog
@@ -2329,6 +2517,7 @@
    ["doctor" [] false headless-doctor]
    ["backup" [] false headless-backup]
    ["profile" ["profiles"] true headless-profile]
+   ["import" [] false headless-import]
    ["think" ["effort"] true headless-think]])
 
 (defn- find-builtin [name]
