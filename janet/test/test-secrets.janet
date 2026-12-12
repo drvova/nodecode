@@ -1,6 +1,7 @@
 # test-secrets.janet -- one API key per file: naming, reading, where the
 # secret file sits in the credential order, `secrets split` (moves, keeps,
-# dry runs, permissions, auth.json preserved) and the CLI verb.
+# dry runs, permissions, auth.json preserved) and the CLI verb (offered
+# with --sandbox only, as upstream).
 #
 # SPDX-License-Identifier: MIT
 
@@ -25,7 +26,13 @@
   (write-config home {})
   (config/invalidate))
 
-(defn nc [& args] (util/run [;(bin) ;args] :env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""}))
+# `secrets` is offered only with main.janet's offer-sandbox on (upstream's
+# *OFFER-SANDBOX*, off in the build): the verb runs from source with it on,
+# the source's compile warnings left out of what it says.
+(def offered ["janet" (util/path-join (os/cwd) "test/sandbox-offered-main.janet")])
+(defn nc [& args]
+  (def r (util/run [;offered ;args] :env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""}))
+  (merge r {:err (string/join (filter |(not (string/find "compile warning" $)) (string/split "\n" (r :err))) "\n")}))
 
 (deftest "a provider's file is providers.<id>.api_key under secrets/"
   (check (= (util/path-join sdir "providers.openai.api_key") (secrets/provider-secret-file "openai")))
@@ -153,6 +160,9 @@
   (def help (nc "help" "secrets"))
   (check (string/find "split [--dry-run] | list" (help :out)))
   (def store (nc "--store" "/tmp/x" "secrets" "list"))
-  (check (= 2 (store :code)) "secrets is a command of its own"))
+  (check (= 2 (store :code)) "secrets is a command of its own")
+  (def built (util/run [;(bin) "secrets" "list"] :env {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""}))
+  (check (= 2 (built :code)) "with offer-sandbox off, as built, secrets is no command")
+  (check (string/find "no command \"secrets\"" (built :err)) (built :err)))
 
 (finish)
