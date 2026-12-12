@@ -120,8 +120,12 @@
     # round -- the todo verb and tray, /btw's pane and route, the changes
     # ledger and call durations -- took it from 4,699,900 to 4,723,700;
     # 4,200 of that is eager (the todo verb and catalog entries, still well
-    # inside its own limit), the rest the TUI pack and the api slot.
-    (check (< (x :image) 4730000) (string "the image is " (x :image) " bytes"))
+    # inside its own limit), the rest the TUI pack and the api slot.  The
+    # second prime round -- the live window title, ctrl+g's editor hand-
+    # over, prompt highlighting, folded thoughts and one-line errors --
+    # took it to 4,745,100, 3,600 of that eager (the terminal's hand-over
+    # and the keymap): the eager part at 1,926,200 is still inside its own.
+    (check (< (x :image) 4760000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
