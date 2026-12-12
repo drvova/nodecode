@@ -299,8 +299,7 @@
                                     (fn [model sid]
                                       (switch-to model sid)
                                       # The folder it works in, for the paths its calls name.
-                                      (let [dir (get-in by-id [sid "working_directory"])]
-                                        (put model :session-cwd (when (and (string? dir) (pos? (length dir))) dir)))
+                                      (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
                                       nil)
                                     :kind :sessions :searchable true :search-placeholder "Type to search sessions…"
                                     :empty-label "Reading sessions…"

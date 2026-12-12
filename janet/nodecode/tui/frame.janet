@@ -527,6 +527,13 @@
       (msg/terminal-io-cmd (fn [out] (buffer/push out "\e]9;" text "\e\\"))))
     (msg/terminal-io-cmd (fn [out] (buffer/push out "\a")))))
 
+(defn note-session-cwd
+  "Hold DIR as the folder MODEL's session works in (:session-cwd), when it
+  names one."
+  [model dir]
+  (when (and (string? dir) (pos? (length dir))) (put model :session-cwd dir))
+  model)
+
 (defn fold-event
   "Fold one stored EVENT into the model: the transcript reducers, then the
   turn's lifecycle and the bar's activity."
@@ -557,7 +564,11 @@
                         (when (model :unfocused) (put model :attention "failed"))
                         (account-meter/refresh model))
                     (put model :turn-in-flight nil) (put model :stopping nil))
-    "turn.cancelled" (do (put model :turn-in-flight nil) (put model :stopping nil)))
+    "turn.cancelled" (do (put model :turn-in-flight nil) (put model :stopping nil))
+    # The session's folder, the paths its calls name resolve against
+    # (/changes): its birth's, then each move-sessions'.
+    "session.created" (note-session-cwd model (get-in event ["payload" "cwd"]))
+    "session.moved" (note-session-cwd model (get-in event ["payload" "cwd"])))
   model)
 
 (defn fold-delta
@@ -613,6 +624,8 @@
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (put model :replaying false)
       (when-let [t (format/text? (p "title"))] (put model :session-title t))
+      # A resume past the session's birth carries its folder all the same.
+      (note-session-cwd model (p "cwd"))
       (set cmd (send-launch-prompt model)))
     "session_stream_event" (when-let [ev (get-in p ["frame" "event"])] (fold-event model ev))
     "item_delta" (fold-delta model (or (p "delta") {}) (p "turn_id"))

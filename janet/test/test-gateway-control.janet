@@ -412,7 +412,8 @@
 # ------------------------------------------------------------- the wire
 
 (deftest "subscribe: the board, the result's envelope, no evidence streamed"
-  (def sid (turn/new-session :cwd (workspace)))
+  (def dir (workspace))
+  (def sid (turn/new-session :cwd dir))
   (ask sid "hello")
   (organism/notice "a standing word" :key "test-standing" :level :warning)
   (def c (attach sid))
@@ -425,6 +426,7 @@
   (def replay (find |(= "session_stream_resumed" (get-in $ ["payload" "type"])) (c :frames)))
   (check (not (find |(index-of ($ "kind") ["turn.provider_request" "session.titled"])
                     (get-in replay ["payload" "accumulated_frames"]))))
+  (check (= dir (get-in replay ["payload" "cwd"])) "the replay names the session's folder")
   ((c :send) {"type" "client_command" "command" {"type" "run_command" "name" "help" "session_id" sid "command_id" "c-1"}})
   (def res (wait-until |(find |(= "gateway_turn_command_result" (get-in $ ["payload" "type"])) (c :frames))))
   (check (= sid (get res "session_id")) "the session beside the result")

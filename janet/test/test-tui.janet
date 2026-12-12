@@ -1018,6 +1018,30 @@
   (check (= 2 (length (tray))) "a list of other items comes unfolded")
   (check (nil? (model :todos-folded)) "the fold let go"))
 
+(deftest "session folder: every route into a session takes it from the session's own facts"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}))
+  (defn created [dir] {"event" (ev "session.created" {"cwd" dir "kind" "shell"})})
+  # The launch session's replay carries its birth.
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" [(created "/work/launch")]})
+  (check (= "/work/launch" (model :session-cwd)) "the replay's session.created folds its folder")
+  # A move-sessions moves it.
+  (payload {"type" "session_stream_event" "frame" {"event" (ev "session.moved" {"cwd" "/work/moved"})}})
+  (check (= "/work/moved" (model :session-cwd)) "a live session.moved moves it")
+  # /resume, /fork, /new and the ctrl+s picker land as a switch, then the replay.
+  (frame/update model @{:type :session-switched :session-id "s-2"})
+  (check (nil? (model :session-cwd)) "a switch lets the old folder go")
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" [(created "/work/two")]})
+  (check (= "/work/two" (model :session-cwd)) "the new session's replay brings its own")
+  (frame/switch-session model "s-3")
+  (payload {"type" "session_stream_resumed" "resumed_after" 5 "cwd" "/work/three" "accumulated_frames" []})
+  (check (= "/work/three" (model :session-cwd)) "a resume past the birth reads it from the replay's payload")
+  (payload {"type" "session_stream_resumed" "resumed_after" 9 "accumulated_frames" []})
+  (check (= "/work/three" (model :session-cwd)) "a re-attach without one keeps it"))
+
 (deftest "todo tray: the pointer over its heading lights it, moving away unlights"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

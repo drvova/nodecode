@@ -200,6 +200,7 @@
                    "admission_state" (if (turn/running-turn sid) "active" "ready")
                    "replay_chunk_index" i "replay_chunk_final" final})
     (when (and s (s "title")) (put payload "title" (s "title")))
+    (when (and s (string? (s "cwd"))) (put payload "cwd" (s "cwd")))
     (when resume (put payload "resumed_after" cursor))
     (def frame @{"sequence" sequence "payload" payload "session_id" sid})
     (when final (put frame "cursor" head-cursor))
