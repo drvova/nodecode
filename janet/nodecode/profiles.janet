@@ -29,7 +29,6 @@
 (import ./config)
 (import ./store)
 (import ./verbs)
-(import ./image/zlib)
 
 (def home-entries
   "Every entry a home holds: [ENTRY CARRIED SHARED SHIPPED WHOSE WHAT]. A
@@ -331,25 +330,6 @@
 
 # --------------------------------------------------------- export, import
 
-(defn- gzip-file
-  "Compress the file FROM to TO as gzip, in this process: upstream's
-  gzip-file, for Windows, which has tar but no gzip.  No name and no time
-  in the header, as `gzip -n' writes it."
-  [from to]
-  (def raw (slurp from))
-  (def n (length raw))
-  (def crc (zlib/crc32 raw))
-  (def out @"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff")
-  (buffer/push out (zlib/deflate-raw raw))
-  (each v [crc n]
-    (buffer/push-byte out (% v 256) (% (div v 256) 256) (% (div v 65536) 256) (% (div v 16777216) 256)))
-  (spit to out))
-
-(defn- run-checked [argv what]
-  (def r (util/run argv))
-  (unless (zero? (r :code)) (fail what " failed: " (util/trim (r :err))))
-  r)
-
 (defn- snapshot-store
   "Copy the store at FROM to TO up to its last whole line."
   [from to]
@@ -399,28 +379,25 @@
                   (step "copying the store")
                   (snapshot-store store (util/path-join staging folder "history.jsonl"))
                   true))
-    (defn under [names] (map |(string folder "/" $) names))
-    (def passes (filter |(not (empty? $))
-                        @[(array/concat (map |(string "--exclude=" folder "/" $) knowledge)
-                                        (if stored ["-C" staging (string folder "/history.jsonl")] [])
-                                        (if (empty? plain) [] ["-C" parent ;(under plain)]))
-                          (if (empty? (array/concat @[] linked knowledge)) []
-                            ["-h" "-C" parent ;(under (array/concat @[] linked knowledge))])]))
-    (when (empty? passes) (fail home " holds nothing an archive carries"))
+    # Packed in this process (archive.janet), as `tar -c` packs them: the
+    # plain rows with links kept as links (the knowledge cells left out),
+    # then the linked rows and the knowledge cells by their content (tar -h).
     (step "packing")
-    (def tar (util/path-join staging "home.tar"))
-    (var verb "-cf")
-    (each pass passes
-      (run-checked ["tar" verb tar ;pass] "tar")
-      (set verb "-rf"))
+    (def collect (util/archive 'collect))
+    (defn under [name] (string folder "/" name))
+    (def tar-entries
+      (array/concat
+        @[]
+        (if stored (collect staging (under "history.jsonl")) [])
+        ;(seq [e :in plain] (collect parent (under e) :exclude (map under knowledge)))
+        ;(seq [e :in (array/concat @[] linked knowledge)] (collect parent (under e) :follow true))))
+    (when (empty? tar-entries) (fail home " holds nothing an archive carries"))
     (step "compressing")
-    (if util/windows?
-      (do (try (gzip-file tar (string tar ".gz")) ([e] (fail "compressing failed: " e)))
-        (os/rm tar))
-      (run-checked ["gzip" "-n" tar] "compressing"))
-    (when whole (os/chmod (string tar ".gz") 8r600))
+    (def made (util/path-join staging "home.tar.gz"))
+    (try ((util/archive 'write-tar-gz) tar-entries made) ([e] (fail "packing failed: " e)))
+    (when whole (os/chmod made 8r600))
     (util/mkdirp (util/dirname path))
-    (util/rename-over (string tar ".gz") path))
+    (util/rename-over made path))
   [path (if (and whole (util/file? (or store (store-path-of home)))) (array/concat @["history.jsonl"] entries) entries)])
 
 (defn export
@@ -437,7 +414,9 @@
   (def staging (util/path-join (paths/cache-dir) (string "profile-import-" (util/token 4))))
   (util/mkdirp staging)
   (defer (util/rm-rf staging)
-    (run-checked ["tar" "-xzf" path "-C" staging] "tar")
+    # Unpacked in this process (archive.janet): no tar is run.
+    (def entries (try ((util/archive 'read-archive) (slurp path)) ([e] (fail e))))
+    (try ((util/archive 'extract) entries staging) ([e] (fail e)))
     (def folders (filter |(util/dir? (util/path-join staging $)) (util/list-dir staging)))
     (unless (= 1 (length folders))
       (fail "the archive holds " (length folders) " top-level folders, not one"))
@@ -448,7 +427,7 @@
       (fail name " is reserved; --name NAME picks another"))
     (def home (paths/profile-home name))
     (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
-    (copy-tree folder home)
+    (try ((util/archive 'extract) entries home :strip 1 :only (first folders)) ([e] (fail e)))
     (write-manifest home "name" name "imported_at" (util/iso-time) "imported_from" path)
     name))
 
