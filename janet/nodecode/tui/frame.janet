@@ -49,6 +49,7 @@
 (import ./transcript/ingest :as ig)
 (import ./transcript/layout :as lay)
 (import ./execs :as tui-execs)
+(import ./local-command)
 
 (def seg lay/seg)
 
@@ -321,6 +322,10 @@
       (editor/reset ed)
       (composer/show-status model (string "answered: " choice))
       [model (fn [] (when lane (gw/send-command lane (shell/answer-command q choice))) nil)])
+    # `!' runs the rest here, on this shell's machine, and nothing goes to
+    # the session (tui/local-command.janet).
+    (local-command/draft-local-command text)
+    [model (local-command/run-local-command model text)]
     # A slash line nobody answers to, and no dropdown row under it: said,
     # the line kept to fix.
     (let [[name] (or (slash/parse-slash-input text) [nil])
@@ -361,6 +366,33 @@
                                                            "request" (merge {"prompt" text-out
                                                                              "sigils" (lanes/composer-sigils-json model)}
                                                                             (if content {"content" content} {}))})) nil)])))))
+
+(defn send-launch-prompt
+  "The launch's first prompt, once MODEL's session stands replayed: sent
+  as if typed (submit), carrying its staged images.  Spent the first time
+  it is decided, sent or not: not sent, and said, when the organism refused
+  the launch's model (the prompt waits in the composer while a pick is
+  made) or a turn already runs on a resumed session; not sent, silently,
+  when the operator edited the composer -- the prompt is theirs now -- or
+  the shell moved to another session first.  => the command to run, or nil."
+  [model]
+  (var cmd nil)
+  (when-let [why (model :launch-refusal)]
+    (put model :launch-refusal nil)
+    (composer/show-status model (string "The launch's model was refused: " (string/trimr (string why) ". ")
+                                        ". Nothing ran: /models picks another"
+                                        (if (model :launch-prompt) ", and the prompt waits in the composer" ""))
+                          :error-p true)
+    (put model :launch-prompt nil))
+  (when-let [launch (model :launch-prompt)]
+    (put model :launch-prompt nil)
+    (cond
+      (not= (launch :session-id) (model :session-id)) nil
+      (not= (editor/value (model :editor)) (launch :composer)) nil
+      (or (model :turn-in-flight) (model :pending-command-id))
+      (composer/show-status model "A turn is running: the prompt waits in the composer (Enter steers it, Tab queues it)")
+      (set cmd ((submit model) 1))))
+  cmd)
 
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def next (or next (if (= :developer (model :tool-detail)) :standard :developer)))
@@ -456,7 +488,8 @@
       (each fr (or (p "accumulated_frames") [])
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (put model :replaying false)
-      (when-let [t (format/text? (p "title"))] (put model :session-title t)))
+      (when-let [t (format/text? (p "title"))] (put model :session-title t))
+      (set cmd (send-launch-prompt model)))
     "session_stream_event" (when-let [ev (get-in p ["frame" "event"])] (fold-event model ev))
     "item_delta" (fold-delta model (or (p "delta") {}) (p "turn_id"))
     "session_titled" (put model :session-title (p "title"))

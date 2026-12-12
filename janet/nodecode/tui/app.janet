@@ -30,6 +30,7 @@
 (import ./view)
 (import ./mouse)
 (import ./composer)
+(import ./editor)
 (import ./connection)
 (import ../provider)
 (import ./gateway :as gw)
@@ -120,9 +121,12 @@
   "Run the full-screen TUI on STORE-PATH: SESSION resumes one, CONTINUE
   this folder's newest, FIRST-PROMPT lands in the composer, SETUP opens
   the setup walk on the first frame (as a first launch with no provider or
-  no default model does).  Returns the exit code."
-  [store-path &named session first-prompt continue setup]
-  (def [lane proc notice] (gw/attach store-path :session session :continue continue))
+  no default model does).  FIRST-PROMPT, with IMAGES staged beside it, is
+  sent once the session stands replayed, as if typed, unless edited first;
+  TARGET pins the fresh session (--provider, --model, --effort).  Returns
+  the exit code."
+  [store-path &named session first-prompt continue setup images target]
+  (def [lane proc notice refusal] (gw/attach store-path :session session :continue continue :target target))
   (def model (m/make-model :session-id (lane :session-id) :client lane))
   # Each message's update and each paint are the spans /gc attributes.
   (def prog (program/make-program model :init init
@@ -138,7 +142,15 @@
                                     :sessions-dialog commands/open-sessions-dialog})
   (try (themes/engage-theme)
     ([e] (composer/show-status model (string "theme: " e) :error-p true)))
-  (when first-prompt (composer/attach-composer-prompt model first-prompt))
+  # The launch's prompt waits in the composer, its @FILE images staged as a
+  # pasted picture is (their blocks already name them [Image #N]), until the
+  # session stands (frame/send-launch-prompt).
+  (when first-prompt
+    (composer/attach-composer-prompt model first-prompt)
+    (put model :pending-images (array ;(or images [])))
+    (put model :launch-prompt @{:session-id (lane :session-id) :composer (editor/value (model :editor))})
+    (composer/show-status model "The prompt sends once the organism answers; edit it to keep it here"))
+  (when refusal (put model :launch-refusal refusal))
   (when notice (composer/show-status model notice))
   (put model :target (try (provider/target) ([_] @{})))
   (def fibers @[])

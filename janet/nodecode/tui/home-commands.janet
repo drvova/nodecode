@@ -272,7 +272,7 @@
 
 (var open-profiles nil)
 
-(defn- refusal-text [e] (string "profile: " e))
+(defn- refusal-text [e] (string "profile: " (or (profiles/usage-refusal e) e)))
 
 (defn- with-refusal
   "F's answer, or its refusal as the one line it is."

@@ -18,6 +18,7 @@
 
 (import ../util)
 (import ../client)
+(import ../launch-args)
 
 (defn make-lane
   "A lane over CONN (client/connect's answer) for SESSION-ID on PORT."
@@ -110,19 +111,26 @@
 (defn attach
   "Find or start the organism serving STORE-PATH, connect, and settle the
   session: SESSION when given, else this folder's newest shell session when
-  CONTINUE, else a fresh one.  Returns [lane proc notice]."
-  [store-path &named session continue]
+  CONTINUE, else a fresh one -- minted pinned to TARGET when the launch named
+  one (launch-args/open-session).  Returns [lane proc notice refusal],
+  REFUSAL why the organism would not run on TARGET."
+  [store-path &named session continue target]
   (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
   (def conn (client/connect port :client-id "nodecode-tui"))
   (var sid session)
   (var notice nil)
+  (var refusal nil)
   (when (and (nil? sid) continue)
     (def r (client/command conn {"type" "list_sessions"}))
     (def mine (find |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"]))
                     (get-in r ["response" "sessions"] [])))
     (if mine (set sid (mine "session_id"))
       (set notice "no session was begun in this folder; a fresh one")))
+  (when (and (nil? sid) target)
+    (def [minted why] (launch-args/open-session port target))
+    (set sid minted)
+    (set refusal why))
   (unless sid
     (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}})
                      ["response" "session_id"])))
-  [(put (make-lane conn sid port) :store-path store-path) proc notice])
+  [(put (make-lane conn sid port) :store-path store-path) proc notice refusal])

@@ -1,0 +1,167 @@
+# verbs.janet -- a command line's words: one table, every reader.
+#
+# SPDX-License-Identifier: MIT
+#
+# Upstream's lib/verbs.lisp.  A command line is a small language: its verbs
+# and options, the other spellings each answers to, what each takes and what
+# it is for.  Here it is a table of verbs, and every reader derives from the
+# one table: the parser resolves a word and its aliases (find-verb), help
+# renders the public entries (verbs-text, verb-help-text), a refusal names
+# the nearest spelling (unknown-word-text).  The launch's tables are
+# main.janet's; the profile verbs' profiles.janet's; the gateway verbs'
+# background.janet's.
+
+(defn make-verb
+  "One word a command line reads: a verb, or an option spelled with its
+  dashes.  NAME is the spelling help shows; ALIASES the others the parser
+  also accepts; ARGUMENTS what follows it, as its usage line writes them;
+  LABEL the left column of a list when that is not NAME and ARGUMENTS;
+  SUMMARY one line; DETAIL the paragraph its own help adds; INTERNAL for a
+  verb help never lists and no suggestion offers; TERMINAL for a verb that
+  draws on the controlling terminal."
+  [name summary &named aliases arguments label detail internal terminal]
+  {:name name :summary summary :aliases (or aliases []) :arguments (or arguments "")
+   :label label :detail detail :internal internal :terminal terminal})
+
+(defn find-verb
+  "The entry of VERBS that WORD names, by its name or an alias, or nil."
+  [word verbs]
+  (when (string? word)
+    (find |(or (= word ($ :name)) (index-of word ($ :aliases))) verbs)))
+
+(defn help-flag?
+  "Whether WORD asks for help the way every command line does: --help, -h."
+  [word]
+  (truthy? (index-of word ["--help" "-h"])))
+
+# ------------------------------------------------------- the nearest spelling
+
+(defn edit-distance
+  "How many single-character edits turn A into B: an insertion, a deletion,
+  a substitution, or two neighbours swapped each count one (the optimal
+  string alignment distance), so `porfile' is one step from `profile'."
+  [a b]
+  (def la (length a))
+  (def lb (length b))
+  (def d (seq [_ :range [0 (inc la)]] (array/new-filled (inc lb) 0)))
+  (for i 0 (inc la)
+    (for j 0 (inc lb)
+      (put (d i) j
+           (if (zero? (min i j))
+             (max i j)
+             (min (inc (get-in d [(dec i) j]))
+                  (inc (get-in d [i (dec j)]))
+                  (+ (get-in d [(dec i) (dec j)]) (if (= (a (dec i)) (b (dec j))) 0 1))
+                  (if (and (> i 1) (> j 1)
+                           (= (a (dec i)) (b (- j 2)))
+                           (= (a (- i 2)) (b (dec j))))
+                    (inc (get-in d [(- i 2) (- j 2)]))
+                    (+ i j)))))))
+  (get-in d [la lb]))
+
+(defn nearest-words
+  "The CANDIDATES a mistyped WORD most likely meant, in CANDIDATES' order,
+  at most LIMIT (3): those at the smallest edit distance, when that is
+  within a third of WORD's length (one edit at least); else the one
+  candidate WORD begins, when exactly one does.  Nil when nothing is close."
+  [word candidates &opt limit]
+  (def limit (or limit 3))
+  (when (and (string? word) (pos? (length word)))
+    (def candidates (distinct candidates))
+    (def allowed (max 1 (math/floor (/ (length word) 3))))
+    (def scored (seq [c :in candidates
+                      :let [dist (edit-distance word c)]
+                      :when (<= dist allowed)]
+                  [dist c]))
+    (if (empty? scored)
+      (let [begun (filter |(and (>= (length word) 2) (> (length $) (length word))
+                                (string/has-prefix? word $))
+                          candidates)]
+        (when (= 1 (length begun)) begun))
+      (let [best (min ;(map first scored))]
+        (take limit (seq [[dist c] :in scored :when (= dist best)] c))))))
+
+(defn- quoted [s] (string/format "%j" s))
+
+(defn or-list
+  "WORDS quoted and joined as upstream's ~{~s~#[~; or ~:;, ~]~} joins them:
+  \"a\", \"b\" or \"c\"."
+  [words]
+  (def q (map quoted words))
+  (case (length q)
+    1 (q 0)
+    (string (string/join (slice q 0 -2) ", ") " or " (last q))))
+
+(defn unknown-word-text
+  "What a refusal of WORD says, in one line: `no KIND \"WORD\".', then `Did
+  you mean \"X\"?' when the public entries of VERBS hold a spelling close to
+  it."
+  [kind word verbs]
+  (def public (filter |(not ($ :internal)) verbs))
+  (def near (nearest-words word [;(map |($ :name) public) ;(mapcat |($ :aliases) public)]))
+  (string "no " kind " " (quoted word) "."
+          (if near (string " Did you mean " (or-list near) "?") "")))
+
+# ----------------------------------------------------------------------- help
+
+(defn verbs-text
+  "The public entries of VERBS, one line each: the left column indented by
+  INDENT (2), then the summary starting at COLUMN (26), or two spaces after
+  a left column that reaches it."
+  [verbs &named indent column]
+  (def indent (or indent 2))
+  (def column (or column 26))
+  (def out @"")
+  (each v (filter |(not ($ :internal)) verbs)
+    (def left (string (string/repeat " " indent)
+                      (or (v :label) (string/trimr (string (v :name) " " (v :arguments)) " "))))
+    (buffer/push out left (string/repeat " " (max 2 (- column (length left)))) (v :summary) "\n"))
+  (string out))
+
+(defn verb-help-text
+  "One entry's own help: its usage line under COMMAND (\"nodecode\",
+  \"nodecode profile\"), its summary as a sentence, its detail."
+  [verb &named command]
+  (def command (or command ""))
+  (def usage (string/trimr (string (if (pos? (length command)) (string command " ") "")
+                                   (verb :name) " " (verb :arguments))
+                           " "))
+  (var summary (verb :summary))
+  (when (pos? (length summary))
+    (set summary (string (string/ascii-upper (string/slice summary 0 1)) (string/slice summary 1)))
+    (unless (index-of (last summary) (string/bytes ".?!"))
+      (set summary (string summary "."))))
+  (string "usage: " usage "\n\n" summary (if (verb :detail) (string "\n\n" (verb :detail)) "") "\n"))
+
+(defn read-verbs
+  "Read WORDS (a list, or one string split on spaces) against VERBS, as
+  upstream's with-verbs does: `help [VERB]', or --help or -h anywhere,
+  answers [:help TEXT] -- VERB's own help, or USAGE (a function of COMMAND
+  and the verbs' list) -- a word no entry names [:refused DETAIL], DETAIL
+  pointing at the help, NOUN naming what was looked for; else [:verb NAME
+  REST], NAME DEFAULT when WORDS are empty.  USAGE-FAIL below words the
+  refusals the same way."
+  [words verbs &named usage noun default command]
+  (def words (if (string? words) (filter |(not (empty? $)) (string/split " " words)) (array ;words)))
+  (def entry (when (not (empty? words)) (find-verb (first words) verbs)))
+  (def verb (if entry (entry :name) default))
+  (defn help [about]
+    (if about (verb-help-text about :command command) (usage command (verbs-text verbs))))
+  (defn fail [detail]
+    [:refused (string detail " Run \"" command " help\" to see the verbs.")])
+  (cond
+    (and entry (= verb "help"))
+    (let [topic (get words 1)
+          about (when topic (find-verb topic verbs))]
+      (if (or (nil? topic) about) [:help (help about)] (fail (unknown-word-text noun topic verbs))))
+    (some help-flag? words) [:help (help entry)]
+    (and (not (empty? words)) (nil? entry)) (fail (unknown-word-text noun (first words) verbs))
+    [:verb verb (if (empty? words) @[] (array/slice words 1))]))
+
+(defn usage-fail
+  "The refusal of a verb's words: DETAIL, then where VERB's usage is read
+  (`Run \"COMMAND help VERB\" to see its usage.'), or the verbs' list with
+  no VERB."
+  [command verb detail]
+  (string detail " Run \"" command " help" (if verb (string " " verb) "") "\" to see "
+          (if verb "its usage" "the verbs") "."))
