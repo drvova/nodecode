@@ -35,7 +35,7 @@
 
 (import ../term/message :as msg)
 (import ../term/screen)
-(import ../util)
+(import ../sys)
 (import ./theme)
 (import ./model :as m)
 (import ./frame)
@@ -107,13 +107,12 @@
     (put model :follow-bottom (m/band-window-at-bottom? w))))
 
 (defn open-target
-  "Open TARGET, a web URL or file URI, with the desktop's opener."
+  "A command opening TARGET, a web URL or file URI, with the desktop's
+  opener (sys/open-target: the shell's open verb on Windows, open or
+  xdg-open elsewhere)."
   [target]
   (fn []
-    (def opener (if (= :macos (os/which)) "open" "xdg-open"))
-    (when (and (bytes? target) (util/which opener))
-      (try (os/spawn [opener target] :p {:out (file/open "/dev/null" :w) :err (file/open "/dev/null" :w)})
-        ([_] nil)))
+    (sys/open-target target)
     nil))
 
 (defn footer-link-at

@@ -17,6 +17,7 @@
 # start_turn's image content.
 
 (import ../util)
+(import ../sys)
 (import ../term/program)
 (import ../image/facts)
 (import ../image/fit)
@@ -191,15 +192,18 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   through its own calls) => [MEDIA-TYPE BASE64], or nil: the PNG a browser
   or the snipping tool puts there as it is; the first image file an
   Explorer copy names (image/facts reads its type); the bitmap a screenshot
-  key leaves, its pixels written as PNG (image/fit, with the port's own
-  deflate)."
+  key leaves, its pixels written as PNG by WIC (sys/pixels-png), else by
+  image/fit with the port's own deflate)."
   [picture]
   (when (and (indexed? picture) (= 2 (length picture)))
     (def [kind value] picture)
     (case kind
       :png (when (pos? (length value)) ["image/png" (util/base64-encode (png-through-iend value))])
       :files (some |(facts/pasted-image-file $ image-max-bytes) value)
-      :dib ["image/png" (util/base64-encode (fit/pixels-png (sys/dib-pixels value)))])))
+      :dib (let [px (sys/dib-pixels value)
+                 png (try (sys/pixels-png (px :width) (px :height) (px :channels) (px :data))
+                          ([_] nil))]
+             ["image/png" (util/base64-encode (or png (fit/pixels-png px)))]))))
 
 (defn- command-output
   "The output of the first of ARGVS that exits 0 with some, trimmed; nil."

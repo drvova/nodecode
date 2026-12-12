@@ -770,20 +770,14 @@
     ([_] nil)))
 
 (defn- open-target
-  "Hand URL to the platform's own opener, detached, its output in the cache's
-  nodecode/open-url.log. True when the opener started; nil on a POSIX
+  "Hand URL to the platform's own opener, detached (sys/open-target: the
+  shell's open verb on Windows), a POSIX opener's output in the cache's
+  nodecode/open-url.log. True when the opener took it; nil on a POSIX
   machine with neither WAYLAND_DISPLAY nor DISPLAY (an ssh session)."
   [url]
-  (def argv (case (os/which)
-              :macos ["open" url]
-              :windows ["rundll32" "url.dll,FileProtocolHandler" url]
-              (when (some |(not (util/blank? (os/getenv $))) ["WAYLAND_DISPLAY" "DISPLAY"])
-                ["xdg-open" url])))
-  (when argv
-    (def log (util/path-join (paths/cache-dir) "open-url.log"))
-    (util/mkdirp (util/dirname log))
-    (try (with [f (file/open log :ab)] (os/spawn argv :p {:out f :err f}) true)
-      ([_] nil))))
+  (def log (unless util/windows? (util/path-join (paths/cache-dir) "open-url.log")))
+  (when log (util/mkdirp (util/dirname log)))
+  (sys/open-target url log))
 
 (defn web-text
   "`nodecode web`: the page's link for the organism serving STORE-PATH,

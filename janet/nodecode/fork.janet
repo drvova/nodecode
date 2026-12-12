@@ -476,7 +476,11 @@
   is a shell command, run in DIRECTORY, that passes by exiting 0."
   [check directory &opt version]
   (def test (if (string? check)
-              ~(if (= 0 (os/execute ["sh" "-c" ,(string "cd " (string/format "%j" directory) " && " check)] :p)) 1 0)
+              (let [line (string "cd " (string/format "%j" directory) " && " check)
+                    # the shell a command string runs through: sh, on
+                    # Windows Git for Windows' sh.exe (util/shell-argv)
+                    argv (try (util/shell-argv line) ([_] ["sh" "-c" line]))]
+                ~(if (= 0 (os/execute ,argv :p)) 1 0))
               ~(if ,check 1 0)))
   ~(try (do ,;(if version [version] []) ,test) ([_] -1)))
 

@@ -451,6 +451,22 @@
   # each diff, so no path can pass for a separator; each diff's exit status
   # rides in after its token.  Only hex-checked shas reach the script.
   (def shas (distinct (filter identity trees)))
+  (when (and util/windows? (not (empty? shas)) (all tree-sha? shas) (git-available?))
+    # Windows runs no shell for this: the staging, then each diff, each one
+    # git process of its own -- what the script below runs, without sh.
+    (break
+      (try
+        (let [paths (check-walk-bound store)
+              config (if (> paths packed-staging-paths) ["core.bigFileThreshold=1" "pack.compression=1"] [])]
+          (run-git store ["add" "-A" "--ignore-errors" ;(or (staging-pathspec store) [])] :config config)
+          (def table @{})
+          (each sha shas
+            (put table sha
+                 (try (parse-name-status
+                        (split-nul (run-git store ["diff-index" "--cached" "--name-status" "--no-renames" "-z" sha])))
+                   ([e] (pass-cancel e) :unavailable))))
+          table)
+        ([e] (pass-cancel e) nil))))
   (when (and (not (empty? shas)) (all tree-sha? shas) (git-available?))
     (def marker (string "cpdiff" (util/token 20)))
     (def output

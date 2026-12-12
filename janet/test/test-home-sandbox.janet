@@ -59,9 +59,7 @@
 (deftest "review says nothing changed when cells/ is as the mark found it"
   (def t (hs/review-text home))
   (check (string/has-prefix? "under --sandbox since " t) t)
-  (unless (not-on-windows "nothing written"
-            "the files written are listed by find(1), as upstream lists them; on Windows find is FIND.EXE, a text search, there as under upstream")
-    (check (string/find "Written in the jail since then:\n- nothing: cells/ is as the mark found it" t) t)))
+  (check (string/find "Written in the jail since then:\n- nothing: cells/ is as the mark found it" t) t))
 
 (deftest "review names new folders, new commits and files written since the mark"
   (ev/sleep 0.05)
@@ -76,13 +74,15 @@
   (check (string/find "jail wrote this" t) "the commit's subject")
   (check (string/find "evil.janet" t) "the files it touches")
   (check (string/find "- cells/newcell: a new folder, 1 commit" t))
-  (unless (not-on-windows "the files written since the mark"
-            "the files written are listed by find(1), as upstream lists them; on Windows find is FIND.EXE, a text search, there as under upstream")
-    (check (string/find "- cells/alpha: files written since the mark:" t))
-    (check (string/find "- cells/plain: files written since the mark:" t))
-    (check (string/find "later.txt" t))
-    (check (not (string/find "notes.txt" t)) "a file older than the mark is not named")
-    (check (not (string/find "nothing:" t)))))
+  # Listed by a walk in this process (sys/modified's whole timestamps), on
+  # Windows as on POSIX.
+  (check (string/find "- cells/alpha: files written since the mark:" t))
+  (check (string/find "- cells/plain: files written since the mark:" t))
+  (check (string/find "later.txt" t))
+  (check (not (string/find "notes.txt" t)) "a file older than the mark is not named")
+  (check (not (string/find ".git" (string/slice t (or (string/find "files written since the mark" t) 0))))
+         "nothing under .git is named")
+  (check (not (string/find "nothing:" t))))
 
 (deftest "a marked home refuses every launch that loads its folder outside the jail"
   (def why (hs/jailed-refusal home :loads true))

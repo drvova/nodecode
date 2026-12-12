@@ -316,6 +316,44 @@
   (walk "")
   out)
 
+(defn- copy-bytes [from to]
+  (with [in (file/open from :rb)]
+    (with [out (file/open to :wb)]
+      (def chunk @"")
+      (while (file/read in 65536 (buffer/clear chunk))
+        (file/write out chunk)))))
+
+(defn copy-tree
+  "Copy the file, folder or link FROM to TO, which must not exist yet, as
+  `cp -a' does, in this process: a folder's entries in turn, a symbolic link
+  as a link naming what it named, a file's bytes, and on POSIX each file's
+  and folder's permission bits and modification time kept.  On Windows,
+  where Janet's lstat follows links, a junction or symbolic link to a
+  folder is made again as a junction to the folder it reaches; a file is
+  its bytes, as CopyFile writes them.  Sockets, pipes and devices are passed
+  over.  TO's parent is made.  => TO."
+  [from to]
+  (mkdirp (dirname to))
+  (defn keep-stamp [st dst]
+    (unless windows?
+      (os/chmod dst (st :int-permissions))
+      (try (os/touch dst (st :accessed) (st :modified)) ([_] nil))))
+  (defn copy [src dst]
+    (def st (os/lstat src))
+    (case (get st :mode)
+      :link (os/symlink (os/readlink src) dst)
+      :directory
+      (if-let [target (and windows? (sys/link-target src) (sys/final-path src))]
+        (sys/junction-create dst target)
+        (do (os/mkdir dst)
+          (each e (sort (os/dir src)) (copy (path-join src e) (path-join dst e)))
+          (keep-stamp st dst)))
+      :file (do (copy-bytes src dst) (keep-stamp st dst))
+      nil (errorf "copying %s: nothing is there" src)
+      nil))
+  (copy from to)
+  to)
+
 # -------------------------------------------------------------- processes
 
 (defn run
@@ -350,7 +388,7 @@
   own, so `kill-tree` reaches everything it starts -- Windows keeps no
   process group, and a shell's grandchild names a parent that has exited.
   Elsewhere nothing.  Never raises: a child not enrolled is ended through
-  `taskkill /T` instead.  Answers PROC."
+  a walk of the process table instead (sys/pid-kill-tree).  Answers PROC."
   [proc]
   (when windows?
     (when-let [pid (get proc :pid)] (try (sys/job-enroll pid) ([_] nil))))
@@ -364,31 +402,30 @@
     (when-let [pid (get proc :pid)] (try (sys/job-release pid) ([_] nil)))))
 
 (defn pid-live?
-  "Whether process PID exists: on Linux /proc, on Windows a query handle
-  that reports it still active (or refuses access), else kill -0."
+  "Whether process PID exists (sys/pid-live?): on Windows a query handle
+  that reports it still active (or refuses access), on POSIX kill(PID, 0)."
   [pid]
   (and (int? pid) (pos? pid)
-       (cond
-         windows? (truthy? (try (sys/windows-pid-live? pid) ([_] false)))
-         (os/stat "/proc/self") (truthy? (os/stat (string "/proc/" pid)))
-         (zero? (try (os/execute ["kill" "-0" (string pid)] :p) ([_] 1))))))
+       (truthy? (try (sys/pid-live? pid) ([_] false)))))
 
 (defn kill-tree
   "Kill PROC (an os/spawn process) and every process it started: a shell's
   children outlive a kill of the shell alone.  On Windows the job object
-  `enroll` put it in is ended, else `taskkill /T /F` walks the tree."
+  `enroll` put it in is ended, else the process table is walked from it
+  (sys/pid-kill-tree: a Toolhelp snapshot, TerminateProcess); on POSIX its
+  descendants, as pgrep -P finds them, each take SIGKILL (kill(2))."
   [proc]
   (def pid (get proc :pid))
   (if windows?
     (when pid
       (unless (try (sys/job-kill pid) ([_] false))
-        (try (run ["taskkill" "/T" "/F" "/PID" (string pid)]) ([_] nil)))
+        (try (sys/pid-kill-tree pid) ([_] nil)))
       (release proc))
     (when pid
       (def all @[])
       (defn walk [p] (each c (children-of p) (array/push all c) (walk c)))
       (walk pid)
-      (each c (reverse all) (try (os/execute ["kill" "-9" (string c)] :p) ([_] nil)))))
+      (each c (reverse all) (try (sys/pid-signal c 9) ([_] nil)))))
   (try (os/proc-kill proc) ([_] nil)))
 
 (defn run-in-place

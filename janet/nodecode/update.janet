@@ -410,12 +410,7 @@
   (def exe (util/path-join target exe-name))
   (and (util/file? exe) (truthy? (first (answers exe)))))
 
-(defn- alive? [pid]
-  (cond
-    util/windows? (sys/windows-pid-live? pid)
-    (util/dir? "/proc/self")
-    (util/dir? (string "/proc/" pid))
-    (zero? ((util/run ["kill" "-0" (string pid)]) :code))))
+(defn- alive? [pid] (util/pid-live? pid))
 
 (defn- take-lock
   "Take the install lock under DIR: a folder holding its owner's pid (mkdir
