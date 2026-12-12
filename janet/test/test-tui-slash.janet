@@ -15,6 +15,7 @@
 (import /nodecode/generations)
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/theme)
+(import /nodecode/tui/themes)
 (import /nodecode/tui/history)
 (import /nodecode/tui/editor)
 (import /nodecode/tui/composer)
@@ -494,7 +495,6 @@
   (put model :replaying false)
   (check (= 1 (length asked)) "a replayed one does not"))
 
-(finish)
 
 (deftest "the header's window is the round's model's, its line the organism's 85%"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
@@ -510,3 +510,23 @@
   (put state :context-usage @{:input 86000 :cached 0 :cache-write 0})
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
   (check (find |(= "ctx 86k" $) (map first (paint/header-status-parts model))) "no model named: no window, the count alone"))
+
+(deftest "/themes previews the highlighted theme and Esc restores the engaged one"
+  # upstream dispatch.lisp: every highlight move engages the row's theme
+  # (picker-row-value row) without persisting; cancel puts the palette back.
+  (themes/engage-theme :name "Tungstene" :user-document false)
+  (def model (frame-model))
+  (commands/open-themes-dialog model)
+  (def d (dialog/current model))
+  (check (= "Tungstene" ((dialog/picker-highlighted-row d) :value)) "the engaged theme is selected")
+  (press model :down) (press model :down)
+  (dialog/picker-flush-highlight model)
+  (os/sleep 0.3)
+  (dialog/picker-flush-highlight model)
+  (check (= "Komorebi" themes/engaged-name) "two rows down previews Komorebi")
+  (press model :escape)
+  (check (= "Tungstene" themes/engaged-name) "Esc engages the theme the dialog opened on")
+  (check (nil? (themes/saved-theme-selection)) "a preview persists nothing")
+  (themes/engage-theme :name "Tungstene" :user-document false))
+
+(finish)
