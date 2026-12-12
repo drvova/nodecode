@@ -134,6 +134,20 @@
 
 # ------------------------------------------------------------ dialogs
 
+(deftest "dialog: the caret parks in a docked panel the frame it opens or moves"
+  (def model (frame-model 100 30))
+  (frame/compose-frame model)
+  (commands/open-help-dialog model)
+  (frame/compose-frame model)
+  (def opened (model :parked-cursor))
+  (check opened "the first frame of the panel parks the caret in its search line")
+  (def below-top (and opened (- (opened 1) (model :panel-top))))
+  (frame/compose-frame model)
+  (check (deep= opened (model :parked-cursor)) "where the next frame has it")
+  (frame/update model (msg/window-size 100 34))
+  (frame/compose-frame model)
+  (check (= below-top (- ((model :parked-cursor) 1) (model :panel-top))) "a taller window moves it with the panel, at once"))
+
 (deftest "dialog: /help covers the catalog and searches"
   (def model (frame-model 100 30))
   (def labels (map |($ :label) (commands/help-dialog-rows model)))

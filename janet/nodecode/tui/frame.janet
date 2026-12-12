@@ -311,6 +311,8 @@
   (def origin-row (+ composer-y (if footed 1 0)))
   (def origin-col (+ (m/composer-left-margin height) (m/composer-text-indent height)))
   (put model :composer-origin (unless panel [origin-row origin-col]))
+  # A docked panel's caret is placed from its top: this frame's.
+  (put model :panel-top (when panel composer-y))
   (put model :parked-cursor
        (cond
          # The keyboard selection parks the cursor on its cell.
@@ -321,7 +323,6 @@
            (when (< y (m/composer-visible-rows model))
              (let [r (+ origin-row y) c (+ origin-col x)]
                (when (< r height) [(min c (dec width)) r]))))))
-  (put model :panel-top (when panel composer-y))
   (sheet/settle-sheet model width height)
   (def rows (if (and overlay (overlay :frame)) ((overlay :frame) model rows width height) rows))
   (put model :frame-rows rows)
