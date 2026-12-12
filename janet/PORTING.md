@@ -312,8 +312,8 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     organism refuses is said, the first prompt not sent;
   - bare `resume` opens the session picker (`/sessions`) on a fresh
     session, as does a SESSION-ID the home holds no session under, the
-    picker titled `No session ID in this home`; this port's picker has no
-    This folder and All tabs;
+    picker titled `No session ID in this home`, on its This folder tab
+    (All every session);
   - `add --wait SECONDS` (default 600) bounds the organism's install of the
     cell by an `ev/with-deadline` of the time less the switch margin
     (`min(30, SECONDS/2)`), and the shell says it stopped waiting after the
@@ -1300,8 +1300,10 @@ How it differs:
   surface through the admin `api` op. Narrowed, with the reason:
   - `/sessions` folds forks under the session they came off (Right opens
     them, Left folds them) under a heading per day, from
-    `GET /api/gateway/sessions`; it has no per-folder tab and no running
-    clock on a row.
+    `GET /api/gateway/sessions`, under upstream's tabs: This folder (the
+    trees begun in this shell's folder, a day heading kept over its own
+    rows) and All, each counted; Tab moves between them, as does an arrow
+    with nothing to fold. It has no running clock on a row.
   - `/status` shows what the Janet organism reports (version, cells,
     tasks, the target, today's usage): there is no attention ranking.
   - `/usage` and `/account` are upstream's (`tui/usage-dialog.janet`):
