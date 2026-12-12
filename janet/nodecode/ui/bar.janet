@@ -13,14 +13,16 @@
 # of alternatives, the first the most wanted: the first that fits with
 # MIN-GAP columns before it and TRAIL after stands, else none does --
 # header and footer rows shed their less wanted parts this way.  A :flush
-# right lane ends TRAIL columns from the edge (the spacer takes the slack);
+# right lane ends TRAIL columns from the edge (the spacer takes the slack,
+# or FILL does: a function of the spacer's width giving segments exactly
+# that wide, say a gauge between the lanes);
 # otherwise it follows the left lane MIN-GAP columns on.  Without a right
 # lane, :align :center or :end places the left lane in the room (as though
 # SPAN columns wide when given), the spaces before it a spacer segment.
 # Spacers are segments, painted by the pen; LEAD is the pen's :blank, the
 # room the lanes leave at the end its :pad.
 #
-#   (fit left right width &named lead trail min-gap flush align span)
+#   (fit left right width &named lead trail min-gap flush align span fill)
 #                                     the laid bar: :segs :used :right :lead
 #   (render bar width pen)            its row string under a ui/layout pen
 #   (spans bar key)                   [from to value] of the segments
@@ -41,7 +43,7 @@
   columns: a table of :segs (the segments in order, spacers included),
   :used (the columns LEAD and they take), :right (the alternative that
   stood, or nil) and :lead."
-  [left right width &named lead trail min-gap flush align span]
+  [left right width &named lead trail min-gap flush align span fill]
   (default lead 0) (default trail 0) (default min-gap 0) (default flush true)
   (def left (text/clip-segs left (max 1 (- width lead)) :mark "…"))
   (def lw (text/segs-width left))
@@ -53,7 +55,9 @@
     chosen
     (let [gap (if flush (- width lead lw rw trail) min-gap)]
       (array/concat segs left)
-      (when (pos? gap) (array/push segs (spacer gap)) (+= used gap))
+      (when (pos? gap)
+        (if fill (array/concat segs (fill gap)) (array/push segs (spacer gap)))
+        (+= used gap))
       (array/concat segs chosen)
       (+= used rw))
     (and align (not= align :start))
@@ -104,7 +108,8 @@
   [props]
   (def opts (fn [w] (fit (or (props :left) []) (props :right) w
                          :lead (props :lead) :trail (props :trail) :min-gap (props :min-gap)
-                         :flush (get props :flush true) :align (props :align) :span (props :span))))
+                         :flush (get props :flush true) :align (props :align) :span (props :span)
+                         :fill (props :fill))))
   (layout/leaf
     @{:id (props :id) :width (or (props :width) :grow) :height 1 :priority (props :priority)
       :min-width (props :min-width) :max-width (props :max-width) :pen (props :pen) :ground (props :ground)

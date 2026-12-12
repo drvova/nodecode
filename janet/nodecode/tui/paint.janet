@@ -21,6 +21,7 @@
 (import ../ui/text)
 (import ../ui/layout)
 (import ../ui/bar)
+(import ../ui/progress)
 (import ./format)
 (import ./model :as m)
 (import ./keys)
@@ -68,8 +69,8 @@
   "A chrome row for a WIDTH-column frame (ui/bar): LEFT segs from the gutter
   rail, the first of RIGHTS (alternative seg lists) that fits ending where
   the message boxes end, none when none fits."
-  [left rights width &named id]
-  (bar/node {:id id :left left :right rights :lead 3 :min-gap 2
+  [left rights width &named id fill]
+  (bar/node {:id id :left left :right rights :lead 3 :min-gap 2 :fill fill
              :trail (- width 2 (m/transcript-text-width width))}))
 
 (defn format-occupancy-percent "Occupancy as a tenth-precision percent, half-up." [used window]
@@ -166,9 +167,33 @@
     (string (string/ascii-lower (keys/key-chord-label chord)) " sessions")
     "/sessions"))
 
+(def context-warn-ratio "The share of the window the occupancy warms at." 0.75)
+
+(defn context-gauge-segs
+  "The footer's context gauge for the N columns between its lanes: the
+  window's occupancy as a ━/─ meter, a ┃ at the eviction line, warm from
+  75% and in danger past the line, a blank column each side; a click
+  opens /context.  nil before a round or without a known window, or in
+  under 12 columns."
+  [model n]
+  (def state (model :state))
+  (when (and (>= n 12) (state :session-usage))
+    (def used (ig/context-occupancy-tokens (state :context-usage)))
+    (def window (context-window (state :context-usage)))
+    (when (and window (pos? window) (pos? used))
+      (def share (/ used window))
+      (def tone (cond (>= share context-eviction-trigger-ratio) :danger
+                      (>= share context-warn-ratio) :warn
+                      :context-prompt))
+      [(seg :text " ")
+       ;(seq [[t part] :in (progress/gauge share (- n 2) :tick context-eviction-trigger-ratio)]
+          (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest) :link [:command "context"]))
+       (seg :text " ")])))
+
 (defn footer-bar
   "The footer: model, effort and the sessions action left; profile, cwd
-  and the gateway right, shed in that order as the row narrows.  The
+  and the gateway right, shed in that order as the row narrows; between
+  them the context gauge once a round has measured the window.  The
   linked runs are its bar's :link spans (tui/mouse)."
   [model width &named connection-tone]
   (def [provider model-id effort state] (footer-identity model))
@@ -196,7 +221,8 @@
   (chrome-bar left (if meter
                      [;(map |[;meter (seg :text " · " :tone :muted) ;$] places) (last places)]
                      places)
-              width :id :footer))
+              width :id :footer
+              :fill (fn [n] (or (context-gauge-segs model n) [@{:text (text/spaces n)}]))))
 
 # ------------------------------------------------------------- the live bar
 

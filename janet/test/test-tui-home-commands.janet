@@ -113,7 +113,8 @@
   (run-line model "/context")
   (def d (dialog/current model))
   (check (= "Context" (d :title)))
-  (check (= " 50k of 200k · 25.0%" (d :context)) (d :context))
+  (check (= "50k / 200k tokens · 25.0% used" (string/join (map |($ :text) (first (d :summary-rows)))))
+         "the occupancy leads the header, the gauge under it")
   (check (deep= @["standing prompt" "tools · 1" "history · 2 turns" "free" "over time"] (labels model)) (labels model))
   (check (= ["POST" "/api/gateway/slash" {"line" "/context" "session_id" "s-home"}] (first calls)) "the organism answers it")
   (press model :down) (press model :down) (press model :enter)
@@ -476,6 +477,27 @@ print(json.dumps(res))
       ((mk :close)))))
 
 # ------------------------------------------------------------ /export
+
+(deftest "/context's header: the occupancy, the gauge with the eviction tick, the room, the cache"
+  (def model (frame-model 80 24))
+  (put (model :state) :session-usage @{:input 4000 :cached 36000 :cost-known true :cost 0.4213})
+  (def data @{"total" 40000 "window" 100000 "estimated" false "trigger_ratio" 0.85
+              "summary" "mock m1 · listed window · evicts at 85% (85k), down to 50%" "summary_tone" "muted"})
+  (def rows (map |(string/join (map (fn [s] (s :text)) $)) (home/context-summary-rows model data)))
+  (check (= "40k / 100k tokens · 40.0% used" (rows 0)) (rows 0))
+  (check (string/has-prefix? (string (string/repeat "━" 22) "─") (rows 1)) (rows 1))
+  (check (= 1 (length (string/find-all "┃" (rows 1)))) "one tick, at the eviction line")
+  (check (= 56 (theme/text-display-width (rows 1))) "56 columns at most")
+  (check (string/has-suffix? " · 45k to go" (rows 2)) (rows 2))
+  (check (= "cache hit 90.0% · read 36k · fresh 4k · $0.42 this session" (rows 3)) (rows 3))
+  (put data "total" 90000)
+  (def past (home/context-summary-rows model data))
+  (check (not (string/find "to go" (string/join (map |($ :text) (past 2))))) "past the line: no room to go")
+  (check (= :danger ((first (past 1)) :tone)) "and the gauge in danger")
+  (put data "window" nil)
+  (def unknown (map |(string/join (map (fn [s] (s :text)) $)) (home/context-summary-rows model data)))
+  (check (= "90k tokens · window unknown" (unknown 0)) "no window: no gauge")
+  (check (= 3 (length unknown)) "the count, the summary, the bill"))
 
 (deftest "/export: the session as Markdown, in a file where this shell runs"
   (check (slash/find-builtin "export") "offered")

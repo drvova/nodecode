@@ -30,10 +30,13 @@
 (import ./dialog)
 (import ./composer)
 (import ./transcript/layout :as lay)
+(import ./format)
+(import ../ui/progress)
 (import ./execs :as tui-execs)
 (import ./gc-report)
 
 (def row dialog/picker-row)
+(def- seg lay/seg)
 
 (var api-call "(fn [model method path body then]): the control surface, set by commands.janet." nil)
 (var admin-call "(fn [model op args then]): an admin op, set by commands.janet." nil)
@@ -77,10 +80,6 @@
 (defn context-amount "A row's detail: TOKENS and their share, aligned." [tokens data]
   (string/format "%6s  %6s" (tokens-text tokens) (share tokens data)))
 
-(defn context-title-context "The muted words beside /context's title." [data]
-  (string (if (data "estimated") "~" "") (tokens-text (data "total"))
-          (if (data "window") (string " of " (tokens-text (data "window")) " · " (share (data "total") data)) "")))
-
 (defn- part-label [part data]
   (case (part "key")
     "tools" (string (part "label") " · " (length (part "items")))
@@ -103,6 +102,40 @@
             :detail (string (data "rounds") " round" (if (= 1 (data "rounds")) "" "s") " · "
                             (data "evictions") " eviction" (if (= 1 (data "evictions")) "" "s")))]
       [])])
+
+(defn context-summary-rows
+  "The lines over /context's parts: the occupancy against the window, the
+  window as a gauge with the eviction line's tick, the summary and the room
+  left before the line; then the session's prompt cache and cost when a
+  round has billed them (MODEL's usage)."
+  [model data]
+  (def total (data "total"))
+  (def window (data "window"))
+  (def ratio (or (data "trigger_ratio") 0.8))
+  (def share-of (and window (pos? window) (/ total window)))
+  (def tone (cond (nil? share-of) :muted (>= share-of ratio) :danger (>= share-of 0.75) :warn :context-prompt))
+  (def session (get-in model [:state :session-usage]))
+  (def cached (and session (session :cached)))
+  (def input (and session (session :input)))
+  (def bill (filter identity
+                    [(when (and cached (pos? cached))
+                       (string "cache hit " (format/format-cache-hit-percent input cached)
+                               " · read " (tokens-text cached) " · fresh " (tokens-text input)))
+                     (when (and session (session :cost-known))
+                       (string/format "$%.2f this session" (or (session :cost) 0)))]))
+  (def gauge-width (min 56 (max 16 (- (or (model :term-width) 80) 16))))
+  @[[(seg :text (string (if (data "estimated") "~" "") (tokens-text total)
+                        (if window (string " / " (tokens-text window)) "") " tokens") :bold true)
+     (seg :text (if window (string " · " (share total data) " used") " · window unknown") :tone :muted)]
+    ;(if window
+       [(seq [[t part] :in (progress/gauge share-of gauge-width :tick ratio)]
+          (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest)))]
+       [])
+    [(seg :text (data "summary") :tone (keyword (data "summary_tone")))
+     ;(if (and window (< total (* window ratio)))
+        [(seg :text (string " · " (tokens-text (math/floor (- (* window ratio) total))) " to go") :tone :muted)]
+        [])]
+    ;(if (empty? bill) [] [[(seg :text (string/join bill " · ") :tone :muted)]])])
 
 (var open-context nil)
 
@@ -176,8 +209,9 @@
                        (= key :free) nil
                        (open-context-part model data key))
                  nil)
-               :kind :context :context (string " " (context-title-context data))
+               :kind :context
                :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
+               :summary-rows (context-summary-rows model data)
                :hint "enter open  esc close  ↑↓ navigate")
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
 

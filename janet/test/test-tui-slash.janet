@@ -379,6 +379,28 @@
   (check (= " 41.2k " ((segs 1) :text)) "the value chip")
   (check (dictionary? ((segs 1) :tone)) "on the meter's colour"))
 
+(deftest "the footer's context gauge: the window between its lanes, a click opens /context"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
+  (def model (frame-model 120 24))
+  (def state (model :state))
+  (check (not (string/find "━" (footer-text model))) "no round yet, no gauge")
+  (put state :session-usage @{:input 1 :output 1})
+  (put state :context-usage @{:input 50000 :cached 0 :cache-write 0 :provider "mock" :model "m-gauge"})
+  (def row (lay/plain-frame-row (footer-text model)))
+  (check (string/find "━━━" row) row)
+  (check (string/find "┃" row) "the eviction line's tick")
+  (def spans (filter |(deep= [:command "context"] ($ 2)) (model :footer-links)))
+  (check (pos? (length spans)) "the gauge links to /context")
+  (def gauge-at (theme/text-display-width (string/slice row 0 (string/find "━" row))))
+  (check (some |(and (<= ($ 0) gauge-at) (< gauge-at ($ 1))) spans) "where it is drawn")
+  (check (deep= [:command "context"] (mouse/footer-link-at model (+ 2 gauge-at) (+ 1 (model :footer-y))))
+         "a click on it is /context")
+  (def narrow (frame-model 40 24))
+  (put (narrow :state) :session-usage (state :session-usage))
+  (put (narrow :state) :context-usage (state :context-usage))
+  (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (deftest "account: a click on the badge opens /account, its slabs read again"
   (def asked (stub-account))
   (def model (frame-model 220 40))

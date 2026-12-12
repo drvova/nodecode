@@ -18,7 +18,7 @@ module is small and stands alone; its header comment lists its API.
 | `ui/hints` | A key-hint bar: caps and words, shed whole when narrow, a flash flush right |
 | `ui/hit` | Hit regions: record what is clickable as you paint, look it up on a click or a hover |
 | `ui/toast` | Toasts: a queue that keeps a few, expiry, the stack in a corner, a card |
-| `ui/progress` | A bar that fills by eighths of a cell; spinner frames |
+| `ui/progress` | A bar that fills by eighths of a cell; a ━/─ gauge with a ┃ threshold tick; spinner frames |
 | `ui/table` | Columns sized fixed, to fit or to grow; header, rule, rows, selection |
 
 Text is UTF-8; offsets are byte offsets on codepoint boundaries. Columns
@@ -218,7 +218,15 @@ that fits with MIN-GAP before it and TRAIL after stands; a `:flush` right
 lane ends TRAIL from the edge, else it follows the left lane; without a
 right lane `:align :center` (with `:span`, as though that wide) centres
 the left.  Spacers are segments, so a row's bytes are what the pen makes
-of its segments.
+of its segments.  `:fill` (a function of the spacer's width) puts
+segments in the spacer instead -- the TUI's footer draws its context gauge
+there, `progress/gauge` runs carrying a `:link` to /context:
+
+```janet
+(bar/node {:left left :right places :min-gap 2
+           :fill (fn [n] (map (fn [[t part]] {:text t :link :context})
+                              (progress/gauge 0.42 n :tick 0.85)))})
+```
 
 ## The gallery
 
