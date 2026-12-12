@@ -186,6 +186,9 @@
         (program/send prog @{:type :off-loop :value nil :then (fn [model _] (setup/open-setup model))}))
       nil))
   (put prog :init (fn [_] boot))
+  # main.janet exits the process once this returns: the watchdog's quit
+  # deadline covers the lane's close and the rest of the way out.
+  (put prog :exits-after-run true)
   (defer (do (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
            (try ((get-in lane [:conn :close])) ([_] nil)))
     (program/run prog))

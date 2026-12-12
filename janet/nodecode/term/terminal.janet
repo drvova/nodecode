@@ -116,6 +116,12 @@
       (stty original-attributes))
     (set original-attributes nil)))
 
+(defn saved-attributes
+  "What `exit-raw-mode` would restore: stty's saved settings (on Windows the
+  console's modes), nil outside raw mode."
+  []
+  original-attributes)
+
 (defn set-echo
   "Turn the terminal's echo ON or off: stty on /dev/tty, the console's echo
   bit on Windows.  Answers whether the terminal took it."
@@ -392,6 +398,30 @@
   shown last."
   [out]
   (buffer/push out "\e[?1004l\e[?2031l\e[?2004l\e[0 q\e[?25h"))
+
+(defn undo-view-modes
+  "Append to OUT what undoes view-state VS's modes, as the exit path writes
+  them: the mouse, the kitty keyboard, the kitty images when KITTY-IMAGES,
+  the window title, the alternate screen.  VS nil assumes every mode on
+  (the force-quit watchdog, which cannot know the last frame)."
+  [out vs &opt kitty-images]
+  (def vs (or vs {:mouse-mode true :keyboard-enhancements true :title true :alt-screen true}))
+  (when (vs :mouse-mode) (disable-mouse out))
+  (when (vs :keyboard-enhancements) (pop-kitty-keyboard out))
+  (when kitty-images (buffer/push out "\e_Ga=d\e\\"))
+  (when (vs :title) (restore-window-title out))
+  (when (vs :alt-screen) (exit-alt-screen out))
+  out)
+
+(defn exit-sequence
+  "The bytes the exit path writes to hand the terminal back: VS's modes
+  undone (`undo-view-modes`, every mode when VS is nil), then the session's
+  (`exit-modes`).  Pure: the watchdog writes them from its own thread."
+  [&opt vs kitty-images]
+  (def out @"")
+  (undo-view-modes out vs kitty-images)
+  (exit-modes out)
+  (string out))
 
 (defn apply-terminal-transitions
   "Append to OUT the mode changes between view-states PREVIOUS (nil for the

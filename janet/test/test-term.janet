@@ -1,6 +1,7 @@
 # test-term.janet -- the terminal core: the key decoder, display widths,
-# the styled-row parser, the painter's diff, the program's wheel coalescing
-# and its hand-over of the terminal.
+# the styled-row parser, the painter's diff, the program's wheel coalescing,
+# its hand-over of the terminal, and the force-quit watchdog (its pure
+# parts, its thread, and a process wedged under it).
 # Cases ported from upstream test/term/input-test.lisp and screen-test.lisp.
 #
 # SPDX-License-Identifier: MIT
@@ -12,6 +13,8 @@
 (import /nodecode/term/width)
 (import /nodecode/term/program)
 (import /nodecode/term/terminal)
+(import /nodecode/term/watchdog)
+(import /nodecode/util)
 
 (defn key-from [& bytes] (input/read-key (input/string-source (string/from-bytes ;bytes)) true))
 (defn key-from-string [s] (input/read-key (input/string-source s) true))
@@ -239,5 +242,146 @@
   (check (empty? errors) "nothing was reported")
   (put p :running false)
   (:close far) (:close tty) (:close server))
+
+(deftest "the exit path's bytes are one pure sequence"
+  (def all (string "\e[?1002l\e[?1003l\e[?1006l" (if util/windows? "\e[<u\e[?9001l" "\e[<u")
+                   "\e]2;\e\\\e[23;0t\e[?1049l\e[?7h"
+                   "\e[?1004l\e[?2031l\e[?2004l\e[0 q\e[?25h"))
+  (check (= all (terminal/exit-sequence)) "no frame known: every mode undone, then the session's")
+  (check (= "\e[?1049l\e[?7h\e[?1004l\e[?2031l\e[?2004l\e[0 q\e[?25h" (terminal/exit-sequence {:alt-screen true}))
+         "a frame's modes only, then the session's")
+  (check (string/find "\e_Ga=d\e\\" (terminal/exit-sequence {} true)) "kitty images are deleted when there were some")
+  (def out @"")
+  (terminal/exit-modes out)
+  (check (string/has-suffix? (string out) (terminal/exit-sequence)) "the session's modes are exit-modes' own bytes"))
+
+(deftest "watchdog counts Ctrl+C as the tty sends it"
+  (check (= [2 ""] (watchdog/scan-ctrl-c "" "\x03ab\x03")) "the C0 byte, twice")
+  (check (= [2 "\e[99;5"] (watchdog/scan-ctrl-c "" "\e[99;5u\e[99;5:3u\e[99;69u\e[99u\e[99;7u\e[99;5"))
+         "kitty's press and ctrl+caps lock count; a release, a plain c and ctrl+alt do not; a cut escape is carried")
+  (check (= [1 ""] (watchdog/scan-ctrl-c "\e[99;5" "u\e[A")) "the carried escape completes in the next chunk")
+  (check (= [0 ""] (watchdog/scan-ctrl-c "" "c\e[A\e[<0;1;2M")) "other keys and mouse reports are none"))
+
+(deftest "watchdog pairs presses and fires only on a stale heartbeat"
+  (check (not (watchdog/pair? nil 1)) "a first press is no pair")
+  (check (watchdog/pair? 1 2.5 1.5) "a second within the window is")
+  (check (not (watchdog/pair? 1 2.6 1.5)) "one after the window is not")
+  (def g @{:acked 0 :force-after 1.5 :pair-window 1.5})
+  (watchdog/observe g "\x03" 1 10)
+  (check (nil? (g :pair-deadline)) "one press arms nothing")
+  (watchdog/observe g "\x03" 2 11)
+  (check (= 12.5 (g :pair-deadline)) "the second arms the deadline from its own time")
+  (check (not (watchdog/force-due? g 12.4)) "not before the deadline")
+  (check (watchdog/force-due? g 12.5) "at the deadline, unacknowledged: due")
+  (watchdog/acknowledge g 1)
+  (check (watchdog/force-due? g 13) "an acknowledgement short of the press's chunk leaves it due")
+  (watchdog/acknowledge g 2)
+  (check (and (nil? (g :pair-deadline)) (not (watchdog/force-due? g 13))) "the loop folded it: disarmed")
+  (check (watchdog/force-due? @{:quit-deadline 5} 5) "a quit deadline is due regardless of the heartbeat")
+  (check (not (watchdog/force-due? @{:quit-deadline 5} 4.9)) "and not before"))
+
+(defn- guard-on-pipe
+  "A watchdog reading a pipe, its exit a channel, its restore bytes in a file."
+  [device &named force-after]
+  (def [r w] (os/pipe))
+  (def exited (ev/thread-chan 4))
+  (def g (watchdog/start :input r :device device :stty false :restore "RESTORE"
+                         :force-after (or force-after 0.3) :window 1
+                         :exit (fn [code] (ev/give exited code))))
+  [g w exited])
+
+(defn- taken-within [ch seconds]
+  (try (ev/with-deadline seconds (ev/take ch)) ([_] nil)))
+
+(deftest "watchdog thread forwards keys and forces a wedged exit"
+  (unless (not-on-windows "the watchdog" "the console is read by the input fiber; nothing force-quits")
+    (def home (scratch-home "watchdog"))
+    (def device (util/path-join home "tty"))
+    (let [[g w exited] (guard-on-pipe device)]
+      (check g "the guard starts")
+      (ev/write w "hello")
+      (check (= [1 "hello"] (watchdog/take-chunk g)) "a chunk is forwarded whole, numbered")
+      (ev/write w "\x03") (watchdog/take-chunk g)
+      (ev/write w "\x03") (def [serial] (watchdog/take-chunk g))
+      (watchdog/ack g serial)
+      (check (nil? (taken-within exited 0.6)) "a loop that acknowledges the pair is left to its ladder")
+      (ev/write w "\x03\x03")
+      (def t0 (os/clock :monotonic))
+      (watchdog/take-chunk g)
+      (check (= watchdog/forced-exit-code (taken-within exited 2)) "an unacknowledged pair forces the exit")
+      (check (< (- (os/clock :monotonic) t0) 0.6) "within the window")
+      (check (= "RESTORE" (string (slurp device))) "the terminal is handed back first")
+      (check (= :ended (watchdog/take-chunk g)) "the input ends with it"))
+    (os/rm device)
+    (let [[g w exited] (guard-on-pipe device)]
+      (watchdog/arm-quit g "BYTES")
+      (check (= watchdog/forced-exit-code (taken-within exited 2)) "a quit that never finishes is forced")
+      (check (= "BYTES" (string (slurp device))) "with the exit bytes the program gave"))
+    (os/rm device)
+    (let [[g w exited] (guard-on-pipe device)]
+      (watchdog/arm-quit g)
+      (watchdog/restored g)
+      (watchdog/stop g)
+      (check (= watchdog/forced-exit-code (taken-within exited 2)) "a stopped reader keeps the quit deadline")
+      (check (not (os/stat device)) "the restored terminal is not written again"))
+    (let [[g w exited] (guard-on-pipe device)]
+      (watchdog/stop g)
+      (ev/write w "\x03\x03")
+      (check (nil? (taken-within exited 0.6)) "stopped with no quit armed, the thread ends quietly"))
+    (let [[g w exited] (guard-on-pipe device)]
+      (watchdog/arm-quit g)
+      (watchdog/settle g)
+      (check (nil? (taken-within exited 0.6)) "a settled guard never fires"))
+    (let [[g w exited] (guard-on-pipe device)]
+      (ev/write w "ab")
+      (watchdog/take-chunk g)
+      (watchdog/pause g)
+      (ev/write w "cd")
+      (ev/sleep 0.1)
+      (check (zero? (ev/count (g :data))) "paused, it reads nothing")
+      (watchdog/resume g)
+      (check (= [2 "cd"] (watchdog/take-chunk g)) "resumed, the keys come")
+      (watchdog/settle g))))
+
+(deftest "watchdog program: keys reach the model, a live loop keeps the pair"
+  (unless (not-on-windows "the watchdog" "POSIX only")
+    (def home (scratch-home "watchdog"))
+    (def device (util/path-join home "tty-2"))
+    (def [g w exited] (guard-on-pipe device :force-after 0.3))
+    (def seen @[])
+    (def p (program/make-program @{} :update (fn [model m] (array/push seen m) [model nil true]) :view (fn [_] nil)))
+    (put p :running true)
+    (put p :guard g)
+    (put p :input-chan (ev/chan 16))
+    # The relay is left waiting on the thread: cancelled, it would say so.
+    (ev/go (fn [] (program/relay p)))
+    (def fibers @[(ev/go (fn [] (program/input-loop p)))
+                  (ev/go (fn [] (program/event-loop p)))])
+    (ev/write w "a\x03")
+    (ev/sleep 0.05)
+    (ev/write w "\x03")
+    (check (wait-until (fn [] (= 3 (length (filter |(msg/is? $ :key) seen)))) 2) "the keys are folded")
+    (check (nil? (taken-within exited 0.7)) "the loop acknowledged the pair: no forced exit")
+    (check (= 2 (p :acked-serial)) "the heartbeat carries the last chunk")
+    (program/send p (msg/quit))
+    (check (= watchdog/forced-exit-code (taken-within exited 2)) "the quit arms the deadline")
+    (each f fibers (try (ev/cancel f "done") ([_] nil)))))
+
+(deftest "watchdog ends a process wedged after its quit"
+  (unless (not-on-windows "the watchdog" "POSIX only")
+    (def home (scratch-home "watchdog"))
+    (each mode ["quit" "pair"]
+      (def device (util/path-join home (string "wedge-" mode)))
+      (def proc (os/spawn ["janet" "test/watchdog-wedge.janet" mode device] :p {:in :pipe :out :pipe}))
+      (def ready (ev/read (proc :out) 64))
+      (check (and ready (string/has-prefix? "ready" ready)) (string mode ": the wedge starts"))
+      (def t0 (os/clock :monotonic))
+      (when (= mode "pair") (ev/write (proc :in) "\x03\x03"))
+      (def code (try (ev/with-deadline 5 (os/proc-wait proc)) ([_] (os/proc-kill proc true) :hung)))
+      (def took (- (os/clock :monotonic) t0))
+      (check (= watchdog/forced-exit-code code) (string mode ": the watchdog exits it, status 1"))
+      (check (< took 1.5) (string mode ": within the window (0.4s here), took " took))
+      (check (= "restored" (string (slurp device))) (string mode ": the terminal bytes are written"))
+      (os/proc-close proc))))
 
 (finish)
