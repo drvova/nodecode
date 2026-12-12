@@ -109,6 +109,10 @@
   (def path (or path (paths/auth-path)))
   (when (util/exists? path)
     (def [ok text] (try [true (string (slurp path))] ([e] [false e])))
+    # A jailed organism (`nodecode --sandbox`, NODECODE_SANDBOXED set) has
+    # auth.json denied: its keys sit in secrets/, masked, and the store it
+    # cannot read is no store there.
+    (when (and (not ok) (not (util/blank? (os/getenv "NODECODE_SANDBOXED")))) (break nil))
     (unless ok (credential-fail "auth file unreadable: " text))
     (when (> (length text) (* 1024 1024)) (credential-fail "auth file exceeds the 1MiB bound"))
     (def [parsed v] (try [true (json/decode text)] ([_] [false nil])))

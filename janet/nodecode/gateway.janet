@@ -50,9 +50,16 @@
              :standby @{}})    # session id -> what a minted, not yet spoken-in session names
 
 (defn operator-token
-  "This home's operator token, made on first use (mode 0600)."
+  "The operator token: the environment's (NODECODE_GATEWAY_OPERATOR_TOKEN,
+  NODECODE_OPERATOR_TOKEN -- what a sandboxed shell mints for the jail it
+  starts, whose gateway.token is read-denied), else this home's, made on
+  first use (mode 0600)."
   []
   (or (state :token)
+      (when-let [t (some |(let [v (os/getenv $)] (unless (util/blank? v) (util/trim v)))
+                         ["NODECODE_GATEWAY_OPERATOR_TOKEN" "NODECODE_OPERATOR_TOKEN"])]
+        (put state :token t)
+        t)
       (let [p (paths/token-path)
             t (or (let [x (util/slurp-or p)] (unless (util/blank? x) (util/trim x)))
                   (let [t (util/token 32)]
@@ -851,13 +858,22 @@
         (try (net/listen host port) ([_] nil)))
       (net/listen host 0)))
 
+(defn port-from-environment
+  "The port NODECODE_GATEWAY_PORT names, 1 to 65535, or nil: how a sandboxed
+  shell tells the jailed gateway which loopback port its bridge serves."
+  []
+  (def p (scan-number (or (os/getenv "NODECODE_GATEWAY_PORT") "")))
+  (when (and (int? p) (< 0 p 65536)) p))
+
 (defn start
-  "Listen on 127.0.0.1 and serve clients: on PORT when it is free (the port
-  this store's gateway had last, so a client finds a restarted organism
-  where it was), else on one the kernel picks. Returns the port."
+  "Listen on 127.0.0.1 and serve clients: on the port NODECODE_GATEWAY_PORT
+  names, else on PORT when it is free (the port this store's gateway had
+  last, so a client finds a restarted organism where it was), else on one
+  the kernel picks. Returns the port."
   [&named port on-stop]
   (operator-token)
-  (def server (listen (or (config/get-in ["gateway" "host"]) "127.0.0.1") port))
+  (def host (or (config/get-in ["gateway" "host"]) "127.0.0.1"))
+  (def server (if-let [p (port-from-environment)] (net/listen host p) (listen host port)))
   (def [_ p] (net/localname server))
   (put state :server server)
   (put state :port p)

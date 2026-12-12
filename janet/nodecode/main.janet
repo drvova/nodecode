@@ -62,6 +62,7 @@
 # The modules eager ones reach through a slot (slot.janet) -- the import
 # walk, the image codecs, the ACP agent -- packed into the image now.
 (def- acp (slot/declare "./acp" ['main]))
+(def- jail (slot/declare "./jail" ['preflight]))
 (lazy/pack-slots!)
 
 # The full-screen TUI is a client's alone: the built image carries it packed
@@ -74,6 +75,16 @@
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
   (string "HTTP " (r :status)))
+
+(var offer-sandbox
+  "Whether the launch offers `--sandbox` and the two commands that serve
+  it, `sandbox` and `secrets` (upstream's *OFFER-SANDBOX*, a build-time
+  switch). Off until the jail ships: help names none of the three, and the
+  parser refuses `--sandbox` and `secrets` as it does any word it does not
+  hold. `sandbox` is still taken, so a home a jailed run marked on an
+  earlier build can be reviewed and released. The code behind the three
+  stays (jail.janet, secrets.janet, home-sandbox.janet), run by its tests."
+  false)
 
 
 (defn full-screen?
@@ -114,10 +125,10 @@
    (verb "profile" "list, create, use, delete, export and import profiles"
          :aliases ["profiles"] :label "profile [VERB]" :arguments "[VERB] [ARGUMENTS]")
    (verb "secrets" "keep each API key in a file of its own, out of auth.json"
-         :label "secrets [split | list]" :arguments "split [--dry-run] | list" :internal true
+         :label "secrets [split | list]" :arguments "split [--dry-run] | list"
          :detail "split moves every api_keys entry of auth.json into secrets/providers.<id>.api_key, one 0600 file per key, and leaves the rest of auth.json (sign-in tokens) where it is; --dry-run says what would move. list names the files, never a value. --sandbox needs it: a key in a file of its own is a stand-in inside the jail, and the real one is put back only on its way to that provider.")
    (verb "sandbox" "review what a sandboxed organism wrote, or release the home"
-         :label "sandbox [review | release]" :arguments "review | release [--yes]" :internal true
+         :label "sandbox [review | release]" :arguments "review | release [--yes]"
          :detail "A home that has run under --sandbox is marked: a launch that would load its folder outside the jail refuses, since the jail could have written code into the layer or cells. review lists what cells/ gained since the mark -- new folders, new commits and the files they touch; release --yes lifts the mark after you have read it.")
    (verb "gateway" "keep this home's organism running in the background, and at login"
          :label "gateway [VERB]" :arguments "[VERB]")
@@ -179,7 +190,8 @@
          :detail "The store only: config, the layer and the knowledge cells are still this profile's. HOME=$(mktemp -d) nodecode is a throwaway organism.")
    (verb "--pristine" "run generation 0: the binary alone, no folder loaded"
          :detail "Nothing of the cell folder loads, and keeps are refused while it runs: the floor to stand on when the folder itself is the problem. (generations) lists what was sealed and (rollback N) restores one, the next launch running it.")
-   (verb "--sandbox" "run the organism in an OS jail; the shell stays outside" :internal true)
+   (verb "--sandbox" "run the organism in an OS jail; the shell stays outside"
+         :detail "Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime), bubblewrap and socat. The organism's eval, sh and file verbs can write only this folder, the home and the caches, read nothing of ~/.ssh, cloud credentials or other agents' homes, and reach only the providers configured, nodecode.ai and GitHub; a key kept in secrets/ is a stand-in inside and the real one is put back only on its way to that provider. <home>/sandbox.jsonc adds allowed_domains, deny_read, allow_read and allow_write. The shell runs the binary alone, outside, and loads nothing the organism writes; it refuses a home an unsandboxed organism or the background gateway already runs.")
    (verb "--provider" "open the shell's fresh session on provider P"
          :arguments "P" :label "--provider P"
          :detail "--model PROVIDER/MODEL says the same; this says it outright, for a model id whose own prefix names a provider. Alone it runs the default model only when that is P's own; another provider's default is refused, naming P's models, so name one with --model.")
@@ -201,17 +213,36 @@
    (verb "--help" "this text" :aliases ["-h"] :label "-h, --help")
    (verb "--version" "the version")])
 
+(defn withheld?
+  "Whether NAME, a launch command or option, is held back from help and its
+  suggestions: `--sandbox', `sandbox' or `secrets' while offer-sandbox is
+  off (upstream's withheld-launch-verb-p)."
+  [name]
+  (and (not offer-sandbox) (truthy? (index-of name ["--sandbox" "sandbox" "secrets"]))))
+
+(defn offered
+  "TABLE, a launch table, without the verbs held back (withheld?): what help
+  lists and a refusal suggests from."
+  [table]
+  (filter |(not (withheld? ($ :name))) table))
+
 (defn launch-name
   "The name of the launch command or option WORD spells in TABLES, its
-  aliases resolved, or nil."
+  aliases resolved, or nil -- nil too for a verb held back that the parser
+  refuses (offer-sandbox): every one but `sandbox', which a marked home
+  needs to lift its mark."
   [word & tables]
-  (when-let [v (some |(verbs/find-verb word $) tables)] (v :name)))
+  (when-let [v (some |(verbs/find-verb word $) tables)]
+    (unless (and (withheld? (v :name)) (not= "sandbox" (v :name)))
+      (v :name))))
 
-(def usage
+(defn usage
+  "`nodecode --help': the commands and options offered."
+  []
   (string "usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [@FILE...] [-- PROMPT]\n\n"
           "With no command, nodecode opens the shell on this home's organism, and starts the organism first when none is running. --model M -- PROMPT opens it on a fresh session running on M, its first prompt sent; @FILE adds a file to that prompt, and text piped in leads it. On a terminal the shell is full-screen; NODECODE_LINE_SHELL=1, or no terminal, gives the line-mode shell."
-          "\n\ncommands\n" (verbs/verbs-text launch-verbs)
-          "\noptions\n" (verbs/verbs-text launch-options)
+          "\n\ncommands\n" (verbs/verbs-text (offered launch-verbs))
+          "\noptions\n" (verbs/verbs-text (offered launch-options))
           "\nRun \"nodecode help COMMAND\" to read one command.\n"))
 
 (defn launch-help-text
@@ -220,7 +251,7 @@
   `profile' or `gateway' topic, theirs to read."
   [&opt topic more]
   (cond
-    (nil? topic) usage
+    (nil? topic) (usage)
     (= topic "profile") (try (profiles/profile-command ["help" ;(or more [])] :command "nodecode profile")
                           ([e] (error (or (profiles/usage-refusal e) e))))
     (= topic "gateway") (background/gateway-help ["help" ;(or more [])] :command "nodecode gateway")
@@ -319,6 +350,7 @@
       (= a "--policy") (put o :policy (value-for "--policy needs a policy"))
       (= a "--ephemeral") (put o :ephemeral true)
       (= a "--pristine") (put o :pristine true)
+      (= name "--sandbox") (put o :sandbox true)
       (= a "--yes") (put o :yes true)
       (= a "--source") (put o :source (value-for "--source needs a PATH"))
       (= a "--only") (put o :only (value-for "--only needs KINDS, comma-separated"))
@@ -339,9 +371,9 @@
       (do (when prompt-file (refuse 2 "--prompt-file names a second FILE; a launch sends one first prompt"))
         (set prompt-file (value-for "--prompt-file needs a FILE")))
       (string/has-prefix? "-" a)
-      (refuse 2 (verbs/unknown-word-text "option" a launch-options))
+      (refuse 2 (verbs/unknown-word-text "option" a (offered launch-options)))
       (empty? (o :positional))
-      (let [verb (or name (refuse 2 (verbs/unknown-word-text "command" a launch-verbs)))]
+      (let [verb (or name (refuse 2 (verbs/unknown-word-text "command" a (offered launch-verbs))))]
         (when (and (= verb "resume") (o :continue))
           (refuse 2 "a launch opens one session: nodecode resume [SESSION-ID], or nodecode -c"))
         (array/push (o :positional) verb)
@@ -351,7 +383,7 @@
           (put o :help [(when word (or (launch-name word launch-verbs launch-options)
                                        (refuse 2 (verbs/unknown-word-text
                                                    (if (string/has-prefix? "-" word) "option" "command")
-                                                   word (if (string/has-prefix? "-" word) launch-options launch-verbs)))))
+                                                   word (offered (if (string/has-prefix? "-" word) launch-options launch-verbs))))))
                         (slice args (min n (+ i 2)))])
           (break))
         # The rest of the line is the verb's own: its flags are its to read.
@@ -747,7 +779,7 @@
   [words store-path]
   (def owner (when (store/owned-elsewhere? store-path) (store/read-owner store-path)))
   (def port (when owner (get owner "port")))
-  (def token (let [t (util/slurp-or (paths/token-path))] (unless (util/blank? t) (util/trim t))))
+  (def token (client/operator-token))
   (cond
     (index-of "--help" words) [(verb-help "web") 0 :output]
     (some |(not= "--print" $) words) [(string "web takes --print alone, not " (find |(not= "--print" $) words)) 2 :error]
@@ -942,10 +974,20 @@
   (def cmd (o :command))
   (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "snapshot" "snapshots" "trial" "warm" "warm-dump" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
+  # The jail fronts the organism a shell starts: a serve, rpc or one-shot
+  # command under --sandbox would run unjailed while the line said otherwise.
+  (when (and (o :sandbox) (not (index-of cmd [nil "resume" "setup"])))
+    (refuse 2 "--sandbox is a shell's flag: nodecode [-p NAME] --sandbox [resume SESSION-ID]"))
+  # A sandboxed shell: the jail's settings written and its port chosen
+  # before anything paints, or the reason it cannot run (jail.janet).
+  (when (o :sandbox)
+    (when-let [refusal ((slot/resolve jail 'preflight) (store-of o))]
+      (answer-and-quit [refusal 1 :error])))
   # A home that has run sandboxed loads its folder in the jail only: what the
   # jail wrote into its layer or cells would otherwise run here, outside it.
   (when-let [refusal (home-sandbox/jailed-refusal
                        (paths/home)
+                       :asked (o :sandbox)
                        :sandboxed (home-sandbox/sandboxed-process?)
                        :loads (or (index-of cmd [nil "resume" "setup" "serve" "rpc" "mcp"])
                                   (and (= cmd "gateway") (index-of (get (o :rest) 0) ["run" "setup"]))))]

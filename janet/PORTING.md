@@ -42,6 +42,7 @@ behaves differently or is not ported.
 | (none) | `lazy.janet`, `slot.janet` | Code the built image carries packed and unpacks on first use: the full-screen TUI, and the slots -- the modules eager ones reach only when called (the import walk behind `import/entry.janet`, the JPEG, GIF and WebP decoders, the ACP agent), deflated; see "Launch cost" under Benchmarks |
 | `session/snapshot.lisp` | `snapshot.janet` | Shadow-git workspace store: capture, anchor, hash-guarded restore, diff documents |
 | `store/` | `store.janet` | Append-only event log with an ownership lock |
+| `gateway/sandbox.lisp`, the `--sandbox` wiring of `cli/entry.lisp`, `client/client-boot.lisp` and `client/client-update.lisp` | `jail.janet` (a slot), `client.janet` | `nodecode --sandbox`: the organism in srt's jail, the shell outside it; behind `offer-sandbox`, off as upstream. See "The OS jail (`--sandbox`)" |
 | `gateway/sandbox.lisp` | `home-sandbox.janet` | The sandboxed home's mark (`<home>/sandbox/jailed.json`), the unjailed launches it refuses, `sandbox review` and `sandbox release` |
 | `gateway/secrets.lisp`, the secret-file tier of `engine/provider.lisp` | `secrets.janet` | One 0600 file per API key under `<home>/secrets/`; `secrets split`, `secrets list` |
 | (none) | `sandbox.janet` | Isolated eval: a separate worker process with capabilities dropped |
@@ -126,6 +127,9 @@ redefinition by the agent reaches shipped callers at once.
   `gateway.guest_policy` (default `pure`).
 - The sandbox does not drop OS privileges. With `offline`, a worker can
   still write anything the user can.
+- The OS jail is `--sandbox` (`jail.janet`): the whole organism, eval, `sh`
+  and file verbs included, under srt on Linux. See "The OS jail
+  (`--sandbox`)".
 
 **Concurrency.**
 - Every session, turn, provider stream, tool call and client connection is
@@ -1337,14 +1341,133 @@ Where the ports differ:
     hermetic;
   - keeps its scratch clone under `<home>/cache/prs/`.
 
+## The OS jail (`--sandbox`)
+
+Upstream `gateway/sandbox.lisp` and its wiring, ported in `jail.janet`
+(packed as a slot: only `--sandbox` loads it), `client.janet` and
+`main.janet`; the mark and `sandbox review | release` are
+`home-sandbox.janet`'s.
+
+**The gate.** `main.janet`'s `offer-sandbox` is upstream's
+`*offer-sandbox*`: a build-time switch, `false` in the source and so in
+the built executable, as in 0.1.23. Off:
+- `--sandbox` is refused as an unknown option (`no option "--sandbox".`,
+  exit 2), and `secrets` as an unknown command, as upstream's parser
+  refuses both;
+- help names none of `--sandbox`, `sandbox` and `secrets`, and a
+  did-you-mean never suggests them;
+- `sandbox review | release` is still taken, so a home a jailed run
+  marked can be reviewed and released.
+
+On (`(set main/offer-sandbox true)` before `main/main`, or `true` in the
+source and a rebuild), the three are offered and `--sandbox` runs end to
+end. `test/sandbox-offered-main.janet` is nodecode from source with it on:
+what test-jail and test-secrets run the gated verbs through.
+
+**A sandboxed launch.** `nodecode [-p NAME] --sandbox [resume SESSION-ID]`
+(the shell, line or full-screen, and `setup`); with `serve`, `rpc` or a
+one-shot command it is refused, `--sandbox is a shell's flag`. Before
+anything paints, `jail/preflight`:
+- refuses with upstream's sentence when it cannot run: not Linux (macOS
+  and Windows are refused, as upstream: srt's macOS backend is
+  `sandbox-exec`, but upstream wires no seatbelt profile and nor does the
+  port); no srt (`$NODECODE_SRT`, else `srt` on PATH); no `bwrap`; no
+  `socat`, or one without `ACCEPT-FD` (before 1.7.4); a home whose
+  `sandbox/srt/` path passes 72 bytes (srt's sockets live there); the
+  background gateway serving this home; an organism already holding the
+  store; auth.json still holding API keys (`secrets split` first);
+- makes `sandbox.jsonc` and `config.jsonc` (`{}`, 0600) when absent, so the
+  jail never creates what the launcher reads, then writes the mark;
+- writes `<home>/sandbox/srt-settings.json` (0600) and makes
+  `sandbox/run`, `sandbox/cache`, `sandbox/srt` and `sandbox/tmp` (0700);
+- picks a free loopback port and mints the launch's operator token into
+  `NODECODE_GATEWAY_OPERATOR_TOKEN`: the jailed gateway and the shell share
+  it, since gateway.token is read-denied in the jail;
+- hands `client.janet` the jail (`client/jail`): every organism the shell
+  starts, the first and a reconnect's resurrection alike, is spawned
+  wrapped.
+
+**The settings** (`jail/settings`), as upstream's:
+- `network.allowedDomains`: the configured providers' hosts (local
+  endpoints left out), then nodecode.ai, api.nodecode.ai, models.dev and
+  GitHub's five hosts, then `sandbox.jsonc`'s `allowed_domains`.
+  `tlsTerminate` is on when a key is masked.
+- `filesystem.denyRead`: `$HOME` whole and the account's passwd home,
+  `/tmp`, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud`,
+  `~/.kube`, `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.claude`,
+  `~/.codex`, `~/.cursor`, `~/.config/gh`, the docker sockets,
+  `/tmp/.X11-unix`, the runtime directory (`XDG_RUNTIME_DIR`, else
+  `/run/user/<uid>`), the home's `auth.json`, `gateway.token` (upstream's
+  `operator-token`), `backups/`, `link/state.json` and every unmasked
+  file under `secrets/`, then `deny_read` -- each only if it exists.
+- `filesystem.allowRead` (read back inside the denied home): the folder,
+  the home, the executable's directory, srt's package, `~/.gitconfig`,
+  `~/.config/git/config`, `~/.config/git/ignore`, `allow_read` and
+  `allow_write`.
+- `filesystem.allowWrite`: the folder, the home, `allow_write`.
+- `filesystem.denyWrite`: `sandbox.jsonc`, `config.jsonc`, the settings
+  file, the mark, `sandbox/srt/`, `secrets/`, the executable and srt's
+  package.
+- `credentials.files`: each `secrets/providers.<id>.api_key` whose
+  provider has a host, masked (`extract` `^\s*(\S+)`, deny on no match)
+  and injected only toward that host.
+- No `allowAllUnixSockets`: srt's seccomp filter stays on.
+
+The provider set is the port's: config providers carrying `base_url`,
+`api_key` or `api_key_env`, auth.json's `api_keys`, and the providers with
+a key under `secrets/`, each at its `base_url` or its dialect's default
+endpoint (the port has no models.dev address tier for an unconfigured
+provider).
+
+**The spawn** (`jail/wrap`): `env -u NODECODE_PRISTINE
+NODECODE_SANDBOXED=1 NODECODE_GATEWAY_PORT=<port>
+XDG_RUNTIME_DIR=<home>/sandbox/run XDG_CACHE_HOME=<home>/sandbox/cache
+TMPDIR=<home>/sandbox/srt CLAUDE_CODE_TMPDIR=<home>/sandbox/tmp srt
+--settings <settings> -- sh -c <script> <port> <serve argv>`. The shell
+listens on the loopback port and hands the listening socket to the jail
+as its stdout (its stderr is the log). The script, first inside the jail:
+moves the socket to descriptor 3 and stdout back to the log; exits 78
+unless `/proc/self/status` shows `Seccomp: 2`; runs `socat
+ACCEPT-FD:3,fork TCP4:127.0.0.1:<port>` in the background; and execs the
+serve with descriptor 3 closed. Inside, the gateway binds
+`NODECODE_GATEWAY_PORT` in the jail's own network namespace and takes its
+token from the environment, so the shell's ordinary attach -- by the port
+the store's .owner names, the lock vouching for a jailed owner whose pid
+is the jail's own -- reaches the jailed gateway through the bridge. The
+organism's network is srt's proxy alone (`HTTPS_PROXY`, its user and
+password percent-decoded into `Proxy-Authorization`, as `http.janet` now
+does for any proxy URL). The srt process is spawned detached from the
+shell: it outlives the shell until the organism auto-exits, then removes
+its proxy and the placeholders it bound over the folder's absent
+dotfiles. Inside the jail auth.json reads as no store
+(`NODECODE_SANDBOXED`), as upstream.
+
+Where the port differs:
+- The shell is not made pristine: the port's shell never evaluates what
+  the organism loads (no `organism.loaded` re-evaluation, so no
+  `[sandbox] the shell keeps its own code` toast), so it already stands on
+  the binary alone.
+- The health check's pristine-shell exemption has nothing to exempt.
+
+Tested (test-jail, Linux with srt 0.0.83, bubblewrap 0.9.0, socat
+1.8): a jailed process writes the folder and the home and reads
+config.jsonc and `~/.gitconfig`; it cannot write config.jsonc,
+sandbox.jsonc, the mark, `secrets/` or outside its roots, cannot read
+auth.json, gateway.token, an unmasked secret, `~/.ssh`, the rest of
+`$HOME` or the host's `/tmp`, and reads a masked key as srt's stand-in.
+Its `http.janet` CONNECT goes through srt's proxy to an allowed host (the
+host-side server hears it), is refused 403 for a host not allowed, and a
+direct dial out fails. A sandboxed shell started through
+`sandbox-offered-main.janet --sandbox` attaches to its organism through
+the bridge; that organism runs under seccomp, in a pid namespace of its
+own, `NODECODE_SANDBOXED=1`, on the plan's port; the home is marked, and a
+plain launch is refused afterwards.
+
 ## Not ported
 
-These upstream features are absent. Each is refused with a message rather
-than silently ignored.
-
-| Feature | Upstream | Why |
-|---|---|---|
-| `--sandbox`, the OS jail (srt, bubblewrap, socat) | `gateway/sandbox.lisp`, `cli/entry.lisp` | Withheld upstream too: 0.1.23 ships `*offer-sandbox*` off and refuses `--sandbox` as an unknown option. Its mark, the refusal and `sandbox review`/`release` are ported |
+Nothing upstream ships is absent. `--sandbox`, withheld upstream at
+0.1.23, is ported behind the same switch (see "The OS jail
+(`--sandbox`)").
 
 ## Native code
 

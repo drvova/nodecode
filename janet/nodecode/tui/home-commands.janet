@@ -439,7 +439,7 @@
   token after its #, so it is shown here, live-only, never in the
   transcript."
   [port &opt open]
-  (def token (let [t (util/slurp-or (paths/token-path))] (unless (util/blank? t) (util/trim t))))
+  (def token (client/operator-token))
   (def [status] (if port (try (client/http-get port "/web/") ([_] [nil])) [nil]))
   (cond
     (nil? port) ["nodecode is not running for this home" true]

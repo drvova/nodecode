@@ -19,9 +19,9 @@
   SUMMARY one line; DETAIL the paragraph its own help adds; INTERNAL for a
   verb help never lists and no suggestion offers; TERMINAL for a verb that
   draws on the controlling terminal."
-  [name summary &named aliases arguments label detail internal terminal]
-  {:name name :summary summary :aliases (or aliases []) :arguments (or arguments "")
-   :label label :detail detail :internal internal :terminal terminal})
+  [name summary &keys o]
+  {:name name :summary summary :aliases (or (o :aliases) []) :arguments (or (o :arguments) "")
+   :label (o :label) :detail (o :detail) :internal (o :internal) :terminal (o :terminal)})
 
 (defn find-verb
   "The entry of VERBS that WORD names, by its name or an alias, or nil."
@@ -141,10 +141,10 @@
   pointing at the help, NOUN naming what was looked for; else [:verb NAME
   REST], NAME DEFAULT when WORDS are empty.  USAGE-FAIL below words the
   refusals the same way."
-  [words verbs &named usage noun default command]
+  [words verbs &keys {:usage usage :noun noun :default dflt :command command}]
   (def words (if (string? words) (filter |(not (empty? $)) (string/split " " words)) (array ;words)))
   (def entry (when (not (empty? words)) (find-verb (first words) verbs)))
-  (def verb (if entry (entry :name) default))
+  (def verb (if entry (entry :name) dflt))
   (defn help [about]
     (if about (verb-help-text about :command command) (usage command (verbs-text verbs))))
   (defn fail [detail]
