@@ -53,6 +53,8 @@ behaves differently or is not ported.
 | (none: this port's own) | `ui/*.janet` | The UI library the TUI draws with: text measure and wrap, styles and SGR, the cell canvas and its borders and washes, a box layout, list, field, key hints, hit regions, toasts, progress and tables; pure Janet, packed with the TUI. See `docs/ui.md`; `examples/ui-gallery.janet` shows it |
 | `tui/` core (model, view, frame, paint, theme, keys, mouse, editor, composer, status, timestamps, history, connection, fact-block, `transcript/`) | `tui/*.janet`, `tui/transcript/*.janet` | The full-screen TUI, the default at a terminal; see "Full-screen TUI" |
 | `tui/slash.lisp`, `tui/commands/`, `tui/history.lisp`'s dialogs | `tui/slash.janet`, `tui/commands.janet` | The slash catalog, its dropdown and Tab completion, Enter's dispatch and each command's typed-alone dialog; a command with no dialog runs the line shell's handler (`shell.janet`), which stays the front end behind `NODECODE_LINE_SHELL=1` and whenever stdout is not a terminal |
+| `tui/commands/cell-control.lisp`, `open-effect.lisp` | `tui/cell-control.janet`, `tui/open-effect.janet` | A cell command run at the gateway: its trigger character, the draft it reads, the effects its answer carries and the dialog it carries opened as a picker; see "Cell command answers" |
+| `tui/commands/tree.lisp` | `tui/tree.janet` | `/tree`: the checkpoints as the metro, folded by turn, the files chrome and the confirm stage |
 | `tui/dialog.lisp`, `tui/sheet.lisp` | `tui/dialog.janet`, `tui/sheet.janet` | The docked picker (search, tabs, checklists, input fields, the Answer picker) and the sheet in the middle of the window, with a generic list sheet |
 | `tui/cells-sheet.lisp`, `tui/generations.lisp`, `tui/settings-sheet.lisp` | `tui/cells-sheet.janet`, `tui/settings-sheet.janet` | `/cells`, `/generations`, `/settings` (narrowed; see "Full-screen TUI") |
 | `tui/models-wizard.lisp`, `tui/setup.lisp` | `tui/models.janet`, `tui/setup.janet` | The connect wizard (key checked, saved in `auth.json`), `/models`, the effort ladder, `/setup` and `nodecode setup` |
@@ -448,7 +450,8 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   - `navigate_checkpoint` (target, boundary, checkpoint_id, restore_files,
     direction), `GET /api/gateway/sessions/ID/checkpoints[?limit=N]` and
     `.../checkpoints/CID/files`; the shell's `/undo`, `/redo` and
-    `/tree [N [continue|rewind|files]]` (a numbered list, not a picker).
+    `/tree [N [continue|rewind|files]]` (a numbered list in the line
+    shell; the full-screen TUI's `/tree` is upstream's picker, below).
   - Upstream's per-session KV store, which a rewind folds back, does not
     exist here, so there is nothing to fold.
   - Captures run in the turn's fiber: the prompt's capture is not deferred
@@ -1395,9 +1398,42 @@ How it differs:
 - **Notification popups.** `tui.notification_popups` (default false), as
   upstream: off, toasts are kept and expire but none is painted. `/settings`
   lists it as Notifications › Popups, Enter switching it.
-- **Cell command effects.** A cell command's `open` effect (upstream's
-  `open-effect`) is not ported: the gateway's cell commands answer with
-  their text.
+- **Cell command answers.** A cell command runs at the gateway (POST
+  `/api/gateway/slash`, `tui/cell-control.janet`) as upstream's
+  `cell-control.lisp`: the catalog keeps each command's trigger, session
+  and reads, so a command that reads the draft is handed the composer's
+  text and the trigger typed as the draft's first character (the index's
+  `$`) runs its command. The answer's effects are done here, in order:
+  the draft set, inserted or appended (pictured as a paste is), a
+  dismissal (the picker closed, its acknowledgement held under the draft),
+  the clipboard, and `open` (`tui/open-effect.janet`, upstream's
+  `open-effect.lisp`: the session in a new tab of tmux, zellij, screen,
+  WezTerm, kitty, Windows Terminal or Ghostty, else the line that opens it
+  by hand; named among the effects only where a tab can open). The dialog
+  it carries opens as a picker: headings never chosen, tabs, the picture,
+  a row's value into the draft at the caret in the trigger's place, a
+  row's run lines at the gateway on Enter and Space, Esc and a gesture's
+  text reading the dialog under it again on its row (the reopen stack),
+  an answer that sets the draft or dismisses closing the stack. Narrowed,
+  with the reason: the gateway answers off the loop, so a reopen that
+  lands over a dialog opened meanwhile gives way to it; and a row that
+  asks for text asks in the panel's field (Enter runs its line as typed,
+  Esc puts it away, the draft untouched) rather than under the
+  composer's own label, which this port's composer does not carry.
+- **`/tree`.** Upstream's picker (`tui/tree.janet`, `tree.lisp`): the
+  turns in the order they ran on the metro's rails (the head's line the
+  leftmost, a branch a rail of its own joined by its fork, the head's,
+  failed and cancelled marks), each turn's clock time, how it ended, its
+  calls and how long it ran; every turn folded, Right opening its calls
+  under it and Left folding them (a call's Left folds its turn), a query
+  declining the fold; the highlighted row's changed files fetched staged
+  on the frame clock (`.../checkpoints/CID/files`); Enter on a turn opens
+  the confirm stage (continue, rewind, rewind with the code changes), the
+  highlighted move drawn live as a sentence over the graph, and on a call
+  navigates at once. The listing is read off the loop, so the picker opens
+  on "Reading the tree…" and the rows land into it. The listing carries no
+  file count, so the confirm stage's code-changes row wears the static
+  label until the files read lands the count.
 - **Dialogs and sheets.** Every dialog waits on the organism off the loop
   (`dialog/off-loop`) through the gateway lane: a command, or the control
   surface through the admin `api` op. Narrowed, with the reason:

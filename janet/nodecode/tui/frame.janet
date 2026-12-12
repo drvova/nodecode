@@ -630,6 +630,12 @@
     (try (terminal/copy-text-command text) ([_] nil))
     (msg/terminal-io (fn [out] (terminal/copy-to-clipboard text out)))))
 
+(var trigger-hook
+  "(fn [model key-msg]): after the key K edited the draft, run the cell
+  command whose trigger it typed as the draft's first character
+  (tui/cell-control, set by tui/commands)."
+  nil)
+
 (def chord-handlers
   "Keymap action -> (fn [model]) for the chords that open a dialog (`?`,
   Ctrl+R, Ctrl+S): set by tui/commands."
@@ -717,7 +723,9 @@
     (set pass true))
   (when (and pass (editor/handle-key ed k))
     (history/reset-history-navigation model)
-    (put model :suggestion-selection 0))
+    (put model :suggestion-selection 0)
+    # A command's trigger character opens its dialog over the draft.
+    (when trigger-hook (trigger-hook model k)))
   [model cmd])
 
 (set dialog/key-handler handle-key)

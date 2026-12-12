@@ -11,9 +11,10 @@
 # Port of src/tui/commands/ (dispatch.lisp's execute-slash-command and the
 # per-command ops, bare.lisp's typed-alone dialogs, headless.lisp's /export)
 # and history.lisp's help and prompt-history dialogs.  The `!' local command
-# (local-command.lisp) is tui/local-command.janet's.  open-effect.lisp, a
-# cell command's (:open SESSION :prompt ...) effect, is not ported: this
-# port's cell commands answer text alone (PORTING.md).
+# (local-command.lisp) is tui/local-command.janet's; a cell command's answer
+# -- its effects and the dialog it carries -- tui/cell-control.janet's
+# (cell-control.lisp, open-effect.lisp); /tree, the checkpoints picker,
+# tui/tree.janet's (tree.lisp).
 # Every dialog stands on tui/dialog.janet; what waits on the organism runs
 # off the loop (dialog/off-loop) through the gateway lane: a command, or
 # the control surface (the admin "api" op, /api/gateway/...).  A command
@@ -44,7 +45,6 @@
 (import ./slash)
 (import ./frame)
 (import ./format)
-(import ../shell)
 (import ./gateway :as gw)
 (import ./transcript/layout :as lay)
 (import ./models)
@@ -59,6 +59,8 @@
 (import ./home-commands :as home)
 (import ./gc-report)
 (import ./paint)
+(import ./cell-control)
+(import ./tree)
 
 (def seg lay/seg)
 (def row dialog/picker-row)
@@ -333,47 +335,6 @@
   (lane-call model cmd (fn [model r]
                          (show model (or (r "message") (r "status")) :error-p (= "rejected" (r "status"))))))
 
-(defn open-tree-dialog
-  "The session tree: a turn to continue from, or to rewind to before."
-  [model]
-  (def sid (session-id model))
-  (def d (dialog/open-picker-dialog
-           model "Session tree" @[]
-           (fn [model entry]
-             (def turn (entry "turn_id"))
-             (if (not= "user_message" (entry "kind"))
-               (navigate model {"type" "navigate_checkpoint" "target_turn_id" turn "boundary" "turn"})
-               (dialog/open-picker-dialog
-                 model (string "Turn " (or (entry "turn_number") ""))
-                 [;(if (entry "is_head") [] [(row :label "Continue from this turn" :value :continue)])
-                  (row :label "Rewind to before this message" :value :rewind)
-                  ;(if (entry "checkpoint_id") [(row :label "Rewind with the code changes" :value :files)] [])]
-                 (fn [model move]
-                   (navigate model (merge {"type" "navigate_checkpoint" "target_turn_id" turn}
-                                          (case move
-                                            :continue {"boundary" "turn" "restore_files" false}
-                                            :rewind {"boundary" "user_message" "restore_files" false}
-                                            :files {"boundary" "user_message"})))
-                   nil)
-                 :kind :checkpoint :footer-hints :checkpoint :subtitle (or (entry "prompt") "")))
-             nil)
-           :kind :session-tree :footer-hints :session-tree :empty-label "Reading the tree…"))
-  (def port (get-in model [:client :port]))
-  (dialog/off-loop model
-                   (fn [] (if port (client/http-get port (string "/api/gateway/sessions/" sid "/checkpoints")) [0 {}]))
-                   (fn [model answer]
-                     (when (= d (dialog/current model))
-                       (def [status body] (if (dialog/off-loop-failure answer) [0 {}] answer))
-                       (if (= 200 status)
-                         (do (put d :rows (seq [[i e] :pairs (or (body "checkpoints") [])]
-                                            (row :label (string/triml (string/slice (shell/tree-row-text (inc i) e) 4))
-                                                 :value e)))
-                           (put d :empty-label "No checkpoints yet"))
-                         (put d :empty-label (string "tree: " (get-in body ["error" "message"] status))))
-                       (dialog/forget-visible-memo d)
-                       (dialog/picker-seat-top d))))
-  nil)
-
 # --------------------------------------------------------------- /themes
 
 (defn open-themes-dialog
@@ -561,15 +522,11 @@
             (fn [model v] (unless (v :error) (slash/set-gateway-commands (v "commands"))))))
 
 (defn run-gateway-command
-  "Run the cell command NAME with ARGS on the gateway; its answer shown,
-  the Answer picker titled /NAME ARGS when tall."
-  [model name args]
-  (api-call model "POST" "/api/gateway/slash" {"line" (string "/" name (if (empty? args) "" (string " " args)))
-                                               "session_id" (session-id model)}
-            (fn [model v]
-              (if (v :error) (show model (v :error) :error-p true)
-                (show model (v "text") :title (string "/" name (if (empty? args) "" (string " " args)))))))
-  nil)
+  "Run ENTRY, a cell command the gateway serves, with ARGS: its answer's
+  effects done and the dialog it carries opened, else its text shown
+  (tui/cell-control.janet)."
+  [model entry args &named trigger]
+  (cell-control/run-gateway-command model entry args :trigger trigger))
 
 # ------------------------------------------------------------- the dispatch
 
@@ -610,7 +567,7 @@
     (and (empty? args) (slash/find-gateway-command name)
          (cell-panels/panels ((slash/find-gateway-command name) :name)))
     (do ((cell-panels/panels ((slash/find-gateway-command name) :name)) model) [model nil])
-    (slash/find-gateway-command name) (do (run-gateway-command model ((slash/find-gateway-command name) :name) args) [model nil])
+    (slash/find-gateway-command name) (do (run-gateway-command model (slash/find-gateway-command name) args) [model nil])
     (fallback model line)))
 
 (defn open-gateway-dialog
@@ -740,7 +697,7 @@
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
                            [model nil])
-                "tree" (bare "tree" open-tree-dialog)
+                "tree" (bare "tree" tree/open-tree-dialog)
                 "undo" (bare "undo" (fn [model] (navigate model {"type" "navigate_checkpoint" "direction" "undo"})))
                 "redo" (bare "redo" (fn [model] (navigate model {"type" "navigate_checkpoint" "direction" "redo"})))
                 "themes" (fn [model args]
@@ -826,6 +783,12 @@
   (set cells-sheet/api-call api-call)
   (set cells-sheet/admin-call admin-call)
   (set cell-panels/api-call api-call)
+  (set cell-control/api-call api-call)
+  (set tree/navigate navigate)
+  (set frame/trigger-hook
+       (fn [model k]
+         (when-let [entry (cell-control/composer-trigger-command model k)]
+           (run-gateway-command model entry "" :trigger (entry :trigger)))))
   (set slash/fallback-names line-shell-commands)
   (set frame/slash-dispatch execute-slash-command)
   handlers)

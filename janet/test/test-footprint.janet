@@ -113,7 +113,11 @@
     # asked: 4,598,000, 1,915,000 eager, 2,293 tables.  The limits are that
     # with about 1 % (image), 2 % (eager) and 40 tables of room: a module
     # that lands eager trips them, a definition or two does not.
-    (check (< (x :image) 4650000) (string "the image is " (x :image) " bytes"))
+    # The TUI's pack (lazy, not deflated) grew 938,000 -> 989,000 bytes with
+    # /tree's picker and a cell command's answer dialog and effects
+    # (tui/tree, tui/cell-control, tui/open-effect): 4,659,000 in all, the
+    # eager part unmoved, so the image's limit moved with it.
+    (check (< (x :image) 4700000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")

@@ -99,15 +99,22 @@
     (find |(index-of n (names-of $)) slash-catalog)))
 
 (defn set-gateway-commands
-  "Replace the copy of the gateway's cell commands with ENTRIES ({\"name\"
-  \"description\"} each); a name a builtin answers to, or a blank one, is
-  dropped."
+  "Replace the copy of the gateway's cell commands with ENTRIES, as GET
+  /api/gateway/slash lists them ({\"name\" \"description\" \"session\"
+  \"trigger\" \"reads\"} each); a name a builtin answers to, or a blank one,
+  is dropped.  Of a command's reads the ones this shell knows are kept
+  (:draft); a newer gateway's others drop."
   [entries]
   (set gateway-commands
        (seq [e :in (or entries [])
-             :let [name (get e "name")]
+             :let [name (get e "name")
+                   trigger (get e "trigger")
+                   reads (get e "reads")]
              :when (and (string? name) (pos? (length name)) (not (find-builtin name)))]
-         (entry name (or (get e "description") "") :owner :gateway))))
+         (entry name (let [d (get e "description")] (if (string? d) d "")) :owner :gateway
+                :session (not= false (get e "session"))
+                :trigger (when (and (string? trigger) (pos? (length trigger))) trigger)
+                :reads (if (and (indexed? reads) (index-of "draft" reads)) [:draft] [])))))
 
 (var fallback-names
   "Names the line shell's handlers answer (tui/commands fills it): a line
