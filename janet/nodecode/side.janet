@@ -127,8 +127,17 @@
     (def t (provider/target {"provider" p "model" m "effort" effort}))
     (when max-tokens (put t "max-tokens" max-tokens))
     (when (t "unconfigured") (error (string "no model is configured for side work (" (or p "?") "/" (or m "?") ")")))
-    (def r (provider/complete t (or system "") [@{"role" "user" "content" [@{"type" "text" "text" (string user)}]}] []
-                              (fn [_])))
+    (def messages [@{"role" "user" "content" [@{"type" "text" "text" (string user)}]}])
+    # The provider's verdict that the request is over the window stops
+    # before the failover chain, as a turn's does: it bounds the window from
+    # above, and with no history to evict it stands (upstream's overflow arm
+    # under a side call).
+    (def r (try (provider/complete t (or system "") messages [] (fn [_]) :recovers true)
+             ([e f]
+               (when (provider/overflow-error? e)
+                 (provider/observe-window-rejection (organism/store) t
+                                                    (max 1 (provider/request-estimate t (or system "") messages []))))
+               (propagate e f))))
     (record-side-call sid (or purpose "side") r)
     (string/join (seq [b :in (or (r "content") []) :when (= "text" (b "type"))] (b "text")) ""))
   (if (and configured (not= false fallback))

@@ -195,6 +195,15 @@
 (defn file? [p] (= :file (os/stat p :mode)))
 (defn dir? [p] (= :directory (os/stat p :mode)))
 
+(defn folder-refusal
+  "Why no session can work in PATH (resolved), or nil (upstream's
+  missing-session-folder)."
+  [path]
+  (case (os/stat path :mode)
+    :directory nil
+    nil (string "there is no folder at " path)
+    (string path " is a file, not a folder")))
+
 (defn mkdirp [p]
   (def p (string p))
   (unless (or (blank? p) (dir? p))

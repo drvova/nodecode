@@ -204,13 +204,7 @@
       (string "/" (string/join steps "/")))
     path))
 
-(defn folder-refusal
-  "Why no session can work in PATH (resolved), or nil."
-  [path]
-  (case (os/stat path :mode)
-    :directory nil
-    nil (string "there is no folder at " path)
-    (string path " is a file, not a folder")))
+(def folder-refusal "Why no session can work in PATH (resolved), or nil." util/folder-refusal)
 
 (defn- target-refusal
   "Why PROVIDER cannot serve a turn, or nil."

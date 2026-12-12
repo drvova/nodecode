@@ -78,12 +78,15 @@
 (defn new-session
   "Make a session. Returns its id: ID when one is given (a client that
   minted it, or a name the caller keeps, as a channel room's), else a
-  fresh one."
+  fresh one. Without CWD a child takes the folder its PARENT has now (a
+  move-sessions since its parent's birth included), any other session the
+  process's."
   [&named id cwd parent kind fork-cursor anchor-turn-id target owner]
   (def sid (or id (util/random-id "s-" 8)))
   (def t (or target {}))
+  (def cwd (or cwd (when parent (get (store/session (organism/store) parent) "cwd")) (os/cwd)))
   (store/append (organism/store) sid "session.created"
-                @{"cwd" (or cwd (os/cwd)) "parent" parent "kind" (or kind "shell") "owner" owner
+                @{"cwd" cwd "parent" parent "kind" (or kind "shell") "owner" owner
                   "fork_cursor" fork-cursor "anchor-turn-id" anchor-turn-id
                   "provider" (t "provider") "model" (t "model") "effort" (t "effort")})
   sid)
@@ -370,7 +373,24 @@
   (def threshold (if ratio (min ratio context-line-floor-tokens) context-line-floor-tokens))
   (and (live :context-tokens) (>= (live :context-tokens) threshold)))
 
-(defn- spend-line [live]
+(defn clock-text
+  "TIME (seconds since the epoch, now by default) as the spend line's wall
+  clock, `Wed 2026-09-16 18:37 +02:00': the weekday, the date, the minute and
+  the UTC offset in effect on this machine, daylight saving included."
+  [&opt time]
+  (def time (math/floor (or time (os/time))))
+  (def d (os/date time true))
+  (def east-minutes (math/round (/ (- (os/mktime d false) time) 60)))
+  (def [hours minutes] [(div (math/abs east-minutes) 60) (mod (math/abs east-minutes) 60)])
+  (string/format "%s %04d-%02d-%02d %02d:%02d %s%02d:%02d"
+                 (["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"] (d :week-day))
+                 (d :year) (inc (d :month)) (inc (d :month-day)) (d :hours) (d :minutes)
+                 (if (neg? east-minutes) "-" "+") hours minutes))
+
+(defn- spend-line
+  "LIVE's spend as the bracketed line a result carries, and past
+  budget-nearly-spent of the budget what to do about it."
+  [live]
   (def b (live :budget))
   (def share (budget-share live))
   (string "[" (string/join (filter identity
@@ -380,7 +400,8 @@
                                     (if (b :calls) (string (live :calls) " of " (b :calls) " calls")
                                       (string (live :calls) " call" (if (= 1 (live :calls)) "" "s")))
                                     (when (b :tokens) (string (billable live) " of " (b :tokens) " tokens"))
-                                    (context-text live)])
+                                    (context-text live)
+                                    (clock-text)])
                            " · ")
           (cond (>= share 1) "; the budget is spent: the next tool call is refused, so answer with what is done and what is left"
                 (>= share budget-nearly-spent) "; the budget is nearly spent: finish, then answer with what is done and what is left"
@@ -571,6 +592,11 @@
     # The attempt's first and last delta: its wait and its streaming time.
     (def clock @{})
     (def publish (delta-publisher sid tid))
+    # The provider's context rejections this round has recovered from: past
+    # context/max-overflow-recoveries the rejection is no longer stopped
+    # before the failover chain, and walks the chain and the retry ladder
+    # like any other failure (upstream's overflow arm falls through).
+    (var overflow-recoveries 0)
     (defn stream-round [msgs]
       # a cache refresh due meanwhile waits: this round reads the prefix
       (cache-warming/with-round-in-flight sid
@@ -581,7 +607,7 @@
                                (unless (clock :first) (put clock :first now))
                                (put clock :last now)
                                (publish d))
-                             :session sid :recovers true
+                             :session sid :recovers (< overflow-recoveries context/max-overflow-recoveries)
                              :on-event (fn [e]
                                          (table/clear clock)
                                          (case (e :kind)
@@ -619,7 +645,6 @@
     # recovery step at a time re-aims the context until it fits, at most
     # context/max-overflow-recoveries of them: with an unknown window the
     # rejection is the only eviction there is.
-    (var overflow-recoveries 0)
     (defn stream-recovering []
       (var out nil)
       (while (nil? out)
@@ -725,14 +750,16 @@
           (def [text err ms stamps image] (if (and (dictionary? r) (r :error))
                                       [(string "ERROR: " (r :error)) true 0 nil]
                                       r))
-          (def text (if (live :budget) (string text "\n" (spend-line live)) text))
           (def payload @{"call-id" (c "id") "tool-name" (c "name") "result" text
                          "duration-ms" ms "failed" (truthy? err)})
-          # Past the fill threshold a turn without a budget says how full the
-          # window is: the line rides the fact's metadata, and only the
-          # model's copy grows it, in its [seq] line.
-          (when (and (not (live :budget)) (context-line-due? live))
-            (put payload "metadata" @{"spend" (string "[" (context-text live) "]")}))
+          # The spend line rides the fact's metadata, never the result: a
+          # transcript and a channel card read the result, and only the
+          # model's copy grows the line, in its [seq] line, so every refold
+          # sends the bytes this round did. Under a budget it is the spend;
+          # without one, past the fill threshold, how full the window is.
+          (when-let [line (cond (live :budget) (spend-line live)
+                                (context-line-due? live) (string "[" (context-text live) "]"))]
+            (put payload "metadata" @{"spend" line}))
           # A changed tree rides the round's last result as its workspace_diff.
           (when (and diff (= i (dec (length calls))))
             (put payload "metadata" (merge (or (payload "metadata") @{}) @{"workspace_diff" diff})))

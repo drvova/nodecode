@@ -31,6 +31,21 @@
 
 (defn- session-cwd [] (or (get (dyn :nc/ctx) :cwd) (os/cwd)))
 
+(defn- session-folder
+  "The session's folder for a command run in it, refused when it is not
+  there any more, naming the move that brings its sessions to where it went
+  (upstream's ambient-session-directory :present): a folder renamed on disk
+  strands every session recorded in it, and the spawn's error named the
+  program, never the folder."
+  []
+  (def cwd (session-cwd))
+  (when (get (dyn :nc/ctx) :cwd)
+    (when-let [why (util/folder-refusal cwd)]
+      (error (string "this session's folder cannot be worked in: " why ". If it moved, "
+                     "(move-sessions " (describe (let [t (string/trimr cwd "/")] (if (empty? t) "/" t)))
+                     " \"NEW-FOLDER\") moves every session recorded there; :directory runs one command elsewhere."))))
+  cwd)
+
 (defn- resolve [p] (util/resolve-path (string p) (session-cwd)))
 
 (defn receipt
@@ -87,7 +102,7 @@
   when the status is not 0. :directory runs it elsewhere."
   [cmd &named directory]
   (receipt "sh" (if (indexed? cmd) (string/join (map string cmd) " ") cmd))
-  (def cwd (if directory (resolve directory) (session-cwd)))
+  (def cwd (if directory (resolve directory) (session-folder)))
   (def [r w] (os/pipe))
   (def proc (util/enroll (os/spawn (shell-argv cmd) :p {:in :pipe :out w :err w :cd cwd})))
   (ev/close w)

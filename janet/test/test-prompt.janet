@@ -17,6 +17,7 @@
 (import /nodecode/config)
 (import /nodecode/provider)
 (import /test/mock)
+(import /nodecode/registry)
 
 (def home (scratch-home "prompt"))
 (def m (mock/start))
@@ -288,6 +289,23 @@
   (check (empty? (events-of sid "turn.provider_fallback")) "the chain was never climbed")
   (check (= "provider_rejected" (get-in (last (events-of sid "session.context.evicted")) ["payload" "reason"]))))
 
+(deftest "past the eighth recovery a context rejection walks the failover chain"
+  (use-mock {"failover" {"chain" [{"provider" "mock" "model" "m2"}]}})
+  (def sid (turn/new-session :cwd proj))
+  (for i 0 10
+    (array/push (m :script) {:text (string "answer " i)})
+    (ask sid (string "question " i)))
+  (array/clear (m :requests))
+  (def too-long {:status 400 :body `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}`})
+  (for i 0 9 (array/push (m :script) too-long))
+  (array/push (m :script) {:text "the backup answered"})
+  (def [tid end] (ask sid "current question"))
+  (check (= 8 (length (filter |(= "provider_rejected" (get-in $ ["payload" "reason"])) (events-of sid "session.context.evicted"))))
+         "eight recoveries, each an eviction")
+  (check (= 1 (length (events-of sid "turn.provider_fallback"))) "then the ninth rejection climbs the chain")
+  (check (= "m2" ((body-of (last (m :requests))) "model")))
+  (check (= "the backup answered" (turn/final-text sid tid))))
+
 (deftest "the output cap reads the learned window and the calibrated estimate"
   (def catalog-file (util/path-join home "models-cap.json"))
   (spit catalog-file (json/encode {"mock" {"id" "mock" "models" {"cap-model" {"id" "cap-model" "limit" {"context" 20000 "output" 8000}}}}}))
@@ -344,7 +362,9 @@
   (check (= b ((turn/session s1) "cwd")) "the folder the session reads now")
   (check (= (util/path-join b "sub") ((turn/session s2) "cwd")))
   (check (= proj ((turn/session other) "cwd")) "a session elsewhere stays")
-  (check (= a (get-in (first (events-of s1 "session.moved")) ["payload" "from"])) "the fact keeps where it was"))
+  (check (= a (get-in (first (events-of s1 "session.moved")) ["payload" "from"])) "the fact keeps where it was")
+  (def child (turn/new-session :parent s1 :kind "fork"))
+  (check (= b ((turn/session child) "cwd")) "a child made after the move inherits the folder its parent has now"))
 
 (deftest "past the fill threshold every [seq] line says how full the window is"
   (use-mock)
@@ -362,6 +382,30 @@
   (check (not (string/find "context 70k" (get-in rs [1 "payload" "result"]))) "never inside it")
   (check (string/find (string "[seq " ((rs 1) "seq") " · context 70k of 200k]") ((last (m :requests)) :body))
          "the model's copy grows it in its [seq] line"))
+
+(deftest "under a budget the spend line rides the metadata, and the model's [seq] line"
+  (use-mock)
+  (def sid (turn/new-session :cwd proj))
+  (registry/add-hook! 'turn-budget :test-spend (fn [orig ctx] (if (= sid (ctx :session-id)) {:calls 4} (orig ctx))))
+  (array/clear (m :requests))
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(+ 1 2)"}}]})
+  (array/push (m :script) {:text "done"})
+  (ask sid "add")
+  (registry/remove-hook! 'turn-budget :test-spend)
+  (def r (first (events-of sid "turn.tool_result")))
+  (def line (get-in r ["payload" "metadata" "spend"]))
+  (check (string/has-prefix? "[turn " line) "the spend line, beside the result")
+  (check (string/find " · 1 round · 1 of 4 calls · " line) "rounds and calls against the budget")
+  (check (peg/match ~(* (3 :a) " " :d+ "-" :d+ "-" :d+ " " :d+ ":" :d+ " " (set "+-") :d+ ":" :d+ "]" -1)
+                     (last (string/split " · " line)))
+         "the wall clock closes it")
+  (check (not (string/find "[turn " (get-in r ["payload" "result"]))) "never inside the result")
+  (check (string/find (string "[seq " (r "seq") " · " (string/slice line 1 -2) "]") ((last (m :requests)) :body))
+         "the model's copy grows it in its [seq] line")
+  (def tz (os/getenv "TZ"))
+  (os/setenv "TZ" "UTC")
+  (check (= "Thu 1970-01-01 00:00 +00:00" (turn/clock-text 0)) "the clock: weekday, date, minute, offset")
+  (os/setenv "TZ" tz))
 
 (deftest "an old first input's preamble is not read twice beside the pinned head"
   (use-mock)
