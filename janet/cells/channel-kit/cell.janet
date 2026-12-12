@@ -310,7 +310,9 @@
         [false "local" "no transcriber here yet: name a hosted one under transcription in config.jsonc (base_url, model and its key), or ask the agent to install the local one (about 510 MB, needs ffmpeg)"]))
 
 (defn- recording-refused [status code message]
-  (gateway/response status @{"error" @{"code" code "message" message}}))
+  # The gateway's answer shape (gateway/response), built here: the kit
+  # loads where no gateway does.
+  @{:response true :status status :body @{"error" @{"code" code "message" message}} :headers @{}})
 
 (defn transcribe-route
   "/api/transcribe, the page's voice input: GET answers {ready, engine, why,
