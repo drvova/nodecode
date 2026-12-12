@@ -104,10 +104,11 @@
       [])])
 
 (defn context-summary-rows
-  "The lines over /context's parts: the occupancy against the window, the
-  window as a gauge with the eviction line's tick, the summary and the room
-  left before the line; then the session's prompt cache and cost when a
-  round has billed them (MODEL's usage), and the evictions so far."
+  "The lines over /context's parts: the model (prime's `Model a/m · thinking
+  high · 200k window', each part when known), the occupancy against the
+  window, the window as a gauge with the eviction line's tick, the summary
+  and the room left before the line; then the session's prompt cache and
+  cost when a round has billed them (MODEL's usage), and the evictions so far."
   [model data]
   (def total (data "total"))
   (def window (data "window"))
@@ -126,7 +127,15 @@
   (def rounds (or (data "rounds") 0))
   (def evictions (or (data "evictions") 0))
   (def gauge-width (min 56 (max 16 (- (or (model :term-width) 80) 16))))
-  @[[(seg :text (string (if (data "estimated") "~" "") (tokens-text total)
+  (def t (or (model :target) {}))
+  (def about (filter |(and $ (not= "" $)) [(and (t "effort") (string "thinking " (t "effort")))
+                                          (and window (string (tokens-text window) " window"))]))
+  @[;(if (or (t "provider") (t "model"))
+       [[(seg :text "Model " :tone :muted)
+         (seg :text (string/join (filter identity [(t "provider") (t "model")]) "/") :bold true)
+         (seg :text (string/join ["" ;about] " · ") :tone :muted)]]
+       [])
+    [(seg :text (string (if (data "estimated") "~" "") (tokens-text total)
                         (if window (string " / " (tokens-text window)) "") " tokens") :bold true)
      (seg :text (if window (string " · " (share total data) " used") " · window unknown") :tone :muted)]
     ;(if window

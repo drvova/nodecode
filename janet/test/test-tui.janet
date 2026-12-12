@@ -165,7 +165,8 @@
   (ig/apply-delta st {"type" "text" "text" "Hello **wor"} "t1")
   (ig/apply-delta st {"type" "text" "text" "ld**"} "t1")
   (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(+ 1 2)\"}"}))
-  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "3"}))
+  (ig/apply-event st {"type" "turn.tool_result" "payload" {"call-id" "c1" "tool-name" "eval" "result" "3"}
+                      "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:01.200Z"}})
   (ig/apply-event st (ev "turn.assistant_message_completed" {"message" {"content" "Hello **world**"}}))
   (ig/apply-event st (ev "turn.completed" {"rounds" 1}))
   (def rows (ig/transcript-rows st))
@@ -176,8 +177,8 @@
   (put lay/scope :expanded nil)
   (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
   (check (find |(string/find "Ran 1 command" $) plains) "Standard folds the call into a run")
-  (check (find |(= "✓ eval · (+ 1 2) · ↑ 1 ↓ 1 lines" (string/trim $)) plains)
-         "and lists its call the prime way, done, its lines in and out")
+  (check (find |(= "✓ eval · (+ 1 2) · ↑ 1 ↓ 1 lines · 1.2s" (string/trim $)) plains)
+         "and lists its call the prime way, done, its lines in and out, its time")
   (check (find |(string/find "Hello world" $) plains) "the answer's markdown is rendered")
   (check (not (find |(string/find "completed" $) plains)) "the terminal divider is hidden")
   (check (find |(= "Worked for 0.0s · 1 tool call" (string/trim $)) plains) "the turn's worked footer stands in for it")
@@ -194,6 +195,7 @@
   (def [_ dev] (lay/transcript-line-table (lay/project-state st :width 60)))
   (check (find |(string/find "(+ 1 2)" $) dev) "Developer shows the call's form")
   (check (find |(string/find "⎿ 3" $) dev) "and its output behind the gutter")
+  (check (find |(string/has-suffix? "(+ 1 2) · 1.2s" (string/trimr $)) dev) "its card's header ends on its time")
   (put lay/scope :detail :standard))
 
 (deftest "layout: the tool output window collapses to five rows"
@@ -291,14 +293,30 @@
 (deftest "a listed call: ✓ done, ✗ failed, • running, its words and its lines"
   (defn call [& kvs] (table :kind :tool-call :tool-name "eval" ;kvs))
   (defn parts [row] (lay/call-line-parts row))
-  (check (deep= ["✓" :context-tools "eval" "(+ 1 2)" "↑ 1 ↓ 2 lines"]
+  (check (deep= ["✓" :context-tools "eval" "(+ 1 2)" "↑ 1 ↓ 2 lines" nil]
                 (parts (call :tool-args "{\"code\":\"(+ 1 2)\"}" :tool-status "complete" :text "3\n4")))
-         "done: the command's first line, the lines in and out")
+         "done: the command's first line, the lines in and out; no clocks, no time")
+  (check (= "0.4s" ((parts (call :tool-status "complete" :started-ms 1000 :ended-ms 1400)) 5)) "a sub-second call")
+  (check (= "1m 05s" ((parts (call :tool-status "error" :started-ms 0 :ended-ms 65000)) 5)) "a long one")
+  (check (nil? ((parts (call :tool-status "running" :started-ms 0 :ended-ms 900)) 5)) "none while it runs")
   (check (= "✗" ((parts (call :tool-args "{\"code\":\"(error 1)\"}" :tool-status "error" :error-p true :text "boom")) 0))
          "failed")
   (def running (parts (call :tool-args "{\"code\":\"(a)\\n(b)\"}" :tool-status "running" :text "partial")))
   (check (and (= "•" (running 0)) (= "↑ 2 lines" (running 4))) "running: its output not counted yet")
   (check (nil? ((parts (call :tool-name "read" :tool-args "")) 4)) "no lines, no counts"))
+
+(deftest "a folded thought: ▸ Thinking… while it streams, then its time and ~tokens"
+  (put lay/scope :detail :developer)
+  (put lay/scope :expanded nil)
+  (defn folded [row] (string/trim ((last (lay/llines-rows (lay/row-llines row 60) 60)) 0)))
+  (check (= "▸ Thinking…" (folded (ig/make-row {:kind :reasoning :text "weighing it"})))
+         "streaming: the disclosure mark and the live word")
+  (check (= "▸ Thought for 2.1s · ~120 tokens"
+            (folded (ig/make-row {:kind :reasoning :text "weighed" :hydrated true :thought-ms 2100 :reasoning-tokens 120})))
+         "done: its time and the turn's count, approximate")
+  (check (= "▸ Thought · ~4 tokens" (folded (ig/make-row {:kind :reasoning :text "a guess at this" :hydrated true})))
+         "no count reported: a guess at its text")
+  (put lay/scope :detail :standard))
 
 (deftest "composer: an empty draft names the viewport key at its right"
   (def model (m/make-model :session-id "s-1"))

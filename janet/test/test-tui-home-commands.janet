@@ -501,7 +501,16 @@ print(json.dumps(res))
   (put data "rounds" 14) (put data "evictions" 2)
   (check (= "2 evictions over 14 rounds · /context time traces them"
             (string/join (map |($ :text) (last (home/context-summary-rows model data)))))
-         "the evictions so far"))
+         "the evictions so far")
+  (put model :target @{"provider" "anthropic" "model" "opus" "effort" "high"})
+  (put data "window" 200000)
+  (def head (home/context-summary-rows model data))
+  (check (= "Model anthropic/opus · thinking high · 200k window" (string/join (map |($ :text) (head 0))))
+         "the model line leads, prime's, once the target is known")
+  (put model :target @{"provider" "mock" "model" "m1"})
+  (put data "window" nil)
+  (check (= "Model mock/m1" (string/join (map |($ :text) ((home/context-summary-rows model data) 0))))
+         "each part only when known"))
 
 (deftest "/export: the session as Markdown, in a file where this shell runs"
   (check (slash/find-builtin "export") "offered")
