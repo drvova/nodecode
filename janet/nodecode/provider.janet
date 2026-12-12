@@ -596,13 +596,23 @@
 
 # ------------------------------------------------------------- anthropic
 
-(defn- anthropic-content [b]
+(defn- redacted-thinking? [b]
+  (and (= "opaque" (b "type")) (= "anthropic" (b "dialect"))
+       (= "redacted_thinking" (get-in b ["item" "type"]))))
+
+(defn- anthropic-content
+  "Block B on the Messages wire, or nil. Signed thinking and redacted
+  thinking only under REPLAY: unsigned reasoning (a chat lane's) cannot
+  replay as thinking."
+  [b &opt replay]
   (case (b "type")
     "text" {"type" "text" "text" (b "text")}
     "image" {"type" "image" "source" {"type" "base64" "media_type" (b "media_type") "data" (b "data")}}
-    "thinking" (if (b "signature")
-                 {"type" "thinking" "thinking" (b "text") "signature" (b "signature")}
+    "thinking" (if (and replay (b "signature"))
+                 {"type" "thinking" "thinking" (or (b "text") "") "signature" (b "signature")}
                  nil)
+    "opaque" (when (and replay (redacted-thinking? b))
+               {"type" "redacted_thinking" "data" (get-in b ["item" "data"])})
     "tool_call" {"type" "tool_use" "id" (b "id") "name" (b "name") "input" (or (b "input") @{})}
     "tool_result" {"type" "tool_result" "tool_use_id" (b "id") "content" (b "text") "is_error" (truthy? (b "is_error"))}
     nil))
@@ -681,17 +691,76 @@
 
 # Adaptive thinking: a model whose declared ladder reaches above high
 # decides how much to think, and the request names only the effort; others
-# spend a budget.  A request turning an adaptive model's thinking off says
-# so in its own spelling: "disabled", unless the endpoint refused that once
-# and said what it takes instead (learned per endpoint and model).
+# spend a budget.  The adaptive models disagree on how a request turns
+# thinking off: most take {"type": "disabled"}, some refuse it and take
+# {"type": "between_tools"}, some always think and refuse both (a 400).
+# Anthropic's Models API declares what each takes
+# (capabilities.thinking.types), so a request about to take thinking off
+# asks it first, once per endpoint and model -- the hermetic posture (no
+# listing cache) dials nothing.  An endpoint declaring nothing (a relay with
+# no Models API) is sent "disabled", and its 400 is the declaration
+# instead: the refusal names what the model takes, that is kept as if the
+# endpoint had declared it, and the round goes again.
 
-(def- anthropic-thinking-types @{})
+(def- anthropic-thinking-types
+  "[MODELS-URL MODEL] -> the thinking types the endpoint declares MODEL
+  takes, or a refusal from it named; :undeclared when its answer declared
+  none."
+  @{})
 
 (defn- adaptive? [levels]
   (truthy? (some |(> (or (effort-rank $) -1) (effort-rank "high")) (or levels []))))
 
+(defn anthropic-models-url
+  "The Models API beside T's Messages endpoint, or nil when the endpoint is
+  no .../messages URL."
+  [t]
+  (def e (endpoint (t "spec") "/messages"))
+  (when (string/has-suffix? "/messages" e)
+    (string (string/slice e 0 (- (length e) (length "/messages"))) "/models")))
+
+(defn- thinking-types-key [t]
+  [(or (anthropic-models-url t) (get-in t ["spec" "base_url"])) (t "model")])
+
+(defn- fetch-anthropic-thinking-types
+  "[TYPES DEFINITE]: the thinking types GET URL/<model> declares T's model
+  takes (nil when it declares none), and whether that answer is the
+  endpoint's own to keep. A refusal is its answer too; a timeout, a 408, a
+  429 or a 5xx is not, and the next request asks again."
+  [t url]
+  (def model (string/join (map |(if (or (<= 48 $ 57) (<= 65 $ 90) (<= 97 $ 122) (index-of $ (string/bytes "-._~")))
+                                  (string/from-bytes $) (string/format "%%%02X" $))
+                               (string/bytes (t "model"))) ""))
+  (def proxy (let [p (get-in t ["spec" "proxy"])] (unless (util/blank? p) (string/trim p))))
+  (def resp (try (listing-get (string url "/" model) (auth-headers "anthropic" (t "key")) proxy) ([_] nil)))
+  (def status (get resp :status))
+  (cond
+    (nil? status) [nil false]
+    (<= 200 status 299)
+    (let [d (try (json/decode (resp :body)) ([_] nil))
+          types (when (dictionary? d) (get-in d ["capabilities" "thinking" "types"]))]
+      [(when (dictionary? types)
+         (let [names (sort (seq [[k v] :pairs types :when (and (dictionary? v) (= true (v "supported")))] k))]
+           (unless (empty? names) names)))
+       true])
+    [nil (and (<= 400 status 499) (not (index-of status [408 429])))]))
+
+(defn- anthropic-thinking-types-of
+  "The thinking types T's endpoint declares its model takes, or nil when it
+  declares none or was never asked. FETCH asks it when no answer is kept."
+  [t &opt fetch]
+  (def k (thinking-types-key t))
+  (def kept (get anthropic-thinking-types k))
+  (def url (anthropic-models-url t))
+  (cond
+    kept (when (indexed? kept) kept)
+    (and fetch url (provider-models-path))
+    (let [[types definite] (fetch-anthropic-thinking-types t url)]
+      (when definite (put anthropic-thinking-types k (or types :undeclared)))
+      types)))
+
 (defn- anthropic-thinking-off [t]
-  (def types (get anthropic-thinking-types [(get-in t ["spec" "base_url"]) (t "model")]))
+  (def types (anthropic-thinking-types-of t))
   (cond (or (nil? types) (index-of "disabled" types)) "disabled"
         (index-of "between_tools" types) "between_tools"))
 
@@ -716,9 +785,9 @@
                                             1))
                                     (or (v :provider-error) ""))))
     (when (index-of sent named)
-      (def k [(get-in t ["spec" "base_url"]) (t "model")])
+      (def k (thinking-types-key t))
       (def instead (filter |(not= sent $) named))
-      (def known (or (get anthropic-thinking-types k) ["adaptive" "between_tools" "disabled" "enabled"]))
+      (def known (or (anthropic-thinking-types-of t) ["adaptive" "between_tools" "disabled" "enabled"]))
       (put anthropic-thinking-types k (distinct ["adaptive" ;(if (empty? instead) (filter |(not= sent $) known) instead)]))
       (def off (anthropic-thinking-off t))
       (cond (= off sent) nil
@@ -789,10 +858,42 @@
       (spend static (body "tools"))))
   betas)
 
+# The prefix a thinking block is bound to.  The adaptive models sign each
+# thinking block against the conversation that produced it: provider and
+# model, the system prompt, the tools as a set, every block ahead of it
+# (the thinking that replayed included).  A request whose prefix changed
+# behind a replayed block is refused (400 "Invalid signature in thinking
+# block"); an eviction, another pinned section, another tool, a failover to
+# another provider serving the model all change it.  So the request digests
+# its prefix, the reply's signed blocks carry the digest
+# ("reasoning_prefix"), and a block replays only while the prefix ahead of
+# its message still digests the same; a changed one sheds every block behind
+# the change.  Budget thinking binds nothing and replays every signed block.
+
+(defn anthropic-prefix
+  "PREFIX, the digest of a request up to here, extended by ITEM: a string
+  as itself, a block or a tool declaration as its JSON."
+  [prefix item]
+  (util/sha256-hex (string prefix (if (string? item) item (json/encode item)))))
+
+(defn anthropic-frame-prefix
+  "The digest an adaptive request's messages extend: PROVIDER, MODEL,
+  SYSTEM, then the TOOLS declarations by name (their order is no change)."
+  [provider model system tools]
+  (reduce anthropic-prefix
+          (anthropic-prefix (anthropic-prefix (anthropic-prefix "" (or provider "")) (or model "")) (or system ""))
+          (sort-by |(or ($ "name") "") (array ;(or tools [])))))
+
 (defn anthropic-request [system messages tools t]
   (def spec (t "spec"))
   (def ctl (controls))
   (def msgs @[])
+  (def levels ((capability (t "provider") (t "model")) :efforts))
+  (def adaptive (adaptive? levels))
+  (def wire-tools (unless (empty? tools)
+                    (map (fn [x] @{"name" (x "name") "description" (x "description") "input_schema" (x "input_schema")}) tools)))
+  (var prefix (when adaptive (anthropic-frame-prefix (t "provider") (t "model") system wire-tools)))
+  (var role-before nil)
   # The turns ahead of the live one: a turn opens at a user message; the
   # live turn at the newest, the one before it at the one before that.
   (def openings (seq [[i m] :pairs messages :when (= "user" (m "role"))] i))
@@ -801,7 +902,13 @@
   (def end-at @{})
   (eachp [i m] messages
     (def role (if (= "assistant" (m "role")) "assistant" "user"))
-    (def content (filter identity (map anthropic-content (m "content"))))
+    (def bound (when prefix (some |($ "reasoning_prefix") (m "content"))))
+    (def replay (or (nil? prefix) (= prefix bound)))
+    (def content (filter identity (map |(anthropic-content $ replay) (m "content"))))
+    (when (and prefix (not (empty? content)))
+      (unless (= role role-before) (set prefix (anthropic-prefix prefix role)))
+      (each b content (set prefix (anthropic-prefix prefix b))))
+    (unless (empty? content) (set role-before role))
     (unless (empty? content)
       (if (and (not (empty? msgs)) (= role ((last msgs) "role")))
         (array/concat ((last msgs) "content") content)
@@ -810,9 +917,9 @@
       (put end-at i [(dec (length msgs)) (dec (length ((last msgs) "content")))])))
   (def max-tokens (output-cap t system messages tools))
   (def effort (t "effort"))
-  (def levels ((capability (t "provider") (t "model")) :efforts))
   (def thinking (thinking-on? effort))
-  (def adaptive (adaptive? levels))
+  # A request about to take thinking off first learns how its model spells that.
+  (when (and adaptive (not thinking)) (anthropic-thinking-types-of t true))
   (def off (when (and adaptive (not thinking)) (anthropic-thinking-off t)))
   (def adaptive-effort (when adaptive (if thinking effort (when (nil? off) (lowest-effort levels)))))
   # 1024 tokens of answer headroom inside max_tokens, and 1024 the wire's minimum budget
@@ -826,8 +933,7 @@
               "system" @[@{"type" "text" "text" system}]
               "messages" msgs
               "stream" true})
-  (unless (empty? tools)
-    (put body "tools" (map (fn [x] @{"name" (x "name") "description" (x "description") "input_schema" (x "input_schema")}) tools)))
+  (when wire-tools (put body "tools" wire-tools))
   (when choice (put body "tool_choice" {"type" choice}))
   (cond adaptive-effort (do (put body "thinking" {"type" "adaptive" "display" "summarized"})
                           (put body "output_config" {"effort" adaptive-effort}))
@@ -846,7 +952,8 @@
                     "x-api-key" (t "key")}
                    (if (empty? betas) {} {"anthropic-beta" (string/join betas ",")})
                    (or (spec "headers") {}))
-   :body (json/encode body)})
+   :body (json/encode body)
+   :reasoning-prefix prefix})
 
 (defn anthropic-folder [on-delta]
   (def blocks @{})
@@ -1325,8 +1432,15 @@
               :status (resp :status)
               :retryable (retryable-status? (resp :status))
               :retry-after (when-let [ra (get-in resp [:headers "retry-after"])] (scan-number ra))}))
+    (def result ((folder :result)))
+    # The reply's signed and redacted thinking replays only behind the
+    # prefix its request digested (anthropic-request).
+    (when-let [p (req0 :reasoning-prefix)]
+      (each b (or (result "content") [])
+        (when (or (and (= "thinking" (b "type")) (b "signature")) (redacted-thinking? b))
+          (put b "reasoning_prefix" p))))
     # The request rides out with the message: cache warming repeats it.
-    (merge ((folder :result)) {:request req :dialect (spec "sdk") :sent-at sent-at})))
+    (merge result {:request req :dialect (spec "sdk") :sent-at sent-at})))
 
 (defn normalize-error [e]
   (cond

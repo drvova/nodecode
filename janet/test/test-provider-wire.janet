@@ -135,6 +135,84 @@
   (check (= ["adaptive" "low"] [(get-in second ["thinking" "type"]) (get-in second ["output_config" "effort"])])
          "a model that always thinks runs at its weakest rung"))
 
+(deftest "adaptive thinking replays only behind the prefix it was signed against"
+  (mock-cfg "anthropic" "m1"
+            {"general" {"default_model" {"provider" "mock" "model" "m1" "effort" "high"}}
+             "providers" {"mock" {"models" [{"id" "m1" "reasoning_options" [{"type" "effort" "values" ["low" "high" "max"]}]}
+                                            {"id" "m2" "reasoning_options" [{"type" "effort" "values" ["low" "high"]}]}]}}})
+  (reset)
+  (array/push (m :script) {:reasoning "ponder" :signature "S1" :tools [{:name "eval" :input {"form" "1"}}]})
+  (def tools @[{"name" "eval" "description" "d" "input_schema" {}}])
+  (def t (provider/target))
+  (def r1 (provider/complete t "sys" @[(user "hi")] tools (fn [_])))
+  (def th (get-in r1 ["content" 0]))
+  (check (= ["thinking" "S1"] [(th "type") (th "signature")]))
+  (check (string? (th "reasoning_prefix")) "the reply's signed block carries its request's prefix")
+  (def call (get-in r1 ["content" 1]))
+  (def history @[(user "hi") @{"role" "assistant" "content" (r1 "content")}
+                 @{"role" "tool" "content" @[@{"type" "tool_result" "id" (call "id") "name" "eval" "text" "1"}]}])
+  (defn sent [system msgs tls &opt model]
+    (def b (json/decode ((((provider/dialects "anthropic") :request) system msgs tls
+                          (merge (provider/target (if model {"model" model} {})) {"key" "k" "effort" "high"})) :body)))
+    (def a (find |(= "assistant" ($ "role")) (b "messages")))
+    (map |($ "type") (a "content")))
+  (check (deep= @["thinking" "tool_use"] (sent "sys" history tools)) "an unchanged prefix replays the block")
+  (check (deep= @["tool_use"] (sent "another system" history tools)) "a changed system prompt sheds it")
+  (check (deep= @["tool_use"] (sent "sys" history @[;tools {"name" "read" "description" "r" "input_schema" {}}]))
+         "another tool sheds it")
+  (check (deep= @["thinking" "tool_use"] (sent "sys" history @[;(reverse tools)])) "the tools bind as a set")
+  (def moved @[(user "evicted") ;history])
+  (check (deep= @["tool_use"] (sent "sys" moved tools)) "a change ahead of the message sheds it")
+  (check (deep= @["thinking" "tool_use"] (sent "sys" moved tools "m2")) "budget thinking binds nothing: every signed block replays")
+  (def unbound @[(user "hi") @{"role" "assistant" "content" (map |(put (table/clone $) "reasoning_prefix" nil) (r1 "content"))}])
+  (check (deep= @["tool_use"] (sent "sys" unbound tools)) "an unbound block never replays to an adaptive model")
+  (def redacted @[(user "hi") @{"role" "assistant"
+                                "content" @[@{"type" "opaque" "dialect" "anthropic" "item" {"type" "redacted_thinking" "data" "xyz"}
+                                              "reasoning_prefix" (th "reasoning_prefix")}
+                                            @{"type" "text" "text" "ok"}]}])
+  (def rb (json/decode ((((provider/dialects "anthropic") :request) "sys" redacted tools
+                         (merge (provider/target) {"key" "k" "effort" "high"})) :body)))
+  (check (= {"type" "redacted_thinking" "data" "xyz"} (freeze (get-in rb ["messages" 1 "content" 0])))
+         "redacted thinking replays verbatim behind its prefix"))
+
+(deftest "the Models API says up front how a model takes thinking off"
+  (def ladder [{"type" "effort" "values" ["low" "high" "max"]}])
+  (mock-cfg "anthropic" "t1"
+            {"providers" {"mock" {"models" (seq [id :in ["t1" "t2" "t3" "t4" "t5"]] {"id" id "reasoning_options" ladder})}}})
+  (def asked @[])
+  (def answers @{(string (m :url) "/models/t1")
+                 {:status 200 :body (json/encode {"id" "t1" "capabilities" {"thinking" {"types" {"adaptive" {"supported" true} "between_tools" {"supported" true}
+                                                                                                "disabled" {"supported" false}}}}})}
+                 (string (m :url) "/models/t2")
+                 {:status 200 :body (json/encode {"capabilities" {"thinking" {"types" {"adaptive" {"supported" true} "disabled" {"supported" false}}}}})}
+                 (string (m :url) "/models/t3") {:status 503 :body ""}})
+  (def old provider/listing-get)
+  (set provider/listing-get (fn [url headers proxy] (array/push asked [url headers]) (or (answers url) {:status 404 :body ""})))
+  (defn body [model]
+    (json/decode ((((provider/dialects "anthropic") :request) "s" @[(user "hi")] @[]
+                   (merge (provider/target {"model" model}) {"key" "k" "effort" "off"})) :body)))
+  (check (= "disabled" (get-in (body "t1") ["thinking" "type"])) "the hermetic posture asks nothing")
+  (check (empty? asked))
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" (util/path-join home "provider-models.json"))
+  (check (= "between_tools" (get-in (body "t1") ["thinking" "type"])) "the declared spelling, with no refused round first")
+  (check (= "k" (get-in asked [0 1 "x-api-key"])) "asked with the provider's own key")
+  (body "t1")
+  (check (= 1 (length asked)) "asked once per endpoint and model")
+  (def t2 (body "t2"))
+  (check (= ["adaptive" "low"] [(get-in t2 ["thinking" "type"]) (get-in t2 ["output_config" "effort"])])
+         "a model declaring it always thinks runs at its weakest rung")
+  (check (= "disabled" (get-in (body "t3") ["thinking" "type"])) "an endpoint that did not answer: disabled")
+  (body "t3")
+  (check (= 4 (length asked)) "a 503 is no answer: asked again")
+  (body "t4") (body "t4")
+  (check (= 5 (length asked)) "a 404 is the endpoint's answer, kept")
+  (array/clear asked)
+  (((provider/dialects "anthropic") :request) "s" @[(user "hi")] @[]
+    (merge (provider/target {"model" "t5"}) {"key" "k" "effort" "high"}))
+  (check (empty? asked) "a request that thinks asks nothing")
+  (set provider/listing-get old)
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" ""))
+
 (deftest "anthropic_cache TTLs and the tools breakpoint"
   (defn body [&opt messages]
     (json/decode ((((provider/dialects "anthropic") :request) "s" (or messages @[(user "hi")])
@@ -221,6 +299,7 @@
 
 (deftest "provider listings: fetched, cached, failures kept beside rows"
   (mock-cfg "openai-completions" "m1" {"providers" {"mock" {"models" [{"id" "hand-typed"}]}}})
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" (util/path-join home "provider-models.json"))
   (def asked @[])
   (def answers @{(string (m :url) "/models")
                  {:status 200 :body (json/encode {"data" [{"id" "b-model" "context_length" 131072} {"id" "a-model"} {"id" "a-model"}]})}})
@@ -245,7 +324,8 @@
   (check (deep= [@[@{"id" "gemini-x" "display" "G"}] nil]
                 (provider/parse-listing (json/encode {"models" [{"name" "models/gemini-x" "displayName" "G"}]}))))
   (check (deep= [@[] nil] (provider/parse-listing `{"object":"list","data":null}`)) "ollama with nothing pulled")
-  (set provider/listing-get old))
+  (set provider/listing-get old)
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" ""))
 
 (deftest "Ollama answers at OLLAMA_HOST with no config entry"
   (mock-cfg "anthropic")
