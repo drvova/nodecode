@@ -483,3 +483,9 @@
 
 ((m :close))
 (finish)
+
+(deftest "(help :image) is on the manual while the gateway serves"
+  (def text (organism/help-topic :image))
+  (check (and text (string/find (string "owns the store " store-path " and serves its gateway") text)) text)
+  (check (string/find "another profile is another home and another organism, run with `nodecode -p NAME'" text))
+  (check (find |(= :image ($ 0)) (organism/state :help-topics)) "its line rides the help section"))

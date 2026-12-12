@@ -926,6 +926,22 @@
   (def p (scan-number (or (os/getenv "NODECODE_GATEWAY_PORT") "")))
   (when (and (int? p) (< 0 p 65536)) p))
 
+(def image-help-summary
+  "The line the help section carries for (help :image) while the gateway
+  serves."
+  "this process, its store and home, the operator's shells")
+
+(defn image-help-text
+  "(help :image): what this process owns and serves, that the operator's
+  shells attach to it, each a process of its own, and the rule that follows
+  (upstream's image-help-text, as this port's shells are). Nothing that
+  moves stands in it: the line rides every request's help section."
+  []
+  (def st (organism/state :store))
+  (string "This organism "
+          (if st (string "owns the store " (st :path) " and serves its gateway") "serves the gateway")
+          ". Its home is " (string/trimr (paths/home) "/") " (profile " (paths/profile-name) "): config.jsonc, secrets/, and under cells/ the layer and the knowledge cell of memories and skills live there; another profile is another home and another organism, run with `nodecode -p NAME'. The operator's shells attach to this gateway, each in a process of its own that holds no organism, and (os/getpid) is this process. A definition evaluated here changes this process, and every attached shell reads what it changed through the gateway; a change to shipped source reaches this process through a release rebuild and a relaunch."))
+
 (defn start
   "Listen on 127.0.0.1 and serve clients: on the port NODECODE_GATEWAY_PORT
   names, else on PORT when it is free (the port this store's gateway had
@@ -938,6 +954,8 @@
   (def [_ p] (net/localname server))
   (put state :server server)
   (put state :port p)
+  # What this process is, on the manual while this gateway serves.
+  (organism/set-help-topic :image image-help-summary image-help-text)
   (put state :stop on-stop)
   (put state :started-at (os/time))
   (store/listen (organism/store) on-fact)
@@ -949,6 +967,7 @@
   p)
 
 (defn stop []
+  (organism/set-help-topic :image nil)
   (when-let [s (state :server)] (net/close s) (put state :server nil))
   (eachp [_ c] (state :clients) (try (net/close (c :stream)) ([_] nil))))
 
