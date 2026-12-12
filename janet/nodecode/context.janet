@@ -472,6 +472,20 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
         (< value 999950) (tenths 1000 "k")
         (tenths 1000000 "M")))
 
+(defn without-old-preamble
+  "CONTENT, a first input's blocks, without the preamble this port's builds
+  before the pinned prompt wrote into it: a leading text block of the
+  operator's rules or the instructions files, `<harness name=...>', which
+  the pinned head carries now -- read twice otherwise."
+  [content]
+  (def b (first content))
+  (if (and (> (length content) 1) (dictionary? b) (= "text" (b "type"))
+           (string? (b "text"))
+           (or (string/has-prefix? "<harness name=\"operator-rules\">" (b "text"))
+               (string/has-prefix? "<harness name=\"instructions\">" (b "text"))))
+    (array/slice content 1)
+    content))
+
 (defn seq-line
   "The line every tool result the model reads ends with: the log position
   of its fact, which (context :drop ...) and (recall-entry N) name, and
@@ -615,7 +629,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
                                             ((stub 'turn-stub-text) (merge relief {:notes (filter |(<= ($ 0) (relief "watermark")) (get notes t @[]))})))}]
                           nil t :stub]))
       (case (e "type")
-        "turn.input_committed" (array/push out @["user" (or (p "content") []) id t])
+        "turn.input_committed" (array/push out @["user" (without-old-preamble (or (p "content") [])) id t])
         "turn.assistant_message_completed"
         (array/push out @["assistant" (if (and relief (< (e "seq") (relief "seq")))
                                         # a relief takes the reasoning of every round it found standing

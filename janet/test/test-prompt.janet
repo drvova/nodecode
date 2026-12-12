@@ -363,6 +363,23 @@
   (check (string/find (string "[seq " ((rs 1) "seq") " · context 70k of 200k]") ((last (m :requests)) :body))
          "the model's copy grows it in its [seq] line"))
 
+(deftest "an old first input's preamble is not read twice beside the pinned head"
+  (use-mock)
+  (def sid (turn/new-session :cwd proj))
+  (def old-preamble (string "<harness name=\"instructions\">\nFrom " (util/path-join proj "AGENTS.md") ":\nOld rules.\n</harness>"))
+  (store/append (st) sid "turn.started" @{"input" "hello" "kind" "prompt"} :turn-id "t-old")
+  (store/append (st) sid "turn.input_committed"
+                @{"disposition" "started" "content" @[@{"type" "text" "text" old-preamble} @{"type" "text" "text" "hello"}]}
+                :turn-id "t-old")
+  (store/append (st) sid "turn.assistant_message_completed" @{"blocks" @[@{"type" "text" "text" "hi"}]} :turn-id "t-old")
+  (store/append (st) sid "turn.completed" @{} :turn-id "t-old")
+  (array/clear (m :requests))
+  (array/push (m :script) {:text "again"})
+  (ask sid "next")
+  (def body ((first (m :requests)) :body))
+  (check (not (string/find "Old rules." body)) "the old block is gone")
+  (check (string/find "hello" body) "the ask it rode with stays"))
+
 (deftest "a session's effort binds only where its target admits it"
   (use-mock nil [{"id" "m1" "reasoning_options" [{"type" "effort" "values" ["low" "high"]}]}])
   (def sid (turn/new-session :cwd proj))
