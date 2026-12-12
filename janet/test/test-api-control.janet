@@ -112,4 +112,15 @@
   (check (string/find "number" (caught |(cells/api "POST" "/api/gateway/generations/rollback" {"number" "x"}))))
   (check (string/find "no generation 999" (caught |(cells/api "POST" "/api/gateway/generations/rollback" {"number" 999})))))
 
+(deftest "a generation sealed and one restored are facts of the log"
+  (def sealed (store/events-of-type (organism/store) "organism.generation_sealed"))
+  (check (not (empty? sealed)) "the boot's seal is on the record")
+  (def g (last (generations/all)))
+  (check (= (g "n") (get-in (last sealed) ["payload" "number"])) "under its number")
+  (check (= organism/version (get-in (last sealed) ["payload" "binary"])) "and the binary's version")
+  (generations/restore! (g "n"))
+  (def restored (last (store/events-of-type (organism/store) "organism.generation_restored")))
+  (check (= (g "n") (get-in restored ["payload" "to"])) "a restore names the generation it put back")
+  (check (indexed? (get-in restored ["payload" "lines"])) "and what it changed"))
+
 (finish)
