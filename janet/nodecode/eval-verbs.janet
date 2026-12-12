@@ -29,8 +29,11 @@
   "(turn) -- the turn this eval is working for, as a table, or nil outside
   one: :session-id, :turn-id and :parent (the session this one was forked
   from); its spend, :seconds since it opened, provider :rounds, tool
-  :calls and the :input-tokens, :output-tokens and :reasoning-tokens its
-  rounds reported; and :budget, the limits it runs under (:seconds :calls
+  :calls, the token counts its rounds reported (:input-tokens
+  :cached-input-tokens :output-tokens :reasoning-tokens), :context-tokens
+  the newest round placed in the window against :context-window (either
+  nil until known) and :quiet-seconds since the operator last read a
+  sentence from it; and :budget, the limits it runs under (:seconds :calls
   :tokens, each optional), or nil. A fresh table on every call."
   []
   (def sid (eval-session))
@@ -41,7 +44,10 @@
     @{:session-id sid :turn-id (t :id) :parent (get s "parent")
       :seconds (math/floor (/ (- (util/now-ms) (live :started)) 1000))
       :rounds (live :rounds) :calls (live :calls)
-      :input-tokens (live :input) :output-tokens (live :output) :reasoning-tokens (live :reasoning)
+      :input-tokens (live :input) :cached-input-tokens (or (live :cached) 0)
+      :output-tokens (live :output) :reasoning-tokens (live :reasoning)
+      :context-tokens (live :context-tokens) :context-window (live :context-window)
+      :quiet-seconds (math/floor (/ (- (util/now-ms) (or (live :text-at) (live :started))) 1000))
       :budget (when (live :budget) (table/clone (live :budget)))}))
 
 # ----------------------------------------------------------------- models
@@ -55,19 +61,30 @@
     id))
 
 (defn models
-  "(models) -- each configured provider with its model count, as [provider
-  count] pairs, the catalog the shell's /models picker shows; (models
-  \"provider\") -- that provider's model ids. An unconfigured provider
-  refuses, naming the configured set."
+  "(models) -- the catalog the shell's /models picker shows, as an answer:
+  [provider count] pairs over every provider the picker lists; (models
+  \"provider\") -- that provider's model ids, and when its fetched listing
+  failed a line saying why (the configured models still count). Stale or
+  absent fetched listings are refreshed first, so the answer is the
+  picker's, not a cold cache's. An unconfigured provider refuses, naming
+  the configured set."
   [&opt provider-name]
-  (def ps (provider/providers))
-  (def known (sort (keys ps)))
-  (when (and provider-name (not (ps provider-name)))
+  (def known (sort (distinct [;(provider/connected-provider-ids) ;(provider/listable-provider-ids)])))
+  (defn known? [p] (find |(= (string/ascii-lower p) (string/ascii-lower $)) known))
+  (when (and provider-name (not (and (string? provider-name) (known? provider-name))))
     (error (string "no provider " (string/format "%j" provider-name) " is configured"
                    (if (empty? known) "" (string " (configured: " (string/join known ", ") ")")))))
+  (def asked (if provider-name [(known? provider-name)] known))
+  (def stale (filter |(index-of $ asked) (provider/stale-provider-ids)))
+  (unless (empty? stale) (provider/refresh-provider-models stale))
+  (def [rows] (provider/model-choices))
+  (defn ids-for [p] (seq [r :in rows :when (= (string/ascii-lower p) (string/ascii-lower (r "provider")))] (r "model")))
   (if provider-name
-    (listed-ids (ps provider-name))
-    (seq [id :in known] [id (length (listed-ids (ps id)))])))
+    (let [p (known? provider-name)
+          err (get (provider/provider-models-entry p) :error)]
+      (when err (print "[" p ": its listing failed: " err "]"))
+      (ids-for p))
+    (seq [id :in known] [id (length (ids-for id))])))
 
 (defn- refusal-of
   "Why PROVIDER cannot serve MODEL, or nil: no such provider, or a listing

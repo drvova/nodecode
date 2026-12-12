@@ -58,6 +58,24 @@
   (commands/open-sessions-dialog model)
   (def d (dialog/current model))
   (check (= "Sessions" (d :title)))
-  (check (= "not connected" (d :empty-label))))
+  (check (= "not connected" (d :empty-label)))
+  (check (deep= @["This folder" "All"] (map |($ :label) (d :tabs))) "opens on This folder, Tab reaching All"))
+
+
+(deftest "sessions: the This folder and All tabs"
+  (def by-id (tabseq [e :in entries] (e "id") e))
+  (check (= "/w" (commands/session-folder by-id "s-a1x")) "a fork belongs to the folder its tree began in")
+  (def tabs (commands/sessions-folder-tabs entries by-id "/v"))
+  (check (deep= @["This folder" "All"] (map |($ :label) tabs)))
+  (check (= 1 ((tabs 0) :count)) "this folder's count")
+  (check (= 5 ((tabs 1) :count)) "every session")
+  (check (nil? ((first (commands/sessions-folder-tabs nil by-id "/v")) :count)) "no count while the read is out")
+  (def model (m/make-model :session-id "s-x"))
+  (frame/update model (msg/window-size 100 30))
+  (def d (dialog/open-picker-dialog model "Sessions" (commands/sessions-fold-rows entries by-id @{} nil NOW-MS) (fn [&] nil)
+                                    :tabs tabs))
+  (check (deep= @["Yesterday" "fix the build"] (labels (dialog/picker-visible-rows d))) "This folder: its sessions under their day")
+  (frame/update model (msg/key :tab))
+  (check (deep= @["Today" "▸ Build the parser" "Yesterday" "fix the build"] (labels (dialog/picker-visible-rows d))) "Tab: All"))
 
 (finish)

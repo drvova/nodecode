@@ -98,7 +98,15 @@
   (and none is handing over to its successor). Returns [port
   started-proc-or-nil]."
   [store-path &named seconds no-start extra-env]
-  (var port (owner-port store-path))
+  # A port counts once it answers: the .owner a new organism finds still
+  # names its predecessor's port until it writes its own, and between the
+  # two a stale port refuses the connection.
+  (defn answering [port]
+    (when port
+      (when-let [c (try (util/connect "127.0.0.1" port) ([_] nil))]
+        (net/close c)
+        port)))
+  (var port (answering (owner-port store-path)))
   (var proc nil)
   (def deadline (+ (util/monotonic) (or seconds 30)))
   (while (and (nil? port) (< (util/monotonic) deadline))
@@ -106,7 +114,7 @@
                (not (handing-over? store-path)))
       (set proc (spawn-organism store-path extra-env)))
     (ev/sleep 0.05)
-    (set port (owner-port store-path)))
+    (set port (answering (owner-port store-path))))
   (unless port
     (when proc (try (os/proc-kill proc) ([_] nil)))
     (error (string "no organism serves " store-path)))

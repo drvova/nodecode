@@ -11,6 +11,7 @@
 (import /nodecode/util)
 (import /nodecode/json)
 (import /nodecode/store)
+(import /nodecode/client)
 (import /test/mock)
 
 (def home (scratch-home "acp"))
@@ -277,6 +278,32 @@
   (check (string/find "back again" (texts (updates c sid "agent_message_chunk"))))
   (check (zero? ((c :close))) "acp exits 0")
   (check (wait-until |(not (store/owned-elsewhere? store-path)) 10) "the organism it started again stopped"))
+
+(deftest "a port the .owner names counts once it answers"
+  # The .owner a new organism finds still names its predecessor's port
+  # until it writes its own: a client reading it then was refused.  A
+  # process of its own holds the lock, names a dead port, then a live one.
+  (def other (util/path-join home "other" "history.jsonl"))
+  (def script (string/format ```
+(import /nodecode/store)
+(def path %j)
+(def lock (store/try-own path))
+(def dead (let [s (net/listen "127.0.0.1" 0) [_ p] (net/localname s)] (net/close s) p))
+(store/publish-endpoint path dead)
+(ev/sleep 0.6)
+(def server (net/listen "127.0.0.1" 0))
+(store/publish-endpoint path ((net/localname server) 1))
+(ev/go (fn [] (net/accept-loop server (fn [c] (net/close c)))))
+(ev/sleep 5)
+(os/exit 0)``` other))
+  (def holder (os/spawn ["janet" "-e" script] :p))
+  (check (wait-until |(get (store/read-owner other) "port") 10) "the holder named a port")
+  (def stale (get (store/read-owner other) "port"))
+  (def r (try (client/find-or-start other :seconds 4 :no-start true) ([e] (string e))))
+  (check (and (indexed? r) (not= stale (r 0)) (= (r 0) (get (store/read-owner other) "port")))
+         (string/format "the answering port, not the stale one: %j" r))
+  (os/proc-kill holder)
+  (os/proc-wait holder))
 
 (deftest "acp takes no session id"
   (def r (util/run [;self "acp" "s-x"] :env env))

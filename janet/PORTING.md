@@ -312,8 +312,8 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     organism refuses is said, the first prompt not sent;
   - bare `resume` opens the session picker (`/sessions`) on a fresh
     session, as does a SESSION-ID the home holds no session under, the
-    picker titled `No session ID in this home`; this port's picker has no
-    This folder and All tabs;
+    picker titled `No session ID in this home`, on its This folder tab
+    (All every session);
   - `add --wait SECONDS` (default 600) bounds the organism's install of the
     cell by an `ev/with-deadline` of the time less the switch margin
     (`min(30, SECONDS/2)`), and the shell says it stopped waiting after the
@@ -451,12 +451,13 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   models.dev says reads text only, in upstream's words (one the catalog
   does not know is tried). A top-level `(patch ...)` in a snippet has its
   forms quoted before it runs: `patch` is a function, since a macro in the
-  shared environment would capture a cell's local of that name. `(turn)` carries the
-  spend this port's turns track (seconds, rounds, calls, input, output
-  and reasoning tokens, the budget); upstream's cached-input and context
-  counts are not tracked per turn here. `(models)` reads the configured
-  lanes' listings; it does not refresh a listing (the catalog is
-  another package's). A multi-line string prints raw under `[text: N
+  shared environment would capture a cell's local of that name. `(turn)` is
+  upstream's plist as a table, every key: each round folds its cache
+  reads, the prompt it placed in the window against the window it ran
+  under (context.window, else the model's own, else the default) and,
+  when it said something, the clock `:quiet-seconds` counts from.
+  `(models)` refreshes stale or absent provider listings first, as
+  upstream's does, and counts the picker's rows. A multi-line string prints raw under `[text: N
   lines, M characters]`. A form whose value is a read of memory is
   watched: shown again, as `[watched FORM: old -> new]`, when an eval
   that acted changes it. Upstream tells a memory read by the reads a
@@ -1318,8 +1319,10 @@ How it differs:
   surface through the admin `api` op. Narrowed, with the reason:
   - `/sessions` folds forks under the session they came off (Right opens
     them, Left folds them) under a heading per day, from
-    `GET /api/gateway/sessions`; it has no per-folder tab and no running
-    clock on a row.
+    `GET /api/gateway/sessions`, under upstream's tabs: This folder (the
+    trees begun in this shell's folder, a day heading kept over its own
+    rows) and All, each counted; Tab moves between them, as does an arrow
+    with nothing to fold. It has no running clock on a row.
   - `/status` shows what the Janet organism reports (version, cells,
     tasks, the target, today's usage): there is no attention ranking.
   - `/usage` and `/account` are upstream's (`tui/usage-dialog.janet`):
@@ -1369,8 +1372,9 @@ How it differs:
     `/api/gateway/config`; the TUI draws no generated page from them.
   - `/cells` has a Hub tab (Tab, or Left and Right): the hub's entries
     under the index that lists each, Space asking in place before a second
-    Space installs one at the commit read; there is no new-cell scaffold
-    row (the `new-cell` eval verb makes a cell; see "Made cells");
+    Space installs one at the commit read; Home's first row, `+ New
+    cell`, and `/cells new [NAME | WHAT IT DOES]` leave "Make a cell
+    that " in the composer for the agent to build (see "Made cells");
     `/generations` shows what a generation recorded (version, reason, the
     cell folders' heads).
   - The setup walk offers a found agent home whole (preview, then Import),
