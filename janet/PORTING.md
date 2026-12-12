@@ -162,10 +162,16 @@ redefinition by the agent reaches shipped callers at once.
     skill, the operator rules, the AGENTS.md-style instructions under a
     64 KiB budget, the memory index pinned/ranked/budgeted and scoped to
     the project, and the live notices, build skew and resume note) ride a
-    head ahead of the first user message. A later change is a
+    head ahead of the first user message. The pin carries the tools too:
+    every later request sends those bytes, a pinned tool no longer bound
+    is withdrawn by a reminder ("No longer available: ..."), and one bound
+    since waits for the next pin (a pin an older build wrote holds no
+    tools: the current ones are offered). A later change is a
     `<system-reminder>` delta (kind change, `+`/`-` lines) at the turn it
     is seen; the pin is taken afresh when the history floor moves. The
-    prompt is computed once per turn and never drifts mid-turn.
+    prompt is computed once per turn and never drifts mid-turn. An old
+    log's first input, which carried the rules and instructions as a
+    leading `<harness name=...>` block, is replayed without it.
   - Help: `(help)` is upstream's index (verbs, then topics); every topic's
     text is upstream's verbatim (`manual-text.janet`, loaded on first use).
   - The window: `NODECODE_CONTEXT_TOKENS`, then the model's configured,
@@ -173,7 +179,10 @@ redefinition by the agent reaches shipped callers at once.
     and refused (`context-window-observations` in the store's state, by
     provider/model). The prompt estimate is provider.janet's chars/4 times
     a per-model ratio calibrated from each round's reported input tokens
-    (clamped to 0.5-4, blended by half). Past 85% the model is warned once
+    (clamped to 0.5-4, blended by half); the belief and the ratio live in
+    provider.janet, as upstream's, and the output cap reads both (a round
+    our own cap refuses when only the ratio fills the window forgets the
+    ratio once and goes). Past 85% the model is warned once
     (`(context :drop ...)`), and the request after that evicts whole turns
     down to 50% (`session.context.evicted`, reasons budget_fill,
     provider_rejected, operator_requested, room_budget) leaving a real stub
@@ -181,7 +190,18 @@ redefinition by the agent reaches shipped callers at once.
     (`context.soft_ceiling_tokens`, 160000; floor ratio 0.6) first thins old
     results to their head, then evicts rounds (`turn.context.evicted`).
     A 400/413 that names the context records the ceiling and evicts a step,
-    up to eight times.
+    up to eight times, before the failover chain is asked. Past a fill
+    threshold (60k, or half the window when smaller) every result's seq
+    line says how full the window is, `[seq 57 · context 87k of 180k]`,
+    from the fact's metadata (`spend`). An eviction stub's `defined:`
+    clause honours `organism.definition_forgotten`, the fact a `(forget
+    name)` now writes. The shell's header reads the window of the round's
+    model and the organism's 85% line.
+  - Facts: `organism.generation_sealed` and `organism.generation_restored`
+    record each generation sealed and restored; `(move-sessions FROM TO)`
+    writes one `session.moved` per session a renamed folder carries, and
+    the store reads a session's folder from the newest. `(help :image)` is
+    on the manual while the gateway serves.
   - `(recall-log :match "text" :kinds :before :after :limit :session-id)`
     scans a session's log as upstream's; `recall-entry` reads one whole.
   - Effort is admitted at turn start: a pick the target's ladder does not
@@ -2110,6 +2130,14 @@ Bisected, measured, and fixed without leaving out a feature:
      part under 1.9 MB and 2,300 tables, every slot packed and deflated,
      the cells deflated under half their size and the kit free of private
      bindings.
+   - The guard had measured nothing: its probe ran under `janet -e`, whose
+     defs land in the root environment, so the image it marshalled was a
+     7-byte reference.  It runs the probe from a file now and checks that
+     the image it measured is over 1 MB.  WP2's prompt and window work
+     then slotted its cold code: the line shell rides the TUI's pack
+     (`tui/app.janet`'s `line-shell`), the snapshot store is a slot of
+     `checkpoint.janet` (`slot/stubs`), and context.txt's machinery is a
+     slot (`context-file.janet`).
 3. **The organism carried the TUI's pack.** A process that never opens the
    TUI (`serve`, `rpc`, `mcp`, `acp`, `worker`) lets go of it
    (`lazy/release!`), and the organism collects once it is up: idle

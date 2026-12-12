@@ -25,11 +25,11 @@
 (import ./provider)
 (import ./slot)
 
-(def eviction-kind
+(def- eviction-kind
   "The fact an eviction of whole turns is (upstream's session.context.evicted)."
   "session.context.evicted")
 
-(def eviction-kinds
+(def- eviction-kinds
   "Every kind an eviction of whole turns was written as: this port's logs
   before 0.9 named it context.evicted, and they still read."
   ["session.context.evicted" "context.evicted"])
@@ -62,7 +62,7 @@
   [files]
   ((slot/resolve instructions-slot 'instructions-section) files))
 
-(defn operator-rules-section
+(defn- operator-rules-section
   "The home's AGENTS.md as the `operator-rules' section, or nil
   (instructions.janet)."
   []
@@ -77,18 +77,18 @@
 
 # --- the folder ------------------------------------------------------------
 
-(def folder-section
+(def- folder-section
   "The `folder' section, over the session's directory and the home. Mutable material."
   "This session's folder is %s: the operator opened the session there, and it is what \"here\" means to them. sh runs in it, and the file verbs resolve a relative path against it. An image file you name in an answer as ![alt](path) is drawn in that answer for the operator. Your home, %s, holds your own config, memory and cells, not the operator's work.")
 
-(def guest-line
+(def- guest-line
   "What a guest session's folder section adds: this port's guest sessions run
   their evals in a worker and keep nothing."
   "This is a guest session: eval runs in an isolated worker and nothing is kept.")
 
 # --- the manual ------------------------------------------------------------
 
-(def help-section
+(def- help-section
   "The help section every session reads, over the topic lines. Mutable material."
   "The manual, read when a round needs it: (help :topic) answers one of these, the running cells' among them, and (help) indexes every verb.\n%s")
 
@@ -98,7 +98,7 @@
   []
   [;manual/topics ;(organism/state :help-topics)])
 
-(defn help-budget
+(defn- help-budget
   "The help section's budget in characters, help.hot_budget (8192); nil,
   every topic described, when the config holds a member of the wrong shape."
   []
@@ -133,7 +133,7 @@
 
 # --- the build ---------------------------------------------------------------
 
-(defn build-skew-text
+(defn- build-skew-text
   "The `build' live section: when this process runs from the installer's
   layout and the release `current' names is another -- what `nodecode
   --version' answers and the next start runs -- a line naming both; else nil."
@@ -146,7 +146,7 @@
 
 # --- the sections ------------------------------------------------------------
 
-(defn index-text
+(defn- index-text
   "The index SESSION reads: what its conversation is pinned with; \"\" for a
   guest, who sees none of the operator's kept memories and skills."
   [session]
@@ -182,7 +182,7 @@
     [;(filter |(not= (section 0) ($ 0)) sections) section]
     sections))
 
-(defn standing-sections
+(defn- standing-sections
   "The standing sections SESSION runs under: the cells' (harness-sections),
   then the operator's rules, the folder, the instructions files and the
   manual's topic lines, and INDEX, the index's text, last."
@@ -200,7 +200,7 @@
     (set sections (put-section sections projected)))
   sections)
 
-(defn kept-sections
+(defn- kept-sections
   "SECTIONS as a prompt keeps them: an empty one dropped, as no block renders
   it, and each name once, its first standing."
   [sections]
@@ -217,19 +217,19 @@
 # head of the conversation, one user message joined ahead of the first user
 # message's own text.  Both are the cached prefix.
 
-(def system-section-names
+(def- system-section-names
   "The standing sections the system message carries; every other one rides
   the head message. Mutable material."
   ["folder" "help"])
 
-(defn overlay
+(defn- overlay
   "BASE plus SECTIONS as harness blocks, each on a blank line; an empty
   section is no block."
   [base sections]
   (string base (string/join (seq [[name text] :in sections :when (not= "" text)]
                               (string "\n\n" (harness-block name text))))))
 
-(defn prompt-messages
+(defn- prompt-messages
   "[SYSTEM HEAD]: the system message's text -- BASE and the sections
   system-section-names names -- and the head message's text, the rest as
   harness blocks (\"\" for none)."
@@ -238,7 +238,7 @@
   [(overlay base (filter sys? sections))
    (string/triml (overlay "" (filter |(not (sys? $)) sections)) "\n")])
 
-(def system-prompt-base
+(def- system-prompt-base
   ``You are Nodecode, a living agent: one long-running Janet process that rewrites itself.
 
 You have one tool, `eval`. It evaluates Janet forms inside the running organism and returns one `=>` line per form. Everything is a form in an eval call: a shell command is (sh "cmd"), a file edit is (edit path old new), a new capability is a (defn ...).
@@ -283,7 +283,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   "How much of a removed line a reminder quotes: enough to place it."
   160)
 
-(defn history-floor
+(defn- history-floor
   "SID's history floor: the log position of the newest eviction fact its
   head sees, 0 for none. A pin taken under another floor is taken again."
   [st sid]
@@ -305,7 +305,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
       [;sections [name text]])
     (filter |(not= name ($ 0)) sections)))
 
-(defn fold-prompt-facts
+(defn- fold-prompt-facts
   "The conversation prompt FACTS leave standing -- turn.context.prompt
   facts, oldest first, a pin leading -- @{:base :sections :tools :floor
   :told-base :told-sections :withdrawn}, or nil when none pins."
@@ -326,12 +326,12 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
         (put cp :withdrawn (filter string? (or (p "withdrawn") []))))))
   cp)
 
-(defn tool-name
+(defn- tool-name
   "The function name TOOL, one tool spec, offers."
   [tool]
   (or (get tool "name") (get-in tool ["function" "name"])))
 
-(defn prompt-facts
+(defn- prompt-facts
   "SID's turn.context.prompt facts from the newest pin its head sees on,
   oldest first: its own and its ancestors' through the lineage."
   [st sid]
@@ -344,19 +344,19 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 
 (def- reminder-slot (slot/declare "./reminder" ['text-change 'prompt-reminder]))
 
-(defn text-change
+(defn- text-change
   "NEW as a reminder says it after OLD: [TEXT LINES?] (reminder.janet)."
   [old new]
   ((slot/resolve reminder-slot 'text-change) old new))
 
-(defn prompt-reminder
+(defn- prompt-reminder
   "The <system-reminder> telling the model BASE, the new base or nil, and
   the section CHANGES and the pinned tools GONE and BACK since CP last told
   it (reminder.janet)."
   [cp base changes &opt gone back]
   ((slot/resolve reminder-slot 'prompt-reminder) cp base changes gone back))
 
-(defn prompt-change
+(defn- prompt-change
   "What changed between what CP, the conversation prompt, last told the
   model and BASE, SECTIONS and TOOLS, the prompt it would be given now, as
   a change fact's payload -- the changed base, the section changes, the
@@ -472,7 +472,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
         (< value 999950) (tenths 1000 "k")
         (tenths 1000000 "M")))
 
-(defn without-old-preamble
+(defn- without-old-preamble
   "CONTENT, a first input's blocks, without the preamble this port's builds
   before the pinned prompt wrote into it: a leading text block of the
   operator's rules or the instructions files, `<harness name=...>', which
@@ -486,7 +486,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
     (array/slice content 1)
     content))
 
-(defn seq-line
+(defn- seq-line
   "The line every tool result the model reads ends with: the log position
   of its fact, which (context :drop ...) and (recall-entry N) name, and
   after it the facts of the SPEND line its metadata carries, in the one
@@ -517,7 +517,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   line that counts the evictions it holds."
   12)
 
-(def system-stub-prefix
+(def- system-stub-prefix
   "What a message of the harness's own opens with on the wire, carried as
   user text (upstream's SYSTEM-STUB-TEXT)."
   "[system] ")
@@ -658,7 +658,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 (defn call-ids [blocks] (seq [b :in blocks :when (= "tool_call" (b "type"))] (b "id")))
 (defn text-of-blocks [blocks] (string/join (seq [b :in blocks :when (= "text" (b "type"))] (b "text")) ""))
 
-(defn note-fragment [text]
+(defn- note-fragment [text]
   @["assistant" [@{"type" "text" "text" (string note-label "\n" text)}] nil nil :note])
 
 (defn id-position
@@ -778,7 +778,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (answer-open)
   msgs)
 
-(defn with-head
+(defn- with-head
   "MSGS with HEAD, the head message's text, joined ahead of the first user
   message's own text: the standing block the system message does not carry,
   at the head of the conversation, where every round's prefix repeats it."
@@ -821,7 +821,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 # edited, a dropped block's (recall-entry N) reads it back, and a rewind
 # past the turn that edited takes the edit back with it.
 
-(def contract
+(def- contract
   "The fact an accepted edit leaves, turn-scoped. START and SOURCE are the
   first and newest log positions the edit covered; ITEMS what that history
   now reads, in order -- {id} a message kept as it is, {id calls} an
@@ -862,7 +862,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
       (= role "tool") (array/push out [id "tool" f (carrier-of ((first blocks) "id"))])))
   out)
 
-(defn seq-predicate
+(defn- seq-predicate
   "SPEC, the blocks :drop or :keep (WHAT) names -- true for every block, a
   seq, an id, a '(FROM .. TO) span, or a list of them -- as a predicate
   over a block's id."
@@ -1004,16 +1004,16 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 
 # The belief and the calibration are the provider's (upstream's
 # provider.lisp): the output cap reads them as eviction does.
-(def positive-integer "V when it is a positive integer, else nil." provider/positive-integer)
-(def prior-window "[WINDOW OPERATOR?] target T's sources say (provider/prior-window)." provider/prior-window)
-(def observations-key "The store state that keeps what windows were learned." provider/observations-key)
-(def observation-key "The observations key of target T: provider/model." provider/observation-key)
-(def window-observation "[floor ceiling] learned for target T (provider/window-observation)." provider/window-observation)
+(def- positive-integer "V when it is a positive integer, else nil." provider/positive-integer)
+(def- prior-window "[WINDOW OPERATOR?] target T's sources say (provider/prior-window)." provider/prior-window)
+(def- observations-key "The store state that keeps what windows were learned." provider/observations-key)
+(def- observation-key "The observations key of target T: provider/model." provider/observation-key)
+(def- window-observation "[floor ceiling] learned for target T (provider/window-observation)." provider/window-observation)
 (def observe-window-floor "Record a floor for T's window (provider/observe-window-floor)." provider/observe-window-floor)
 (def observe-window-rejection "Record a ceiling for T's window (provider/observe-window-rejection)." provider/observe-window-rejection)
 (def window-view "Target T's window belief, [window grade floor] (provider/window-view)." provider/window-view)
-(def estimate-ratio-bounds "The ratio bounds (provider/estimate-ratio-bounds)." provider/estimate-ratio-bounds)
-(def estimate-blend "The blend weight (provider/estimate-blend)." provider/estimate-blend)
+(def- estimate-ratio-bounds "The ratio bounds (provider/estimate-ratio-bounds)." provider/estimate-ratio-bounds)
+(def- estimate-blend "The blend weight (provider/estimate-blend)." provider/estimate-blend)
 (def estimate-ratio "PROVIDER's MODEL measured/estimated ratio (provider/estimate-ratio)." provider/estimate-ratio)
 (def observe-estimate "Fold one round's counts into the ratio (provider/observe-estimate)." provider/observe-estimate)
 (def forget-estimate "Drop a model's ratio (provider/forget-estimate)." provider/forget-estimate)
@@ -1083,7 +1083,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   thinning the rounds older than them is enough."
   8)
 
-(def soft-floor-ratio-default
+(def- soft-floor-ratio-default
   "The soft floor's share of the soft ceiling when context.soft_floor_ratio
   is unset."
   0.6)
@@ -1105,7 +1105,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (if (and (number? v) (< 100000 (math/round (* v 1000000)) 900000)) v soft-floor-ratio-default))
 
 
-(defn evict-one-step
+(defn- evict-one-step
   "One recovery eviction step after a context rejection: the oldest retained
   turn but TID, else the live turn's rounds (relief.janet).  True when it
   moved anything."
@@ -1196,7 +1196,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   [sid]
   ((slot/resolve file-slot 'context-file) sid))
 
-(defn render-context
+(defn- render-context
   "[TEXT RECORD]: SID's retained history as context.txt reads it, a block a
   message, and the record of what each block was."
   [st sid]
@@ -1208,7 +1208,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   [st sid]
   ((slot/resolve file-slot 'export-context-file) st sid))
 
-(defn context-blocks
+(defn- context-blocks
   "TEXT, an edited context.txt, after its first line as blocks [ID KIND NAME
   BODY] (context-file.janet's)."
   [text]
