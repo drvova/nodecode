@@ -328,6 +328,24 @@
   (check (string/find "defined: old-shape-fn · kept-fn" body) body)
   (check (not (string/find "gone-fn" body)) "the forgotten name is a tombstone"))
 
+(deftest "move-sessions: a folder renamed carries its sessions, one session.moved each"
+  (def a (util/path-join home "mv-a"))
+  (def b (util/path-join home "mv-b"))
+  (util/mkdirp (util/path-join a "sub"))
+  (def s1 (turn/new-session :cwd a))
+  (def s2 (turn/new-session :cwd (util/path-join a "sub")))
+  (def other (turn/new-session :cwd proj))
+  (util/mkdirp b)
+  (check (string/find "nothing was moved" (try (turn/move-sessions a b) ([e] e))) "a folder missing under TO refuses")
+  (check (empty? (events-of s1 "session.moved")) "and nothing is written")
+  (util/mkdirp (util/path-join b "sub"))
+  (def moves (turn/move-sessions a b))
+  (check (deep= @[s1 s2] (map first moves)) "in the order they were created")
+  (check (= b ((turn/session s1) "cwd")) "the folder the session reads now")
+  (check (= (util/path-join b "sub") ((turn/session s2) "cwd")))
+  (check (= proj ((turn/session other) "cwd")) "a session elsewhere stays")
+  (check (= a (get-in (first (events-of s1 "session.moved")) ["payload" "from"])) "the fact keeps where it was"))
+
 (deftest "a session's effort binds only where its target admits it"
   (use-mock nil [{"id" "m1" "reasoning_options" [{"type" "effort" "values" ["low" "high"]}]}])
   (def sid (turn/new-session :cwd proj))

@@ -1181,6 +1181,38 @@
                         (string "evicted " (length turn-ids) " turns")) "Take whole turns out of the context.")
 (evolve/expose 'define-tool* register-tool "Offer the model a tool.")
 (evolve/expose 'turn-context-prompt turn-context-prompt "Put text into the round about to be asked of a turn (the round point's op).")
+(defn move-sessions
+  "Move every session whose folder is FROM, or a folder inside it, to the
+  same place under TO, one session.moved fact each => @[[SESSION-ID OLD NEW]
+  ...] in the order the sessions were created. SESSIONS, ids, moves only
+  those. TO, and every folder under it a session lands in, must be there,
+  or nothing is written; FROM need not be (the usual call follows a
+  rename). A child created after the move inherits the folder its parent
+  has now (upstream's move-sessions)."
+  [from to &named sessions]
+  (def st (organism/store))
+  (defn trim [p] (let [t (string/trimr p "/")] (if (empty? t) "/" t)))
+  (def from (trim (util/resolve-path from)))
+  (def to (trim (util/resolve-path to)))
+  (unless (util/dir? to) (error (string "no folder " to)))
+  (defn place [cwd]
+    (def folder (trim cwd))
+    (when (or (= folder from) (string/has-prefix? (string from "/") folder))
+      (def p (string to (string/slice folder (length from))))
+      (def p (if (empty? p) "/" p))
+      (unless (util/dir? p) (error (string "no folder " p ": nothing was moved")))
+      p))
+  (if (= from to) @[]
+    (let [moves (seq [s :in (sort-by |(or (first ($ :seqs)) 0) (store/sessions st))
+                      :let [id (s :id) cwd (s "cwd")]
+                      :when (and (string? cwd) (or (nil? sessions) (index-of id sessions)))
+                      :let [p (place cwd)] :when p]
+                  [id cwd p])]
+      (each [id cwd p] moves
+        (store/append st id "session.moved" @{"cwd" p "from" cwd}))
+      moves)))
+
+(evolve/expose 'move-sessions move-sessions (get (dyn 'move-sessions) :doc))
 (evolve/expose 'submit (fn [sid text] (get (submit sid (content-of text)) :turn_id)) "Start a turn on a session.")
 (evolve/expose 'new-session (fn [&named cwd] (new-session :cwd cwd)) "Make a session.")
 (evolve/expose 'session-id (fn [] (get (dyn :nc/ctx) :session-id)) "The calling session's id.")

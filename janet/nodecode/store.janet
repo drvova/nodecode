@@ -83,6 +83,8 @@
       "session.title" (put s "title" (let [t (payload "title")] (unless (= "" t) t)))
       "session.titled" (put s "title" (let [t (payload "title")] (unless (= "" t) t)))
       "session.model_selected" (each k ["provider" "model" "effort"] (put s k (payload k)))
+      # A session's folder from here on (move-sessions).
+      "session.moved" (when (string? (payload "cwd")) (put s "cwd" (payload "cwd")))
       nil)))
 
 (defn- scan
