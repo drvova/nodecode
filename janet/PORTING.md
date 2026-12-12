@@ -449,12 +449,13 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   models.dev says reads text only, in upstream's words (one the catalog
   does not know is tried). A top-level `(patch ...)` in a snippet has its
   forms quoted before it runs: `patch` is a function, since a macro in the
-  shared environment would capture a cell's local of that name. `(turn)` carries the
-  spend this port's turns track (seconds, rounds, calls, input, output
-  and reasoning tokens, the budget); upstream's cached-input and context
-  counts are not tracked per turn here. `(models)` reads the configured
-  lanes' listings; it does not refresh a listing (the catalog is
-  another package's). A multi-line string prints raw under `[text: N
+  shared environment would capture a cell's local of that name. `(turn)` is
+  upstream's plist as a table, every key: each round folds its cache
+  reads, the prompt it placed in the window against the window it ran
+  under (context.window, else the model's own, else the default) and,
+  when it said something, the clock `:quiet-seconds` counts from.
+  `(models)` refreshes stale or absent provider listings first, as
+  upstream's does, and counts the picker's rows. A multi-line string prints raw under `[text: N
   lines, M characters]`. A form whose value is a read of memory is
   watched: shown again, as `[watched FORM: old -> new]`, when an eval
   that acted changes it. Upstream tells a memory read by the reads a
@@ -1353,8 +1354,9 @@ How it differs:
     `/api/gateway/config`; the TUI draws no generated page from them.
   - `/cells` has a Hub tab (Tab, or Left and Right): the hub's entries
     under the index that lists each, Space asking in place before a second
-    Space installs one at the commit read; there is no new-cell scaffold
-    row (the `new-cell` eval verb makes a cell; see "Made cells");
+    Space installs one at the commit read; Home's first row, `+ New
+    cell`, and `/cells new [NAME | WHAT IT DOES]` leave "Make a cell
+    that " in the composer for the agent to build (see "Made cells");
     `/generations` shows what a generation recorded (version, reason, the
     cell folders' heads).
   - The setup walk offers a found agent home whole (preview, then Import),

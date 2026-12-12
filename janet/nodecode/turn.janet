@@ -289,6 +289,28 @@
         (pos? h) (string h "h" (if coarse "" (string " " m "m")))
         (pos? m) (string m "m") (string s "s")))
 
+(defn- round-window
+  "The window a round on PROVIDER's MODEL runs under: the configured
+  context.window, else what the model takes, else the default."
+  [p m]
+  (or (config/get-in ["context" "window"])
+      (try ((provider/capability p m) :context) ([_] nil))
+      (context/window)))
+
+(defn- note-round-context
+  "Fold a round's usage U into LIVE past its token counts (upstream's
+  NOTE-ROUND): cache reads; the prompt it placed in the window (input,
+  cache reads and cache writes, the footer's rule) against the window it
+  ran under; and, when it said something the operator reads, the clock
+  quiet-seconds counts from."
+  [live u p m text?]
+  (put live :cached (+ (live :cached) (or (u "cache_read") 0)))
+  (def prompt (filter number? [(u "input_tokens") (u "cache_read") (u "cache_write")]))
+  (unless (empty? prompt) (put live :context-tokens (sum prompt)))
+  (def w (round-window p m))
+  (when (and (int? w) (pos? w)) (put live :context-window w))
+  (when text? (put live :text-at (util/now-ms))))
+
 (defn- billable [live] (+ (live :input) (live :output) (live :reasoning)))
 
 (defn- live-seconds [live] (/ (- (util/now-ms) (live :started)) 1000))
@@ -400,7 +422,8 @@
                            "provider" (t "provider") "model" (t "model") "effort" (t "effort")}
                          (if (turn :source) {"source" (turn :source)} {}))
                   :turn-id tid :command-id (turn :command-id) :schema-version 2))
-  (def live @{:started (util/now-ms) :rounds (if resumed (resumed :rounds) 0) :calls 0 :input 0 :output 0 :reasoning 0 :closing false
+  (def live @{:started (util/now-ms) :rounds (if resumed (resumed :rounds) 0) :calls 0 :input 0 :output 0 :reasoning 0 :cached 0 :closing false
+              :text-at (util/now-ms) :context-tokens nil :context-window nil
               :budget (budget-limits (try (turn-budget @{:session-id sid :turn-id tid :parent (s "parent")})
                                        ([e] (tasks/log "the budget of " sid "'s turn is unreadable: " e) nil)))})
   (put turn :live live)
@@ -545,6 +568,7 @@
     (put live :input (+ (live :input) (or (u "input_tokens") 0)))
     (put live :output (+ (live :output) (or (u "output_tokens") 0)))
     (put live :reasoning (+ (live :reasoning) (or (u "reasoning_tokens") 0)))
+    (note-round-context live u (result "provider") (result "model") (not (util/blank? (text-of (result "content")))))
     (if (empty? calls)
       (if (empty? (turn :steer)) (set done true))
       (do
