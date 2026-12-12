@@ -756,6 +756,39 @@
   (check (empty? (tray)) "all done: the tray goes")
   (check (= band-alone (get-in model [:band :height])) "and the band takes its rows back"))
 
+(deftest "todo tray: a click on its heading folds it to that row and back"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn todos [items]
+    (frame/update model @{:type :gateway-frame
+                          :frame {"payload" {"type" "session_stream_event"
+                                             "frame" {"event" (ev "session.todos" {"items" items})}}}}))
+  (defn item [i status] {"text" (string "step " i) "status" status})
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn tray [] (filter |(string/find "step " $) (rows)))
+  (defn click-heading []
+    (def y (inc (find-index |(string/find "Todos " $) (rows))))
+    (frame/update model (msg/mouse :click 6 y :button :left)))
+  (def band-alone (do (frame/compose-frame model) (get-in model [:band :height])))
+  (def four [(item 1 "done") (item 2 "in_progress") (item 3 "pending") (item 4 "pending")])
+  (todos four)
+  (check (find |(string/find "Todos 1/4 ▾" $) (rows)) "unfolded, the heading says it folds")
+  (check (= 4 (length (tray))) "a row an item")
+  (click-heading)
+  (check (find |(string/find "Todos 1/4 ▸" $) (rows)) "a click folds it to the heading")
+  (check (empty? (tray)) "the items go")
+  (check (= (dec band-alone) (get-in model [:band :height])) (string "and the transcript takes their rows: " band-alone " " (get-in model [:band :height])))
+  (todos [(item 1 "done") (item 2 "done") (item 3 "in_progress") (item 4 "pending")])
+  (check (find |(string/find "Todos 2/4 ▸" $) (rows)) "the same items moving on stay folded")
+  (click-heading)
+  (check (= 4 (length (tray))) "a second click unfolds it")
+  (click-heading)
+  (check (empty? (tray)) "folded again")
+  (todos [(item 5 "pending") (item 6 "pending")])
+  (check (= 2 (length (tray))) "a list of other items comes unfolded")
+  (check (nil? (model :todos-folded)) "the fold let go"))
+
 (deftest "todo tray: a replay brings it back, a replay without it drops it, a short window keeps the band"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

@@ -38,6 +38,8 @@
 (import ./theme)
 (import ./model :as m)
 (import ./frame)
+(import ./composer)
+(import ../ui/hit)
 (import ./toast)
 (import ./transcript/layout :as lay)
 (import ./select)
@@ -236,6 +238,9 @@
         (let [t (toast/toast-at model x y)]
           (put model :toasts (array ;(filter |(not= $ t) (model :toasts))))
           [model nil false])
+        # The todo tray's heading folds it to that row and back.
+        (= :toggle-todo-tray (hit/at (or (model :tray-hits) []) (dec x) (dec y)))
+        (do (composer/toggle-todo-tray model) (frame/render-state model) [model nil false])
         # The footer's model, effort, sessions and account badge run their
         # commands.
         (footer-link-at model x y)
