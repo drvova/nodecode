@@ -123,9 +123,11 @@
   the setup walk on the first frame (as a first launch with no provider or
   no default model does).  FIRST-PROMPT, with IMAGES staged beside it, is
   sent once the session stands replayed, as if typed, unless edited first;
-  TARGET pins the fresh session (--provider, --model, --effort).  Returns
-  the exit code."
-  [store-path &named session first-prompt continue setup images target]
+  TARGET pins the fresh session (--provider, --model, --effort).  PICK (a
+  bare `resume') opens the session picker on the first frame, as a SESSION
+  the organism holds no session under does, saying so.  Returns the exit
+  code."
+  [store-path &named session first-prompt continue setup images target pick]
   (def [lane proc notice refusal] (gw/attach store-path :session session :continue continue :target target))
   (def model (m/make-model :session-id (lane :session-id) :client lane))
   # Each message's update and each paint are the spans /gc attributes.
@@ -165,6 +167,15 @@
       (commands/refresh-gateway-commands model)
       # The footer's nodecode.ai badge, read once the lane is up.
       (account-meter/refresh model)
+      # A bare resume, or a SESSION-ID this home holds no session under: the
+      # shell stands on a fresh session and the picker opens on what there is.
+      (when (or pick (lane :missing))
+        (program/send prog @{:type :off-loop :value nil
+                             :then (fn [model _]
+                                     (commands/open-sessions-dialog model)
+                                     (when-let [gone (lane :missing)
+                                                d (model :dialog)]
+                                       (put d :title (string "No session " gone " in this home"))))}))
       (when (or setup (try (setup/setup-required?) ([_] false)))
         (program/send prog @{:type :off-loop :value nil :then (fn [model _] (setup/open-setup model))}))
       nil))

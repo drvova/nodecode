@@ -49,6 +49,8 @@
 (import ./boot)
 (import ./client)
 (import ./freeze)
+# The fork verb: loaded here, beside the trial runner its checks use.
+(import ./fork)
 
 (def state @{:keeper nil :stamp nil :key nil})
 
@@ -220,6 +222,8 @@
   [form &named home seconds]
   (ask-child [;(client/self) "trial"] form (or seconds 60)
              :env (when home (throwaway-environment home))))
+
+(put fork/state :trial trial)
 
 (defn- spawn-detached
   "Start COMMAND apart from this process -- its own, outliving it, reaped by

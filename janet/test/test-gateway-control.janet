@@ -1,0 +1,305 @@
+# test-gateway-control.janet -- the gateway's control surface a client with
+# no shell drives (WP4): the headless slash catalog and its answers, the
+# routes upstream serves beside it (config sections, update, account,
+# overview, prompts, images, history, header), identity and health, the
+# operator token's sources, the standing board on subscribe, the command
+# result's envelope, the facts kept as evidence only, and the desktop
+# notice at a turn's end.
+#
+# SPDX-License-Identifier: MIT
+#
+# Claims follow upstream's tui/commands/headless.lisp, bare.lisp,
+# context-view.lisp (SLASH), gateway.lisp (identity, prompts, history,
+# header, the board), health.lisp, status.lisp, images.lisp, update.lisp,
+# account-login.lisp, notify.lisp and client-update.lisp's token.
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/store)
+(import /nodecode/organism)
+(import /nodecode/config)
+(import /nodecode/paths)
+(import /nodecode/cells)
+(import /nodecode/boot)
+(import /nodecode/turn)
+(import /nodecode/gateway)
+(import /nodecode/client)
+(import /nodecode/notify)
+(import /nodecode/api)
+(import /test/mock)
+
+(def home (scratch-home "gateway-control"))
+(def m (mock/start))
+(mock-config home (m :url) "anthropic")
+(config/invalidate)
+(def store-path (util/path-join home "history.jsonl"))
+(def lock (store/try-own store-path))
+(boot/start store-path)
+(def port (gateway/start))
+
+(defn st [] (organism/store))
+
+(defn slash [line &opt sid & kvs]
+  (cells/api "POST" "/api/gateway/slash" (merge {"line" line} (if sid {"session_id" sid} {}) (table ;kvs))))
+
+(defn refused [f] (try (do (f) nil) ([e] (string e))))
+
+(var ws-count 0)
+(defn workspace []
+  (def d (util/path-join home (string "project" (++ ws-count))))
+  (util/mkdirp d)
+  d)
+
+(defn ask [sid text]
+  (array/push (m :script) {:text (string "answer to " text)})
+  (def r (turn/submit sid (turn/content-of text)))
+  (def end (turn/await-turn sid (r :turn_id) 20))
+  (check (= "turn.completed" (get end "type")) (string text " completes"))
+  (r :turn_id))
+
+(defn attach
+  "A client subscribed to SID; its frames collect in :frames."
+  [sid]
+  (def conn (client/connect port))
+  (def frames @[])
+  (ev/go (fn [] (forever (def f (try ((conn :recv)) ([_] nil))) (unless f (break)) (array/push frames f))))
+  ((conn :send) {"type" "client_command"
+                 "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}})
+  (put conn :frames frames)
+  conn)
+
+(defn kinds [conn] (seq [f :in (conn :frames)] (get-in f ["payload" "type"])))
+
+# ------------------------------------------------------------- the catalog
+
+(deftest "GET slash: the builtins a room runs, in /help order, then the index's `$'"
+  (def cs ((cells/api "GET" "/api/gateway/slash") "commands"))
+  (def names (map |($ "name") cs))
+  (check (deep= (array/slice names 0 18)
+                @["help" "clear" "rename" "undo" "redo" "models" "evict" "context" "status" "usage"
+                  "cells" "generations" "snapshot" "snapshots" "doctor" "backup" "profile" "think"])
+         (string/format "%j" names))
+  (check (not (index-of "fork" names)) "a shell's own move is not offered")
+  (def by (tabseq [c :in cs] (c "name") c))
+  (check (= false ((by "help") "session")) "/help acts on no session")
+  (check (= true ((by "undo") "session")))
+  (check (= "$" ((by "index") "trigger")) "the index opens on $")
+  (check (string/has-prefix? "What you keep" ((by "index") "description"))))
+
+(deftest "POST slash: help, unknown, a shell's own, aliases"
+  (def help ((slash "/help") "text"))
+  (check (string/has-prefix? "/help — Show commands and key bindings\n/clear — " help) help)
+  (check (string/find "\n/index — What you keep" help))
+  (check (= "unknown command /nope; /help lists them" ((slash "/nope") "text")))
+  (check (= "/fork needs an interactive shell" ((slash "/fork") "text")))
+  (check (string/find "model: mock/m1" ((slash "/status") "text")))
+  (check (string/find "/undo has no ambient session here" (or (refused |(slash "/undo")) "")) "no session: refused with the reason"))
+
+(deftest "the head moves: undo, redo, clear, as text"
+  (def sid (turn/new-session :cwd (workspace)))
+  (check (= "nothing to undo" ((slash "/undo" sid) "text")))
+  (ask sid "first thing")
+  (ask sid "second\nthing")
+  (check (= "rewound to before: second thing" ((slash "/undo" sid) "text")))
+  (check (string/has-prefix? "redone: the head is back on " ((slash "/redo" sid) "text")))
+  (check (= "nothing to redo" ((slash "/redo" sid) "text")))
+  (check (= "cleared: the session is back at its start; /redo returns" ((slash "/new" sid) "text")) "an alias")
+  (check (= "nothing to clear: the session is at its start" ((slash "/clear" sid) "text"))))
+
+(deftest "rename: the dialog typed alone, a name, the made name back"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "name me")
+  (def bare (slash "/rename" sid))
+  (check (= "Name this session" (get-in bare ["dialog" "title"])))
+  (check (= "/rename" (get-in bare ["dialog" "rows" 0 "ask" "line"])) "the ask row runs /rename TEXT")
+  (check (= "/rename default" (get-in bare ["dialog" "rows" 1 "run" "enter"])))
+  (check (string/has-prefix? "Name this session\nNow: name me\n- Type a new name -- " (bare "text")) (bare "text"))
+  (check (= "renamed: Ledger work" ((slash "/rename Ledger work" sid) "text")))
+  (def named ((slash "/rename Ledger" sid) "text"))
+  (check (= "renamed: Ledger" named) named)
+  (check (= "Ledger" (get (store/session (st) sid) "title"))))
+
+(deftest "evict and think: bare dialogs, a percent, an unoffered word"
+  (def sid (turn/new-session :cwd (workspace)))
+  (def d (slash "/evict" sid))
+  (check (= "Evict context" (get-in d ["dialog" "title"])))
+  (check (= "/evict 50" (get-in d ["dialog" "rows" 0 "run" "enter"])))
+  (check (= "/evict offers no such choice; /evict alone shows what it does" ((slash "/evict lots" sid) "text")))
+  (check (= "nothing to evict" ((slash "/compact 50" sid) "text")))
+  (ask sid "one") (ask sid "two") (ask sid "three")
+  (check (= "Evicted 1 turn (50% of history context) · 2 turns retained" ((slash "/evict 50" sid) "text")))
+  (def think (slash "/think" sid))
+  (check (or (get-in think ["dialog" "rows"]) (string/find "offers no reasoning control" (think "text"))))
+  (check (string? ((slash "/effort" sid) "text"))))
+
+(deftest "the index: the picker, a reload, a search"
+  (def bare (slash "/index"))
+  (check (= "Index" (get-in bare ["dialog" "title"])))
+  (check (string/find " hot · " (bare "text")))
+  (def rows (get-in bare ["dialog" "rows"]))
+  (check (= "/index" (get-in rows [(- (length rows) 2) "ask" "line"])))
+  (check (= "/index reload" (get-in (last rows) ["run" "enter"])))
+  (check (= "index: pinned again at this conversation's next request" ((slash "/index reload") "text")))
+  (check (string/has-prefix? "nothing kept mentions \"zzqx-nothing\"" ((slash "/index zzqx-nothing") "text"))))
+
+(deftest "a cell's command: the draft it reads, its effects, the effects the caller performs"
+  (var seen nil)
+  (put-in cells/state [:commands "drafty"]
+          (cells/command-entry "drafty"
+                               (fn [args sid &named draft]
+                                 (set seen [(dyn :slash-effects) draft])
+                                 ["copied" nil [[:clipboard draft] [:draft "new" :how :append]]])
+                               "Copies the draft" [:reads [:draft] :session false]))
+  (def entry (find |(= "drafty" ($ "name")) ((cells/api "GET" "/api/gateway/slash") "commands")))
+  (check (deep= @["draft"] (entry "reads")))
+  (check (= false (entry "session")))
+  (def r (slash "/drafty" nil "draft" "the composer's text" "effects" ["clipboard" "teleport"]))
+  (check (= "copied" (r "text")))
+  (check (deep= @[@{"clipboard" "the composer's text"} @{"draft" "new" "how" "append"}] (r "effects")) (string/format "%j" (r "effects")))
+  (check (deep= [@[:clipboard] "the composer's text"] seen) "a name it does not know is dropped")
+  (put-in cells/state [:commands "drafty"] nil))
+
+# ------------------------------------------------------------- the routes
+
+(deftest "config: the core's sections listed, a write, a probe"
+  (def listing (cells/api "GET" "/api/gateway/config"))
+  (def notify (find |(= "notify" ($ "key")) (listing "sections")))
+  (check notify "the notify section is the core's")
+  (def r (cells/api "POST" "/api/gateway/config" {"path" ["notify" "scope"] "value" "all"}))
+  (check (= "set notify.scope" (r "said")) (r "said"))
+  (check (= "all" (config/get-in ["notify" "scope"])))
+  (check (string/find "notify.scope offers no choices"
+                      (or (refused |(cells/api "POST" "/api/gateway/config/probe" {"path" ["notify"] "field" "scope"})) "")))
+  (cells/api "POST" "/api/gateway/config" {"path" ["notify"] "remove" true})
+  (check (nil? (config/get-in ["notify"]))))
+
+(deftest "identity: eval among the tools, the standing notices, the runtime"
+  (organism/notice "kept standing" :key "test-board")
+  (def id (cells/api "GET" "/api/gateway/identity"))
+  (check (= "eval" (first (id "tools"))))
+  (check (index-of "kept standing" (id "notices")))
+  (check (has-key? id "runtime"))
+  (organism/notice nil :key "test-board"))
+
+(deftest "health: the sessions the store holds"
+  (def facts (cells/api "GET" "/api/gateway/health"))
+  (def s (find |(= "sessions" ($ "key")) facts))
+  (check (and s (scan-number (s "detail"))) (string/format "%j" facts)))
+
+(deftest "overview: each section of its own"
+  (def o (cells/api "GET" "/api/gateway/overview"))
+  (each k ["as_of" "identity" "mode" "health" "notices" "activity"] (check (has-key? o k) k))
+  (check (not (has-key? o "target")))
+  (def sid (turn/new-session :cwd (workspace)))
+  (check (get-in (cells/api "GET" (string "/api/gateway/overview?session_id=" sid)) ["target" "provider"])))
+
+(deftest "prompts newest first, each with its lane; history pages; the header"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "older prompt")
+  (ask sid "newer prompt")
+  (def ps ((cells/api "GET" "/api/gateway/prompts") "prompts"))
+  (check (= "newer prompt" ((first ps) "text")))
+  (check (= "tui" ((first ps) "lane")))
+  (def all (cells/api "GET" (string "/api/gateway/sessions/" sid "/history")))
+  (check (= sid (all "session_id")))
+  (check (false? (all "has_more")))
+  (def page (cells/api "GET" (string "/api/gateway/sessions/" sid "/history?limit=2")))
+  (check (page "has_more") "an older page waits")
+  (def older (cells/api "GET" (string "/api/gateway/sessions/" sid "/history?before=" (page "next_before") "&limit=512")))
+  (check (false? (older "has_more")))
+  (check (not (find |(= "turn.provider_request" ($ "kind")) (all "frames"))) "evidence is no frame")
+  (def h (cells/api "GET" (string "/api/gateway/sessions/" sid "/header")))
+  (check (= "older prompt" (h "title")) (h "title"))
+  (check (pos? (h "through")))
+  (check (dictionary? (h "session_usage"))))
+
+(deftest "images, update, account: their words, their refusals"
+  (check (string? ((cells/api "GET" "/api/gateway/images") "text")))
+  (check (string/find "save takes" (or (refused |(cells/api "POST" "/api/gateway/images/save" {})) "")))
+  (def u (cells/api "POST" "/api/gateway/update" {"check" true}))
+  (check (string? (u "text")))
+  (check (indexed? (u "held")))
+  (check (string/find "mode must be" (or (refused |(cells/api "POST" "/api/gateway/account/login" {"mode" "x"})) ""))))
+
+# ------------------------------------------------------------- the wire
+
+(deftest "subscribe: the board, the result's envelope, no evidence streamed"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "hello")
+  (organism/notice "a standing word" :key "test-standing" :level :warning)
+  (def c (attach sid))
+  (check (wait-until |(index-of "organism.notices" (kinds c))) "the board")
+  (def board (find |(= "organism.notices" (get-in $ ["payload" "type"])) (c :frames)))
+  (check (find |(= "test-standing" ($ "key")) (get-in board ["payload" "notices"])))
+  (check (wait-until |(find |(and (= "organism.notice" (get-in $ ["payload" "type"]))
+                                  (= "test-standing" (get-in $ ["payload" "key"]))) (c :frames)))
+         "each standing entry said")
+  (def replay (find |(= "session_stream_resumed" (get-in $ ["payload" "type"])) (c :frames)))
+  (check (not (find |(index-of ($ "kind") ["turn.provider_request" "session.titled"])
+                    (get-in replay ["payload" "accumulated_frames"]))))
+  ((c :send) {"type" "client_command" "command" {"type" "run_command" "name" "help" "session_id" sid "command_id" "c-1"}})
+  (def res (wait-until |(find |(= "gateway_turn_command_result" (get-in $ ["payload" "type"])) (c :frames))))
+  (check (= sid (get res "session_id")) "the session beside the result")
+  (check (= 0 (get res "sequence")))
+  (check (string/has-prefix? "/help — " (get-in res ["payload" "result" "message"])))
+  ((c :send) {"type" "client_command" "command" {"type" "list_commands" "command_id" "c-2"}})
+  (def listed (wait-until |(find |(= "list_commands" (get-in $ ["payload" "result" "command"])) (c :frames))))
+  (check (find |(= "/undo" ($ "name")) (get-in listed ["payload" "result" "response" "commands"])))
+  (organism/notice nil :key "test-standing")
+  ((c :close)))
+
+# ------------------------------------------------------------- notify
+
+(deftest "notify: a turn's end pops once, by scope, its words"
+  (def launched @[])
+  (def real notify/launch)
+  (set notify/launch (fn [argv] (array/push launched argv)))
+  (def ws (workspace))
+  (def sid (turn/new-session :cwd ws))
+  (ask sid "no section, no notice")
+  (check (empty? launched))
+  (config/set-in! ["notify"] @{"command" ["say" "{title}: {body}"]})
+  (ask sid "attached scope, nobody attached")
+  (check (empty? launched) "nobody received it")
+  (config/set-in! ["notify" "scope"] "all")
+  (ask sid "all scope")
+  (check (deep= @[@["say" (string "Nodecode: Ready for input — " (util/basename ws))]] launched) (string/format "%j" launched))
+  (notify/turn-end @{"type" "turn.completed" "turn_id" (get-in notify/state [:turn]) "session_id" sid} true)
+  (check (= 1 (length launched)) "one notice a turn")
+  (notify/turn-end @{"type" "turn.failed" "turn_id" "t-x" "session_id" sid "payload" {"error" "boom\nmore"}} true)
+  (check (= (string "Nodecode: Turn failed — " (util/basename ws) ": boom") ((last launched) 1)))
+  (notify/turn-end @{"type" "turn.cancelled" "turn_id" "t-y" "session_id" sid} true)
+  (check (= 2 (length launched)) "a cancel is silent")
+  (check (deep= ["notify-send" "--app-name=Nodecode" "{title}" "{body}"] (notify/default-command "b" :linux)))
+  (config/set-in! ["notify"] nil)
+  (set notify/launch real))
+
+# ------------------------------------------------------------- the token
+
+(deftest "the operator token: the environment, the file, the config, as upstream resolves it"
+  (def saved [(os/getenv "NODECODE_GATEWAY_OPERATOR_TOKEN") (os/getenv "NODECODE_OPERATOR_TOKEN")])
+  (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" nil)
+  (os/setenv "NODECODE_OPERATOR_TOKEN" nil)
+  (def file-token (util/trim (slurp (paths/token-path))))
+  (check (= "operator-token" (util/basename (paths/token-path))) "upstream's file name")
+  (check (= file-token (client/operator-token)) "the file")
+  (check (= file-token (gateway/operator-token)) "the gateway minted it there")
+  (check (= 8r600 (band 8r777 ((os/stat (paths/token-path)) :int-permissions))))
+  (os/setenv "NODECODE_OPERATOR_TOKEN" "from-env-2")
+  (check (= "from-env-2" (client/operator-token)))
+  (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" "from-env-1")
+  (check (= "from-env-1" (client/operator-token)) "the gateway's own name first")
+  (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" nil)
+  (os/setenv "NODECODE_OPERATOR_TOKEN" nil)
+  (os/rename (paths/token-path) (string (paths/token-path) ".aside"))
+  (config/set-in! ["gateway" "operator_token"] "from-config")
+  (check (= "from-config" (client/operator-token)) "the shared config last")
+  (config/set-in! ["gateway" "operator_token"] nil)
+  (check (nil? (client/operator-token)))
+  (os/rename (string (paths/token-path) ".aside") (paths/token-path))
+  (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" (saved 0))
+  (os/setenv "NODECODE_OPERATOR_TOKEN" (saved 1)))
+
+((m :close))
+(finish)

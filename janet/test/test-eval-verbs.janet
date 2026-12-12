@@ -1,0 +1,139 @@
+# test-eval-verbs.janet -- the eval verbs WP5 brought over: patch, the
+# running turn as a value, models, select-model and select-effort through
+# the config writer, soul-md, watched snippets and multi-line text shown
+# raw.
+#
+# SPDX-License-Identifier: MIT
+
+(use /test/harness)
+(import /nodecode/util)
+(import /nodecode/json)
+(import /nodecode/store)
+(import /nodecode/organism)
+(import /nodecode/config)
+(import /nodecode/evolve)
+(import /nodecode/exec)
+(import /nodecode/boot)
+(import /nodecode/turn)
+(import /test/mock)
+
+(def home (scratch-home "eval-verbs"))
+(def catalog-file (util/path-join home "models-api.json"))
+(spit catalog-file (json/encode {"mock" {"id" "mock" "models" {"m1" {"id" "m1" "modalities" {"input" ["text"]}}
+                                                               "m2" {"id" "m2" "reasoning" true "modalities" {"input" ["text" "image"]}}}}}))
+(os/setenv "NODECODE_MODELS_CATALOG" catalog-file)
+(def m (mock/start))
+(mock-config home (m :url) "anthropic"
+             {"providers" {"mock" {"sdk" "anthropic" "base_url" (m :url) "api_key" "k"
+                                   "models" [{"id" "m1"} {"id" "m2"}]}}})
+(spit (util/path-join home "config.jsonc")
+      (string "// my settings\n" (slurp (util/path-join home "config.jsonc"))))
+(config/invalidate)
+(def store-path (util/path-join home "history.jsonl"))
+(def lock (store/try-own store-path))
+(boot/start store-path)
+
+(def sid (turn/new-session :cwd home))
+
+(defn ev [form &opt session]
+  (exec/run @{"form" form "yield_time_ms" 5000} :session-id (or session sid) :cwd home))
+
+(defn config-text [] (string (slurp (util/path-join home "config.jsonc"))))
+
+(deftest "multi-line text is shown raw under a count"
+  (def [t e] (ev `(string "one\ntwo\nthree")`))
+  (check (not e))
+  (check (string/find "[text: 3 lines, 13 characters]\none\ntwo\nthree" t) t)
+  (def [t2] (ev `"just one line"`))
+  (check (= `"just one line"` t2) "one line stays a value"))
+
+(deftest "patch rewrites one subform of a kept definition"
+  (ev "(defn patched-fn [x] (+ x 1))")
+  (def [t e] (ev "(patch patched-fn (+ x 1) (+ x 2))"))
+  (check (not e) t)
+  (check (string/find "[patched patched-fn]" t) t)
+  (def [t2] (ev "(patched-fn 1)"))
+  (check (= "3" t2))
+  (check (string/find "(+ x 2)" (evolve/definition-text 'patched-fn)) "the kept text is the patched one")
+  (def [t3 e3] (ev "(patch patched-fn (* x 9) (* x 2))"))
+  (check (and e3 (string/find "is not a subform of patched-fn's kept definition" t3)) t3)
+  (def [t4 e4] (ev "(patch never-defined-fn 1 2)"))
+  (check (and e4 (string/find "no kept definition to patch" t4)) t4))
+
+(deftest "soul-md names the soul file"
+  (def [t] (ev "(soul-md)"))
+  (check (string/find (util/path-join home "SOUL.md") t) t))
+
+(deftest "models lists the configured lanes and their ids"
+  (def [t] (ev "(models)"))
+  (check (string/find `("mock" 2)` t) t)
+  (def [t2] (ev `(models "mock")`))
+  (check (string/find `"m1"` t2) t2)
+  (def [t3 e3] (ev `(models "nope")`))
+  (check (and e3 (string/find "no provider \"nope\" is configured (configured: " t3)) t3))
+
+(deftest "select-model pins the session and writes the default, comments kept"
+  (def [t e] (ev `(select-model "m2")`))
+  (check (not e) t)
+  (check (string/find "pinned to mock/m2" t) t)
+  (def text (config-text))
+  (check (string/has-prefix? "// my settings\n" text) "the comment stands")
+  (check (= "m2" (config/get-in ["general" "default_model" "model"])) text)
+  (def [t2 e2] (ev `(select-model "m9")`))
+  (check (and e2 (string/find "mock does not offer m9; it offers: m1, m2" t2)) t2)
+  (def [t3 e3] (ev `(select-model "m1" :provider "ghost")`))
+  (check (and e3 (string/find "no provider named ghost" t3)) t3)
+  (def [t4] (ev `(select-model nil)`))
+  (check (string/find "takes the default again" t4) t4)
+  (def [t5 e5] (ev `(select-model "m1" :session-id "s-none")`))
+  (check (and e5 (string/find "no session" t5)) t5))
+
+(deftest "select-effort climbs the ladder or refuses"
+  (def [t e] (ev `(select-effort "high")`))
+  (check (not e) t)
+  (check (string/find "-> high" t) t)
+  (check (= "high" (config/get-in ["general" "default_model" "effort"])))
+  (def [t2 e2] (ev `(select-effort "ludicrous")`))
+  (check e2 t2)
+  (def [t3] (ev `(select-effort nil)`))
+  (check (string/find "-> provider default" t3) t3)
+  (check (nil? (config/get-in ["general" "default_model" "effort"])) "the effort member is removed")
+  (check (string/has-prefix? "// my settings\n" (config-text))))
+
+(deftest "turn is nil outside a turn and the running turn inside one"
+  (def [t] (ev "(turn)"))
+  (check (= "nil" t) t)
+  (array/clear (m :script))
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(let [t (turn)] [(t :session-id) (t :rounds) (number? (t :seconds))])"}}]})
+  (array/push (m :script) {:text "done"})
+  (def r (turn/submit sid (turn/content-of "go")))
+  (turn/await-turn sid (r :turn_id) 20)
+  (def res (find |(= "turn.tool_result" ($ "type")) (store/session-events (organism/store) sid)))
+  (def said (get-in res ["payload" "result"]))
+  (check (string/find sid (string said)) (string said))
+  (check (string/find "true" (string said))))
+
+(deftest "a watched snippet is shown again when its value changes"
+  (def w "s-watch")
+  (turn/new-session :id w :cwd home)
+  (ev "(def watched-items @[1 2 3])" w)
+  (def [t] (ev "(length watched-items)" w))
+  (check (string/find "[watching: shown again when its value changes]" t) t)
+  (def [t2] (ev "(array/push watched-items 4)" w))
+  (check (string/find "[watched (length watched-items): 3 -> 4]" t2) t2)
+  (def [t3] (ev "(+ 1 1)" w))
+  (check (not (string/find "[watched (length" t3)) "nothing changed, nothing said"))
+
+(deftest "look refuses a model models.dev says reads text only"
+  (def pic (util/path-join (os/cwd) "test/fixtures/clear.gif"))
+  (def text-only (turn/new-session :cwd home :target {"provider" "mock" "model" "m1"}))
+  (def [t e] (ev (string/format "(look %j)" pic) text-only))
+  (check (and e (string/find "m1 reads text only, by models.dev; (select-model ...) one whose input includes image, then look again" t)) t)
+  (def seeing (turn/new-session :cwd home :target {"provider" "mock" "model" "m2"}))
+  (def [t2 e2] (ev (string/format "(look %j)" pic) seeing))
+  (check (and (not e2) (string/find "[image: " t2)) t2)
+  (def unknown (turn/new-session :cwd home :target {"provider" "mock" "model" "m-unlisted"}))
+  (def [t3 e3] (ev (string/format "(look %j)" pic) unknown))
+  (check (not e3) (string "a model the catalog does not know is tried: " t3)))
+
+(finish)

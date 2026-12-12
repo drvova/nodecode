@@ -54,7 +54,7 @@
 (defn current-label [] (util/basename (os/readlink (util/path-join rel "current"))))
 (defn owner [] (store/read-owner store-path))
 (defn serving [] (when (store/owned-elsewhere? store-path) (get (owner) "port")))
-(defn token [] (util/trim (slurp (util/path-join home "gateway.token"))))
+(defn token [] (util/trim (slurp (util/path-join home "operator-token"))))
 
 (defn wait-frame [conn pred &opt seconds]
   (try (ev/with-deadline (or seconds 20)

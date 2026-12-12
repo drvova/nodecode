@@ -1142,30 +1142,8 @@
   (when (r :turn) (put out "turn_id" ((r :turn) :id)))
   out)
 
-# --------------------------------------------------------------- forks
+# The fork verb lives in fork.janet, which composes these sessions.
 
-(defn fork
-  "Fork the calling session once per task (at most 4); each fork holds this
-  whole context, works its one task and answers. Waits for them all."
-  [& task-texts]
-  (def c (or (dyn :nc/ctx) (error "fork runs inside eval")))
-  (def sid (c :session-id))
-  (when (> (length task-texts) 4) (error "fork takes at most 4 tasks"))
-  (def secs (or (config/get-in ["fork" "seconds"]) 900))
-  (def parent (session sid))
-  (def cursor (store/cursor (organism/store)))
-  (def anchor (checkpoint/head-turn-id (organism/store) sid))
-  (def children
-    (seq [text :in task-texts]
-      (def child (new-session :cwd (parent "cwd") :parent sid :kind "fork" :fork-cursor cursor :anchor-turn-id anchor
-                              :target {"provider" (parent "provider") "model" (parent "model") "effort" (parent "effort")}))
-      (def r (submit child (content-of (string "[You are a fork of session " sid ". Work this one task and answer.]\n" text)) :kind "fork"))
-      [child (r :turn_id)]))
-  (seq [[child tid] :in children]
-    (def end (try (await-turn child tid secs) ([e] (cancel child tid) {"type" "turn.cancelled"})))
-    {:session child :status (end "type") :answer (final-text child tid)}))
-
-(evolve/expose 'fork fork "Fork this session once per task and wait for the answers.")
 (evolve/expose 'recall-entry (fn [n] (context/recall-entry (organism/store) n)) "Read the fact at log position N whole.")
 (evolve/expose 'recall-log (fn [& options]
                              (def o (table ;options))

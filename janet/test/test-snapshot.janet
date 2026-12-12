@@ -186,7 +186,7 @@
   (get (store/read-owner store2) "port"))
 
 (defn connect [port]
-  (client/connect port :token (util/trim (slurp (util/path-join home2 "gateway.token")))))
+  (client/connect port :token (util/trim (slurp (util/path-join home2 "operator-token")))))
 
 (defn ptype [f]
   (if (= "session_stream_event" (get-in f ["payload" "type"]))
@@ -361,7 +361,7 @@
   (def p (os/spawn [;self "serve"] :pe (merge (os/environ) env3 {:out :pipe :err :pipe})))
   (def s3 (util/path-join home3 "history.jsonl"))
   (check (wait-until |(and (store/owned-elsewhere? s3) (get (store/read-owner s3) "port")) 20) "it serves")
-  (def conn (client/connect (get (store/read-owner s3) "port") :token (util/trim (slurp (util/path-join home3 "gateway.token")))))
+  (def conn (client/connect (get (store/read-owner s3) "port") :token (util/trim (slurp (util/path-join home3 "operator-token")))))
   (client/command conn {"type" "shutdown"})
   ((conn :close))
   (def err @"")
@@ -378,7 +378,7 @@
   (check (wait-until |(string/find "warm: published" (builder-logs)) 90)
          (string "a builder publishes the new key's image: " (builder-logs)))
   (check (= 2 (length (images3))) "and the prune keeps the newest two")
-  (def conn2 (client/connect (get (store/read-owner s3) "port") :token (util/trim (slurp (util/path-join home3 "gateway.token")))))
+  (def conn2 (client/connect (get (store/read-owner s3) "port") :token (util/trim (slurp (util/path-join home3 "operator-token")))))
   (client/command conn2 {"type" "shutdown"})
   ((conn2 :close))
   (os/proc-wait p2)

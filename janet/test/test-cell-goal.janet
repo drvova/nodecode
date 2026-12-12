@@ -82,8 +82,23 @@
   "A turn on SID that runs until (release) -- the operator's own."
   [sid]
   (def gate (ev/chan))
-  (array/insert (m :script) 0 {:fn (fn [req] (ev/take gate) {:text "held"})})
-  (def r (turn/submit sid (turn/content-of "go")))
+  (def token (string "go, " sid))
+  # The held reply waits for this turn's own request: a request still in
+  # flight from an earlier test takes the entry after it, and the held one
+  # goes back to the front, so a straggler never answers this turn.
+  (def held @{})
+  (put held :fn
+       (fn [req]
+         (if (string/find token (req :body))
+           (do (ev/take gate) {:text "held"})
+           (let [after (get (m :script) 0)]
+             (when after (array/remove (m :script) 0))
+             (array/insert (m :script) 0 held)
+             (cond (nil? after) {:text "(script exhausted)"}
+                   (after :fn) ((after :fn) req)
+                   after)))))
+  (array/insert (m :script) 0 held)
+  (def r (turn/submit sid (turn/content-of token)))
   (wait-until |(not (empty? (facts-of sid "turn.started"))))
   [(r :turn_id) (fn [] (ev/give gate true) (turn/await-turn sid (r :turn_id) 10))])
 

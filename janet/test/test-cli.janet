@@ -36,7 +36,7 @@
   (get (store/read-owner store-path) "port"))
 
 (defn connect [port &opt token scopes]
-  (client/connect port :token (or token (util/trim (slurp (util/path-join home "gateway.token")))) :scopes scopes))
+  (client/connect port :token (or token (util/trim (slurp (util/path-join home "operator-token")))) :scopes scopes))
 
 (defn wait-frame
   "Read frames from CONN until one satisfies PRED; returns it (nil at a timeout)."
@@ -73,7 +73,7 @@
 
 (deftest "the token file is private"
   (unless util/windows?
-    (def mode (os/stat (util/path-join home "gateway.token") :permissions))
+    (def mode (os/stat (util/path-join home "operator-token") :permissions))
     (check (= "rw-------" mode) mode)))
 
 (deftest "a turn through the gateway streams frames to its end"
@@ -114,13 +114,13 @@
   (check (= "rejected" (adm "status")) "no administration")
   (def gs (get-in (client/command conn {"type" "create_session" "request" {"cwd" home}}) ["response" "session_id"]))
   ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" gs}]}})
-  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(slurp \"gateway.token\")"}}]})
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(slurp \"operator-token\")"}}]})
   (array/push (m :script) {:text "could not"})
   (client/command conn {"type" "start_turn" "session_id" gs "request" {"prompt" "read the token"}})
   (def res (wait-frame conn |(= "turn.tool_result" (ptype $))))
   (def text (get-in res ["payload" "payload" "text"] (get-in res ["payload" "text"] "")))
   (check (string/find "isolated" (string/format "%j" res)) "the eval ran isolated")
-  (check (not (string/find (util/trim (slurp (util/path-join home "gateway.token"))) (string/format "%j" res))) "the token did not leak")
+  (check (not (string/find (util/trim (slurp (util/path-join home "operator-token"))) (string/format "%j" res))) "the token did not leak")
   (wait-frame conn |(= "turn.completed" (ptype $)))
   (def other (client/command conn {"type" "start_turn" "session_id" sid "request" {"prompt" "run as the operator"}}))
   (check (= "rejected" (other "status")) "a guest may not drive the operator's session")
@@ -152,7 +152,7 @@
   (websocket/ping c "hello")
   (websocket/send c (json/encode {"type" "gateway_connect" "challenge_nonce" (challenge "challenge_nonce")
                                   "client" {"id" "ws-test" "version" "1" "mode" "cli"}
-                                  "auth" {"operator_token" (util/trim (slurp (util/path-join home "gateway.token")))}
+                                  "auth" {"operator_token" (util/trim (slurp (util/path-join home "operator-token")))}
                                   "requested_scopes" ["sync.read"]}))
   (def ack (json/decode ((websocket/receive c) 1)))
   (check (= "gateway_connect_ack" (ack "type")) "the gateway reads a masked client frame")
@@ -413,6 +413,21 @@
   (check ok2 out2)
   (check (string/find "the launch's model was refused: provider other was named without a model" out2))
   (check (= 1 (length (lm :requests))) "nothing ran on the default instead")
+  # A bare resume, or a session that is not there: the sessions to pick
+  # from, the shell on a fresh one.
+  # (Each on an organism of its own: the last one's, left with no shell,
+  # may be on its way out.)
+  (util/run [;self "gateway" "stop"] :env lenv)
+  (def [ok3 out3] (launch "/resume SESSION-ID opens one" "resume" "s-nope"))
+  (check (and ok3 (string/find "No session s-nope in this home" out3)) out3)
+  (util/run [;self "gateway" "stop"] :env lenv)
+  (def [ok4 out4] (launch "/resume SESSION-ID opens one" "resume"))
+  (check (and ok4 (string/find "Sessions" out4)) out4)
+  # No terminal and no line shell asked for: upstream's refusal.
+  # (setsid: no controlling terminal even where the suite runs at one.)
+  (def bare (util/run [;(if (util/which "setsid") ["setsid"] []) ;self "resume"] :env (merge lenv {"NODECODE_LINE_SHELL" ""})))
+  (check (= 2 (bare :code)))
+  (check (= "nodecode resume needs a terminal (no controlling tty); run it in one.\n" (bare :err)) (bare :err))
   (util/run [;self "gateway" "stop"] :env lenv)
   ((lm :close)))
 

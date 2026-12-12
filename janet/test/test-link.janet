@@ -212,7 +212,7 @@
 (def serve-proc (os/spawn [;self "serve" "--store" store-path] :pe (merge (os/environ) env {:out :pipe :err :pipe})))
 (wait-until |(and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port")) 20)
 (def port (get (store/read-owner store-path) "port"))
-(def token (util/trim (slurp (util/path-join home "gateway.token"))))
+(def token (util/trim (slurp (util/path-join home "operator-token"))))
 
 (defn http
   "METHOD PATH on the gateway with the operator's Bearer (unless BARE)."
@@ -587,7 +587,7 @@
   # Started by a client, no client attached: it would stop within five seconds.
   (ev/sleep 8)
   (check (store/owned-elsewhere? own-store) "it keeps running for the link's page")
-  (def c (client/connect (get (store/read-owner own-store) "port") :token (util/trim (slurp (util/path-join own "gateway.token")))))
+  (def c (client/connect (get (store/read-owner own-store) "port") :token (util/trim (slurp (util/path-join own "operator-token")))))
   (try (client/command c {"type" "shutdown"}) ([_] nil))
   (os/proc-wait p))
 

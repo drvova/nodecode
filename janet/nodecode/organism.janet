@@ -41,25 +41,59 @@
 
 (var- notice-count 0)
 
+(defn- board-order
+  "The board's entries, [KEY ENTRY] each, in the order they were first said
+  (upstream replaces in place: a notice that updates keeps its position)."
+  []
+  (sort-by |(get-in $ [1 :at] 0) (pairs (state :notices))))
+
+(defn notice-payload
+  "The organism.notice wire payload: TEXT at LEVEL, keyed when KEY names a
+  standing notice."
+  [text level &opt key]
+  (def o @{"type" "organism.notice" "text" text "level" (string level)})
+  (when key (put o "key" key))
+  o)
+
+(defn notices-payload
+  "The standing board whole, quiet entries included, as organism.notices
+  carries it (upstream's standing-notices-payload): its rows are the status
+  rows a shell draws, none here."
+  []
+  @{"type" "organism.notices"
+    "notices" (seq [[k n] :in (board-order)]
+                (notice-payload (n :text) (n :level) k))
+    "rows" @[]})
+
+(defn note-standing
+  "Make TEXT the board's entry under KEY (nil takes it off) at LEVEL
+  without saying it: every attached client is sent the board when it
+  moved."
+  [key text &opt level]
+  (def before (get-in state [:notices key]))
+  (if (nil? text) (put-in state [:notices key] nil)
+    # A notice said again in other words keeps its place on the board.
+    (let [at (or (get before :at) (++ notice-count))]
+      (put-in state [:notices key] {:text text :level (or level :info) :at at})))
+  (unless (deep= before (get-in state [:notices key]))
+    (publish (notices-payload))))
+
 (defn notice
   "Say TEXT to the operator. With :key it stands until replaced or cleared
-  with a nil text."
+  with a nil text, and the board is sent again; a :quiet one is said to no
+  one."
   [text &named level key]
   (def level (or level :info))
-  (when key
-    (if (nil? text) (put-in state [:notices key] nil)
-      # A notice said again in other words keeps its place on the board.
-      (let [at (or (get-in state [:notices key :at]) (++ notice-count))]
-        (put-in state [:notices key] {:text text :level level :at at}))))
-  (publish @{"type" "organism.notice" "text" text "level" level "key" key})
+  (when key (note-standing key text level))
+  (unless (or (nil? text) (= level :quiet))
+    (publish (notice-payload text level key)))
   text)
 
 (defn standing-notices
   "The board: every keyed notice standing, [KEY TEXT LEVEL] each, in the
   order they were first said."
   []
-  (map |[($ 0) (get-in $ [1 :text]) (get-in $ [1 :level])]
-       (sort-by |(get-in $ [1 :at] 0) (pairs (state :notices)))))
+  (map |[($ 0) (get-in $ [1 :text]) (get-in $ [1 :level])] (board-order)))
 
 (defn standing-notices-text
   "The board as one text, one notice per line, nil when it is empty: the
