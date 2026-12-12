@@ -121,6 +121,9 @@
   # answered apart: it consumes no scripted reply and is kept in :notes, so
   # a test's script and requests are its turns' alone.
   (def notes @[])
+  (def titles @[])
+  (def title-state @{})
+  (defn script-title [] (title-state :title))
   (def server (net/listen "127.0.0.1" 0))
   (def [_ port] (net/localname server))
   (def handler
@@ -130,11 +133,15 @@
           (def dialect (dialect-of (req :path)))
           (def parsed (try (json/decode (req :body)) ([_] nil)))
           (def note? (truthy? (string/find "a note your own runtime wrote about you" (req :body))))
-          (array/push (if note? notes requests) (merge req {:dialect dialect :json parsed}))
+          # So is the side call that names a session (turn/name-session):
+          # kept in :titles, answered with a title of its own.
+          (def title? (truthy? (string/find "You name conversations." (req :body))))
+          (array/push (cond note? notes title? titles requests) (merge req {:dialect dialect :json parsed}))
           (var reply (cond note? {:text "Back on my feet, none the worse for the nap."}
+                           title? {:text (or (script-title) "Mock conversation title")}
                            (empty? script) {:text "(script exhausted)"}
                            (first script)))
-          (unless (or note? (empty? script)) (array/remove script 0))
+          (unless (or note? title? (empty? script)) (array/remove script 0))
           (when (reply :fn) (set reply ((reply :fn) (merge req {:dialect dialect :json parsed}))))
           (if-let [status (reply :status)]
             (let [body (or (reply :body) (json/encode {"error" {"message" (string "mock error " status)}}))]
@@ -151,7 +158,7 @@
               (when (reply :hang) (ev/sleep (reply :hang)))
               (net/write stream "0\r\n\r\n")))))))
   (def server-fiber (ev/go (fn [] (net/accept-loop server handler))))
-  @{:port port :script script :requests requests :notes notes
+  @{:port port :script script :requests requests :notes notes :titles titles :title-state title-state
     :url (string "http://127.0.0.1:" port)
     :close (fn [] (net/close server))})
 

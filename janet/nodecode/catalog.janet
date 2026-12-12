@@ -106,8 +106,9 @@
 # the raw text of those two members, which are then decoded alone.  What a
 # read found is kept per id until the file changes.
 (def- facts
-  "The members of a catalog row its readers ask."
-  ["family" "cost"])
+  "The members of a catalog row its readers ask: the window is the
+  context's (limit.context)."
+  ["family" "cost" "limit"])
 
 (defn- json-string [raw]
   (if (string/find "\\" raw) (json/decode raw) (string/slice raw 1 -2)))
@@ -213,7 +214,8 @@
 
 (defn entry
   "The catalog row for MODEL-ID: PROVIDER's own, else the first in id order.
-  A row holds the members its readers ask: \"family\" and \"cost\"."
+  A row holds the members its readers ask: \"family\", \"cost\" and
+  \"limit\"."
   [model-id &opt provider]
   (def rs (rows model-id))
   (when rs

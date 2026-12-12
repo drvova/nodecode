@@ -116,28 +116,37 @@
   (def g (generations/seal! (string "rollback to " n)))
   {:restored n :changes changed :generation (g "n") :cells (cells/report)})
 
-(def topics
-  {:eval "eval runs Janet forms in this process. Each form's value prints as => VALUE; only the last prints whole. A form running past yield_time_ms continues in the background: (eval-status N), (eval-await N), (eval-interrupt N). Use `strings` for text with quotes or newlines and read it with ($ \"name\")."
-   :layer "Top-level defn/def/var/defmacro/define-hook forms are kept: one file each under ~/.nodecode/cells/<you>/, one git commit each, loaded at every start. (forget name) removes one; (revert 'name) puts back the previous definition live; (generations) and (rollback N) undo whole changes."
-   :cells "A cell is a folder with cell.jdn and cell.janet. (define-cell name :hook [...] :tool [...] :provider [...] :command [...] :start fn) declares what it adds; (reload-cell \"name\") hot-reloads it; (cells) reports every folder."
-   :fork "(fork \"task\" ...) forks this session once per task, at most 4; each fork holds this whole context and answers. Bounded by fork.seconds."
-   :isolation "Set \"eval\": {\"isolation\": \"worker\", \"policy\": \"readonly\"} to evaluate in a separate, capability-dropped process. Policies: pure, readonly, offline, none."})
+(defn- first-sentence
+  "DOC's first sentence on one line, white space collapsed: a period ends
+  it when it closes a word."
+  [text]
+  (def flat (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (string text)))) " "))
+  (def m (peg/match ~(* (<- (to (* (if-not " " 1) "." (+ " " -1)))) 2) flat))
+  (if m (string (m 0) (string/slice flat (length (m 0)) (+ 2 (length (m 0))))) flat))
+
+(defn help-index
+  "The (help) index: every helper with the first sentence of its contract,
+  then the topics."
+  []
+  (string "eval is the one tool; (help 'verb) prints a verb's contract, (help :topic) a topic.\nverbs\n"
+          ;(seq [n :in (registry/names) :let [e (registry/entry n)] :when (= "helper" (e :module))]
+             (string "  " n " - " (string/triml (first-sentence (or (get-in e [:binding :doc]) "(no docstring)"))) "\n"))
+          "topics\n" (context/help-topic-lines)))
 
 (defn help
-  "(help) lists the helpers; (help :topic) explains one; (help 'name) reads a
-  definition's documentation, or a kept memory or skill."
+  "The manual, from inside the organism. (help) is the index: every verb
+  with the first sentence of its contract, then the topics. (help 'verb) is
+  a verb's whole docstring; (help :topic) is a topic's text; (help 'name) on
+  a memory or a skill you kept reads it from its file. A name the organism
+  does not know answers the index so the next call can pick from it.
+  Returns the text."
   [&opt what]
+  (def topic (when (or (keyword? what) (string? what))
+               (find |(= (string/ascii-lower (string what)) (string/ascii-lower (string ($ 0)))) (context/help-topics))))
   (cond
-    (nil? what)
-    (string "Helpers:\n"
-            (string/join (seq [n :in (registry/names) :let [e (registry/entry n)]
-                               :when (= "helper" (e :module))]
-                           (string "  " n (if-let [d (get-in e [:binding :doc])] (string " -- " (util/first-line d)) "")))
-                         "\n")
-            "\nTopics: " (string/join (map string [;(sort (keys topics)) ;(map first (organism/state :help-topics))]) " ")
-            "\nShipped evolvables: " (string/join (seq [n :in (registry/names) :let [e (registry/entry n)]
-                                                        :when (and (e :shipped) (not= "helper" (e :module)))] n) " "))
-    (keyword? what) (or (topics what) (organism/help-topic what) (string "no topic " what))
+    (nil? what) (help-index)
+    # a cell's text may be a function answering it now
+    topic (or (organism/help-topic (topic 0)) (get topic 2) "(no text for this topic)")
     (let [name (string what)
           k (find |(= name ($ :name)) (layer/knowledge))]
       (cond
@@ -145,7 +154,9 @@
             (string (k :summary) "\n\n" (k :body)))
         (registry/entry name) (or (get-in (registry/entry name) [:binding :doc])
                                   (evolve/definition-text name))
-        (when-let [b (get (evolve/env) (symbol name))] (or (b :doc) (string name " has no documentation")))))))
+        (when-let [b (get (evolve/env) (symbol name))]
+          (or (b :doc) (string name " is defined but carries no docstring; (definition-text '" name ") reads its body")))
+        (string "no help for " (if (keyword? what) what (string/format "%j" what)) "; the index:\n" (help-index))))))
 
 (defn index
   "Kept memories and skills whose name, summary or body mention TEXT, in the

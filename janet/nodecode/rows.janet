@@ -174,7 +174,9 @@
   [view ev]
   (def p (or (ev "payload") {}))
   (def tid (ev "turn_id"))
-  (case (ev "type")
+  # session.context.evicted is upstream's name for the eviction fact;
+  # older logs hold context.evicted, and both read as one.
+  (case (let [k (ev "type")] (if (= k "session.context.evicted") "context.evicted" k))
     "turn.input_committed"
     (case (p "disposition")
       "attached" nil

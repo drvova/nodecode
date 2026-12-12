@@ -229,6 +229,7 @@
   (when (context-edge-length-cut? (result "stop_reason") (u "output_tokens") cap)
     (def step (take 1 (context/evict-for-budget st sid tid -1)))
     (unless (empty? step)
+      (context/record-eviction st sid step "provider_rejected" tid)
       (def text (string/join (seq [b :in (or (result "content") []) :when (= "text" (b "type"))] (b "text")) ""))
       (def reasoning (string/join (seq [b :in (or (result "content") []) :when (= "thinking" (b "type"))] (or (b "text") "")) ""))
       (append sid "turn.attempt_voided"
@@ -241,7 +242,6 @@
                 "cost_known" false "cost_usd" 0 "finish-reason" "length"
                 "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
                 "voided" true "estimated" false "usage" u} tid)
-      (append sid "context.evicted" @{"turns" step "reason" "provider_rejected"} tid)
       step)))
 
 (registry/defl tool-call
@@ -354,16 +354,94 @@
                   "content" @[@{"type" "text" "text" text}]}
                 :turn-id (op :turn-id)))
 
+# --- a session's name, written by a model
+#
+# Port of gateway.lisp's naming.  A session wears its first prompt's line
+# from the moment that prompt is admitted (the surfaces read it); a model
+# then writes it a title -- what the person wants done, in three to seven
+# words -- in one side call, run beside the turn so the name usually lands
+# while the answer is still being written.  Whoever owns a session hooks
+# name-session for it.
+
+(def title-instruction
+  "The side call's whole instruction for a session's title (name-session)."
+  "You name conversations. Given the message that opened one, answer with a title of three to seven words, in sentence case, that names what the person wants done: the words they would look for it by in a list. Keep names, numbers and technical terms exact. Never answer the message: name it. Answer with the title alone: no quotes, no trailing period, no preamble.")
+
+(def title-kind "The fact a session's name is (upstream's session.title)." "session.title")
+
+(def- title-markup
+  "What no title holds: a tag (<tool_call>, </parameter>, <|channel|>) or a
+  JSON object, the syntax a model writes a tool call in.  A less-than sign
+  before anything else (p<0.05) is no tag."
+  (peg/compile ~(+ (* "<" (+ (range "AZ" "az") (set "/!?|") "\xEF\xBD\x9C") (any (if-not (set "<>") 1)) ">")
+                   (* "{" (any (set " \t\r\n\f\v")) "\"")
+                   "[TOOL_CALLS]")))
+
+(defn- split-words [text]
+  (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text ""))))))))
+
+(defn- clip-utf8
+  "TEXT cut to at most N bytes, never inside a character."
+  [text n]
+  (if (<= (length text) n) text
+    (do (var end n)
+      (while (and (pos? end) (= 0x80 (band (text end) 0xC0))) (-- end))
+      (string/slice text 0 end))))
+
+(defn title-request
+  "The naming call's one message: TEXT quoted as the message that opened
+  the conversation, for the model to name and never to answer."
+  [text]
+  (string "The message that opened the conversation, addressed to an assistant, not to you:\n\n\"\"\"\n"
+          text "\n\"\"\"\n\nAnswer with its title alone."))
+
+(defn written-title
+  "The title a naming call's TEXT holds, or nil: its first line that says
+  something, any label, quotes and trailing period taken off, cut at a word
+  to the 64 characters a session's name keeps.  Markup anywhere, or more
+  than twelve words (the model answered instead of naming), holds none."
+  [text]
+  (when (and (string? text) (not (peg/find title-markup text)))
+    (when-let [line (find |(not (util/blank? $)) (string/split "\n" text))]
+      (def bag " \t\r\"'`*")
+      (def line (string/triml line bag))
+      (def bare (string/trim (if (string/has-prefix? "title:" (string/ascii-lower line)) (string/slice line 6) line)
+                             (string "." bag)))
+      (def words (split-words bare))
+      (when (<= 1 (length words) 12)
+        (def title (string/join words " "))
+        (if (<= (length title) 64) title
+          (let [cut (last (string/find-all " " (string/slice title 0 65)))]
+            (string/slice title 0 (or cut 64))))))))
+
+(defn set-session-title
+  "Name SID TITLE, one line of at most 64 characters; \"\" gives back the
+  name its first prompt makes.  Every attached surface is told the name now
+  in effect.  Returns it."
+  [sid title]
+  (def t (clip-utf8 (string/join (split-words title) " ") 64))
+  (store/append (organism/store) sid title-kind @{"title" t})
+  (def named (or (get (store/session (organism/store) sid) "title") ""))
+  (unless (empty? named)
+    (organism/publish @{"type" "session_titled" "session_id" sid "title" named} nil))
+  named)
+
+(defn- titled? [sid]
+  (truthy? (find |(index-of ($ "type") [title-kind "session.titled"]) (store/session-events (organism/store) sid))))
+
 (registry/defl name-session
-  "Name SID from TEXT, its first prompt: the first line, at most 80
-  characters.  A hook answering without calling next leaves it unnamed."
+  "Name SID the title a model writes for TEXT, its first prompt -- TEXT's
+  own words when they are five or fewer, at no call -- unless the session
+  was given a name meanwhile.  Returns the title it now wears, or nil.  A
+  hook answering without calling next leaves it unnamed."
   [sid text]
-  (def title (util/first-line text))
-  (unless (util/blank? title)
-    (def short (string/slice title 0 (min 80 (length title))))
-    (store/append (organism/store) sid "session.titled" @{"title" short})
-    (organism/publish @{"type" "session_titled" "session_id" sid "title" short} nil)
-    short))
+  (def words (split-words text))
+  (def title (if (<= (length words) 5)
+               (unless (empty? words) (string/join words " "))
+               (written-title (side/complete title-instruction (title-request (clip-utf8 text 1000))
+                                             :session-id sid :purpose "title"))))
+  (when (and title (not (titled? sid)))
+    (set-session-title sid title)))
 
 (defn- round-usage [totals u]
   (each k ["input_tokens" "output_tokens" "cache_read" "cache_write"]
@@ -378,12 +456,11 @@
   (def s (session sid))
   (def t (session-target sid (turn :target)))
   # The head that admits this turn is its parent (the turn tree); a turn on
-  # the root is a first turn, and the instruction files ride ahead of it.
+  # the root is a first turn.  The instruction files are no longer part of
+  # its input: they ride the conversation's pinned prompt (turn-prompt).
   (def parent (checkpoint/head-turn-id st sid))
   (def first-turn (nil? parent))
-  (def pre (if (and first-turn (not (guest? s))) (context/preamble (s "cwd")) ""))
-  (def content (if (util/blank? pre) (turn :content)
-                 @[@{"type" "text" "text" pre} ;(turn :content)]))
+  (def content (turn :content))
   (def input (text-of (turn :content)))
   # A turn a restart cut off and this boot picked up (resume-turn) was
   # admitted before it: its input, its start and its name stand in the log,
@@ -404,8 +481,14 @@
               :budget (budget-limits (try (turn-budget @{:session-id sid :turn-id tid :parent (s "parent")})
                                        ([e] (tasks/log "the budget of " sid "'s turn is unreadable: " e) nil)))})
   (put turn :live live)
+  # The name is written beside the turn: a short prompt is its own, a
+  # longer one waits on a side call the turn does not.
   (when (and first-turn (not resumed) (not (s "title")))
-    (name-session sid input))
+    (if (<= (length (split-words input)) 5)
+      (name-session sid input)
+      (tasks/spawn (string "title " sid)
+                   (fn [] (try (name-session sid input)
+                            ([e] (tasks/log "no title for " sid ": " e)))))))
   # The user_message checkpoint: the workspace as the prompt found it.
   (unless (checkpoint/turn-boundary-captured? st sid tid "user_message")
     (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "user_message"
@@ -420,13 +503,13 @@
   (var done false)
   (while (not done)
     (++ rounds)
-    # A resumed turn is told, at the round it resumes at, that a restart
-    # cut it off (upstream's `resumed' live section): not a transcript row.
-    (when-let [note (and resumed (resumed :note))]
-      (put resumed :note nil)
-      (def text (string "<harness name=\"resumed\">\n" note "\n</harness>"))
-      (append sid "turn.input_committed"
-              (committed turn text @[@{"type" "text" "text" text}] "attached" {"attachment" true "kind" "resumed"}) tid))
+    # The turn's prompt is read once, at its first round here: the pinned
+    # system message and head, with every change since the model was last
+    # told -- a resumed turn's `resumed' live section among them -- recorded
+    # as the reminder the replay sends (context/turn-prompt).
+    (unless (live :prompt)
+      (put live :prompt (context/turn-prompt st s turn))
+      (when resumed (put resumed :note nil)))
     # Steers and wakes join at the round boundary.
     (def steer (turn :steer))
     (while (not (empty? steer))
@@ -442,13 +525,12 @@
       (array/clear (turn :attachments)))
     (try (turn-round @{:session-id sid :turn-id tid :turn turn :round rounds})
       ([e] (tasks/log "round point of " sid ": " e)))
-    # Keep the context inside the window: whole turns leave, oldest first.
-    (def budget (math/floor (* 0.8 (context/window))))
-    (def msgs0 (context/messages st sid))
-    (when (> (context/estimate-tokens msgs0) budget)
-      (def out (context/evict-for-budget st sid tid budget))
-      (unless (empty? out) (append sid "context.evicted" @{"turns" out "reason" "budget"} tid)))
-    (def system (context/compose-system s))
+    (def [system head] (live :prompt))
+    (def tools (tool-specs s))
+    # Keep the context inside the window the target is known to have: warned
+    # once, then whole turns leave, oldest first, then the live turn thins.
+    (try (context/govern st sid tid (context/window t st) system head tools live)
+      ([e] (tasks/log "the window of " sid " was not governed: " e)))
     # The attempt's first and last delta: its wait and its streaming time.
     (def clock @{})
     (def publish (delta-publisher sid tid))
@@ -456,7 +538,7 @@
       # a cache refresh due meanwhile waits: this round reads the prefix
       (cache-warming/with-round-in-flight sid
         (fn []
-          (provider/complete t system msgs (tool-specs s)
+          (provider/complete t system msgs tools
                              (fn [d]
                                (def now (util/monotonic))
                                (unless (clock :first) (put clock :first now))
@@ -482,7 +564,7 @@
       (append sid "turn.input_committed"
               (committed turn (string "[" receipt "]") @[@{"type" "text" "text" (string "[" receipt "]")}]
                          "attached" {"attachment" true "kind" "context"}) tid))
-    (var msgs (context/messages st sid))
+    (var msgs (context/messages st sid {:head head}))
     # A read the restart cut off runs again first, in a round of the
     # harness's own -- one eval call per cut-off read, the arguments the
     # model wrote -- so the resumed provider is asked with its value in hand
@@ -495,14 +577,34 @@
         (unless (empty? inputs)
           @{"content" (seq [i :in inputs] @{"type" "tool_call" "id" (util/random-id "call-" 10) "name" "eval" "input" i})
             "stop_reason" "tool_use" "usage" @{}})))
-    (var result (or prefill (stream-round msgs)))
+    # The provider's own verdict that the request was over its window
+    # (context/overflow-error?) bounds the window from above, and one
+    # recovery step at a time re-aims the context until it fits, at most
+    # context/max-overflow-recoveries of them: with an unknown window the
+    # rejection is the only eviction there is.
+    (var overflow-recoveries 0)
+    (defn stream-recovering []
+      (var out nil)
+      (while (nil? out)
+        (def [ok v] (try [true (stream-round msgs)] ([e f] [false [e f]])))
+        (if ok
+          (set out v)
+          (let [[e f] v]
+            (unless (and (< overflow-recoveries context/max-overflow-recoveries) (context/overflow-error? e)
+                         (do (context/observe-window-rejection st t (context/estimate-tokens [system tools msgs]))
+                           (context/evict-one-step st sid tid "provider_rejected")))
+              (propagate e f))
+            (++ overflow-recoveries)
+            (set msgs (context/messages st sid {:head head})))))
+      out)
+    (var result (or prefill (stream-recovering)))
     # A context-edge length cut is a failed attempt, not history: the cut
     # message is sealed as voided, its spend bills as a voided usage fact,
     # one recovery eviction re-aims the window, and the round re-streams.
     # Once per round: a second cut means the cause is not the window.
     (when-let [step (and (not prefill) (context-edge-cut-recovery st sid tid t result))]
-      (set msgs (context/messages st sid))
-      (set result (stream-round msgs)))
+      (set msgs (context/messages st sid {:head head}))
+      (set result (stream-recovering)))
     # The cache entry this request wrote or read lives minutes: keep it
     # alive until the next round comes.
     (unless prefill (cache-warming/arm-cache-warming
@@ -540,6 +642,14 @@
                 "cost_known" (not (nil? cost)) "cost_usd" (or cost 0) "finish-reason" (if (empty? calls) "stop" "tool_calls")
                 "model" (result "model") "provider" (result "provider") "reasoning-effort" (t "effort")
                 "voided" false "estimated" false "usage" u} tid))
+    # A round the server processed proves the window at least as large as
+    # its prompt and output: the learned floor (context/observe-window-floor).
+    (unless prefill
+      (def prompt-tokens (+ (or (u "input_tokens") 0) (or (u "cache_read") 0) (or (u "cache_write") 0)))
+      (when (pos? prompt-tokens)
+        (try (context/observe-window-floor st {"provider" (result "provider") "model" (result "model")}
+                                           (+ prompt-tokens (or (u "output_tokens") 0)))
+          ([e] (tasks/log "the window floor of " sid " was not kept: " e)))))
     (round-usage totals u)
     (++ (live :rounds))
     (put live :input (+ (live :input) (or (u "input_tokens") 0)))
@@ -1068,9 +1178,15 @@
 
 (evolve/expose 'fork fork "Fork this session once per task and wait for the answers.")
 (evolve/expose 'recall-entry (fn [n] (context/recall-entry (organism/store) n)) "Read the fact at log position N whole.")
+(evolve/expose 'recall-log (fn [& options]
+                             (def o (table ;options))
+                             (def sid (or (o :session-id) (get (dyn :nc/ctx) :session-id)))
+                             (put o :session-id nil)
+                             (context/recall-log (organism/store) sid ;(kvs o)))
+               "Scan this session's log: clipped rows, oldest first (:match :kinds :before :after :limit :clip :session-id).")
 (evolve/expose 'evict (fn [& turn-ids]
                         (def sid ((dyn :nc/ctx) :session-id))
-                        (store/append (organism/store) sid "context.evicted" @{"turns" turn-ids "reason" "asked"})
+                        (context/record-eviction (organism/store) sid turn-ids "operator_requested")
                         (string "evicted " (length turn-ids) " turns")) "Take whole turns out of the context.")
 (evolve/expose 'define-tool* register-tool "Offer the model a tool.")
 (evolve/expose 'turn-context-prompt turn-context-prompt "Put text into the round about to be asked of a turn (the round point's op).")

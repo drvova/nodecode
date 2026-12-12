@@ -203,8 +203,12 @@
   (check (= 1 (length usage)))
   (check (= "length" (get-in usage [0 "payload" "finish-reason"])))
   (check (= 150 (get-in usage [0 "payload" "total-tokens"])))
-  (def evicted (events-of sid "context.evicted"))
+  (def evicted (events-of sid "session.context.evicted"))
   (check (deep= @[(r0 :turn_id)] (get-in evicted [0 "payload" "turns"])))
+  (check (= "provider_rejected" (get-in evicted [0 "payload" "reason"])) "upstream's reason")
+  (check (= 1 (get-in evicted [0 "payload" "evicted-turn-count"])))
+  (check (< (get-in evicted [0 "payload" "evicted-start-sequence"]) (get-in evicted [0 "payload" "evicted-end-sequence"])
+            (get-in evicted [0 "payload" "retained-from-sequence"])) "the span the turn covered, and where the window now starts")
   (check (not (string/find "old question" (get-in (m :requests) [1 :body]))) "the retry carries the thinned window"))
 
 (deftest "a second length cut in a round records as it came"

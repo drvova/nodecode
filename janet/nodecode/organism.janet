@@ -39,6 +39,8 @@
   (each f (state :live)
     (try (f payload session-id) ([e] (eprint "live listener: " e)))))
 
+(var- notice-count 0)
+
 (defn notice
   "Say TEXT to the operator. With :key it stands until replaced or cleared
   with a nil text."
@@ -46,9 +48,25 @@
   (def level (or level :info))
   (when key
     (if (nil? text) (put-in state [:notices key] nil)
-      (put-in state [:notices key] {:text text :level level})))
+      # A notice said again in other words keeps its place on the board.
+      (let [at (or (get-in state [:notices key :at]) (++ notice-count))]
+        (put-in state [:notices key] {:text text :level level :at at}))))
   (publish @{"type" "organism.notice" "text" text "level" level "key" key})
   text)
+
+(defn standing-notices
+  "The board: every keyed notice standing, [KEY TEXT LEVEL] each, in the
+  order they were first said."
+  []
+  (map |[($ 0) (get-in $ [1 :text]) (get-in $ [1 :level])]
+       (sort-by |(get-in $ [1 :at] 0) (pairs (state :notices)))))
+
+(defn standing-notices-text
+  "The board as one text, one notice per line, nil when it is empty: the
+  `notices' live section the model reads (upstream's STANDING-NOTICES-TEXT)."
+  []
+  (def board (standing-notices))
+  (unless (empty? board) (string/join (map |($ 1) board) "\n")))
 
 (defn set-help-topic
   "Put TOPIC (a keyword) on the manual: (help TOPIC) answers TEXT (a string,

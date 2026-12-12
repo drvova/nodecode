@@ -687,6 +687,11 @@
     "context.evicted"
     (fn [state event]
       (ingest-context-eviction state :turns (get-in event ["payload" "turns"])
+                               :log-position (meta event "log_position")))
+    # upstream's name for the fact; context.evicted is what older logs hold
+    "session.context.evicted"
+    (fn [state event]
+      (ingest-context-eviction state :turns (get-in event ["payload" "turns"])
                                :log-position (meta event "log_position")))})
 
 (defn apply-event

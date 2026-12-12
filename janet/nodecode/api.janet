@@ -310,7 +310,7 @@
   name its first prompt makes. Returns the name now in effect."
   [sid title]
   (def t (clip (one-line title) 64))
-  (store/append (st) sid "session.titled" @{"title" t})
+  (store/append (st) sid "session.title" @{"title" t})
   (def named (or ((store/session (st) sid) "title") ""))
   (unless (empty? named)
     (organism/publish @{"type" "session_titled" "session_id" sid "title" named} nil))
@@ -495,7 +495,8 @@
   (def s (turn/session sid))
   (def t (turn/session-target sid))
   (context/context-answer (st) sid args
-                          :system (context/compose-system s) :tools (turn/tool-specs s)
+                          :system (context/system-message (st) s) :tools (turn/tool-specs s)
+                          :target t
                           :running (turn/running-turn sid)
                           :about (when (t "model") (string (t "provider") "/" (t "model")
                                                            (if (t "effort") (string " · " (t "effort")) "")))))
@@ -901,7 +902,7 @@
            (refuse 400 "invalid_request" "through must be a turn id"))
          (def events (events-of sid))
          (def gone @{})
-         (each e events (when (= "context.evicted" (e "type")) (each t (get-in e ["payload" "turns"] []) (put gone t true))))
+         (each e events (when (context/eviction-fact? e) (each t (get-in e ["payload" "turns"] []) (put gone t true))))
          (def kept (filter |(not (gone $)) (context/turn-order events)))
          (def chosen
            (if through
@@ -913,7 +914,7 @@
                (array/slice kept 0 (min n (max 0 (dec (length kept))))))))
          (if (empty? chosen)
            (error-response 409 "nothing_to_evict" "the context holds no turn to drop")
-           (do (store/append (st) sid "context.evicted" @{"turns" chosen "reason" "asked"})
+           (do (context/record-eviction (st) sid chosen "operator_requested")
              @{"session_id" sid "evicted_turn_count" (length chosen) "evicted_turn_ids" chosen}))))
 
 (defn- local-stamp [iso]

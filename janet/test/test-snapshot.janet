@@ -68,7 +68,7 @@
   (check (= versions (length ((registry/entry 'greet) :versions))) "and every version of the definition")
   (ev "(revert 'greet)")
   (check (string/find "HELLO BOB" (ev "(greet \"bob\")")) "revert walks back through the restored history, the hook kept")
-  (check (string/find "Helpers" (ev "(help)")) "a shipped helper works after the switches"))
+  (check (string/find "verbs" (ev "(help)")) "a shipped helper works after the switches"))
 
 (deftest "switching between snapshots, and back to the folder"
   (ev "(var mood :calm)")

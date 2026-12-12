@@ -404,16 +404,26 @@
 
 (def tool-spec
   {"name" "eval"
-   "description" (string "Evaluate Janet forms in the running Nodecode organism. Definitions you make "
-                         "(defn, def, var, defmacro, define-hook, define-memory, define-skill) at top level "
-                         "are live at once and kept in your layer across restarts. Helpers: (sh cmd), "
-                         "(edit path old new), (write-file path text), (read-file path), (look path), "
-                         "($ name), (help). Returns one => line per form.")
+   # upstream's eval description (exec.lisp), said of Janet
+   "description" (string "Evaluate Janet forms in the running organism and return their printed values: one => line per form, only the last value prints in full. "
+                         "(sh \"ls -la\") runs a shell command and returns its output. "
+                         "(edit path ($ \"old\") ($ \"new\")) with strings {\"old\": \"<the text now in the file>\", \"new\": \"<its replacement>\"} replaces the one occurrence of old in the file; "
+                         "(write-file path ($ \"text\")) with strings {\"text\": \"<the whole file>\"} writes a whole file, parents created. "
+                         "$ takes an entry's name, never the text itself. (look path) shows you an image file. "
+                         "Text dense with backslashes, double quotes or newlines goes in the strings object, whichever verb takes it, "
+                         "or into the form as a long string: ``text`` holds every byte up to the matching run of backticks, nothing escaped; "
+                         "a shell command carrying a heredoc goes there whole: strings {\"script\": \"...\"} with (sh ($ \"script\")). "
+                         "Definitions you make at top level (defn, def, var, defmacro, define-hook, define-memory, define-skill) "
+                         "are live at once and kept in your layer across restarts. "
+                         "A snippet's opening # line is its note, kept past eviction: write what you would resume from. "
+                         "When you use eval for work, begin the form with one concise leading # progress comment naming what you are about to do; "
+                         "this comment becomes the live activity label in channel cards and the TUI. "
+                         "(help :eval) has the rest.")
    "input_schema" {"type" "object"
                    "properties" {"form" {"type" "string" "description" "One or more Janet forms, evaluated in order."}
-                                 "yield_time_ms" {"type" "integer" "description" "Milliseconds to wait before the form continues in the background. Default 30000, max 600000."}
+                                 "yield_time_ms" {"type" "integer" "description" "Milliseconds to wait before the form continues in the background (never killed; the harness reads its exit to you when it lands). Default 30000, max 600000; also bounds an (eval-await N) park."}
                                  "strings" {"type" "object" "additionalProperties" {"type" "string"}
-                                            "description" "Named literal texts, read inside the form with ($ \"name\")."}}
+                                            "description" "Named literal texts sent beside the form, as {\"old\": \"...\"}: the form reads each by its key, ($ \"old\"), exactly as sent, with only JSON escaping. A key is a short name you choose, never the text."}}
                    "required" ["form"]}})
 
 # ---------------------------------------------------------------- exposure

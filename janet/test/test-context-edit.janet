@@ -159,10 +159,10 @@
                 "without exporting, reading or printing anything" "not while a subproblem is still open"]
     (check (string/find phrase skill) phrase))
   (check (not (string/find "before your final answer" skill)))
-  (def system (context/compose-system @{:id "ce-any" "cwd" home}))
-  (check (string/find skill system) "the skill rides the harness")
-  (check (= 1 (length (string/find-all "During substantial tool work" system))) "once")
-  (check (< (string/find skill system) (string/find "</harness>" system)) "inside the harness block"))
+  (def [system head] (context/turn-prompt (st) @{:id "ce-any" "cwd" home}))
+  (check (not (string/find skill system)) "the system message is the base, the folder and the manual")
+  (check (string/find (string "<harness key=\"context\">\n" skill "\n</harness>") head) "the skill rides the standing context, its own section")
+  (check (= 1 (length (string/find-all "During substantial tool work" head))) "once"))
 
 # ------------------------------------------------------ the context.txt file
 

@@ -78,6 +78,9 @@
     (put s :updated-at (ev "occurred_at"))
     (case (ev "type")
       "session.created" (merge-into s payload {:created-at (ev "occurred_at")})
+      # session.title is upstream's name for the fact; before it this
+      # port wrote session.titled, and old logs still read.
+      "session.title" (put s "title" (let [t (payload "title")] (unless (= "" t) t)))
       "session.titled" (put s "title" (let [t (payload "title")] (unless (= "" t) t)))
       "session.model_selected" (each k ["provider" "model" "effort"] (put s k (payload k)))
       nil)))
