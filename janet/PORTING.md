@@ -2091,29 +2091,30 @@ Upstream re-executes its organism from a warm heap image cached under
 with that image present (its normal state) and cold (the cache removed
 before the run).
 
-The Janet column is three rounds of the port as built now (2026-12-12, with
-the full-screen TUI, snapshots, the shipped cells, the request bodies log,
-background evals as execs and the rest; see "The regression after dc33833"
-below); the upstream
+The Janet column is three rounds of the port as built now (2026-12-12, at
+728b0f5 with the gateway's routes slotted: the full-screen TUI, snapshots,
+the shipped cells, the request bodies log, background evals as execs, the
+Windows port and the rest; see "The regression after dc33833" below); the
+upstream
 columns are the earlier pass, three rounds of each configuration alternating.
 All rounds `--runs 20`. Each cell is the median of the three rounds, with the
 range in brackets.
 
 | Metric | Janet port | SBCL upstream, warm image | SBCL upstream, cold |
 |---|---|---|---|
-| Executable size (bytes) | 12,777,208 (12,777,208–12,777,208) | 96,613,672 (96,613,672–96,613,672) | 96,613,672 (96,613,672–96,613,672) |
-| `--version` cold start, median of 10 (ms) | 20.0 (19.6–21.6) | 24.0 (20.6–24.7) | 23.2 (21.5–23.7) |
-| Cold start to first rpc frame, organism boot included (ms) | 322 (321–322) | 405 (343–434) | 404 (337–421) |
-| Idle organism RSS (KiB) | 20,336 (20,180–20,420) | 60,252 (59,264–61,060) | 60,904 (59,460–61,144) |
-| Text turn, median of 20 (ms) | 22.1 (21.9–23.6) | 37.6 (32.8–40.0) | 36.3 (35.0–37.8) |
-| Text turn, p95 (ms) | 33.2 (32.3–39.7) | 56.5 (54.2–78.9) | 61.0 (45.8–61.7) |
-| Prompt to first streamed delta, median (ms) | 11.9 (9.4–12.4) | 23.7 (20.4–27.2) | 22.5 (20.1–22.6) |
-| Turn with one eval round trip, median (ms) | 40.0 (38.1–44.8) | 81.3 (71.9–97.0) | 74.9 (73.8–90.0) |
-| Concurrent throughput, 8 clients x 5 turns (turns/s) | 25.6 (25.3–25.7) | 18.5 (17.9–19.4) | 17.9 (16.4–18.7) |
-| Concurrent wall time (ms) | 1,566 (1,559–1,579) | 2,165 (2,064–2,240) | 2,229 (2,140–2,439) |
-| Peak organism RSS (KiB) | 41,388 (41,084–41,408) | 137,464 (137,148–142,552) | 137,364 (135,240–137,924) |
-| Full GC inside the organism (µs) | 11,509 (10,842–15,350) | 24,000 (20,000–24,000) | 24,000 (20,000–36,001) |
-| RSS after full GC (KiB) | 37,268 (36,888–37,328) | 83,492 (81,156–86,116) | 84,188 (83,800–84,316) |
+| Executable size (bytes) | 13,265,568 (13,265,568–13,265,568) | 96,613,672 (96,613,672–96,613,672) | 96,613,672 (96,613,672–96,613,672) |
+| `--version` cold start, median of 10 (ms) | 19.5 (19.4–20.8) | 24.0 (20.6–24.7) | 23.2 (21.5–23.7) |
+| Cold start to first rpc frame, organism boot included (ms) | 316 (316–316) | 405 (343–434) | 404 (337–421) |
+| Idle organism RSS (KiB) | 21,632 (21,252–21,664) | 60,252 (59,264–61,060) | 60,904 (59,460–61,144) |
+| Text turn, median of 20 (ms) | 21.0 (19.0–21.7) | 37.6 (32.8–40.0) | 36.3 (35.0–37.8) |
+| Text turn, p95 (ms) | 29.1 (28.8–33.6) | 56.5 (54.2–78.9) | 61.0 (45.8–61.7) |
+| Prompt to first streamed delta, median (ms) | 9.2 (8.6–9.3) | 23.7 (20.4–27.2) | 22.5 (20.1–22.6) |
+| Turn with one eval round trip, median (ms) | 38.7 (38.4–38.9) | 81.3 (71.9–97.0) | 74.9 (73.8–90.0) |
+| Concurrent throughput, 8 clients x 5 turns (turns/s) | 25.5 (25.3–25.7) | 18.5 (17.9–19.4) | 17.9 (16.4–18.7) |
+| Concurrent wall time (ms) | 1,570 (1,556–1,580) | 2,165 (2,064–2,240) | 2,229 (2,140–2,439) |
+| Peak organism RSS (KiB) | 43,648 (43,648–43,688) | 137,464 (137,148–142,552) | 137,364 (135,240–137,924) |
+| Full GC inside the organism (µs) | 10,461 (10,148–13,747) | 24,000 (20,000–24,000) | 24,000 (20,000–36,001) |
+| RSS after full GC (KiB) | 40,412 (40,280–40,664) | 83,492 (81,156–86,116) | 84,188 (83,800–84,316) |
 
 Notes on these results:
 - Upstream was checked again on 2026-12-11, one round with its warm image
@@ -2323,7 +2324,8 @@ Bisected, measured, and fixed without leaving out a feature:
      would cost a shell's first frame 0.12 s).
    - Now: image 4,114,000 bytes, 1,746,000 eager, 1,730 tables.
      `test/test-footprint.janet` holds the image under 4.3 MB, its eager
-     part under 1.9 MB and 2,300 tables, every slot packed and deflated,
+     part under 1.9 MB and 2,300 tables (then; see 5 for today's limits),
+     every slot packed and deflated,
      the cells deflated under half their size and the kit free of private
      bindings.
    - The guard had measured nothing: its probe ran under `janet -e`, whose
@@ -2341,6 +2343,43 @@ Bisected, measured, and fixed without leaving out a feature:
 4. **Background evals sorted every eval five times a second.**
    `execs/collect-updates` sorted all of an organism's evals on each tick
    to find the few owed a frame; it collects those first.
+5. **The gateway's HTTP routes were eager again.** The 75 commits after
+   the fixes above (the audit's gaps, the context work, the Windows port)
+   grew the image to 4,717,000 bytes, 2,153,000 eager (2,295 tables), and
+   the bench to `--version` 21.3 ms, idle RSS 22.5 MB, peak 45.8 MB
+   (37212b5, rebuilt and run beside it: 17.2 ms, 19.9 MB, 40.7 MB).  The
+   largest eager part no launch but a page or a shell's reads ever runs was
+   the gateway's HTTP routes: `api.janet` (0.14 MB of image), with
+   `control.janet` and `backup.janet`.
+   - They ride a slot now, declared by `gateway.janet`: each module keeps
+     its routes as it loads and `install!` puts them on the gateway, which
+     calls it the first time it is asked -- an HTTP request, an in-process
+     `api` call, an rpc client listing or running a command
+     (`gateway/ensure-routes!`).  What else `api.janet` registered at load
+     stands eager where it is read without the gateway asked:
+     `cell-off-refusal` (the web cell hooks it at boot) and the settings
+     sheet's cell answer in `cells.janet`, the `index` command in
+     `gateway.janet` (a channel's room lists the commands), reaching
+     `api/index-slash` when run.  `hub.janet` and `tui/format.janet`, which
+     the routes and the eager image (the TUI's pack) both reach, load
+     eagerly from `main.janet`.  The WebSocket API nodecode.ai's endpoint
+     rides is a slot of `provider.janet`.
+   - Image 4,598,000 bytes, 1,915,000 eager, 2,293 tables.
+     `test/test-footprint.janet` holds them under 4.65 MB, 1.95 MB and
+     2,330 (the measure plus about 1 %, 2 % and 40 tables), checks the
+     routes ride a slot, and fails 728b0f5 (4,717,497 and 2,152,649
+     bytes).  The Windows image (`tools/windows-image.janet`) packs the
+     same slots; its `serve` answers the routes under wine.
+   - Bench, three rounds (the table above): `--version` 19.5 ms, idle RSS
+     21.6 MB, peak 43.6 MB, RSS after GC 40.4 MB.  An organism a page or a
+     shell has asked unpacks the routes: its idle is about 1 MB more.
+   - Still above 37212b5: the rest is code and per-session state the
+     features added, spread over many modules.  Most of what is left of
+     the image's cost is its source maps (8 bytes of heap per bytecode
+     instruction, 1.5 MB): built without them, the bench reads 17.2 ms,
+     19.5 MB idle, 41.7 MB peak -- but the executable's own stack traces
+     (crash reports, `NODECODE_DEBUG`) would lose their file and line, so
+     they stay.
 
 Allocation per turn (the collector held off, the organism's growth):
 dc33833 2,142 KiB a text turn and 4,219 an eval turn, e2d9217 2,337 and
