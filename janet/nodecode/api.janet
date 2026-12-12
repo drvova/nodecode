@@ -1721,12 +1721,16 @@
     (do (require-session sid "models")
       (select-model sid (when (= 2 (length tokens)) (first tokens)) (last tokens)))))
 
-(defn- effort-ladder [] (filter |(not= "off" $) (side/effort-choices)))
+(defn- effort-ladder
+  "The rungs the target T (target-json's) offers: its model's own ladder."
+  [t]
+  (side/effort-choices :provider (unless (= :null (t "provider")) (t "provider"))
+                       :model (unless (= :null (t "model")) (t "model"))))
 
 (defn- headless-think [args sid]
   (def rung (util/trim (or args "")))
   (def t (target-json (when (string? sid) sid)))
-  (def ladder (effort-ladder))
+  (def ladder (effort-ladder t))
   (if (empty? rung)
     (if (empty? ladder)
       (string (t "provider") "/" (t "model") " offers no reasoning control")
@@ -1736,7 +1740,8 @@
     (do
       (require-session sid "think")
       (def effort (unless (= "default" (string/ascii-lower rung)) rung))
-      (when-let [why (side/effort-refusal effort)] (error why))
+      (when-let [why (side/effort-refusal effort :provider (unless (= :null (t "provider")) (t "provider"))
+                                                    :model (unless (= :null (t "model")) (t "model")))] (error why))
       (def old (pin-of sid))
       (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
       (def note (when effort (shared-config-note |(set-default! nil nil effort))))
@@ -1912,7 +1917,7 @@
     "think"
     (fn [sid]
       (def t (target-json (when (string? sid) sid)))
-      (def ladder (effort-ladder))
+      (def ladder (effort-ladder t))
       (def now (unless (= :null (t "effort")) (t "effort")))
       (unless (empty? ladder)
         (cells/list-dialog
