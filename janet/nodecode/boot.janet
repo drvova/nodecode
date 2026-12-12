@@ -22,6 +22,7 @@
 (import ./config)
 (import ./verbs)
 (import ./fork)
+(import ./made-cells)
 
 (def hooks
   "Seams later modules fill, each (fn [] ...):
