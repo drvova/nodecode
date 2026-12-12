@@ -207,6 +207,7 @@
   (check (deep= @[(r0 :turn_id)] (get-in evicted [0 "payload" "turns"])))
   (check (= "provider_rejected" (get-in evicted [0 "payload" "reason"])) "upstream's reason")
   (check (= 1 (get-in evicted [0 "payload" "evicted-turn-count"])))
+  (check (pos? (get-in evicted [0 "payload" "evicted-tokens"])) "the tokens the turn held, chars/4")
   (check (< (get-in evicted [0 "payload" "evicted-start-sequence"]) (get-in evicted [0 "payload" "evicted-end-sequence"])
             (get-in evicted [0 "payload" "retained-from-sequence"])) "the span the turn covered, and where the window now starts")
   (check (not (string/find "old question" (get-in (m :requests) [1 :body]))) "the retry carries the thinned window"))

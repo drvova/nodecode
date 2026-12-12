@@ -1048,7 +1048,8 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 
 (defn record-eviction
   "Evict TURNS (ids, oldest first) of SID: one session.context.evicted fact
-  saying which, the span of the log they cover and who asked (REASON:
+  saying which, the span of the log they cover, the tokens they held
+  (chars/4, as evict-for-budget counts them) and who asked (REASON:
   budget_fill, provider_rejected, operator_requested).  TID is the turn
   that evicted, when one did.  Returns TURNS, or nil when empty."
   [st sid turns reason &opt tid]
@@ -1057,12 +1058,15 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
     (var start nil)
     (var end nil)
     (var after nil)
+    (var tokens 0)
     (each e (store/session-events st sid)
       (def t (e "turn_id"))
-      (cond (wanted t) (do (unless start (set start (e "seq"))) (set end (e "seq")))
+      (cond (wanted t) (do (unless start (set start (e "seq"))) (set end (e "seq"))
+                         (+= tokens (estimate-tokens (e "payload"))))
             (and t end (nil? after) (not (wanted t))) (set after (e "seq"))))
     (store/append st sid eviction-kind
                   @{"turns" turns "reason" reason "evicted-turn-count" (length turns)
+                    "evicted-tokens" tokens
                     "evicted-start-sequence" start "evicted-end-sequence" end
                     "retained-from-sequence" (or after (inc (or end 0)))}
                   :turn-id tid)
