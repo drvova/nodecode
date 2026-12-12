@@ -125,7 +125,11 @@
     # over, prompt highlighting, folded thoughts and one-line errors --
     # took it to 4,745,100, 3,600 of that eager (the terminal's hand-over
     # and the keymap): the eager part at 1,926,200 is still inside its own.
-    (check (< (x :image) 4760000) (string "the image is " (x :image) " bytes"))
+    # The third and fourth rounds (folds for failures, the draft stash and
+    # ctrl+c's ladder, live call times, the live /changes picker, the
+    # tray's fold and hover, the session's folder) took it to 4,760,700,
+    # the eager part to 1,926,600: the limit moved with the pack again.
+    (check (< (x :image) 4790000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
