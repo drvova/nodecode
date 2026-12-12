@@ -653,6 +653,7 @@
   (put model :session-id session-id)
   (put model :state (ig/make-state))
   (put model :session-title nil)
+  (put model :session-cwd nil)
   (put model :turn-in-flight nil)
   (put model :stopping nil)
   (put model :expanded-tool-call nil)

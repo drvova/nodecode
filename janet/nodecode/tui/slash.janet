@@ -37,7 +37,7 @@
     (entry "redo" "Return to the branch the last rewind left" :guarded true)
     (entry "fork" "Fork a new session at the current head")
     (entry "changes" "List every file this session's calls changed" :guarded true
-           :help-detail "Newest first, with the lines added and removed and the turns that touched each; Enter lists the file's calls")
+           :help-detail "Newest first, with the lines added and removed and the turns that touched each; Enter opens the file, Right lists its calls")
     (entry "history" "Pick a past prompt into the composer" :keybind :history-dialog :guarded true)
     (entry "themes" "List themes or switch the active theme")
     (entry "settings" "Browse and change settings" :guarded true

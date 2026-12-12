@@ -294,7 +294,11 @@
   (check (deep= @[:diff-added :danger] (map |($ :tone) (line :spans))) "added green, removed in the danger tone")
   (check (= "+3" (string/slice (line :text) ((first (line :spans)) :start) ((first (line :spans)) :end))) "the span is the added count")
   (def none (ig/make-row {:kind :tool-call :tool-name "eval" :metadata {"workspace_diff" {"files" [] "truncated" 2}}}))
-  (check (deep= @["    +2 files"] (map |($ :text) (lay/diff-file-llines none))) "the diff's truncated files count"))
+  (check (deep= @["    +2 more files not listed"] (map |($ :text) (lay/diff-file-llines none))) "the diff's truncated files, a row of their own")
+  (def both (ig/make-row {:kind :tool-call :tool-name "eval"
+                          :metadata {"workspace_diff" {"files" (seq [i :range [0 5]] {"path" (string i) "added" 1 "removed" 0}) "truncated" 1}}}))
+  (check (deep= @["    +2 files" "    +1 more file not listed"] (map |($ :text) (array/slice (lay/diff-file-llines both) 3)))
+         "the listed ones past three, then the unlisted"))
 
 (deftest "layout: the changes ledger folds the session's calls, newest first, once each"
   (def st (ig/make-state))
@@ -315,7 +319,17 @@
   (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok" "metadata" (diff-meta ["c.txt" 5 0])} "t2"))
   (def again (lay/changes-ledger st))
   (check (deep= @["c.txt" "a.txt" "b.txt"] (map |($ :path) again)) (string/format "%j" (map |($ :path) again)))
-  (check (deep= [3 1 1] [((again 1) :added) ((again 1) :removed) ((again 1) :turns)]) "the call's old share came out"))
+  (check (deep= [3 1 1] [((again 1) :added) ((again 1) :removed) ((again 1) :turns)]) "the call's old share came out")
+  # A bounded diff's unlisted files are summed, a recount taking its share back.
+  (check (zero? (get-in st [:changes-ledger :unlisted])) "nothing unlisted yet")
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok"
+                                              "metadata" {"workspace_diff" {"files" [{"path" "c.txt" "added" 5 "removed" 0}] "truncated" 9}}} "t2"))
+  (lay/changes-ledger st)
+  (check (= 9 (get-in st [:changes-ledger :unlisted])) "the cut files counted")
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok"
+                                              "metadata" {"workspace_diff" {"files" [{"path" "c.txt" "added" 5 "removed" 0}] "truncated" 3}}} "t2"))
+  (lay/changes-ledger st)
+  (check (= 3 (get-in st [:changes-ledger :unlisted])) "a recount replaces the call's share"))
 
 (deftest "layout: a backgrounded call's changes outlive its exit fact"
   (def st (ig/make-state))

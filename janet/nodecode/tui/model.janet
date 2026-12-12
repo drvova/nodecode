@@ -308,7 +308,7 @@
     :scrollbar-drag nil :pressed-row nil :pressed-link nil
     :composer-status nil :toasts @[]
     :overlays @[] :transcript-dirty false :projection nil
-    :session-title nil :target nil :connection nil
+    :session-title nil :session-cwd nil :target nil :connection nil
     :home-tip nil :mark-glow nil
     :frame-plains @[] :quit false})
 

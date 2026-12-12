@@ -55,8 +55,9 @@
 
 (defn picker-row
   "One selectable dialog entry: :key :label :detail :suffix :path :mark
-  :mark-tone :tone :value :heading, and live-only :badge [TEXT TONE] and
-  :prefix [FIELD OFFSET TEXT]."
+  :mark-tone :tone :value :heading, and live-only :badge [TEXT TONE],
+  :prefix [FIELD OFFSET TEXT] and :label-segs and :detail-segs, segments
+  painting the label or the detail (their text the same) in their tones."
   [& kvs]
   (def r @{:key "" :label "" :detail "" :suffix "" :path "" :mark "" :mark-tone :muted
            :tone nil :value nil :heading false})
@@ -363,7 +364,7 @@
                      (row :tone) (row :tone)
                      :system))
   (var key-segs (picker-field-segs row :key key primary))
-  (var label-segs (picker-field-segs row :label (row :label) (if (pos? (length key)) :muted primary)))
+  (var label-segs (or (row :label-segs) (picker-field-segs row :label (row :label) (if (pos? (length key)) :muted primary))))
   (when columns
     (set key-segs (lay/clip-segs key-segs (columns 0) :mark "…"))
     (set label-segs (lay/clip-segs label-segs (columns 1) :mark "…")))
@@ -380,7 +381,11 @@
     (array/concat segs key-segs @[(seg :text (pad 2 key-width (lay/segs-display-width key-segs)) :tone primary)]))
   (array/concat segs label-segs)
   (when (pos? (length detail))
-    (array/push segs (seg :text (string (pad 2 label-width (lay/segs-display-width label-segs)) detail) :tone :muted)))
+    (def gap (pad 2 label-width (lay/segs-display-width label-segs)))
+    (if-let [tinted (row :detail-segs)]
+      (array/concat segs @[(seg :text gap :tone :muted)] tinted
+                    (if (and selected (pos? (length (row :suffix)))) @[(seg :text (row :suffix) :tone :muted)] @[]))
+      (array/push segs (seg :text (string gap detail) :tone :muted))))
   (def left (and selected room (pos? (length (row :path))) (- room (lay/segs-display-width segs) 2)))
   (if (and left (>= left 8))
     (array/push segs (seg :text (string "  " (paint/clipped-path (home-abbreviated (row :path)) left)) :tone :muted))
