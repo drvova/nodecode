@@ -14,6 +14,7 @@
 # this home's config: the organism's session mint takes the members apart.
 
 (import ./util)
+(import ./sys)
 (import ./config)
 (import ./provider)
 (import ./image/media)
@@ -175,26 +176,34 @@
   "What stdin is as far as a launch reads it: :pipe, :file, or nil -- a
   terminal, /dev/null, a socket a launcher holds open, nothing."
   []
-  (case (os/stat "/dev/stdin" :mode)
-    :fifo :pipe
-    :file :file))
+  # Windows says which through the handle's type (GetFileType), as upstream
+  # asks it there.
+  (if util/windows?
+    (try (sys/windows-stdin-kind) ([_] nil))
+    (case (os/stat "/dev/stdin" :mode)
+      :fifo :pipe
+      :file :file)))
 
 (defn- stdin-octets
   "Every byte stdin carries, read to its end -- :too-large past the read
   limit -- or nil when it is neither a pipe nor a file.  A pipe that has
   nothing after a second says so on stderr."
   []
-  (case (stdin-kind)
-    :file (with [f (file/open "/dev/stdin" :rb)] (read-to-limit f))
-    :pipe (let [s (os/open "/dev/stdin" :r)
-                buf @""
-                said (ev/go (fn [] (ev/sleep 1)
-                              (when (empty? buf)
-                                (eprint "nodecode: reading the first prompt from stdin until the pipe closes (Ctrl-C stops)")
-                                (eflush))))]
-            (defer (do (ev/cancel said "read") (:close s))
-              (while (and (<= (length buf) (read-limit)) (ev/read s 65536 buf)))
-              (if (> (length buf) (read-limit)) :too-large buf)))))
+  (def kind (stdin-kind))
+  (cond
+    # Windows: stdin itself, read to its end (binary, as ncsys sets it).
+    (and kind util/windows?) (read-to-limit stdin)
+    (= kind :file) (with [f (file/open "/dev/stdin" :rb)] (read-to-limit f))
+    (= kind :pipe)
+    (let [s (os/open "/dev/stdin" :r)
+          buf @""
+          said (ev/go (fn [] (ev/sleep 1)
+                        (when (empty? buf)
+                          (eprint "nodecode: reading the first prompt from stdin until the pipe closes (Ctrl-C stops)")
+                          (eflush))))]
+      (defer (do (ev/cancel said "read") (:close s))
+        (while (and (<= (length buf) (read-limit)) (ev/read s 65536 buf)))
+        (if (> (length buf) (read-limit)) :too-large buf)))))
 
 (defn piped
   "REST, a launch's first prompt, with the text piped into stdin leading it

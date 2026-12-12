@@ -53,6 +53,7 @@
 (def spawn-detached n/spawn-detached)
 (def start-successor n/start-successor)
 (def windows-pid-live? n/pid-live?)
+(def windows-stdin-kind n/stdin-kind)
 (def job-enroll n/job-enroll)
 (def job-kill n/job-kill)
 (def job-release n/job-release)

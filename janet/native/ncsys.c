@@ -1415,6 +1415,20 @@ static Janet cfun_pid_live(int32_t argc, Janet *argv) {
     return janet_wrap_boolean(ok && code == STILL_ACTIVE);
 }
 
+/* (stdin-kind) -> :pipe, :file or nil: what stdin's handle is as a launch
+ * reads it (upstream's stdin-kind, GetFileType): a console is neither */
+static Janet cfun_stdin_kind(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    if (h == NULL || h == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    switch (GetFileType(h)) {
+        case FILE_TYPE_PIPE: return janet_ckeywordv("pipe");
+        case FILE_TYPE_DISK: return janet_ckeywordv("file");
+        default: return janet_wrap_nil();
+    }
+}
+
 /* Job objects: PID -> the job holding that child's tree (os.lisp's
  * *child-jobs*).  Windows keeps no process group, and a shell's grandchild
  * names a parent that has exited: a job holds every process started inside
@@ -1510,6 +1524,7 @@ WINDOWS_ONLY(cfun_journal_close)
 WINDOWS_ONLY(cfun_spawn_detached)
 WINDOWS_ONLY(cfun_start_successor)
 WINDOWS_ONLY(cfun_pid_live)
+WINDOWS_ONLY(cfun_stdin_kind)
 WINDOWS_ONLY(cfun_job_enroll)
 WINDOWS_ONLY(cfun_job_kill)
 WINDOWS_ONLY(cfun_job_release)
@@ -1563,6 +1578,7 @@ static const JanetReg cfuns[] = {
     {"journal-close", cfun_journal_close, "(journal-close journal)"},
     {"spawn-detached", cfun_spawn_detached, "(spawn-detached argv log)\n\nWindows: start ARGV with no console, stdin NUL, output appended to LOG; its pid."},
     {"start-successor", cfun_start_successor, "(start-successor argv)\n\nWindows: start ARGV in this process's place, on its standard handles and console; its pid."},
+    {"stdin-kind", cfun_stdin_kind, "(stdin-kind)\n\nWindows: :pipe or :file for what stdin's handle is (GetFileType), nil for a console or nothing."},
     {"pid-live?", cfun_pid_live, "(pid-live? pid)\n\nWindows: whether process PID exists."},
     {"job-enroll", cfun_job_enroll, "(job-enroll pid)\n\nWindows: put the child PID in a job object of its own."},
     {"job-kill", cfun_job_kill, "(job-kill pid)\n\nWindows: end the job holding PID's tree; whether there was one."},
