@@ -30,7 +30,7 @@
 (def serve-proc (os/spawn [;self "serve" "--store" store-path] :pe (merge (os/environ) env {:out :pipe :err :pipe})))
 (wait-until |(and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port")) 20)
 (def port (get (store/read-owner store-path) "port"))
-(def token (util/trim (slurp (util/path-join home "gateway.token"))))
+(def token (util/trim (slurp (util/path-join home "operator-token"))))
 
 (defn http
   "METHOD PATH on the gateway => {:status :headers :body}. BODY a string or
@@ -271,7 +271,10 @@
 (deftest "slash commands, identity, export, search, history"
   (def [_ slash] (api "GET" "/api/gateway/slash"))
   (check (indexed? (slash "commands")))
-  (check (= 400 (first (api "POST" "/api/gateway/slash" {"line" "/no-such-command"}))))
+  # An unknown name is answered, as upstream's SLASH answers it.
+  (def [code unknown] (api "POST" "/api/gateway/slash" {"line" "/no-such-command"}))
+  (check (and (= 200 code) (= "unknown command /no-such-command; /help lists them" (unknown "text"))))
+  (check (find |(= "help" ($ "name")) (slash "commands")) "the builtins are listed")
   (def [_ id] (api "GET" "/api/gateway/identity"))
   (check (and (= "nodecode-gateway" (id "service")) (number? (id "pid"))))
   (def ex (http "GET" (string "/api/gateway/sessions/" sid "/export")))

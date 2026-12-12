@@ -46,7 +46,7 @@
    ["usage.jsonl" false false false :state "the use ledger the index ranks by"]
    ["theme-selection" false false false :state "the theme in use"]
    ["keybinds.json" false false false :state "the chords as bound"]
-   ["gateway.token" false false false :state "this home's gateway token"]
+   ["operator-token" false false false :state "this home's gateway token"]
    ["generations" false false false :state "the sealed generations"]
    ["generations.jsonl" false false false :state "the generations' record"]
    ["release-pin" false false false :state "the release `nodecode update VERSION' holds this home at"]

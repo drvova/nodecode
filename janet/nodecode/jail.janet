@@ -137,7 +137,7 @@
   (def masked (or masked []))
   (def sdir (home-path home "secrets"))
   (array/concat
-    (map |(home-path home $) ["auth.json" "gateway.token" "backups/" "link/state.json"])
+    (map |(home-path home $) ["auth.json" "operator-token" "backups/" "link/state.json"])
     (seq [name :in (sort (util/list-dir sdir))
           :let [p (string (dir-name sdir) name)]
           :when (not (index-of p masked))]
@@ -505,7 +505,7 @@ exec 3>&- "$@"``)
                               :hidden (hidden-files home (map first secret))
                               :provider-hosts (provider-hosts)))
         # The jailed gateway and this shell share a token minted for this
-        # launch: the home's gateway.token is read-denied in the jail.
+        # launch: the home's operator-token is read-denied in the jail.
         (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" (util/token 32))
         (each d [run cache srt-temporary jail-temporary]
           (util/mkdirp d)

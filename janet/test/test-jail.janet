@@ -98,7 +98,7 @@
   (def deny (fs "denyRead"))
   (check (= (string account "/") (first deny)) "the account's whole home is read-denied")
   (each p ["/tmp" (string account "/.ssh") (string account "/.aws") "/var/run/docker.sock" "/tmp/.X11-unix"
-           (string h "/auth.json") (string h "/gateway.token") (string h "/backups/") (string h "/link/state.json")
+           (string h "/auth.json") (string h "/operator-token") (string h "/backups/") (string h "/link/state.json")
            (string h "/secrets/other.txt") (string account "/private")]
     (check (index-of p deny) (string p " read-denied")))
   (check (not (index-of masked deny)) "the masked key is no denied file")
@@ -255,7 +255,7 @@
       (spit (util/path-join h "secrets" "providers.acme.api_key") "sk-real-key\n")
       (spit (util/path-join h "secrets" "loose.txt") "loose\n")
       (spit (util/path-join h "auth.json") "{\"t\":1}")
-      (spit (util/path-join h "gateway.token") "tok\n")
+      (spit (util/path-join h "operator-token") "tok\n")
       (jail/ensure-launcher-files h)
       (def config-before (string (slurp (util/path-join h "config.jsonc"))))
       (util/mkdirp (util/path-join account ".ssh"))
@@ -280,7 +280,7 @@
                      (string "probe write-mark 'echo {} > " h "/sandbox/jailed.json'")
                      (string "probe write-secrets 'echo k > " h "/secrets/new.api_key'")
                      (string "probe read-auth 'cat " h "/auth.json'")
-                     (string "probe read-token 'cat " h "/gateway.token'")
+                     (string "probe read-token 'cat " h "/operator-token'")
                      (string "probe read-loose 'cat " h "/secrets/loose.txt'")
                      (string "probe read-ssh 'cat " account "/.ssh/id_test'")
                      (string "probe read-home 'cat " account "/notes.txt'")
@@ -306,7 +306,7 @@
       (check (and (not= "sk-real-key" (first masked-line)) (not (empty? (first masked-line))))
              (string "the masked key reads as a stand-in: " (first masked-line)))
       (util/rm-rf (util/path-join h "secrets"))
-      (each f ["auth.json" "gateway.token" "written.txt"] (when (util/exists? (util/path-join h f)) (os/rm (util/path-join h f)))))
+      (each f ["auth.json" "operator-token" "written.txt"] (when (util/exists? (util/path-join h f)) (os/rm (util/path-join h f)))))
 
     (deftest "a jailed process reaches the network through srt's proxy only"
       (def server (net/listen "127.0.0.1" 0))
@@ -349,7 +349,7 @@
       (def out @"")
       (def reading (ev/spawn (while (ev/read (proc :out) 4096 out))))
       (ev/write (proc :in) "/sessions\n")
-      (check (wait-until |(peg/match ~(* (thru "untitled\n") "s-") out) 60) (string "the shell answered: " out))
+      (check (wait-until |(peg/match ~(* (thru "untitled\n") (thru "\ns-")) out) 60) (string "the shell answered: " out))
       # The organism's own view, while it serves: its process on this host
       # runs under srt's seccomp filter, in a pid namespace of its own,
       # marked sandboxed, and the port its .owner publishes is the plan's.
