@@ -301,5 +301,32 @@
   (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" (saved 0))
   (os/setenv "NODECODE_OPERATOR_TOKEN" (saved 1)))
 
+# ------------------------------------------------------------- the listing
+
+(deftest "a model pick checked against the provider's own listing"
+  (def cache (util/path-join home "provider-models.json"))
+  (spit cache (json/encode {"mock" {"fetched_at" (os/time) "base_url" (m :url) "error" :null
+                                    "models" [{"id" "m1"} {"id" "m2"}]}}))
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" cache)
+  (def want "mock lists no model \"nope\"; pick one it lists: m1, m2 (or declare it under providers.mock.models if mock serves it unlisted)")
+  (check (= want (api/model-unoffered "mock" "nope")))
+  (check (nil? (api/model-unoffered "mock" "m2")) "an id the listing offers")
+  (def default-refused (refused |(cells/api "POST" "/api/gateway/model" {"model" "nope"})))
+  (check (string/find want (or default-refused "")) default-refused)
+  (check (= "m1" (config/get-in ["general" "default_model" "model"])) "a refused pick moves nothing")
+  (def sid (turn/new-session :cwd (workspace)))
+  (check (string/find want (or (refused |(cells/api "POST" (string "/api/gateway/sessions/" sid "/model") {"model" "nope"})) "")))
+  (check (string/find want (or (refused |(slash "/models nope" sid)) "")) "the headless pick")
+  (check (string/find want (or (refused |(cells/api "POST" "/api/gateway/auxiliary-model" {"model" "nope"})) "")) "the auxiliary pick")
+  (config/set-in! ["providers" "mock" "models"] [{"id" "nope"}])
+  (check (nil? (api/model-unoffered "mock" "nope")) "an id providers.<id>.models declares passes on sight")
+  (config/set-in! ["providers" "mock" "models"] nil)
+  (spit cache (json/encode {"mock" {"fetched_at" (os/time) "base_url" (m :url) "error" :null
+                                    "models" (seq [i :range [0 15]] {"id" (string "x" (+ 10 i))})}}))
+  (check (string/has-suffix? "x21 and 3 more (or declare it under providers.mock.models if mock serves it unlisted)"
+                             (or (api/model-unoffered "mock" "nope") "")) "twelve shown, the rest counted")
+  (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" "")
+  (check (nil? (api/model-unoffered "mock" "nope")) "no listing answers: any id"))
+
 ((m :close))
 (finish)

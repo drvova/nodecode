@@ -42,6 +42,7 @@
 (import ./turn)
 (import ./cells)
 (import ./provider)
+(import ./catalog)
 (import ./checkpoint)
 (import ./context)
 (import ./gateway)
@@ -216,6 +217,39 @@
     (def t (provider/target {"provider" provider-name "model" "x"}))
     (when (nil? (t "spec"))
       (string "no provider named " provider-name " is configured"))))
+
+(defn- offered-model-ids
+  "The ids PROVIDER's own model listing offers: the cached one while it is
+  fresh, else asked now within the listing deadline -- or nil when no
+  listing answers. An answer asked here is not written to the cache."
+  [p]
+  (def e (provider/provider-models-entry p))
+  (def rows
+    (if (and e (e :fresh) (nil? (e :error)))
+      (e :models)
+      (when (and (provider/provider-models-path) (index-of p (provider/listable-provider-ids)))
+        (try (first (ev/with-deadline provider/provider-models-fetch-seconds
+                      (provider/list-provider-models p)))
+          ([_] nil)))))
+  (def ids (seq [r :in (or rows []) :when (and (dictionary? r) (string? (r "id")))] (r "id")))
+  (unless (empty? ids) ids))
+
+(defn model-unoffered
+  "Upstream's check-model-offered as a refusal: why PROVIDER cannot be asked
+  for MODEL -- its listing answers and lacks the id -- or nil when it can:
+  an id providers.<id>.models declares, its own models.dev entry holds or
+  its listing offers, or any id when no listing answers."
+  [p m]
+  (unless (or (nil? p) (nil? m)
+              (find |(and (dictionary? $) (= m ($ "id"))) (or (config/get-in ["providers" p "models"]) []))
+              (find |(= p ($ 0)) (or (catalog/rows m) [])))
+    (when-let [ids (offered-model-ids p)]
+      (unless (index-of m ids)
+        (def shown (sort (array ;ids)))
+        (string p " lists no model " (describe m) "; pick one it lists: "
+                (string/join (array/slice shown 0 (min 12 (length shown))) ", ")
+                (if (> (length shown) 12) (string " and " (- (length shown) 12) " more") "")
+                " (or declare it under providers." p ".models if " p " serves it unlisted)")))))
 
 (defn- mint
   "POST /api/gateway/sessions: a session minted standing by."
@@ -413,6 +447,9 @@
              (refuse 400 "invalid_request" "provider and model must be non-empty strings")))
          (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
          (def old (pin-of sid))
+         (when m
+           (when-let [why (model-unoffered (or p (old "provider") ((provider/target) "provider")) m)]
+             (refuse 400 "unknown_provider" why)))
          (pin! sid @{"provider" p "model" m "effort" (old "effort")})
          (def [ok why] (if (or p m) (try (do (set-default! p m nil) [true nil]) ([e] [false (string e)])) [nil nil]))
          (broadcast-model-changed sid)
@@ -457,6 +494,9 @@
                     (unless (or p m ep)
                       (refuse 400 "invalid_request" "at least one of provider, model, endpoint is required"))
                     (when-let [why (target-refusal p)] (refuse 400 "unknown_provider" why))
+                    (when m
+                      (when-let [why (model-unoffered (or p ((provider/target) "provider")) m)]
+                        (refuse 400 "unknown_provider" why)))
                     (def [ok why] (try (do (set-default! p m nil)
                                          (when ep
                                            (def lane (or p ((provider/target) "provider")
@@ -1523,6 +1563,9 @@
                     (def effort (body "effort"))
                     (unless (or (nil? effort) (string? effort))
                       (refuse 400 "invalid_request" "effort must be a string or null"))
+                    (when m
+                      (when-let [why (model-unoffered (or p ((provider/target) "provider")) m)]
+                        (refuse 400 "unknown_provider" why)))
                     (try (side/select-auxiliary-model m :provider p :effort effort :effort-given (names? req "effort"))
                       ([e] (if (and (dictionary? e) (e :effort-refusal))
                              (refuse 400 "effort_unsupported" (e :effort-refusal))
@@ -1673,6 +1716,7 @@
   (when-let [why (target-refusal p)] (error why))
   (def old (pin-of sid))
   (def p (or p (and m ((provider/target (if (old "provider") {"provider" (old "provider")} {})) "provider"))))
+  (when-let [why (model-unoffered p m)] (error why))
   (pin! sid @{"provider" p "model" m "effort" (old "effort")})
   (def note (when m (shared-config-note |(set-default! p m nil))))
   (broadcast-model-changed sid)
@@ -1711,7 +1755,9 @@
     (and aux (empty? picks)) (auxiliary-summary)
     aux (let [note (if (= ["default"] (map string/ascii-lower picks))
                      (shared-config-note |(side/select-auxiliary-model nil))
-                     (shared-config-note |(side/select-auxiliary-model (last picks) :provider (when (= 2 (length picks)) (first picks)))))]
+                     (let [ap (if (= 2 (length picks)) (first picks) ((provider/target) "provider"))]
+                       (when-let [why (model-unoffered ap (last picks))] (error why))
+                       (shared-config-note |(side/select-auxiliary-model (last picks) :provider (when (= 2 (length picks)) (first picks))))))]
           (string (auxiliary-summary) (if note (string "\nshared config: NOT saved — " (string/slice note 26 -2)) "")))
     (empty? tokens)
     (let [pin (pin-of (when (string? sid) sid))]
