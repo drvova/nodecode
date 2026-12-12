@@ -305,6 +305,22 @@
   (check (and (= "•" (running 0)) (= "↑ 2 lines" (running 4))) "running: its output not counted yet")
   (check (nil? ((parts (call :tool-name "read" :tool-args "")) 4)) "no lines, no counts"))
 
+(deftest "ingest: a backgrounded call has no time until its eval exits"
+  (def st (ig/make-state))
+  (defn at [type payload stamp]
+    {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" stamp}})
+  (ig/apply-event st (at "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"code\":\"(sleep 60)\"}"}
+                         "2026-01-01T10:00:00.000Z"))
+  (ig/apply-event st (at "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "backgrounded"
+                                             "metadata" {"background_shell" {"status" "running"}}}
+                         "2026-01-01T10:00:02.000Z"))
+  (defn row [] (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
+  (check (and (nil? ((row) :ended-ms)) (nil? ((lay/call-line-parts (row)) 5))) "detached: no end, no time yet")
+  (ig/apply-event st (at "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
+                                             "metadata" {"background_shell" {"status" "exited" "exit_code" 0}}}
+                         "2026-01-01T10:01:05.500Z"))
+  (check (= "1m 05s" ((lay/call-line-parts (row)) 5)) "exited: from its start to its exit"))
+
 (deftest "a folded thought: ▸ Thinking… while it streams, then its time and ~tokens"
   (put lay/scope :detail :developer)
   (put lay/scope :expanded nil)
@@ -316,6 +332,10 @@
          "done: its time and the turn's count, approximate")
   (check (= "▸ Thought · ~4 tokens" (folded (ig/make-row {:kind :reasoning :text "a guess at this" :hydrated true})))
          "no count reported: a guess at its text")
+  # The bold word stops at its last byte, so the ellipsis is never cut mid-character.
+  (defn bold-end [row] (((first (lay/row-llines row 60)) :spans) 0))
+  (check (= 8 ((bold-end (ig/make-row {:kind :reasoning :text "weighing it"})) :end)) "Thinking, bold to its g")
+  (check (= 7 ((bold-end (ig/make-row {:kind :reasoning :text "weighed" :hydrated true})) :end)) "Thought, bold to its t")
   (put lay/scope :detail :standard))
 
 (deftest "composer: an empty draft names the viewport key at its right"
