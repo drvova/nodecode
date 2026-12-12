@@ -307,6 +307,27 @@
   (check (= 1 (provider/estimate-ratio "mock" "cap-model")))
   (os/setenv "NODECODE_MODELS_CATALOG" nil))
 
+(deftest "an eviction stub names the definitions that stand; one forgotten since drops out"
+  (use-mock)
+  (def sid (turn/new-session :cwd proj))
+  (array/push (m :script) {:text "one"})
+  (def [t1] (ask sid "define two"))
+  (store/append (st) sid "organism.definition_recorded" @{"names" @["kept-fn"] "kind" "fn"} :turn-id t1)
+  (store/append (st) sid "organism.definition_recorded" @{"name" "old-shape-fn" "kind" "fn"} :turn-id t1)
+  (store/append (st) sid "organism.definition_recorded" @{"names" @["gone-fn"] "kind" "fn"} :turn-id t1)
+  (array/push (m :script) {:text "two"})
+  (def [t2] (ask sid "forget one"))
+  (store/append (st) sid "organism.definition_forgotten" @{"names" @["gone-fn"] "operator" "forget"} :turn-id t2)
+  (array/push (m :script) {:text "three"})
+  (ask sid "third")
+  (context/record-eviction (st) sid @[t1 t2] "operator_requested")
+  (array/clear (m :requests))
+  (array/push (m :script) {:text "four"})
+  (ask sid "fourth")
+  (def body ((first (m :requests)) :body))
+  (check (string/find "defined: old-shape-fn · kept-fn" body) body)
+  (check (not (string/find "gone-fn" body)) "the forgotten name is a tombstone"))
+
 (deftest "a session's effort binds only where its target admits it"
   (use-mock nil [{"id" "m1" "reasoning_options" [{"type" "effort" "values" ["low" "high"]}]}])
   (def sid (turn/new-session :cwd proj))

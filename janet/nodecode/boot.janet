@@ -88,7 +88,13 @@
   (put evolve/state :pristine (pristine?))
   (put evolve/state :keep-hook
        (fn [info] (store/append (organism/store) (info :session) "organism.definition_recorded"
-                                @{"name" (info :name) "kind" (string (info :kind)) "path" (info :path)})))
+                                @{"names" @[(info :name)] "name" (info :name) "kind" (string (info :kind))
+                                  "path" (info :path)})))
+  # A name forgotten is the tombstone an eviction stub's defined: clause
+  # honours (upstream's organism.definition_forgotten).
+  (put evolve/state :forget-hook
+       (fn [info] (store/append (organism/store) (info :session) "organism.definition_forgotten"
+                                @{"names" (array ;(info :names)) "operator" (info :operator)})))
   (util/mkdirp (paths/cells-dir))
   (evolve/env)
   (when-let [f (hooks :seal)] (f))

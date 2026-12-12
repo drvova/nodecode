@@ -54,7 +54,13 @@
   (check (= "The user wants tabs." ((first (layer/knowledge)) :summary))))
 
 (deftest "forget deletes the file and the hooks"
+  (def told @[])
+  (put evolve/state :forget-hook |(array/push told $))
   (run "(forget add1)")
+  (put evolve/state :forget-hook nil)
+  (check (and (= 1 (length told)) (deep= @["add1"] (array ;((first told) :names)))
+              (= "forget" ((first told) :operator)) (= "s-T" ((first told) :session)))
+         (string/format "the forgetting is told: %j" told))
   (check (not (util/file? (layer/path-for 'add1))))
   (check (not (util/file? (layer/path-for 'add1 :hook "double"))))
   (check (string/find "forgotten" (try (value '(caller)) ([e] e)))))

@@ -560,10 +560,17 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
         "turn.tool_result" (when (and (= "eval" (p "tool-name")) (string? (forms (p "call-id"))))
                              (unless (notes t) (put notes t @[]))
                              (array/push (notes t) [(e "seq") ((stub 'snippet-line) (e "seq") (forms (p "call-id")))]))
+        # A definition recorded is surviving state; one forgotten since rides
+        # as a tombstone (display nil).  An older log's fact names one "name".
         "organism.definition_recorded"
         (let [owner (or t current)]
           (unless (defs owner) (put defs owner @[]))
-          (array/push (defs owner) [(e "seq") (string (p "name"))])))))
+          (each n (or (p "names") [(p "name")])
+            (when n (array/push (defs owner) [(e "seq") (string n) (string n)]))))
+        "organism.definition_forgotten"
+        (let [owner (or t current)]
+          (unless (defs owner) (put defs owner @[]))
+          (each n (or (p "names") []) (array/push (defs owner) [(e "seq") (string n) nil]))))))
   (def runs (if (empty? evicted) @[] ((stub 'evicted-runs) order evicted spans defs notes)))
   (def run-of @{})
   (each r runs (put run-of (first (r :turns)) r))

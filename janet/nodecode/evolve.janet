@@ -9,7 +9,7 @@
 (import ./layer)
 (import ./knowledge)
 
-(def state @{:pristine false :boot-shipped @{} :keep-hook nil})
+(def state @{:pristine false :boot-shipped @{} :keep-hook nil :forget-hook nil})
 
 (defn env
   "The eval environment: Janet's root, every shipped evolvable and helper,
@@ -209,7 +209,9 @@
   (registry/forget! name)
   (when (may-keep? ctx)
     (each k hook-keys (layer/unkeep! name :kind :hook :key k :session (ctx :session-id)))
-    (layer/unkeep! name :session (ctx :session-id)))
+    (layer/unkeep! name :session (ctx :session-id))
+    (when-let [f (state :forget-hook)]
+      (f {:names [(string name)] :operator "forget" :session (ctx :session-id)})))
   (add-receipt ctx (string "[layer: forgot " name "]"))
   name)
 

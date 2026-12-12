@@ -26,14 +26,21 @@
   (string "(recall-log :match \"text\"" (if (pos? after) (string " :after " after) "") " :before " before ")"))
 
 (defn- standing-clause
-  "`LBL: ...' naming what ENTRIES -- [POSITION NAME] pairs, oldest first --
-  left standing: the newest of each name first, capped with +N more."
+  "`LBL: ...' naming what ENTRIES -- [POSITION NAME DISPLAY] triples, oldest
+  first -- left standing: the newest entry of each name wins, newest first,
+  a tombstone (DISPLAY nil) as the newest entry drops the name, capped with
+  +N more; nil when nothing stands."
   [lbl entries]
-  (unless (empty? entries)
-    (def names (distinct (map |($ 1) (reverse entries))))
-    (def shown (slice names 0 (min 24 (length names))))
+  (def seen @{})
+  (def picked @[])
+  (each [_ name display] (reverse entries)
+    (unless (seen name)
+      (put seen name true)
+      (when display (array/push picked display))))
+  (unless (empty? picked)
+    (def shown (slice picked 0 (min 24 (length picked))))
     (string lbl ": " (string/join shown " · ")
-            (if (> (length names) (length shown)) (string " +" (- (length names) (length shown)) " more") ""))))
+            (if (> (length picked) (length shown)) (string " +" (- (length picked) (length shown)) " more") ""))))
 
 (defn- notes-block
   "The block a stub carries for NOTES -- [POSITION LINE] entries, oldest
