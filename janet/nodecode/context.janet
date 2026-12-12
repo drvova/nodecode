@@ -307,8 +307,8 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 
 (defn fold-prompt-facts
   "The conversation prompt FACTS leave standing -- turn.context.prompt
-  facts, oldest first, a pin leading -- @{:base :sections :floor :told-base
-  :told-sections}, or nil when none pins."
+  facts, oldest first, a pin leading -- @{:base :sections :tools :floor
+  :told-base :told-sections :withdrawn}, or nil when none pins."
   [facts]
   (var cp nil)
   (each f facts
@@ -317,12 +317,19 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
     (cond
       (p "pin")
       (set cp @{:base (or (p "base") "") :sections sections :floor (or (p "floor") 0)
-                    :told-base (or (p "base") "") :told-sections sections})
+                    :tools (if (indexed? (p "tools")) (p "tools") [])
+                    :told-base (or (p "base") "") :told-sections sections :withdrawn []})
       cp
       (do (when (string? (p "base")) (put cp :told-base (p "base")))
         (each [name text] sections
-          (put cp :told-sections (section-with (cp :told-sections) name text))))))
+          (put cp :told-sections (section-with (cp :told-sections) name text)))
+        (put cp :withdrawn (filter string? (or (p "withdrawn") []))))))
   cp)
+
+(defn tool-name
+  "The function name TOOL, one tool spec, offers."
+  [tool]
+  (or (get tool "name") (get-in tool ["function" "name"])))
 
 (defn prompt-facts
   "SID's turn.context.prompt facts from the newest pin its head sees on,
@@ -344,36 +351,54 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 
 (defn prompt-reminder
   "The <system-reminder> telling the model BASE, the new base or nil, and
-  the section CHANGES since CP last told it (reminder.janet)."
-  [cp base changes]
-  ((slot/resolve reminder-slot 'prompt-reminder) cp base changes))
+  the section CHANGES and the pinned tools GONE and BACK since CP last told
+  it (reminder.janet)."
+  [cp base changes &opt gone back]
+  ((slot/resolve reminder-slot 'prompt-reminder) cp base changes gone back))
 
 (defn prompt-change
-  "What changed between what CP, the conversation prompt, last told the model and BASE and
-  SECTIONS, the prompt it would be given now, as a change fact's payload --
-  the changed base, the section changes and the reminder text -- or nil
-  when nothing did."
-  [cp base sections]
+  "What changed between what CP, the conversation prompt, last told the
+  model and BASE, SECTIONS and TOOLS, the prompt it would be given now, as
+  a change fact's payload -- the changed base, the section changes, the
+  withdrawn pinned tools and the reminder text -- or nil when nothing did.
+  A tool the pin lacks is not offered until the next pin: the tools ride
+  ahead of everything, and one more would re-read the conversation."
+  [cp base sections &opt tools]
   (def sections (kept-sections sections))
+  (def bound (map tool-name (or tools [])))
+  (def withdrawn (if tools
+                   (seq [tool :in (cp :tools) :let [n (tool-name tool)] :unless (index-of n bound)] n)
+                   @[]))
+  (def gone (filter |(not (index-of $ (cp :withdrawn))) withdrawn))
+  (def back (filter |(not (index-of $ withdrawn)) (cp :withdrawn)))
   (def base-change (when (not= base (cp :told-base)) base))
   (def told (cp :told-sections))
   (def changes @[;(seq [[name text] :in sections
                         :when (not= text (get (find |(= name ($ 0)) told) 1))]
                     [name text])
                  ;(seq [[name] :in told :when (not (find |(= name ($ 0)) sections))] [name nil])])
-  (when (or base-change (not (empty? changes)))
+  (when (or base-change (not (empty? changes)) (not (empty? gone)) (not (empty? back)))
     (merge @{"sections" (map |(if ($ 1) @[($ 0) ($ 1)] @[($ 0)]) changes)
-             "text" (prompt-reminder cp base-change changes)}
+             "withdrawn" withdrawn
+             "text" (prompt-reminder cp base-change changes gone back)}
            (if base-change {"base" base-change} {}))))
 
+(defn- pinned-tools
+  "The tools CP pins, or TOOLS when its pin holds none."
+  [cp tools]
+  (if (empty? (cp :tools)) tools (cp :tools)))
+
 (defn turn-prompt
-  "[SYSTEM HEAD]: the prompt SESSION's turn TURN (a turn table, nil outside
-  one) runs under. Its conversation's pinned prompt -- pinned now, on the
-  running turn, when none stands or an eviction moved the floor under it --
-  with every change since the model was last told recorded there as the
+  "[SYSTEM HEAD TOOLS]: the prompt SESSION's turn TURN (a turn table, nil
+  outside one) runs under, TOOLS the specs it would offer now. Its
+  conversation's pinned prompt -- pinned now, on the running turn, when
+  none stands or an eviction moved the floor under it, the tools with it
+  -- with every change since the model was last told recorded there as the
   reminder the replay sends, the live sections a new pin leaves out among
-  them. The index is read only when a pin is taken."
-  [st session &opt turn]
+  them and the pinned tools no longer bound. The index is read only when a
+  pin is taken.  A pin an older build wrote holds no tools: the current
+  ones are offered."
+  [st session &opt turn tools]
   (def sid (get session :id))
   (def tid (and turn (turn :id)))
   (def facts (if sid (prompt-facts st sid) @[]))
@@ -393,15 +418,16 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
         # no fork or later turn shares.
         (store/append st sid prompt-kind
                       @{"pin" true "base" base "floor" floor
-                        "sections" (map |@[($ 0) ($ 1)] standing)}
+                        "sections" (map |@[($ 0) ($ 1)] standing)
+                        "tools" (or tools @[])}
                       :turn-id tid)
         (set cp (fold-prompt-facts (prompt-facts st sid))))
-      (when-let [change (prompt-change cp base sections)]
+      (when-let [change (prompt-change cp base sections tools)]
         (store/append st sid prompt-kind change :turn-id tid))
-      (prompt-messages (cp :base) (cp :sections)))
+      [;(prompt-messages (cp :base) (cp :sections)) (pinned-tools cp tools)])
     (if cp
-      (prompt-messages (cp :base) (cp :sections))
-      (prompt-messages base sections))))
+      [;(prompt-messages (cp :base) (cp :sections)) (pinned-tools cp tools)]
+      [;(prompt-messages base sections) tools])))
 
 (defn system-message
   "The system message SESSION's next request opens on, as it would be sent

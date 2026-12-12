@@ -133,6 +133,36 @@
 
 # ------------------------------------------------------------ the window
 
+(deftest "the tools ride the pin: one unbound is withdrawn by a reminder, one bound later waits for the next pin"
+  (use-mock)
+  (defn tool-names [req] (map |($ "name") (or ((body-of req) "tools") [])))
+  (turn/register-tool "probe-a" "A probe." {"type" "object"} (fn [_ _] "a"))
+  (def sid (turn/new-session :cwd home))
+  (array/clear (m :requests))
+  (array/push (m :script) {:text "one"})
+  (ask sid "first")
+  (check (index-of "probe-a" (tool-names (first (m :requests)))) "the pinned tools are offered")
+  (def pin (find |(get-in $ ["payload" "pin"]) (events-of sid "turn.context.prompt")))
+  (check (find |(= "probe-a" ($ "name")) (get-in pin ["payload" "tools"])) "and the pin holds them")
+  (turn/unregister-tool "probe-a")
+  (turn/register-tool "probe-b" "Another." {"type" "object"} (fn [_ _] "b"))
+  (array/clear (m :requests))
+  (array/push (m :script) {:text "two"})
+  (ask sid "second")
+  (def req (first (m :requests)))
+  (check (index-of "probe-a" (tool-names req)) "the tools bytes stand as pinned")
+  (check (not (index-of "probe-b" (tool-names req))) "a tool bound since waits for the next pin")
+  (check (string/find "No longer available: probe-a — a call to one is refused." (req :body)) "the model is told")
+  (def change (last (events-of sid "turn.context.prompt")))
+  (check (deep= @["probe-a"] (get-in change ["payload" "withdrawn"])) "the change fact names it")
+  (turn/register-tool "probe-a" "A probe." {"type" "object"} (fn [_ _] "a"))
+  (array/clear (m :requests))
+  (array/push (m :script) {:text "three"})
+  (ask sid "third")
+  (check (string/find "Available again: probe-a." ((first (m :requests)) :body)) "and told when it is back")
+  (turn/unregister-tool "probe-a")
+  (turn/unregister-tool "probe-b"))
+
 (deftest "the estimate is calibrated by what the server counted"
   (context/forget-estimate "p" "m")
   (check (= 1 (context/estimate-ratio "p" "m")) "chars/4 until a round measures it")

@@ -517,7 +517,7 @@
     # told -- a resumed turn's `resumed' live section among them -- recorded
     # as the reminder the replay sends (context/turn-prompt).
     (unless (live :prompt)
-      (put live :prompt (context/turn-prompt st s turn))
+      (put live :prompt (context/turn-prompt st s turn (tool-specs s)))
       (when resumed (put resumed :note nil)))
     # Steers and wakes join at the round boundary.
     (def steer (turn :steer))
@@ -534,8 +534,8 @@
       (array/clear (turn :attachments)))
     (try (turn-round @{:session-id sid :turn-id tid :turn turn :round rounds})
       ([e] (tasks/log "round point of " sid ": " e)))
-    (def [system head] (live :prompt))
-    (def tools (tool-specs s))
+    # The tools ride the pin too: one bound since is offered at the next.
+    (def [system head tools] (live :prompt))
     # Keep the context inside the window the target is known to have: warned
     # once, then whole turns leave, oldest first, then the live turn thins.
     (try (context/govern st sid tid t system head tools live)

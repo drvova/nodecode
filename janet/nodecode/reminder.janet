@@ -39,9 +39,10 @@
 
 (defn prompt-reminder
   "The <system-reminder> telling the model BASE, the new base or nil, and
-  the section CHANGES, [NAME TEXT] with TEXT nil for a withdrawn one, since
-  CP, the conversation prompt, last told it."
-  [cp base changes]
+  the section CHANGES, [NAME TEXT] with TEXT nil for a withdrawn one, and
+  the pinned tools GONE and BACK since CP, the conversation prompt, last
+  told it."
+  [cp base changes &opt gone back]
   (def out @"<system-reminder>")
   (when (or base (not (empty? changes)))
     (buffer/push out "\nYour standing context changed. Each block below replaces the one of its key you were shown before; one marked changed=\"lines\" lists only the lines added (+) and removed (-)."))
@@ -55,6 +56,10 @@
       (nil? old) (buffer/push out "\n\n" (context/harness-block name text))
       (let [[change lines] (text-change old text)]
         (buffer/push out "\n\n<harness key=\"" name "\"" (if lines " changed=\"lines\"" "") ">\n" change "\n</harness>"))))
+  (unless (empty? (or gone []))
+    (buffer/push out "\n\nNo longer available: " (string/join gone ", ") " — a call to one is refused."))
+  (unless (empty? (or back []))
+    (buffer/push out "\n\nAvailable again: " (string/join back ", ") "."))
   (buffer/push out "\n</system-reminder>")
   (string out))
 
