@@ -202,6 +202,17 @@
   (def [_ thought] (lay/llines-rows (md/markdown-llines "# one" :shadow true) 40))
   (check (= "   one" (string/trimr (first thought))) "a thought's heading is not banded"))
 
+(deftest "layout: a context eviction's divider and counts line paint"
+  (def st (ig/make-state))
+  (def ev (fn [type payload] {"type" type "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"} "payload" payload}))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (ig/apply-event st {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"} "payload" {"turns" ["t1"]}})
+  (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 80)))
+  (check (find |(string/find "context retained from here" $) plains) "the seam divider")
+  (check (find |(string/find "evicted 1 turn" $) plains) "the counts line")
+  (check (= (length lines) (length plains))))
+
 (deftest "frame: exactly the window's rows, each the window's width"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

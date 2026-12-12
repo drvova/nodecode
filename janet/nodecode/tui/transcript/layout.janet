@@ -757,8 +757,8 @@
                 (map |(lline :text $ :tone :system :italic true :role :system-cont :spans (notice-url-spans $))
                      (if (empty? t) @[""] (string/split "\n" t)))
                 (system-notice-llines t (row :error-p))))))
-        (:finish-divider :eviction-divider)
-        [(lline :text (string/trim text) :tone :muted :role :status :hang 2 :dim (= :eviction-divider (row :kind)))]
+        :finish-divider [(lline :text (string/trim text) :tone :muted :role :status :hang 2)]
+        :eviction-divider [(lline :text (string/trim text) :tone :muted :role :status :hang 2 :dim true)]
         :pending-input nil
         nil))
     (if (message-timestamp-row? row)
