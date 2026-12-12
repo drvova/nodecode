@@ -167,7 +167,7 @@
 (evolve/expose 'rollback rollback! "Restore generation N, live.")
 (evolve/expose 'notice (fn [text &named level key] (organism/notice text :level level :key key)) "Say something to every attached client.")
 (evolve/expose 'config-get (fn [path] (config/redact (config/get-in path))) "Read the config at a path; secrets read as [set].")
-(evolve/expose 'config-set config/set-in! "Write the config at a path.")
+(evolve/expose 'config-set config/config-set (get (dyn 'config/config-set) :doc))
 (evolve/expose 'lower-floor (fn [&named session-id requested-by reason]
                               (unless (and session-id requested-by reason)
                                 (error "lower-floor needs :session-id, :requested-by and :reason"))

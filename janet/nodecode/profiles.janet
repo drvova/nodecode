@@ -26,6 +26,7 @@
 (import ./util)
 (import ./json)
 (import ./paths)
+(import ./config)
 (import ./store)
 
 (def home-entries
@@ -175,9 +176,7 @@
   (def path (util/path-join home "config.jsonc"))
   (def tree (json-object-file path))
   (when (and tree (get tree "channels"))
-    (def kept (table ;(kvs tree)))
-    (put kept "channels" nil)
-    (util/write-atomic path (string (json/encode kept 2) "\n"))
+    (config/set-in! ["channels"] :remove :file path)
     "channels"))
 
 (defn create-profile
