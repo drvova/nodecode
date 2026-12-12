@@ -18,6 +18,10 @@
 (import /test/mock)
 
 (def home (scratch-home "eval-verbs"))
+(def catalog-file (util/path-join home "models-api.json"))
+(spit catalog-file (json/encode {"mock" {"id" "mock" "models" {"m1" {"id" "m1" "modalities" {"input" ["text"]}}
+                                                               "m2" {"id" "m2" "reasoning" true "modalities" {"input" ["text" "image"]}}}}}))
+(os/setenv "NODECODE_MODELS_CATALOG" catalog-file)
 (def m (mock/start))
 (mock-config home (m :url) "anthropic"
              {"providers" {"mock" {"sdk" "anthropic" "base_url" (m :url) "api_key" "k"
@@ -119,5 +123,17 @@
   (check (string/find "[watched (length watched-items): 3 -> 4]" t2) t2)
   (def [t3] (ev "(+ 1 1)" w))
   (check (not (string/find "[watched (length" t3)) "nothing changed, nothing said"))
+
+(deftest "look refuses a model models.dev says reads text only"
+  (def pic (util/path-join (os/cwd) "test/fixtures/clear.gif"))
+  (def text-only (turn/new-session :cwd home :target {"provider" "mock" "model" "m1"}))
+  (def [t e] (ev (string/format "(look %j)" pic) text-only))
+  (check (and e (string/find "m1 reads text only, by models.dev; (select-model ...) one whose input includes image, then look again" t)) t)
+  (def seeing (turn/new-session :cwd home :target {"provider" "mock" "model" "m2"}))
+  (def [t2 e2] (ev (string/format "(look %j)" pic) seeing))
+  (check (and (not e2) (string/find "[image: " t2)) t2)
+  (def unknown (turn/new-session :cwd home :target {"provider" "mock" "model" "m-unlisted"}))
+  (def [t3 e3] (ev (string/format "(look %j)" pic) unknown))
+  (check (not e3) (string "a model the catalog does not know is tried: " t3)))
 
 (finish)

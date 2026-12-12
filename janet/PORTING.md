@@ -401,7 +401,11 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   the generations' binaries are not rebuilt (every generation runs on
   today's binary, as upstream's `:program` verdict says).
 - **Eval verbs.** `patch`, `turn`, `models`, `select-model`,
-  `select-effort` and `soul-md` are upstream's. `(turn)` carries the
+  `select-effort` and `soul-md` are upstream's. `look` refuses a model
+  models.dev says reads text only, in upstream's words (one the catalog
+  does not know is tried). A top-level `(patch ...)` in a snippet has its
+  forms quoted before it runs: `patch` is a function, since a macro in the
+  shared environment would capture a cell's local of that name. `(turn)` carries the
   spend this port's turns track (seconds, rounds, calls, input, output
   and reasoning tokens, the budget); upstream's cached-input and context
   counts are not tracked per turn here. `(models)` reads the configured

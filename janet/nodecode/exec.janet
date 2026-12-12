@@ -142,6 +142,14 @@
   (def live (or (written-file p) (reload-if-live p)))
   (string "edited " p (if live (string "; " live) "")))
 
+(registry/defl look-refusal
+  "Why the model SESSION-ID's turns run on cannot be shown an image, or nil.
+  verbs.janet hooks it with the session's target: a model models.dev says
+  reads text only is refused (upstream's MODEL-READS-IMAGES-P gate); one
+  the catalog does not know is tried."
+  [session-id]
+  nil)
+
 (defn look
   "(look path) -- show yourself the image file at PATH (PNG, JPEG, GIF or
   WebP, by its bytes) and answer a one-line receipt. The image is attached
@@ -160,6 +168,7 @@
   (def media (media/media-type (or b "")))
   (unless media
     (error (string "look: " p " is not an image this verb can show: its bytes open no PNG, JPEG, GIF or WebP")))
+  (when-let [why (look-refusal (get (ctx) :session-id))] (error why))
   (when (> size ceiling)
     (error (string "look: " p " is " (fit/commas size) " bytes, over the " (fit/commas ceiling)
                    "-byte ceiling one image may take; shrink it first")))

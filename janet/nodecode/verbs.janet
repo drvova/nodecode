@@ -11,6 +11,8 @@
 # writer), and a model_changed frame every attached shell's footer follows.
 
 (import ./util)
+(import ./registry)
+(import ./exec)
 (import ./config)
 (import ./store)
 (import ./organism)
@@ -150,6 +152,16 @@
           ", the default for new sessions now"
           (if ok "" (string " (shared config NOT saved -- " detail ")"))
           "; applies from the next turn; sessions already begun keep theirs"))
+
+# ------------------------------------------------------------------ look
+
+(registry/add-hook! 'look-refusal :verbs
+  (fn [next sid]
+    (def t (when (and (string? sid) (store/session (organism/store) sid)) (turn/session-target sid)))
+    (def model (when t (t "model")))
+    (if (and model (= false (provider/model-reads-images (t "provider") model)))
+      (string model " reads text only, by models.dev; (select-model ...) one whose input includes image, then look again")
+      (next sid))))
 
 (evolve/expose 'turn current-turn (get (dyn 'current-turn) :doc))
 (evolve/expose 'models models (get (dyn 'models) :doc))
