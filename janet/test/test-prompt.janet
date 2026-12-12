@@ -17,6 +17,7 @@
 (import /nodecode/config)
 (import /nodecode/provider)
 (import /test/mock)
+(import /nodecode/registry)
 
 (def home (scratch-home "prompt"))
 (def m (mock/start))
@@ -362,6 +363,30 @@
   (check (not (string/find "context 70k" (get-in rs [1 "payload" "result"]))) "never inside it")
   (check (string/find (string "[seq " ((rs 1) "seq") " · context 70k of 200k]") ((last (m :requests)) :body))
          "the model's copy grows it in its [seq] line"))
+
+(deftest "under a budget the spend line rides the metadata, and the model's [seq] line"
+  (use-mock)
+  (def sid (turn/new-session :cwd proj))
+  (registry/add-hook! 'turn-budget :test-spend (fn [orig ctx] (if (= sid (ctx :session-id)) {:calls 4} (orig ctx))))
+  (array/clear (m :requests))
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(+ 1 2)"}}]})
+  (array/push (m :script) {:text "done"})
+  (ask sid "add")
+  (registry/remove-hook! 'turn-budget :test-spend)
+  (def r (first (events-of sid "turn.tool_result")))
+  (def line (get-in r ["payload" "metadata" "spend"]))
+  (check (string/has-prefix? "[turn " line) "the spend line, beside the result")
+  (check (string/find " · 1 round · 1 of 4 calls · " line) "rounds and calls against the budget")
+  (check (peg/match ~(* (3 :a) " " :d+ "-" :d+ "-" :d+ " " :d+ ":" :d+ " " (set "+-") :d+ ":" :d+ "]" -1)
+                     (last (string/split " · " line)))
+         "the wall clock closes it")
+  (check (not (string/find "[turn " (get-in r ["payload" "result"]))) "never inside the result")
+  (check (string/find (string "[seq " (r "seq") " · " (string/slice line 1 -2) "]") ((last (m :requests)) :body))
+         "the model's copy grows it in its [seq] line")
+  (def tz (os/getenv "TZ"))
+  (os/setenv "TZ" "UTC")
+  (check (= "Thu 1970-01-01 00:00 +00:00" (turn/clock-text 0)) "the clock: weekday, date, minute, offset")
+  (os/setenv "TZ" tz))
 
 (deftest "an old first input's preamble is not read twice beside the pinned head"
   (use-mock)
