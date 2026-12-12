@@ -39,15 +39,44 @@
   (each f (state :live)
     (try (f payload session-id) ([e] (eprint "live listener: " e)))))
 
+(defn notice-payload
+  "The organism.notice wire payload: TEXT at LEVEL, keyed when KEY names a
+  standing notice."
+  [text level &opt key]
+  (def o @{"type" "organism.notice" "text" text "level" (string level)})
+  (when key (put o "key" key))
+  o)
+
+(defn notices-payload
+  "The standing board whole, quiet entries included, as organism.notices
+  carries it (upstream's standing-notices-payload): its rows are the status
+  rows a shell draws, none here."
+  []
+  @{"type" "organism.notices"
+    "notices" (seq [[k n] :in (sort (pairs (state :notices)))]
+                (notice-payload (n :text) (n :level) k))
+    "rows" @[]})
+
+(defn note-standing
+  "Make TEXT the board's entry under KEY (nil takes it off) at LEVEL
+  without saying it: every attached client is sent the board when it
+  moved."
+  [key text &opt level]
+  (def before (get-in state [:notices key]))
+  (if (nil? text) (put-in state [:notices key] nil)
+    (put-in state [:notices key] {:text text :level (or level :info)}))
+  (unless (deep= before (get-in state [:notices key]))
+    (publish (notices-payload))))
+
 (defn notice
   "Say TEXT to the operator. With :key it stands until replaced or cleared
-  with a nil text."
+  with a nil text, and the board is sent again; a :quiet one is said to no
+  one."
   [text &named level key]
   (def level (or level :info))
-  (when key
-    (if (nil? text) (put-in state [:notices key] nil)
-      (put-in state [:notices key] {:text text :level level})))
-  (publish @{"type" "organism.notice" "text" text "level" level "key" key})
+  (when key (note-standing key text level))
+  (unless (or (nil? text) (= level :quiet))
+    (publish (notice-payload text level key)))
   text)
 
 (defn set-help-topic

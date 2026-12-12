@@ -32,7 +32,7 @@
   (get (store/read-owner store-path) "port"))
 
 (defn connect [port &opt token scopes]
-  (client/connect port :token (or token (util/trim (slurp (util/path-join home "gateway.token")))) :scopes scopes))
+  (client/connect port :token (or token (util/trim (slurp (util/path-join home "operator-token")))) :scopes scopes))
 
 (defn wait-frame
   "Read frames from CONN until one satisfies PRED; returns it (nil at a timeout)."
@@ -69,7 +69,7 @@
 
 (deftest "the token file is private"
   (unless util/windows?
-    (def mode (os/stat (util/path-join home "gateway.token") :permissions))
+    (def mode (os/stat (util/path-join home "operator-token") :permissions))
     (check (= "rw-------" mode) mode)))
 
 (deftest "a turn through the gateway streams frames to its end"
@@ -110,13 +110,13 @@
   (check (= "rejected" (adm "status")) "no administration")
   (def gs (get-in (client/command conn {"type" "create_session" "request" {"cwd" home}}) ["response" "session_id"]))
   ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" gs}]}})
-  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(slurp \"gateway.token\")"}}]})
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(slurp \"operator-token\")"}}]})
   (array/push (m :script) {:text "could not"})
   (client/command conn {"type" "start_turn" "session_id" gs "request" {"prompt" "read the token"}})
   (def res (wait-frame conn |(= "turn.tool_result" (ptype $))))
   (def text (get-in res ["payload" "payload" "text"] (get-in res ["payload" "text"] "")))
   (check (string/find "isolated" (string/format "%j" res)) "the eval ran isolated")
-  (check (not (string/find (util/trim (slurp (util/path-join home "gateway.token"))) (string/format "%j" res))) "the token did not leak")
+  (check (not (string/find (util/trim (slurp (util/path-join home "operator-token"))) (string/format "%j" res))) "the token did not leak")
   (wait-frame conn |(= "turn.completed" (ptype $)))
   (def other (client/command conn {"type" "start_turn" "session_id" sid "request" {"prompt" "run as the operator"}}))
   (check (= "rejected" (other "status")) "a guest may not drive the operator's session")
@@ -148,7 +148,7 @@
   (websocket/ping c "hello")
   (websocket/send c (json/encode {"type" "gateway_connect" "challenge_nonce" (challenge "challenge_nonce")
                                   "client" {"id" "ws-test" "version" "1" "mode" "cli"}
-                                  "auth" {"operator_token" (util/trim (slurp (util/path-join home "gateway.token")))}
+                                  "auth" {"operator_token" (util/trim (slurp (util/path-join home "operator-token")))}
                                   "requested_scopes" ["sync.read"]}))
   (def ack (json/decode ((websocket/receive c) 1)))
   (check (= "gateway_connect_ack" (ack "type")) "the gateway reads a masked client frame")

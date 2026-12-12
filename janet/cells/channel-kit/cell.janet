@@ -1,11 +1,13 @@
 # channel-kit/cell.janet -- the kit as a cell: /channels, the room
-# commands, the control routes a setup drives, the lane's harness text, and
-# the one door every adapter starts through.
+# commands, the control routes a setup drives, the page's voice input
+# (/api/transcribe), the lane's harness text, and the one door every
+# adapter starts through.
 #
 # SPDX-License-Identifier: MIT
 #
-# Ported from rooms/nodecode-channel-kit (cell.lisp, setup.lisp) and the
-# core's section routes (src/gateway/settings.lisp). An adapter cell
+# Ported from rooms/nodecode-channel-kit (cell.lisp, setup.lisp,
+# transcribe.lisp).  Its declared sections are offered to the core's
+# settings routes (settings.janet) while it runs. An adapter cell
 # (channel-telegram, channel-slack, ...) requires this one, binds its public
 # definitions with (use-cell "channel-kit"), and starts with
 # (start-channel-cell ID SECTION START PROBE) from its own :start: the kit
@@ -280,69 +282,68 @@
     "restart" (do (cells/restart-cells "channel-kit") (channels-json-answer))
     (error (string "channels: no op " (string/format "%j" op) "; restart, probe, pair or unpair"))))
 
-(defn config-json
-  "GET /api/gateway/config: every declared channel section as the config
-  reads now, and SAID, what a write just did."
-  [&opt said]
-  (def out @{"sections" (seq [k :in (sort (keys sections))] (section-json (sections k)))})
-  (when said (put out "said" said))
-  out)
+# The declared sections (config.janet's `define-section`, the adapters'
+# among them) are served by the core's settings route with its own:
+# /api/gateway/config and /config/probe (settings.janet), offered while the
+# kit runs.
 
-(defn- request-section [body]
-  (def path (get body "path"))
-  (unless (and (indexed? path) (not (empty? path)) (all |(and (string? $) (not (empty? $))) path))
-    (error "path must be a non-empty array of member keys"))
-  (or (find-section path) (error (string "no section " (string/join path ".") " is declared"))))
+(defn kit-sections
+  "Every channel section declared now, as the core's settings read them."
+  []
+  (seq [d :in (values sections)] (merge d {:owner "channel-kit"})))
 
-(defn keep-section-secret
-  "TEXT, the secret DECL takes by reference, kept in its 0600 file and named
-  by the pair's path member."
-  [decl text]
-  (def pair (or (secret-pair decl) (error (string (decl :key) " takes no secret by reference"))))
-  (when (util/blank? text) (error "the secret is empty"))
-  (def file (secret-file decl))
-  (secrets/write-secret-file file (string/trim text))
-  (config/set-in! [;(decl :path) ((pair 1) :name)] file)
-  (config/set-in! [;(decl :path) ((pair 0) :name)] nil)
-  (string "set " (decl :key) "." ((pair 1) :name) "; the " (secret-pair-noun pair) " is in " file ", mode 0600"))
+# The page's voice input reads through the same engine a channel's voice
+# message goes through (speech.janet): one transcription section serves
+# both, and a recording from the page never goes anywhere a channel's would
+# not.  Upstream: the kit's transcribe.lisp TRANSCRIBE-ROUTE.
 
-(defn config-route-post
-  "POST /api/gateway/config {path, value | remove: true | secret}."
+(defn transcriber-readiness
+  "[READY ENGINE WHY]: whether a recording sent now would be read, by which
+  engine -- hosted for transcription.base_url, local for the local one --
+  and, when it would not, why, in words the page can show."
+  []
+  (def section (transcription-section))
+  (cond (not (config-boolean section "enabled" true))
+        [false nil "transcription is off here (transcription.enabled is false)"]
+        (config-string section "base_url") [true "hosted" nil]
+        (try (local-transcriber) ([_] nil)) [true "local" nil]
+        [false "local" "no transcriber here yet: name a hosted one under transcription in config.jsonc (base_url, model and its key), or ask the agent to install the local one (about 510 MB, needs ffmpeg)"]))
+
+(defn- recording-refused [status code message]
+  (gateway/response status @{"error" @{"code" code "message" message}}))
+
+(defn transcribe-route
+  "/api/transcribe, the page's voice input: GET answers {ready, engine, why,
+  max_seconds}; POST, a recording as the body and ?seconds=N its length
+  when the page knows it, answers {text, seconds}: the words it says, \"\"
+  for none."
   [req]
-  (def body (or (req :data) {}))
-  (def path (get body "path"))
-  (unless (and (indexed? path) (not (empty? path))) (error "path must be a non-empty array of member keys"))
-  (config-json
-    (cond
-      (string? (get body "secret")) (keep-section-secret (request-section body) (body "secret"))
-      (= true (get body "remove")) (do (config/set-in! path nil) (string "removed " (string/join path ".")))
-      (has-key? body "value") (do (config/set-in! path (body "value")) (string "set " (string/join path ".")))
-      (error "a write carries value, remove: true, or secret"))))
-
-(defn config-probe-post
-  "POST /api/gateway/config/probe {path, field?}: a field's choices, or the
-  section's check."
-  [req]
-  (def body (or (req :data) {}))
-  (def decl (request-section body))
-  (def name (get body "field"))
-  (def field (and name (find |(= name ($ :name)) (decl :fields))))
-  (def table (or (config/get-in (decl :path)) @{}))
-  (when (and name (not (and field (field :choices))))
-    (error (string (decl :key) "." name " offers no choices")))
-  (unless (or name (decl :check)) (error (string (decl :key) " declares no check")))
-  (try
-    (if field
-      (let [[choices offer] (let [r ((field :choices) table)] (if (and (indexed? r) (= 2 (length r)) (dictionary? (r 1))) r [r {}]))
-            out @{"choices" (seq [[id label] :in choices] @{"id" id "label" label})}]
-        (each k [:wait :found :default] (when (offer k) (put out (string k) (offer k))))
-        out)
-      (let [r ((decl :check) table)
-            [text summary] (if (indexed? r) r [r nil])
-            out @{"text" (string text)}]
-        (when summary (put out "summary" summary))
-        out))
-    ([e] (error (refusal-text e)))))
+  (def max-seconds (config-integer (transcription-section) "max_seconds" transcription-max-seconds))
+  (case (req :method)
+    "GET" (let [[ready engine why] (transcriber-readiness)]
+            @{"ready" ready "engine" (or engine :null) "why" (or why :null) "max_seconds" max-seconds})
+    "HEAD" (let [[ready engine why] (transcriber-readiness)]
+             @{"ready" ready "engine" (or engine :null) "why" (or why :null) "max_seconds" max-seconds})
+    "POST" (let [declared (get-in req [:query "seconds"])
+                 seconds (when declared (let [n (scan-number declared)] (when (int? n) n)))
+                 octets (or (req :body) "")
+                 [ready _ why] (transcriber-readiness)
+                 container (audio-container octets)]
+             (cond
+               (> (length octets) audio-max-bytes)
+               (recording-refused 413 "too_large"
+                                  (string "over the " (image/commas audio-max-bytes) "-byte ceiling one recording may take"))
+               (empty? octets) (recording-refused 400 "empty" "the recording is empty")
+               (not ready) (recording-refused 503 "no_transcriber" why)
+               (not container)
+               (recording-refused 415 "not_audio" "not a recording this can read (ogg, webm, wav, flac, mp3, aac or mp4)")
+               (transcription-refusal seconds)
+               (recording-refused 413 "too_long" (transcription-refusal seconds))
+               (let [[ok v] (try [true (transcribe-audio octets container :seconds seconds)] ([e] [false e]))]
+                 (if ok
+                   @{"text" (string/trim (or (v 0) "")) "seconds" (or (v 1) seconds :null)}
+                   (recording-refused 502 "transcription_failed" (string v))))))
+    (recording-refused 405 "method" "GET asks whether voice is read here; POST sends a recording")))
 
 # ------------------------------------------------------------ the cell
 
@@ -360,9 +361,7 @@
             "Voice: how this room's answers come back -- words, or voice messages too"]
   :route ["GET" "/api/channels" channels-route-get]
   :route ["POST" "/api/channels" channels-route-post]
-  :route ["GET" "/api/gateway/config" (fn [req] (config-json))]
-  :route ["POST" "/api/gateway/config" config-route-post]
-  :route ["POST" "/api/gateway/config/probe" config-probe-post]
+  :route ["/api/transcribe" transcribe-route]
   :tool ["channel_answer_file"
          "Hand one file (path) to the answer this channel turn is about to deliver: it rides the answer's own message, so a picture shows where the answer shows. Nothing posts now. Up to 10 files of at most 8 MiB each; a larger one goes through channel_post_file. The room defaults to this session's lane."
          {"type" "object" "properties" (merge {"path" {"type" "string"}} room-schema) "required" ["path"]}
@@ -420,6 +419,8 @@
            (def text (lane-sections (get session :id)))
            (next session (if text (string (or extra "") text) extra)))]
   :start (fn [cfg]
+           (settings/offer-sections "channel-kit" kit-sections)
            (fn []
+             (settings/offer-sections "channel-kit" nil)
              (clear-all-channel-status)
              (table/clear lane-sections))))

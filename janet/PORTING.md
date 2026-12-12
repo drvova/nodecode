@@ -244,8 +244,8 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   holds (a queued turn cancelled) is answered at once; a turn the
   organism's restart cut off runs on after its boot (see "Turns a restart
   cut off"), and the prompt waiting on it is answered when it ends.
-  `session/list` has no `updatedAt`: the store keeps no update time,
-  and sessions come most recently active first.
+  `session/list` carries `updatedAt`, the directory's `updated_at` (the
+  store keeps each session's newest fact's time), most recently active first.
 - **Checkpoints.**
   - Same facts and keys as upstream: `turn.started` carries `parent-turn-id`
     (envelope `schema_version` 2), `session.head_moved` carries `reason`,
@@ -727,6 +727,51 @@ same dictionary lets the image carry the full-screen TUI packed (see
     cells, the key; the doctor also reads the store back whole and looks
     at the build, git and config.jsonc), `generations` and
     `generations/rollback`, and `failover` (the backup chain).
+  - The headless slash catalog (`api.janet`'s `slash-catalog` and `slash`,
+    upstream's headless.lisp and SLASH): `GET /api/gateway/slash` lists the
+    builtins a caller with no shell runs, in /help order (help, clear,
+    rename, undo, redo, models, evict, context, status, usage, cells,
+    generations, snapshot, snapshots, doctor, backup, profile, think), then
+    each cell's command a builtin does not shadow, each with `session`, and
+    `trigger` and `reads` where declared; `/index` is the core's, on `$`.
+    `POST` `{line, session_id?, effects?, draft?}` answers `{text, dialog?,
+    effects?}`: typed alone, rename, evict and think answer their bare
+    dialog; undo, redo and clear move the head conversation-only; a shell's
+    own command says it needs an interactive shell. ACP's and a client's
+    `list_commands` / `run_command` run the same catalog. A cell declares a
+    command's `:trigger`, `:reads [:draft]` and `:session false`, and
+    answers `[TEXT DIALOG EFFECTS]` (`[:clipboard TEXT]`, `[:draft TEXT :how
+    :set|:insert|:append]`, `[:open SESSION :prompt TEXT]`); the effects a
+    caller names it performs are `(dyn :slash-effects)`. Differences: no
+    bare dialog for models, usage, cells, profile or import (they answer
+    text); `/status`, `/cells`, `/generations` and `/doctor` answer shorter
+    text over the same facts; `/import` is not in the catalog (the walk is
+    the shells'); a model pick is not checked against the provider's
+    listing.
+  - Also served, as upstream: `config` and `config/probe` over the declared
+    sections, `update`, `account/login` and `account/logout`, `overview`
+    (identity, mode, health, notices, activity, the target), `prompts`
+    (newest first, each with its lane), `images` and `images/save`,
+    `restore`, `switch`, and a session's `history?before&limit` and
+    `header`. `identity` names `eval` first among the tools, the standing
+    notices' texts and the runtime folder; `health` adds the gateway's
+    unit, the sessions the store holds and the requests kept.
+  - The wire: a client's first subscribe is sent the standing board
+    (`organism.notices`, then an `organism.notice` per entry not quiet),
+    as is every client when the board moves; the shipped cells not yet
+    installed stand on it once per home (`<home>/cells-named`). A command
+    result carries its session beside it (sequence 0). `turn.provider_request`
+    and `session.titled` are evidence: neither streamed nor replayed. A
+    replay past 16 MiB comes in chunks under one sequence, the last
+    carrying the cursor.
+  - A desktop notice when a turn ends (`notify.janet`, upstream's
+    notify.lisp): the `notify` section's `command` (`{title}`, `{body}`)
+    or notify-send, osascript, the Windows toast; `scope` attached or all;
+    once a turn; a cancel is silent.
+  - The operator token resolves as upstream's: `NODECODE_GATEWAY_OPERATOR_TOKEN`,
+    `NODECODE_OPERATOR_TOKEN`, the first line of `<home>/operator-token`,
+    the config's `gateway.operator_token`, else one minted into
+    `operator-token` (0600). `NODECODE_GATEWAY_PORT` names the port.
   - Also served (`control.janet`, `backup.janet`, `hub.janet`): the
     session timeline and `/request`, the activity read, `service` (how
     this organism runs: `serve`, `shell` or `unit` (the gateway's unit,
@@ -740,8 +785,12 @@ same dictionary lets the image carry the full-screen TUI packed (see
     profiles and their souls, the cells hub listing, and `sessions/import`
     (a session file of this port's format; the positions its payloads name,
     `fork_cursor` and `anchor-position`, move with the rows).
-  - Transcription answers 404: upstream's lives in the channel kit's hub
-    cell, not in the organism, and is the channels' to port.
+  - Transcription is the channel kit's, as upstream's: `GET /api/transcribe`
+    says whether a transcriber is ready (`ready`, `engine`, `why`,
+    `max_seconds`), `POST` one recording (its bytes) answers `{text}`, with
+    upstream's refusals (413 `too_large`/`too_long`, 400 `empty`, 503
+    `no_transcriber`, 415 `not_audio`, 502 `transcription_failed`, 405). The
+    route is the kit's own, so it answers 404 until a channel cell is on.
   - Cells reach the shipped modules by prefix, as an import binds them
     (`cells/provide`; see "How cells reach the organism").
   - The link cell: the same wire, pairing, cookie, replay, bridge, backoff,
@@ -810,9 +859,11 @@ same dictionary lets the image carry the full-screen TUI packed (see
   - The line-mode shell has `/login` (the page and code printed; a notice
     when it lands), `/logout` and `/account` (the meter's lines) where the
     TUI has its dialogs and footer badge. They are admin ops (`account-login`,
-    `account-logout`, `account`); upstream's `POST /api/gateway/account/*`
-    routes are not HTTP here since the gateway's HTTP is GET only.
-    `GET /api/gateway/account[?fresh=1]` is served as upstream serves it.
+    `account-logout`, `account`), and the gateway serves upstream's routes
+    too: `GET /api/gateway/account[?fresh=1]`, `POST .../account/login
+    {mode}` (the sign-in begun, `account` JSON with its page and code;
+    nodecode.ai not reached is 502, or 504 for a timeout) and `POST
+    .../account/logout` (every attached client told).
   - `nodecode logout` goes through the organism serving the home when one
     runs, so its shells are told (`model_changed` with `account`), else
     signs out here, as upstream.
@@ -846,8 +897,10 @@ same dictionary lets the image carry the full-screen TUI packed (see
     fact records it (`from`, `to`, `mode` "restart", `line`, `held`), and the
     update's standing note says when it runs. The release this home last said lives in `<home>/release.json`
     (upstream keeps it in the store's `gateway` session state), and `GET /api/gateway/release` reads
-    it. The organism's update is the admin op `update` (upstream's
-    `POST /api/gateway/update`).
+    it. The organism's update is the admin op `update`, and upstream's
+    `POST /api/gateway/update {version?, check?}` answers `{from, to,
+    verdict, applied, text, held}` (the verdict `same` or `restart`: no
+    hot verdict here, above).
   - The poller and the release feed
     (`<host>/api/release/feed?pointer=...`, server-sent events) run as
     upstream's. Not ported: Windows junctions, and hub cells' installs.
@@ -1090,8 +1143,11 @@ How it differs:
     comes from /proc.
   - `/settings` lists what the port reads (theme, transcript view, default
     model, reasoning effort, providers, Telegram, Slack, account) and hands
-    each to its dialog: the Janet organism declares no config schema for
-    upstream's generated pages.
+    each to its dialog. The declared sections behind upstream's generated
+    pages are `settings.janet`'s (the core's: welcome, notify, index,
+    request_bodies, cache_warming, update, fork, import; a cell's, offered
+    while it runs) and the web page's Settings reads them over
+    `/api/gateway/config`; the TUI draws no generated page from them.
   - `/cells` has a Hub tab (Tab, or Left and Right): the hub's entries
     under the index that lists each, Space asking in place before a second
     Space installs one at the commit read; there is no new-cell scaffold;
@@ -1344,7 +1400,7 @@ anything paints, `jail/preflight`:
   `sandbox/run`, `sandbox/cache`, `sandbox/srt` and `sandbox/tmp` (0700);
 - picks a free loopback port and mints the launch's operator token into
   `NODECODE_GATEWAY_OPERATOR_TOKEN`: the jailed gateway and the shell share
-  it, since gateway.token is read-denied in the jail;
+  it, since operator-token is read-denied in the jail;
 - hands `client.janet` the jail (`client/jail`): every organism the shell
   starts, the first and a reconnect's resurrection alike, is spawned
   wrapped.
@@ -1359,7 +1415,7 @@ anything paints, `jail/preflight`:
   `~/.kube`, `~/.docker`, `~/.netrc`, `~/.git-credentials`, `~/.claude`,
   `~/.codex`, `~/.cursor`, `~/.config/gh`, the docker sockets,
   `/tmp/.X11-unix`, the runtime directory (`XDG_RUNTIME_DIR`, else
-  `/run/user/<uid>`), the home's `auth.json`, `gateway.token` (upstream's
+  `/run/user/<uid>`), the home's `auth.json`, `operator-token` (upstream's
   `operator-token`), `backups/`, `link/state.json` and every unmasked
   file under `secrets/`, then `deny_read` -- each only if it exists.
 - `filesystem.allowRead` (read back inside the denied home): the folder,
@@ -1415,7 +1471,7 @@ Tested (test-jail, Linux with srt 0.0.83, bubblewrap 0.9.0, socat
 1.8): a jailed process writes the folder and the home and reads
 config.jsonc and `~/.gitconfig`; it cannot write config.jsonc,
 sandbox.jsonc, the mark, `secrets/` or outside its roots, cannot read
-auth.json, gateway.token, an unmasked secret, `~/.ssh`, the rest of
+auth.json, operator-token, an unmasked secret, `~/.ssh`, the rest of
 `$HOME` or the host's `/tmp`, and reads a masked key as srt's stand-in.
 Its `http.janet` CONNECT goes through srt's proxy to an allowed host (the
 host-side server hears it), is refused 403 for a host not allowed, and a

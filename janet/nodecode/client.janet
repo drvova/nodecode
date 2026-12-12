@@ -7,6 +7,7 @@
 (import ./util)
 (import ./json)
 (import ./paths)
+(import ./config)
 (import ./store)
 
 (var self-argv
@@ -22,13 +23,17 @@
   nil)
 
 (defn operator-token
-  "The gateway's operator token as a client presents it: the environment's
-  (NODECODE_GATEWAY_OPERATOR_TOKEN, NODECODE_OPERATOR_TOKEN -- what a
-  sandboxed shell mints for its jail), else this home's gateway.token."
+  "The gateway's operator token as upstream's gateway-configured-operator-token
+  resolves it, without the store: the environment's
+  (NODECODE_GATEWAY_OPERATOR_TOKEN, then NODECODE_OPERATOR_TOKEN -- what a
+  sandboxed shell mints for its jail), else the first line of this home's
+  operator-token file, else the shared config's gateway.operator_token; nil
+  when none says one."
   []
-  (or (some |(let [v (os/getenv $)] (unless (util/blank? v) (util/trim v)))
-            ["NODECODE_GATEWAY_OPERATOR_TOKEN" "NODECODE_OPERATOR_TOKEN"])
-      (let [t (util/slurp-or (paths/token-path))] (unless (util/blank? t) (util/trim t)))))
+  (defn text [v] (when (string? v) (let [t (util/trim v)] (unless (empty? t) t))))
+  (or (some |(text (os/getenv $)) ["NODECODE_GATEWAY_OPERATOR_TOKEN" "NODECODE_OPERATOR_TOKEN"])
+      (text (first (string/split "\n" (or (util/slurp-or (paths/token-path)) ""))))
+      (text (try (config/get-in ["gateway" "operator_token"]) ([_] nil)))))
 
 (defn- owner-port [store-path]
   (when (store/owned-elsewhere? store-path)
