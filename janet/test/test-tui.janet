@@ -451,12 +451,13 @@
 (deftest "a listed call: ✓ done, ✗ failed, • running, its words and its lines"
   (defn call [& kvs] (table :kind :tool-call :tool-name "eval" ;kvs))
   (defn parts [row] (lay/call-line-parts row))
+  (put lay/scope :now-ms nil)
   (check (deep= ["✓" :context-tools "eval" "(+ 1 2)" "↑ 1 ↓ 2 lines" nil]
                 (parts (call :tool-args "{\"code\":\"(+ 1 2)\"}" :tool-status "complete" :text "3\n4")))
          "done: the command's first line, the lines in and out; no clocks, no time")
   (check (= "0.4s" ((parts (call :tool-status "complete" :started-ms 1000 :ended-ms 1400)) 5)) "a sub-second call")
   (check (= "1m 05s" ((parts (call :tool-status "error" :started-ms 0 :ended-ms 65000)) 5)) "a long one")
-  (check (nil? ((parts (call :tool-status "running" :started-ms 0 :ended-ms 900)) 5)) "none while it runs")
+  (check (nil? ((parts (call :tool-status "running" :started-ms 0 :ended-ms 900)) 5)) "none while it runs, with no clock")
   (check (= "✗" ((parts (call :tool-args "{\"code\":\"(error 1)\"}" :tool-status "error" :error-p true :text "boom")) 0))
          "failed")
   (def running (parts (call :tool-args "{\"code\":\"(a)\\n(b)\"}" :tool-status "running" :text "partial")))
@@ -529,6 +530,51 @@
   (composer/show-status model "error: nope\n  in f [x.janet] on line 1, column 1" :error-p true)
   (check (= "error: nope\n  in f [x.janet] on line 1, column 1" ((model :composer-status) :text)) "Developer: all of it"))
 
+(deftest "a running call's time ticks from its start by the scope's clock, whole seconds"
+  (defn call [& kvs] (table :kind :tool-call :tool-name "eval" :tool-args "{\"code\":\"(sleep 9)\"}" ;kvs))
+  (defn took [row] ((lay/call-line-parts row) 5))
+  (put lay/scope :now-ms 1000)
+  (check (= "0s" (took (call :tool-status "running" :started-ms 400))) "just started")
+  (put lay/scope :now-ms 46900)
+  (check (= "45s" (took (call :tool-status "running" :started-ms 1000))) "whole seconds, no tenths")
+  (check (= "45s" (took (call :tool-status "background" :started-ms 1000))) "a backgrounded call ticks too")
+  (put lay/scope :now-ms 126999)
+  (check (= "2m 05s" (took (call :tool-status "running" :started-ms 1000))) "past a minute")
+  (check (= "0s" (took (call :tool-status "running" :started-ms 200000))) "a start ahead of the clock reads 0s")
+  (check (= "1.2s" (took (call :tool-status "complete" :started-ms 1000 :ended-ms 2200))) "an ended call keeps its own time")
+  (check (nil? (took (call :tool-status "running"))) "no start, no time")
+  (def row (call :tool-status "running" :started-ms 1000))
+  (put lay/scope :now-ms 5000)
+  (put lay/scope :detail :developer)
+  (def text |(string/join ((lay/row-display-block row :width 80) :plain-lines) "\n"))
+  (def a (text))
+  (put lay/scope :now-ms 5900)
+  (check (= a (text)) "within the same second the block is the cached one")
+  (put lay/scope :now-ms 6000)
+  (def b (text))
+  (check (and (string/find "running · 4s" a) (string/find "running · 5s" b)) "the next second repaints it")
+  (put lay/scope :detail :standard)
+  (put lay/scope :now-ms nil))
+
+(deftest "frame: a running call's time ticks once a second on the model's clock"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (put model :tool-detail :developer)
+  (frame/update model (msg/window-size 80 24))
+  (def start (format/iso-8601-ms "2026-01-01T10:00:00.000Z"))
+  (put model :now-ms (+ start 3200))
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+  (frame/update model (frame-of {"type" "session_stream_event"
+                                 "frame" {"event" (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"code\":\"(sleep 9)\"}"})}}))
+  (frame/update model (msg/tick))
+  (defn text [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "running · 3s" (text)) "the call shows how long it has run")
+  (put model :now-ms (+ start 4100))
+  (frame/update model (msg/tick))
+  (check (string/find "running · 4s" (text)) "the next second's tick repaints it")
+  (put lay/scope :now-ms nil))
+
 (deftest "ingest: a backgrounded call has no time until its eval exits"
   (def st (ig/make-state))
   (defn at [type payload stamp]
@@ -539,6 +585,7 @@
                                              "metadata" {"background_shell" {"status" "running"}}}
                          "2026-01-01T10:00:02.000Z"))
   (defn row [] (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
+  (put lay/scope :now-ms nil)
   (check (and (nil? ((row) :ended-ms)) (nil? ((lay/call-line-parts (row)) 5))) "detached: no end, no time yet")
   (ig/apply-event st (at "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
                                              "metadata" {"background_shell" {"status" "exited" "exit_code" 0}}}
