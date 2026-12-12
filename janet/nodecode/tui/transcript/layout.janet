@@ -499,9 +499,10 @@
   "An error's TEXT as one lline, the way the Standard viewport says a
   failure: its summary (format/error-summary) in TONE, ` · N more lines'
   muted after it when it stands for more; KEEP (`turn failed: ') kept
-  ahead of a summary that dropped it.  Nil for a blank TEXT."
-  [text &named tone role gutter-tone keep dim italic]
-  (def [said hidden] (format/error-summary text))
+  ahead of a summary that dropped it; TAIL reads a tool's output from its
+  end.  Nil for a blank TEXT."
+  [text &named tone role gutter-tone keep dim italic tail]
+  (def [said hidden] (format/error-summary text :tail tail))
   (unless (empty? said)
     (def said (if (and keep (string/has-prefix? keep (string/triml text)) (not (string/has-prefix? keep said)))
                 (string keep said) said))
@@ -827,7 +828,7 @@
   [row &named role]
   (def failed (and (not (ember-call? row)) (or (row :error-p) (= "error" (row :tool-status)))))
   (if-let [l (and failed (= (scope :detail) :standard)
-                  (error-summary-lline (row :text) :tone :danger :role (or role :tool) :gutter-tone :danger :dim true))]
+                  (error-summary-lline (row :text) :tone :danger :role (or role :tool) :gutter-tone :danger :dim true :tail true))]
     [l]
     []))
 

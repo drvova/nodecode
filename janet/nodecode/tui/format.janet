@@ -173,10 +173,12 @@
   "[line hidden] for an error's TEXT: the one line that says what went
   wrong and how many other lines it stands for.  A one-line error is that
   line as it is, hidden 0.  Of several lines: Janet's `error: …' line,
-  else the provider's own sentence in a JSON body, else the last line
-  that is not a trace's context; blanks collapsed, escapes and control
+  else the provider's own sentence in a JSON body, else -- as prime
+  reads it -- the first line, or past a trace (or with TAIL, for a tool's
+  output, where the failure comes last) the last line that is not the
+  trace's context; blanks collapsed, escapes and control
   bytes stripped, cut to CAP bytes (160) with an ellipsis."
-  [text &named cap]
+  [text &named cap tail]
   (def plain (plain-error-text text))
   (def lines (filter |(not (empty? (string/trim $))) (string/split "\n" plain)))
   (if (<= (length lines) 1)
@@ -184,7 +186,7 @@
     (let [said (provider-said plain)
           line (or (find |(string/has-prefix? "error: " (string/triml $)) lines)
                    (and (not= said plain) said)
-                   (find |(not (stack-context? $)) (reverse lines))
+                   (and (or tail (some stack-context? lines)) (find |(not (stack-context? $)) (reverse lines)))
                    (first lines))]
       [(cut-bytes (one-line line) (or cap 160)) (dec (length lines))])))
 

@@ -405,8 +405,10 @@
   (check (deep= ["ValueError: boom" 2]
                 (format/error-summary "Traceback (most recent call last):\n  File \"x.py\", line 1, in <module>\nValueError: boom"))
          "a Python traceback: the line after its frames")
-  (check (deep= ["make: *** [all] Error 1" 2] (format/error-summary "cc -c x.c\n\nx.c:1: oops\nmake: *** [all] Error 1\n"))
-         "plain lines: the last that says something, blanks not counted")
+  (check (deep= ["X failed" 2] (format/error-summary "X failed\n\nRun /login to sign in\nthen retry"))
+         "a message says its failure first, as prime reads it")
+  (check (deep= ["make: *** [all] Error 1" 2] (format/error-summary "cc -c x.c\n\nx.c:1: oops\nmake: *** [all] Error 1\n" :tail true))
+         "a tool's output (TAIL): the last line that says something, blanks not counted")
   (check (deep= ["one line,  as   it is" 0] (format/error-summary "one line,  as   it is\n"))
          "a one-line error untouched")
   (check (deep= ["red alert" 1] (format/error-summary "\e[31mred\e[0m \e]8;;http://x\e\\alert\e]8;;\e\\\r\n  in f"))
