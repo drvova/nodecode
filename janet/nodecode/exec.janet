@@ -257,7 +257,7 @@
   (print "[patched " name "]")
   name)
 
-(defn- patch-macro
+(defn patch
   "(patch name old new) -- change one subform of NAME's kept definition and
   keep the result: OLD, written as it stands in the definition, is replaced
   by NEW -- both forms, neither evaluated -- and the patched definition is
@@ -265,7 +265,16 @@
   showing the definition, several error with the count: widen OLD until it
   names one place."
   [name old new]
-  ~(,patch-definition ',name ',old ',new))
+  (patch-definition name old new))
+
+(defn- quote-patch
+  "A snippet's top-level (patch name old new), its three forms quoted, so
+  none is evaluated.  A function, not a macro, in the shared environment:
+  a macro named patch would capture every cell's local `patch'."
+  [form]
+  (if (and (tuple? form) (= 'patch (get form 0)) (= 4 (length form)))
+    (tuple 'patch ;(map |(tuple 'quote $) (slice form 1)))
+    form))
 
 # ------------------------------------------------------------- formatting
 
@@ -526,7 +535,7 @@
     (def stamps (+ (length (c :calls)) (length (c :receipts))))
     (def t0 (util/monotonic))
     (def [ok v fib]
-      (try [true (evolve/eval-form (evolve/rewrite (f :form) (f :text) c)) nil]
+      (try [true (evolve/eval-form (evolve/rewrite (quote-patch (f :form)) (f :text) c)) nil]
         ([e fib] [false e fib])))
     # What the form did, for the watched snippets: whether it stamped a verb
     # or kept a definition (reached outside the image), and how long it took.
@@ -748,7 +757,7 @@
 (evolve/expose 'revert (fn [name] (registry/revert! name)) "Put back the previous definition.")
 (evolve/expose 'definition-text evolve/definition-text "The live definition's text.")
 (evolve/expose 'definition-location evolve/definition-location "Where a definition lives.")
-(evolve/expose-macro 'patch patch-macro (get (dyn 'patch-macro) :doc))
+(evolve/expose 'patch patch (get (dyn 'patch) :doc))
 (evolve/expose 'soul-md (fn [] (paths/home "SOUL.md"))
                "The path of the home's SOUL.md, the persona a channel reads before every message unless its soul_file names another: (edit (soul-md) old new).")
 (evolve/expose 'hook (fn [name key f] (registry/add-hook! name key f)) "Live-only advice around a function.")
