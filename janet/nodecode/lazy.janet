@@ -22,10 +22,24 @@
 #     hook -- must load eagerly, before the seal);
 #   - the pack holds no copy of an eager table, array, buffer or function the
 #     dictionary does not name (unpacked, it would be a second, diverging
-#     object).
+#     object);
+#   - nor any value of a module another pack carries (each pack would unpack
+#     its own copy).
+#
+# Besides the TUI, the modules eager ones reach only when called (the import
+# walk, the image codecs, the ACP agent) are declared as slots
+# (slot.janet) where they are called, and packed here by `pack-slots!`,
+# deflated.  The TUI's pack is not: a shell opens on it, and inflating it in
+# Janet would cost the shell's first frame a tenth of a second.  A process
+# that will never open it -- the organism first of all -- lets go of it
+# (`release!`), and its memory sheds the image's copy.
 
 (import ./util)
 (import ./freeze)
+(import ./slot)
+(import ./image/zlib)
+
+(def- packed-modules "Module path -> the pack that carries it, as packs are built." @{})
 
 (defn- core-names
   "Janet's core by its own names, and the native modules' functions."
@@ -47,13 +61,14 @@
     s (if (b :ref) (get (b :ref) 0) (b :value))))
 
 (defn pack
-  "The values the module at PATH (as `require` takes it) binds to SYMS,
-  packed for the built image: a table `resolve` unpacks.  Call after
-  `freeze/seal-shipped!` and after every eager import.  Run from source, the
-  module is simply required."
-  [path syms]
+  "The values the module at PATH (as `require` takes it, from FILE when
+  given, else the calling module) binds to SYMS, packed for the built image:
+  a table `resolve` unpacks.  Call after `freeze/seal-shipped!` and after
+  every eager import.  Run from source, the module is simply required."
+  [path syms &opt file]
+  (defn req [] (if file (with-dyns [:current-file file] (require path)) (require path)))
   (if (not (util/building?))
-    @{:path path :exports (exports-of (require path) syms)}
+    @{:path path :exports (exports-of (req) syms)}
     (do
       (unless (freeze/sealed?) (error "lazy/pack before the seal"))
       (def rdict (reverse-dict))
@@ -81,7 +96,7 @@
                              ([e] (string "unmarshallable: " e))))))
         out)
       (def eager-before (snapshot))
-      (def env (require path))
+      (def env (req))
       (def added (filter |(not (index-of $ before)) (keys module/cache)))
       (when (empty? added) (error (string path " is already loaded eagerly: nothing to pack")))
       # Loading it changed nothing the eager image holds.
@@ -91,24 +106,60 @@
         (error (string "loading " path " changed what eager modules hold: " (string/join (take 5 changed) ", ")
                        "; load what registers eagerly before the seal")))
       # It holds no unnamed copy of an eager object.
-      (def eager (freeze/reachable [(freeze/state :forward) (freeze/state :shipped-env) ;(map module/cache eager-paths)] names))
+      (def eager (freeze/reachable [(freeze/state :forward) (freeze/state :shipped-env)
+                                    ;(seq [p :in eager-paths :when (nil? (packed-modules p))] (module/cache p))] names))
       (def exports (exports-of env syms))
       (def mine (freeze/reachable [exports] rdict))
       (def shared (seq [x :keys mine :when (and (eager x) (freeze/mutable? x))] x))
       (unless (empty? shared)
         (error (string "packing " path " would copy " (length shared) " eager objects the dictionary does not name, e.g. "
                        (string/format "%.40q" (first shared)))))
+      # Nor a copy of what another pack carries.
+      (def others (seq [[p owner] :pairs packed-modules :when (and (table? (module/cache p)) (not= owner path))]
+                    [p (module/cache p)]))
+      (each [p e] others
+        (each [k b] (own e)
+          (def v (if (b :ref) (b :ref) (b :value)))
+          (when (and (freeze/mutable? v) (mine v))
+            (error (string "packing " path " would copy " p "'s " k ", which another pack carries: "
+                           "reach it through that pack's slot")))))
+      (each p added (put packed-modules p path))
       @{:path path :bytes (string (marshal exports rdict)) :modules (sort added)})))
+
+(defn pack-slots!
+  "Pack every slot declared (slot.janet) that is not packed yet: call where
+  `pack` may be called.  Run from source, nothing is packed: a slot's module
+  is required when it is first used."
+  []
+  (when (util/building?)
+    (each s slot/slots
+      (unless (or (s :bytes) (s :exports))
+        (def p (pack (s :path) (s :syms) (s :file)))
+        # Deflated: unpacked once, if ever, so it rides the image -- and every
+        # launch's memory -- at half its size for a few milliseconds then.
+        (put s :size (length (p :bytes)))
+        (put s :bytes (string (zlib/deflate-packed (p :bytes))))
+        (put s :modules (p :modules))))))
+
+(defn- unpack [pack]
+  (def [forward _] (freeze/dicts))
+  (unmarshal (if (pack :size) (zlib/inflate (pack :bytes) (pack :size)) (pack :bytes)) forward))
+
+(put slot/state :unpack unpack)
 
 (defn resolve
   "The value the module PACK carries binds to SYM, the pack unpacked the
   first time."
   [pack sym]
-  (def exports
-    (or (pack :exports)
-        (let [[forward _] (freeze/dicts)
-              e (unmarshal (pack :bytes) forward)]
-          (put pack :exports e)
-          (put pack :bytes nil)
-          e)))
-  (or (get exports sym) (error (string (pack :path) " packs no " sym))))
+  (when (pack :released)
+    (error (string (pack :path) " was released: this process said it would never unpack it")))
+  (slot/resolve pack sym))
+
+(defn release!
+  "Let go of PACK's bytes in a process that will never unpack it (the
+  organism never opens the TUI): the image's copy of them is then garbage,
+  and a launch's memory sheds it at the next collection."
+  [pack]
+  (unless (pack :exports)
+    (put pack :bytes nil)
+    (put pack :released true)))

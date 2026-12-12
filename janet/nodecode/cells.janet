@@ -83,6 +83,23 @@
   (put state :kit nil)
   prefix)
 
+(defn public-view
+  "ENV's public bindings alone, the binding tables themselves: all a cell
+  reaches through the kit (`kit`, `use-organ`)."
+  [env]
+  (tabseq [[k b] :pairs env :when (and (symbol? k) (table? b) (not (b :private)))] k b))
+
+(defn slim-kit!
+  "Hold each module the kit hands out as its public bindings alone, not its
+  whole environment: a module environment also holds a binding for every
+  definition it imports and every private one of its own, which would ride
+  the built image and be marked by every collection for nothing a cell can
+  reach.  The freeze seals the kit this way, once every module has loaded."
+  []
+  (eachp [prefix env] kit-modules
+    (put kit-modules prefix (public-view env)))
+  (put state :kit nil))
+
 (each [prefix m] [["util" (require "./util")] ["json" (require "./json")] ["paths" (require "./paths")]
                   ["config" (require "./config")] ["organism" (require "./organism")]
                   ["registry" (require "./registry")] ["store" (require "./store")]
@@ -117,7 +134,7 @@
 # The cells this binary carries are read when it is built.  Their files --
 # megabytes of code, page assets and data -- are wanted only when one is
 # installed, so in the built executable each cell's files ride the image as
-# one deflated pack and only its manifest is held as text: every launch
+# one deflated pack (zlib/deflate-packed) and only its manifest is held as text: every launch
 # would otherwise copy them all into memory and keep them there.  Run from
 # source, nothing is packed.
 (def- shipped-packs
@@ -131,7 +148,7 @@
         (def files @{})
         (each f (sort (util/walk-files d)) (put files f (string (slurp (util/path-join d f)))))
         (put out name (if (util/building?)
-                        (let [raw (marshal files)] [(length raw) (string (zlib/deflate raw))])
+                        (let [raw (marshal files)] [(length raw) (string (zlib/deflate-packed raw))])
                         files))))
     out))
 

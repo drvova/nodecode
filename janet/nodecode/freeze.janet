@@ -143,6 +143,7 @@
   built, so a launch pays nothing; a boot seals when nothing did."
   []
   (unless (sealed?)
+    (cells/slim-kit!)
     (def shipped-env (let [t @{}] (eachp [k v] (evolve/env) (put t k v)) t))
     (def forward @{})
     (def named @{})
@@ -162,9 +163,16 @@
     # and naming them would carry every one -- its private bindings, its
     # docstrings -- into every launch.  Their values and refs are named.
     (def held (tabseq [e :in (values cells/kit-modules)] e true))
+    # The kit holds a module as its public view (cells/slim-kit!): the view
+    # whose first binding is the module's own table is that module's.
+    (def view-of @{})
+    (each v (keys held)
+      (when-let [k (next v)] (put view-of [k (v k)] v)))
     (each m (sort (keys modules))
       (def env (modules m))
       (when (held env) (add m env))
+      (eachp [k b] env
+        (when-let [v (view-of [k b])] (add m v) (break)))
       (each sym (sort (keys env)) (add-binding (string m "/" sym) (env sym) false)))
     (add "eval-env" (evolve/env))
     (each sym (sort (keys shipped-env)) (add-binding (string "env/" sym) (shipped-env sym) true))

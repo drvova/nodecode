@@ -20,7 +20,6 @@
 (import ../image/term :as picture)
 (import ../image/media)
 (import ../image/fit)
-(import ../image/jpeg)
 (import ../util)
 (import ./theme)
 (import ./model :as m)
@@ -82,7 +81,7 @@
     (if (= kind "image/png")
       (util/base64-encode b)
       (let [px (fit/image-pixels b kind)
-            px (if (= kind "image/jpeg") (fit/orient-pixels px (jpeg/orientation b)) px)]
+            px (if (= kind "image/jpeg") (fit/orient-pixels px (fit/jpeg-orientation b)) px)]
         (util/base64-encode (fit/pixels-png px))))))
 
 (defn ensure-kitty-image
@@ -162,7 +161,7 @@
       (unless entry
         (def px (try (when-let [b (image-bytes payload) kind (media/media-type b)]
                        (def px (fit/image-pixels b kind))
-                       (if (= kind "image/jpeg") (fit/orient-pixels px (jpeg/orientation b)) px))
+                       (if (= kind "image/jpeg") (fit/orient-pixels px (fit/jpeg-orientation b)) px))
                   ([_] nil)))
         (set entry (if px @{:pixels px :images @[]} :failed))
         (put c key entry))

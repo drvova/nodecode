@@ -189,8 +189,20 @@
             (def [c d] (build-table (slice lens hlit)))
             (set lt a) (set lm b) (set dt c) (set dm d)))
         (var done false)
+        (def lmask (- (blshift 1 lm) 1))
         (while (not done)
-          (def sym (decode lt lm))
+          # The literal/length decode, inline: the hot path.
+          (while (and (< bc lm) (< pos n))
+            (set bb (bor bb (blshift (get src pos) bc)))
+            (++ pos)
+            (+= bc 8))
+          (def e (get lt (band bb lmask)))
+          (when (or (nil? e) (< e 0)) (error "an invalid Huffman code"))
+          (def l (band e 15))
+          (when (> l bc) (error "the stream ends early"))
+          (set bb (brushift bb l))
+          (-= bc l)
+          (def sym (brshift e 4))
           (cond
             (< sym 256) (buffer/push-byte out sym)
             (= sym 256) (set done true)
@@ -350,6 +362,198 @@
   [src]
   (def out @"\x78\x01")
   (buffer/push out (deflate-raw src))
+  (def a (adler32 src))
+  (buffer/push-byte out (% (div a 16777216) 256) (% (div a 65536) 256) (% (div a 256) 256) (% a 256))
+  out)
+
+# ------------------------------------------------------- deflate, packed
+
+# What the build packs its cargo with (a shipped cell's files, a packed
+# module): unpacked once, so it is worth a harder match and codes fitted to
+# the bytes -- LZ77 with longer chains and a lazy step, coded in blocks of
+# dynamic Huffman codes.  `deflate`, above, stays what salza2 writes.
+
+(defn- huffman-lengths
+  "Huffman code lengths for FREQS (0 for an unused symbol), none longer than
+  LIMIT."
+  [freqs limit]
+  (var fs (array/slice freqs))
+  (var result nil)
+  (while (nil? result)
+    (def lens (array/new-filled (length fs) 0))
+    (def used (seq [i :range [0 (length fs)] :when (pos? (fs i))] i))
+    (cond
+      (empty? used) (set result lens)
+      (= 1 (length used)) (do (put lens (used 0) 1) (set result lens))
+      (do
+        # Nodes: [weight symbols]; merge the two lightest until one is left.
+        (var nodes (seq [s :in used] [(fs s) @[s]]))
+        (while (> (length nodes) 1)
+          (sort-by |($ 0) nodes)
+          (def [wa sa] (nodes 0))
+          (def [wb sb] (nodes 1))
+          (each s sa (put lens s (inc (lens s))))
+          (each s sb (put lens s (inc (lens s))))
+          (set nodes (array/concat @[[(+ wa wb) (array/concat (array/slice sa) sb)]] (array/slice nodes 2))))
+        (if (<= (max ;lens) limit)
+          (set result lens)
+          (set fs (map |(if (pos? $) (max 1 (brshift $ 1)) 0) fs))))))
+  result)
+
+(defn- canonical-codes
+  "LSB-first codes for code LENGTHS, as DEFLATE assigns them."
+  [lengths]
+  (def counts (array/new-filled 16 0))
+  (each l lengths (when (pos? l) (put counts l (+ 1 (counts l)))))
+  (def next (array/new-filled 16 0))
+  (var code 0)
+  (for bits 1 16
+    (set code (blshift (+ code (counts (- bits 1))) 1))
+    (put next bits code))
+  (seq [l :in lengths]
+    (if (pos? l)
+      (let [c (next l)] (put next l (+ c 1)) (reverse-bits c l))
+      0)))
+
+(defn- run-lengths
+  "LENS as code-length symbols: [symbol extra-value] pairs, runs folded
+  into 16, 17 and 18."
+  [lens]
+  (def out @[])
+  (var i 0)
+  (def n (length lens))
+  (while (< i n)
+    (def l (lens i))
+    (var run 1)
+    (while (and (< (+ i run) n) (= l (lens (+ i run)))) (++ run))
+    (if (zero? l)
+      (do
+        (var left run)
+        (while (>= left 11) (def k (min left 138)) (array/push out [18 (- k 11)]) (-= left k))
+        (when (>= left 3) (array/push out [17 (- left 3)]) (set left 0))
+        (repeat left (array/push out [0 0])))
+      (do
+        (array/push out [l 0])
+        (var left (dec run))
+        (while (>= left 3) (def k (min left 6)) (array/push out [16 (- k 3)]) (-= left k))
+        (repeat left (array/push out [l 0]))))
+    (+= i run))
+  out)
+
+(defn deflate-packed
+  "SRC as a zlib stream (`inflate` reads it back): LZ77 matched harder than
+  `deflate`'s, in dynamic-Huffman blocks."
+  [src]
+  (def n (length src))
+  (def out (buffer/new (+ 64 (brshift n 1))))
+  (buffer/push out "\x78\xda")
+  (var acc 0)
+  (var cnt 0)
+  (defn put-bits [v k]
+    (set acc (bor acc (blshift v cnt)))
+    (+= cnt k)
+    (while (>= cnt 8) (buffer/push-byte out (band acc 255)) (set acc (brushift acc 8)) (-= cnt 8)))
+  # LZ77 tokens: (lit-or-len, dist), dist 0 for a literal.
+  (def hbits 15)
+  (def hmask (- (blshift 1 hbits) 1))
+  (def wsize 32768)
+  (def wmask (- wsize 1))
+  (def head (array/new-filled (blshift 1 hbits) -1))
+  (def prev (array/new-filled wsize -1))
+  (def max-chain 48)
+  (defn hash-at [p] (band (bxor (blshift (get src p) 10) (blshift (get src (+ p 1)) 5) (get src (+ p 2))) hmask))
+  (defn insert [p]
+    (when (< (+ p 2) n)
+      (def h (hash-at p))
+      (put prev (band p wmask) (get head h))
+      (put head h p)))
+  (var best-len 0)
+  (var best-dist 0)
+  (defn find [i]
+    (set best-len 0) (set best-dist 0)
+    (when (< (+ i 2) n)
+      (var cand (get head (hash-at i)))
+      (var chain max-chain)
+      (def maxlen (min 258 (- n i)))
+      (def limit (- i wsize))
+      (while (and (>= cand 0) (> cand limit) (pos? chain))
+        (when (= (get src (+ cand best-len)) (get src (+ i best-len)))
+          (var l 0)
+          (while (and (< l maxlen) (= (get src (+ cand l)) (get src (+ i l)))) (++ l))
+          (when (> l best-len)
+            (set best-len l)
+            (set best-dist (- i cand))
+            (when (>= l maxlen) (set chain 0))))
+        (set cand (get prev (band cand wmask)))
+        (-- chain))))
+  (def block-tokens 49152)
+  (var i 0)
+  (var final false)
+  (while (not final)
+    (def lits @[])
+    (def dists @[])
+    (while (and (< i n) (< (length lits) block-tokens))
+      (find i)
+      (def l best-len)
+      (def d best-dist)
+      (if (and (>= l 3) (< l 32) (< (+ i 1) n)
+               (do (find (+ i 1)) (> best-len l)))
+        (do (array/push lits (get src i)) (array/push dists 0) (insert i) (++ i))
+        (if (>= l 3)
+          (do (array/push lits l) (array/push dists d)
+            (for j i (+ i l) (insert j))
+            (+= i l))
+          (do (array/push lits (get src i)) (array/push dists 0) (insert i) (++ i)))))
+    (set final (>= i n))
+    # The block's codes, fitted to its symbols.
+    (def lf (array/new-filled 286 0))
+    (def df (array/new-filled 30 0))
+    (put lf 256 1)
+    (for t 0 (length lits)
+      (if (zero? (dists t))
+        (put lf (lits t) (inc (lf (lits t))))
+        (let [ls (len-sym (lits t)) d (dists t)
+              ds (if (<= d 256) (dist-sym-small d) (dist-sym-large (brshift (- d 1) 7)))]
+          (put lf ls (inc (lf ls)))
+          (put df ds (inc (df ds))))))
+    (when (zero? (sum df)) (put df 0 1))
+    (def ll (huffman-lengths lf 15))
+    (def dl (huffman-lengths df 15))
+    (def lc (canonical-codes ll))
+    (def dc (canonical-codes dl))
+    (var hlit 286) (while (and (> hlit 257) (zero? (ll (dec hlit)))) (-- hlit))
+    (var hdist 30) (while (and (> hdist 1) (zero? (dl (dec hdist)))) (-- hdist))
+    (def runs (run-lengths [;(slice ll 0 hlit) ;(slice dl 0 hdist)]))
+    (def cf (array/new-filled 19 0))
+    (each [s] runs (put cf s (inc (cf s))))
+    (def cl (huffman-lengths cf 7))
+    (def cc (canonical-codes cl))
+    (var hclen 19) (while (and (> hclen 4) (zero? (cl (order (dec hclen))))) (-- hclen))
+    (put-bits (if final 1 0) 1)
+    (put-bits 2 2)
+    (put-bits (- hlit 257) 5)
+    (put-bits (- hdist 1) 5)
+    (put-bits (- hclen 4) 4)
+    (for k 0 hclen (put-bits (cl (order k)) 3))
+    (each [s x] runs
+      (put-bits (cc s) (cl s))
+      (case s 16 (put-bits x 2) 17 (put-bits x 3) 18 (put-bits x 7)))
+    (for t 0 (length lits)
+      (def v (lits t))
+      (def d (dists t))
+      (if (zero? d)
+        (put-bits (lc v) (ll v))
+        (do
+          (def ls (len-sym v))
+          (put-bits (lc ls) (ll ls))
+          (def xb (len-xbits v))
+          (when (pos? xb) (put-bits (len-xval v) xb))
+          (def ds (if (<= d 256) (dist-sym-small d) (dist-sym-large (brshift (- d 1) 7))))
+          (put-bits (dc ds) (dl ds))
+          (def dx (dist-extra ds))
+          (when (pos? dx) (put-bits (- d (dist-base ds)) dx)))))
+    (put-bits (lc 256) (ll 256)))
+  (when (pos? cnt) (buffer/push-byte out (band acc 255)))
   (def a (adler32 src))
   (buffer/push-byte out (% (div a 16777216) 256) (% (div a 65536) 256) (% (div a 256) 256) (% a 256))
   out)

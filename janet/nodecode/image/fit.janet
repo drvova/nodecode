@@ -21,11 +21,22 @@
 
 (import ../util)
 (import ../registry)
+(import ../slot)
 (import ./zlib)
 (import ./media)
-(import ./jpeg)
-(import ./gif)
-(import ./webp)
+
+# The codecs are wanted only when a picture is: the built executable carries
+# them packed (slot.janet), unpacked the first time one is.
+(def- jpeg-slot (slot/declare "./jpeg" ['decode 'encode 'orientation]))
+(def- gif-slot (slot/declare "./gif" ['decode]))
+(def- webp-slot (slot/declare "./webp" ['decode]))
+
+(defn jpeg-decode "jpeg.janet's decode." [& args] ((slot/resolve jpeg-slot 'decode) ;args))
+(defn jpeg-encode "jpeg.janet's encode." [& args] ((slot/resolve jpeg-slot 'encode) ;args))
+(defn jpeg-orientation "jpeg.janet's orientation: the EXIF orientation of JPEG bytes." [& args]
+  ((slot/resolve jpeg-slot 'orientation) ;args))
+(defn gif-decode "gif.janet's decode." [& args] ((slot/resolve gif-slot 'decode) ;args))
+(defn webp-decode "webp.janet's decode." [& args] ((slot/resolve webp-slot 'decode) ;args))
 
 # ------------------------------------------------------------- the ceilings
 
@@ -508,9 +519,9 @@
   raising an unfit refusal on bytes it cannot read. A type with no entry,
   or bytes its entry refuses, goes through a transcoder."
   @{"image/png" png-pixels
-    "image/jpeg" (wrap-decoder "JPEG" |(pixels ;(jpeg/decode $ (limits :max-pixels))))
-    "image/webp" (wrap-decoder "WebP" |(pixels ;(webp/decode $ (limits :max-pixels))))
-    "image/gif" (wrap-decoder "GIF" |(pixels ;(gif/decode $ (limits :max-pixels))))})
+    "image/jpeg" (wrap-decoder "JPEG" |(pixels ;(jpeg-decode $ (limits :max-pixels))))
+    "image/webp" (wrap-decoder "WebP" |(pixels ;(webp-decode $ (limits :max-pixels))))
+    "image/gif" (wrap-decoder "GIF" |(pixels ;(gif-decode $ (limits :max-pixels))))})
 
 (defn- cache-dir []
   (def base (or (os/getenv "XDG_CACHE_HOME") (util/path-join (or (os/getenv "HOME") (os/getenv "USERPROFILE") ".") ".cache")))
@@ -574,20 +585,20 @@
         (do
           (def [w h] (fit-size (px :width) (px :height) max-side))
           (var base (orient-pixels (shrink-pixels px w h)
-                                   (if (= media "image/jpeg") (jpeg/orientation b) 1)))
+                                   (if (= media "image/jpeg") (jpeg-orientation b) 1)))
           (when (and (= 4 (base :channels)) (opaque? base)) (set base (opaque-pixels base)))
           (var p base)
           (var result nil)
           (def qualities (limits :jpeg-qualities))
           (while (nil? result)
             (def png (pixels-png p))
-            (def jpg (jpeg/encode p (first qualities)))
+            (def jpg (jpeg-encode p (first qualities)))
             (def [best kind] (if (< (length jpg) (length png)) [jpg "image/jpeg"] [png "image/png"]))
             (if (<= (length best) max-bytes)
               (set result [best kind (p :width) (p :height)])
               (each q (slice qualities 1)
                 (unless result
-                  (def lower (jpeg/encode p q))
+                  (def lower (jpeg-encode p q))
                   (when (<= (length lower) max-bytes)
                     (set result [lower "image/jpeg" (p :width) (p :height)])))))
             (when (nil? result)

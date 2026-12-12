@@ -31,7 +31,7 @@
 (import ./home-sandbox)
 (import ./rpc)
 (import ./mcp)
-(import ./acp)
+(import ./slot)
 (import ./shell)
 (import ./tui/slash)
 # The activity engine (the gateway's reads, the cards and the live bar)
@@ -41,8 +41,7 @@
 (import ./term/terminal)
 (import ./sys)
 (import ./http)
-(import ./import/api :as import-api)
-(import ./import/sources :as import-sources)
+(import ./import/route :as import-route)
 (import ./freeze)
 (import ./launch)
 (import ./images)
@@ -57,6 +56,11 @@
 # Seal the shipped organism into the snapshot dictionary now: in the built
 # executable this runs at build time, so the dictionary ships in the image.
 (freeze/seal-shipped!)
+
+# The modules eager ones reach through a slot (slot.janet) -- the import
+# walk, the image codecs, the ACP agent -- packed into the image now.
+(def- acp (slot/declare "./acp" ['main]))
+(lazy/pack-slots!)
 
 # The full-screen TUI is a client's alone: the built image carries it packed
 # (lazy.janet), unpacked when a shell opens, so no other command -- and no
@@ -140,10 +144,10 @@ Options:
   -h, --help              Print help.
   --version               Print the version.``)
 
-(def verb-help
-  "help VERB for the verbs that take their own words."
-  {"import" import-api/help
-   "update" update/help
+(def- verb-helps
+  "help VERB for the verbs that take their own words (import's is the
+  walk's own: `verb-help`)."
+  {"update" update/help
    "login" ``nodecode login [--api]
   Sign in to your nodecode.ai account, to run on its API credit.
 
@@ -180,6 +184,11 @@ Options:
   List this home's snapshots, and switch between them.
 
   Bare, it prints the list. switch NAME has the running organism become that snapshot in place, and switch fresh takes it back to fresh from files. restore NAME has the next launch that owns the organism boot that snapshot in place of the folder, once (with one running, it exits once no turn is in flight for it); delete removes one; rename gives one a new name. A snapshot boots only on the build that took it: one from another build is refused, naming it.``})
+
+(defn verb-help
+  "help VERB's text for a verb that takes its own words, or nil."
+  [verb]
+  (if (= verb "import") (import-route/entry 'help) (get verb-helps verb)))
 
 (defn- answer-and-quit
   "Print TEXT -- on stdout for an :output answer, as a refusal on stderr
@@ -259,7 +268,7 @@ Options:
                  (when (some |(turn/running-turn $) (keys turn/runtime))
                    (error "a turn is running; roll back when it ends"))
                  (string/format "%m" (boot/rollback! n)))
-    "import" (import-api/admin-op args (organism/store))
+    "import" ((import-route/entry 'admin-op) args (organism/store))
     "account" (account/account-text (account/account-json :fresh true))
     "account-login" (account/login-text (account/login-start (let [m (get args 0)] (if (string? m) m "api"))))
     "account-logout" ((account/organism-logout) "logout")
@@ -321,6 +330,10 @@ Options:
              (if (report :snapshot) (string " · snapshot: " (report :snapshot)) "")
              (if (report :warm) " · warm image" ""))
   (each s (get-in report [:layer :skipped]) (tasks/log "layer skipped " (s :file) ": " (s :reason)))
+  # Up: one collection now frees what the boot left behind and the TUI's
+  # pack `main` released, rather than carrying both until the first turns
+  # have allocated enough to start one.
+  (gccollect)
   (launch/start-launch-image-keeper)
   (os/sigaction :term stop true)
   (os/sigaction :int stop true)
@@ -565,15 +578,15 @@ Options:
   so. With an organism serving this home it runs the import; with none the
   store's lock is held here for the length of it."
   [o]
-  (when (o :help) (print import-api/help) (os/exit 0))
+  (when (o :help) (print (import-route/entry 'help)) (os/exit 0))
   # The repositories an import holds, listed or one taken back: files and
   # config alone, no store.
   (when (or (o :sources) (o :remove))
-    (def settings (import-api/settings))
-    (print (try (if (o :sources) (import-sources/sources settings) (import-sources/remove-source (o :remove) settings))
+    (def settings ((import-route/entry 'settings)))
+    (print (try (if (o :sources) ((import-route/entry 'sources) settings) ((import-route/entry 'remove-source) (o :remove) settings))
              ([e] (refuse 1 "import: " e))))
     (os/exit 0))
-  (def request (try (import-api/request-of (o :rest) o) ([e] (refuse 2 e))))
+  (def request (try ((import-route/entry 'request-of) (o :rest) o) ([e] (refuse 2 e))))
   (def store-path (paths/store-path))
   (def ask (when (and (os/isatty stdin) (os/isatty stdout))
              (fn [] (prin "Bring it over? [y/N] ") (flush)
@@ -582,14 +595,14 @@ Options:
     (def lock (store/try-own store-path))
     (unless lock (break [false "import: the organism serving this home started meanwhile; run the import again"]))
     (def st (store/open store-path))
-    (def r (try [true (import-api/admin-op args st)] ([e] [false (string "import: " e)])))
+    (def r (try [true ((import-route/entry 'admin-op) args st)] ([e] [false (string "import: " e)])))
     (store/close st)
     (store/release store-path)
     r)
   (def [code text]
     (with-organism store-path
       (fn [conn]
-        (import-api/command request :ask ask
+        ((import-route/entry 'command) request :ask ask
                             :call (when conn
                                     (fn [args]
                                       (def r (client/command conn {"type" "admin" "op" "import" "args" args}))
@@ -706,7 +719,7 @@ Options:
   (when (and cmd (not (index-of cmd commands)))
     (def guess (util/did-you-mean cmd commands))
     (refuse 2 "no command \"" cmd "\"." (if guess (string " Did you mean \"" guess "\"?") "")))
-  (when (and (o :help) cmd) (print (get verb-help cmd usage)) (os/exit 0))
+  (when (and (o :help) cmd) (print (or (verb-help cmd) usage)) (os/exit 0))
   (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "snapshot" "snapshots" "trial" "warm" "warm-dump" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
   # A home that has run sandboxed loads its folder in the jail only: what the
@@ -717,6 +730,10 @@ Options:
                        :loads (or (index-of cmd [nil "resume" "setup" "serve" "rpc" "mcp"])
                                   (and (= cmd "gateway") (index-of (get (o :rest) 0) ["run" "setup"]))))]
     (answer-and-quit [refusal 1 :error]))
+  # Only a shell opens the TUI: every process that never will -- the
+  # organism above all, which lives as long as its home is served -- lets
+  # go of its pack instead of carrying it for its whole life.
+  (when (index-of cmd ["serve" "rpc" "mcp" "acp" "worker"]) (lazy/release! tui))
   (def code
     (case cmd
       nil (if (full-screen?)
@@ -744,7 +761,7 @@ Options:
       "mcp" (mcp/main (store-of o))
       "acp" (do (unless (empty? (o :rest))
                   (refuse 2 "acp is a command of its own: nodecode [-p NAME] acp [--store PATH | --ephemeral]"))
-              (acp/main (store-of o)))
+              ((slot/resolve acp 'main) (store-of o)))
       "worker" (do (sandbox/worker-main (or (o :policy) "readonly")) 0)
       "add" (cmd-add o)
       "remove" (cmd-remove o)
@@ -772,7 +789,7 @@ Options:
                                    (secrets/answer (o :words))))
       "sandbox" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "sandbox") 0 :output]
                                    (home-sandbox/answer (o :words))))
-      "help" (do (print (get verb-help (get (o :rest) 0) usage)) 0)
+      "help" (do (print (or (verb-help (get (o :rest) 0)) usage)) 0)
       "version" (do (print "nodecode " organism/version) 0)
       (refuse 2 "no command " cmd)))
   # Exit at once: a reader thread blocked on a terminal must not hold up

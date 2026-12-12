@@ -18,9 +18,19 @@
 (import ../gateway)
 (import ../provider)
 (import ../organism)
-(import ./api)
-(import ./plan)
+(import ../slot)
 (import ./text)
+
+# The walk itself is wanted only when an import runs: the built executable
+# carries it packed (slot.janet, entry.janet), unpacked then.
+(def- walk (slot/declare "./entry" ['help 'settings 'run-import 'request-of 'admin-op 'command
+                                    'sources 'remove-source 'plan-json 'item-json]))
+
+(defn entry
+  "The import walk's entry point SYM (entry.janet's), the walk loaded the
+  first time one is asked for."
+  [sym]
+  (slot/resolve walk sym))
 
 (def stream-ping-seconds
   "How often a streamed import says it is still working."
@@ -68,11 +78,11 @@
   item an apply runs: the plan's JSON."
   [method params &opt progress]
   (def src (let [s (params "source")] (if (indexed? s) (array ;s) s)))
-  (def p (api/run-import :src src :only (params "only") :without (params "without")
+  (def p ((entry 'run-import) :src src :only (params "only") :without (params "without")
                          :overwrite (= true (params "overwrite"))
                          :keep-running (= true (params "keep_running"))
                          :apply (= method "apply") :store (organism/state :store) :progress progress))
-  (plan/plan-json p))
+  ((entry 'plan-json) p))
 
 (defn- event-text [object] (string "data: " (json/encode object) "\n\n"))
 
@@ -85,7 +95,7 @@
   (def pinger (ev/spawn (forever (ev/sleep stream-ping-seconds) (when open (write ": working\n\n")))))
   (defer (do (set open false) (ev/cancel pinger :done))
     (def result (run (fn [phase item]
-                       (when open (write (event-text {"type" "item" "phase" phase "item" (plan/item-json item)}))))))
+                       (when open (write (event-text {"type" "item" "phase" phase "item" ((entry 'item-json) item)}))))))
     (write (event-text {"type" "result" "result" result}))))
 
 (gateway/route "/api/import"

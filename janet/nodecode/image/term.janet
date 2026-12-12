@@ -23,7 +23,6 @@
 
 (import ../util)
 (import ./media)
-(import ./jpeg)
 (import ./fit)
 
 (def- esc "\e")
@@ -653,7 +652,7 @@
     (def kind (media/media-type b))
     (def px (when kind (try (fit/image-pixels b kind) ([_] nil))))
     (when px
-      (def px (if (= kind "image/jpeg") (fit/orient-pixels px (jpeg/orientation b)) px))
+      (def px (if (= kind "image/jpeg") (fit/orient-pixels px (fit/jpeg-orientation b)) px))
       (def w (px :width))
       (def h (px :height))
       (def rows (preview-rows w h columns))
