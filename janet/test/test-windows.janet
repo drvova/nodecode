@@ -24,6 +24,9 @@
 (import /nodecode/paths)
 (import /nodecode/tui/transcript/markdown)
 (import /nodecode/image/facts)
+(import /nodecode/profiles)
+(import /nodecode/http)
+(import /test/mock)
 
 (def home (scratch-home "windows"))
 
@@ -111,6 +114,80 @@
   (check (nil? (composer/clipboard-image-line "image/png ")) "no payload, no picture")
   (check (nil? (composer/clipboard-image-line "text/plain abc")) "not a picture type")
   (check (nil? (composer/clipboard-image-line nil)) "nothing printed"))
+
+# --- Janet's sockets (patches/janet-windows-connectex.patch, -orphan-read) ----
+# Both hold on every platform; on Windows they are the patched paths.
+
+(deftest "a read cut off by its deadline loses nothing to the next read"
+  (def s (net/listen "127.0.0.1" 0))
+  (def [h p] (net/localname s))
+  (ev/spawn (net/accept-loop s (fn [c] (ev/sleep 0.3) (:write c "first line\n")
+                                 (ev/sleep 0.1) (:write c "second\n") (ev/sleep 0.3) (:close c))))
+  (def c (net/connect h p))
+  (def b @"")
+  (check (= "timeout" (string (try (net/read c 100 b 0.1) ([e] e)))) "the timed read times out")
+  (check (= "first line\n" (string (ev/with-deadline 5 (net/read c 100 b))))
+         "the next read gets what arrived after the timeout")
+  (check (= "second\n" (string (ev/with-deadline 5 (net/read c 100)))) "and the read after it what came next")
+  (check (nil? (ev/with-deadline 5 (net/read c 100))) "then the end of the stream")
+  (:close c)
+  (:close s))
+
+(deftest "two timed-out reads in a row, then the data"
+  (def s (net/listen "127.0.0.1" 0))
+  (def [h p] (net/localname s))
+  (ev/spawn (net/accept-loop s (fn [c] (ev/sleep 0.4) (:write c "late\n") (ev/sleep 0.3) (:close c))))
+  (def c (net/connect h p))
+  (check (= "timeout" (string (try (net/read c 100 @"" 0.1) ([e] e)))) "the first times out")
+  (check (= "timeout" (string (try (net/read c 100 @"" 0.1) ([e] e)))) "the second too")
+  (check (= "late\n" (string (ev/with-deadline 5 (net/read c 100)))) "the third gets the data")
+  (:close c)
+  (:close s))
+
+(deftest "connect runs on the event loop: refusals reported, connects side by side"
+  (def probe (net/listen "127.0.0.1" 0))
+  (def [h closed-port] (net/localname probe))
+  (:close probe)
+  (var ticks 0)
+  (var connecting true)
+  (ev/spawn (while connecting (ev/sleep 0.02) (++ ticks)))
+  (def t0 (os/clock :monotonic))
+  (def err (try (do (net/connect h closed-port) nil) ([e] (string e))))
+  (def took (- (os/clock :monotonic) t0))
+  (set connecting false)
+  (check err "a refused connect raises")
+  (check (or (< took 0.1) (> ticks 0)) "the loop kept running while the refusal came back")
+  (def s (net/listen "127.0.0.1" 0))
+  (def [_ port] (net/localname s))
+  (ev/spawn (net/accept-loop s (fn [c] (:write c "hi") (:close c))))
+  (def got (ev/chan 8))
+  (for i 0 8 (ev/spawn (def c (net/connect h port)) (ev/give got (string (net/read c 2))) (:close c)))
+  (check (all |(= "hi" $) (seq [_ :range [0 8]] (ev/with-deadline 10 (ev/take got)))) "eight connects at once all land")
+  (:close s))
+
+(deftest "requests cancelled in flight, their streams left to the collector"
+  # A cancelled read stays in flight on Windows until its socket closes; its
+  # stream is kept until then, so the completion never names a freed one.
+  # Unpatched, these four alone in a script crashed janet.exe every time
+  # under wine (the completion read a collected stream); here, among the
+  # file's other tests, the heap may hide it, so this guards, not proves.
+  (def m (mock/start))
+  (def gate (ev/chan))
+  (defn held [] @{:fn (fn [_] (ev/take gate) {:text "held"})})
+  (each size [100 5000 70000 300000]
+    (array/insert (m :script) 0 (held))
+    (def f (ev/spawn (http/request {:method "POST" :url (string (m :url) "/v1/messages")
+                                    :body (string/repeat "x" size)})))
+    (ev/sleep 0.5)
+    (check (= :suspended (fiber/status f)) (string "the " size "-byte request is held"))
+    (ev/cancel f :stop)
+    (ev/sleep 0.1))
+  (array/clear (m :script))
+  (array/push (m :script) {:text "after"})
+  (def r (ev/with-deadline 10 (http/request {:method "POST" :url (string (m :url) "/v1/messages") :body "{}"})))
+  (check (= 200 (r :status)) "a later request is answered")
+  (for _ 0 4 (ev/give gate true))
+  ((m :close)))
 
 # --- Windows itself -----------------------------------------------------------
 
@@ -279,6 +356,26 @@
     (util/kill-tree proc)
     (try (os/proc-wait proc) ([_] nil))
     (check (wait-until |(not (util/pid-live? grandchild)) 10) "kill-tree ends the job: the grandchild too")))
+
+(deftest "a profile's folders copy with robocopy as upstream calls it"
+  (check (deep= ["robocopy" "\\tmp\\a" "C:\\x\\b" "/E" "/NFL" "/NDL" "/NJH" "/NJS" "/NP"]
+                (profiles/robocopy-argv "/tmp/a/" "C:/x\\b"))
+         "native separators, no trailing one: a leading / is no option")
+  (check (all profiles/robocopy-copied? (range 0 8)) "robocopy's 0-7 are success")
+  (check (not (some profiles/robocopy-copied? [8 16 -1 nil])) "8 and above, or no code, a failure"))
+
+(windows-only "robocopy copies a folder whole"
+  (fn []
+    (def from (util/path-join home "rc-from"))
+    (util/mkdirp (util/path-join from "sub"))
+    (spit (util/path-join from "sub" "f.txt") "copied")
+    (def to (util/path-join home "rc-to"))
+    (def r (util/run (profiles/robocopy-argv from to)))
+    (if (and under-wine (= 16 (r :code)) (not (util/exists? to)))
+      (eprint "  (not checked: " under-wine "'s robocopy is a stub, exit 16 for any copy) robocopy copies a folder whole")
+      (do
+        (check (profiles/robocopy-copied? (r :code)) (string "robocopy exit " (r :code)))
+        (check (= "copied" (util/slurp-or (util/path-join to "sub" "f.txt"))) "the tree arrives")))))
 
 (windows-only "a rename over a file waits out its reader"
   (fn []
