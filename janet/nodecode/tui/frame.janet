@@ -32,6 +32,7 @@
 (import ../ui/layout)
 (import ../ui/bar)
 (import ../ui/panel)
+(import ../ui/hit)
 (import ../activity)
 (import ./editor)
 (import ./keys)
@@ -316,10 +317,11 @@
   (def composer-part (or panel (composer/composer-rows model width height bg)))
   (defn blank [] (layout/space :height 1))
   (def composer-block (layout/block composer-part))
+  (def tray-block (layout/block tray))
   (def screen
     (layout/column {:keep :end}
       (blank) header (blank) band (blank)
-      (layout/block tray)
+      tray-block
       composer-block
       (layout/block dropdown)
       ;(if footed [(or (cell-rows-bar model width) (blank)) footer status-line] [(blank) (blank)])))
@@ -330,6 +332,10 @@
   (put model :status-line-y (when status-line ((status-line :rect) 1)))
   # The footer's row, for its click targets (tui/mouse).
   (put model :footer-y (when footer ((footer :rect) 1)))
+  # The tray's heading row folds and unfolds it (tui/mouse).
+  (put model :tray-hits (let [hits (hit/regions)]
+                          (unless (empty? tray) (hit/add hits ((tray-block :rect) 1) 0 width :toggle-todo-tray))
+                          hits))
   # The pointer's place in the draft (tui/mouse.janet): none under a panel.
   (def origin-row (+ composer-y (if footed 1 0)))
   (def origin-col (+ (m/composer-left-margin height) (m/composer-text-indent height)))
@@ -664,6 +670,7 @@
   (put model :session-id session-id)
   (put model :state (ig/make-state))
   (put model :session-title nil)
+  (put model :session-cwd nil)
   (put model :turn-in-flight nil)
   (put model :stopping nil)
   (put model :expanded-tool-call nil)

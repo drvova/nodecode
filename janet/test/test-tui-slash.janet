@@ -164,14 +164,17 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "then closes"))
 
-(deftest "dialog: /changes lists the files the calls changed, Enter their calls, Esc back"
+(deftest "dialog: /changes lists the files the calls changed, Right their calls, Esc back"
   (def model (frame-model 100 30))
-  (defn ev [type payload turn] {"type" type "payload" payload "metadata" {"turn_id" turn}})
-  (each [turn id files] [["t1" "c1" [["src/a.janet" 3 1] ["README.md" 2 0]]] ["t2" "c2" [["src/a.janet" 1 1]]]]
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" (if turn {"turn_id" turn} {})})
+  (defn call [turn id files &opt truncated]
     (ig/apply-event (model :state) (ev "turn.tool_call_started" {"call-id" id "tool-name" "eval" "arguments" "{}"} turn))
     (ig/apply-event (model :state) (ev "turn.tool_result" {"call-id" id "tool-name" "eval" "result" "ok"
-                                                           "metadata" {"workspace_diff" {"files" (seq [[p a r] :in files] {"path" p "added" a "removed" r})}}}
+                                                           "metadata" {"workspace_diff" (merge {"files" (seq [[p a r] :in files] {"path" p "added" a "removed" r})}
+                                                                                               (if truncated {"truncated" truncated} {}))}}
                                    turn)))
+  (call "t1" "c1" [["src/a.janet" 3 1] ["README.md" 2 0]])
+  (call "t2" "c2" [["src/a.janet" 1 1]])
   (type-string model "/changes")
   (press model :enter)
   (def d (dialog/current model))
@@ -179,13 +182,60 @@
   (check (deep= @["src/a.janet" "README.md"] (map |($ :label) (d :rows))) "newest first")
   (check (= "+4 -2  2 turns" ((first (d :rows)) :detail)) ((first (d :rows)) :detail))
   (check (rows-carry? (map lay/plain-frame-row (frame/compose-frame model)) "+2 -0  1 turn") "the rows paint")
-  (press model :enter)
+  (def segs (dialog/dialog-entry-segs (first (d :rows)) false))
+  (check (deep= @[[:success "+4"] [:danger "-2"]] (map |[($ :tone) ($ :text)] (filter |(index-of ($ :tone) [:success :danger]) segs)))
+         "the added in the success tone, the removed in the danger tone")
+  # The picker stays live: a call that lands while it is open shows, the
+  # highlight and the query kept.
+  (type-string model "a")
+  (press model :down)
+  (check (= "README.md" (dialog/picker-highlighted-value d)) "the highlight moves to README.md")
+  (call nil "c3" [["src/new.janet" 7 0]] 4)
+  (put model :transcript-dirty true)
+  (frame/update model (msg/tick))
+  (check (= d (dialog/current model)) "the same picker")
+  (check (= "Changes (3)" (d :title)) "the new file counts")
+  (check (= "a" (d :search)) "the query kept")
+  (check (= "README.md" (dialog/picker-highlighted-value d)) "the highlight kept on its file")
+  (check (= "+4 more files not listed" ((last (d :rows)) :label)) "the bounded diff's unlisted files, a row")
+  (check ((last (d :rows)) :heading) "that cannot be picked")
+  # Right lists the highlighted file's calls; Esc comes back as it was.
+  (press model :right)
   (def h (dialog/current model))
-  (check (and h (= "src/a.janet" (h :title))) "Enter lists the file's calls")
+  (check (and h (= "README.md" (h :title))) "Right lists the file's calls")
+  (press model :escape)
+  (def back (dialog/current model))
+  (check (and back (= "a" (back :search)) (= "README.md" (dialog/picker-highlighted-value back)))
+         "Esc goes back to the ledger, its query and highlight kept")
+  (press model :backspace)
+  (press model :down)
+  (check (= "src/a.janet" (dialog/picker-highlighted-value back)) (string (dialog/picker-highlighted-value back)))
+  (press model :right)
+  (def h (dialog/current model))
+  (check (and h (= "src/a.janet" (h :title))) "src/a.janet's calls")
   (check (deep= @["+1 -1" "+3 -1"] (map |($ :label) (h :rows))) "newest call first")
   (check (string/has-prefix? "turn 2 · eval" ((first (h :rows)) :detail)) ((first (h :rows)) :detail))
+  (check (deep= @[:success :danger] (map |($ :tone) (filter |(index-of ($ :tone) [:success :danger]) ((first (h :rows)) :label-segs))))
+         "a call's counts tinted too")
   (press model :escape)
-  (check (= "Changes (2)" ((dialog/current model) :title)) "Esc goes back to the ledger"))
+  (press model :up)
+  (press model :right)
+  (check (= "src/new.janet" ((dialog/current model) :title)) "the call outside a turn")
+  (check (= "eval" ((first ((dialog/current model) :rows)) :detail)) "names no empty turn")
+  # Enter opens the file, resolved against the session's folder.
+  (def opened @[])
+  (def was commands/changed-file-opener)
+  (set commands/changed-file-opener (fn [uri] (fn [] (array/push opened uri) nil)))
+  (put model :session-cwd "/work/tree")
+  (press model :enter)
+  (check (deep= @["file:///work/tree/src/new.janet"] opened) (string/format "%j" opened))
+  (check (nil? (dialog/current model)) "and closes")
+  (press model :escape)
+  (type-string model "/changes")
+  (press model :enter)
+  (press model :enter)
+  (check (= "file:///work/tree/src/new.janet" (last opened)) "Enter on a ledger row opens it too")
+  (set commands/changed-file-opener was))
 
 (deftest "dialog: a tall answer opens the Answer picker, Enter on a row closes it"
   (def model (frame-model 80 24))

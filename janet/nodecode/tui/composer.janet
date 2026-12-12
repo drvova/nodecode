@@ -489,21 +489,42 @@ exit 1``)
           start (max 0 (min (- n k) (dec focus)))]
       [start (+ start k) (- n k)])))
 
+(defn- todo-item-set "The texts of ITEMS, the set a fold of the tray holds for." [items]
+  (sorted (map |($ :text) items)))
+
+(defn todo-tray-folded?
+  "Whether a click on the tray's heading folded MODEL's todo list to the
+  heading.  The fold is the list's: one with a different item set lets it go."
+  [model]
+  (def folded (model :todos-folded))
+  (def items (or (get-in model [:state :todos]) []))
+  (cond (nil? folded) false
+        (deep= folded (todo-item-set items)) true
+        (do (put model :todos-folded nil) false)))
+
+(defn toggle-todo-tray "Fold the todo tray to its heading, or unfold it." [model]
+  (put model :todos-folded (unless (todo-tray-folded? model)
+                             (todo-item-set (or (get-in model [:state :todos]) []))))
+  model)
+
 (defn todo-tray-rows
   "The session's todo list docked over the composer while an item is not
   done: a Todos done/total heading, then a row an item -- ✓ done muted, ▸
   in progress in the tool tone, ○ pending -- collapsed around the item in
   progress with +N more, in at most ROOM rows (none under 2, nor under 3
-  for a list of more than one).  Painted rows, or nil while nothing is
+  for a list of more than one).  Folded (todo-tray-folded?) the heading
+  alone, `Todos 1/4 ▸', in one row.  Painted rows, or nil while nothing is
   left to do."
   [model width bg room]
   (def items (or (get-in model [:state :todos]) []))
   (def done (count |(= :done ($ :status)) items))
-  (def cap (min todo-tray-max-rows (dec room)))
+  (def folded (todo-tray-folded? model))
+  (def cap (if folded 0 (min todo-tray-max-rows (dec room))))
   # One row under the heading holds a one-item list, not a row and +N more.
-  (when (and (< done (length items)) (pos? cap) (or (<= (length items) cap) (>= cap 2)))
+  (when (and (< done (length items))
+             (if folded (pos? room) (and (pos? cap) (or (<= (length items) cap) (>= cap 2)))))
     (def height (model :term-height))
-    (def [start end hidden] (todo-tray-window items cap))
+    (def [start end hidden] (if folded [0 0 0] (todo-tray-window items cap)))
     (def lead (max 0 (- (+ (m/composer-left-margin height) (m/composer-text-indent height)) 2)))
     (defn item-bar [it]
       (def [glyph glyph-tone text-tone]
@@ -514,7 +535,8 @@ exit 1``)
     (layout/strings
       (panel/panel {:pad [0 (max 0 (- width (m/composer-left-margin height) (m/composer-box-width width))) 0 lead]
                     :heading (bar/node {:left [(seg :text "Todos" :tone :title)
-                                               (seg :text (string " " done "/" (length items)) :tone :muted)]})}
+                                               (seg :text (string " " done "/" (length items)) :tone :muted)
+                                               (seg :text (if folded " ▸" " ▾") :tone :muted)]})}
         ;body)
       width (inc (length body)) :pen (lay/pen bg))))
 

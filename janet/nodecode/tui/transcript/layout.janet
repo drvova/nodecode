@@ -682,18 +682,29 @@
   (def files (get-in (if (dictionary? (row :metadata)) (row :metadata) {}) ["workspace_diff" "files"]))
   (if (indexed? files) (filter dictionary? files) []))
 
+(defn row-diff-unlisted
+  "The files the call's bounded workspace diff counted but did not list
+  (its \"truncated\"), or 0."
+  [row]
+  (def cut (get-in (if (dictionary? (row :metadata)) (row :metadata) {}) ["workspace_diff" "truncated"]))
+  (if (and (number? cut) (pos? cut)) cut 0))
+
+(defn unlisted-files-text "`+N more files not listed'." [n]
+  (string "+" n " more file" (if (= 1 n) "" "s") " not listed"))
+
 (def diff-files-shown "Changed files a listed call names before `+N files'." 3)
 
 (defn diff-file-llines
   "A listed call's changed files, prime's sub-rows under its line:
   `  ▸ src/x.janet +3 -1', the path muted, the added green, the removed in
-  the danger tone; the first three, then `+N files' for the rest (the
-  diff's own truncated ones counted).  At WIDTH, laid in ROLE's gutter, a
-  long path loses its middle folders so the counts stay on its row."
+  the danger tone; the first three, then `+N files' for the rest it
+  lists and `+N more files not listed' for those the bounded diff cut.  At
+  WIDTH, laid in ROLE's gutter, a long path loses its middle folders so
+  the counts stay on its row."
   [row &opt width &named role]
   (def files (row-diff-files row))
-  (def cut (get-in row [:metadata "workspace_diff" "truncated"]))
-  (def more (+ (max 0 (- (length files) diff-files-shown)) (if (number? cut) cut 0)))
+  (def cut (row-diff-unlisted row))
+  (def more (max 0 (- (length files) diff-files-shown)))
   (defn build [path f]
     (def lead (string "  ▸ " path))
     (def plus (string "+" (or (f "added") 0)))
@@ -708,25 +719,32 @@
     (def keep (- (theme/text-display-width path) over))
     (if (pos? over) (build (text/clip-path path (max 8 keep)) f) line))
   [;(map fit (take diff-files-shown files))
-   ;(if (pos? more) [(lline :text (string "    +" more " file" (if (= 1 more) "" "s")) :tone :muted :role (or role :prose))] [])])
+   ;(if (pos? more) [(lline :text (string "    +" more " file" (if (= 1 more) "" "s")) :tone :muted :role (or role :prose))] [])
+   ;(if (pos? cut) [(lline :text (string "    " (unlisted-files-text cut)) :tone :muted :role (or role :prose))] [])])
 
 (defn changes-ledger
   "The session's changes ledger, folded from STATE's rows into the table
   it keeps on STATE: every file a call's workspace diff named, newest
   first, as {:path :added :removed :turns :calls}, CALLS the touching calls
   newest first, each {:row :turn :added :removed}, TURN the ordinal of the
-  call's turn.  Incremental: a row is counted once, again only when its
-  metadata changed (a result landing on a running call)."
+  call's turn (nil for a call outside one).  Incremental: a row is
+  counted once, again only when its metadata changed (a result landing on
+  a running call); the ledger's :stamp moves with every recount and its
+  :unlisted sums the files the bounded diffs counted but did not list."
   [state]
   (unless (state :changes-ledger)
-    (put state :changes-ledger @{:seen @{} :by-row @{} :files @{} :turns @{} :clock 0}))
+    (put state :changes-ledger @{:seen @{} :by-row @{} :files @{} :turns @{} :clock 0
+                                 :stamp 0 :cut @{} :unlisted 0}))
   (def ledger (state :changes-ledger))
-  (def {:seen seen :by-row by-row :files files :turns turns} ledger)
+  (def {:seen seen :by-row by-row :files files :turns turns :cut cut} ledger)
   (each row (ig/transcript-rows state)
     (when-let [t (row :turn-id)] (unless (turns t) (put turns t (inc (length turns)))))
     (def meta (or (row :metadata) false))
     (when (and (= :tool-call (row :kind)) (not= meta (seen row)))
       (put seen row meta)
+      (put ledger :stamp (inc (ledger :stamp)))
+      (put ledger :unlisted (+ (ledger :unlisted) (- (or (cut row) 0)) (row-diff-unlisted row)))
+      (put cut row (row-diff-unlisted row))
       # A recount takes the row's earlier share back out first.
       (each path (or (by-row row) [])
         (def e (files path))

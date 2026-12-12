@@ -47,6 +47,8 @@
 (import ./format)
 (import ./gateway :as gw)
 (import ./transcript/layout :as lay)
+(import ./transcript/markdown :as md)
+(import ./mouse)
 (import ./models)
 (import ./setup)
 (import ./channel-setup)
@@ -293,7 +295,13 @@
   (var entries @[])
   (var by-id @{})
   (def here (string/trimr (os/cwd) "/\\"))
-  (def d (dialog/open-picker-dialog model "Sessions" @[] (fn [model sid] (switch-to model sid) nil)
+  (def d (dialog/open-picker-dialog model "Sessions" @[]
+                                    (fn [model sid]
+                                      (switch-to model sid)
+                                      # The folder it works in, for the paths its calls name.
+                                      (let [dir (get-in by-id [sid "working_directory"])]
+                                        (put model :session-cwd (when (and (string? dir) (pos? (length dir))) dir)))
+                                      nil)
                                     :kind :sessions :searchable true :search-placeholder "Type to search sessions…"
                                     :empty-label "Reading sessions…"
                                     :footer-hints [["enter" "open"] ["→" "forks"] ["tab" "folder/all"] ["f2" "rename"] ["esc" "close"]]))
@@ -342,33 +350,103 @@
 
 (defn- counts-text [e] (string "+" (e :added) " -" (e :removed)))
 
+(defn- counts-segs
+  "E's lines added and removed as the transcript's changed-file rows paint
+  them: the added in the success tone, the removed in the danger tone."
+  [e]
+  @[(seg :text (string "+" (e :added)) :tone :success) (seg :text " " :tone :muted)
+    (seg :text (string "-" (e :removed)) :tone :danger)])
+
+(var changed-file-opener
+  "(fn [uri] -> cmd) opening a changed file: tui/mouse's, the one a clicked
+  link opens with."
+  mouse/open-target)
+
+(defn session-directory "The folder MODEL's session works in." [model]
+  (or (model :session-cwd) (os/cwd)))
+
+(defn open-changed-file
+  "Open PATH, a ledger path, resolved against the session's folder, with
+  the desktop's opener; the notice."
+  [model path]
+  (def abs (if (md/absolute-path? path) path (util/path-join (session-directory model) path)))
+  (when-let [uri (md/file-uri abs) cmd (changed-file-opener uri)] (cmd))
+  (string "Opened " path))
+
+(defn- live-ledger
+  "Lay D's rows out with LAY-OUT, (fn [entries ledger]), now and again on
+  each tick the transcript moved the changes ledger while D is open."
+  [model d lay-out]
+  (var seen nil)
+  (defn again [model]
+    (def state (model :state))
+    (def entries (lay/changes-ledger state))
+    (def ledger (state :changes-ledger))
+    (unless (and seen (= ledger (seen 0)) (= (ledger :stamp) (seen 1)))
+      (set seen [ledger (ledger :stamp)])
+      (lay-out entries ledger)
+      (dialog/forget-visible-memo d)
+      true))
+  (put d :on-tick (fn [model _] (when (model :transcript-dirty) (again model))))
+  (again model)
+  d)
+
 (defn open-file-changes-dialog
-  "The calls that changed ledger entry E's file, newest first: each one's
-  lines added and removed, its turn and its command; Esc goes BACK."
-  [model e back]
-  (dialog/open-picker-dialog
-    model (e :path)
-    (seq [c :in (e :calls) :let [r (c :row) command (lay/tool-command-string (r :tool-args))]]
-      (row :label (counts-text c)
-           :detail (string "turn " (c :turn) " · " (or (format/text? (r :tool-name)) "call")
-                           (if command (string " · " (format/one-line (first (string/split "\n" (string/trim command))))) ""))))
-    nil :empty-label "No call changed it." :subtitle (string (length (e :calls)) " call" (if (= 1 (length (e :calls))) "" "s") " · " (counts-text e))
-    :on-cancel back)
+  "The calls that changed the file at PATH, newest first: each one's lines
+  added and removed, its turn and its command, live while open; Enter
+  opens the file, Esc goes BACK."
+  [model path back]
+  (def d (dialog/open-picker-dialog
+           model path @[] (fn [model path] (open-changed-file model path))
+           :kind :file-changes :empty-label "No call changed it." :on-cancel back
+           :footer-hints [["enter" "open"] ["esc" "back"]]))
+  (live-ledger
+    model d
+    (fn [entries _]
+      (def e (or (find |(= path ($ :path)) entries) {:calls [] :added 0 :removed 0}))
+      (def keep (when-let [r (dialog/picker-highlighted-row d)] (r :call)))
+      (put d :rows (seq [c :in (e :calls) :let [r (c :row) command (lay/tool-command-string (r :tool-args))]]
+                     (row :label (counts-text c) :label-segs (counts-segs c) :value path :call r
+                          :detail (string/join [;(if (c :turn) [(string "turn " (c :turn))] [])
+                                                (or (format/text? (r :tool-name)) "call")
+                                                ;(if command [(format/one-line (first (string/split "\n" (string/trim command))))] [])]
+                                               " · "))))
+      (put d :subtitle (string (length (e :calls)) " call" (if (= 1 (length (e :calls))) "" "s") " · " (counts-text e)))
+      (put d :selection (or (find-index |(= keep ($ :call)) (d :rows))
+                            (max 0 (min (d :selection) (dec (length (d :rows)))))))))
   nil)
 
 (defn open-changes-dialog
   "/changes: every file the session's calls changed (the changes ledger),
   newest first, its lines added and removed summed and the turns that
-  touched it; Enter lists the calls that changed it."
-  [model]
-  (def entries (lay/changes-ledger (model :state)))
-  (dialog/open-picker-dialog
-    model (string "Changes (" (length entries) ")")
-    (seq [e :in entries]
-      (row :label (e :path) :value e
-           :detail (string (counts-text e) "  " (e :turns) " turn" (if (= 1 (e :turns)) "" "s"))))
-    (fn [model e] (open-file-changes-dialog model e open-changes-dialog) nil)
-    :searchable true :search-placeholder "Type to search files…" :empty-label "No call has changed a file yet.")
+  touched it, then how many files the bounded diffs did not list; live
+  while open.  Enter opens the file, Right lists the calls that changed it;
+  SEARCH and PATH, the highlighted file, are where it opens."
+  [model &named search path]
+  (var d nil)
+  (set d (dialog/open-picker-dialog
+           model "Changes" @[] (fn [model path] (when path (open-changed-file model path)))
+           :kind :changes :searchable true :search (or search "") :search-placeholder "Type to search files…"
+           :empty-label "No call has changed a file yet." :no-match-label "No changed file matches"
+           :footer-hints [["enter" "open"] ["→" "calls"] ["esc" "close"]]
+           :on-detail (fn [model path]
+                        (def search (d :search))
+                        (when path
+                          (open-file-changes-dialog model path |(open-changes-dialog $ :search search :path path)))
+                        nil)))
+  (live-ledger
+    model d
+    (fn [entries ledger]
+      (def keep (when-let [r (dialog/picker-highlighted-row d)] (r :value)))
+      (put d :title (string "Changes (" (length entries) ")"))
+      (put d :rows @[;(seq [e :in entries :let [turns (string "  " (e :turns) " turn" (if (= 1 (e :turns)) "" "s"))]]
+                        (row :label (e :path) :value (e :path)
+                             :detail (string (counts-text e) turns)
+                             :detail-segs @[;(counts-segs e) (seg :text turns :tone :muted)]))
+                     ;(if (pos? (ledger :unlisted)) [(row :label (lay/unlisted-files-text (ledger :unlisted)) :heading true)] [])])
+      (dialog/forget-visible-memo d)
+      (dialog/picker-reseat-selection d keep)))
+  (when path (dialog/picker-reseat-selection d path))
   nil)
 
 # --------------------------------------------------------------- /themes

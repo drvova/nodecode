@@ -296,7 +296,11 @@
   (check (deep= @[:diff-added :danger] (map |($ :tone) (line :spans))) "added green, removed in the danger tone")
   (check (= "+3" (string/slice (line :text) ((first (line :spans)) :start) ((first (line :spans)) :end))) "the span is the added count")
   (def none (ig/make-row {:kind :tool-call :tool-name "eval" :metadata {"workspace_diff" {"files" [] "truncated" 2}}}))
-  (check (deep= @["    +2 files"] (map |($ :text) (lay/diff-file-llines none))) "the diff's truncated files count"))
+  (check (deep= @["    +2 more files not listed"] (map |($ :text) (lay/diff-file-llines none))) "the diff's truncated files, a row of their own")
+  (def both (ig/make-row {:kind :tool-call :tool-name "eval"
+                          :metadata {"workspace_diff" {"files" (seq [i :range [0 5]] {"path" (string i) "added" 1 "removed" 0}) "truncated" 1}}}))
+  (check (deep= @["    +2 files" "    +1 more file not listed"] (map |($ :text) (array/slice (lay/diff-file-llines both) 3)))
+         "the listed ones past three, then the unlisted"))
 
 (deftest "layout: the changes ledger folds the session's calls, newest first, once each"
   (def st (ig/make-state))
@@ -317,7 +321,17 @@
   (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok" "metadata" (diff-meta ["c.txt" 5 0])} "t2"))
   (def again (lay/changes-ledger st))
   (check (deep= @["c.txt" "a.txt" "b.txt"] (map |($ :path) again)) (string/format "%j" (map |($ :path) again)))
-  (check (deep= [3 1 1] [((again 1) :added) ((again 1) :removed) ((again 1) :turns)]) "the call's old share came out"))
+  (check (deep= [3 1 1] [((again 1) :added) ((again 1) :removed) ((again 1) :turns)]) "the call's old share came out")
+  # A bounded diff's unlisted files are summed, a recount taking its share back.
+  (check (zero? (get-in st [:changes-ledger :unlisted])) "nothing unlisted yet")
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok"
+                                              "metadata" {"workspace_diff" {"files" [{"path" "c.txt" "added" 5 "removed" 0}] "truncated" 9}}} "t2"))
+  (lay/changes-ledger st)
+  (check (= 9 (get-in st [:changes-ledger :unlisted])) "the cut files counted")
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok"
+                                              "metadata" {"workspace_diff" {"files" [{"path" "c.txt" "added" 5 "removed" 0}] "truncated" 3}}} "t2"))
+  (lay/changes-ledger st)
+  (check (= 3 (get-in st [:changes-ledger :unlisted])) "a recount replaces the call's share"))
 
 (deftest "layout: a backgrounded call's changes outlive its exit fact"
   (def st (ig/make-state))
@@ -970,6 +984,39 @@
   (todos [(item 1 "done") (item 2 "done")])
   (check (empty? (tray)) "all done: the tray goes")
   (check (= band-alone (get-in model [:band :height])) "and the band takes its rows back"))
+
+(deftest "todo tray: a click on its heading folds it to that row and back"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn todos [items]
+    (frame/update model @{:type :gateway-frame
+                          :frame {"payload" {"type" "session_stream_event"
+                                             "frame" {"event" (ev "session.todos" {"items" items})}}}}))
+  (defn item [i status] {"text" (string "step " i) "status" status})
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn tray [] (filter |(string/find "step " $) (rows)))
+  (defn click-heading []
+    (def y (inc (find-index |(string/find "Todos " $) (rows))))
+    (frame/update model (msg/mouse :click 6 y :button :left)))
+  (def band-alone (do (frame/compose-frame model) (get-in model [:band :height])))
+  (def four [(item 1 "done") (item 2 "in_progress") (item 3 "pending") (item 4 "pending")])
+  (todos four)
+  (check (find |(string/find "Todos 1/4 ▾" $) (rows)) "unfolded, the heading says it folds")
+  (check (= 4 (length (tray))) "a row an item")
+  (click-heading)
+  (check (find |(string/find "Todos 1/4 ▸" $) (rows)) "a click folds it to the heading")
+  (check (empty? (tray)) "the items go")
+  (check (= (dec band-alone) (get-in model [:band :height])) (string "and the transcript takes their rows: " band-alone " " (get-in model [:band :height])))
+  (todos [(item 1 "done") (item 2 "done") (item 3 "in_progress") (item 4 "pending")])
+  (check (find |(string/find "Todos 2/4 ▸" $) (rows)) "the same items moving on stay folded")
+  (click-heading)
+  (check (= 4 (length (tray))) "a second click unfolds it")
+  (click-heading)
+  (check (empty? (tray)) "folded again")
+  (todos [(item 5 "pending") (item 6 "pending")])
+  (check (= 2 (length (tray))) "a list of other items comes unfolded")
+  (check (nil? (model :todos-folded)) "the fold let go"))
 
 (deftest "todo tray: a replay brings it back, a replay without it drops it, a short window keeps the band"
   (def model (m/make-model :session-id "s-1"))
