@@ -39,7 +39,7 @@
 (def row dialog/picker-row)
 (def- seg lay/seg)
 
-(var api-call "(fn [model method path body then]): the control surface, set by commands.janet." nil)
+(var api-call "(fn [model method path body then &named seconds detached]): the control surface, set by commands.janet." nil)
 (var admin-call "(fn [model op args then]): an admin op, set by commands.janet." nil)
 (var switch-to "(fn [model sid]): switch the shell to a session, set by commands.janet." nil)
 
@@ -248,9 +248,23 @@
           (each [s e] frags (push (lay/fragment-segs line s e)))))))
   out)
 
+(def btw-history-count "How many earlier exchanges a /btw follow-up sends back." 4)
+
+(defn- btw-show-newest
+  "D's rows drawn from THREAD again, its newest question selected and at
+  the window's top -- or the window at the end, when the rest is shorter."
+  [d thread width]
+  (put d :rows (btw-rows thread width))
+  (dialog/forget-visible-memo d)
+  (def at (if (one? (length thread)) 0 (inc (length (btw-rows (array/slice thread 0 -2) width)))))
+  (put d :selection at)
+  (put d :view-offset at))
+
 (defn open-btw
   "/btw QUESTION: the pane, its answer pending while the organism is asked,
-  THREAD (the earlier exchanges, answered) above it."
+  THREAD (the earlier exchanges, answered) above it.  The call runs on its
+  own fiber organism-side, so the lane's cancel and answers are not held
+  behind it, and waits as long as a slow model takes."
   [model question &opt thread]
   (def thread (array ;(or thread []) @{"question" question :pending true}))
   (def width (max 1 (dec (dialog/docked-panel-room (or (model :term-width) 80) true))))
@@ -266,16 +280,18 @@
            :kind :btw :searchable true :search-placeholder "Ask a follow-up…"
            :footer-hints [["enter" "follow up"] ["esc" "close"]]
            :on-search (fn [d text] (dialog/picker-rows-filtered-for d text))))
+  (btw-show-newest d thread width)
+  (def earlier (array/slice thread 0 -2))
   (api-call model "POST" "/api/gateway/btw"
             {"session_id" (session-id model) "question" question
-             "history" (seq [x :in (array/slice thread 0 -2)] {"question" (x "question") "answer" (x "answer")})}
+             "history" (seq [x :in (array/slice earlier (max 0 (- (length earlier) btw-history-count)))]
+                         {"question" (x "question") "answer" (x "answer")})}
             (fn [model v]
               (def x (last thread))
               (put x :pending nil)
               (if (v :error) (put x :error (v :error)) (put x "answer" (or (v "text") "")))
-              (put d :rows (btw-rows thread width))
-              (dialog/forget-visible-memo d)
-              (put d :selection 0) (put d :view-offset 0)))
+              (btw-show-newest d thread width))
+            :seconds 300 :detached true)
   d)
 
 # ---------------------------------------------------------------- /doctor

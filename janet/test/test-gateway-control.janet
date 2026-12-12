@@ -137,6 +137,63 @@
   (check (string/find "btw needs a session" (or (refused |(cells/api "POST" "/api/gateway/btw" {"question" "x"})) "")))
   (check (string/find "question must be" (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" sid})) ""))))
 
+(deftest "btw: only the turns the conversation still holds, a fork's inherited ones among them"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "SECRET first prompt")
+  (ask sid "second prompt")
+  (slash "/undo" sid)
+  (check (string/find "SECRET first" (api/btw-context sid)))
+  (check (not (string/find "second prompt" (api/btw-context sid))) "an undone turn is gone")
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (gateway/materialize-standby child)
+  (ask child "child prompt")
+  (check (string/find "Person: SECRET first prompt" (api/btw-context child)) "a fork sees its parent's turns")
+  (check (string/find "Person: child prompt" (api/btw-context child)) "then its own")
+  (slash "/clear" sid)
+  (check (not (string/find "SECRET" (api/btw-context sid))) "a cleared session shows nothing of before")
+  (array/push (m :script) {:text "Nothing yet."})
+  (cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "what did I ask?"})
+  (check (not (string/find "SECRET" (string/format "%j" ((last (m :requests)) :json)))) "nor does /btw's call"))
+
+(deftest "btw: bounded -- the context cut on a character, the question and the thread capped"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid (string/repeat "é" 7000))
+  (def c (api/btw-context sid))
+  (check (<= (length c) (+ 3 api/btw-context-cap)) "the context holds its cap")
+  (check (string/has-prefix? "…é" c) "cut on a character's start, no orphan byte")
+  (check (string/find "at most" (or (refused |(cells/api "POST" "/api/gateway/btw"
+                                                         {"session_id" sid "question" (string/repeat "x" (inc api/btw-question-cap))}))
+                                    ""))
+         "a question over its cap is refused")
+  (array/push (m :script) {:text "ok"})
+  (cells/api "POST" "/api/gateway/btw"
+             {"session_id" sid "question" "newest?"
+              "history" (seq [i :range [0 200]] {"question" (string "Q" i) "answer" (string/repeat "a" 100)})})
+  (def req (last (m :requests)))
+  (def user (get-in req [:json "messages" 0 "content" 0 "text"]))
+  (check (< (length user) (+ api/btw-context-cap api/btw-thread-cap 200)) "the thread is capped")
+  (check (string/find "Side question: Q199" user) "its newest exchanges kept")
+  (check (not (string/find "Side question: Q0\n" user)) "its oldest dropped")
+  (check (= api/btw-max-tokens (get-in req [:json "max_tokens"])) "a brief answer's ceiling"))
+
+(deftest "admin: a detached op runs on its own fiber, the client's later commands answered first"
+  (def conn (client/connect port))
+  (def admin (gateway/state :admin))
+  (def gate (ev/chan 1))
+  (put gateway/state :admin (fn [op args] (if (= op "slow") (do (ev/take gate) "slow done") (admin op args))))
+  (defer (put gateway/state :admin admin)
+    ((conn :send) {"type" "client_command" "command" {"type" "admin" "op" "slow" "detached" true
+                                                      "command_id" "c-slow" "correlation_id" "c-slow"}})
+    (def r (try (ev/with-deadline 5 (client/command conn {"type" "organism_report"})) ([_] nil)))
+    (ev/give gate true)
+    (check (= "accepted" (get r "status")) "answered while the detached op waits")
+    (def done (client/command conn {"type" "organism_report"}
+                              (fn [f] (put conn :slow (get-in f ["payload" "result" "message"])))))
+    (check (= "accepted" (done "status")))
+    (check (= "slow done" (or (conn :slow) (get-in ((conn :recv)) ["payload" "result" "message"]))) "the op's result follows")
+    ((conn :close))))
+
 (deftest "rename: the dialog typed alone, a name, the made name back"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "name me")

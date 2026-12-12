@@ -180,10 +180,14 @@
 (deftest "/btw: the pane asks off the loop, shows the answer, follows up with the thread, Esc closes"
   (stub)
   (def held @[])
-  (set home/api-call (fn [model method path body then] (array/push calls [method path body]) (array/push held then)))
+  (def opts @[])
+  (set home/api-call (fn [model method path body then & o]
+                       (array/push calls [method path body]) (array/push held then) (array/push opts (struct ;o))))
   (def model (frame-model 100 30))
   (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (run-line model "/btw what did we change?")
+  (check (and ((last opts) :detached) (> ((last opts) :seconds) 30))
+         "the call runs on its own fiber organism-side and waits past the lane's 30 seconds")
   (def d (dialog/current model))
   (check (= "/btw" (d :title)) "a docked pane titled /btw")
   (check (not (dialog/sheet? d)))
@@ -218,6 +222,28 @@
   (run-line model "/btw")
   (check (string/find "Usage: /btw" (status-said model)) "a question is needed")
   (check (nil? (dialog/current model))))
+
+(deftest "/btw: a follow-up after an answer taller than the pane shows its own answer"
+  (stub)
+  (def held @[])
+  (set home/api-call (fn [model method path body then & _] (array/push calls [method path body]) (array/push held then)))
+  (def model (frame-model 100 30))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (run-line model "/btw first?")
+  ((last held) model @{"text" (string/join (seq [i :range [0 30]] (string "Paragraph " i " of the first answer.")) "\n\n")})
+  (check (string/find "› first?" (screen)) "a first answer shows from its question")
+  (type-string model "second?")
+  (press model :enter)
+  (check (string/find "› second?" (screen)) "the follow-up's question shows while it is pending")
+  (check (string/find "thinking…" (screen)))
+  ((last held) model @{"text" "THE SECOND ANSWER"})
+  (check (string/find "› second?" (screen)) "the newest question stays in view")
+  (check (string/find "THE SECOND ANSWER" (screen)) "and its answer with it")
+  (for i 0 6 (type-string model (string "q" i)) (press model :enter) ((last held) model @{"text" (string "a" i)}))
+  (check (deep= @[{"question" "q1" "answer" "a1"} {"question" "q2" "answer" "a2"}
+                  {"question" "q3" "answer" "a3"} {"question" "q4" "answer" "a4"}]
+                (get-in (last calls) [2 "history"]))
+         "a follow-up sends only the newest exchanges back"))
 
 # ------------------------------------------------------------ /doctor, /backup
 
