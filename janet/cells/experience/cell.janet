@@ -95,7 +95,7 @@
   [name kind session extra]
   (def line @{"at" (iso-now) "name" (string/ascii-lower (string name)) "kind" kind "session" session})
   (eachp [k v] extra (unless (nil? v) (put line k v)))
-  (def f (file/open (ledger-path) :a))
+  (def f (file/open (ledger-path) :ab))
   (file/write f (string (json-encode line) "\n"))
   (file/close f)
   line)

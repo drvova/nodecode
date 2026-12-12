@@ -460,7 +460,7 @@
   (registry/engage-floor!))
 
 (defn- child-dir []
-  (util/path-join (or (os/getenv "TMPDIR") "/tmp") (string "nodecode-child-" (os/getpid) "-" (util/token 4))))
+  (util/path-join (util/temp-dir) (string "nodecode-child-" (os/getpid) "-" (util/token 4))))
 
 (defn warm-dump-main
   "The `warm-dump' verb: load the folder directly -- never through the cache

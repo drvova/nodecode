@@ -443,7 +443,7 @@
 (defn- store-of [o]
   (cond
     (and (o :ephemeral) (o :store)) (refuse 2 "--ephemeral chooses the store; --store PATH names one yourself")
-    (o :ephemeral) (util/path-join (or (os/getenv "TMPDIR") "/tmp") (string "nodecode-ephemeral-" (os/getpid) ".jsonl"))
+    (o :ephemeral) (util/path-join (util/temp-dir) (string "nodecode-ephemeral-" (os/getpid) ".jsonl"))
     (o :store) (util/resolve-path (o :store))
     (paths/store-path)))
 
@@ -549,8 +549,11 @@
   # have allocated enough to start one.
   (gccollect)
   (launch/start-launch-image-keeper)
-  (os/sigaction :term stop true)
-  (os/sigaction :int stop true)
+  # Windows has no signals to catch (Janet's os/sigaction refuses there):
+  # a stop comes as the shutdown command, or the process is ended whole.
+  (unless util/windows?
+    (os/sigaction :term stop true)
+    (os/sigaction :int stop true))
   (when auto-exit
     # Started by a client: live while one is attached or a turn runs.
     (tasks/spawn "auto-exit"

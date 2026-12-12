@@ -29,6 +29,7 @@
 (import ./config)
 (import ./store)
 (import ./verbs)
+(import ./image/zlib)
 
 (def home-entries
   "Every entry a home holds: [ENTRY CARRIED SHARED SHIPPED WHOSE WHAT]. A
@@ -154,17 +155,30 @@
 
 # ------------------------------------------------------------------- create
 
+(defn robocopy-argv
+  "The robocopy argv that copies the folder FROM under TO (upstream's
+  copy-tree-preserving on Windows), in native separators: robocopy reads an
+  argument that starts with / as one of its options."
+  [from to]
+  (def native |(string/replace-all "/" "\\" (string/trimr $ "/\\")))
+  ["robocopy" (native from) (native to) "/E" "/NFL" "/NDL" "/NJH" "/NJS" "/NP"])
+
+(defn robocopy-copied?
+  "Whether robocopy's exit CODE is a success: 0-7 are, 8 and above failures."
+  [code]
+  (and (int? code) (<= 0 code 7)))
+
 (defn- copy-tree
   "Copy the file or folder FROM to TO, modes, links and all: `cp -a', on
-  Windows robocopy for a folder (upstream's copy-tree-preserving; its codes
-  0-7 are success) and a plain copy for a file."
+  Windows robocopy for a folder (upstream's copy-tree-preserving) and a
+  plain copy for a file."
   [from to]
   (util/mkdirp (util/dirname to))
   (if util/windows?
     (if (util/dir? from)
-      (let [r (util/run ["robocopy" (string/trimr from "/\\") (string/trimr to "/\\")
-                         "/E" "/NFL" "/NDL" "/NJH" "/NJS" "/NP"])]
-        (unless (< (r :code) 8) (fail "copying " from " failed: " (util/trim (string (r :out) (r :err))))))
+      (let [r (util/run (robocopy-argv from to))]
+        (unless (robocopy-copied? (r :code))
+          (fail "copying " from " failed: " (util/trim (string (r :out) (r :err))))))
       (spit to (slurp from)))
     (let [r (util/run ["cp" "-a" from to])]
       (unless (zero? (r :code)) (fail "copying " from " failed: " (util/trim (r :err)))))))
@@ -317,6 +331,20 @@
 
 # --------------------------------------------------------- export, import
 
+(defn- gzip-file
+  "Compress the file FROM to TO as gzip, in this process: upstream's
+  gzip-file, for Windows, which has tar but no gzip.  No name and no time
+  in the header, as `gzip -n' writes it."
+  [from to]
+  (def raw (slurp from))
+  (def n (length raw))
+  (def crc (zlib/crc32 raw))
+  (def out @"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff")
+  (buffer/push out (zlib/deflate-raw raw))
+  (each v [crc n]
+    (buffer/push-byte out (% v 256) (% (div v 256) 256) (% (div v 65536) 256) (% (div v 16777216) 256)))
+  (spit to out))
+
 (defn- run-checked [argv what]
   (def r (util/run argv))
   (unless (zero? (r :code)) (fail what " failed: " (util/trim (r :err))))
@@ -386,7 +414,10 @@
       (run-checked ["tar" verb tar ;pass] "tar")
       (set verb "-rf"))
     (step "compressing")
-    (run-checked ["gzip" "-n" tar] "compressing")
+    (if util/windows?
+      (do (try (gzip-file tar (string tar ".gz")) ([e] (fail "compressing failed: " e)))
+        (os/rm tar))
+      (run-checked ["gzip" "-n" tar] "compressing"))
     (when whole (os/chmod (string tar ".gz") 8r600))
     (util/mkdirp (util/dirname path))
     (util/rename-over (string tar ".gz") path))

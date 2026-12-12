@@ -460,9 +460,12 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                                       (when (os/isatty stdin) channel-setup/tty-echo)))
     (when last-line (out (if (last-line 1) (dim (last-line 0)) (red (last-line 0))) "\n")))
   (set gateway-setup-fn gateway-setup)
-  (os/sigaction :int (fn [] (if running (send {"type" "cancel_turn" "turn_id" running})
-                              (do (out "\n") (os/exit 130))))
-                true)
+  # Ctrl-C cancels the running turn; Windows has no SIGINT to catch (Janet's
+  # os/sigaction refuses there), so Ctrl-C ends the shell as it would.
+  (unless util/windows?
+    (os/sigaction :int (fn [] (if running (send {"type" "cancel_turn" "turn_id" running})
+                                (do (out "\n") (os/exit 130))))
+                  true))
   (when setup (gateway-setup (if (string? setup) setup nil)))
   (cond
     # A target the organism refused: nothing runs on the default instead.

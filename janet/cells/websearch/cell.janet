@@ -1014,7 +1014,7 @@
 (defn- convert-pdf
   "OCTETS, a PDF, as [text nil] through the converter this box has, or [nil why]."
   [octets]
-  (def path (util/path-join (or (os/getenv "TMPDIR") "/tmp") (string "websearch-" (util/token 6) ".pdf")))
+  (def path (util/path-join (util/temp-dir) (string "websearch-" (util/token 6) ".pdf")))
   (spit path octets)
   (defer (try (os/rm path) ([_] nil))
     (def argv (pdf-converter path))

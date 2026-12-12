@@ -711,7 +711,7 @@
   (def env (merge (os/environ) {"NODECODE_SESSION_ID" (or session "")}))
   (def opts (merge env {:in :pipe :out w :err w}))
   (when (and directory (util/dir? directory)) (put opts :cd directory))
-  (def proc (os/spawn ["/bin/sh" "-c" command] :pe opts))
+  (def proc (os/spawn (util/shell-argv command) :pe opts))
   (ev/close w)
   (ev/close (proc :in))
   (def out @"")

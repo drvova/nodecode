@@ -1372,7 +1372,7 @@ Rules:
       (:write f (string secret "\n"))
       (:close f)
       (os/chmod tmp 8r600)
-      (os/rename tmp file)
+      (util/rename-over tmp file)
       secret)))
 
 (defn- spawn-quiet [argv]

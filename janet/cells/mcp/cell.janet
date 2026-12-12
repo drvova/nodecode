@@ -201,7 +201,7 @@
     (if (variable-name? (string/slice inner 4)) [:env (string/slice inner 4) inner] (refuse-it))
     (string/has-prefix? "file:" inner)
     (let [path (string/slice inner 5)]
-      (unless (or (string/has-prefix? "~/" path) (string/has-prefix? "/" path))
+      (unless (or (string/has-prefix? "~/" path) (util/absolute? path))
         (refuse where ": ${" inner "} needs an absolute path or one under ~/"))
       [:file path inner])
     (refuse-it)))
@@ -645,11 +645,14 @@
     (try
       (do
         (util/mkdirp (util/dirname log-path))
-        (with [f (file/open log-path :a)]
+        (with [f (file/open log-path :ab)]
           (file/write f (string ";; mcp " (spec :name) ": launched " (util/iso-time) " "
                                 (string/join argv " ") "\n")))
         (def mark (file-size log-path))
-        (def err (file/open log-path :a))
+        (def err (file/open log-path :ab))
+        # The child writes through the handle itself, which Windows does not
+        # open for appending (the C runtime emulates it): it starts at the end.
+        (file/seek err :end 0)
         (def proc (defer (file/close err) (launch argv env err)))
         [true @{:proc proc :log-path log-path :log-mark mark :label (string "stdio " (spec :command))
                 :buf @"" :exit nil :asked nil :closed false}])

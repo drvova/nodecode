@@ -191,9 +191,27 @@
     (try (sys/final-path p) ([_] nil))
     (try (os/realpath p) ([_] nil))))
 
-(defn exists? [p] (not (nil? (os/stat p :mode))))
-(defn file? [p] (= :file (os/stat p :mode)))
-(defn dir? [p] (= :directory (os/stat p :mode)))
+(defn temp-dir
+  "The folder temporary files go in: TMPDIR, on Windows TEMP or TMP (the
+  user's AppData\\Local\\Temp), else /tmp."
+  []
+  (def v (some |(let [v (os/getenv $)] (when (not (blank? v)) v))
+               (if windows? ["TMPDIR" "TEMP" "TMP"] ["TMPDIR"])))
+  (or v "/tmp"))
+
+(defn- mode-of
+  "P's kind, as os/stat says.  Windows' stat finds no directory named with
+  a separator after it (`dir/'), which POSIX's does: there the separators
+  are trimmed first, but a drive's root's (`C:/')."
+  [p]
+  (os/stat (if (and windows? (bytes? p) (> (length p) 1) (index-of (last p) [47 92]))
+             (let [t (string/trimr p "/\\")] (if (or (empty? t) (string/has-suffix? ":" t)) p t))
+             p)
+           :mode))
+
+(defn exists? [p] (not (nil? (mode-of p))))
+(defn file? [p] (= :file (mode-of p)))
+(defn dir? [p] (= :directory (mode-of p)))
 
 (defn folder-refusal
   "Why no session can work in PATH (resolved), or nil (upstream's
@@ -402,6 +420,32 @@
         (def p (path-join d (string prog e)))
         (when (and (not found) (file? p)) (set found p)))))
   found)
+
+(defn windows-shell
+  "The sh.exe a Windows organism runs command strings through (upstream's
+  windows-shell-candidate): on PATH, beside the git on PATH (cmd\\git.exe by
+  bin\\sh.exe), or in Git for Windows' two homes; nil when none."
+  []
+  (defn under [root & relative]
+    (when root (some |(let [p (path-join root $)] (when (file? p) p)) relative)))
+  (or (which "sh.exe")
+      (when-let [git (which "git.exe")]
+        (under (dirname (dirname git)) "bin/sh.exe" "usr/bin/sh.exe"))
+      (some |(let [root (os/getenv $)]
+               (when (not (blank? root)) (under root "Git/bin/sh.exe" "Programs/Git/bin/sh.exe")))
+            ["ProgramFiles" "LOCALAPPDATA"])))
+
+(defn shell-argv
+  "The argv running command string CMD through the shell: sh -c CMD, on
+  Windows through Git for Windows' sh.exe (windows-shell).  An argv (an
+  indexed CMD) is itself, every element a string."
+  [cmd]
+  (if (indexed? cmd) (map string cmd)
+    (let [sh (if windows?
+               (or (windows-shell)
+                   (error "no shell to run a command through: install Git for Windows (winget install Git.Git); its sh.exe is the shell"))
+               "sh")]
+      [sh "-c" (string cmd)])))
 
 # ------------------------------------------------------------------- tables
 

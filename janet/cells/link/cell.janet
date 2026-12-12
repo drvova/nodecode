@@ -75,7 +75,7 @@
   (def tmp (string state-file ".tmp-" (util/token 4)))
   (spit tmp (json/encode link-state))
   (os/chmod tmp 8r600)
-  (os/rename tmp state-file))
+  (util/rename-over tmp state-file))
 
 (defn kept [key] (and link-state (link-state key)))
 

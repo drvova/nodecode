@@ -149,7 +149,7 @@
 (defn- system-directory? [root]
   (defn same [p] (and p (= root (canonical-dir p))))
   (or (index-of root system-directories)
-      (same (or (os/getenv "TMPDIR") "/tmp"))
+      (same (util/temp-dir))
       (same (util/dirname (paths/account-home)))
       (some same (map os/getenv ["SystemRoot" "ProgramFiles" "ProgramFiles(x86)" "ProgramData"]))))
 

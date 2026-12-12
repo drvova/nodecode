@@ -228,7 +228,7 @@ printf '%s\n' "$line"
   (def tmp (string path ".tmp-" (os/getpid)))
   (spit tmp text)
   (when mode (os/chmod tmp mode))
-  (os/rename tmp path))
+  (util/rename-over tmp path))
 
 (defn node-id
   "A node's session id: TEAM the id of the session the node hangs under, K
