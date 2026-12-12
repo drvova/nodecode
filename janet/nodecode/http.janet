@@ -134,6 +134,23 @@
     (when (> (length buf) 1048576) (error "response head too large")))
   [(string/slice buf 0 idx) (buffer/slice buf (+ idx 4))])
 
+(defn percent-decoded
+  "TEXT with each %XX escape read back as its byte: a proxy URL's userinfo
+  as its credentials (srt's sandbox proxy names its user in base64, its =
+  escaped)."
+  [text]
+  (def out @"")
+  (var i 0)
+  (def n (length text))
+  (while (< i n)
+    (def c (text i))
+    (def v (when (and (= c (chr "%")) (< (+ i 2) n))
+             (scan-number (string/slice text (inc i) (+ i 3)) 16)))
+    (if v
+      (do (buffer/push-byte out v) (+= i 3))
+      (do (buffer/push-byte out c) (++ i))))
+  (string out))
+
 (defn- socks5-tunnel
   "Open SOCK, a connection to a SOCKS5 proxy P, as a tunnel to HOST:PORT
   (RFC 1928; RFC 1929 username and password when P carries userinfo)."
@@ -144,7 +161,7 @@
     (while (< (length buf) n)
       (unless (net/read sock (- n (length buf)) buf) (error "socks5: the proxy closed the connection")))
     buf)
-  (def auth (p :userinfo))
+  (def auth (when (p :userinfo) (percent-decoded (p :userinfo))))
   ((raw :write) (if auth (string "\x05\x02\x00\x02") (string "\x05\x01\x00")))
   (def method ((read-n 2) 1))
   (case method
@@ -170,7 +187,7 @@
   [sock p u]
   (def raw (plain-transport sock))
   (def auth (when (p :userinfo)
-              (string "Proxy-Authorization: Basic " (util/base64-encode (p :userinfo)) "\r\n")))
+              (string "Proxy-Authorization: Basic " (util/base64-encode (percent-decoded (p :userinfo))) "\r\n")))
   ((raw :write) (string "CONNECT " (u :host) ":" (u :port) " HTTP/1.1\r\nHost: "
                         (u :host) ":" (u :port) "\r\n" (or auth "") "\r\n"))
   (def [head _] (read-head raw))
@@ -205,7 +222,7 @@
     p (let [sock (util/connect (p :host) (p :port) :stream)]
         (merge (plain-transport sock)
                {:absolute true
-                :proxy-auth (when (p :userinfo) (string "Basic " (util/base64-encode (p :userinfo))))}))
+                :proxy-auth (when (p :userinfo) (string "Basic " (util/base64-encode (percent-decoded (p :userinfo)))))}))
     (let [sock (util/connect (u :host) (u :port) :stream)]
       (if (u :tls) (tls-transport sock (u :host)) (plain-transport sock)))))
 
