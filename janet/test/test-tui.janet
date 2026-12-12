@@ -811,4 +811,34 @@ print(json.dumps({"seen": seen}))
       (try (os/execute [;(bin) "gateway" "stop"] :pe env) ([_] nil))
       ((mk :close)))))
 
+(deftest "side tables keyed by a row survive a collection while an equal row is shown"
+  # upstream hangs them on the row object (eq, weak); a Janet table compares
+  # strings by value and keeps the first key object it was given, so an
+  # equal row laid out again later lost its entry once that first one was
+  # collected.  Rows are interned: equal rows are one string.
+  (def call @{:tool-call-id "c-side" :tool-name "sh"})
+  (defn laid [] (lay/lline-rows (lay/lline :text "running the long build" :role :prose :ember call
+                                           :aside (lay/seg :text "9:41 AM" :tone :muted)) 60))
+  (var first-rows (laid))
+  (def [painted plains] (laid))
+  (set first-rows nil)
+  (repeat 4 (gccollect))
+  (check (= call (lay/ember-line (first painted))) "the ember still finds the shown row")
+  (check (lay/plain-row-asides (first plains)) "so does the aside a copy leaves behind")
+  (def before (length (pairs lay/plain-row-asides)))
+  (each i (range 50) (lay/lline-rows (lay/lline :text (string "gone " i) :role :prose
+                                                :aside (lay/seg :text "9:41 AM" :tone :muted)) 60))
+  (repeat 4 (gccollect))
+  (check (<= (length (pairs lay/plain-row-asides)) (+ before 2)) "rows no line shows any more let their entries go")
+  # a block's composed rows key fade-line (note-row-fades): the same holds
+  (defn block-row [] (((lay/row-display-block @{:kind :text :role "assistant" :text "a fading answer"
+                                                :retention :live-only} :width 60) :lines) 0))
+  (def fade @{:fade "sentinel"})
+  (var old-row (block-row))
+  (put lay/fade-line old-row [fade :item])
+  (def shown (block-row))
+  (set old-row nil)
+  (repeat 4 (gccollect))
+  (check (= fade (get-in lay/fade-line [shown 0])) "a fade marked on an equal block row is found on the shown one"))
+
 (finish)

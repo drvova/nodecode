@@ -196,21 +196,36 @@
       (for i (span :start) (min (span :end) (length text)) (put hidden i true))))
   (theme/break-fragments text fw cw :soft true :hidden hidden))
 
+# The side tables below hang facts on a laid-out row, as upstream's do on
+# the row object (eq, weak keys).  A Janet table compares strings by value
+# and keeps the first key object it was given, so each row is interned
+# (`shared-row`): equal rows are one string, the one the line caches hold,
+# and an entry lives exactly as long as some cached line still lays out
+# that row.
+
+(def- interned-rows (table/weak 256))
+
+(defn- shared-row
+  "ROW, or the equal row string already laid out and still held: one object
+  for equal rows, so a side table's key is the row every cache shows."
+  [row]
+  (or (interned-rows row) (do (put interned-rows row row) row)))
+
 (def plain-row-links
   "Plain transcript row -> [[start end target] ...] byte ranges of its links:
   how a click finds the link under it whatever the profile paints."
-  @{})
+  (table/weak-keys 256))
 
 (def plain-row-continues
   "Plain transcript row -> the blanks its wrap took out between it and the
   row above, for a row that goes on the wrapped line of the row before:
   how a copy puts a wrapped line back together."
-  @{})
+  (table/weak-keys 256))
 
 (def plain-row-asides
   "Plain transcript row -> the aside (a message's clock) at its right end,
   which a copy leaves behind."
-  @{})
+  (table/weak-keys 256))
 
 (def ember-line
   "Painted transcript row -> the running call its words list: how the
@@ -374,7 +389,7 @@
       (let [plain (= pen layout/plain-pen)
             bars (or (hit :bars) (put hit :bars (line-bars line width)) (hit :bars))
             rows (seq [[b pb [ember glints links continues aside]] :in bars]
-                   (def r (bar/render (if plain pb b) width pen))
+                   (def r (shared-row (bar/render (if plain pb b) width pen)))
                    (if plain
                      (do (unless (empty? links) (put plain-row-links r links))
                        (when continues (put plain-row-continues r continues))
@@ -404,10 +419,12 @@
 
 (defn element-rows
   "[painted plains]: EL, a column of line elements, laid WIDTH wide as row
-  strings through the transcript's pen and through layout/plain-pen."
+  strings through the transcript's pen and through layout/plain-pen, each
+  row interned (`shared-row`) for the side tables keyed by it."
   [el width]
   (def h ((layout/measure el) 1))
-  [(layout/strings el width h :pen (pen nil :lines true)) (layout/strings el width h :pen layout/plain-pen)])
+  [(map shared-row (layout/strings el width h :pen (pen nil :lines true)))
+   (map shared-row (layout/strings el width h :pen layout/plain-pen))])
 
 (defn llines-rows "[painted plain] for a list of llines at WIDTH." [llines width]
   (element-rows (layout/column {} ;(map |(line-node $ width) llines)) width))
