@@ -17,12 +17,12 @@ behaves differently or is not ported.
 | `gateway/gateway.lisp`, `protocol.lisp`, `control.lisp`, `observe.lisp` | `gateway.janet` | One local server: JSON-lines TCP, WebSocket, HTTP routes (see "Web and link"). Token auth, read-only and guest scopes |
 | `engine/turn.lisp`, `session/` | `turn.janet` | Sessions, the agent loop, steer, queue, withdraw, cancel |
 | `engine/context.lisp`, `working-context.lisp`, `session/recall.lisp` | `context.janet` | System prompt, AGENTS.md, budget eviction, recall; the working-context edit named by seq (`(context :drop :keep :note)`, the `[seq N]` line, `context.edited`) |
-| `engine/provider.lisp`, `engine/providers/*` | `provider.janet` | The four dialects: anthropic, openai-completions, openai-responses, google |
+| `engine/provider.lisp`, `engine/providers/*` | `provider.janet`, `catalog.janet`, `http.janet` | The four dialects: anthropic, openai-completions, openai-responses, google; the output cap, request controls, per-model capability (window, output limit, effort ladder), provider listings, local runtimes, catalog providers, per-provider proxies. See "Provider wire" under Differences |
 | `engine/loop-guard.lisp` | `loop-guard.janet` | Same three loop shapes and thresholds, `providers.<id>.loop_guard` |
 | `engine/cache-warming.lisp` | `cache-warming.janet` | Same policy and `cache_warming.mode`; prices from the models.dev disk cache (`catalog.janet`) |
 | `engine/exec.lisp`, `engine/shell.lisp` | `exec.janet` | The `eval` tool, `sh`, `edit`, `write-file`, `look`, background evals |
 | `gateway/gateway.lisp` (the background-exec seam), `session/lifecycle.lisp` `record-background-shell-exit` | `execs.janet` | An eval's live `session_background_process_updated` frames, the subscribe snapshot, the backgrounding handoff and the durable exit fact |
-| `engine/provider.lisp` (the auxiliary target, the deciders, effort routing) | `side.janet` | The auxiliary model (`general.auxiliary_model`), side calls (`side_call.usage`), the decider seat (`general.decider_model`), its `/v1/systemone` ask, and effort auto (the decider picks each turn's rung over the one ladder this port has; a failure falls back to the default and stands as the `effort-auto` notice) |
+| `engine/provider.lisp` (the auxiliary target, the deciders, effort routing) | `side.janet` | The auxiliary model (`general.auxiliary_model`), side calls (`side_call.usage`), the decider seat (`general.decider_model`), its `/v1/systemone` ask, and effort auto (the decider picks each turn's rung over the one ladder this port has, while effort picks are checked against the target's own ladder; a failure falls back to the default and stands as the `effort-auto` notice) |
 | `engine/image/` (`image-fit.lisp`, `gif.lisp`, `webp.lisp`), the PNG and JPEG codecs upstream takes from chipz, salza2 and cl-jpeg | `image/fit.janet`, `image/zlib.janet`, `image/jpeg.janet`, `image/gif.janet`, `image/webp.janet`, `image/media.janet` | `look` fits an image to provider limits as upstream does. Inflate and deflate are Janet (deflate writes fixed Huffman, as salza2 does; the build deflates its packs with dynamic Huffman codes, `zlib/deflate-packed`). JPEG is also decoded in Janet (baseline and progressive, libjpeg-exact), where upstream sends JPEGs it must shrink through a transcoder |
 | `term/image.lisp`, `term/raster.lisp`, the probe and choice in `tui/view.lisp`, `tui/frame.lisp` | `image/term.janet` | Kitty graphics, sixel, half blocks, sextants and octants; the line-mode shell draws a `look`'s image at the cursor |
 | `organism/evolve.lisp`, `organism/hook.lisp` | `evolve.janet`, `registry.janet` | See "Self-modification" |
@@ -157,6 +157,70 @@ redefinition by the agent reaches shipped callers at once.
 - The failover chain is climbed only on a failure whose trigger is on
   (`failover.on`: rate_limit, outage, slow_start, broken_answer, refusal;
   all by default); `POST /api/gateway/failover/test` asks each backup once.
+  With a backup behind it an attempt is watched until its first token:
+  past `failover.first_token_seconds` (60, 0 never) it is a slow start and
+  leaves for the backup at once.
+- Provider wire (`provider.janet`), as upstream's lanes:
+  - Chat completions carry `reasoning_content` back on every assistant
+    message (`""` where none streamed) for a thinking-mode model (DeepSeek,
+    a Kimi thinking model) or a history that carries some; an
+    `api.mistral.ai` endpoint gets none (its schema refuses the field), and
+    Mistral's typed thinking/text content chunks are read. The trace is
+    read under `reasoning_content`, `reasoning` or `reasoning_text`, and
+    the key's presence is kept even when empty. An empty user message is
+    left out.
+  - The output cap: `NODECODE_MAX_TOKENS` (a side call's own ceiling first:
+    the note's is 1024), else the model's output limit shrunk to its window
+    less the estimated prompt (a token per four characters of JSON, an
+    image 1600) and 4096; Anthropic falls back to 32000; a shrunk cap
+    under 512 refuses the round before it is sent. The window is
+    `NODECODE_CONTEXT_TOKENS`, `providers.<id>.models[].context_window`,
+    the provider's own listing, then models.dev; the output limit and the
+    ladder come from models.dev and `models[].reasoning_options`.
+  - `NODECODE_TEMPERATURE`, `NODECODE_TOP_P` and `NODECODE_TOOL_CHOICE` are
+    sent where each lane takes them (Anthropic drops sampling when it
+    thinks, Responses drops temperature when it reasons, Google never sends
+    topP).
+  - Thinking per model: an Anthropic model whose ladder reaches above
+    `high` thinks adaptively (`thinking.type adaptive`, `output_config.effort`),
+    its off spelled `disabled` until the endpoint's 400 names what it takes
+    (the round is then sent again at once, scope `provider_relearn`); other
+    models spend upstream's budgets (1024/4000/8000/16000, an extended rung
+    clamped to high) under `max_tokens` less 1024. Responses spells off
+    `none` and asks `reasoning.summary` (`providers.<id>.reasoning_summary`,
+    default auto); Google sends a `thinkingLevel`.
+  - `anthropic_cache.static_ttl`, `conversation_ttl` (1h only with a 1h
+    static) and `room_ttl` (a channel session's) place up to four
+    breakpoints in upstream's order -- the tail, the end of the turn ahead,
+    the system prompt, the previous round, the tools -- with the
+    `extended-cache-ttl-2025-04-11` beta for an hour.
+  - Past `providers.<id>.stream_rerun_ceiling_seconds` (120, 0 never) of
+    streaming, a cut attempt is continued, not re-run: what streamed goes
+    back as the assistant's cut-off reply with upstream's nudge, and the
+    round's message is the seal merged with the continuation
+    (`continued_from` on the message).
+  - A failed request carrying images is re-sent at once without them, the
+    upstream note where they stood; the second such failure in a session
+    withholds those images from every later request of the process.
+  - `providers.<id>.proxy` (http:// or socks5://) carries that provider's
+    requests and listing; the environment's HTTPS proxy and TLS
+    verification are unchanged for the rest. Requests to openrouter.ai
+    carry `HTTP-Referer`, `X-OpenRouter-Title` and
+    `X-OpenRouter-Categories` unless the provider's headers set them.
+  - A `!command` key runs under a 10-second bound.
+  - Provider listings: each provider's own `GET <base>/models` (and
+    `<base>/v1/models` for an unversioned base) is cached in
+    `provider-models.json` beside the models.dev cache
+    (`NODECODE_PROVIDER_MODELS_CACHE`, empty for none) for 10 minutes (a
+    failure 1, a local machine's 10 seconds), a failure kept beside the
+    rows the last answer carried. `POST /api/gateway/provider-models/refresh
+    {ids}` fetches them and `/api/gateway/models` lists them with each
+    failure under `unlisted`. Ollama needs no config entry: it is dialled
+    at `OLLAMA_HOST` (else 127.0.0.1:11434). A models.dev provider with no
+    config entry resolves its wire from its npm package and its base from
+    its `api` (`${NAME}` blanks from the key's saved vars or the
+    environment). `/api/gateway/target` lists the target's own efforts,
+    off included, and its full endpoint.
 - Cache warming (`cache-warming.janet`) arms one warmer per session after
   each round that placed cache breakpoints; a timer fiber repeats the
   request with `max_tokens` 1 at nine tenths of the entry's lifetime when
@@ -215,6 +279,25 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   turn, rather than placed in a frame that redraws them; images an answer
   names (`![alt](path)`) are written under it, and a line that is only an
   image's path stages it for the next prompt (`[Image #N] `).
+- **Provider wire.** What differs from upstream's lanes (see "Provider
+  wire" above for what matches):
+  - The prompt estimate behind the shrink-to-fit cap is the raw chars/4:
+    upstream's learned per-model ratio (calibration from the server's own
+    counts) lives with the learned window, which this port does not keep.
+  - An adaptive Anthropic model's off spelling is learned only from the
+    endpoint's 400, not asked of its Models API first; replayed thinking is
+    not bound to the prefix its round was sent with (`reasoning_prefix`).
+  - The turns a cache breakpoint marks are read off the messages: a turn
+    opens at a user message.
+  - Image withholding lives in the provider call, not the turn: the second
+    failure in a session latches those images for the process, since this
+    port keeps images in the log rather than on the live turn; `look`'s
+    refusal of a text-only model (`provider/model-reads-images`) is the
+    eval verb's to call. A skip of a waiting attempt (a room's press) is not
+    ported; the slow start's deadline is.
+  - `/api/gateway/models` lists the config's `models[]` and the cached
+    listings, not every models.dev row of a connected provider, and does
+    not sort newest first.
 - **Store.** An append-only JSONL event log (`history.jsonl`) with a
   crash-safe tail repair and an OS file lock. Upstream keeps events in SQLite
   (`history.db`) alongside request timings, usage rollups and spans. Janet
@@ -1006,9 +1089,9 @@ same dictionary lets the image carry the full-screen TUI packed (see
     config.jsonc says nothing and asks no model. The line shell prints it
     once per text; the full-screen TUI draws it once per text as a bare
     row in a chat that has begun, none on the landing screen (a note that
-    came there is spent), as upstream. Differences: the side call has no
-    1024-token cap (this port's side call takes the turn's output cap);
-    upstream's restored generation line has no counterpart here.
+    came there is spent), as upstream. The side call is capped at
+    1024 tokens, as upstream's. Difference: upstream's restored generation
+    line has no counterpart here.
   - The gateway binds the port the store's gateway had last when it is
     free (upstream's remembered port, kept in the store's `gateway` state),
     so a client finds the successor -- or any organism started again --
@@ -1124,8 +1207,11 @@ How it differs:
     `/api/gateway/auxiliary-model`, Same as main giving it back), Decider
     (`/api/gateway/decider-model`, None) and Backup (the chain, Add, Test
     backups, and the triggers Enter switches, over
-    `/api/gateway/failover` and `/failover/test`); no models.dev fetch: the
-    Janet organism reads the config's model lists.
+    `/api/gateway/failover` and `/failover/test`). The organism keeps the
+    models.dev cache and the providers' own listings
+    (`/api/gateway/provider-models/refresh`); this shell's picker reads the
+    config's model lists and its own key-check listing, and does not yet
+    ask the organism to refresh listings on open.
   - `/context` lists the window's parts as rows marked in their tones, with
     no grid picture, and has no skills-and-memories index or notes part
     (this organism's prompt carries neither apart); the window is the

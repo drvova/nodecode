@@ -247,7 +247,7 @@
     (unless (and (string? v) (not (empty? v)))
       (refuse 400 "invalid_request" "provider, model and effort are non-empty strings when given")))
   (when-let [why (target-refusal (target "provider"))] (refuse 400 "unknown_provider" why))
-  (when-let [why (side/effort-refusal (target "effort"))]
+  (when-let [why (side/effort-refusal (target "effort") :provider (target "provider") :model (target "model"))]
     (refuse 400 "effort_unsupported" why))
   (put-in gateway/state [:standby id]
           @{:cwd cwd :parent parent :anchor anchor :kind "client"
@@ -351,8 +351,7 @@
     (let [s (store/session (st) sid)]
       (if s {"provider" (s "provider") "model" (s "model") "effort" (s "effort")} {}))))
 
-(defn- endpoint-of [t]
-  (when-let [spec (t "spec")] (or (spec "endpoint") (spec "base_url"))))
+(defn- endpoint-of [t] (provider/endpoint-url t))
 
 (defn target-json
   "The target SID's next turn binds, as GET /api/gateway/target answers it:
@@ -373,7 +372,7 @@
     "pin" (if (or (pin "provider") (pin "model"))
             @{"provider" (or (pin "provider") :null) "model" (or (pin "model") :null)} :null)
     "effort" (or (t "effort") :null)
-    "efforts" (filter |(not= "off" $) (side/effort-choices))
+    "efforts" (side/effort-choices :provider (t "provider") :model (t "model"))
     "running" (if running @{"effort" (or (t "effort") :null)} :null)
     "refusal" (cond (nil? (t "provider")) "no provider is chosen: pick a model"
                     (nil? (t "spec")) (string "no provider named " (t "provider") " is configured")
@@ -428,7 +427,8 @@
          (def effort ((request-json req) "effort"))
          (unless (or (nil? effort) (string? effort))
            (refuse 400 "invalid_request" "effort must be a string or null"))
-         (when-let [why (side/effort-refusal effort)]
+         (when-let [why (let [p (provider/target (tabseq [[k v] :pairs (pin-of sid) :when v] k v))]
+                          (side/effort-refusal effort :provider (p "provider") :model (p "model")))]
            (refuse 400 "effort_unsupported" why))
          (def old (pin-of sid))
          (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
@@ -473,25 +473,28 @@
 
 (route "/api/gateway/models"
        (fn [req]
-         (def models @[])
+         (def [models unlisted] (provider/model-choices))
+         (def listable (provider/listable-provider-ids))
          (def ps @[])
          (each [p spec] (sort-by first (pairs (provider/providers)))
-           (each m (or (get spec "models") [])
-             (def id (if (dictionary? m) (m "id") m))
-             (when (string? id)
-               (def row @{"provider" p "model" id})
-               (when (and (dictionary? m) (m "name")) (put row "name" (m "name")))
-               (when (and (dictionary? m) (m "context")) (put row "context" (m "context")))
-               (array/push models row)))
            (def key (try (provider/credential p spec) ([_] nil)))
            (def base (or (get spec "base_url") ""))
            (def refusal (target-refusal p))
-           (def row @{"id" p "connected" (and (string? key) (not= key "public")) "listable" (truthy? (get spec "models"))
-                      "local" (truthy? (or (string/find "127.0.0.1" base) (string/find "localhost" base)))
+           (def row @{"id" p "connected" (and (string? key) (not= key "public"))
+                      "listable" (truthy? (or (get spec "models") (index-of p listable)))
+                      "local" (provider/local-endpoint? base)
                       "ready" (nil? refusal)})
            (when refusal (put row "refusal" refusal))
            (array/push ps row))
-         @{"models" models "unlisted" @[] "providers" ps "offers" @[]}))
+         @{"models" models "unlisted" unlisted "providers" ps "offers" @[]}))
+
+(route "/api/gateway/provider-models/refresh"
+       (fn [req]
+         (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "provider-models/refresh is a POST"))
+         (def ids ((request-json req) "ids"))
+         (unless (and (indexed? ids) (not (empty? ids)) (all string? ids))
+           (refuse 400 "invalid_request" "ids must be a non-empty array of provider ids"))
+         @{"refreshed" (or (provider/refresh-provider-models ids) @[])}))
 
 # ------------------------------------------------------------- lanes
 
