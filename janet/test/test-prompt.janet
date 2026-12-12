@@ -289,6 +289,23 @@
   (check (empty? (events-of sid "turn.provider_fallback")) "the chain was never climbed")
   (check (= "provider_rejected" (get-in (last (events-of sid "session.context.evicted")) ["payload" "reason"]))))
 
+(deftest "past the eighth recovery a context rejection walks the failover chain"
+  (use-mock {"failover" {"chain" [{"provider" "mock" "model" "m2"}]}})
+  (def sid (turn/new-session :cwd proj))
+  (for i 0 10
+    (array/push (m :script) {:text (string "answer " i)})
+    (ask sid (string "question " i)))
+  (array/clear (m :requests))
+  (def too-long {:status 400 :body `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}`})
+  (for i 0 9 (array/push (m :script) too-long))
+  (array/push (m :script) {:text "the backup answered"})
+  (def [tid end] (ask sid "current question"))
+  (check (= 8 (length (filter |(= "provider_rejected" (get-in $ ["payload" "reason"])) (events-of sid "session.context.evicted"))))
+         "eight recoveries, each an eviction")
+  (check (= 1 (length (events-of sid "turn.provider_fallback"))) "then the ninth rejection climbs the chain")
+  (check (= "m2" ((body-of (last (m :requests))) "model")))
+  (check (= "the backup answered" (turn/final-text sid tid))))
+
 (deftest "the output cap reads the learned window and the calibrated estimate"
   (def catalog-file (util/path-join home "models-cap.json"))
   (spit catalog-file (json/encode {"mock" {"id" "mock" "models" {"cap-model" {"id" "cap-model" "limit" {"context" 20000 "output" 8000}}}}}))

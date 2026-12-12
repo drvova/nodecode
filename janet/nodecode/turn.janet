@@ -592,6 +592,11 @@
     # The attempt's first and last delta: its wait and its streaming time.
     (def clock @{})
     (def publish (delta-publisher sid tid))
+    # The provider's context rejections this round has recovered from: past
+    # context/max-overflow-recoveries the rejection is no longer stopped
+    # before the failover chain, and walks the chain and the retry ladder
+    # like any other failure (upstream's overflow arm falls through).
+    (var overflow-recoveries 0)
     (defn stream-round [msgs]
       # a cache refresh due meanwhile waits: this round reads the prefix
       (cache-warming/with-round-in-flight sid
@@ -602,7 +607,7 @@
                                (unless (clock :first) (put clock :first now))
                                (put clock :last now)
                                (publish d))
-                             :session sid :recovers true
+                             :session sid :recovers (< overflow-recoveries context/max-overflow-recoveries)
                              :on-event (fn [e]
                                          (table/clear clock)
                                          (case (e :kind)
@@ -640,7 +645,6 @@
     # recovery step at a time re-aims the context until it fits, at most
     # context/max-overflow-recoveries of them: with an unknown window the
     # rejection is the only eviction there is.
-    (var overflow-recoveries 0)
     (defn stream-recovering []
       (var out nil)
       (while (nil? out)
