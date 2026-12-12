@@ -657,7 +657,8 @@
 (defn browser-command
   "The command that shows URL in a browser here, or nil: $BROWSER (its first
   entry; a %s in it stands for URL), else the platform's opener -- on Linux
-  and the BSDs only where a desktop is."
+  and the BSDs only where a desktop is.  Windows names no program: there
+  `open-in-browser` hands URL to the shell's open verb (sys/open-target)."
   [url]
   (def browser (string/trim (or (os/getenv "BROWSER") "")))
   (cond
@@ -666,16 +667,17 @@
       (unless (empty? ws)
         (if (index-of "%s" ws) (map |(if (= $ "%s") url $) ws) [;ws url])))
     (= :macos (os/which)) ["open" url]
-    (= :windows (os/which)) ["rundll32" "url.dll,FileProtocolHandler" url]
+    (= :windows (os/which)) nil
     (or (not (util/blank? (os/getenv "WAYLAND_DISPLAY"))) (not (util/blank? (os/getenv "DISPLAY"))))
     ["xdg-open" url]))
 
 (defn open-in-browser
   "Hand URL to a browser here, detached. => true when one started."
   [url]
-  (def argv (when (oauth-settings :open-browser) (browser-command url)))
-  (when argv
-    (try (do (os/spawn argv :p {:in :pipe :out :pipe :err :pipe}) true) ([_] nil))))
+  (when (oauth-settings :open-browser)
+    (if-let [argv (browser-command url)]
+      (try (do (os/spawn argv :p {:in :pipe :out :pipe :err :pipe}) true) ([_] nil))
+      (when (= :windows (os/which)) (sys/open-target url)))))
 
 # ------------------------------------------------------------ the sign-in
 
