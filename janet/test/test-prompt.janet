@@ -133,6 +133,16 @@
 
 # ------------------------------------------------------------ the window
 
+(deftest "the estimate is calibrated by what the server counted"
+  (context/forget-estimate "p" "m")
+  (check (= 1 (context/estimate-ratio "p" "m")) "chars/4 until a round measures it")
+  (context/observe-estimate "p" "m" 1000 1500)
+  (check (= 1.5 (context/estimate-ratio "p" "m")) "the first observation taken whole")
+  (context/observe-estimate "p" "m" 1000 100000)
+  (check (= 2.75 (context/estimate-ratio "p" "m")) "clamped to 4, blended half and half")
+  (check (= 2753 (context/request-estimate {"provider" "p" "model" "m"} (string/repeat "x" 3998) [] [])) "a request's estimate scaled")
+  (context/forget-estimate "p" "m"))
+
 (deftest "the window: the variable, the operator's row, the catalog, the learned budget"
   (use-mock nil [{"id" "m1" "context_window" 50000}])
   (def t {"provider" "mock" "model" "m1" "spec" {"models" [{"id" "m1" "context_window" 50000}]}})
@@ -156,23 +166,33 @@
   (check (= "mock/m1 · configured window · evicts at 85% (42.5k), down to 50%"
             ((context/context-summary "mock/m1" "configured" 50000 100) 0))))
 
-(defn padded [n] (string/repeat "word " n))
+(defn padded
+  "N distinct words: a passage repeated back to back reads as a loop."
+  [n]
+  (string/join (map |(string "w" $) (range n)) " "))
+
+(defn measured
+  "REPLY with the prompt the mock reports measured at the request's own
+  chars/4, so the estimate's calibration stays at 1."
+  [reply]
+  {:fn (fn [req] (merge reply {:input-tokens (div (length (req :body)) 4)}))})
 
 (deftest "past the line the model is warned once, then the oldest turns leave"
-  # 20000 tokens of window: the line at 17000, the floor at 10000; each
-  # answer is some 6000.
-  (use-mock nil [{"id" "m1" "context_window" 20000}])
+  # 24000 tokens of window: the line at 20400, the floor at 12000; each
+  # turn is some 5500.
+  (use-mock nil [{"id" "m1" "context_window" 24000}])
+  (context/forget-estimate "mock" "m1")
   (def sid (turn/new-session :cwd proj))
-  (each i (range 4)
-    (array/push (m :script) {:text (padded 4800)})
+  (each i (range 5)
+    (array/push (m :script) (measured {:text (padded 3600)}))
     (ask sid (string "turn " i)))
   (def warned (filter |(string/find "past the 85% line" (or (get-in $ ["payload" "text"]) "")) (events-of sid "turn.context.prompt")))
   (check (= 1 (length warned)) "one warning")
   (check (string/find "(context :drop SPANS :keep IDS :note TEXT)" (get-in warned [0 "payload" "text"] "")) "naming the call that moves first")
   (check (empty? (events-of sid "session.context.evicted")) "and nothing left yet")
   (array/clear (m :requests))
-  (array/push (m :script) {:text "fits now"})
-  (ask sid "turn 4")
+  (array/push (m :script) (measured {:text "fits now"}))
+  (ask sid "turn 5")
   (def evicted (events-of sid "session.context.evicted"))
   (check (not (empty? evicted)) "the next request evicts")
   (check (= "budget_fill" (get-in evicted [0 "payload" "reason"])) "upstream's reason")
@@ -182,15 +202,15 @@
   (check (not (string/find "turn 0" body)) "the oldest turn left the window")
   # The floor moved: the next turn pins the prompt again.
   (array/push (m :script) {:text "after"})
-  (ask sid "turn 5")
+  (ask sid "turn 6")
   (check (= 2 (length (filter |(get-in $ ["payload" "pin"]) (events-of sid "turn.context.prompt")))) "re-pinned over the new floor"))
 
 (deftest "the live turn thins its settled rounds past the soft ceiling"
   (use-mock {"context" {"soft_ceiling_tokens" 12000 "soft_floor_ratio" 0.5}} [{"id" "m1" "context_window" 1000000}])
   (def sid (turn/new-session :cwd proj))
   (each i (range 17)
-    (array/push (m :script) {:text "reading" :tools [{:name "eval" :input {"form" "(string/repeat \"abcd\" 1000)"}}]}))
-  (array/push (m :script) {:text "done"})
+    (array/push (m :script) (measured {:text "reading" :tools [{:name "eval" :input {"form" "(string/repeat \"abcd\" 1000)"}}]})))
+  (array/push (m :script) (measured {:text "done"}))
   (array/clear (m :requests))
   (def [tid end] (ask sid "read a lot" 60))
   (check (= "turn.completed" (end "type")))
@@ -220,6 +240,17 @@
   (check (not (string/find "old question" ((last (m :requests)) :body))) "the retry carries the thinned window")
   (def [w grade] (context/window-view (st) {"provider" "mock" "model" "m1" "spec" {}}))
   (check (and w (= grade "learned")) "the rejection bounds the window"))
+
+(deftest "a session's effort binds only where its target admits it"
+  (use-mock nil [{"id" "m1" "reasoning_options" [{"type" "effort" "values" ["low" "high"]}]}])
+  (def sid (turn/new-session :cwd proj))
+  (store/append (st) sid "session.model_selected" @{"provider" "mock" "model" "m1" "effort" "xhigh"})
+  (array/push (m :script) {:text "ok"})
+  (def [tid _] (ask sid "go"))
+  (check (= "off" (get-in (find |(= tid ($ "turn_id")) (events-of sid "turn.started")) ["payload" "effort"]))
+         "a rung the ladder lacks reads as no pick: the default binds")
+  (check (= "high" (turn/admitted-effort "high" "mock" "m1")))
+  (check (nil? (turn/admitted-effort "xhigh" "mock" "m1"))))
 
 # ------------------------------------------------------------ titles
 

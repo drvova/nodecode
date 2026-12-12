@@ -32,9 +32,8 @@
 (def replay-operators
   "Names beyond the core a snippet may call and still run again when the
   restart that cut it off resumes its turn: each only reads (upstream's
-  help, index, recall-log, recall-entry, list-evals and $; this port has no
-  recall-log)."
-  @["help" "index" "recall-entry" "list-evals" "$"])
+  help, index, recall-log, recall-entry, list-evals and $)."
+  @["help" "index" "recall-log" "recall-entry" "list-evals" "$"])
 
 (def replay-refused
   "Core names a replayed snippet may not call or name: each assigns,

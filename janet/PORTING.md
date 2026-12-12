@@ -152,8 +152,43 @@ redefinition by the agent reaches shipped callers at once.
   or one the stream stopped short of) is voided as upstream's: a
   `turn.attempt_voided` (detail "context-edge length cut", disposition
   "rerun"), its `turn.usage` voided with finish reason "length", one turn
-  evicted (`context.evicted` reason "provider_rejected"), and the round
+  evicted (`session.context.evicted` reason "provider_rejected"), and the round
   streamed again; with nothing evictable the round records as it came.
+- The prompt and the window (`context.janet`, as upstream's
+  `engine/context.lisp`, `working-context.lisp`, `session/recall.lisp`):
+  - The conversation's prompt is pinned (`turn.context.prompt`, kind pin):
+    the system message is the cache-stable base (no session id, no date),
+    the folder and the help topics; the standing sections (the context
+    skill, the operator rules, the AGENTS.md-style instructions under a
+    64 KiB budget, the memory index pinned/ranked/budgeted and scoped to
+    the project, and the live notices, build skew and resume note) ride a
+    head ahead of the first user message. A later change is a
+    `<system-reminder>` delta (kind change, `+`/`-` lines) at the turn it
+    is seen; the pin is taken afresh when the history floor moves. The
+    prompt is computed once per turn and never drifts mid-turn.
+  - Help: `(help)` is upstream's index (verbs, then topics); every topic's
+    text is upstream's verbatim (`manual-text.janet`, loaded on first use).
+  - The window: `NODECODE_CONTEXT_TOKENS`, then the model's configured,
+    listed or catalog window, else one learned from what the provider took
+    and refused (`context-window-observations` in the store's state, by
+    provider/model). The prompt estimate is provider.janet's chars/4 times
+    a per-model ratio calibrated from each round's reported input tokens
+    (clamped to 0.5-4, blended by half). Past 85% the model is warned once
+    (`(context :drop ...)`), and the request after that evicts whole turns
+    down to 50% (`session.context.evicted`, reasons budget_fill,
+    provider_rejected, operator_requested, room_budget) leaving a real stub
+    with the evicted snippets' notes. Within a turn the soft ceiling
+    (`context.soft_ceiling_tokens`, 160000; floor ratio 0.6) first thins old
+    results to their head, then evicts rounds (`turn.context.evicted`).
+    A 400/413 that names the context records the ceiling and evicts a step,
+    up to eight times.
+  - `(recall-log :match "text" :kinds :before :after :limit :session-id)`
+    scans a session's log as upstream's; `recall-entry` reads one whole.
+  - Effort is admitted at turn start: a pick the target's ladder does not
+    take falls back to the target's default.
+  - A session whose first prompt is longer than five words is titled by a
+    side call with upstream's instruction (`session.title`; an old log's
+    `session.titled` still reads); a short one is titled by its words.
 - The failover chain is climbed only on a failure whose trigger is on
   (`failover.on`: rate_limit, outage, slow_start, broken_answer, refusal;
   all by default); `POST /api/gateway/failover/test` asks each backup once.
@@ -1008,7 +1043,7 @@ same dictionary lets the image carry the full-screen TUI packed (see
     not name (`eval`, `require`, `apply`, `resume`, quasiquote, `match`),
     or defines (upstream's DEF prefix: `def...`, `var`); or it is one of
     the organism's readers (`help`, `index`, `recall-entry`, `list-evals`,
-    `$`; this port has no `recall-log`). A name passed as a value is held
+    `recall-log`, `$`). A name passed as a value is held
     to the same rule; quoted data is data and the names a binding form
     binds are no calls; a helper or layer definition the eval environment
     binds beyond the core, or a form the walk has no rule for, is refused.
@@ -1162,7 +1197,7 @@ How it differs:
   - `/context` lists the window's parts as rows marked in their tones, with
     no grid picture, and has no skills-and-memories index or notes part
     (this organism's prompt carries neither apart); the window is the
-    configured one or the default, never one learned from refusals.
+    one the context read believes (configured, learned or default).
   - `/profile`'s roster is upstream's over `profiles.janet`: Enter runs a
     home here (the shell quits and runs itself again with `-p NAME`), the
     new-profile, new-empty, new-fork and bring-in rows, and Right's run

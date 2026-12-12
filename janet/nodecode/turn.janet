@@ -32,6 +32,7 @@
 (import ./observe)
 (import ./image/facts)
 (import ./replay)
+(import ./slot)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -363,19 +364,7 @@
 # while the answer is still being written.  Whoever owns a session hooks
 # name-session for it.
 
-(def title-instruction
-  "The side call's whole instruction for a session's title (name-session)."
-  "You name conversations. Given the message that opened one, answer with a title of three to seven words, in sentence case, that names what the person wants done: the words they would look for it by in a list. Keep names, numbers and technical terms exact. Never answer the message: name it. Answer with the title alone: no quotes, no trailing period, no preamble.")
-
 (def title-kind "The fact a session's name is (upstream's session.title)." "session.title")
-
-(def- title-markup
-  "What no title holds: a tag (<tool_call>, </parameter>, <|channel|>) or a
-  JSON object, the syntax a model writes a tool call in.  A less-than sign
-  before anything else (p<0.05) is no tag."
-  (peg/compile ~(+ (* "<" (+ (range "AZ" "az") (set "/!?|") "\xEF\xBD\x9C") (any (if-not (set "<>") 1)) ">")
-                   (* "{" (any (set " \t\r\n\f\v")) "\"")
-                   "[TOOL_CALLS]")))
 
 (defn- split-words [text]
   (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text ""))))))))
@@ -388,31 +377,12 @@
       (while (and (pos? end) (= 0x80 (band (text end) 0xC0))) (-- end))
       (string/slice text 0 end))))
 
-(defn title-request
-  "The naming call's one message: TEXT quoted as the message that opened
-  the conversation, for the model to name and never to answer."
-  [text]
-  (string "The message that opened the conversation, addressed to an assistant, not to you:\n\n\"\"\"\n"
-          text "\n\"\"\"\n\nAnswer with its title alone."))
+(def- title-slot (slot/declare "./title" ['title-instruction 'title-request 'written-title]))
 
 (defn written-title
-  "The title a naming call's TEXT holds, or nil: its first line that says
-  something, any label, quotes and trailing period taken off, cut at a word
-  to the 64 characters a session's name keeps.  Markup anywhere, or more
-  than twelve words (the model answered instead of naming), holds none."
+  "The title a naming call's TEXT holds, or nil (title.janet)."
   [text]
-  (when (and (string? text) (not (peg/find title-markup text)))
-    (when-let [line (find |(not (util/blank? $)) (string/split "\n" text))]
-      (def bag " \t\r\"'`*")
-      (def line (string/triml line bag))
-      (def bare (string/trim (if (string/has-prefix? "title:" (string/ascii-lower line)) (string/slice line 6) line)
-                             (string "." bag)))
-      (def words (split-words bare))
-      (when (<= 1 (length words) 12)
-        (def title (string/join words " "))
-        (if (<= (length title) 64) title
-          (let [cut (last (string/find-all " " (string/slice title 0 65)))]
-            (string/slice title 0 (or cut 64))))))))
+  ((slot/resolve title-slot 'written-title) text))
 
 (defn set-session-title
   "Name SID TITLE, one line of at most 64 characters; \"\" gives back the
@@ -438,10 +408,19 @@
   (def words (split-words text))
   (def title (if (<= (length words) 5)
                (unless (empty? words) (string/join words " "))
-               (written-title (side/complete title-instruction (title-request (clip-utf8 text 1000))
+               (written-title (side/complete (slot/resolve title-slot 'title-instruction)
+                                             ((slot/resolve title-slot 'title-request) (clip-utf8 text 1000))
                                              :session-id sid :purpose "title"))))
   (when (and title (not (titled? sid)))
     (set-session-title sid title)))
+
+(defn admitted-effort
+  "EFFORT, a session's pick, while PROVIDER's MODEL admits it, else nil:
+  a rung of its own ladder (provider/effort-ladder), or auto wherever the
+  model reasons."
+  [effort provider model]
+  (def ladder (provider/effort-ladder provider model))
+  (and effort ladder (or (side/auto-effort? effort) (index-of effort ladder)) effort))
 
 (defn- round-usage [totals u]
   (each k ["input_tokens" "output_tokens" "cache_read" "cache_write"]
@@ -466,6 +445,13 @@
   # admitted before it: its input, its start and its name stand in the log,
   # and its rounds go on from the ones it completed.
   (def resumed (turn :resumed))
+  # A session's effort pick binds while the turn's target admits it: a pick
+  # made on one target outlives a change of target, and a rung the new one
+  # lacks reads as no pick, so the default binds instead of a request the
+  # endpoint refuses (upstream's effective-effort).
+  (when-let [pick (or (get (turn :target) "effort") (s "effort"))]
+    (unless (admitted-effort pick (t "provider") (t "model"))
+      (put t "effort" ((provider/target) "effort"))))
   # auto is the decider's to resolve, before the first round freezes what
   # it sends: the rung it picks binds the whole turn (side/route-turn-effort).
   (when (side/auto-effort? (t "effort"))
@@ -529,7 +515,7 @@
     (def tools (tool-specs s))
     # Keep the context inside the window the target is known to have: warned
     # once, then whole turns leave, oldest first, then the live turn thins.
-    (try (context/govern st sid tid (context/window t st) system head tools live)
+    (try (context/govern st sid tid t system head tools live)
       ([e] (tasks/log "the window of " sid " was not governed: " e)))
     # The attempt's first and last delta: its wait and its streaming time.
     (def clock @{})
@@ -590,9 +576,8 @@
         (if ok
           (set out v)
           (let [[e f] v]
-            (unless (and (< overflow-recoveries context/max-overflow-recoveries) (context/overflow-error? e)
-                         (do (context/observe-window-rejection st t (context/estimate-tokens [system tools msgs]))
-                           (context/evict-one-step st sid tid "provider_rejected")))
+            (unless (and (< overflow-recoveries context/max-overflow-recoveries)
+                         (context/overflow-step st sid tid t e system msgs tools))
               (propagate e f))
             (++ overflow-recoveries)
             (set msgs (context/messages st sid {:head head})))))
@@ -649,7 +634,11 @@
       (when (pos? prompt-tokens)
         (try (context/observe-window-floor st {"provider" (result "provider") "model" (result "model")}
                                            (+ prompt-tokens (or (u "output_tokens") 0)))
-          ([e] (tasks/log "the window floor of " sid " was not kept: " e)))))
+          ([e] (tasks/log "the window floor of " sid " was not kept: " e)))
+        # and the server's count over our chars/4 of the same request is
+        # the ratio the next request's estimate is scaled by
+        (context/observe-estimate (result "provider") (result "model")
+                                  (provider/estimate-tokens system msgs tools) prompt-tokens)))
     (round-usage totals u)
     (++ (live :rounds))
     (put live :input (+ (live :input) (or (u "input_tokens") 0)))

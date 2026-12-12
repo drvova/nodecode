@@ -19,6 +19,7 @@
 (import ./exec)
 (import ./turn)
 (import ./context)
+(import ./manual)
 (import ./config)
 
 (def hooks
@@ -146,7 +147,8 @@
   (cond
     (nil? what) (help-index)
     # a cell's text may be a function answering it now
-    topic (or (organism/help-topic (topic 0)) (get topic 2) "(no text for this topic)")
+    topic (or (organism/help-topic (topic 0)) (get topic 2) (get (manual/topic (topic 0)) 2)
+              "(no text for this topic)")
     (let [name (string what)
           k (find |(= name ($ :name)) (layer/knowledge))]
       (cond

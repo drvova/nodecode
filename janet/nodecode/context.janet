@@ -22,7 +22,8 @@
 (import ./manual)
 (import ./update)
 (import ./activity)
-(import ./catalog)
+(import ./provider)
+(import ./slot)
 
 (def eviction-kind
   "The fact an eviction of whole turns is (upstream's session.context.evicted)."
@@ -42,125 +43,37 @@
   [name text]
   (string "<harness key=\"" name "\">\n" text "\n</harness>"))
 
-(defn- size-text
-  "BYTES as a reader sizes a disk by eye: B, then KB, MB, GB or TB to one decimal."
-  [bytes]
-  (if (< bytes 1024) (string bytes " B")
-    (do (var size (/ bytes 1024))
-      (var unit "KB")
-      (each u ["MB" "GB" "TB"] (when (>= size 1024) (set size (/ size 1024)) (set unit u)))
-      (string/format "%.1f %s" size unit))))
-
-(defn- home-abbreviated
-  "PATH with the operator's home written `~'."
-  [path]
-  (def home (string/trimr (paths/account-home) "/"))
-  (cond (= path home) "~"
-        (string/has-prefix? (string home "/") path) (string "~" (string/slice path (length home)))
-        path))
-
 # --- the working directory's instructions --------------------------------
-# Upstream: engine/context.lisp's instructions files.  Every folder from the
-# session's directory up to / may hold one, the first name whose text is
-# readable and not blank winning within a folder, and all of them ride as
-# the one `instructions' harness section: the farthest first and the
-# session's own folder last, so the nearest rules have the last word.  The
-# files are read at every turn's prompt, never stored.  Nothing is trimmed
-# to fit: the files share one budget of UTF-8 bytes, filled nearest first,
-# and a file that does not fit is left out whole with one notice per path.
+# The files ride instructions.janet, a slot the image carries packed until
+# a turn first takes its prompt.
 
-(def instructions-file-names
-  "The files a project leaves for its agents, in the order the first whose
-  text is readable and not blank wins within one directory."
-  ["AGENTS.md" "CLAUDE.md" ".cursorrules"])
-
-(def instructions-byte-limit
-  "The bytes of UTF-8 the instructions files share, as each takes on disk."
-  65536)
-
-(def- instructions-refused
-  "A project's rules files already said to be over budget: one notice per
-  path per process."
-  @{})
-
-(defn rules-refusal
-  "What the operator is told of PATH, a rules file whose text is TEXT: nil
-  when its bytes fit in instructions-byte-limit beside the HELD bytes of
-  nearer instructions files already read, past it that no session reads it,
-  and what to do."
-  [path text &opt held]
-  (def held (or held 0))
-  (def bytes (length text))
-  (def shown (home-abbreviated path))
-  (cond
-    (> bytes instructions-byte-limit)
-    (string shown " is not read: " (size-text bytes) " — trim to " (size-text instructions-byte-limit))
-    (> (+ held bytes) instructions-byte-limit)
-    (string shown " is not read: " (size-text bytes) ", and the instructions files nearer the session already take "
-            (size-text held) " of " (size-text instructions-byte-limit))))
-
-(defn- rules-section
-  "TEXT, what the rules file PATH holds, as the section NAME, [NAME TEXT]:
-  none for a missing, blank or over-budget file."
-  [name path text]
-  (when (and text (<= (length text) instructions-byte-limit) (not (util/blank? text)))
-    [name (string "From " path ":\n\n" (string/trimr text "\r\n"))]))
+(def- instructions-slot
+  (slot/declare "./instructions" ['instruction-files 'instructions-section 'operator-rules-section 'rules-refusal]))
 
 (defn instruction-files
   "The instructions files a session in CWD reads, nearest first, each [PATH
-  TEXT]: in CWD and each parent up to /, at most 64 folders, the first of
-  instructions-file-names a folder holds as a file whose text is readable
-  and not blank. The home's own AGENTS.md is never among them: it rides as
-  `operator-rules' wherever the session is."
+  TEXT] (instructions.janet)."
   [cwd]
-  (def home-rules (paths/home "AGENTS.md"))
-  (def found @[])
-  (var dir (when cwd (util/resolve-path cwd)))
-  (var steps 0)
-  (while (and dir (< steps 64))
-    (label folder
-      (each name instructions-file-names
-        (def p (util/path-join dir name))
-        (when (util/file? p)
-          (when (= p home-rules) (return folder))
-          (def text (util/slurp-or p))
-          (when (and text (not (util/blank? text)))
-            (array/push found [p text])
-            (return folder)))))
-    (def parent (util/dirname dir))
-    (set dir (if (= parent dir) nil parent))
-    (++ steps))
-  found)
+  ((slot/resolve instructions-slot 'instruction-files) cwd))
 
 (defn instructions-section
-  "FILES, the instructions files nearest first (instruction-files), as the
-  `instructions' section [NAME TEXT], the farthest file first and each under
-  its own `From <path>:' line, or nil when none is read. A file that does
-  not fit the shared budget is left out whole and said once per path."
+  "FILES (instruction-files) as the `instructions' section [NAME TEXT], or
+  nil when none is read (instructions.janet)."
   [files]
-  (var held 0)
-  (def kept @[])
-  (each [p text] files
-    (def said (rules-refusal p text held))
-    (cond
-      (nil? said) (do (+= held (length text)) (array/insert kept 0 (rules-section "instructions" p text)))
-      (not (instructions-refused p))
-      (do (put instructions-refused p true)
-        (try (organism/notice said :level :warning) ([_] nil)))))
-  (unless (empty? kept)
-    ["instructions" (string/join (map |($ 1) kept) "\n\n")]))
+  ((slot/resolve instructions-slot 'instructions-section) files))
 
 (defn operator-rules-section
-  "The home's AGENTS.md as the `operator-rules' section, [NAME TEXT], or
-  nil when there is none to read. An over-budget file stands as the keyed
-  notice `rules' until it fits or goes, said again only when its words change."
+  "The home's AGENTS.md as the `operator-rules' section, or nil
+  (instructions.janet)."
   []
-  (def p (paths/home "AGENTS.md"))
-  (def text (util/slurp-or p))
-  (def said (rules-refusal p (or text "")))
-  (unless (= said (get-in organism/state [:notices "rules" :text]))
-    (try (organism/notice said :level :warning :key "rules") ([_] nil)))
-  (rules-section "operator-rules" p text))
+  ((slot/resolve instructions-slot 'operator-rules-section)))
+
+(defn rules-refusal
+  "What the operator is told of PATH, a rules file whose text is TEXT, past
+  the budget beside HELD bytes already read; nil when it fits
+  (instructions.janet)."
+  [path text &opt held]
+  ((slot/resolve instructions-slot 'rules-refusal) path text held))
 
 # --- the folder ------------------------------------------------------------
 
@@ -422,52 +335,18 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (def pin (find-index |(get-in $ ["payload" "pin"]) (reverse facts)))
   (if pin (array/slice facts (- (length facts) 1 pin)) @[]))
 
-(defn- non-blank-lines [text]
-  (filter |(not (util/blank? $)) (string/split "\n" text)))
-
-(defn- unmatched-lines
-  "LINES that AGAINST does not hold, in order, a repeated line matched once
-  per occurrence."
-  [lines against]
-  (def counts @{})
-  (each l against (put counts l (inc (get counts l 0))))
-  (seq [l :in lines :when (if (pos? (get counts l 0)) (do (put counts l (dec (counts l))) false) true)] l))
+(def- reminder-slot (slot/declare "./reminder" ['text-change 'prompt-reminder]))
 
 (defn text-change
-  "NEW as a reminder says it after OLD: [TEXT LINES?], the lines added (+)
-  and removed (-), a removed line clipped, or NEW whole when that is shorter."
+  "NEW as a reminder says it after OLD: [TEXT LINES?] (reminder.janet)."
   [old new]
-  (def added (unmatched-lines (non-blank-lines new) (non-blank-lines old)))
-  (def removed (unmatched-lines (non-blank-lines old) (non-blank-lines new)))
-  (def diff (string (string/join (map |(string "+ " $) added) "\n")
-                    (if (and (not (empty? added)) (not (empty? removed))) "\n" "")
-                    (string/join (map |(string "- " (if (> (length $) reminder-removed-line-limit)
-                                                      (string (string/slice $ 0 reminder-removed-line-limit) "...")
-                                                      $))
-                                      removed) "\n")))
-  # A change of order alone has no line to name: the text goes whole.
-  (if (< 0 (length diff) (length new)) [diff true] [new false]))
+  ((slot/resolve reminder-slot 'text-change) old new))
 
 (defn prompt-reminder
   "The <system-reminder> telling the model BASE, the new base or nil, and
-  the section CHANGES, [NAME TEXT] with TEXT nil for a withdrawn one, since
-  CP, the conversation prompt, last told it."
+  the section CHANGES since CP last told it (reminder.janet)."
   [cp base changes]
-  (def out @"<system-reminder>")
-  (when (or base (not (empty? changes)))
-    (buffer/push out "\nYour standing context changed. Each block below replaces the one of its key you were shown before; one marked changed=\"lines\" lists only the lines added (+) and removed (-)."))
-  (when base
-    (def [text lines] (text-change (cp :told-base) base))
-    (buffer/push out "\n\n<system-prompt" (if lines " changed=\"lines\"" "") ">\n" text "\n</system-prompt>"))
-  (each [name text] changes
-    (def old (get (find |(= name ($ 0)) (cp :told-sections)) 1))
-    (cond
-      (nil? text) (buffer/push out "\n\n<harness key=\"" name "\">(withdrawn)</harness>")
-      (nil? old) (buffer/push out "\n\n" (harness-block name text))
-      (let [[change lines] (text-change old text)]
-        (buffer/push out "\n\n<harness key=\"" name "\"" (if lines " changed=\"lines\"" "") ">\n" change "\n</harness>"))))
-  (buffer/push out "\n</system-reminder>")
-  (string out))
+  ((slot/resolve reminder-slot 'prompt-reminder) cp base changes))
 
 (defn prompt-change
   "What changed between what CP, the conversation prompt, last told the model and BASE and
@@ -532,7 +411,9 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 
 # ------------------------------------------------------------ the replay
 
-(defn- evicted-turns [events]
+(defn evicted-turns
+  "Every turn an eviction fact among EVENTS took: turn -> the fact's seq."
+  [events]
   (def out @{})
   (each e events
     (when (eviction-fact? e)
@@ -581,97 +462,6 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   line that counts the evictions it holds."
   12)
 
-(defn stub-clip "TEXT cut to WIDTH characters with an ellipsis, or whole." [text width]
-  (if (> (length text) width) (string (string/slice text 0 (dec width)) "…") text))
-
-(defn recall-example
-  "The recall a stub spells for the seqs strictly between AFTER and BEFORE."
-  [after before]
-  (string "(recall-log :match \"text\"" (if (pos? after) (string " :after " after) "") " :before " before ")"))
-
-(defn- standing-clause
-  "`LBL: ...' naming what ENTRIES -- [POSITION NAME] pairs, oldest first --
-  left standing: the newest of each name first, capped with +N more."
-  [lbl entries]
-  (unless (empty? entries)
-    (def names (distinct (map |($ 1) (reverse entries))))
-    (def shown (slice names 0 (min 24 (length names))))
-    (string lbl ": " (string/join shown " · ")
-            (if (> (length names) (length shown)) (string " +" (- (length names) (length shown)) " more") ""))))
-
-(defn- notes-block
-  "The block a stub carries for NOTES -- [POSITION LINE] entries, oldest
-  first -- or nil: the newest eviction-stub-note-limit lines, the older ones
-  disclosed with the recall that reaches them."
-  [notes]
-  (unless (empty? notes)
-    (def shown (slice notes (max 0 (- (length notes) eviction-stub-note-limit))))
-    (def earlier (- (length notes) (length shown)))
-    (string "[the evicted snippets noted and judged, oldest first; (recall-entry seq) reads one whole"
-            (if (pos? earlier) (string "; +" earlier " earlier: (recall-log :before " ((first shown) 0) ")") "")
-            "]"
-            (string/join (map |(string "\n " ($ 1)) shown)))))
-
-(defn- blocks-block
-  "The block list a stub carries for BLOCKS -- [START END TURNS EVICTIONS]
-  per eviction, oldest first -- or nil when they are one block."
-  [blocks]
-  (when (> (length blocks) 1)
-    (def blocks (if (<= (length blocks) eviction-stub-block-limit) blocks
-                  (let [folded (slice blocks 0 (- (length blocks) eviction-stub-block-limit -1))]
-                    [[((first folded) 0) ((last folded) 1) (sum (map |($ 2) folded)) (sum (map |($ 3) folded))]
-                     ;(slice blocks (length folded))])))
-    (def newest (last blocks))
-    (string "[evicted in " (length blocks) " blocks, oldest first; a block's seqs aim a recall: "
-            (recall-example (dec (newest 0)) (inc (newest 1))) "]"
-            (string/join (seq [[a b n k] :in blocks]
-                           (string "\n seq " a "–" b " · " n " turns" (if (> k 1) (string " · " k " evictions") "")))))))
-
-(defn- snippet-line
-  "One stub line for the eval whose result is at POSITION and whose form is FORM."
-  [position form]
-  (def note (activity/snippet-note form))
-  (stub-clip (string "seq " position (if note (string " · " note) "")) eviction-stub-line-width))
-
-(defn- evicted-runs
-  "The runs of evicted turns among ORDER, the visible turns in their order,
-  each @{:turns :start :end :defs :notes :blocks}: what one stub stands for.
-  SPANS is turn -> [first last] seq, DEFS and NOTES each turn's [POSITION
-  LINE] entries, BY-FACT turn -> the eviction fact that took it."
-  [order evicted spans defs notes]
-  (def runs @[])
-  (var run nil)
-  (each t order
-    (if (evicted t)
-      (do (unless run (set run @{:turns @[] :defs @[] :notes @[] :facts @[]}) (array/push runs run))
-        (array/push (run :turns) t)
-        (array/concat (run :defs) (get defs t @[]))
-        (array/concat (run :notes) (get notes t @[]))
-        (array/push (run :facts) (evicted t)))
-      (set run nil)))
-  (each r runs
-    (put r :start (min ;(map |(get-in spans [$ 0] 0) (r :turns))))
-    (put r :end (max ;(map |(get-in spans [$ 1] 0) (r :turns))))
-    # A block per eviction fact: the turns it took, their span.
-    (def blocks @[])
-    (eachp [i t] (r :turns)
-      (def fact ((r :facts) i))
-      (if (and (not (empty? blocks)) (= fact (get (last blocks) 4)))
-        (let [b (last blocks)] (put b 1 (get-in spans [t 1] 0)) (put b 2 (inc (b 2))))
-        (array/push blocks @[(get-in spans [t 0] 0) (get-in spans [t 1] 0) 1 1 fact])))
-    (put r :blocks (map |[($ 0) ($ 1) ($ 2) ($ 3)] blocks)))
-  runs)
-
-(defn history-stub-text
-  "The stub text standing in for RUN, a run of evicted turns (evicted-runs);
-  FIRST when nothing visible comes before it."
-  [run first]
-  (string "[history evicted: seq " (run :start) "–" (run :end) " · " (length (run :turns)) " turns"
-          (if-let [d (standing-clause "defined" (run :defs))] (string " · " d) "")
-          " · recall: " (recall-example (if first 0 (dec (run :start))) (inc (run :end))) "]"
-          (if-let [b (blocks-block (run :blocks))] (string "\n" b) "")
-          (if-let [n (notes-block (run :notes))] (string "\n" n) "")))
-
 (def system-stub-prefix
   "What a message of the harness's own opens with on the wire, carried as
   user text (upstream's SYSTEM-STUB-TEXT)."
@@ -694,24 +484,15 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 (defn thin-result? "Is TEXT long enough that thinning it saves the window anything?" [text]
   (> (length text) (* 2 thinned-result-chars)))
 
-(defn- comma-number [n]
-  (def s (string n))
-  (def out @"")
-  (eachp [i c] s
-    (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
+(def- stub-slot (slot/declare "./stubs" ['snippet-line 'evicted-runs 'history-stub-text 'turn-stub-text 'thinned-result-text]))
+
+(defn- stub [sym] (slot/resolve stub-slot sym))
 
 (defn thinned-result-text
   "What a thinned round keeps of TEXT, the tool result fact at POSITION: its
-  head -- cut at a line end inside thinned-result-chars when one falls past
-  the middle of it -- and the recall that reads the whole."
+  head and the recall that reads the whole (stubs.janet)."
   [text position]
-  (def limit thinned-result-chars)
-  (def newline (last (string/find-all "\n" (string/slice text 0 (min limit (length text))))))
-  (def end (if (and newline (> newline (div limit 2))) newline limit))
-  (string (string/slice text 0 end) (if (= end newline) "" "…")
-          "\n[thinned from " (comma-number (length text)) " characters; (recall-entry " position ") reads it whole]"))
+  ((stub 'thinned-result-text) text position))
 
 (defn- turn-reliefs
   "Each turn's newest turn.context.evicted fact among EVENTS: turn -> payload."
@@ -721,14 +502,6 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
     (when (= turn-eviction-kind (e "type"))
       (put out (e "turn_id") (merge (e "payload") {"seq" (e "seq")}))))
   out)
-
-(defn- turn-stub-text [relief]
-  (def start (relief "evicted-start-sequence"))
-  (def end (relief "watermark"))
-  (def rounds (relief "evicted-round-count"))
-  (string "[turn history evicted: " rounds " round" (if (= 1 rounds) "" "s") " · seq " start "–" end
-          " · recall: " (recall-example (dec start) (inc end)) "]"
-          (if-let [n (notes-block (or (relief :notes) []))] (string "\n" n) "")))
 
 (defn- fragments
   "SID's visible conversation as fragments, in log order, and the running
@@ -760,12 +533,12 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
         "turn.tool_call_started" (put forms (p "call-id") (get-in p ["input" "form"]))
         "turn.tool_result" (when (and (= "eval" (p "tool-name")) (string? (forms (p "call-id"))))
                              (unless (notes t) (put notes t @[]))
-                             (array/push (notes t) [(e "seq") (snippet-line (e "seq") (forms (p "call-id")))]))
+                             (array/push (notes t) [(e "seq") ((stub 'snippet-line) (e "seq") (forms (p "call-id")))]))
         "organism.definition_recorded"
         (let [owner (or t current)]
           (unless (defs owner) (put defs owner @[]))
           (array/push (defs owner) [(e "seq") (string (p "name"))])))))
-  (def runs (evicted-runs order evicted spans defs notes))
+  (def runs (if (empty? evicted) @[] ((stub 'evicted-runs) order evicted spans defs notes)))
   (def run-of @{})
   (each r runs (put run-of (first (r :turns)) r))
   (def out @[])
@@ -782,7 +555,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
       (when-let [r (run-of t)]
         (unless (stubbed r)
           (put stubbed r true)
-          (array/push out @["user" [@{"type" "text" "text" (string system-stub-prefix (history-stub-text r (empty? out)))}] nil t :stub])))
+          (array/push out @["user" [@{"type" "text" "text" (string system-stub-prefix ((stub 'history-stub-text) r (empty? out)))}] nil t :stub])))
       # A relief's dropped rounds: all of the turn at or below its
       # watermark but the opening input, one stub in their place.
       (and relief (<= (e "seq") (or (relief "watermark") 0))
@@ -791,7 +564,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
         (put turn-stubbed t true)
         (array/push out @["user" [@{"type" "text" "text"
                                     (string system-stub-prefix
-                                            (turn-stub-text (merge relief {:notes (filter |(<= ($ 0) (relief "watermark")) (get notes t @[]))})))}]
+                                            ((stub 'turn-stub-text) (merge relief {:notes (filter |(<= ($ 0) (relief "watermark")) (get notes t @[]))})))}]
                           nil t :stub]))
       (case (e "type")
         "turn.input_committed" (array/push out @["user" (or (p "content") []) id t])
@@ -1143,6 +916,11 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (math/ceil (/ (length (json/encode x)) 4)))
 
 # ------------------------------------------------------------ the window
+
+# What acts once a line is crossed or the provider refuses -- the live
+# turn's relief, the recovery step, the learned ceiling -- rides
+# relief.janet, a slot the image carries packed until a turn first needs it.
+(def- relief-slot (slot/declare "./relief" ['evict-one-step 'govern-past 'overflow-step 'observe-window-rejection]))
 #
 # Port of provider.lisp's capability seam for the window and its learned
 # budget.  The window a turn is held to: the NODECODE_CONTEXT_TOKENS
@@ -1162,25 +940,24 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   "Evict whole turns until the estimated context reaches this share."
   0.50)
 
-(defn- positive-integer [v] (when (and (number? v) (= v (math/floor v)) (pos? v)) v))
+(defn positive-integer [v] (when (and (number? v) (= v (math/floor v)) (pos? v)) v))
 
-(defn- env-window []
-  (when-let [v (os/getenv "NODECODE_CONTEXT_TOKENS")] (positive-integer (scan-number (string/trim v)))))
-
-(defn configured-window
-  "The operator's own window for target T (a provider/target table: \"spec\"
-  \"model\"): providers.<id>.models[].context_window, else context.window."
+(defn prior-window
+  "[WINDOW OPERATOR?]: what target T's sources say of its window before any
+  learning -- provider/capability's seam (NODECODE_CONTEXT_TOKENS, the
+  operator's providers.<id>.models[].context_window, the provider's listing,
+  the catalog), this port's older context.window standing with the
+  operator's word."
   [t]
-  (def row (find |(= (get t "model") (get $ "id")) (or (get-in t ["spec" "models"]) [])))
-  (or (positive-integer (get row "context_window"))
-      (positive-integer (config/get-in ["context" "window"]))))
+  (def c (try (provider/capability (get t "provider") (get t "model")) ([_] {})))
+  (def legacy (positive-integer (config/get-in ["context" "window"])))
+  (cond (c :context-operator) [(c :context) true]
+        legacy [legacy true]
+        [(c :context) false]))
 
-(defn- catalog-window [t]
-  (positive-integer (get-in (catalog/entry (get t "model") (get t "provider")) ["limit" "context"])))
+(def observations-key "The store state that keeps what windows were learned." "context-window-observations")
 
-(def- observations-key "The store state that keeps what windows were learned." "context-window-observations")
-
-(defn- observation-key [t] (string (get t "provider") "/" (get t "model")))
+(defn observation-key [t] (string (get t "provider") "/" (get t "model")))
 
 (defn window-observation
   "[floor ceiling] learned for target T's provider and model."
@@ -1200,26 +977,21 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 
 (defn observe-window-rejection
   "Record that T's model rejected a request estimated at ESTIMATE tokens as
-  over its window: a ceiling, never below a proven floor.  A floor over the
-  declared window that this rejection falls beneath is withdrawn first."
+  over its window: a ceiling (relief.janet)."
   [st t estimate]
-  (when (and (string? (get t "provider")) (string? (get t "model")) (positive-integer estimate)
-             (not (or (env-window) (configured-window t))))
-    (var [floor _] (window-observation st t))
-    (def declared (catalog-window t))
-    (when (and floor declared (> floor declared) (< estimate floor)) (set floor nil))
-    (store/state-put st observations-key (observation-key t)
-                     @{"floor" floor "ceiling" (max estimate (or floor 0))})))
+  ((slot/resolve relief-slot 'observe-window-rejection) st t estimate))
 
 (defn window-view
   "Target T's window belief => [window grade floor]: GRADE configured,
-  learned, default or unknown; WINDOW nil when no source knows."
+  learned, default or unknown; WINDOW nil when no source knows.  A proven
+  floor raises the prior, a rejection ceiling caps it, a floor outranks a
+  ceiling it contradicts, and a floor alone never fills an unknown window
+  in (upstream's context-window-belief)."
   [st t]
-  (def operator (or (env-window) (configured-window t)))
-  (def prior (or operator (catalog-window t)))
+  (def [prior operator] (prior-window t))
   (def [floor ceiling] (window-observation st t))
   (def window
-    (cond operator operator
+    (cond operator prior
           (nil? prior) (when ceiling (max (or floor 0) ceiling))
           ceiling (max (or floor 0) (min (max prior (or floor 0)) ceiling))
           (max prior (or floor 0))))
@@ -1229,6 +1001,54 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
          (or floor ceiling) "learned"
          "default")
    floor])
+
+# --- the measured prompt
+#
+# chars/4 (provider/estimate-tokens) is not what the server counts.  Every
+# round it answers reports the prompt as it counted it, and that count over
+# the estimate of the same request is the ratio the next request's estimate
+# is scaled by.  Each observation is clamped into estimate-ratio-bounds and
+# blended into the standing ratio, the model's first taken whole; in the
+# process only, as upstream keeps it: the window is a fact, the estimator's
+# error a parameter measured again every round.
+
+(def estimate-ratio-bounds
+  "The least and the most one round's measured/estimated ratio is believed."
+  [0.5 4.0])
+
+(def estimate-blend "The weight a round's clamped ratio carries against the standing one." 0.5)
+
+(def- calibration @{})
+
+(defn estimate-ratio
+  "The measured/estimated prompt ratio for PROVIDER's MODEL, 1 until observed."
+  [provider model]
+  (or (get calibration (string provider "/" model)) 1))
+
+(defn observe-estimate
+  "Fold one round's MEASURED prompt tokens over its ESTIMATED count into
+  PROVIDER's MODEL ratio.  Returns the ratio now standing, or nil when the
+  counts measure nothing."
+  [provider model estimated measured]
+  (when (and (string? provider) (string? model) (number? estimated) (pos? estimated)
+             (number? measured) (pos? measured))
+    (def key (string provider "/" model))
+    (def [lo hi] estimate-ratio-bounds)
+    (def observed (max lo (min hi (/ measured estimated))))
+    (def standing (calibration key))
+    (put calibration key (if standing (+ (* estimate-blend observed) (* (- 1 estimate-blend) standing)) observed))))
+
+(defn forget-estimate
+  "Drop PROVIDER's MODEL ratio: its estimates read chars/4 again."
+  [provider model]
+  (put calibration (string provider "/" model) nil))
+
+(defn request-estimate
+  "The calibrated estimate of a request for target T carrying SYSTEM,
+  MESSAGES and TOOLS: provider/estimate-tokens scaled by T's ratio."
+  [t system messages tools]
+  (math/round (* (estimate-ratio (get t "provider") (get t "model"))
+                 (provider/estimate-tokens system messages tools))))
 
 (defn window
   "The window target T is held to, or nil when no source knows it."
@@ -1314,191 +1134,41 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (def v (config/get-in ["context" "soft_floor_ratio"]))
   (if (and (number? v) (< 100000 (math/round (* v 1000000)) 900000)) v soft-floor-ratio-default))
 
-(defn- live-rounds
-  "Turn TID's retained rounds as @[start whole bare thin messages], oldest
-  first, and its newest relief payload: a round opens at an assistant
-  message and holds what follows it until the next.  WHOLE is its estimate,
-  BARE without its reasoning, THIN with its long results thinned too."
-  [st sid tid]
-  (def rounds @[])
-  (var relief nil)
-  (each e (store/session-events st sid)
-    (when (= tid (e "turn_id"))
-      (def p (or (e "payload") {}))
-      (case (e "type")
-        turn-eviction-kind (set relief p)
-        "turn.assistant_message_completed"
-        (let [blocks (or (p "blocks") [])
-              whole (estimate-tokens blocks)
-              bare (estimate-tokens (filter |(not= "thinking" ($ "type")) blocks))]
-          (array/push rounds @[(e "seq") whole bare bare 1]))
-        "turn.tool_result"
-        (when-let [r (last rounds)]
-          (def text (string (p "result")))
-          (def whole (estimate-tokens text))
-          (+= (r 1) whole)
-          (+= (r 2) whole)
-          (+= (r 3) (if (thin-result? text) (estimate-tokens (thinned-result-text text (e "seq"))) whole))
-          (++ (r 4)))
-        "turn.input_committed"
-        (when-let [r (last rounds)]
-          (def whole (estimate-tokens (or (p "content") [])))
-          (each i [1 2 3] (+= (r i) whole))
-          (++ (r 4))))))
-  (def watermark (or (get relief "watermark") 0))
-  [(filter |(> ($ 0) watermark) rounds) relief])
-
-(defn- relief-payload
-  "The turn.context.evicted payload that leaves retained ROUNDS with their
-  oldest THIN thinned and their oldest DROP gone, cumulative over RELIEF,
-  the turn's newest; nil when it moves neither watermark."
-  [rounds relief thin drop reason]
-  (def n (length rounds))
-  (def before (or (get relief "watermark") 0))
-  (def thinned-before (or (get relief "thinned") 0))
-  (when (and (< thin n) (< drop n))
-    (def watermark (if (pos? drop) (dec ((rounds drop) 0)) before))
-    (def thinned (max watermark thinned-before (if (pos? thin) (dec ((rounds thin) 0)) 0)))
-    (when (or (> watermark before) (> thinned thinned-before))
-      @{"watermark" watermark "thinned" thinned "reason" reason
-        "evicted-start-sequence" (or (get relief "evicted-start-sequence") (when (pos? drop) ((rounds 0) 0)))
-        "evicted-round-count" (+ (or (get relief "evicted-round-count") 0) drop)
-        "evicted-message-count" (+ (or (get relief "evicted-message-count") 0)
-                                   (sum (map |($ 4) (array/slice rounds 0 drop))))})))
-
-(defn- thinned-count [rounds relief]
-  (count |(<= ($ 0) (or (get relief "thinned") 0)) rounds))
-
-(defn live-relief-plan
-  "How live turn TID gives back OVER estimated tokens within itself: [thin
-  drop], its oldest THIN retained rounds thinned and its oldest DROP gone,
-  all but the newest live-whole-rounds thinned first; nil when it has fewer
-  than two rounds."
-  [st sid tid over]
-  (def [rounds relief] (live-rounds st sid tid))
-  (def n (length rounds))
-  (when (>= n 2)
-    (def thinned (thinned-count rounds relief))
-    (var thin-to (max thinned (- n live-whole-rounds)))
-    (var drop 0)
-    (defn recovered []
-      (sum (seq [i :range [0 n] :let [r (rounds i)]]
-             (- (r 1) (cond (< i drop) 0 (< i thin-to) (r 3) (r 2))))))
-    # one round at the least, so the relief is a fact
-    (while (and (< thin-to (dec n)) (or (= thin-to thinned) (< (recovered) over))) (++ thin-to))
-    (while (and (< (recovered) over) (< drop (dec n))) (++ drop))
-    # with nothing left to thin, the oldest round goes
-    (when (and (= thin-to thinned) (zero? drop)) (set drop 1))
-    [thin-to drop]))
-
-(defn soft-relief-plan
-  "How live turn TID gives back OVER estimated tokens with no round leaving:
-  [thin 0], its oldest THIN rounds thinned, or nil when the rounds it may
-  thin, all but the newest live-whole-rounds, give back less than LEAST --
-  a relief rewrites the prompt cache from its first thinned round on, so
-  one that gives back less is no relief."
-  [st sid tid over least]
-  (def [rounds relief] (live-rounds st sid tid))
-  (def n (length rounds))
-  (def cap (- n (max 1 live-whole-rounds)))
-  (when (pos? cap)
-    (def thinned (thinned-count rounds relief))
-    (var thin-to thinned)
-    (var recovered (sum (seq [i :range [thinned n] :let [r (rounds i)]] (- (r 1) (r 2)))))
-    (while (and (< thin-to cap) (or (= thin-to thinned) (< recovered over)))
-      (def r (rounds thin-to))
-      (+= recovered (- (r 2) (r 3)))
-      (++ thin-to))
-    (when (and (> thin-to thinned) (>= recovered least))
-      [thin-to 0])))
-
-(defn record-relief
-  "Record the relief PLAN ([thin drop]) of live turn TID of SID for REASON:
-  one turn.context.evicted fact.  Returns its payload, or nil when the plan
-  moves nothing."
-  [st sid tid plan reason]
-  (def [rounds relief] (live-rounds st sid tid))
-  (when-let [p (and plan (relief-payload rounds relief (plan 0) (plan 1) reason))]
-    (store/append st sid turn-eviction-kind p :turn-id tid)
-    p))
 
 (defn evict-one-step
-  "One recovery eviction step after a provider's context rejection (or the
-  governor's, REASON saying which): the oldest retained turn but the live
-  one TID when one exists, else the live turn's rounds thinned while any
-  but its newest live-whole-rounds is still whole, and half its retained
-  rounds once none is.  Returns true when it moved anything."
+  "One recovery eviction step after a context rejection: the oldest retained
+  turn but TID, else the live turn's rounds (relief.janet).  True when it
+  moved anything."
   [st sid tid reason]
-  (def step (take 1 (evict-for-budget st sid tid -1)))
-  (if (not (empty? step))
-    (do (record-eviction st sid step reason tid) true)
-    (when tid
-      (def [rounds relief] (live-rounds st sid tid))
-      (def n (length rounds))
-      (def thinned (thinned-count rounds relief))
-      (def thin (max thinned (- n live-whole-rounds)))
-      (truthy? (record-relief st sid tid
-                              (if (> thin thinned) [thin 0] [thinned (max 1 (div n 2))])
-                              reason)))))
+  ((slot/resolve relief-slot 'evict-one-step) st sid tid reason))
 
-(defn- prompt-estimate
-  "The estimate of a request carrying SYSTEM, HEAD, TOOLS and SID's replay."
-  [st sid system head tools]
-  (+ (estimate-tokens (or system "")) (estimate-tokens (or tools []))
-     (estimate-tokens (messages st sid {:head head}))))
-
-(defn- tokens-text [v]
-  (def v (or v 0))
-  (defn tenths-of [unit suffix]
-    (def tenths (math/floor (/ (+ (* v 10) (math/floor (/ unit 2))) unit)))
-    (string (math/floor (/ tenths 10)) (if (pos? (% tenths 10)) (string "." (% tenths 10)) "") suffix))
-  (cond (< v 1000) (string/format "%d" v) (< v 999950) (tenths-of 1000 "k") (tenths-of 1000000 "M")))
-
-(def context-warning
-  "What the model reads once its window crosses the eviction line: the
-  size, the line, and the one call that moves first."
-  "[context %s of %s, past the %d%% line: the next request evicts your oldest history unless it shrinks first. (context :drop SPANS :keep IDS :note TEXT) shrinks it in one call, and the note keeps what you still need. One warning until it shrinks.]")
+(defn prompt-estimate
+  "The calibrated estimate of target T's request carrying SYSTEM, HEAD,
+  TOOLS and SID's replay (request-estimate)."
+  [st sid t system head tools]
+  (request-estimate t system (messages st sid {:head head}) tools))
 
 (defn govern
-  "Keep SID's next request inside WINDOW before it goes out (upstream's
+  "Keep SID's next request inside the window before it goes out (upstream's
   choose-history-boundary and warned-before-evicting-p).  Past the trigger
   the model is warned first, once (a reminder fact; LIVE, the turn's live
   table, keeps :context-warned), unless the request is past the whole
   window; past it again, whole turns but the live one TID leave, oldest
   first, toward the floor, and still past it the live turn relieves itself.
   Under the trigger and past the soft ceiling, the live turn's settled
-  results thin toward the soft floor.  A nil WINDOW is unknown and arms
-  nothing.  Returns :warned, :evicted (the history floor moved), :relieved
-  (only the live turn did), or nil."
-  [st sid tid window system head tools &opt live]
+  results thin toward the soft floor (relief.janet acts).  T is the turn's
+  target: its window (window-view) and the ratio its estimates are scaled
+  by (request-estimate); a window nobody knows arms nothing.  Returns
+  :warned, :evicted (the history floor moved), :relieved (only the live
+  turn did), or nil."
+  [st sid tid t system head tools &opt live]
+  (def window (window t st))
   (when (and window (pos? window))
-    (def trigger (* window eviction-trigger-ratio))
-    (def floor (* window eviction-floor-ratio))
-    (def fixed (+ (estimate-tokens (or system "")) (estimate-tokens (or tools []))))
-    (def est (prompt-estimate st sid system head tools))
-    (cond
-      (and (> est trigger) live tid (not (live :context-warned)) (<= est window))
-      (do (store/append st sid prompt-kind
-                        @{"text" (string/format context-warning (tokens-text (math/round est)) (tokens-text window)
-                                                (math/round (* 100 eviction-trigger-ratio)))}
-                        :turn-id tid)
-          (put live :context-warned true)
-          :warned)
-      (> est trigger)
-      (let [out (evict-for-budget st sid tid (- floor fixed))
-            evicted (record-eviction st sid out "budget_fill" tid)
-            after (if evicted (prompt-estimate st sid system head tools) est)
-            relieved (when (> after trigger)
-                       (record-relief st sid tid (live-relief-plan st sid tid (- after floor)) "budget_fill"))]
-        (cond evicted :evicted relieved :relieved))
-      (do
-        (when live (put live :context-warned nil))
-        (when-let [ceiling (soft-ceiling)]
-          (when (and tid (< ceiling est trigger))
-            (def soft-floor (* ceiling (soft-floor-ratio)))
-            (when (record-relief st sid tid (soft-relief-plan st sid tid (- est soft-floor) (- ceiling soft-floor))
-                                 "soft_ceiling")
-              :relieved)))))))
+    (def est (prompt-estimate st sid t system head tools))
+    (def ceiling (soft-ceiling))
+    (if (or (> est (* window eviction-trigger-ratio)) (and ceiling tid (> est ceiling)))
+      ((slot/resolve relief-slot 'govern-past) st sid tid t system head tools live window est)
+      (do (when live (put live :context-warned nil)) nil))))
 
 (def max-overflow-recoveries
   "How many rejection-driven eviction steps one provider call may take
@@ -1507,21 +1177,14 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   keeps a 400 that merely matches the needles from evicting a session."
   8)
 
-(def overflow-needles
-  "What a 400's detail says when the request was over the model's window."
-  ["context" "prompt is too long" "input token count"])
-
-(defn overflow-error?
-  "Whether provider error ERR (a {:provider-error :status} table) is the
-  provider's context rejection: a 413, or a 400 (or an in-stream error
-  with no status) whose detail names one of overflow-needles."
-  [err]
-  (when (dictionary? err)
-    (def status (err :status))
-    (def detail (string/ascii-lower (string (or (err :provider-error) ""))))
-    (or (= status 413)
-        (and (or (= status 400) (and (nil? status) (not (err :transport)))) (err :provider-error)
-             (truthy? (some |(string/find $ detail) overflow-needles))))))
+(defn overflow-step
+  "One recovery step after provider error ERR of SID's turn TID on target T,
+  when ERR is the provider's context rejection: the request (SYSTEM,
+  MESSAGES, TOOLS) bounds T's window from above, and the oldest retained
+  turn, else the live turn's rounds, leaves (relief.janet).  True when it
+  moved anything; nil for any other error."
+  [st sid tid t err system messages tools]
+  ((slot/resolve relief-slot 'overflow-step) st sid tid t err system messages tools))
 
 (defn recall-entry
   "The fact at log position N, whole."
@@ -1539,104 +1202,16 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
     "turn.tool_result" (p "result")
     (json/encode e 2)))
 
-# --- recall-log: the model-facing history read
-#
-# Port of recall.lisp.  The log is lossless and eviction only moves what
-# the window shows: what leaves the window never leaves the log.  Scan
-# large, return small: recall-log matches over the payloads and returns
-# clipped one-line rows, because its output prints straight back into the
-# window eviction just freed; recall-entry returns one body whole.
+# --- recall-log: the model-facing history read (recall.janet, a slot: it
+# rides the image packed until a snippet first asks it)
 
-(def recall-kinds
-  "The conversational kinds recall-log scans by default: operator input,
-  assistant answers, and the tool traffic between them."
-  ["turn.input_committed" "turn.assistant_message_completed" "turn.tool_call_started" "turn.tool_result"])
-
-(defn- like-peg
-  "SQL LIKE PATTERN (% any run, _ one character) as a PEG finding it
-  anywhere in a lowercased text: ASCII case-insensitive."
-  [pattern]
-  (def parts @[])
-  (var lit @"")
-  (defn flush [] (unless (empty? lit) (array/push parts (string lit)) (set lit @"")))
-  (each c (string/ascii-lower pattern)
-    (case c
-      (chr "%") (do (flush) (array/push parts '(any 1)))
-      (chr "_") (do (flush) (array/push parts '(+ (range "\x00\x7F") (* (range "\xC0\xFF") (any (range "\x80\xBF"))) 1)))
-      (buffer/push-byte lit c)))
-  (flush)
-  (peg/compile ~(* ,;parts)))
-
-(defn- without-reasoning
-  "PAYLOAD less the message's thinking: recall never hands the model its
-  own thinking back."
-  [p]
-  (if (and (dictionary? p) (p "blocks"))
-    (merge p {"blocks" (filter |(not= "thinking" (get $ "type")) (p "blocks"))})
-    p))
-
-(defn- recall-text [e]
-  (def p (or (e "payload") {}))
-  (case (e "type")
-    "turn.input_committed" [:role (or (p "role") "user")
-                            (string/join (seq [b :in (or (p "content") []) :when (b "text")] (b "text")) "\n")]
-    "turn.assistant_message_completed" [:role "assistant"
-                                        (string/join (seq [b :in (or (p "blocks") []) :when (= "text" (b "type"))] (b "text")) "")]
-    "turn.tool_call_started" [:tool (p "tool-name") (or (p "arguments") (json/encode (or (p "input") {})))]
-    "turn.tool_result" [:tool (p "tool-name") (string (or (p "result") ""))]
-    [nil nil nil]))
-
-(defn- clip-row-text [text n]
-  (def cut (if (> (length text) n)
-             (let [end (do (var i n) (while (and (pos? i) (= 0x80 (band (text i) 0xC0))) (-- i)) i)]
-               (string (string/slice text 0 end) "…"))
-             text))
-  (string/join (string/split "\n" (string/replace-all "\t" " " (string/replace-all "\r" " " cut))) " "))
-
-(defn recall-row
-  "One row of event E: @{:seq :at :kind [:turn] [:role R | :tool T]
-  [:duration-ms] [:text]} -- never the message's thinking.  CLIP cuts the
-  body to that many characters on one line; nil leaves it whole."
-  [e &opt clip]
-  (def [key speaker text] (recall-text e))
-  (def row @{:seq (e "seq") :at (e "occurred_at") :kind (e "type")})
-  (when (e "turn_id") (put row :turn (e "turn_id")))
-  (when key (put row key speaker))
-  (when-let [ms (and (= "turn.tool_result" (e "type")) (get-in e ["payload" "duration-ms"]))] (put row :duration-ms ms))
-  (when (and text (not (empty? text))) (put row :text (if clip (clip-row-text text clip) text)))
-  row)
+(def- recall-slot (slot/declare "./recall" ['recall-log]))
 
 (defn recall-log
-  "Scan SID's log and return clipped rows, oldest first.  :match is a SQL
-  LIKE fragment (%% and _ wildcards, ASCII case-insensitive) tested against
-  the payload less its thinking; :kinds narrows to a kind or a list of them
-  (default recall-kinds); :before and :after bound by :seq, the numbers
-  eviction stubs cite.  The scan reads the events the session composes --
-  its own and each ancestor's up to its fork -- including turns an undo
-  hid.  When more rows match than :limit (20), the newest are returned and
-  the first element is (:matched N :showing M): page older with :before.
-  Each body is clipped to :clip (200) characters; (recall-entry seq) reads
-  one whole."
+  "Scan SID's log and return clipped rows, oldest first (recall.janet's
+  recall-log: :match :kinds :before :after :limit :clip)."
   [st sid & options]
-  (def {:match pattern :kinds kinds :before before :after after :limit limit :clip clip} (table ;options))
-  (unless sid (error "recall-log has no session scope: no ambient session is bound (evaluate inside a turn) and no :session-id was passed"))
-  (def limit (or limit 20))
-  (unless (and (int? limit) (pos? limit)) (error "recall-log's :limit must be a positive integer"))
-  (def kinds (cond (nil? kinds) recall-kinds (indexed? kinds) (if (empty? kinds) recall-kinds kinds) [kinds]))
-  (def kinds (map string kinds))
-  (def pat (when pattern (like-peg (string pattern))))
-  (def found @[])
-  (each e (checkpoint/composed-events st sid)
-    (when (and (index-of (e "type") kinds)
-               (or (nil? before) (< (e "seq") before))
-               (or (nil? after) (> (e "seq") after))
-               (or (nil? pat) (peg/find pat (string/ascii-lower (json/encode (without-reasoning (e "payload")))))))
-      (array/push found e)))
-  (def shown (array/slice found (max 0 (- (length found) limit))))
-  (def rows (map |(recall-row $ (if (nil? clip) 200 clip)) shown))
-  (if (> (length found) (length rows))
-    @[[:matched (length found) :showing (length rows)] ;rows]
-    rows))
+  ((slot/resolve recall-slot 'recall-log) st sid ;options))
 
 # ------------------------------------------------------ the context.txt file
 #
@@ -2050,177 +1625,24 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 (evolve/expose 'context context (get (dyn 'context) :doc))
 
 # ------------------------------------------------------------ /context
-#
-# Port of src/tui/commands/context-view.lisp's breakdown and headless arm:
-# the window split into its parts -- the standing prompt, the tools, the
-# history -- each estimated from what the next request would carry and
-# scaled to the newest round's measured prompt when one stands (a round
-# measured before the newest eviction counts turns the window no longer
-# holds, so the estimate stands in until the next round reports).
-# Narrowed: this organism's prompt has no skills-and-memories index part
-# and no [[note]] part of its own (both are inside the standing prompt or
-# the history here).
+# The breakdown /context answers rides context-view.janet, a slot: the image
+# carries it packed until the command first asks.
 
-(def context-parts
-  "The parts /context splits the window into, as [key label tone]."
-  [[:prompt "standing prompt" "context-prompt"] [:tools "tools" "context-tools"] [:history "history" "thought"]])
-
-(defn- turn-units
-  "SID's retained turns, in the order they end, each @{:turn-id :number
-  :tokens :prompt :terminal}: the units an eviction takes, oldest first."
-  [st sid running]
-  (def events (store/session-events st sid))
-  (def evicted (evicted-turns events))
-  (def [visible _] (checkpoint/visible-turn-set st sid))
-  (def order (turn-order events))
-  (def sizes @{})
-  (def prompts @{})
-  (def ended @{})
-  (each e events
-    (when-let [t (e "turn_id")]
-      (when (visible t)
-        (put sizes t (+ (or (sizes t) 0) (estimate-tokens (e "payload"))))
-        (case (e "type")
-          "turn.started" (unless (prompts t) (put prompts t (let [i (get-in e ["payload" "input"])] (if (string? i) i ""))))
-          "turn.completed" (put ended t true)
-          "turn.failed" (put ended t true)
-          "turn.cancelled" (put ended t true)))))
-  (seq [[i t] :pairs order :when (and (visible t) (not (evicted t)))]
-    @{:turn-id t :number (inc i) :tokens (or (sizes t) 0) :prompt (or (prompts t) "")
-      :terminal (and (ended t) (not= t running))}))
-
-(defn- usage-occupancy [p]
-  (+ (or (p "input-tokens") 0) (or (p "cached-input-tokens") 0) (or (p "cache-write-tokens") 0)))
-
-(defn context-rounds
-  "SID's provider rounds, oldest first, each [tokens evicted-before]: the
-  prompt the round placed in the window and whether an eviction moved the
-  floor since the round before.  The second value: an eviction no round
-  has followed yet."
-  [st sid]
-  (def rounds @[])
-  (var pending false)
-  (each e (store/session-events st sid)
-    (case (e "type")
-      "session.context.evicted" (set pending true)
-      "context.evicted" (set pending true)
-      "turn.usage" (let [p (e "payload")]
-                     (unless (p "voided")
-                       (def tokens (usage-occupancy p))
-                       (when (pos? tokens) (array/push rounds [tokens pending]) (set pending false))))))
-  [rounds pending])
-
-(defn context-breakdown
-  "SID's window split into CONTEXT-PARTS: @{:total :estimated :parts
-  :units}, SYSTEM the standing prompt and TOOLS the specs the next request
-  carries, RUNNING the turn in flight.  nil when there is nothing to
-  estimate."
-  [st sid system tools &opt running]
-  (def units (turn-units st sid running))
-  (def standing (estimate-tokens (or system "")))
-  (def tool-sizes (seq [t :in (or tools [])] [(or (t "name") "tool") (estimate-tokens t)]))
-  (def tools-total (sum (map |($ 1) tool-sizes)))
-  (def history (sum (map |($ :tokens) units)))
-  (def estimate (+ standing tools-total history))
-  (when (pos? estimate)
-    (def events (store/session-events st sid))
-    (def newest (last (filter |(and (= "turn.usage" ($ "type")) (not (get-in $ ["payload" "voided"]))
-                                 (pos? (usage-occupancy ($ "payload")))) events)))
-    (def evicted-after (and newest (find |(and (eviction-fact? $) (> ($ "seq") (newest "seq"))) events)))
-    (def measured (and newest (not evicted-after) (usage-occupancy (newest "payload"))))
-    (def total (if measured measured estimate))
-    (def factor (/ total estimate))
-    (defn scaled [n] (math/round (* factor n)))
-    (def scaled-units (seq [u :in units] (merge u {:tokens (scaled (u :tokens))})))
-    (def prompt-s (scaled standing))
-    (def tools-s (scaled tools-total))
-    @{:total total :estimated (not measured) :units scaled-units
-      :parts @[@{:key :prompt :tokens prompt-s :items @[["standing prompt" prompt-s]]}
-               @{:key :tools :tokens tools-s :items (seq [[n k] :in tool-sizes] [n (scaled k)])}
-               @{:key :history :tokens (max 0 (- total prompt-s tools-s))
-                 :items (seq [u :in scaled-units] [(u :prompt) (u :tokens)])}]}))
+(def- view-slot (slot/declare "./context-view" ['context-window-view 'context-summary 'context-answer]))
 
 (defn context-window-view
   "[window grade]: the window target T's next request is held to and where
-  it came from (window-view); nil and unknown without a target."
+  it came from (context-view.janet)."
   [st &opt t]
-  (if (and t (get t "model")) (let [[w g] (window-view st t)] [w g]) [nil "unknown"]))
-
-(defn- percent-text [n whole]
-  (if (and whole (pos? whole)) (string/format "%.1f%%" (* 100 (/ n whole))) "?"))
+  ((slot/resolve view-slot 'context-window-view) st t))
 
 (defn context-summary
-  "The line under /context's title => [text tone]: what it runs on, where
-  the window came from and where eviction starts -- or, in the danger
-  tone, that the next request evicts."
+  "The line under /context's title => [text tone] (context-view.janet)."
   [about grade window total]
-  (def trigger (math/round (* 100 eviction-trigger-ratio)))
-  (cond
-    (nil? window)
-    [(string (if about (string about " · ") "") "window unknown · nothing evicts until a window is known") :muted]
-    (>= total (* window eviction-trigger-ratio))
-    [(string "past the " trigger "% line: the next request evicts the oldest turns") :danger]
-    [(string (if about (string about " · ") "") grade " window · evicts at " trigger "% ("
-             (tokens-text (math/floor (* window eviction-trigger-ratio))) "), down to "
-             (math/round (* 100 eviction-floor-ratio)) "%") :muted]))
+  ((slot/resolve view-slot 'context-summary) about grade window total))
 
 (defn context-answer
-  "/context's answer for SID => @{\"text\" ... \"context\" ...}: the
-  occupancy readout, and the breakdown a shell draws its picker from.
-  ARGS opens a part (prompt, tools, history) or `time', each round's
-  prompt from the log.  ABOUT names the target."
-  [st sid args &named system tools running about target]
-  (def asked (string/ascii-lower (string/trim (or args ""))))
-  (def part (find |(= asked (string ($ 0))) context-parts))
-  (def [window grade] (context-window-view st target))
-  (def b (context-breakdown st sid system tools running))
-  (def [rounds trailing] (context-rounds st sid))
-  (def evictions (+ (count |($ 1) rounds) (if trailing 1 0)))
-  (cond
-    (not (or part (empty? asked) (= asked "time")))
-    @{"text" "context: no part by that name; /context alone shows them all"}
-    (= asked "time")
-    @{"text" (if (empty? rounds) "no provider round in the log yet"
-               (string (length rounds) " round" (if (= 1 (length rounds)) "" "s")
-                       " · peak " (tokens-text (max ;(map first rounds)))
-                       " · now " (tokens-text (if b (b :total) ((last rounds) 0)))
-                       " · " evictions " eviction" (if (= 1 evictions) "" "s")))}
-    (nil? b) @{"text" "nothing in the window yet"}
-    (let [parts-json (seq [p :in (b :parts)]
-                       @{"key" (string (p :key)) "label" ((find |(= (p :key) ($ 0)) context-parts) 1)
-                         "tone" ((find |(= (p :key) ($ 0)) context-parts) 2)
-                         "tokens" (p :tokens)
-                         "items" (seq [[t n] :in (p :items)] @{"text" t "tokens" n})})
-          units-json (seq [u :in (b :units)]
-                       @{"turn_id" (u :turn-id) "number" (u :number) "tokens" (u :tokens)
-                         "prompt" (u :prompt) "terminal" (truthy? (u :terminal))})
-          [summary tone] (context-summary about grade window (b :total))
-          mark (if (b :estimated) "~" "")
-          data @{"total" (b :total) "estimated" (b :estimated) "window" window "grade" grade
-                 "trigger_ratio" eviction-trigger-ratio "summary" summary "summary_tone" (string tone)
-                 "rounds" (length rounds) "evictions" evictions
-                 "parts" parts-json "units" units-json}]
-      (if part
-        (let [p (find |(= (string (part 0)) ($ "key")) parts-json)]
-          @{"text" (string/join [(string (part 1) " · " (tokens-text (p "tokens")) "  " (percent-text (p "tokens") window))
-                                 ;(seq [it :in (p "items")]
-                                    (string "  " (or (util/first-line (it "text")) "(empty)") "  " (tokens-text (it "tokens"))))]
-                                "\n")
-            "context" data "part" (p "key")})
-        (let [history (find |(= "history" ($ "key")) parts-json)
-              units (b :units)
-              cap (let [i (find-index |($ :terminal) (reverse units))] (if i (- (length units) i) 0))
-              evictable (max 0 (min (dec (length units)) cap))]
-          @{"text" (string "context" (if about (string " · " about) "") " · " sid "\n"
-                           "occupancy: " mark (tokens-text (b :total))
-                           (if window
-                             (string " / " (tokens-text window)
-                                     " (" (percent-text (b :total) window) ") · free " (tokens-text (max 0 (- window (b :total))))
-                                     " (" grade ")")
-                             " · window unknown")
-                           (if (b :estimated) " · no provider round yet, estimated from the record" "") "\n"
-                           "parts: " (tokens-text (+ ((get (b :parts) 0) :tokens) ((get (b :parts) 1) :tokens))) " standing (prompt "
-                           (tokens-text ((get (b :parts) 0) :tokens)) " · tools " (tokens-text ((get (b :parts) 1) :tokens)) ") · "
-                           (tokens-text (history "tokens")) " history (" (length units) " turn" (if (= 1 (length units)) "" "s")
-                           " kept) · evictable: " (if (pos? evictable) (string evictable " turns") "none"))
-            "context" data})))))
+  "/context's answer for SID => @{\"text\" ... \"context\" ...}
+  (context-view.janet): :system :tools :running :about :target."
+  [st sid args & options]
+  ((slot/resolve view-slot 'context-answer) st sid args ;options))
