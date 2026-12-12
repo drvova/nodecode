@@ -346,6 +346,23 @@
   (check (= proj ((turn/session other) "cwd")) "a session elsewhere stays")
   (check (= a (get-in (first (events-of s1 "session.moved")) ["payload" "from"])) "the fact keeps where it was"))
 
+(deftest "past the fill threshold every [seq] line says how full the window is"
+  (use-mock)
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "200000")
+  (def sid (turn/new-session :cwd proj))
+  (array/clear (m :requests))
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(+ 1 2)"}}] :input-tokens 30000})
+  (array/push (m :script) {:tools [{:name "eval" :input {"form" "(+ 2 3)"}}] :input-tokens 70000})
+  (array/push (m :script) {:text "done"})
+  (ask sid "add")
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
+  (def rs (events-of sid "turn.tool_result"))
+  (check (nil? (get-in rs [0 "payload" "metadata" "spend"])) "under 60k: nothing said")
+  (check (= "[context 70k of 200k]" (get-in rs [1 "payload" "metadata" "spend"])) "past it, beside the result")
+  (check (not (string/find "context 70k" (get-in rs [1 "payload" "result"]))) "never inside it")
+  (check (string/find (string "[seq " ((rs 1) "seq") " · context 70k of 200k]") ((last (m :requests)) :body))
+         "the model's copy grows it in its [seq] line"))
+
 (deftest "a session's effort binds only where its target admits it"
   (use-mock nil [{"id" "m1" "reasoning_options" [{"type" "effort" "values" ["low" "high"]}]}])
   (def sid (turn/new-session :cwd proj))

@@ -461,11 +461,26 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   executed call and never the operator's."
   "[context note]")
 
+(defn token-count
+  "Compact token count: plain below 1000, tenth-precision k to a million,
+  tenth-precision M past it, a trailing .0 dropped (upstream's format-token-count)."
+  [value]
+  (defn tenths [unit suffix]
+    (def t (math/floor (/ (+ (* value 10) (math/floor (/ unit 2))) unit)))
+    (string (math/floor (/ t 10)) (if (pos? (% t 10)) (string "." (% t 10)) "") suffix))
+  (cond (< value 1000) (string value)
+        (< value 999950) (tenths 1000 "k")
+        (tenths 1000000 "M")))
+
 (defn seq-line
   "The line every tool result the model reads ends with: the log position
-  of its fact, which (context :drop ...) and (recall-entry N) name."
-  [n]
-  (string "[seq " n "]"))
+  of its fact, which (context :drop ...) and (recall-entry N) name, and
+  after it the facts of the SPEND line its metadata carries, in the one
+  bracket (upstream's seq-line): `[seq 57 · context 87k of 180k]'."
+  [n &opt spend]
+  (string "[seq " n
+          (if (and (string? spend) (> (length spend) 2)) (string " · " (string/slice spend 1 -2)) "")
+          "]"))
 
 # --- the eviction stub -------------------------------------------------------
 # Upstream: engine/context.lisp's history-eviction-stub and its parts.  The
@@ -616,7 +631,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
                       (thinned-result-text result (e "seq"))
                       result))
           (array/push out @["tool" [@{"type" "tool_result" "id" (p "call-id") "name" (p "tool-name")
-                                      "text" (string text "\n" (seq-line (e "seq"))) "is_error" (p "failed")}] id t]))
+                                      "text" (string text "\n" (seq-line (e "seq") (get-in p ["metadata" "spend"]))) "is_error" (p "failed")}] id t]))
         # A prompt change stands where it was noticed, as the harness's own
         # message (turn-prompt).
         "turn.context.prompt"
@@ -1160,7 +1175,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 
 (def- file-slot
   (slot/declare "./context-file" ['context-file 'render-context 'export-context-file 'context-blocks
-                                  'token-count 'sync-workspace]))
+                                  'sync-workspace]))
 
 (defn context-file
   "SID's working copy: store- and session-local, no project file claimed."
@@ -1184,11 +1199,6 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   BODY] (context-file.janet's)."
   [text]
   ((slot/resolve file-slot 'context-blocks) text))
-
-(defn token-count
-  "Compact token count (upstream's format-token-count)."
-  [value]
-  ((slot/resolve file-slot 'token-count) value))
 
 (defn sync-workspace
   "At a model-request boundary of turn TID: take the edit SID's context.txt

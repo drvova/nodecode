@@ -326,24 +326,13 @@
                                             (or (not= "assistant" (entry "kind")) (entry "text"))))
                       (pairs exported))}])
 
-(defn token-count
-  "Compact token count: plain below 1000, tenth-precision k to a million,
-  tenth-precision M past it, a trailing .0 dropped (upstream's format-token-count)."
-  [value]
-  (defn tenths [unit suffix]
-    (def t (math/floor (/ (+ (* value 10) (math/floor (/ unit 2))) unit)))
-    (string (math/floor (/ t 10)) (if (pos? (% t 10)) (string "." (% t 10)) "") suffix))
-  (cond (< value 1000) (string value)
-        (< value 999950) (tenths 1000 "k")
-        (tenths 1000000 "M")))
-
 (defn- edit-receipt
   "What the model reads of an accepted edit."
   [counts first-change total before after]
   (string "context edit accepted: " (counts "kept") " kept · " (counts "edited") " edited · "
           (counts "removed") " removed · " (counts "notes") " note" (if (= 1 (counts "notes")) "" "s")
           (if (pos? (counts "restored")) (string " · " (counts "restored") " restored") "")
-          "; editable text ~" (token-count (math/ceil (/ before 4))) " → ~" (token-count (math/ceil (/ after 4)))
+          "; editable text ~" (context/token-count (math/ceil (/ before 4))) " → ~" (context/token-count (math/ceil (/ after 4)))
           " tokens; "
           (if (zero? first-change)
             "it changes from the first message, so the history after the system prompt is sent uncached once"

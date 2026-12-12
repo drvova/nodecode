@@ -343,6 +343,33 @@
               "). No tool call runs from here: answer now with what is done and what is left."))
     (do (++ (live :calls)) nil)))
 
+(def context-line-ratio
+  "How full the window is before a turn without a budget says so on every
+  result: `context 95k of 180k'."
+  0.5)
+
+(def context-line-floor-tokens
+  "The context a result says out loud from, whatever the window is: the
+  smaller of it and context-line-ratio's share of the window binds."
+  60000)
+
+(defn- context-text
+  "The context the newest round of LIVE filled, `context 87k of 1M', the
+  window left out when nothing knows it, or nil before a round reported."
+  [live]
+  (when-let [tokens (live :context-tokens)]
+    (string "context " (context/token-count tokens)
+            (if-let [w (live :context-window)] (string " of " (context/token-count w)) ""))))
+
+(defn- context-line-due?
+  "Whether LIVE's results say how full the window is: past the smaller of
+  context-line-floor-tokens and context-line-ratio of the window."
+  [live]
+  (def w (live :context-window))
+  (def ratio (when (and (number? w) (pos? w)) (* context-line-ratio w)))
+  (def threshold (if ratio (min ratio context-line-floor-tokens) context-line-floor-tokens))
+  (and (live :context-tokens) (>= (live :context-tokens) threshold)))
+
 (defn- spend-line [live]
   (def b (live :budget))
   (def share (budget-share live))
@@ -352,7 +379,8 @@
                                     (string (live :rounds) " round" (if (= 1 (live :rounds)) "" "s"))
                                     (if (b :calls) (string (live :calls) " of " (b :calls) " calls")
                                       (string (live :calls) " call" (if (= 1 (live :calls)) "" "s")))
-                                    (when (b :tokens) (string (billable live) " of " (b :tokens) " tokens"))])
+                                    (when (b :tokens) (string (billable live) " of " (b :tokens) " tokens"))
+                                    (context-text live)])
                            " · ")
           (cond (>= share 1) "; the budget is spent: the next tool call is refused, so answer with what is done and what is left"
                 (>= share budget-nearly-spent) "; the budget is nearly spent: finish, then answer with what is done and what is left"
@@ -700,8 +728,14 @@
           (def text (if (live :budget) (string text "\n" (spend-line live)) text))
           (def payload @{"call-id" (c "id") "tool-name" (c "name") "result" text
                          "duration-ms" ms "failed" (truthy? err)})
+          # Past the fill threshold a turn without a budget says how full the
+          # window is: the line rides the fact's metadata, and only the
+          # model's copy grows it, in its [seq] line.
+          (when (and (not (live :budget)) (context-line-due? live))
+            (put payload "metadata" @{"spend" (string "[" (context-text live) "]")}))
           # A changed tree rides the round's last result as its workspace_diff.
-          (when (and diff (= i (dec (length calls)))) (put payload "metadata" @{"workspace_diff" diff}))
+          (when (and diff (= i (dec (length calls))))
+            (put payload "metadata" (merge (or (payload "metadata") @{}) @{"workspace_diff" diff})))
           # A call that went on in the background says so: its exit fact closes it.
           (when-let [bg (execs/backgrounded (c "id"))]
             (put payload "metadata" (merge (or (payload "metadata") @{}) @{"background_shell" (execs/running-document bg)})))
