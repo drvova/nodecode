@@ -118,9 +118,9 @@
     # (tui/tree, tui/cell-control, tui/open-effect): 4,659,000 in all, the
     # eager part unmoved, so the image's limit moved with it.  The prime
     # round -- the todo verb and tray, /btw's pane and route, the changes
-    # ledger and call durations -- took it from 4,699,900 to the size
-    # checked below; 2,900 of that is eager (the todo verb), the rest the
-    # TUI pack and the api slot.
+    # ledger and call durations -- took it from 4,699,900 to 4,723,700;
+    # 4,200 of that is eager (the todo verb and catalog entries, still well
+    # inside its own limit), the rest the TUI pack and the api slot.
     (check (< (x :image) 4730000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))
