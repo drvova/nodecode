@@ -378,7 +378,10 @@
                               (= "running" (get shell "status")) "background"
                               "complete"))
   (put row :error-p (and error-p true))
-  (put row :metadata (and (dictionary? metadata) metadata))
+  # The exit fact names the tree's change only when it moved after the
+  # yield; else the handoff's diff still says what the call changed.
+  (def kept (and exited (not (get metadata "workspace_diff")) (get (row :metadata) "workspace_diff")))
+  (put row :metadata (and (dictionary? metadata) (if kept (merge metadata {"workspace_diff" kept}) metadata)))
   (put row :retention :persisted-history)
   (put row :hydrated true)
   state)

@@ -163,6 +163,29 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "then closes"))
 
+(deftest "dialog: /changes lists the files the calls changed, Enter their calls, Esc back"
+  (def model (frame-model 100 30))
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" {"turn_id" turn}})
+  (each [turn id files] [["t1" "c1" [["src/a.janet" 3 1] ["README.md" 2 0]]] ["t2" "c2" [["src/a.janet" 1 1]]]]
+    (ig/apply-event (model :state) (ev "turn.tool_call_started" {"call-id" id "tool-name" "eval" "arguments" "{}"} turn))
+    (ig/apply-event (model :state) (ev "turn.tool_result" {"call-id" id "tool-name" "eval" "result" "ok"
+                                                           "metadata" {"workspace_diff" {"files" (seq [[p a r] :in files] {"path" p "added" a "removed" r})}}}
+                                   turn)))
+  (type-string model "/changes")
+  (press model :enter)
+  (def d (dialog/current model))
+  (check (and d (= "Changes (2)" (d :title))) "the ledger opens, titled with its count")
+  (check (deep= @["src/a.janet" "README.md"] (map |($ :label) (d :rows))) "newest first")
+  (check (= "+4 -2  2 turns" ((first (d :rows)) :detail)) ((first (d :rows)) :detail))
+  (check (rows-carry? (map lay/plain-frame-row (frame/compose-frame model)) "+2 -0  1 turn") "the rows paint")
+  (press model :enter)
+  (def h (dialog/current model))
+  (check (and h (= "src/a.janet" (h :title))) "Enter lists the file's calls")
+  (check (deep= @["+1 -1" "+3 -1"] (map |($ :label) (h :rows))) "newest call first")
+  (check (string/has-prefix? "turn 2 · eval" ((first (h :rows)) :detail)) ((first (h :rows)) :detail))
+  (press model :escape)
+  (check (= "Changes (2)" ((dialog/current model) :title)) "Esc goes back to the ledger"))
+
 (deftest "dialog: a tall answer opens the Answer picker, Enter on a row closes it"
   (def model (frame-model 80 24))
   (composer/show-status model (string/join (seq [i :range [0 40]] (string "line " i)) "\n") :title "/usage")

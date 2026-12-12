@@ -121,7 +121,7 @@
     # ledger and call durations -- took it from 4,699,900 to the size
     # checked below; 2,900 of that is eager (the todo verb), the rest the
     # TUI pack and the api slot.
-    (check (< (x :image) 4710000) (string "the image is " (x :image) " bytes"))
+    (check (< (x :image) 4730000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")

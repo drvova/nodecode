@@ -1,8 +1,8 @@
 # commands.janet -- what a slash command does in the full-screen TUI: the
 # catalog's dispatch, the bare dialogs each command answers typed alone
-# (help, sessions, rename, export, tree, history, themes, details, think, evict,
-# status, usage, account, privacy, snapshots, gateway; /fork, /context,
-# /btw, /doctor, /backup, /profile, /web, /import, /gc and /execs are
+# (help, sessions, rename, export, tree, history, changes, themes, details,
+# think, evict, status, usage, account, privacy, snapshots, gateway; /fork,
+# /context, /btw, /doctor, /backup, /profile, /web, /import, /gc and /execs are
 # tui/home-commands.janet's), the cell commands the gateway serves, and the
 # `?`, Ctrl+R and Ctrl+S chords.
 #
@@ -337,6 +337,39 @@
 (defn- navigate [model cmd]
   (lane-call model cmd (fn [model r]
                          (show model (or (r "message") (r "status")) :error-p (= "rejected" (r "status"))))))
+
+# --------------------------------------------------------------- /changes
+
+(defn- counts-text [e] (string "+" (e :added) " -" (e :removed)))
+
+(defn open-file-changes-dialog
+  "The calls that changed ledger entry E's file, newest first: each one's
+  lines added and removed, its turn and its command; Esc goes BACK."
+  [model e back]
+  (dialog/open-picker-dialog
+    model (e :path)
+    (seq [c :in (e :calls) :let [r (c :row) command (lay/tool-command-string (r :tool-args))]]
+      (row :label (counts-text c)
+           :detail (string "turn " (c :turn) " · " (or (format/text? (r :tool-name)) "call")
+                           (if command (string " · " (format/one-line (first (string/split "\n" (string/trim command))))) ""))))
+    nil :empty-label "No call changed it." :subtitle (string (length (e :calls)) " call" (if (= 1 (length (e :calls))) "" "s") " · " (counts-text e))
+    :on-cancel back)
+  nil)
+
+(defn open-changes-dialog
+  "/changes: every file the session's calls changed (the changes ledger),
+  newest first, its lines added and removed summed and the turns that
+  touched it; Enter lists the calls that changed it."
+  [model]
+  (def entries (lay/changes-ledger (model :state)))
+  (dialog/open-picker-dialog
+    model (string "Changes (" (length entries) ")")
+    (seq [e :in entries]
+      (row :label (e :path) :value e
+           :detail (string (counts-text e) "  " (e :turns) " turn" (if (= 1 (e :turns)) "" "s"))))
+    (fn [model e] (open-file-changes-dialog model e open-changes-dialog) nil)
+    :searchable true :search-placeholder "Type to search files…" :empty-label "No call has changed a file yet.")
+  nil)
 
 # --------------------------------------------------------------- /themes
 
@@ -681,6 +714,7 @@
   (merge-into handlers
               @{"help" (bare "help" open-help-dialog)
                 "history" (bare "history" open-prompt-history-dialog)
+                "changes" (bare "changes" open-changes-dialog)
                 "sessions" (bare "sessions" open-sessions-dialog)
                 "clear" (bare "clear"
                               (fn [model]
