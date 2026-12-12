@@ -33,6 +33,8 @@
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 
+(var- refreshing "Whether a /models open's listing refresh is in flight." false)
+
 (def key-check-seconds "How long the key check waits for the provider." 15)
 
 (def key-pages
@@ -464,19 +466,33 @@
       (read-into "/api/gateway/auxiliary-model" "aux" (fn [v] (set aux v)))
       (read-into "/api/gateway/decider-model" "decider" (fn [v] (set decider v))))
     (when (= lands :backup) (put d :title "Add a backup"))
-    (api-call model "GET" "/api/gateway/models" nil
-              (fn [model v]
-                (when (= d (dialog/current model))
-                  (def rows (if (v :error) @[] (models-rows v)))
-                  (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
-                  (restock)
-                  (when provider (put d :title (string "Models · " provider)))
-                  (put d :empty-label (if (v :error) (v :error) "No models found"))
-                  (def t (or (model :target) {}))
-                  (when (= "main" (on-tab))
-                    (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) (dialog/picker-visible-rows d))
-                                          (if provider 2 0))))
-                  (dialog/forget-visible-memo d))))
+    (var seated false)
+    (defn take-models [model v]
+      (when (= d (dialog/current model))
+        (def rows (if (v :error) @[] (models-rows v)))
+        (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
+        # A second reading (the refreshed listings) keeps the reader's row.
+        (restock (not seated))
+        (when provider (put d :title (string "Models · " provider)))
+        (put d :empty-label (if (v :error) (v :error) "No models found"))
+        (def t (or (model :target) {}))
+        (when (and (not seated) (= "main" (on-tab)))
+          (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) (dialog/picker-visible-rows d))
+                                (if provider 2 0))))
+        (set seated true)
+        (dialog/forget-visible-memo d)))
+    (api-call model "GET" "/api/gateway/models" nil take-models)
+    # The listings past their time (or never fetched) are fetched anew by
+    # the gateway, whose cells' hooks on a listing run, then the list is
+    # read again into the picker still open (upstream's
+    # start-provider-models-refresh).  One refresh at a time.
+    (def stale (try (provider/stale-provider-ids) ([_] [])))
+    (when (and (not (empty? stale)) (not refreshing))
+      (set refreshing true)
+      (api-call model "POST" "/api/gateway/provider-models/refresh" {"ids" stale}
+                (fn [model _]
+                  (api-call model "GET" "/api/gateway/models" nil
+                            (fn [model v] (set refreshing false) (take-models model v))))))
     nil))
 
 # ------------------------------------------------------------- the effort

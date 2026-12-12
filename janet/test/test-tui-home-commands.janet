@@ -29,6 +29,7 @@
 (import /nodecode/tui/home-commands :as home)
 (import /nodecode/tui/execs :as tui-execs)
 (import /nodecode/tui/gc-report)
+(import /nodecode/tui/transcript/ingest :as ig)
 (import /test/mock)
 (import /nodecode/gateway)
 (import /nodecode/api)
@@ -469,5 +470,37 @@ print(json.dumps(res))
       (when (and res (not (and (res "stopped") (res "context")))) (eprint (res "after_execs") "\n----\n" (res "screen1") "\n----\n" (res "screen")))
       (try (os/execute [;(bin) "gateway" "stop"] :pe (merge (os/environ) {"NODECODE_HOME" tui-home})) ([_] nil))
       ((mk :close)))))
+
+# ------------------------------------------------------------ /export
+
+(deftest "/export: the session as Markdown, in a file where this shell runs"
+  (check (slash/find-builtin "export") "offered")
+  (check (= (util/path-join (os/cwd) "s.md") (commands/markdown-export-path "" "s.md")) "here by default")
+  (check (= (util/path-join home-dir "out/s.md") (commands/markdown-export-path "~/out/" "s.md")) "a folder, ~/ the home's")
+  (check (= (util/path-join home-dir "x.md") (commands/markdown-export-path (util/path-join home-dir "x.md") "s.md")) "a file")
+  (def asked @[])
+  (def server (net/server "127.0.0.1" "0"
+                          (fn [conn]
+                            (defer (net/close conn)
+                              (def buf @"")
+                              (while (and (not (string/find "\r\n\r\n" buf)) (net/read conn 4096 buf)))
+                              (array/push asked (first (string/split "\r\n" buf)))
+                              (def body "# the session\n")
+                              (net/write conn (string "HTTP/1.1 200 OK\r\nContent-Type: text/markdown\r\n"
+                                                      "Content-Disposition: attachment; filename=\"s-home.md\"\r\n"
+                                                      "Content-Length: " (length body) "\r\nConnection: close\r\n\r\n" body))))))
+  (def port (in (net/localname server) 1))
+  (def model (frame-model))
+  (run-line model "/export")
+  (check (= "nothing to export yet: the session has no prompt" (status-said model)) "an empty session")
+  (put model :dialog nil)
+  (put (model :client) :port port)
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (def out (util/path-join home-dir "exports/"))
+  (run-line model (string "/export " out))
+  (check (= "GET /api/gateway/sessions/s-home/export?format=markdown HTTP/1.1" (last asked)) (string/format "%j" asked))
+  (check (= (string "exported to " out "s-home.md") (status-said model)) (status-said model))
+  (check (= "# the session\n" (util/slurp-or (string out "s-home.md"))) "the file the gateway named")
+  (:close server))
 
 (finish)

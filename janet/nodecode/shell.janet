@@ -28,6 +28,7 @@
 (import ./image/term)
 (import ./image/facts)
 (import ./channel-setup)
+(import ./launch-args)
 
 (def- tty (os/isatty stdout))
 
@@ -232,9 +233,12 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       (error (string (r "message"))))))
 
 (defn main
-  "Run the shell on STORE-PATH. SESSION resumes one; PROMPT is the first
-  line; SETUP opens it on a channel's setup (true, or the channel's name)."
-  [store-path &named session first-prompt continue setup]
+  "Run the shell on STORE-PATH. SESSION resumes one; FIRST-PROMPT is the
+  first line, IMAGES the pictures it carries ([MEDIA-TYPE BASE64], named in
+  it already); TARGET pins the fresh session (--provider, --model,
+  --effort); SETUP opens it on a channel's setup (true, or the channel's
+  name)."
+  [store-path &named session first-prompt continue setup images target]
   (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
   (var conn (client/connect port :client-id "nodecode-shell"))
   (var sid session)
@@ -243,6 +247,11 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
     (def mine (find |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"])) (get-in r ["response" "sessions"] [])))
     (if mine (set sid (mine "session_id"))
       (out (dim "no session was begun in this folder; a fresh one\n"))))
+  (var refusal nil)
+  (when (and (nil? sid) target)
+    (def [minted why] (launch-args/open-session port target))
+    (set sid minted)
+    (set refusal why))
   (unless sid
     (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}) ["response" "session_id"])))
   (def frames (mailbox/new))
@@ -440,7 +449,19 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                               (do (out "\n") (os/exit 130))))
                 true)
   (when setup (gateway-setup (if (string? setup) setup nil)))
-  (when first-prompt (send {"type" "start_turn" "request" {"prompt" first-prompt}}))
+  (cond
+    # A target the organism refused: nothing runs on the default instead.
+    refusal (out (red (string "the launch's model was refused: " (string/trimr (string refusal) ". ")
+                              ". Nothing ran: /models picks another\n")))
+    first-prompt
+    (send {"type" "start_turn"
+           "request" (merge {"prompt" first-prompt}
+                            (if (empty? (or images []))
+                              {}
+                              {"content" @[@{"type" "text" "text" first-prompt}
+                                           ;(map (fn [[media-type data]]
+                                                   @{"type" "image" "source" @{"type" "base64" "media_type" media-type "data" data}})
+                                                 images)]}))}))
   (var going true)
   (while going
     (def [_ ch v] (ev/select lines (frames :wake)))

@@ -28,6 +28,8 @@
     (entry "sessions" "Pick a session and switch to it" :aliases ["agents"] :keybind :sessions-dialog)
     (entry "rename" "Name this session, or show its name"
            :help-detail "The name /sessions and the web sidebar show: one line, at most 64 characters. It shows the name, asks for a new one, or gives back the name the first prompt makes. F2 on a row in /sessions renames that session")
+    (entry "export" "Save this session as Markdown"
+           :help-detail "The prompts, the answers, the plans and one line per call, as the transcript shows them, in a file named after the session: in this shell's folder, or in a folder or at a file it asks for. Reasoning and a call's output stay out; the web page's Markdown button saves the same file")
     (entry "execs" "Watch an exec's live output or how it ended, or interrupt it"
            :help-detail "The band shows a pending exec in a five-line window; /execs opens the exec's retained output at panel height, live while it runs. Ctrl+X there interrupts it (the soft abort), Delete the same; Esc closes. The last execs that ended here stay listed with how each ended and its last lines. With more than one exec, a picker opens first, running ones on top, and Enter opens one")
     (entry "tree" "Browse the session tree: continue from a turn, or rewind" :aliases ["checkpoints"] :guarded true)
