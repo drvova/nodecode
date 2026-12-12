@@ -1,6 +1,6 @@
 # home-commands.janet -- the slash commands about this home and this
-# shell rather than a session's turn: /fork, /context, /doctor, /backup,
-# /profile, /web, /import, /gc and /execs.
+# shell rather than a session's turn: /fork, /context, /btw, /doctor,
+# /backup, /profile, /web, /import, /gc and /execs.
 #
 # SPDX-License-Identifier: MIT
 #
@@ -30,6 +30,7 @@
 (import ./dialog)
 (import ./composer)
 (import ./transcript/layout :as lay)
+(import ./transcript/markdown :as md)
 (import ./format)
 (import ../ui/progress)
 (import ./execs :as tui-execs)
@@ -220,6 +221,62 @@
                :summary-rows (context-summary-rows model data)
                :hint "enter open  esc close  ↑↓ navigate")
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
+
+# ------------------------------------------------------------------- /btw
+# A side question in a docked pane over the composer: the organism answers
+# it on the auxiliary model over the session's recent turns (POST
+# /api/gateway/btw), nothing written to the session but the call's spend.
+# The pane's search row is the follow-up line, so its rows never filter;
+# Enter on a typed line asks again with the thread so far as context.
+
+(defn btw-rows
+  "THREAD's exchanges ({\"question\" \"answer\" :pending :error} each) as the
+  pane's body rows at WIDTH: the question, then its answer as the
+  transcript draws Markdown, a blank between exchanges."
+  [thread width]
+  (def out @[])
+  (defn push [segs] (array/push out (row :paint (fn [_ _] [[(seg :text " ") ;segs] nil]))))
+  (eachp [i x] thread
+    (when (pos? i) (push []))
+    (push [(seg :text "› " :tone :muted) (seg :text (x "question") :tone :foreground :bold true)])
+    (cond
+      (x :pending) (push [(seg :text "thinking…" :tone :muted)])
+      (x :error) (each l (composer/status-text-lines (x :error) width) (push [(seg :text l :tone :danger)]))
+      (each line (md/markdown-llines (string/trim (string (x "answer"))) :width width)
+        (def frags (lay/lline-fragments line width))
+        (if (empty? frags) (push [])
+          (each [s e] frags (push (lay/fragment-segs line s e)))))))
+  out)
+
+(defn open-btw
+  "/btw QUESTION: the pane, its answer pending while the organism is asked,
+  THREAD (the earlier exchanges, answered) above it."
+  [model question &opt thread]
+  (def thread (array ;(or thread []) @{"question" question :pending true}))
+  (def width (max 1 (dec (dialog/docked-panel-room (or (model :term-width) 80) true))))
+  (var d nil)
+  (set d (dialog/open-picker-dialog
+           model "/btw" (btw-rows thread width)
+           (fn [model _]
+             (def text (string/trim (d :search)))
+             (if (or (empty? text) (find |($ :pending) thread))
+               (dialog/set-dialog model d)
+               (open-btw model text (filter |(not ($ :error)) thread)))
+             nil)
+           :kind :btw :searchable true :search-placeholder "Ask a follow-up…"
+           :footer-hints [["enter" "follow up"] ["esc" "close"]]
+           :on-search (fn [d text] (dialog/picker-rows-filtered-for d text))))
+  (api-call model "POST" "/api/gateway/btw"
+            {"session_id" (session-id model) "question" question
+             "history" (seq [x :in (array/slice thread 0 -2)] {"question" (x "question") "answer" (x "answer")})}
+            (fn [model v]
+              (def x (last thread))
+              (put x :pending nil)
+              (if (v :error) (put x :error (v :error)) (put x "answer" (or (v "text") "")))
+              (put d :rows (btw-rows thread width))
+              (dialog/forget-visible-memo d)
+              (put d :selection 0) (put d :view-offset 0)))
+  d)
 
 # ---------------------------------------------------------------- /doctor
 

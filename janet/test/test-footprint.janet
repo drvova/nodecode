@@ -116,8 +116,10 @@
     # The TUI's pack (lazy, not deflated) grew 938,000 -> 989,000 bytes with
     # /tree's picker and a cell command's answer dialog and effects
     # (tui/tree, tui/cell-control, tui/open-effect): 4,659,000 in all, the
-    # eager part unmoved, so the image's limit moved with it.
-    (check (< (x :image) 4700000) (string "the image is " (x :image) " bytes"))
+    # eager part unmoved, so the image's limit moved with it.  /btw's pane
+    # and its route (tui/home-commands, the api slot) took it from 4,699,962
+    # to 4,705,600, the eager part again unmoved: the limit moved by 10,000.
+    (check (< (x :image) 4710000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2330) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")

@@ -2,7 +2,7 @@
 # catalog's dispatch, the bare dialogs each command answers typed alone
 # (help, sessions, rename, export, tree, history, themes, details, think, evict,
 # status, usage, account, privacy, snapshots, gateway; /fork, /context,
-# /doctor, /backup, /profile, /web, /import, /gc and /execs are
+# /btw, /doctor, /backup, /profile, /web, /import, /gc and /execs are
 # tui/home-commands.janet's), the cell commands the gateway serves, and the
 # `?`, Ctrl+R and Ctrl+S chords.
 #
@@ -731,6 +731,10 @@
                 "execs" (bare "execs" home/run-execs)
                 "fork" (bare "fork" home/fork-session)
                 "context" (fn [model args] (home/open-context model (string/trim args)) [model nil])
+                "btw" (fn [model args]
+                        (if (empty? (string/trim args)) (show model "Usage: /btw QUESTION" :error-p true)
+                          (home/open-btw model (string/trim args)))
+                        [model nil])
                 "doctor" (bare "doctor" home/run-doctor)
                 "backup" (bare "backup" home/run-backup)
                 "profile" (fn [model args] (if (empty? (string/trim args)) (home/open-profiles model)

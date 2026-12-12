@@ -114,6 +114,29 @@
   (check (= "cleared: the session is back at its start; /redo returns" ((slash "/new" sid) "text")) "an alias")
   (check (= "nothing to clear: the session is at its start" ((slash "/clear" sid) "text"))))
 
+(deftest "btw: a side question answered over the recent turns, the session untouched but for its spend"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "rename the parser module")
+  (def before (length (store/session-events (st) sid)))
+  (array/push (m :script) {:text "You asked to rename the parser module."})
+  (def a (cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "what did I ask?"
+                                                "history" [{"question" "earlier?" "answer" "an earlier answer"}]}))
+  (check (= "You asked to rename the parser module." (a "text")))
+  (def body (string/format "%j" ((last (m :requests)) :json)))
+  (check (string/find "answer a quick side question" body) "the /btw instruction")
+  (check (string/find "Person: rename the parser module" body) "the recent turns' words")
+  (check (string/find "Assistant: answer to rename the parser module" body))
+  (check (string/find "Side question: earlier?" body) "the thread so far")
+  (check (string/find "Side question: what did I ask?" body))
+  (check (empty? (or (get-in (last (m :requests)) [:json "tools"]) [])) "no tools")
+  (def added (array/slice (store/session-events (st) sid) before))
+  (check (deep= @["side_call.usage"] (map |($ "type") added)) "nothing but the call's spend is written")
+  (check (= "btw" (get-in (last added) ["payload" "purpose"])))
+  (array/push (m :script) {:text "From a room."})
+  (check (= "From a room." ((slash "/btw what now?" sid) "text")) "a room runs it as a slash command")
+  (check (string/find "btw needs a session" (or (refused |(cells/api "POST" "/api/gateway/btw" {"question" "x"})) "")))
+  (check (string/find "question must be" (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" sid})) ""))))
+
 (deftest "rename: the dialog typed alone, a name, the made name back"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "name me")

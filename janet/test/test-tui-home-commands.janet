@@ -1,7 +1,7 @@
 # test-tui-home-commands.janet -- the slash commands about this home and
 # this shell (tui/home-commands.janet, tui/execs.janet, tui/gc-report.janet)
 # over a stubbed control surface: the catalog entries, /fork, /context and
-# its part views, /evict's argument forms, /doctor, /backup's job, the
+# its part views, the /btw pane, /evict's argument forms, /doctor, /backup's job, the
 # /profile roster, /web, /import, /gc, and the pending-exec band and
 # /execs; the organism's /context answer over a real store; and a
 # pseudo-terminal run where a backgrounded eval shows on the band, /execs
@@ -24,6 +24,7 @@
 (import /nodecode/tui/model :as m)
 (import /nodecode/tui/frame)
 (import /nodecode/tui/dialog)
+(import /nodecode/tui/mouse)
 (import /nodecode/tui/slash)
 (import /nodecode/tui/commands)
 (import /nodecode/tui/home-commands :as home)
@@ -173,6 +174,50 @@
   (check (string/find "1 round" ((context/context-answer st sid "time") "text")))
   (check (string/find "no part by that name" ((context/context-answer st sid "nonsense") "text")))
   (store/close st))
+
+# ------------------------------------------------------------ /btw
+
+(deftest "/btw: the pane asks off the loop, shows the answer, follows up with the thread, Esc closes"
+  (stub)
+  (def held @[])
+  (set home/api-call (fn [model method path body then] (array/push calls [method path body]) (array/push held then)))
+  (def model (frame-model 100 30))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (run-line model "/btw what did we change?")
+  (def d (dialog/current model))
+  (check (= "/btw" (d :title)) "a docked pane titled /btw")
+  (check (not (dialog/sheet? d)))
+  (check (deep= ["POST" "/api/gateway/btw" {"session_id" "s-home" "question" "what did we change?" "history" @[]}] (last calls))
+         "the organism is asked, no history yet")
+  (check (empty? sent) "no prompt went down the lane: no turn starts")
+  (check (string/find "› what did we change?" (screen)) "the question shows")
+  (check (string/find "thinking…" (screen)) "pending while the call runs")
+  (check (peg/find ~(* "enter" :s+ "follow up" :s+ "esc" :s+ "close") (screen)) "the footer's keys")
+  ((last held) model @{"text" "We renamed **two** files."})
+  (check (not (string/find "thinking…" (screen))) "the answer replaces the pending line")
+  (check (string/find "We renamed two files." (screen)) "Markdown drawn, its markers hidden")
+  (press model :enter)
+  (check (= d (dialog/current model)) "Enter on an empty line keeps the pane")
+  (check (= 1 (length calls)))
+  (type-string model "and why?")
+  (check (deep= @["› what did we change?"] (filter |(string/has-prefix? "›" $)
+                                                    (map |(string/trim (string/join (map (fn [s] (s :text)) ((($ :paint) false 80) 0))))
+                                                         ((dialog/current model) :rows))))
+         "the typed line never filters the thread")
+  (press model :enter)
+  (check (deep= ["POST" "/api/gateway/btw" {"session_id" "s-home" "question" "and why?"
+                                            "history" @[{"question" "what did we change?" "answer" "We renamed **two** files."}]}]
+                (last calls))
+         "a follow-up carries the exchange so far")
+  (check (string/find "› and why?" (screen)))
+  (check (string/find "We renamed two files." (screen)) "the earlier exchange stays in the pane")
+  ((last held) model @{:error "no model is configured for side work"})
+  (check (string/find "no model is configured" (screen)) "a failure shows in the pane")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "Esc closes")
+  (run-line model "/btw")
+  (check (string/find "Usage: /btw" (status-said model)) "a question is needed")
+  (check (nil? (dialog/current model))))
 
 # ------------------------------------------------------------ /doctor, /backup
 
