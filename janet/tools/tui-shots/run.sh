@@ -7,6 +7,8 @@
 # NODECODE_HOME and a small demo project, then drives build/nodecode through
 # STEPS (steps.json): keys typed, waits, and a PNG per "shot" in $SHOTS_OUT
 # (default tools/tui-shots/out).  Needs node, npm, and Playwright's Chromium.
+# steps-dialogs.json drives /tree and the /board answer dialog: run it with
+# SHOTS_SETUP='$BIN add nc://board' ./run.sh steps-dialogs.json
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -26,5 +28,7 @@ cat > "$home/config.jsonc" <<C
  "providers":{"mock":{"sdk":"anthropic","base_url":"http://127.0.0.1:$(cat "$tmp/port")","api_key":"k"}},
  "update":{"mode":"off"},"cache_warming":{"mode":"off"}}
 C
+# SHOTS_SETUP runs first with NODECODE_HOME set, e.g. "$BIN add nc://board".
+[ -n "$SHOTS_SETUP" ] && (cd "$proj" && NODECODE_HOME=$home NODECODE_UPDATE=off BIN="$root/build/nodecode" sh -c "$SHOTS_SETUP")
 mkdir -p "${SHOTS_OUT:=$here/out}"; export SHOTS_OUT
 WORKDIR=$proj node "$here/drive.js" "$root/build/nodecode" "$home" "$steps" "${2:-132}" "${3:-40}"
