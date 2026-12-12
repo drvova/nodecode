@@ -5,8 +5,9 @@
 #
 # Port of src/tui/mouse.lisp's core: three rows a wheel notch over the
 # transcript; a press on the rail grabs the thumb and a drag moves it; a
-# click on a tool card, a run or a folded thought opens it (one at a time,
-# the accordion) and on an open one closes it; a click on a link opens it;
+# click on a tool card or a run opens it (one at a time, the accordion) and
+# on an open one closes it; a click on a thought's header flips its fold
+# (each on its own, ./transcript/layout); a click on a link opens it;
 # a drag marks frame cells, washed in reverse video, and the release copies
 # what is marked (both ends inclusive, rows joined by newlines, trailing
 # blanks dropped); hovering lights the row under the pointer.
@@ -82,8 +83,13 @@
 (defn expand-key "The accordion key a click on ITEM toggles, or nil." [item]
   (cond (item :group) (item :key)
         (= :tool-call (item :kind)) (lay/tool-row-expand-key item)
-        (= :reasoning (item :kind)) [:thought item]
         (lay/row-notice-summary item) [:notice item]))
+
+(defn clickable?
+  "Whether a click on ITEM does something: opens or closes it, or flips its
+  fold."
+  [item]
+  (truthy? (or (expand-key item) (lay/fold-block item))))
 
 (defn rail-at? "Whether frame cell X, Y is on the band's scroll rail." [model x y]
   (and (= x (model :term-width)) (band-line-at model y) true))
@@ -265,7 +271,7 @@
             # A press on the transcript's words anchors a mark on its points; a
             # second press on the cell within 400 ms marks the word.
             (let [text (select/line-text model (pos 0))
-                  armed (or (model :pressed-link) (and (model :pressed-row) (expand-key (model :pressed-row))))
+                  armed (or (model :pressed-link) (and (model :pressed-row) (clickable? (model :pressed-row))))
               word (and double (not armed) (select/word-span-at text (select/plain-column-index text (pos 1))))]
               (if word
                 (do (put model :mark @{:anchor [(pos 0) (theme/text-display-width (string/slice text 0 (word 0)))]
@@ -305,7 +311,7 @@
                       (not (deep= foot (model :footer-hover))))]
         (put model :footer-hover foot)
         (put model :rail-hover rail)
-        (put model :hover-row (and item (expand-key item) item))
+        (put model :hover-row (and item (clickable? item) item))
         (put model :hover-target target)
         (when moved (frame/render-state model))
         [model nil (not moved)]))
@@ -336,6 +342,12 @@
         (put model :pressed-link nil) (put model :pressed-row nil)
         (cond
           link [model (open-target link) true]
+          # A click on a fold's header flips that block alone.
+          (and item (lay/fold-block item))
+          (do (lay/toggle-fold (model :folds) (lay/fold-block item))
+            (put model :follow-bottom false)
+            (frame/render-state model)
+            [model nil false])
           (and item (expand-key item))
           (let [k (expand-key item)]
             (put model :expanded-tool-call (if (deep= k (model :expanded-tool-call)) nil k))

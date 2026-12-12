@@ -67,6 +67,7 @@
   [model f]
   (put lay/scope :detail (model :tool-detail))
   (put lay/scope :expanded (model :expanded-tool-call))
+  (put lay/scope :folds (model :folds))
   (put lay/scope :hover-row (model :hover-row))
   (put lay/scope :hover-target (model :hover-target))
   (put lay/scope :image-protocol (images/image-protocol model))
@@ -654,6 +655,7 @@
   (put model :turn-in-flight nil)
   (put model :stopping nil)
   (put model :expanded-tool-call nil)
+  (put model :folds (table/weak-keys 64))
   (put model :mark nil) (put model :select nil)
   (pin-transcript-bottom model)
   (when position (put model :transcript-pin [session-id position]))
