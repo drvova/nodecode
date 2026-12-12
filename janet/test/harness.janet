@@ -8,6 +8,9 @@
 
 # Hermetic: no test asks the real service manager for a gateway unit.
 (os/setenv "NODECODE_SERVICE_MANAGER" "none")
+# A test has no terminal: the shells it drives are the line shell on their
+# stdin, which a process with no terminal runs only when asked (main.janet).
+(os/setenv "NODECODE_LINE_SHELL" "1")
 
 (def results @{:pass 0 :fail 0 :failures @[]})
 (var current "")

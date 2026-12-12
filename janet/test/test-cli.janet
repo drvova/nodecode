@@ -413,6 +413,17 @@
   (check ok2 out2)
   (check (string/find "the launch's model was refused: provider other was named without a model" out2))
   (check (= 1 (length (lm :requests))) "nothing ran on the default instead")
+  # A bare resume, or a session that is not there: the sessions to pick
+  # from, the shell on a fresh one.
+  (def [ok3 out3] (launch "/resume SESSION-ID opens one" "resume" "s-nope"))
+  (check (and ok3 (string/find "No session s-nope in this home" out3)) out3)
+  (def [ok4 out4] (launch "/resume SESSION-ID opens one" "resume"))
+  (check (and ok4 (string/find "Sessions" out4)) out4)
+  # No terminal and no line shell asked for: upstream's refusal.
+  # (setsid: no controlling terminal even where the suite runs at one.)
+  (def bare (util/run [;(if (util/which "setsid") ["setsid"] []) ;self "resume"] :env (merge lenv {"NODECODE_LINE_SHELL" ""})))
+  (check (= 2 (bare :code)))
+  (check (= "nodecode resume needs a terminal (no controlling tty); run it in one.\n" (bare :err)) (bare :err))
   (util/run [;self "gateway" "stop"] :env lenv)
   ((lm :close)))
 

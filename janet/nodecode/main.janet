@@ -87,16 +87,18 @@
   false)
 
 
-(defn full-screen?
-  "Whether the shell is the full-screen TUI: stdout is a terminal, /dev/tty
-  opens, and NODECODE_LINE_SHELL is not set to 1.  The TUI draws on and reads
-  /dev/tty, so stdin is free: text piped into it leads the first prompt, as
-  upstream's does.  Otherwise the line-mode shell runs on stdin (a dumb
-  pipe, no terminal, or the operator's choice)."
+(defn line-shell-asked?
+  "Whether NODECODE_LINE_SHELL=1 asks for the line-mode shell."
   []
-  (and (os/isatty stdout)
-       (not= "1" (os/getenv "NODECODE_LINE_SHELL"))
-       (terminal/terminal-present?)))
+  (= "1" (os/getenv "NODECODE_LINE_SHELL")))
+
+(defn full-screen?
+  "Whether the shell is the full-screen TUI: the process has a terminal
+  (/dev/tty opens) and NODECODE_LINE_SHELL is not set to 1.  The TUI draws on
+  and reads /dev/tty, as upstream's does, so stdin and stdout are free: text
+  piped into stdin leads the first prompt."
+  []
+  (and (not (line-shell-asked?)) (terminal/terminal-present?)))
 
 (defn- verb [& args] (verbs/make-verb ;args))
 
@@ -122,7 +124,7 @@
    (verb "add" "install a cell from the hub, or one this release ships, and turn it on"
          :label "add nc://NAME" :arguments "nc://NAME [--yes] [--wait SECONDS]"
          :detail "NAME is the cell's name, its nodecode- prefix optional: nc://channel-slack; a cell's folder or a git URL (#REF pinning a commit) installs too. Code from outside this release is asked about first and installed on a yes; --yes says it on the line, and with no terminal to ask nothing is installed without it. With the organism running it is turned on there, live in every attached shell; with none running it loads at the next launch. --wait is how long add waits, 600 s unless it says: the organism fits the turn-on into it, keeping up to 30 s for loading and answering, and when the rest runs out it stops and says so rather than go on after add has stopped waiting.")
-   (verb "profile" "list, create, use, delete, export and import profiles"
+   (verb "profile" "list, create, use, delete, export, import and install profiles"
          :aliases ["profiles"] :label "profile [VERB]" :arguments "[VERB] [ARGUMENTS]")
    (verb "secrets" "keep each API key in a file of its own, out of auth.json"
          :label "secrets [split | list]" :arguments "split [--dry-run] | list"
@@ -151,7 +153,7 @@
          :detail "Prints the page's link and opens it where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the organism running (nodecode, or nodecode serve) and the web cell: nodecode add web. --print prints the link alone and opens nothing: the line a program reads.")
    (verb "resume" "open the shell on that session, or pick one"
          :label "resume [SESSION-ID]" :arguments "[SESSION-ID]" :terminal true
-         :detail "With no SESSION-ID the shell opens on the newest session begun in this folder, as -c does, and /sessions in the shell picks another. -c (--continue) opens the newest session begun in this folder without asking. The shell prints the resume line when it exits.")
+         :detail "With no SESSION-ID the shell opens on the session picker (/sessions), and Enter opens the highlighted one. A SESSION-ID this home holds no session under opens the picker too, and says so. -c (--continue) opens the newest session begun in this folder without asking. The shell prints the resume line when it exits.")
    (verb "rpc" "drive this home's organism from a program: JSON lines in and out"
          :label "rpc [SESSION-ID]" :arguments "[SESSION-ID [--cursor N]] [--store PATH | --ephemeral]"
          :detail "Each line on stdin is one gateway command, the object a client_command frame carries: {\"type\":\"start_turn\",\"request\":{\"prompt\":\"...\"}}, which may also name the provider, model and effort a session not yet begun runs on (the default stays where it is), or steer_turn, cancel_turn, withdraw_prompt, interrupt_exec, navigate_checkpoint, get_state (the session as it stands, in its result), set_session_subscriptions. A command_id is minted when a line names none, and a command naming no session_id goes to SESSION-ID, or to a fresh session. Each line on stdout is one gateway frame as the gateway sent it: the session's replay first, then its facts as they land (session_stream_event; turn.completed, turn.failed or turn.cancelled ends a turn), each command's gateway_turn_command_result, and a sync_protocol_error for a line that is not a command. --cursor N, the newest cursor a program read, resumes: the replay carries only what landed past it. With no organism running it starts one, which stops when stdin closes; one already running keeps running.")
@@ -184,7 +186,7 @@
          :detail "Read anywhere on the line. $NODECODE_HOME names a home the same way; with neither, the profile `nodecode profile use' chose boots, else ~/.nodecode/.")
    (verb "--continue" "open the shell on the newest session begun in this folder"
          :aliases ["-c"] :label "-c, --continue"
-         :detail "The newest session a shell, the web page or a program began in this folder. With none yet, the shell opens on a fresh session and says so. -- PROMPT sends a prompt in the session it opens.")
+         :detail "The newest session a shell, the web page or a program began in this folder. With none yet, the shell opens on a fresh session and says so. `nodecode resume' picks among them instead; -- PROMPT sends a prompt in the session it opens.")
    (verb "--store" "run on the store at PATH" :arguments "PATH")
    (verb "--ephemeral" "run on a throwaway store of this process's own"
          :detail "The store only: config, the layer and the knowledge cells are still this profile's. HOME=$(mktemp -d) nodecode is a throwaway organism.")
@@ -240,7 +242,7 @@
   "`nodecode --help': the commands and options offered."
   []
   (string "usage: nodecode [-p NAME] [COMMAND] [OPTIONS] [@FILE...] [-- PROMPT]\n\n"
-          "With no command, nodecode opens the shell on this home's organism, and starts the organism first when none is running. --model M -- PROMPT opens it on a fresh session running on M, its first prompt sent; @FILE adds a file to that prompt, and text piped in leads it. On a terminal the shell is full-screen; NODECODE_LINE_SHELL=1, or no terminal, gives the line-mode shell."
+          "With no command, nodecode opens the shell on this home's organism, and starts the organism first when none is running. --model M -- PROMPT opens it on a fresh session running on M, its first prompt sent; @FILE adds a file to that prompt, and text piped in leads it. The shell is full-screen on the terminal; NODECODE_LINE_SHELL=1 gives the line-mode shell."
           "\n\ncommands\n" (verbs/verbs-text (offered launch-verbs))
           "\noptions\n" (verbs/verbs-text (offered launch-options))
           "\nRun \"nodecode help COMMAND\" to read one command.\n"))
@@ -938,13 +940,31 @@
   runs on.  The full-screen shell reads the text piped into stdin first: it
   leads the first prompt (launch-args/piped); the line shell reads its lines
   from stdin instead."
-  [o &named session continue setup]
-  (if (full-screen?)
-    (let [first-prompt (try (launch-args/piped (o :prompt))
-                         ([e] (refuse 2 (or (launch-args/usage-refusal e) e))))]
-      (tui-run (store-of o) :session session :continue continue :setup setup
-               :first-prompt first-prompt :images (o :images) :target (o :target)))
-    (shell/main (store-of o) :session session :continue continue
+  [o &named session continue setup pick]
+  (def terminal (terminal/terminal-present?))
+  # Upstream's terminal-refusal: a shell draws on a terminal, and a process
+  # with none is told so -- unless NODECODE_LINE_SHELL=1 asks for the line
+  # shell, which then reads its lines from stdin (or Windows, where the
+  # console is the line shell's).
+  (unless (or terminal (line-shell-asked?) util/windows?)
+    (eprint "nodecode " (if (o :command) (string (o :command) " ") "")
+            "needs a terminal (no controlling tty); run it in one.")
+    (os/exit 2))
+  (defn first-prompt []
+    (try (launch-args/piped (o :prompt))
+      ([e] (refuse 2 (or (launch-args/usage-refusal e) e)))))
+  (cond
+    (full-screen?)
+    (tui-run (store-of o) :session session :continue continue :setup setup :pick pick
+             :first-prompt (first-prompt) :images (o :images) :target (o :target))
+    # The line shell asked for on a terminal, stdin a pipe or a file: as the
+    # full-screen shell does, the piped text leads the first prompt and the
+    # shell reads its lines from the terminal.
+    (and terminal (not (os/isatty stdin)))
+    (shell/main (store-of o) :session session :continue continue :pick pick
+                :first-prompt (first-prompt) :images (o :images) :target (o :target)
+                :input terminal/terminal-device)
+    (shell/main (store-of o) :session session :continue continue :pick pick
                 :first-prompt (o :prompt) :images (o :images) :target (o :target))))
 
 (defn main [& argv]
@@ -1010,7 +1030,9 @@
                  (when (and (o :continue) (not (empty? (o :rest)))) (refuse 2 "a launch opens one session: nodecode resume [SESSION-ID], or nodecode -c"))
                  (when (and (o :prompt) (empty? (o :rest)))
                    (refuse 2 "a bare resume opens the picker, and a first prompt needs its session: nodecode resume SESSION-ID -- PROMPT, or nodecode -c -- PROMPT"))
-                 (shell-launch o :session (get (o :rest) 0) :continue (empty? (o :rest))))
+                 # Bare, the shell opens on the session picker (upstream's :pick).
+                 (shell-launch o :session (get (o :rest) 0) :continue (o :continue)
+                               :pick (and (empty? (o :rest)) (not (o :continue)))))
       "serve" (do (when (o :ephemeral) (refuse 2 "--ephemeral is a shell's flag: a headless owner names its store with --store PATH"))
                 (let [sp (store-of o)] (crash/guarding sp |(serve sp))))
       "rpc" (do (when (and (o :cursor) (empty? (o :rest)))

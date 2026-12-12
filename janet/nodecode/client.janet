@@ -189,6 +189,13 @@
   (def [status _ text] (http-raw port method path :token token :body body))
   [status (try (json/decode text) ([_] nil))])
 
+(defn unknown-session?
+  "Whether the organism on PORT holds no session SID: its control surface
+  answers 404 unknown_session.  Any other answer, or none, is not that."
+  [port sid]
+  (def [status body] (try (http-request port "GET" (string "/api/gateway/sessions/" sid)) ([_] [nil nil])))
+  (and (= 404 status) (= "unknown_session" (get-in body ["error" "code"]))))
+
 (defn http-get
   "GET PATH from the gateway on PORT with the operator's Bearer token.
   Returns [status decoded-json-body]."

@@ -67,7 +67,7 @@ behaves differently or is not ported.
 | `gateway/observe.lisp` (timeline, request, activity), `gateway/activity.lisp`, `engine/tool-summary.lisp`, `store/bodies.lisp`, the request-prefix diagnosis of `engine/turn.lisp` | `observe.janet`, `activity.janet`, `delta.janet`, `control.janet` | A session's timeline, the request bodies kept as deltas (`/request`), the activity read and its journal; see "Usage" |
 | the body wire of `engine/provider.lisp` | `body-wire.janet` | A request body sent as a delta to a relay that offers it, resent whole on 412 |
 | `organism/knowledge.lisp` (the use ledger, its stats, the hot index) | `knowledge.janet`, `boot.janet` | `(index)` ranked by the use ledger; `/api/gateway/index` |
-| `organism/profile.lisp` (roster, create, delete, use, export, import), the profile routes of `gateway/control.lisp` | `profiles.janet`, `backup.janet`, `main.janet` | `nodecode profile`, `/api/gateway/profiles` (souls, use, export); see "Profiles and backups" |
+| `organism/profile.lisp` (roster, create, delete, use, export, import, install, update), the profile routes of `gateway/control.lisp` | `profiles.janet`, `backup.janet`, `main.janet` | `nodecode profile`, `/api/gateway/profiles` (souls, use, export); see "Profiles and backups" |
 | `store/backup.lisp` | `backup.janet` | `/api/gateway/backups`, its file and restore; see "Profiles and backups" |
 | the hub of `organism/cells.lisp`, `/api/gateway/cells/hub` | `hub.janet` | The cells hub client; see "Cells hub" |
 | `store/sessions.lisp` (IMPORT-SESSIONS), `/api/gateway/sessions/import` | `control.janet` | A session file brought back, positions moved with its rows |
@@ -270,14 +270,20 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   Lisp. The system prompt and tool docs say so. Lisp-specific helpers
   (`describe`, `apropos`, CLOS inspection) are replaced by `index`, `help`,
   `definition-text` and `definition-location`.
-- **Shell.** When stdout is a terminal and `/dev/tty` opens, `nodecode`
-  and `nodecode resume` open the full-screen TUI (see "Full-screen TUI"),
-  which reads its keys from `/dev/tty`; piped stdin leads the first prompt
-  there as upstream's does. With `NODECODE_LINE_SHELL=1`, or when stdout is
-  not a terminal, they run the line-mode shell instead (prompt, streamed
-  answer, tool lines, Ctrl-C cancels the turn), which reads its prompts from
-  stdin, so there piped stdin is the conversation, not a first prompt;
-  upstream refuses to start without a terminal.
+- **Shell.** As upstream's, `nodecode` and `nodecode resume` open the
+  full-screen TUI whenever `/dev/tty` opens (see "Full-screen TUI"): it
+  draws on and reads `/dev/tty`, so stdin and stdout are free, and text
+  piped into stdin leads the first prompt. With no terminal they refuse as
+  upstream's do (`nodecode [resume ]needs a terminal (no controlling tty);
+  run it in one.`, exit 2). This port adds the line-mode shell (prompt,
+  streamed answer, tool lines, Ctrl-C cancels the turn), run when
+  `NODECODE_LINE_SHELL=1` asks for it (and on Windows): on a terminal with
+  stdin a pipe, the piped text leads its first prompt and it reads its
+  lines from `/dev/tty`, as the full-screen shell does; with no terminal it
+  reads its lines from stdin, the port's scripted mode (the test suite's).
+  A bare `resume`, or a SESSION-ID the home holds no session under, puts
+  the line shell on a fresh session and lists the sessions to `/resume`,
+  the line shell's stand-in for the picker.
 - **Launch.** `main.janet` parses upstream's words (`cli/entry.lisp`
   `parse-launch-arguments`): `-p`, `-c`, `resume`, `setup`, `--`, `@FILE`
   (text in `<file name="...">` blocks, images staged), `--prompt-file`,
@@ -286,20 +292,22 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   VERB`, `help --OPTION`, and the nearest verb or option for a mistyped
   one (`verbs.janet`, a port of `lib/verbs.lisp`). Where it differs:
   - the verb table also lists this port's `remove`, `cells`, `sessions` and
-    `doctor`, and `gateway` its `stop`; a profile's `install` and `update`
-    are not offered (no home is installed from a git repository);
+    `doctor`, and `gateway` its `stop`;
   - the `[PROVIDER/]MODEL[:EFFORT]` spec is split by the shell
     (`launch-args/target-from-spec`, upstream's `target-from-spec` over the
     configured providers and the models.dev cache) and sent as the new
     session's pin to `POST /api/gateway/sessions`; a provider or effort the
     organism refuses is said, the first prompt not sent;
-  - bare `resume` opens the newest session in this folder rather than a
-    picker (`/sessions` picks one);
+  - bare `resume` opens the session picker (`/sessions`) on a fresh
+    session, as does a SESSION-ID the home holds no session under, the
+    picker titled `No session ID in this home`; this port's picker has no
+    This folder and All tabs;
   - `add --wait SECONDS` (default 600) bounds the organism's install of the
     cell by an `ev/with-deadline` of the time less the switch margin
     (`min(30, SECONDS/2)`), and the shell says it stopped waiting after the
-    whole time, as upstream does. In the line shell, inline images use upstream's protocols and sizing, but are
-  written once at the cursor as the image a `look` attached reaches the
+    whole time, as upstream does.
+- **Line-shell images.** In the line shell, inline images use upstream's
+  protocols and sizing, but are written once at the cursor as the image a `look` attached reaches the
   turn, rather than placed in a frame that redraws them; images an answer
   names (`![alt](path)`) are written under it, and a line that is only an
   image's path stages it for the next prompt (`[Image #N] `).
@@ -1120,8 +1128,8 @@ same dictionary lets the image carry the full-screen TUI packed (see
     after the footer's meter).
 ## Full-screen TUI
 
-`main.janet` opens the TUI (`tui/app.janet`) when stdout is a terminal,
-`/dev/tty` opens and `NODECODE_LINE_SHELL` is not `1`. The TUI is
+`main.janet` opens the TUI (`tui/app.janet`) when `/dev/tty` opens and
+`NODECODE_LINE_SHELL` is not `1`. The TUI is
 a gateway client like the line shell. It subscribes to the session's frame
 stream, folds the frames into transcript rows (`tui/transcript/ingest.janet`)
 and lays them out (`layout.janet`, `markdown.janet`). It sends `start_turn`,
@@ -1163,8 +1171,8 @@ How it differs:
   and Enter on the ended view puts the command and its output in the
   composer. Nothing goes to the session.
 - **Notification popups.** `tui.notification_popups` (default false), as
-  upstream: off, toasts are kept and expire but none is painted. The
-  settings sheet does not list it; it is set in `config.jsonc`.
+  upstream: off, toasts are kept and expire but none is painted. `/settings`
+  lists it as Notifications › Popups, Enter switching it.
 - **Cell command effects.** A cell command's `open` effect (upstream's
   `open-effect`) is not ported: the gateway's cell commands answer with
   their text.
@@ -1938,7 +1946,7 @@ dc33833's 2.4.
 
 ## Profiles and backups
 
-`nodecode profile list|use|switch|create|delete|export|import`
+`nodecode profile list|use|switch|create|delete|export|import|install|update`
 (`profiles/profile-command`, upstream's words and answers; `delete` asks
 for `--yes`) and the page's
 `/api/gateway/profiles` routes read one table of a home's entries
@@ -1956,9 +1964,18 @@ profile of its own beside this home. Where this port differs:
 - a `settings` clone carries every installed cell folder but the layer
   (Janet cells keep no installer's marker telling a shipped install from
   the operator's own);
-- no wrapper command is written into `~/.local/bin`, and there is no
-  `install` or `update` of a profile (no home is installed from a git
-  repository); `switch` execs `nodecode -p NAME` in the process's place.
+- no wrapper command is written into `~/.local/bin`; `switch` execs
+  `nodecode -p NAME` in the process's place.
+
+`profile install URL [--name NAME]` and `profile update NAME` are
+upstream's distributions: a git repository laid out as a home, cloned
+shallow (one carrying a symbolic link refused), named by its
+`profile.jsonc` or the repository, stamped in `distribution.json`, with
+what the organism keeps for itself (the state rows, `secrets`,
+`auth.json`, `/cells`) in `.git/info/exclude`; `update` is `git pull
+--ff-only --autostash` in its home. `/profile` offers "Install a
+distribution" and, on a home that is a git checkout, "Pull its
+distribution".
 
 ## Cells hub
 

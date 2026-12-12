@@ -112,7 +112,8 @@
   "Find or start the organism serving STORE-PATH, connect, and settle the
   session: SESSION when given, else this folder's newest shell session when
   CONTINUE, else a fresh one -- minted pinned to TARGET when the launch named
-  one (launch-args/open-session).  Returns [lane proc notice refusal],
+  one (launch-args/open-session); a SESSION it holds no session under is
+  the lane's :missing, the lane standing on a fresh one.  Returns [lane proc notice refusal],
   REFUSAL why the organism would not run on TARGET."
   [store-path &named session continue target]
   (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
@@ -120,6 +121,13 @@
   (var sid session)
   (var notice nil)
   (var refusal nil)
+  # A SESSION-ID the organism holds no session under is no reason to make
+  # one under a mistyped word: a fresh session, and the picker says so
+  # (upstream's resolve-launch-session).
+  (var missing nil)
+  (when (and sid (client/unknown-session? port sid))
+    (set missing sid)
+    (set sid nil))
   (when (and (nil? sid) continue)
     (def r (client/command conn {"type" "list_sessions"}))
     (def mine (find |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"]))
@@ -133,4 +141,4 @@
   (unless sid
     (set sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}})
                      ["response" "session_id"])))
-  [(put (make-lane conn sid port) :store-path store-path) proc notice refusal])
+  [(merge-into (make-lane conn sid port) @{:store-path store-path :missing missing}) proc notice refusal])

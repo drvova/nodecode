@@ -231,13 +231,13 @@
 (deftest "/profile: the roster, a new profile, boot by default, export, delete"
   (def model (frame-model))
   (run-line model "/profile")
-  (check (deep= @["default" "New profile" "New empty profile" "New fork" "Bring a profile in"] (labels model)))
+  (check (deep= @["default" "New profile" "New empty profile" "New fork" "Bring a profile in" "Install a distribution"] (labels model)))
   (press model :down) (press model :enter)
   (type-string model "work") (press model :enter)
   (check (util/dir? (paths/profile-home "work")) "the field makes the home")
   (check (string/find "created work at" (status-said model)) (status-said model))
   (check (= "settings" (get (profiles/read-manifest (paths/profile-home "work")) "clone")) "a settings clone")
-  (check (deep= @["default" "work" "New profile" "New empty profile" "New fork" "Bring a profile in"] (labels model))
+  (check (deep= @["default" "work" "New profile" "New empty profile" "New fork" "Bring a profile in" "Install a distribution"] (labels model))
          "the roster comes back with it")
   (check (= "work" (dialog/picker-highlighted-value (dialog/current model))) "seated on the new row")
   (press model :right)
@@ -502,5 +502,16 @@ print(json.dumps(res))
   (check (= (string "exported to " out "s-home.md") (status-said model)) (status-said model))
   (check (= "# the session\n" (util/slurp-or (string out "s-home.md"))) "the file the gateway named")
   (:close server))
+
+
+(deftest "/profile: a home that is a git checkout offers Pull its distribution"
+  (def plain (util/path-join home-dir "plain-home"))
+  (def dist (util/path-join home-dir "dist-home"))
+  (util/mkdirp plain)
+  (util/mkdirp (util/path-join dist ".git"))
+  (defn labels-of [r] (map first (home/profile-actions r)))
+  (check (not (index-of "Pull its distribution" (labels-of @{:name "p" :home plain}))) "a plain home: none")
+  (check (index-of "Pull its distribution" (labels-of @{:name "d" :home dist})) "a checkout: offered")
+  (check (= :install (last (last home/roster-acts))) "the roster's Install a distribution"))
 
 (finish)

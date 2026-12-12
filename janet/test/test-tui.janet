@@ -22,6 +22,7 @@
 (import /nodecode/tui/view)
 (import /nodecode/tui/connection)
 (import /nodecode/tui/toast)
+(import /nodecode/tui/settings-sheet)
 (import /nodecode/tui/local-command)
 (import /nodecode/config)
 (import /nodecode/tui/transcript/markdown :as md)
@@ -375,6 +376,17 @@
   (config/invalidate)
   (check (= 1 (length (toast/place-toasts model 120 30))) "on: placed")
   (os/rm (util/path-join home "config.jsonc"))
+  (config/invalidate)
+  # /settings' Notifications page: Popups, Off, switched where it stands.
+  (def item (find |(= "Popups" ($ :label)) (settings-sheet/settings-items model)))
+  (check (and item (= "Off" (get-in item [:badge 0]))) "listed, Off")
+  (settings-sheet/switch-popups item)
+  (check (= "On" (get-in item [:badge 0])) "Enter switches it")
+  (check (= true (config/get-in ["tui" "notification_popups"])) "in the config")
+  (check (= 1 (length (toast/place-toasts model 120 30))) "the toast placed")
+  (settings-sheet/switch-popups item)
+  (check (= false (config/get-in ["tui" "notification_popups"])) "and back")
+  (os/rm (util/path-join home "config.jsonc"))
   (config/invalidate))
 
 (deftest "!: a command runs here, its output in a view, Enter attaches it"
@@ -693,6 +705,69 @@ print(json.dumps(res))
       (check (= 2 (r2 :code)) "with no terminal, exit 2")
       (check (string/find "nodecode setup needs a terminal (no controlling tty); run it in one." (r2 :err)) "and say why")
       (try (os/execute [;(bin) "gateway" "stop"] :pe (merge (os/environ) {"NODECODE_HOME" setup-home})) ([_] nil))
+      ((mk :close)))))
+
+
+(def resume-driver ``
+import pty, os, sys, select, time, re, json, fcntl, termios, struct
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+want = sys.argv[1]
+out = b''
+seen = False
+end = time.time() + 30
+while time.time() < end:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try: d = os.read(fd, 65536)
+        except OSError: break
+        if not d: break
+        out += d
+        if b'a=q' in d: os.write(fd, b'\x1b_Gi=1;OK\x1b\\')
+        if b'\x1b[16t' in d: os.write(fd, b'\x1b[6;20;10t')
+        if b'\x1b[c' in d: os.write(fd, b'\x1b[?62;4c')
+        text = re.sub(r'\x1b\[[0-9;?<>=]*[ -/]*[@-~]', '', out.decode('utf-8', 'replace'))
+        if want in text: seen = True; break
+time.sleep(0.3)
+os.write(fd, b'\x11')
+t = time.time() + 5
+while time.time() < t:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try:
+            if not os.read(fd, 65536): break
+        except OSError: break
+print(json.dumps({"seen": seen}))
+``)
+
+(deftest "e2e: a bare resume, or a session that is not there, opens the session picker"
+  (if (not (util/which "python3"))
+    (check false "python3 drives the pseudo-terminal")
+    (let [rhome (util/path-join home "pty-resume")
+          mk (mock/start @[{:text "the piped answer"}])
+          script (util/path-join home "resume.py")]
+      (util/mkdirp rhome)
+      (mock-config rhome (mk :url))
+      (spit script resume-driver)
+      (def env (merge (os/environ) {"NODECODE_HOME" rhome "NODECODE_MODELS_CATALOG_URL" "" "TERM" "xterm-256color"
+                                    "NODECODE_LINE_SHELL" "0" "XDG_CACHE_HOME" (util/path-join rhome "cache")}))
+      (defn drive [want & words]
+        (def r (util/run ["python3" script want ;(bin) ;words] :env env))
+        (def res (try (json/decode (last (filter |(string/has-prefix? "{" $) (util/lines (r :out))))) ([_] nil)))
+        (and res (res "seen")))
+      (check (drive "No session s-nope in this home" "resume" "s-nope") "a session that is not there: the picker says so")
+      (check (drive "Type to search sessions" "resume") "bare: the picker opens")
+      # The line shell on a terminal, stdin a pipe: the piped text leads the
+      # first prompt, and the shell reads its lines from the terminal.
+      (def r (util/run ["python3" script "the piped answer" "sh" "-c"
+                        (string "echo piped words | " (string/join (bin) " ") " -- after")]
+                       :env (merge env {"NODECODE_LINE_SHELL" "1"})))
+      (check (string/find "\"seen\": true" (r :out)) (r :out))
+      (def asked (string/join (map |(string ($ :body)) (mk :requests))))
+      (check (string/find "piped words\\n\\nafter" asked) asked)
+      (try (os/execute [;(bin) "gateway" "stop"] :pe env) ([_] nil))
       ((mk :close)))))
 
 (finish)

@@ -15,7 +15,10 @@
 # effort ladder, the connect wizard, the channel walk, /login).  The pages
 # upstream draws from sections the Janet port does not have (reflections,
 # memory, team, schedules, web search, chrome, guard, voice, updates,
-# notifications, diagnostics, the background gateway unit) are not listed.
+# the desktop notice and welcome brief, diagnostics, the background gateway
+# unit) are not listed.  Notifications lists the one setting of it this
+# shell reads, tui.notification_popups ("Popups", Off by default), which
+# Enter switches where it stands.
 
 (import ../provider)
 (import ../config)
@@ -37,6 +40,16 @@
         :let [k (try (provider/credential name (all name)) ([_] nil))]
         :when (and (string? k) (not= k "public"))]
     name))
+
+(defn- popups-text []
+  (if (= true (try (config/get-in ["tui" "notification_popups"]) ([_] nil))) "On" "Off"))
+
+(defn switch-popups
+  "Switch tui.notification_popups and give ITEM, its row, the new value."
+  [item]
+  (config/set-in! ["tui" "notification_popups"] (not= "On" (popups-text)))
+  (config/invalidate)
+  (put item :badge [(popups-text) :muted]))
 
 (defn settings-items
   "The sheet's rows over MODEL: headings, then each setting with its value
@@ -64,6 +77,9 @@
        @{:label (cs/display-label ch) :act [:channel ch]
          :badge [(if (config/get-in ["channels" ch]) "Set" "Not set") :muted]
          :doc (string "Talk to this organism from " (cs/display-label ch) ". Enter walks its setup: the token, the check, who may write.")})
+    @{:label "Notifications" :heading true}
+    @{:label "Popups" :badge [(popups-text) :muted] :act :popups :search "tui notification_popups"
+      :doc "Show notification popups in the top-right corner. Off by default; notices remain available in /cells."}
     @{:label "Account" :heading true}
     @{:label "Sign in" :act :login :doc "Sign in to your nodecode account in the browser."}
     @{:label "Sign out" :act :logout :doc "Sign this organism out of your nodecode account."}])
@@ -84,7 +100,9 @@
     :on-enter (fn [model s item]
                 (unless (item :heading)
                   (def act (item :act))
-                  (if (indexed? act)
+                  (cond
+                    (= act :popups) (switch-popups item)
+                    (indexed? act)
                     ((actions (act 0)) model (act 1))
                     ((actions act) model)))))
   nil)

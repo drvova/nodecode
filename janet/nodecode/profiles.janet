@@ -411,6 +411,77 @@
     (write-manifest home "name" name "imported_at" (util/iso-time) "imported_from" path)
     name))
 
+# ------------------------------------------- distributions: a git remote
+
+(defn repository-links
+  "The symbolic links under DIRECTORY, .git/ passed over, as find prints
+  them (upstream's cells.lisp repository-links)."
+  [directory]
+  (def out @[])
+  (defn walk [d]
+    (each c (sort (util/list-dir d))
+      (def p (util/path-join d c))
+      (cond (= c ".git") nil
+            (link? p) (array/push out p)
+            (= :directory (os/lstat p :mode)) (walk p))))
+  (walk (string/trimr directory "/"))
+  out)
+
+(defn install-distribution
+  "A profile from the git repository at URL -- a distribution: a home laid
+  out like any other, with a profile.jsonc naming it -- cloned shallow, as
+  NAME (default: the manifest's name, else the repository's). A repository
+  carrying a symbolic link is refused. The remote and the install time are
+  stamped in distribution.json, never in the manifest; what the organism
+  keeps for itself is excluded from git. => the name."
+  [url &named name]
+  (def staging (util/path-join (paths/cache-dir) (string "profile-install-" (util/token 4))))
+  (util/mkdirp staging)
+  (defer (util/rm-rf staging)
+    (def repository (util/path-join staging "repository"))
+    (def r (util/run ["git" "clone" "--quiet" "--depth" "1" url repository]))
+    (unless (zero? (r :code)) (fail "git clone of " url " failed: " (util/trim (r :err))))
+    (def links (repository-links repository))
+    (unless (empty? links)
+      (fail url " carries symbolic link" (if (= 1 (length links)) "" "s") " ("
+            (string/join links ", ") "); a distribution may not"))
+    (def name (or name (get (read-manifest repository) "name")
+                  (let [tail (last (string/split "/" (string/trimr url "/")))]
+                    (if (string/has-suffix? ".git" tail) (string/slice tail 0 -5) tail))))
+    (check-name name)
+    (when (index-of name paths/reserved-profile-names)
+      (fail name " is reserved; --name NAME picks another"))
+    (def home (paths/profile-home name))
+    (when (util/exists? home) (fail "a profile named " name " already exists; --name NAME picks another"))
+    (copy-tree repository home)
+    (write-manifest home "name" name)
+    # Out of the repository: the private entries, then the cell folders the
+    # organism installs and writes, which a pull must never contend for.
+    (when (util/dir? (util/path-join home ".git"))
+      (util/mkdirp (util/path-join home ".git" "info"))
+      (spit (util/path-join home ".git" "info" "exclude")
+            (string "# nodecode: what a profile keeps for itself\n"
+                    ;(seq [[entry _ _ shipped whose] :in home-entries
+                           :unless (or shipped (= whose :default))]
+                       (string "/" entry "\n"))
+                    "/cells\n")))
+    (spit (util/path-join home "distribution.json")
+          (string (json/encode @{"source" url "installed_at" (util/iso-time)}) "\n"))
+    name))
+
+(defn update-distribution
+  "Pull NAME's distribution: git pull --ff-only --autostash in its home, so
+  its owned paths move and the operator's edits ride over the top. => git's
+  last line, or `up to date'."
+  [name]
+  (def home ((require-profile name) :home))
+  (unless (and (json-object-file (util/path-join home "distribution.json"))
+               (util/dir? (util/path-join home ".git")))
+    (fail name " was not installed from a distribution; nothing to pull"))
+  (def r (util/run ["git" "-C" home "pull" "--ff-only" "--autostash" "--quiet"]))
+  (unless (zero? (r :code)) (fail "git pull in " name " failed: " (util/trim (r :err))))
+  (or (last (filter |(not (empty? $)) (util/lines (r :out)))) "up to date"))
+
 # -------------------------------------------------------------------- JSON
 
 (defn row-json
@@ -479,7 +550,7 @@
 (def profile-verbs
   "The profile verbs, in help's order: what profile-command reads, what its
   help prints, what a mistyped verb is matched against (upstream's
-  *profile-verbs*, less install and update, which this port has not)."
+  *profile-verbs*)."
   [(verbs/make-verb "list" "every profile, the one a bare launch boots, a live one's gateway"
                     :detail "One line each: * marks this process's own profile, then its home, the pid and port of an organism serving it, `boots by default' for the one a launch that names none takes, and its description.")
    (verbs/make-verb "use" "boot NAME when a launch names no profile" :arguments "NAME"
@@ -498,6 +569,11 @@
    (verbs/make-verb "import" "a profile from an archive export wrote"
                     :label "import PATH" :arguments "PATH [--name NAME]"
                     :detail "Named by the archive's profile.jsonc unless --name says otherwise; a name already taken is refused.")
+   (verbs/make-verb "install" "a profile from a git repository: a distribution"
+                    :label "install URL" :arguments "URL [--name NAME]"
+                    :detail "A home laid out like any other, with a profile.jsonc naming it, cloned shallow. A repository carrying a symbolic link is refused. What the organism keeps for itself, its memory and its store, stays out of the repository.")
+   (verbs/make-verb "update" "pull NAME's distribution" :arguments "NAME"
+                    :detail "git pull --ff-only --autostash in its home: the distribution's files move, your edits ride over the top, the cells and the store are never touched.")
    (verbs/make-verb "help" "this text, or one verb's" :arguments "[VERB]")])
 
 (defn profile-usage
@@ -572,4 +648,10 @@
     "import" (let [name (option "--name") path (last-positional "PATH")
                    imported (import-archive path :name name)]
                (string "imported " imported " from " path "; `nodecode -p " imported "' runs it"))
+    "install" (let [name (option "--name") url (last-positional "URL")
+                    installed (install-distribution url :name name)]
+                (string "installed " installed " from " url "; `nodecode -p " installed "' runs it, `profile update "
+                        installed "' pulls it"))
+    "update" (let [name (last-positional "NAME")]
+               (string name ": " (update-distribution name)))
     "help" (error "help is answered above")))

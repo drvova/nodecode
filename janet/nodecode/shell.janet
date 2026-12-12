@@ -7,7 +7,7 @@
 # the running turn.  Slash commands cover sessions, models, cells and
 # generations; any other /name runs a cell's command.  The full-screen TUI
 # (tui/app.janet) is the default front end on a terminal; this line-mode
-# shell runs when NODECODE_LINE_SHELL=1 or there is no terminal, and its
+# shell runs when NODECODE_LINE_SHELL=1 asks for it (main.janet), and its
 # slash handlers (slash-command) serve the TUI's typed slash lines too.
 #
 # Pictures: a line that is only an image file's path (a drag or a paste
@@ -238,10 +238,14 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   it already); TARGET pins the fresh session (--provider, --model,
   --effort); SETUP opens it on a channel's setup (true, or the channel's
   name)."
-  [store-path &named session first-prompt continue setup images target]
+  [store-path &named session first-prompt continue setup images target pick input]
   (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
   (var conn (client/connect port :client-id "nodecode-shell"))
   (var sid session)
+  # A SESSION-ID this home holds no session under: a fresh session, and the
+  # list says so (upstream's picker, resolve-launch-session).
+  (def missing (when (and sid (client/unknown-session? port sid)) sid))
+  (when missing (set sid nil))
   (when (and (nil? sid) continue)
     (def r (client/command conn {"type" "list_sessions"}))
     (def mine (find |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"])) (get-in r ["response" "sessions"] [])))
@@ -281,6 +285,15 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                                                           (or (tgt "provider") "no provider") "/" (or (tgt "model") "no model")
                                                           " · " sid "\n"))
        (dim "/help lists the commands. Ctrl+C stops a turn, Ctrl+D leaves.\n"))
+  # A bare resume, or a session that is not there: the sessions to pick
+  # from, this one fresh until /resume opens another.
+  (when (or pick missing)
+    (out (if missing (string "No session " missing " in this home") "Sessions") (dim " · /resume SESSION-ID opens one\n"))
+    (def r (client/command conn {"type" "list_sessions"}))
+    (def listed (get-in r ["response" "sessions"] []))
+    (def here (filter |(= (os/cwd) ($ "cwd")) listed))
+    (each s (take 15 [;here ;(filter |(not= (os/cwd) ($ "cwd")) listed)])
+      (out "  " (s "session_id") "  " (dim (or (s "cwd") "")) "  " (or (s "title") "") "\n")))
   # Asked before the line reader starts, which would take the answers.
   (def graphics (if tty (term/shell-graphics) @{}))
   (defn show-images [content]
@@ -436,7 +449,9 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       :questions (fn [] questions)
       :answer-question answer-question})
   (defn slash [line] (slash-command ctx line))
-  (def lines (stdin/lines (when (os/isatty stdin) "› ")))
+  # INPUT, a terminal's path, when stdin was a pipe whose text led the
+  # first prompt: the shell's lines are the terminal's.
+  (def lines (if input (stdin/lines "› " input) (stdin/lines (when (os/isatty stdin) "› "))))
   (defn gateway-setup [channel]
     (def read-line (fn [&opt seconds]
                      (if seconds (try (ev/with-deadline seconds (ev/take lines)) ([_] nil)) (ev/take lines))))
