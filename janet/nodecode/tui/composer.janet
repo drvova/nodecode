@@ -484,14 +484,17 @@ exit 1``)
   "The session's todo list docked over the composer while an item is not
   done: a Todos done/total heading, then a row an item -- ✓ done muted, ▸
   in progress in the tool tone, ○ pending -- collapsed around the item in
-  progress with +N more, in at most ROOM rows (none under 2).  Painted
-  rows, or nil while nothing is left to do."
+  progress with +N more, in at most ROOM rows (none under 2, nor under 3
+  for a list of more than one).  Painted rows, or nil while nothing is
+  left to do."
   [model width bg room]
   (def items (or (get-in model [:state :todos]) []))
   (def done (count |(= :done ($ :status)) items))
-  (when (and (< done (length items)) (>= room 2))
+  (def cap (min todo-tray-max-rows (dec room)))
+  # One row under the heading holds a one-item list, not a row and +N more.
+  (when (and (< done (length items)) (pos? cap) (or (<= (length items) cap) (>= cap 2)))
     (def height (model :term-height))
-    (def [start end hidden] (todo-tray-window items (min todo-tray-max-rows (dec room))))
+    (def [start end hidden] (todo-tray-window items cap))
     (def lead (max 0 (- (+ (m/composer-left-margin height) (m/composer-text-indent height)) 2)))
     (defn item-bar [it]
       (def [glyph glyph-tone text-tone]

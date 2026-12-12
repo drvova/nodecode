@@ -588,6 +588,10 @@
     "session_stream_resumed"
     (do (unless (model :gateway-lanes) (lanes/refresh-gateway-lanes model))
       (put model :replaying true)
+      # A replay from the start carries only what the head's chain shows:
+      # a list an undo hid has no fact in it to overwrite it with.
+      (when (and (nil? (p "resumed_after")) (= 0 (or (p "replay_chunk_index") 0)))
+        (put (model :state) :todos nil))
       (each fr (or (p "accumulated_frames") [])
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (put model :replaying false)

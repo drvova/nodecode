@@ -16,6 +16,7 @@
 (import /nodecode/exec)
 (import /nodecode/boot)
 (import /nodecode/turn)
+(import /nodecode/checkpoint)
 (import /test/mock)
 
 (def home (scratch-home "eval-verbs"))
@@ -120,6 +121,17 @@
   (def [_ e8] (ev `(todos [])`))
   (check (not e8))
   (check (empty? (get-in (last (store/session-events (organism/store) sid)) ["payload" "items"])) "(todos []) clears"))
+
+(deftest "todos reads back only a list its head's chain still carries"
+  (def sid2 (turn/new-session :cwd home))
+  (def st (organism/store))
+  (store/append st sid2 "turn.started" @{} :turn-id "t-todo")
+  (store/append st sid2 "session.todos" @{"items" @[@{"text" "plan" "status" "pending"}]} :turn-id "t-todo")
+  (def [t] (ev `(length (todos))` sid2))
+  (check (= "1" t) (string "the turn's list: " t))
+  (checkpoint/move-head st sid2 nil :reason "undo")
+  (def [t2] (ev `(length (todos))` sid2))
+  (check (= "0" t2) (string "the turn undone, its list with it: " t2)))
 
 (deftest "select-effort climbs the ladder or refuses"
   (def [t e] (ev `(select-effort "high")`))

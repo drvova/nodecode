@@ -352,6 +352,32 @@
   (check (empty? (tray)) "all done: the tray goes")
   (check (= band-alone (get-in model [:band :height])) "and the band takes its rows back"))
 
+(deftest "todo tray: a replay brings it back, a replay without it drops it, a short window keeps the band"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}))
+  (defn todos-ev [items] (ev "session.todos" {"items" items}))
+  (defn tray [] (filter |(string/find "step " $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (def nine (seq [i :range [0 9]] {"text" (string "step " i) "status" (if (= i 0) "in_progress" "pending")}))
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" [{"event" (todos-ev [{"text" "step a" "status" "pending"}])}]})
+  (check (deep= @[{:text "step a" :status :pending}] (get-in model [:state :todos])) "the replay folds the list")
+  (check (= 1 (length (tray))) "and docks the tray")
+  # An undo: the organism asks for a resync; the replay leaves the list out.
+  (payload {"type" "session_resync_required"})
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true "accumulated_frames" []})
+  (check (empty? (or (get-in model [:state :todos]) [])) "a replay without the list drops it")
+  (check (empty? (tray)) "and the tray")
+  (payload {"type" "session_stream_event" "frame" {"event" (todos-ev [{"text" "step b" "status" "pending"}])}})
+  (payload {"type" "session_stream_resumed" "resumed_after" 5 "accumulated_frames" []})
+  (check (= 1 (length (tray))) "a resume after a cursor keeps what it had")
+  (payload {"type" "session_stream_event" "frame" {"event" (todos-ev nine)}})
+  (each [h shown] [[16 0] [17 1]]
+    (frame/update model (msg/window-size 80 h))
+    (check (= shown (length (tray))) (string h " rows: " shown " item rows"))
+    (check (>= (get-in model [:band :height]) 4) (string h " rows: the transcript keeps 4"))))
+
 (deftest "frame: a turn that ends while the terminal is in the background rings it"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

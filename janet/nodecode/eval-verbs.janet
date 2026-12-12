@@ -20,6 +20,7 @@
 (import ./side)
 (import ./evolve)
 (import ./turn)
+(import ./checkpoint)
 
 (defn- eval-session [] (get (dyn :nc/ctx) :session-id))
 
@@ -194,8 +195,14 @@
   (unless s (error (string "a todo's :status is :pending, :in-progress or :done, not " (string/format "%j" status))))
   @{"text" (string/trim (string text)) "status" s})
 
-(defn- last-todos [sid]
-  (def ev (last (filter |(= "session.todos" ($ "type")) (store/session-events (organism/store) sid))))
+(defn- last-todos
+  "SID's list as its newest visible session.todos keeps it: a fact of a
+  turn undone is off the head chain, as the transcript leaves it out."
+  [sid]
+  (def st (organism/store))
+  (def [visible _] (checkpoint/visible-turn-set st sid))
+  (def ev (last (filter |(and (= "session.todos" ($ "type")) (checkpoint/turn-visible? ($ "turn_id") visible))
+                        (checkpoint/composed-events st sid))))
   (or (get-in ev ["payload" "items"]) @[]))
 
 (defn todos
