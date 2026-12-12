@@ -54,6 +54,7 @@
 (defn device-attributes "The terminal's DA1 answer: the numbers it listed." [attributes] @{:type :device-attributes :attributes attributes})
 (defn cell-size "The cell size in pixels (XTWINOPS 16)." [width height] @{:type :cell-size :width width :height height})
 (defn terminal-version "The terminal's name and version (XTVERSION)." [name] @{:type :terminal-version :name name})
+(defn focus "The terminal window gained (IN true) or lost focus (DEC 1004)." [in] @{:type :focus :in in})
 (defn color-scheme "The terminal turned :dark or :light (DEC 2031)." [scheme] @{:type :color-scheme :scheme scheme})
 (defn terminal-io
   "Have the loop call THUNK with the terminal's output buffer, so a write is

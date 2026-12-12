@@ -553,7 +553,9 @@
   (check (find |(= "evicts next request" $) (map first (paint/header-status-parts model))))
   (put state :context-usage @{:input 86000 :cached 0 :cache-write 0})
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
-  (check (find |(= "ctx 86k" $) (map first (paint/header-status-parts model))) "no model named: no window, the count alone"))
+  (check (find |(= "ctx 86k" $) (map first (paint/header-status-parts model))) "no model named: no window, the count alone")
+  (put state :session-usage @{:input 1 :output 1 :cost-known true :cost 0.4213})
+  (check (find |(= "$0.42" $) (map first (paint/header-status-parts model))) "the session's cost, once billed"))
 
 (deftest "/themes previews the highlighted theme and Esc restores the engaged one"
   # upstream dispatch.lisp: every highlight move engages the row's theme

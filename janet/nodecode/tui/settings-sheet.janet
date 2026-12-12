@@ -51,6 +51,21 @@
   (config/invalidate)
   (put item :badge [(popups-text) :muted]))
 
+(def- turn-end-words {"bell" "Bell" "notification" "Notification" "off" "Off"})
+(defn- turn-end-text []
+  (def v (try (config/get-in ["tui" "notify_on_turn_end"]) ([_] nil)))
+  (or (turn-end-words v) "Bell"))
+
+(defn switch-turn-end
+  "Step tui.notify_on_turn_end through bell, notification and off, and give
+  ITEM, its row, the new value."
+  [item]
+  (def order ["bell" "notification" "off"])
+  (def now (or (find |(= (turn-end-words $) (turn-end-text)) order) "bell"))
+  (config/set-in! ["tui" "notify_on_turn_end"] (order (% (inc (index-of now order)) 3)))
+  (config/invalidate)
+  (put item :badge [(turn-end-text) :muted]))
+
 (defn settings-items
   "The sheet's rows over MODEL: headings, then each setting with its value
   as the badge and :act naming the action ACTIONS keeps for it."
@@ -80,6 +95,8 @@
     @{:label "Notifications" :heading true}
     @{:label "Popups" :badge [(popups-text) :muted] :act :popups :search "tui notification_popups"
       :doc "Show notification popups in the top-right corner. Off by default; notices remain available in /cells."}
+    @{:label "Turn end" :badge [(turn-end-text) :muted] :act :turn-end :search "tui notify_on_turn_end bell"
+      :doc "How a turn that ends while the terminal is in the background calls you back: the terminal bell, a desktop notification (OSC 9), or nothing. Enter steps through them."}
     @{:label "Account" :heading true}
     @{:label "Sign in" :act :login :doc "Sign in to your nodecode account in the browser."}
     @{:label "Sign out" :act :logout :doc "Sign this organism out of your nodecode account."}])
@@ -102,6 +119,7 @@
                   (def act (item :act))
                   (cond
                     (= act :popups) (switch-popups item)
+                    (= act :turn-end) (switch-turn-end item)
                     (indexed? act)
                     ((actions (act 0)) model (act 1))
                     ((actions act) model)))))

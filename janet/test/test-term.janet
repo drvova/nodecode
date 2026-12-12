@@ -70,8 +70,10 @@
 (deftest "decoder consumes the replies the shell never asks for"
   (def src (input/string-source (string (csi "I") (csi "O") (csi "?1u") "\e]11;rgb:0000/0000/0000\e\\"
                                         "\eP>|xterm(370)\e\\" "z")))
-  (check (nil? (input/read-key src true)) "a focus-in report is nothing")
-  (check (nil? (input/read-key src true)) "a focus-out report is nothing")
+  (def in (input/read-key src true))
+  (check (and (msg/is? in :focus) (= true (in :in))) "a focus-in report is the focus")
+  (def out (input/read-key src true))
+  (check (and (msg/is? out :focus) (= false (out :in))) "a focus-out report is its loss")
   (check (nil? (input/read-key src true)) "a kitty keyboard query answer is nothing")
   (def bgm (input/read-key src true))
   (check (and (msg/is? bgm :background) (deep= [0 0 0] (tuple ;(bgm :rgb)))) "a background report is its colour")

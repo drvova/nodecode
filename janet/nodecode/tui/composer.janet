@@ -472,6 +472,15 @@ exit 1``)
               []))
           [[:submit "steer"] [:submit-turn-queue "queue"]]))
 
+(defn view-key-segs
+  "An empty draft's reminder of the viewport key: `ctrl+o developer view'
+  in Standard, `ctrl+o standard view' in Developer; none without a chord."
+  [model]
+  (if-let [chord (first (get (model :keymap) :toggle-viewport []))]
+    [(seg :text (string (string/ascii-lower (keys/key-chord-label chord)) " ") :tone :muted)
+     (seg :text (if (= :developer (model :tool-detail)) "standard view  " "developer view  ") :tone :muted :dim true)]
+    []))
+
 (defn composer-rows
   "The composer band: on 12+ rows the box (a pad row, the text rows, a pad
   row naming the keys while steering, the lines scrolled out of view
@@ -505,7 +514,8 @@ exit 1``)
   (def rows @[])
   (if (m/shell-footer? height)
     (let [keys (cond (model :select) (map |(seg :text ($ :text) :tone ($ :tone)) (select/select-key-segs (model :select)))
-                     steering (steer-key-segs model))
+                     steering (steer-key-segs model)
+                     (and (not typed) (not (model :dialog))) (let [k (view-key-segs model)] (unless (empty? k) k)))
           visible-count (min (length ta-lines) (- (m/composer-visible-rows model) (length under-lines)))
           [above below] (editor/hidden-lines ed)
           pad (fn [n where] (if (pos? n) [(run (string "+" n " line" (if (= n 1) "" "s") " " where) :muted)] []))]

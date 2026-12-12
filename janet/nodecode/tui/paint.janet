@@ -80,8 +80,8 @@
 
 (defn header-status-parts
   "The header's right lane as [text tone] parts, nil before any usage:
-  occupancy (warming near the eviction line), and the cache hit share in
-  Standard or the session's ↑/↓ bill and cost in Developer."
+  occupancy (warming near the eviction line), and the cache hit share and
+  the session's cost in Standard or its ↑/↓ bill and cost in Developer."
   [model]
   (def state (model :state))
   (def session (state :session-usage))
@@ -106,7 +106,8 @@
                  [(string "↓ " (format/format-token-count (or output 0))
                           (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted]
                  (when cost-known [(string/format "$%.3f" (or cost 0)) :muted])]
-                [(when hit [(string "cache " hit) :muted])])])))
+                [(when hit [(string "cache " hit) :muted])
+                 (when (and cost-known (number? cost) (pos? cost)) [(string/format "$%.2f" cost) :muted])])])))
 
 (defn header-status-segs "The header's right lane as segs." [parts]
   (def out @[])

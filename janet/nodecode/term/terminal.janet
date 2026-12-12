@@ -364,16 +364,17 @@
   (buffer/push out "\e]11;?\e\\"))
 
 (defn enter-modes
-  "The modes a session runs under: cursor hidden, bracketed paste, and the
-  colour-scheme report (DEC 2031)."
+  "The modes a session runs under: cursor hidden, bracketed paste, the
+  colour-scheme report (DEC 2031) and focus reports (DEC 1004)."
   [out]
-  (buffer/push out "\e[?25l\e[?2004h\e[?2031h"))
+  (buffer/push out "\e[?25l\e[?2004h\e[?2031h\e[?1004h"))
 
 (defn exit-modes
-  "Undo `enter-modes` in reverse: the scheme report and bracketed paste off,
-  the terminal's own cursor shape back, the cursor shown last."
+  "Undo `enter-modes` in reverse: focus reports, the scheme report and
+  bracketed paste off, the terminal's own cursor shape back, the cursor
+  shown last."
   [out]
-  (buffer/push out "\e[?2031l\e[?2004l\e[0 q\e[?25h"))
+  (buffer/push out "\e[?1004l\e[?2031l\e[?2004l\e[0 q\e[?25h"))
 
 (defn apply-terminal-transitions
   "Append to OUT the mode changes between view-states PREVIOUS (nil for the

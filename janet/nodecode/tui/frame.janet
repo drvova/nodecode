@@ -25,6 +25,7 @@
 # to the width.
 
 (import ../term/message :as msg)
+(import ../config)
 (import ../term/terminal)
 (import ../util)
 (import ./theme)
@@ -477,6 +478,27 @@
   (def ms (and occurred-at (try (format/iso-8601-ms occurred-at) ([_] nil))))
   (if ms (- now (max 0 (/ (- (* 1000 (os/clock :realtime)) ms) 1000))) now))
 
+(defn notify-on-turn-end
+  "How a turn that ends while the terminal is unfocused calls the person
+  back (`tui.notify_on_turn_end'): \"bell\" (the default), \"notification\"
+  (an OSC 9 desktop notification) or \"off\"."
+  []
+  (def v (try (config/get-in ["tui" "notify_on_turn_end"]) ([_] nil)))
+  (if (index-of v ["bell" "notification" "off"]) v "bell"))
+
+(defn attention-command
+  "The command that raises the terminal's attention for a turn that ended
+  OUTCOME (\"finished\" or \"failed\"), or nil when that is off."
+  [model outcome]
+  (case (notify-on-turn-end)
+    "off" nil
+    "notification"
+    (let [title (paint/session-display-title model nil)
+          said (if title (string "nodecode · " title ": turn " outcome) (string "nodecode: turn " outcome))
+          text (string/replace-all "\e" "" (string/replace-all "\a" "" said))]
+      (msg/terminal-io-cmd (fn [out] (buffer/push out "\e]9;" text "\e\\"))))
+    (msg/terminal-io-cmd (fn [out] (buffer/push out "\a")))))
+
 (defn fold-event
   "Fold one stored EVENT into the model: the transcript reducers, then the
   turn's lifecycle and the bar's activity."
@@ -499,10 +521,13 @@
     "turn.completed"
     (do (when (and (model :turn-in-flight) (not (model :replaying)))
           (composer/show-status model "Completed")
+          (when (model :unfocused) (put model :attention "finished"))
           # A turn may have spent the account's requests or credit.
           (account-meter/refresh model))
       (put model :turn-in-flight nil) (put model :stopping nil))
-    "turn.failed" (do (when (and (model :turn-in-flight) (not (model :replaying))) (account-meter/refresh model))
+    "turn.failed" (do (when (and (model :turn-in-flight) (not (model :replaying)))
+                        (when (model :unfocused) (put model :attention "failed"))
+                        (account-meter/refresh model))
                     (put model :turn-in-flight nil) (put model :stopping nil))
     "turn.cancelled" (do (put model :turn-in-flight nil) (put model :stopping nil)))
   model)
@@ -819,8 +844,15 @@
     :device-attributes (do (images/fold-terminal-answer model m) (render-state model))
     :terminal-version (do (images/fold-terminal-answer model m) (render-state model))
     :cell-size (do (images/fold-terminal-answer model m) (render-state model))
-    :quit-request (set cmd (msg/quit-cmd)))
-  (unless (index-of (m :type) [:tick :gateway-frame])
+    :quit-request (set cmd (msg/quit-cmd))
+    # DEC 1004: whether a turn's end should call the person back.
+    :focus (do (put model :unfocused (not (m :in))) (set quiet true)))
+  # A turn ended while the terminal was in the background: the bell (or
+  # the notification), on the first update with no command of its own.
+  (when (and (model :attention) (nil? cmd))
+    (set cmd (attention-command model (model :attention)))
+    (put model :attention nil))
+  (unless (index-of (m :type) [:tick :gateway-frame :focus])
     (composer/note-status-rows model)
     (m/sync-viewport-geometry model))
   [model cmd quiet])

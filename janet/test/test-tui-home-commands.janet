@@ -497,7 +497,11 @@ print(json.dumps(res))
   (put data "window" nil)
   (def unknown (map |(string/join (map (fn [s] (s :text)) $)) (home/context-summary-rows model data)))
   (check (= "90k tokens · window unknown" (unknown 0)) "no window: no gauge")
-  (check (= 3 (length unknown)) "the count, the summary, the bill"))
+  (check (= 3 (length unknown)) "the count, the summary, the bill")
+  (put data "rounds" 14) (put data "evictions" 2)
+  (check (= "2 evictions over 14 rounds · /context time traces them"
+            (string/join (map |($ :text) (last (home/context-summary-rows model data)))))
+         "the evictions so far"))
 
 (deftest "/export: the session as Markdown, in a file where this shell runs"
   (check (slash/find-builtin "export") "offered")

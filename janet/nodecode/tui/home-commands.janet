@@ -107,7 +107,7 @@
   "The lines over /context's parts: the occupancy against the window, the
   window as a gauge with the eviction line's tick, the summary and the room
   left before the line; then the session's prompt cache and cost when a
-  round has billed them (MODEL's usage)."
+  round has billed them (MODEL's usage), and the evictions so far."
   [model data]
   (def total (data "total"))
   (def window (data "window"))
@@ -123,6 +123,8 @@
                                " · read " (tokens-text cached) " · fresh " (tokens-text input)))
                      (when (and session (session :cost-known))
                        (string/format "$%.2f this session" (or (session :cost) 0)))]))
+  (def rounds (or (data "rounds") 0))
+  (def evictions (or (data "evictions") 0))
   (def gauge-width (min 56 (max 16 (- (or (model :term-width) 80) 16))))
   @[[(seg :text (string (if (data "estimated") "~" "") (tokens-text total)
                         (if window (string " / " (tokens-text window)) "") " tokens") :bold true)
@@ -135,7 +137,11 @@
      ;(if (and window (< total (* window ratio)))
         [(seg :text (string " · " (tokens-text (math/floor (- (* window ratio) total))) " to go") :tone :muted)]
         [])]
-    ;(if (empty? bill) [] [[(seg :text (string/join bill " · ") :tone :muted)]])])
+    ;(if (empty? bill) [] [[(seg :text (string/join bill " · ") :tone :muted)]])
+    ;(if (pos? evictions)
+       [[(seg :text (string evictions " eviction" (if (= 1 evictions) "" "s") " over " rounds " round" (if (= 1 rounds) "" "s")
+                            " · /context time traces them") :tone :muted)]]
+       [])])
 
 (var open-context nil)
 

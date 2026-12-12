@@ -6,8 +6,8 @@
 # the nodecode fork's decoder rules: LF is Ctrl+J and never Enter, ESC ESC is
 # the alt-modified Escape, ESC followed by a C0 byte is a ctrl+alt chord, SGR
 # mouse coordinates are 1-based on the wire and reported as they are.  The
-# terminal replies the shells never ask for (focus, mode reports, clipboard
-# reads) are consumed and dropped; the replies they do ask for (the kitty
+# terminal replies the shells never ask for (mode reports, clipboard reads)
+# are consumed and dropped; the replies they do ask for (focus, the kitty
 # graphics query, the truecolor probe, the background query, the colour
 # scheme report, DA1, XTVERSION, the cell size) surface as their messages.
 #
@@ -214,7 +214,8 @@
     (= ch (chr "<")) (parse-mouse-sequence (string/slice sq 1))
     (= ch (chr "Z")) (msg/key :tab :mod msg/mod-shift)
     (final-byte-key ch) (msg/key (final-byte-key ch))
-    (index-of ch [(chr "I") (chr "O")]) nil
+    (= ch (chr "I")) (msg/focus true)
+    (= ch (chr "O")) (msg/focus false)
     (= ch (chr "?"))
     (let [reply (string/slice sq 1)]
       (cond
