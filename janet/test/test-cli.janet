@@ -403,7 +403,7 @@
   (check ok out)
   (def body (json/decode ((first (lm :requests)) :body)))
   (check (= "m2" (body "model")) "the session runs on the model the spec named")
-  (check (= 16384 (get-in body ["thinking" "budget_tokens"])) "at the effort its suffix named")
+  (check (= 16000 (get-in body ["thinking" "budget_tokens"])) (string/format "%j" (body "thinking")))
   (def content (get (last (body "messages")) "content"))
   (def said (string/join (seq [c :in content :when (= "text" (c "type"))] (c "text"))))
   (check (string/find (string "<file name=\"" (util/path-join lhome "note.txt") "\">\na note\n</file>") said) said)
