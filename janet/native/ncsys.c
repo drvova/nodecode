@@ -1572,5 +1572,13 @@ static const JanetReg cfuns[] = {
 };
 
 JANET_MODULE_ENTRY(JanetTable *env) {
+#ifdef _WIN32
+    /* The standard streams carry bytes, as upstream's do: the C runtime's
+     * text mode would write every "\n" as "\r\n" (a JSON-RPC line on ACP's
+     * or MCP's stdio, a piped answer) and drop a lone "\x1a" on input. */
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
     janet_cfuns(env, "ncsys", cfuns);
 }

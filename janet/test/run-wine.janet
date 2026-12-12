@@ -10,7 +10,10 @@
 # Windows executable.  With no NAME it runs the files `windows-suite` names:
 # the ones whose every check holds on Windows (PORTING.md, "Windows", says
 # which files are left out and why); NAME runs the files whose name holds
-# it, whichever they are.  Prints run.janet's summary.
+# it, whichever they are.  Prints run.janet's summary.  MinGit, when
+# build-windows.sh has unpacked it, is the tests' Git for Windows; after each
+# file the prefix's wineserver is stopped (`wineserver -k'), which ends what
+# the file left running under wine and nothing else.
 #
 # Environment: WINE (default wine64 on PATH, else /usr/lib/wine/wine64),
 # WINEPREFIX (default build/windows/work/wineprefix), NODECODE_WINE_SECONDS
@@ -20,8 +23,23 @@
 (import /nodecode/util)
 
 (def windows-suite
-  "The test files that run whole under wine."
-  ["test-windows.janet" "test-term.janet"])
+  "The test files whose every check holds under wine (PORTING.md, \"Windows\",
+  names the others and why)."
+  ["test-activity.janet" "test-api-control.janet" "test-cache-warming.janet"
+   "test-cell-cyber-security.janet" "test-cell-experience.janet"
+   "test-cell-guard.janet" "test-cell-prs.janet" "test-cell-qa.janet"
+   "test-cell-slack.janet" "test-cell-telegram.janet" "test-cells.janet"
+   "test-channel-boards.janet" "test-core.janet" "test-cron-wake.janet"
+   "test-crypto.janet" "test-evolve.janet" "test-footprint.janet"
+   "test-knowledge.janet" "test-loop-guard.janet" "test-mls.janet"
+   "test-provider.janet" "test-registry.janet" "test-sandbox.janet"
+   "test-session-import.janet" "test-side.janet" "test-term.janet"
+   "test-tui-animate.janet" "test-tui-cell-panels.janet"
+   "test-tui-images.janet" "test-tui-lanes.janet"
+   "test-tui-models-backup.janet" "test-tui-select.janet"
+   "test-tui-sessions-tree.janet" "test-tui-slash.janet"
+   "test-tui-theme.janet" "test-turn.janet" "test-usage.janet"
+   "test-websocket.janet" "test-windows.janet"])
 
 (defn- wine []
   (or (os/getenv "WINE") (util/which "wine64") "/usr/lib/wine/wine64"))
@@ -53,20 +71,29 @@
   # Wine 9 aborts at start with TMPDIR set ("free(): invalid pointer").
   (each k ["TMPDIR" "TMP" "TEMP"] (put env k nil))
   (def seconds (or (scan-number (or (os/getenv "NODECODE_WINE_SECONDS") "")) 600))
+  (def wineserver (util/path-join (util/dirname (wine)) "wineserver"))
+  (def capture (util/path-join root "build/windows/work/test-output"))
+  (util/mkdirp capture)
   (var pass 0)
   (var fail 0)
   (def failures @[])
   (each f chosen
     (eprint f)
     (def t0 (os/clock :monotonic))
-    (def proc (os/spawn ["timeout" (string seconds) (wine) exe (string "test/" f)] :pe
-                        (merge env {:out :pipe :err :pipe})))
-    (def out @"")
-    (def err @"")
-    (ev/gather (ev/read (proc :out) :all out) (ev/read (proc :err) :all err))
-    (def code (os/proc-wait proc))
-    (os/proc-close proc)
-    (eprint err)
+    # Into files, not pipes: a process the test leaves running under wine
+    # would hold a pipe open past the test's end.
+    (def out-path (string capture "/" f ".out"))
+    (def err-path (string capture "/" f ".err"))
+    (def code
+      (with [o (file/open out-path :wb)]
+        (with [e (file/open err-path :wb)]
+          (def proc (os/spawn ["timeout" (string seconds) (wine) exe (string "test/" f)] :pe
+                              (merge env {:out o :err e})))
+          (os/proc-wait proc))))
+    # What the test left running in this prefix ends with its wineserver.
+    (try (util/run [wineserver "-k"] :env env) ([_] nil))
+    (def out (string (slurp out-path)))
+    (eprint (slurp err-path))
     (def line (last (filter |(string/has-prefix? "{" $) (util/lines (string/replace-all "\r" "" out)))))
     (def res (when line (try (json/decode line) ([_] nil))))
     (if res

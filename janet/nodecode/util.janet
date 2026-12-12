@@ -243,14 +243,18 @@
   "P and everything under it, gone; a link inside is removed as a link,
   never followed.  On Windows, where Janet's lstat follows a junction (the
   installer's `current'), a junction or symbolic link to a folder is told by
-  its reparse point and removed as itself."
+  its reparse point and removed as itself, and a read-only file (git's
+  packs) loses that mark first, as `rmdir /s /q' takes it (upstream's
+  remove-tree there)."
   [p]
   (case (os/lstat p :mode)
     :directory (if (and windows? (sys/link-target p))
                  (os/rmdir p)
                  (do (each e (os/dir p) (rm-rf (path-join p e))) (os/rmdir p)))
     nil nil
-    (os/rm p)))
+    (if windows?
+      (try (os/rm p) ([_] (os/chmod p 8r666) (os/rm p)))
+      (os/rm p))))
 
 (defn list-dir [p] (if (dir? p) (sort (os/dir p)) @[]))
 
