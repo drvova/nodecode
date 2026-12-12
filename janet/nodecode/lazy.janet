@@ -52,8 +52,16 @@
           (put names (b :value) (symbol "native:" path ":" k))))))
   names)
 
-(defn- reverse-dict []
-  (table/setproto (core-names) (invert (freeze/state :forward))))
+(defn- reverse-dict
+  "Names for marshalling a pack. A native function the seal names goes by
+  that name: unpacked, the forward dictionary has it, and the `native:'
+  name, which only this build process knows, would unpack as nil."
+  []
+  (def forward (invert (freeze/state :forward)))
+  (def names (core-names))
+  (eachp [v n] (table/clone names)
+    (when (and (cfunction? v) (forward v) (string/has-prefix? "native:" n)) (put names v nil)))
+  (table/setproto names forward))
 
 (defn- exports-of [env syms]
   (tabseq [s :in syms
