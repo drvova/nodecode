@@ -19,6 +19,7 @@
 # it rides a pax header), so an archive this writes reads with tar and an
 # archive tar wrote reads here.
 
+(import ./sys)
 (import ./util)
 (import ./image/zlib)
 
@@ -412,3 +413,44 @@
   "ENTRIES as a gzipped tar at PATH."
   [entries path]
   (spit path (gzip (write-tar entries))))
+
+# ------------------------------------------------------------ folder trees
+
+(defn- copy-bytes [from to]
+  (with [in (file/open from :rb)]
+    (with [out (file/open to :wb)]
+      (def chunk @"")
+      (while (file/read in 65536 (buffer/clear chunk))
+        (file/write out chunk)))))
+
+(defn copy-tree
+  "Copy the file, folder or link FROM to TO, which must not exist yet, as
+  `cp -a' does, in this process: a folder's entries in turn, a symbolic link
+  as a link naming what it named, a file's bytes, and on POSIX each file's
+  and folder's permission bits and modification time kept.  On Windows,
+  where Janet's lstat follows links, a junction or symbolic link to a
+  folder is made again as a junction to the folder it reaches; a file is
+  its bytes, as CopyFile writes them.  Sockets, pipes and devices are passed
+  over.  TO's parent is made.  => TO."
+  [from to]
+  (util/mkdirp (util/dirname to))
+  (defn keep-stamp [st dst]
+    (unless util/windows?
+      (os/chmod dst (st :int-permissions))
+      (try (os/touch dst (st :accessed) (st :modified)) ([_] nil))))
+  (defn copy [src dst]
+    (def st (os/lstat src))
+    (case (get st :mode)
+      :link (os/symlink (os/readlink src) dst)
+      :directory
+      (if-let [target (and util/windows? (sys/link-target src) (sys/final-path src))]
+        (sys/junction-create dst target)
+        (do (os/mkdir dst)
+          (each e (sort (os/dir src)) (copy (util/path-join src e) (util/path-join dst e)))
+          (keep-stamp st dst)))
+      :file (do (copy-bytes src dst) (keep-stamp st dst))
+      nil (errorf "copying %s: nothing is there" src)
+      nil))
+  (copy from to)
+  to)
+

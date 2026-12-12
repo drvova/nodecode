@@ -316,44 +316,6 @@
   (walk "")
   out)
 
-(defn- copy-bytes [from to]
-  (with [in (file/open from :rb)]
-    (with [out (file/open to :wb)]
-      (def chunk @"")
-      (while (file/read in 65536 (buffer/clear chunk))
-        (file/write out chunk)))))
-
-(defn copy-tree
-  "Copy the file, folder or link FROM to TO, which must not exist yet, as
-  `cp -a' does, in this process: a folder's entries in turn, a symbolic link
-  as a link naming what it named, a file's bytes, and on POSIX each file's
-  and folder's permission bits and modification time kept.  On Windows,
-  where Janet's lstat follows links, a junction or symbolic link to a
-  folder is made again as a junction to the folder it reaches; a file is
-  its bytes, as CopyFile writes them.  Sockets, pipes and devices are passed
-  over.  TO's parent is made.  => TO."
-  [from to]
-  (mkdirp (dirname to))
-  (defn keep-stamp [st dst]
-    (unless windows?
-      (os/chmod dst (st :int-permissions))
-      (try (os/touch dst (st :accessed) (st :modified)) ([_] nil))))
-  (defn copy [src dst]
-    (def st (os/lstat src))
-    (case (get st :mode)
-      :link (os/symlink (os/readlink src) dst)
-      :directory
-      (if-let [target (and windows? (sys/link-target src) (sys/final-path src))]
-        (sys/junction-create dst target)
-        (do (os/mkdir dst)
-          (each e (sort (os/dir src)) (copy (path-join src e) (path-join dst e)))
-          (keep-stamp st dst)))
-      :file (do (copy-bytes src dst) (keep-stamp st dst))
-      nil (errorf "copying %s: nothing is there" src)
-      nil))
-  (copy from to)
-  to)
-
 # -------------------------------------------------------------- processes
 
 (defn run
@@ -568,10 +530,16 @@
 # which only a release's lay-out and a profile's export and import reach,
 # rides a slot.
 (def- archive-slot
-  (slot/declare "./archive" ['read-archive 'extract 'unpack 'collect 'write-tar-gz]))
+  (slot/declare "./archive" ['read-archive 'extract 'unpack 'collect 'write-tar-gz 'copy-tree]))
 
 (defn archive
   "archive.janet's SYM (`read-archive`, `extract`, `unpack`, `collect`,
-  `write-tar-gz`), the module unpacked the first time."
+  `write-tar-gz`, `copy-tree`), the module unpacked the first time."
   [sym]
   (slot/resolve archive-slot sym))
+
+(defn copy-tree
+  "Copy FROM to TO as `cp -a' does, in this process (archive.janet's
+  copy-tree, which says how).  => TO."
+  [from to]
+  ((archive 'copy-tree) from to))

@@ -27,7 +27,6 @@
   or MinGit lacks, or what Windows itself does otherwise (PORTING.md,
   \"Windows\", says the same).  Every other file runs, every check held."
   {"test-backup.janet" "a settings clone is checked for POSIX's links"
-   "test-tui-home-commands.janet" "/profile is checked for POSIX's links"
    "test-channel-cards.janet" "its voice note is encoded with ffmpeg, not on wine's PATH"
    "test-discord-voice.janet" "Ogg Opus through ffmpeg, not on wine's PATH"
    "test-channel-peers.janet" "the promote script takes flock, which MinGit's busybox has not"

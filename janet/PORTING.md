@@ -1940,7 +1940,6 @@ The files left out (`windows-excluded`), each for a reason checked under
 wine:
 - test-backup: the settings clone is checked for POSIX's links (Windows
   copies what POSIX links).
-- test-tui-home-commands: /profile is checked for POSIX's links.
 - test-channel-cards (its voice card) and test-discord-voice: ffmpeg
   encodes the spoken answer; it is not on wine's PATH.
 - test-channel-peers: the promote script runs `flock`, which MinGit's
