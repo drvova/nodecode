@@ -262,21 +262,70 @@
 
 # ---------------------------------------------------- openai completions
 
+(defn on-domain?
+  "Whether URL's host is DOMAIN or a name under it."
+  [url domain]
+  (def host (string/ascii-lower (or (try ((http/parse-url (or url "")) :host) ([_] nil)) "")))
+  (or (= host domain) (string/has-suffix? (string "." domain) host)))
+
+(defn thinking-mode-model?
+  "Whether MODEL's family thinks as endpoint configuration, whatever the
+  request asks, and so wants reasoning on every assistant message it is
+  shown: DeepSeek, and Kimi's thinking models."
+  [model]
+  (def id (string/ascii-lower (or model "")))
+  (truthy? (or (string/find "deepseek" id)
+               (and (string/find "kimi" id) (string/find "thinking" id)))))
+
+(defn- reasoning-of
+  "The reasoning_content an assistant message's blocks carry: its thinking
+  text joined, or nil when it has no thinking block."
+  [blocks]
+  (def ts (seq [b :in blocks :when (= "thinking" (b "type"))] (or (b "text") "")))
+  (unless (empty? ts) (string/join ts "")))
+
+(defn completions-reasoning
+  "What becomes of assistant reasoning on target T's chat wire for MESSAGES:
+  :backfill (every assistant message carries reasoning_content, \"\" where
+  none streamed -- a thinking-mode model, or a history that already carries
+  some), :carry (passed on where present), or nil (dropped: Mistral's schema
+  refuses a field it does not name, 422 extra_forbidden)."
+  [t messages]
+  (def spec (t "spec"))
+  (cond
+    (on-domain? (endpoint spec "/chat/completions") "mistral.ai") nil
+    (or (thinking-mode-model? (t "model"))
+        (some |(and (= "assistant" ($ "role")) (reasoning-of ($ "content"))) messages)) :backfill
+    :carry))
+
+(defn- empty-user-message?
+  "Whether user message M goes on the chat wire with nothing in it: a strict
+  endpoint refuses the whole request for one (Moonshot's 400)."
+  [m]
+  (not (some |(or (= "image" ($ "type")) (not (empty? (or ($ "text") "")))) (m "content"))))
+
 (defn completions-request [system messages tools t]
   (def spec (t "spec"))
   (def msgs @[@{"role" "system" "content" system}])
+  (def reasoning (completions-reasoning t messages))
   (each m messages
     (case (m "role")
-      "user" (array/push msgs @{"role" "user"
-                                "content" (seq [b :in (m "content")]
-                                            (if (= "image" (b "type"))
-                                              {"type" "image_url" "image_url" {"url" (data-url b)}}
-                                              {"type" "text" "text" (or (b "text") "")}))})
+      "user" (unless (empty-user-message? m)
+               (array/push msgs @{"role" "user"
+                                  "content" (seq [b :in (m "content")]
+                                              (if (= "image" (b "type"))
+                                                {"type" "image_url" "image_url" {"url" (data-url b)}}
+                                                {"type" "text" "text" (or (b "text") "")}))}))
       "assistant" (let [calls (seq [b :in (m "content") :when (= "tool_call" (b "type"))]
                                 {"id" (b "id") "type" "function"
                                  "function" {"name" (b "name") "arguments" (json/encode (or (b "input") @{}))}})
-                        msg @{"role" "assistant" "content" (text-of (m "content"))}]
+                        msg @{"role" "assistant" "content" (text-of (m "content"))}
+                        rc (when reasoning (reasoning-of (m "content")))]
                     (unless (empty? calls) (put msg "tool_calls" calls))
+                    # Thinking-mode endpoints refuse the next request unless
+                    # each assistant message carries its reasoning back.
+                    (cond rc (put msg "reasoning_content" rc)
+                          (= reasoning :backfill) (put msg "reasoning_content" ""))
                     (array/push msgs msg))
       "tool" (each b (m "content")
                (array/push msgs @{"role" "tool" "tool_call_id" (b "id") "content" (or (b "text") "")}))))
@@ -297,6 +346,7 @@
 (defn completions-folder [on-delta]
   (def text @"")
   (def reasoning @"")
+  (var reasoning-seen false)
   (def calls @{})
   (def usage @{})
   (var stop nil)
@@ -309,10 +359,31 @@
          (when-let [err (d "error")] (error {:provider-error (or (err "message") (json/encode err)) :retryable false}))
          (each ch (or (d "choices") [])
            (def delta (or (ch "delta") {}))
-           (when-let [c (delta "content")]
-             (when (string? c) (buffer/push text c) (on-delta {"kind" "text" "index" 0 "text" c})))
-           (when-let [r (or (delta "reasoning_content") (delta "reasoning"))]
-             (when (string? r) (buffer/push reasoning r) (on-delta {"kind" "thinking" "index" 0 "text" r})))
+           (defn think [r] (buffer/push reasoning r) (on-delta {"kind" "thinking" "index" 0 "text" r}))
+           (defn say [c] (buffer/push text c) (on-delta {"kind" "text" "index" 0 "text" c}))
+           (def c (delta "content"))
+           (cond
+             (string? c) (say c)
+             # Mistral streams a reasoning model's content as typed chunks:
+             # a thinking chunk (its trace a string or a list of text
+             # chunks), then text chunks.
+             (indexed? c)
+             (each ch c
+               (when (dictionary? ch)
+                 (def th (ch "thinking"))
+                 (case (ch "type")
+                   "thinking" (do (set reasoning-seen true)
+                                (cond (string? th) (think th)
+                                      (indexed? th) (each i th (when (and (dictionary? i) (string? (i "text"))) (think (i "text"))))))
+                   "text" (when (string? (ch "text")) (say (ch "text")))))))
+           # The trace under whichever key the endpoint uses (llama.cpp
+           # reasoning_content, vLLM reasoning), the first non-empty one;
+           # kept even when empty: the key's presence is what a thinking
+           # endpoint checks on replay.
+           (def rfs (seq [k :in ["reasoning_content" "reasoning" "reasoning_text"] :when (string? (delta k))] (delta k)))
+           (unless (empty? rfs)
+             (set reasoning-seen true)
+             (when-let [r (find |(not (empty? $)) rfs)] (think r)))
            (each tc (or (delta "tool_calls") [])
              (def i (or (tc "index") 0))
              (unless (calls i) (put calls i @{"id" nil "name" "" "args" @""}))
@@ -328,7 +399,7 @@
    :result
    (fn []
      (def content @[])
-     (unless (empty? reasoning) (array/push content @{"type" "thinking" "text" (string reasoning)}))
+     (when (or reasoning-seen (not (empty? reasoning))) (array/push content @{"type" "thinking" "text" (string reasoning)}))
      (unless (empty? text) (array/push content @{"type" "text" "text" (string text)}))
      (each i (sort (keys calls))
        (def c (calls i))
