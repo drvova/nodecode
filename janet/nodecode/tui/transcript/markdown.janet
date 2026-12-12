@@ -589,7 +589,7 @@
               banded (and (< level 3) (not shadow))]
           (emit :text text :tone (if banded :heading :subheading) :bold (< level 4) :underline (= level 1)
                 :role (if banded :heading :prose) :gutter-tone :subheading
-                :hang (if banded 2 0) :hang-mark (and banded (seg :text "▌" :tone :subheading))
+                :hang (if banded 2 0) :hang-mark (when banded (seg :text "▌" :tone :subheading))
                 :ground (and banded [(if (= level 1) :title-band :heading-band) 1 :text 36])
                 :spans (inline-spans text 0)))
         (list-marker-end line)

@@ -196,6 +196,12 @@
   (put lay/scope :expanded nil)
   (put lay/scope :detail :standard))
 
+(deftest "layout: an unbanded heading paints (### and a thought's #)"
+  (def [_ plains] (lay/llines-rows (md/markdown-llines "### three\n#### four") 40))
+  (check (deep= @["   three" "   four"] (map string/trimr plains)) "h3 and h4 stand in the prose gutter")
+  (def [_ thought] (lay/llines-rows (md/markdown-llines "# one" :shadow true) 40))
+  (check (= "   one" (string/trimr (first thought))) "a thought's heading is not banded"))
+
 (deftest "frame: exactly the window's rows, each the window's width"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
