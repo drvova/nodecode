@@ -6,8 +6,9 @@
 # Port of src/tui/mouse.lisp's core: three rows a wheel notch over the
 # transcript; a press on the rail grabs the thumb and a drag moves it; a
 # click on a tool card or a run opens it (one at a time, the accordion) and
-# on an open one closes it; a click on a thought's header flips its fold
-# (each on its own, ./transcript/layout); a click on a link opens it;
+# on an open one closes it; a click on a fold -- a thought, a failed
+# turn's notice, a failed call's error -- flips it (each on its own,
+# ./transcript/layout); a click on a link opens it;
 # a drag marks frame cells, washed in reverse video, and the release copies
 # what is marked (both ends inclusive, rows joined by newlines, trailing
 # blanks dropped); hovering lights the row under the pointer.
