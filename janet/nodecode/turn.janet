@@ -553,7 +553,7 @@
                                (unless (clock :first) (put clock :first now))
                                (put clock :last now)
                                (publish d))
-                             :session sid
+                             :session sid :recovers true
                              :on-event (fn [e]
                                          (table/clear clock)
                                          (case (e :kind)

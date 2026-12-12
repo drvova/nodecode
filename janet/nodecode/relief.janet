@@ -199,39 +199,10 @@
 
 # --- the provider's verdict
 
-(def overflow-needles
-  "What a 400's detail says when the request was over the model's window."
-  ["context" "prompt is too long" "input token count"])
-
-(defn overflow-error?
-  "Whether provider error ERR (a {:provider-error :status} table) is the
-  provider's context rejection: a 413, or a 400 (or an in-stream error
-  with no status) whose detail names one of overflow-needles."
-  [err]
-  (when (dictionary? err)
-    (def status (err :status))
-    (def detail (string/ascii-lower (string (or (err :provider-error) ""))))
-    (or (= status 413)
-        (and (or (= status 400) (and (nil? status) (not (err :transport)))) (err :provider-error)
-             (truthy? (some |(string/find $ detail) overflow-needles))))))
-
-(defn observe-window-rejection
-  "Record that T's model rejected a request estimated at ESTIMATE tokens as
-  over its window: a ceiling, never below a proven floor.  A floor over the
-  declared window that this rejection falls beneath is withdrawn first.  An
-  operator's window learns nothing."
-  [st t estimate]
-  (def [declared operator] (context/prior-window t))
-  (when (and (string? (get t "provider")) (string? (get t "model")) (context/positive-integer estimate) (not operator))
-    (var [floor _] (context/window-observation st t))
-    (when (and floor declared (> floor declared) (< estimate floor)) (set floor nil))
-    (store/state-put st context/observations-key (context/observation-key t)
-                     @{"floor" floor "ceiling" (max estimate (or floor 0))})))
-
 (defn overflow-step
   "One recovery step after provider error ERR when it is the provider's
   context rejection (context/overflow-step)."
   [st sid tid t err system messages tools]
-  (when (overflow-error? err)
-    (observe-window-rejection st t (max 1 (context/request-estimate t system messages tools)))
+  (when (provider/overflow-error? err)
+    (provider/observe-window-rejection st t (max 1 (context/request-estimate t system messages tools)))
     (evict-one-step st sid tid "provider_rejected")))

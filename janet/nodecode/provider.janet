@@ -734,6 +734,154 @@
         (++ images))))
   (+ (math/ceil (/ (max 0 chars) 4)) (* images image-estimated-tokens)))
 
+# ------------------------------------------------------ the window belief
+# What a model's window is believed to be (upstream's context-window-belief):
+# the operator's word, else the listing or the catalog, a successful round's
+# prompt proving a floor and a context rejection bounding a ceiling, both
+# kept in the store's state.  A model no source knows keeps a nil window.
+
+(defn positive-integer [v] (when (and (number? v) (= v (math/floor v)) (pos? v)) v))
+
+(defn prior-window
+  "[WINDOW OPERATOR?]: what target T's sources say of its window before any
+  learning -- provider/capability's seam (NODECODE_CONTEXT_TOKENS, the
+  operator's providers.<id>.models[].context_window, the provider's listing,
+  the catalog), this port's older context.window standing with the
+  operator's word."
+  [t]
+  (def c (try (capability (get t "provider") (get t "model")) ([_] {})))
+  (def legacy (positive-integer (config/get-in ["context" "window"])))
+  (cond (c :context-operator) [(c :context) true]
+        legacy [legacy true]
+        [(c :context) false]))
+
+(def observations-key "The store state that keeps what windows were learned." "context-window-observations")
+
+(defn observation-key [t] (string (get t "provider") "/" (get t "model")))
+
+(defn window-observation
+  "[floor ceiling] learned for target T's provider and model."
+  [st t]
+  (def o (when st (store/state-get st observations-key (observation-key t))))
+  [(get o "floor") (get o "ceiling")])
+
+(defn observe-window-floor
+  "Record that T's model processed TOKENS in one request: the window is at
+  least that.  The floor only rises, and clears a ceiling it contradicts."
+  [st t tokens]
+  (def [floor ceiling] (window-observation st t))
+  (when (and (string? (get t "provider")) (string? (get t "model")) (positive-integer tokens)
+             (> tokens (or floor 0)))
+    (store/state-put st observations-key (observation-key t)
+                     @{"floor" tokens "ceiling" (when (and ceiling (< tokens ceiling)) ceiling)})))
+
+(defn observe-window-rejection
+  "Record that T's model rejected a request estimated at ESTIMATE tokens as
+  over its window: a ceiling, never below a proven floor.  A floor over the
+  declared window that this rejection falls beneath is withdrawn first.  An
+  operator's window learns nothing."
+  [st t estimate]
+  (def [declared operator] (prior-window t))
+  (when (and (string? (get t "provider")) (string? (get t "model")) (positive-integer estimate) (not operator))
+    (var [floor _] (window-observation st t))
+    (when (and floor declared (> floor declared) (< estimate floor)) (set floor nil))
+    (store/state-put st observations-key (observation-key t)
+                     @{"floor" floor "ceiling" (max estimate (or floor 0))})))
+
+(defn window-view
+  "Target T's window belief => [window grade floor]: GRADE configured,
+  learned, default or unknown; WINDOW nil when no source knows.  A proven
+  floor raises the prior, a rejection ceiling caps it, a floor outranks a
+  ceiling it contradicts, and a floor alone never fills an unknown window
+  in (upstream's context-window-belief)."
+  [st t]
+  (def [prior operator] (prior-window t))
+  (def [floor ceiling] (window-observation st t))
+  (def window
+    (cond operator prior
+          (nil? prior) (when ceiling (max (or floor 0) ceiling))
+          ceiling (max (or floor 0) (min (max prior (or floor 0)) ceiling))
+          (max prior (or floor 0))))
+  [window
+   (cond (nil? window) "unknown"
+         operator "configured"
+         (or floor ceiling) "learned"
+         "default")
+   floor])
+
+# --- the measured prompt
+#
+# chars/4 (provider/estimate-tokens) is not what the server counts.  Every
+# round it answers reports the prompt as it counted it, and that count over
+# the estimate of the same request is the ratio the next request's estimate
+# is scaled by.  Each observation is clamped into estimate-ratio-bounds and
+# blended into the standing ratio, the model's first taken whole; in the
+# process only, as upstream keeps it: the window is a fact, the estimator's
+# error a parameter measured again every round.
+
+(def estimate-ratio-bounds
+  "The least and the most one round's measured/estimated ratio is believed."
+  [0.5 4.0])
+
+(def estimate-blend "The weight a round's clamped ratio carries against the standing one." 0.5)
+
+(def- calibration @{})
+
+(defn estimate-ratio
+  "The measured/estimated prompt ratio for PROVIDER's MODEL, 1 until observed."
+  [provider model]
+  (or (get calibration (string provider "/" model)) 1))
+
+(defn observe-estimate
+  "Fold one round's MEASURED prompt tokens over its ESTIMATED count into
+  PROVIDER's MODEL ratio.  Returns the ratio now standing, or nil when the
+  counts measure nothing."
+  [provider model estimated measured]
+  (when (and (string? provider) (string? model) (number? estimated) (pos? estimated)
+             (number? measured) (pos? measured))
+    (def key (string provider "/" model))
+    (def [lo hi] estimate-ratio-bounds)
+    (def observed (max lo (min hi (/ measured estimated))))
+    (def standing (calibration key))
+    (put calibration key (if standing (+ (* estimate-blend observed) (* (- 1 estimate-blend) standing)) observed))))
+
+(defn forget-estimate
+  "Drop PROVIDER's MODEL ratio: its estimates read chars/4 again."
+  [provider model]
+  (put calibration (string provider "/" model) nil))
+
+(defn request-estimate
+  "The calibrated estimate of a request for target T carrying SYSTEM,
+  MESSAGES and TOOLS: provider/estimate-tokens scaled by T's ratio."
+  [t system messages tools]
+  (math/round (* (estimate-ratio (get t "provider") (get t "model"))
+                 (estimate-tokens system messages tools))))
+
+
+(defn effective-window
+  "The window target T is held to: the belief over the open store (or ST),
+  nil when no source knows it (upstream's effective-context-budget)."
+  [t &opt st]
+  ((window-view (or st (organism/store)) t) 0))
+
+# --- the provider's verdict
+
+(def overflow-needles
+  "What a 400's detail says when the request was over the model's window."
+  ["context" "prompt is too long" "input token count"])
+
+(defn overflow-error?
+  "Whether provider error ERR (a {:provider-error :status} table) is the
+  provider's context rejection: a 413, or a 400 (or an in-stream error
+  with no status) whose detail names one of overflow-needles."
+  [err]
+  (when (dictionary? err)
+    (def status (err :status))
+    (def detail (string/ascii-lower (string (or (err :provider-error) ""))))
+    (or (= status 413)
+        (and (or (= status 400) (and (nil? status) (not (err :transport)))) (err :provider-error)
+             (truthy? (some |(string/find $ detail) overflow-needles))))))
+
 (def min-usable-output-tokens "The smallest window-derived output cap worth sending." 512)
 (def output-safety-tokens "Headroom the shrink-to-fit leaves under the window." 4096)
 
@@ -744,16 +892,32 @@
   limit shrunk to what its window holds above the estimated prompt and 4096
   tokens of headroom; nil when neither is known. SHRUNK is true only when
   the window, not the model's own limit, set CAP."
-  [t &opt system messages tools]
+  [t &opt system messages tools raw]
   (if-let [configured (or (t "max-tokens") ((controls) :max-tokens))]
     [configured false]
+    # The window rides the learned belief and the estimate the calibration
+    # ratio (RAW, chars/4 alone): the numbers eviction reads.
     (let [c (capability (t "provider") (t "model"))
           out (c :output)
-          ctx (c :context)]
+          ctx (try (effective-window t) ([_] (c :context)))]
       (if (and out ctx)
-        (let [available (max 0 (- ctx (estimate-tokens system messages tools) output-safety-tokens))]
+        (let [est (if raw (estimate-tokens system messages tools) (request-estimate t system messages tools))
+              available (max 0 (- ctx est output-safety-tokens))]
           (if (< available out) [available true] [out false]))
         [out false]))))
+
+(defn forget-calibration-filling-window
+  "When the request for T leaves an answer room at its own chars/4 estimate,
+  so only the measured ratio scaling it up fills the window, forget that
+  ratio and return it; else nil.  A ratio is measured again only after a
+  round the server answered, and a refused round is never answered."
+  [t system messages tools]
+  (def ratio (estimate-ratio (t "provider") (t "model")))
+  (when (and (nil? (or (t "max-tokens") ((controls) :max-tokens))) (> ratio 1))
+    (def [cap shrunk] (output-room t system messages tools true))
+    (when (or (not shrunk) (and (number? cap) (>= cap min-usable-output-tokens)))
+      (forget-estimate (t "provider") (t "model"))
+      ratio)))
 
 (defn output-cap
   "The max_tokens the request for target T sends (OUTPUT-ROOM's cap), or
@@ -770,8 +934,8 @@
   [t system messages tools]
   (def [cap shrunk] (output-room t system messages tools))
   (when (and shrunk (< cap min-usable-output-tokens))
-    (def est (estimate-tokens system messages tools))
-    (def window ((capability (t "provider") (t "model")) :context))
+    (def est (request-estimate t system messages tools))
+    (def window (try (effective-window t) ([_] ((capability (t "provider") (t "model")) :context))))
     (defn commas [n]
       (def s (string (math/floor n)))
       (def out @"")
@@ -1807,8 +1971,11 @@
   climbing the retry ladder, then the backup models. ON-EVENT receives
   {:kind :retry|:fallback|:voided ...} for each step so the turn can log it.
   SESSION names the turn's session: on nodecode.ai's WebSocket a session's
-  next round sends only its new messages."
-  [t system messages tools on-delta &named on-event session]
+  next round sends only its new messages.  With RECOVERS (the turn's
+  overflow recovery stands behind the call), the provider's context
+  rejection is raised at once, before any backup is asked: the caller
+  evicts and asks again (upstream's overflow arm precedes the chain)."
+  [t system messages tools on-delta &named on-event session recovers]
   (def on-event (or on-event (fn [_])))
   (def targets @[t])
   (each b (or (config/get-in ["failover" "chain"]) (config/get-in ["backup"]) [])
@@ -1820,6 +1987,7 @@
                   ((without-images messages |(refused ($ "data")) (refused :note)) 0)
                   messages))
   (var images-withheld false)
+  (var calibration-forgotten false)
   (var result nil)
   (var last-err nil)
   (var ti 0)
@@ -1892,6 +2060,15 @@
         # The endpoint declared how it takes thinking off: the round goes
         # again at once, rebuilt the way the model takes.
         relearn (do (set relearned true) (set last-err v) (rerun-at-once "provider_relearn" relearn))
+        # Our own refusal, when only the measured ratio fills the window:
+        # the request fits at its chars/4 estimate, and the ratio is
+        # measured again only after a round the server answered.  Forgotten
+        # once, and the round goes.
+        (and (v :no-output-room) (not calibration-forgotten)
+             (set calibration-forgotten (forget-calibration-filling-window tt system sent tools)))
+        (rerun-at-once (scope-name v)
+                       (string/format "dropped a %.1fx correction to the prompt estimate after: %s"
+                                      calibration-forgotten (v :provider-error)))
         # The request carried images and failed: re-sent at once without them.
         (and image-n (pos? image-n))
         (let [prior (get image-failures session 0)
@@ -1909,6 +2086,10 @@
           (set messages stripped)
           (rerun-at-once (scope-name v) (string image-n " image" (if (= 1 image-n) "" "s") " withheld after: " (v :provider-error))))
         (v :no-output-room) (do (set last-err v) (set going false) (set ti (length targets)))
+        # The provider's context rejection, before the chain: the turn's
+        # recovery records the ceiling, evicts and asks again.
+        (and recovers (overflow-error? v))
+        (do (set last-err v) (void "stood") (set going false) (set ti (length targets)))
         can-retry
         (let [wait (if contract
                      (retry-delay stream-attempt 0.2 :retry-after (v :retry-after) :status (v :status))

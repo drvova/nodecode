@@ -946,7 +946,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 # What acts once a line is crossed or the provider refuses -- the live
 # turn's relief, the recovery step, the learned ceiling -- rides
 # relief.janet, a slot the image carries packed until a turn first needs it.
-(def- relief-slot (slot/declare "./relief" ['evict-one-step 'govern-past 'overflow-step 'observe-window-rejection]))
+(def- relief-slot (slot/declare "./relief" ['evict-one-step 'govern-past 'overflow-step]))
 #
 # Port of provider.lisp's capability seam for the window and its learned
 # budget.  The window a turn is held to: the NODECODE_CONTEXT_TOKENS
@@ -966,115 +966,23 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   "Evict whole turns until the estimated context reaches this share."
   0.50)
 
-(defn positive-integer [v] (when (and (number? v) (= v (math/floor v)) (pos? v)) v))
-
-(defn prior-window
-  "[WINDOW OPERATOR?]: what target T's sources say of its window before any
-  learning -- provider/capability's seam (NODECODE_CONTEXT_TOKENS, the
-  operator's providers.<id>.models[].context_window, the provider's listing,
-  the catalog), this port's older context.window standing with the
-  operator's word."
-  [t]
-  (def c (try (provider/capability (get t "provider") (get t "model")) ([_] {})))
-  (def legacy (positive-integer (config/get-in ["context" "window"])))
-  (cond (c :context-operator) [(c :context) true]
-        legacy [legacy true]
-        [(c :context) false]))
-
-(def observations-key "The store state that keeps what windows were learned." "context-window-observations")
-
-(defn observation-key [t] (string (get t "provider") "/" (get t "model")))
-
-(defn window-observation
-  "[floor ceiling] learned for target T's provider and model."
-  [st t]
-  (def o (when st (store/state-get st observations-key (observation-key t))))
-  [(get o "floor") (get o "ceiling")])
-
-(defn observe-window-floor
-  "Record that T's model processed TOKENS in one request: the window is at
-  least that.  The floor only rises, and clears a ceiling it contradicts."
-  [st t tokens]
-  (def [floor ceiling] (window-observation st t))
-  (when (and (string? (get t "provider")) (string? (get t "model")) (positive-integer tokens)
-             (> tokens (or floor 0)))
-    (store/state-put st observations-key (observation-key t)
-                     @{"floor" tokens "ceiling" (when (and ceiling (< tokens ceiling)) ceiling)})))
-
-(defn observe-window-rejection
-  "Record that T's model rejected a request estimated at ESTIMATE tokens as
-  over its window: a ceiling (relief.janet)."
-  [st t estimate]
-  ((slot/resolve relief-slot 'observe-window-rejection) st t estimate))
-
-(defn window-view
-  "Target T's window belief => [window grade floor]: GRADE configured,
-  learned, default or unknown; WINDOW nil when no source knows.  A proven
-  floor raises the prior, a rejection ceiling caps it, a floor outranks a
-  ceiling it contradicts, and a floor alone never fills an unknown window
-  in (upstream's context-window-belief)."
-  [st t]
-  (def [prior operator] (prior-window t))
-  (def [floor ceiling] (window-observation st t))
-  (def window
-    (cond operator prior
-          (nil? prior) (when ceiling (max (or floor 0) ceiling))
-          ceiling (max (or floor 0) (min (max prior (or floor 0)) ceiling))
-          (max prior (or floor 0))))
-  [window
-   (cond (nil? window) "unknown"
-         operator "configured"
-         (or floor ceiling) "learned"
-         "default")
-   floor])
-
-# --- the measured prompt
-#
-# chars/4 (provider/estimate-tokens) is not what the server counts.  Every
-# round it answers reports the prompt as it counted it, and that count over
-# the estimate of the same request is the ratio the next request's estimate
-# is scaled by.  Each observation is clamped into estimate-ratio-bounds and
-# blended into the standing ratio, the model's first taken whole; in the
-# process only, as upstream keeps it: the window is a fact, the estimator's
-# error a parameter measured again every round.
-
-(def estimate-ratio-bounds
-  "The least and the most one round's measured/estimated ratio is believed."
-  [0.5 4.0])
-
-(def estimate-blend "The weight a round's clamped ratio carries against the standing one." 0.5)
-
-(def- calibration @{})
-
-(defn estimate-ratio
-  "The measured/estimated prompt ratio for PROVIDER's MODEL, 1 until observed."
-  [provider model]
-  (or (get calibration (string provider "/" model)) 1))
-
-(defn observe-estimate
-  "Fold one round's MEASURED prompt tokens over its ESTIMATED count into
-  PROVIDER's MODEL ratio.  Returns the ratio now standing, or nil when the
-  counts measure nothing."
-  [provider model estimated measured]
-  (when (and (string? provider) (string? model) (number? estimated) (pos? estimated)
-             (number? measured) (pos? measured))
-    (def key (string provider "/" model))
-    (def [lo hi] estimate-ratio-bounds)
-    (def observed (max lo (min hi (/ measured estimated))))
-    (def standing (calibration key))
-    (put calibration key (if standing (+ (* estimate-blend observed) (* (- 1 estimate-blend) standing)) observed))))
-
-(defn forget-estimate
-  "Drop PROVIDER's MODEL ratio: its estimates read chars/4 again."
-  [provider model]
-  (put calibration (string provider "/" model) nil))
-
-(defn request-estimate
-  "The calibrated estimate of a request for target T carrying SYSTEM,
-  MESSAGES and TOOLS: provider/estimate-tokens scaled by T's ratio."
-  [t system messages tools]
-  (math/round (* (estimate-ratio (get t "provider") (get t "model"))
-                 (provider/estimate-tokens system messages tools))))
+# The belief and the calibration are the provider's (upstream's
+# provider.lisp): the output cap reads them as eviction does.
+(def positive-integer "V when it is a positive integer, else nil." provider/positive-integer)
+(def prior-window "[WINDOW OPERATOR?] target T's sources say (provider/prior-window)." provider/prior-window)
+(def observations-key "The store state that keeps what windows were learned." provider/observations-key)
+(def observation-key "The observations key of target T: provider/model." provider/observation-key)
+(def window-observation "[floor ceiling] learned for target T (provider/window-observation)." provider/window-observation)
+(def observe-window-floor "Record a floor for T's window (provider/observe-window-floor)." provider/observe-window-floor)
+(def observe-window-rejection "Record a ceiling for T's window (provider/observe-window-rejection)." provider/observe-window-rejection)
+(def window-view "Target T's window belief, [window grade floor] (provider/window-view)." provider/window-view)
+(def estimate-ratio-bounds "The ratio bounds (provider/estimate-ratio-bounds)." provider/estimate-ratio-bounds)
+(def estimate-blend "The blend weight (provider/estimate-blend)." provider/estimate-blend)
+(def estimate-ratio "PROVIDER's MODEL measured/estimated ratio (provider/estimate-ratio)." provider/estimate-ratio)
+(def observe-estimate "Fold one round's counts into the ratio (provider/observe-estimate)." provider/observe-estimate)
+(def forget-estimate "Drop a model's ratio (provider/forget-estimate)." provider/forget-estimate)
+(def request-estimate "The calibrated estimate of a request (provider/request-estimate)." provider/request-estimate)
+(def overflow-error? "Whether a provider error is the context rejection (provider/overflow-error?)." provider/overflow-error?)
 
 (defn window
   "The window target T is held to, or nil when no source knows it."
