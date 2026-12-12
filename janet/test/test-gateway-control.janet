@@ -94,7 +94,12 @@
   (check (string/find "\n/index — What you keep" help))
   (check (= "unknown command /nope; /help lists them" ((slash "/nope") "text")))
   (check (= "/fork needs an interactive shell" ((slash "/fork") "text")))
-  (check (string/find "model: mock/m1" ((slash "/status") "text")))
+  (def status ((slash "/status") "text"))
+  (check (string/has-prefix? "Nodecode status\nNeeds attention  known runtime facts · no diagnostic probes\n" status) status)
+  (check (string/find "\nDefault model  mock/m1" status) status)
+  (check (string/find "\nToday · this store  API-equivalent estimates · read " status))
+  (check (string/find "\nCalls / turns / failed  " status))
+  (check (not (string/find "Refresh snapshots" status)) "the panel's refresh row is no line of the text")
   (check (string/find "/undo has no ambient session here" (or (refused |(slash "/undo")) "")) "no session: refused with the reason"))
 
 (deftest "the head moves: undo, redo, clear, as text"
@@ -133,6 +138,32 @@
   (def think (slash "/think" sid))
   (check (or (get-in think ["dialog" "rows"]) (string/find "offers no reasoning control" (think "text"))))
   (check (string? ((slash "/effort" sid) "text"))))
+
+(deftest "status, cells, generations: upstream's words"
+  (def lines (api/status-lines nil nil))
+  (check (= ["Runtime" "Reading the gateway…"] (tuple/slice (lines 1) 0 2)) "no snapshot yet")
+  (def text (api/status-report-text @{"as_of" 0 "identity" @{"error" "down"} "health" @[] "notices" @[]
+                                      "activity" @{"sessions" @[]}} @{"error" "no usage"}))
+  (check (string/find "\n! Identity  unavailable — down\n" text) text)
+  (check (string/find "\n! Usage  unavailable — no usage" text))
+  (check (string/find "No reported warnings  in the reported health facts and standing notices" text))
+  (def cells-text ((slash "/cells") "text"))
+  (check (or (string/has-prefix? "cell " cells-text) (string/has-prefix? "no cells: " cells-text)) cells-text)
+  (check (= "Say what it should do, starting “Make a cell named ledger that …”: the agent asks what it still needs, then builds it as a cell of its own, on at once."
+            ((slash "/cells new ledger") "text")))
+  (check (string/find "“Make a cell that tracks spend…”" ((slash "/cells new tracks spend") "text")))
+  (def none (slash "/generations"))
+  (check (or (= "No generation sealed yet: the first is sealed once a launch's folder proves." (none "text"))
+             (string/has-prefix? "Generations · " (none "text"))) (none "text"))
+  (check (= "Generations" (get-in none ["dialog" "title"])))
+  (check (string/has-prefix? "There is no generation 999: " ((slash "/generations 999") "text")))
+  (when-let [now ((api/generations-json) "now")]
+    (unless (= :null now)
+      (def ask (slash (string "/generations " now)))
+      (check (string/has-prefix? "You are on " (ask "text")) (ask "text"))
+      (check (string/find "\nNothing moves: the folder stands here." (ask "text")))
+      (check (= "esc back" (get-in ask ["dialog" "hint"])))))
+  (check (= "generations: no such change; /generations alone lists them" ((slash "/generations x y z") "text"))))
 
 (deftest "the index: the picker, a reload, a search"
   (def bare (slash "/index"))
