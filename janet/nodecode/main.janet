@@ -60,6 +60,7 @@
 # The modules eager ones reach through a slot (slot.janet) -- the import
 # walk, the image codecs, the ACP agent -- packed into the image now.
 (def- acp (slot/declare "./acp" ['main]))
+(def- jail (slot/declare "./jail" ['preflight]))
 (lazy/pack-slots!)
 
 # The full-screen TUI is a client's alone: the built image carries it packed
@@ -72,6 +73,16 @@
 (defn- http-probe []
   (def r (http/request {:url (or (os/getenv "NODECODE_PROBE_URL") "https://example.com/") :timeout 15}))
   (string "HTTP " (r :status)))
+
+(var offer-sandbox
+  "Whether the launch offers `--sandbox` and the two commands that serve
+  it, `sandbox` and `secrets` (upstream's *OFFER-SANDBOX*, a build-time
+  switch). Off until the jail ships: help names none of the three, and the
+  parser refuses `--sandbox` and `secrets` as it does any word it does not
+  hold. `sandbox` is still taken, so a home a jailed run marked on an
+  earlier build can be reviewed and released. The code behind the three
+  stays (jail.janet, secrets.janet, home-sandbox.janet), run by its tests."
+  false)
 
 (def commands
   ["serve" "rpc" "mcp" "resume" "add" "remove" "cells" "profile" "profiles" "gateway"
@@ -141,8 +152,31 @@ Options:
   --store PATH            Run on the store at PATH.
   --ephemeral             Run on a throwaway store.
   --pristine              Run the binary alone: no cells, no layer, keeps refused.
+  --sandbox               Run the organism in an OS jail; the shell stays outside.
+                          Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime),
+                          bubblewrap and socat; <home>/sandbox.jsonc adds allowed_domains,
+                          deny_read, allow_read and allow_write.
   -h, --help              Print help.
   --version               Print the version.``)
+
+(def- withheld-usage
+  "The lines of `usage` that name what `offer-sandbox` holds back."
+  ["  secrets [split | list]  Keep each API key in a file of its own, out of auth.json.\n"
+   "  sandbox [review | release]\n                          Review what a sandboxed organism wrote, or release the home.\n"
+   "  --sandbox               Run the organism in an OS jail; the shell stays outside.\n                          Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime),\n                          bubblewrap and socat; <home>/sandbox.jsonc adds allowed_domains,\n                          deny_read, allow_read and allow_write.\n"])
+
+(defn usage-text
+  "`nodecode --help`: `usage`, without what `offer-sandbox` holds back."
+  []
+  (if offer-sandbox
+    usage
+    (reduce (fn [text line] (string/replace line "" text)) usage withheld-usage)))
+
+(defn withheld?
+  "Whether WORD, a command or option, is held back while `offer-sandbox` is
+  off: `--sandbox` and `secrets` (`sandbox` is still taken)."
+  [word]
+  (and (not offer-sandbox) (truthy? (index-of word ["--sandbox" "secrets"]))))
 
 (def- verb-helps
   "help VERB for the verbs that take their own words (import's is the
@@ -188,7 +222,10 @@ Options:
 (defn verb-help
   "help VERB's text for a verb that takes its own words, or nil."
   [verb]
-  (if (= verb "import") (import-route/entry 'help) (get verb-helps verb)))
+  (cond
+    (withheld? verb) nil
+    (= verb "import") (import-route/entry 'help)
+    (get verb-helps verb)))
 
 (defn- answer-and-quit
   "Print TEXT -- on stdout for an :output answer, as a refusal on stderr
@@ -227,6 +264,7 @@ Options:
       (= a "--policy") (do (put o :policy (get args (inc i))) (+= i 2))
       (= a "--ephemeral") (do (put o :ephemeral true) (++ i))
       (= a "--pristine") (do (put o :pristine true) (++ i))
+      (and (= a "--sandbox") (not (withheld? a))) (do (put o :sandbox true) (++ i))
       (= a "--yes") (do (put o :yes true) (++ i))
       (= a "--source") (do (put o :source (or (get args (inc i)) (refuse 2 "--source needs a PATH"))) (+= i 2))
       (= a "--only") (do (put o :only (or (get args (inc i)) (refuse 2 "--only needs KINDS, comma-separated"))) (+= i 2))
@@ -540,7 +578,7 @@ Options:
   [words store-path]
   (def owner (when (store/owned-elsewhere? store-path) (store/read-owner store-path)))
   (def port (when owner (get owner "port")))
-  (def token (let [t (util/slurp-or (paths/token-path))] (unless (util/blank? t) (util/trim t))))
+  (def token (client/operator-token))
   (cond
     (index-of "--help" words) [(verb-help "web") 0 :output]
     (some |(not= "--print" $) words) [(string "web takes --print alone, not " (find |(not= "--print" $) words)) 2 :error]
@@ -706,7 +744,7 @@ Options:
                 "nodecode")])))
   (def o (parse-args args))
   (when (o :version) (print "nodecode " organism/version) (os/exit 0))
-  (when (and (o :help) (nil? (o :command))) (print usage) (os/exit 0))
+  (when (and (o :help) (nil? (o :command))) (print (usage-text)) (os/exit 0))
   (when-let [p (o :profile)]
     (unless (paths/profile-name? p)
       (refuse 2 "\"" p "\" is not a profile name: a-z, 0-9, _ and -, 64 at most, starting with a letter or digit"))
@@ -716,16 +754,26 @@ Options:
   (paths/set-home!)
   (when (o :pristine) (os/setenv "NODECODE_PRISTINE" "1"))
   (def cmd (o :command))
-  (when (and cmd (not (index-of cmd commands)))
-    (def guess (util/did-you-mean cmd commands))
+  (when (and cmd (or (not (index-of cmd commands)) (withheld? cmd)))
+    (def guess (util/did-you-mean cmd (filter |(not (withheld? $)) commands)))
     (refuse 2 "no command \"" cmd "\"." (if guess (string " Did you mean \"" guess "\"?") "")))
-  (when (and (o :help) cmd) (print (or (verb-help cmd) usage)) (os/exit 0))
+  (when (and (o :help) cmd) (print (or (verb-help cmd) (usage-text))) (os/exit 0))
   (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "snapshot" "snapshots" "trial" "warm" "warm-dump" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
+  # The jail fronts the organism a shell starts: a serve, rpc or one-shot
+  # command under --sandbox would run unjailed while the line said otherwise.
+  (when (and (o :sandbox) (not (index-of cmd [nil "resume" "setup"])))
+    (refuse 2 "--sandbox is a shell's flag: nodecode [-p NAME] --sandbox [resume SESSION-ID]"))
+  # A sandboxed shell: the jail's settings written and its port chosen
+  # before anything paints, or the reason it cannot run (jail.janet).
+  (when (o :sandbox)
+    (when-let [refusal ((slot/resolve jail 'preflight) (store-of o))]
+      (answer-and-quit [refusal 1 :error])))
   # A home that has run sandboxed loads its folder in the jail only: what the
   # jail wrote into its layer or cells would otherwise run here, outside it.
   (when-let [refusal (home-sandbox/jailed-refusal
                        (paths/home)
+                       :asked (o :sandbox)
                        :sandboxed (home-sandbox/sandboxed-process?)
                        :loads (or (index-of cmd [nil "resume" "setup" "serve" "rpc" "mcp"])
                                   (and (= cmd "gateway") (index-of (get (o :rest) 0) ["run" "setup"]))))]
@@ -789,7 +837,7 @@ Options:
                                    (secrets/answer (o :words))))
       "sandbox" (answer-and-quit (if (index-of (o :words) [["--help"] ["-h"]]) [(verb-help "sandbox") 0 :output]
                                    (home-sandbox/answer (o :words))))
-      "help" (do (print (or (verb-help (get (o :rest) 0)) usage)) 0)
+      "help" (do (print (or (verb-help (get (o :rest) 0)) (usage-text))) 0)
       "version" (do (print "nodecode " organism/version) 0)
       (refuse 2 "no command " cmd)))
   # Exit at once: a reader thread blocked on a terminal must not hold up

@@ -15,6 +15,21 @@
 
 (defn self [] (or self-argv [(or (dyn :executable) "nodecode")]))
 
+(var jail
+  "In a sandboxed shell (jail.janet's preflight), how its organism is
+  spawned: {:wrap (fn [argv]) giving the jailed argv, :stdout (fn [f]) calling
+  F with the listener the jail's stdout must be}; nil everywhere else."
+  nil)
+
+(defn operator-token
+  "The gateway's operator token as a client presents it: the environment's
+  (NODECODE_GATEWAY_OPERATOR_TOKEN, NODECODE_OPERATOR_TOKEN -- what a
+  sandboxed shell mints for its jail), else this home's gateway.token."
+  []
+  (or (some |(let [v (os/getenv $)] (unless (util/blank? v) (util/trim v)))
+            ["NODECODE_GATEWAY_OPERATOR_TOKEN" "NODECODE_OPERATOR_TOKEN"])
+      (let [t (util/slurp-or (paths/token-path))] (unless (util/blank? t) (util/trim t)))))
+
 (defn- owner-port [store-path]
   (when (store/owned-elsewhere? store-path)
     (get (store/read-owner store-path) "port")))
@@ -34,7 +49,10 @@
   never starts an organism of its own in that gap."
   [store-path]
   (def owner (store/read-owner store-path))
-  (truthy? (and (dictionary? owner) (owner "handover") (pid-alive? (owner "pid")))))
+  # A jailed owner names its pid in the jail's own pid namespace, which
+  # means nothing here: its lock vouches.
+  (truthy? (and (dictionary? owner) (owner "handover")
+                (if jail (store/owned-elsewhere? store-path) (pid-alive? (owner "pid"))))))
 
 (defn serve-program
   "The executable a client starts an organism with: in the installer's
@@ -56,8 +74,17 @@
   (util/mkdirp (util/dirname log))
   (def out (file/open log :ab))
   (def env (merge (os/environ) {"NODECODE_HOME" (paths/home)} (or extra-env {})))
-  (def proc (os/spawn [;(serve-program) "serve" "--store" store-path] :pe
-                      (merge env {:in :pipe :out out :err out})))
+  (def argv [;(serve-program) "serve" "--store" store-path])
+  # A jailed serve's stdout is the listener the jail is reached by, and its
+  # stderr the log (jail.janet).  Detached: srt outlives this shell until
+  # the organism it jails ends, and then takes down what it set up (its
+  # proxy, its placeholders in the folder) -- killed with the shell, it
+  # would leave them behind.
+  (def proc (if jail
+              ((jail :stdout) (fn [listener]
+                                (os/spawn ((jail :wrap) argv) :pde
+                                          (merge env {:in :pipe :out listener :err out}))))
+              (os/spawn argv :pe (merge env {:in :pipe :out out :err out}))))
   (file/close out)
   proc)
 
@@ -105,7 +132,7 @@
   (send {"type" "gateway_connect" "challenge_nonce" (challenge "challenge_nonce")
          "client" {"id" (or client-id "nodecode-cli") "version" "1" "mode" "cli"
                    "platform" (string (os/which)) "instance_id" (util/token 6)}
-         "auth" {"operator_token" (or token (util/trim (or (util/slurp-or (paths/token-path)) "")))}
+         "auth" {"operator_token" (or token (operator-token) "")}
          "requested_scopes" (or scopes ["sync.read" "sync.write"])})
   (def ack (recv))
   (unless (and ack (= "gateway_connect_ack" (ack "type")))
@@ -134,7 +161,7 @@
   "GET PATH from the gateway on PORT with the operator's Bearer token.
   Returns [status decoded-json-body]."
   [port path &named token]
-  (def token (or token (util/trim (or (util/slurp-or (paths/token-path)) ""))))
+  (def token (or token (operator-token) ""))
   (def stream (util/connect "127.0.0.1" port))
   (defer (try (net/close stream) ([_] nil))
     (net/write stream (string "GET " path " HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer " token

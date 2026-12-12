@@ -134,6 +134,23 @@
     (when (> (length buf) 1048576) (error "response head too large")))
   [(string/slice buf 0 idx) (buffer/slice buf (+ idx 4))])
 
+(defn percent-decoded
+  "TEXT with each %XX escape read back as its byte: a proxy URL's userinfo
+  as its credentials (srt's sandbox proxy names its user in base64, its =
+  escaped)."
+  [text]
+  (def out @"")
+  (var i 0)
+  (def n (length text))
+  (while (< i n)
+    (def c (text i))
+    (def v (when (and (= c (chr "%")) (< (+ i 2) n))
+             (scan-number (string/slice text (inc i) (+ i 3)) 16)))
+    (if v
+      (do (buffer/push-byte out v) (+= i 3))
+      (do (buffer/push-byte out c) (++ i))))
+  (string out))
+
 (defn connect
   "A transport to the URL's origin, through a proxy when the environment
   names one."
@@ -144,7 +161,7 @@
           sock (util/connect (p :host) (p :port) :stream)
           raw (plain-transport sock)
           auth (when (p :userinfo)
-                 (string "Proxy-Authorization: Basic " (util/base64-encode (p :userinfo)) "\r\n"))]
+                 (string "Proxy-Authorization: Basic " (util/base64-encode (percent-decoded (p :userinfo))) "\r\n"))]
       ((raw :write) (string "CONNECT " (u :host) ":" (u :port) " HTTP/1.1\r\nHost: "
                             (u :host) ":" (u :port) "\r\n" (or auth "") "\r\n"))
       (def [head _] (read-head raw))
