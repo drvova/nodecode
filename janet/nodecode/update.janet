@@ -450,7 +450,6 @@
   (def target (release-version-directory version))
   (unless (laid-out? target)
     (def name (string "nodecode-" version "-" (release-platform)))
-    (def archive-name (if util/windows? "release.zip" "release.tar.gz"))
     (def url (string (release-url) "/" name (if util/windows? ".zip" ".tar.gz")))
     (def [archive reason] (fetch url 1800))
     (unless archive (upgrade-fail "staging " version " failed: download failed: " url " (" reason ")"))
@@ -469,10 +468,10 @@
         (def work (util/path-join dir (string ".work-" (os/getpid) "-" (util/token 4))))
         (util/mkdirp work)
         (defer (util/rm-rf work)
-          (spit (util/path-join work archive-name) archive)
-          (def r (util/run ["tar" (if util/windows? "-xf" "-xzf") (util/path-join work archive-name) "-C" work]))
-          (unless (zero? (r :code))
-            (upgrade-fail "staging " version " failed: the archive did not unpack: " (util/first-line (util/trim (r :err)))))
+          # Unpacked in this process (archive.janet), the .zip as the
+          # .tar.gz: no tar is run, on Windows or POSIX.
+          (try ((util/archive 'extract) ((util/archive 'read-archive) archive) work)
+            ([e] (upgrade-fail "staging " version " failed: the archive did not unpack: " e)))
           (def unpacked (util/path-join work name))
           (unless (util/file? (util/path-join unpacked exe-name))
             (upgrade-fail "staging " version " failed: the archive did not carry an executable"))
@@ -483,7 +482,8 @@
           (os/rename unpacked fresh)
           (util/rm-rf target)
           (os/rename fresh target)))
-      (os/touch target)
+      # Windows' os/touch refuses a folder (the C runtime's _utime).
+      (if util/windows? (sys/touch-folder target) (os/touch target))
       (def [said why] (answers (util/path-join target exe-name)))
       (unless said
         (util/rm-rf target)

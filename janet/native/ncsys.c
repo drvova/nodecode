@@ -1501,6 +1501,31 @@ static Janet cfun_replace_file(int32_t argc, Janet *argv) {
     return ok ? janet_wrap_nil() : janet_wrap_number(err);
 }
 
+/* ---- win-native-archive ---- */
+
+/* (touch-folder path): PATH's last-write time made now.  The C runtime's
+ * _utime, which Janet's os/touch calls, opens its path without
+ * FILE_FLAG_BACKUP_SEMANTICS and so refuses a folder: a staged release's
+ * folder is touched here instead. */
+static Janet cfun_touch_folder(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = CreateFileW(path, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    janet_sfree(path);
+    if (h == INVALID_HANDLE_VALUE) win_panic("touch-folder");
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    BOOL ok = SetFileTime(h, NULL, &now, &now);
+    DWORD err = GetLastError();
+    CloseHandle(h);
+    if (!ok) {
+        SetLastError(err);
+        win_panic("touch-folder");
+    }
+    return janet_wrap_nil();
+}
+
 #else /* not Windows */
 
 #define WINDOWS_ONLY(name) \
@@ -1531,6 +1556,8 @@ WINDOWS_ONLY(cfun_job_enroll)
 WINDOWS_ONLY(cfun_job_kill)
 WINDOWS_ONLY(cfun_job_release)
 WINDOWS_ONLY(cfun_replace_file)
+/* ---- win-native-archive ---- */
+WINDOWS_ONLY(cfun_touch_folder)
 
 #endif
 
@@ -2073,6 +2100,8 @@ static const JanetReg cfuns[] = {
     {"clipboard-set-text", cfun_clipboard_set_text, "(clipboard-set-text text)\n\nWindows: put TEXT (UTF-8) on the clipboard as CF_UNICODETEXT; whether it took."},
     {"clipboard-put", cfun_clipboard_put, "(clipboard-put & format bytes)\n\nWindows: empty the clipboard and put each FORMAT's BYTES: :dib, :dibv5, :hdrop, :text (UTF-8, put as CF_UNICODETEXT) or a registered format's name; whether it took."},
     {"desktop-notice", cfun_desktop_notice, "(desktop-notice title body &opt seconds)\n\nWindows: a notification-area balloon (a toast on Windows 10 and 11) of TITLE and BODY, removed once it times out or is dismissed, or after SECONDS (10); whether the shell took it."},
+    /* ---- win-native-archive ---- */
+    {"touch-folder", cfun_touch_folder, "(touch-folder path)\n\nWindows: PATH's last-write time made now, a folder's too (os/touch refuses one there)."},
     {NULL, NULL, NULL}
 };
 

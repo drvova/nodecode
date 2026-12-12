@@ -1153,7 +1153,7 @@ same dictionary lets the image carry the full-screen TUI packed (see
     `--stage` / `--link`, by install.sh's rules. Staging checks the archive
     against its `.sha256` sidecar (as upstream;
     there is no signature, so no Ed25519 is needed) and refuses a release
-    with none; it unpacks with `tar`, probes `nodecode --version` where it
+    with none; it unpacks in process (`archive.janet`: no `tar`), probes `nodecode --version` where it
     lies (install.sh probes `--help` for `usage: nodecode`), keeps the answer as `<label>/version`,
     and takes away a release that does not answer. Linking renames a fresh
     symlink over `current`, probes it, and points `current` back when it
@@ -1751,8 +1751,8 @@ What is ported, file by file:
   message-only window on a thread of its own, removed when it times out.
   No PowerShell is started on Windows.
 - **The release layout** (`update.janet`, from `install.ps1` and
-  `client-update.lisp`). Releases are .zip archives unpacked with
-  `tar -xf` (Windows' bsdtar); `current` is a junction, removed and made
+  `client-update.lisp`). Releases are .zip archives unpacked in process
+  (`archive.janet`, as the .tar.gz is on POSIX); `current` is a junction, removed and made
   again with 20 tries 0.15 s apart as Set-Current does; a release whose
   executable or DLL cannot be opened for writing is in use and is not
   pruned; `link-target` reads the junction's target.
@@ -1817,9 +1817,10 @@ Differences from upstream on Windows:
   upstream keeps none there.
 - Text piped into a launch is read to its end without the one-second
   "reading the first prompt from stdin" notice.
-- A profile archive is gzipped in process on Windows (Windows has tar but
-  no gzip), as upstream's gzip-file does everywhere; on POSIX the port runs
-  `gzip -n`.
+- A profile archive is packed, gzipped and unpacked in process
+  (`archive.janet`), on Windows and POSIX alike: upstream's gzip-file
+  everywhere, and no `tar`. A link is stored as a link on POSIX and by its
+  content on Windows; unpacking makes symbolic links on POSIX only.
 - POSIX file modes (0600, 0700) are not set on Windows, as upstream sets
   none there; the files sit in the user's profile.
 
@@ -1928,8 +1929,7 @@ Compiled, not verified under wine:
 The files left out (`windows-excluded`), each for a reason checked under
 wine:
 - test-backup: the settings clone copies with robocopy, wine's stub.
-- test-tui-home-commands: /profile copies with robocopy; /backup runs
-  `tar`, which wine has not (Windows 10 and later ship tar.exe).
+- test-tui-home-commands: /profile copies with robocopy.
 - test-channel-cards (its voice card) and test-discord-voice: ffmpeg
   encodes the spoken answer; it is not on wine's PATH.
 - test-channel-peers: the promote script runs `flock`, which MinGit's

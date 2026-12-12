@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 
 (import ./sys)
+(import ./slot)
 
 (def windows? (= :windows (os/which)))
 
@@ -525,3 +526,15 @@
   (defer (do (-- connecting)
            (when (zero? connecting) (gcsetinterval saved-interval)))
     (net/connect host port kind)))
+
+# Archives (.tar.gz, .zip), read and written in this process: archive.janet,
+# which only a release's lay-out and a profile's export and import reach,
+# rides a slot.
+(def- archive-slot
+  (slot/declare "./archive" ['read-archive 'extract 'unpack 'collect 'write-tar-gz]))
+
+(defn archive
+  "archive.janet's SYM (`read-archive`, `extract`, `unpack`, `collect`,
+  `write-tar-gz`), the module unpacked the first time."
+  [sym]
+  (slot/resolve archive-slot sym))

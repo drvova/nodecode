@@ -100,7 +100,11 @@
   (check (= 200 (r :status)))
   (def archive (util/path-join root "out.tar.gz"))
   (spit archive (r :body))
-  (def listing ((util/run ["tar" "-tzf" archive]) :out))
+  # POSIX lists it with tar, which reads what the port writes; Windows (and
+  # wine, which has no tar) with the reader the import uses.
+  (def listing (if util/windows?
+                 (string/join (map |($ :name) ((util/archive 'read-archive) (slurp archive))) "\n")
+                 ((util/run ["tar" "-tzf" archive]) :out)))
   (check (string/find ".nodecode/AGENTS.md" listing))
   (check (string/find ".nodecode/cells/notes/cell.jdn" listing) "a linked knowledge cell rides by content")
   (check (not (string/find "auth.json" listing)) "an export carries no credentials")

@@ -47,6 +47,7 @@
 (def console-close n/console-close)
 (def junction-create n/junction-create)
 (def link-target n/link-target)
+(def touch-folder n/touch-folder)
 (def journal-open n/journal-open)
 (def journal-harvest n/journal-harvest)
 (def journal-close n/journal-close)
