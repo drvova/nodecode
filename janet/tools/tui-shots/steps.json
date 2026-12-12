@@ -1,0 +1,112 @@
+[
+ {
+  "wait": 2500,
+  "shot": "01-landing"
+ },
+ {
+  "keys": [
+   "How big is the Janet port? Count the files, then summarise."
+  ],
+  "gap": 10,
+  "shot": "02-typing"
+ },
+ {
+  "keys": [
+   "\r"
+  ],
+  "wait": 200
+ },
+ {
+  "wait": 3500,
+  "shot": "03-conversation"
+ },
+ {
+  "keys": [
+   "/"
+  ],
+  "shot": "04-slash-menu"
+ },
+ {
+  "keys": [
+   "m",
+   "o",
+   "d",
+   "e",
+   "l",
+   "s",
+   "\r"
+  ],
+  "settle": 1200,
+  "shot": "05-models-sheet"
+ },
+ {
+  "keys": [
+   "\u001b"
+  ],
+  "wait": 1200
+ },
+ {
+  "keys": [
+   "/",
+   "s",
+   "e",
+   "t",
+   "t",
+   "i",
+   "n",
+   "g",
+   "s",
+   "\r"
+  ],
+  "settle": 1200,
+  "shot": "06-settings-sheet"
+ },
+ {
+  "keys": [
+   "\u001b"
+  ],
+  "wait": 1200
+ },
+ {
+  "keys": [
+   "\u0013"
+  ],
+  "settle": 1200,
+  "shot": "07-sessions"
+ },
+ {
+  "keys": [
+   "\u001b"
+  ],
+  "wait": 1200
+ },
+ {
+  "keys": [
+   "/",
+   "t",
+   "h",
+   "e",
+   "m",
+   "e",
+   "s",
+   "\r"
+  ],
+  "settle": 1200
+ },
+ {
+  "keys": [
+   "\u001b[B"
+  ],
+  "settle": 900,
+  "shot": "08-theme-hello-kitty"
+ },
+ {
+  "keys": [
+   "\u001b[B",
+   "\u001b[B"
+  ],
+  "gap": 500,
+  "settle": 900,
+  "shot": "09-theme-blueprint"
+ }
+]
