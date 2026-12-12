@@ -385,7 +385,7 @@
   (def top (l :top))
   (def inner (l :inner))
   (def rail (l :rail-width))
-  (canvas-put canvas 2 (inc top) (sheet :title) (sheet-ink :title :ground (l :rail) :bold true))
+  (canvas-put canvas 2 (inc top) (paint/clip-text-to-width (sheet :title) (- rail 4)) (sheet-ink :title :ground (l :rail) :bold true))
   (def caret (paint-search-field canvas 2 (+ top 3) (- rail 4) (sheet :query) "Type to search" (l :field)))
   (paint-list sheet canvas 1 (+ top 5) (- rail 2) (- inner 7) (l :rail))
   (paint-detail sheet canvas (l :px) (inc top) (l :pw) (- inner 4) (l :pane))
