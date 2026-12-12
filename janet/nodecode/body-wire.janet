@@ -40,7 +40,7 @@
   with the headers naming its base and the hash of the body it rebuilds."
   [req session &opt whole]
   (if (delta-endpoint? (req :url))
-    (let [body (string (req :body))
+    (let [body (let [b (req :body)] (if (string? b) b (string b)))
           base (when (and (not whole) session) (get-in state [:sent session]))]
       (merge req {:body (delta/encode (if base (base 1) "") body)
                   :headers (merge (or (req :headers) {})
@@ -56,7 +56,7 @@
   (when (get headers "x-body-delta")
     (put-in state [:endpoints (connection-key (req :url))] true)
     (when session
-      (def body (string (req :body)))
+      (def body (let [b (req :body)] (if (string? b) b (string b))))
       (put-in state [:sent session] [(util/sha256-hex body) body (os/clock :monotonic)])
       (def sent (state :sent))
       (when (> (length sent) (state :limit))

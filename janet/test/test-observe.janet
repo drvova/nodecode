@@ -156,6 +156,46 @@
   (observe/attach-bodies store-path)
   (check (= (string/repeat "x5" 3000) (get (observe/kept-request-body "s5" "t" 0) 0)) "and reads back"))
 
+(deftest "sessions side by side: each body kept against its own session's last, and read back exactly"
+  # Interleaved rounds once rebuilt each session's last body along its chain
+  # from the file on every round; held bodies answer now, and what is no
+  # longer held is still rebuilt exactly, from the file alone after a restart.
+  (def sessions (seq [i :range [0 20]] (string "side-" i)))
+  (def bodies-of @{})
+  (math/seedrandom 11)
+  (each round (range 6)
+    (each s sessions
+      (def prev (get bodies-of s ""))
+      (def body (string prev "{\"round\": " round ", \"in\": \"" s "\", \"n\": " (math/floor (* 1e6 (math/random))) "}"))
+      (put bodies-of s body)
+      (observe/keep-request-body s "t" round body (* 64 1024 1024))))
+  (defn all-read-back [why]
+    (each s sessions
+      (each round (range 6)
+        (def [octets previous from] (observe/kept-request-body s "t" round))
+        (def want (string/slice (bodies-of s) 0 (length octets)))
+        (unless (and (= want octets) (or (zero? round) (= [s "t" (dec round)] from)))
+          (check false (string why ": " s " round " round))))))
+  (all-read-back "held")
+  (check (= (bodies-of "side-7") (observe/last-request-body "side-7")) "a session's newest")
+  (observe/attach-bodies store-path)
+  (all-read-back "after a restart")
+  (check true "every body read back"))
+
+(deftest "a round's prefix diagnosis goes on from the last, and says what a whole scan says"
+  (def json (string "{\"system\": \"be brief\", \"tools\": [1, 2], \"messages\": ["))
+  (var body (string json "{\"a\": \"x\"}]}"))
+  (each i (range 12)
+    (def next-body (string (string/slice body 0 (- (length body) 2))
+                           ", {\"turn\": " i ", \"text\": \"" (string/repeat "w" i) "\\\"q\"}]}"))
+    (def edited (if (= i 6) (string/replace "be brief" "be BRIEF" next-body) next-body))
+    (check (deep= (observe/request-prefix-diagnosis body edited)
+                  (observe/request-prefix-diagnosis body edited "diag-session"))
+           (string "round " i))
+    (set body edited))
+  (check (= "system" (get (observe/request-prefix-diagnosis "{\"system\": \"a\"}" "{\"system\": \"b\"}" "diag-session") 1))
+         "another body starts the scan over"))
+
 (deftest "the service route says how this organism runs"
   (def s (get-route "/api/gateway/service"))
   (check (= "serve" (s "runs")))

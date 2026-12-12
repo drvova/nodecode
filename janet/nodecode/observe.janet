@@ -227,14 +227,15 @@
   this starts over from a body kept whole."
   (* 1024 1024 1024))
 
-(defn json-path-at
-  "Where byte OFFSET of the JSON object BODY falls: a top-level key
-  (\"tools\"), an element of a top-level array (\"input[3]\"), or \"\"
-  before the first key. A scan, not a parse."
-  [body offset]
-  (var depth 0) (var key nil) (var index nil) (var in-string false) (var escaped false)
-  (var string-start 0) (var pending nil)
-  (for i 0 (min (inc offset) (length body))
+(defn- path-state [] @{:at 0 :depth 0 :key nil :index nil :in-string false :escaped false :string-start 0 :pending nil})
+
+(defn- scan-json!
+  "Run STATE, a JSON scan of BODY at (STATE :at), on through byte TO."
+  [state body to]
+  (var depth (state :depth)) (var key (state :key)) (var index (state :index))
+  (var in-string (state :in-string)) (var escaped (state :escaped))
+  (var string-start (state :string-start)) (var pending (state :pending))
+  (for i (state :at) to
     (def c (body i))
     (if in-string
       (cond escaped (set escaped false)
@@ -249,21 +250,90 @@
         91 (do (++ depth) (when (= depth 2) (set index 0)))
         125 (do (-- depth) (when (= depth 1) (set index nil)))
         93 (do (-- depth) (when (= depth 1) (set index nil))))))
+  (put state :at (max (state :at) to))
+  (put state :depth depth) (put state :key key) (put state :index index)
+  (put state :in-string in-string) (put state :escaped escaped)
+  (put state :string-start string-start) (put state :pending pending)
+  state)
+
+(defn- path-of [state]
+  (def key (state :key))
+  (def index (state :index))
   (cond (nil? key) "" index (string key "[" index "]") key))
+
+(defn json-path-at
+  "Where byte OFFSET of the JSON object BODY falls: a top-level key
+  (\"tools\"), an element of a top-level array (\"input[3]\"), or \"\"
+  before the first key. A scan, not a parse."
+  [body offset]
+  (path-of (scan-json! (path-state) body (min (inc offset) (length body)))))
+
+# The scan a session's last diagnosis stopped at: session -> [body state].
+# A round's body shares its prefix with the one before, which was the last
+# round's current body, so the next scan goes on from where that one
+# stopped instead of walking the whole history again -- a body of a
+# megabyte would otherwise be walked byte by byte, in the interpreter, every
+# round.
+(def- path-scans @{})
 
 (defn request-prefix-diagnosis
   "How much of CURRENT the PREVIOUS body already sent: [shared path], or
-  [nil nil] with no previous body."
-  [previous current]
+  [nil nil] with no previous body.  SESSION-ID, when given, lets the scan go
+  on from that session's last."
+  [previous current &opt session-id]
   (if (and previous current)
-    (let [shared (delta/common-prefix previous current)] [shared (json-path-at current shared)])
+    (let [shared (delta/common-prefix previous current)
+          to (min (inc shared) (length current))
+          [body state] (or (when session-id (path-scans session-id)) [nil nil])
+          state (if (and state (<= (state :at) to) (or (= body previous) (= body current))
+                         # what was scanned is within what both share
+                         (<= (state :at) shared))
+                  state
+                  (path-state))]
+      (scan-json! state current to)
+      (when session-id
+        # One body a session, and only the sessions lately asked.
+        (when (and (nil? (path-scans session-id)) (>= (length path-scans) 32)) (table/clear path-scans))
+        (put path-scans session-id [current state]))
+      [shared (path-of state)])
     [nil nil]))
 
 (def bodies
   "The kept bodies: :path the file, :rows id -> row head (with :at, the
   offset of its delta), :next the next id, :last [id octets] the body kept or
-  rebuilt last, :total the bytes stored."
-  @{:path nil :rows @{} :next 1 :last nil :total 0})
+  rebuilt last, :total the bytes stored, :newest session -> its newest row's
+  id, :recent id -> octets of the bodies kept or rebuilt lately (at most
+  `recent-bodies` of them, `recent-bytes` in all): a session's next body is
+  kept against its last, and with sessions running side by side a rebuild
+  of that body along its chain, file read by file read, on every round
+  would cost the turn loop more than the model call it records."
+  @{:path nil :rows @{} :next 1 :last nil :total 0 :newest @{} :recent @{} :recent-order @[]})
+
+(def- recent-bodies 16)
+(def- recent-bytes (* 16 1024 1024))
+
+(defn- remember-body [id octets]
+  (def recent (bodies :recent))
+  (unless (recent id)
+    (array/push (bodies :recent-order) id))
+  (put recent id octets)
+  (def order (bodies :recent-order))
+  (var held (sum (map length (values recent))))
+  (while (and (> (length order) 1)
+              (or (> (length order) recent-bodies) (> held recent-bytes)))
+    (def gone (order 0))
+    (array/remove order 0)
+    (when-let [o (recent gone)] (-= held (length o)))
+    (put recent gone nil)))
+
+(defn- forget-recent []
+  (put bodies :recent @{})
+  (put bodies :recent-order @[]))
+
+(defn- note-newest [row]
+  (def newest (bodies :newest))
+  (def sid (row :session))
+  (when (> (row :id) (get newest sid 0)) (put newest sid (row :id))))
 
 (defn bodies-cap
   "The bytes the kept bodies may take: request_bodies.keep_mb in megabytes,
@@ -300,6 +370,8 @@
   [store-path]
   (def path (string store-path ".bodies"))
   (put bodies :path path) (put bodies :rows @{}) (put bodies :last nil) (put bodies :total 0) (put bodies :next 1)
+  (put bodies :newest @{})
+  (forget-recent)
   (def text (util/slurp-or path ""))
   (def records (read-records text))
   (def good (if (empty? records) 0 (let [r (last records)] (+ (r :at) (r :bytes)))))
@@ -307,34 +379,50 @@
   (when (< good (length text)) (util/write-atomic path (string/slice text 0 good)))
   (each r records
     (put-in bodies [:rows (r :id)] r)
+    (note-newest r)
     (put bodies :total (+ (bodies :total) (r :bytes)))
     (put bodies :next (max (bodies :next) (inc (r :id)))))
   bodies)
 
-(defn- delta-of [row]
-  (with [f (file/open (bodies :path) :rb)]
-    (file/seek f :set (row :at))
-    (or (file/read f (row :bytes)) @"")))
+(defn- delta-of [row &opt f]
+  (if f
+    (do (file/seek f :set (row :at))
+      (or (file/read f (row :bytes)) @""))
+    (with [f (file/open (bodies :path) :rb)] (delta-of row f))))
 
 (defn rebuild
   "Row ID's body, rebuilt along its chain and checked against its sha256:
   [octets base-octets], or nil for no such row."
   [id &opt need-base]
   (when-let [row (get-in bodies [:rows id])]
-    (if (and (bodies :last) (= id ((bodies :last) 0)) (not (and need-base (row :base))))
+    (def recent (bodies :recent))
+    (cond
+      (and (bodies :last) (= id ((bodies :last) 0)) (not (and need-base (row :base))))
       [((bodies :last) 1) nil]
+      (and (recent id) (not (and need-base (row :base))))
+      [(recent id) nil]
       (let [chain @[]]
+        # Back along the chain to its root, or to a body held already: the
+        # rest is rebuilt from there, every delta read through one handle.
         (var r row)
-        (while r (array/insert chain 0 r) (set r (when (r :base) (get-in bodies [:rows (r :base)]))))
-        (var body @"")
+        (var from nil)
+        (while r
+          (when (and (not= r row) (recent (r :id)))
+            (set from (recent (r :id)))
+            (break))
+          (array/insert chain 0 r)
+          (set r (when (r :base) (get-in bodies [:rows (r :base)]))))
+        (var body (or from @""))
         (var base nil)
-        (each c chain
-          (set base body)
-          (set body (delta/apply (delta-of c) base)))
+        (with [f (file/open (bodies :path) :rb)]
+          (each c chain
+            (set base body)
+            (set body (delta/apply (delta-of c f) base))))
         (def octets (string body))
         (unless (= (row :sha) (util/sha256-hex octets))
           (error (string "request body " id " rebuilt to " (length octets) " bytes that are not " (row :sha))))
-        [octets (when (> (length chain) 1) (string base))]))))
+        (remember-body id octets)
+        [octets (when (or from (> (length chain) 1)) (string base))]))))
 
 (defn- max-of [xs] (when (not (empty? xs)) (max ;xs)))
 
@@ -356,14 +444,20 @@
     (def kept (filter |(not (drop ($ :root))) (rows-sorted)))
     (def out @"")
     (def moved @[])
-    (each r kept
-      (def d (delta-of r))
-      (buffer/push out (json/encode (head-of r)) "\n")
-      (array/push moved [r (length out)])
-      (buffer/push out d))
+    (with [f (file/open (bodies :path) :rb)]
+      (each r kept
+        (def d (delta-of r f))
+        (buffer/push out (json/encode (head-of r)) "\n")
+        (array/push moved [r (length out)])
+        (buffer/push out d)))
     (util/write-atomic (bodies :path) out)
     (put bodies :rows @{})
-    (each [r at] moved (put r :at at) (put-in bodies [:rows (r :id)] r))
+    (put bodies :newest @{})
+    (each [r at] moved (put r :at at) (put-in bodies [:rows (r :id)] r) (note-newest r))
+    (each id (array/slice (bodies :recent-order))
+      (unless (get-in bodies [:rows id])
+        (put (bodies :recent) id nil)
+        (array/remove (bodies :recent-order) (index-of id (bodies :recent-order)))))
     (put bodies :total total)
     (when (and (bodies :last) (nil? (get-in bodies [:rows ((bodies :last) 0)]))) (put bodies :last nil))))
 
@@ -371,12 +465,12 @@
   "Keep OCTETS, the exact body round ROUND of TURN-ID in SESSION-ID sent, as
   a delta against the body kept before it; then drop the oldest chains past
   CAP. Returns the row's id."
-  [session-id turn-id round octets cap]
+  [session-id turn-id round octets cap &opt sha]
   (when (bodies :path)
-    (def octets (string octets))
+    (def octets (if (string? octets) octets (string octets)))
     (def rows (bodies :rows))
-    (def base-id (or (max-of (seq [r :in rows :when (= session-id (r :session))] (r :id)))
-                     (max-of (keys rows))))
+    (def base-id (or (get-in bodies [:newest session-id])
+                     (if (rows (dec (bodies :next))) (dec (bodies :next)) (max-of (keys rows)))))
     (def base-row (when base-id (rows base-id)))
     (def size (length octets))
     (def whole (or (nil? base-row) (> (+ (base-row :chain) size) request-chain-bytes)))
@@ -385,7 +479,7 @@
     (def packed (delta/encode base octets))
     (def id (bodies :next))
     (put bodies :next (inc id))
-    (def row @{:id id :session session-id :turn turn-id :round round :sha (util/sha256-hex octets) :size size
+    (def row @{:id id :session session-id :turn turn-id :round round :sha (or sha (util/sha256-hex octets)) :size size
                :base (unless whole base-id) :root (if whole id (base-row :root))
                :chain (if whole size (+ (base-row :chain) size)) :bytes (length packed)})
     (def f (file/open (bodies :path) :ab))
@@ -395,8 +489,10 @@
     (file/write f head packed)
     (file/close f)
     (put rows id row)
+    (note-newest row)
     (put bodies :total (+ (bodies :total) (length packed)))
     (put bodies :last [id octets])
+    (remember-body id octets)
     (prune! cap)
     id))
 
@@ -414,7 +510,7 @@
 (defn last-request-body
   "The body SESSION-ID's newest kept request sent, or nil."
   [session-id]
-  (when-let [id (max-of (seq [r :in (bodies :rows) :when (= session-id (r :session))] (r :id)))]
+  (when-let [id (get-in bodies [:newest session-id])]
     (get (try (rebuild id) ([_] nil)) 0)))
 
 (defn request-bodies-size
@@ -430,13 +526,19 @@
   [session-id turn-id round body previous message-count]
   (def cap (bodies-cap))
   (def previous (or previous (when (and (pos? cap) (bodies :path)) (last-request-body session-id))))
-  (def [shared diverged] (request-prefix-diagnosis previous body))
-  (def out @{"provider-round" round "body-sha256" (util/sha256-hex body)})
+  (def [shared diverged] (request-prefix-diagnosis previous body session-id))
+  (def sha (util/sha256-hex body))
+  (def out @{"provider-round" round "body-sha256" sha})
   (when message-count (put out "provider-message-count" message-count))
   (when shared (put out "prefix-shared-bytes" shared) (put out "prefix-diverged-in" diverged))
+  # The body itself is kept off the turn's path, as upstream keeps it after
+  # the fact: encoding a delta against a body of a megabyte costs
+  # milliseconds the round's next step need not wait for.  One keep runs at
+  # a time and in the order they were asked, so the ids and bases are the
+  # ones a keep in place would give.
   (when (and (pos? cap) (bodies :path))
-    (try (keep-request-body session-id turn-id round body cap)
-      ([e] (eprint "request body not kept: " e))))
+    (ev/go (fn [] (try (keep-request-body session-id turn-id round body cap sha)
+                    ([e] (eprint "request body not kept: " e))))))
   out)
 
 # ------------------------------------------------------- the activity read

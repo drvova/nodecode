@@ -141,8 +141,13 @@
   not said, each marked sent."
   []
   (def out @[])
-  (each ev (sort-by |($ :id) (values (exec/state :evals)))
-    (when (and (ev :session) (not (ev :projected-final)))
+  # Every eval this organism ran stays in exec/state: the few still owed a
+  # frame are picked out first, five times a second, and only they sorted.
+  (def owed @[])
+  (eachp [_ ev] (exec/state :evals)
+    (when (and (ev :session) (not (ev :projected-final))) (array/push owed ev)))
+  (each ev (sort-by |($ :id) owed)
+    (do
       (def at (or (ev :projected) 0))
       (def len (length (ev :output)))
       (def ended (not= :running (ev :status)))
