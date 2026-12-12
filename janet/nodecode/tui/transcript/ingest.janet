@@ -499,7 +499,7 @@
   (def evicted (tabseq [t :in (or turns [])] t true))
   (defn evicted? [row] (truthy? (and (row :turn-id) (evicted (row :turn-id)))))
   (def divider (make-row {:kind :eviction-divider :role "system" :hydrated true :log-position log-position
-                          :text "• context retained from here · dimmed messages above were evicted"}))
+                          :text "◆ Context retained from here · dimmed messages above were evicted"}))
   (each row (transcript-rows state) (when (evicted? row) (put row :evicted-p true)))
   (remove-transcript-rows state |(= :eviction-divider ($ :kind)))
   (defn rest-divider [k]
@@ -511,7 +511,7 @@
       (array/insert (state :history-rows) 0 divider))
   (def n (length (or turns [])))
   (tail-row state {:kind :finish-divider :role "system" :hydrated true :log-position log-position
-                   :text (string "• evicted " n " turn" (if (= n 1) "" "s") " · recall: see log")})
+                   :text (string "◆ Context evicted · " n " turn" (if (= n 1) "" "s") " · recall: see log")})
   state)
 
 (defn stamp-unpositioned-rows

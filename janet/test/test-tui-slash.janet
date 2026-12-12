@@ -401,13 +401,31 @@
   (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
-(deftest "the footer counts the running evals, a click opens /execs"
+(deftest "the header centres the title while the usage lane fits beside it"
+  (def model (frame-model 100 24))
+  (put model :session-title "A title")
+  (ig/ingest-submitted-prompt (model :state) "hi")
+  (def row (lay/plain-frame-row (get (frame/compose-frame model) 1)))
+  (def at (string/find "A title" row))
+  (check (and at (> at 40)) row)
+  (def narrow (frame-model 30 24))
+  (put narrow :session-title "A rather long title for thirty")
+  (ig/ingest-submitted-prompt (narrow :state) "hi")
+  (check (= 3 (string/find "A rather" (lay/plain-frame-row (get (frame/compose-frame narrow) 1)))) "too long: from the left"))
+
+(deftest "the status line counts the running evals, questions and queued prompts"
   (def model (frame-model 120 24))
-  (check (not (string/find "eval" (lay/plain-frame-row (footer-text model)))) "none runs, none said")
+  (defn status-text [] (def rows (frame/compose-frame model)) (lay/plain-frame-row (get rows (model :status-line-y) "")))
+  (check (string/find "▸ 0 evals  ·  ? 0 questions  ·  ⧗ 0 queued prompts" (status-text)) (status-text))
+  (check (= (inc (model :footer-y)) (model :status-line-y)) "under the footer")
   (put (model :state) :background-rows @[@{:status :running} @{:status :running} @{:status :exited}])
-  (def row (lay/plain-frame-row (footer-text model)))
+  (put model :questions @[@{"id" "q1"}])
+  (def row (status-text))
   (check (string/find "▸ 2 evals" row) row)
-  (check (find |(deep= [:command "execs"] ($ 2)) (model :footer-links)) "a link to /execs"))
+  (check (string/find "? 1 question " row) row)
+  (def [from] (find |(deep= [:command "execs"] ($ 2)) (model :status-line-links)))
+  (check (deep= [:command "execs"] (mouse/footer-link-at model (+ 2 from) (+ 1 (model :status-line-y))))
+         "a click on the evals is /execs"))
 
 (deftest "account: a click on the badge opens /account, its slabs read again"
   (def asked (stub-account))

@@ -176,6 +176,8 @@
   (put lay/scope :expanded nil)
   (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
   (check (find |(string/find "Ran 1 command" $) plains) "Standard folds the call into a run")
+  (check (find |(= "✓ eval · (+ 1 2) · ↑ 1 ↓ 1 lines" (string/trim $)) plains)
+         "and lists its call the prime way, done, its lines in and out")
   (check (find |(string/find "Hello world" $) plains) "the answer's markdown is rendered")
   (check (not (find |(string/find "completed" $) plains)) "the terminal divider is hidden")
   (check (find |(= "Worked for 0.0s · 1 tool call" (string/trim $)) plains) "the turn's worked footer stands in for it")
@@ -220,8 +222,8 @@
   (ig/apply-event st (ev "turn.completed" {}))
   (ig/apply-event st {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"} "payload" {"turns" ["t1"]}})
   (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 80)))
-  (check (find |(string/find "context retained from here" $) plains) "the seam divider")
-  (check (find |(string/find "evicted 1 turn" $) plains) "the counts line")
+  (check (find |(string/find "◆ Context retained from here" $) plains) "the seam divider")
+  (check (find |(string/find "◆ Context evicted · 1 turn" $) plains) "the counts line")
   (check (= (length lines) (length plains))))
 
 (deftest "layout: a transcript line is an element, painted and plain from one tree"
@@ -286,12 +288,25 @@
   (def [_ cmd] (frame/update model (msg/key "q" :mod msg/mod-ctrl)))
   (check (and (function? cmd) (msg/is? (cmd) :quit)) "ctrl+q quits"))
 
+(deftest "a listed call: ✓ done, ✗ failed, • running, its words and its lines"
+  (defn call [& kvs] (table :kind :tool-call :tool-name "eval" ;kvs))
+  (defn parts [row] (lay/call-line-parts row))
+  (check (deep= ["✓" :context-tools "eval" "(+ 1 2)" "↑ 1 ↓ 2 lines"]
+                (parts (call :tool-args "{\"code\":\"(+ 1 2)\"}" :tool-status "complete" :text "3\n4")))
+         "done: the command's first line, the lines in and out")
+  (check (= "✗" ((parts (call :tool-args "{\"code\":\"(error 1)\"}" :tool-status "error" :error-p true :text "boom")) 0))
+         "failed")
+  (def running (parts (call :tool-args "{\"code\":\"(a)\\n(b)\"}" :tool-status "running" :text "partial")))
+  (check (and (= "•" (running 0)) (= "↑ 2 lines" (running 4))) "running: its output not counted yet")
+  (check (nil? ((parts (call :tool-name "read" :tool-args "")) 4)) "no lines, no counts"))
+
 (deftest "composer: an empty draft names the viewport key at its right"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
   (frame/update model (msg/window-size 100 30))
   (defn box-text [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (check (string/find "ctrl+o developer view" (box-text)) "Standard: the way to Developer")
+  (check (find |(string/has-prefix? "   > " $) (string/split "\n" (box-text))) "the prompt's > mark")
   (frame/update model (msg/key "o" :mod msg/mod-ctrl))
   (check (string/find "ctrl+o standard view" (box-text)) "and back")
   (each c "hi" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))

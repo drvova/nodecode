@@ -623,21 +623,53 @@
   [row]
   (truthy? (index-of (row :tool-status) ["running" "background"])))
 
+(defn- line-count [text]
+  (def t (string/trimr (string (or text ""))))
+  (if (empty? t) 0 (inc (length (string/find-all "\n" t)))))
+
+(defn call-line-parts
+  "A listed call's parts: [mark mark-tone name words counts] -- ✓ done, ✗
+  failed or stopped, • while it runs; the tool's name; what it did (its
+  words, else its command's first line); `↑ 3 ↓ 2 lines', the lines it was
+  handed and the lines it answered."
+  [row]
+  (def status (row :tool-status))
+  (def [mark tone] (cond (ember-call? row) ["•" :tool]
+                         (or (row :error-p) (index-of status ["error" "stopped" "exited"])) ["✗" :danger]
+                         ["✓" :context-tools]))
+  (def name (or (format/text? (row :tool-name)) "…"))
+  (def command (tool-command-string (row :tool-args)))
+  (def words (or (tool-summary-words row)
+                 (and command (format/one-line (first (string/split "\n" (string/trim command)))))
+                 (activity/tool-arguments-words name (row :tool-args))))
+  (def up (if command (line-count command) 0))
+  (def down (if (ember-call? row) 0 (line-count (row :text))))
+  (def counts (cond (and (pos? up) (pos? down)) (string "↑ " up " ↓ " down " lines")
+                    (pos? up) (string "↑ " up " line" (if (= 1 up) "" "s"))
+                    (pos? down) (string "↓ " down " line" (if (= 1 down) "" "s"))))
+  [mark tone name (and words (not= words name) words) counts])
+
 (defn run-tail-lline
-  "A call ROW as one line under its run, on the column of the run title's
-  words: its words grey, amber while it runs; cut inside so its status
-  stays whole on one row."
+  "A call ROW as one line under its run, the way prime lists a call:
+  `✓ eval · Listed src · ↑ 1 ↓ 4 lines', amber while it runs; the words
+  cut inside so the counts and the status stay whole on one row."
   [row width]
   (def status (tool-status-text (row :tool-status)))
-  (def words (format/one-line (or (tool-call-words row) "…")))
+  (def [mark mark-tone name words counts] (call-line-parts row))
+  (def lead (string mark " " name))
+  (def tail (if counts (string " · " counts) ""))
   (defn build [w]
-    (append-status-text (lline :text w :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row))
-                        (row :tool-status) status))
+    (def text (string lead (if w (string " · " w) "") tail))
+    (def l (lline :text text :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row)
+                  :spans @[(mspan 0 (length mark) :tone mark-tone :bold true)
+                           (mspan (inc (length mark)) (length lead) :tone (if (ember-call? row) :tool :foreground))]))
+    (append-status-text l (row :tool-status) status))
+  (def words (and words (format/one-line words)))
   (def line (build words))
   (def room ((lline-widths line width) 0))
   (def over (- (theme/text-display-width (line :text)) room))
-  (def keep (- (theme/text-display-width words) over))
-  (if (and (pos? over) (>= keep 12))
+  (def keep (- (theme/text-display-width (or words "")) over))
+  (if (and words (pos? over) (>= keep 12))
     (build (string (theme/take-display-prefix words (dec keep)) "…"))
     line))
 
@@ -759,6 +791,14 @@
 
 (defn- blank? [s] (all theme/blank-byte? (string (or s ""))))
 
+(defn- diamond-spans
+  "A `◆ Context ...' line's lead lit like a heading: the mark and its word."
+  [t]
+  (if (string/has-prefix? "◆ " t)
+    (let [word-end (or (string/find " · " t) (length t))]
+      @[(mspan 0 3 :tone :context-tools :bold true) (mspan 4 word-end :tone :foreground :bold true)])
+    @[]))
+
 (defn row-llines
   "The logical lines for ROW under the row-chrome table."
   [row width]
@@ -825,9 +865,10 @@
                 (map |(lline :text $ :tone :system :italic true :role :system-cont :spans (notice-url-spans $))
                      (if (empty? t) @[""] (string/split "\n" t)))
                 (system-notice-llines t (row :error-p))))))
-        :finish-divider [(lline :text (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))
-                                :tone :muted :role :status :hang 2)]
-        :eviction-divider [(lline :text (string/trim text) :tone :muted :role :status :hang 2 :dim true)]
+        :finish-divider (let [t (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))]
+                          [(lline :text t :tone :muted :role :status :hang 2 :spans (diamond-spans t))])
+        :eviction-divider (let [t (string/trim text)]
+                            [(lline :text t :tone :muted :role :status :hang 2 :dim true :spans (diamond-spans t))])
         :pending-input nil
         nil))
     (if (message-timestamp-row? row)
@@ -1025,7 +1066,7 @@
   (def listing (cond open (filter |(or (= :tool-call ($ :kind)) (row-notice-summary $)
                                        (and (= :reasoning ($ :kind)) (not (blank? ($ :text))))) (group :members))
                      (group :live) (newest-round (group :members))
-                     @[]))
+                     (filter |(= :tool-call ($ :kind)) (group :members))))
   (defn nodes [llines owner] (map |(put (line-node $ width) :owner owner) llines))
   (def members
     (mapcat (fn [row]

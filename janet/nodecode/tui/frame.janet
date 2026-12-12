@@ -293,6 +293,7 @@
   (def band (transcript-band model text-width bg))
   (def footed (m/shell-footer? height))
   (def footer (when footed (paint/footer-bar model width :connection-tone (connection/connection-identity-tone (model :target)))))
+  (def status-line (when footed (paint/status-line-bar model width)))
   (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   (def composer-part (or panel (composer/composer-rows model width height bg)))
   (defn blank [] (layout/space :height 1))
@@ -302,10 +303,12 @@
       (blank) header (blank) band (blank)
       composer-block
       (layout/block dropdown)
-      ;(if footed [(or (cell-rows-bar model width) (blank)) footer (blank)] [(blank) (blank)])))
+      ;(if footed [(or (cell-rows-bar model width) (blank)) footer status-line] [(blank) (blank)])))
   (def rows (layout/strings screen width height :pen (lay/pen bg)))
   (def composer-y ((composer-block :rect) 1))
   (put model :footer-links (when footer (bar/spans (footer :bar) :link)))
+  (put model :status-line-links (when status-line (bar/spans (status-line :bar) :link)))
+  (put model :status-line-y (when status-line ((status-line :rect) 1)))
   # The footer's row, for its click targets (tui/mouse).
   (put model :footer-y (when footer ((footer :rect) 1)))
   # The pointer's place in the draft (tui/mouse.janet): none under a panel.

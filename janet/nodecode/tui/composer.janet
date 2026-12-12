@@ -528,6 +528,15 @@ exit 1``)
                           (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
       (array/push rows (pad below "below"))
+      # The prompt's mark: a `>' two columns before the first text row.
+      (def first-text 1)
+      (when-let [segs (get rows first-text)
+                 s (first segs)]
+        (when (and (>= indent 2) (string/has-prefix? (lay/spaces indent) (s :text)))
+          (put rows first-text
+               [(seg :text (string (lay/spaces (- indent 2)) "> ") :tone (if steering :tool :muted))
+                (merge s {:text (string/slice (s :text) indent)})
+                ;(array/slice segs 1)])))
       # The box on its surface, the steer rail left of it; the last row
       # names the keys at its right while they fit.
       (def last-row (dec (length rows)))

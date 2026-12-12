@@ -34,7 +34,9 @@ const nm = path.join(__dirname, 'node_modules/@xterm');
   for (const s of steps) {
     if (s.wait) await sleep(s.wait);
     if (s.keys) for (const k of s.keys) { p.write(k); await sleep(s.gap || 40); }
-    if (s.shot) { await sleep(s.settle || 400); await q; await (await page.$('#win')).screenshot({ path: path.join(process.env.SHOTS_OUT || path.join(__dirname, 'out'), s.shot + '.png') }); console.log('shot', s.shot); }
+    if (s.shot) { await sleep(s.settle || 400); await q; await (await page.$('#win')).screenshot({ path: path.join(process.env.SHOTS_OUT || path.join(__dirname, 'out'), s.shot + '.png') }); console.log('shot', s.shot);
+      if (process.env.SHOTS_TEXT) { const t = await page.evaluate(() => { const b = term.buffer.active, o = []; for (let i = 0; i < term.rows; i++) o.push(b.getLine(b.viewportY + i).translateToString(true)); return o.join('\n'); });
+        fs.writeFileSync(path.join(process.env.SHOTS_OUT || path.join(__dirname, 'out'), s.shot + '.txt'), t + '\n'); } }
   }
   clearInterval(pump); p.kill(); await browser.close(); process.exit(0);
 })();

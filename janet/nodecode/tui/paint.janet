@@ -129,7 +129,10 @@
 (defn home-screen? "Whether the transcript is empty: the landing screen shows." [model]
   (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state)))))
 
-(defn header-bar "The header row: title (and the id in Developer), the usage lane." [model width]
+(defn header-bar
+  "The header row: the title (and the id in Developer) centred while the
+  usage lane fits beside it, the usage lane at the right."
+  [model width]
   (def parts (header-status-parts model))
   (def right (and parts [(header-status-segs parts)]))
   (if (home-screen? model)
@@ -139,8 +142,15 @@
           title (session-display-title model (if dev sid ""))
           left (if (and dev (not= title sid))
                  [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
-                 [(seg :text title :tone :session-title)])]
-      (chrome-bar left right width))))
+                 [(seg :text title :tone :session-title)])
+          # Centred over the transcript while the usage lane still fits
+          # beside it, else from the left.
+          room (- (m/transcript-text-width width) 1)
+          tw (text/segs-width left)
+          rw (if right (text/segs-width (first right)) 0)
+          lag (math/floor (/ (- room tw) 2))
+          centred (and (pos? lag) (<= (+ lag tw (if right (+ 2 rw) 0)) room))]
+      (chrome-bar (if centred [@{:text (text/spaces lag)} ;left] left) right width))))
 
 # --------------------------------------------------------------- the footer
 
@@ -191,15 +201,24 @@
           (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest) :link [:command "context"]))
        (seg :text " ")])))
 
-(defn running-evals-segs
-  "` · ▸ 2 evals': the backgrounded evals still running, a link to /execs;
-  none while none runs."
-  [model]
-  (def n (count |(= :running ($ :status)) (or (get-in model [:state :background-rows]) [])))
-  (if (pos? n)
-    [(seg :text " · " :tone :muted)
-     (seg :text (string "▸ " n " eval" (if (= 1 n) "" "s")) :tone :warn :link [:command "execs"])]
-    []))
+(defn status-line-bar
+  "The status line under the footer: the backgrounded evals still running
+  (a link to /execs), the organism's open questions and the prompts queued
+  behind the turn, each lit while above zero."
+  [model width]
+  (def state (model :state))
+  (def evals (count |(= :running ($ :status)) (or (state :background-rows) [])))
+  (def questions (length (or (model :questions) [])))
+  (def queued (count |(= :pending-input ($ :kind)) (or (state :tail-rows) [])))
+  (defn item [mark n word link]
+    (def s (seg :text (string mark " " n " " word (if (= 1 n) "" "s")) :tone (if (pos? n) :warn :muted) :dim (zero? n)))
+    (when link (put s :link link))
+    s)
+  (def dot (seg :text "  ·  " :tone :muted :dim true))
+  (chrome-bar [(item "▸" evals "eval" [:command "execs"]) dot
+               (item "?" questions "question" nil) dot
+               (item "⧗" queued "queued prompt" nil)]
+              nil width :id :status-line))
 
 (defn footer-bar
   "The footer: model, effort, the sessions action and the running evals left; profile, cwd
@@ -220,8 +239,7 @@
               [;(if identity [(seg :text identity :tone (or connection-tone :muted) :link [:command "models"])] [])
                ;(if (and provider model-id effort) [(seg :text (string " (" effort ")") :tone :muted :link [:command "think"])] [])
                (seg :text " · " :tone :muted)
-               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])])
-              ;(running-evals-segs model)])
+               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])])])
   (def profile (paths/profile-name))
   (def places
     [[(seg :text (string profile " · " (workspace-footer-label) " · gateway") :tone :muted)]
@@ -261,7 +279,7 @@
 (defn live-status-line
   "The live turn bar: the mark, the verb (or `waiting on the model' once
   the stream is quiet past 2s), the elapsed clock, the quiet's elapse, the
-  meter, then esc on a filled cap.  Out of flight, the resting interrupted
+  meter, then esc on a filled cap flush right.  Out of flight, the resting interrupted
   bar when the fold left one.  Returns [painted plain] or nil."
   [model width]
   (def state (model :state))
@@ -270,11 +288,11 @@
     [(seg :text (lay/spaces (- ((theme/body-gutter :disclosure) 2) 1 (theme/text-display-width mark))))
      (seg :text mark :tone mark-tone) (seg :text " ") ;(mapcat identity tails)])
   (defn bar-row [segs &opt stop]
-    (def b (bar/fit segs (and stop [stop]) width :flush false))
+    (def b (bar/fit segs (and stop [stop]) width :min-gap 3))
     [(bar/render b width (lay/pen bg :lines true)) (bar/render b width layout/plain-pen)])
   (defn stop-key [segs]
     (bar-row segs (when (and (not (model :stopping)) (empty? (model :overlays)))
-                    [(seg :text "   ") (seg :text " esc " :tone :key-chip) (seg :text " stop" :tone :muted)])))
+                    [(seg :text " esc " :tone :key-chip) (seg :text "  stop " :tone :muted)])))
   (if (not (model :turn-in-flight))
     (when-let [resting (state :turn-resting-status)]
       (bar-row (bar-segs theme/status-mark-interrupted :danger
