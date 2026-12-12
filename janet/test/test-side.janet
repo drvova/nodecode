@@ -16,6 +16,7 @@
 (import /nodecode/organism)
 (import /nodecode/turn)
 (import /nodecode/side)
+(import /nodecode/provider)
 (import /test/mock)
 (import /test/http-mock)
 
@@ -54,6 +55,18 @@
   (check (string/find "401" (string/format "%j" (try (side/complete "s" "u" :session-id sid :fallback false) ([e] e)))))
   (side/select-auxiliary-model nil)
   (check (false? ((side/auxiliary-model sid) 3))))
+
+(deftest "a side call's context rejection stands before the failover chain, the ceiling learned"
+  (config/set-in! ["failover" "chain"] [{"provider" "auxp" "model" "backup"}])
+  (array/push (main :script) {:status 400 :body `{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}`})
+  (def before (length (aux :requests)))
+  (def err (try (side/complete "s" (string/repeat "u" 4000) :session-id sid :fallback false) ([e] e)))
+  (check (string/find "too long" (string/format "%j" err)) "the rejection stands")
+  (check (= before (length (aux :requests))) "the chain was never climbed")
+  (def obs (store/state-get (organism/store) provider/observations-key "mock/m1"))
+  (check (and obs (number? (obs "ceiling"))) "the window's ceiling learned")
+  (store/state-put (organism/store) provider/observations-key "mock/m1" nil)
+  (config/set-in! ["failover" "chain"] nil))
 
 (deftest "the decider: its pin, its address, and an ask"
   (def stub (http-mock/start (fn [req] [200 {"answers" {"effort" {"choice" "low" "p" 0.8}}}])))

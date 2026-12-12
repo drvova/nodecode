@@ -190,17 +190,24 @@ redefinition by the agent reaches shipped callers at once.
     (`context.soft_ceiling_tokens`, 160000; floor ratio 0.6) first thins old
     results to their head, then evicts rounds (`turn.context.evicted`).
     A 400/413 that names the context records the ceiling and evicts a step,
-    up to eight times, before the failover chain is asked. Past a fill
-    threshold (60k, or half the window when smaller) every result's seq
-    line says how full the window is, `[seq 57 · context 87k of 180k]`,
-    from the fact's metadata (`spend`). An eviction stub's `defined:`
+    up to eight times, before the failover chain is asked; past the eighth
+    the rejection walks the chain and the retry ladder like any failure. A
+    side call's rejection stands before the chain too, its ceiling learned
+    (no history to evict). Past a fill threshold (60k, or half the window
+    when smaller) every result's seq line says how full the window is,
+    `[seq 57 · context 87k of 180k]`, from the fact's metadata (`spend`);
+    under a turn budget that metadata carries the whole spend line, wall
+    clock last (`[seq 57 · turn 2m of 10m · 3 rounds · 4 of 40 calls ·
+    Wed 2026-09-16 18:37 +02:00]`), never the result itself. An eviction stub's `defined:`
     clause honours `organism.definition_forgotten`, the fact a `(forget
     name)` now writes. The shell's header reads the window of the round's
     model and the organism's 85% line.
   - Facts: `organism.generation_sealed` and `organism.generation_restored`
     record each generation sealed and restored; `(move-sessions FROM TO)`
     writes one `session.moved` per session a renamed folder carries, and
-    the store reads a session's folder from the newest. `(help :image)` is
+    the store reads a session's folder from the newest; a child made since
+    takes its parent's folder now. `sh` in a folder that is gone says so
+    and names the `(move-sessions ...)` that brings it back. `(help :image)` is
     on the manual while the gateway serves.
   - `(recall-log :match "text" :kinds :before :after :limit :session-id)`
     scans a session's log as upstream's; `recall-entry` reads one whole.
