@@ -26,6 +26,16 @@
   (def [t2] (ev "(sh [\"pwd\"])"))
   (check (string/find home t2) "runs in the session's folder"))
 
+(deftest "sh in a folder that is gone names the move that brings it back"
+  (def gone (util/path-join home "gone"))
+  (def [t e] (exec/run @{"form" "(sh \"true\")" "yield_time_ms" 5000} :session-id "s-X" :cwd gone))
+  (check e)
+  (check (string/find (string "this session's folder cannot be worked in: there is no folder at " gone
+                              ". If it moved, (move-sessions \"" gone "\" \"NEW-FOLDER\") moves every session recorded there;"
+                              " :directory runs one command elsewhere.") t) t)
+  (def [t2 e2] (exec/run @{"form" "(sh [\"pwd\"] :directory \"/\")" "yield_time_ms" 5000} :session-id "s-X" :cwd gone))
+  (check (and (not e2) (string/find "/" t2)) ":directory still runs one elsewhere"))
+
 (deftest "edit and write-file"
   (ev "(write-file \"f.txt\" \"one two\")")
   (def [t e] (ev "(edit \"f.txt\" \"two\" \"three\")"))
