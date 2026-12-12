@@ -19,8 +19,9 @@
 #
 # Render-scope state lives in the `scope` table, set by the model before a
 # projection (upstream binds specials): :detail (:standard / :developer),
-# :expanded (the expand key of the one clicked-open card or run), :hover-row
-# and :hover-target.
+# :expanded (the expand key of the one clicked-open card or run), :folds
+# (the blocks a click flipped from the level's default), :hover-row and
+# :hover-target.
 #
 # A card and a run's listed line are worded by the tool-activity engine
 # (./activity, upstream engine/tool-summary.lisp): `Read src/x.janet',
@@ -41,10 +42,11 @@
 (import ../../ui/panel)
 
 (def scope
-  "Render-scope state: :detail, :expanded, :hover-row, :hover-target,
+  "Render-scope state: :detail, :expanded, :folds (the flipped folds),
+  :hover-row, :hover-target,
   :image-protocol (how the terminal takes a picture, which reserves bands),
   :fades (places fade: a terminal paints) and :live-turn (the running turn)."
-  @{:detail :standard :expanded nil :hover-row nil :hover-target nil})
+  @{:detail :standard :expanded nil :folds nil :hover-row nil :hover-target nil})
 
 (def lline md/lline)
 (def mspan md/mspan)
@@ -513,6 +515,55 @@
   (def e (scope :expanded))
   (and e (deep= e k)))
 
+# A collapsible block (prime's fold.rs): one header row, `▸ Title ·
+# summary', while it is collapsed; `▾ Title' and its content while it is
+# expanded.  The conversation level picks every block's default --
+# Developer expanded, Standard collapsed -- and a click on a header flips
+# that block alone.  The flipped blocks are the model's fold set (scope
+# :folds), keyed by the block's row table, so a flip outlives repaints and
+# resizes and stays relative when the level switches.  A thought is the
+# one block so far.
+
+(defn fold-block
+  "The collapsible block a click on ITEM flips -- a thought's row -- or nil."
+  [item]
+  (when (and (dictionary? item) (not (item :group)) (= :reasoning (item :kind))) item))
+
+(defn fold-flipped? "Whether a click has flipped BLOCK from the level's default." [block]
+  (truthy? (get (or (scope :folds) {}) block)))
+
+(defn fold-open? "Whether BLOCK shows expanded: the level's default, flipped by its clicks." [block]
+  (not= (= (scope :detail) :developer) (fold-flipped? block)))
+
+(defn toggle-fold "Flip BLOCK in the fold set FOLDS.  FOLDS." [folds block]
+  (put folds block (if (folds block) nil true)))
+
+(defn shown-text "The text LINE shows: its text less its hidden spans (markup)." [line]
+  (def text (line :text))
+  (def out @"")
+  (var at 0)
+  (each span (sort-by |($ :start) (filter |($ :hidden) (line :spans)))
+    (when (> (span :start) at) (buffer/push out (string/slice text at (span :start))))
+    (set at (max at (span :end))))
+  (when (< at (length text)) (buffer/push out (string/slice text at)))
+  (string out))
+
+(defn fold-header-lline
+  "A block's header row: `▸ TITLE · SUMMARY' collapsed, `▾ TITLE · SUMMARY'
+  when OPEN (an empty SUMMARY leaves the separator out); the glyph muted in
+  the gutter, TITLE bold in TITLE-TONE, SUMMARY muted, cut with an … so the
+  header stays one row at WIDTH."
+  [open title title-tone summary width]
+  (def role (if open :disclosure-open :disclosure))
+  (def room (- ((lline-widths (lline :role role) width) 0) (theme/text-display-width title) 3))
+  (def summary (format/one-line (or summary "")))
+  (def summary (cond (<= (theme/text-display-width summary) room) summary
+                     (> room 1) (string (theme/take-display-prefix summary (dec room)) "…")
+                     ""))
+  (def l (lline :text title :tone :muted :italic true :role role :gutter-tone :muted
+                :spans @[(mspan 0 (length title) :tone title-tone :bold true)]))
+  (if (empty? summary) l (append-lline-run l (string " · " summary))))
+
 (defn tool-status-text "The status word a tool card's header ends with." [status]
   (case status "running" " running" "error" " failed" "exited" " exited" "stopped" " stopped"
     "background" " in the background" ""))
@@ -872,8 +923,6 @@
         [(copy-lline first-line :aside aside) ;(array/slice lines 1)]
         [(lline :text "" :tone (first-line :tone) :fill (first-line :fill) :aside aside) ;lines]))))
 
-(def thinking-tail-rows "Wrapped rows of a streaming thought the folded view shows." 4)
-
 (defn thinking? "Whether ROW is a thought still arriving." [row]
   (and (not (row :hydrated)) (not (row :voided)) (nil? (row :thought-ms))))
 
@@ -908,8 +957,9 @@
     @[]))
 
 (defn row-llines
-  "The logical lines for ROW under the row-chrome table."
-  [row width]
+  "The logical lines for ROW under the row-chrome table; INSET, the columns
+  a card insets them by, narrows a header that must stay one row."
+  [row width &named inset]
   (unless (redundant-finish-divider? row)
     (def text (string (or (row :text) "")))
     (def lines
@@ -924,36 +974,31 @@
                                       width (scope :image-protocol))
               (system-notice-llines (string/trim text) nil))
         :reasoning
-        (let [open (detail-open? [:thought row])
+        # A fold: collapsed, the header sums the thought up in its first
+        # line (its newest while it streams); expanded, it gives the time
+        # and the count over the thought itself.
+        (let [open (fold-open? row)
               thinking (thinking? row)
-              prose (and (or open (and thinking (= (scope :detail) :developer)))
-                         (row-markdown-llines row text :shadow true))]
+              title (if thinking "Thinking…" "Thought")]
           (cond (blank? text) nil
-                open prose
-                (= (scope :detail) :standard)
+                open
+                # ~: the turn's reasoning count spans all its thoughts; with
+                # none reported, four bytes a token.
+                (let [n (or (row :reasoning-tokens) 0)
+                      n (if (pos? n) n (math/ceil (/ (length (string/trim text)) 4)))
+                      stats (string/join (filter identity [(and (row :thought-ms) (not thinking) (format/format-turn-elapsed (row :thought-ms)))
+                                                           (and (not thinking) (pos? n) (string "~" (format/format-token-count n) " tokens"))])
+                                         " · ")]
+                  [(fold-header-lline true title :thought stats (- width (or inset 0)))
+                   ;(row-markdown-llines row text :shadow true)])
                 (let [end (do (var e (length text)) (while (and (pos? e) (theme/blank-byte? (in text (dec e)))) (-- e)) e)
                       start (if thinking
                               (let [nl (last (string/find-all "\n" (string/slice text 0 end)))] (if nl (inc nl) 0))
                               (do (var s 0) (while (theme/blank-byte? (in text s)) (++ s)) s))
                       stop (if thinking end (or (string/find "\n" text start) (length text)))
-                      body (or (first (md/markdown-llines (string/slice text start stop) :shadow true))
-                               (lline :tone :muted :italic true))
-                      prefix ((append-title-detail (title-phrases-lline [["Think" "" nil nil]]) "") :text)]
-                  [(copy-lline body :text (string prefix (if (body :rule) "─" (body :text)))
-                               :role :prose :hang (theme/text-display-width prefix) :hang-mark nil :rule nil
-                               :spans @[(mspan 0 5 :tone :thought :bold true)
-                                        (mspan 5 (length prefix) :tone :muted :italic true)
-                                        ;(map |(md/shifted-span $ (length prefix)) (body :spans))])])
-                # ~: the turn's reasoning count spans all its thoughts; with
-                # none reported, four bytes a token.
-                [(lline :text (if thinking "Thinking…"
-                                (let [n (or (row :reasoning-tokens) 0)
-                                      n (if (pos? n) n (math/ceil (/ (length (string/trim text)) 4)))]
-                                  (string "Thought" (if (row :thought-ms) (string " for " (format/format-turn-elapsed (row :thought-ms))) "")
-                                          (if (pos? n) (string " · ~" (format/format-token-count n) " tokens") ""))))
-                        :tone :muted :italic true :role :disclosure :gutter-tone :muted
-                        :spans @[(mspan 0 (if thinking 8 7) :tone :thought :bold true)])
-                 ;(if thinking (llines-window (filter |(not (blank? ($ :text))) prose) width thinking-tail-rows :from-end true) [])]))
+                      body (first (md/markdown-llines (string/slice text start stop) :shadow true))]
+                  [(fold-header-lline false title :thought (if (and body (not (body :rule))) (shown-text body) "")
+                                      (- width (or inset 0)))])))
         :tool-call
         (cond (and (= (scope :detail) :standard) (not (detail-open? (tool-row-expand-key row))))
               [(tool-summary-lline row) ;(call-error-llines row)]
@@ -1027,7 +1072,7 @@
     (not= row (scope :hover-row)) llines
     (and (= :text (row :kind)) (= "user" (row :role)))
     (map |(copy-lline $ :fill :user-block-hover :tone (if (= :user-block ($ :tone)) :user-block-hover ($ :tone))) llines)
-    (and (= (scope :detail) :standard) (or (index-of (row :kind) [:tool-call :reasoning]) (row-notice-summary row)))
+    (or (fold-block row) (and (= (scope :detail) :standard) (or (= :tool-call (row :kind)) (row-notice-summary row))))
     (if (empty? llines) llines
       [(copy-lline (first llines) :tone :disclosure-hover :shadow nil
                    :spans (map |(merge $ {:tone :disclosure-hover}) ((first llines) :spans)))
@@ -1079,7 +1124,7 @@
   [row &named width]
   (def width (or width 80))
   (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
-            (= row (scope :hover-row)) (scope :hover-target) (scope :image-protocol) (row-key row)])
+            (= row (scope :hover-row)) (scope :hover-target) (scope :image-protocol) (fold-flipped? row) (row-key row)])
   (def hit (block-cache row))
   (if (and hit (deep= (hit 0) key))
     (note-row-fades row (hit 1))
@@ -1192,8 +1237,10 @@
                            ;(if (detail-open? (tool-row-expand-key row))
                               [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
                               (call-error-llines row))]
-                          (row-llines row width)))
-              (nodes (map |(copy-lline $ :role (if (= ($ :role) :prose) [:prose 2] ($ :role))) (or body @[])) row))
+                          (row-llines row width :inset 2)))
+              (nodes (map |(copy-lline $ :role (if (index-of ($ :role) [:prose :disclosure :disclosure-open]) [($ :role) 2] ($ :role)))
+                          (or body @[]))
+                     row))
             listing))
   (def card (panel/panel {:heading (first (nodes [title] :group))} ;members))
   (def [lines plains] (element-rows card width))
@@ -1207,7 +1254,7 @@
   [group width]
   (def key [width theme/palette (theme/effective-color-profile) (scope :detail) (scope :expanded)
             (= group (scope :hover-row)) (scope :hover-target) (scope :image-protocol) (group :live)
-            ;(map row-key (group :members))])
+            ;(map row-key (group :members)) ;(map fold-flipped? (group :members))])
   (def members (tuple ;(group :members)))
   (def hit (group-cache (first members)))
   (def [lines plains refs] (if (and hit (= (hit 1) members) (deep= (hit 0) key)) (hit 2)

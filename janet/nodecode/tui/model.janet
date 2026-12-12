@@ -297,6 +297,9 @@
     :turn-in-flight nil :turn-started-at nil :turn-activity nil :stopping nil
     :pending-command-id nil
     :follow-bottom true :tool-detail :standard :expanded-tool-call nil
+    # The folds a click flipped from the level's default, by their row
+    # (./transcript/layout's fold-open?).
+    :folds (table/weak-keys 64)
     :keymap (keys/resolve-keybinds)
     :pastes @[] :paste-counter 0 :pending-images @[]
     :prompt-history @[] :history-loaded false :history-index nil :history-stash ""
