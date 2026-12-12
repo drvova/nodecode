@@ -1194,9 +1194,12 @@ How it differs:
     backups, and the triggers Enter switches, over
     `/api/gateway/failover` and `/failover/test`). The organism keeps the
     models.dev cache and the providers' own listings
-    (`/api/gateway/provider-models/refresh`); this shell's picker reads the
-    config's model lists and its own key-check listing, and does not yet
-    ask the organism to refresh listings on open.
+    (`/api/gateway/provider-models/refresh`). Each open reads
+    `/api/gateway/models`, and when listings are absent or past their time
+    (`provider/stale-provider-ids`: the listable providers and the local
+    runtimes nothing configures) asks the organism to refresh those, then
+    reads the list again into the picker still open, the reader's row kept
+    (upstream's `start-provider-models-refresh`), one refresh at a time.
   - `/context` lists the window's parts as rows marked in their tones, with
     no grid picture, and has no skills-and-memories index or notes part
     (this organism's prompt carries neither apart); the window is the
