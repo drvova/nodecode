@@ -46,7 +46,9 @@
   "Render-scope state: :detail, :expanded, :folds (the flipped folds),
   :hover-row, :hover-target,
   :image-protocol (how the terminal takes a picture, which reserves bands),
-  :fades (places fade: a terminal paints) and :live-turn (the running turn)."
+  :fades (places fade: a terminal paints), :live-turn (the running turn)
+  and :now-ms (the wall clock a running call's time counts to; none, no
+  time while it runs)."
   @{:detail :standard :expanded nil :folds nil :hover-row nil :hover-target nil})
 
 (def lline md/lline)
@@ -788,11 +790,23 @@
   (def t (string/trimr (string (or text ""))))
   (if (empty? t) 0 (inc (length (string/find-all "\n" t)))))
 
+(defn live-call-elapsed
+  "How long running call ROW has run, whole seconds (`45s', `2m 05s'), from
+  its start to the scope's :now-ms; nil once it ends or with no clock."
+  [row]
+  (def [from now] [(row :started-ms) (scope :now-ms)])
+  (when (and from now (ember-call? row))
+    (def ms (* 1000 (math/floor (/ (max 0 (- now from)) 1000))))
+    (if (< ms 60000) (string (/ ms 1000) "s") (format/format-turn-elapsed ms))))
+
 (defn call-duration
-  "How long call ROW took, `1.2s', by its facts' clocks; nil while it runs."
+  "How long call ROW took, `1.2s', by its facts' clocks; while it runs, how
+  long it has run so far (live-call-elapsed)."
   [row]
   (def [from to] [(row :started-ms) (row :ended-ms)])
-  (when (and from to (<= from to) (not (ember-call? row))) (format/format-turn-elapsed (- to from))))
+  (if (ember-call? row)
+    (live-call-elapsed row)
+    (when (and from to (<= from to)) (format/format-turn-elapsed (- to from)))))
 
 (defn call-line-parts
   "A listed call's parts: [mark mark-tone name words counts took] -- ✓
@@ -1135,11 +1149,12 @@
   t)
 
 (defn- row-key
-  "The fields of ROW its display is a function of."
+  "The fields of ROW its display is a function of, a running call's whole
+  seconds among them."
   [row]
   [(row :kind) (row :role) (row :text) (row :text-rev) (row :tool-name) (row :tool-args) (row :tool-status)
    (row :metadata) (row :hydrated) (row :error-p) (row :evicted-p) (row :voided) (row :thought-ms)
-   (row :reasoning-tokens) (row :started-ms) (row :ended-ms)])
+   (row :reasoning-tokens) (row :started-ms) (row :ended-ms) (live-call-elapsed row)])
 
 (def- block-cache (table/weak-keys 256))
 

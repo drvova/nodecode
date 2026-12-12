@@ -136,7 +136,7 @@
            :empty-label "No items" :no-match-label nil :option-marker false :header-rows nil
            :title-tone :dialog-accent :summary-tone :muted :kind nil :on-tick nil :on-delete nil
            :on-toggle nil :marks @[] :input-label nil :input "" :input-secret false
-           :input-context "" :on-input nil :tabs nil :tab 0 :picture nil})
+           :input-context "" :on-input nil :tabs nil :tab 0 :picture nil :on-width nil})
   (each [k v] (partition 2 kvs) (put d k v))
   d)
 
@@ -253,7 +253,7 @@
 (defn open-picker-dialog
   "Open a picker over MODEL: TITLE, ROWS, ON-SELECT (fn [model value] ->
   notice or nil), then any dialog key as OPTIONS (:searchable :hint :kind
-  :on-cancel ...), and :on-arrow :on-space :on-rename :on-search and
+  :on-cancel ...), and :on-arrow :on-space :on-rename :on-search :on-width and
   :highlight-delivery (:instant, :staged or :live).  Returns the dialog."
   [model title rows on-select & options]
   (def opts (table ;options))
@@ -409,7 +409,14 @@
         (if (pos? (length (dialog :input-context)))
           @[(docked-panel-row [(seg :text (dialog :input-context) :tone :muted)] width surface)] @[])))))
 
+(defn- fit-dialog-width
+  "Hand WIDTH, the panel's, to DIALOG's :on-width before its rows are read:
+  a pane whose rows are wrapped text (/btw) wraps them again at it."
+  [dialog width]
+  (when-let [f (dialog :on-width)] (f dialog width)))
+
 (defn dialog-content-rows "Body rows DIALOG's content fills at WIDTH." [dialog width]
+  (fit-dialog-width dialog width)
   (if-let [field (dialog-field-rows dialog width nil)]
     (length field)
     (max 1 (length (picker-visible-rows dialog)))))
@@ -533,6 +540,7 @@
   [dialog width surface count &named lead lead-width]
   (default lead-width 0)
   (def lead (or lead []))
+  (fit-dialog-width dialog width)
   (when (pos? count)
     (def rows
       (or (dialog-field-rows dialog width surface)

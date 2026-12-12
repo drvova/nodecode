@@ -65,6 +65,12 @@
 
 # -------------------------------------------------------------- render scope
 
+(defn wall-ms
+  "The wall clock in milliseconds a running call's time counts to: MODEL's
+  :now-ms when one is pinned (tests), else the realtime clock."
+  [model]
+  (or (model :now-ms) (math/floor (* 1000 (os/clock :realtime)))))
+
 (defn- with-scope
   "Bind the layout's render scope from MODEL around F."
   [model f]
@@ -76,6 +82,7 @@
   (put lay/scope :image-protocol (images/image-protocol model))
   (put lay/scope :fades (truthy? (model :program)))
   (put lay/scope :live-turn (model :turn-in-flight))
+  (put lay/scope :now-ms (wall-ms model))
   (f))
 
 # --------------------------------------------------------- the live block
@@ -892,3 +899,14 @@
             (fn [model]
               (cond (or (animate/fade-due? model) (paint/mark-glowing? model)) (do (render-state model) true)
                     (animate/animation-moved? model) true)))
+
+# A running call's clock: once a second, while a listed call still runs,
+# the transcript projects afresh (its rows' keys carry the whole seconds).
+(array/push tick-hooks
+            (fn [model]
+              (def second (math/floor (/ (wall-ms model) 1000)))
+              (unless (= second (model :call-clock-second))
+                (put model :call-clock-second second)
+                (when (find |(and ($ :started-ms) (lay/ember-call? $)) (ig/transcript-rows (model :state)))
+                  (render-state model)
+                  true))))

@@ -176,8 +176,8 @@
 (def todo-statuses
   "The states a todo item stands in, as the verb takes them -> as the fact
   writes them."
-  {:pending "pending" :in-progress "in_progress" :done "done"
-   "pending" "pending" "in-progress" "in_progress" "in_progress" "in_progress" "done" "done"})
+  {:pending "pending" :in-progress "in_progress" :done "done" :completed "done"
+   "pending" "pending" "in-progress" "in_progress" "in_progress" "in_progress" "done" "done" "completed" "done"})
 
 (def todo-limits "The most items a list holds and bytes an item's text." {:items 30 :text 200})
 
@@ -209,7 +209,8 @@
   "(todos [{:text \"...\" :status :pending} ...]) -- replace the session's
   todo list, the plan the operator's shell docks over the composer while
   an item is not done: :status :pending (the default; a bare string is a
-  pending item), :in-progress or :done; one item in progress at a time.
+  pending item), :in-progress or :done (:completed too); one item in
+  progress at a time.
   (todos []) clears it; (todos) reads it. At most 30 items of 200 bytes.
   Kept in the session's log, so a resumed session shows it again.
   => the list as kept."
