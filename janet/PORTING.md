@@ -1755,7 +1755,9 @@ nodecode.exe and MinGit (busybox) as Git for Windows. With no argument it
 runs `windows-suite`: 40 files
 (test-windows and test-term among them, the TUI's, the cells' guard, QA,
 Slack, Telegram, PRs, experience and cyber-security, crypto and MLS,
-the footprint), 3,316 checks, all passing under wine 9.0.
+the footprint), 3,369 checks. Under wine 9.0 every one passes but
+test-footprint's two size bounds (the image under 4.3 MB, its eager part
+under 1.9 MB), which the Linux run misses alike at this merge.
 
 Verified under wine: the console's key translation and records (pure);
 the platform's paths; the workspace journal (ReadDirectoryChangesW works
