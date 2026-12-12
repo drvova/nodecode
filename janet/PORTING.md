@@ -159,7 +159,10 @@ redefinition by the agent reaches shipped callers at once.
   all by default); `POST /api/gateway/failover/test` asks each backup once.
   With a backup behind it an attempt is watched until its first token:
   past `failover.first_token_seconds` (60, 0 never) it is a slow start and
-  leaves for the backup at once.
+  leaves for the backup at once. `provider/skip-provider-attempt` (a
+  room's press) cuts such a wait within a second, its words the detail;
+  `provider/provider-attempt-next` names the candidate while one waits.
+  Keyed by session: one attempt is in flight per session.
 - Provider wire (`provider.janet`), as upstream's lanes:
   - Chat completions carry `reasoning_content` back on every assistant
     message (`""` where none streamed) for a thinking-mode model (DeepSeek,
@@ -183,8 +186,17 @@ redefinition by the agent reaches shipped callers at once.
     topP).
   - Thinking per model: an Anthropic model whose ladder reaches above
     `high` thinks adaptively (`thinking.type adaptive`, `output_config.effort`),
-    its off spelled `disabled` until the endpoint's 400 names what it takes
-    (the round is then sent again at once, scope `provider_relearn`); other
+    its off spelled as the endpoint's Models API declares
+    (`capabilities.thinking.types`, asked once per endpoint and model by a
+    request about to take thinking off, never with the listing cache off);
+    an endpoint declaring nothing is sent `disabled` until its 400 names
+    what the model takes (the round is then sent again at once, scope
+    `provider_relearn`). An adaptive request digests its prefix (provider,
+    model, system prompt, tools as a set, every block by role); the
+    reply's signed and redacted thinking carries it (`reasoning_prefix`)
+    and replays only while the prefix ahead of its message digests the
+    same, so an eviction, another tool or a failover sheds it rather than
+    drawing a 400; budget thinking replays every signed block. Other
     models spend upstream's budgets (1024/4000/8000/16000, an extended rung
     clamped to high) under `max_tokens` less 1024. Responses spells off
     `none` and asks `reasoning.summary` (`providers.<id>.reasoning_summary`,
@@ -284,20 +296,20 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
   - The prompt estimate behind the shrink-to-fit cap is the raw chars/4:
     upstream's learned per-model ratio (calibration from the server's own
     counts) lives with the learned window, which this port does not keep.
-  - An adaptive Anthropic model's off spelling is learned only from the
-    endpoint's 400, not asked of its Models API first; replayed thinking is
-    not bound to the prefix its round was sent with (`reasoning_prefix`).
   - The turns a cache breakpoint marks are read off the messages: a turn
     opens at a user message.
   - Image withholding lives in the provider call, not the turn: the second
     failure in a session latches those images for the process, since this
     port keeps images in the log rather than on the live turn; `look`'s
     refusal of a text-only model (`provider/model-reads-images`) is the
-    eval verb's to call. A skip of a waiting attempt (a room's press) is not
-    ported; the slow start's deadline is.
-  - `/api/gateway/models` lists the config's `models[]` and the cached
-    listings, not every models.dev row of a connected provider, and does
-    not sort newest first.
+    eval verb's to call.
+  - `/api/gateway/models` lists as upstream's `model-choices`: every
+    models.dev turn model (tool calls, text out) of a retained provider a
+    lane drives (connected or listable; every one when none is), the
+    cached listings, then `models[]`, nodecode.ai's own first, then newest
+    first by release date. "Connected" counts a kept key (config, secrets
+    file, auth.json, `api_key_env`, `<ID>_API_KEY`) without running a
+    `!command` key. How the TUI draws the order is the TUI's.
 - **Store.** An append-only JSONL event log (`history.jsonl`) with a
   crash-safe tail repair and an OS file lock. Upstream keeps events in SQLite
   (`history.db`) alongside request timings, usage rollups and spans. Janet

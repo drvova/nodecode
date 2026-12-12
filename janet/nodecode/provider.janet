@@ -479,42 +479,6 @@
       (util/write-atomic path (json/encode r))
       (set listing-memo nil))))
 
-(defn model-choices
-  "[MODELS UNLISTED]: the (provider, model) rows a turn can run on -- each
-  provider's configured models[], then its cached listing -- each
-  {provider model name context}; and one {provider reason} per provider
-  whose listing failed and kept no row."
-  []
-  (def rows @[])
-  (def seen @{})
-  (def unlisted @[])
-  (defn fold [p id name ctx]
-    (def k [(string/ascii-lower p) (string/ascii-lower id)])
-    (if-let [hit (seen k)]
-      (do (when (and name (nil? (hit "name"))) (put hit "name" name))
-        (when (and ctx (nil? (hit "context"))) (put hit "context" ctx)))
-      (let [row @{"provider" p "model" id}]
-        (when name (put row "name" name))
-        (when ctx (put row "context" ctx))
-        (put seen k row)
-        (array/push rows row))))
-  (def all (providers))
-  (each [p spec] (sort-by first (pairs all))
-    (each m (or (get spec "models") [])
-      (def id (if (dictionary? m) (m "id") m))
-      (when (string? id)
-        (fold p id (when (dictionary? m) (or (m "name") (m "display_name")))
-              (when (dictionary? m) (or (m "context") (m "context_window")))))))
-  (each p (distinct [;(listable-provider-ids) ;(sort (keys all))])
-    (when-let [e (provider-models-entry p)]
-      (each r (e :models)
-        (when (and (dictionary? r) (string? (r "id")) (not= "image" (r "kind")))
-          (fold p (r "id") (r "display") (r "context_window"))))
-      # A local runtime that is not running is no provider of this home.
-      (when (and (e :error) (empty? (e :models)) (not (index-of p (implicit-local-runtime-ids))))
-        (array/push unlisted @{"provider" p "reason" (e :error)}))))
-  [rows unlisted])
-
 # ------------------------------------------------- model capability
 # One seam for what a model can take, each field in authority order: the
 # operator's own word (NODECODE_CONTEXT_TOKENS, providers.<id>.models[]),
@@ -566,6 +530,139 @@
     (or (spec "endpoint")
         (when (spec "base_url")
           (string (string/trimr (spec "base_url") "/") (get dialect-paths (spec "sdk") ""))))))
+
+# ------------------------------------------------- model choices
+
+(defn connected-provider-ids
+  "The providers a turn can authenticate to: each one a key is kept for (the
+  config's api_key, its secrets file, auth.json, its api_key_env or its own
+  <ID>_API_KEY) whose wire this build speaks -- a catalog provider no config
+  names included. The SDK family's shared variable (OPENAI_API_KEY ...)
+  connects no provider of its own: it rides only to its vendor."
+  []
+  (defn env [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
+  (def a (config/auth))
+  (def all (providers))
+  (sort (seq [id :in (distinct [;(keys all) ;(keys (or (get a "api_keys") {})) ;(catalog/provider-ids)])
+              :let [spec (or (all id) (catalog-provider-spec id))]
+              :when (and (string? id) spec (dialect-of id spec)
+                         (or (not (util/blank? (get spec "api_key")))
+                             (try (secrets/provider-secret-key id) ([_] nil))
+                             (get-in a ["api_keys" id "key"])
+                             (when-let [v (get spec "api_key_env")] (env v))
+                             (env (string (string/ascii-upper (string/replace-all "-" "_" id)) "_API_KEY"))))]
+          id)))
+
+(defn newer-version?
+  "Whether model id A lists above B: where they first differ, a run of
+  digits lists the higher number first (opus-4-6 above opus-4-5), any
+  other character in alphabetical order, case-insensitively; an id lists
+  above its own prefix (gpt-5.1 above gpt-5)."
+  [a b]
+  (def a (string/ascii-lower a))
+  (def b (string/ascii-lower b))
+  (defn digit? [c] (and c (<= 48 c 57)))
+  (defn run-end [s i] (var j i) (while (digit? (get s j)) (++ j)) j)
+  (var i 0) (var j 0) (var answer :none)
+  (while (= answer :none)
+    (cond
+      (>= j (length b)) (set answer (< i (length a)))
+      (>= i (length a)) (set answer false)
+      (let [x (a i) y (b j)]
+        (if (and (digit? x) (digit? y))
+          (let [ea (run-end a i) eb (run-end b j)
+                m (scan-number (string/slice a i ea)) n (scan-number (string/slice b j eb))]
+            (if (not= m n) (set answer (> m n)) (do (set i ea) (set j eb))))
+          (if (not= x y) (set answer (< x y)) (do (++ i) (++ j)))))))
+  answer)
+
+(defn newer-model?
+  "Whether model A, as [date bare-id provider id], lists above B: the later
+  release date first, a dated model above an undated one; then by the bare
+  id (newer-version?), the provider, the id."
+  [a b]
+  (def [da ba pa ia] a)
+  (def [db bb pb ib] b)
+  (cond (not= da db) (or (nil? db) (and da (> da db)))
+        (not= ba bb) (newer-version? ba bb)
+        (not= (string/ascii-lower pa) (string/ascii-lower pb)) (< (string/ascii-lower pa) (string/ascii-lower pb))
+        (newer-version? ia ib)))
+
+(def own-provider "nodecode.ai's own provider id: its models lead every model list." "nodecode")
+(def free-provider "The free key's provider id beside it: its rows lead ours." "nodecode-free")
+
+(defn model-choices
+  "[MODELS UNLISTED]: the (provider, model) rows a turn can run on, each
+  {provider model name context}: the models.dev catalog's turn models of
+  every retained provider a lane drives (connected or listable; every one
+  when none is), each provider's cached listing, then its configured
+  models[] -- a row sized as a turn on it is (configured window, then the
+  listing's, then the catalog's) -- nodecode.ai's own first, then newest
+  first (newer-model?). UNLISTED: one {provider reason} per provider whose
+  listing failed and kept no row."
+  []
+  (def rows @[])
+  (def seen @{})
+  (def unlisted @[])
+  (defn fold [p id name ctx &opt outranks]
+    (def k [(string/ascii-lower p) (string/ascii-lower id)])
+    (def name (when (and (string? name) (not (util/blank? name))) name))
+    (if-let [hit (seen k)]
+      (do (when (and name (nil? (hit "name"))) (put hit "name" name))
+        (when (and ctx (or outranks (nil? (hit "context")))) (put hit "context" ctx)))
+      (let [row @{"provider" p "model" id}]
+        (when name (put row "name" name))
+        (when ctx (put row "context" ctx))
+        (put seen k row)
+        (array/push rows row))))
+  (def all (providers))
+  (def listable (listable-provider-ids))
+  (def retained (tabseq [id :in [;(connected-provider-ids) ;listable]] (string/ascii-lower id) true))
+  (def lane @{})
+  (defn lane? [p]
+    (when (nil? (lane p))
+      (put lane p (truthy? (when-let [spec (or (all p) (catalog-provider-spec p))] (dialect-of p spec)))))
+    (lane p))
+  (def every (catalog/every-row))
+  (when every
+    (each id (sort (keys every))
+      (each [p e] (every id)
+        (when (and (or (empty? retained) (retained (string/ascii-lower p))) (catalog/turn-model? e) (lane? p))
+          (def c (get-in e ["limit" "context"]))
+          (fold p id (e "name") (when (and (number? c) (pos? c)) c))))))
+  (each p (distinct [;listable ;(sort (keys all))])
+    (when-let [e (provider-models-entry p)]
+      (each r (e :models)
+        (when (and (dictionary? r) (string? (r "id")) (not= "image" (r "kind")))
+          (fold p (r "id") (r "display") (r "context_window") true)))
+      # A local runtime that is not running is no provider of this home.
+      (when (and (e :error) (empty? (e :models)) (not (index-of p (implicit-local-runtime-ids))))
+        (array/push unlisted @{"provider" p "reason" (e :error)}))))
+  (each [p spec] (sort-by first (pairs all))
+    (each m (or (get spec "models") [])
+      (def id (if (dictionary? m) (m "id") m))
+      (when (string? id)
+        (fold p id (when (dictionary? m) (or (m "name") (m "display_name")))
+              (when (dictionary? m) (or (m "context") (m "context_window"))) true))))
+  # A row no source named or sized takes the name most catalog rows give
+  # its id and the window a turn on it resolves.
+  (each row rows
+    (unless (row "name")
+      (def names (seq [[_ e] :in (or (catalog/rows (row "model")) []) :when (and (string? (e "name")) (not (util/blank? (e "name"))))]
+                   (e "name")))
+      (unless (empty? names)
+        (def counts (frequencies names))
+        (put row "name" (reduce (fn [best n] (if (> (counts n) (counts best)) n best)) (first names) names))))
+    (unless (row "context")
+      (def c (try ((capability (row "provider") (row "model")) :context) ([_] nil)))
+      (when (and (number? c) (pos? c)) (put row "context" c))))
+  (def keyed (map (fn [r] [[(catalog/release-date (r "provider") (r "model")) (catalog/bare-id (r "model"))
+                           (r "provider") (r "model")] r]) rows))
+  (def newest (map |($ 1) (sort keyed (fn [a b] (newer-model? (a 0) (b 0))))))
+  (defn of [p] (filter |(= p (string/ascii-lower ($ "provider"))) newest))
+  [@[;(of free-provider) ;(of own-provider)
+     ;(filter |(not (index-of (string/ascii-lower ($ "provider")) [own-provider free-provider])) newest)]
+   (sort-by |($ "provider") unlisted)])
 
 # --------------------------------------------------------- helper shapes
 

@@ -340,7 +340,8 @@
   (check (= 131072 (provider/listed-context-window "b-model" "mock")) "the listing's window")
   (check (= 131072 ((provider/capability "mock" "b-model") :context)) "and the capability reads it")
   (def [rows] (provider/model-choices))
-  (check (deep= @["hand-typed" "a-model" "b-model"] (seq [r :in rows :when (= "mock" (r "provider"))] (r "model"))))
+  (check (deep= @["a-model" "b-model" "hand-typed"] (seq [r :in rows :when (= "mock" (r "provider"))] (r "model")))
+         "undated rows by id")
   (check (not (index-of "mock" (provider/stale-provider-ids))) "fresh for ten minutes")
   (each u (provider/listing-urls (m :url))
     (put answers u {:status 401 :body (json/encode {"error" {"code" "invalid_api_key"}})}))
@@ -355,6 +356,41 @@
   (check (deep= [@[] nil] (provider/parse-listing `{"object":"list","data":null}`)) "ollama with nothing pulled")
   (set provider/listing-get old)
   (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" ""))
+
+(deftest "/models' rows: the catalog's turn models of retained providers, own first, newest first"
+  (mock-cfg "openai-completions" "m1"
+            {"providers" {"mock" {"models" [{"id" "vendor/acme-old"}]}
+                          "nodecode" {"sdk" "openai-completions" "base_url" "http://127.0.0.1:9/v1" "api_key" "x"
+                                      "models" [{"id" "cyber-1"}]}}})
+  (def tool-text {"tool_call" true "modalities" {"input" ["text"] "output" ["text"]}})
+  (use-catalog {"acme" {"npm" "@ai-sdk/openai-compatible" "api" "https://acme.example/v1" "name" "Acme"
+                        "models" {"acme-2" (merge tool-text {"name" "Acme 2" "release_date" "2026-05-01" "limit" {"context" 200000}})
+                                  "acme-10" (merge tool-text {"name" "Acme 10" "release_date" "2026-05-01"})
+                                  "acme-old" (merge tool-text {"name" "Acme Old" "release_date" "2025-01-01"})
+                                  "speech" {"tool_call" true "modalities" {"output" ["audio"]} "release_date" "2026-09-01"}
+                                  "notool" {"tool_call" false "release_date" "2026-09-01"}}}
+                "nolane" {"npm" "@ai-sdk/elsewhere" "api" "https://nolane.example" "models" {"nl-1" tool-text}}
+                "other" {"npm" "@ai-sdk/openai-compatible" "api" "https://other.example/v1" "models" {"o-1" tool-text}}})
+  (os/setenv "ACME_API_KEY" "a")
+  (os/setenv "NOLANE_API_KEY" "n")
+  (def [rows] (provider/model-choices))
+  (def ids (map |(string ($ "provider") "/" ($ "model")) rows))
+  (check (= "nodecode/cyber-1" (first ids)) "nodecode.ai's own lead")
+  (check (deep= @["acme/acme-10" "acme/acme-2" "acme/acme-old" "mock/vendor/acme-old"]
+                (filter |(or (string/has-prefix? "acme/" $) (= "mock/vendor/acme-old" $)) ids))
+         "newest first: a release date, then the higher version; a router's row dated by its bare id, then by provider")
+  (check (not (find |(string/has-prefix? "other/" $) ids)) "a provider nothing connects is not retained")
+  (check (not (find |(string/has-prefix? "nolane/" $) ids)) "a provider no lane drives lists nothing")
+  (check (not (find |(index-of $ ["acme/speech" "acme/notool"]) ids)) "only models a turn can run on")
+  (def row (fn [id] (find |(= id (string ($ "provider") "/" ($ "model"))) rows)))
+  (check (= ["Acme 2" 200000] [((row "acme/acme-2") "name") ((row "acme/acme-2") "context")]) "the catalog's name and window")
+  (check (= "Acme Old" ((row "mock/vendor/acme-old") "name")) "an unnamed row takes the catalog's name")
+  (check (provider/newer-version? "opus-4-6" "opus-4-5"))
+  (check (provider/newer-version? "z-10" "z-2"))
+  (check (provider/newer-version? "gpt-5.1" "gpt-5") "an id above its own prefix")
+  (os/setenv "ACME_API_KEY" nil)
+  (os/setenv "NOLANE_API_KEY" nil)
+  (os/setenv "NODECODE_MODELS_CATALOG" nil))
 
 (deftest "Ollama answers at OLLAMA_HOST with no config entry"
   (mock-cfg "anthropic")
