@@ -95,6 +95,32 @@
   (def [t5 e5] (ev `(select-model "m1" :session-id "s-none")`))
   (check (and e5 (string/find "no session" t5)) t5))
 
+(deftest "todos replaces the session's list as a fact, checked and capped"
+  (def [t e] (ev `(todos [{:text "read" :status :done} {:text "fix" :status :in-progress} "test"])`))
+  (check (not e) t)
+  (def facts (filter |(= "session.todos" ($ "type")) (store/session-events (organism/store) sid)))
+  (check (= 1 (length facts)) "one session.todos fact")
+  (check (deep= @[@{"text" "read" "status" "done"} @{"text" "fix" "status" "in_progress"} @{"text" "test" "status" "pending"}]
+                (get-in (last facts) ["payload" "items"]))
+         "the items as kept, a bare string pending")
+  (def [t2] (ev `(length (todos))`))
+  (check (= "3" t2) (string "(todos) reads it back: " t2))
+  (def [t3 e3] (ev `(todos [{:text "x" :status :later}])`))
+  (check (and e3 (string/find ":status is :pending, :in-progress or :done" t3)) t3)
+  (def [t4 e4] (ev `(todos [{:status :done}])`))
+  (check (and e4 (string/find "a todo is a string or" t4)) t4)
+  (def [t5 e5] (ev `(todos (seq [i :range [0 31]] "x"))`))
+  (check (and e5 (string/find "at most 30 items" t5)) t5)
+  (def [t6 e6] (ev `(todos [(string/repeat "x" 201)])`))
+  (check (and e6 (string/find "at most 200 bytes" t6)) t6)
+  (def [t7 e7] (ev `(todos "x")`))
+  (check (and e7 (string/find "takes a list" t7)) t7)
+  (check (= 1 (length (filter |(= "session.todos" ($ "type")) (store/session-events (organism/store) sid))))
+         "a refused list writes nothing")
+  (def [_ e8] (ev `(todos [])`))
+  (check (not e8))
+  (check (empty? (get-in (last (store/session-events (organism/store) sid)) ["payload" "items"])) "(todos []) clears"))
+
 (deftest "select-effort climbs the ladder or refuses"
   (def [t e] (ev `(select-effort "high")`))
   (check (not e) t)

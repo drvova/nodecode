@@ -1,6 +1,6 @@
 # eval-verbs.janet -- the eval verbs over the session an eval runs for: the
 # running turn as a value, the model catalog, and the model and effort
-# picks a shell's /models and /think make.
+# picks a shell's /models and /think make, and the session's todo list.
 #
 # SPDX-License-Identifier: MIT
 #
@@ -170,6 +170,56 @@
           (if ok "" (string " (shared config NOT saved -- " detail ")"))
           "; applies from the next turn; sessions already begun keep theirs"))
 
+# ------------------------------------------------------------------ todos
+
+(def todo-statuses
+  "The states a todo item stands in, as the verb takes them -> as the fact
+  writes them."
+  {:pending "pending" :in-progress "in_progress" :done "done"
+   "pending" "pending" "in-progress" "in_progress" "in_progress" "in_progress" "done" "done"})
+
+(def todo-limits "The most items a list holds and bytes an item's text." {:items 30 :text 200})
+
+(defn- todo-item
+  "ITEM as the fact writes it, or an error naming what is wrong: a string
+  is a pending item; a table has :text and :status."
+  [item]
+  (def [text status] (if (bytes? item) [item :pending]
+                       (if (dictionary? item) [(item :text) (or (item :status) :pending)] [nil nil])))
+  (unless (and (bytes? text) (not (empty? (string/trim text))))
+    (error (string "a todo is a string or {:text \"...\" :status :pending}, not " (string/format "%j" item))))
+  (when (> (length text) (todo-limits :text))
+    (error (string "a todo's text is at most " (todo-limits :text) " bytes")))
+  (def s (todo-statuses status))
+  (unless s (error (string "a todo's :status is :pending, :in-progress or :done, not " (string/format "%j" status))))
+  @{"text" (string/trim (string text)) "status" s})
+
+(defn- last-todos [sid]
+  (def ev (last (filter |(= "session.todos" ($ "type")) (store/session-events (organism/store) sid))))
+  (or (get-in ev ["payload" "items"]) @[]))
+
+(defn todos
+  "(todos [{:text \"...\" :status :pending} ...]) -- replace the session's
+  todo list, the plan the operator's shell docks over the composer while
+  an item is not done: :status :pending (the default; a bare string is a
+  pending item), :in-progress or :done; one item in progress at a time.
+  (todos []) clears it; (todos) reads it. At most 30 items of 200 bytes.
+  Kept in the session's log, so a resumed session shows it again.
+  => the list as kept."
+  [&opt items &named session-id]
+  (def sid (or session-id (eval-session)))
+  (check-session sid "todos")
+  (if (nil? items)
+    (last-todos sid)
+    (do
+      (unless (indexed? items) (error "todos takes a list of items"))
+      (when (> (length items) (todo-limits :items))
+        (error (string "a todo list holds at most " (todo-limits :items) " items")))
+      (def kept (map todo-item items))
+      (def t (turn/running-turn sid))
+      (store/append (organism/store) sid "session.todos" @{"items" kept} :turn-id (when t (t :id)))
+      kept)))
+
 # ------------------------------------------------------------------ look
 
 (registry/add-hook! 'look-refusal :verbs
@@ -184,3 +234,4 @@
 (evolve/expose 'models models (get (dyn 'models) :doc))
 (evolve/expose 'select-model select-model (get (dyn 'select-model) :doc))
 (evolve/expose 'select-effort select-effort (get (dyn 'select-effort) :doc))
+(evolve/expose 'todos todos (get (dyn 'todos) :doc))

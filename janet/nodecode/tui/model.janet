@@ -345,7 +345,8 @@
 
 (defn sync-viewport-geometry
   "Settle the editor's width and cap and the band's height for the current
-  window and composer contents."
+  window and composer contents, a docked panel's and the todo tray's rows
+  (as the last frame laid them) taken off the band."
   [model]
   (def w (model :term-width))
   (def h (model :term-height))
@@ -353,7 +354,7 @@
   (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w 4))))
   (put ed :max-height (composer-max-rows h))
   (def band (model :band))
-  (def panel-rows (or (model :panel-height) 0))
+  (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))
   (put band :height (max 1 (- h (shell-overhead h (composer-visible-rows model)) panel-rows)))
   (set-band-window-offset band (if (model :follow-bottom) (band-window-max-offset band) (band :top)))
   model)

@@ -757,6 +757,7 @@
                          "(edit path ($ \"old\") ($ \"new\")) with strings {\"old\": \"<the text now in the file>\", \"new\": \"<its replacement>\"} replaces the one occurrence of old in the file; "
                          "(write-file path ($ \"text\")) with strings {\"text\": \"<the whole file>\"} writes a whole file, parents created. "
                          "$ takes an entry's name, never the text itself. (look path) shows you an image file. "
+                         "(todos [{:text \"...\" :status :in-progress} ...]) shows the operator your plan for a task of several steps: send the whole list again as each item moves. "
                          "Text dense with backslashes, double quotes or newlines goes in the strings object, whichever verb takes it, "
                          "or into the form as a long string: ``text`` holds every byte up to the matching run of backticks, nothing escaped; "
                          "a shell command carrying a heredoc goes there whole: strings {\"script\": \"...\"} with (sh ($ \"script\")). "

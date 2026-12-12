@@ -275,9 +275,9 @@
 
 (defn compose-frame
   "The full frame as exactly TERM-HEIGHT rows, a column (ui/layout): blank,
-  header, padding, the band, the gap, the composer (or a docked overlay
-  panel), the dropdown, and on 12+ rows the status gap, the footer and the
-  final blank.  A short window drops the column's top (the dropdown took
+  header, padding, the band, the gap, the todo tray, the composer (or a
+  docked overlay panel), the dropdown, and on 12+ rows the status gap, the
+  footer and the final blank.  A short window drops the column's top (the dropdown took
   its rows), never the composer or the footer."
   [model]
   (def width (max 8 (model :term-width)))
@@ -289,18 +289,26 @@
   (def panel (and overlay (overlay :panel) ((overlay :panel) model width bg)))
   (put model :panel-height (if panel (max 0 (- (length panel) 2 (m/composer-visible-rows model))) 0))
   (composer/note-status-rows model)
+  (def footed (m/shell-footer? height))
+  (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
+  # The todo tray stands over the composer while neither a docked panel
+  # nor the dropdown wants the rows, leaving the band four at least.
+  (def tray (or (and footed (not panel) (empty? dropdown)
+                     (composer/todo-tray-rows model width bg
+                                              (- height (m/shell-overhead height (m/composer-visible-rows model)) 4)))
+                @[]))
+  (put model :tray-height (length tray))
   (m/sync-viewport-geometry model)
   (def band (transcript-band model text-width bg))
-  (def footed (m/shell-footer? height))
   (def footer (when footed (paint/footer-bar model width :connection-tone (connection/connection-identity-tone (model :target)))))
   (def status-line (when footed (paint/status-line-bar model width)))
-  (def dropdown (or (and (not panel) (composer/dropdown-rows model width bg)) @[]))
   (def composer-part (or panel (composer/composer-rows model width height bg)))
   (defn blank [] (layout/space :height 1))
   (def composer-block (layout/block composer-part))
   (def screen
     (layout/column {:keep :end}
       (blank) header (blank) band (blank)
+      (layout/block tray)
       composer-block
       (layout/block dropdown)
       ;(if footed [(or (cell-rows-bar model width) (blank)) footer status-line] [(blank) (blank)])))

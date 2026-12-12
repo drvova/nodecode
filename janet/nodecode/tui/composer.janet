@@ -462,6 +462,50 @@ exit 1``)
                [])))
         width panel :pen (lay/pen bg)))))
 
+# ------------------------------------------------------------- the todo tray
+
+(def todo-tray-max-rows "Item rows the todo tray shows, its +N more row among them." 5)
+
+(defn todo-tray-window
+  "The items of ITEMS the tray shows in CAP rows, as [start end hidden]:
+  all when they fit, else CAP - 1 of them from the one before the item in
+  progress (else before the first not done), HIDDEN the rest, for the
+  +N more row."
+  [items cap]
+  (def n (length items))
+  (if (<= n cap) [0 n 0]
+    (let [k (max 1 (dec cap))
+          focus (or (find-index |(= :in-progress ($ :status)) items)
+                    (find-index |(not= :done ($ :status)) items) 0)
+          start (max 0 (min (- n k) (dec focus)))]
+      [start (+ start k) (- n k)])))
+
+(defn todo-tray-rows
+  "The session's todo list docked over the composer while an item is not
+  done: a Todos done/total heading, then a row an item -- ✓ done muted, ▸
+  in progress in the tool tone, ○ pending -- collapsed around the item in
+  progress with +N more, in at most ROOM rows (none under 2).  Painted
+  rows, or nil while nothing is left to do."
+  [model width bg room]
+  (def items (or (get-in model [:state :todos]) []))
+  (def done (count |(= :done ($ :status)) items))
+  (when (and (< done (length items)) (>= room 2))
+    (def height (model :term-height))
+    (def [start end hidden] (todo-tray-window items (min todo-tray-max-rows (dec room))))
+    (def lead (max 0 (- (+ (m/composer-left-margin height) (m/composer-text-indent height)) 2)))
+    (defn item-bar [it]
+      (def [glyph glyph-tone text-tone]
+        (case (it :status) :done ["✓ " :muted :muted] :in-progress ["▸ " :tool :tool] ["○ " :muted :foreground]))
+      (bar/node {:left [(seg :text glyph :tone glyph-tone) (seg :text (it :text) :tone text-tone)]}))
+    (def body @[;(map item-bar (array/slice items start end))])
+    (when (pos? hidden) (array/push body (bar/node {:left [(seg :text (string "  +" hidden " more") :tone :muted)]})))
+    (layout/strings
+      (panel/panel {:pad [0 (max 0 (- width (m/composer-left-margin height) (m/composer-box-width width))) 0 lead]
+                    :heading (bar/node {:left [(seg :text "Todos" :tone :title)
+                                               (seg :text (string " " done "/" (length items)) :tone :muted)]})}
+        ;body)
+      width (inc (length body)) :pen (lay/pen bg))))
+
 # ------------------------------------------------------------- the box
 
 (defn steer-key-segs "Enter steers, the queue key queues: filled caps before their verbs." [model]

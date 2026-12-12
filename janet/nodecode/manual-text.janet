@@ -19,6 +19,8 @@ Literal text. strings {"name": "..."} beside the form, read inside it as ($ "nam
 
 Files. (edit path old new) replaces the one occurrence of old in the file at path: a miss says so, several occurrences give the count - widen old until it names one place. (write-file path text) writes a whole file, parents created; (read-file path) reads one. A relative path resolves against the session's folder.
 
+Todos. (todos [{:text "read the parser" :status :done} {:text "fix the escape" :status :in-progress} "add a test"]) replaces this session's todo list, which the operator's shell docks over the composer while an item is not done; :status is :pending (a bare string), :in-progress or :done. Keep one item in progress, send the whole list again as each moves, mark every item done when the work is, and (todos []) clears a plan dropped. (todos) reads it back. At most 30 items of 200 bytes; it survives a resume.
+
 Images. (look path) shows you an image file - PNG, JPEG, GIF or WebP - from the next round, after this call's result, until this turn ends; its receipt stays in history, so look again to see it in a later turn.
 
 Notes. A snippet whose first line is a # comment makes that line its note: rounds leave your window as the session grows, and what survives them is that note, listed in the eviction stub with the seq of the result, which (recall-entry seq) reads whole - write there what you would need to resume from. The evicted window and recall: (help :context).```

@@ -662,6 +662,15 @@
       (def p (event "payload"))
       (ingest-tool-result-fact state (p "call-id") (p "tool-name") (p "result")
                                :turn-id (meta event "turn_id") :error-p (p "failed") :metadata (p "metadata")))
+    # The session's todo list, whole each time (eval-verbs' todos): the
+    # tray over the composer reads it.
+    "session.todos"
+    (fn [state event]
+      (put state :todos
+           (seq [it :in (or (get-in event ["payload" "items"]) [])
+                 :when (and (dictionary? it) (bytes? (it "text")))]
+             {:text (string (it "text"))
+              :status (case (it "status") "done" :done "in_progress" :in-progress :pending)})))
     "turn.usage"
     (fn [state event]
       (def p (event "payload"))

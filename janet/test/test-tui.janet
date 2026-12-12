@@ -312,6 +312,46 @@
   (each c "hi" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
   (check (not (string/find "standard view" (box-text))) "a draft takes the row"))
 
+(deftest "todo tray: session.todos folds, the tray docks over the composer while work is left"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn todos [items]
+    (frame/update model @{:type :gateway-frame
+                          :frame {"payload" {"type" "session_stream_event"
+                                             "frame" {"event" (ev "session.todos" {"items" items})}}}}))
+  (defn item [i status] {"text" (string "step " i) "status" status})
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (defn tray [] (filter |(string/find "step " $) (rows)))
+  (def band-alone (do (frame/compose-frame model) (get-in model [:band :height])))
+  (todos [(item 1 "done") (item 2 "in_progress") (item 3 "pending") {"status" "done"}])
+  (check (deep= @[{:text "step 1" :status :done} {:text "step 2" :status :in-progress} {:text "step 3" :status :pending}]
+                (get-in model [:state :todos]))
+         "the fold keeps the items, the malformed one dropped")
+  (def shown (rows))
+  (def head (find-index |(string/find "Todos 1/3" $) shown))
+  (check head "the heading counts done of all")
+  (check (deep= @["   ✓ step 1" "   ▸ step 2" "   ○ step 3"]
+                (map |(string/trimr $) (array/slice shown (inc head) (+ head 4))))
+         "a row an item, its glyph")
+  (check (string/has-prefix? "   >" (shown (+ head 5))) "the composer under it, past its pad row")
+  (check (= (- band-alone 4) (get-in model [:band :height])) "the band gives the tray its rows")
+  (check (= 24 (length shown)) "the frame keeps the window's rows")
+  (todos (seq [i :range [0 9]] (item i (cond (< i 4) "done" (= i 4) "in_progress" "pending"))))
+  (check (deep= @["   ✓ step 3" "   ▸ step 4" "   ○ step 5" "   ○ step 6" "     +5 more"]
+                (map |(string/trimr $) (let [r (rows) h (find-index |(string/find "Todos 4/9" $) r)]
+                                         (array/slice r (inc h) (+ h 6)))))
+         "a long list collapses around the item in progress")
+  (check (deep= [0 3 0] (composer/todo-tray-window [{:status :pending} {:status :pending} {:status :pending}] 5)) "short: all")
+  (check (deep= [6 10 6] (composer/todo-tray-window (seq [i :range [0 10]] {:status (if (< i 9) :done :pending)}) 5))
+         "nothing in progress: around the first not done, kept in range")
+  (frame/update model (msg/window-size 80 13))
+  (check (empty? (tray)) "a window with no room for it shows none")
+  (frame/update model (msg/window-size 80 24))
+  (todos [(item 1 "done") (item 2 "done")])
+  (check (empty? (tray)) "all done: the tray goes")
+  (check (= band-alone (get-in model [:band :height])) "and the band takes its rows back"))
+
 (deftest "frame: a turn that ends while the terminal is in the background rings it"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
