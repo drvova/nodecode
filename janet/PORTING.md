@@ -47,7 +47,8 @@ behaves differently or is not ported.
 | (none) | `sandbox.janet` | Isolated eval: a separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
 | `gateway/background.lisp` (the gateway unit, `gateway on/off/restart/status/logs/run`), `keep-running` of `gateway/gateway.lisp` | `background.janet`, `organism.janet`, `main.janet` | This home's organism kept running by systemd (a user unit) or launchd (a LaunchAgent); see "Background gateway" |
-| `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1); the Elm program loop on fibers; the cell diff painter |
+| `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1), on Windows through the console's modes and screen buffer, its keys read as input records (win32-input-mode); the Elm program loop on fibers; the cell diff painter |
+| `session/workspace-journal.lisp` | `workspace-journal.janet` | Windows only: a `ReadDirectoryChangesW` epoch per workspace, so an unmoved one skips its capture's walk |
 | `tui/` core (model, view, frame, paint, theme, keys, mouse, editor, composer, status, timestamps, history, connection, fact-block, `transcript/`) | `tui/*.janet`, `tui/transcript/*.janet` | The full-screen TUI, the default at a terminal; see "Full-screen TUI" |
 | `tui/slash.lisp`, `tui/commands/`, `tui/history.lisp`'s dialogs | `tui/slash.janet`, `tui/commands.janet` | The slash catalog, its dropdown and Tab completion, Enter's dispatch and each command's typed-alone dialog; a command with no dialog runs the line shell's handler (`shell.janet`), which stays the front end behind `NODECODE_LINE_SHELL=1` and whenever stdin or stdout is not a terminal |
 | `tui/dialog.lisp`, `tui/sheet.lisp` | `tui/dialog.janet`, `tui/sheet.janet` | The docked picker (search, tabs, checklists, input fields, the Answer picker) and the sheet in the middle of the window, with a generic list sheet |
@@ -258,10 +259,12 @@ The values themselves print as Janet, not Lisp: `nil` rather than `NIL`, and
     exist here, so there is nothing to fold.
   - Captures run in the turn's fiber: the prompt's capture is not deferred
     behind the first provider request, and git calls have no walltime bound.
-  - The workspace journal (`workspace-journal.lisp`) is a Windows
-    `ReadDirectoryChangesW` feed that lets an unmoved workspace skip its
-    walk. Off Windows upstream has none either and every capture walks; the
-    port walks everywhere (it would need Win32 overlapped I/O, i.e. C).
+  - The workspace journal (`workspace-journal.janet`, upstream's
+    `workspace-journal.lisp`) is a Windows `ReadDirectoryChangesW` feed that
+    lets an unmoved workspace skip its walk: a capture whose journal epoch
+    has not moved since the last one answers that capture's tree. Off
+    Windows upstream has none either and every capture walks, as here. The
+    overlapped reads are C (`ncsys/journal-*`, see Native code).
   - A detached background eval's window closes at its exit as upstream's
     shell's does (`checkpoint/close-detached-window`): the exit fact
     carries the cumulative `workspace_diff` from the call's yield-time
@@ -846,7 +849,8 @@ same dictionary lets the image carry the full-screen TUI packed (see
     `POST /api/gateway/update`).
   - The poller and the release feed
     (`<host>/api/release/feed?pointer=...`, server-sent events) run as
-    upstream's. Not ported: Windows junctions, and hub cells' installs.
+    upstream's. On Windows `current` is a junction, as install.ps1 makes it
+    (see Windows). Not ported: hub cells' installs.
   - Restart when idle (`restart.janet`), as upstream's `restart-way`: an
     organism serving headless (`nodecode serve`, `gateway run`) from an
     installed layout starts again on `current` by itself; a shell's
@@ -1022,7 +1026,9 @@ status, 3 toasts) and the messages are upstream's.
 How it differs:
 
 - **Size.** Janet has no SIGWINCH binding, so a fiber measures the terminal
-  through `stty size` every 0.25 s, as upstream's Windows path polls.
+  through `stty size` every 0.25 s, as upstream's Windows path polls; on
+  Windows the console's screen buffer is read every 0.1 s, upstream's
+  interval there.
 - **Worker.** `tui/worker.lisp` guards SBCL threads. Here commands run in
   one serial fiber, and the program reports a failing update, command or
   paint as a status line instead of crashing.
@@ -1147,11 +1153,6 @@ How it differs:
 - **TLS facts.** The connection check reports the handshake's protocol,
   key-exchange group and the peer certificate (subject, issuer, validity,
   SHA-256 fingerprint) through `tls/peer-facts` (see Native code).
-
-Not ported, with the reason:
-
-- The Windows console. The terminal layer drives stty(1); it is untestable
-  here.
 
 ### Extension points for slash commands and sheets
 
@@ -1299,6 +1300,159 @@ Where the ports differ:
     hermetic;
   - keeps its scratch clone under `<home>/cache/prs/`.
 
+## Windows
+
+Upstream runs on Windows (SBCL, install.ps1); the port follows it there.
+What is ported, file by file:
+
+- **The console** (`term/terminal.janet`, `term/program.janet`, from
+  `term/terminal.lisp` and `term/program.lisp`). Raw mode clears the input
+  modes' echo, line, processed and quick-edit bits and sets VT input,
+  window and extended flags; output gets VT processing; both code pages go
+  to 65001; leaving restores all four. Keys are read as the console's
+  input records (ReadConsoleInputW, 20 bytes each), the characters of
+  key-down events, and win32-input-mode (`ESC[?9001h`, pushed beside the
+  kitty flags) reports turned back into the legacy bytes the decoder reads,
+  surrogate pairs joined. The size comes from the screen buffer, polled
+  every 0.1 s; there is no SIGSTOP, so suspend only restores the console.
+  The clipboard is written with OSC 52 alone, and its picture is read
+  through Windows PowerShell (`composer.lisp`'s script, -EncodedCommand).
+- **The release layout** (`update.janet`, from `install.ps1` and
+  `client-update.lisp`). Releases are .zip archives unpacked with
+  `tar -xf` (Windows' bsdtar); `current` is a junction, removed and made
+  again with 20 tries 0.15 s apart as Set-Current does; a release whose
+  executable or DLL cannot be opened for writing is in use and is not
+  pruned; `link-target` reads the junction's target.
+- **The workspace journal** (`workspace-journal.janet`, from
+  `workspace-journal.lisp`, with `snapshot.janet`): see Snapshots.
+- **Processes** (`util.janet`, `launch.janet`, `restart.janet`,
+  `exec.janet`, from `lib/os.lisp`). Windows has no exec: what upstream
+  calls run-in-place starts the successor with this process's standard
+  handles and exits, printing `PATH runs in this process's place as
+  process PID` (`util/run-in-place`, used by restart, the profile switch
+  and the TUI's relaunch). Detached children use DETACHED_PROCESS and a new
+  process group with NUL stdin and the log for output. A tool shell and
+  its children are enrolled in a job object, so `kill-tree` ends the tree
+  whole (`taskkill /T /F` when the job is gone). A pid is live when
+  OpenProcess finds it still active (or refuses access). The shell is Git
+  for Windows' sh.exe (on PATH, beside git.exe, or under Program Files or
+  LOCALAPPDATA); without it a shell call is refused with "install Git for
+  Windows (winget install Git.Git); its sh.exe is the shell". `which`
+  tries PATHEXT's extensions.
+- **Files** (`util.janet`). `rename-over` replaces with MoveFileEx and asks
+  again for 2 s while another process holds the file (errors 5 and 32);
+  every atomic write in the core goes through it. `real-path` follows
+  junctions (GetFinalPathNameByHandle). `rm-rf` removes a junction as
+  itself and clears a read-only mark (git's packs) first. `dirname`,
+  `basename` and `path-within?` take either separator; `~\` reads against
+  the home.
+- **Paths elsewhere**: the Files view (`api.janet`, from
+  `gateway/files.lisp`) takes a drive or a share as a session's folder,
+  splits a path on either separator and refuses a colon in a path, and a
+  backslash or colon in an uploaded name; an answer's `file:///C:/x` image
+  and a file: URI (`markdown.janet`, `image/facts.janet`) are native paths;
+  the cache is under LOCALAPPDATA (`paths.janet`); `self-argv` names the
+  running executable (GetModuleFileNameW).
+- **The network**: the TLS context adds the Windows ROOT and CA stores
+  (`lib/dial.lisp`); a refused, unknown or unreachable host is named from
+  Winsock's own words (`account.janet`).
+- **Profiles** (`profiles.janet`, from `organism/profile.lisp`): Windows
+  makes no symbolic link without a privilege, so what POSIX links is
+  copied and recorded as carried; folders copy with robocopy.
+- **The standard streams** are binary (`ncsys` sets them so as it loads):
+  a "\n" is written as itself, as upstream writes it, never "\r\n".
+
+Differences from upstream on Windows:
+- Upstream refuses snapshots on Windows ("Windows has no fork"); the
+  port's snapshots are frozen in place (`freeze.janet`), so they work.
+- Upstream's git redirector (a perf shortcut around `git.exe`'s start
+  cost) is not ported: git is run as on POSIX.
+- Janet 1.43.1's `net/connect` on Windows is a blocking connect (its
+  ConnectEx lookup tests the wrong return value, so the overlapped path is
+  never taken): a connect to a host that does not answer holds the event
+  loop until Winsock gives up. Not patched here; noted for the next Janet.
+- POSIX file modes (0600, 0700) are not set on Windows, as upstream sets
+  none there; the files sit in the user's profile.
+
+### Building and testing on Linux
+
+`tools/build-windows.sh` cross-compiles `build/windows/nodecode.exe` with
+mingw-w64 (its header says what it needs and each step). The Janet runtime
+is the pinned commit with every patch in `patches/`, three of them for
+Windows:
+- `janet-windows-process-pid.patch`: a process's `:pid` (Janet had none on
+  Windows), for job objects and pid checks.
+- `janet-windows-accept-family.patch`: AcceptEx's accepting socket takes
+  the listening socket's family (it was always IPv6, which wine refuses
+  for an IPv4 listener with WSAEAFNOSUPPORT, error 10047).
+- `janet-windows-connect-error.patch`: a failed connect reports its own
+  error, read before closesocket resets it ("Success." otherwise).
+
+It is built with `JANET_OS_NAME=windows`, since a mingw Janet otherwise
+says `(os/which)` is `:mingw`. The image is made by the Windows janet.exe
+under wine, so every top-level form is evaluated on Windows; jpm's C wraps
+it, and the executable is linked statically (it needs Windows' own DLLs
+alone).
+
+`janet test/run-wine.janet` runs test files under wine (9.0 here), each
+with the Windows janet.exe from source, with `NODECODE_BIN` naming
+nodecode.exe and MinGit (busybox) as Git for Windows. With no argument it
+runs `windows-suite`: 40 files
+(test-windows and test-term among them, the TUI's, the cells' guard, QA,
+Slack, Telegram, PRs, experience and cyber-security, crypto and MLS,
+the footprint), 3,316 checks, all passing under wine 9.0.
+
+Verified under wine: the console's key translation and records (pure);
+the platform's paths; the workspace journal (ReadDirectoryChangesW works
+in wine); detached processes, run-in-place, a job killing a grandchild,
+pid checks; a rename over a file another process holds open; the TLS
+context with the system stores; the shell through MinGit's sh.exe;
+nodecode.exe `--version` and `--help`.
+
+Compiled, not verified under wine:
+- Junctions, and so the release layout's `current`: wine 9.0 answers
+  FSCTL_SET_REPARSE_POINT with ERROR_NOT_SUPPORTED (50). test-windows
+  skips those two tests under wine, saying so, and runs them on Windows.
+- The console itself: the tests run with pipes for standard handles and
+  no console attached, so raw mode, the console's size and ReadConsoleInputW
+  are not exercised (the records' decoding is).
+- The clipboard picture through PowerShell (no PowerShell in wine).
+
+The other test files, and why each fails under wine:
+- POSIX modes asserted (a file 0600, "only the owner reads it"), which
+  Windows does not keep and upstream does not set there: test-account,
+  test-cell-channels, test-cell-discord, test-channel-setup,
+  test-cell-board, test-mcp-oauth, test-context-edit (one check each,
+  two in test-cell-board; every other check passes).
+- POSIX tools or services the test drives: test-background (systemctl,
+  launchctl, a unix notify socket), test-update (the test makes its
+  layout with `os/symlink`, which Janet has not on Windows; test-windows
+  covers the Windows layout), test-restart (a shell script stands in for
+  nodecode: "Bad EXE format"), test-tui and test-tui-home-commands' e2e
+  (python3 drives a pty), test-discord-voice and test-channel-cards'
+  voice (ffmpeg), test-image (a transcoder), test-cell-websearch (a PDF
+  reader), test-import, test-channel-peers and test-cell-mcp (programs
+  that are not on wine's PATH: "failed to create process: File not
+  found"), test-exec (busybox's `pwd` spells the folder its own way),
+  test-home-sandbox (`find` is Windows' FIND, under upstream too).
+- Wine's robocopy exits 16 for any copy, so a profile's folders are not
+  copied: test-backup, test-tui-home-commands (/profile, /backup).
+- Windows semantics the test assumes away: test-catalog (an empty
+  variable cannot be set on Windows: `_putenv("X=")` removes it),
+  test-observe (a file another handle holds open cannot be removed),
+  test-hub (its "another platform" entry is Windows'; two more checks
+  not diagnosed).
+- Cells that still assume POSIX: test-cell-cron (its check runs
+  `/bin/sh`), test-cell-team (a write renames over an existing file with
+  `os/rename`), test-cell-goal (its copies, two checks), test-cell-chrome
+  (a browser profile folder left in use).
+- Not diagnosed: test-tui-setup (the walk does not find the other agents'
+  homes the test lays out); test-acp, test-checkpoint (wine reports
+  "Network name deleted." on its sockets), test-cli, test-execs,
+  test-link, test-questions, test-snapshot and test-web stop at the
+  150 s bound under wine. test-channel-rooms passes or fails one timing
+  check from run to run.
+
 ## Not ported
 
 These upstream features are absent. Each is refused with a message rather
@@ -1310,8 +1464,8 @@ than silently ignored.
 
 ## Native code
 
-`native/ncsys.c` (about 470 lines, and 350 more for voice's crypto below)
-is the only C. Janet's core has TCP but no
+`native/ncsys.c` (about 470 lines, 350 more for voice's crypto below, and
+about 750 for Windows, below) is the only C. Janet's core has TCP but no
 TLS, and every model provider needs HTTPS. Pure-Janet TLS would mean
 writing cryptography. OpenSSL is bound through memory BIOs, so all socket
 I/O stays on Janet's event loop: nonblocking, cancellable and under ev
@@ -1359,6 +1513,39 @@ test/fetch-mls-vectors.janet` fetches them from the pinned commit into the
 gitignored `test/cache/` (hash-checked), and test-mls runs them when they
 are there and prints a notice naming that command when they are not; its
 own-group test runs always.
+
+On Windows, `ncsys` adds the Win32 calls upstream makes through SBCL's
+alien interface and Janet's core does not offer (all compiled on
+`_WIN32` only; elsewhere each raises "a Windows call, and this is not
+Windows"):
+- the console: `console-mode`, `console-set-mode`, `console-code-pages`,
+  `console-set-code-pages`, `console-size` (GetConsoleScreenBufferInfo),
+  `console-read` (ReadConsoleInputW of the waiting records, raw
+  INPUT_RECORDs, decoded in `term/terminal.janet`), `console-write`,
+  `console-close` -- Janet's file and stream I/O cannot set a console's
+  modes or read its key events;
+- junctions: `junction-create` (FSCTL_SET_REPARSE_POINT with a mount-point
+  buffer, what install.ps1's `New-Item -ItemType Junction` does) and
+  `link-target` (FSCTL_GET_REPARSE_POINT): `os/symlink` makes symbolic
+  links, which need a privilege, and `os/readlink` does not exist there;
+- paths: `self-path` (GetModuleFileNameW, for `self-argv`) and
+  `final-path` (GetFinalPathNameByHandleW, upstream's `real-path`, which
+  follows a junction where Janet's `os/realpath` does not);
+- the workspace journal: `journal-open`, `journal-harvest`,
+  `journal-close` (ReadDirectoryChangesW, overlapped, on an I/O completion
+  port drained without waiting);
+- processes: `spawn-detached` (CreateProcessW, DETACHED_PROCESS and a new
+  process group, only the named handles inherited), `start-successor` (the
+  successor that runs in this process's place, since Windows has no exec),
+  `pid-live?` (OpenProcess and GetExitCodeProcess), and job objects
+  (`job-enroll`, `job-kill`, `job-release`) for ending a tree whole --
+  Janet's `os/spawn` offers none of these flags or a job;
+- `replace-file` (MoveFileExW with REPLACE_EXISTING and WRITE_THROUGH),
+  whose error number `util/rename-over` reads to wait out a reader holding
+  the file (errors 5 and 32), as upstream's `rename-over` does;
+- the TLS context also takes the Windows ROOT and CA certificate stores
+  (CertOpenSystemStoreW), as upstream's `lib/dial.lisp` does: OpenSSL's
+  default paths are empty on Windows.
 
 ## A Janet runtime defect, its fix and its guard
 
