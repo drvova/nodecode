@@ -15,6 +15,7 @@
 (import /nodecode/term/terminal)
 (import /nodecode/term/watchdog)
 (import /nodecode/util)
+(import /nodecode/sys)
 
 (defn key-from [& bytes] (input/read-key (input/string-source (string/from-bytes ;bytes)) true))
 (defn key-from-string [s] (input/read-key (input/string-source s) true))
@@ -262,6 +263,42 @@
   (check (= [1 ""] (watchdog/scan-ctrl-c "\e[99;5" "u\e[A")) "the carried escape completes in the next chunk")
   (check (= [0 ""] (watchdog/scan-ctrl-c "" "c\e[A\e[<0;1;2M")) "other keys and mouse reports are none"))
 
+(deftest "watchdog counts win32-input-mode's Ctrl+C reports"
+  (check (= [1 ""] (watchdog/scan-ctrl-c "" "\e[67;46;3;1;8;1_")) "the C key with Left Ctrl, its character 0x03")
+  (check (= [1 ""] (watchdog/scan-ctrl-c "" "\e[67;46;0;1;4;1_")) "Right Ctrl, no character: still the C key")
+  (check (= [0 ""] (watchdog/scan-ctrl-c "" "\e[67;46;3;0;8;1_")) "a release is no press")
+  (check (= [0 ""] (watchdog/scan-ctrl-c "" "\e[67;46;0;1;10;1_")) "Ctrl+Alt+C is not Ctrl+C")
+  (check (= [0 ""] (watchdog/scan-ctrl-c "" "\e[65;30;97;1;0;1_\e[67;46;99;1;0;1_")) "other keys, a bare c")
+  (check (= [0 "\e[67;46;3;1;8"] (watchdog/scan-ctrl-c "" "\e[67;46;3;1;8")) "a report cut short is carried")
+  (check (= [1 ""] (watchdog/scan-ctrl-c "\e[67;46;3;1;8" ";1_")) "and counted once it completes")
+  (check (= [1 ""] (watchdog/scan-ctrl-c "" "\x03\e[67;46;3;1;8;1_" true))
+         "escapes only (the console's text): the report counts, the C0 byte is its record's")
+  (check (watchdog/win32-ctrl-c? 0x43 0 true 0x08) "Left Ctrl+C")
+  (check (watchdog/win32-ctrl-c? 0 3 true 0) "a character 0x03 however typed")
+  (check (not (watchdog/win32-ctrl-c? 0x43 3 false 0x08)) "a key-up")
+  (check (not (watchdog/win32-ctrl-c? 0x43 0 true 0x09)) "AltGr (Right Alt with Left Ctrl)")
+  (check (not (watchdog/win32-ctrl-c? 0x43 99 true 0x10)) "Shift+C"))
+
+(deftest "watchdog's restore plan: stty on POSIX, the console's modes on Windows"
+  (def o {:device "/dev/tty" :stty "/dev/tty" :attributes "saved"})
+  (check (= [[:write "/dev/tty" "BYTES"] [:stty "/dev/tty" "saved"]] (watchdog/restore-plan o @{:restore "BYTES"}))
+         "the exit bytes, then the attributes stty saved")
+  (check (= [:stty "/dev/tty" "sane"] (last (watchdog/restore-plan {:device "/dev/tty" :stty "/dev/tty"} @{:restore ""})))
+         "stty sane when none were saved")
+  (check (= [] (watchdog/restore-plan o @{:restore "BYTES" :restored true})) "a restored terminal is left alone")
+  (def c {:console @{} :attributes [0x1F7 0x7 437 850]})
+  (check (= [[:console-write "BYTES"] [:console-mode :in 0x1F7] [:console-mode :out 0x7] [:code-pages 437 850]]
+            (watchdog/restore-plan c @{:restore "BYTES"}))
+         "the console: the bytes to CONOUT$, then both modes and both code pages raw mode saved")
+  (check (= [[:console-write "BYTES"] [:console-mode :in 0x1F7] [:console-mode :out 0x7]]
+            (watchdog/restore-plan {:console @{} :attributes [0x1F7 0x7 65001 65001]} @{:restore "BYTES"}))
+         "code pages that were UTF-8 already are left as raw mode left them")
+  (check (= [:code-pages 65001 437] (last (watchdog/restore-plan {:console @{} :attributes [1 2 65001 437]} @{:restore ""})))
+         "one changed: both put back")
+  (check (= [[:console-write "BYTES"]] (watchdog/restore-plan {:console @{}} @{:restore "BYTES"}))
+         "nothing saved: the bytes alone")
+  (check (= [] (watchdog/restore-plan c @{:restore "BYTES" :restored true})) "restored: nothing"))
+
 (deftest "watchdog pairs presses and fires only on a stale heartbeat"
   (check (not (watchdog/pair? nil 1)) "a first press is no pair")
   (check (watchdog/pair? 1 2.5 1.5) "a second within the window is")
@@ -280,6 +317,44 @@
   (check (watchdog/force-due? @{:quit-deadline 5} 5) "a quit deadline is due regardless of the heartbeat")
   (check (not (watchdog/force-due? @{:quit-deadline 5} 4.9)) "and not before"))
 
+(defn- ctrl-c-record
+  "One INPUT_RECORD: a key-down of Left Ctrl+C, as the console reads it."
+  []
+  (def b (buffer/new-filled terminal/console-record-bytes 0))
+  (each [at v] [[0 1] [4 1] [8 1] [10 0x43] [14 3] [16 0x08]] (put b at v))
+  b)
+
+(defn- key-record
+  "One INPUT_RECORD: a key-down whose character is the byte B."
+  [b]
+  (def r (buffer/new-filled terminal/console-record-bytes 0))
+  (each [at v] [[0 1] [4 1] [8 1] [14 b]] (put r at v))
+  r)
+
+(defn- guard-on-input
+  "A watchdog over input the test sends, its exit a channel: on POSIX a
+  pipe; on Windows, where a pipe's stream belongs to the thread that made
+  it, a console of the test's (native-console's shape) whose records come
+  from a thread channel.  Answers [guard send exited], SEND taking bytes:
+  each a key-down record on the console, 0x03 as Left Ctrl+C.  VIA, :pipe
+  or :console, picks one off Windows."
+  [device &named force-after via]
+  (def exited (ev/thread-chan 4))
+  (def common [:restore "RESTORE" :force-after (or force-after 0.3) :window 1
+               :exit (fn [code] (ev/give exited code))])
+  (if (or util/windows? (= via :console))
+    (let [feed (ev/thread-chan 64)
+          console @{:records (fn [seconds]
+                               (if (pos? (ev/count feed)) (ev/take feed) (do (ev/sleep seconds) @"")))
+                    :write (fn [_] nil) :set-mode (fn [&] nil) :set-code-pages (fn [&] nil)}]
+      [(watchdog/start :console console ;common)
+       (fn [bytes] (ev/give feed (buffer ;(map |(if (= $ 3) (ctrl-c-record) (key-record $)) bytes))))
+       exited])
+    (let [[r w] (os/pipe)]
+      [(watchdog/start :input r :device device :stty false ;common)
+       (fn [bytes] (ev/write w bytes))
+       exited])))
+
 (defn- guard-on-pipe
   "A watchdog reading a pipe, its exit a channel, its restore bytes in a file."
   [device &named force-after]
@@ -294,7 +369,9 @@
   (try (ev/with-deadline seconds (ev/take ch)) ([_] nil)))
 
 (deftest "watchdog thread forwards keys and forces a wedged exit"
-  (unless (not-on-windows "the watchdog" "the console is read by the input fiber; nothing force-quits")
+  # On Windows a pipe's stream belongs to the thread that made it; the
+  # console's reader is test-windows.janet's to drive.
+  (unless (not-on-windows "the watchdog over a pipe" "a pipe cannot be read from another thread; see test-windows.janet")
     (def home (scratch-home "watchdog"))
     (def device (util/path-join home "tty"))
     (let [[g w exited] (guard-on-pipe device)]
@@ -344,10 +421,11 @@
       (watchdog/settle g))))
 
 (deftest "watchdog program: keys reach the model, a live loop keeps the pair"
-  (unless (not-on-windows "the watchdog" "POSIX only")
+  # The console reader runs off Windows too, over a console of the test's.
+  (each via (if util/windows? [:console] [:pipe :console])
     (def home (scratch-home "watchdog"))
-    (def device (util/path-join home "tty-2"))
-    (def [g w exited] (guard-on-pipe device :force-after 0.3))
+    (def device (util/path-join home (string "tty-2-" via)))
+    (def [g send exited] (guard-on-input device :force-after 0.3 :via via))
     (def seen @[])
     (def p (program/make-program @{} :update (fn [model m] (array/push seen m) [model nil true]) :view (fn [_] nil)))
     (put p :running true)
@@ -357,31 +435,48 @@
     (ev/go (fn [] (program/relay p)))
     (def fibers @[(ev/go (fn [] (program/input-loop p)))
                   (ev/go (fn [] (program/event-loop p)))])
-    (ev/write w "a\x03")
+    (send "a\x03")
     (ev/sleep 0.05)
-    (ev/write w "\x03")
-    (check (wait-until (fn [] (= 3 (length (filter |(msg/is? $ :key) seen)))) 2) "the keys are folded")
-    (check (nil? (taken-within exited 0.7)) "the loop acknowledged the pair: no forced exit")
-    (check (= 2 (p :acked-serial)) "the heartbeat carries the last chunk")
+    (send "\x03")
+    (check (wait-until (fn [] (= 3 (length (filter |(msg/is? $ :key) seen)))) 2) (string via ": the keys are folded"))
+    (check (nil? (taken-within exited 0.7)) (string via ": the loop acknowledged the pair: no forced exit"))
+    (check (= 2 (p :acked-serial)) (string via ": the heartbeat carries the last chunk"))
     (program/send p (msg/quit))
-    (check (= watchdog/forced-exit-code (taken-within exited 2)) "the quit arms the deadline")
+    (check (= watchdog/forced-exit-code (taken-within exited 2)) (string via ": the quit arms the deadline"))
     (each f fibers (try (ev/cancel f "done") ([_] nil)))))
 
 (deftest "watchdog ends a process wedged after its quit"
-  (unless (not-on-windows "the watchdog" "POSIX only")
-    (def home (scratch-home "watchdog"))
-    (each mode ["quit" "pair"]
-      (def device (util/path-join home (string "wedge-" mode)))
-      (def proc (os/spawn ["janet" "test/watchdog-wedge.janet" mode device] :p {:in :pipe :out :pipe}))
-      (def ready (ev/read (proc :out) 64))
-      (check (and ready (string/has-prefix? "ready" ready)) (string mode ": the wedge starts"))
-      (def t0 (os/clock :monotonic))
-      (when (= mode "pair") (ev/write (proc :in) "\x03\x03"))
-      (def code (try (ev/with-deadline 5 (os/proc-wait proc)) ([_] (os/proc-kill proc true) :hung)))
-      (def took (- (os/clock :monotonic) t0))
-      (check (= watchdog/forced-exit-code code) (string mode ": the watchdog exits it, status 1"))
-      (check (< took 1.5) (string mode ": within the window (0.4s here), took " took))
-      (check (= "restored" (string (slurp device))) (string mode ": the terminal bytes are written"))
-      (os/proc-close proc))))
+  # On Windows the wedge reads the console it shares with this process:
+  # the Ctrl+C presses are records put on its input, and its raw mode must
+  # be undone.  Under wine there is a console when wine runs on a terminal
+  # (test/run-wine.janet under script(1)).
+  (def console? util/windows?)
+  (defn console-state [] [(sys/console-mode :in) (sys/console-mode :out) ;(sys/console-code-pages)])
+  (def console-modes (when console? (try (sys/console-mode :in) ([_] nil))))
+  (def before (when console-modes (console-state)))
+  (if (and console? (nil? console-modes))
+    (eprint "  (not checked: no console; under wine, run test/run-wine.janet on a terminal) " current)
+    (do
+      (def home (scratch-home "watchdog"))
+      (each mode ["quit" "pair"]
+        (def device (util/path-join home (string "wedge-" mode)))
+        (def proc (os/spawn ["janet" "test/watchdog-wedge.janet" mode device] :p {:in :pipe :out :pipe :err :pipe}))
+        (def ready (ev/read (proc :out) 64))
+        (check (and ready (string/has-prefix? "ready" ready)) (string mode ": the wedge starts"))
+        (def t0 (os/clock :monotonic))
+        (when (= mode "pair")
+          (if console?
+            (sys/console-inject (buffer (ctrl-c-record) (ctrl-c-record)))
+            (ev/write (proc :in) "\x03\x03")))
+        (def code (try (ev/with-deadline 5 (os/proc-wait proc)) ([_] (os/proc-kill proc true) :hung)))
+        (def took (- (os/clock :monotonic) t0))
+        (check (= watchdog/forced-exit-code code) (string mode ": the watchdog exits it, status 1"))
+        (check (< took 1.5) (string mode ": within the window (0.4s here), took " took))
+        (check (string/find "forced exit" (string (ev/read (proc :err) :all))) (string mode ": and says so"))
+        (if console?
+          (check (deep= before (console-state))
+                 (string mode ": the console's modes and code pages are put back, " (string/format "%j" (console-state))))
+          (check (= "restored" (string (slurp device))) (string mode ": the terminal bytes are written")))
+        (os/proc-close proc)))))
 
 (finish)

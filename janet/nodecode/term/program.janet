@@ -37,6 +37,7 @@
 # (model -> view-state).
 
 (import ../mailbox)
+(import ../util)
 (import ./message :as msg)
 (import ./input)
 (import ./terminal)
@@ -378,10 +379,10 @@
   the model's init command, the first frame, then the loop.  On the way out
   -- an error included -- every mode is undone, raw mode left and the tty
   closed.  The watchdog (term/watchdog.janet) starts after raw mode unless
-  PROGRAM's :watchdog is false, POSIX only; from the moment the program
-  quits -- an error included -- the process has its window to get through
-  run, and through what follows it when PROGRAM's :exits-after-run says the
-  caller exits the process once run returns."
+  PROGRAM's :watchdog is false (on Windows it reads the console); from
+  the moment the program quits -- an error included -- the process has its
+  window to get through run, and through what follows it when PROGRAM's
+  :exits-after-run says the caller exits the process once run returns."
   [program]
   (def tty (terminal/open-tty))
   (put program :tty tty)
@@ -399,13 +400,16 @@
            # thread still waiting would hold up anyone else's exit.
            (when-let [g (program :guard)]
              (watchdog/restored g)
+             # The console's handles are this process's, the guard's
+             # reader's too: it lets go before they are closed below.
+             (when util/windows? (watchdog/pause g))
              (if (program :exits-after-run) (watchdog/stop g) (watchdog/settle g)))
            (mailbox/post! (program :commands) :stop)
            (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
            (try (:close tty) ([_] nil))
            (put program :tty nil))
     (terminal/enter-raw-mode)
-    (when (and (not= :windows (os/which)) (not= false (program :watchdog)))
+    (when (not= false (program :watchdog))
       (when-let [g (try (watchdog/start :attributes (terminal/saved-attributes))
                      ([e f] (report-error program :watchdog e f) nil))]
         (put program :guard g)

@@ -10,35 +10,57 @@
 # OS thread of its own (`ev/thread`) with its own event loop, and it is the
 # terminal's only reader:
 #
-# - It reads /dev/tty (its own descriptor) and forwards every chunk, with
-#   a serial number, over a thread channel; the program relays them to
-#   the input fiber (term/program.janet), so no key is read twice or
-#   stolen.  The loop acknowledges each chunk once a fold has run after it
-#   (`ack`): the loop's heartbeat.
-# - It watches the chunks for Ctrl+C -- the C0 byte 0x03, or the kitty
-#   keyboard's CSI 99;5u -- and a second press within `pair-window` of the
-#   first arms a deadline `force-quit-after` on.  An acknowledgement of
-#   the chunk that carried it disarms it: a live loop runs its own ladder
-#   (tui/exit-guard.janet).  A loop that never acknowledges is wedged.
+# - It reads the terminal and forwards every chunk of key bytes, with a
+#   serial number, over a thread channel; the program relays them to the
+#   input fiber (term/program.janet), so no key is read twice or stolen.
+#   The loop acknowledges each chunk once a fold has run after it (`ack`):
+#   the loop's heartbeat.
+# - It watches what it reads for Ctrl+C, and a second press within
+#   `pair-window` of the first arms a deadline `force-quit-after` on.  An
+#   acknowledgement of the chunk that carried it disarms it: a live loop
+#   runs its own ladder (tui/exit-guard.janet).  A loop that never
+#   acknowledges is wedged.
 # - The loop arms the same deadline when it decides to quit (`arm-quit`:
 #   the second Ctrl+C, Ctrl+Q, Ctrl+D, /exit, a hang-up): the shutdown has
 #   that long.  A clean shutdown outruns it -- main.janet ends with
 #   os/exit, which takes this thread with it.
 #
-# At the deadline the thread writes the exit path's bytes to the terminal
-# (terminal/exit-sequence: the alternate screen left, the mouse, kitty
-# keyboard, focus and paste reports off, the title popped, the cursor
-# shown), unless the program said it already did (`restored`), restores
-# the attributes stty saved before raw mode (`stty sane` without them),
-# says so on stderr and exits the process with `forced-exit-code`.
+# The heartbeat, the pairing and the deadlines are one for every platform;
+# what differs is behind two small seams, the reader and the restore plan:
+#
+# - POSIX: the reader is /dev/tty, a descriptor of the thread's own, its
+#   chunks the bytes as the tty sent them; a Ctrl+C is the C0 byte 0x03 or
+#   the kitty keyboard's CSI 99;5u (`scan-ctrl-c`).  The forced exit
+#   writes the exit path's bytes to the terminal and restores the
+#   attributes stty saved before raw mode (`stty sane` without them).
+# - Windows: the reader is the console (`native-console`): the thread
+#   waits on CONIN$ a short while at a time (native/ncsys.c's
+#   console-wait, so its own fibers still run between waits), takes the
+#   input records waiting and forwards the key bytes they carry, decoded as
+#   the input fiber decoded them before (terminal/console-keys).  A Ctrl+C
+#   is a key-down record of the C key with either Ctrl and no Alt, or one
+#   whose character is 0x03 (`console-ctrl-c-presses`), or win32-input-mode's
+#   report of the same (ESC [ 67;...;1;8;1 _, `scan-ctrl-c`).  The forced
+#   exit writes the exit path's bytes to CONOUT$, then puts back the
+#   console modes and code pages raw mode saved (terminal/saved-attributes).
+#
+# Either way (`restore-plan`) the bytes are terminal/exit-sequence -- the
+# alternate screen left, the mouse, kitty keyboard, focus and paste reports
+# off, the title popped, the cursor shown -- unless the program said it
+# already handed the terminal back (`restored`); then the thread says so on
+# stderr and exits the process with `forced-exit-code`, taking the wedged
+# thread with it: os/exit's forced exit (_Exit) on POSIX, ExitProcess on
+# Windows (native/ncsys.c's exit-process: no teardown that could wait on
+# the wedged thread).
 #
 # A hand-over (an editor, a suspend) pauses the reader so the borrower
-# has the keys.  POSIX only: on Windows the console is read by the input
-# fiber as before and nothing force-quits.  The window, the device, the
-# input stream and the exit function are injectable (`start`), so tests
-# drive the thread without killing their own process.
+# has the keys.  The window, the device, the input stream, the console and
+# the exit function are injectable (`start`), so tests drive the thread
+# without killing their own process, the console's included off Windows.
 
 (import ./terminal)
+(import ../sys)
+(import ../util)
 
 (def force-quit-after
   "Seconds from the quit (or the second press) to the forced exit:
@@ -65,8 +87,16 @@
                (? (* ";" (any (set "0123456789:"))))
                "u" ($))}))
 
+(def- win32-report
+  "ESC [ Vk ; Sc ; Uc ; Kd ; Cs ; Rc _: a key event in win32-input-mode
+  (terminal/win32-input-text).  Captures its fields, then its end."
+  (peg/compile
+    ~{:f (+ (number :d+) (constant 0))
+      :main (* "\e[" (> 0 :d) (group (* :f (any (* ";" :f)))) "_" ($))}))
+
 (def- unfinished-csi
-  "An escape that the bytes ran out inside: it may yet be a kitty key."
+  "An escape that the bytes ran out inside: it may yet be a kitty key or a
+  win32-input-mode report."
   (peg/compile ~(* "\e" (? (* "[" (any (set "0123456789;:")))) -1)))
 
 (defn ctrl-c-press?
@@ -76,11 +106,22 @@
   [modifiers event]
   (and (= 4 (band (dec modifiers) (bnot (bor 64 128)))) (= 1 event)))
 
+(defn win32-ctrl-c?
+  "Whether a Windows key event -- virtual key VK, character UNIT, DOWN, and
+  dwControlKeyState STATE -- is a Ctrl+C press: a key-down of the C key
+  (0x43) with either Ctrl (0x0C) and neither Alt (0x03), or one whose
+  character is 0x03 however it was typed."
+  [vk unit down state]
+  (truthy? (and down (or (= unit 3)
+                         (and (= vk 0x43) (pos? (band state 0x0C)) (zero? (band state 0x03)))))))
+
 (defn scan-ctrl-c
   "The Ctrl+C presses in TAIL followed by CHUNK, the bytes as the tty sent
   them: [count tail], TAIL being an escape the chunk ended inside (at most
-  32 bytes), carried to the next scan."
-  [tail chunk]
+  48 bytes), carried to the next scan.  A press is the C0 byte 0x03 (unless
+  ESCAPES-ONLY: the console's records count their own), kitty's CSI 99;5u,
+  or win32-input-mode's report of a Ctrl+C key-down."
+  [tail chunk &opt escapes-only]
   (def s (string tail chunk))
   (var count 0)
   (var rest "")
@@ -88,16 +129,36 @@
   (while (< i (length s))
     (def b (in s i))
     (cond
-      (= b 3) (do (++ count) (++ i))
+      (= b 3) (do (unless escapes-only (++ count)) (++ i))
       (= b 27)
       (if-let [[modifiers event end] (peg/match kitty-ctrl-c s i)]
         (do (when (ctrl-c-press? modifiers event) (++ count))
           (set i end))
-        (if (and (peg/match unfinished-csi s i) (<= (- (length s) i) 32))
-          (do (set rest (string/slice s i)) (break))
-          (++ i)))
+        (if-let [[fields end] (peg/match win32-report s i)]
+          (let [[vk _ unit down state] [;fields 0 0 0 0 0]]
+            (when (win32-ctrl-c? vk unit (pos? down) state) (++ count))
+            (set i end))
+          (if (and (peg/match unfinished-csi s i) (<= (- (length s) i) 48))
+            (do (set rest (string/slice s i)) (break))
+            (++ i))))
       (++ i)))
   [count rest])
+
+(defn console-ctrl-c-presses
+  "The Ctrl+C presses among the input records in OCTETS (INPUT_RECORDs, as
+  terminal/console-records-text reads them): key events (type 1) that are
+  `win32-ctrl-c?`, each one press whatever its repeat count."
+  [octets]
+  (defn u16 [at] (bor (get octets at) (blshift (get octets (inc at)) 8)))
+  (var count 0)
+  (def size terminal/console-record-bytes)
+  (loop [base :range [0 (- (length octets) (dec size)) size]
+         :when (= 1 (u16 base))]
+    (when (win32-ctrl-c? (u16 (+ base 10)) (u16 (+ base 14))
+                         (or (pos? (u16 (+ base 4))) (pos? (u16 (+ base 6))))
+                         (bor (u16 (+ base 16)) (blshift (u16 (+ base 18)) 16)))
+      (++ count)))
+  count)
 
 (defn pair?
   "Whether a press at NOW is the second of a pair: PREVIOUS, the last
@@ -115,13 +176,11 @@
         (and (g :pair-deadline) (>= now (g :pair-deadline))
              (< (or (g :acked) 0) (g :pair-serial))))))
 
-(defn observe
-  "Fold CHUNK, numbered SERIAL and read at NOW, into guard state G: each
-  Ctrl+C in it is a press, and the second of a pair arms G's pair
-  deadline (the earliest stands) against SERIAL."
-  [g chunk serial now]
-  (def [n tail] (scan-ctrl-c (or (g :tail) "") chunk))
-  (put g :tail tail)
+(defn note-presses
+  "Fold N Ctrl+C presses, read at NOW in the chunk numbered SERIAL, into
+  guard state G: the second of a pair arms G's pair deadline (the earliest
+  stands) against SERIAL."
+  [g n serial now]
   (repeat n
     (when (pair? (g :last-press) now (g :pair-window))
       (unless (g :pair-deadline)
@@ -129,6 +188,14 @@
       (put g :pair-serial serial))
     (put g :last-press now))
   g)
+
+(defn observe
+  "Fold CHUNK, tty bytes numbered SERIAL and read at NOW, into guard state
+  G: each Ctrl+C in it (`scan-ctrl-c`) is a press (`note-presses`)."
+  [g chunk serial now]
+  (def [n tail] (scan-ctrl-c (or (g :tail) "") chunk))
+  (put g :tail tail)
+  (note-presses g n serial now))
 
 (defn acknowledge
   "The loop has folded every chunk through SERIAL: a pending pair it carried
@@ -140,21 +207,113 @@
     (put g :pair-serial nil))
   g)
 
-(defn- default-exit [code] (os/exit code true))
+(def console-wait-seconds
+  "How long the Windows reader blocks in one wait on the console before it
+  lets the thread's other fibers run."
+  0.02)
+
+(defn native-console
+  "The Windows console as the guard uses it (native/ncsys.c): :records,
+  (fn [seconds]) -> the input records waiting on CONIN$ once some are (an
+  empty buffer after SECONDS without, nil once the console is gone);
+  :present, whether there is one; :write, :set-mode and :set-code-pages,
+  for the forced exit.  A test passes its own table of the same."
+  []
+  @{:records (fn [seconds]
+               (case (sys/console-wait (math/round (* 1000 seconds)))
+                 :ready (sys/console-read)
+                 :timeout @""
+                 nil))
+    :present (fn [] (truthy? (sys/console-mode :in)))
+    :write sys/console-write
+    :set-mode sys/console-set-mode
+    :set-code-pages sys/console-set-code-pages})
+
+(defn- stream-reader
+  "POSIX: the reader over INPUT, a stream, its presses in the bytes."
+  [input]
+  (var tail "")
+  @{:read (fn [buf]
+            (when (ev/read input 4096 buf)
+              (def [n rest] (scan-ctrl-c tail buf))
+              (set tail rest)
+              n))
+    :close (fn [] (:close input))})
+
+(defn- console-reader
+  "Windows: the reader over CONSOLE (`native-console`), its presses in the
+  records and in win32-input-mode's reports."
+  [console]
+  (when-let [present (console :present)]
+    (unless (present) (error "no console")))
+  (def state @{:pending nil :tail "" :surrogate nil})
+  (var tail "")
+  @{:read (fn [buf]
+            (var presses nil)
+            (forever
+              # A wait blocks the thread: its other fibers run between.
+              (ev/sleep 0)
+              (def records ((console :records) console-wait-seconds))
+              (when (nil? records) (break))
+              (unless (empty? records)
+                (def [keys text] (terminal/console-keys state records))
+                (def [n rest] (scan-ctrl-c tail text true))
+                (set tail rest)
+                (def total (+ n (console-ctrl-c-presses records)))
+                (when (or (pos? total) (not (empty? keys)))
+                  (buffer/push buf keys)
+                  (set presses total)
+                  (break))))
+            presses)
+    :close (fn [] nil)})
+
+(defn restore-plan
+  "What the forced exit does to hand the terminal back, under guard
+  options O and state G, as steps: none once the program said it did
+  (`restored`); on the console, the exit bytes to CONOUT$
+  [:console-write bytes], then the modes and code pages raw mode saved
+  ([:console-mode :in mode], [:console-mode :out mode], [:code-pages in
+  out]); else the bytes to the device [:write device bytes] and the stty
+  attributes [:stty tty attributes] (`sane` when none were saved)."
+  [o g]
+  (cond
+    (g :restored) []
+    (o :console)
+    [[:console-write (g :restore)]
+     ;(if-let [[in-mode out-mode in-cp out-cp] (o :attributes)]
+        [[:console-mode :in in-mode] [:console-mode :out out-mode]
+         # Raw mode set UTF-8 both ways; already so, there is nothing to undo.
+         ;(if (= in-cp out-cp terminal/utf-8-code-page) [] [[:code-pages in-cp out-cp]])]
+        [])]
+    [;(if (o :device) [[:write (o :device) (g :restore)]] [])
+     ;(if (o :stty) [[:stty (o :stty) (or (o :attributes) "sane")]] [])]))
+
+(defn- restore-step
+  "Carry out one step of `restore-plan`; a step that fails is passed over."
+  [o step]
+  (def console (o :console))
+  (try
+    (match step
+      [:write device bytes] (with [f (file/open device :wb)]
+                              (file/write f bytes)
+                              (file/flush f))
+      [:stty tty attributes] (with [f (file/open tty :r)]
+                               (os/execute ["stty" attributes] :p {:in f}))
+      [:console-write bytes] ((console :write) bytes)
+      [:console-mode which mode] ((console :set-mode) which mode)
+      [:code-pages in-cp out-cp] ((console :set-code-pages) in-cp out-cp))
+    ([_] nil)))
+
+(defn- default-exit
+  "Exit now with CODE however wedged the other threads: ExitProcess on
+  Windows, os/exit's forced exit (_Exit) elsewhere."
+  [code]
+  (if util/windows? (sys/exit-process code) (os/exit code true)))
 
 (defn- force-exit
   "Hand the terminal back as well as this thread can, then exit."
   [g o]
-  (unless (g :restored)
-    (when-let [device (o :device)]
-      (try (with [f (file/open device :wb)]
-             (file/write f (g :restore))
-             (file/flush f))
-        ([_] nil)))
-    (when (o :stty)
-      (try (with [tty (file/open (o :stty) :r)]
-             (os/execute ["stty" (or (o :attributes) "sane")] :p {:in tty}))
-        ([_] nil))))
+  (each step (restore-plan o g) (restore-step o step))
   (try (do (eprint "nodecode: shutdown stalled; forced exit.") (eflush)) ([_] nil))
   ((or (o :exit) default-exit) forced-exit-code))
 
@@ -168,10 +327,13 @@
   (def pending @[])
   (var reader nil)
   (var done false)
-  (def input (try (or (o :input) (os/open (o :tty) :r)) ([e] e)))
-  (if (= :core/stream (type input))
+  (def source (try (if-let [console (o :console)]
+                     (console-reader console)
+                     (stream-reader (or (o :input) (os/open (o :tty) :r))))
+                ([e] e)))
+  (if (table? source)
     (ev/give reply [:ready])
-    (do (ev/give reply [:failed (string input)])
+    (do (ev/give reply [:failed (string source)])
       (set done true)))
   (defn forward []
     (while (and (not (empty? pending)) (not (ev/full data)))
@@ -182,15 +344,14 @@
     (forever
       (buffer/clear buf)
       # Paused, the read is called off; the terminal gone, the input ends.
-      (def r (try (ev/read input 4096 buf) ([e] (if (= e :paused) :paused nil))))
-      (when (= r :paused) (break))
-      (when (nil? r) (array/push pending :ended) (forward) (break))
+      (def n (try ((source :read) buf) ([e] (if (= e :paused) :paused nil))))
+      (when (= n :paused) (break))
+      (when (nil? n) (array/push pending :ended) (forward) (break))
       (def serial (inc (g :serial)))
       (put g :serial serial)
-      (def chunk (string buf))
-      (array/push pending [serial chunk])
+      (array/push pending [serial (string buf)])
       (forward)
-      (observe g chunk serial (clock))))
+      (note-presses g n serial (clock))))
   (defn stop-reading []
     (when (and reader (index-of (fiber/status reader) [:pending :new :suspended]))
       (ev/cancel reader :paused))
@@ -224,22 +385,29 @@
       :settle (do (stop-reading) (put g :quit-deadline nil) (put g :pair-deadline nil)
                 (put g :stopped true) (set done true))))
   (stop-reading)
-  (try (:close input) ([_] nil)))
+  (when (table? source) (try ((source :close)) ([_] nil))))
 
 (defn start
   "Start the guard thread and answer its handle, or nil when it could not
   read the terminal.  Named: TTY, the device it reads (/dev/tty), or INPUT,
-  a stream read in its place; DEVICE, where the restore bytes go
-  (terminal/terminal-device; nil writes none); ATTRIBUTES, the stty
-  settings to restore (`stty sane` when nil); STTY, false to run no stty;
-  RESTORE, the bytes (terminal/exit-sequence); FORCE-AFTER and WINDOW (the
-  pair's) in seconds; EXIT, (fn [code]) in place of os/exit -- a test's."
-  [&named tty input device attributes stty restore force-after window exit]
+  a stream read in its place; CONSOLE, the Windows console it reads instead
+  (`native-console`, the default on Windows without INPUT; false for none);
+  DEVICE, where the restore bytes go off the console
+  (terminal/terminal-device; false writes none); ATTRIBUTES, what raw mode
+  saved (terminal/saved-attributes: stty's settings, `stty sane` when nil;
+  on the console its [in-mode out-mode in-cp out-cp]); STTY, false to run
+  no stty; RESTORE, the bytes (terminal/exit-sequence); FORCE-AFTER and
+  WINDOW (the pair's) in seconds; EXIT, (fn [code]) in place of os/exit --
+  a test's."
+  [&named tty input console device attributes stty restore force-after window exit]
   (def tty-path (or tty terminal/terminal-device))
+  (def console (cond (= console false) nil
+                     console console
+                     (and util/windows? (nil? input)) (native-console)))
   (def o @{:ctl (ev/thread-chan 1024) :data (ev/thread-chan 1024) :reply (ev/thread-chan 16)
-           :tty tty-path :input input
-           :device (if (= device false) nil (or device terminal/terminal-device))
-           :attributes attributes :stty (if (= stty false) nil tty-path)
+           :tty tty-path :input input :console console
+           :device (if (or console (= device false)) nil (or device terminal/terminal-device))
+           :attributes attributes :stty (if (or console (= stty false)) nil tty-path)
            :restore (or restore (terminal/exit-sequence))
            :force-after (or force-after force-quit-after) :pair-window (or window pair-window)
            :exit exit})

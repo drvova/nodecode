@@ -1544,9 +1544,16 @@ How it differs:
   the shutdown does not finish within 1.5 seconds, write the exit path's
   bytes (`terminal/exit-sequence`), restore the stty attributes saved
   before raw mode (`stty sane` without them) and exit with status 1
-  (prime exits 0). Narrowed: POSIX only (on Windows the console is read
-  as before and nothing force-quits), and prime's exit-progress grace for
-  a slow terminal draining is not ported.
+  (prime exits 0). On Windows the same thread owns the console natively:
+  it waits on CONIN$ (WaitForSingleObject, 20 ms at a time so a pause or
+  stop is seen), takes the records (ReadConsoleInputW) and forwards their
+  keys as the input fiber decodes them; a Ctrl+C is a key-down of the C
+  key with either Ctrl and no Alt, a character 0x03, or win32-input-mode's
+  report of either. Its forced exit writes the exit bytes to CONOUT$
+  (WriteFile), puts back the console modes and, when raw mode changed them,
+  the code pages it saved (SetConsoleMode, SetConsoleCP), and ends the
+  process with ExitProcess. Prime's exit-progress grace for a slow
+  terminal draining is not ported.
 - **The activity engine.** `activity.janet` ports the per-tool
   summarizers, their verbs and the shell grammar as one engine, as
   upstream's `tool-summary.lisp` is: the cards, the live bar and the
