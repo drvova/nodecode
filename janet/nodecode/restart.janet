@@ -193,7 +193,7 @@
   NOTE empty, the operator's `welcome.note' off, or no model answered."
   [note]
   (def words (when (and (string? note) (not (util/blank? note)) (welcome-note?))
-               (try (let [w (side/complete note-instruction note :purpose "note")]
+               (try (let [w (side/complete note-instruction note :purpose "note" :max-tokens 1024)]
                       (when (string? w) (string/trim w)))
                  ([e] (tasks/log "the organism's note went unsaid: " e) nil))))
   (when (and words (not (empty? words)))

@@ -134,25 +134,95 @@
     (when (> (length buf) 1048576) (error "response head too large")))
   [(string/slice buf 0 idx) (buffer/slice buf (+ idx 4))])
 
+(defn percent-decoded
+  "TEXT with each %XX escape read back as its byte: a proxy URL's userinfo
+  as its credentials (srt's sandbox proxy names its user in base64, its =
+  escaped)."
+  [text]
+  (def out @"")
+  (var i 0)
+  (def n (length text))
+  (while (< i n)
+    (def c (text i))
+    (def v (when (and (= c (chr "%")) (< (+ i 2) n))
+             (scan-number (string/slice text (inc i) (+ i 3)) 16)))
+    (if v
+      (do (buffer/push-byte out v) (+= i 3))
+      (do (buffer/push-byte out c) (++ i))))
+  (string out))
+
+(defn- socks5-tunnel
+  "Open SOCK, a connection to a SOCKS5 proxy P, as a tunnel to HOST:PORT
+  (RFC 1928; RFC 1929 username and password when P carries userinfo)."
+  [sock p host port]
+  (def raw (plain-transport sock))
+  (defn read-n [n]
+    (def buf @"")
+    (while (< (length buf) n)
+      (unless (net/read sock (- n (length buf)) buf) (error "socks5: the proxy closed the connection")))
+    buf)
+  (def auth (when (p :userinfo) (percent-decoded (p :userinfo))))
+  ((raw :write) (if auth (string "\x05\x02\x00\x02") (string "\x05\x01\x00")))
+  (def method ((read-n 2) 1))
+  (case method
+    0 nil
+    2 (let [[u pw] (let [i (string/find ":" auth)] (if i [(string/slice auth 0 i) (string/slice auth (inc i))] [auth ""]))]
+        ((raw :write) (string (buffer/push-byte @"" 1 (length u)) u (buffer/push-byte @"" (length pw)) pw))
+        (unless (zero? ((read-n 2) 1)) (error "socks5: the proxy refused the username and password")))
+    (error "socks5: the proxy accepts no method this client offers"))
+  (def req (buffer/push-byte @"" 5 1 0 3 (length host)))
+  (buffer/push req host)
+  (buffer/push-byte req (band (brshift port 8) 255) (band port 255))
+  ((raw :write) req)
+  (def head (read-n 4))
+  (unless (zero? (head 1)) (error (string "socks5: the proxy refused CONNECT to " host ":" port " (reply " (head 1) ")")))
+  (case (head 3)
+    1 (read-n 6)
+    4 (read-n 18)
+    3 (read-n (+ 2 ((read-n 1) 0)))
+    (error "socks5: a reply this client cannot read")))
+
+(defn- connect-tunnel
+  "SOCK, a connection to the http proxy P, as a CONNECT tunnel to U's origin."
+  [sock p u]
+  (def raw (plain-transport sock))
+  (def auth (when (p :userinfo)
+              (string "Proxy-Authorization: Basic " (util/base64-encode (percent-decoded (p :userinfo))) "\r\n")))
+  ((raw :write) (string "CONNECT " (u :host) ":" (u :port) " HTTP/1.1\r\nHost: "
+                        (u :host) ":" (u :port) "\r\n" (or auth "") "\r\n"))
+  (def [head _] (read-head raw))
+  (def status (scan-number (get (string/split " " (util/first-line head)) 1 "0")))
+  (unless (= status 200)
+    (net/close sock)
+    (error (string "proxy refused CONNECT to " (u :host) ": " (util/first-line head)))))
+
 (defn connect
-  "A transport to the URL's origin, through a proxy when the environment
-  names one."
-  [u]
-  (def proxy (proxy-for (u :host) (u :tls)))
-  (if (and proxy (u :tls))
-    (let [p (parse-url proxy)
-          sock (util/connect (p :host) (p :port) :stream)
-          raw (plain-transport sock)
-          auth (when (p :userinfo)
-                 (string "Proxy-Authorization: Basic " (util/base64-encode (p :userinfo)) "\r\n"))]
-      ((raw :write) (string "CONNECT " (u :host) ":" (u :port) " HTTP/1.1\r\nHost: "
-                            (u :host) ":" (u :port) "\r\n" (or auth "") "\r\n"))
-      (def [head _] (read-head raw))
-      (def status (scan-number (get (string/split " " (util/first-line head)) 1 "0")))
-      (unless (= status 200)
-        (net/close sock)
-        (error (string "proxy refused CONNECT to " (u :host) ": " (util/first-line head))))
+  "A transport to the URL's origin: through PROXY (a provider's own,
+  http:// or socks5://) when given, else through the proxy the environment
+  names for it. TLS is verified end to end either way."
+  [u &opt proxy]
+  # The environment's proxy carries https only, as before; a provider's own
+  # carries both.
+  (def proxy (if (util/blank? proxy) (when (u :tls) (proxy-for (u :host) true)) proxy))
+  (def scheme (when proxy (when-let [i (string/find "://" proxy)] (string/ascii-lower (string/slice proxy 0 i)))))
+  (def socks (and scheme (string/has-prefix? "socks5" scheme)))
+  # The proxy's own address, read as an http URL whatever its scheme.
+  (def p (when proxy (parse-url (string "http://" (if scheme (string/slice proxy (+ 3 (string/find "://" proxy))) proxy)))))
+  (cond
+    socks
+    (let [sock (util/connect (p :host) (p :port) :stream)]
+      (socks5-tunnel sock p (u :host) (u :port))
+      (if (u :tls) (tls-transport sock (u :host)) (plain-transport sock)))
+    (and p (u :tls))
+    (let [sock (util/connect (p :host) (p :port) :stream)]
+      (connect-tunnel sock p u)
       (tls-transport sock (u :host)))
+    # A plain http origin through an http proxy: the request names the
+    # whole URL (the absolute form) to the proxy itself.
+    p (let [sock (util/connect (p :host) (p :port) :stream)]
+        (merge (plain-transport sock)
+               {:absolute true
+                :proxy-auth (when (p :userinfo) (string "Basic " (util/base64-encode (percent-decoded (p :userinfo)))))}))
     (let [sock (util/connect (u :host) (u :port) :stream)]
       (if (u :tls) (tls-transport sock (u :host)) (plain-transport sock)))))
 
@@ -249,13 +319,15 @@
 (defn open
   "Send a request and read the response head. Returns a response table:
   {:status :headers :next (fn [] piece-or-nil) :close (fn [])}.
-  REQ: {:method :url :headers :body}."
+  REQ: {:method :url :headers :body :proxy}; :proxy, a provider's own
+  proxy URL, outranks the environment's."
   [req]
   (def u (parse-url (req :url)))
-  (def transport (connect u))
+  (def transport (connect u (req :proxy)))
   (def body (req :body))
   (def head @"")
-  (buffer/push head (or (req :method) "GET") " " (u :path) " HTTP/1.1\r\n")
+  (buffer/push head (or (req :method) "GET") " " (if (transport :absolute) (req :url) (u :path)) " HTTP/1.1\r\n")
+  (when-let [a (transport :proxy-auth)] (buffer/push head "proxy-authorization: " a "\r\n"))
   (def hs @{"host" (if (or (= (u :port) 443) (= (u :port) 80)) (u :host) (string (u :host) ":" (u :port)))
             "user-agent" "nodecode-janet"
             "accept-encoding" "identity"
