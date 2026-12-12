@@ -252,6 +252,9 @@
   (def after (defer (gcsetinterval saved) (thunk) (mallinfo)))
   (/ (- after before) 1024))
 
+(unless mallinfo
+  (eprint "  test-footprint: malloc has no mallinfo2 here (not glibc): the bodies keep allocation check does not run"))
+
 (deftest "sessions side by side keep their bodies without rebuilding them"
   (when mallinfo
     (observe/attach-bodies (util/path-join home "side.jsonl"))
