@@ -1,0 +1,324 @@
+# test-tui-answers.janet -- a cell command's answer in the full-screen TUI:
+# the catalog's trigger, reads and session, the effects an answer carries
+# (the draft set, inserted or appended pictured, a dismissal, the
+# clipboard, a session opened in a terminal tab), and the dialog it carries
+# opened as a picker -- headings never chosen, a row's value into the draft
+# at the caret in the trigger's place, a row's run lines run at the gateway
+# with Enter and Space, Esc and a gesture's answer reading the dialog under
+# it again, an ask in the field -- over a stubbed control surface.
+#
+# SPDX-License-Identifier: MIT
+#
+# Claims follow upstream test/tui/ui-test.lisp
+# (command-draft-effect-comes-in-pictured-with-its-blanks), bare-test.lisp
+# (a-cells-heading-row-is-painted-never-chosen) and open-effect-test.lisp,
+# and cell-control.lisp's own words where no upstream test carries them.
+
+(use /test/harness)
+(import /nodecode/term/message :as msg)
+(import /nodecode/tui/theme)
+(import /nodecode/tui/history)
+(import /nodecode/tui/editor)
+(import /nodecode/tui/model :as m)
+(import /nodecode/tui/frame)
+(import /nodecode/tui/dialog)
+(import /nodecode/tui/slash)
+(import /nodecode/tui/commands)
+(import /nodecode/tui/cell-control :as cc)
+(import /nodecode/tui/open-effect :as oe)
+
+(def home (scratch-home "tui-answers"))
+(os/setenv "HOME" home)
+(theme/set-color-profile! :none)
+(history/set-composer-history-path! nil)
+(commands/put-handlers)
+# No terminal this shell could open a tab in: the effects are the three.
+(each v ["TMUX" "ZELLIJ" "STY" "WEZTERM_PANE" "KITTY_LISTEN_ON" "WT_SESSION" "TERM_PROGRAM"] (os/setenv v nil))
+
+(defn frame-model [&opt w h]
+  (def model (m/make-model :session-id "s-ans"))
+  (frame/update model (msg/window-size (or w 100) (or h 30)))
+  model)
+(defn press [model code] (frame/update model (msg/key code :text (if (bytes? code) code ""))))
+(defn type-string [model text] (each c text (press model (string/from-bytes c))))
+(defn composer-value [model] (editor/value (model :editor)))
+(defn status-said [model] (get-in model [:composer-status :text] ""))
+(defn labels [d] (map |($ :label) (dialog/picker-visible-rows d)))
+
+(defn stub-gateway
+  "Answer POST /api/gateway/slash from ANSWERS (line -> answer table, or a
+  function of the body); every body asked is kept in the array returned."
+  [answers]
+  (def asked @[])
+  (set cc/api-call (fn [model method path body then]
+                     (array/push asked body)
+                     (def a (answers (body "line")))
+                     (then model (cond (function? a) (a body) a a @{:error (string "no answer for " (body "line"))}))))
+  asked)
+
+(defn dialog-answer [title rows &opt more]
+  @{"text" title "dialog" (merge @{"title" title "rows" rows} (or more {}))})
+
+# ------------------------------------------------------------ the catalog
+
+(deftest "answers: the catalog keeps a command's trigger, its reads and its session"
+  (slash/set-gateway-commands [@{"name" "index" "description" "Name a definition" "trigger" "$" "reads" @["draft" "future"]}
+                               @{"name" "cron" "description" "Jobs" "session" false}
+                               @{"name" "help" "description" "a builtin's name"}])
+  (def index (slash/find-gateway-command "index"))
+  (check (= "$" (index :trigger)) "the trigger")
+  (check (deep= [:draft] (index :reads)) "the reads this shell knows; a newer gateway's others drop")
+  (check (index :session) "a session command by default")
+  (check (= false ((slash/find-gateway-command "cron") :session)) "session false kept")
+  (check (empty? ((slash/find-gateway-command "cron") :reads)))
+  (check (nil? (slash/find-gateway-command "help")) "a builtin's name is dropped")
+  (def model (frame-model))
+  (editor/insert (model :editor) "half a prompt")
+  (check (= "half a prompt" (cc/command-draft model index)) "a command that reads the draft is handed it")
+  (check (nil? (cc/command-draft model (slash/find-gateway-command "cron"))) "one that did not ask is never sent it")
+  (slash/set-gateway-commands []))
+
+(deftest "answers: a cell command runs at the gateway, naming the effects and the draft it reads"
+  (slash/set-gateway-commands [@{"name" "note" "reads" @["draft"]} @{"name" "ping"}])
+  (def asked (stub-gateway @{"/note keep this" @{"text" "kept"} "/ping" @{"text" "pong"}}))
+  (def model (frame-model))
+  (editor/insert (model :editor) "draft text")
+  (commands/execute-slash-command model "/note keep this")
+  (check (= "kept" (status-said model)) "the answer's text is the notice")
+  (check (= "draft text" ((asked 0) "draft")) "the draft rides a command that reads it")
+  (check (= "s-ans" ((asked 0) "session_id")) "run in this session")
+  (check (deep= ["clipboard" "draft" "dismiss"] ((asked 0) "effects")) "the effects this shell performs")
+  (commands/execute-slash-command model "/ping")
+  (check (nil? ((asked 1) "draft")) "a command that did not ask is sent no draft")
+  (set cc/api-call (fn [model method path body then] (then model @{:error "the cell failed"})))
+  (commands/execute-slash-command model "/ping")
+  (check (= "/ping failed: the cell failed" (status-said model)) "a refusal is the notice")
+  (slash/set-gateway-commands []))
+
+# ------------------------------------------------------------ effects
+
+(deftest "answers: a draft effect comes in pictured with its blanks, set, inserted or appended"
+  (each how ["set" "insert" "append"]
+    (def model (frame-model))
+    (editor/insert (model :editor) "ab")
+    (cc/perform-answer-effects model @{"effects" @[@{"draft" "\e[31m red " "how" how}]})
+    (def value (composer-value model))
+    (check (not (string/find "\e" value)) (string how ": no ESC in the composer"))
+    (check (string/find "␛[31m red " value) (string how ": its picture, its blanks kept"))
+    (case how
+      "set" (check (= "␛[31m red " value) "set replaces the draft")
+      "insert" (check (= "ab␛[31m red " value) "insert at the caret")
+      "append" (check (= "ab␛[31m red " value) "append at the end")))
+  (def model (frame-model))
+  (editor/insert (model :editor) "one\ntwo")
+  (put (model :editor) :row 0) (put (model :editor) :col 0)
+  (cc/perform-answer-effects model @{"effects" @[@{"draft" "!" "how" "append"}]})
+  (check (= "one\ntwo!" (composer-value model)) "append goes to the end of the last line, wherever the caret was"))
+
+(deftest "answers: dismiss closes the picker without its on-cancel; the clipboard; an unknown effect passes"
+  (def model (frame-model))
+  (var cancelled false)
+  (dialog/open-picker-dialog model "Open" [(dialog/picker-row :label "x")] nil :on-cancel (fn [_] (set cancelled true)))
+  (def copied @[])
+  (def writer cc/clipboard-writer)
+  (set cc/clipboard-writer (fn [model text] (array/push copied text)))
+  (cc/perform-answer-effects model @{"effects" @[@{"dismiss" true} @{"clipboard" "copied text"} @{"shrug" 1}]})
+  (set cc/clipboard-writer writer)
+  (check (nil? (dialog/current model)) "the picker is gone")
+  (check (not cancelled) "its on-cancel never ran")
+  (check (deep= @["copied text"] copied) "the clipboard writer took the text")
+  (check (cc/answer-dismisses-dialog-p @{"effects" @[@{"dismiss" true}]}))
+  (check (not (cc/answer-dismisses-dialog-p @{"effects" @[@{"draft" "x"}]})))
+  (check (cc/answer-sets-draft-p @{"effects" @[@{"draft" "x"}]}))
+  (check (not (cc/answer-sets-draft-p @{"text" "t"})))
+  (cc/clipboard-writer model "no program")
+  (check (string/find "Copy failed" (status-said model)) "with no live program, nothing was written, said"))
+
+(deftest "answers: a dismissing answer's words are held under the untouched draft"
+  (slash/set-gateway-commands [@{"name" "done"}])
+  (stub-gateway @{"/done" @{"text" "Saved." "effects" @[@{"dismiss" true}]}})
+  (def model (frame-model))
+  (editor/insert (model :editor) "keep me")
+  (commands/execute-slash-command model "/done")
+  (check (= "Saved." (status-said model)))
+  (check (get-in model [:composer-status :held]) "held, as a several-line answer is")
+  (check (= "keep me" (composer-value model)) "the draft untouched")
+  (slash/set-gateway-commands []))
+
+(deftest "answers: the open effect, in no terminal this shell drives, says the line by hand"
+  (def model (frame-model))
+  (cc/perform-answer-effects model @{"effects" @[@{"open" "s-1" "prompt" "go on"}]})
+  (check (string/find "Open it in a terminal: `" (status-said model)) "the line to open it by hand")
+  (check (string/find "resume s-1 -- 'go on'`" (status-said model)) "the prompt one word, quoted"))
+
+# ------------------------------------------------------------ open effect (open-effect-test.lisp)
+
+(defn env-under [vars] (fn [name] (get vars name)))
+(defn tab-command-under [vars &opt argv]
+  (oe/terminal-tab-command (or argv ["nodecode" "resume" "s1"]) :directory "/w" :getenv (env-under vars) :darwin false))
+
+(deftest "open effect: the terminal's own new-tab verb, ARGV whole"
+  (def argv ["nodecode" "resume" "s1"])
+  (check (deep= [["tmux" "new-window" "-c" "/w" "-n" "nodecode" "--" ;argv] false] (tab-command-under {"TMUX" "/tmp/t,1,0"})) "tmux")
+  (check (deep= [["zellij" "run" "--cwd" "/w" "--name" "nodecode" "--" ;argv] false] (tab-command-under {"ZELLIJ" "0"})) "zellij")
+  (check (deep= [["screen" "-X" "screen" "-t" "nodecode" ;argv] false] (tab-command-under {"STY" "123.pts-1"})) "screen")
+  (check (deep= [["wezterm" "cli" "spawn" "--cwd" "/w" "--" ;argv] false] (tab-command-under {"WEZTERM_PANE" "3"})) "wezterm")
+  (check (deep= [["kitty" "@" "--to" "unix:/tmp/k" "launch" "--type=tab" "--cwd" "/w" "--tab-title" "nodecode" ;argv] false]
+                (tab-command-under {"KITTY_LISTEN_ON" "unix:/tmp/k"})) "kitty through its socket")
+  (check (deep= [["wt" "-w" "0" "new-tab" "-d" "/w" "--title" "nodecode" ;argv] false] (tab-command-under {"WT_SESSION" "abc"})) "Windows Terminal")
+  (def [command detach] (tab-command-under {"TERM_PROGRAM" "ghostty"}))
+  (check (deep= argv (tuple/slice command (- (length command) 3))) "Ghostty: ARGV closes the command whole")
+  (check (index-of "-e" command) "through -e")
+  (check detach "on Linux Ghostty's window lives as long as the program: detached"))
+
+(deftest "open effect: the innermost terminal wins; none, no command and no open"
+  (check (= "tmux" (first (first (tab-command-under {"TMUX" "/t,1,0" "KITTY_LISTEN_ON" "unix:/k" "TERM_PROGRAM" "ghostty"})))))
+  (check (nil? (tab-command-under {"KITTY_WINDOW_ID" "1"})) "kitty without a socket")
+  (check (nil? (tab-command-under {"TMUX" "" "TERM_PROGRAM" "xterm"})) "an empty variable is unset")
+  (check (nil? (tab-command-under {})) "nothing")
+  (check (deep= ["clipboard" "draft" "dismiss" "open"] (oe/shell-effect-names :getenv (env-under {"TMUX" "/t,1,0"}))))
+  (check (deep= ["clipboard" "draft" "dismiss"] (oe/shell-effect-names :getenv (env-under {})))))
+
+(deftest "open effect: a session opens as nodecode resume ID -- PROMPT"
+  (def argv (oe/open-session-argv "s-42" "look at this"))
+  (check (deep= ["resume" "s-42" "--" "look at this"] (tuple/slice argv (- (length argv) 4))))
+  (check (deep= (oe/shell-resume-argv "s-42") (oe/open-session-argv "s-42" nil)) "no prompt, nothing after the id")
+  (check (= "'it'\\''s'" (oe/shell-word "it's")) "a quote closed, escaped, reopened")
+  (check (= "plain-word_1.2" (oe/shell-word "plain-word_1.2"))))
+
+# ------------------------------------------------------------ the dialog
+
+(deftest "answers: a heading row is painted, never chosen; tabs and the summary"
+  (def model (frame-model))
+  (def d (cc/open-answer-dialog
+           model (dialog-answer "Side questions"
+                                @[@{"key" "#" "label" "QUESTION" "detail" "STATUS" "heading" true}
+                                  @{"key" "1" "label" "first" "detail" "answered" "value" "one"}
+                                  @{"key" "2" "label" "second" "detail" "answering"}]
+                                @{"summary" "2 side questions" "context" "btw"})
+           :line "/btw"))
+  (def rows (dialog/picker-visible-rows d))
+  (check ((first rows) :heading) "the first row arrives as a heading")
+  (check (not ((rows 1) :heading)))
+  (check (= "first" ((rows (d :selection)) :label)) "the list opens on the first row that can be chosen")
+  (check (= "2 side questions" (d :subtitle)))
+  (check (= :answer (d :kind)))
+  (check (string/find "Side questions" (string/join (frame/compose-frame model) "\n")) "painted")
+  (def t (cc/open-answer-dialog
+           model (dialog-answer "Tabs" @[@{"key" "a" "label" "in a"} @{"key" "b" "label" "in b"}]
+                                @{"tabs" @[@{"label" "A" "value" "a" "count" 1} @{"label" "B" "value" "b"}]})))
+  (check (deep= @["in a"] (labels t)) "the strip opens on its first tab")
+  (check (= 1 (get-in t [:tabs 0 :count])))
+  (check (nil? (cc/open-answer-dialog model @{"text" "words alone"})) "an answer with no dialog opens nothing"))
+
+(deftest "answers: Enter puts a row's value in the draft at the caret, in the trigger's place"
+  (slash/set-gateway-commands [@{"name" "index" "trigger" "$" "reads" @["draft"]}])
+  (def asked (stub-gateway @{"/index" (dialog-answer "Index" @[@{"label" "parse" "value" "$parse"}
+                                                               @{"label" "plain" "value" "word"}])}))
+  (def model (frame-model))
+  (type-string model "$")
+  (check (= "/index" ((asked 0) "line")) "the trigger typed as the draft's first character runs its command")
+  (check (= "$" ((asked 0) "draft")) "handed the draft it reads")
+  (def d (dialog/current model))
+  (check (= "Index" (d :title)) "its dialog opens over the draft")
+  (press model :enter)
+  (check (= "$parse" (composer-value model)) "a value that begins with the trigger takes its place")
+  (check (nil? (dialog/current model)))
+  (type-string model " and $")
+  (check (= 1 (length asked)) "the trigger later in the draft is text")
+  (def model (frame-model))
+  (type-string model "$")
+  (press model :down)
+  (press model :enter)
+  (check (= "$word" (composer-value model)) "a value not beginning with it leaves the trigger")
+  (slash/set-gateway-commands []))
+
+(deftest "answers: a row's run lines run at the gateway; Esc and a toast read the dialog under it again"
+  (slash/set-gateway-commands [@{"name" "jobs"}])
+  (def parent-rows @[@{"label" "first" "run" @{"enter" "/jobs show 1" "space" "/jobs toggle 1"}}
+                     @{"label" "second" "run" @{"enter" "/jobs show 2" "space" "/jobs toggle 2"}}
+                     @{"label" "inert"}])
+  (def asked (stub-gateway @{"/jobs" (dialog-answer "Jobs" parent-rows)
+                             "/jobs show 2" (dialog-answer "Job 2" @[@{"label" "its line"}])
+                             "/jobs toggle 2" @{"text" "Job 2 paused"}
+                             "/jobs toggle 1" @{"text" "Job 1 set" "effects" @[@{"draft" "/jobs edit 1"}]}}))
+  (def model (frame-model))
+  (commands/execute-slash-command model "/jobs")
+  (press model :down)
+  (press model :enter)
+  (check (= "/jobs show 2" ((last asked) "line")) "Enter runs the row's enter line")
+  (check (= "Job 2" ((dialog/current model) :title)) "the dialog it answers opens over the stack")
+  (press model :escape)
+  (check (= "/jobs" ((last asked) "line")) "Esc reads the dialog under it again")
+  (def d (dialog/current model))
+  (check (= "Jobs" (d :title)))
+  (check (= "second" ((dialog/picker-highlighted-row d) :label)) "on the row it was left on")
+  (press model " ")
+  (check (= "/jobs toggle 2" ((asked (- (length asked) 2)) "line")) "Space runs the row's space line")
+  (check (= "Job 2 paused" (status-said model)) "its words are the notice")
+  (check (= "Jobs" ((dialog/current model) :title)) "and the stack is read again")
+  (check (= "second" ((dialog/picker-highlighted-row (dialog/current model)) :label)))
+  (press model :up)
+  (def n (length asked))
+  (press model " ")
+  (check (= "/jobs edit 1" (composer-value model)) "an answer that sets the draft")
+  (check (nil? (dialog/current model)) "leaves the stack closed: the composer is where the person goes")
+  (check (= (inc n) (length asked)) "nothing read again")
+  (commands/execute-slash-command model "/jobs")
+  (press model :down) (press model :down)
+  (press model :enter)
+  (check (nil? (dialog/current model)) "Enter on a row that does neither reads the stack under it: here none")
+  (slash/set-gateway-commands []))
+
+(deftest "answers: a stack whose line answers no dialog now gives way to the one under it"
+  (def asked (stub-gateway @{"/a" (dialog-answer "A" @[@{"label" "a1"}])
+                             "/b" @{"text" "gone"}}))
+  (def model (frame-model))
+  (cc/reopen-answer-dialog model [["/b" 0 "x"] ["/a" 0 "a1"]])
+  (check (deep= @["/b" "/a"] (map |($ "line") asked)) "read nearest first")
+  (check (= "A" ((dialog/current model) :title)) "the one under it opens")
+  (def a (dialog/current model))
+  (cc/reopen-answer-dialog model [["/a" 0 nil]])
+  (check (= a (dialog/current model)) "a reopen never opens over a dialog opened meanwhile")
+  (dialog/set-dialog model nil)
+  (cc/reopen-answer-dialog model [])
+  (check (nil? (dialog/current model)) "an empty stack opens nothing"))
+
+(deftest "answers: a dismissing gesture opens its dialog as a new root"
+  (def asked (stub-gateway @{"/a" (dialog-answer "A" @[@{"label" "go" "run" @{"enter" "/a go"}}])
+                             "/a go" (merge (dialog-answer "Next" @[@{"label" "n"}]) @{"effects" @[@{"dismiss" true}]})}))
+  (def model (frame-model))
+  (cc/open-answer-dialog model (dialog-answer "A" @[@{"label" "go" "run" @{"enter" "/a go"}}]) :line "/a")
+  (press model :enter)
+  (check (= "Next" ((dialog/current model) :title)))
+  (press model :escape)
+  (check (nil? (dialog/current model)) "nothing under it")
+  (check (= 1 (length asked))))
+
+(deftest "answers: a row that asks takes its text in the field and runs its line as typed"
+  (def model (frame-model))
+  (editor/insert (model :editor) "half a prompt $")
+  (cc/open-answer-dialog model (dialog-answer "View" @[@{"label" "Type one" "ask" @{"label" "Viewport" "line" "/details" "verb" "set"}}]))
+  (press model :enter)
+  (def d (dialog/current model))
+  (check (= "Viewport" (d :input-label)) "the field wears the ask's label")
+  (press model :enter)
+  (check (string/find "Type the viewport first" (status-said model)) "an empty one says what it waits for")
+  (type-string model "developer")
+  (press model :enter)
+  (check (= :developer (model :tool-detail)) "its line ran as typed")
+  (check (= "half a prompt $" (composer-value model)) "the draft untouched")
+  (cc/open-answer-dialog model (dialog-answer "View" @[@{"label" "Type one" "ask" @{"label" "Viewport" "line" "/details"}}]))
+  (press model :enter)
+  (type-string model "standard")
+  (press model :escape)
+  (check (= :developer (model :tool-detail)) "Esc ran nothing")
+  (check (= "Viewport put away" (status-said model))))
+
+(deftest "answers: a builtin's dialog here runs a row's line in this shell"
+  (def model (frame-model))
+  (cc/open-answer-dialog model (dialog-answer "Viewport" @[@{"label" "Developer" "run" @{"enter" "/details developer"}}]) :here true)
+  (press model :enter)
+  (check (= :developer (model :tool-detail))))
+
+(finish)
