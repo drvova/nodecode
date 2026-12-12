@@ -588,6 +588,67 @@
   (def files (get-in (if (dictionary? (row :metadata)) (row :metadata) {}) ["workspace_diff" "files"]))
   (if (indexed? files) (filter dictionary? files) []))
 
+(def diff-files-shown "Changed files a listed call names before `+N files'." 3)
+
+(defn diff-file-llines
+  "A listed call's changed files, prime's sub-rows under its line:
+  `  ▸ src/x.janet +3 -1', the path muted, the added green, the removed in
+  the danger tone; the first three, then `+N files' for the rest (the
+  diff's own truncated ones counted)."
+  [row]
+  (def files (row-diff-files row))
+  (def cut (get-in row [:metadata "workspace_diff" "truncated"]))
+  (def more (+ (max 0 (- (length files) diff-files-shown)) (if (number? cut) cut 0)))
+  [;(seq [f :in (take diff-files-shown files)
+          :let [lead (string "  ▸ " (or (format/text? (f "path")) "…"))
+                plus (string "+" (or (f "added") 0))
+                text (string lead " " plus " -" (or (f "removed") 0))]]
+      (lline :text text :tone :muted
+             :spans @[(mspan (inc (length lead)) (+ 1 (length lead) (length plus)) :tone :diff-added)
+                      (mspan (+ 2 (length lead) (length plus)) (length text) :tone :danger)]))
+   ;(if (pos? more) [(lline :text (string "    +" more " file" (if (= 1 more) "" "s")) :tone :muted)] [])])
+
+(defn changes-ledger
+  "The session's changes ledger, folded from STATE's rows into the table
+  it keeps on STATE: every file a call's workspace diff named, newest
+  first, as {:path :added :removed :turns :calls}, CALLS the touching calls
+  newest first, each {:row :turn :added :removed}, TURN the ordinal of the
+  call's turn.  Incremental: a row is counted once, again only when its
+  metadata changed (a result landing on a running call)."
+  [state]
+  (unless (state :changes-ledger)
+    (put state :changes-ledger @{:seen @{} :by-row @{} :files @{} :turns @{} :clock 0}))
+  (def ledger (state :changes-ledger))
+  (def {:seen seen :by-row by-row :files files :turns turns} ledger)
+  (each row (ig/transcript-rows state)
+    (when-let [t (row :turn-id)] (unless (turns t) (put turns t (inc (length turns)))))
+    (def meta (or (row :metadata) false))
+    (when (and (= :tool-call (row :kind)) (not= meta (seen row)))
+      (put seen row meta)
+      # A recount takes the row's earlier share back out first.
+      (each path (or (by-row row) [])
+        (def e (files path))
+        (def old (find |(= row ($ :row)) (e :calls)))
+        (put e :calls (filter |(not= row ($ :row)) (e :calls)))
+        (update e :added - (old :added))
+        (update e :removed - (old :removed))
+        (when (empty? (e :calls)) (put files path nil)))
+      (def paths @[])
+      (each f (row-diff-files row)
+        (when-let [path (format/text? (f "path"))]
+          (unless (files path) (put files path @{:path path :added 0 :removed 0 :calls @[]}))
+          (def e (files path))
+          (def [a r] [(or (f "added") 0) (or (f "removed") 0)])
+          (array/push (e :calls) @{:row row :turn (turns (row :turn-id)) :added a :removed r})
+          (update e :added + a)
+          (update e :removed + r)
+          (put ledger :clock (inc (ledger :clock)))
+          (put e :at (ledger :clock))
+          (array/push paths path)))
+      (put by-row row paths)))
+  (seq [e :in (sort-by |(- ($ :at)) (values files))]
+    (merge e {:turns (length (distinct (map |($ :turn) (e :calls)))) :calls (reverse (e :calls))})))
+
 (defn tool-summary-words
   "What the call did, in words: its note, the files it edited, or its
   activity's title.  Nil for a call with none."
@@ -1071,7 +1132,7 @@
   (def members
     (mapcat (fn [row]
               (def body (if (= :tool-call (row :kind))
-                          [(run-tail-lline row width)
+                          [(run-tail-lline row width) ;(diff-file-llines row)
                            ;(if (detail-open? (tool-row-expand-key row))
                               [;(if (tool-command-string (row :tool-args)) (tool-command-llines row) []) ;(tool-output-llines row width)]
                               [])]

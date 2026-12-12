@@ -196,6 +196,53 @@
   (check (find |(string/find "⎿ 3" $) dev) "and its output behind the gutter")
   (put lay/scope :detail :standard))
 
+(defn diff-meta [& files]
+  {"workspace_diff" {"files" (seq [[path a r] :in files] {"path" path "added" a "removed" r})}})
+
+(deftest "layout: a listed call's changed files ride under it, three then +N files"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "edit" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(spit)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "ok"
+                                              "metadata" (diff-meta ["src/a.janet" 3 1] ["src/b.janet" 0 2]
+                                                                    ["src/c.janet" 1 0] ["src/d.janet" 4 4])}))
+  (ig/apply-event st (ev "turn.completed" {}))
+  (put lay/scope :detail :standard)
+  (put lay/scope :expanded nil)
+  (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
+  (def at (find-index |(string/find "✓ eval" $) plains))
+  (check at "the call is listed")
+  (check (deep= @["▸ src/a.janet +3 -1" "▸ src/b.janet +0 -2" "▸ src/c.janet +1 -0" "+1 file"]
+                (map string/trim (array/slice plains (inc at) (+ at 5))))
+         (string/format "%j" (array/slice plains (inc at) (+ at 5))))
+  (def [line] (lay/diff-file-llines (find |(= :tool-call ($ :kind)) (ig/transcript-rows st))))
+  (check (deep= @[:diff-added :danger] (map |($ :tone) (line :spans))) "added green, removed in the danger tone")
+  (check (= "+3" (string/slice (line :text) ((first (line :spans)) :start) ((first (line :spans)) :end))) "the span is the added count")
+  (def none (ig/make-row {:kind :tool-call :tool-name "eval" :metadata {"workspace_diff" {"files" [] "truncated" 2}}}))
+  (check (deep= @["    +2 files"] (map |($ :text) (lay/diff-file-llines none))) "the diff's truncated files count"))
+
+(deftest "layout: the changes ledger folds the session's calls, newest first, once each"
+  (def st (ig/make-state))
+  (defn call [turn id meta]
+    (ig/apply-event st (ev "turn.input_committed" {"content" "go" "disposition" "started" "role" "user"} turn))
+    (ig/apply-event st (ev "turn.tool_call_started" {"call-id" id "tool-name" "eval" "arguments" "{}"} turn))
+    (ig/apply-event st (ev "turn.tool_result" {"call-id" id "tool-name" "eval" "result" "ok" "metadata" meta} turn)))
+  (call "t1" "c1" (diff-meta ["a.txt" 3 1] ["b.txt" 2 0]))
+  (call "t2" "c2" (diff-meta ["a.txt" 1 1]))
+  (def entries (lay/changes-ledger st))
+  (check (deep= @["a.txt" "b.txt"] (map |($ :path) entries)) "the newest change first")
+  (def a (first entries))
+  (check (deep= [4 2 2] [(a :added) (a :removed) (a :turns)]) "summed over its calls, two turns")
+  (check (deep= @[[2 1 1] [1 3 1]] (map |[($ :turn) ($ :added) ($ :removed)] (a :calls))) "its calls newest first, by turn")
+  (check (deep= (map |[($ :path) ($ :added)] entries) (map |[($ :path) ($ :added)] (lay/changes-ledger st)))
+         "a second fold counts nothing twice")
+  # A result landing again on the same call recounts it in place.
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "ok" "metadata" (diff-meta ["c.txt" 5 0])} "t2"))
+  (def again (lay/changes-ledger st))
+  (check (deep= @["c.txt" "a.txt" "b.txt"] (map |($ :path) again)) (string/format "%j" (map |($ :path) again)))
+  (check (deep= [3 1 1] [((again 1) :added) ((again 1) :removed) ((again 1) :turns)]) "the call's old share came out"))
+
 (deftest "layout: the tool output window collapses to five rows"
   (put lay/scope :detail :developer)
   (def row (ig/make-row {:kind :tool-call :tool-name "sh" :tool-args "{\"command\":\"seq 10\"}" :tool-status "completed"
