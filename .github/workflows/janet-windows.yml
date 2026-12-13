@@ -5,7 +5,16 @@
 # cannot check (ACLs, job objects, Task Scheduler, junctions, consoles).
 name: janet-windows
 
+# CI (ci.yml) calls it on every run there: pushes to main, pull requests.
+# A push elsewhere that touches janet/ runs it on its own.
 on:
+  workflow_call:
+    inputs:
+      only:
+        description: "Test files to run (names or parts of names, space-separated); empty runs the suite"
+        type: string
+        required: false
+        default: ""
   workflow_dispatch:
     inputs:
       only:
@@ -13,12 +22,15 @@ on:
         required: false
         default: ""
   push:
+    branches-ignore: [main]
     paths:
       - "janet/**"
       - ".github/workflows/janet-windows.yml"
 
+# Called from CI, github.workflow is CI's name: its runs queue apart from
+# this workflow's own.
 concurrency:
-  group: janet-windows-${{ github.ref }}
+  group: janet-windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:

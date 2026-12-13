@@ -36,8 +36,11 @@ name: CI
 # the jobs that need them show as skipped rather than waiting on a runner
 # that never comes, and Proofs runs on a GitHub-hosted runner.
 #   janet    the Janet port (janet/) built and its suite run on Linux and
-#            macOS (Apple silicon and Intel), GitHub-hosted, wherever this runs (the Windows half
-#            is .github/workflows/janet-windows.yml)
+#            macOS (Apple silicon and Intel), GitHub-hosted, wherever this runs
+#   janet-windows
+#            the same suite on GitHub's Windows runners: the port cross-built
+#            and its test files run in four shards
+#            (.github/workflows/janet-windows.yml, called)
 on:
   push:
     branches: [main]
@@ -139,6 +142,10 @@ jobs:
         env:
           NODECODE_TEST_ROOT: ${{ runner.temp }}/nodecode-tests
         run: janet test/run.janet
+
+  janet-windows:
+    name: Janet (Windows)
+    uses: ./.github/workflows/janet-windows.yml
 
   perf:
     name: Perf
