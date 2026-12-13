@@ -522,7 +522,12 @@
 # two seconds unanswered ends the read (awaits-sign-in) and the process is
 # kept: it is the one the browser answers.
 
-(defn- file-size [path] (or (os/stat path :size) 0))
+(defn- file-size
+  "PATH's length as an open handle reads it: Windows' directory entry (what
+  stat reads) lags a file another process still has open for writing, the
+  child's stderr log."
+  [path]
+  (or (try (with [f (file/open path :rb)] (file/seek f :end) (file/tell f)) ([_] nil)) 0))
 
 (defn authorization-request
   "The OAuth authorization address on LINE -- an http(s) URL whose query asks

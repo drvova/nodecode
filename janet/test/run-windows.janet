@@ -59,9 +59,13 @@
   (def capture (util/path-join root "build/windows-tests"))
   (util/mkdirp capture)
   (def roots (util/path-join (util/temp-dir) (string "ncwin-" (os/getpid))))
-  # build\windows first on PATH: janet.exe is the tests' `janet'.
-  (def env (merge (os/environ)
-                  {"PATH" (string (util/path-join root "build" "windows") ";" (os/getenv "PATH" ""))
+  # build\windows first on PATH: janet.exe is the tests' `janet'.  Windows
+  # spells it Path: that entry is the one changed, never a second beside it
+  # (a child would see two, and os/getenv the other).
+  (def environ (os/environ))
+  (def path-key (or (find |(= "PATH" (string/ascii-upper $)) (keys environ)) "PATH"))
+  (def env (merge environ
+                  {path-key (string (util/path-join root "build" "windows") ";" (os/getenv "PATH" ""))
                    "NODECODE_SERVICE_MANAGER" "none"
                    "NODECODE_TEST_TRACE" "1"
                    "NODECODE_BIN" bin}))

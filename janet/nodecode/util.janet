@@ -360,6 +360,14 @@
              p)
            :mode))
 
+(defn file-length
+  "The length of the file at P as an open handle reads it, or nil when it
+  cannot be opened.  On Windows the directory entry stat reads lags a file
+  that some process still has open for writing (a log being appended), so
+  a log is measured this way."
+  [p]
+  (try (with [f (file/open p :rb)] (file/seek f :end) (file/tell f)) ([_] nil)))
+
 (defn exists? [p] (not (nil? (mode-of p))))
 (defn file? [p] (= :file (mode-of p)))
 (defn dir? [p] (= :directory (mode-of p)))

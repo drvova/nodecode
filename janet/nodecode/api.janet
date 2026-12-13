@@ -583,7 +583,7 @@
          (unless (util/file? path)
            (refuse 400 "no_log" (string "this organism writes to the terminal it was started in and keeps no log; "
                                         "run it as the gateway (`nodecode gateway on') to keep one")))
-         (def end (os/stat path :size))
+         (def end (or (util/file-length path) 0))
          (def from (if (and after (<= after end)) after 0))
          (def start (max from (- end log-window)))
          (def bytes (with [f (file/open path :rb)] (file/seek f :set start) (or (file/read f (- end start)) "")))

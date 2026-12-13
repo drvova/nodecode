@@ -310,9 +310,12 @@
   (check (wait-until |(settled? nodes) 20) "every node's turn ended")
   (each id nodes
     (check (= 1 (length (facts-of id "turn.cancelled")))
-           (string "one cancel each: " id " ended "
-                   (string/format "%j" (seq [k :in ["turn.cancelled" "turn.completed" "turn.failed"]]
-                                         [k (length (facts-of id k))]))))
+           (string "one cancel each: " id " wrote "
+                   (string/join (seq [e :in (store/session-events (organism/store) id)]
+                                  (string (e "type")
+                                          (if-let [p (e "payload")]
+                                            (string " " (util/truncate (string/format "%j" p) 160)) "")))
+                                "; ")))
     (check (= 1 (length (facts-of id "turn.started"))) "and nothing is prompted after it")))
 
 # --- the watch ----------------------------------------------------------------------------
