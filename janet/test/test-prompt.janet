@@ -9,6 +9,7 @@
 
 (use /test/harness)
 (import /nodecode/util)
+(import /nodecode/paths)
 (import /nodecode/json)
 (import /nodecode/store)
 (import /nodecode/organism)
@@ -94,19 +95,26 @@
   (check (= 1 (length (string/find-all "Your standing context changed" ((first (m :requests)) :body))))
          "told once: the reminder stands where it was noticed"))
 
+(defn- shown
+  "PATH as the operator is shown it: under the account's home, `~'. A CI
+  runner's scratch folder is under its $HOME."
+  [path]
+  (def home (string/trimr (paths/account-home) "/\\"))
+  (if (util/path-within? path home) (string "~" (string/slice path (length home))) path))
+
 (deftest "an instructions file past the 64 KiB budget is refused by name"
   (def p (util/path-join proj "big"))
   (util/mkdirp p)
   (spit (util/path-join p "AGENTS.md") (string/repeat "x" 70000))
   (def big-path (util/path-join p "AGENTS.md"))
-  (check (= (string big-path " is not read: 68.4 KB — trim to 64.0 KB")
+  (check (= (string (shown big-path) " is not read: 68.4 KB — trim to 64.0 KB")
             (context/rules-refusal big-path (string/repeat "x" 70000))))
   (def text (get (context/instructions-section (context/instruction-files p)) 1))
   (check (not (string/find "xxxx" text)) "none of its bytes ride")
   (check (string/find "Always answer in Dutch." text) "the farther file still does")
   (spit (util/path-join p "AGENTS.md") (string/repeat "y" 40000))
   (spit (util/path-join proj "AGENTS.md") (string/repeat "z" 40000))
-  (check (= (string (util/path-join proj "AGENTS.md") " is not read: 39.1 KB, and the instructions files nearer the session already take 39.1 KB of 64.0 KB")
+  (check (= (string (shown (util/path-join proj "AGENTS.md")) " is not read: 39.1 KB, and the instructions files nearer the session already take 39.1 KB of 64.0 KB")
             (context/rules-refusal (util/path-join proj "AGENTS.md") (string/repeat "z" 40000) 40000)))
   (def both (get (context/instructions-section (context/instruction-files p)) 1))
   (check (string/find "yyyy" both) "the nearer file is read")

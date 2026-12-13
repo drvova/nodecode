@@ -288,7 +288,7 @@
   (os/chmod (util/path-join home "auth.json") 8r000)
   (def unreadable (not (try (slurp (util/path-join home "auth.json")) ([_] nil))))
   (when unreadable
-    (check (string/find "auth file unreadable" (string (try (secrets/read-auth-file) ([e] e)))))
+    (check (string/find "auth file unreadable" (string/format "%q" (try (secrets/read-auth-file) ([e] e)))))
     (os/setenv "NODECODE_SANDBOXED" "1")
     (check (nil? (secrets/read-auth-file)) "inside the jail it is no store")
     (check (deep= @{} (config/auth)) "nor does the config's read of it raise")

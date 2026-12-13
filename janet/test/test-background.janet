@@ -127,7 +127,8 @@
 
 (deftest "background: each home's name, the account's and a borrowed $HOME's"
   (set bg/account-home fake-home)
-  (env-around {"NODECODE_SERVICE_MANAGER" "systemd" "HOME" fake-home}
+  # A blank XDG_CONFIG_HOME is none: a CI runner sets one.
+  (env-around {"NODECODE_SERVICE_MANAGER" "systemd" "HOME" fake-home "XDG_CONFIG_HOME" ""}
     (fn []
       (check (= "nodecode-gateway" (bg/gateway-own-label (paths/default-home))) "the default home")
       (check (= "nodecode-gateway-work" (bg/gateway-own-label (util/path-join (paths/profiles-dir) "work"))) "a profile")
