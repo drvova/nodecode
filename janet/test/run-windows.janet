@@ -63,17 +63,26 @@
     (def test-root (util/path-join roots (string (index-of f chosen))))
     (util/rm-rf test-root)
     (util/mkdirp test-root)
-    (def code
-      (with [o (file/open out-path :wb)]
-        (with [e (file/open err-path :wb)]
-          (def proc (util/enroll (os/spawn [exe (string "test/" f)] :pe
-                                           (merge env {"NODECODE_TEST_ROOT" test-root :out o :err e}))))
-          (def c (try (ev/with-deadline seconds (os/proc-wait proc))
-                   ([_] (util/kill-tree proc) (try (os/proc-wait proc) ([_] nil)) :timeout)))
-          (util/release proc)
-          c)))
-    (def out (string (slurp out-path)))
-    (eprint (slurp err-path))
+    # Pipes, read as the test writes them (a full pipe would stall it):
+    # Windows will not take a plain file as a child's stream here.  When
+    # the test ends, or its bound passes, its job ends with all it left
+    # running, which lets go of the pipes.
+    (def proc (util/enroll (os/spawn [exe (string "test/" f)] :pe
+                                     (merge env {"NODECODE_TEST_ROOT" test-root :out :pipe :err :pipe}))))
+    (def out-buf @"")
+    (def err-buf @"")
+    (def drained (ev/chan 2))
+    (each [s b] [[(proc :out) out-buf] [(proc :err) err-buf]]
+      (ev/go (fn [] (try (ev/read s :all b) ([_] nil)) (ev/give drained true))))
+    (def code (try (ev/with-deadline seconds (os/proc-wait proc)) ([_] :timeout)))
+    (util/kill-tree proc)
+    (when (= code :timeout) (try (os/proc-wait proc) ([_] nil)))
+    (try (ev/with-deadline 30 (ev/take drained) (ev/take drained)) ([_] nil))
+    (util/release proc)
+    (spit out-path out-buf)
+    (spit err-path err-buf)
+    (def out (string out-buf))
+    (eprint err-buf)
     (def line (last (filter |(string/has-prefix? "{" $) (util/lines (string/replace-all "\r" "" out)))))
     (def res (when line (try (json/decode line) ([_] nil))))
     (if res
