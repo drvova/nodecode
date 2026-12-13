@@ -38,6 +38,7 @@
 
 (import ../mailbox)
 (import ../util)
+(import ../sys)
 (import ./message :as msg)
 (import ./input)
 (import ./terminal)
@@ -53,6 +54,11 @@
   "How often the terminal's size is measured: a tenth of a second on
   Windows, as upstream's input loop measures its console."
   (if (= :windows (os/which)) 0.1 0.25))
+
+(def- sigstop
+  "SIGSTOP's number: 19 on Linux, 17 on macOS and the BSDs.  Suspend sends
+  it to this process (sys/pid-signal) rather than starting kill(1)."
+  (if (= :linux (os/which)) 19 17))
 
 (def hang-up-grace-seconds
   "How long a program whose terminal hung up folds what it had queued
@@ -249,7 +255,7 @@
       (msg/is? m :quit) (do (arm-quit program) (put program :running false) (break))
       (= m :suspend)
       (do (hand-over program (fn [] (unless (= :windows (os/which))
-                                      (os/execute ["kill" "-STOP" (string (os/getpid))] :p))))
+                                      (sys/pid-signal (os/getpid) sigstop))))
         (set updated true))
       (msg/is? m :hand-over)
       (let [r (hand-over program (m :thunk))]

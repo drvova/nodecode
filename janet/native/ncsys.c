@@ -2573,6 +2573,147 @@ WINDOWS_ONLY(cfun_symlink_create)
 #endif
 /* ---- end win-native-rest ---- */
 
+/* ---- posix-native-tty ---- */
+/*
+ * The terminal's attributes and size on POSIX, by termios(3) and
+ * ioctl(TIOCGWINSZ) on the device itself, in place of the stty(1) the port
+ * ran for each (raw mode, echo, the size, the watchdog's restore).  The
+ * saved attributes are struct termios's own bytes, opaque to Janet.  On
+ * Windows the console API stands in (the console block); each refuses there.
+ */
+
+#ifndef _WIN32
+#include <termios.h>
+#include <sys/ioctl.h>
+
+static int tty_open(Janet *argv) {
+    const char *path = (const char *) janet_getstring(argv, 0);
+    return open(path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+}
+
+/* (tty-attributes path) -> the terminal's attributes (struct termios's
+ * bytes), nil when PATH is no terminal */
+static Janet cfun_tty_attributes(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_nil();
+    struct termios t;
+    int ok = tcgetattr(fd, &t) == 0;
+    close(fd);
+    if (!ok) return janet_wrap_nil();
+    return janet_stringv((const uint8_t *) &t, (int32_t) sizeof(t));
+}
+
+/* (tty-set-attributes path attributes) -> whether PATH took ATTRIBUTES,
+ * bytes tty-attributes answered (tcsetattr, TCSADRAIN as stty sets) */
+static Janet cfun_tty_set_attributes(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    JanetByteView b = janet_getbytes(argv, 1);
+    if (b.len != (int32_t) sizeof(struct termios)) return janet_wrap_false();
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_false();
+    struct termios t;
+    memcpy(&t, b.bytes, sizeof(t));
+    int ok = tcsetattr(fd, TCSADRAIN, &t) == 0;
+    close(fd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (tty-raw path) -> whether PATH went raw, as `stty -icanon -echo -echoe
+ * -echok -echonl -isig -iexten -ignbrk -brkint -parmrk -istrip -inlcr
+ * -igncr -icrnl -ixon -parenb cs8 min 1 time 0` set it: output processing
+ * kept, so a newline still carries its return */
+static Janet cfun_tty_raw(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_false();
+    struct termios t;
+    int ok = tcgetattr(fd, &t) == 0;
+    if (ok) {
+        t.c_lflag &= ~(tcflag_t)(ICANON | ECHO | ECHOE | ECHOK | ECHONL | ISIG | IEXTEN);
+        t.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+        t.c_cflag &= ~(tcflag_t)(PARENB | CSIZE);
+        t.c_cflag |= CS8;
+        t.c_cc[VMIN] = 1;
+        t.c_cc[VTIME] = 0;
+        ok = tcsetattr(fd, TCSADRAIN, &t) == 0;
+    }
+    close(fd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (tty-echo path on) -> whether PATH took echo ON or off (`stty [-]echo`) */
+static Janet cfun_tty_echo(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    int on = janet_truthy(argv[1]);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_false();
+    struct termios t;
+    int ok = tcgetattr(fd, &t) == 0;
+    if (ok) {
+        if (on) t.c_lflag |= ECHO; else t.c_lflag &= ~(tcflag_t) ECHO;
+        ok = tcsetattr(fd, TCSADRAIN, &t) == 0;
+    }
+    close(fd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (tty-sane path) -> whether PATH took sane attributes, as `stty sane`
+ * gives them: line editing, echo, signal keys, CR/NL translation, output
+ * processing; the watchdog's restore when raw mode saved nothing */
+static Janet cfun_tty_sane(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_false();
+    struct termios t;
+    int ok = tcgetattr(fd, &t) == 0;
+    if (ok) {
+        t.c_iflag |= BRKINT | ICRNL | IXON;
+        t.c_iflag &= ~(tcflag_t)(IGNBRK | PARMRK | ISTRIP | INLCR | IGNCR);
+        t.c_oflag |= OPOST | ONLCR;
+        t.c_lflag |= ICANON | ECHO | ECHOE | ECHOK | ISIG | IEXTEN;
+        t.c_lflag &= ~(tcflag_t) ECHONL;
+        t.c_cflag &= ~(tcflag_t)(PARENB | CSIZE);
+        t.c_cflag |= CS8 | CREAD;
+        t.c_cc[VMIN] = 1;
+        t.c_cc[VTIME] = 0;
+        ok = tcsetattr(fd, TCSADRAIN, &t) == 0;
+    }
+    close(fd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (tty-size path) -> [columns rows] of the terminal at PATH (TIOCGWINSZ),
+ * nil when it is no terminal or reports none */
+static Janet cfun_tty_size(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_nil();
+    struct winsize w;
+    int ok = ioctl(fd, TIOCGWINSZ, &w) == 0;
+    close(fd);
+    if (!ok || w.ws_col == 0 || w.ws_row == 0) return janet_wrap_nil();
+    Janet pair[2] = {janet_wrap_number(w.ws_col), janet_wrap_number(w.ws_row)};
+    return janet_wrap_tuple(janet_tuple_n(pair, 2));
+}
+
+#else
+
+#define POSIX_TTY_ONLY(name) \
+    static Janet name(int32_t argc, Janet *argv) { \
+        (void) argc; (void) argv; \
+        janet_panic("ncsys: a POSIX terminal call, and this is Windows (the console block stands in)"); \
+    }
+POSIX_TTY_ONLY(cfun_tty_attributes)
+POSIX_TTY_ONLY(cfun_tty_set_attributes)
+POSIX_TTY_ONLY(cfun_tty_raw)
+POSIX_TTY_ONLY(cfun_tty_echo)
+POSIX_TTY_ONLY(cfun_tty_sane)
+POSIX_TTY_ONLY(cfun_tty_size)
+
+#endif
+/* ---- end posix-native-tty ---- */
+
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
     {"client", cfun_client, "(tls/client ctx hostname)\n\nA client session bound to memory BIOs, with SNI and hostname checks."},
@@ -2654,6 +2795,14 @@ static const JanetReg cfuns[] = {
     {"file-id", cfun_file_id, "(file-id path)\n\nThe identity of what PATH names, links followed: VOLUME:INDEX on Windows, DEV:INO on POSIX; nil when nothing is there."},
     {"symlink-create", cfun_symlink_create, "(symlink-create link target &opt folder)\n\nWindows: a symbolic link at LINK naming TARGET (a folder's with FOLDER), unprivileged where Developer Mode allows; true, or nil when Windows grants no link."},
     /* ---- end win-native-rest ---- */
+    /* ---- posix-native-tty ---- */
+    {"tty-attributes", cfun_tty_attributes, "(tty-attributes path)\n\nPOSIX: the terminal's attributes at PATH (struct termios's bytes), nil when PATH is no terminal."},
+    {"tty-set-attributes", cfun_tty_set_attributes, "(tty-set-attributes path attributes)\n\nPOSIX: set what tty-attributes answered; whether it took."},
+    {"tty-raw", cfun_tty_raw, "(tty-raw path)\n\nPOSIX: raw mode on PATH, output processing kept; whether it took."},
+    {"tty-echo", cfun_tty_echo, "(tty-echo path on)\n\nPOSIX: echo on or off; whether it took."},
+    {"tty-sane", cfun_tty_sane, "(tty-sane path)\n\nPOSIX: stty sane's attributes on PATH; whether it took."},
+    {"tty-size", cfun_tty_size, "(tty-size path)\n\nPOSIX: [columns rows] of the terminal at PATH (TIOCGWINSZ), nil when none."},
+    /* ---- end posix-native-tty ---- */
     {NULL, NULL, NULL}
 };
 

@@ -154,3 +154,13 @@
   made without a privilege where Developer Mode allows; true, or nil when
   Windows grants no link."
   n/symlink-create)
+
+# ---- posix-native-tty (native/ncsys.c's block of that name): the
+# terminal's attributes and size by termios and TIOCGWINSZ, in place of
+# stty(1); each refuses on Windows, where the console calls stand in.
+(def tty-attributes "POSIX: PATH's terminal attributes (opaque bytes), nil for no terminal." n/tty-attributes)
+(def tty-set-attributes "POSIX: set attributes tty-attributes answered; whether it took." n/tty-set-attributes)
+(def tty-raw "POSIX: PATH raw, as the port's stty line set it (output processing kept); whether it took." n/tty-raw)
+(def tty-echo "POSIX: PATH's echo ON or off; whether it took." n/tty-echo)
+(def tty-sane "POSIX: `stty sane`'s attributes on PATH; whether it took." n/tty-sane)
+(def tty-size "POSIX: [columns rows] of the terminal at PATH, nil when none." n/tty-size)
