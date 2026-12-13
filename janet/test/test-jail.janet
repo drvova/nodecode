@@ -527,9 +527,13 @@
               (when (nil? f) (array/push seen "closed") (break))
               (def text (string/format "%j" f))
               (array/push seen (if (string/find "\"error\"" text) text (string/slice text 0 (min 300 (length text)))))
-              (when (string/find "probe:" text)
-                (when-let [i (string/find "probe:" text) j (string/find ":end" text i)]
-                  (set result (string/slice text i j))))))
+              # The eval's answer, not the form the tool call streams.
+              (when-let [hit (peg/match ~(any (+ (* (<- (* "probe:" (any (range "09")) ":" (+ "read" "denied")
+                                                          ":" (+ "wrote" "refused") ":" (+ "wrote" "refused")))
+                                                     ":end")
+                                                  1))
+                                        text)]
+                (when (first hit) (set result (first hit))))))
           ([e] nil))
         (check (= "probe:1:denied:wrote:refused" result)
                (string "inside: sandboxed, auth.json denied, the folder written, the account's profile not: "
