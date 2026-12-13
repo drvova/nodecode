@@ -339,7 +339,7 @@
   (file/write f bytes)
   (file/flush f)
   (file/close f)
-  (unless util/windows? (os/chmod tmp 8r600))
+  (util/owner-only! tmp 8r600)
   (util/rename-over tmp p)
   (os/stat p :size))
 

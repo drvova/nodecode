@@ -139,12 +139,13 @@
     # console, WIC), one or two tables each.  The image's and the tables'
     # limits moved with them, their room kept.
     # The rest of Windows made native (the console's control events, warm
-    # launch, links; the eval worker's job object, the jail's ACLs and
-    # restricted token) bound a dozen more natives in sys.janet and took the
-    # eager image to 2,380 tables; the tables' limit moved to 2,420.
+    # launch, links), private files, per-user folders and paths, the eval
+    # worker's job object and the jail's ACLs and restricted token, and the
+    # gateway's Task Scheduler task bound a few dozen more natives in
+    # sys.janet and util; none of it a module landed eager.
     (check (< (x :image) 4830000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
-    (check (< (x :tables) 2420) (string "the eager image holds " (x :tables) " tables"))
+    (check (< (x :tables) 2470) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
     (check (= (x :slots) (x :slots-deflated)) "every slot is packed, deflated")

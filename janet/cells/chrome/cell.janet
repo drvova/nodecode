@@ -1369,9 +1369,9 @@ Rules:
           tmp (string file ".tmp-" (os/getpid))]
       (util/mkdirp (util/dirname file))
       (def f (os/open tmp :wct 8r600))
+      (util/owner-only! tmp 8r600)
       (:write f (string secret "\n"))
       (:close f)
-      (os/chmod tmp 8r600)
       (util/rename-over tmp file)
       secret)))
 

@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: MIT
 
 (import /nodecode/util)
+(import /nodecode/sys)
 (import /nodecode/json)
 
 # Hermetic: no test asks the real service manager for a gateway unit.
@@ -62,14 +63,28 @@
     (eprint "  (not checked on Windows) " current ": " what " -- " why)
     true))
 
+(defn check-owner-only
+  "Windows: check that PATH admits its owner alone -- a protected access
+  list of one entry, this user's (util/owner-only!) -- what 0600 and 0700
+  are on POSIX.  Wine keeps no access lists on its files: there the check is
+  skipped, saying so."
+  [path msg]
+  (def r (try (sys/owner-only? (string path)) ([_] nil)))
+  (if (and (not= true r) (os/getenv "NODECODE_UNDER_WINE"))
+    (eprint "  (not checked under " (os/getenv "NODECODE_UNDER_WINE") ") " current ": "
+            (or msg "owner-only") " -- wine keeps no access list on a file")
+    (check (= true r) (or msg (string path " admits its owner alone")))))
+
 (defmacro check-mode
-  "Check that PATH's permission bits are MODE (8r600, ...), except on
-  Windows, which keeps no POSIX modes (upstream sets none there): there the
-  check is skipped, saying so."
+  "Check that PATH's permission bits are MODE (8r600, ...).  On Windows,
+  which keeps no POSIX modes, 8r600 and 8r700 are checked as owner-only
+  access lists (check-owner-only); any other mode is skipped, saying so."
   [path mode &opt msg]
-  ~(unless (,not-on-windows ,(or msg (string/format "mode %o" mode))
-             "Windows keeps no POSIX modes, and upstream sets none there")
-     (check (= ,mode (band 8r777 (os/stat ,path :int-permissions))) ,msg)))
+  ~(if (and util/windows? ,(truthy? (index-of mode [8r600 8r700])))
+     (,check-owner-only ,path ,msg)
+     (unless (,not-on-windows ,(or msg (string/format "mode %o" mode))
+               "Windows keeps no POSIX modes")
+       (check (= ,mode (band 8r777 (os/stat ,path :int-permissions))) ,msg))))
 
 (defmacro deftest [name & body]
   ~(do

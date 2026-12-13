@@ -186,3 +186,19 @@
 (def stop-event-set "Windows: signal the named event NAME; true, nil when no process holds it." n/stop-event-set)
 (def console-detach "Windows: alone on a console of its own, let go of it and write stdout and stderr to LOG; whether it did." n/console-detach)
 (def process-parents "Windows: every process's parent pid, {pid ppid ...}." n/process-parents)
+# ---- win-native-private (native/ncsys.c's block of that name): what 0600
+# and 0700 are on Windows, and its per-user folders.
+(def owner-only
+  "Windows: PATH's DACL made protected with one ACE, full control for this
+  process's user (a FOLDER's inherited by what is made in it); whether it
+  took."
+  n/owner-only)
+(def owner-only?
+  "Windows: whether PATH's DACL is protected and admits this process's user
+  alone; nil when it cannot be read."
+  n/owner-only?)
+(def known-folder
+  "Windows: :profile, :local-app-data or :roaming-app-data's path
+  (SHGetKnownFolderPath), or nil."
+  n/known-folder)
+(def temp-path "Windows: the user's temporary folder (GetTempPathW), or nil." n/temp-path)

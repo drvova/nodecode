@@ -55,7 +55,7 @@
   (cond (empty? p) nil
         (absolute-path? p) p
         (or (= p "~") (string/has-prefix? "~/" p))
-        (when-let [home (os/getenv "HOME")] (string (string/trimr home "/") (string/slice p 1)))
+        (util/expand-home p)
         (string (workspace-directory) "/" p)))
 
 (defn percent-encode

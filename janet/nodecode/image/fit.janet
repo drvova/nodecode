@@ -524,7 +524,7 @@
     "image/gif" (wrap-decoder "GIF" |(pixels ;(gif-decode $ (limits :max-pixels))))})
 
 (defn- cache-dir []
-  (def base (or (os/getenv "XDG_CACHE_HOME") (util/path-join (or (os/getenv "HOME") (os/getenv "USERPROFILE") ".") ".cache")))
+  (def base (util/cache-root))
   (util/path-join base "nodecode" "fit"))
 
 (defn transcoded-pixels

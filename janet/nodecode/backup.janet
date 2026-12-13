@@ -74,7 +74,7 @@
   (def archive (util/path-join (backups-dir) name))
   (when (util/exists? archive) (refuse 409 "backup_exists" (string "a backup named " name " was made this second")))
   (util/mkdirp (backups-dir))
-  (os/chmod (backups-dir) 8r700)
+  (util/owner-only! (backups-dir) 8r700)
   (def store-file (if-let [st (organism/state :store)] (st :path) (paths/store-path)))
   (def [_ holds] (profiles/export-home (paths/home) archive :whole true :store store-file :step step))
   (def note @{"created_at" (util/iso-time) "profile" (paths/profile-name)
@@ -82,7 +82,7 @@
   (when-let [st (and (index-of "history.jsonl" holds) (organism/state :store))]
     (put note "sessions" (length (store/sessions st))))
   (util/write-atomic (note-path name) (json/encode note))
-  (os/chmod (note-path name) 8r600)
+  (util/owner-only! (note-path name) 8r600)
   name)
 
 (defn backups

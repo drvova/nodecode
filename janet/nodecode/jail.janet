@@ -366,9 +366,9 @@
   (seq [name :in ["sandbox.jsonc" "config.jsonc"]
         :let [path (home-path home name)]
         :when (not (util/exists? path))]
-    (unless (util/dir? home) (util/mkdirp home) (unless util/windows? (os/chmod home 8r700)))
+    (unless (util/dir? home) (util/mkdirp home) (util/owner-only! home 8r700))
     (util/write-atomic path "{}\n")
-    (unless util/windows? (os/chmod path 8r600))
+    (util/owner-only! path 8r600)
     path))
 
 (defn unsplit-keys
@@ -628,9 +628,9 @@ exec 3>&- "$@"``)
         (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" (util/token 32))
         (each d [run cache srt-temporary jail-temporary]
           (util/mkdirp d)
-          (unless util/windows? (os/chmod d 8r700)))
+          (util/owner-only! d 8r700))
         (util/write-atomic settings-path (json/encode object))
-        (unless util/windows? (os/chmod settings-path 8r600))
+        (util/owner-only! settings-path 8r600)
         (set plan (if windows
                     {:windows true :settings settings-path :port port}
                     {:srt srt :settings settings-path :port port :run run :cache cache

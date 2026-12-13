@@ -89,7 +89,7 @@
                   (let [p (paths/token-path)
                         t (util/token 32)]
                     (util/write-atomic p (string t "\n"))
-                    (os/chmod p 8r600)
+                    (util/owner-only! p 8r600)
                     t))]
         (put state :token t)
         t)))

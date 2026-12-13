@@ -80,12 +80,12 @@
 
 (defn- private-dir [d]
   (util/mkdirp d)
-  (unless util/windows? (os/chmod d 8r700))
+  (util/owner-only! d 8r700)
   d)
 
 (defn- write-private [p text]
   (util/write-atomic p text)
-  (unless util/windows? (os/chmod p 8r600))
+  (util/owner-only! p 8r600)
   p)
 
 (defn- abbreviated [p]

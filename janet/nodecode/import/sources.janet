@@ -38,7 +38,7 @@
 
 (defn- inside? [path folder]
   (def real (util/real-path folder))
-  (and real path (or (= path real) (string/has-prefix? (string real "/") path))))
+  (and real path (util/path-within? path real)))
 
 (defn- links-into
   "The links in the linked-skills cell reaching FOLDER or a folder in it."

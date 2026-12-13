@@ -163,8 +163,8 @@
   [store]
   (def storage (canonical-dir (util/dirname (store :git-dir))))
   (def root (store :workspace))
-  (when (and storage (string/has-prefix? root storage))
-    (def rel (string/trimr (string/slice storage (length root)) "/"))
+  (when (and storage (util/path-within? storage root))
+    (def rel (string/trimr (string/slice storage (length root)) "/\\"))
     (if (empty? rel) "." rel)))
 
 (defn- staging-pathspec [store]

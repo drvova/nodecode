@@ -26,8 +26,7 @@
   (defn env [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
   (or (env "NODECODE_MODELS_CATALOG")
       (util/path-join (or (env "XDG_CACHE_HOME")
-                          (when (= :windows (os/which)) (env "LOCALAPPDATA"))
-                          (util/path-join (or (env "HOME") (env "USERPROFILE") ".") ".cache"))
+                          (util/cache-root))
                       "nodecode" "models.dev" "api.json")))
 
 (def- max-bytes (* 8 1024 1024))
