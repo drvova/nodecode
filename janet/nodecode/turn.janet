@@ -574,13 +574,18 @@
                          "attached" {"attachment" true}) tid)
       (array/clear (turn :attachments)))
     (try (turn-round @{:session-id sid :turn-id tid :turn turn :round rounds})
-      ([e] (tasks/log "round point of " sid ": " e)))
+      ([e] (when (= e registry/cancel-signal) (error e))
+        (tasks/log "round point of " sid ": " e)))
     # The tools ride the pin too: one bound since is offered at the next.
     (def [system head tools] (live :prompt))
     # Keep the context inside the window the target is known to have: warned
     # once, then whole turns leave, oldest first, then the live turn thins.
     (try (context/govern st sid tid t system head tools live)
-      ([e] (tasks/log "the window of " sid " was not governed: " e)))
+      ([e] (when (= e registry/cancel-signal) (error e))
+        (tasks/log "the window of " sid " was not governed: " e)))
+    # A cancel asked for is this turn's end before the provider is asked,
+    # even one a slow step before here caught (a hook's, a git call's).
+    (when (turn :cancel-asked) (error registry/cancel-signal))
     # The attempt's first and last delta: its wait and its streaming time.
     (def clock @{})
     (def publish (delta-publisher sid tid))
@@ -931,6 +936,7 @@
   (cond
     (and turn (or (nil? turn-id) (= turn-id (turn :id))))
     (do (put turn :retract retract)
+      (put turn :cancel-asked true)
       (tasks/cancel (r :task) registry/cancel-signal)
       {:status "accepted" :turn_id (turn :id)})
     (if-let [i (find-index |(= turn-id ($ :id)) (r :queue))]
