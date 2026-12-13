@@ -114,9 +114,17 @@ jobs:
       - name: Toolchain (macOS)
         if: runner.os == 'macOS'
         # OpenSSL 3 from Homebrew, linked statically from its prefix.
+        # ffmpeg from imageio-ffmpeg's static build: Homebrew has no Intel
+        # bottles for it and builds it from source, past the job's hour.
         run: |
-          brew install openssl@3 ffmpeg
+          brew install openssl@3
           echo "NODECODE_SSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/ff"
+          "$RUNNER_TEMP/ff/bin/pip" install -q imageio-ffmpeg
+          mkdir -p "$RUNNER_TEMP/bin"
+          ln -sf "$("$RUNNER_TEMP/ff/bin/python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$RUNNER_TEMP/bin/ffmpeg"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/ffmpeg" -hide_banner -encoders | grep -i opus
       - name: Janet at the pinned commit, with jpm
         working-directory: janet
         run: |
