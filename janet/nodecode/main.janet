@@ -43,6 +43,7 @@
 (import ./activity)
 (import ./term/terminal)
 (import ./sys)
+(import ./term/console-events)
 (import ./http)
 (import ./import/route :as import-route)
 (import ./freeze)
@@ -319,7 +320,14 @@
   (var i 0)
   (while (< i (length args))
     (def a (args i))
-    (if (index-of a ["-p" "--profile"])
+    (cond
+      # --home HOME: NODECODE_HOME for this process, as a Windows task's
+      # command line carries it (a task has no environment of its own).
+      (= a "--home")
+      (let [v (or (get args (inc i)) (refuse 2 "--home needs a HOME"))]
+        (os/setenv "NODECODE_HOME" v)
+        (+= i 2))
+      (index-of a ["-p" "--profile"])
       (let [v (or (get args (inc i)) (refuse 2 a " needs a NAME"))]
         (when (o :profile) (refuse 2 a " names a second profile, " v "; a launch runs one"))
         (unless (paths/profile-name? v)
@@ -550,10 +558,24 @@
   (gccollect)
   (launch/start-launch-image-keeper)
   # Windows has no signals to catch (Janet's os/sigaction refuses there):
-  # a stop comes as the shutdown command, or the process is ended whole.
-  (unless util/windows?
-    (os/sigaction :term stop true)
-    (os/sigaction :int stop true))
+  # a stop comes as the named event `gateway stop' sets (SIGTERM's part),
+  # or as the console's Ctrl-C, Ctrl-Break or its closing (SIGINT's and
+  # SIGHUP's), taken through term/console-events; else the shutdown
+  # command, or the process is ended whole.
+  (var stop-console-events nil)
+  (if util/windows?
+    (do
+      (def event (try (sys/stop-event-open (background/stop-event-name (util/dirname store-path))) ([_] nil)))
+      (when event
+        (tasks/spawn "stop-event"
+                     (fn []
+                       (while (not (sys/stop-event-wait event 0)) (ev/sleep 0.25))
+                       (put restart/state :stop-reason "a gateway stop")
+                       (stop))))
+      (set stop-console-events (console-events/watch (fn [_] (stop)))))
+    (do
+      (os/sigaction :term stop true)
+      (os/sigaction :int stop true)))
   (when auto-exit
     # Started by a client: live while one is attached or a turn runs.
     (tasks/spawn "auto-exit"
@@ -577,6 +599,7 @@
   (gateway/stop)
   (store/close (organism/store))
   (sys/unlock lock)
+  (when stop-console-events (stop-console-events) (console-events/done))
   (os/exit 0))
 
 # ------------------------------------------------------------- commands
@@ -735,11 +758,31 @@
                         2 :error])))
   (case verb
     "status" (do (nothing-more) (report (background/gateway-state)) 0)
-    "run" (do (nothing-more) (background/await-free-store store-path) (serve store-path))
+    "run" (do (nothing-more)
+            # Windows gives a task's console program a console of its own:
+            # the gateway lets go of it and writes to its log, as launchd's
+            # agent does to its file.
+            (when (and util/windows? (= :taskscheduler (background/service-manager)))
+              (when-let [log (background/gateway-log-path)]
+                (util/mkdirp (util/dirname log))
+                (when (> (or (os/stat log :size) 0) (* 8 1024 1024))
+                  (try (util/rename-over log (string log ".old")) ([_] nil)))
+                (try (sys/console-detach log) ([_] nil))))
+            (background/await-free-store store-path) (serve store-path))
     "stop" (do (nothing-more)
-             (with-organism store-path
-               (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
-                            (do (print "not running") 0)))))
+             (if util/windows?
+               # The stop event first (a clean shutdown, as SIGTERM), else
+               # the shutdown command, and the process ended past the wait.
+               (do (print (case (background/stop-organism
+                                  :send (fn [] (with-organism store-path
+                                                 (fn [conn] (when conn (client/command conn {"type" "shutdown"}) true)))))
+                            :not-running "not running"
+                            :ended "stopped: it did not let go in time, and its process was ended"
+                            "stopping"))
+                 0)
+               (with-organism store-path
+                 (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
+                              (do (print "not running") 0))))))
     "setup" (do (when (> (length words) 1)
                   (refuse 2 "gateway setup takes one CHANNEL: nodecode gateway setup discord"))
               (unless (and (os/isatty stdin) (os/isatty stdout))
@@ -754,7 +797,11 @@
     "logs" (let [follow (some |(index-of $ ["--follow" "-f"]) words)]
              (if follow
                (do (unless (background/gateway-unit-path) (refuse 1 "gateway logs: " (background/platform-reason)))
-                 (os/execute (background/gateway-log-argv :follow true) :p))
+                 (if-let [argv (background/gateway-log-argv :follow true)]
+                   (os/execute argv :p)
+                   # A log file (launchd, the Task Scheduler): followed in
+                   # this process, no tail(1).
+                   (do (background/follow-log (background/gateway-log-path)) 0)))
                (do (nothing-more) (print (act |(background/gateway-log-text))) 0)))))
 
 (defn- head-status

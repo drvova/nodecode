@@ -97,7 +97,7 @@ if [ ! -f "$ossl/lib/libssl.a" ]; then
 fi
 
 # --- 3. ncsys ---------------------------------------------------------------
-winlibs="-lws2_32 -lcrypt32 -ladvapi32 -luser32 -lgdi32 -lshell32 -lbcrypt -lpsapi -lwsock32 -lole32 -lwindowscodecs -luuid"
+winlibs="-lws2_32 -lcrypt32 -ladvapi32 -luser32 -lgdi32 -lshell32 -lbcrypt -lpsapi -lwsock32 -lole32 -loleaut32 -ltaskschd -lwindowscodecs -luuid"
 nflags="-std=c99 -O2 -Wall -I$jw/include -I$ossl/include"
 stage="$work/stage"
 mkdir -p "$stage/build"

@@ -41,6 +41,8 @@
 #include <tlhelp32.h>
 #include <wincodec.h>
 #include <io.h>
+#include <oleauto.h>
+#include <taskschd.h>
 #include <shellapi.h>
 #include <fcntl.h>
 #else
@@ -2573,6 +2575,325 @@ WINDOWS_ONLY(cfun_symlink_create)
 #endif
 /* ---- end win-native-rest ---- */
 
+/* ---- win-native-service ---- */
+/*
+ * The background gateway on Windows: what systemd's user unit is on Linux
+ * and a LaunchAgent on macOS, a per-user Task Scheduler task (the Task
+ * Scheduler 2.0 COM API, ITaskService -- no schtasks.exe, no admin): it is
+ * registered from its XML definition, runs at the user's logon with the
+ * user's own interactive token at least privilege, and is asked its state,
+ * run, stopped and deleted here.  Beside it, the named event a `gateway
+ * stop' sets and the serving organism waits on (Windows has no SIGTERM),
+ * and the console a task's process is given, which the gateway lets go of
+ * for its log.
+ */
+
+#ifdef _WIN32
+
+static int task_com_up(void) {
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    return SUCCEEDED(co);
+}
+
+static void task_panic(const char *what, HRESULT hr) {
+    char buf[256];
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD) hr,
+                             0, buf, sizeof(buf), NULL);
+    while (n > 0 && (buf[n - 1] == '\r' || buf[n - 1] == '\n' || buf[n - 1] == '.')) buf[--n] = 0;
+    if (n) janet_panicf("%s: %s (0x%08x)", what, buf, (unsigned) hr);
+    janet_panicf("%s: 0x%08x", what, (unsigned) hr);
+}
+
+/* The Task Scheduler's root folder, connected as this user; NULL with HR
+ * set when the service cannot be reached. */
+static ITaskFolder *task_root(HRESULT *hr) {
+    ITaskService *svc = NULL;
+    ITaskFolder *root = NULL;
+    *hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **) &svc);
+    if (FAILED(*hr)) return NULL;
+    VARIANT empty;
+    VariantInit(&empty);
+    *hr = ITaskService_Connect(svc, empty, empty, empty, empty);
+    if (SUCCEEDED(*hr)) {
+        BSTR slash = SysAllocString(L"\\");
+        *hr = ITaskService_GetFolder(svc, slash, &root);
+        SysFreeString(slash);
+    }
+    ITaskService_Release(svc);
+    return SUCCEEDED(*hr) ? root : NULL;
+}
+
+/* NAME's registered task, NULL when there is none (HR says why). */
+static IRegisteredTask *task_named(ITaskFolder *root, const char *name, HRESULT *hr) {
+    IRegisteredTask *task = NULL;
+    wchar_t *w = wide(name);
+    BSTR b = SysAllocString(w);
+    janet_sfree(w);
+    *hr = ITaskFolder_GetTask(root, b, &task);
+    SysFreeString(b);
+    return SUCCEEDED(*hr) ? task : NULL;
+}
+
+#define TASK_MISSING(hr) ((hr) == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || \
+                          (hr) == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+
+/* (task-register name xml) -> true once the task NAME holds the definition
+ * XML (created, or replaced), registered for this user's interactive
+ * logon; raises with Windows' words when the scheduler refuses it. */
+static Janet cfun_task_register(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    const char *name = (const char *) janet_getstring(argv, 0);
+    const char *xml = (const char *) janet_getstring(argv, 1);
+    int com = task_com_up();
+    HRESULT hr;
+    ITaskFolder *root = task_root(&hr);
+    if (!root) { if (com) CoUninitialize(); task_panic("the Task Scheduler", hr); }
+    wchar_t *wn = wide(name), *wx = wide(xml);
+    BSTR bn = SysAllocString(wn), bx = SysAllocString(wx);
+    janet_sfree(wn);
+    janet_sfree(wx);
+    VARIANT empty, sddl;
+    VariantInit(&empty);
+    VariantInit(&sddl);
+    IRegisteredTask *task = NULL;
+    hr = ITaskFolder_RegisterTask(root, bn, bx, TASK_CREATE_OR_UPDATE, empty, empty,
+                                  TASK_LOGON_INTERACTIVE_TOKEN, sddl, &task);
+    SysFreeString(bn);
+    SysFreeString(bx);
+    if (task) IRegisteredTask_Release(task);
+    ITaskFolder_Release(root);
+    if (com) CoUninitialize();
+    if (FAILED(hr)) task_panic("registering the gateway's task", hr);
+    return janet_wrap_true();
+}
+
+/* (task-delete name) -> true once the task NAME is gone, nil when there
+ * was none. */
+static Janet cfun_task_delete(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const char *name = (const char *) janet_getstring(argv, 0);
+    int com = task_com_up();
+    HRESULT hr;
+    ITaskFolder *root = task_root(&hr);
+    if (!root) { if (com) CoUninitialize(); task_panic("the Task Scheduler", hr); }
+    wchar_t *w = wide(name);
+    BSTR b = SysAllocString(w);
+    janet_sfree(w);
+    hr = ITaskFolder_DeleteTask(root, b, 0);
+    SysFreeString(b);
+    ITaskFolder_Release(root);
+    if (com) CoUninitialize();
+    if (TASK_MISSING(hr)) return janet_wrap_nil();
+    if (FAILED(hr)) task_panic("deleting the gateway's task", hr);
+    return janet_wrap_true();
+}
+
+/* (task-state name) -> nil when no task NAME is registered, else
+ * {:enabled :state :last-result :pids}: :state :running, :ready, :queued,
+ * :disabled or :unknown; :last-result the exit code or HRESULT of its last
+ * run (0x41303: never run); :pids the processes its running instances
+ * started.  Raises when the scheduler cannot be reached. */
+static Janet cfun_task_state(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const char *name = (const char *) janet_getstring(argv, 0);
+    int com = task_com_up();
+    HRESULT hr;
+    ITaskFolder *root = task_root(&hr);
+    if (!root) { if (com) CoUninitialize(); task_panic("the Task Scheduler", hr); }
+    IRegisteredTask *task = task_named(root, name, &hr);
+    ITaskFolder_Release(root);
+    if (!task) {
+        if (com) CoUninitialize();
+        if (TASK_MISSING(hr)) return janet_wrap_nil();
+        task_panic("reading the gateway's task", hr);
+    }
+    TASK_STATE st = TASK_STATE_UNKNOWN;
+    VARIANT_BOOL enabled = VARIANT_FALSE;
+    LONG last = 0;
+    IRegisteredTask_get_State(task, &st);
+    IRegisteredTask_get_Enabled(task, &enabled);
+    IRegisteredTask_get_LastTaskResult(task, &last);
+    JanetArray *pids = janet_array(0);
+    IRunningTaskCollection *running = NULL;
+    if (SUCCEEDED(IRegisteredTask_GetInstances(task, 0, &running)) && running) {
+        LONG count = 0;
+        IRunningTaskCollection_get_Count(running, &count);
+        for (LONG i = 1; i <= count; i++) {
+            VARIANT at;
+            VariantInit(&at);
+            at.vt = VT_I4;
+            at.lVal = i;
+            IRunningTask *one = NULL;
+            if (SUCCEEDED(IRunningTaskCollection_get_Item(running, at, &one)) && one) {
+                DWORD pid = 0;
+                if (SUCCEEDED(IRunningTask_get_EnginePID(one, &pid)) && pid)
+                    janet_array_push(pids, janet_wrap_number((double) pid));
+                IRunningTask_Release(one);
+            }
+        }
+        IRunningTaskCollection_Release(running);
+    }
+    IRegisteredTask_Release(task);
+    if (com) CoUninitialize();
+    const char *word = st == TASK_STATE_RUNNING ? "running" : st == TASK_STATE_READY ? "ready"
+                     : st == TASK_STATE_QUEUED ? "queued" : st == TASK_STATE_DISABLED ? "disabled" : "unknown";
+    JanetKV *s = janet_struct_begin(4);
+    janet_struct_put(s, janet_ckeywordv("enabled"), janet_wrap_boolean(enabled != VARIANT_FALSE));
+    janet_struct_put(s, janet_ckeywordv("state"), janet_ckeywordv(word));
+    janet_struct_put(s, janet_ckeywordv("last-result"), janet_wrap_number((double) (uint32_t) last));
+    janet_struct_put(s, janet_ckeywordv("pids"), janet_wrap_array(pids));
+    return janet_wrap_struct(janet_struct_end(s));
+}
+
+/* (task-control name verb) -> what VERB did to the task NAME: :run starts
+ * it now (IRegisteredTask::Run), :stop ends its running instances
+ * (IRegisteredTask::Stop), :enable and :disable set whether its logon
+ * trigger fires.  nil when there is no such task. */
+static Janet cfun_task_control(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    const char *name = (const char *) janet_getstring(argv, 0);
+    JanetKeyword verb = janet_getkeyword(argv, 1);
+    int com = task_com_up();
+    HRESULT hr;
+    ITaskFolder *root = task_root(&hr);
+    if (!root) { if (com) CoUninitialize(); task_panic("the Task Scheduler", hr); }
+    IRegisteredTask *task = task_named(root, name, &hr);
+    ITaskFolder_Release(root);
+    if (!task) {
+        if (com) CoUninitialize();
+        if (TASK_MISSING(hr)) return janet_wrap_nil();
+        task_panic("reading the gateway's task", hr);
+    }
+    const char *what;
+    if (!janet_cstrcmp(verb, "run")) {
+        VARIANT none;
+        VariantInit(&none);
+        IRunningTask *one = NULL;
+        hr = IRegisteredTask_Run(task, none, &one);
+        if (one) IRunningTask_Release(one);
+        what = "starting the gateway's task";
+    } else if (!janet_cstrcmp(verb, "stop")) {
+        hr = IRegisteredTask_Stop(task, 0);
+        what = "stopping the gateway's task";
+    } else if (!janet_cstrcmp(verb, "enable") || !janet_cstrcmp(verb, "disable")) {
+        hr = IRegisteredTask_put_Enabled(task, janet_cstrcmp(verb, "enable") ? VARIANT_FALSE : VARIANT_TRUE);
+        what = "enabling the gateway's task";
+    } else {
+        IRegisteredTask_Release(task);
+        if (com) CoUninitialize();
+        janet_panicf("expected :run, :stop, :enable or :disable, got %v", argv[1]);
+    }
+    IRegisteredTask_Release(task);
+    if (com) CoUninitialize();
+    if (FAILED(hr)) task_panic(what, hr);
+    return janet_wrap_true();
+}
+
+/* ---- the stop event ---- */
+
+/* (stop-event-open name) -> the named event NAME (Local\...), made when
+ * none is, not signalled; a pointer only this process's stop-event-wait
+ * reads. */
+static Janet cfun_stop_event_open(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *w = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = CreateEventW(NULL, TRUE, FALSE, w);
+    janet_sfree(w);
+    if (!h) win_panic("the gateway's stop event");
+    /* An event left signalled by a stop that found nobody is no stop for
+     * the organism opening it now. */
+    ResetEvent(h);
+    return janet_wrap_pointer(h);
+}
+
+/* (stop-event-wait event ms) -> true once EVENT is signalled (within MS
+ * milliseconds, 0 to only look), false otherwise. */
+static Janet cfun_stop_event_wait(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    HANDLE h = (HANDLE) janet_getpointer(argv, 0);
+    int32_t ms = janet_getinteger(argv, 1);
+    return janet_wrap_boolean(WaitForSingleObject(h, ms < 0 ? 0 : (DWORD) ms) == WAIT_OBJECT_0);
+}
+
+/* (stop-event-close event) */
+static Janet cfun_stop_event_close(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    CloseHandle((HANDLE) janet_getpointer(argv, 0));
+    return janet_wrap_nil();
+}
+
+/* (stop-event-set name) -> true when an organism holds the event NAME
+ * open and it is now signalled; nil when none does. */
+static Janet cfun_stop_event_set(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *w = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = OpenEventW(EVENT_MODIFY_STATE, FALSE, w);
+    janet_sfree(w);
+    if (!h) return janet_wrap_nil();
+    BOOL ok = SetEvent(h);
+    CloseHandle(h);
+    return janet_wrap_boolean(ok);
+}
+
+/* (console-detach log) -> true once this process, alone on a console of
+ * its own (the one Windows gives a task's console program), has let go of
+ * it and writes its standard output and error to the file LOG (appended);
+ * false when it shares its console with others (a terminal's) or has none,
+ * and keeps its streams. */
+static Janet cfun_console_detach(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const char *log = (const char *) janet_getstring(argv, 0);
+    DWORD list[4];
+    DWORD n = GetConsoleProcessList(list, 4);
+    if (n != 1) return janet_wrap_false();
+    wchar_t *w = wide(log);
+    fflush(stdout);
+    fflush(stderr);
+    FILE *o = _wfreopen(w, L"ab", stdout);
+    FILE *e = _wfreopen(w, L"ab", stderr);
+    janet_sfree(w);
+    if (!o || !e) return janet_wrap_false();
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE) _get_osfhandle(_fileno(stdout)));
+    SetStdHandle(STD_ERROR_HANDLE, (HANDLE) _get_osfhandle(_fileno(stderr)));
+    FreeConsole();
+    return janet_wrap_true();
+}
+
+/* (process-parents) -> {pid parent-pid ...} for every process this user
+ * can see (a Toolhelp snapshot): what ps -o pid,ppid prints on POSIX. */
+static Janet cfun_process_parents(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) win_panic("the process table");
+    JanetTable *t = janet_table(64);
+    PROCESSENTRY32W e;
+    e.dwSize = sizeof(e);
+    for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e))
+        janet_table_put(t, janet_wrap_number((double) e.th32ProcessID),
+                        janet_wrap_number((double) e.th32ParentProcessID));
+    CloseHandle(snap);
+    return janet_wrap_struct(janet_table_to_struct(t));
+}
+
+#else /* POSIX */
+
+WINDOWS_ONLY(cfun_process_parents)
+WINDOWS_ONLY(cfun_task_register)
+WINDOWS_ONLY(cfun_task_delete)
+WINDOWS_ONLY(cfun_task_state)
+WINDOWS_ONLY(cfun_task_control)
+WINDOWS_ONLY(cfun_stop_event_open)
+WINDOWS_ONLY(cfun_stop_event_wait)
+WINDOWS_ONLY(cfun_stop_event_close)
+WINDOWS_ONLY(cfun_stop_event_set)
+WINDOWS_ONLY(cfun_console_detach)
+
+#endif
+/* ---- end win-native-service ---- */
+
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
     {"client", cfun_client, "(tls/client ctx hostname)\n\nA client session bound to memory BIOs, with SNI and hostname checks."},
@@ -2654,6 +2975,18 @@ static const JanetReg cfuns[] = {
     {"file-id", cfun_file_id, "(file-id path)\n\nThe identity of what PATH names, links followed: VOLUME:INDEX on Windows, DEV:INO on POSIX; nil when nothing is there."},
     {"symlink-create", cfun_symlink_create, "(symlink-create link target &opt folder)\n\nWindows: a symbolic link at LINK naming TARGET (a folder's with FOLDER), unprivileged where Developer Mode allows; true, or nil when Windows grants no link."},
     /* ---- end win-native-rest ---- */
+    /* ---- win-native-service ---- */
+    {"task-register", cfun_task_register, "(task-register name xml)\n\nWindows: register the Task Scheduler task NAME (this user's, interactive logon) from its XML definition, created or replaced; true."},
+    {"task-delete", cfun_task_delete, "(task-delete name)\n\nWindows: delete the task NAME; true, nil when there was none."},
+    {"task-state", cfun_task_state, "(task-state name)\n\nWindows: the task NAME as {:enabled :state :last-result :pids}, nil when none is registered."},
+    {"task-control", cfun_task_control, "(task-control name verb)\n\nWindows: :run, :stop, :enable or :disable the task NAME; true, nil when there is no such task."},
+    {"stop-event-open", cfun_stop_event_open, "(stop-event-open name)\n\nWindows: the named event NAME, made when none is, reset."},
+    {"stop-event-wait", cfun_stop_event_wait, "(stop-event-wait event ms)\n\nWindows: whether EVENT is signalled within MS milliseconds."},
+    {"stop-event-close", cfun_stop_event_close, "(stop-event-close event)"},
+    {"stop-event-set", cfun_stop_event_set, "(stop-event-set name)\n\nWindows: signal the named event NAME; true, nil when no process holds it."},
+    {"console-detach", cfun_console_detach, "(console-detach log)\n\nWindows: alone on a console of its own, let go of it and write stdout and stderr to LOG; whether it did."},
+    {"process-parents", cfun_process_parents, "(process-parents)\n\nWindows: every process's parent, {pid parent-pid ...}, from a Toolhelp snapshot."},
+    /* ---- end win-native-service ---- */
     {NULL, NULL, NULL}
 };
 
