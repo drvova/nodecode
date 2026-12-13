@@ -48,7 +48,7 @@ behaves differently or is not ported.
 | (none) | `sandbox.janet` | Isolated eval: a separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
 | `gateway/background.lisp` (the gateway unit, `gateway on/off/restart/status/logs/run`), `keep-running` of `gateway/gateway.lisp` | `background.janet`, `organism.janet`, `main.janet` | This home's organism kept running by systemd (a user unit), launchd (a LaunchAgent) or, on Windows, the Task Scheduler (a logon task); see "Background gateway" |
-| `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1), on Windows through the console's modes and screen buffer, its keys read as input records (win32-input-mode); the Elm program loop on fibers; the cell diff painter |
+| `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through termios and TIOCGWINSZ (ncsys.c's posix-native-tty block), on Windows through the console's modes and screen buffer, its keys read as input records (win32-input-mode); the Elm program loop on fibers; the cell diff painter |
 | `session/workspace-journal.lisp` | `workspace-journal.janet` | Windows only: a `ReadDirectoryChangesW` epoch per workspace, so an unmoved one skips its capture's walk |
 | (none: this port's own) | `ui/*.janet` | The UI library the TUI draws with: text measure and wrap, styles and SGR, the cell canvas and its borders and washes, a box layout, list, field, key hints, hit regions, toasts, progress and tables; pure Janet, packed with the TUI. See `docs/ui.md`; `examples/ui-gallery.janet` shows it |
 | `tui/` core (model, view, frame, paint, theme, keys, mouse, editor, composer, status, timestamps, history, connection, fact-block, `transcript/`) | `tui/*.janet`, `tui/transcript/*.janet` | The full-screen TUI, the default at a terminal; see "Full-screen TUI" |
@@ -1376,7 +1376,7 @@ field, the key-hint bar, hit regions, the toast stack -- is the UI library's
 How it differs:
 
 - **Size.** Janet has no SIGWINCH binding, so a fiber measures the terminal
-  through `stty size` every 0.25 s, as upstream's Windows path polls; on
+  (TIOCGWINSZ, `sys/tty-size`) every 0.25 s, as upstream's Windows path polls; on
   Windows the console's screen buffer is read every 0.1 s, upstream's
   interval there.
 - **Worker.** `tui/worker.lisp` guards SBCL threads. Here commands run in
@@ -1563,8 +1563,8 @@ How it differs:
   the input fiber; two Ctrl+C presses (0x03 or kitty's `CSI 99;5u`) within
   1.5 seconds that the loop does not acknowledge within 1.5 more, or a quit
   the shutdown does not finish within 1.5 seconds, write the exit path's
-  bytes (`terminal/exit-sequence`), restore the stty attributes saved
-  before raw mode (`stty sane` without them) and exit with status 1
+  bytes (`terminal/exit-sequence`), restore the termios attributes saved
+  before raw mode (`sys/tty-sane` without them) and exit with status 1
   (prime exits 0). On Windows the same thread owns the console natively:
   it waits on CONIN$ (WaitForSingleObject, 20 ms at a time so a pause or
   stop is seen), takes the records (ReadConsoleInputW) and forwards their
@@ -1983,9 +1983,10 @@ is that janet.exe (build/windows is on wine's PATH), busybox also stands
 in as `bash` (tools/build-windows.sh copies it so), and each file gets a
 test root of its own, named from its drive (`Z:/tmp/ncw-PID/N`): wine
 hands every process the same few pids, so scratch homes named by pid
-would meet. With no argument it runs every test file but the seven
-`windows-excluded` names below: 80 files, 8,637 checks, every one
-holding.
+would meet. With no argument it runs every test file but the four
+`windows-excluded` names below: every other file, every check
+holding (test-cell-team and test-channel-peers joined the run when the
+team's scripts and the board promote stopped calling flock).
 
 A check that asserts what Windows does not do is not run there, and says
 so (`not-on-windows` and `check-mode` in test/harness.janet print "(not
@@ -2023,11 +2024,13 @@ context with the system stores; the shell through MinGit's sh.exe;
 nodecode.exe `serve`, `rpc`, `acp`, `mcp`, `web --print`, checkpoints
 across its restart; the warm launch cache end to end (an image built,
 verified, published, booted, and asked for by a serving organism: the
-three warm tests of test-snapshot); a file's identity; every cell's suite
-but team's; the gateway's Task Scheduler task registered, read and
-deleted, its stop event and a serving organism stopped by it (`gateway
-stop`, in about 0.6 s), the process parents from Toolhelp, and `gateway
-status`, `on` (to the task's registration), `logs` and `off` by hand.
+three warm tests of test-snapshot); a file's identity; every cell's suite,
+team's included (its ./note, ./lock and ./verify through sh.exe and
+`nodecode.exe append`/`lock`), and the board promote of test-channel-peers;
+the gateway's Task Scheduler task registered, read and deleted, its stop
+event and a serving organism stopped by it (`gateway stop`, in about
+0.6 s), the process parents from Toolhelp, and `gateway status`, `on` (to
+the task's registration), `logs` and `off` by hand.
 
 Compiled, not verified under wine:
 - Starting the gateway's task: wine 9.0's IRegisteredTask::Run answers
@@ -2063,16 +2066,8 @@ wine:
   copies what POSIX links).
 - test-channel-cards (its voice card) and test-discord-voice: ffmpeg
   encodes the spoken answer; it is not on wine's PATH.
-- test-channel-peers: the promote script runs `flock`, which MinGit's
-  busybox has not ("flock: not found").
 - test-import: its fixtures' SQLite databases are written by python3, not
   on wine's PATH.
-- test-cell-team: a team folder holds the appender `./log` and its file
-  `LOG`, one file on a file system that ignores case (Windows'), so each
-  write of LOG replaces the script; its `flock` is busybox's missing one
-  too. A layout question for the cell, not a test's; the rest of its
-  Windows port (the folder named by drive, ./verify through sh.exe, the
-  rename over a held file) holds.
 
 What the wine runs found and fixed, besides the patches above: the
 organism's serve refused to stop (`os/sigaction`, which Windows has not,
@@ -2266,7 +2261,15 @@ writing cryptography. OpenSSL is bound through memory BIOs, so all socket
 I/O stays on Janet's event loop: nonblocking, cancellable and under ev
 deadlines. The same library supplies SHA-1 (the WebSocket handshake),
 SHA-256 (content keys) and the CSPRNG (tokens). File locks
-(`flock`/`LockFileEx`) are here too, because Janet has no lock primitive.
+(`fcntl`/`LockFileEx`) are here too, because Janet has no lock primitive;
+`nodecode lock FILE COMMAND` and `nodecode append FILE LINE`
+(file-lock.janet, internal verbs) give them to shell scripts in place of
+flock(1): a team's `./note`, `./lock` and `./verify` call them, and a
+channel board's promote takes the lock in-process. The terminal's raw
+mode, echo and size are the "posix-native-tty" block (`tty-attributes`,
+`tty-set-attributes`, `tty-raw`, `tty-echo`, `tty-sane`, `tty-size`:
+tcgetattr/tcsetattr and TIOCGWINSZ; the stty(1) calls they replace are
+gone, and on Windows they refuse, the console's modes serving there).
 
 `tls/peer-facts` reads the finished handshake's facts for the connection
 check: the protocol version, the key-exchange group and the peer
@@ -2370,6 +2373,9 @@ Windows"):
 - the TLS context also takes the Windows ROOT and CA certificate stores
   (CertOpenSystemStoreW), as upstream's `lib/dial.lisp` does: OpenSSL's
   default paths are empty on Windows.
+
+What is left of the Windows sweep (POSIX-only shell-outs, `HOME`
+readers, the gateway, the sandbox) is tabled in `docs/windows-audit.md`.
 
 ## A Janet runtime defect, its fix and its guard
 

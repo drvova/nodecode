@@ -32,7 +32,7 @@
 #   chunks the bytes as the tty sent them; a Ctrl+C is the C0 byte 0x03 or
 #   the kitty keyboard's CSI 99;5u (`scan-ctrl-c`).  The forced exit
 #   writes the exit path's bytes to the terminal and restores the
-#   attributes stty saved before raw mode (`stty sane` without them).
+#   attributes raw mode saved before it (termios, ncsys's posix-native-tty; stty sane's without them).
 # - Windows: the reader is the console (`native-console`): the thread
 #   waits on CONIN$ a short while at a time (native/ncsys.c's
 #   console-wait, so its own fibers still run between waits), takes the
@@ -273,8 +273,9 @@
   (`restored`); on the console, the exit bytes to CONOUT$
   [:console-write bytes], then the modes and code pages raw mode saved
   ([:console-mode :in mode], [:console-mode :out mode], [:code-pages in
-  out]); else the bytes to the device [:write device bytes] and the stty
-  attributes [:stty tty attributes] (`sane` when none were saved)."
+  out]); else the bytes to the device [:write device bytes] and the
+  terminal's attributes [:tty-attributes tty attributes] (:sane, stty
+  sane's, when none were saved)."
   [o g]
   (cond
     (g :restored) []
@@ -286,7 +287,7 @@
          ;(if (= in-cp out-cp terminal/utf-8-code-page) [] [[:code-pages in-cp out-cp]])]
         [])]
     [;(if (o :device) [[:write (o :device) (g :restore)]] [])
-     ;(if (o :stty) [[:stty (o :stty) (or (o :attributes) "sane")]] [])]))
+     ;(if (o :stty) [[:tty-attributes (o :stty) (or (o :attributes) :sane)]] [])]))
 
 (defn- restore-step
   "Carry out one step of `restore-plan`; a step that fails is passed over."
@@ -297,8 +298,8 @@
       [:write device bytes] (with [f (file/open device :wb)]
                               (file/write f bytes)
                               (file/flush f))
-      [:stty tty attributes] (with [f (file/open tty :r)]
-                               (os/execute ["stty" attributes] :p {:in f}))
+      [:tty-attributes tty :sane] (sys/tty-sane tty)
+      [:tty-attributes tty attributes] (sys/tty-set-attributes tty attributes)
       [:console-write bytes] ((console :write) bytes)
       [:console-mode which mode] ((console :set-mode) which mode)
       [:code-pages in-cp out-cp] ((console :set-code-pages) in-cp out-cp))
@@ -394,9 +395,9 @@
   (`native-console`, the default on Windows without INPUT; false for none);
   DEVICE, where the restore bytes go off the console
   (terminal/terminal-device; false writes none); ATTRIBUTES, what raw mode
-  saved (terminal/saved-attributes: stty's settings, `stty sane` when nil;
+  saved (terminal/saved-attributes: termios's bytes, stty sane's when nil;
   on the console its [in-mode out-mode in-cp out-cp]); STTY, false to run
-  no stty; RESTORE, the bytes (terminal/exit-sequence); FORCE-AFTER and
+  no attributes back; RESTORE, the bytes (terminal/exit-sequence); FORCE-AFTER and
   WINDOW (the pair's) in seconds; EXIT, (fn [code]) in place of os/exit --
   a test's."
   [&named tty input console device attributes stty restore force-after window exit]

@@ -345,7 +345,7 @@ note says so. The operator sets, reads and ends one from /goal.``)
   (def cwd (cwd-of (goal :session)))
   (if (nil? cwd)
     [false "the session names no folder to run the check in"]
-    (let [r (run-bounded ["sh" "-c" (goal :check)] :seconds seconds :directory cwd)
+    (let [r (run-bounded (util/shell-argv (goal :check)) :seconds seconds :directory cwd)
           code (r :code)
           said (tail (trimmed (string (r :out) (if (= "" (r :err)) "" (string "\n" (r :err))))) detail-chars)]
       [(= code 0)

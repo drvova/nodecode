@@ -19,6 +19,7 @@
 # handlers, the live highlight) are plain keys of the dialog table.
 
 (import ../util)
+(import ../paths)
 (import ../term/message :as msg)
 (import ../term/program)
 (import ./theme)

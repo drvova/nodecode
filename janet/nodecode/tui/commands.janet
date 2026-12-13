@@ -29,6 +29,7 @@
 # today's usage) without upstream's attention ranking.
 
 (import ../util)
+(import ../paths)
 (import ../json)
 (import ../client)
 (import ../images)
@@ -720,7 +721,8 @@
   (def args (string/trim args))
   (def home (util/home-dir))
   (def given (cond (empty? args) nil
-                   (and home (or (= args "~") (string/has-prefix? "~/" args)))
+                   (and home (or (= args "~") (string/has-prefix? "~/" args)
+                                 (and util/windows? (string/has-prefix? "~\\" args))))
                    (string home (string/slice args 1))
                    (util/resolve-path args)))
   (cond (nil? given) (util/path-join (os/cwd) name)

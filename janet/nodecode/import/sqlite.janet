@@ -31,16 +31,35 @@ except Exception as e:
     json.dump({'error': str(e)}, sys.stdout)
 ``)
 
-(defn available? [] (not (nil? (util/which "python3"))))
+(var- python-argv-memo nil)
+
+(defn python-argv
+  "The argv that starts a Python with sqlite3, or nil: python3 on POSIX; on
+  Windows, where python.org installs `py' (the launcher) and `python', and
+  `python3' may be the Store's stand-in that installs rather than runs, each
+  is tried by importing sqlite3, the first that does taken."
+  []
+  (when (nil? python-argv-memo)
+    (set python-argv-memo
+         (or (some (fn [argv]
+                     (when (util/which (first argv))
+                       (def r (try (util/run [;argv "-I" "-c" "import sqlite3"]) ([_] nil)))
+                       (when (and r (zero? (r :code))) argv)))
+                   (if util/windows? [["py" "-3"] ["python"] ["python3"]] [["python3"]]))
+             false)))
+  (when python-argv-memo python-argv-memo))
+
+(defn available? [] (not (nil? (python-argv))))
 
 (defn query-all
   "Run each of QUERIES, [SQL PARAMS] pairs, against the SQLite file PATH
   read-only: one array of rows (arrays) per query. Raises on any failure."
   [path queries]
   (unless (available?)
-    (error "reading a SQLite store needs python3 on PATH (the Janet port binds no SQLite library)"))
+    (error (string "reading a SQLite store needs " (if util/windows? "Python (py or python)" "python3")
+                   " on PATH (the Janet port binds no SQLite library)")))
   (def input (json/encode [path (map |[($ 0) (or (get $ 1) [])] queries)]))
-  (def r (util/run ["python3" "-I" "-c" script] :input input))
+  (def r (util/run [;(python-argv) "-I" "-c" script] :input input))
   (def out (r :out))
   (def answer (try (json/decode (string (or out ""))) ([_] nil)))
   (cond

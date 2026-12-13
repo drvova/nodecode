@@ -18,6 +18,7 @@
 # models it ran; :takeover-unit the systemd user unit of its gateway.
 
 (import ../util)
+(import ../paths)
 (import ../registry)
 
 (defn- world [& kvs]

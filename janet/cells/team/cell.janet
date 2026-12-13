@@ -88,15 +88,15 @@ nothing a node defines is kept in the organism's layer.``)
           "anything you define sK-... so you never redefine a peer's function or the organism's; nothing "
           "you define is kept past this image. Score "
           "every real attempt with `./verify K <candidate>`: it prints the score and records it in "
-          "SCORES itself, so never write SCORES by hand. Append one line to LOG with `./log K KIND \"TEXT\"`, which writes `[node K <UTC time>] KIND: "
+          "SCORES itself, so never write SCORES by hand. Append one line to LOG with `./note K KIND \"TEXT\"`, which writes `[node K <UTC time>] KIND: "
           "TEXT` in one atomic write, a newline always -- only for measured progress, giving the score, "
           "the exact command that reproduces it, and the lineage (whose idea it builds on); label a weak "
           "claim weak. Spend part of your effort trying to falsify the leading idea, yours included, and "
-          "send what failed and the command that showed it through `./log K fail \"TEXT\"`. Re-read LOG and SCORES every few attempts. Adopt a "
+          "send what failed and the command that showed it through `./note K fail \"TEXT\"`. Re-read LOG and SCORES every few attempts. Adopt a "
           "peer's approach only when SCORES shows it clearly beating yours on a result you reproduced, or "
           "yours is blocked; record the adoption in ADOPTED with why, and keep one meaningful variation "
           "of your own (a parameter, a subcase, a representation, a fallback). best/ is the team's one "
-          "graded artifact: replace it only while holding `flock best.lock`, only after re-checking its "
+          "graded artifact: replace it only inside `./lock 'COMMAND'` (it holds best.lock), only after re-checking its "
           "current score under the lock, and only with a strictly better verified candidate. Every turn "
           "takes a real action and reads its result; bookkeeping is never a substitute for one. When "
           "`./verify` exits 0 the task is met: promote the candidate to best/, write SOLVED (your slot, "
@@ -125,15 +125,15 @@ nothing a node defines is kept in the organism's layer.``)
           "function or the organism's; nothing you define is kept past this image. You never message a peer: everything you share goes through the "
           "files here, and LOG is the channel. Read the team's standing with `(team/best \".\")` -- the "
           "last findings and the size of every file -- and open a file only for the one thing you need; "
-          "re-read it every few actions rather than the files whole. Append with `./log K KIND \"TEXT\"`, "
+          "re-read it every few actions rather than the files whole. Append with `./note K KIND \"TEXT\"`, "
           "which writes `[node K <UTC time>] KIND: TEXT` in one atomic write, a newline always: one line "
           "per result a peer should know -- what you did, what it showed, the exact command that "
           "reproduces it, and whose idea it builds on; label a weak claim weak. A failure and the command "
-          "that showed it go to DISCONFIRMED with `./log K fail \"TEXT\"`. Adopt a peer's approach only when LOG "
+          "that showed it go to DISCONFIRMED with `./note K fail \"TEXT\"`. Adopt a peer's approach only when LOG "
           "shows it clearly beating yours on a result you reproduced, or yours is blocked; record the "
           "adoption in ADOPTED with why, and keep one meaningful variation of your own. This team has no "
           "scorer: there is no ./score or ./verify, and you never write SCORES or SOLVED. best/ is the "
-          "team's one shared artifact: replace it only while holding `flock best.lock`, and only with "
+          "team's one shared artifact: replace it only inside `./lock 'COMMAND'` (it holds best.lock), and only with "
           "what you have shown is better. Every turn takes a real action and reads its result; "
           "bookkeeping is never a substitute for one. When the input is done, log what you did and end "
           "your turn: between inputs you sit idle. When the spend line says your budget is nearly spent, "
@@ -184,30 +184,58 @@ case "$n" in
   ''|*[!0-9.-]*) echo "./score did not print a number: $n" >&2; exit 2 ;;
 esac
 [ "$met" -eq 0 ] && m=1 || m=0
-( flock 9; printf '[slot %s %s] score=%s met=%s ref=%s\n' "$1" "$(date -u +%H:%M:%SZ)" "$n" "$m" "$2" >&9 ) 9>>SCORES
+NODECODE append SCORES "$(printf '[slot %s %s] score=%s met=%s ref=%s' "$1" "$(date -u +%H:%M:%SZ)" "$n" "$m" "$2")" || exit 2
 echo "score=$n met=$m"
 [ "$m" -eq 1 ]
 ``)
 
-(def log-script
-  "The appender team/open writes into every directory: one flock-protected
-  write per line, so two writers never interleave and no line lands cut."
+(def note-script
+  "The appender team/open writes into every directory: one locked write per
+  line (`nodecode append`), so two writers never interleave and no line
+  lands cut.  It is ./note, not ./log: the file LOG beside it would be the
+  same file where names ignore case (Windows')."
   ``#!/bin/sh
-# ./log K KIND TEXT... -- append one line to LOG, or to DISCONFIRMED for a
+# ./note K KIND TEXT... -- append one line to LOG, or to DISCONFIRMED for a
 # failure and ADOPTED for an adoption. One write, one line, a newline always:
 # three writers appending long lines by hand cut one entry mid-command.
 cd "$(dirname "$0")" || exit 2
 k=$1; kind=$2; shift 2
-{ [ -n "$k" ] && [ $# -ge 1 ]; } || { echo 'usage: ./log K KIND TEXT...' >&2; exit 2; }
+{ [ -n "$k" ] && [ $# -ge 1 ]; } || { echo 'usage: ./note K KIND TEXT...' >&2; exit 2; }
 case "$kind" in
   fail|failed|failure|disconfirmed) file=DISCONFIRMED ;;
   adopt|adopted|adoption) file=ADOPTED ;;
   *) file=LOG ;;
 esac
 line="[node $k $(date -u +%Y-%m-%dT%H:%M:%SZ)] $kind: $*"
-( flock 9; printf '%s\n' "$line" >&9 ) 9>>"$file"
+NODECODE append "$file" "$line" || exit 2
 printf '%s\n' "$line"
 ``)
+
+(def lock-script
+  "./lock: a command run while holding best.lock (`nodecode lock`), as
+  `flock best.lock -c` ran it; MinGit, a Windows shell's home, has no
+  flock(1)."
+  ``#!/bin/sh
+# ./lock 'COMMAND' -- run the shell command COMMAND while holding best.lock:
+# one writer of best/ at a time, its score re-checked under the lock.
+cd "$(dirname "$0")" || exit 2
+[ $# -eq 1 ] || { echo "usage: ./lock 'COMMAND'" >&2; exit 2; }
+exec NODECODE lock best.lock "$1"
+``)
+
+(defn- sh-quote "WORD as one sh word, single-quoted." [word]
+  (string "'" (string/replace-all "'" "'\\''" (string word)) "'"))
+
+(defn script-text
+  "SCRIPT with NODECODE its command: this program's own argv, quoted, so
+  its lock and append (file-lock.janet) serve the script everywhere."
+  [script]
+  (def argv (array/slice (or util/self-argv ["nodecode"])))
+  # sh.exe takes a drive-lettered path with forward slashes; a path rooted
+  # without a drive it reads against its own root, not the current drive's.
+  (when (and util/windows? (util/file? (argv 0)))
+    (put argv 0 (string/replace-all "\\" "/" (os/realpath (argv 0)))))
+  (string/replace-all "NODECODE" (string/join (map sh-quote argv) " ") script))
 
 (def shared-files
   "The append-only files and the lock every fresh directory holds, empty."
@@ -305,12 +333,13 @@ printf '%s\n' "$line"
   (mkdirs (join dir "best"))
   (write-file (join dir "TASK.md") task)
   (each name shared-files (write-file (join dir name) ""))
-  (write-file (join dir "log") log-script 8r755)
+  (write-file (join dir "note") (script-text note-script) 8r755)
+  (write-file (join dir "lock") (script-text lock-script) 8r755)
   (when score (write-file (join dir "score") (slurp score)))
   (when (scored? dir)
     (mkdirs (join dir "slots"))
     (write-file (join dir "SCORES") "")
-    (write-file (join dir "verify") verify-script 8r755)
+    (write-file (join dir "verify") (script-text verify-script) 8r755)
     (os/chmod (join dir "score") 8r755))
   (write-config dir config))
 

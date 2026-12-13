@@ -502,7 +502,7 @@
 
 (defn run-check "COMMAND through sh in DIR under the check limit: a pass line, or a FAIL line and its output's tail." [dir command]
   (def t0 (os/clock :monotonic))
-  (def r (run-bounded ["sh" "-c" (string "exec 2>&1; " command)] :directory dir :seconds (* 60 (settings :check-minutes))))
+  (def r (run-bounded (util/shell-argv (string "exec 2>&1; " command)) :directory dir :seconds (* 60 (settings :check-minutes))))
   (def took (duration-text (- (os/clock :monotonic) t0)))
   (if (= 0 (r :code))
     (string "pass  " command " (" took ")")

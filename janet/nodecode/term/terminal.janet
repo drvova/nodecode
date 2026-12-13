@@ -11,9 +11,10 @@
 #
 # The terminal is /dev/tty, opened directly so the TUI keeps working while
 # the process's own stdio are pipes.  Janet has no termios binding, so raw
-# mode and the size are set and read through stty(1) with the terminal as
-# its stdin: `stty -g` saves the attributes, the raw set is cfmakeraw's
-# (keeping OPOST, as upstream does), and `stty size` is TIOCGWINSZ.
+# mode and the size go through native/ncsys.c's posix-native-tty calls on
+# the device (no stty(1) is run): the attributes saved as termios's bytes,
+# the raw set cfmakeraw's (keeping OPOST, as upstream does), the size
+# TIOCGWINSZ.
 #
 # On Windows the terminal is the console, as upstream's: CONIN$ and CONOUT$
 # through the console calls native/ncsys.c binds (Janet's core has none).
@@ -37,22 +38,9 @@
       (do (file/close f) true)
       false)))
 
-(defn- stty
-  "Run stty with ARGS, the terminal as its stdin.  Returns [code out]."
-  [& args]
-  (def tty (file/open terminal-device :r+))
-  (defer (file/close tty)
-    (def proc (os/spawn ["stty" ;args] :p {:in tty :out :pipe :err :pipe}))
-    (def out @"")
-    (def err @"")
-    (ev/gather (ev/read (proc :out) :all out) (ev/read (proc :err) :all err))
-    (def code (os/proc-wait proc))
-    (os/proc-close proc)
-    [code (string/trim (string out))]))
-
 (var- original-attributes
-  "The terminal attributes before raw mode, restored on exit: stty's saved
-  settings, or on Windows [in-mode out-mode in-cp out-cp]."
+  "The terminal attributes before raw mode, restored on exit: termios's
+  bytes (sys/tty-attributes), or on Windows [in-mode out-mode in-cp out-cp]."
   nil)
 
 # The console's mode bits (wincon.h).
@@ -97,12 +85,12 @@
   (if util/windows?
     (enter-console-raw-mode)
     (do
+      # termios on the device (ncsys's posix-native-tty), what stty did:
+      # -icanon -echo -echoe -echok -echonl -isig -iexten -ignbrk -brkint
+      # -parmrk -istrip -inlcr -igncr -icrnl -ixon -parenb cs8 min 1 time 0.
       (unless original-attributes
-        (def [code saved] (stty "-g"))
-        (when (zero? code) (set original-attributes saved)))
-      (stty "-icanon" "-echo" "-echoe" "-echok" "-echonl" "-isig" "-iexten"
-            "-ignbrk" "-brkint" "-parmrk" "-istrip" "-inlcr" "-igncr" "-icrnl" "-ixon"
-            "-parenb" "cs8" "min" "1" "time" "0"))))
+        (set original-attributes (sys/tty-attributes terminal-device)))
+      (sys/tty-raw terminal-device))))
 
 (defn exit-raw-mode
   "Restore the attributes `enter-raw-mode` saved."
@@ -113,18 +101,18 @@
         (sys/console-set-mode :in in-mode)
         (sys/console-set-mode :out out-mode)
         (sys/console-set-code-pages in-cp out-cp))
-      (stty original-attributes))
+      (sys/tty-set-attributes terminal-device original-attributes))
     (set original-attributes nil)))
 
 (defn saved-attributes
-  "What `exit-raw-mode` would restore: stty's saved settings (on Windows the
+  "What `exit-raw-mode` would restore: termios's bytes (on Windows the
   console's modes), nil outside raw mode."
   []
   original-attributes)
 
 (defn set-echo
-  "Turn the terminal's echo ON or off: stty on /dev/tty, the console's echo
-  bit on Windows.  Answers whether the terminal took it."
+  "Turn the terminal's echo ON or off: termios on /dev/tty, the console's
+  echo bit on Windows.  Answers whether the terminal took it."
   [on]
   (if util/windows?
     (try
@@ -132,7 +120,7 @@
         (and mode (sys/console-set-mode :in (if on (bor mode enable-echo-input)
                                               (band mode (bnot enable-echo-input))))))
       ([_] false))
-    (try (zero? (first (stty (if on "echo" "-echo")))) ([_] false))))
+    (try (sys/tty-echo terminal-device on) ([_] false))))
 
 (defn terminal-size
   "The terminal's size as [width height] in cells; 80 by 24 when there is
@@ -141,12 +129,8 @@
   (if util/windows?
     (let [size (try (sys/console-size) ([_] nil))]
       (if (and size (all pos? size)) [(size 0) (size 1)] [80 24]))
-    (do
-      (def [code out] (try (stty "size") ([_] [1 ""])))
-      (def parts (map scan-number (string/split " " out)))
-      (if (and (zero? code) (= 2 (length parts)) (all |(and $ (pos? $)) parts))
-        [(parts 1) (parts 0)]
-        [80 24]))))
+    (let [size (try (sys/tty-size terminal-device) ([_] nil))]
+      (if size [(size 0) (size 1)] [80 24]))))
 
 # --- the console's keys (Windows) ------------------------------------------
 
