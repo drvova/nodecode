@@ -98,6 +98,8 @@
 
 (defn sock [] (last (slack :sockets)))
 (defn envelope [type payload]
+  # The adapter's socket comes up on its own fiber: wait for it.
+  (wait-until sock 20)
   (((sock) :send) @{"envelope_id" (string "e" (util/now-ms)) "type" type "payload" payload}))
 (defn event [ev] (envelope "events_api" @{"team_id" "T1" "event" ev}))
 (defn message [text &named channel user ts thread-ts]
