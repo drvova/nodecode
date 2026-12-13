@@ -22,6 +22,7 @@
 (import ./config)
 (import ./paths)
 (import ./stdin)
+(import ./term/console-events)
 (import ./organism)
 (import ./provider)
 (import ./mailbox)
@@ -460,12 +461,22 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                                       (when (os/isatty stdin) channel-setup/tty-echo)))
     (when last-line (out (if (last-line 1) (dim (last-line 0)) (red (last-line 0))) "\n")))
   (set gateway-setup-fn gateway-setup)
-  # Ctrl-C cancels the running turn; Windows has no SIGINT to catch (Janet's
-  # os/sigaction refuses there), so Ctrl-C ends the shell as it would.
-  (unless util/windows?
-    (os/sigaction :int (fn [] (if running (send {"type" "cancel_turn" "turn_id" running})
-                                (do (out "\n") (os/exit 130))))
-                  true))
+  # Ctrl-C cancels the running turn, and ends the shell when none runs. On
+  # POSIX that is SIGINT; Windows has no signal Janet can catch (os/sigaction
+  # refuses there), so the console's control handler counts the Ctrl-C
+  # (term/console-events), and a closing console window ends the shell as
+  # SIGHUP would, the connection closed first.
+  (defn interrupt [] (if running (send {"type" "cancel_turn" "turn_id" running})
+                       (do (out "\n") (os/exit 130))))
+  (def stop-console-events
+    (if util/windows?
+      (console-events/watch (fn [e]
+                              (if (= e :interrupt)
+                                (interrupt)
+                                (do (try ((conn :close)) ([_] nil))
+                                  (console-events/done)
+                                  (os/exit 129)))))
+      (os/sigaction :int interrupt true)))
   (when setup (gateway-setup (if (string? setup) setup nil)))
   (cond
     # A target the organism refused: nothing runs on the default instead.
@@ -505,5 +516,6 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
       running (send {"type" "steer_turn" "request" (prompt-request v {"expected_turn_id" running})})
       (send {"type" "start_turn" "request" (prompt-request v)})))
   (out (dim (string "resume with: nodecode resume " sid "\n")))
+  (when (function? stop-console-events) (stop-console-events))
   ((conn :close))
   0)

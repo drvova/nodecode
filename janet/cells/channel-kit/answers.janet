@@ -416,7 +416,7 @@
   when no picture can be drawn."
   [rows]
   (when-let [png (try (table-png rows) ([_] nil))]
-    (def dir (or (os/getenv "TMPDIR") "/tmp"))
+    (def dir (util/temp-dir))
     (label done
       (for _ 0 64
         (def path (string dir "/nck-table-" (os/getpid) "-" (++ table-renders) ".png"))

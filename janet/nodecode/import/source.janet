@@ -90,13 +90,13 @@
 (defn- links-leaving
   "The symbolic links under DIR whose targets leave it."
   [dir]
-  (def root (os/realpath dir))
+  (def root (util/real-path dir))
   (def out @[])
   (defn walk [d]
     (each n (try (os/dir d) ([_] []))
       (def p (util/path-join d n))
-      (case (os/lstat p :mode)
-        :link (let [t (try (os/realpath p) ([_] nil))]
+      (case (if (util/link? p) :link (os/lstat p :mode))
+        :link (let [t (util/real-path p)]
                 (unless (and t (or (= t root) (string/has-prefix? (string root "/") t)))
                   (array/push out (string/slice p (inc (length dir))))))
         :directory (walk p))))

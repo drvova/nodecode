@@ -124,3 +124,33 @@
               (os/spawn argv :p {:in null :out sink :err sink})
               true))
           ([_] nil))))))
+
+# ---- win-native-rest (native/ncsys.c's block of that name): the console's
+# control events and its lines, a file's identity, symbolic links.
+(def console-ctrl-arm
+  "Windows: take the console's control events from here on: Ctrl-C and
+  Ctrl-Break no longer end the process (`console-ctrl-take` reads them), and
+  a closing console waits up to HOLD-MS (4500) for `console-ctrl-done`."
+  n/console-ctrl-arm)
+(def console-ctrl-disarm "Windows: the console's control events end the process again." n/console-ctrl-disarm)
+(def console-ctrl-take
+  "Windows: the control events since the last take: an :interrupt for each
+  Ctrl-C or Ctrl-Break, then :close, :logoff or :shutdown while the console
+  ends."
+  n/console-ctrl-take)
+(def console-ctrl-done "Windows: a closing console's wait is over." n/console-ctrl-done)
+(def console-read-line
+  "Windows: one line typed at the console (ReadConsoleW, cooked), UTF-8
+  without its ending; :interrupt when a Ctrl-C cut it short; nil at the end
+  of input or without a console.  Blocks: a reader thread's call."
+  n/console-read-line)
+(def file-id
+  "The identity of what PATH names, links followed -- VOLUME:INDEX on
+  Windows, DEV:INO on POSIX -- or nil.  Janet's os/stat has no inode on
+  Windows."
+  n/file-id)
+(def symlink-create
+  "Windows: a symbolic link at LINK naming TARGET (a folder's with FOLDER),
+  made without a privilege where Developer Mode allows; true, or nil when
+  Windows grants no link."
+  n/symlink-create)

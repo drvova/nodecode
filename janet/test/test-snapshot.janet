@@ -296,10 +296,7 @@
 # ------------------------------------------------------ the warm launch cache
 
 # Upstream keeps no warm launch images on Windows (launch.lisp: no exec
-# there), and neither does the port (launch/warm-cache-directory).
-(when (not-on-windows "the warm launch cache" "upstream keeps no warm launch images on Windows, and neither does the port")
-  ((m :close))
-  (finish))
+# there); the port thaws in place, so it keeps them there too.
 
 (def home3 (util/path-join (os/getenv "NODECODE_TEST_ROOT" "/tmp/nodecode-tests") (string "snapshot-warm-" (os/getpid))))
 (util/rm-rf home3)

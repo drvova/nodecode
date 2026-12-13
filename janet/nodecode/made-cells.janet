@@ -247,7 +247,7 @@
                 "\nA nodecode cell: " name ".janet is its code, loaded from source at every boot in the order cell.jdn lists.\n"))
   (when source
     (util/mkdirp (paths/cells-dir))
-    (try (os/symlink home dir) ([_] (error "this platform links no folder: make the cell without :source"))))
+    (try (util/link-folder home dir) ([_] (error "this platform links no folder: make the cell without :source"))))
   (when (git/available?)
     (git/ensure-repo home)
     (commit! home (string "new cell " name " - session " (or sid "-"))))

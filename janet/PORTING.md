@@ -602,7 +602,8 @@ until the key changes; a boot receipt whose process died poisons the key;
 prune keeps the newest two images and drops parts no folder owns after a
 day; a keeper in the serving organism looks every 5 s, backing off to 60 s
 while nothing moves. Differences: sha256 instead of FNV for the key; the
-image is thawed in place instead of `exec`ed; no prove-self step in the
+image is thawed in place instead of `exec`ed, so the cache is kept on
+Windows too, where upstream keeps none; no prove-self step in the
 keeper (the verify at build time is the gate); a folder holding a value
 that cannot be frozen gets a failed marker rather than an image.
 
@@ -1802,9 +1803,17 @@ What is ported, file by file:
 - **The network**: the TLS context adds the Windows ROOT and CA stores
   (`lib/dial.lisp`); a refused, unknown or unreachable host is named from
   Winsock's own words (`account.janet`).
-- **Profiles** (`profiles.janet`, from `organism/profile.lisp`): Windows
-  makes no symbolic link without a privilege, so what POSIX links is
-  copied and recorded as carried. Folders copy in this process on every
+- **Profiles** (`profiles.janet`, from `organism/profile.lisp`): what
+  POSIX links, Windows links as it can without a privilege
+  (`util/link-folder`, `util/link-file`): a folder -- `secrets`, a
+  knowledge cell, a cell linked into the home -- by a junction; a file --
+  `auth.json` -- by a symbolic link where Developer Mode grants one
+  unprivileged, else it is copied and recorded as carried. A made cell's
+  `:source` folder and an import's skill library are junctions too.
+  `util/link?` and `util/read-link` tell a junction or link by its reparse
+  point, since Janet's `os/lstat` follows one there and `os/readlink` and
+  `os/symlink` refuse (the Files view lists a junction by where it leads,
+  never as a folder of the session's). Folders copy in this process on every
   platform (`util/copy-tree`, what `cp -a` and robocopy did): bytes in
   64 KiB pieces, on POSIX modes and modification times kept and links
   made again, on Windows a junction made again as a junction. `sandbox
@@ -1821,7 +1830,28 @@ What is ported, file by file:
 - **Cells**: cron's check runs through `util/shell-argv` (Git for Windows'
   sh.exe, as exec's `sh`); board, team, link and chrome replace files with
   `rename-over`; mcp's `${file:PATH}` takes a drive-qualified path, and its
-  child's stderr starts at the log's end.
+  child's stderr starts at the log's end; the channel kit's scratch
+  folders are `util/temp-dir`'s (TEMP), not /tmp.
+- **The console's control events** (`term/console-events.janet`, ncsys's
+  win-native-rest block): what POSIX delivers as SIGINT and SIGHUP, the
+  console delivers to a control handler (SetConsoleCtrlHandler) that ends
+  the process by default. The port's handler counts Ctrl-C and Ctrl-Break,
+  and holds a closing console (CTRL_CLOSE_EVENT, a logoff, a shutdown) open
+  for up to 4.5 s; a fiber takes what it counted every 0.1 s. The line
+  shell answers a Ctrl-C as its SIGINT handler does on POSIX -- the running
+  turn cancelled, else the shell ended (130) -- and a closing window as
+  SIGHUP (the connection closed, 129); the TUI hangs up as on SIGHUP, and
+  drops a Ctrl-Break, as raw mode drops SIGINT's key on POSIX.
+- **The line shell's console lines** (`stdin.janet`): read as the
+  console's own UTF-16 (ReadConsoleW, cooked), so typed text arrives whole
+  whatever the code page; a Ctrl-C cuts the read short and the prompt is
+  written again, where Janet's getline would read it as end of input.
+- **A key's `!command`** (`provider.janet`): `sh -lc` through
+  `util/shell-argv`, Git for Windows' sh.exe on Windows (upstream's
+  shell-argv with LOGIN), its tree in a job object, so a timeout ends it
+  whole. **The external editor** (Ctrl+G) is Notepad when neither VISUAL
+  nor EDITOR names one, and without Git for Windows the command's words
+  start as they are. A shell write to NUL counts as no write (`activity`).
 
 Differences from upstream on Windows:
 - Upstream refuses snapshots on Windows ("Windows has no fork"); the
@@ -1829,10 +1859,14 @@ Differences from upstream on Windows:
 - Upstream's git redirector (a perf shortcut around `git.exe`'s start
   cost) is not ported: git is run as on POSIX.
 - Windows has no signals Janet can catch (`os/sigaction` refuses there):
-  `serve` stops on the shutdown command or is ended whole, and the line
-  shell's Ctrl-C ends the shell rather than cancelling the running turn.
-- No warm launch images on Windows (`launch/warm-cache-directory`), as
-  upstream keeps none there.
+  `serve` stops on the shutdown command or is ended whole. The line shell
+  and the TUI take the console's control events instead (see above).
+- Warm launch images on Windows (`launch/warm-cache-directory`), where
+  upstream keeps none (it execs an SBCL core; the port thaws in place). The
+  key reads each file's modification time to the nanosecond there
+  (`sys/modified`), and a folder is known by its volume and file index
+  (`util/file-identity`), since `os/stat` answers whole seconds and no
+  inode on Windows.
 - Text piped into a launch is read to its end without the one-second
   "reading the first prompt from stdin" notice.
 - A profile archive is packed, gzipped and unpacked in process
@@ -1906,8 +1940,7 @@ script stand-in (test-update, test-restart: test-windows covers the
 Windows layout); python3's pty (the TUI's end-to-end tests); ulimit
 (test-sandbox's memory cap); an empty environment variable, which
 `_putenv("X=")` removes (test-catalog); find(1) (test-home-sandbox,
-where `find` is Windows' FIND, under upstream too); the warm launch cache,
-which upstream keeps none of on Windows (test-snapshot); the no-terminal
+where `find` is Windows' FIND, under upstream too); the no-terminal
 refusal (on Windows the console is the line shell's); the hermetic
 posture (test-provider-wire); `web`'s no-display answer (Windows has no
 DISPLAY: the page goes to the default browser). Where Windows has its own
@@ -1928,7 +1961,10 @@ file times to the nanosecond,
 pid checks; a rename over a file another process holds open; the TLS
 context with the system stores; the shell through MinGit's sh.exe;
 nodecode.exe `serve`, `rpc`, `acp`, `mcp`, `web --print`, checkpoints
-across its restart; every cell's suite but team's.
+across its restart; the warm launch cache end to end (an image built,
+verified, published, booted, and asked for by a serving organism: the
+three warm tests of test-snapshot); a file's identity; every cell's suite
+but team's.
 
 Compiled, not verified under wine:
 - Junctions, and so the release layout's `current`: wine 9.0 answers
@@ -1942,6 +1978,14 @@ Compiled, not verified under wine:
   under Xvfb with wine's explorer running it is taken and removed).
 - ShellExecuteExW's success (it would start a handler); its refusal of a
   file that is not there is checked.
+- The console's control events and its cooked line read: arming the
+  handler and an empty take are checked, and a console line read with no
+  console answers nil; a real Ctrl-C and a closing window need a console.
+- The links `util/link-folder` and `util/link-file` make: wine makes no
+  junction (above), and its CreateSymbolicLinkW answers success and makes
+  nothing, which `symlink-create` reads as no link -- so under wine a
+  profile's shared entries are copied, as before, and test-windows skips
+  the links test, saying so.
 
 The files left out (`windows-excluded`), each for a reason checked under
 wine:
@@ -2180,6 +2224,14 @@ Windows"):
 - `replace-file` (MoveFileExW with REPLACE_EXISTING and WRITE_THROUGH),
   whose error number `util/rename-over` reads to wait out a reader holding
   the file (errors 5 and 32), as upstream's `rename-over` does;
+- the rest (block "win-native-rest"): the console's control events
+  (`console-ctrl-arm`, `console-ctrl-take`, `console-ctrl-done`,
+  `console-ctrl-disarm`: SetConsoleCtrlHandler, its count taken by a
+  fiber), `console-read-line` (ReadConsoleW, cooked), `symlink-create`
+  (CreateSymbolicLinkW, unprivileged where Developer Mode allows, and only
+  a link that is there counts: wine's call answers success and makes
+  nothing) and `file-id` (GetFileInformationByHandle's volume serial and
+  file index; stat(2)'s st_dev and st_ino on POSIX);
 - the TLS context also takes the Windows ROOT and CA certificate stores
   (CertOpenSystemStoreW), as upstream's `lib/dial.lisp` does: OpenSSL's
   default paths are empty on Windows.

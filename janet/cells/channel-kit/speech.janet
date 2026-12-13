@@ -97,7 +97,7 @@
 (defn call-with-scratch-directory
   "F called with a fresh directory, removed however it returns."
   [f]
-  (def dir (util/path-join (or (os/getenv "TMPDIR") "/tmp") (string "nodecode-speech-" (util/token 6))))
+  (def dir (util/path-join (util/temp-dir) (string "nodecode-speech-" (util/token 6))))
   (util/mkdirp dir)
   (defer (util/rm-rf dir) (f dir)))
 

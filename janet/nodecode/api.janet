@@ -746,7 +746,9 @@
   (def path (util/path-join dir name))
   (def l (os/lstat path))
   (when l
-    (if (not= :link (l :mode))
+    # A junction or link on Windows, whose lstat follows it, is told by its
+    # reparse point (util/link?): it is listed by where it leads.
+    (if (not (util/link? path))
       [name (case (l :mode) :directory :directory :file :file :other) l nil]
       (let [target (util/real-path path)
             inside (and target (within? target folder))

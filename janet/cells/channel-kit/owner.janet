@@ -84,7 +84,7 @@
                   ([e] (tasks/log (host :id) " could not shorten an answer of " words " words: " e) nil))]
       (if (or (util/blank? short) (>= (answer-word-count short) words))
         [text nil]
-        (let [dir (util/path-join (or (os/getenv "TMPDIR") "/tmp")
+        (let [dir (util/path-join (util/temp-dir)
                                   (string "nodecode-answer-" (string/slice (util/sha256-hex text) 0 12)))
               file (util/path-join dir "full-answer.md")]
           (util/mkdirp dir)

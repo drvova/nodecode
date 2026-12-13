@@ -2339,6 +2339,240 @@ WINDOWS_ONLY(cfun_pixels_png)
 #endif
 /* ---- end win-native-proc ---- */
 
+/* ---- win-native-rest ---- */
+/*
+ * What else the port reached on POSIX alone, made Windows' own:
+ *   - the console's control events (Ctrl-C, Ctrl-Break, the window
+ *     closing, a logoff, a shutdown), which POSIX delivers as SIGINT and
+ *     SIGHUP and Janet's os/sigaction cannot catch on Windows: a handler
+ *     counts them for a Janet fiber to take, and holds a closing console
+ *     open until Janet says it is done (or the hold runs out);
+ *   - a console line read as UTF-16 (ReadConsoleW, cooked), so typed text
+ *     arrives whole whatever the code page, and a Ctrl-C during the read
+ *     answers :interrupt instead of an end of input;
+ *   - a file's identity (volume serial and file index), what st_dev and
+ *     st_ino are on POSIX: Janet's os/stat answers an inode of 0 there;
+ *   - symbolic links, which Windows makes without a privilege in
+ *     Developer Mode (SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE).
+ */
+
+#ifdef _WIN32
+
+static volatile LONG ctrl_interrupts = 0;  /* Ctrl-C and Ctrl-Break, since the last take */
+static volatile LONG ctrl_ending = -1;     /* the CTRL_*_EVENT ending the console, or -1 */
+static volatile LONG ctrl_armed = 0;
+static volatile LONG ctrl_hold_ms = 4500;
+static HANDLE ctrl_done = NULL;            /* set by console-ctrl-done */
+
+static BOOL WINAPI ctrl_handler(DWORD event) {
+    if (!ctrl_armed) return FALSE;
+    switch (event) {
+        case CTRL_C_EVENT:
+        case CTRL_BREAK_EVENT:
+            InterlockedIncrement(&ctrl_interrupts);
+            return TRUE;
+        case CTRL_CLOSE_EVENT:
+        case CTRL_LOGOFF_EVENT:
+        case CTRL_SHUTDOWN_EVENT:
+            /* Windows ends the process once this returns (after about five
+             * seconds in any case): hold it while Janet saves what it must. */
+            InterlockedCompareExchange(&ctrl_ending, (LONG) event, -1);
+            if (ctrl_done) WaitForSingleObject(ctrl_done, (DWORD) ctrl_hold_ms);
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+/* (console-ctrl-arm &opt hold-ms) -> whether the handler is installed:
+ * from here the console's Ctrl-C and Ctrl-Break no longer end this process
+ * (console-ctrl-take reads them), and its closing waits up to HOLD-MS
+ * (4500) for console-ctrl-done. */
+static Janet cfun_console_ctrl_arm(int32_t argc, Janet *argv) {
+    janet_arity(argc, 0, 1);
+    if (argc > 0 && !janet_checktype(argv[0], JANET_NIL)) {
+        int32_t ms = janet_getinteger(argv, 0);
+        InterlockedExchange(&ctrl_hold_ms, ms < 0 ? 0 : ms);
+    }
+    if (!ctrl_done) ctrl_done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ResetEvent(ctrl_done);
+    if (InterlockedExchange(&ctrl_armed, 1)) return janet_wrap_true();
+    InterlockedExchange(&ctrl_ending, -1);
+    InterlockedExchange(&ctrl_interrupts, 0);
+    if (!SetConsoleCtrlHandler(ctrl_handler, TRUE)) {
+        InterlockedExchange(&ctrl_armed, 0);
+        return janet_wrap_false();
+    }
+    return janet_wrap_true();
+}
+
+/* (console-ctrl-disarm): the console's control events end this process
+ * again, as they do by default; what was not taken is dropped. */
+static Janet cfun_console_ctrl_disarm(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    if (InterlockedExchange(&ctrl_armed, 0)) SetConsoleCtrlHandler(ctrl_handler, FALSE);
+    InterlockedExchange(&ctrl_interrupts, 0);
+    if (ctrl_done) SetEvent(ctrl_done);
+    return janet_wrap_nil();
+}
+
+/* (console-ctrl-take) -> what came since the last take: a tuple of
+ * :interrupt (one for each Ctrl-C or Ctrl-Break), then :close, :logoff or
+ * :shutdown when the console is ending (that one stays: every later take
+ * answers it again). */
+static Janet cfun_console_ctrl_take(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    LONG n = InterlockedExchange(&ctrl_interrupts, 0);
+    if (n > 64) n = 64;
+    LONG ending = ctrl_ending;
+    Janet out[65];
+    int32_t count = 0;
+    for (LONG i = 0; i < n; i++) out[count++] = janet_ckeywordv("interrupt");
+    if (ending == CTRL_CLOSE_EVENT) out[count++] = janet_ckeywordv("close");
+    else if (ending == CTRL_LOGOFF_EVENT) out[count++] = janet_ckeywordv("logoff");
+    else if (ending == CTRL_SHUTDOWN_EVENT) out[count++] = janet_ckeywordv("shutdown");
+    return janet_wrap_tuple(janet_tuple_n(out, count));
+}
+
+/* (console-ctrl-done): what a closing console waited for is done; Windows
+ * may end the process now. */
+static Janet cfun_console_ctrl_done(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    if (ctrl_done) SetEvent(ctrl_done);
+    return janet_wrap_nil();
+}
+
+/* (console-read-line) -> one line typed at the console (cooked: echoed,
+ * edited by the console), as UTF-8 without its line ending; :interrupt when
+ * a Ctrl-C cut the read short; nil at the end of input (Ctrl-Z, a closed
+ * console) or when standard input is no console.  Blocks: a reader
+ * thread's call. */
+static Janet cfun_console_read_line(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    if (h == NULL || h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) return janet_wrap_nil();
+    wchar_t chunk[1024];
+    wchar_t *line = NULL;
+    size_t len = 0, cap = 0;
+    for (;;) {
+        DWORD got = 0;
+        SetLastError(0);
+        BOOL ok = ReadConsoleW(h, chunk, 1024, &got, NULL);
+        DWORD err = GetLastError();
+        if (!ok || got == 0) {
+            free(line);
+            /* A cooked read Ctrl-C ends answers ERROR_OPERATION_ABORTED, or
+             * success with nothing read (no cooked read is otherwise empty). */
+            if ((ok && got == 0) || err == ERROR_OPERATION_ABORTED) return janet_ckeywordv("interrupt");
+            return janet_wrap_nil();
+        }
+        if (len + got > cap) {
+            cap = (len + got) * 2;
+            wchar_t *grown = (wchar_t *) realloc(line, cap * sizeof(wchar_t));
+            if (!grown) { free(line); janet_panic("out of memory"); }
+            line = grown;
+        }
+        memcpy(line + len, chunk, got * sizeof(wchar_t));
+        len += got;
+        if (line[len - 1] == L'\n') break;
+    }
+    /* Ctrl-Z at the line's start is the console's end of input. */
+    if (len > 0 && line[0] == 0x1A) { free(line); return janet_wrap_nil(); }
+    while (len > 0 && (line[len - 1] == L'\n' || line[len - 1] == L'\r')) len--;
+    Janet s = narrow(line, (int) len);
+    free(line);
+    return s;
+}
+
+/* (file-id path) -> "VOLUME:INDEX", the identity of the file or folder at
+ * PATH, links followed (GetFileInformationByHandle); nil when nothing is
+ * there.  Two names of one file answer the same. */
+static Janet cfun_file_id(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    janet_sfree(path);
+    if (h == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    BY_HANDLE_FILE_INFORMATION info;
+    BOOL ok = GetFileInformationByHandle(h, &info);
+    CloseHandle(h);
+    if (!ok) return janet_wrap_nil();
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%lx:%lx%08lx", (unsigned long) info.dwVolumeSerialNumber,
+             (unsigned long) info.nFileIndexHigh, (unsigned long) info.nFileIndexLow);
+    return janet_cstringv(buf);
+}
+
+#ifndef SYMBOLIC_LINK_FLAG_DIRECTORY
+#define SYMBOLIC_LINK_FLAG_DIRECTORY 0x1
+#endif
+#ifndef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+#define SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE 0x2
+#endif
+
+/* (symlink-create link target &opt folder) -> true once a symbolic link at
+ * LINK names TARGET (a folder's link with FOLDER), nil when Windows grants
+ * no link here (no privilege: Developer Mode off and not elevated, or a
+ * file system without links).  TARGET is kept as given, relative or not. */
+static Janet cfun_symlink_create(int32_t argc, Janet *argv) {
+    janet_arity(argc, 2, 3);
+    int folder = argc > 2 && janet_truthy(argv[2]);
+    wchar_t *link = wide((const char *) janet_getstring(argv, 0));
+    wchar_t *target = wide((const char *) janet_getstring(argv, 1));
+    for (wchar_t *p = target; *p; p++) if (*p == L'/') *p = L'\\';
+    DWORD flags = folder ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
+    BOOL ok = CreateSymbolicLinkW(link, target, flags | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+    DWORD err = ok ? 0 : GetLastError();
+    /* Before Windows 10 1703 the unprivileged flag is itself refused. */
+    if (!ok && err == ERROR_INVALID_PARAMETER) {
+        ok = CreateSymbolicLinkW(link, target, flags);
+        err = ok ? 0 : GetLastError();
+    }
+    /* Only a link that is there counts (wine's CreateSymbolicLinkW answers
+     * success and makes nothing). */
+    DWORD attrs = ok ? GetFileAttributesW(link) : INVALID_FILE_ATTRIBUTES;
+    janet_sfree(link);
+    janet_sfree(target);
+    if (ok) {
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return janet_wrap_true();
+        return janet_wrap_nil();
+    }
+    if (err == ERROR_PRIVILEGE_NOT_HELD || err == ERROR_NOT_SUPPORTED || err == ERROR_INVALID_FUNCTION)
+        return janet_wrap_nil();
+    SetLastError(err);
+    win_panic("symbolic link");
+    return janet_wrap_nil();
+}
+
+#else /* POSIX */
+
+/* (file-id path) -> "DEV:INO" from stat(2), links followed; nil when
+ * nothing is there. */
+static Janet cfun_file_id(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    struct stat st;
+    if (stat((const char *) janet_getstring(argv, 0), &st) != 0) return janet_wrap_nil();
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%llx:%llx", (unsigned long long) st.st_dev, (unsigned long long) st.st_ino);
+    return janet_cstringv(buf);
+}
+
+WINDOWS_ONLY(cfun_console_ctrl_arm)
+WINDOWS_ONLY(cfun_console_ctrl_disarm)
+WINDOWS_ONLY(cfun_console_ctrl_take)
+WINDOWS_ONLY(cfun_console_ctrl_done)
+WINDOWS_ONLY(cfun_console_read_line)
+WINDOWS_ONLY(cfun_symlink_create)
+
+#endif
+/* ---- end win-native-rest ---- */
+
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
     {"client", cfun_client, "(tls/client ctx hostname)\n\nA client session bound to memory BIOs, with SNI and hostname checks."},
@@ -2411,6 +2645,15 @@ static const JanetReg cfuns[] = {
     {"console-inject", cfun_console_inject, "(console-inject records)\n\nWindows: put raw 20-byte INPUT_RECORDs on CONIN$ as if typed; how many went, nil without a console."},
     {"exit-process", cfun_exit_process, "(exit-process code)\n\nWindows: end the process now with CODE (ExitProcess), no teardown, every thread with it."},
     /* ---- end win-watchdog ---- */
+    /* ---- win-native-rest ---- */
+    {"console-ctrl-arm", cfun_console_ctrl_arm, "(console-ctrl-arm &opt hold-ms)\n\nWindows: take the console's control events from here (Ctrl-C and Ctrl-Break no longer end the process; a closing console waits up to HOLD-MS, 4500, for console-ctrl-done); whether the handler is installed."},
+    {"console-ctrl-disarm", cfun_console_ctrl_disarm, "(console-ctrl-disarm)\n\nWindows: the console's control events end the process again."},
+    {"console-ctrl-take", cfun_console_ctrl_take, "(console-ctrl-take)\n\nWindows: the control events since the last take: an :interrupt for each Ctrl-C or Ctrl-Break, then :close, :logoff or :shutdown while the console ends."},
+    {"console-ctrl-done", cfun_console_ctrl_done, "(console-ctrl-done)\n\nWindows: a closing console's wait is over."},
+    {"console-read-line", cfun_console_read_line, "(console-read-line)\n\nWindows: a line typed at the console (ReadConsoleW, cooked) as UTF-8 without its ending; :interrupt when Ctrl-C cut it short; nil at the end of input or without a console. Blocks."},
+    {"file-id", cfun_file_id, "(file-id path)\n\nThe identity of what PATH names, links followed: VOLUME:INDEX on Windows, DEV:INO on POSIX; nil when nothing is there."},
+    {"symlink-create", cfun_symlink_create, "(symlink-create link target &opt folder)\n\nWindows: a symbolic link at LINK naming TARGET (a folder's with FOLDER), unprivileged where Developer Mode allows; true, or nil when Windows grants no link."},
+    /* ---- end win-native-rest ---- */
     {NULL, NULL, NULL}
 };
 

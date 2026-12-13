@@ -161,7 +161,17 @@
   (try (util/copy-tree from to)
     ([e] (fail "copying " from " failed: " e))))
 
-(defn- link? [p] (= :link (os/lstat p :mode)))
+(defn- link? [p] (util/link? p))
+
+(defn- share-link
+  "Link COPY to the entry at PATH, a folder or a file, where the platform
+  makes the link without a privilege (util/link-folder, util/link-file);
+  whether it did."
+  [path copy]
+  (def target (util/real-path path))
+  (if (util/dir? path)
+    (try (do (util/link-folder target copy) true) ([_] false))
+    (truthy? (try (util/link-file target copy) ([_] nil)))))
 
 (defn- knowledge-folder?
   "Whether the cell folder DIR is a knowledge cell."
@@ -211,10 +221,13 @@
           (def path (util/path-join source entry))
           (when (and carries (not= entry "cells") (util/exists? path))
             (def copy (util/path-join staging entry))
-            # Windows has no link to make here (upstream's make-symlink
-            # answers nil there): the entry is copied, and said carried.
-            (if (and (= clone :settings) shares (not util/windows?))
-              (do (os/symlink (os/realpath path) copy) (array/push shared entry))
+            # Linked where the platform links without a privilege: a folder
+            # always (a junction on Windows), a file on Windows only where
+            # Developer Mode grants a symbolic link; otherwise the entry is
+            # copied, and said carried (upstream's make-symlink answers nil
+            # on Windows).
+            (if (and (= clone :settings) shares (share-link path copy))
+              (array/push shared entry)
               (do (copy-tree path copy) (array/push carried entry)))))
         (def cells (util/path-join source "cells"))
         (each cell (util/list-dir cells)
@@ -222,11 +235,10 @@
           (def to (util/path-join staging "cells" cell))
           (when (and (util/dir? dir) (not (string/has-prefix? "." cell)))
             (cond
-              (link? dir) (do (os/symlink (os/readlink dir) to) (array/push carried (string "cells/" cell)))
+              (link? dir) (do (util/link-folder (util/read-link dir) to) (array/push carried (string "cells/" cell)))
               (= clone :all) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))
-              (and (knowledge-folder? dir) (not util/windows?))
-              (do (os/symlink (os/realpath dir) to) (array/push shared (string "cells/" cell)))
-              (knowledge-folder? dir) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))
+              (knowledge-folder? dir)
+              (do (util/link-folder (util/real-path dir) to) (array/push shared (string "cells/" cell)))
               (not= cell layer-name) (do (copy-tree dir to) (array/push carried (string "cells/" cell)))))))
       (def dropped (drop-cloned-channels staging))
       (write-manifest staging

@@ -606,6 +606,56 @@
     (check (wait-until |(not (sys/pid-live? grandchild)) 10) "the grandchild is gone")
     (check (zero? (sys/pid-kill-tree (os/getpid))) "never this process")))
 
+# --- win-native-rest: what else POSIX reached alone ---------------------------
+
+(deftest "a file's identity, links followed, on every platform"
+  (def dir (util/path-join home "identity"))
+  (util/mkdirp dir)
+  (spit (util/path-join dir "a") "a")
+  (spit (util/path-join dir "b") "b")
+  (def a (util/file-identity (util/path-join dir "a")))
+  (check (and a (not (empty? a))) (string "a file has one: " a))
+  (check (= a (util/file-identity (util/path-join dir "a"))) "the same each time")
+  (check (not= a (util/file-identity (util/path-join dir "b"))) "two files have two")
+  (check (util/file-identity dir) "so has a folder")
+  (check (not= (util/file-identity dir) (util/file-identity home)) "two folders have two")
+  (check (nil? (util/file-identity (util/path-join dir "none"))) "nothing there has none")
+  (util/rm-rf dir))
+
+(windows-only "the console's control events are the port's own to take"
+  (fn []
+    (def armed (sys/console-ctrl-arm 100))
+    (check (boolean? armed) "arming answers whether the handler took")
+    (check (= [] (sys/console-ctrl-take)) "nothing came")
+    (sys/console-ctrl-done)
+    (sys/console-ctrl-disarm)
+    (check (= [] (sys/console-ctrl-take)) "disarmed, nothing is counted")
+    (when (sys/windows-stdin-kind)
+      (check (nil? (sys/console-read-line)) "standard input that is no console reads no console line"))))
+
+(windows-only "links: a folder's always, a file's where Windows grants one"
+  (fn []
+    (def dir (util/path-join home "links"))
+    (def a (util/path-join dir "a"))
+    (util/mkdirp a)
+    (spit (util/path-join a "file.txt") "in a")
+    (def [linked made] (protect (util/link-folder a (util/path-join dir "to-a"))))
+    (if (and under-wine (not linked))
+      (eprint "  (skipped: " under-wine " makes neither a junction nor a folder's symbolic link) " made)
+      (do
+        (check (= made (util/path-join dir "to-a")) (string "a folder is linked: " made))
+        (check (util/link? made) "and is a link")
+        (check (not (util/link? a)) "a plain folder is not")
+        (check (= "a" (util/basename (string/trimr (util/read-link made) "\\/"))) (string "read-link names it: " (util/read-link made)))
+        (check (= "in a" (string (slurp (util/path-join made "file.txt")))) "a file reads through it")
+        (util/rm-rf made)
+        (check (and (not (util/exists? made)) (util/file? (util/path-join a "file.txt"))) "rm-rf takes the link, not the folder")))
+    (def f (util/link-file (util/path-join a "file.txt") (util/path-join dir "file-link")))
+    (if f
+      (check (= "in a" (string (slurp f))) "a file's link reads through")
+      (eprint "  (Windows grants no unprivileged symbolic link here: Developer Mode is off) a file's link"))
+    (util/rm-rf dir)))
+
 (windows-only "a rename over a file waits out its reader"
   (fn []
     (def p (util/path-join home "held.txt"))

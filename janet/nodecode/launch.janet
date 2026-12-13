@@ -77,11 +77,14 @@
 
 (defn warm-cache-directory
   "Where launch images live, or nil: the cache is kept by the built
-  executable only, on a system with fork and exec, under a cache directory
-  that exists for this account."
+  executable only, under a cache directory that exists for this account.
+  Windows keeps it too: the image is thawed in place (no exec is needed),
+  its builder is a detached CreateProcess and its receipts are checked by
+  OpenProcess -- where upstream, which execs an SBCL core, keeps none."
   []
-  (when (and (organism-binary?) (not util/windows?)
-             (or (os/getenv "XDG_CACHE_HOME") (os/getenv "HOME")))
+  (when (and (organism-binary?)
+             (some |(not (util/blank? (os/getenv $)))
+                   (if util/windows? ["XDG_CACHE_HOME" "LOCALAPPDATA" "HOME"] ["XDG_CACHE_HOME" "HOME"])))
     (util/path-join (paths/cache-dir) "warm")))
 
 (defn warm-folder-directory
@@ -114,18 +117,26 @@
 
 # ----------------------------------------------------------------- the key
 
-(defn- stat-line [what st]
-  (string what " " (st :inode) " " (st :size) " " (st :modified) " " (st :changed)))
+(defn- stat-line
+  "One file's line of the key.  On Windows, where os/stat has no inode and
+  whole seconds alone, PATH's modification time is read to the nanosecond
+  (sys/modified) in their place: a file rewritten within the second at
+  the same size moves the key there too."
+  [what st &opt path]
+  (if (and util/windows? path)
+    (string what " " (st :size) " " (or (sys/modified path) (st :modified)) " " (st :changed))
+    (string what " " (st :inode) " " (st :size) " " (st :modified) " " (st :changed))))
 
 (defn- visible-files
   "Every visible file under ROOT -- links followed, cycles cut, dot entries
-  (.git, a scribe's .tmp) passed over -- as [relative-path stat]."
+  (.git, a scribe's .tmp) passed over -- as [relative-path stat path].  A
+  folder is known by its identity (util/file-identity: on Windows the
+  volume and file index, os/stat's inode being 0 there)."
   [root]
   (def out @[])
   (def seen @{})
   (defn walk [dir rel]
-    (def st (os/stat dir))
-    (def id (when st (string (st :dev) ":" (st :inode))))
+    (def id (util/file-identity dir))
     (when (and id (not (seen id)))
       (put seen id true)
       (each name (sort (or (try (os/dir dir) ([_] nil)) @[]))
@@ -133,7 +144,7 @@
           (def p (util/path-join dir name))
           (def r (if (empty? rel) name (string rel "/" name)))
           (when-let [s (os/stat p)]
-            (if (= :directory (s :mode)) (walk p r) (array/push out [r s])))))))
+            (if (= :directory (s :mode)) (walk p r) (array/push out [r s p])))))))
   (walk root "")
   out)
 
@@ -154,12 +165,12 @@
     (unless (string/has-prefix? "." name)
       (def d (util/path-join root name))
       (cond
-        (and (= :link (os/lstat d :mode)) (nil? (os/stat d))) (array/push lines (string "broken " name))
+        (and (util/link? d) (nil? (os/stat d))) (array/push lines (string "broken " name))
         (util/dir? d)
         (do (array/push lines (string "folder " name " " (or (try (os/realpath d) ([_] nil)) "?")))
           (def manifest (try (cells/read-manifest d) ([_] nil)))
           (unless (= :knowledge (get manifest :kind))
-            (each [r st] (visible-files d) (array/push lines (stat-line (string name "/" r) st))))))))
+            (each [r st p] (visible-files d) (array/push lines (stat-line (string name "/" r) st p))))))))
   (string/slice (util/sha256-hex (string/join lines "\n")) 0 32))
 
 (defn folder-stamp
@@ -168,9 +179,11 @@
   folder whose stamp has not moved has not moved its key."
   []
   (var count 0) (var sizes 0) (var times 0) (var inodes 0)
-  (each [_ st] [["" (os/stat (paths/cells-dir))] ;(visible-files (paths/cells-dir))]
+  (each [_ st p] [["" (os/stat (paths/cells-dir))] ;(visible-files (paths/cells-dir))]
     (when st
-      (++ count) (+= sizes (st :size)) (+= times (+ (st :modified) (st :changed))) (+= inodes (st :inode))))
+      (++ count) (+= sizes (st :size)) (+= inodes (st :inode))
+      # Windows' stat says whole seconds: the key's nanoseconds (stat-line).
+      (+= times (+ (or (and util/windows? p (sys/modified p)) (st :modified)) (st :changed)))))
   [count sizes times inodes (string (config/get-in ["cells"]))])
 
 # ------------------------------------------------------------ fresh processes
@@ -209,9 +222,15 @@
   home's files."
   [home]
   (def root (string/trimr (util/resolve-path home) "/\\"))
-  {"NODECODE_HOME" root "HOME" root
-   "XDG_CACHE_HOME" (string root "/cache") "XDG_CONFIG_HOME" (string root "/config")
-   "XDG_DATA_HOME" (string root "/data")})
+  (merge {"NODECODE_HOME" root "HOME" root
+          "XDG_CACHE_HOME" (string root "/cache") "XDG_CONFIG_HOME" (string root "/config")
+          "XDG_DATA_HOME" (string root "/data")}
+         # Windows' per-user folders, which its programs read in place of
+         # HOME and the XDG roots.
+         (if util/windows?
+           {"USERPROFILE" root "LOCALAPPDATA" (string root "\\AppData\\Local")
+            "APPDATA" (string root "\\AppData\\Roaming")}
+           {})))
 
 (defn trial
   "Evaluate FORM, a form's text, in a fresh process of this organism (the

@@ -37,7 +37,7 @@
   out)
 
 (defn- inside? [path folder]
-  (def real (try (os/realpath folder) ([_] nil)))
+  (def real (util/real-path folder))
   (and real path (or (= path real) (string/has-prefix? (string real "/") path))))
 
 (defn- links-into
@@ -46,8 +46,8 @@
   (def cell (util/path-join (paths/cells-dir) plan/linked-skills-cell))
   (seq [n :in (util/list-dir cell)
         :let [link (util/path-join cell n)]
-        :when (= :link (os/lstat link :mode))
-        :when (inside? (try (os/realpath link) ([_] nil)) folder)]
+        :when (util/link? link)
+        :when (inside? (util/real-path link) folder)]
     link))
 
 (defn source-skills

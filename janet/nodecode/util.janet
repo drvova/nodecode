@@ -206,6 +206,63 @@
     (try (sys/final-path p) ([_] nil))
     (try (os/realpath p) ([_] nil))))
 
+# ------------------------------------------------------------------- links
+#
+# Janet's os/symlink and os/readlink refuse on Windows, and its os/lstat
+# there follows every link.  These are the links each platform makes
+# without a privilege: on POSIX a symbolic link; on Windows a junction for
+# a folder (what install.ps1 makes; no privilege needed) and, for a file, a
+# symbolic link where Windows grants one unprivileged (Developer Mode),
+# else none -- the caller copies.
+
+(defn link?
+  "Whether P is itself a link: on POSIX a symbolic link, on Windows a
+  junction or symbolic link (its reparse point names a target)."
+  [p]
+  (if windows?
+    (truthy? (try (sys/link-target p) ([_] nil)))
+    (= :link (os/lstat p :mode))))
+
+(defn read-link
+  "What the link at P names, or nil when P is no link."
+  [p]
+  (if windows?
+    (try (sys/link-target p) ([_] nil))
+    (when (= :link (os/lstat p :mode)) (os/readlink p))))
+
+(defn link-folder
+  "A link at LINK to the folder TARGET (os/symlink's order): a symbolic
+  link on POSIX; on Windows a junction (TARGET made absolute), else -- a
+  share, which no junction may name -- a symbolic link where Windows grants
+  one.  => LINK; raises when no link could be made."
+  [target link]
+  (if windows?
+    (do
+      (def junction (try (do (sys/junction-create link target) true) ([e] e)))
+      (unless (= true junction)
+        (unless (try (sys/symlink-create link target true) ([_] nil))
+          (error (string "no link to the folder " target " at " link ": " junction)))))
+    (os/symlink target link))
+  link)
+
+(defn link-file
+  "A symbolic link at LINK to the file TARGET (os/symlink's order) => LINK;
+  nil on Windows when it grants no unprivileged link (Developer Mode off):
+  the caller copies instead."
+  [target link]
+  (if windows?
+    (when (sys/symlink-create link target) link)
+    (do (os/symlink target link) link)))
+
+(defn file-identity
+  "The identity of what P names, links followed -- equal for two names of
+  one file -- or nil when nothing is there.  On POSIX st_dev and st_ino; on
+  Windows the volume serial and file index (os/stat's inode is 0 there)."
+  [p]
+  (if windows?
+    (try (sys/file-id p) ([_] nil))
+    (when-let [st (os/stat p)] (string (st :dev) ":" (st :inode)))))
+
 (defn temp-dir
   "The folder temporary files go in: TMPDIR, on Windows TEMP or TMP (the
   user's AppData\\Local\\Temp), else /tmp."
@@ -450,16 +507,18 @@
             ["ProgramFiles" "LOCALAPPDATA"])))
 
 (defn shell-argv
-  "The argv running command string CMD through the shell: sh -c CMD, on
-  Windows through Git for Windows' sh.exe (windows-shell).  An argv (an
-  indexed CMD) is itself, every element a string."
-  [cmd]
+  "The argv running command string CMD through the shell: sh -c CMD (sh -lc
+  under LOGIN: a login shell reads the operator's profile, where a
+  credential helper's PATH lives), on Windows through Git for Windows'
+  sh.exe (windows-shell), as upstream's shell-argv.  An argv (an indexed
+  CMD) is itself, every element a string."
+  [cmd &named login]
   (if (indexed? cmd) (map string cmd)
     (let [sh (if windows?
                (or (windows-shell)
                    (error "no shell to run a command through: install Git for Windows (winget install Git.Git); its sh.exe is the shell"))
                "sh")]
-      [sh "-c" (string cmd)])))
+      [sh (if login "-lc" "-c") (string cmd)])))
 
 # ------------------------------------------------------------------- tables
 
