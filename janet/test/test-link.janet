@@ -210,8 +210,7 @@
 (defn nc [& args] (util/run [;self ;args] :env env))
 
 (def serve-proc (os/spawn [;self "serve" "--store" store-path] :pe (merge (os/environ) env {:out :pipe :err :pipe})))
-(wait-until |(and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port")) 20)
-(def port (get (store/read-owner store-path) "port"))
+(def port (serving-port store-path))
 (def token (util/trim (slurp (util/path-join home "operator-token"))))
 
 (defn http
@@ -583,11 +582,12 @@
   (check (zero? ((util/run [;self "add" "link"] :env own-env) :code)) "link added")
   (def p (os/spawn [;self "serve"] :pe (merge own-env {"NODECODE_AUTO_EXIT" "1" :out :pipe :err :pipe})))
   (def own-store (util/path-join own "history.jsonl"))
-  (check (wait-until |(and (store/owned-elsewhere? own-store) (get (store/read-owner own-store) "port")) 20) "it serves")
+  (def own-port (serving-port own-store))
+  (check own-port "it serves")
   # Started by a client, no client attached: it would stop within five seconds.
   (ev/sleep 8)
   (check (store/owned-elsewhere? own-store) "it keeps running for the link's page")
-  (def c (client/connect (get (store/read-owner own-store) "port") :token (util/trim (slurp (util/path-join own "operator-token")))))
+  (def c (client/connect own-port :token (util/trim (slurp (util/path-join own "operator-token")))))
   (try (client/command c {"type" "shutdown"}) ([_] nil))
   (os/proc-wait p))
 

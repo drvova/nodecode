@@ -32,8 +32,7 @@
 (defn start-serve []
   (set serve-proc (os/spawn [;self "serve" "--store" store-path] :pe
                             (merge (os/environ) env {:out :pipe :err :pipe})))
-  (wait-until |(and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port")) 20)
-  (get (store/read-owner store-path) "port"))
+  (serving-port store-path))
 
 (defn connect [port &opt token scopes]
   (client/connect port :token (or token (util/trim (slurp (util/path-join home "operator-token")))) :scopes scopes))

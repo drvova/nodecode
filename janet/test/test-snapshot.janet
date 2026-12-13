@@ -181,14 +181,7 @@
 (defn start-serve []
   (set serve-proc (os/spawn [;self "serve" "--store" store2] :pe
                             (merge (os/environ) env2 {:out :pipe :err :pipe})))
-  # The port counts once it answers: .owner can name it (or a
-  # predecessor's) before the gateway listens.
-  (defn answering []
-    (when-let [port (and (store/owned-elsewhere? store2) (get (store/read-owner store2) "port"))
-               c (try (util/connect "127.0.0.1" port) ([_] nil))]
-      (net/close c)
-      port))
-  (wait-until answering 20))
+  (serving-port store2))
 
 (defn connect [port]
   (client/connect port :token (util/trim (slurp (util/path-join home2 "operator-token")))))
@@ -368,8 +361,9 @@
 (deftest "warm images: a serving organism boots warm and asks for an image when none answers"
   (def p (os/spawn [;self "serve"] :pe (merge (os/environ) env3 {:out :pipe :err :pipe})))
   (def s3 (util/path-join home3 "history.jsonl"))
-  (check (wait-until |(and (store/owned-elsewhere? s3) (get (store/read-owner s3) "port")) 20) "it serves")
-  (def conn (client/connect (get (store/read-owner s3) "port") :token (util/trim (slurp (util/path-join home3 "operator-token")))))
+  (def port3 (serving-port s3))
+  (check port3 "it serves")
+  (def conn (client/connect port3 :token (util/trim (slurp (util/path-join home3 "operator-token")))))
   (client/command conn {"type" "shutdown"})
   ((conn :close))
   (def err @"")
@@ -379,14 +373,15 @@
   # Without an image for the folder's key, a launch loads directly and spawns one builder.
   (keep3 "more" "(def more 1)")
   (def p2 (os/spawn [;self "serve"] :pe (merge (os/environ) env3 {:out :pipe :err :pipe})))
-  (check (wait-until |(and (store/owned-elsewhere? s3) (get (store/read-owner s3) "port")) 20) "it serves again")
+  (def port3-again (serving-port s3))
+  (check port3-again "it serves again")
   (defn builder-logs []
     (string/join (seq [f :in (util/walk-files (util/path-join home3 "cache")) :when (string/has-suffix? "warm.log" f)]
                    (slurp (util/path-join home3 "cache" f)))))
   (check (wait-until |(string/find "warm: published" (builder-logs)) 90)
          (string "a builder publishes the new key's image: " (builder-logs)))
   (check (= 2 (length (images3))) "and the prune keeps the newest two")
-  (def conn2 (client/connect (get (store/read-owner s3) "port") :token (util/trim (slurp (util/path-join home3 "operator-token")))))
+  (def conn2 (client/connect port3-again :token (util/trim (slurp (util/path-join home3 "operator-token")))))
   (client/command conn2 {"type" "shutdown"})
   ((conn2 :close))
   (os/proc-wait p2)

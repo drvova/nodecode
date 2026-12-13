@@ -118,7 +118,7 @@
   (def proc (os/spawn [;(bin) "serve" "--store" sp] :pe
                       (merge (os/environ) {"NODECODE_HOME" home "NODECODE_MODELS_CATALOG_URL" ""
                                            "NODECODE_ACCOUNT_URL" "http://127.0.0.1:1" :out :pipe :err :pipe})))
-  (def port (wait-until |(and (store/owned-elsewhere? sp) (get (store/read-owner sp) "port")) 20))
+  (def port (serving-port sp))
   (check port "the organism serves")
   (when port
     (def [s1 u] (client/http-get port "/api/gateway/usage?range=today"))

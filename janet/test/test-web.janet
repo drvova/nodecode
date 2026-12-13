@@ -28,8 +28,7 @@
 (defn nc [& args] (util/run [;self ;args] :env env))
 
 (def serve-proc (os/spawn [;self "serve" "--store" store-path] :pe (merge (os/environ) env {:out :pipe :err :pipe})))
-(wait-until |(and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port")) 20)
-(def port (get (store/read-owner store-path) "port"))
+(def port (serving-port store-path))
 (def token (util/trim (slurp (util/path-join home "operator-token"))))
 
 (defn http

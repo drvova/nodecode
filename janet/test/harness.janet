@@ -6,6 +6,7 @@
 (import /nodecode/util)
 (import /nodecode/sys)
 (import /nodecode/json)
+(import /nodecode/store)
 
 # Hermetic: no test asks the real service manager for a gateway unit.
 (os/setenv "NODECODE_SERVICE_MANAGER" "none")
@@ -126,3 +127,16 @@
   (var v nil)
   (while (and (not (set v (f))) (< (os/clock :monotonic) deadline)) (ev/sleep 0.05))
   v)
+
+(defn serving-port
+  "The port STORE-PATH's organism serves once something answers there,
+  waited for up to SECONDS (20); nil when none does.  .owner can name a
+  port -- or a predecessor's -- before the gateway listens, and a slow
+  machine connects in between."
+  [store-path &opt seconds]
+  (wait-until (fn []
+                (when-let [port (and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port"))
+                           c (try (util/connect "127.0.0.1" port) ([_] nil))]
+                  (net/close c)
+                  port))
+              (or seconds 20)))
