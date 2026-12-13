@@ -525,7 +525,7 @@
               (def f ((conn :recv)))
               (when (nil? f) (array/push seen "closed") (break))
               (def text (string/format "%j" f))
-              (array/push seen (string/slice text 0 (min 300 (length text))))
+              (array/push seen (if (string/find "\"error\"" text) text (string/slice text 0 (min 300 (length text)))))
               (when (string/find "probe:" text)
                 (when-let [i (string/find "probe:" text) j (string/find ":end" text i)]
                   (set result (string/slice text i j))))))
