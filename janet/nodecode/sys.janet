@@ -154,3 +154,22 @@
   made without a privilege where Developer Mode allows; true, or nil when
   Windows grants no link."
   n/symlink-create)
+
+# ---- win-native-sandbox (native/ncsys.c's block of that name): the eval
+# worker's job object, and the --sandbox jail's ACLs and restricted token.
+(def job-confine
+  "Windows: put this process in a job object of its own -- MEMORY-MB of
+  committed memory at most (0: no bound), the UI limits (no clipboard,
+  desktops, display settings, global atoms, foreign USER handles, system
+  parameters, logoff) -- its children held in it and ended with it."
+  n/job-confine)
+(def acl-set
+  "Windows: PATH's explicit entries for SID (S-1-...) replaced by MODES, a
+  list of :read, :modify, :deny-read, :deny-write; inherited within a folder."
+  n/acl-set)
+(def acl-sids "Windows: PATH's DACL as [kind sid mask inherited] rows, or nil." n/acl-sids)
+(def jail-run
+  "Windows: run ARGV under this process's token restricted to JAIL-SID,
+  Everyone, Users, RESTRICTED and the logon session, no privileges, ENV its
+  whole environment, on this process's standard handles; its exit code."
+  n/jail-run)

@@ -2573,6 +2573,338 @@ WINDOWS_ONLY(cfun_symlink_create)
 #endif
 /* ---- end win-native-rest ---- */
 
+/* ---- win-native-sandbox ---- */
+/*
+ * The isolated eval worker's bound and the --sandbox jail, Windows' own:
+ *   - job-confine: this process put in a job object of its own with a
+ *     committed-memory limit (what `ulimit -v` bounds on POSIX), the UI
+ *     limits (no clipboard, desktops, display settings, global atoms, other
+ *     processes' USER handles, system parameters, logoff), its children
+ *     held in the job and ended with it.  The worker confines itself before
+ *     it reads a form, so nothing it is asked to evaluate runs unbound, and
+ *     its job cannot be left (no breakaway).
+ *   - acl-set and acl-sids: a jail's grants and denials on files, as
+ *     explicit ACEs for one SID (SetEntriesInAclW), inheritable on a folder;
+ *   - jail-run: a command started under a restricted token (CreateRestricted-
+ *     Token: every privilege but change-notify dropped, and the restricting
+ *     SIDs the jail's own, Everyone, Users, RESTRICTED and the logon
+ *     session), so beside the account's own access every file it opens must
+ *     also be granted to one of those -- the account's profile, granted to
+ *     the account alone, is closed to it but where the jail's SID is given
+ *     access; waited for, its exit code answered.
+ */
+
+#ifdef _WIN32
+#include <aclapi.h>
+#include <sddl.h>
+
+/* (job-confine memory-mb) -> true once this process runs in a job of its
+ * own bound to MEMORY-MB megabytes of committed memory, with the UI limits */
+static Janet cfun_job_confine(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    double mb = janet_getnumber(argv, 0);
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (!job) win_panic("job object");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim;
+    memset(&lim, 0, sizeof(lim));
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+                                           JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    if (mb > 0) {
+        lim.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY;
+        lim.ProcessMemoryLimit = (SIZE_T)(mb * 1024.0 * 1024.0);
+        lim.JobMemoryLimit = (SIZE_T)(mb * 1024.0 * 1024.0);
+    }
+    JOBOBJECT_BASIC_UI_RESTRICTIONS ui;
+    ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
+                             JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
+                             JOB_OBJECT_UILIMIT_EXITWINDOWS | JOB_OBJECT_UILIMIT_GLOBALATOMS |
+                             JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof(lim)) ||
+        !SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof(ui))) {
+        DWORD e = GetLastError();
+        CloseHandle(job);
+        SetLastError(e);
+        win_panic("job limits");
+    }
+    if (!AssignProcessToJobObject(job, GetCurrentProcess())) {
+        DWORD e = GetLastError();
+        CloseHandle(job);
+        SetLastError(e);
+        win_panic("job confine");
+    }
+    /* The handle is kept for the life of the process: the job closes, and
+     * whatever this process started with it, when it exits. */
+    return janet_wrap_true();
+}
+
+/* The access each mode stands for, and whether it denies. */
+static int acl_mode(Janet kw, DWORD *mask, ACCESS_MODE *mode) {
+    if (janet_keyeq(kw, "read")) {
+        *mask = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE; *mode = GRANT_ACCESS;
+    } else if (janet_keyeq(kw, "modify")) {
+        *mask = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE; *mode = GRANT_ACCESS;
+    } else if (janet_keyeq(kw, "deny-read")) {
+        *mask = FILE_READ_DATA | FILE_EXECUTE | FILE_READ_EA; *mode = DENY_ACCESS;
+    } else if (janet_keyeq(kw, "deny-write")) {
+        *mask = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
+                DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER;
+        *mode = DENY_ACCESS;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+/* (acl-set path sid modes): PATH's explicit entries for SID (an S-1-...
+ * string) replaced by MODES, a list of :read, :modify, :deny-read and
+ * :deny-write; inherited by what a folder holds.  An empty MODES only
+ * removes them. */
+static Janet cfun_acl_set(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 3);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    wchar_t *sid_text = wide((const char *) janet_getstring(argv, 1));
+    JanetView modes = janet_getindexed(argv, 2);
+    PSID sid = NULL;
+    if (!ConvertStringSidToSidW(sid_text, &sid)) {
+        janet_sfree(path); janet_sfree(sid_text);
+        win_panic("SID");
+    }
+    janet_sfree(sid_text);
+    DWORD attrs = GetFileAttributesW(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) { LocalFree(sid); janet_sfree(path); win_panic("acl path"); }
+    DWORD inherit = (attrs & FILE_ATTRIBUTE_DIRECTORY) ? SUB_CONTAINERS_AND_OBJECTS_INHERIT : NO_INHERITANCE;
+    EXPLICIT_ACCESSW ea[8];
+    int n = 0;
+    memset(ea, 0, sizeof(ea));
+    ea[n].grfAccessMode = REVOKE_ACCESS;
+    ea[n].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea[n].Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+    ea[n].Trustee.ptstrName = (LPWSTR) sid;
+    n++;
+    for (int32_t i = 0; i < modes.len && n < 8; i++) {
+        DWORD mask; ACCESS_MODE mode;
+        if (!acl_mode(modes.items[i], &mask, &mode)) {
+            LocalFree(sid); janet_sfree(path);
+            janet_panicf("expected :read, :modify, :deny-read or :deny-write, got %v", modes.items[i]);
+        }
+        ea[n].grfAccessPermissions = mask;
+        ea[n].grfAccessMode = mode;
+        ea[n].grfInheritance = inherit;
+        ea[n].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        ea[n].Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+        ea[n].Trustee.ptstrName = (LPWSTR) sid;
+        n++;
+    }
+    PACL old = NULL, revoked = NULL, fresh = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD r = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &old, NULL, &sd);
+    /* The revoke first, on its own: SetEntriesInAclW would merge a grant
+     * into the entries it is meant to replace. */
+    if (r == ERROR_SUCCESS) r = SetEntriesInAclW(1, ea, old, &revoked);
+    if (r == ERROR_SUCCESS) r = n > 1 ? SetEntriesInAclW((ULONG)(n - 1), ea + 1, revoked, &fresh) : ERROR_SUCCESS;
+    if (r == ERROR_SUCCESS)
+        r = SetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+                                  fresh ? fresh : revoked, NULL);
+    if (fresh) LocalFree(fresh);
+    if (revoked) LocalFree(revoked);
+    if (sd) LocalFree(sd);
+    LocalFree(sid);
+    janet_sfree(path);
+    if (r != ERROR_SUCCESS) { SetLastError(r); win_panic("acl"); }
+    return janet_wrap_nil();
+}
+
+/* (acl-sids path) -> PATH's DACL entries as [kind sid mask inherited], kind
+ * :allow or :deny; nil when it has none to read */
+static Janet cfun_acl_sids(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD r = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &sd);
+    janet_sfree(path);
+    if (r != ERROR_SUCCESS || !dacl) { if (sd) LocalFree(sd); return janet_wrap_nil(); }
+    JanetArray *out = janet_array(dacl->AceCount);
+    for (DWORD i = 0; i < dacl->AceCount; i++) {
+        ACE_HEADER *h = NULL;
+        if (!GetAce(dacl, i, (LPVOID *) &h)) continue;
+        PSID sid; DWORD mask; const char *kind;
+        if (h->AceType == ACCESS_ALLOWED_ACE_TYPE) {
+            ACCESS_ALLOWED_ACE *a = (ACCESS_ALLOWED_ACE *) h; sid = &a->SidStart; mask = a->Mask; kind = "allow";
+        } else if (h->AceType == ACCESS_DENIED_ACE_TYPE) {
+            ACCESS_DENIED_ACE *a = (ACCESS_DENIED_ACE *) h; sid = &a->SidStart; mask = a->Mask; kind = "deny";
+        } else continue;
+        wchar_t *text = NULL;
+        if (!ConvertSidToStringSidW(sid, &text)) continue;
+        Janet row[4] = {janet_ckeywordv(kind), narrow(text, (int) wcslen(text)),
+                        janet_wrap_number((double) mask),
+                        janet_wrap_boolean((h->AceFlags & INHERITED_ACE) != 0)};
+        LocalFree(text);
+        janet_array_push(out, janet_wrap_tuple(janet_tuple_n(row, 4)));
+    }
+    LocalFree(sd);
+    return janet_wrap_array(out);
+}
+
+/* A command line from ARGV, quoted as CommandLineToArgvW and the C runtime
+ * read it back. */
+static void push_quoted(JanetBuffer *b, const char *arg) {
+    if (*arg && !strpbrk(arg, " \t\n\v\"")) { janet_buffer_push_cstring(b, arg); return; }
+    janet_buffer_push_u8(b, '"');
+    for (const char *p = arg;; p++) {
+        int slashes = 0;
+        while (*p == '\\') { p++; slashes++; }
+        if (!*p) { for (int i = 0; i < slashes * 2; i++) janet_buffer_push_u8(b, '\\'); break; }
+        if (*p == '"') { for (int i = 0; i < slashes * 2 + 1; i++) janet_buffer_push_u8(b, '\\'); }
+        else { for (int i = 0; i < slashes; i++) janet_buffer_push_u8(b, '\\'); }
+        janet_buffer_push_u8(b, (uint8_t) *p);
+    }
+    janet_buffer_push_u8(b, '"');
+}
+
+/* (jail-run argv env jail-sid) -> the exit code of ARGV, run under this
+ * process's token restricted (no privilege but change-notify; restricting
+ * SIDs JAIL-SID, Everyone, Users, RESTRICTED and the logon session) with ENV
+ * (a table of strings) as its whole environment and this process's standard
+ * handles; waits for it. */
+static Janet cfun_jail_run(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 3);
+    JanetView args = janet_getindexed(argv, 0);
+    JanetDictView env = janet_getdictionary(argv, 1);
+    const char *jail_sid = (const char *) janet_getstring(argv, 2);
+    if (args.len < 1) janet_panic("jail-run: no command");
+    JanetBuffer *line = janet_buffer(256);
+    for (int32_t i = 0; i < args.len; i++) {
+        if (i) janet_buffer_push_u8(line, ' ');
+        push_quoted(line, (const char *) janet_getstring(args.items, i));
+    }
+    janet_buffer_push_u8(line, 0);
+    JanetBuffer *block = janet_buffer(1024);
+    for (int32_t i = 0; i < env.cap; i++) {
+        const JanetKV *kv = env.kvs + i;
+        if (!janet_checktype(kv->key, JANET_STRING) || !janet_checktype(kv->value, JANET_STRING)) continue;
+        janet_buffer_push_string(block, janet_unwrap_string(kv->key));
+        janet_buffer_push_u8(block, '=');
+        janet_buffer_push_string(block, janet_unwrap_string(kv->value));
+        janet_buffer_push_u8(block, 0);
+    }
+    janet_buffer_push_u8(block, 0);
+    janet_buffer_push_u8(block, 0);
+    /* The block as UTF-16, NULs and all. */
+    int wn = MultiByteToWideChar(CP_UTF8, 0, (const char *) block->data, block->count, NULL, 0);
+    wchar_t *wenv = (wchar_t *) janet_smalloc(sizeof(wchar_t) * (size_t)(wn + 1));
+    MultiByteToWideChar(CP_UTF8, 0, (const char *) block->data, block->count, wenv, wn);
+    wchar_t *cmd = wide((const char *) line->data);
+
+    HANDLE self = NULL, restricted = NULL;
+    PSID sids[5] = {NULL, NULL, NULL, NULL, NULL};
+    BYTE groups_buf[8192];
+    TOKEN_GROUPS *groups = (TOKEN_GROUPS *) groups_buf;
+    DWORD got = 0, code = 0;
+    const char *failed = NULL;
+    int nsids = 0;
+    PACL dacl = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY |
+                          TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID, &self)) { failed = "token"; goto done; }
+    wchar_t *wsid = wide(jail_sid);
+    BOOL sid_ok = ConvertStringSidToSidW(wsid, &sids[nsids]);
+    janet_sfree(wsid);
+    if (!sid_ok) { failed = "jail SID"; goto done; }
+    nsids++;
+    if (!ConvertStringSidToSidW(L"S-1-1-0", &sids[nsids++]) ||      /* Everyone */
+        !ConvertStringSidToSidW(L"S-1-5-32-545", &sids[nsids++]) || /* Users */
+        !ConvertStringSidToSidW(L"S-1-5-12", &sids[nsids++])) {     /* RESTRICTED */
+        failed = "well-known SIDs"; goto done;
+    }
+    SID_AND_ATTRIBUTES restrict_to[5];
+    memset(restrict_to, 0, sizeof(restrict_to));
+    for (int i = 0; i < nsids; i++) restrict_to[i].Sid = sids[i];
+    int count = nsids;
+    if (GetTokenInformation(self, TokenGroups, groups, sizeof(groups_buf), &got)) {
+        for (DWORD i = 0; i < groups->GroupCount; i++)
+            if (groups->Groups[i].Attributes & SE_GROUP_LOGON_ID) {
+                restrict_to[count++].Sid = groups->Groups[i].Sid;
+                break;
+            }
+    }
+    if (!CreateRestrictedToken(self, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, (DWORD) count, restrict_to,
+                               &restricted)) { failed = "restricted token"; goto done; }
+    /* What the jailed process makes without an inherited ACL -- its own
+     * process, its events -- it may open again: the default DACL grants the
+     * account, SYSTEM, RESTRICTED and the jail. */
+    {
+        BYTE user_buf[256];
+        TOKEN_USER *user = (TOKEN_USER *) user_buf;
+        PSID system = NULL;
+        if (GetTokenInformation(self, TokenUser, user, sizeof(user_buf), &got) &&
+            ConvertStringSidToSidW(L"S-1-5-18", &system)) {
+            EXPLICIT_ACCESSW ea[4];
+            PSID who[4] = {user->User.Sid, system, sids[3], sids[0]};
+            memset(ea, 0, sizeof(ea));
+            for (int i = 0; i < 4; i++) {
+                ea[i].grfAccessPermissions = GENERIC_ALL;
+                ea[i].grfAccessMode = SET_ACCESS;
+                ea[i].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+                ea[i].Trustee.ptstrName = (LPWSTR) who[i];
+            }
+            if (SetEntriesInAclW(4, ea, NULL, &dacl) == ERROR_SUCCESS) {
+                TOKEN_DEFAULT_DACL dd;
+                dd.DefaultDacl = dacl;
+                SetTokenInformation(restricted, TokenDefaultDacl, &dd, sizeof(dd));
+            }
+            LocalFree(system);
+        }
+    }
+    {
+        SECURITY_DESCRIPTOR psd;
+        SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, FALSE};
+        if (dacl && InitializeSecurityDescriptor(&psd, SECURITY_DESCRIPTOR_REVISION) &&
+            SetSecurityDescriptorDacl(&psd, TRUE, dacl, FALSE))
+            sa.lpSecurityDescriptor = &psd;
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof(si));
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        HANDLE std[3] = {si.hStdInput, si.hStdOutput, si.hStdError};
+        for (int i = 0; i < 3; i++)
+            if (std[i] && std[i] != INVALID_HANDLE_VALUE) SetHandleInformation(std[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        if (!CreateProcessAsUserW(restricted, NULL, cmd, sa.lpSecurityDescriptor ? &sa : NULL,
+                                  sa.lpSecurityDescriptor ? &sa : NULL, TRUE,
+                                  CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, wenv, NULL, &si, &pi)) {
+            failed = "start the jailed command";
+            goto done;
+        }
+        CloseHandle(pi.hThread);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hProcess);
+    }
+done:;
+    DWORD err = GetLastError();
+    if (dacl) LocalFree(dacl);
+    for (int i = 0; i < nsids; i++) if (sids[i]) LocalFree(sids[i]);
+    if (restricted) CloseHandle(restricted);
+    if (self) CloseHandle(self);
+    janet_sfree(cmd);
+    janet_sfree(wenv);
+    if (failed) { SetLastError(err); win_panic(failed); }
+    return janet_wrap_number((double) code);
+}
+
+#else /* POSIX */
+
+WINDOWS_ONLY(cfun_job_confine)
+WINDOWS_ONLY(cfun_acl_set)
+WINDOWS_ONLY(cfun_acl_sids)
+WINDOWS_ONLY(cfun_jail_run)
+
+#endif
+/* ---- end win-native-sandbox ---- */
+
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
     {"client", cfun_client, "(tls/client ctx hostname)\n\nA client session bound to memory BIOs, with SNI and hostname checks."},
@@ -2654,6 +2986,12 @@ static const JanetReg cfuns[] = {
     {"file-id", cfun_file_id, "(file-id path)\n\nThe identity of what PATH names, links followed: VOLUME:INDEX on Windows, DEV:INO on POSIX; nil when nothing is there."},
     {"symlink-create", cfun_symlink_create, "(symlink-create link target &opt folder)\n\nWindows: a symbolic link at LINK naming TARGET (a folder's with FOLDER), unprivileged where Developer Mode allows; true, or nil when Windows grants no link."},
     /* ---- end win-native-rest ---- */
+    /* ---- win-native-sandbox ---- */
+    {"job-confine", cfun_job_confine, "(job-confine memory-mb)\n\nWindows: put this process in a job object of its own: MEMORY-MB megabytes of committed memory at most (none when 0), no clipboard, desktops, display settings, global atoms, foreign USER handles, system parameters or logoff, its children held and ended with it."},
+    {"acl-set", cfun_acl_set, "(acl-set path sid modes)\n\nWindows: replace PATH's explicit entries for SID (S-1-...) with MODES, a list of :read, :modify, :deny-read, :deny-write; inherited within a folder."},
+    {"acl-sids", cfun_acl_sids, "(acl-sids path)\n\nWindows: PATH's DACL as [kind sid mask inherited] rows, kind :allow or :deny; nil when unreadable."},
+    {"jail-run", cfun_jail_run, "(jail-run argv env jail-sid)\n\nWindows: run ARGV under this process's token restricted to JAIL-SID, Everyone, Users, RESTRICTED and the logon session (no privileges), ENV its whole environment, on this process's standard handles; its exit code."},
+    /* ---- end win-native-sandbox ---- */
     {NULL, NULL, NULL}
 };
 

@@ -65,8 +65,10 @@
   (check (string/find "deadline" t))
   (check (< (- (os/clock :monotonic) t0) 5) "promptly"))
 
-(unless (not-on-windows "the memory limit holds"
-                        "a worker's memory is bounded by sh's ulimit -v, which Windows has not; no bound is set there")
+# POSIX bounds the worker by sh's ulimit -v; Windows by the job object the
+# worker puts itself in (sys/job-confine), which wine does not enforce.
+(if (and util/windows? (os/getenv "NODECODE_UNDER_WINE"))
+  (eprint "  (skipped: " (os/getenv "NODECODE_UNDER_WINE") " does not enforce a job object's memory limit) the memory limit holds")
   (deftest "the memory limit holds"
     (def [t e] (iso "(def b (buffer/new 0))\n(repeat 64 (buffer/push b (string/repeat \"x\" (* 4 1024 1024))))\n(length b)" "pure" :memory-mb 128))
     (check e (string "a 256 MiB buffer under a 128 MiB limit: " t))))
