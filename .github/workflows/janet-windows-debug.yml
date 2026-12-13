@@ -9,7 +9,16 @@ on:
     inputs:
       tests:
         description: "Test files to run under gdb (space-separated, e.g. test-cell-slack.janet)"
-        required: true
+        required: false
+        default: ""
+  # Pushing this file runs it too (a dispatch needs it on the default
+  # branch first), on the files DEFAULT_TESTS names.
+  push:
+    paths:
+      - ".github/workflows/janet-windows-debug.yml"
+
+env:
+  DEFAULT_TESTS: "test-cell-slack.janet test-cell-telegram.janet test-gateway-control.janet"
 
 jobs:
   build:
@@ -69,7 +78,7 @@ jobs:
         shell: pwsh
         working-directory: janet
         env:
-          TESTS: ${{ inputs.tests }}
+          TESTS: ${{ inputs.tests || env.DEFAULT_TESTS }}
         run: |
           $env:PATH = "$PWD\build\windows;$env:PATH"
           $env:NODECODE_BIN = "$PWD\build\windows\nodecode.exe"
