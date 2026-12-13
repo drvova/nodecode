@@ -181,8 +181,14 @@
 (defn start-serve []
   (set serve-proc (os/spawn [;self "serve" "--store" store2] :pe
                             (merge (os/environ) env2 {:out :pipe :err :pipe})))
-  (wait-until |(and (store/owned-elsewhere? store2) (get (store/read-owner store2) "port")) 20)
-  (get (store/read-owner store2) "port"))
+  # The port counts once it answers: .owner can name it (or a
+  # predecessor's) before the gateway listens.
+  (defn answering []
+    (when-let [port (and (store/owned-elsewhere? store2) (get (store/read-owner store2) "port"))
+               c (try (util/connect "127.0.0.1" port) ([_] nil))]
+      (net/close c)
+      port))
+  (wait-until answering 20))
 
 (defn connect [port]
   (client/connect port :token (util/trim (slurp (util/path-join home2 "operator-token")))))
