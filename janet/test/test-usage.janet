@@ -14,6 +14,7 @@
 (import /nodecode/config)
 (import /nodecode/turn)
 (import /nodecode/usage)
+(import /nodecode/update)
 (import /nodecode/client)
 (import /test/mock)
 
@@ -130,7 +131,7 @@
     (def [s3 a] (client/http-get port "/api/gateway/account?fresh=1"))
     (check (and (= 200 s3) (= false (a "signed_in"))))
     (def [s4 rl] (client/http-get port "/api/gateway/release"))
-    (check (and (= 200 s4) (= "0.9.0-janet" (rl "label"))))
+    (check (and (= 200 s4) (= (update/version-label (built-version)) (rl "label"))))
     (def [s5 _] (client/http-get port "/api/gateway/usage" :token "wrong"))
     (check (= 401 s5) "a wrong token is refused"))
   (os/proc-kill proc true))

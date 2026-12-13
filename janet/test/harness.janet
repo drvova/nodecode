@@ -122,6 +122,26 @@
   (def b (or (os/getenv "NODECODE_BIN") (util/path-join (os/cwd) "build/nodecode")))
   (if (util/file? b) [b] ["janet" (util/path-join (os/cwd) "nodecode/main.janet")]))
 
+(var- built-cache nil)
+(defn built-version
+  "The version the nodecode under test (bin) says it is: what the build
+  worked out, never a number written here."
+  []
+  (or built-cache
+      (set built-cache
+           (let [r (util/run [;(bin) "--version"])]
+             (if-let [m (peg/match ~(* "nodecode " (<- (some (if-not :s 1)))) (r :out))]
+               (first m)
+               (error (string "no version from " (string/join (bin) " ") ": " (r :out) (r :err))))))))
+
+(defn other-version
+  "A version as long as VERSION and not equal to it: its first character
+  changed, so a copy of a build's image patched with it is otherwise byte for
+  byte the build."
+  [version]
+  (def c (if (= (chr "1") (version 0)) "2" "1"))
+  (string c (string/slice version 1)))
+
 (defn wait-until [f &opt seconds]
   (def deadline (+ (os/clock :monotonic) (or seconds 10)))
   (var v nil)

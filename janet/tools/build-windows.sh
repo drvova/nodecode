@@ -107,6 +107,11 @@ mkdir -p "$stage/build"
 "$cc" $nflags -DJANET_ENTRY_NAME=janet_module_entry_ncsys -c "$here/native/ncsys.c" -o "$work/ncsys.o"
 
 # --- 4. the image and the executable ----------------------------------------
+# The version is worked out here, where git runs (nodecode/version.janet):
+# the janet.exe under wine that makes the image has none to ask.
+NODECODE_VERSION="${NODECODE_VERSION:-$(cd "$here" && janet -e '(import ./nodecode/version :as v) (prin v/version)')}"
+export NODECODE_VERSION
+echo "version: $NODECODE_VERSION"
 for d in nodecode cells; do ln -sfn "$here/$d" "$stage/$d"; done
 rm -f "$work/nodecode.jimage"
 (cd "$stage" && unset TMPDIR TEMP TMP &&

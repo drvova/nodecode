@@ -45,18 +45,27 @@ delete `~/.nodecode/` only to remove your sessions and keys too.
 
 ### Releases
 
-`.github/workflows/janet-release.yml` builds and lists a release when a tag
-`janet-vX.Y.Z` matching `version` in `nodecode/organism.janet` is pushed:
+No version is written in the source: `nodecode/version.janet` works one out
+from git when a build is made, and the TUI, `--version`, the web page and the
+update all show it. A commit after the release `janet-vX.Y.Z` builds as
+`X.Y.Z-janet.N.gLABEL` (N commits on, at LABEL), the tagged commit as
+`X.Y.Z-janet`, and with no release tag yet `0.0.0-janet.N.gLABEL`;
+`NODECODE_VERSION` set at build time overrides it.
+
+`.github/workflows/janet-release.yml` builds and lists a release. Run it
+(Actions > Janet release > Run workflow) with `release` set to `patch`,
+`minor` or `major` and it bumps the newest `janet-v*` tag and lists the
+commit under the new one; or push a tag yourself:
 
 ```sh
-git tag janet-v0.9.0 && git push origin janet-v0.9.0
+git tag janet-vX.Y.Z && git push origin janet-vX.Y.Z
 ```
 
 It builds Linux x86_64 and arm64, macOS arm64 and x86_64 and Windows x86_64
 (cross-built with mingw-w64, smoked under wine) on GitHub's runners, and
 lists each archive with its sha256 sidecar and channel pointer, and both
 installers. Linux x86_64 and Windows must build; the others are listed when
-they do. Running the workflow by hand is a rehearsal that lists nothing.
+they do. Run with `release: none` it is a rehearsal that lists nothing.
 
 ## Build
 

@@ -268,7 +268,7 @@
   (check (= 2 (r :code)))
   (check (string/find "Did you mean \"serve\"" (r :err)))
   (def v (nc "--version"))
-  (check (string/find "0.9.0-janet" (v :out)))
+  (check (= (string "nodecode " (built-version)) (string/trim (v :out))))
   # A Windows process with a console (a CI runner's, hidden) has a
   # terminal, as one with a controlling tty has: setup would take it.
   (unless (console-attached "setup with no terminal")

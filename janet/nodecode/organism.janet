@@ -6,8 +6,10 @@
 (import ./util)
 (import ./paths)
 (import ./background)
+(import ./version :as built)
 
-(def version "0.9.0-janet")
+# Worked out when the build was made (version.janet): never written by hand.
+(def version built/version)
 
 (def state
   @{:store nil

@@ -170,7 +170,7 @@
     (string (or (release-number lbl) (first (string/split "+" organism/version))) "+" lbl)))
 
 (defn release-name
-  "LABEL as a person reads it: `0.9.0-janet (d99362e73)' when the release
+  "LABEL as a person reads it: `X.Y.Z-janet (d99362e73)' when the release
   laid out here carries its number, else LABEL."
   [lbl]
   (if-let [n (release-number lbl)] (if (= n lbl) lbl (string n " (" lbl ")")) lbl))

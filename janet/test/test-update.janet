@@ -148,14 +148,14 @@
 (deftest "update links the latest for the next launch"
   (def [text code] (update/update-text []))
   (check (= 0 code) text)
-  (check (string/has-prefix? "updated to 0.9.0-janet (bbbb222)" text) text)
+  (check (string/has-prefix? (string "updated to " (built-version) " (bbbb222)") text) text)
   (check (= "bbbb222" (update/current-label)))
   (check (nil? (update/held-release))))
 
 (deftest "a VERSION holds the home there; a bare update lifts it"
   (def [text code] (update/update-text ["bbbb222"]))
   (check (= 0 code) text)
-  (check (= "0.9.0-janet (bbbb222) is installed already: the next launch runs it" text) text)
+  (check (= (string (built-version) " (bbbb222) is installed already: the next launch runs it") text) text)
   (check (= "bbbb222" (update/held-release)))
   (check (= "already at aaaa111" ((update/update-text ["aaaa111"]) 0)) "the release this runs is no move")
   (update/update-text [])
@@ -235,7 +235,7 @@
                                                           "NODECODE_BASE_URL" (server :url)
                                                           "NODECODE_MODELS_CATALOG_URL" ""})))
   (check (= 0 (r :code)) (r :err))
-  (check (string/has-prefix? "updated to 0.9.0-janet (cccc333)" (r :out)) (r :out))
+  (check (string/has-prefix? (string "updated to " (built-version) " (cccc333)") (r :out)) (r :out))
   (check (= "cccc333" (update/current-label))))
 
 (deftest "install.sh lays a release out the way the update reads it"
@@ -249,7 +249,7 @@
     (check (= 0 (r :code)) (r :err))
     (def at (util/path-join account ".local" "share" "nodecode"))
     (check (= "dddd444" (os/readlink (util/path-join at "current"))) "current names the label")
-    (check (string/has-prefix? "nodecode 0.9.0-janet" (util/slurp-or (util/path-join at "dddd444" "version"))))
+    (check (string/has-prefix? (string "nodecode " (built-version)) (util/slurp-or (util/path-join at "dddd444" "version"))))
     (check (= (string "file://" host-dir "\n") (util/slurp-or (util/path-join at "base-url"))) "the host it came from")
     (def launcher (util/path-join account ".local" "bin" "nodecode"))
     (check (= (util/path-join at "current" "nodecode") (os/readlink launcher)) "the launcher link")
