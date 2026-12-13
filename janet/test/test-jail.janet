@@ -585,7 +585,24 @@
       (unless (wait-until session-row 30)
         (eprint "  (no answer to the first /sessions in 30 s: asked again)")
         (ev/write (proc :in) "/sessions\n"))
-      (check (wait-until session-row 30)
+      (def answered (wait-until session-row 30))
+      (unless answered
+        # Where the shell is stuck: its threads' stacks (MSYS2's gdb, on
+        # GitHub's runners), and the processes it started.
+        (def parents (sys/process-parents))
+        (defn children [pid] (seq [[c pp] :pairs parents :when (= pp pid)] c))
+        (def shell-pids (children (proc :pid)))
+        (eprint "  the helper " (proc :pid) " started " (string/format "%j" shell-pids))
+        (each sp shell-pids
+          (eprint "  the shell " sp " has children " (string/format "%j" (children sp)))
+          (each c (children sp) (eprint "    " c " has children " (string/format "%j" (children c)))))
+        (def gdb (some |(when (util/file? $) $) ["C:/msys64/mingw64/bin/gdb.exe" "C:/msys64/usr/bin/gdb.exe"]))
+        (if gdb
+          (each sp shell-pids
+            (def r (util/run [gdb "-p" (string sp) "-batch" "-ex" "info threads" "-ex" "thread apply all bt 25"]))
+            (eprint "  -- gdb on the shell " sp ":\n" (r :out) (r :err)))
+          (eprint "  (no gdb here to show the shell's stacks)")))
+      (check answered
              (string "the shell answered from its jailed organism: " out "\n-- the organism's log:\n"
                      (util/slurp-or (util/path-join shome "nodecode.log"))))
       (def settings (json/decode (or (util/slurp-or (util/path-join shome "sandbox" "srt-settings.json")) "null")))
