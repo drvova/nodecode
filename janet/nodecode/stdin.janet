@@ -77,7 +77,10 @@
   [&opt prompt-text from]
   (when from (break (device-lines prompt-text from)))
   (def tty (os/isatty stdin))
+  # Off Linux, /dev/stdin opens fd 0's own file description, blocking
+  # reads and all: made non-blocking first, as the event loop needs.
   (def stream (when (and (not tty) (not= :windows (os/which)))
+                (unless (= :linux (os/which)) (sys/fd-nonblock 0))
                 (try (os/open "/dev/stdin" :r) ([_] nil))))
   (cond
     stream (stream-lines stream)

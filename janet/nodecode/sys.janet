@@ -213,3 +213,4 @@
 (def tty-echo "POSIX: PATH's echo ON or off; whether it took." n/tty-echo)
 (def tty-sane "POSIX: `stty sane`'s attributes on PATH; whether it took." n/tty-sane)
 (def tty-size "POSIX: [columns rows] of the terminal at PATH, nil when none." n/tty-size)
+(def fd-nonblock "POSIX: O_NONBLOCK on descriptor FD's file description; whether it took." n/fd-nonblock)

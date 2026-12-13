@@ -249,8 +249,9 @@
 
 # ------------------------------------------------------------ notify, keep-running
 
-(unless (not-on-windows "background: ready and the watchdog reach systemd's notify socket"
-                        "systemd's notify socket is a unix datagram socket, which Windows' Janet has not")
+(if (not= :linux (os/which))
+  (eprint "  (skipped off Linux) background: ready and the watchdog reach systemd's notify socket"
+          " -- systemd is Linux's, and systemd-notify sends nothing elsewhere")
   (deftest "background: ready and the watchdog reach systemd's notify socket"
     (def sock (util/path-join scratch "notify.sock"))
     (def listener (net/listen :unix sock :datagram))

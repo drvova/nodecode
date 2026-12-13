@@ -3529,6 +3529,19 @@ static Janet cfun_tty_size(int32_t argc, Janet *argv) {
     return janet_wrap_tuple(janet_tuple_n(pair, 2));
 }
 
+/* (fd-nonblock fd) -> whether descriptor FD's file description took
+ * O_NONBLOCK.  On macOS and the BSDs opening /dev/stdin (/dev/fd/0) shares
+ * fd 0's description rather than making one, so the stream os/open answers
+ * keeps a pipe's blocking reads: one read would stall the event loop until
+ * a line came.  Linux's /proc-backed /dev/stdin is a description of its own. */
+static Janet cfun_fd_nonblock(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = janet_getinteger(argv, 0);
+    int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) return janet_wrap_false();
+    return janet_wrap_boolean(fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
+}
+
 #else
 
 #define POSIX_TTY_ONLY(name) \
@@ -3542,6 +3555,7 @@ POSIX_TTY_ONLY(cfun_tty_raw)
 POSIX_TTY_ONLY(cfun_tty_echo)
 POSIX_TTY_ONLY(cfun_tty_sane)
 POSIX_TTY_ONLY(cfun_tty_size)
+POSIX_TTY_ONLY(cfun_fd_nonblock)
 
 #endif
 /* ---- end posix-native-tty ---- */
@@ -3660,6 +3674,7 @@ static const JanetReg cfuns[] = {
     {"tty-echo", cfun_tty_echo, "(tty-echo path on)\n\nPOSIX: echo on or off; whether it took."},
     {"tty-sane", cfun_tty_sane, "(tty-sane path)\n\nPOSIX: stty sane's attributes on PATH; whether it took."},
     {"tty-size", cfun_tty_size, "(tty-size path)\n\nPOSIX: [columns rows] of the terminal at PATH (TIOCGWINSZ), nil when none."},
+    {"fd-nonblock", cfun_fd_nonblock, "(fd-nonblock fd)\n\nPOSIX: O_NONBLOCK on descriptor FD's file description (fcntl); whether it took."},
     /* ---- end posix-native-tty ---- */
     {NULL, NULL, NULL}
 };
