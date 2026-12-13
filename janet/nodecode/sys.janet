@@ -164,6 +164,11 @@
   desktops, display settings, global atoms, foreign USER handles, system
   parameters, logoff) -- its children held in it and ended with it."
   n/job-confine)
+(def memory-cap
+  "macOS: end this process once its footprint passes MB megabytes, by a
+  watcher thread -- macOS enforces no `ulimit -v'; true once set, nil off
+  macOS."
+  n/memory-cap)
 (def acl-set
   "Windows: PATH's explicit entries for SID (S-1-...) replaced by MODES, a
   list of :read, :modify, :deny-read, :deny-write; inherited within a folder."
@@ -213,4 +218,3 @@
 (def tty-echo "POSIX: PATH's echo ON or off; whether it took." n/tty-echo)
 (def tty-sane "POSIX: `stty sane`'s attributes on PATH; whether it took." n/tty-sane)
 (def tty-size "POSIX: [columns rows] of the terminal at PATH, nil when none." n/tty-size)
-(def fd-nonblock "POSIX: O_NONBLOCK on descriptor FD's file description; whether it took." n/fd-nonblock)

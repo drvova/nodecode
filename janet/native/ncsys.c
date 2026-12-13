@@ -3529,19 +3529,6 @@ static Janet cfun_tty_size(int32_t argc, Janet *argv) {
     return janet_wrap_tuple(janet_tuple_n(pair, 2));
 }
 
-/* (fd-nonblock fd) -> whether descriptor FD's file description took
- * O_NONBLOCK.  On macOS and the BSDs opening /dev/stdin (/dev/fd/0) shares
- * fd 0's description rather than making one, so the stream os/open answers
- * keeps a pipe's blocking reads: one read would stall the event loop until
- * a line came.  Linux's /proc-backed /dev/stdin is a description of its own. */
-static Janet cfun_fd_nonblock(int32_t argc, Janet *argv) {
-    janet_fixarity(argc, 1);
-    int fd = janet_getinteger(argv, 0);
-    int flags = fcntl(fd, F_GETFL);
-    if (flags < 0) return janet_wrap_false();
-    return janet_wrap_boolean(fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0);
-}
-
 #else
 
 #define POSIX_TTY_ONLY(name) \
@@ -3555,10 +3542,68 @@ POSIX_TTY_ONLY(cfun_tty_raw)
 POSIX_TTY_ONLY(cfun_tty_echo)
 POSIX_TTY_ONLY(cfun_tty_sane)
 POSIX_TTY_ONLY(cfun_tty_size)
-POSIX_TTY_ONLY(cfun_fd_nonblock)
 
 #endif
 /* ---- end posix-native-tty ---- */
+
+/* ---- macos-memory-cap ---- */
+/*
+ * The eval worker's memory bound on macOS, which enforces neither
+ * RLIMIT_AS (`ulimit -v', Linux's bound) nor RLIMIT_DATA: a thread of the
+ * worker's own reads its footprint (task_info's phys_footprint, what
+ * Activity Monitor shows as Memory) every 5 ms and ends the process past
+ * the cap.  Windows' bound is the job object (job-confine).
+ */
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <pthread.h>
+
+static uint64_t memory_cap_bytes = 0;
+
+static uint64_t memory_footprint(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t) &info, &n) != KERN_SUCCESS) return 0;
+    return info.phys_footprint;
+}
+
+static void *memory_cap_watch(void *arg) {
+    (void) arg;
+    for (;;) {
+        if (memory_footprint() > memory_cap_bytes) {
+            static const char said[] = "nodecode worker: past its memory limit, ended\n";
+            ssize_t w = write(2, said, sizeof(said) - 1);
+            (void) w;
+            _exit(137);
+        }
+        usleep(5000);
+    }
+    return NULL;
+}
+
+/* (memory-cap mb) -> true once a watcher holds this process to MB
+ * megabytes; false when MB is not positive or a cap is already set. */
+static Janet cfun_memory_cap(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    double mb = janet_getnumber(argv, 0);
+    if (mb <= 0 || memory_cap_bytes) return janet_wrap_false();
+    memory_cap_bytes = (uint64_t) (mb * 1024.0 * 1024.0);
+    pthread_t t;
+    if (pthread_create(&t, NULL, memory_cap_watch, NULL) != 0) {
+        memory_cap_bytes = 0;
+        return janet_wrap_false();
+    }
+    pthread_detach(t);
+    return janet_wrap_true();
+}
+#else
+static Janet cfun_memory_cap(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 1);
+    return janet_wrap_nil();
+}
+#endif
+/* ---- end macos-memory-cap ---- */
 
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
@@ -3674,7 +3719,7 @@ static const JanetReg cfuns[] = {
     {"tty-echo", cfun_tty_echo, "(tty-echo path on)\n\nPOSIX: echo on or off; whether it took."},
     {"tty-sane", cfun_tty_sane, "(tty-sane path)\n\nPOSIX: stty sane's attributes on PATH; whether it took."},
     {"tty-size", cfun_tty_size, "(tty-size path)\n\nPOSIX: [columns rows] of the terminal at PATH (TIOCGWINSZ), nil when none."},
-    {"fd-nonblock", cfun_fd_nonblock, "(fd-nonblock fd)\n\nPOSIX: O_NONBLOCK on descriptor FD's file description (fcntl); whether it took."},
+    {"memory-cap", cfun_memory_cap, "(memory-cap mb)\n\nmacOS: end this process once its footprint passes MB megabytes (a watcher thread); true once set, false for no MB or a second cap, nil elsewhere."},
     /* ---- end posix-native-tty ---- */
     {NULL, NULL, NULL}
 };

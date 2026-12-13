@@ -12,8 +12,9 @@
 #     capabilities its policy forbids -- enforced by the Janet runtime in C,
 #     irreversible for the life of the process,
 #   - runs under a memory limit and a wall-clock deadline after which the
-#     parent kills it.  On POSIX the limit is sh's `ulimit -v` (address
-#     space), set before the worker execs.  On Windows the worker puts itself
+#     parent kills it.  On Linux the limit is sh's `ulimit -v` (address
+#     space), set before the worker execs; macOS enforces none of that, and
+#     the worker watches its own footprint (sys/memory-cap).  On Windows the worker puts itself
 #     in a job object of its own (sys/job-confine: committed memory, no
 #     clipboard or other desktop reach, its children ended with it) as the
 #     first thing it does, before it reads the request: nothing it is asked
@@ -55,10 +56,11 @@
 (defn worker-main
   "Serve evaluations on stdin/stdout, one JSON object a line, under POLICY."
   [policy]
-  # Windows: the job first, before a byte of the request is read.
-  (when util/windows?
-    (def mb (or (scan-number (or (os/getenv "NODECODE_WORKER_MEMORY_MB") "")) default-memory-mb))
-    (sys/job-confine mb))
+  # Windows: the job first, before a byte of the request is read; macOS,
+  # which enforces no `ulimit -v': the footprint watcher.
+  (def mb (or (scan-number (or (os/getenv "NODECODE_WORKER_MEMORY_MB") "")) default-memory-mb))
+  (cond util/windows? (sys/job-confine mb)
+        (= :macos (os/which)) (sys/memory-cap mb))
   (def [e strings] (worker-env policy))
   (def cs (caps policy))
   # Read the whole request before dropping capabilities: stdin stays usable.
