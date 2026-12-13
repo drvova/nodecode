@@ -1798,8 +1798,33 @@ What is ported, file by file:
   splits a path on either separator and refuses a colon in a path, and a
   backslash or colon in an uploaded name; an answer's `file:///C:/x` image
   and a file: URI (`markdown.janet`, `image/facts.janet`) are native paths;
-  the cache is under LOCALAPPDATA (`paths.janet`); `self-argv` names the
-  running executable (GetModuleFileNameW).
+  `self-argv` names the running executable (GetModuleFileNameW). Paths
+  compare as Windows' file systems do (`util/path-key`, `same-path?`,
+  `path-within?`): letters without case (ASCII), `/` and `\` alike -- the
+  Files view's bounds, the home written `~`, an import's roots, a moved
+  session's folder, the snapshot storage's place in its workspace; a share
+  (`\\server\share`) is absolute. nodecode.exe carries a manifest
+  (`tools/windows/nodecode.manifest`, linked by windres): longPathAware,
+  so paths past MAX_PATH work where the LongPathsEnabled policy allows,
+  and asInvoker.
+- **Per-user folders** (`util/home-dir`, `local-app-data`,
+  `roaming-app-data`, `cache-root`; ncsys's `known-folder`): the home is
+  HOME, else USERPROFILE, else the profile folder (FOLDERID_Profile); the
+  cache is XDG_CACHE_HOME, else LOCALAPPDATA, else FOLDERID_LocalAppData.
+  The environment wins where it names a folder, so a throwaway home
+  (`launch/throwaway-environment`) stays whole; the known folder answers
+  when it names none.
+- **Private files** (`util/owner-only!`, ncsys's `owner-only`): where
+  POSIX sets 0600 or 0700 -- secrets, auth.json, the operator token,
+  snapshots and their manifests, backups, the sandbox mark, the jail's
+  settings, the channel files of board and link, MCP's sign-ins, chrome's
+  bridge secret, the editor's draft -- Windows gets a protected access
+  list (nothing inherited from the folder above) of one entry: full
+  control for the user the process runs as. As with 0600, nobody else is
+  named, not Administrators and not SYSTEM (an administrator can still
+  take ownership, as root can read a 0600 file). A folder's entry is
+  inherited, so what is made in it is the owner's alone too. A file
+  system with no access lists (FAT, some shares) is left as it was.
 - **The network**: the TLS context adds the Windows ROOT and CA stores
   (`lib/dial.lisp`); a refused, unknown or unreachable host is named from
   Winsock's own words (`account.janet`).
@@ -1826,7 +1851,8 @@ What is ported, file by file:
   (GetFileType, ncsys's `stdin-kind`, as upstream asks it).
 - **Stat and temporary files** (`util.janet`): `exists?`, `file?` and
   `dir?` trim a trailing separator first (Windows' stat finds no `dir/`);
-  `temp-dir` is TMPDIR, else TEMP or TMP, else /tmp.
+  `temp-dir` is TMPDIR, else the user's temporary folder (GetTempPathW,
+  ncsys's `temp-path`: TMP, TEMP, the profile's), else /tmp.
 - **Cells**: cron's check runs through `util/shell-argv` (Git for Windows'
   sh.exe, as exec's `sh`); board, team, link and chrome replace files with
   `rename-over`; mcp's `${file:PATH}` takes a drive-qualified path, and its
@@ -1873,8 +1899,8 @@ Differences from upstream on Windows:
   (`archive.janet`), on Windows and POSIX alike: upstream's gzip-file
   everywhere, and no `tar`. A link is stored as a link on POSIX and by its
   content on Windows; unpacking makes symbolic links on POSIX only.
-- POSIX file modes (0600, 0700) are not set on Windows, as upstream sets
-  none there; the files sit in the user's profile.
+- Owner-only access lists where POSIX sets 0600 and 0700 (see Private
+  files above); upstream sets none on Windows.
 
 ### Building and testing on Linux
 
@@ -1933,8 +1959,10 @@ holding.
 
 A check that asserts what Windows does not do is not run there, and says
 so (`not-on-windows` and `check-mode` in test/harness.janet print "(not
-checked on Windows) ... -- why"): POSIX modes (0600, 0700), which upstream
-does not set on Windows; systemd, launchd and the notify socket
+checked on Windows) ... -- why"): POSIX modes other than 0600 and 0700
+(those are checked as owner-only access lists, `check-owner-only`, except
+under wine, which takes an access list and keeps none: there they are
+skipped, saying so); systemd, launchd and the notify socket
 (test-background); the installed layout's symlinks and the restart
 script stand-in (test-update, test-restart: test-windows covers the
 Windows layout); python3's pty (the TUI's end-to-end tests); ulimit
@@ -2224,6 +2252,11 @@ Windows"):
 - `replace-file` (MoveFileExW with REPLACE_EXISTING and WRITE_THROUGH),
   whose error number `util/rename-over` reads to wait out a reader holding
   the file (errors 5 and 32), as upstream's `rename-over` does;
+- private files and per-user folders (block "win-native-private"):
+  `owner-only` (SetEntriesInAclW and SetNamedSecurityInfoW with a
+  protected DACL), `owner-only?` (GetNamedSecurityInfoW: protected, one
+  allowing entry, this user's SID), `known-folder` (SHGetKnownFolderPath)
+  and `temp-path` (GetTempPathW);
 - the rest (block "win-native-rest"): the console's control events
   (`console-ctrl-arm`, `console-ctrl-take`, `console-ctrl-done`,
   `console-ctrl-disarm`: SetConsoleCtrlHandler, its count taken by a

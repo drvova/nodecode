@@ -175,7 +175,7 @@
     (util/mkdirp (util/dirname p))
     (def tmp (string p ".tmp-" (os/getpid) "-" (util/token 4)))
     (spit tmp text)
-    (os/chmod tmp 8r600)
+    (util/owner-only! tmp 8r600)
     (when (and util/windows? (util/exists? p)) (os/rm p))
     (os/rename tmp p)
     (unless file (invalidate)))
@@ -217,7 +217,7 @@
   (def a (auth))
   (put a provider entry)
   (util/write-atomic (paths/auth-path) (string (json/encode a 2) "\n"))
-  (os/chmod (paths/auth-path) 8r600)
+  (util/owner-only! (paths/auth-path) 8r600)
   a)
 
 (def secret-peg

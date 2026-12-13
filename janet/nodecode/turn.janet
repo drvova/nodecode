@@ -1250,7 +1250,7 @@
   (unless (util/dir? to) (error (string "no folder " to)))
   (defn place [cwd]
     (def folder (trim cwd))
-    (when (or (= folder from) (string/has-prefix? (string from "/") folder))
+    (when (util/path-within? folder from)
       (def p (string to (string/slice folder (length from))))
       (def p (if (empty? p) "/" p))
       (unless (util/dir? p) (error (string "no folder " p ": nothing was moved")))

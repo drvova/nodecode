@@ -57,6 +57,8 @@
   [command text &named stdio]
   (def path (draft-path))
   (def made (try (os/open path :wce 8r600) ([e] (string e))))
+  # On Windows the mode is no access list: the draft is made its owner's there.
+  (when (and util/windows? (not (string? made))) (util/owner-only! path 8r600))
   (if (string? made)
     {:error (string "could not write the draft to " path ": " made)}
     (do

@@ -115,7 +115,7 @@
 (defn agent-home
   "The directory the worlds are found in."
   []
-  (or *agent-home* (os/getenv "HOME") "."))
+  (or *agent-home* (util/home-dir)))
 
 (defn agent-home-path
   "RELATIVE under the agent home; a directory when it ends in `/`."

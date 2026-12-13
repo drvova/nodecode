@@ -97,7 +97,7 @@
       (def p (util/path-join d n))
       (case (if (util/link? p) :link (os/lstat p :mode))
         :link (let [t (util/real-path p)]
-                (unless (and t (or (= t root) (string/has-prefix? (string root "/") t)))
+                (unless (and t (util/path-within? t root))
                   (array/push out (string/slice p (inc (length dir))))))
         :directory (walk p))))
   (walk dir)

@@ -127,8 +127,8 @@
     (util/mkdirp (util/dirname path))
     (util/write-atomic (record-file sid) (json/encode record))
     (util/write-atomic path text)
-    (os/chmod path 8r600)
-    (os/chmod (record-file sid) 8r600))
+    (util/owner-only! path 8r600)
+    (util/owner-only! (record-file sid) 8r600))
   path)
 
 (defn context-blocks

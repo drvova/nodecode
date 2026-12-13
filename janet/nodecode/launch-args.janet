@@ -105,7 +105,7 @@
   [file]
   (when (empty? file)
     (usage "@ needs a FILE right after it: nodecode @notes.md -- \"what to do with it\""))
-  (def home (when (or (= file "~") (string/has-prefix? "~/" file)) (os/getenv "HOME")))
+  (def home (when (or (= file "~") (string/has-prefix? "~/" file)) (util/home-dir)))
   (util/resolve-path (if home (string home (string/slice file (min 2 (length file)))) file)))
 
 (defn- read-to-limit

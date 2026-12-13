@@ -143,7 +143,7 @@
   (put (a "api_keys") id @{"provider" id "key" key})
   (util/mkdirp (util/dirname (paths/auth-path)))
   (util/write-atomic (paths/auth-path) (string (json/encode a 2) "\n"))
-  (os/chmod (paths/auth-path) 8r600))
+  (util/owner-only! (paths/auth-path) 8r600))
 
 # --- providers ----------------------------------------------------------------
 
@@ -664,7 +664,7 @@
     (each h (plan :homes)
       (each r (h :roots)
         (def root (real r))
-        (when (and root (or (= root path) (string/has-prefix? (string root "/") path)))
+        (when (and root (util/path-within? path root))
           (set found [root h]) (break)))
       (when found (break))))
   found)
@@ -991,7 +991,7 @@
                                (put section "enabled" (not off))
                                (util/mkdirp (util/dirname file))
                                (util/write-atomic file (string token "\n"))
-                               (os/chmod file 8r600)
+                               (util/owner-only! file 8r600)
                                (config/set-in! ["channels" platform] section)
                                (takeover/set-held platform (and off (not disabled)))
                                (when shipped (takeover/*ensure-cell* cell))))))))

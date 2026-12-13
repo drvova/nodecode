@@ -23,9 +23,9 @@
 (defn- home-abbreviated
   "PATH with the operator's home written `~'."
   [path]
-  (def home (string/trimr (paths/account-home) "/"))
-  (cond (= path home) "~"
-        (string/has-prefix? (string home "/") path) (string "~" (string/slice path (length home)))
+  (def home (string/trimr (paths/account-home) "/\\"))
+  (cond (util/same-path? path home) "~"
+        (util/path-within? path home) (string "~" (string/slice path (length home)))
         path))
 
 # Upstream: engine/context.lisp's instructions files.  Every folder from the

@@ -410,9 +410,9 @@
   (put store key next)
   (def path (oauth-store-path))
   (util/mkdirp (util/dirname path))
-  (try (os/chmod (util/dirname path) 8r700) ([_] nil))
+  (try (util/owner-only! (util/dirname path) 8r700) ([_] nil))
   (util/write-atomic path (json/encode store))
-  (try (os/chmod path 8r600) ([_] nil))
+  (try (util/owner-only! path 8r600) ([_] nil))
   next)
 
 (defn kept-tokens

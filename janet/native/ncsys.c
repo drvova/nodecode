@@ -2573,6 +2573,135 @@ WINDOWS_ONLY(cfun_symlink_create)
 #endif
 /* ---- end win-native-rest ---- */
 
+/* ---- win-native-private ---- */
+/*
+ * What POSIX's 0600 and 0700 are on Windows, and the per-user folders:
+ *   - owner-only: a protected DACL (nothing inherited from the folder
+ *     above) of one ACE, full control for the user this process runs as.
+ *     As with 0600, no one else is named -- not Administrators, not
+ *     SYSTEM -- though an administrator can still take ownership, as root
+ *     can still read a 0600 file.  A folder's ACE is inherited by what is
+ *     made in it (0700 with every file below it owner-only too).
+ *   - owner-only?: whether PATH's DACL is exactly that (the tests' check).
+ *   - known-folder: SHGetKnownFolderPath for the profile, LocalAppData and
+ *     RoamingAppData, which HOME and the XDG roots stand for elsewhere.
+ *   - temp-path: GetTempPathW, the user's temporary folder.
+ */
+
+#ifdef _WIN32
+#include <aclapi.h>
+#include <shlobj.h>
+
+/* The SID of the user this process runs as, in a buffer the caller frees
+ * with janet_sfree; NULL when the token cannot say. */
+static TOKEN_USER *current_user(void) {
+    HANDLE token = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return NULL;
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, NULL, 0, &size);
+    TOKEN_USER *user = size ? (TOKEN_USER *) janet_smalloc(size) : NULL;
+    if (!user || !GetTokenInformation(token, TokenUser, user, size, &size)) {
+        if (user) janet_sfree(user);
+        user = NULL;
+    }
+    CloseHandle(token);
+    return user;
+}
+
+/* (owner-only path &opt folder) -> whether PATH now admits its user alone */
+static Janet cfun_owner_only(int32_t argc, Janet *argv) {
+    janet_arity(argc, 1, 2);
+    int folder = argc > 1 && janet_truthy(argv[1]);
+    TOKEN_USER *user = current_user();
+    if (!user) return janet_wrap_false();
+    EXPLICIT_ACCESSW ea;
+    memset(&ea, 0, sizeof(ea));
+    ea.grfAccessPermissions = GENERIC_ALL;
+    ea.grfAccessMode = SET_ACCESS;
+    ea.grfInheritance = folder ? (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) : NO_INHERITANCE;
+    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    ea.Trustee.ptstrName = (LPWSTR) user->User.Sid;
+    PACL acl = NULL;
+    DWORD err = SetEntriesInAclW(1, &ea, NULL, &acl);
+    if (err != ERROR_SUCCESS) { janet_sfree(user); return janet_wrap_false(); }
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    err = SetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+                                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                NULL, NULL, acl, NULL);
+    janet_sfree(path);
+    LocalFree(acl);
+    janet_sfree(user);
+    return janet_wrap_boolean(err == ERROR_SUCCESS);
+}
+
+/* (owner-only? path) -> whether PATH's DACL is protected and holds one
+ * allowing ACE, for this process's user; nil when it cannot be read */
+static Janet cfun_owner_only_p(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD err = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                      NULL, NULL, &dacl, NULL, &sd);
+    janet_sfree(path);
+    if (err != ERROR_SUCCESS || !sd) return janet_wrap_nil();
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    int ok = GetSecurityDescriptorControl(sd, &control, &revision) && (control & SE_DACL_PROTECTED)
+             && dacl && dacl->AceCount == 1;
+    if (ok) {
+        ACCESS_ALLOWED_ACE *ace = NULL;
+        TOKEN_USER *user = current_user();
+        ok = user && GetAce(dacl, 0, (LPVOID *) &ace) && ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE
+             && EqualSid((PSID) &ace->SidStart, user->User.Sid);
+        if (user) janet_sfree(user);
+    }
+    LocalFree(sd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (known-folder which) -> :profile, :local-app-data or :roaming-app-data's
+ * path (SHGetKnownFolderPath), or nil */
+static Janet cfun_known_folder(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const KNOWNFOLDERID *id;
+    if (janet_keyeq(argv[0], "profile")) id = &FOLDERID_Profile;
+    else if (janet_keyeq(argv[0], "local-app-data")) id = &FOLDERID_LocalAppData;
+    else if (janet_keyeq(argv[0], "roaming-app-data")) id = &FOLDERID_RoamingAppData;
+    else janet_panicf("expected :profile, :local-app-data or :roaming-app-data, got %v", argv[0]);
+    PWSTR p = NULL;
+    if (SHGetKnownFolderPath(id, 0, NULL, &p) != S_OK || !p) {
+        if (p) CoTaskMemFree(p);
+        return janet_wrap_nil();
+    }
+    Janet out = narrow(p, (int) wcslen(p));
+    CoTaskMemFree(p);
+    return out;
+}
+
+/* (temp-path) -> the user's temporary folder (GetTempPathW), no trailing
+ * separator */
+static Janet cfun_temp_path(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    wchar_t buf[MAX_PATH + 2];
+    DWORD n = GetTempPathW(MAX_PATH + 1, buf);
+    if (n == 0 || n > MAX_PATH + 1) return janet_wrap_nil();
+    while (n > 3 && (buf[n - 1] == L'\\' || buf[n - 1] == L'/')) n--;
+    return narrow(buf, (int) n);
+}
+
+#else /* POSIX */
+
+WINDOWS_ONLY(cfun_owner_only)
+WINDOWS_ONLY(cfun_owner_only_p)
+WINDOWS_ONLY(cfun_known_folder)
+WINDOWS_ONLY(cfun_temp_path)
+
+#endif
+/* ---- end win-native-private ---- */
+
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
     {"client", cfun_client, "(tls/client ctx hostname)\n\nA client session bound to memory BIOs, with SNI and hostname checks."},
@@ -2654,6 +2783,12 @@ static const JanetReg cfuns[] = {
     {"file-id", cfun_file_id, "(file-id path)\n\nThe identity of what PATH names, links followed: VOLUME:INDEX on Windows, DEV:INO on POSIX; nil when nothing is there."},
     {"symlink-create", cfun_symlink_create, "(symlink-create link target &opt folder)\n\nWindows: a symbolic link at LINK naming TARGET (a folder's with FOLDER), unprivileged where Developer Mode allows; true, or nil when Windows grants no link."},
     /* ---- end win-native-rest ---- */
+    /* ---- win-native-private ---- */
+    {"owner-only", cfun_owner_only, "(owner-only path &opt folder)\n\nWindows: PATH's DACL made protected, one ACE: full control for this process's user (a FOLDER's inherited by what is made in it) -- what 0600 and 0700 are on POSIX; whether it took."},
+    {"owner-only?", cfun_owner_only_p, "(owner-only? path)\n\nWindows: whether PATH's DACL is protected and admits this process's user alone; nil when it cannot be read."},
+    {"known-folder", cfun_known_folder, "(known-folder which)\n\nWindows: the path of :profile, :local-app-data or :roaming-app-data (SHGetKnownFolderPath), or nil."},
+    {"temp-path", cfun_temp_path, "(temp-path)\n\nWindows: the user's temporary folder (GetTempPathW), or nil."},
+    /* ---- end win-native-private ---- */
     {NULL, NULL, NULL}
 };
 

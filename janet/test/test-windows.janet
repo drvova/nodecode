@@ -656,6 +656,40 @@
       (eprint "  (Windows grants no unprivileged symbolic link here: Developer Mode is off) a file's link"))
     (util/rm-rf dir)))
 
+(deftest "paths compare as the platform's file system does"
+  (check (util/path-within? "/a/b/c" "/a/b") "a path beneath its folder")
+  (check (not (util/path-within? "/a/bc" "/a/b")) "a sibling sharing a prefix is not beneath")
+  (check (util/same-path? "/a/b/" "/a/b") "a trailing separator aside")
+  (if util/windows?
+    (do
+      (check (util/path-within? "c:/Users/Ann/x.txt" "C:\\users\\ann") "Windows: case and separator ignored")
+      (check (util/same-path? "C:\\Work" "c:/work") "the same folder however written")
+      (check (util/absolute? "\\\\server\\share\\x") "a share is absolute"))
+    (do
+      (check (not (util/path-within? "/A/b" "/a")) "POSIX: case is kept")
+      (check (= "/a/B" (util/path-key "/a/B")) "a key is the path itself"))))
+
+(windows-only "owner-only files and folders, Windows' per-user folders"
+  (fn []
+    (def dir (util/path-join home "private"))
+    (util/mkdirp dir)
+    (util/owner-only! dir 8r700)
+    (def f (util/path-join dir "secret"))
+    (spit f "s")
+    (util/owner-only! f 8r600)
+    (check-mode dir 8r700 "a folder admits its owner alone")
+    (check-mode f 8r600 "a file admits its owner alone")
+    (check (= "s" (string (slurp f))) "and its owner still reads it")
+    (def plain (util/path-join home "plain"))
+    (spit plain "p")
+    (check (not= true (sys/owner-only? plain)) "a file not made private keeps its folder's list")
+    (check (util/absolute? (util/home-dir)) (string "the home is a folder: " (util/home-dir)))
+    (check (sys/known-folder :local-app-data) "LocalAppData is known")
+    (check (sys/known-folder :roaming-app-data) "RoamingAppData is known")
+    (check (sys/known-folder :profile) "the profile is known")
+    (check (util/dir? (util/temp-dir)) (string "the temporary folder is there: " (util/temp-dir)))
+    (util/rm-rf dir)))
+
 (windows-only "a rename over a file waits out its reader"
   (fn []
     (def p (util/path-join home "held.txt"))

@@ -350,8 +350,8 @@
   [selection offset visible])
 
 (defn home-abbreviated "PATH with the operator's home written ~." [path]
-  (def home (os/getenv "HOME"))
-  (if (and home (pos? (length home)) (string/has-prefix? home path)) (string "~" (string/slice path (length home))) path))
+  (def home (string/trimr (util/home-dir) "/\\"))
+  (if (and (pos? (length home)) (not= home ".") (util/path-within? path home)) (string "~" (string/slice path (length home))) path))
 
 (defn dialog-entry-segs
   "One list row: the primary column in the accent while selected, the

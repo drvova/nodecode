@@ -138,9 +138,13 @@
     # twenty more natives (processes, the clipboard, the opener, the
     # console, WIC), one or two tables each.  The image's and the tables'
     # limits moved with them, their room kept.
+    # The rest made native, then private files, per-user folders and paths
+    # (sys.janet's win-native-rest and win-native-private natives,
+    # util's links, folders and path keys): 2,394 tables, none of it a
+    # module landed eager; the tables' limit moved with them.
     (check (< (x :image) 4830000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
-    (check (< (x :tables) 2380) (string "the eager image holds " (x :tables) " tables"))
+    (check (< (x :tables) 2430) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
     (check (= (x :slots) (x :slots-deflated)) "every slot is packed, deflated")

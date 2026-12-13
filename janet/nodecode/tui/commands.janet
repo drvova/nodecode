@@ -718,7 +718,7 @@
   folder, NAME in this shell's folder when ARGS is empty."
   [args name]
   (def args (string/trim args))
-  (def home (os/getenv "HOME"))
+  (def home (util/home-dir))
   (def given (cond (empty? args) nil
                    (and home (or (= args "~") (string/has-prefix? "~/" args)))
                    (string home (string/slice args 1))

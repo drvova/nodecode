@@ -775,7 +775,7 @@ push, or a (prs/rank ...) from here. /prs lists what the watch saw last.``)
 # --- the declaration ---------------------------------------------------------------------------
 
 (defn- expand-home [path]
-  (if (string/has-prefix? "~/" path) (string (os/getenv "HOME") (string/slice path 1)) path))
+  (if (string/has-prefix? "~/" path) (util/expand-home path) path))
 
 (defn- secret [text]
   (def t (trimmed text))

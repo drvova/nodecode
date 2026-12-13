@@ -158,15 +158,56 @@
 (defn absolute? [p]
   (def p (string p))
   (or (string/has-prefix? "/" p)
-      (and windows? (> (length p) 2) (= (chr ":") (get p 1)))))
+      (and windows?
+           (or (and (> (length p) 2) (= (chr ":") (get p 1)))
+               # A share (\\server\share) or a device path (\\?\C:\...).
+               (string/has-prefix? "\\\\" p) (string/has-prefix? "//" p)))))
+
+# ---------------------------------------------------------- per-user folders
+#
+# POSIX reads HOME and the XDG roots.  Windows keeps its own per-user
+# folders (SHGetKnownFolderPath: the profile, LocalAppData, RoamingAppData);
+# the environment names them too (USERPROFILE, LOCALAPPDATA, APPDATA), and
+# an environment that names one wins -- a throwaway home is one
+# (launch/throwaway-environment) -- with the known folder behind it.
+
+(defn- env-value [name] (let [v (os/getenv name)] (when (and v (not= "" (string/trim v))) v)))
+
+(defn- known-folder [which] (when windows? (try (sys/known-folder which) ([_] nil))))
+
+(defn home-dir
+  "The operator's home: HOME; on Windows, without one, USERPROFILE, else the
+  profile folder (FOLDERID_Profile); else `.'."
+  []
+  (or (env-value "HOME")
+      (when windows? (or (env-value "USERPROFILE") (known-folder :profile)))
+      "."))
+
+(defn local-app-data
+  "Windows: the per-user folder for this machine's data (LOCALAPPDATA,
+  else FOLDERID_LocalAppData); nil elsewhere."
+  []
+  (when windows? (or (env-value "LOCALAPPDATA") (known-folder :local-app-data))))
+
+(defn roaming-app-data
+  "Windows: the per-user folder that roams with the account (APPDATA, else
+  FOLDERID_RoamingAppData); nil elsewhere."
+  []
+  (when windows? (or (env-value "APPDATA") (known-folder :roaming-app-data))))
+
+(defn cache-root
+  "Where caches go: XDG_CACHE_HOME, on Windows the local app-data folder,
+  else ~/.cache."
+  []
+  (or (env-value "XDG_CACHE_HOME") (local-app-data) (string (home-dir) "/.cache")))
 
 (defn expand-home
   "P with a leading `~/' (on Windows `~\\' too) or a bare `~' read against
-  the operator's home."
+  the operator's home (home-dir)."
   [p]
   (def p (string p))
   (if (or (= p "~") (string/has-prefix? "~/" p) (and windows? (string/has-prefix? "~\\" p)))
-    (string (or (os/getenv "HOME") (os/getenv "USERPROFILE") ".") (string/slice p 1))
+    (string (string/trimr (home-dir) "/\\") (string/slice p 1))
     p))
 
 (defn resolve-path
@@ -185,11 +226,28 @@
   [c]
   (truthy? (and c (string/find (string/from-bytes c) path-separators))))
 
+(defn path-key
+  "P as a path compares: itself on POSIX; on Windows, whose file systems
+  ignore case and take either separator, lowercased (ASCII) with every `/'
+  a `\\'.  Its length is P's, so a slice of one is a slice of the other."
+  [p]
+  (def p (string p))
+  (if windows? (string/replace-all "/" "\\" (string/ascii-lower p)) p))
+
+(defn same-path?
+  "Whether A and B name one path as the platform compares paths (path-key),
+  a trailing separator aside."
+  [a b]
+  (and a b (= (string/trimr (path-key a) "/\\") (string/trimr (path-key b) "/\\"))))
+
 (defn path-within?
   "Whether the native PATH is DIRECTORY or lies beneath it, both with no
   trailing separator but a root's (`/', `C:\\'), which keeps its own
-  (lib/os.lisp path-within-p): on Windows a step ends at `\\' or `/'."
+  (lib/os.lisp path-within-p): on Windows a step ends at `\\' or `/', and
+  letters compare without case (path-key)."
   [path directory]
+  (def path (path-key path))
+  (def directory (path-key directory))
   (or (= path directory)
       (and (< (length directory) (length path))
            (string/has-prefix? directory path)
@@ -264,12 +322,27 @@
     (when-let [st (os/stat p)] (string (st :dev) ":" (st :inode)))))
 
 (defn temp-dir
-  "The folder temporary files go in: TMPDIR, on Windows TEMP or TMP (the
-  user's AppData\\Local\\Temp), else /tmp."
+  "The folder temporary files go in: TMPDIR, else on Windows the user's own
+  (GetTempPathW: TMP, TEMP, else AppData\\Local\\Temp), else /tmp."
   []
-  (def v (some |(let [v (os/getenv $)] (when (not (blank? v)) v))
-               (if windows? ["TMPDIR" "TEMP" "TMP"] ["TMPDIR"])))
-  (or v "/tmp"))
+  (def v (os/getenv "TMPDIR"))
+  (cond (not (blank? v)) v
+        windows? (or (try (sys/temp-path) ([_] nil))
+                     (some |(let [v (os/getenv $)] (when (not (blank? v)) v)) ["TEMP" "TMP"])
+                     "C:\\Windows\\Temp")
+        "/tmp"))
+
+(defn owner-only!
+  "P made its owner's alone, as MODE (8r600 for a file, 8r700 for a folder)
+  makes it on POSIX: chmod there, byte for byte; on Windows a protected DACL
+  admitting this process's user alone (sys/owner-only), a folder's inherited
+  by what is made in it.  A Windows file system that keeps no access lists
+  (FAT, a share) leaves P as it was.  => P."
+  [p mode]
+  (if windows?
+    (try (sys/owner-only (string p) (= :directory (os/stat p :mode))) ([_] nil))
+    (os/chmod p mode))
+  p)
 
 (defn- mode-of
   "P's kind, as os/stat says.  Windows' stat finds no directory named with

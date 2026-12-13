@@ -71,10 +71,10 @@
   []
   (def dir (util/dirname state-file))
   (util/mkdirp dir)
-  (os/chmod dir 8r700)
+  (util/owner-only! dir 8r700)
   (def tmp (string state-file ".tmp-" (util/token 4)))
   (spit tmp (json/encode link-state))
-  (os/chmod tmp 8r600)
+  (util/owner-only! tmp 8r600)
   (util/rename-over tmp state-file))
 
 (defn kept [key] (and link-state (link-state key)))
