@@ -83,5 +83,8 @@
     stream (stream-lines stream)
     # Windows' console is read as the console: Janet's getline reads bytes
     # in its code page, and a Ctrl-C there ends the read as end of input.
-    (and tty (= :windows (os/which)) (sys/console-mode :in)) (console-lines prompt-text)
+    # Asked of the handle itself (GetFileType): the console's CONIN$ can be
+    # there while stdin is a pipe, which is read as before.
+    (and tty (= :windows (os/which)) (nil? (sys/windows-stdin-kind)) (sys/console-mode :in))
+    (console-lines prompt-text)
     (threaded-lines prompt-text tty)))
