@@ -1035,7 +1035,12 @@
            [exe (util/resolve-path file)]
            [(or (when (= :linux (os/which)) (try (os/readlink "/proc/self/exe") ([_] nil)))
                 (when util/windows? (try (sys/self-path) ([_] nil)))
-                (when-let [a (first argv)] (if (string/find "/" a) (util/resolve-path a) (util/which a)))
+                # Elsewhere (macOS) the path it was started by, its links
+                # followed as /proc/self/exe's are: a build started through
+                # the release's `current' link names its own release.
+                (when-let [a (first argv)]
+                  (def p (if (string/find "/" a) (util/resolve-path a) (util/which a)))
+                  (or (when p (util/real-path p)) p))
                 "nodecode")])))
   # Windows' jail runner (jail.janet's run-main, srt's place there): the
   # serve argv it carries has options of its own, so it is taken before the
