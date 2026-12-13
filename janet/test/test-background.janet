@@ -14,6 +14,7 @@
 (import /nodecode/background :as bg)
 (import /nodecode/store)
 (import /nodecode/sys)
+(import /nodecode/client)
 
 (def scratch (scratch-home "background"))
 (def fake-home (util/path-join scratch "acct"))
@@ -413,5 +414,57 @@
         (check (sys/task-delete name) "deleted")
         (check (nil? (sys/task-state name)) "gone")
         (check (nil? (sys/task-delete name)) "a second delete finds none")))))
+
+(windows-only "background: `gateway on' runs the organism as a Task Scheduler task; restart and off"
+  # The real thing, end to end: the task registered and run by the Task
+  # Scheduler under this account, the organism it starts serving the home,
+  # a restart giving it a new process, and `off' stopping it and deleting
+  # the task.
+  (fn []
+    (def home (util/path-join scratch (string "task-gateway-" (os/getpid))))
+    (util/rm-rf home)
+    (util/mkdirp home)
+    (def sp (util/path-join home "history.jsonl"))
+    (def vars {"NODECODE_HOME" home "NODECODE_SERVICE_MANAGER" "taskscheduler"})
+    (def env (merge (os/environ) vars))
+    (defn gw [& words] (util/run [;(bin) "gateway" ;words] :env env))
+    (def unit (env-around vars (fn [] (bg/gateway-unit-name home))))
+    (def log (env-around vars (fn [] (bg/gateway-log-path home))))
+    (defn said [r] (string "exit " (r :code) ": " (r :out) (r :err) "\n-- the gateway's log:\n" (util/slurp-or log)))
+    (defn serving-pid []
+      (when (store/owned-elsewhere? sp) (when-let [o (store/read-owner sp)] (when (o "port") (o "pid")))))
+    (defer (do (try (gw "off" "--force") ([_] nil))
+             (try (sys/task-delete unit) ([_] nil)))
+      (def on (gw "on"))
+      (def [ok st] (protect (sys/task-state unit)))
+      (if (and under-wine (not (and ok st)))
+        (eprint "  (skipped: " under-wine " runs no Task Scheduler task) " (said on))
+        (do
+          (check (= 0 (on :code)) (said on))
+          (check (and ok st) (string/format "the task is registered as %s: %j" unit st))
+          (check (util/file? (env-around vars (fn [] (bg/gateway-unit-path home)))) "and its definition kept")
+          (def first-pid (wait-until serving-pid 90))
+          (check first-pid (string "the task's organism serves the home: " (said on)))
+          (when first-pid
+            (check (= :running ((sys/task-state unit) :state)) (string/format "the task runs: %j" (sys/task-state unit)))
+            (def port (get (store/read-owner sp) "port"))
+            (def token (util/trim (or (util/slurp-or (util/path-join home "operator-token")) "")))
+            (def [cok conn] (protect (client/connect port :token token)))
+            (check cok (string "it answers on its port: " conn))
+            (when cok ((conn :close)))
+            (def status (gw "status"))
+            (check (= 0 (status :code)) (said status))
+            (check (string/find "run" (status :out)) (string "status says it runs: " (said status)))
+            (def restart (gw "restart"))
+            (check (= 0 (restart :code)) (said restart))
+            (def second-pid (wait-until |(let [p (serving-pid)] (and p (not= p first-pid) p)) 90))
+            (check second-pid (string "a restart serves from a new process: " (said restart)))
+            (check (not (util/pid-live? first-pid)) "the first one ended"))
+          (def off (gw "off"))
+          (check (= 0 (off :code)) (said off))
+          (check (wait-until |(not (store/owned-elsewhere? sp)) 30) "off lets the store go")
+          (check (nil? (sys/task-state unit)) "and deletes the task")
+          (check (util/file? (util/path-join home "gateway-off")) "the home notes it was turned off")
+          (check (not (util/file? (env-around vars (fn [] (bg/gateway-unit-path home))))) "its definition removed"))))))
 
 (finish)

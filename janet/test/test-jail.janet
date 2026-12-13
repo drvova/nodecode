@@ -19,6 +19,7 @@
 (import /nodecode/home-sandbox :as hs)
 (import /nodecode/jail)
 (import /nodecode/sys)
+(import /test/mock)
 
 (def home (scratch-home "jail"))
 (os/setenv "NODECODE_SANDBOXED" nil)
@@ -453,6 +454,92 @@
       (def plain (nc "serve" "--store" store-path))
       (check (= 1 (plain :code)) "a plain launch of the marked home is refused")
       (check (string/find "this home has run under --sandbox since" (plain :err)) (plain :err)))))
+
+(windows-only "Windows' jail, end to end: a sandboxed launch's organism serves from inside it"
+  # What `nodecode --sandbox` does on Windows, short of the terminal: the
+  # preflight writes the jail's settings, the organism is spawned through
+  # the executable's `jail-run`, and a turn's eval, run in the organism,
+  # reports what the jail lets it do.
+  (fn []
+    (def m (mock/start))
+    (def whome (util/path-join root (string "jail-e2e-home-" (os/getpid))))
+    (def wfolder (util/path-join root (string "jail-e2e-folder-" (os/getpid))))
+    # Out of the jail's reach: the account's own profile, which the
+    # restricted token closes whole.
+    (def wout (util/path-join (or (os/getenv "USERPROFILE") root) (string "nodecode-jail-outside-" (os/getpid))))
+    (each d [whome wfolder wout] (util/rm-rf d) (util/mkdirp d))
+    (mock-config whome (m :url))
+    (spit (util/path-join whome "auth.json") "{}")
+    (def wstore (util/path-join whome "history.jsonl"))
+    (def saved {:home (os/getenv "NODECODE_HOME") :cwd (os/cwd) :self client/self-argv})
+    (os/setenv "NODECODE_HOME" whome)
+    (paths/set-home!)
+    (set client/self-argv (bin))
+    (var proc nil)
+    (defer (do
+             (set client/jail nil)
+             (set jail/plan nil)
+             (set client/self-argv (saved :self))
+             (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" nil)
+             (os/cd (saved :cwd))
+             (os/setenv "NODECODE_HOME" (saved :home))
+             (paths/set-home!)
+             (when (store/owned-elsewhere? wstore)
+               (when-let [pid (get (store/read-owner wstore) "pid")] (try (sys/pid-kill-tree pid) ([_] nil))))
+             (when proc (try (os/proc-kill proc) ([_] nil)))
+             ((m :close))
+             (util/rm-rf wout))
+      # The folder the launch is made from is the one the jail may write.
+      (os/cd wfolder)
+      (def refusal (jail/preflight wstore))
+      (os/cd (saved :cwd))
+      (check (nil? refusal) (string "the preflight lets it run: " refusal))
+      (check (and jail/plan (jail/plan :windows)) "a Windows plan")
+      (def [ok found] (protect (client/find-or-start wstore :seconds 60)))
+      (def log (util/slurp-or (paths/log-path)))
+      (check ok (string "the jailed organism serves: " found "\n-- its log:\n" log))
+      (when ok
+        (def [port p] found)
+        (set proc p)
+        (check (util/file? (util/path-join whome "sandbox" "acl-applied")) "jail-run laid the ACLs down")
+        (def conn (client/connect port :token (os/getenv "NODECODE_GATEWAY_OPERATOR_TOKEN")))
+        (def sid (get-in (client/command conn {"type" "create_session" "request" {"cwd" wfolder}}) ["response" "session_id"]))
+        (check sid "a session")
+        ((conn :send) {"type" "client_command" "command" {"type" "set_session_subscriptions" "subscriptions" [{"session_id" sid}]}})
+        (def probe (string/format ```
+(string "probe:" (os/getenv "NODECODE_SANDBOXED")
+        ":" (if (try (slurp %j) ([_] nil)) "read" "denied")
+        ":" (try (do (spit %j "in") "wrote") ([_] "refused"))
+        ":" (try (do (spit %j "out") "wrote") ([_] "refused"))
+        ":end")
+``` (util/path-join whome "auth.json") (util/path-join wfolder "inside.txt") (util/path-join wout "escaped.txt")))
+        (array/push (m :script) {:tools [{:name "eval" :input {"form" probe}}]})
+        (array/push (m :script) {:text "probed"})
+        (def st (client/command conn {"type" "start_turn" "session_id" sid "request" {"prompt" "probe the jail"}}))
+        (check (= "accepted" (st "status")) (string/format "%j" st))
+        (var result nil)
+        (try
+          (ev/with-deadline 60
+            (while (nil? result)
+              (def f ((conn :recv)))
+              (when (nil? f) (break))
+              (def text (string/format "%j" f))
+              (when (string/find "probe:" text)
+                (when-let [i (string/find "probe:" text) j (string/find ":end" text i)]
+                  (set result (string/slice text i j))))))
+          ([e] nil))
+        (check (= "probe:1:denied:wrote:refused" result)
+               (string "inside: sandboxed, auth.json denied, the folder written, the account's profile not: "
+                       result "\n-- its log:\n" (util/slurp-or (paths/log-path))))
+        (check (= "in" (util/slurp-or (util/path-join wfolder "inside.txt"))) "the folder holds what it wrote")
+        (check (not (util/exists? (util/path-join wout "escaped.txt"))) "nothing escaped")
+        (def owner (store/read-owner wstore))
+        (check (= port (owner "port")) "the gateway binds the plan's port")
+        (try (ev/with-deadline 10 (client/command conn {"type" "shutdown"})) ([_] nil))
+        ((conn :close))
+        (check (wait-until |(not (store/owned-elsewhere? wstore)) 30) "a shutdown lets the store go")
+        (check (= 0 (ev/with-deadline 30 (os/proc-wait p))) "and jail-run exits with the organism's 0")
+        (set proc nil)))))
 
 (each d [account folder outside] (util/rm-rf d))
 (finish)
