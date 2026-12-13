@@ -223,12 +223,12 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
         (r "response") (string/format "%m" (r "response"))
         (r "message")))
 (defn setup-call
-  "The control surface of the organism CONN reaches, as channel-setup's
-  CALL: one admin api call, its JSON answer decoded; a refusal raises its
-  text."
-  [conn &opt on-frame]
+  "The control surface of the organism COMMAND reaches (the shell's
+  command: a command sent, its result answered), as channel-setup's CALL:
+  one admin api call, its JSON answer decoded; a refusal raises its text."
+  [command]
   (fn [method path body]
-    (def r (client/command conn {"type" "admin" "op" "api" "args" [method path body]} on-frame))
+    (def r (command {"type" "admin" "op" "api" "args" [method path body]}))
     (if (= "accepted" (r "status"))
       (json/decode (get-in r ["response" "value"] "null"))
       (error (string (r "message"))))))
@@ -270,6 +270,30 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                (do (mailbox/post! frames :lost)
                  (set conn (client/reattach store-path :client-id "nodecode-shell" :extra-env {"NODECODE_AUTO_EXIT" "1"}))
                  (mailbox/post! frames :reattached))))))
+  # Past this point the pump is the connection's one reader: a command's
+  # result is awaited among the frames it posts.  A second read on the
+  # connection would race the pump's -- on Windows, whose reads are issued
+  # ahead, the answer completes the pump's read and is lost there, and the
+  # shell waits on it for good.  The other frames go back, in order, for
+  # the main loop to render.
+  (defn command [cmd]
+    (def id (util/random-id "c-" 10))
+    ((conn :send) {"type" "client_command" "command" (merge cmd {"command_id" id "correlation_id" id})})
+    (def held @[])
+    (var result nil)
+    (var lost false)
+    (while (and (nil? result) (not lost))
+      (def f (mailbox/take! frames))
+      (cond
+        (and (dictionary? f) (= "gateway_turn_command_result" (get-in f ["payload" "type"]))
+             (= id (get-in f ["payload" "result" "command_id"])))
+        (set result (get-in f ["payload" "result"]))
+        (do (array/push held f)
+          (when (or (nil? f) (= f :lost)) (set lost true)))))
+    (array/insert (frames :items) 0 ;(filter truthy? held))
+    (when (and (not (empty? held)) (zero? (ev/count (frames :wake)))) (ev/give (frames :wake) true))
+    (when lost (error "the gateway closed the connection"))
+    result)
   (defn send [cmd]
     (def id (util/random-id "c-" 10))
     (try ((conn :send) {"type" "client_command" "command" (merge {"session_id" sid} cmd {"command_id" id "correlation_id" id})})
@@ -290,7 +314,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   # from, this one fresh until /resume opens another.
   (when (or pick missing)
     (out (if missing (string "No session " missing " in this home") "Sessions") (dim " · /resume SESSION-ID opens one\n"))
-    (def r (client/command conn {"type" "list_sessions"}))
+    (def r (command {"type" "list_sessions"}))
     (def listed (get-in r ["response" "sessions"] []))
     (def here (filter |(= (os/cwd) ($ "cwd")) listed))
     (each s (take 15 [;here ;(filter |(not= (os/cwd) ($ "cwd")) listed)])
@@ -440,7 +464,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
                      (subscribe)
                      (unless replay (out (dim (string "session " sid "\n")))))
       :out out
-      :command (fn [cmd] (client/command conn cmd render))
+      :command command
       :send send
       :show-result (fn [id] (set pending-result id))
       :running (fn [] running)
@@ -456,7 +480,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (defn gateway-setup [channel]
     (def read-line (fn [&opt seconds]
                      (if seconds (try (ev/with-deadline seconds (ev/take lines)) ([_] nil)) (ev/take lines))))
-    (def last-line (channel-setup/run (channel-setup/new-setup (setup-call conn render) channel)
+    (def last-line (channel-setup/run (channel-setup/new-setup (setup-call command) channel)
                                       (fn [text] (out text "\n")) read-line
                                       (when (os/isatty stdin) channel-setup/tty-echo)))
     (when last-line (out (if (last-line 1) (dim (last-line 0)) (red (last-line 0))) "\n")))

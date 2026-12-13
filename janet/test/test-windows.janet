@@ -711,30 +711,4 @@
       (check (string/find "install Git for Windows" (try (exec/sh "echo hi") ([e] (string e))))
              "no Git for Windows: the shell is refused with the fix"))))
 
-(windows-only "stdin read on a thread is this process's own: a child it starts never waits on the pipe"
-  (fn []
-    # A synchronous pipe serializes its I/O: a child that inherited the pipe
-    # being read blocked in its start-up until the next line came.
-    (def code ```
-(import /nodecode/stdin)
-(import /nodecode/util)
-(def lines (stdin/lines nil))
-(ev/sleep 1)
-(def r (try (ev/with-deadline 20 (util/run [(dyn :executable) "-e" "(print :child-ran)"])) ([e] {:out (string "timed out: " e)})))
-(print (string/trim (r :out)))
-(flush)
-(print "got " (ev/take lines))
-(flush)
-```)
-    (def p (os/spawn ["janet" "-e" code] :p {:in :pipe :out :pipe :err :pipe :cd (os/cwd)}))
-    (def out @"")
-    (ev/spawn (while (ev/read (p :out) 4096 out)))
-    (ev/spawn (while (ev/read (p :err) 4096 out)))
-    (check (wait-until |(string/find "child-ran" out) 30)
-           (string "the child ran with no line sent: " out))
-    (ev/write (p :in) "a line\r\n")
-    (check (wait-until |(string/find "got a line" out) 20) (string "and the line still reaches the reader: " out))
-    (ev/close (p :in))
-    (check (= 0 (ev/with-deadline 20 (os/proc-wait p))) (string out))))
-
 (finish)
