@@ -12,6 +12,7 @@
 (import ../theme)
 (import ../syntax)
 (import ../../util)
+(import ../../paths)
 (import ../../ui/table)
 
 (defn mspan
@@ -54,8 +55,9 @@
   (def p (string/trim (or path "") " \t"))
   (cond (empty? p) nil
         (absolute-path? p) p
-        (or (= p "~") (string/has-prefix? "~/" p))
-        (when-let [home (os/getenv "HOME")] (string (string/trimr home "/") (string/slice p 1)))
+        # The account's home: HOME, on Windows USERPROFILE (paths/account-home).
+        (or (= p "~") (string/has-prefix? "~/" p) (and util/windows? (string/has-prefix? "~\\" p)))
+        (string (string/trimr (paths/account-home) "/\\") (string/slice p 1))
         (string (workspace-directory) "/" p)))
 
 (defn percent-encode

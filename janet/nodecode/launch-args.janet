@@ -14,6 +14,7 @@
 # this home's config: the organism's session mint takes the members apart.
 
 (import ./util)
+(import ./paths)
 (import ./sys)
 (import ./config)
 (import ./provider)
@@ -105,7 +106,9 @@
   [file]
   (when (empty? file)
     (usage "@ needs a FILE right after it: nodecode @notes.md -- \"what to do with it\""))
-  (def home (when (or (= file "~") (string/has-prefix? "~/" file)) (os/getenv "HOME")))
+  (def home (when (or (= file "~") (string/has-prefix? "~/" file)
+                      (and util/windows? (string/has-prefix? "~\\" file)))
+              (paths/account-home)))
   (util/resolve-path (if home (string home (string/slice file (min 2 (length file)))) file)))
 
 (defn- read-to-limit
