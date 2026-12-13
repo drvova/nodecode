@@ -3363,6 +3363,32 @@ static Janet cfun_console_detach(int32_t argc, Janet *argv) {
     return janet_wrap_true();
 }
 
+/* (stdin-private) -> a file that reads what stdin -- a pipe or a file --
+ * was reading, held by this process alone, and stdin itself NUL from here
+ * on; nil when stdin is neither.  A synchronous pipe serializes its I/O:
+ * while one thread waits in ReadFile on stdin, a child that inherited the
+ * same pipe as its own stdin blocks in its runtime's start-up GetFileType
+ * until a line comes -- and its parent waits on it.  Read through the
+ * private handle, the pipe is never a child's. */
+static Janet cfun_stdin_private(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    if (in == NULL || in == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    DWORD type = GetFileType(in);
+    if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) return janet_wrap_nil();
+    HANDLE mine = NULL;
+    if (!DuplicateHandle(GetCurrentProcess(), in, GetCurrentProcess(), &mine, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        return janet_wrap_nil();
+    int fd = _open_osfhandle((intptr_t) mine, _O_RDONLY | _O_BINARY);
+    if (fd < 0) { CloseHandle(mine); return janet_wrap_nil(); }
+    FILE *f = _fdopen(fd, "rb");
+    if (!f) { _close(fd); return janet_wrap_nil(); }
+    if (freopen("NUL", "rb", stdin))
+        SetStdHandle(STD_INPUT_HANDLE, (HANDLE) _get_osfhandle(_fileno(stdin)));
+    return janet_makefile(f, JANET_FILE_READ | JANET_FILE_BINARY);
+}
+
 /* (console-free) -> whether this process let go of the console it had:
  * what it starts after (start-successor) runs with none, on the standard
  * handles alone -- as from a service, or a GUI with no console. */
@@ -3402,6 +3428,7 @@ WINDOWS_ONLY(cfun_stop_event_close)
 WINDOWS_ONLY(cfun_stop_event_set)
 WINDOWS_ONLY(cfun_console_detach)
 WINDOWS_ONLY(cfun_console_free)
+WINDOWS_ONLY(cfun_stdin_private)
 
 #endif
 /* ---- end win-native-service ---- */
@@ -3643,6 +3670,7 @@ static const JanetReg cfuns[] = {
     {"stop-event-wait", cfun_stop_event_wait, "(stop-event-wait event ms)\n\nWindows: whether EVENT is signalled within MS milliseconds."},
     {"stop-event-close", cfun_stop_event_close, "(stop-event-close event)"},
     {"stop-event-set", cfun_stop_event_set, "(stop-event-set name)\n\nWindows: signal the named event NAME; true, nil when no process holds it."},
+    {"stdin-private", cfun_stdin_private, "(stdin-private)\n\nWindows: a file reading what stdin (a pipe or a file) read, private to this process, stdin itself NUL from here on; nil when stdin is neither."},
     {"console-free", cfun_console_free, "(console-free)\n\nWindows: let go of this process's console; whether there was one."},
     {"console-detach", cfun_console_detach, "(console-detach log)\n\nWindows: alone on a console of its own, let go of it and write stdout and stderr to LOG; whether it did."},
     {"process-parents", cfun_process_parents, "(process-parents)\n\nWindows: every process's parent, {pid parent-pid ...}, from a Toolhelp snapshot."},

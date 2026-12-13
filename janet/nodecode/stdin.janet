@@ -29,11 +29,15 @@
   "A terminal's lines, read on an OS thread; with PROMPT-TEXT, with editing."
   [prompt-text tty]
   (def ch (ev/thread-chan 64))
+  # Windows: a pipe read on a thread is read through a handle of this
+  # process's own, and what it starts gets NUL for stdin: a child given the
+  # pipe would block at its start until the next line (sys/stdin-private).
+  (def source (or (when (and (not tty) (= :windows (os/which))) (sys/stdin-private)) stdin))
   (ev/spawn-thread
     (forever
       (def l (if (and prompt-text tty)
                (let [b (getline prompt-text)] (if (empty? b) nil b))
-               (file/read stdin :line)))
+               (file/read source :line)))
       (if (nil? l)
         (do (ev/give ch :eof) (break))
         (ev/give ch (string/trimr (string l) "\r\n")))))
