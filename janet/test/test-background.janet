@@ -316,6 +316,8 @@
              "the user's own token, no admin, no password")
       (check (string/find "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>" text) "no time limit")
       (check (string/find "<RestartOnFailure>\n      <Interval>PT1M</Interval>" text) "restarted after a failure")
+      (check (string/find "<TimeTrigger>\n      <StartBoundary>2000-01-01T00:00:00</StartBoundary>\n      <Enabled>true</Enabled>\n      <Repetition>\n        <Interval>PT1M</Interval>" text)
+             "and a tick every minute: started again once it ends")
       (check (string/find "<Hidden>true</Hidden>" text) "hidden")
       (check (string/find "<WorkingDirectory>C:\\Users\\a b</WorkingDirectory>" text) "its folder")
       (def unit (util/path-join scratch "task.xml"))
@@ -469,7 +471,7 @@
 
 (windows-only "background: the Task Scheduler brings a killed gateway back"
   # A crash: the gateway's process ended from outside, no clean shutdown.
-  # The task's RestartOnFailure (a minute) or its schedule starts it again.
+  # The task's minute tick starts it again (RestartOnFailure would not).
   (fn []
     (def home (util/path-join scratch (string "task-crash-" (os/getpid))))
     (util/rm-rf home)

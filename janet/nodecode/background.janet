@@ -566,8 +566,8 @@
       (buffer/push out "</dict>\n</plist>\n"))
     # A Task Scheduler task (schema 1.2): at this user's logon, under the
     # user's own interactive token at least privilege -- no admin, no
-    # password kept -- for as long as it runs, restarted a minute after a
-    # failure, hidden.  The task has no environment of its own: the home
+    # password kept -- for as long as it runs, started again within a minute
+    # of ending (a crash, a stop), hidden.  The task has no environment of its own: the home
     # rides the command line (`--home'), and the process inherits the
     # user's environment, PATH included.
     :taskscheduler
@@ -580,7 +580,14 @@
       (buffer/push out "  <RegistrationInfo>\n    <Description>" (xml-escaped (string "nodecode gateway (" (paths/profile-name home) ")")) "</Description>\n  </RegistrationInfo>\n")
       (buffer/push out "  <Triggers>\n    <LogonTrigger>\n      <Enabled>true</Enabled>\n")
       (unless (util/blank? user) (buffer/push out "      <UserId>" (xml-escaped user) "</UserId>\n"))
-      (buffer/push out "    </LogonTrigger>\n  </Triggers>\n")
+      (buffer/push out "    </LogonTrigger>\n")
+      # RestartOnFailure covers only a start that fails: a gateway that
+      # dies is never started again by it.  A tick every minute is the
+      # keep-alive -- ignored while the gateway runs (IgnoreNew), its start
+      # within a minute once it has ended, as launchd's KeepAlive.
+      (buffer/push out "    <TimeTrigger>\n      <StartBoundary>2000-01-01T00:00:00</StartBoundary>\n      <Enabled>true</Enabled>\n")
+      (buffer/push out "      <Repetition>\n        <Interval>PT1M</Interval>\n        <StopAtDurationEnd>false</StopAtDurationEnd>\n      </Repetition>\n")
+      (buffer/push out "    </TimeTrigger>\n  </Triggers>\n")
       (buffer/push out "  <Principals>\n    <Principal id=\"Author\">\n")
       (unless (util/blank? user) (buffer/push out "      <UserId>" (xml-escaped user) "</UserId>\n"))
       (buffer/push out "      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>LeastPrivilege</RunLevel>\n")
