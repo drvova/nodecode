@@ -1969,6 +1969,15 @@ Windows:
   were inheritable, so a child started while a listener was open kept its
   port bound after the listener closed, and a dial there connected and was
   never answered (test-link's relay that nothing answers).
+- `janet-windows-sync-completion.patch`: a WriteFile, WSASendTo or
+  AcceptEx that finished at once was not marked in flight, though Windows
+  still posts its completion to the port. A stream closed before that
+  completion arrived (a socket shut under a write, a listener closed)
+  freed the operation's state at its end, and the completion, finding no
+  fiber, freed it again: a heap corruption (0xC0000374) on real Windows,
+  which wine never showed. Found under full page heap and gdb
+  (.github/workflows/janet-windows-debug.yml); test-cell-slack,
+  test-cell-telegram and test-gateway-control died of it.
 
 It is built with `JANET_OS_NAME=windows`, since a mingw Janet otherwise
 says `(os/which)` is `:mingw`. The image is made by the Windows janet.exe
