@@ -35,8 +35,8 @@ name: CI
 # are attached.  Unset -- a copy of this repository with none of them --
 # the jobs that need them show as skipped rather than waiting on a runner
 # that never comes, and Proofs runs on a GitHub-hosted runner.
-#   janet    the Janet port (janet/) built and its suite run on Linux, on
-#            a GitHub-hosted runner, wherever this runs (the Windows half
+#   janet    the Janet port (janet/) built and its suite run on Linux and
+#            macOS (Apple silicon and Intel), GitHub-hosted, wherever this runs (the Windows half
 #            is .github/workflows/janet-windows.yml)
 on:
   push:
@@ -89,17 +89,34 @@ jobs:
         run: tools/ci/ci-proofs.sh
 
   janet:
-    name: Janet (Linux)
+    name: Janet (${{ matrix.name }})
     # Hosted: nothing of ours to run on, and a fork's code runs on GitHub's
     # machine, not ours.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: macOS
+            os: macos-15
+          - name: macOS Intel
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Toolchain
+      - name: Toolchain (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential libssl-dev git ffmpeg
+      - name: Toolchain (macOS)
+        if: runner.os == 'macOS'
+        # OpenSSL 3 from Homebrew, linked statically from its prefix.
+        run: |
+          brew install openssl@3 ffmpeg
+          echo "NODECODE_SSL_PREFIX=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
       - name: Janet at the pinned commit, with jpm
         working-directory: janet
         run: |
