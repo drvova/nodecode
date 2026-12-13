@@ -3529,6 +3529,58 @@ static Janet cfun_tty_size(int32_t argc, Janet *argv) {
     return janet_wrap_tuple(janet_tuple_n(pair, 2));
 }
 
+/* The terminal read by select(2), for macOS and the BSDs: their kqueue
+ * reports no terminal device readable, so the event loop never wakes for
+ * one (libuv waits on a terminal there with select for the same reason).
+ * (tty-poll-open path) -> a descriptor of its own on the terminal at PATH;
+ * (tty-poll-read fd n ms) -> up to N bytes once some wait, waiting at most
+ * MS milliseconds: a string, :timeout, or nil at the end;
+ * (tty-poll-close fd). */
+#include <sys/select.h>
+
+static Janet cfun_tty_poll_open(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const char *path = (const char *) janet_getstring(argv, 0);
+    int fd = open(path, O_RDONLY | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) janet_panicf("could not open %s: %s", path, strerror(errno));
+    if (fd >= FD_SETSIZE) {
+        close(fd);
+        janet_panicf("could not wait on %s: descriptor %d is past select's %d", path, fd, FD_SETSIZE);
+    }
+    return janet_wrap_integer(fd);
+}
+
+static Janet cfun_tty_poll_read(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 3);
+    int fd = janet_getinteger(argv, 0);
+    int32_t n = janet_getinteger(argv, 1);
+    int32_t ms = janet_getinteger(argv, 2);
+    if (fd < 0 || fd >= FD_SETSIZE) janet_panic("tty-poll-read: no such descriptor");
+    if (n <= 0) n = 4096;
+    if (ms < 0) ms = 0;
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    struct timeval tv = {ms / 1000, (ms % 1000) * 1000};
+    int r = select(fd + 1, &set, NULL, NULL, &tv);
+    if (r == 0 || (r < 0 && errno == EINTR)) return janet_ckeywordv("timeout");
+    if (r < 0) return janet_wrap_nil();
+    uint8_t *buf = janet_smalloc((size_t) n);
+    ssize_t got = read(fd, buf, (size_t) n);
+    Janet out;
+    if (got > 0) out = janet_stringv(buf, (int32_t) got);
+    else if (got < 0 && (errno == EAGAIN || errno == EINTR)) out = janet_ckeywordv("timeout");
+    else out = janet_wrap_nil();
+    janet_sfree(buf);
+    return out;
+}
+
+static Janet cfun_tty_poll_close(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    close(janet_getinteger(argv, 0));
+    return janet_wrap_nil();
+}
+
 #else
 
 #define POSIX_TTY_ONLY(name) \
@@ -3542,6 +3594,9 @@ POSIX_TTY_ONLY(cfun_tty_raw)
 POSIX_TTY_ONLY(cfun_tty_echo)
 POSIX_TTY_ONLY(cfun_tty_sane)
 POSIX_TTY_ONLY(cfun_tty_size)
+POSIX_TTY_ONLY(cfun_tty_poll_open)
+POSIX_TTY_ONLY(cfun_tty_poll_read)
+POSIX_TTY_ONLY(cfun_tty_poll_close)
 
 #endif
 /* ---- end posix-native-tty ---- */
@@ -3720,6 +3775,9 @@ static const JanetReg cfuns[] = {
     {"tty-sane", cfun_tty_sane, "(tty-sane path)\n\nPOSIX: stty sane's attributes on PATH; whether it took."},
     {"tty-size", cfun_tty_size, "(tty-size path)\n\nPOSIX: [columns rows] of the terminal at PATH (TIOCGWINSZ), nil when none."},
     {"memory-cap", cfun_memory_cap, "(memory-cap mb)\n\nmacOS: end this process once its footprint passes MB megabytes (a watcher thread); true once set, false for no MB or a second cap, nil elsewhere."},
+    {"tty-poll-open", cfun_tty_poll_open, "(tty-poll-open path)\n\nPOSIX: a descriptor of its own reading the terminal at PATH, for tty-poll-read: macOS's and the BSDs' kqueue reports no terminal readable."},
+    {"tty-poll-read", cfun_tty_poll_read, "(tty-poll-read fd n ms)\n\nPOSIX: up to N bytes from FD once some wait (select), waiting at most MS milliseconds: a string, :timeout, or nil at the end. Blocks the thread up to MS."},
+    {"tty-poll-close", cfun_tty_poll_close, "(tty-poll-close fd)\n\nPOSIX: let go of a tty-poll-open descriptor."},
     /* ---- end posix-native-tty ---- */
     {NULL, NULL, NULL}
 };

@@ -23,6 +23,7 @@
 
 (import ../util)
 (import ../sys)
+(import ../term/terminal)
 (import ./media)
 (import ./fit)
 (import ../ui/style)
@@ -662,16 +663,22 @@
       (if (nil? saved) @{}
         (do
           (sys/tty-raw "/dev/tty")
-          (def tty (try (os/open "/dev/tty" :r) ([_] nil)))
+          # Where kqueue reports no terminal readable (macOS, the BSDs)
+          # the replies are polled for.
+          (def polled (terminal/tty-polled?))
+          (def tty (try (if polled (sys/tty-poll-open "/dev/tty") (os/open "/dev/tty" :r)) ([_] nil)))
           (def got @"")
-          (defer (do (when tty (:close tty)) (sys/tty-set-attributes "/dev/tty" saved))
+          (defer (do (when tty (if polled (sys/tty-poll-close tty) (:close tty)))
+                   (sys/tty-set-attributes "/dev/tty" saved))
             (when tty
               (prin (kitty-query mux) attributes-query)
               (flush)
               (def deadline (+ (os/clock) timeout))
               (while (and (< (os/clock) deadline)
                           (not (peg/find ~(* "\e[?" (any (set "0123456789;")) "c") got)))
-                (try (ev/read tty 256 got (max 0.01 (- deadline (os/clock)))) ([_] (break))))))
+                (def left (max 0.01 (- deadline (os/clock))))
+                (try (if polled (terminal/poll-read tty 256 got left) (ev/read tty 256 got left))
+                  ([_] (break))))))
           (put (probe-replies got) :multiplexer mux))))))
 
 (defn terminal-columns

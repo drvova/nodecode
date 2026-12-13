@@ -281,29 +281,64 @@
       (buffer/push buf keys)
       (length keys))))
 
+(defn tty-polled?
+  "Whether the terminal is read by polling (sys/tty-poll-read) rather than
+  on the event loop: macOS's and the BSDs' kqueue reports no terminal
+  readable, so a read waiting there never wakes.  NODECODE_TTY_POLL=1 polls
+  anywhere (a test's way to run this path on Linux)."
+  []
+  (truthy? (or (index-of (os/which) [:macos :freebsd :openbsd :netbsd :dragonfly])
+               (= "1" (os/getenv "NODECODE_TTY_POLL")))))
+
 (defn open-tty
   "A stream over the terminal, read for keys and written for frames
   (`tty-read`, `tty-write`); on Windows the console, as a table whose
-  :close lets go of CONIN$ and CONOUT$."
+  :close lets go of CONIN$ and CONOUT$; where the terminal is polled
+  (`tty-polled?`), a table of the stream, written, and a descriptor of its
+  own, read."
   []
-  (if util/windows?
+  (cond
+    util/windows?
     @{:console true :pending nil :tail "" :surrogate nil
       :close (fn [_] (sys/console-close))}
+    (tty-polled?)
+    (let [stream (os/open terminal-device :rw)
+          fd (try (sys/tty-poll-open terminal-device) ([e] (:close stream) (error e)))]
+      @{:polled fd :stream stream
+        :close (fn [_] (sys/tty-poll-close fd) (:close stream))})
     (os/open terminal-device :rw)))
 
 (defn tty-write
   "Write OUT to TTY whole."
   [tty out]
-  (if (and (table? tty) (tty :console))
-    (sys/console-write out)
+  (cond
+    (and (table? tty) (tty :console)) (sys/console-write out)
+    (and (table? tty) (tty :polled)) (ev/write (tty :stream) out)
     (ev/write tty out)))
+
+(defn poll-read
+  "Read up to N bytes of the terminal descriptor FD (sys/tty-poll-open) into
+  BUF as ev/read does: BUF once something came, nil at the end, an error
+  past TIMEOUT seconds.  Looked at every 5 ms, the loop running between, as
+  the console is on Windows."
+  [fd n buf &opt timeout]
+  (def deadline (when timeout (+ (os/clock :monotonic) timeout)))
+  (var result :none)
+  (while (= result :none)
+    (def got (sys/tty-poll-read fd n 0))
+    (cond (nil? got) (set result nil)
+          (string? got) (do (buffer/push buf got) (set result buf))
+          (and deadline (>= (os/clock :monotonic) deadline)) (error "timeout")
+          (ev/sleep 0.005)))
+  result)
 
 (defn tty-read
   "Read keys from TTY into BUF as ev/read does: BUF once something came, nil
   at the end, an error past TIMEOUT seconds.  The console is polled every
   5 ms, as upstream's reader sleeps between looks."
   [tty n buf &opt timeout]
-  (if (and (table? tty) (tty :console))
+  (cond
+    (and (table? tty) (tty :console))
     (do
       (def deadline (when timeout (+ (os/clock :monotonic) timeout)))
       (var result :none)
@@ -314,6 +349,7 @@
               (and deadline (>= (os/clock :monotonic) deadline)) (error "timeout")
               (ev/sleep 0.005)))
       result)
+    (and (table? tty) (tty :polled)) (poll-read (tty :polled) n buf timeout)
     (ev/read tty n buf timeout)))
 
 # --- the DEC modes ---------------------------------------------------------

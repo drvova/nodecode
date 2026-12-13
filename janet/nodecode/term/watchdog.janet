@@ -240,6 +240,30 @@
               n))
     :close (fn [] (:close input))})
 
+(defn- polled-reader
+  "macOS and the BSDs: the reader over the terminal at PATH, polled (their
+  kqueue reports no terminal readable), its presses in the bytes.  A wait
+  blocks the thread up to console-wait-seconds; its other fibers run
+  between."
+  [path]
+  (def fd (sys/tty-poll-open path))
+  (var tail "")
+  @{:read (fn [buf]
+            (var n nil)
+            (forever
+              (ev/sleep 0)
+              (def got (sys/tty-poll-read fd 4096 (math/round (* 1000 console-wait-seconds))))
+              (cond
+                (nil? got) (break)
+                (string? got)
+                (do (buffer/push buf got)
+                  (def [presses rest] (scan-ctrl-c tail buf))
+                  (set tail rest)
+                  (set n presses)
+                  (break))))
+            n)
+    :close (fn [] (sys/tty-poll-close fd))})
+
 (defn- console-reader
   "Windows: the reader over CONSOLE (`native-console`), its presses in the
   records and in win32-input-mode's reports."
@@ -330,7 +354,9 @@
   (var done false)
   (def source (try (if-let [console (o :console)]
                      (console-reader console)
-                     (stream-reader (or (o :input) (os/open (o :tty) :r))))
+                     (if (and (nil? (o :input)) (terminal/tty-polled?))
+                       (polled-reader (o :tty))
+                       (stream-reader (or (o :input) (os/open (o :tty) :r)))))
                 ([e] e)))
   (if (table? source)
     (ev/give reply [:ready])

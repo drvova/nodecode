@@ -218,3 +218,13 @@
 (def tty-echo "POSIX: PATH's echo ON or off; whether it took." n/tty-echo)
 (def tty-sane "POSIX: `stty sane`'s attributes on PATH; whether it took." n/tty-sane)
 (def tty-size "POSIX: [columns rows] of the terminal at PATH, nil when none." n/tty-size)
+(def tty-poll-open
+  "POSIX: a descriptor of its own on the terminal at PATH, read with
+  tty-poll-read: macOS's and the BSDs' kqueue reports no terminal readable,
+  so the event loop cannot wait on one there."
+  n/tty-poll-open)
+(def tty-poll-read
+  "POSIX: up to N bytes from FD once some wait, waiting at most MS
+  milliseconds (select): a string, :timeout, or nil at the end."
+  n/tty-poll-read)
+(def tty-poll-close "POSIX: let go of a tty-poll-open descriptor." n/tty-poll-close)
