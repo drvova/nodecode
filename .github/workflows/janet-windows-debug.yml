@@ -11,6 +11,11 @@ on:
         description: "Test files to run under gdb (space-separated, e.g. test-cell-slack.janet)"
         required: false
         default: ""
+      page_heap:
+        description: "Full page heap on janet.exe (off for a hang, where its slowness is in the way)"
+        type: boolean
+        required: false
+        default: true
   # Pushing this file runs it too (a dispatch needs it on the default
   # branch first), on the files DEFAULT_TESTS names.
   push:
@@ -68,6 +73,7 @@ jobs:
           C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed mingw-w64-x86_64-gdb" | Out-Null
           C:\msys64\mingw64\bin\gdb.exe --version | Select-Object -First 1
       - name: Full page heap for janet.exe
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.page_heap }}
         shell: pwsh
         run: |
           $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\janet.exe'
