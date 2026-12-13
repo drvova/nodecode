@@ -577,7 +577,12 @@
              (try (os/proc-kill proc) ([_] nil))
              ((m :close)))
       (ev/write (proc :in) "/sessions\n")
-      (check (wait-until |(peg/match ~(* (thru "untitled") (thru "s-")) out) 90)
+      # The banner names the session the shell opened; /sessions lists it
+      # as a row, from the organism.
+      (defn session-row []
+        (when-let [[sid] (peg/match ~(any (+ (* "· " (<- (* "s-" (some :w))) "\n") 1)) out)]
+          (string/find (string "\n" sid "  ") out)))
+      (check (wait-until session-row 90)
              (string "the shell answered from its jailed organism: " out "\n-- the organism's log:\n"
                      (util/slurp-or (util/path-join shome "nodecode.log"))))
       (def settings (json/decode (or (util/slurp-or (util/path-join shome "sandbox" "srt-settings.json")) "null")))
