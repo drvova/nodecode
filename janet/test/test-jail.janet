@@ -576,13 +576,16 @@
                  (when-let [pid (get (store/read-owner sstore) "pid")] (try (sys/pid-kill-tree pid) ([_] nil))))
              (try (os/proc-kill proc) ([_] nil))
              ((m :close)))
+      # The banner names the session the shell opened; /sessions, asked
+      # once the shell is up, lists it as a row, from the organism.
+      (defn banner-sid [] (first (or (peg/match ~(any (+ (* "· " (<- (* "s-" (some :w))) "\n") 1)) out) [])))
+      (defn session-row [] (when-let [sid (banner-sid)] (string/find (string "\n" sid "  ") out)))
+      (check (wait-until banner-sid 90) (string "the shell opened a session: " out))
       (ev/write (proc :in) "/sessions\n")
-      # The banner names the session the shell opened; /sessions lists it
-      # as a row, from the organism.
-      (defn session-row []
-        (when-let [[sid] (peg/match ~(any (+ (* "· " (<- (* "s-" (some :w))) "\n") 1)) out)]
-          (string/find (string "\n" sid "  ") out)))
-      (check (wait-until session-row 90)
+      (unless (wait-until session-row 30)
+        (eprint "  (no answer to the first /sessions in 30 s: asked again)")
+        (ev/write (proc :in) "/sessions\n"))
+      (check (wait-until session-row 30)
              (string "the shell answered from its jailed organism: " out "\n-- the organism's log:\n"
                      (util/slurp-or (util/path-join shome "nodecode.log"))))
       (def settings (json/decode (or (util/slurp-or (util/path-join shome "sandbox" "srt-settings.json")) "null")))
