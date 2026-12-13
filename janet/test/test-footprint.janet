@@ -342,7 +342,9 @@
     (unless (= path (string "messages[" (+ 25001 i) "]")) (check false (string "round " i " diverged in " path)))
     (set body next-body))
   (def took (- (os/clock :cputime) t0))
-  (check (< took 0.25) (string "twenty rounds took " took " s")))
+  # Here 0.07 s on a Linux box, 0.29 s on a hosted Intel Mac; walking the
+  # history again (decoding it whole each round) takes 3.6 s on that box.
+  (check (< took 1.0) (string "twenty rounds took " took " s")))
 
 (deftest "turns leave no memory behind, the catalog's included"
   (when (rss-kib)

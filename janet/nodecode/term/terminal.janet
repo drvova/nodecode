@@ -294,26 +294,36 @@
   "A stream over the terminal, read for keys and written for frames
   (`tty-read`, `tty-write`); on Windows the console, as a table whose
   :close lets go of CONIN$ and CONOUT$; where the terminal is polled
-  (`tty-polled?`), a table of the stream, written, and a descriptor of its
-  own, read."
+  (`tty-polled?`), a table of a descriptor of its own, read and written by
+  select(2)."
   []
   (cond
     util/windows?
     @{:console true :pending nil :tail "" :surrogate nil
       :close (fn [_] (sys/console-close))}
     (tty-polled?)
-    (let [stream (os/open terminal-device :rw)
-          fd (try (sys/tty-poll-open terminal-device) ([e] (:close stream) (error e)))]
-      @{:polled fd :stream stream
-        :close (fn [_] (sys/tty-poll-close fd) (:close stream))})
+    (let [fd (sys/tty-poll-open terminal-device)]
+      @{:polled fd :close (fn [_] (sys/tty-poll-close fd))})
     (os/open terminal-device :rw)))
+
+(defn poll-write
+  "Write OUT whole to the terminal descriptor FD (sys/tty-poll-open): as
+  much as it takes, looking again every 5 ms, the loop running between,
+  while it has no room."
+  [fd out]
+  (var rest (string out))
+  (while (pos? (length rest))
+    (def n (sys/tty-poll-write fd rest 0))
+    (cond (nil? n) (error "the terminal is gone")
+          (zero? n) (ev/sleep 0.005)
+          (set rest (string/slice rest n)))))
 
 (defn tty-write
   "Write OUT to TTY whole."
   [tty out]
   (cond
     (and (table? tty) (tty :console)) (sys/console-write out)
-    (and (table? tty) (tty :polled)) (ev/write (tty :stream) out)
+    (and (table? tty) (tty :polled)) (poll-write (tty :polled) out)
     (ev/write tty out)))
 
 (defn poll-read

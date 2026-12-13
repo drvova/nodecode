@@ -227,4 +227,9 @@
   "POSIX: up to N bytes from FD once some wait, waiting at most MS
   milliseconds (select): a string, :timeout, or nil at the end."
   n/tty-poll-read)
+(def tty-poll-write
+  "POSIX: write BYTES to the tty-poll-open descriptor FD, waiting at most MS
+  milliseconds for room: how many went (0: none in time), nil when the
+  terminal is gone."
+  n/tty-poll-write)
 (def tty-poll-close "POSIX: let go of a tty-poll-open descriptor." n/tty-poll-close)

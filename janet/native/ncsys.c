@@ -3541,7 +3541,7 @@ static Janet cfun_tty_size(int32_t argc, Janet *argv) {
 static Janet cfun_tty_poll_open(int32_t argc, Janet *argv) {
     janet_fixarity(argc, 1);
     const char *path = (const char *) janet_getstring(argv, 0);
-    int fd = open(path, O_RDONLY | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+    int fd = open(path, O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) janet_panicf("could not open %s: %s", path, strerror(errno));
     if (fd >= FD_SETSIZE) {
         close(fd);
@@ -3575,6 +3575,32 @@ static Janet cfun_tty_poll_read(int32_t argc, Janet *argv) {
     return out;
 }
 
+/* (tty-poll-write fd bytes ms) -> how many of BYTES went, once the terminal
+ * takes some (waiting at most MS milliseconds): 0 when it took none in
+ * time, nil when it is gone.  A pseudo-terminal's buffer is small, and
+ * kqueue reports no terminal writable either. */
+static Janet cfun_tty_poll_write(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 3);
+    int fd = janet_getinteger(argv, 0);
+    JanetByteView bytes = janet_getbytes(argv, 1);
+    int32_t ms = janet_getinteger(argv, 2);
+    if (fd < 0 || fd >= FD_SETSIZE) janet_panic("tty-poll-write: no such descriptor");
+    if (bytes.len == 0) return janet_wrap_integer(0);
+    if (ms < 0) ms = 0;
+    ssize_t n = write(fd, bytes.bytes, (size_t) bytes.len);
+    if (n >= 0) return janet_wrap_integer((int32_t) n);
+    if (errno != EAGAIN && errno != EINTR) return janet_wrap_nil();
+    fd_set set;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    struct timeval tv = {ms / 1000, (ms % 1000) * 1000};
+    int r = select(fd + 1, NULL, &set, NULL, &tv);
+    if (r <= 0) return (r < 0 && errno != EINTR) ? janet_wrap_nil() : janet_wrap_integer(0);
+    n = write(fd, bytes.bytes, (size_t) bytes.len);
+    if (n >= 0) return janet_wrap_integer((int32_t) n);
+    return (errno == EAGAIN || errno == EINTR) ? janet_wrap_integer(0) : janet_wrap_nil();
+}
+
 static Janet cfun_tty_poll_close(int32_t argc, Janet *argv) {
     janet_fixarity(argc, 1);
     close(janet_getinteger(argv, 0));
@@ -3597,6 +3623,7 @@ POSIX_TTY_ONLY(cfun_tty_size)
 POSIX_TTY_ONLY(cfun_tty_poll_open)
 POSIX_TTY_ONLY(cfun_tty_poll_read)
 POSIX_TTY_ONLY(cfun_tty_poll_close)
+POSIX_TTY_ONLY(cfun_tty_poll_write)
 
 #endif
 /* ---- end posix-native-tty ---- */
@@ -3775,8 +3802,9 @@ static const JanetReg cfuns[] = {
     {"tty-sane", cfun_tty_sane, "(tty-sane path)\n\nPOSIX: stty sane's attributes on PATH; whether it took."},
     {"tty-size", cfun_tty_size, "(tty-size path)\n\nPOSIX: [columns rows] of the terminal at PATH (TIOCGWINSZ), nil when none."},
     {"memory-cap", cfun_memory_cap, "(memory-cap mb)\n\nmacOS: end this process once its footprint passes MB megabytes (a watcher thread); true once set, false for no MB or a second cap, nil elsewhere."},
-    {"tty-poll-open", cfun_tty_poll_open, "(tty-poll-open path)\n\nPOSIX: a descriptor of its own reading the terminal at PATH, for tty-poll-read: macOS's and the BSDs' kqueue reports no terminal readable."},
+    {"tty-poll-open", cfun_tty_poll_open, "(tty-poll-open path)\n\nPOSIX: a descriptor of its own on the terminal at PATH, for tty-poll-read and tty-poll-write: macOS's and the BSDs' kqueue reports no terminal readable."},
     {"tty-poll-read", cfun_tty_poll_read, "(tty-poll-read fd n ms)\n\nPOSIX: up to N bytes from FD once some wait (select), waiting at most MS milliseconds: a string, :timeout, or nil at the end. Blocks the thread up to MS."},
+    {"tty-poll-write", cfun_tty_poll_write, "(tty-poll-write fd bytes ms)\n\nPOSIX: write BYTES to the tty-poll-open descriptor FD, waiting at most MS milliseconds for room (select): how many went (0: none in time), nil when the terminal is gone."},
     {"tty-poll-close", cfun_tty_poll_close, "(tty-poll-close fd)\n\nPOSIX: let go of a tty-poll-open descriptor."},
     /* ---- end posix-native-tty ---- */
     {NULL, NULL, NULL}
