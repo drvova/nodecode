@@ -27,6 +27,20 @@
 #if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
 #endif
+/* Windows 10's API, whatever the headers default to: an older mingw-w64
+ * (Ubuntu 22.04's, which the release builds with) hides STARTUPINFOEXW,
+ * CreateSymbolicLinkW, SHGetKnownFolderPath and NOTIFYICON_VERSION_4
+ * behind these. */
+#ifdef _WIN32
+#undef _WIN32_WINNT
+#undef WINVER
+#undef _WIN32_IE
+#undef NTDDI_VERSION
+#define _WIN32_WINNT 0x0A00
+#define WINVER 0x0A00
+#define _WIN32_IE 0x0A00
+#define NTDDI_VERSION 0x0A000000
+#endif
 #include <janet.h>
 #include <string.h>
 #include <stdlib.h>
