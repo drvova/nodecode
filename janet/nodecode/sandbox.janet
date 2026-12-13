@@ -11,8 +11,16 @@
 #   - calls Janet's `sandbox` before reading any form, dropping the
 #     capabilities its policy forbids -- enforced by the Janet runtime in C,
 #     irreversible for the life of the process,
-#   - runs under an address-space limit (POSIX `ulimit -v`) and a wall-clock
-#     deadline after which the parent kills it.
+#   - runs under a memory limit and a wall-clock deadline after which the
+#     parent kills it.  On POSIX the limit is sh's `ulimit -v` (address
+#     space), set before the worker execs.  On Windows the worker puts itself
+#     in a job object of its own (sys/job-confine: committed memory, no
+#     clipboard or other desktop reach, its children ended with it) as the
+#     first thing it does, before it reads the request: nothing it is asked
+#     to evaluate runs outside the job, and a job cannot be left.  (Created
+#     suspended and assigned by the parent would also hold, but the parent
+#     needs os/spawn's pipes; the worker is this program, trusted until it
+#     reads a form, so its own confinement is as early as the parent's.)
 # Policies:
 #   pure      no files, network, subprocesses, FFI, env, threads, natives
 #   readonly  pure, but files may be read
@@ -21,6 +29,9 @@
 
 (import ./util)
 (import ./json)
+(import ./sys)
+
+(def default-memory-mb "A worker's memory bound when none is asked for." 1024)
 
 (def policies
   {"pure" [:fs :net :subprocess :ffi :env :threads :modules :sandbox :chroot :signal :unmarshal :exit]
@@ -44,6 +55,10 @@
 (defn worker-main
   "Serve evaluations on stdin/stdout, one JSON object a line, under POLICY."
   [policy]
+  # Windows: the job first, before a byte of the request is read.
+  (when util/windows?
+    (def mb (or (scan-number (or (os/getenv "NODECODE_WORKER_MEMORY_MB") "")) default-memory-mb))
+    (sys/job-confine mb))
   (def [e strings] (worker-env policy))
   (def cs (caps policy))
   # Read the whole request before dropping capabilities: stdin stays usable.
@@ -91,10 +106,12 @@
   (caps policy)
   (def argv [;self "worker" "--policy" policy])
   (def limited (if (and (not util/windows?) (util/which "sh"))
-                 ["sh" "-c" (string "ulimit -v " (* 1024 (or memory-mb 1024)) " 2>/dev/null; exec \"$@\"") "sh" ;argv]
+                 ["sh" "-c" (string "ulimit -v " (* 1024 (or memory-mb default-memory-mb)) " 2>/dev/null; exec \"$@\"") "sh" ;argv]
                  argv))
   (def env @{"PATH" (or (os/getenv "PATH") "") "HOME" (or (os/getenv "HOME") "")
-             "NODECODE_WORKER" "1"})
+             "NODECODE_WORKER" "1"
+             # Windows' bound is the worker's own job (worker-main).
+             "NODECODE_WORKER_MEMORY_MB" (string (or memory-mb default-memory-mb))})
   # Run from source, the program finds its modules relative to its root;
   # the worker moves to CWD itself once loaded.
   (def script (find |(string/has-suffix? ".janet" $) self))

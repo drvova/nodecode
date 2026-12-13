@@ -85,7 +85,7 @@
   (def proc (if jail
               ((jail :stdout) (fn [listener]
                                 (os/spawn ((jail :wrap) argv) :pde
-                                          (merge env {:in :pipe :out listener :err out}))))
+                                          (merge env {:in :pipe :out (or listener out) :err out}))))
               (os/spawn argv :pe (merge env {:in :pipe :out out :err out}))))
   (file/close out)
   proc)

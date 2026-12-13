@@ -66,7 +66,7 @@
 # walk, the image codecs, the ACP agent, the gateway's HTTP routes
 # (api.janet) -- packed into the image now.
 (def- acp (slot/declare "./acp" ['main]))
-(def- jail (slot/declare "./jail" ['preflight]))
+(def- jail (slot/declare "./jail" ['preflight 'run-main]))
 (lazy/pack-slots!)
 
 # The full-screen TUI is a client's alone: the built image carries it packed
@@ -182,6 +182,7 @@
    (verb "help" "this text, or one command's" :arguments "[COMMAND]")
    (verb "version" "the version" :internal true)
    (verb "worker" "an isolated evaluator (sandbox.janet)" :internal true)
+   (verb "jail-run" "Windows: run a serve in --sandbox's jail (jail.janet)" :arguments "SETTINGS -- ARGV" :internal true)
    (verb "trial" "a fresh process of the folder that answers one form (launch.janet)" :internal true)
    (verb "warm" "the warm-image supervisor (launch.janet)" :internal true)
    (verb "warm-dump" "build a warm image at PATH (launch.janet)" :arguments "PATH" :internal true)])
@@ -200,7 +201,7 @@
    (verb "--pristine" "run generation 0: the binary alone, no folder loaded"
          :detail "Nothing of the cell folder loads, and keeps are refused while it runs: the floor to stand on when the folder itself is the problem. (generations) lists what was sealed and (rollback N) restores one, the next launch running it.")
    (verb "--sandbox" "run the organism in an OS jail; the shell stays outside"
-         :detail "Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime), bubblewrap and socat. The organism's eval, sh and file verbs can write only this folder, the home and the caches, read nothing of ~/.ssh, cloud credentials or other agents' homes, and reach only the providers configured, nodecode.ai and GitHub; a key kept in secrets/ is a stand-in inside and the real one is put back only on its way to that provider. <home>/sandbox.jsonc adds allowed_domains, deny_read, allow_read and allow_write. The shell runs the binary alone, outside, and loads nothing the organism writes; it refuses a home an unsandboxed organism or the background gateway already runs.")
+         :detail "Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime), bubblewrap and socat; on Windows, a restricted token and file ACLs (no network allowlist there, and the keys in secrets/ read as themselves). The organism's eval, sh and file verbs can write only this folder, the home and the caches, read nothing of ~/.ssh, cloud credentials or other agents' homes, and reach only the providers configured, nodecode.ai and GitHub; a key kept in secrets/ is a stand-in inside and the real one is put back only on its way to that provider. <home>/sandbox.jsonc adds allowed_domains, deny_read, allow_read and allow_write. The shell runs the binary alone, outside, and loads nothing the organism writes; it refuses a home an unsandboxed organism or the background gateway already runs.")
    (verb "--provider" "open the shell's fresh session on provider P"
          :arguments "P" :label "--provider P"
          :detail "--model PROVIDER/MODEL says the same; this says it outright, for a model id whose own prefix names a provider. Alone it runs the default model only when that is P's own; another provider's default is refused, naming P's models, so name one with --model.")
@@ -983,6 +984,11 @@
                 (when util/windows? (try (sys/self-path) ([_] nil)))
                 (when-let [a (first argv)] (if (string/find "/" a) (util/resolve-path a) (util/which a)))
                 "nodecode")])))
+  # Windows' jail runner (jail.janet's run-main, srt's place there): the
+  # serve argv it carries has options of its own, so it is taken before the
+  # launch's options are parsed.
+  (when (= "jail-run" (first args))
+    ((slot/resolve jail 'run-main) ;(slice args 1)))
   (def o (parse-args args))
   # Help and the version read no home, so a profile that does not exist yet
   # never stands between an operator and the help.

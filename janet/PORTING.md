@@ -120,7 +120,14 @@ redefinition by the agent reaches shipped callers at once.
   The worker starts from a fresh environment with a scrubbed process
   environment, and calls Janet's `sandbox` before it reads a form. That
   drop is enforced in C and cannot be undone.
-- The worker runs under `ulimit -v` and a wall-clock deadline.
+- The worker runs under a memory bound and a wall-clock deadline: `ulimit
+  -v` on POSIX; on Windows a job object the worker puts itself in before it
+  reads the request (`sys/job-confine`: committed memory, the UI limits --
+  no clipboard, desktops, display settings, global atoms, foreign USER
+  handles, system parameters, logoff -- its children ended with it, no
+  breakaway). The worker confines itself rather than being started
+  suspended and assigned by the parent because the parent needs os/spawn's
+  pipes; it is this program, running nothing it was sent until then.
 - The policies are:
   - `pure`: no fs, net, subprocess, ffi or env.
   - `readonly`: pure, but may read files.
@@ -1937,8 +1944,9 @@ checked on Windows) ... -- why"): POSIX modes (0600, 0700), which upstream
 does not set on Windows; systemd, launchd and the notify socket
 (test-background); the installed layout's symlinks and the restart
 script stand-in (test-update, test-restart: test-windows covers the
-Windows layout); python3's pty (the TUI's end-to-end tests); ulimit
-(test-sandbox's memory cap); an empty environment variable, which
+Windows layout); python3's pty (the TUI's end-to-end tests); a job
+object's memory limit, which wine does not enforce (test-sandbox's memory
+cap; it runs on Windows); an empty environment variable, which
 `_putenv("X=")` removes (test-catalog); find(1) (test-home-sandbox,
 where `find` is Windows' FIND, under upstream too); the no-terminal
 refusal (on Windows the console is the line shell's); the hermetic
@@ -2042,10 +2050,10 @@ what test-jail and test-secrets run the gated verbs through.
 (the shell, line or full-screen, and `setup`); with `serve`, `rpc` or a
 one-shot command it is refused, `--sandbox is a shell's flag`. Before
 anything paints, `jail/preflight`:
-- refuses with upstream's sentence when it cannot run: not Linux (macOS
-  and Windows are refused, as upstream: srt's macOS backend is
+- refuses with upstream's sentence when it cannot run: neither Linux nor
+  Windows (macOS is refused, as upstream: srt's macOS backend is
   `sandbox-exec`, but upstream wires no seatbelt profile and nor does the
-  port); no srt (`$NODECODE_SRT`, else `srt` on PATH); no `bwrap`; no
+  port; Windows has a jail of the port's own, below); on Linux no srt (`$NODECODE_SRT`, else `srt` on PATH); no `bwrap`; no
   `socat`, or one without `ACCEPT-FD` (before 1.7.4); a home whose
   `sandbox/srt/` path passes 72 bytes (srt's sockets live there); the
   background gateway serving this home; an organism already holding the
@@ -2136,6 +2144,50 @@ direct dial out fails. A sandboxed shell started through
 the bridge; that organism runs under seccomp, in a pid namespace of its
 own, `NODECODE_SANDBOXED=1`, on the plan's port; the home is marked, and a
 plain launch is refused afterwards.
+
+**Windows' jail** (where upstream refuses). No srt, namespace or seccomp
+exists there, so the settings above are carried out by Windows' own
+access checks (ncsys's win-native-sandbox block):
+- The serve runs under a restricted token (`sys/jail-run`:
+  CreateRestrictedToken with every privilege dropped but change-notify,
+  and restricting SIDs this home's jail SID -- `jail/jail-sid`, S-1-9-...
+  from the home's digest, the same at every launch -- Everyone, Users,
+  RESTRICTED and the logon session; CreateProcessAsUserW, a default DACL
+  that lets the jailed process open what it makes). Every open must pass
+  the account's access and, besides, be granted to one of those SIDs. The
+  account's profile is granted to the account alone, so it is closed to
+  the jail whole, as `$HOME`'s denyRead closes it on Linux.
+- srt's filesystem lists become ACL entries for the jail SID
+  (`jail/windows-acl`, `sys/acl-set`): allowWrite a grant of modify
+  (inherited), allowRead a grant of read, denyRead and denyWrite deny
+  entries -- auth.json, operator-token, backups/, link/state.json; the
+  config the launcher reads, sandbox.jsonc, the settings file, the mark,
+  secrets/, the executable. The profile and /tmp are no entries (nothing
+  grants them; a denial inherited over a whole profile would rewrite every
+  ACL under it). The entries stay on the files after the jail ends; they
+  name only the jail's SID. They are laid down once per policy (a stamp,
+  `sandbox/acl-applied`), since a folder's grant is rewritten into every
+  file under it.
+- `nodecode jail-run SETTINGS -- ARGV` (taken before the launch's options
+  are parsed) stands where srt stands: it reads the settings file's
+  `windows` part, lays the ACLs down, and runs the serve under the token
+  with NODECODE_SANDBOXED, the launch's NODECODE_GATEWAY_PORT, the cache
+  and TMP/TEMP under the home, NODECODE_PRISTINE taken away; it waits and
+  exits with the serve's code. The gateway binds the port on the host's
+  loopback itself (no namespace to bridge), so no listener is handed in
+  and its stdout is the log.
+- What Windows does not get: a domain allowlist (a restricted token does
+  not confine sockets, and the Windows Filtering Platform needs an
+  administrator), and masked keys (no proxy puts the real key back), so
+  secrets/ reads as itself inside, write-denied. Reads outside the profile
+  follow the files' own ACLs for Users and Everyone, as reads outside
+  `$HOME` do on Linux.
+
+Tested under wine (test-jail): the jail SID, the policy's entries,
+`jail-run` running a command with the jail's environment and its exit
+code. Not verified under wine, which stores no ACL entries and enforces
+none, nor a restricted token: the grants and denials themselves, and a
+jailed process refused auth.json (test-jail checks that on Windows).
 
 ## Not ported
 
@@ -2232,6 +2284,12 @@ Windows"):
   a link that is there counts: wine's call answers success and makes
   nothing) and `file-id` (GetFileInformationByHandle's volume serial and
   file index; stat(2)'s st_dev and st_ino on POSIX);
+- the sandbox (block "win-native-sandbox"): `job-confine` (a job object of
+  this process's own: JOB_OBJECT_LIMIT_PROCESS_MEMORY and JOB_MEMORY,
+  KILL_ON_JOB_CLOSE, DIE_ON_UNHANDLED_EXCEPTION and the UI limits),
+  `acl-set` and `acl-sids` (GetNamedSecurityInfoW, SetEntriesInAclW,
+  SetNamedSecurityInfoW: one SID's explicit entries replaced), `jail-run`
+  (CreateRestrictedToken, CreateProcessAsUserW, waited for);
 - the TLS context also takes the Windows ROOT and CA certificate stores
   (CertOpenSystemStoreW), as upstream's `lib/dial.lisp` does: OpenSSL's
   default paths are empty on Windows.
