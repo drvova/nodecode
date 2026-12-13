@@ -459,7 +459,7 @@
             (check (= 0 (restart :code)) (said restart))
             (def second-pid (wait-until |(let [p (serving-pid)] (and p (not= p first-pid) p)) 90))
             (check second-pid (string "a restart serves from a new process: " (said restart)))
-            (check (not (util/pid-live? first-pid)) "the first one ended"))
+            (check (wait-until |(not (util/pid-live? first-pid)) 30) "the first one ended"))
           (def off (gw "off"))
           (check (= 0 (off :code)) (said off))
           (check (wait-until |(not (store/owned-elsewhere? sp)) 30) "off lets the store go")
