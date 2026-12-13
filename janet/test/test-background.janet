@@ -467,4 +467,47 @@
           (check (util/file? (util/path-join home "gateway-off")) "the home notes it was turned off")
           (check (not (util/file? (env-around vars (fn [] (bg/gateway-unit-path home))))) "its definition removed"))))))
 
+(windows-only "background: the Task Scheduler brings a killed gateway back"
+  # A crash: the gateway's process ended from outside, no clean shutdown.
+  # The task's RestartOnFailure (a minute) or its schedule starts it again.
+  (fn []
+    (def home (util/path-join scratch (string "task-crash-" (os/getpid))))
+    (util/rm-rf home)
+    (util/mkdirp home)
+    (def sp (util/path-join home "history.jsonl"))
+    (def vars {"NODECODE_HOME" home "NODECODE_SERVICE_MANAGER" "taskscheduler"})
+    (def env (merge (os/environ) vars))
+    (defn gw [& words] (util/run [;(bin) "gateway" ;words] :env env))
+    (def unit (env-around vars (fn [] (bg/gateway-unit-name home))))
+    (def log (env-around vars (fn [] (bg/gateway-log-path home))))
+    (defn serving-pid []
+      (when (store/owned-elsewhere? sp) (when-let [o (store/read-owner sp)] (when (o "port") (o "pid")))))
+    (defer (do (try (gw "off" "--force") ([_] nil))
+             (try (sys/task-delete unit) ([_] nil)))
+      (def on (gw "on"))
+      (if (and under-wine (not (try (sys/task-state unit) ([_] nil))))
+        (eprint "  (skipped: " under-wine " runs no Task Scheduler task)")
+        (do
+          (check (= 0 (on :code)) (string (on :out) (on :err)))
+          (def first-pid (wait-until serving-pid 90))
+          (check first-pid "the task's organism serves")
+          (when first-pid
+            (sys/pid-kill-tree first-pid)
+            (check (wait-until |(not (util/pid-live? first-pid)) 20) "killed")
+            (def started (os/clock :monotonic))
+            (def again (wait-until |(let [p (serving-pid)] (and p (not= p first-pid) (util/pid-live? p) p)) 180))
+            (def waited (math/round (- (os/clock :monotonic) started)))
+            (check again (string/format "back within 3 minutes of the kill: task %j\n-- the gateway's log:\n%s"
+                                        (sys/task-state unit) (or (util/slurp-or log) "")))
+            (when again
+              (eprint "  (the gateway came back " waited " s after the kill)")
+              (def port (get (store/read-owner sp) "port"))
+              (def token (util/trim (or (util/slurp-or (util/path-join home "operator-token")) "")))
+              (def [cok conn] (protect (client/connect port :token token)))
+              (check cok (string "and answers: " conn))
+              (when cok ((conn :close)))))
+          (check (= 0 ((gw "off") :code)) "off")
+          (check (wait-until |(not (store/owned-elsewhere? sp)) 30) "off lets the store go")
+          (check (nil? (sys/task-state unit)) "and deletes the task"))))))
+
 (finish)
