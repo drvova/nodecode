@@ -12,6 +12,8 @@
 (import /nodecode/paths)
 (import /nodecode/organism)
 (import /nodecode/background :as bg)
+(import /nodecode/store)
+(import /nodecode/sys)
 
 (def scratch (scratch-home "background"))
 (def fake-home (util/path-join scratch "acct"))
@@ -145,7 +147,7 @@
 # ------------------------------------------------------------ on, off, restart
 
 (unless (not-on-windows "background: `gateway on', status, restart, off and on again over a scripted systemctl"
-                        "it drives sh scripts standing in for systemctl; upstream's background gateway has no Windows arm")
+                        "it drives sh scripts standing in for systemctl (Windows' arm is the Task Scheduler, checked below)")
   (deftest "background: `gateway on', status, restart, off and on again over a scripted systemctl"
     (def home (util/path-join fake-home ".nodecode"))
     (util/mkdirp home)
@@ -214,7 +216,7 @@
     (check (= 2 ((nc "gateway" "on" "now") :code)) "a word left over")))
 
 (unless (not-on-windows "background: a LaunchAgent bootstrapped, kicked and booted out"
-                        "it drives a sh script standing in for launchctl; upstream's background gateway has no Windows arm")
+                        "it drives a sh script standing in for launchctl (Windows' arm is the Task Scheduler, checked below)")
   (deftest "background: a LaunchAgent bootstrapped, kicked and booted out"
     (def home (util/path-join fake-home ".nodecode"))
     (env-around {"NODECODE_SERVICE_MANAGER" "launchd" "HOME" fake-home "PATH" stub-path}
@@ -292,5 +294,122 @@
   (set bg/account-home nil)
   (put organism/state :store nil)
   (put organism/state :fronted nil))
+
+# ------------------------------------------------------------ Windows' arm
+
+(deftest "background: the Task Scheduler task, its XML as background.janet writes it"
+  (def home "C:\\Users\\a b\\.nodecode")
+  (env-around {"NODECODE_SERVICE_MANAGER" "taskscheduler" "USERDOMAIN" "BOX" "USERNAME" "ana" "USER" "ana"}
+    (fn []
+      (def text (bg/gateway-unit-text :home home :program ["C:\\nc\\current\\nodecode.exe"]
+                                      :working-directory "C:\\Users\\a b"))
+      (def lines (util/lines text))
+      (check (string/find (string "<!-- nodecode gateway: " home " -->") (lines 1)) "the marker on line two")
+      (check (string/find "<Command>C:\\nc\\current\\nodecode.exe</Command>" text) "it runs this binary")
+      (check (string/find "<Arguments>--home &quot;C:\\Users\\a b\\.nodecode&quot; gateway run</Arguments>" text)
+             "the home rides the command line, quoted")
+      (check (string/find "<LogonTrigger>\n      <Enabled>true</Enabled>\n      <UserId>BOX\\ana</UserId>" text) "at this user's logon")
+      (check (string/find "<LogonType>InteractiveToken</LogonType>\n      <RunLevel>LeastPrivilege</RunLevel>" text)
+             "the user's own token, no admin, no password")
+      (check (string/find "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>" text) "no time limit")
+      (check (string/find "<RestartOnFailure>\n      <Interval>PT1M</Interval>" text) "restarted after a failure")
+      (check (string/find "<Hidden>true</Hidden>" text) "hidden")
+      (check (string/find "<WorkingDirectory>C:\\Users\\a b</WorkingDirectory>" text) "its folder")
+      (def unit (util/path-join scratch "task.xml"))
+      (spit unit text)
+      (check (= :ours (bg/unit-file-owner unit)) "a task nodecode wrote")
+      (check (string/has-suffix? ".xml" (bg/gateway-unit-path)) "kept as XML beside its log")
+      (check (string/has-suffix? ".log" (bg/gateway-log-path)) "its log")
+      (check (nil? (bg/gateway-log-argv)) "read in this process, no tail")
+      (check (string/find "a task runs under your logon"
+                          (bg/gateway-report @{:installed :ours :supported true :enabled true :active "active"
+                                               :sub "running" :unit "nodecode-gateway"}))
+             "the report says how a task lives"))))
+
+(deftest "background: a Windows command line's words, as CommandLineToArgvW reads them"
+  (check (= "plain" (bg/windows-quoted "plain")))
+  (check (= "\"a b\"" (bg/windows-quoted "a b")))
+  (check (= "\"\"" (bg/windows-quoted "")))
+  (check (= "\"say \\\"hi\\\"\"" (bg/windows-quoted "say \"hi\"")))
+  (check (= "\"C:\\dir with space\\\\\"" (bg/windows-quoted "C:\\dir with space\\")) "a trailing backslash doubled")
+  (check (= "C:\\no\\space\\" (bg/windows-quoted "C:\\no\\space\\")) "bare backslashes kept"))
+
+(deftest "background: the stop event is named by the home"
+  (check (string/has-prefix? "Local\\nodecode-stop-" (bg/stop-event-name "/h/one")))
+  (check (= (bg/stop-event-name "/h/one") (bg/stop-event-name "/h/one/")) "a trailing separator is the same home")
+  (check (= (bg/stop-event-name "C:\\H\\One") (bg/stop-event-name "c:\\h\\one")) "case is no other home (Windows)")
+  (check (not= (bg/stop-event-name "/h/one") (bg/stop-event-name "/h/two")) "two homes, two events"))
+
+(deftest "background: a log file read and followed in this process"
+  (def log (util/path-join scratch "follow.log"))
+  (spit log "one\r\ntwo\nthree\n")
+  (check (= "two\nthree" (bg/log-tail log 2)) "the last lines, CRLF read as LF")
+  (check (nil? (bg/log-tail (util/path-join scratch "none.log") 5)) "no file, nothing")
+  (def got @"")
+  (var going true)
+  (def f (ev/go (fn [] (bg/follow-log log :lines 1 :keep-going (fn [] going) :write (fn [t] (buffer/push got t))))))
+  (check (wait-until |(= "three\n" (string got)) 5) (string got))
+  (with [h (file/open log :ab)] (file/write h "four\n"))
+  (check (wait-until |(string/has-suffix? "four\n" (string got)) 5) "an appended line comes")
+  (spit log "new\n")
+  (check (wait-until |(string/has-suffix? "new\n" (string got)) 5) "a log cut shorter is read from its start")
+  (set going false)
+  (ev/sleep 0.4)
+  (check (= :dead (fiber/status f)) "and it stops when asked"))
+
+(defn- windows-only [name f]
+  (if util/windows? (deftest name (f)) (eprint "  (skipped off Windows) " name)))
+
+(def under-wine (os/getenv "NODECODE_UNDER_WINE"))
+
+(windows-only "background: the stop event, the process table's parents"
+  (fn []
+    (def name (string "Local\\nodecode-test-" (os/getpid) "-" (util/token 3)))
+    (check (nil? (sys/stop-event-set name)) "no one holds it: nothing set")
+    (def e (sys/stop-event-open name))
+    (check (not (sys/stop-event-wait e 0)) "made unset")
+    (check (sys/stop-event-set name) "set by name")
+    (check (sys/stop-event-wait e 100) "and seen")
+    (sys/stop-event-close e)
+    (def parents (sys/process-parents))
+    (check (get parents (os/getpid)) "this process has a parent in the table")))
+
+(windows-only "background: `gateway stop' stops an organism by its stop event"
+  (fn []
+    (def home (util/path-join scratch "stop-home"))
+    (util/mkdirp home)
+    (def env (merge (os/environ) {"NODECODE_HOME" home "NODECODE_SERVICE_MANAGER" "none"}))
+    (def p (os/spawn [;(bin) "serve"] :pe (merge env {:out :pipe :err :pipe})))
+    (def sp (util/path-join home "history.jsonl"))
+    (check (wait-until |(and (store/owned-elsewhere? sp) (get (store/read-owner sp) "port")) 60) "it serves")
+    (def r (util/run [;(bin) "gateway" "stop"] :env env))
+    (check (= "stopping" (util/trim (r :out))) (string (r :out) (r :err)))
+    (check (wait-until |(not (store/owned-elsewhere? sp)) 20) "the store let go: a clean stop")
+    (def code (ev/with-deadline 20 (os/proc-wait p)))
+    (check (= 0 code) (string "it exits 0: " code))
+    (check (= "not running" (util/trim ((util/run [;(bin) "gateway" "stop"] :env env) :out))) "then nothing runs")))
+
+(windows-only "background: a Task Scheduler task registered, read, disabled and deleted"
+  (fn []
+    (def name (string "nodecode-test-" (os/getpid) "-" (util/token 3)))
+    (def text (env-around {"NODECODE_SERVICE_MANAGER" "taskscheduler"}
+                (fn [] (bg/gateway-unit-text :home (util/path-join scratch "task-home")
+                                             :program [(or (os/getenv "NODECODE_BIN") (dyn :executable))]
+                                             :working-directory scratch))))
+    (def [ok v] (protect (sys/task-register name text)))
+    (if (and (not ok) under-wine)
+      (eprint "  (skipped: " under-wine "'s Task Scheduler refused the task: " v ")")
+      (do
+        (check ok (string "registered: " v))
+        (def st (sys/task-state name))
+        (check (and st (st :enabled)) (string/format "it reads back enabled: %j" st))
+        (check (index-of (st :state) [:ready :running :queued :unknown]) (string (st :state)))
+        (check (sys/task-control name :disable) "disabled")
+        (if (and under-wine ((sys/task-state name) :enabled))
+          (eprint "  (not checked: " under-wine "'s IRegisteredTask::put_Enabled keeps nothing) a disabled task reads disabled")
+          (check (not ((sys/task-state name) :enabled)) "reads disabled"))
+        (check (sys/task-delete name) "deleted")
+        (check (nil? (sys/task-state name)) "gone")
+        (check (nil? (sys/task-delete name)) "a second delete finds none")))))
 
 (finish)

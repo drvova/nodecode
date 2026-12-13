@@ -12,15 +12,20 @@
 # stops it when asked.  One unit per home -- on Linux a systemd user unit,
 # nodecode-gateway.service for ~/.nodecode/, nodecode-gateway-NAME.service
 # for a profile; on macOS a LaunchAgent of the same name under
-# ~/Library/LaunchAgents -- whose process is `nodecode gateway run': the
+# ~/Library/LaunchAgents; on Windows a Task Scheduler task of the same name,
+# this user's own (no admin), its XML definition kept under
+# %LOCALAPPDATA%\nodecode\gateway -- whose process is `nodecode gateway run': the
 # organism, waiting while a shell owns the store and taking it over the
 # moment that shell lets go.
 #
 # Every question to the operating system goes through one runner
 # (unit-runner), and which manager is spoken to is a value
-# (service-manager, NODECODE_SERVICE_MANAGER naming it: systemd, launchd or
-# none), so the tests script systemd and launchd instead of driving them.
-# Windows has no arm, as upstream has none: there the state says so.
+# (service-manager, NODECODE_SERVICE_MANAGER naming it: systemd, launchd,
+# taskscheduler or none), so the tests script systemd and launchd instead of
+# driving them.  Windows' arm (upstream has none) speaks to the Task
+# Scheduler through its COM API in this process (ncsys's win-native-service
+# block: register, state, run, stop, delete), and stops the organism by a
+# named event (`stop-event-name'): Windows has no SIGTERM.
 #
 # Narrowed, each said: launchd runs the executable itself, not upstream's
 # launcher that never moves (tools/build/launcher.c, a C program this port
@@ -36,19 +41,22 @@
 (import ./store)
 (import ./client)
 (import ./verbs)
+(import ./sys)
 
 # ------------------------------------------------- where the unit lives, who is asked
 
 (defn service-manager
   "Which service manager the gateway verbs speak to: :systemd on Linux,
-  :launchd on macOS, nil elsewhere -- or what NODECODE_SERVICE_MANAGER
-  names (systemd, launchd, or none for no background gateway)."
+  :launchd on macOS, :taskscheduler on Windows, nil elsewhere -- or what
+  NODECODE_SERVICE_MANAGER names (systemd, launchd, taskscheduler, or none
+  for no background gateway)."
   []
   (case (os/getenv "NODECODE_SERVICE_MANAGER")
     "none" nil
     "systemd" :systemd
     "launchd" :launchd
-    (case (os/which) :linux :systemd :macos :launchd nil)))
+    "taskscheduler" :taskscheduler
+    (case (os/which) :linux :systemd :macos :launchd :windows :taskscheduler nil)))
 
 (defn- account-dir [] (paths/account-home))
 
@@ -62,6 +70,10 @@
                                (os/getenv "XDG_CONFIG_HOME"))
                              "systemd" "user")
     :launchd (util/path-join (account-dir) "Library" "LaunchAgents")
+    # The task lives in the Task Scheduler; its definition, as written, here.
+    :taskscheduler (util/path-join (let [l (os/getenv "LOCALAPPDATA")]
+                                     (if (util/blank? l) (util/path-join (account-dir) "AppData" "Local") l))
+                                   "nodecode" "gateway")
     nil))
 
 (defn- uid
@@ -117,8 +129,8 @@
   (r :out))
 
 (defn platform-reason []
-  (string "no background gateway on " (string (os/which)) " yet: it runs under systemd on Linux and "
-          "launchd on macOS — `nodecode serve' in a terminal you keep open runs the organism headless"))
+  (string "no background gateway on " (string (os/which)) " yet: it runs under systemd on Linux, "
+          "launchd on macOS and the Task Scheduler on Windows — `nodecode serve' in a terminal you keep open runs the organism headless"))
 
 # ------------------------------------------------------------ systemd supervision
 
@@ -340,7 +352,7 @@
           (do (buffer/push-byte out c) (++ i))))
   (string out))
 
-(defn- suffix [] (case (service-manager) :systemd ".service" :launchd ".plist" ""))
+(defn- suffix [] (case (service-manager) :systemd ".service" :launchd ".plist" :taskscheduler ".xml" ""))
 
 (defn unit-file-path "Where a unit called NAME lives in the unit folder." [name]
   (util/path-join (unit-directory) (string name (suffix))))
@@ -401,14 +413,43 @@
 
 (defn gateway-unit-path "Where HOME's unit file lives, or nil." [&opt home]
   (when-let [dir (unit-directory)]
-    (util/path-join dir (string (gateway-unit-name home) (if (= :launchd (service-manager)) ".plist" "")))))
+    (util/path-join dir (string (gateway-unit-name home) (case (service-manager) :launchd ".plist" :taskscheduler ".xml" "")))))
 
 (defn gateway-log-path
-  "Where HOME's gateway writes under launchd, which keeps no journal:
-  Library/Logs/nodecode/<label>.log beside the LaunchAgents folder."
+  "Where HOME's gateway writes where no journal keeps it: under launchd
+  Library/Logs/nodecode/<label>.log beside the LaunchAgents folder; under
+  the Task Scheduler <label>.log beside its definition."
   [&opt home]
   (when-let [dir (unit-directory)]
-    (util/path-join (util/dirname dir) "Logs" "nodecode" (string (gateway-label home) ".log"))))
+    (if (= :taskscheduler (service-manager))
+      (util/path-join dir (string (gateway-label home) ".log"))
+      (util/path-join (util/dirname dir) "Logs" "nodecode" (string (gateway-label home) ".log")))))
+
+(defn stop-event-name
+  "The named event that stops the organism serving HOME on Windows, which
+  has no SIGTERM: the organism waits on it, `gateway stop' and `off' set it.
+  Local to the logon session; named by a digest of the home's path."
+  [&opt home]
+  (string "Local\\nodecode-stop-"
+          (string/slice (util/sha256-hex (string/ascii-lower (string/trimr (or home (paths/home)) "/\\"))) 0 16)))
+
+(defn windows-quoted
+  "WORD as one argument of a Windows command line, as CommandLineToArgvW
+  reads it back: bare when it holds no space, tab or quote; otherwise in
+  quotes, a backslash run before a quote or the closing quote doubled."
+  [word]
+  (def word (string word))
+  (if (and (not (empty? word)) (not (peg/find ~(set " \t\"") word)))
+    word
+    (do
+      (def out @"\"")
+      (var slashes 0)
+      (each c word
+        (cond (= c (chr "\\")) (++ slashes)
+              (= c (chr "\"")) (do (buffer/push out (string/repeat "\\" (inc (* 2 slashes))) "\"") (set slashes 0))
+              (do (buffer/push out (string/repeat "\\" slashes)) (set slashes 0) (buffer/push-byte out c))))
+      (buffer/push out (string/repeat "\\" (* 2 slashes)) "\"")
+      (string out))))
 
 (defn organism-binary
   "The nodecode executable a unit runs, as argv words: through the
@@ -523,6 +564,44 @@
       (buffer/push out "  <key>StandardOutPath</key><string>" (xml-escaped log) "</string>\n")
       (buffer/push out "  <key>StandardErrorPath</key><string>" (xml-escaped log) "</string>\n")
       (buffer/push out "</dict>\n</plist>\n"))
+    # A Task Scheduler task (schema 1.2): at this user's logon, under the
+    # user's own interactive token at least privilege -- no admin, no
+    # password kept -- for as long as it runs, restarted a minute after a
+    # failure, hidden.  The task has no environment of its own: the home
+    # rides the command line (`--home'), and the process inherits the
+    # user's environment, PATH included.
+    :taskscheduler
+    (let [user (let [d (os/getenv "USERDOMAIN") u (or (account-name) "")]
+                 (if (util/blank? d) u (string d "\\" u)))
+          args (string/join (map windows-quoted ["--home" home "gateway" "run"]) " ")]
+      (buffer/push out "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n")
+      (buffer/push out "<!-- " unit-marker (string/replace-all "--" "- -" (string/replace-all "--" "- -" home)) " -->\n")
+      (buffer/push out "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n")
+      (buffer/push out "  <RegistrationInfo>\n    <Description>" (xml-escaped (string "nodecode gateway (" (paths/profile-name home) ")")) "</Description>\n  </RegistrationInfo>\n")
+      (buffer/push out "  <Triggers>\n    <LogonTrigger>\n      <Enabled>true</Enabled>\n")
+      (unless (util/blank? user) (buffer/push out "      <UserId>" (xml-escaped user) "</UserId>\n"))
+      (buffer/push out "    </LogonTrigger>\n  </Triggers>\n")
+      (buffer/push out "  <Principals>\n    <Principal id=\"Author\">\n")
+      (unless (util/blank? user) (buffer/push out "      <UserId>" (xml-escaped user) "</UserId>\n"))
+      (buffer/push out "      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>LeastPrivilege</RunLevel>\n")
+      (buffer/push out "    </Principal>\n  </Principals>\n")
+      (buffer/push out "  <Settings>\n")
+      (buffer/push out "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n")
+      (buffer/push out "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n")
+      (buffer/push out "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n")
+      (buffer/push out "    <AllowHardTerminate>true</AllowHardTerminate>\n")
+      (buffer/push out "    <StartWhenAvailable>true</StartWhenAvailable>\n")
+      (buffer/push out "    <IdleSettings>\n      <StopOnIdleEnd>false</StopOnIdleEnd>\n      <RestartOnIdle>false</RestartOnIdle>\n    </IdleSettings>\n")
+      (buffer/push out "    <AllowStartOnDemand>true</AllowStartOnDemand>\n")
+      (buffer/push out "    <Enabled>true</Enabled>\n    <Hidden>true</Hidden>\n")
+      (buffer/push out "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n    <Priority>7</Priority>\n")
+      (buffer/push out "    <RestartOnFailure>\n      <Interval>PT1M</Interval>\n      <Count>999</Count>\n    </RestartOnFailure>\n")
+      (buffer/push out "  </Settings>\n")
+      (buffer/push out "  <Actions Context=\"Author\">\n    <Exec>\n")
+      (buffer/push out "      <Command>" (xml-escaped (first program)) "</Command>\n")
+      (buffer/push out "      <Arguments>" (xml-escaped (string/join [;(map windows-quoted (array/slice program 1)) args] " ")) "</Arguments>\n")
+      (buffer/push out "      <WorkingDirectory>" (xml-escaped (string/trimr working-directory "/\\")) "</WorkingDirectory>\n")
+      (buffer/push out "    </Exec>\n  </Actions>\n</Task>\n"))
     (error (string "no unit for the service manager " manager)))
   (string out))
 
@@ -561,6 +640,33 @@
             (string/join (array/slice parts 2) ":")))
         (util/lines (or (util/slurp-or (string "/proc/" (or pid "self") "/cgroup")) ""))))
 
+(def task-never-ran "The last result of a task that has not run yet (SCHED_S_TASK_HAS_NOT_RUN)." 0x41303)
+(def task-running "The last result of a task running now (SCHED_S_TASK_RUNNING)." 0x41301)
+(def task-terminated "The last result of a task its Stop ended (SCHED_S_TASK_TERMINATED)." 0x41306)
+
+(defn task-state-into
+  "STATE with what the Task Scheduler says of its task (sys/task-state), in
+  systemd's words: the task is the unit, its logon trigger the login, a
+  run with a failing result failed."
+  [state]
+  (def [ok t] (protect (sys/task-state (state :unit))))
+  (cond
+    (not ok)
+    (put state :reason (string "the Task Scheduler could not be reached (" t ") — `nodecode serve' in a terminal you keep open runs the organism headless"))
+    (nil? t)
+    (merge-into state {:supported true :enabled false :active "inactive" :sub "dead" :linger false})
+    (let [running (= :running (t :state))
+          last (t :last-result)
+          failed (and (not running) (not (index-of last [0 task-never-ran task-running task-terminated])))]
+      (merge-into state {:supported true :enabled (t :enabled)
+                         :active (cond running "active" failed "failed" "inactive")
+                         :sub (if running "running" "dead")
+                         :result (when failed (string/format "exit 0x%x" last))
+                         :main-pid (when running (first (t :pids)))
+                         # A task under the interactive token ends at logoff.
+                         :linger false})))
+  state)
+
 (defn gateway-state
   "HOME's gateway as the operating system and the store report it now: a
   table of :unit :file :supported :reason :installed :enabled :active :sub
@@ -577,6 +683,7 @@
     (put state :owner-port (get owner "port")))
   (unless file (put state :reason (platform-reason)) (break state))
   (def manager (service-manager))
+  (when (= :taskscheduler manager) (break (task-state-into state)))
   (def r (if (= :launchd manager)
            (manager-run "print" (launchd-target (state :unit)))
            (manager-run "show" (state :unit)
@@ -629,10 +736,11 @@
   (= :ours (unit-file-owner (gateway-unit-path home))))
 
 (defn- process-lineage
-  "PID and every process it descends from, nearest first, off ps."
+  "PID and every process it descends from, nearest first, off ps (on
+  Windows the process table's own parents, sys/process-parents)."
   [pid]
-  (def r (try (util/run ["ps" "-axo" "pid=,ppid="]) ([_] nil)))
-  (def parents @{})
+  (def r (unless util/windows? (try (util/run ["ps" "-axo" "pid=,ppid="]) ([_] nil))))
+  (def parents (if util/windows? (table ;(kvs (or (try (sys/process-parents) ([_] nil)) {}))) @{}))
   (when (and r (zero? (r :code)))
     (each line (util/lines (r :out))
       (def [a b] (map scan-number (filter |(not (empty? $)) (string/split " " (util/trim line)))))
@@ -641,8 +749,11 @@
   (var p pid)
   (while (and p (< (length out) 256))
     (array/push out p)
-    (if (<= p 1) (break))
-    (set p (parents p)))
+    (if (<= p (if util/windows? 0 1)) (break))
+    (def up (parents p))
+    # Windows reuses pids: a parent that is its own ancestor ends the walk.
+    (when (index-of up out) (break))
+    (set p up))
   out)
 
 (defn inside-gateway?
@@ -675,6 +786,46 @@
     (util/rename-over tmp file)
     true))
 
+(defn gateway-serving? "Whether STATE's gateway is the store's owner." [state]
+  (and (state :owner-pid) (= (state :owner-pid) (state :main-pid))))
+
+(def stop-wait-seconds "How long a stop waits for the organism to let go of the store before it ends it." 20)
+
+(defn- store-free-within [home seconds]
+  (def sp (home-store-path home))
+  (def deadline (+ (os/clock :monotonic) seconds))
+  (while (and (store/owned-elsewhere? sp) (< (os/clock :monotonic) deadline)) (ev/sleep 0.2))
+  (not (store/owned-elsewhere? sp)))
+
+(defn stop-organism
+  "Stop the organism serving HOME on Windows, whatever started it: its stop
+  event set (it shuts down as on SIGTERM), else -- an organism that holds
+  none -- the shutdown command over its connection (SEND, (fn [] ...) ->
+  whether it was sent), and once STOP-WAIT-SECONDS pass with the store
+  still held, its process ended.  => :stopped, :ended or :not-running."
+  [&named home send]
+  (def home (or home (paths/home)))
+  (def sp (home-store-path home))
+  (cond
+    (not (store/owned-elsewhere? sp)) :not-running
+    (or (sys/stop-event-set (stop-event-name home)) (and send (send)))
+    (if (store-free-within home stop-wait-seconds) :stopped
+      (do (when-let [pid (get (store/read-owner sp) "pid")] (try (sys/pid-kill-tree pid) ([_] nil)))
+        (store-free-within home 5)
+        :ended))
+    (do (when-let [pid (get (store/read-owner sp) "pid")] (try (sys/pid-kill-tree pid) ([_] nil)))
+      (store-free-within home 5)
+      :ended)))
+
+(defn- stop-task
+  "The task's process stopped: the organism by its stop event when it is
+  the one serving HOME (a clean shutdown, the store let go), then the task
+  ended -- a gateway still waiting for a shell's organism to let go holds
+  nothing to save."
+  [home state]
+  (when (and state (gateway-serving? state)) (stop-organism :home home))
+  (try (sys/task-control (state :unit) :stop) ([_] nil)))
+
 (defn- require-supported [state] (unless (state :supported) (error (state :reason))) state)
 
 (defn gateway-on
@@ -704,6 +855,13 @@
         :systemd
         (do (when (write-unit (state :file) text) (manager-or-fail "daemon-reload"))
           (manager-or-fail "enable" "--now" (state :unit)))
+        :taskscheduler
+        (do (util/mkdirp (util/dirname (state :file)))
+          (when (or (write-unit (state :file) text) (not (state :enabled)))
+            (sys/task-register (state :unit) text))
+          (sys/task-control (state :unit) :enable)
+          (unless (= "active" ((gateway-state home) :active))
+            (sys/task-control (state :unit) :run)))
         :launchd
         (do
           # launchd opens its log file but never makes the folder
@@ -747,6 +905,11 @@
         (manager-or-fail "stop" unit)
         (manager-run "daemon-reload")
         (manager-run "reset-failed" unit))
+      :taskscheduler
+      (do (try (sys/task-control unit :disable) ([_] nil))
+        (os/rm file)
+        (stop-task home state)
+        (sys/task-delete unit))
       :launchd
       (do (os/rm file)
         (def r (manager-run "bootout" (launchd-target unit)))
@@ -772,6 +935,10 @@
     :systemd
     (do (when (and text (write-unit (state :file) text)) (manager-or-fail "daemon-reload"))
       (manager-or-fail "restart" (state :unit)))
+    :taskscheduler
+    (do (when (and text (write-unit (state :file) text)) (sys/task-register (state :unit) text))
+      (stop-task home state)
+      (sys/task-control (state :unit) :run))
     :launchd
     (if (and text (write-unit (state :file) text))
       (do (boot-out-agent (state :unit) 20)
@@ -784,36 +951,81 @@
   [&opt home]
   (case (service-manager)
     :systemd ["systemctl" "--user" "start" (gateway-unit-name home)]
-    :launchd ["launchctl" "kickstart" (launchd-target (gateway-unit-name home))]))
+    :launchd ["launchctl" "kickstart" (launchd-target (gateway-unit-name home))]
+    nil))
 
 (defn gateway-log-argv
-  "The command that reads HOME's gateway log -- journalctl for a systemd
-  unit, tail for a launchd agent's file: the last LINES, and under FOLLOW
-  everything after them as it comes."
+  "The command that reads HOME's gateway log under systemd -- journalctl:
+  the last LINES, and under FOLLOW everything after them as it comes.  nil
+  under launchd and the Task Scheduler, whose log is a file this process
+  reads itself (`log-tail`, `follow-log`), no tail(1) needed."
   [&named home lines follow]
   (def lines (string (or lines 60)))
   (case (service-manager)
     :systemd ["journalctl" "--user" "--unit" (gateway-unit-name home) "--lines" lines "--output" "short-iso"
               ;(if follow ["--follow"] ["--no-pager"])]
-    :launchd ["tail" "-n" lines ;(if follow ["-f"] []) (gateway-log-path home)]))
+    nil))
+
+(def- log-tail-window "The most of a log's end read for its last lines." (* 256 1024))
+
+(defn log-tail
+  "The last LINES lines of the file at PATH (its last 256 KiB at most),
+  read in this process; nil when there is no file."
+  [path lines]
+  (when-let [f (try (file/open path :rb) ([_] nil))]
+    (defer (file/close f)
+      (def size (or (os/stat path :size) 0))
+      (file/seek f :set (max 0 (- size log-tail-window)))
+      (def text (string/replace-all "\r\n" "\n" (string (or (file/read f :all) ""))))
+      (def ls (util/lines (string/trimr text "\n")))
+      (string/join (array/slice ls (max 0 (- (length ls) lines))) "\n"))))
+
+(def follow-poll-seconds "How often a followed log is looked at." 0.25)
+
+(defn follow-log
+  "Print the last LINES of the file at PATH, then whatever is appended to
+  it as it comes -- tail -F in this process: a file cut shorter (a new
+  log) is read again from its start, one not there yet is waited for.
+  Runs until the process is ended, or while KEEP-GOING (fn [] ...) says
+  so; WRITE (default prin and flush) takes each piece."
+  [path &named lines keep-going write]
+  (def write (or write (fn [text] (prin text) (flush))))
+  (def keep-going (or keep-going (fn [] true)))
+  (var at 0)
+  (when-let [first-text (log-tail path (or lines 60))]
+    (unless (empty? first-text) (write (string first-text "\n")))
+    (set at (or (os/stat path :size) 0)))
+  (while (keep-going)
+    (def size (os/stat path :size))
+    (cond
+      (nil? size) (set at 0)
+      (< size at) (set at 0)
+      (> size at)
+      (when-let [f (try (file/open path :rb) ([_] nil))]
+        (defer (file/close f)
+          (file/seek f :set at)
+          (def piece (file/read f (- size at)))
+          (when piece
+            (+= at (length piece))
+            (write (string/replace-all "\r\n" "\n" (string piece)))))))
+    (ev/sleep follow-poll-seconds)))
 
 (defn gateway-log-text
   "The last LINES of HOME's gateway log."
   [&named home lines]
   (unless (gateway-unit-path home) (error (platform-reason)))
-  (def argv (gateway-log-argv :home home :lines lines))
-  (def text (when (or (not= :launchd (service-manager)) (util/file? (gateway-log-path home)))
-              (def r (unit-run ;argv))
-              (unless (= 0 (r :code))
-                (def line (answer-line (r :err) (r :out)))
-                (error (string (argv 0) " could not read the gateway's log" (if line (string ": " line) ""))))
-              (string/trimr (r :out) " \n")))
+  (def text
+    (if-let [argv (gateway-log-argv :home home :lines lines)]
+      (let [r (unit-run ;argv)]
+        (unless (= 0 (r :code))
+          (def line (answer-line (r :err) (r :out)))
+          (error (string (argv 0) " could not read the gateway's log" (if line (string ": " line) ""))))
+        (string/trimr (r :out) " \n"))
+      (log-tail (gateway-log-path home) (or lines 60))))
   (if (util/blank? text) (string (gateway-unit-name home) " has written no log yet") text))
 
 # ------------------------------------------------------------ the shells' text
 
-(defn gateway-serving? "Whether STATE's gateway is the store's owner." [state]
-  (and (state :owner-pid) (= (state :owner-pid) (state :main-pid))))
 
 (defn gateway-command-name
   "The CLI command for HOME's gateway: `nodecode gateway` for the default
@@ -863,12 +1075,14 @@
                  (cond (not (state :enabled)) (string "does not start at login — " (hint command "on") " makes it")
                        (= :launchd (service-manager))
                        "starts when you log in, and stops when you log out — an agent lives in your login session"
+                       (= :taskscheduler (service-manager))
+                       "starts when you log in, and stops when you log out — a task runs under your logon"
                        (= true (state :linger)) "starts at every login, and keeps running after you log out"
                        (= false (state :linger))
                        (string "starts at every login, and stops when you log out — `sudo loginctl enable-linger "
                                (account-name) "` keeps it running")
                        "starts at every login")])
-    (array/push rows [(if (= :launchd (service-manager)) "agent" "unit")
+    (array/push rows [(case (service-manager) :launchd "agent" :taskscheduler "task" "unit")
                       (string (state :unit) " — `" command " logs` reads its log")]))
   (def width (max ;(map |(length ($ 0)) rows)))
   (string/join (map (fn [[head text]] (string head (string/repeat " " (- width (length head))) "  " text)) rows) "\n"))
@@ -884,13 +1098,13 @@
    (verbs/make-verb "setup" "connect a bot to it: Discord, Telegram, Slack" :arguments "[CHANNEL]"
                     :detail "Opens the shell straight on a sheet that sets one channel up step by step (in a shell already open, /gateway's Set up rows), over the organism serving this home. It switches the channel's cell on, keeps the pasted bot token in a 0600 file in this home's secrets folder (or names the environment variable that holds it) and checks it against the platform, has the rooms and people it answers picked, and starts the channel. CHANNEL skips the choice: `setup discord'. Open it again to change one.")
    (verbs/make-verb "on" "run it in the background from now on, and at every login"
-                    :detail "Writes the unit the operating system runs — a systemd user unit on Linux, a LaunchAgent on macOS; nodecode-gateway, nodecode-gateway-NAME for a profile — enables and starts it, and on Linux asks logind to keep it running after you log out. While a shell runs the organism the gateway waits, and takes over when that shell closes; every shell opened after attaches to it.")
+                    :detail "Writes the unit the operating system runs — a systemd user unit on Linux, a LaunchAgent on macOS, a Task Scheduler task of your own on Windows (no admin); nodecode-gateway, nodecode-gateway-NAME for a profile — enables and starts it, and on Linux asks logind to keep it running after you log out. While a shell runs the organism the gateway waits, and takes over when that shell closes; every shell opened after attaches to it.")
    (verbs/make-verb "off" "stop it, and stop starting it at login" :arguments "[--force]"
                     :detail "Disables and stops the unit and removes it; nothing turns it back on by itself after that. A shell attached to it takes the organism over. Run from inside the gateway it would stop (an agent's tool shell, a script that shell started) it refuses, since the stop would end it part way; --force stops it anyway.")
    (verbs/make-verb "restart" "restart it on this build, with the config as it is now" :arguments "[--force]"
                     :detail "Rewrites the unit first when the binary or PATH it runs has changed, then restarts it. Run from inside that gateway it refuses, since the restart would end it part way; --force restarts it anyway.")
    (verbs/make-verb "logs" "its recent log" :arguments "[--follow]"
-                    :detail "The last 60 lines of its journal on Linux, of its log file on macOS; --follow, on the command line, keeps printing.")
+                    :detail "The last 60 lines of its journal on Linux, of its log file on macOS and Windows; --follow, on the command line, keeps printing.")
    (verbs/make-verb "run" "the gateway in the foreground: what the unit runs"
                     :detail "Serves this home's organism headless until stopped. While another process owns the store it waits, and takes the organism over when that one lets go.")
    (verbs/make-verb "stop" "stop the organism serving this home, whatever started it"

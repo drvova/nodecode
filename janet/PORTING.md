@@ -47,7 +47,7 @@ behaves differently or is not ported.
 | `gateway/secrets.lisp`, the secret-file tier of `engine/provider.lisp` | `secrets.janet` | One 0600 file per API key under `<home>/secrets/`; `secrets split`, `secrets list` |
 | (none) | `sandbox.janet` | Isolated eval: a separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
-| `gateway/background.lisp` (the gateway unit, `gateway on/off/restart/status/logs/run`), `keep-running` of `gateway/gateway.lisp` | `background.janet`, `organism.janet`, `main.janet` | This home's organism kept running by systemd (a user unit) or launchd (a LaunchAgent); see "Background gateway" |
+| `gateway/background.lisp` (the gateway unit, `gateway on/off/restart/status/logs/run`), `keep-running` of `gateway/gateway.lisp` | `background.janet`, `organism.janet`, `main.janet` | This home's organism kept running by systemd (a user unit), launchd (a LaunchAgent) or, on Windows, the Task Scheduler (a logon task); see "Background gateway" |
 | `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1), on Windows through the console's modes and screen buffer, its keys read as input records (win32-input-mode); the Elm program loop on fibers; the cell diff painter |
 | `session/workspace-journal.lisp` | `workspace-journal.janet` | Windows only: a `ReadDirectoryChangesW` epoch per workspace, so an unmoved one skips its capture's walk |
 | (none: this port's own) | `ui/*.janet` | The UI library the TUI draws with: text measure and wrap, styles and SGR, the cell canvas and its borders and washes, a box layout, list, field, key hints, hit regions, toasts, progress and tables; pure Janet, packed with the TUI. See `docs/ui.md`; `examples/ui-gallery.janet` shows it |
@@ -1119,8 +1119,19 @@ same dictionary lets the image carry the full-screen TUI packed (see
   binary; a restart under systemd ends what a tool shell left running in
   the unit's group (upstream moves those trees to scopes of their own
   first); a stop does not watch for an organism too frozen to take its
-  signal; two units serving one home are not reported. Windows has no arm,
-  as upstream has none (its logon task is still to come there).
+  signal; two units serving one home are not reported. Windows' arm is a
+  per-user logon task of the Task Scheduler (manager `taskscheduler`, the
+  default there), registered through the Task Scheduler 2.0 COM API with
+  no admin rights: its XML (`<LOCALAPPDATA>\nodecode\gateway\<label>.xml`,
+  the same marker comment) runs `nodecode --home HOME gateway run` at your
+  logon with your interactive token, least privilege, restarted on failure
+  each minute, no time limit; the log is `<label>.log` beside it, which
+  `gateway run` points its output at once it leaves the task's console
+  (rotated past 8 MiB). `status` reads the task's state, last result and
+  running pids. A stop sets the named event `Local\nodecode-stop-<digest
+  of the home>` that `serve` waits on (falling back to the shutdown
+  command), waits 20 seconds, then ends the owner's tree. `logs --follow`
+  polls the file itself, with no tail or PowerShell.
 - **Account.** `nodecode login [--api]`, `logout` and `machine link [CODE]`
   speak upstream's protocol: `POST /api/link` (code, login, keys, host, os,
   arch, release), the poll `GET /api/link/<id>` with the poll secret as
@@ -1849,6 +1860,15 @@ What is ported, file by file:
   turn cancelled, else the shell ended (130) -- and a closing window as
   SIGHUP (the connection closed, 129); the TUI hangs up as on SIGHUP, and
   drops a Ctrl-Break, as raw mode drops SIGINT's key on POSIX.
+- **The background gateway** (`background.janet`, `main.janet`, ncsys's
+  win-native-service block): a per-user Task Scheduler logon task, through
+  the COM API and without admin rights (`NODECODE_SERVICE_MANAGER`
+  `taskscheduler`, or `none`). The task has no environment of its own, so
+  its command carries `--home HOME` (quoted as CommandLineToArgvW reads).
+  `serve` stops on the home's named stop event, on the console's control
+  events, or on the shutdown command; `gateway stop` sets the event, waits
+  20 s, then ends the owner's tree. `logs --follow` polls the log file.
+  See "Background gateway".
 - **The line shell's console lines** (`stdin.janet`): read as the
   console's own UTF-16 (ReadConsoleW, cooked), so typed text arrives whole
   whatever the code page; a Ctrl-C cuts the read short and the prompt is
@@ -1866,8 +1886,11 @@ Differences from upstream on Windows:
 - Upstream's git redirector (a perf shortcut around `git.exe`'s start
   cost) is not ported: git is run as on POSIX.
 - Windows has no signals Janet can catch (`os/sigaction` refuses there):
-  `serve` stops on the shutdown command or is ended whole. The line shell
-  and the TUI take the console's control events instead (see above).
+  `serve` stops on the home's stop event (`gateway stop`), on the console's
+  control events (the same `term/console-events` the line shell and the
+  TUI take), or on the shutdown command.
+- The background gateway is a Task Scheduler logon task where upstream has
+  no Windows arm (see "Background gateway").
 - Warm launch images on Windows (`launch/warm-cache-directory`), where
   upstream keeps none (it execs an SBCL core; the port thaws in place). The
   key reads each file's modification time to the nanosecond there
@@ -1942,7 +1965,7 @@ A check that asserts what Windows does not do is not run there, and says
 so (`not-on-windows` and `check-mode` in test/harness.janet print "(not
 checked on Windows) ... -- why"): POSIX modes (0600, 0700), which upstream
 does not set on Windows; systemd, launchd and the notify socket
-(test-background); the installed layout's symlinks and the restart
+(test-background, whose Task Scheduler checks run there instead); the installed layout's symlinks and the restart
 script stand-in (test-update, test-restart: test-windows covers the
 Windows layout); python3's pty (the TUI's end-to-end tests); a job
 object's memory limit, which wine does not enforce (test-sandbox's memory
@@ -1972,9 +1995,19 @@ nodecode.exe `serve`, `rpc`, `acp`, `mcp`, `web --print`, checkpoints
 across its restart; the warm launch cache end to end (an image built,
 verified, published, booted, and asked for by a serving organism: the
 three warm tests of test-snapshot); a file's identity; every cell's suite
-but team's.
+but team's; the gateway's Task Scheduler task registered, read and
+deleted, its stop event and a serving organism stopped by it (`gateway
+stop`, in about 0.6 s), the process parents from Toolhelp, and `gateway
+status`, `on` (to the task's registration), `logs` and `off` by hand.
 
 Compiled, not verified under wine:
+- Starting the gateway's task: wine 9.0's IRegisteredTask::Run answers
+  E_NOTIMPL, so `gateway on` registers the task and then reports that
+  error there, and `restart` likewise; its put_Enabled is a stub, so a
+  disabled task still reads enabled (test-background skips that check
+  under wine, saying so). The logon trigger, the restart on failure, and
+  `gateway run` leaving the task's console for its log (FreeConsole) need
+  a real logon session.
 - Junctions, and so the release layout's `current`: wine 9.0 answers
   FSCTL_SET_REPARSE_POINT with ERROR_NOT_SUPPORTED (50). test-windows
   skips those two tests under wine, saying so, and runs them on Windows.
@@ -2290,6 +2323,16 @@ Windows"):
   `acl-set` and `acl-sids` (GetNamedSecurityInfoW, SetEntriesInAclW,
   SetNamedSecurityInfoW: one SID's explicit entries replaced), `jail-run`
   (CreateRestrictedToken, CreateProcessAsUserW, waited for);
+- the gateway's task (block "win-native-service"): `task-register`,
+  `task-delete`, `task-state`, `task-control` (the Task Scheduler 2.0 COM
+  API: ITaskService, ITaskFolder::RegisterTask with XML and the
+  interactive token, IRegisteredTask's state, Run, Stop and Enabled,
+  IRunningTask's pid), the stop event (`stop-event-open`,
+  `stop-event-wait`, `stop-event-close`, `stop-event-set`: CreateEventW,
+  WaitForSingleObject, OpenEventW and SetEvent), `console-detach`
+  (FreeConsole and the standard handles reopened on the log, only when
+  the console is the process's own) and `process-parents` (a Toolhelp
+  snapshot's pid to parent, where POSIX reads ps);
 - the TLS context also takes the Windows ROOT and CA certificate stores
   (CertOpenSystemStoreW), as upstream's `lib/dial.lisp` does: OpenSSL's
   default paths are empty on Windows.

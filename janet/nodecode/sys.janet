@@ -173,3 +173,16 @@
   Everyone, Users, RESTRICTED and the logon session, no privileges, ENV its
   whole environment, on this process's standard handles; its exit code."
   n/jail-run)
+# ---- win-native-service (native/ncsys.c's block of that name): the
+# gateway's Task Scheduler task, its stop event, its console, the process
+# table's parents.
+(def task-register "Windows: register the Task Scheduler task NAME from its XML definition (this user's, interactive logon); true." n/task-register)
+(def task-delete "Windows: delete the task NAME; true, nil when there was none." n/task-delete)
+(def task-state "Windows: the task NAME as {:enabled :state :last-result :pids}, nil when none is registered." n/task-state)
+(def task-control "Windows: :run, :stop, :enable or :disable the task NAME; true, nil when there is none." n/task-control)
+(def stop-event-open "Windows: the named event NAME, made when none is, reset." n/stop-event-open)
+(def stop-event-wait "Windows: whether EVENT is signalled within MS milliseconds." n/stop-event-wait)
+(def stop-event-close "Windows: let go of EVENT." n/stop-event-close)
+(def stop-event-set "Windows: signal the named event NAME; true, nil when no process holds it." n/stop-event-set)
+(def console-detach "Windows: alone on a console of its own, let go of it and write stdout and stderr to LOG; whether it did." n/console-detach)
+(def process-parents "Windows: every process's parent pid, {pid ppid ...}." n/process-parents)
