@@ -54,7 +54,9 @@
                      (string (json/encode {"pid" (os/getpid) "port" port}) "\n")))
 
 (defn read-owner [path]
-  (def text (util/slurp-or (owner-path path)))
+  # On Windows the file refuses an open for the moment publish-endpoint
+  # replaces it: no owner to read yet, as before it was written.
+  (def text (try (util/slurp-or (owner-path path)) ([_] nil)))
   (when text (try (json/decode text) ([_] nil))))
 
 # -------------------------------------------------------------------- log
