@@ -94,5 +94,5 @@ jobs:
               -ex "handle SIGSEGV stop print" -ex run `
               -ex "echo \n--- faulting thread\n" -ex "bt 40" `
               -ex "echo \n--- every thread\n" -ex "thread apply all bt 12" `
-              --args "$PWD\build\windows\janet.exe" "test\$t" 2>&1 | Select-Object -Last 200
+              --args "$PWD\build\windows\janet.exe" "test\$t" 2>&1 | Select-Object -Last 1500
           }
