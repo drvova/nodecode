@@ -460,8 +460,14 @@
   (put organism/state :store nil)
   (defn serve []
     (def p (os/spawn [;self "serve" "--store" store-path] :pe (merge (os/environ) env {:out :pipe :err :pipe})))
-    (wait-until |(and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port")) 20)
-    [p (get (store/read-owner store-path) "port")])
+    # The port counts once it answers: .owner can name it (or a
+    # predecessor's) before the gateway listens.
+    (defn answering []
+      (when-let [port (and (store/owned-elsewhere? store-path) (get (store/read-owner store-path) "port"))
+                 c (try (util/connect "127.0.0.1" port) ([_] nil))]
+        (net/close c)
+        port))
+    [p (wait-until answering 20)])
   (defn stop [conn p]
     (try (client/command conn {"type" "shutdown"}) ([_] nil))
     ((conn :close))
