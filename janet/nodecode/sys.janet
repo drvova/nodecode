@@ -186,6 +186,7 @@
 (def stop-event-close "Windows: let go of EVENT." n/stop-event-close)
 (def stop-event-set "Windows: signal the named event NAME; true, nil when no process holds it." n/stop-event-set)
 (def console-detach "Windows: alone on a console of its own, let go of it and write stdout and stderr to LOG; whether it did." n/console-detach)
+(def console-free "Windows: let go of this process's console; whether there was one." n/console-free)
 (def process-parents "Windows: every process's parent pid, {pid ppid ...}." n/process-parents)
 # ---- win-native-private (native/ncsys.c's block of that name): what 0600
 # and 0700 are on Windows, and its per-user folders.

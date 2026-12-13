@@ -209,7 +209,10 @@
   (check (nil? (modes-of account)) "the account's home is no entry: the token closes it whole")
   (check (deep= ["Z:/x/nodecode.exe" "jail-run" "S" "--" "Z:/x/nodecode.exe" "serve" "--store" "s"]
                 (jail/windows-wrap ["Z:/x/nodecode.exe" "serve" "--store" "s"] "S"))
-         "the serve runs behind the same executable's jail-run"))
+         "the serve runs behind the same executable's jail-run")
+  (check (deep= ["janet" "/src/main.janet" "jail-run" "S" "--" "janet" "/src/main.janet" "serve" "--store" "s"]
+                (jail/windows-wrap ["janet" "/src/main.janet" "serve" "--store" "s"] "S"))
+         "from source, janet and its script run jail-run"))
 
 (defn windows-only [name f]
   (if util/windows? (deftest name (f)) (eprint "  (skipped off Windows) " name)))
@@ -548,6 +551,50 @@
         (check (wait-until |(not (store/owned-elsewhere? wstore)) 30) "a shutdown lets the store go")
         (check (= 0 (ev/with-deadline 30 (os/proc-wait p))) "and jail-run exits with the organism's 0")
         (set proc nil)))))
+
+(windows-only "Windows' jail: a sandboxed line shell attaches to its jailed organism"
+  # `nodecode --sandbox` itself, from source with the sandbox offered: the
+  # shell with no console (console-less.janet), its lines from a pipe, its
+  # organism spawned through jail-run under the restricted token.
+  (fn []
+    (def shome (util/path-join root (string "jail-shell-home-" (os/getpid))))
+    (util/rm-rf shome)
+    (util/mkdirp shome)
+    (def m (mock/start))
+    (mock-config shome (m :url))
+    (def sstore (util/path-join shome "history.jsonl"))
+    (def senv (merge (os/environ) env {"NODECODE_HOME" shome "NODECODE_LINE_SHELL" "1"
+                                       "NODECODE_GATEWAY_OPERATOR_TOKEN" nil
+                                       # Windows spells it Path: one entry, not two
+                                       "PATH" nil}))
+    (def proc (os/spawn ["janet" (util/path-join (os/cwd) "test/console-less.janet") (dyn :executable) ;(slice offered 1) "--sandbox"]
+                        :pe (merge senv {:in :pipe :out :pipe :err :pipe :cd (os/cwd)})))
+    (def out @"")
+    (def reading (ev/spawn (while (ev/read (proc :out) 4096 out))))
+    (def reading-err (ev/spawn (while (ev/read (proc :err) 4096 out))))
+    (defer (do (when (store/owned-elsewhere? sstore)
+                 (when-let [pid (get (store/read-owner sstore) "pid")] (try (sys/pid-kill-tree pid) ([_] nil))))
+             (try (os/proc-kill proc) ([_] nil))
+             ((m :close)))
+      (ev/write (proc :in) "/sessions\n")
+      (check (wait-until |(peg/match ~(* (thru "untitled") (thru "s-")) out) 90)
+             (string "the shell answered from its jailed organism: " out "\n-- the organism's log:\n"
+                     (util/slurp-or (util/path-join shome "nodecode.log"))))
+      (def settings (json/decode (or (util/slurp-or (util/path-join shome "sandbox" "srt-settings.json")) "null")))
+      (def plan-port (get-in settings ["windows" "env" "NODECODE_GATEWAY_PORT"]))
+      (check plan-port "the launch wrote a Windows jail")
+      (def owner (store/read-owner sstore))
+      (check (and owner (= plan-port (string (owner "port")))) (string/format "the gateway binds the plan's port: %j %j" owner plan-port))
+      (check (util/file? (util/path-join shome "sandbox" "acl-applied")) "jail-run laid the ACLs down")
+      (check (and owner (util/pid-live? (owner "pid"))) "the organism runs")
+      (check (hs/mark-object shome) "the home is marked")
+      (ev/write (proc :in) "/quit\n")
+      (ev/close (proc :in))
+      (check (= 0 (ev/with-deadline 60 (os/proc-wait proc))) (string "the shell leaves: " out))
+      (check (wait-until |(not (store/owned-elsewhere? sstore)) 60) "and the jailed organism lets the store go")
+      (def plain (util/run [;(bin) "serve" "--store" sstore] :env (merge env {"NODECODE_HOME" shome})))
+      (check (= 1 (plain :code)) "a plain launch of the marked home is refused")
+      (check (string/find "this home has run under --sandbox since" (plain :err)) (plain :err)))))
 
 (each d [account folder outside] (util/rm-rf d))
 (finish)

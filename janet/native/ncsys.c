@@ -3363,6 +3363,15 @@ static Janet cfun_console_detach(int32_t argc, Janet *argv) {
     return janet_wrap_true();
 }
 
+/* (console-free) -> whether this process let go of the console it had:
+ * what it starts after (start-successor) runs with none, on the standard
+ * handles alone -- as from a service, or a GUI with no console. */
+static Janet cfun_console_free(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    return janet_wrap_boolean(FreeConsole());
+}
+
 /* (process-parents) -> {pid parent-pid ...} for every process this user
  * can see (a Toolhelp snapshot): what ps -o pid,ppid prints on POSIX. */
 static Janet cfun_process_parents(int32_t argc, Janet *argv) {
@@ -3392,6 +3401,7 @@ WINDOWS_ONLY(cfun_stop_event_wait)
 WINDOWS_ONLY(cfun_stop_event_close)
 WINDOWS_ONLY(cfun_stop_event_set)
 WINDOWS_ONLY(cfun_console_detach)
+WINDOWS_ONLY(cfun_console_free)
 
 #endif
 /* ---- end win-native-service ---- */
@@ -3633,6 +3643,7 @@ static const JanetReg cfuns[] = {
     {"stop-event-wait", cfun_stop_event_wait, "(stop-event-wait event ms)\n\nWindows: whether EVENT is signalled within MS milliseconds."},
     {"stop-event-close", cfun_stop_event_close, "(stop-event-close event)"},
     {"stop-event-set", cfun_stop_event_set, "(stop-event-set name)\n\nWindows: signal the named event NAME; true, nil when no process holds it."},
+    {"console-free", cfun_console_free, "(console-free)\n\nWindows: let go of this process's console; whether there was one."},
     {"console-detach", cfun_console_detach, "(console-detach log)\n\nWindows: alone on a console of its own, let go of it and write stdout and stderr to LOG; whether it did."},
     {"process-parents", cfun_process_parents, "(process-parents)\n\nWindows: every process's parent, {pid parent-pid ...}, from a Toolhelp snapshot."},
     /* ---- end win-native-service ---- */

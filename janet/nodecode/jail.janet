@@ -534,10 +534,13 @@ exec 3>&- "$@"``)
 
 (defn windows-wrap
   "ARGV, the serve's own, as the command line that runs it jailed on
-  Windows: the same executable's `jail-run` with the settings file, which
+  Windows: the same program's `jail-run` with the settings file, which
   lays the ACLs down and runs ARGV under the restricted token."
   [argv settings]
-  [(first argv) "jail-run" settings "--" ;argv])
+  # The program is what comes before `serve': the executable alone, or
+  # janet and the script it runs from source.
+  (def program (take-while |(not= "serve" $) argv))
+  [;(if (empty? program) [(first argv)] program) "jail-run" settings "--" ;argv])
 
 (defn wrap-command
   "COMMAND, a serve argv, as this shell spawns it: unchanged outside a
