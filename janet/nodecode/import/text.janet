@@ -132,9 +132,9 @@
   "PATH with the operator's home written `~'."
   [path]
   (def path (string path))
-  (def home (string/trimr (paths/account-home) "/"))
-  (cond (= path home) "~"
-        (string/has-prefix? (string home "/") path) (string "~" (string/slice path (length home)))
+  (def home (string/trimr (paths/account-home) "/\\"))
+  (cond (util/same-path? path home) "~"
+        (util/path-within? path home) (string "~" (string/slice path (length home)))
         path))
 
 (defn utf8-encode

@@ -32,9 +32,7 @@
   {"test-backup.janet" "a settings clone is checked for POSIX's links"
    "test-channel-cards.janet" "its voice note is encoded with ffmpeg, not on wine's PATH"
    "test-discord-voice.janet" "Ogg Opus through ffmpeg, not on wine's PATH"
-   "test-channel-peers.janet" "the promote script takes flock, which MinGit's busybox has not"
-   "test-import.janet" "its SQLite fixtures are written by python3, not on wine's PATH"
-   "test-cell-team.janet" "a team folder holds ./log and LOG, one file where names ignore case"})
+   "test-import.janet" "its SQLite fixtures are written by python3, not on wine's PATH"})
 
 (defn windows-suite
   "Every test file but those `windows-excluded` names."

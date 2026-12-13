@@ -38,11 +38,13 @@
 
 (import ../mailbox)
 (import ../util)
+(import ../sys)
 (import ./message :as msg)
 (import ./input)
 (import ./terminal)
 (import ./render)
 (import ./watchdog)
+(import ./console-events)
 
 (def frame-period-seconds
   "Maximum physical terminal paint rate: 120 frames a second."
@@ -52,6 +54,11 @@
   "How often the terminal's size is measured: a tenth of a second on
   Windows, as upstream's input loop measures its console."
   (if (= :windows (os/which)) 0.1 0.25))
+
+(def- sigstop
+  "SIGSTOP's number: 19 on Linux, 17 on macOS and the BSDs.  Suspend sends
+  it to this process (sys/pid-signal) rather than starting kill(1)."
+  (if (= :linux (os/which)) 19 17))
 
 (def hang-up-grace-seconds
   "How long a program whose terminal hung up folds what it had queued
@@ -248,7 +255,7 @@
       (msg/is? m :quit) (do (arm-quit program) (put program :running false) (break))
       (= m :suspend)
       (do (hand-over program (fn [] (unless (= :windows (os/which))
-                                      (os/execute ["kill" "-STOP" (string (os/getpid))] :p))))
+                                      (sys/pid-signal (os/getpid) sigstop))))
         (set updated true))
       (msg/is? m :hand-over)
       (let [r (hand-over program (m :thunk))]
@@ -421,6 +428,13 @@
     (put program :running true)
     (try (os/sigaction :tstp (fn [] (mailbox/post! (program :mailbox) :suspend)) true) ([_] nil))
     (try (os/sigaction :hup (fn [] (hang-up program hang-up-grace-seconds)) true) ([_] nil))
+    # Windows: the console window closing (or a logoff, a shutdown) is this
+    # program's SIGHUP, told by the console's control handler; a Ctrl-Break,
+    # which raw mode does not stop the console sending, is taken and
+    # dropped, as raw mode drops SIGINT's key on POSIX.
+    (when-let [stop (console-events/watch (fn [e] (unless (= e :interrupt)
+                                                    (hang-up program hang-up-grace-seconds))))]
+      (put program :stop-console-events stop))
     (array/push fibers (ev/go (fn [] (worker program))))
     (put program :input-fiber (ev/go (fn [] (input-loop program))))
     (array/push fibers (program :input-fiber))
@@ -432,4 +446,8 @@
     (event-loop program))
   (try (os/sigaction :tstp nil) ([_] nil))
   (try (os/sigaction :hup nil) ([_] nil))
+  (when-let [stop (program :stop-console-events)]
+    (put program :stop-console-events nil)
+    (stop)
+    (console-events/done))
   (program :model))

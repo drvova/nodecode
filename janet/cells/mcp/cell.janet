@@ -228,7 +228,7 @@
 
 (defn- reference-path [path]
   (if (string/has-prefix? "~/" path)
-    (string (or (os/getenv "HOME") "") "/" (string/slice path 2))
+    (util/expand-home path)
     path))
 
 (defn- reference-value [[kind name inner] where one-line?]

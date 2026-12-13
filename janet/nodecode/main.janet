@@ -43,10 +43,12 @@
 (import ./activity)
 (import ./term/terminal)
 (import ./sys)
+(import ./term/console-events)
 (import ./http)
 (import ./import/route :as import-route)
 (import ./freeze)
 (import ./launch)
+(import ./file-lock)
 (import ./images)
 (import ./account)
 (import ./update)
@@ -66,7 +68,7 @@
 # walk, the image codecs, the ACP agent, the gateway's HTTP routes
 # (api.janet) -- packed into the image now.
 (def- acp (slot/declare "./acp" ['main]))
-(def- jail (slot/declare "./jail" ['preflight]))
+(def- jail (slot/declare "./jail" ['preflight 'run-main]))
 (lazy/pack-slots!)
 
 # The full-screen TUI is a client's alone: the built image carries it packed
@@ -182,9 +184,14 @@
    (verb "help" "this text, or one command's" :arguments "[COMMAND]")
    (verb "version" "the version" :internal true)
    (verb "worker" "an isolated evaluator (sandbox.janet)" :internal true)
+   (verb "jail-run" "Windows: run a serve in --sandbox's jail (jail.janet)" :arguments "SETTINGS -- ARGV" :internal true)
    (verb "trial" "a fresh process of the folder that answers one form (launch.janet)" :internal true)
    (verb "warm" "the warm-image supervisor (launch.janet)" :internal true)
-   (verb "warm-dump" "build a warm image at PATH (launch.janet)" :arguments "PATH" :internal true)])
+   (verb "warm-dump" "build a warm image at PATH (launch.janet)" :arguments "PATH" :internal true)
+   (verb "lock" "run COMMAND through the shell holding FILE's lock: flock(1) for scripts (file-lock.janet)"
+         :arguments "FILE COMMAND" :internal true)
+   (verb "append" "append LINE to FILE in one write under FILE.lock (file-lock.janet)"
+         :arguments "FILE LINE" :internal true)])
 
 (def launch-options
   "The executable's options, in help's order (upstream's *launch-options*)."
@@ -200,7 +207,7 @@
    (verb "--pristine" "run generation 0: the binary alone, no folder loaded"
          :detail "Nothing of the cell folder loads, and keeps are refused while it runs: the floor to stand on when the folder itself is the problem. (generations) lists what was sealed and (rollback N) restores one, the next launch running it.")
    (verb "--sandbox" "run the organism in an OS jail; the shell stays outside"
-         :detail "Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime), bubblewrap and socat. The organism's eval, sh and file verbs can write only this folder, the home and the caches, read nothing of ~/.ssh, cloud credentials or other agents' homes, and reach only the providers configured, nodecode.ai and GitHub; a key kept in secrets/ is a stand-in inside and the real one is put back only on its way to that provider. <home>/sandbox.jsonc adds allowed_domains, deny_read, allow_read and allow_write. The shell runs the binary alone, outside, and loads nothing the organism writes; it refuses a home an unsandboxed organism or the background gateway already runs.")
+         :detail "Linux, with srt (npm install -g @anthropic-ai/sandbox-runtime), bubblewrap and socat; on Windows, a restricted token and file ACLs (no network allowlist there, and the keys in secrets/ read as themselves). The organism's eval, sh and file verbs can write only this folder, the home and the caches, read nothing of ~/.ssh, cloud credentials or other agents' homes, and reach only the providers configured, nodecode.ai and GitHub; a key kept in secrets/ is a stand-in inside and the real one is put back only on its way to that provider. <home>/sandbox.jsonc adds allowed_domains, deny_read, allow_read and allow_write. The shell runs the binary alone, outside, and loads nothing the organism writes; it refuses a home an unsandboxed organism or the background gateway already runs.")
    (verb "--provider" "open the shell's fresh session on provider P"
          :arguments "P" :label "--provider P"
          :detail "--model PROVIDER/MODEL says the same; this says it outright, for a model id whose own prefix names a provider. Alone it runs the default model only when that is P's own; another provider's default is refused, naming P's models, so name one with --model.")
@@ -319,7 +326,14 @@
   (var i 0)
   (while (< i (length args))
     (def a (args i))
-    (if (index-of a ["-p" "--profile"])
+    (cond
+      # --home HOME: NODECODE_HOME for this process, as a Windows task's
+      # command line carries it (a task has no environment of its own).
+      (= a "--home")
+      (let [v (or (get args (inc i)) (refuse 2 "--home needs a HOME"))]
+        (os/setenv "NODECODE_HOME" v)
+        (+= i 2))
+      (index-of a ["-p" "--profile"])
       (let [v (or (get args (inc i)) (refuse 2 a " needs a NAME"))]
         (when (o :profile) (refuse 2 a " names a second profile, " v "; a launch runs one"))
         (unless (paths/profile-name? v)
@@ -550,10 +564,24 @@
   (gccollect)
   (launch/start-launch-image-keeper)
   # Windows has no signals to catch (Janet's os/sigaction refuses there):
-  # a stop comes as the shutdown command, or the process is ended whole.
-  (unless util/windows?
-    (os/sigaction :term stop true)
-    (os/sigaction :int stop true))
+  # a stop comes as the named event `gateway stop' sets (SIGTERM's part),
+  # or as the console's Ctrl-C, Ctrl-Break or its closing (SIGINT's and
+  # SIGHUP's), taken through term/console-events; else the shutdown
+  # command, or the process is ended whole.
+  (var stop-console-events nil)
+  (if util/windows?
+    (do
+      (def event (try (sys/stop-event-open (background/stop-event-name (util/dirname store-path))) ([_] nil)))
+      (when event
+        (tasks/spawn "stop-event"
+                     (fn []
+                       (while (not (sys/stop-event-wait event 0)) (ev/sleep 0.25))
+                       (put restart/state :stop-reason "a gateway stop")
+                       (stop))))
+      (set stop-console-events (console-events/watch (fn [_] (stop)))))
+    (do
+      (os/sigaction :term stop true)
+      (os/sigaction :int stop true)))
   (when auto-exit
     # Started by a client: live while one is attached or a turn runs.
     (tasks/spawn "auto-exit"
@@ -577,6 +605,7 @@
   (gateway/stop)
   (store/close (organism/store))
   (sys/unlock lock)
+  (when stop-console-events (stop-console-events) (console-events/done))
   (os/exit 0))
 
 # ------------------------------------------------------------- commands
@@ -735,11 +764,31 @@
                         2 :error])))
   (case verb
     "status" (do (nothing-more) (report (background/gateway-state)) 0)
-    "run" (do (nothing-more) (background/await-free-store store-path) (serve store-path))
+    "run" (do (nothing-more)
+            # Windows gives a task's console program a console of its own:
+            # the gateway lets go of it and writes to its log, as launchd's
+            # agent does to its file.
+            (when (and util/windows? (= :taskscheduler (background/service-manager)))
+              (when-let [log (background/gateway-log-path)]
+                (util/mkdirp (util/dirname log))
+                (when (> (or (os/stat log :size) 0) (* 8 1024 1024))
+                  (try (util/rename-over log (string log ".old")) ([_] nil)))
+                (try (sys/console-detach log) ([_] nil))))
+            (background/await-free-store store-path) (serve store-path))
     "stop" (do (nothing-more)
-             (with-organism store-path
-               (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
-                            (do (print "not running") 0)))))
+             (if util/windows?
+               # The stop event first (a clean shutdown, as SIGTERM), else
+               # the shutdown command, and the process ended past the wait.
+               (do (print (case (background/stop-organism
+                                  :send (fn [] (with-organism store-path
+                                                 (fn [conn] (when conn (client/command conn {"type" "shutdown"}) true)))))
+                            :not-running "not running"
+                            :ended "stopped: it did not let go in time, and its process was ended"
+                            "stopping"))
+                 0)
+               (with-organism store-path
+                 (fn [conn] (if conn (do (client/command conn {"type" "shutdown"}) (print "stopping") 0)
+                              (do (print "not running") 0))))))
     "setup" (do (when (> (length words) 1)
                   (refuse 2 "gateway setup takes one CHANNEL: nodecode gateway setup discord"))
               (unless (and (os/isatty stdin) (os/isatty stdout))
@@ -754,7 +803,11 @@
     "logs" (let [follow (some |(index-of $ ["--follow" "-f"]) words)]
              (if follow
                (do (unless (background/gateway-unit-path) (refuse 1 "gateway logs: " (background/platform-reason)))
-                 (os/execute (background/gateway-log-argv :follow true) :p))
+                 (if-let [argv (background/gateway-log-argv :follow true)]
+                   (os/execute argv :p)
+                   # A log file (launchd, the Task Scheduler): followed in
+                   # this process, no tail(1).
+                   (do (background/follow-log (background/gateway-log-path)) 0)))
                (do (nothing-more) (print (act |(background/gateway-log-text))) 0)))))
 
 (defn- head-status
@@ -983,6 +1036,12 @@
                 (when util/windows? (try (sys/self-path) ([_] nil)))
                 (when-let [a (first argv)] (if (string/find "/" a) (util/resolve-path a) (util/which a)))
                 "nodecode")])))
+  # Windows' jail runner (jail.janet's run-main, srt's place there): the
+  # serve argv it carries has options of its own, so it is taken before the
+  # launch's options are parsed.
+  (when (= "jail-run" (first args))
+    ((slot/resolve jail 'run-main) ;(slice args 1)))
+  (set util/self-argv client/self-argv)
   (def o (parse-args args))
   # Help and the version read no home, so a profile that does not exist yet
   # never stands between an operator and the help.
@@ -997,6 +1056,14 @@
   (paths/set-home!)
   (when (o :pristine) (os/setenv "NODECODE_PRISTINE" "1"))
   (def cmd (o :command))
+  # A script's lock or append (file-lock.janet): no home, no organism.
+  (when (index-of cmd ["lock" "append"])
+    (def [file arg] [(get (o :rest) 0) (get (o :rest) 1)])
+    (unless (and file arg (= 2 (length (o :rest))))
+      (refuse 2 (if (= cmd "lock") "lock takes a file and one command: nodecode lock FILE COMMAND"
+                  "append takes a file and one line: nodecode append FILE LINE")))
+    (flush)
+    (os/exit (if (= cmd "lock") (file-lock/lock-main file arg) (file-lock/append-main file arg))))
   (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "snapshot" "snapshots" "trial" "warm" "warm-dump" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
   # The jail fronts the organism a shell starts: a serve, rpc or one-shot

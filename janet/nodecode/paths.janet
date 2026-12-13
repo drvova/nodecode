@@ -16,8 +16,11 @@
 (defn profile-name? [name]
   (and (string? name) (not (nil? (peg/match profile-peg name)))))
 
-(defn account-home []
-  (or (os/getenv "HOME") (os/getenv "USERPROFILE") "."))
+(defn account-home
+  "The operator's home (util/home-dir): HOME, on Windows USERPROFILE or the
+  profile folder."
+  []
+  (util/home-dir))
 
 (defn default-home [] (util/path-join (account-home) ".nodecode"))
 (defn profiles-dir [] (util/path-join (default-home) "profiles"))
@@ -71,13 +74,11 @@
 (defn log-path [] (home "nodecode.log"))
 
 (defn cache-dir
-  "$XDG_CACHE_HOME/nodecode, else %LOCALAPPDATA%/nodecode on Windows, else
-  ~/.cache/nodecode (lib/paths.lisp cache-path)."
+  "$XDG_CACHE_HOME/nodecode, else on Windows the local app-data folder's
+  (LOCALAPPDATA, else FOLDERID_LocalAppData), else ~/.cache/nodecode
+  (lib/paths.lisp cache-path)."
   []
-  (util/path-join (or (os/getenv "XDG_CACHE_HOME")
-                      (when util/windows? (let [l (os/getenv "LOCALAPPDATA")] (unless (util/blank? l) l)))
-                      (util/path-join (account-home) ".cache"))
-                  "nodecode"))
+  (util/path-join (util/cache-root) "nodecode"))
 
 (defn identity-name
   "The layer's folder name: git user.name, else $USER, else `you`, lowercased

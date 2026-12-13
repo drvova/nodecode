@@ -9,17 +9,32 @@
 
 (import ./util)
 
+(defn windows-environment
+  "What git for Windows reads of a Windows account's environment beside
+  PATH and SYSTEMROOT -- where HOME comes from when it is unset
+  (USERPROFILE, HOMEDRIVE, HOMEPATH), its temporary files (TEMP, TMP), its
+  per-user folders (APPDATA, LOCALAPPDATA) and the machine's (ProgramData,
+  COMSPEC) -- for an environment built from nothing; {} off Windows."
+  []
+  (if util/windows?
+    (tabseq [k :in ["USERPROFILE" "HOMEDRIVE" "HOMEPATH" "TEMP" "TMP" "APPDATA" "LOCALAPPDATA"
+                    "ProgramData" "COMSPEC"]
+             :let [v (os/getenv k)] :when v]
+      k v)
+    {}))
+
 (defn available? [] (not (nil? (util/which "git"))))
 
 (defn git
   "Run git with ARGS in DIR: {:code :out :err}."
   [dir & args]
   (util/run ["git" "-C" dir ;args]
-            :env {"GIT_TERMINAL_PROMPT" "0"
-                  "GIT_AUTHOR_NAME" "nodecode" "GIT_AUTHOR_EMAIL" "organism@nodecode.local"
-                  "GIT_COMMITTER_NAME" "nodecode" "GIT_COMMITTER_EMAIL" "organism@nodecode.local"
-                  "PATH" (os/getenv "PATH") "HOME" (os/getenv "HOME")
-                  "SYSTEMROOT" (os/getenv "SYSTEMROOT")}))
+            :env (merge {"GIT_TERMINAL_PROMPT" "0"
+                         "GIT_AUTHOR_NAME" "nodecode" "GIT_AUTHOR_EMAIL" "organism@nodecode.local"
+                         "GIT_COMMITTER_NAME" "nodecode" "GIT_COMMITTER_EMAIL" "organism@nodecode.local"
+                         "PATH" (os/getenv "PATH") "HOME" (os/getenv "HOME")
+                         "SYSTEMROOT" (os/getenv "SYSTEMROOT")}
+                        (windows-environment))))
 
 (defn ok! [r what]
   (unless (zero? (r :code))

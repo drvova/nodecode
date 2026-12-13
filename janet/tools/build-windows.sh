@@ -97,7 +97,7 @@ if [ ! -f "$ossl/lib/libssl.a" ]; then
 fi
 
 # --- 3. ncsys ---------------------------------------------------------------
-winlibs="-lws2_32 -lcrypt32 -ladvapi32 -luser32 -lgdi32 -lshell32 -lbcrypt -lpsapi -lwsock32 -lole32 -lwindowscodecs -luuid"
+winlibs="-lws2_32 -lcrypt32 -ladvapi32 -luser32 -lgdi32 -lshell32 -lbcrypt -lpsapi -lwsock32 -lole32 -loleaut32 -ltaskschd -lwindowscodecs -luuid"
 nflags="-std=c99 -O2 -Wall -I$jw/include -I$ossl/include"
 stage="$work/stage"
 mkdir -p "$stage/build"
@@ -112,7 +112,10 @@ rm -f "$work/nodecode.jimage"
  "$wine" "$jw/janet.exe" "$here/tools/windows-image.janet" nodecode/main.janet "$work/nodecode.jimage")
 janet "$here/tools/windows-main.janet" "$work/nodecode.jimage" "$work/nodecode.c"
 "$cc" -std=c99 -O2 -I"$jw/include" -c "$work/nodecode.c" -o "$work/nodecode.o"
-"$cc" -o "$out/nodecode.exe" "$work/nodecode.o" "$work/ncsys.o" "$jw/libjanet.a" \
+# Its manifest (tools/windows/nodecode.manifest): long paths, asInvoker.
+"${cross}windres" -I "$here/tools/windows" -O coff \
+  -i "$here/tools/windows/nodecode.rc" -o "$work/nodecode.res.o"
+"$cc" -o "$out/nodecode.exe" "$work/nodecode.o" "$work/ncsys.o" "$work/nodecode.res.o" "$jw/libjanet.a" \
   "$ossl/lib/libssl.a" "$ossl/lib/libcrypto.a" $winlibs -static
 # The tests under wine (test/run-wine.janet) run from source with this
 # janet.exe, which imports /build/ncsys as build/ncsys.dll, beside the

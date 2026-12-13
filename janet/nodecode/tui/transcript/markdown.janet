@@ -12,6 +12,7 @@
 (import ../theme)
 (import ../syntax)
 (import ../../util)
+(import ../../paths)
 (import ../../ui/table)
 
 (defn mspan
@@ -54,8 +55,8 @@
   (def p (string/trim (or path "") " \t"))
   (cond (empty? p) nil
         (absolute-path? p) p
-        (or (= p "~") (string/has-prefix? "~/" p))
-        (when-let [home (os/getenv "HOME")] (string (string/trimr home "/") (string/slice p 1)))
+        (or (= p "~") (string/has-prefix? "~/" p) (and util/windows? (string/has-prefix? "~\\" p)))
+        (util/expand-home p)
         (string (workspace-directory) "/" p)))
 
 (defn percent-encode

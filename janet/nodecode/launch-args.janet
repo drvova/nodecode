@@ -14,6 +14,7 @@
 # this home's config: the organism's session mint takes the members apart.
 
 (import ./util)
+(import ./paths)
 (import ./sys)
 (import ./config)
 (import ./provider)
@@ -105,8 +106,8 @@
   [file]
   (when (empty? file)
     (usage "@ needs a FILE right after it: nodecode @notes.md -- \"what to do with it\""))
-  (def home (when (or (= file "~") (string/has-prefix? "~/" file)) (os/getenv "HOME")))
-  (util/resolve-path (if home (string home (string/slice file (min 2 (length file)))) file)))
+  # ~, ~/ (on Windows ~\\ too) read against the home, its separator kept.
+  (util/resolve-path (util/expand-home file)))
 
 (defn- read-to-limit
   "Every byte the open file F has left, or :too-large past the read limit."

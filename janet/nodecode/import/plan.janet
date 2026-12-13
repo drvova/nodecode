@@ -143,7 +143,7 @@
   (put (a "api_keys") id @{"provider" id "key" key})
   (util/mkdirp (util/dirname (paths/auth-path)))
   (util/write-atomic (paths/auth-path) (string (json/encode a 2) "\n"))
-  (os/chmod (paths/auth-path) 8r600))
+  (util/owner-only! (paths/auth-path) 8r600))
 
 # --- providers ----------------------------------------------------------------
 
@@ -653,7 +653,7 @@
   converts each instead."
   (not util/windows?))
 
-(defn- real [p] (try (os/realpath p) ([_] nil)))
+(defn- real [p] (util/real-path p))
 
 (defn skill-root
   "[ROOT HOME]: the root of one of PLAN's homes DIRECTORY sits in, nil when none."
@@ -664,7 +664,7 @@
     (each h (plan :homes)
       (each r (h :roots)
         (def root (real r))
-        (when (and root (or (= root path) (string/has-prefix? (string root "/") path)))
+        (when (and root (util/path-within? path root))
           (set found [root h]) (break)))
       (when found (break))))
   found)
@@ -697,7 +697,7 @@
              (string/join (slice (filter |(not (empty? $)) (string/split "/" library)) -3) "/")))
   (string/trim (string/join (peg/match ~(any (+ (<- (some (+ (range "az" "09")))) (/ (some (if-not (+ (range "az" "09")) 1)) "-"))) (string/ascii-lower rel))) "-"))
 
-(defn linked-library [link] (when (= :link (os/lstat link :mode)) (real link)))
+(defn linked-library [link] (when (util/link? link) (real link)))
 
 (defn defined-here
   "The :origin of the knowledge file kept here under NAME -- true when it
@@ -749,9 +749,9 @@
     (cond
       (and linked (empty? forget))
       (add-item plan "skills" "skipped" :reason (string "linked already" (if note (string "; " note) "")) ;keys-of)
-      (and (not linked) (not= :link (os/lstat link :mode)) (util/dir? link))
+      (and (not linked) (not (util/link? link)) (util/dir? link))
       (add-item plan "skills" "conflict" :reason "a folder of that name is in the cell; move it to link this one" ;keys-of)
-      (and (not linked) (= :link (os/lstat link :mode)) (not (plan :overwrite)))
+      (and (not linked) (util/link? link) (not (plan :overwrite)))
       (add-item plan "skills" "conflict" :reason "a link of that name reaches another folder (--overwrite links this one)" ;keys-of)
       (add-item plan "skills" "imported"
                 :reason (string (if linked "linked already"
@@ -764,8 +764,8 @@
                           (unless (empty? forget) (forget-definitions! plan forget world))
                           (unless linked
                             (layer/knowledge-cell cell)
-                            (when (= :link (os/lstat link :mode)) (os/rm link))
-                            (os/symlink lib link))
+                            (when (util/link? link) (util/rm-rf link))
+                            (util/link-folder lib link))
                           link)
                 ;keys-of))))
 
@@ -991,7 +991,7 @@
                                (put section "enabled" (not off))
                                (util/mkdirp (util/dirname file))
                                (util/write-atomic file (string token "\n"))
-                               (os/chmod file 8r600)
+                               (util/owner-only! file 8r600)
                                (config/set-in! ["channels" platform] section)
                                (takeover/set-held platform (and off (not disabled)))
                                (when shipped (takeover/*ensure-cell* cell))))))))

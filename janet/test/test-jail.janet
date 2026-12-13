@@ -18,6 +18,7 @@
 (import /nodecode/config)
 (import /nodecode/home-sandbox :as hs)
 (import /nodecode/jail)
+(import /nodecode/sys)
 
 (def home (scratch-home "jail"))
 (os/setenv "NODECODE_SANDBOXED" nil)
@@ -185,13 +186,71 @@
       (check (string/find "--sandbox found no seccomp filter" (string (ev/read (proc :err) :all))))))
   (net/close server))
 
+# ------------------------------------------------------------ Windows' jail
+
+(deftest "Windows' jail: one SID a home, the srt policy as ACL entries, srt's place taken by jail-run"
+  (def sid (jail/jail-sid home))
+  (check (= sid (jail/jail-sid home)) "the same SID at every launch")
+  (check (not= sid (jail/jail-sid (string home "-other"))) "another home, another SID")
+  (check (peg/match ~(* "S-1-9-1852793699" (4 (* "-" (some :d))) -1) sid) sid)
+  (def object (jail/settings :home home :folder folder :binary (util/path-join outside "nodecode.exe")
+                             :hidden (jail/hidden-files home) :exists (fn [_] true) :run-dir false))
+  (def acl (jail/windows-acl object home))
+  (defn modes-of [p] (get (find |(= (jail/native-path p) (first $)) acl) 1))
+  (check (deep= [:modify] (modes-of folder)) (string/format "the folder is written: %j" acl))
+  (check (deep= [:modify] (modes-of home)) "and the home")
+  (check (deep= [:read] (modes-of outside)) "the executable's folder is read")
+  (check (deep= [:deny-read] (modes-of (util/path-join home "auth.json"))) "auth.json is never read")
+  (check (deep= [:deny-write] (modes-of (util/path-join home "config.jsonc"))) "the launcher's config is never written")
+  (check (deep= [:deny-write] (modes-of (util/path-join outside "nodecode.exe"))) "nor the executable")
+  (check (nil? (modes-of account)) "the account's home is no entry: the token closes it whole")
+  (check (deep= ["Z:/x/nodecode.exe" "jail-run" "S" "--" "Z:/x/nodecode.exe" "serve" "--store" "s"]
+                (jail/windows-wrap ["Z:/x/nodecode.exe" "serve" "--store" "s"] "S"))
+         "the serve runs behind the same executable's jail-run"))
+
+(defn windows-only [name f]
+  (if util/windows? (deftest name (f)) (eprint "  (skipped off Windows) " name)))
+
+(windows-only "Windows' jail: jail-run lays the ACLs down and runs the command under the token"
+  (fn []
+    (def jhome (util/path-join root (string "jail-win-home-" (os/getpid))))
+    (def jfolder (util/path-join root (string "jail-win-folder-" (os/getpid))))
+    (each d [jhome jfolder] (util/rm-rf d) (util/mkdirp (util/path-join d "sandbox")))
+    (spit (util/path-join jhome "auth.json") "{}")
+    (def sid (jail/jail-sid jhome))
+    (def settings-path (util/path-join jhome "sandbox" "srt-settings.json"))
+    (spit settings-path
+          (json/encode @{"windows" @{"sid" sid
+                                     "acl" @[@[(jail/native-path jfolder) @["modify"]]
+                                             @[(jail/native-path (util/path-join jhome "auth.json")) @["deny-read"]]]
+                                     "env" @{"NODECODE_SANDBOXED" "1"}}}))
+    (def out (util/path-join jfolder "said.txt"))
+    (def r (util/run [;(bin) "jail-run" settings-path "--" (dyn :executable) "-e"
+                      (string/format "(spit %j (os/getenv \"NODECODE_SANDBOXED\")) (os/exit 7)" out)]))
+    (check (= 7 (r :code)) (string "the command's own exit code: " (r :code) " " (r :err)))
+    (check (= "1" (util/slurp-or out)) "it ran with the jail's environment, and wrote the folder")
+    (check (util/file? (util/path-join jhome "sandbox" "acl-applied")) "the policy's stamp")
+    (def rows (sys/acl-sids jfolder))
+    (if (find |(= sid ($ 1)) (or rows []))
+      (do
+        (check (find |(and (= :allow ($ 0)) (= sid ($ 1))) rows) "the folder is granted to the jail's SID")
+        (check (find |(and (= :deny ($ 0)) (= sid ($ 1))) (sys/acl-sids (util/path-join jhome "auth.json")))
+               "auth.json denied to it")
+        (unless (os/getenv "NODECODE_UNDER_WINE")
+          (def denied (util/run [;(bin) "jail-run" settings-path "--" (dyn :executable) "-e"
+                                 (string/format "(os/exit (if (try (slurp %j) ([_] nil)) 0 9))" (util/path-join jhome "auth.json"))]))
+          (check (= 9 (denied :code)) "the jailed command cannot read auth.json")))
+      (eprint "  (skipped: " (or (os/getenv "NODECODE_UNDER_WINE") "this file system")
+              " keeps no ACL entries) the jail's grants and denials, and their enforcement"))
+    (each d [jhome jfolder] (util/rm-rf d))))
+
 # ------------------------------------------------------------ refusals
 
 (deftest "the launch's refusals"
-  (check (= "--sandbox runs on Linux for now; macOS and Windows jails are not yet wired"
+  (check (= "--sandbox runs on Linux and Windows for now; the macOS jail is not yet wired"
             (jail/requirements store-path :os :macos)) "macOS: refused, as upstream (no seatbelt profile)")
-  (check (= "--sandbox runs on Linux for now; macOS and Windows jails are not yet wired"
-            (jail/requirements store-path :os :windows)))
+  (check (nil? (jail/requirements store-path :os :windows))
+         "Windows: its own jail, which needs no srt, bubblewrap or socat")
   (os/setenv "NODECODE_SRT" "/nonexistent/srt")
   (check (string/has-prefix? "--sandbox needs srt, Anthropic's sandbox runtime" (jail/requirements store-path :os :linux)))
   (os/setenv "NODECODE_SRT" nil)

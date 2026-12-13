@@ -502,7 +502,7 @@
 
 (defn run-check "COMMAND through sh in DIR under the check limit: a pass line, or a FAIL line and its output's tail." [dir command]
   (def t0 (os/clock :monotonic))
-  (def r (run-bounded ["sh" "-c" (string "exec 2>&1; " command)] :directory dir :seconds (* 60 (settings :check-minutes))))
+  (def r (run-bounded (util/shell-argv (string "exec 2>&1; " command)) :directory dir :seconds (* 60 (settings :check-minutes))))
   (def took (duration-text (- (os/clock :monotonic) t0)))
   (if (= 0 (r :code))
     (string "pass  " command " (" took ")")
@@ -775,7 +775,7 @@ push, or a (prs/rank ...) from here. /prs lists what the watch saw last.``)
 # --- the declaration ---------------------------------------------------------------------------
 
 (defn- expand-home [path]
-  (if (string/has-prefix? "~/" path) (string (os/getenv "HOME") (string/slice path 1)) path))
+  (if (string/has-prefix? "~/" path) (util/expand-home path) path))
 
 (defn- secret [text]
   (def t (trimmed text))

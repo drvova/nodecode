@@ -142,7 +142,8 @@
   (defn env [t] (fn [name] (t name)))
   (check (= "code -w" (external-editor/editor-command (env {"VISUAL" "code -w" "EDITOR" "nano"}))) "VISUAL first, its arguments kept")
   (check (= "nano" (external-editor/editor-command (env {"VISUAL" "" "EDITOR" "nano"}))) "an empty VISUAL falls through to EDITOR")
-  (check (= "vi" (external-editor/editor-command (env {}))) "vi when neither is set"))
+  (check (= "vi" (external-editor/editor-command (env {}) false)) "vi when neither is set")
+  (check (= "notepad" (external-editor/editor-command (env {}) true)) "notepad on Windows when neither is set"))
 
 (deftest "external editor: the draft goes out and comes back"
   (unless (not-on-windows "the editor scripts" "they are POSIX shell scripts")

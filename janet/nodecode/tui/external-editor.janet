@@ -5,8 +5,10 @@
 # After prime-agent's pa-tui external_editor.rs (pi's openExternalEditor).
 # The draft goes to a temp file of its own (.md, so the editor colours it
 # as markdown); the program lends the terminal out (term/program's
-# hand-over), and `$VISUAL', else `$EDITOR', else vi runs on the file
-# through sh, as git runs its editor, so "code -w" keeps its argument.
+# hand-over), and `$VISUAL', else `$EDITOR', else vi (on Windows Notepad,
+# the editor every Windows has) runs on the file through sh, as git runs
+# its editor, so "code -w" keeps its argument.  On Windows with no Git for
+# Windows' sh.exe, the command's words are started as they are.
 # What the editor saved comes back as the draft.  A nonzero exit keeps the
 # draft and says so; an unchanged or emptied file keeps it quietly.
 
@@ -18,11 +20,22 @@
 
 (defn editor-command
   "The editor command GETENV (os/getenv by default) names: VISUAL, else
-  EDITOR, an empty one passed over; vi when neither names one."
-  [&opt getenv]
+  EDITOR, an empty one passed over; when neither names one, vi, or on
+  Windows (WINDOWS, this platform by default) notepad."
+  [&opt getenv windows]
   (default getenv os/getenv)
+  (default windows util/windows?)
   (defn configured [name] (let [v (getenv name)] (and v (pos? (length (string/trim v))) v)))
-  (or (configured "VISUAL") (configured "EDITOR") "vi"))
+  (or (configured "VISUAL") (configured "EDITOR") (if windows "notepad" "vi")))
+
+(defn editor-argv
+  "The argv running editor COMMAND on PATH: through the shell, as git runs
+  its editor; on Windows without a shell (no Git for Windows), COMMAND's
+  words and PATH as they are."
+  [command path]
+  (if (and util/windows? (nil? (util/windows-shell)))
+    [;(filter |(not (empty? $)) (string/split " " command)) path]
+    [;(util/shell-argv (string command " \"$@\"")) command path]))
 
 (var- drafts "The drafts this process opened, numbering each one's file." 0)
 
@@ -44,6 +57,8 @@
   [command text &named stdio]
   (def path (draft-path))
   (def made (try (os/open path :wce 8r600) ([e] (string e))))
+  # On Windows the mode is no access list: the draft is made its owner's there.
+  (when (and util/windows? (not (string? made))) (util/owner-only! path 8r600))
   (if (string? made)
     {:error (string "could not write the draft to " path ": " made)}
     (do
@@ -51,7 +66,7 @@
         (try
           (do
             (defer (:close made) (ev/write made text))
-            (def argv [;(util/shell-argv (string command " \"$@\"")) command path])
+            (def argv (editor-argv command path))
             (def code (if stdio
                         (os/execute argv :p {:in stdio :out stdio :err stdio})
                         (os/execute argv :p)))

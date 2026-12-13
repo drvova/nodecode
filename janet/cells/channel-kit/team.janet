@@ -678,8 +678,11 @@
   [command directory timeout]
   # The kit's run-bounded (speech.janet) runs where this process stands; a
   # scorer runs in its working copy, and a cut takes its whole tree.
-  (def proc (os/spawn ["bash" "-c" command] :p (merge @{:out :pipe :err :pipe :in :pipe}
-                                                     (if directory {:cd directory} {}))))
+  # bash on POSIX, as the kit always ran it; on Windows Git for Windows'
+  # shell (util/shell-argv), its tree in a job so the cut takes it whole.
+  (def proc (util/enroll (os/spawn (if util/windows? (util/shell-argv command) ["bash" "-c" command])
+                                   :p (merge @{:out :pipe :err :pipe :in :pipe}
+                                             (if directory {:cd directory} {})))))
   (ev/close (proc :in))
   (def out @"")
   (def err @"")
@@ -688,6 +691,7 @@
                    (os/proc-wait proc))
               ([_] (util/kill-tree proc) (try (os/proc-wait proc) ([_] nil)) :timeout)))
   (try (os/proc-close proc) ([_] nil))
+  (util/release proc)
   (def r {:code code :out (string out) :err (string err)})
   (def output (or (r :out) ""))
   (def errors (or (r :err) ""))
@@ -806,28 +810,41 @@
     :yours (seq [e :in (reverse (board-scores-of host thread))]
              (string (e :score) (if several (string " · scorer " (result-scorer default e)) "")))})
 
-(def board-promote-script
-  "bash: promote $4 to ref $3 in repo $1 for board $2 when its value $5
-  (score $6) beats the value the board's best holds -- under a lock, the
-  ref moved by compare-and-swap."
-  ````
-set -eu
-cd "$1"
-common=$(git rev-parse --git-common-dir)
-mkdir -p "$common/board"
-file="$common/board/$2"
-exec 9>"$file.lock"
-flock 9
-old=$(git rev-parse -q --verify "$3" || true)
-held=''
-[ -f "$file" ] && held=$(cut -d' ' -f1 "$file")
-if [ -n "$held" ] && ! awk -v a="$5" -v b="$held" 'BEGIN { exit !(a > b) }'; then
-  echo "kept $(cat "$file") $old"; exit 0
-fi
-git update-ref "$3" "$4" "${old:-0000000000000000000000000000000000000000}"
-echo "$5 $6" > "$file"
-echo "promoted $5 $6 $4"
-````)
+(def- board-locks "The board files a promote in this process holds." @{})
+
+(defn- board-move
+  "Promote COMMIT to REF in REPOSITORY for BOARD when VALUE (score SCORE)
+  beats the value the board's best holds -- under a lock, the ref moved by
+  compare-and-swap: what the kit's bash script did with flock(1), here with
+  the port's own lock (sys/try-lock: fcntl, LockFileEx on Windows), which
+  MinGit's shell lacks.  Answers what the script printed."
+  [repository board ref commit value score]
+  (def common-r (util/run ["git" "-C" repository "rev-parse" "--git-common-dir"]))
+  (unless (zero? (common-r :code)) (break (string/trim (string (common-r :out) (common-r :err)))))
+  (def common (let [c (string/trim (common-r :out))]
+                (if (util/absolute? c) c (util/path-join repository c))))
+  (util/mkdirp (util/path-join common "board"))
+  (def file (util/path-join common "board" board))
+  (def lock-path (string file ".lock"))
+  # The OS lock is the process's (fcntl's is per process): fibers of this
+  # one wait their turn by the table first.
+  (while (board-locks lock-path) (ev/sleep 0.02))
+  (put board-locks lock-path true)
+  (var lock nil)
+  (defer (do (when lock (sys/unlock lock)) (put board-locks lock-path nil))
+    (while (nil? (set lock (sys/try-lock lock-path))) (ev/sleep 0.02))
+    (def old-r (util/run ["git" "-C" repository "rev-parse" "-q" "--verify" ref]))
+    (def old (when (zero? (old-r :code)) (string/trim (old-r :out))))
+    (def held-text (when (util/file? file) (string/trimr (string (slurp file)) "\n")))
+    (def held (when held-text (scan-number (or (first (string/split " " held-text)) ""))))
+    (if (and held (not (> (scan-number value) held)))
+      (string "kept " held-text " " (or old ""))
+      (let [u (util/run ["git" "-C" repository "update-ref" ref commit
+                         (or old "0000000000000000000000000000000000000000")])]
+        (if (zero? (u :code))
+          (do (spit file (string value " " score "\n"))
+            (string "promoted " value " " score " " commit))
+          (string/trim (string (u :out) (u :err))))))))
 
 (defn board-promote
   "Move the best branch of the scorer this bot's newest verify ran on THREAD
@@ -845,9 +862,8 @@ echo "promoted $5 $6 $4"
   (unless (zero? (resolved :code))
     (errorf "%s names no commit in %s: %s" commit repository (string/trim (resolved :err))))
   (def sha (string/trim (resolved :out)))
-  (def r (util/run ["bash" "-c" board-promote-script "promote" repository board
-                    (string "refs/heads/" branch) sha (string/format "%f" (newest :value)) (newest :score)]))
-  (def said (string/trim (string (r :out) (r :err))))
+  (def said (string/trim (board-move repository board (string "refs/heads/" branch) sha
+                                     (string/format "%f" (newest :value)) (string (newest :score)))))
   @{:promoted (string/has-prefix? "promoted" said) :branch branch :score (newest :score) :said said})
 
 # ------------------------------------------------------------ the one answer

@@ -41,6 +41,8 @@
 #include <tlhelp32.h>
 #include <wincodec.h>
 #include <io.h>
+#include <oleauto.h>
+#include <taskschd.h>
 #include <shellapi.h>
 #include <fcntl.h>
 #else
@@ -2339,6 +2341,1179 @@ WINDOWS_ONLY(cfun_pixels_png)
 #endif
 /* ---- end win-native-proc ---- */
 
+/* ---- win-native-rest ---- */
+/*
+ * What else the port reached on POSIX alone, made Windows' own:
+ *   - the console's control events (Ctrl-C, Ctrl-Break, the window
+ *     closing, a logoff, a shutdown), which POSIX delivers as SIGINT and
+ *     SIGHUP and Janet's os/sigaction cannot catch on Windows: a handler
+ *     counts them for a Janet fiber to take, and holds a closing console
+ *     open until Janet says it is done (or the hold runs out);
+ *   - a console line read as UTF-16 (ReadConsoleW, cooked), so typed text
+ *     arrives whole whatever the code page, and a Ctrl-C during the read
+ *     answers :interrupt instead of an end of input;
+ *   - a file's identity (volume serial and file index), what st_dev and
+ *     st_ino are on POSIX: Janet's os/stat answers an inode of 0 there;
+ *   - symbolic links, which Windows makes without a privilege in
+ *     Developer Mode (SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE).
+ */
+
+#ifdef _WIN32
+
+static volatile LONG ctrl_interrupts = 0;  /* Ctrl-C and Ctrl-Break, since the last take */
+static volatile LONG ctrl_ending = -1;     /* the CTRL_*_EVENT ending the console, or -1 */
+static volatile LONG ctrl_armed = 0;
+static volatile LONG ctrl_hold_ms = 4500;
+static HANDLE ctrl_done = NULL;            /* set by console-ctrl-done */
+
+static BOOL WINAPI ctrl_handler(DWORD event) {
+    if (!ctrl_armed) return FALSE;
+    switch (event) {
+        case CTRL_C_EVENT:
+        case CTRL_BREAK_EVENT:
+            InterlockedIncrement(&ctrl_interrupts);
+            return TRUE;
+        case CTRL_CLOSE_EVENT:
+        case CTRL_LOGOFF_EVENT:
+        case CTRL_SHUTDOWN_EVENT:
+            /* Windows ends the process once this returns (after about five
+             * seconds in any case): hold it while Janet saves what it must. */
+            InterlockedCompareExchange(&ctrl_ending, (LONG) event, -1);
+            if (ctrl_done) WaitForSingleObject(ctrl_done, (DWORD) ctrl_hold_ms);
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+/* (console-ctrl-arm &opt hold-ms) -> whether the handler is installed:
+ * from here the console's Ctrl-C and Ctrl-Break no longer end this process
+ * (console-ctrl-take reads them), and its closing waits up to HOLD-MS
+ * (4500) for console-ctrl-done. */
+static Janet cfun_console_ctrl_arm(int32_t argc, Janet *argv) {
+    janet_arity(argc, 0, 1);
+    if (argc > 0 && !janet_checktype(argv[0], JANET_NIL)) {
+        int32_t ms = janet_getinteger(argv, 0);
+        InterlockedExchange(&ctrl_hold_ms, ms < 0 ? 0 : ms);
+    }
+    if (!ctrl_done) ctrl_done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ResetEvent(ctrl_done);
+    if (InterlockedExchange(&ctrl_armed, 1)) return janet_wrap_true();
+    InterlockedExchange(&ctrl_ending, -1);
+    InterlockedExchange(&ctrl_interrupts, 0);
+    if (!SetConsoleCtrlHandler(ctrl_handler, TRUE)) {
+        InterlockedExchange(&ctrl_armed, 0);
+        return janet_wrap_false();
+    }
+    return janet_wrap_true();
+}
+
+/* (console-ctrl-disarm): the console's control events end this process
+ * again, as they do by default; what was not taken is dropped. */
+static Janet cfun_console_ctrl_disarm(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    if (InterlockedExchange(&ctrl_armed, 0)) SetConsoleCtrlHandler(ctrl_handler, FALSE);
+    InterlockedExchange(&ctrl_interrupts, 0);
+    if (ctrl_done) SetEvent(ctrl_done);
+    return janet_wrap_nil();
+}
+
+/* (console-ctrl-take) -> what came since the last take: a tuple of
+ * :interrupt (one for each Ctrl-C or Ctrl-Break), then :close, :logoff or
+ * :shutdown when the console is ending (that one stays: every later take
+ * answers it again). */
+static Janet cfun_console_ctrl_take(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    LONG n = InterlockedExchange(&ctrl_interrupts, 0);
+    if (n > 64) n = 64;
+    LONG ending = ctrl_ending;
+    Janet out[65];
+    int32_t count = 0;
+    for (LONG i = 0; i < n; i++) out[count++] = janet_ckeywordv("interrupt");
+    if (ending == CTRL_CLOSE_EVENT) out[count++] = janet_ckeywordv("close");
+    else if (ending == CTRL_LOGOFF_EVENT) out[count++] = janet_ckeywordv("logoff");
+    else if (ending == CTRL_SHUTDOWN_EVENT) out[count++] = janet_ckeywordv("shutdown");
+    return janet_wrap_tuple(janet_tuple_n(out, count));
+}
+
+/* (console-ctrl-done): what a closing console waited for is done; Windows
+ * may end the process now. */
+static Janet cfun_console_ctrl_done(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    if (ctrl_done) SetEvent(ctrl_done);
+    return janet_wrap_nil();
+}
+
+/* (console-read-line) -> one line typed at the console (cooked: echoed,
+ * edited by the console), as UTF-8 without its line ending; :interrupt when
+ * a Ctrl-C cut the read short; nil at the end of input (Ctrl-Z, a closed
+ * console) or when standard input is no console.  Blocks: a reader
+ * thread's call. */
+static Janet cfun_console_read_line(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    if (h == NULL || h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) return janet_wrap_nil();
+    wchar_t chunk[1024];
+    wchar_t *line = NULL;
+    size_t len = 0, cap = 0;
+    for (;;) {
+        DWORD got = 0;
+        SetLastError(0);
+        BOOL ok = ReadConsoleW(h, chunk, 1024, &got, NULL);
+        DWORD err = GetLastError();
+        if (!ok || got == 0) {
+            free(line);
+            /* A cooked read Ctrl-C ends answers ERROR_OPERATION_ABORTED, or
+             * success with nothing read (no cooked read is otherwise empty). */
+            if ((ok && got == 0) || err == ERROR_OPERATION_ABORTED) return janet_ckeywordv("interrupt");
+            return janet_wrap_nil();
+        }
+        if (len + got > cap) {
+            cap = (len + got) * 2;
+            wchar_t *grown = (wchar_t *) realloc(line, cap * sizeof(wchar_t));
+            if (!grown) { free(line); janet_panic("out of memory"); }
+            line = grown;
+        }
+        memcpy(line + len, chunk, got * sizeof(wchar_t));
+        len += got;
+        if (line[len - 1] == L'\n') break;
+    }
+    /* Ctrl-Z at the line's start is the console's end of input. */
+    if (len > 0 && line[0] == 0x1A) { free(line); return janet_wrap_nil(); }
+    while (len > 0 && (line[len - 1] == L'\n' || line[len - 1] == L'\r')) len--;
+    Janet s = narrow(line, (int) len);
+    free(line);
+    return s;
+}
+
+/* (file-id path) -> "VOLUME:INDEX", the identity of the file or folder at
+ * PATH, links followed (GetFileInformationByHandle); nil when nothing is
+ * there.  Two names of one file answer the same. */
+static Janet cfun_file_id(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    janet_sfree(path);
+    if (h == INVALID_HANDLE_VALUE) return janet_wrap_nil();
+    BY_HANDLE_FILE_INFORMATION info;
+    BOOL ok = GetFileInformationByHandle(h, &info);
+    CloseHandle(h);
+    if (!ok) return janet_wrap_nil();
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%lx:%lx%08lx", (unsigned long) info.dwVolumeSerialNumber,
+             (unsigned long) info.nFileIndexHigh, (unsigned long) info.nFileIndexLow);
+    return janet_cstringv(buf);
+}
+
+#ifndef SYMBOLIC_LINK_FLAG_DIRECTORY
+#define SYMBOLIC_LINK_FLAG_DIRECTORY 0x1
+#endif
+#ifndef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+#define SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE 0x2
+#endif
+
+/* (symlink-create link target &opt folder) -> true once a symbolic link at
+ * LINK names TARGET (a folder's link with FOLDER), nil when Windows grants
+ * no link here (no privilege: Developer Mode off and not elevated, or a
+ * file system without links).  TARGET is kept as given, relative or not. */
+static Janet cfun_symlink_create(int32_t argc, Janet *argv) {
+    janet_arity(argc, 2, 3);
+    int folder = argc > 2 && janet_truthy(argv[2]);
+    wchar_t *link = wide((const char *) janet_getstring(argv, 0));
+    wchar_t *target = wide((const char *) janet_getstring(argv, 1));
+    for (wchar_t *p = target; *p; p++) if (*p == L'/') *p = L'\\';
+    DWORD flags = folder ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0;
+    BOOL ok = CreateSymbolicLinkW(link, target, flags | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+    DWORD err = ok ? 0 : GetLastError();
+    /* Before Windows 10 1703 the unprivileged flag is itself refused. */
+    if (!ok && err == ERROR_INVALID_PARAMETER) {
+        ok = CreateSymbolicLinkW(link, target, flags);
+        err = ok ? 0 : GetLastError();
+    }
+    /* Only a link that is there counts (wine's CreateSymbolicLinkW answers
+     * success and makes nothing). */
+    DWORD attrs = ok ? GetFileAttributesW(link) : INVALID_FILE_ATTRIBUTES;
+    janet_sfree(link);
+    janet_sfree(target);
+    if (ok) {
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return janet_wrap_true();
+        return janet_wrap_nil();
+    }
+    if (err == ERROR_PRIVILEGE_NOT_HELD || err == ERROR_NOT_SUPPORTED || err == ERROR_INVALID_FUNCTION)
+        return janet_wrap_nil();
+    SetLastError(err);
+    win_panic("symbolic link");
+    return janet_wrap_nil();
+}
+
+/* (os-version) -> "MAJOR.MINOR.BUILD" of the running Windows, as the
+ * kernel reports it (RtlGetVersion: GetVersionEx answers what the
+ * executable's manifest claims instead); nil when it cannot. */
+static Janet cfun_os_version(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    typedef LONG (WINAPI *RtlGetVersionFn)(OSVERSIONINFOW *);
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    RtlGetVersionFn get = ntdll ? (RtlGetVersionFn)(void *) GetProcAddress(ntdll, "RtlGetVersion") : NULL;
+    OSVERSIONINFOW v;
+    memset(&v, 0, sizeof(v));
+    v.dwOSVersionInfoSize = sizeof(v);
+    if (!get || get(&v) != 0) return janet_wrap_nil();
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%lu.%lu.%lu", (unsigned long) v.dwMajorVersion,
+             (unsigned long) v.dwMinorVersion, (unsigned long) v.dwBuildNumber);
+    return janet_cstringv(buf);
+}
+
+#else /* POSIX */
+
+/* (file-id path) -> "DEV:INO" from stat(2), links followed; nil when
+ * nothing is there. */
+static Janet cfun_file_id(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    struct stat st;
+    if (stat((const char *) janet_getstring(argv, 0), &st) != 0) return janet_wrap_nil();
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%llx:%llx", (unsigned long long) st.st_dev, (unsigned long long) st.st_ino);
+    return janet_cstringv(buf);
+}
+
+WINDOWS_ONLY(cfun_console_ctrl_arm)
+WINDOWS_ONLY(cfun_console_ctrl_disarm)
+WINDOWS_ONLY(cfun_console_ctrl_take)
+WINDOWS_ONLY(cfun_console_ctrl_done)
+WINDOWS_ONLY(cfun_console_read_line)
+WINDOWS_ONLY(cfun_symlink_create)
+WINDOWS_ONLY(cfun_os_version)
+
+#endif
+/* ---- end win-native-rest ---- */
+/* ---- win-native-private ---- */
+/*
+ * What POSIX's 0600 and 0700 are on Windows, and the per-user folders:
+ *   - owner-only: a protected DACL (nothing inherited from the folder
+ *     above) of one ACE, full control for the user this process runs as.
+ *     As with 0600, no one else is named -- not Administrators, not
+ *     SYSTEM -- though an administrator can still take ownership, as root
+ *     can still read a 0600 file.  A folder's ACE is inherited by what is
+ *     made in it (0700 with every file below it owner-only too).
+ *   - owner-only?: whether PATH's DACL is exactly that (the tests' check).
+ *   - known-folder: SHGetKnownFolderPath for the profile, LocalAppData and
+ *     RoamingAppData, which HOME and the XDG roots stand for elsewhere.
+ *   - temp-path: GetTempPathW, the user's temporary folder.
+ */
+
+#ifdef _WIN32
+#include <aclapi.h>
+#include <shlobj.h>
+
+/* The SID of the user this process runs as, in a buffer the caller frees
+ * with janet_sfree; NULL when the token cannot say. */
+static TOKEN_USER *current_user(void) {
+    HANDLE token = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return NULL;
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, NULL, 0, &size);
+    TOKEN_USER *user = size ? (TOKEN_USER *) janet_smalloc(size) : NULL;
+    if (!user || !GetTokenInformation(token, TokenUser, user, size, &size)) {
+        if (user) janet_sfree(user);
+        user = NULL;
+    }
+    CloseHandle(token);
+    return user;
+}
+
+/* (owner-only path &opt folder) -> whether PATH now admits its user alone */
+static Janet cfun_owner_only(int32_t argc, Janet *argv) {
+    janet_arity(argc, 1, 2);
+    int folder = argc > 1 && janet_truthy(argv[1]);
+    TOKEN_USER *user = current_user();
+    if (!user) return janet_wrap_false();
+    EXPLICIT_ACCESSW ea;
+    memset(&ea, 0, sizeof(ea));
+    ea.grfAccessPermissions = GENERIC_ALL;
+    ea.grfAccessMode = SET_ACCESS;
+    ea.grfInheritance = folder ? (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) : NO_INHERITANCE;
+    ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    ea.Trustee.ptstrName = (LPWSTR) user->User.Sid;
+    PACL acl = NULL;
+    DWORD err = SetEntriesInAclW(1, &ea, NULL, &acl);
+    if (err != ERROR_SUCCESS) { janet_sfree(user); return janet_wrap_false(); }
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    err = SetNamedSecurityInfoW(path, SE_FILE_OBJECT,
+                                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                NULL, NULL, acl, NULL);
+    janet_sfree(path);
+    LocalFree(acl);
+    janet_sfree(user);
+    return janet_wrap_boolean(err == ERROR_SUCCESS);
+}
+
+/* (owner-only? path) -> whether PATH's DACL is protected and holds one
+ * allowing ACE, for this process's user; nil when it cannot be read */
+static Janet cfun_owner_only_p(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD err = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                      NULL, NULL, &dacl, NULL, &sd);
+    janet_sfree(path);
+    if (err != ERROR_SUCCESS || !sd) return janet_wrap_nil();
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    int ok = GetSecurityDescriptorControl(sd, &control, &revision) && (control & SE_DACL_PROTECTED)
+             && dacl && dacl->AceCount == 1;
+    if (ok) {
+        ACCESS_ALLOWED_ACE *ace = NULL;
+        TOKEN_USER *user = current_user();
+        ok = user && GetAce(dacl, 0, (LPVOID *) &ace) && ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE
+             && EqualSid((PSID) &ace->SidStart, user->User.Sid);
+        if (user) janet_sfree(user);
+    }
+    LocalFree(sd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (known-folder which) -> :profile, :local-app-data or :roaming-app-data's
+ * path (SHGetKnownFolderPath), or nil */
+static Janet cfun_known_folder(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const KNOWNFOLDERID *id;
+    if (janet_keyeq(argv[0], "profile")) id = &FOLDERID_Profile;
+    else if (janet_keyeq(argv[0], "local-app-data")) id = &FOLDERID_LocalAppData;
+    else if (janet_keyeq(argv[0], "roaming-app-data")) id = &FOLDERID_RoamingAppData;
+    else janet_panicf("expected :profile, :local-app-data or :roaming-app-data, got %v", argv[0]);
+    PWSTR p = NULL;
+    if (SHGetKnownFolderPath(id, 0, NULL, &p) != S_OK || !p) {
+        if (p) CoTaskMemFree(p);
+        return janet_wrap_nil();
+    }
+    Janet out = narrow(p, (int) wcslen(p));
+    CoTaskMemFree(p);
+    return out;
+}
+
+/* (temp-path) -> the user's temporary folder (GetTempPathW), no trailing
+ * separator */
+static Janet cfun_temp_path(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    wchar_t buf[MAX_PATH + 2];
+    DWORD n = GetTempPathW(MAX_PATH + 1, buf);
+    if (n == 0 || n > MAX_PATH + 1) return janet_wrap_nil();
+    while (n > 3 && (buf[n - 1] == L'\\' || buf[n - 1] == L'/')) n--;
+    return narrow(buf, (int) n);
+}
+
+#else /* POSIX */
+
+WINDOWS_ONLY(cfun_owner_only)
+WINDOWS_ONLY(cfun_owner_only_p)
+WINDOWS_ONLY(cfun_known_folder)
+WINDOWS_ONLY(cfun_temp_path)
+
+#endif
+/* ---- end win-native-private ---- */
+
+/* ---- win-native-sandbox ---- */
+/*
+ * The isolated eval worker's bound and the --sandbox jail, Windows' own:
+ *   - job-confine: this process put in a job object of its own with a
+ *     committed-memory limit (what `ulimit -v` bounds on POSIX), the UI
+ *     limits (no clipboard, desktops, display settings, global atoms, other
+ *     processes' USER handles, system parameters, logoff), its children
+ *     held in the job and ended with it.  The worker confines itself before
+ *     it reads a form, so nothing it is asked to evaluate runs unbound, and
+ *     its job cannot be left (no breakaway).
+ *   - acl-set and acl-sids: a jail's grants and denials on files, as
+ *     explicit ACEs for one SID (SetEntriesInAclW), inheritable on a folder;
+ *   - jail-run: a command started under a restricted token (CreateRestricted-
+ *     Token: every privilege but change-notify dropped, and the restricting
+ *     SIDs the jail's own, Everyone, Users, RESTRICTED and the logon
+ *     session), so beside the account's own access every file it opens must
+ *     also be granted to one of those -- the account's profile, granted to
+ *     the account alone, is closed to it but where the jail's SID is given
+ *     access; waited for, its exit code answered.
+ */
+
+#ifdef _WIN32
+#include <aclapi.h>
+#include <sddl.h>
+
+/* (job-confine memory-mb) -> true once this process runs in a job of its
+ * own bound to MEMORY-MB megabytes of committed memory, with the UI limits */
+static Janet cfun_job_confine(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    double mb = janet_getnumber(argv, 0);
+    HANDLE job = CreateJobObjectW(NULL, NULL);
+    if (!job) win_panic("job object");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim;
+    memset(&lim, 0, sizeof(lim));
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+                                           JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    if (mb > 0) {
+        lim.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY;
+        lim.ProcessMemoryLimit = (SIZE_T)(mb * 1024.0 * 1024.0);
+        lim.JobMemoryLimit = (SIZE_T)(mb * 1024.0 * 1024.0);
+    }
+    JOBOBJECT_BASIC_UI_RESTRICTIONS ui;
+    ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
+                             JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
+                             JOB_OBJECT_UILIMIT_EXITWINDOWS | JOB_OBJECT_UILIMIT_GLOBALATOMS |
+                             JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof(lim)) ||
+        !SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui, sizeof(ui))) {
+        DWORD e = GetLastError();
+        CloseHandle(job);
+        SetLastError(e);
+        win_panic("job limits");
+    }
+    if (!AssignProcessToJobObject(job, GetCurrentProcess())) {
+        DWORD e = GetLastError();
+        CloseHandle(job);
+        SetLastError(e);
+        win_panic("job confine");
+    }
+    /* The handle is kept for the life of the process: the job closes, and
+     * whatever this process started with it, when it exits. */
+    return janet_wrap_true();
+}
+
+/* The access each mode stands for, and whether it denies. */
+static int acl_mode(Janet kw, DWORD *mask, ACCESS_MODE *mode) {
+    if (janet_keyeq(kw, "read")) {
+        *mask = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE; *mode = GRANT_ACCESS;
+    } else if (janet_keyeq(kw, "modify")) {
+        *mask = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE; *mode = GRANT_ACCESS;
+    } else if (janet_keyeq(kw, "deny-read")) {
+        *mask = FILE_READ_DATA | FILE_EXECUTE | FILE_READ_EA; *mode = DENY_ACCESS;
+    } else if (janet_keyeq(kw, "deny-write")) {
+        *mask = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
+                DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER;
+        *mode = DENY_ACCESS;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+/* (acl-set path sid modes): PATH's explicit entries for SID (an S-1-...
+ * string) replaced by MODES, a list of :read, :modify, :deny-read and
+ * :deny-write; inherited by what a folder holds.  An empty MODES only
+ * removes them. */
+static Janet cfun_acl_set(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 3);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    wchar_t *sid_text = wide((const char *) janet_getstring(argv, 1));
+    JanetView modes = janet_getindexed(argv, 2);
+    PSID sid = NULL;
+    if (!ConvertStringSidToSidW(sid_text, &sid)) {
+        janet_sfree(path); janet_sfree(sid_text);
+        win_panic("SID");
+    }
+    janet_sfree(sid_text);
+    DWORD attrs = GetFileAttributesW(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) { LocalFree(sid); janet_sfree(path); win_panic("acl path"); }
+    DWORD inherit = (attrs & FILE_ATTRIBUTE_DIRECTORY) ? SUB_CONTAINERS_AND_OBJECTS_INHERIT : NO_INHERITANCE;
+    EXPLICIT_ACCESSW ea[8];
+    int n = 0;
+    memset(ea, 0, sizeof(ea));
+    ea[n].grfAccessMode = REVOKE_ACCESS;
+    ea[n].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    ea[n].Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+    ea[n].Trustee.ptstrName = (LPWSTR) sid;
+    n++;
+    for (int32_t i = 0; i < modes.len && n < 8; i++) {
+        DWORD mask; ACCESS_MODE mode;
+        if (!acl_mode(modes.items[i], &mask, &mode)) {
+            LocalFree(sid); janet_sfree(path);
+            janet_panicf("expected :read, :modify, :deny-read or :deny-write, got %v", modes.items[i]);
+        }
+        ea[n].grfAccessPermissions = mask;
+        ea[n].grfAccessMode = mode;
+        ea[n].grfInheritance = inherit;
+        ea[n].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        ea[n].Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+        ea[n].Trustee.ptstrName = (LPWSTR) sid;
+        n++;
+    }
+    PACL old = NULL, revoked = NULL, fresh = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD r = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &old, NULL, &sd);
+    /* The revoke first, on its own: SetEntriesInAclW would merge a grant
+     * into the entries it is meant to replace. */
+    if (r == ERROR_SUCCESS) r = SetEntriesInAclW(1, ea, old, &revoked);
+    if (r == ERROR_SUCCESS) r = n > 1 ? SetEntriesInAclW((ULONG)(n - 1), ea + 1, revoked, &fresh) : ERROR_SUCCESS;
+    if (r == ERROR_SUCCESS)
+        r = SetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL,
+                                  fresh ? fresh : revoked, NULL);
+    if (fresh) LocalFree(fresh);
+    if (revoked) LocalFree(revoked);
+    if (sd) LocalFree(sd);
+    LocalFree(sid);
+    janet_sfree(path);
+    if (r != ERROR_SUCCESS) { SetLastError(r); win_panic("acl"); }
+    return janet_wrap_nil();
+}
+
+/* (acl-sids path) -> PATH's DACL entries as [kind sid mask inherited], kind
+ * :allow or :deny; nil when it has none to read */
+static Janet cfun_acl_sids(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *path = wide((const char *) janet_getstring(argv, 0));
+    PACL dacl = NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD r = GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &dacl, NULL, &sd);
+    janet_sfree(path);
+    if (r != ERROR_SUCCESS || !dacl) { if (sd) LocalFree(sd); return janet_wrap_nil(); }
+    JanetArray *out = janet_array(dacl->AceCount);
+    for (DWORD i = 0; i < dacl->AceCount; i++) {
+        ACE_HEADER *h = NULL;
+        if (!GetAce(dacl, i, (LPVOID *) &h)) continue;
+        PSID sid; DWORD mask; const char *kind;
+        if (h->AceType == ACCESS_ALLOWED_ACE_TYPE) {
+            ACCESS_ALLOWED_ACE *a = (ACCESS_ALLOWED_ACE *) h; sid = &a->SidStart; mask = a->Mask; kind = "allow";
+        } else if (h->AceType == ACCESS_DENIED_ACE_TYPE) {
+            ACCESS_DENIED_ACE *a = (ACCESS_DENIED_ACE *) h; sid = &a->SidStart; mask = a->Mask; kind = "deny";
+        } else continue;
+        wchar_t *text = NULL;
+        if (!ConvertSidToStringSidW(sid, &text)) continue;
+        Janet row[4] = {janet_ckeywordv(kind), narrow(text, (int) wcslen(text)),
+                        janet_wrap_number((double) mask),
+                        janet_wrap_boolean((h->AceFlags & INHERITED_ACE) != 0)};
+        LocalFree(text);
+        janet_array_push(out, janet_wrap_tuple(janet_tuple_n(row, 4)));
+    }
+    LocalFree(sd);
+    return janet_wrap_array(out);
+}
+
+/* A command line from ARGV, quoted as CommandLineToArgvW and the C runtime
+ * read it back. */
+static void push_quoted(JanetBuffer *b, const char *arg) {
+    if (*arg && !strpbrk(arg, " \t\n\v\"")) { janet_buffer_push_cstring(b, arg); return; }
+    janet_buffer_push_u8(b, '"');
+    for (const char *p = arg;; p++) {
+        int slashes = 0;
+        while (*p == '\\') { p++; slashes++; }
+        if (!*p) { for (int i = 0; i < slashes * 2; i++) janet_buffer_push_u8(b, '\\'); break; }
+        if (*p == '"') { for (int i = 0; i < slashes * 2 + 1; i++) janet_buffer_push_u8(b, '\\'); }
+        else { for (int i = 0; i < slashes; i++) janet_buffer_push_u8(b, '\\'); }
+        janet_buffer_push_u8(b, (uint8_t) *p);
+    }
+    janet_buffer_push_u8(b, '"');
+}
+
+/* (jail-run argv env jail-sid) -> the exit code of ARGV, run under this
+ * process's token restricted (no privilege but change-notify; restricting
+ * SIDs JAIL-SID, Everyone, Users, RESTRICTED and the logon session) with ENV
+ * (a table of strings) as its whole environment and this process's standard
+ * handles; waits for it. */
+static Janet cfun_jail_run(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 3);
+    JanetView args = janet_getindexed(argv, 0);
+    JanetDictView env = janet_getdictionary(argv, 1);
+    const char *jail_sid = (const char *) janet_getstring(argv, 2);
+    if (args.len < 1) janet_panic("jail-run: no command");
+    JanetBuffer *line = janet_buffer(256);
+    for (int32_t i = 0; i < args.len; i++) {
+        if (i) janet_buffer_push_u8(line, ' ');
+        push_quoted(line, (const char *) janet_getstring(args.items, i));
+    }
+    janet_buffer_push_u8(line, 0);
+    JanetBuffer *block = janet_buffer(1024);
+    for (int32_t i = 0; i < env.cap; i++) {
+        const JanetKV *kv = env.kvs + i;
+        if (!janet_checktype(kv->key, JANET_STRING) || !janet_checktype(kv->value, JANET_STRING)) continue;
+        janet_buffer_push_string(block, janet_unwrap_string(kv->key));
+        janet_buffer_push_u8(block, '=');
+        janet_buffer_push_string(block, janet_unwrap_string(kv->value));
+        janet_buffer_push_u8(block, 0);
+    }
+    janet_buffer_push_u8(block, 0);
+    janet_buffer_push_u8(block, 0);
+    /* The block as UTF-16, NULs and all. */
+    int wn = MultiByteToWideChar(CP_UTF8, 0, (const char *) block->data, block->count, NULL, 0);
+    wchar_t *wenv = (wchar_t *) janet_smalloc(sizeof(wchar_t) * (size_t)(wn + 1));
+    MultiByteToWideChar(CP_UTF8, 0, (const char *) block->data, block->count, wenv, wn);
+    wchar_t *cmd = wide((const char *) line->data);
+
+    HANDLE self = NULL, restricted = NULL;
+    PSID sids[5] = {NULL, NULL, NULL, NULL, NULL};
+    BYTE groups_buf[8192];
+    TOKEN_GROUPS *groups = (TOKEN_GROUPS *) groups_buf;
+    DWORD got = 0, code = 0;
+    const char *failed = NULL;
+    int nsids = 0;
+    PACL dacl = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY |
+                          TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID, &self)) { failed = "token"; goto done; }
+    wchar_t *wsid = wide(jail_sid);
+    BOOL sid_ok = ConvertStringSidToSidW(wsid, &sids[nsids]);
+    janet_sfree(wsid);
+    if (!sid_ok) { failed = "jail SID"; goto done; }
+    nsids++;
+    if (!ConvertStringSidToSidW(L"S-1-1-0", &sids[nsids++]) ||      /* Everyone */
+        !ConvertStringSidToSidW(L"S-1-5-32-545", &sids[nsids++]) || /* Users */
+        !ConvertStringSidToSidW(L"S-1-5-12", &sids[nsids++])) {     /* RESTRICTED */
+        failed = "well-known SIDs"; goto done;
+    }
+    SID_AND_ATTRIBUTES restrict_to[5];
+    memset(restrict_to, 0, sizeof(restrict_to));
+    for (int i = 0; i < nsids; i++) restrict_to[i].Sid = sids[i];
+    int count = nsids;
+    if (GetTokenInformation(self, TokenGroups, groups, sizeof(groups_buf), &got)) {
+        for (DWORD i = 0; i < groups->GroupCount; i++)
+            if (groups->Groups[i].Attributes & SE_GROUP_LOGON_ID) {
+                restrict_to[count++].Sid = groups->Groups[i].Sid;
+                break;
+            }
+    }
+    if (!CreateRestrictedToken(self, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, (DWORD) count, restrict_to,
+                               &restricted)) { failed = "restricted token"; goto done; }
+    /* What the jailed process makes without an inherited ACL -- its own
+     * process, its events -- it may open again: the default DACL grants the
+     * account, SYSTEM, RESTRICTED and the jail. */
+    {
+        BYTE user_buf[256];
+        TOKEN_USER *user = (TOKEN_USER *) user_buf;
+        PSID system = NULL;
+        if (GetTokenInformation(self, TokenUser, user, sizeof(user_buf), &got) &&
+            ConvertStringSidToSidW(L"S-1-5-18", &system)) {
+            EXPLICIT_ACCESSW ea[4];
+            PSID who[4] = {user->User.Sid, system, sids[3], sids[0]};
+            memset(ea, 0, sizeof(ea));
+            for (int i = 0; i < 4; i++) {
+                ea[i].grfAccessPermissions = GENERIC_ALL;
+                ea[i].grfAccessMode = SET_ACCESS;
+                ea[i].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+                ea[i].Trustee.ptstrName = (LPWSTR) who[i];
+            }
+            if (SetEntriesInAclW(4, ea, NULL, &dacl) == ERROR_SUCCESS) {
+                TOKEN_DEFAULT_DACL dd;
+                dd.DefaultDacl = dacl;
+                SetTokenInformation(restricted, TokenDefaultDacl, &dd, sizeof(dd));
+            }
+            LocalFree(system);
+        }
+    }
+    {
+        SECURITY_DESCRIPTOR psd;
+        SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, FALSE};
+        if (dacl && InitializeSecurityDescriptor(&psd, SECURITY_DESCRIPTOR_REVISION) &&
+            SetSecurityDescriptorDacl(&psd, TRUE, dacl, FALSE))
+            sa.lpSecurityDescriptor = &psd;
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof(si));
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        HANDLE std[3] = {si.hStdInput, si.hStdOutput, si.hStdError};
+        for (int i = 0; i < 3; i++)
+            if (std[i] && std[i] != INVALID_HANDLE_VALUE) SetHandleInformation(std[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        if (!CreateProcessAsUserW(restricted, NULL, cmd, sa.lpSecurityDescriptor ? &sa : NULL,
+                                  sa.lpSecurityDescriptor ? &sa : NULL, TRUE,
+                                  CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, wenv, NULL, &si, &pi)) {
+            failed = "start the jailed command";
+            goto done;
+        }
+        CloseHandle(pi.hThread);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hProcess);
+    }
+done:;
+    DWORD err = GetLastError();
+    if (dacl) LocalFree(dacl);
+    for (int i = 0; i < nsids; i++) if (sids[i]) LocalFree(sids[i]);
+    if (restricted) CloseHandle(restricted);
+    if (self) CloseHandle(self);
+    janet_sfree(cmd);
+    janet_sfree(wenv);
+    if (failed) { SetLastError(err); win_panic(failed); }
+    return janet_wrap_number((double) code);
+}
+
+#else /* POSIX */
+
+WINDOWS_ONLY(cfun_job_confine)
+WINDOWS_ONLY(cfun_acl_set)
+WINDOWS_ONLY(cfun_acl_sids)
+WINDOWS_ONLY(cfun_jail_run)
+
+#endif
+/* ---- end win-native-sandbox ---- */
+
+/* ---- win-native-service ---- */
+/*
+ * The background gateway on Windows: what systemd's user unit is on Linux
+ * and a LaunchAgent on macOS, a per-user Task Scheduler task (the Task
+ * Scheduler 2.0 COM API, ITaskService -- no schtasks.exe, no admin): it is
+ * registered from its XML definition, runs at the user's logon with the
+ * user's own interactive token at least privilege, and is asked its state,
+ * run, stopped and deleted here.  Beside it, the named event a `gateway
+ * stop' sets and the serving organism waits on (Windows has no SIGTERM),
+ * and the console a task's process is given, which the gateway lets go of
+ * for its log.
+ */
+
+#ifdef _WIN32
+
+static int task_com_up(void) {
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    return SUCCEEDED(co);
+}
+
+static void task_panic(const char *what, HRESULT hr) {
+    char buf[256];
+    DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD) hr,
+                             0, buf, sizeof(buf), NULL);
+    while (n > 0 && (buf[n - 1] == '\r' || buf[n - 1] == '\n' || buf[n - 1] == '.')) buf[--n] = 0;
+    if (n) janet_panicf("%s: %s (0x%08x)", what, buf, (unsigned) hr);
+    janet_panicf("%s: 0x%08x", what, (unsigned) hr);
+}
+
+/* The Task Scheduler's root folder, connected as this user; NULL with HR
+ * set when the service cannot be reached. */
+static ITaskFolder *task_root(HRESULT *hr) {
+    ITaskService *svc = NULL;
+    ITaskFolder *root = NULL;
+    *hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **) &svc);
+    if (FAILED(*hr)) return NULL;
+    VARIANT empty;
+    VariantInit(&empty);
+    *hr = ITaskService_Connect(svc, empty, empty, empty, empty);
+    if (SUCCEEDED(*hr)) {
+        BSTR slash = SysAllocString(L"\\");
+        *hr = ITaskService_GetFolder(svc, slash, &root);
+        SysFreeString(slash);
+    }
+    ITaskService_Release(svc);
+    return SUCCEEDED(*hr) ? root : NULL;
+}
+
+/* NAME's registered task, NULL when there is none (HR says why). */
+static IRegisteredTask *task_named(ITaskFolder *root, const char *name, HRESULT *hr) {
+    IRegisteredTask *task = NULL;
+    wchar_t *w = wide(name);
+    BSTR b = SysAllocString(w);
+    janet_sfree(w);
+    *hr = ITaskFolder_GetTask(root, b, &task);
+    SysFreeString(b);
+    return SUCCEEDED(*hr) ? task : NULL;
+}
+
+#define TASK_MISSING(hr) ((hr) == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || \
+                          (hr) == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+
+/* (task-register name xml) -> true once the task NAME holds the definition
+ * XML (created, or replaced), registered for this user's interactive
+ * logon; raises with Windows' words when the scheduler refuses it. */
+static Janet cfun_task_register(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    const char *name = (const char *) janet_getstring(argv, 0);
+    const char *xml = (const char *) janet_getstring(argv, 1);
+    int com = task_com_up();
+    HRESULT hr;
+    ITaskFolder *root = task_root(&hr);
+    if (!root) { if (com) CoUninitialize(); task_panic("the Task Scheduler", hr); }
+    wchar_t *wn = wide(name), *wx = wide(xml);
+    BSTR bn = SysAllocString(wn), bx = SysAllocString(wx);
+    janet_sfree(wn);
+    janet_sfree(wx);
+    VARIANT empty, sddl;
+    VariantInit(&empty);
+    VariantInit(&sddl);
+    IRegisteredTask *task = NULL;
+    hr = ITaskFolder_RegisterTask(root, bn, bx, TASK_CREATE_OR_UPDATE, empty, empty,
+                                  TASK_LOGON_INTERACTIVE_TOKEN, sddl, &task);
+    SysFreeString(bn);
+    SysFreeString(bx);
+    if (task) IRegisteredTask_Release(task);
+    ITaskFolder_Release(root);
+    if (com) CoUninitialize();
+    if (FAILED(hr)) task_panic("registering the gateway's task", hr);
+    return janet_wrap_true();
+}
+
+/* (task-delete name) -> true once the task NAME is gone, nil when there
+ * was none. */
+static Janet cfun_task_delete(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const char *name = (const char *) janet_getstring(argv, 0);
+    int com = task_com_up();
+    HRESULT hr;
+    ITaskFolder *root = task_root(&hr);
+    if (!root) { if (com) CoUninitialize(); task_panic("the Task Scheduler", hr); }
+    wchar_t *w = wide(name);
+    BSTR b = SysAllocString(w);
+    janet_sfree(w);
+    hr = ITaskFolder_DeleteTask(root, b, 0);
+    SysFreeString(b);
+    ITaskFolder_Release(root);
+    if (com) CoUninitialize();
+    if (TASK_MISSING(hr)) return janet_wrap_nil();
+    if (FAILED(hr)) task_panic("deleting the gateway's task", hr);
+    return janet_wrap_true();
+}
+
+/* (task-state name) -> nil when no task NAME is registered, else
+ * {:enabled :state :last-result :pids}: :state :running, :ready, :queued,
+ * :disabled or :unknown; :last-result the exit code or HRESULT of its last
+ * run (0x41303: never run); :pids the processes its running instances
+ * started.  Raises when the scheduler cannot be reached. */
+static Janet cfun_task_state(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const char *name = (const char *) janet_getstring(argv, 0);
+    int com = task_com_up();
+    HRESULT hr;
+    ITaskFolder *root = task_root(&hr);
+    if (!root) { if (com) CoUninitialize(); task_panic("the Task Scheduler", hr); }
+    IRegisteredTask *task = task_named(root, name, &hr);
+    ITaskFolder_Release(root);
+    if (!task) {
+        if (com) CoUninitialize();
+        if (TASK_MISSING(hr)) return janet_wrap_nil();
+        task_panic("reading the gateway's task", hr);
+    }
+    TASK_STATE st = TASK_STATE_UNKNOWN;
+    VARIANT_BOOL enabled = VARIANT_FALSE;
+    LONG last = 0;
+    IRegisteredTask_get_State(task, &st);
+    IRegisteredTask_get_Enabled(task, &enabled);
+    IRegisteredTask_get_LastTaskResult(task, &last);
+    JanetArray *pids = janet_array(0);
+    IRunningTaskCollection *running = NULL;
+    if (SUCCEEDED(IRegisteredTask_GetInstances(task, 0, &running)) && running) {
+        LONG count = 0;
+        IRunningTaskCollection_get_Count(running, &count);
+        for (LONG i = 1; i <= count; i++) {
+            VARIANT at;
+            VariantInit(&at);
+            at.vt = VT_I4;
+            at.lVal = i;
+            IRunningTask *one = NULL;
+            if (SUCCEEDED(IRunningTaskCollection_get_Item(running, at, &one)) && one) {
+                DWORD pid = 0;
+                if (SUCCEEDED(IRunningTask_get_EnginePID(one, &pid)) && pid)
+                    janet_array_push(pids, janet_wrap_number((double) pid));
+                IRunningTask_Release(one);
+            }
+        }
+        IRunningTaskCollection_Release(running);
+    }
+    IRegisteredTask_Release(task);
+    if (com) CoUninitialize();
+    const char *word = st == TASK_STATE_RUNNING ? "running" : st == TASK_STATE_READY ? "ready"
+                     : st == TASK_STATE_QUEUED ? "queued" : st == TASK_STATE_DISABLED ? "disabled" : "unknown";
+    JanetKV *s = janet_struct_begin(4);
+    janet_struct_put(s, janet_ckeywordv("enabled"), janet_wrap_boolean(enabled != VARIANT_FALSE));
+    janet_struct_put(s, janet_ckeywordv("state"), janet_ckeywordv(word));
+    janet_struct_put(s, janet_ckeywordv("last-result"), janet_wrap_number((double) (uint32_t) last));
+    janet_struct_put(s, janet_ckeywordv("pids"), janet_wrap_array(pids));
+    return janet_wrap_struct(janet_struct_end(s));
+}
+
+/* (task-control name verb) -> what VERB did to the task NAME: :run starts
+ * it now (IRegisteredTask::Run), :stop ends its running instances
+ * (IRegisteredTask::Stop), :enable and :disable set whether its logon
+ * trigger fires.  nil when there is no such task. */
+static Janet cfun_task_control(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    const char *name = (const char *) janet_getstring(argv, 0);
+    JanetKeyword verb = janet_getkeyword(argv, 1);
+    int com = task_com_up();
+    HRESULT hr;
+    ITaskFolder *root = task_root(&hr);
+    if (!root) { if (com) CoUninitialize(); task_panic("the Task Scheduler", hr); }
+    IRegisteredTask *task = task_named(root, name, &hr);
+    ITaskFolder_Release(root);
+    if (!task) {
+        if (com) CoUninitialize();
+        if (TASK_MISSING(hr)) return janet_wrap_nil();
+        task_panic("reading the gateway's task", hr);
+    }
+    const char *what;
+    if (!janet_cstrcmp(verb, "run")) {
+        VARIANT none;
+        VariantInit(&none);
+        IRunningTask *one = NULL;
+        hr = IRegisteredTask_Run(task, none, &one);
+        if (one) IRunningTask_Release(one);
+        what = "starting the gateway's task";
+    } else if (!janet_cstrcmp(verb, "stop")) {
+        hr = IRegisteredTask_Stop(task, 0);
+        what = "stopping the gateway's task";
+    } else if (!janet_cstrcmp(verb, "enable") || !janet_cstrcmp(verb, "disable")) {
+        hr = IRegisteredTask_put_Enabled(task, janet_cstrcmp(verb, "enable") ? VARIANT_FALSE : VARIANT_TRUE);
+        what = "enabling the gateway's task";
+    } else {
+        IRegisteredTask_Release(task);
+        if (com) CoUninitialize();
+        janet_panicf("expected :run, :stop, :enable or :disable, got %v", argv[1]);
+    }
+    IRegisteredTask_Release(task);
+    if (com) CoUninitialize();
+    if (FAILED(hr)) task_panic(what, hr);
+    return janet_wrap_true();
+}
+
+/* ---- the stop event ---- */
+
+/* (stop-event-open name) -> the named event NAME (Local\...), made when
+ * none is, not signalled; a pointer only this process's stop-event-wait
+ * reads. */
+static Janet cfun_stop_event_open(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *w = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = CreateEventW(NULL, TRUE, FALSE, w);
+    janet_sfree(w);
+    if (!h) win_panic("the gateway's stop event");
+    /* An event left signalled by a stop that found nobody is no stop for
+     * the organism opening it now. */
+    ResetEvent(h);
+    return janet_wrap_pointer(h);
+}
+
+/* (stop-event-wait event ms) -> true once EVENT is signalled (within MS
+ * milliseconds, 0 to only look), false otherwise. */
+static Janet cfun_stop_event_wait(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    HANDLE h = (HANDLE) janet_getpointer(argv, 0);
+    int32_t ms = janet_getinteger(argv, 1);
+    return janet_wrap_boolean(WaitForSingleObject(h, ms < 0 ? 0 : (DWORD) ms) == WAIT_OBJECT_0);
+}
+
+/* (stop-event-close event) */
+static Janet cfun_stop_event_close(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    CloseHandle((HANDLE) janet_getpointer(argv, 0));
+    return janet_wrap_nil();
+}
+
+/* (stop-event-set name) -> true when an organism holds the event NAME
+ * open and it is now signalled; nil when none does. */
+static Janet cfun_stop_event_set(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    wchar_t *w = wide((const char *) janet_getstring(argv, 0));
+    HANDLE h = OpenEventW(EVENT_MODIFY_STATE, FALSE, w);
+    janet_sfree(w);
+    if (!h) return janet_wrap_nil();
+    BOOL ok = SetEvent(h);
+    CloseHandle(h);
+    return janet_wrap_boolean(ok);
+}
+
+/* (console-detach log) -> true once this process, alone on a console of
+ * its own (the one Windows gives a task's console program), has let go of
+ * it and writes its standard output and error to the file LOG (appended);
+ * false when it shares its console with others (a terminal's) or has none,
+ * and keeps its streams. */
+static Janet cfun_console_detach(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    const char *log = (const char *) janet_getstring(argv, 0);
+    DWORD list[4];
+    DWORD n = GetConsoleProcessList(list, 4);
+    if (n != 1) return janet_wrap_false();
+    wchar_t *w = wide(log);
+    fflush(stdout);
+    fflush(stderr);
+    FILE *o = _wfreopen(w, L"ab", stdout);
+    FILE *e = _wfreopen(w, L"ab", stderr);
+    janet_sfree(w);
+    if (!o || !e) return janet_wrap_false();
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    SetStdHandle(STD_OUTPUT_HANDLE, (HANDLE) _get_osfhandle(_fileno(stdout)));
+    SetStdHandle(STD_ERROR_HANDLE, (HANDLE) _get_osfhandle(_fileno(stderr)));
+    FreeConsole();
+    return janet_wrap_true();
+}
+
+/* (process-parents) -> {pid parent-pid ...} for every process this user
+ * can see (a Toolhelp snapshot): what ps -o pid,ppid prints on POSIX. */
+static Janet cfun_process_parents(int32_t argc, Janet *argv) {
+    (void) argv;
+    janet_fixarity(argc, 0);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) win_panic("the process table");
+    JanetTable *t = janet_table(64);
+    PROCESSENTRY32W e;
+    e.dwSize = sizeof(e);
+    for (BOOL ok = Process32FirstW(snap, &e); ok; ok = Process32NextW(snap, &e))
+        janet_table_put(t, janet_wrap_number((double) e.th32ProcessID),
+                        janet_wrap_number((double) e.th32ParentProcessID));
+    CloseHandle(snap);
+    return janet_wrap_struct(janet_table_to_struct(t));
+}
+
+#else /* POSIX */
+
+WINDOWS_ONLY(cfun_process_parents)
+WINDOWS_ONLY(cfun_task_register)
+WINDOWS_ONLY(cfun_task_delete)
+WINDOWS_ONLY(cfun_task_state)
+WINDOWS_ONLY(cfun_task_control)
+WINDOWS_ONLY(cfun_stop_event_open)
+WINDOWS_ONLY(cfun_stop_event_wait)
+WINDOWS_ONLY(cfun_stop_event_close)
+WINDOWS_ONLY(cfun_stop_event_set)
+WINDOWS_ONLY(cfun_console_detach)
+
+#endif
+/* ---- end win-native-service ---- */
+/* ---- posix-native-tty ---- */
+/*
+ * The terminal's attributes and size on POSIX, by termios(3) and
+ * ioctl(TIOCGWINSZ) on the device itself, in place of the stty(1) the port
+ * ran for each (raw mode, echo, the size, the watchdog's restore).  The
+ * saved attributes are struct termios's own bytes, opaque to Janet.  On
+ * Windows the console API stands in (the console block); each refuses there.
+ */
+
+#ifndef _WIN32
+#include <termios.h>
+#include <sys/ioctl.h>
+
+static int tty_open(Janet *argv) {
+    const char *path = (const char *) janet_getstring(argv, 0);
+    return open(path, O_RDWR | O_NOCTTY | O_CLOEXEC);
+}
+
+/* (tty-attributes path) -> the terminal's attributes (struct termios's
+ * bytes), nil when PATH is no terminal */
+static Janet cfun_tty_attributes(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_nil();
+    struct termios t;
+    int ok = tcgetattr(fd, &t) == 0;
+    close(fd);
+    if (!ok) return janet_wrap_nil();
+    return janet_stringv((const uint8_t *) &t, (int32_t) sizeof(t));
+}
+
+/* (tty-set-attributes path attributes) -> whether PATH took ATTRIBUTES,
+ * bytes tty-attributes answered (tcsetattr, TCSADRAIN as stty sets) */
+static Janet cfun_tty_set_attributes(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    JanetByteView b = janet_getbytes(argv, 1);
+    if (b.len != (int32_t) sizeof(struct termios)) return janet_wrap_false();
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_false();
+    struct termios t;
+    memcpy(&t, b.bytes, sizeof(t));
+    int ok = tcsetattr(fd, TCSADRAIN, &t) == 0;
+    close(fd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (tty-raw path) -> whether PATH went raw, as `stty -icanon -echo -echoe
+ * -echok -echonl -isig -iexten -ignbrk -brkint -parmrk -istrip -inlcr
+ * -igncr -icrnl -ixon -parenb cs8 min 1 time 0` set it: output processing
+ * kept, so a newline still carries its return */
+static Janet cfun_tty_raw(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_false();
+    struct termios t;
+    int ok = tcgetattr(fd, &t) == 0;
+    if (ok) {
+        t.c_lflag &= ~(tcflag_t)(ICANON | ECHO | ECHOE | ECHOK | ECHONL | ISIG | IEXTEN);
+        t.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+        t.c_cflag &= ~(tcflag_t)(PARENB | CSIZE);
+        t.c_cflag |= CS8;
+        t.c_cc[VMIN] = 1;
+        t.c_cc[VTIME] = 0;
+        ok = tcsetattr(fd, TCSADRAIN, &t) == 0;
+    }
+    close(fd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (tty-echo path on) -> whether PATH took echo ON or off (`stty [-]echo`) */
+static Janet cfun_tty_echo(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+    int on = janet_truthy(argv[1]);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_false();
+    struct termios t;
+    int ok = tcgetattr(fd, &t) == 0;
+    if (ok) {
+        if (on) t.c_lflag |= ECHO; else t.c_lflag &= ~(tcflag_t) ECHO;
+        ok = tcsetattr(fd, TCSADRAIN, &t) == 0;
+    }
+    close(fd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (tty-sane path) -> whether PATH took sane attributes, as `stty sane`
+ * gives them: line editing, echo, signal keys, CR/NL translation, output
+ * processing; the watchdog's restore when raw mode saved nothing */
+static Janet cfun_tty_sane(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_false();
+    struct termios t;
+    int ok = tcgetattr(fd, &t) == 0;
+    if (ok) {
+        t.c_iflag |= BRKINT | ICRNL | IXON;
+        t.c_iflag &= ~(tcflag_t)(IGNBRK | PARMRK | ISTRIP | INLCR | IGNCR);
+        t.c_oflag |= OPOST | ONLCR;
+        t.c_lflag |= ICANON | ECHO | ECHOE | ECHOK | ISIG | IEXTEN;
+        t.c_lflag &= ~(tcflag_t) ECHONL;
+        t.c_cflag &= ~(tcflag_t)(PARENB | CSIZE);
+        t.c_cflag |= CS8 | CREAD;
+        t.c_cc[VMIN] = 1;
+        t.c_cc[VTIME] = 0;
+        ok = tcsetattr(fd, TCSADRAIN, &t) == 0;
+    }
+    close(fd);
+    return janet_wrap_boolean(ok);
+}
+
+/* (tty-size path) -> [columns rows] of the terminal at PATH (TIOCGWINSZ),
+ * nil when it is no terminal or reports none */
+static Janet cfun_tty_size(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+    int fd = tty_open(argv);
+    if (fd < 0) return janet_wrap_nil();
+    struct winsize w;
+    int ok = ioctl(fd, TIOCGWINSZ, &w) == 0;
+    close(fd);
+    if (!ok || w.ws_col == 0 || w.ws_row == 0) return janet_wrap_nil();
+    Janet pair[2] = {janet_wrap_number(w.ws_col), janet_wrap_number(w.ws_row)};
+    return janet_wrap_tuple(janet_tuple_n(pair, 2));
+}
+
+#else
+
+#define POSIX_TTY_ONLY(name) \
+    static Janet name(int32_t argc, Janet *argv) { \
+        (void) argc; (void) argv; \
+        janet_panic("ncsys: a POSIX terminal call, and this is Windows (the console block stands in)"); \
+    }
+POSIX_TTY_ONLY(cfun_tty_attributes)
+POSIX_TTY_ONLY(cfun_tty_set_attributes)
+POSIX_TTY_ONLY(cfun_tty_raw)
+POSIX_TTY_ONLY(cfun_tty_echo)
+POSIX_TTY_ONLY(cfun_tty_sane)
+POSIX_TTY_ONLY(cfun_tty_size)
+
+#endif
+/* ---- end posix-native-tty ---- */
+
 static const JanetReg cfuns[] = {
     {"context", cfun_context, "(tls/context &opt cafile verify)\n\nA client TLS context. Verifies peers against the system store (and SSL_CERT_FILE) unless verify is false."},
     {"client", cfun_client, "(tls/client ctx hostname)\n\nA client session bound to memory BIOs, with SNI and hostname checks."},
@@ -2411,6 +3586,48 @@ static const JanetReg cfuns[] = {
     {"console-inject", cfun_console_inject, "(console-inject records)\n\nWindows: put raw 20-byte INPUT_RECORDs on CONIN$ as if typed; how many went, nil without a console."},
     {"exit-process", cfun_exit_process, "(exit-process code)\n\nWindows: end the process now with CODE (ExitProcess), no teardown, every thread with it."},
     /* ---- end win-watchdog ---- */
+    /* ---- win-native-rest ---- */
+    {"console-ctrl-arm", cfun_console_ctrl_arm, "(console-ctrl-arm &opt hold-ms)\n\nWindows: take the console's control events from here (Ctrl-C and Ctrl-Break no longer end the process; a closing console waits up to HOLD-MS, 4500, for console-ctrl-done); whether the handler is installed."},
+    {"console-ctrl-disarm", cfun_console_ctrl_disarm, "(console-ctrl-disarm)\n\nWindows: the console's control events end the process again."},
+    {"console-ctrl-take", cfun_console_ctrl_take, "(console-ctrl-take)\n\nWindows: the control events since the last take: an :interrupt for each Ctrl-C or Ctrl-Break, then :close, :logoff or :shutdown while the console ends."},
+    {"console-ctrl-done", cfun_console_ctrl_done, "(console-ctrl-done)\n\nWindows: a closing console's wait is over."},
+    {"console-read-line", cfun_console_read_line, "(console-read-line)\n\nWindows: a line typed at the console (ReadConsoleW, cooked) as UTF-8 without its ending; :interrupt when Ctrl-C cut it short; nil at the end of input or without a console. Blocks."},
+    {"file-id", cfun_file_id, "(file-id path)\n\nThe identity of what PATH names, links followed: VOLUME:INDEX on Windows, DEV:INO on POSIX; nil when nothing is there."},
+    {"symlink-create", cfun_symlink_create, "(symlink-create link target &opt folder)\n\nWindows: a symbolic link at LINK naming TARGET (a folder's with FOLDER), unprivileged where Developer Mode allows; true, or nil when Windows grants no link."},
+    {"os-version", cfun_os_version, "(os-version)\n\nWindows: the running Windows' MAJOR.MINOR.BUILD (RtlGetVersion), or nil."},
+    /* ---- end win-native-rest ---- */
+    /* ---- win-native-sandbox ---- */
+    {"job-confine", cfun_job_confine, "(job-confine memory-mb)\n\nWindows: put this process in a job object of its own: MEMORY-MB megabytes of committed memory at most (none when 0), no clipboard, desktops, display settings, global atoms, foreign USER handles, system parameters or logoff, its children held and ended with it."},
+    {"acl-set", cfun_acl_set, "(acl-set path sid modes)\n\nWindows: replace PATH's explicit entries for SID (S-1-...) with MODES, a list of :read, :modify, :deny-read, :deny-write; inherited within a folder."},
+    {"acl-sids", cfun_acl_sids, "(acl-sids path)\n\nWindows: PATH's DACL as [kind sid mask inherited] rows, kind :allow or :deny; nil when unreadable."},
+    {"jail-run", cfun_jail_run, "(jail-run argv env jail-sid)\n\nWindows: run ARGV under this process's token restricted to JAIL-SID, Everyone, Users, RESTRICTED and the logon session (no privileges), ENV its whole environment, on this process's standard handles; its exit code."},
+    /* ---- end win-native-sandbox ---- */
+    /* ---- win-native-service ---- */
+    {"task-register", cfun_task_register, "(task-register name xml)\n\nWindows: register the Task Scheduler task NAME (this user's, interactive logon) from its XML definition, created or replaced; true."},
+    {"task-delete", cfun_task_delete, "(task-delete name)\n\nWindows: delete the task NAME; true, nil when there was none."},
+    {"task-state", cfun_task_state, "(task-state name)\n\nWindows: the task NAME as {:enabled :state :last-result :pids}, nil when none is registered."},
+    {"task-control", cfun_task_control, "(task-control name verb)\n\nWindows: :run, :stop, :enable or :disable the task NAME; true, nil when there is no such task."},
+    {"stop-event-open", cfun_stop_event_open, "(stop-event-open name)\n\nWindows: the named event NAME, made when none is, reset."},
+    {"stop-event-wait", cfun_stop_event_wait, "(stop-event-wait event ms)\n\nWindows: whether EVENT is signalled within MS milliseconds."},
+    {"stop-event-close", cfun_stop_event_close, "(stop-event-close event)"},
+    {"stop-event-set", cfun_stop_event_set, "(stop-event-set name)\n\nWindows: signal the named event NAME; true, nil when no process holds it."},
+    {"console-detach", cfun_console_detach, "(console-detach log)\n\nWindows: alone on a console of its own, let go of it and write stdout and stderr to LOG; whether it did."},
+    {"process-parents", cfun_process_parents, "(process-parents)\n\nWindows: every process's parent, {pid parent-pid ...}, from a Toolhelp snapshot."},
+    /* ---- end win-native-service ---- */
+    /* ---- win-native-private ---- */
+    {"owner-only", cfun_owner_only, "(owner-only path &opt folder)\n\nWindows: PATH's DACL made protected, one ACE: full control for this process's user (a FOLDER's inherited by what is made in it) -- what 0600 and 0700 are on POSIX; whether it took."},
+    {"owner-only?", cfun_owner_only_p, "(owner-only? path)\n\nWindows: whether PATH's DACL is protected and admits this process's user alone; nil when it cannot be read."},
+    {"known-folder", cfun_known_folder, "(known-folder which)\n\nWindows: the path of :profile, :local-app-data or :roaming-app-data (SHGetKnownFolderPath), or nil."},
+    {"temp-path", cfun_temp_path, "(temp-path)\n\nWindows: the user's temporary folder (GetTempPathW), or nil."},
+    /* ---- end win-native-private ---- */
+    /* ---- posix-native-tty ---- */
+    {"tty-attributes", cfun_tty_attributes, "(tty-attributes path)\n\nPOSIX: the terminal's attributes at PATH (struct termios's bytes), nil when PATH is no terminal."},
+    {"tty-set-attributes", cfun_tty_set_attributes, "(tty-set-attributes path attributes)\n\nPOSIX: set what tty-attributes answered; whether it took."},
+    {"tty-raw", cfun_tty_raw, "(tty-raw path)\n\nPOSIX: raw mode on PATH, output processing kept; whether it took."},
+    {"tty-echo", cfun_tty_echo, "(tty-echo path on)\n\nPOSIX: echo on or off; whether it took."},
+    {"tty-sane", cfun_tty_sane, "(tty-sane path)\n\nPOSIX: stty sane's attributes on PATH; whether it took."},
+    {"tty-size", cfun_tty_size, "(tty-size path)\n\nPOSIX: [columns rows] of the terminal at PATH (TIOCGWINSZ), nil when none."},
+    /* ---- end posix-native-tty ---- */
     {NULL, NULL, NULL}
 };
 

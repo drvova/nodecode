@@ -47,8 +47,8 @@ behaves differently or is not ported.
 | `gateway/secrets.lisp`, the secret-file tier of `engine/provider.lisp` | `secrets.janet` | One 0600 file per API key under `<home>/secrets/`; `secrets split`, `secrets list` |
 | (none) | `sandbox.janet` | Isolated eval: a separate worker process with capabilities dropped |
 | `gateway/background.lisp`, `lanes.lisp` | `tasks.janet` | Supervised fibers, bounded parallelism, timeouts |
-| `gateway/background.lisp` (the gateway unit, `gateway on/off/restart/status/logs/run`), `keep-running` of `gateway/gateway.lisp` | `background.janet`, `organism.janet`, `main.janet` | This home's organism kept running by systemd (a user unit) or launchd (a LaunchAgent); see "Background gateway" |
-| `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through stty(1), on Windows through the console's modes and screen buffer, its keys read as input records (win32-input-mode); the Elm program loop on fibers; the cell diff painter |
+| `gateway/background.lisp` (the gateway unit, `gateway on/off/restart/status/logs/run`), `keep-running` of `gateway/gateway.lisp` | `background.janet`, `organism.janet`, `main.janet` | This home's organism kept running by systemd (a user unit), launchd (a LaunchAgent) or, on Windows, the Task Scheduler (a logon task); see "Background gateway" |
+| `term/` (terminal, program, screen, input, render, width, message) | `term/*.janet` | Raw mode and the size through termios and TIOCGWINSZ (ncsys.c's posix-native-tty block), on Windows through the console's modes and screen buffer, its keys read as input records (win32-input-mode); the Elm program loop on fibers; the cell diff painter |
 | `session/workspace-journal.lisp` | `workspace-journal.janet` | Windows only: a `ReadDirectoryChangesW` epoch per workspace, so an unmoved one skips its capture's walk |
 | (none: this port's own) | `ui/*.janet` | The UI library the TUI draws with: text measure and wrap, styles and SGR, the cell canvas and its borders and washes, a box layout, list, field, key hints, hit regions, toasts, progress and tables; pure Janet, packed with the TUI. See `docs/ui.md`; `examples/ui-gallery.janet` shows it |
 | `tui/` core (model, view, frame, paint, theme, keys, mouse, editor, composer, status, timestamps, history, connection, fact-block, `transcript/`) | `tui/*.janet`, `tui/transcript/*.janet` | The full-screen TUI, the default at a terminal; see "Full-screen TUI" |
@@ -120,7 +120,14 @@ redefinition by the agent reaches shipped callers at once.
   The worker starts from a fresh environment with a scrubbed process
   environment, and calls Janet's `sandbox` before it reads a form. That
   drop is enforced in C and cannot be undone.
-- The worker runs under `ulimit -v` and a wall-clock deadline.
+- The worker runs under a memory bound and a wall-clock deadline: `ulimit
+  -v` on POSIX; on Windows a job object the worker puts itself in before it
+  reads the request (`sys/job-confine`: committed memory, the UI limits --
+  no clipboard, desktops, display settings, global atoms, foreign USER
+  handles, system parameters, logoff -- its children ended with it, no
+  breakaway). The worker confines itself rather than being started
+  suspended and assigned by the parent because the parent needs os/spawn's
+  pipes; it is this program, running nothing it was sent until then.
 - The policies are:
   - `pure`: no fs, net, subprocess, ffi or env.
   - `readonly`: pure, but may read files.
@@ -602,7 +609,8 @@ until the key changes; a boot receipt whose process died poisons the key;
 prune keeps the newest two images and drops parts no folder owns after a
 day; a keeper in the serving organism looks every 5 s, backing off to 60 s
 while nothing moves. Differences: sha256 instead of FNV for the key; the
-image is thawed in place instead of `exec`ed; no prove-self step in the
+image is thawed in place instead of `exec`ed, so the cache is kept on
+Windows too, where upstream keeps none; no prove-self step in the
 keeper (the verify at build time is the gate); a folder holding a value
 that cannot be frozen gets a failed marker rather than an image.
 
@@ -1111,8 +1119,19 @@ same dictionary lets the image carry the full-screen TUI packed (see
   binary; a restart under systemd ends what a tool shell left running in
   the unit's group (upstream moves those trees to scopes of their own
   first); a stop does not watch for an organism too frozen to take its
-  signal; two units serving one home are not reported. Windows has no arm,
-  as upstream has none (its logon task is still to come there).
+  signal; two units serving one home are not reported. Windows' arm is a
+  per-user logon task of the Task Scheduler (manager `taskscheduler`, the
+  default there), registered through the Task Scheduler 2.0 COM API with
+  no admin rights: its XML (`<LOCALAPPDATA>\nodecode\gateway\<label>.xml`,
+  the same marker comment) runs `nodecode --home HOME gateway run` at your
+  logon with your interactive token, least privilege, restarted on failure
+  each minute, no time limit; the log is `<label>.log` beside it, which
+  `gateway run` points its output at once it leaves the task's console
+  (rotated past 8 MiB). `status` reads the task's state, last result and
+  running pids. A stop sets the named event `Local\nodecode-stop-<digest
+  of the home>` that `serve` waits on (falling back to the shutdown
+  command), waits 20 seconds, then ends the owner's tree. `logs --follow`
+  polls the file itself, with no tail or PowerShell.
 - **Account.** `nodecode login [--api]`, `logout` and `machine link [CODE]`
   speak upstream's protocol: `POST /api/link` (code, login, keys, host, os,
   arch, release), the poll `GET /api/link/<id>` with the poll secret as
@@ -1357,7 +1376,7 @@ field, the key-hint bar, hit regions, the toast stack -- is the UI library's
 How it differs:
 
 - **Size.** Janet has no SIGWINCH binding, so a fiber measures the terminal
-  through `stty size` every 0.25 s, as upstream's Windows path polls; on
+  (TIOCGWINSZ, `sys/tty-size`) every 0.25 s, as upstream's Windows path polls; on
   Windows the console's screen buffer is read every 0.1 s, upstream's
   interval there.
 - **Worker.** `tui/worker.lisp` guards SBCL threads. Here commands run in
@@ -1544,8 +1563,8 @@ How it differs:
   the input fiber; two Ctrl+C presses (0x03 or kitty's `CSI 99;5u`) within
   1.5 seconds that the loop does not acknowledge within 1.5 more, or a quit
   the shutdown does not finish within 1.5 seconds, write the exit path's
-  bytes (`terminal/exit-sequence`), restore the stty attributes saved
-  before raw mode (`stty sane` without them) and exit with status 1
+  bytes (`terminal/exit-sequence`), restore the termios attributes saved
+  before raw mode (`sys/tty-sane` without them) and exit with status 1
   (prime exits 0). On Windows the same thread owns the console natively:
   it waits on CONIN$ (WaitForSingleObject, 20 ms at a time so a pause or
   stop is seen), takes the records (ReadConsoleInputW) and forwards their
@@ -1797,14 +1816,47 @@ What is ported, file by file:
   splits a path on either separator and refuses a colon in a path, and a
   backslash or colon in an uploaded name; an answer's `file:///C:/x` image
   and a file: URI (`markdown.janet`, `image/facts.janet`) are native paths;
-  the cache is under LOCALAPPDATA (`paths.janet`); `self-argv` names the
-  running executable (GetModuleFileNameW).
+  `self-argv` names the running executable (GetModuleFileNameW). Paths
+  compare as Windows' file systems do (`util/path-key`, `same-path?`,
+  `path-within?`): letters without case (ASCII), `/` and `\` alike -- the
+  Files view's bounds, the home written `~`, an import's roots, a moved
+  session's folder, the snapshot storage's place in its workspace; a share
+  (`\\server\share`) is absolute. nodecode.exe carries a manifest
+  (`tools/windows/nodecode.manifest`, linked by windres): longPathAware,
+  so paths past MAX_PATH work where the LongPathsEnabled policy allows,
+  and asInvoker.
+- **Per-user folders** (`util/home-dir`, `local-app-data`,
+  `roaming-app-data`, `cache-root`; ncsys's `known-folder`): the home is
+  HOME, else USERPROFILE, else the profile folder (FOLDERID_Profile); the
+  cache is XDG_CACHE_HOME, else LOCALAPPDATA, else FOLDERID_LocalAppData.
+  The environment wins where it names a folder, so a throwaway home
+  (`launch/throwaway-environment`) stays whole; the known folder answers
+  when it names none.
+- **Private files** (`util/owner-only!`, ncsys's `owner-only`): where
+  POSIX sets 0600 or 0700 -- secrets, auth.json, the operator token,
+  snapshots and their manifests, backups, the sandbox mark, the jail's
+  settings, the channel files of board and link, MCP's sign-ins, chrome's
+  bridge secret, the editor's draft -- Windows gets a protected access
+  list (nothing inherited from the folder above) of one entry: full
+  control for the user the process runs as. As with 0600, nobody else is
+  named, not Administrators and not SYSTEM (an administrator can still
+  take ownership, as root can read a 0600 file). A folder's entry is
+  inherited, so what is made in it is the owner's alone too. A file
+  system with no access lists (FAT, some shares) is left as it was.
 - **The network**: the TLS context adds the Windows ROOT and CA stores
   (`lib/dial.lisp`); a refused, unknown or unreachable host is named from
   Winsock's own words (`account.janet`).
-- **Profiles** (`profiles.janet`, from `organism/profile.lisp`): Windows
-  makes no symbolic link without a privilege, so what POSIX links is
-  copied and recorded as carried. Folders copy in this process on every
+- **Profiles** (`profiles.janet`, from `organism/profile.lisp`): what
+  POSIX links, Windows links as it can without a privilege
+  (`util/link-folder`, `util/link-file`): a folder -- `secrets`, a
+  knowledge cell, a cell linked into the home -- by a junction; a file --
+  `auth.json` -- by a symbolic link where Developer Mode grants one
+  unprivileged, else it is copied and recorded as carried. A made cell's
+  `:source` folder and an import's skill library are junctions too.
+  `util/link?` and `util/read-link` tell a junction or link by its reparse
+  point, since Janet's `os/lstat` follows one there and `os/readlink` and
+  `os/symlink` refuse (the Files view lists a junction by where it leads,
+  never as a folder of the session's). Folders copy in this process on every
   platform (`util/copy-tree`, what `cp -a` and robocopy did): bytes in
   64 KiB pieces, on POSIX modes and modification times kept and links
   made again, on Windows a junction made again as a junction. `sandbox
@@ -1817,11 +1869,42 @@ What is ported, file by file:
   (GetFileType, ncsys's `stdin-kind`, as upstream asks it).
 - **Stat and temporary files** (`util.janet`): `exists?`, `file?` and
   `dir?` trim a trailing separator first (Windows' stat finds no `dir/`);
-  `temp-dir` is TMPDIR, else TEMP or TMP, else /tmp.
+  `temp-dir` is TMPDIR, else the user's temporary folder (GetTempPathW,
+  ncsys's `temp-path`: TMP, TEMP, the profile's), else /tmp.
 - **Cells**: cron's check runs through `util/shell-argv` (Git for Windows'
   sh.exe, as exec's `sh`); board, team, link and chrome replace files with
   `rename-over`; mcp's `${file:PATH}` takes a drive-qualified path, and its
-  child's stderr starts at the log's end.
+  child's stderr starts at the log's end; the channel kit's scratch
+  folders are `util/temp-dir`'s (TEMP), not /tmp.
+- **The console's control events** (`term/console-events.janet`, ncsys's
+  win-native-rest block): what POSIX delivers as SIGINT and SIGHUP, the
+  console delivers to a control handler (SetConsoleCtrlHandler) that ends
+  the process by default. The port's handler counts Ctrl-C and Ctrl-Break,
+  and holds a closing console (CTRL_CLOSE_EVENT, a logoff, a shutdown) open
+  for up to 4.5 s; a fiber takes what it counted every 0.1 s. The line
+  shell answers a Ctrl-C as its SIGINT handler does on POSIX -- the running
+  turn cancelled, else the shell ended (130) -- and a closing window as
+  SIGHUP (the connection closed, 129); the TUI hangs up as on SIGHUP, and
+  drops a Ctrl-Break, as raw mode drops SIGINT's key on POSIX.
+- **The background gateway** (`background.janet`, `main.janet`, ncsys's
+  win-native-service block): a per-user Task Scheduler logon task, through
+  the COM API and without admin rights (`NODECODE_SERVICE_MANAGER`
+  `taskscheduler`, or `none`). The task has no environment of its own, so
+  its command carries `--home HOME` (quoted as CommandLineToArgvW reads).
+  `serve` stops on the home's named stop event, on the console's control
+  events, or on the shutdown command; `gateway stop` sets the event, waits
+  20 s, then ends the owner's tree. `logs --follow` polls the log file.
+  See "Background gateway".
+- **The line shell's console lines** (`stdin.janet`): read as the
+  console's own UTF-16 (ReadConsoleW, cooked), so typed text arrives whole
+  whatever the code page; a Ctrl-C cuts the read short and the prompt is
+  written again, where Janet's getline would read it as end of input.
+- **A key's `!command`** (`provider.janet`): `sh -lc` through
+  `util/shell-argv`, Git for Windows' sh.exe on Windows (upstream's
+  shell-argv with LOGIN), its tree in a job object, so a timeout ends it
+  whole. **The external editor** (Ctrl+G) is Notepad when neither VISUAL
+  nor EDITOR names one, and without Git for Windows the command's words
+  start as they are. A shell write to NUL counts as no write (`activity`).
 
 Differences from upstream on Windows:
 - Upstream refuses snapshots on Windows ("Windows has no fork"); the
@@ -1829,18 +1912,25 @@ Differences from upstream on Windows:
 - Upstream's git redirector (a perf shortcut around `git.exe`'s start
   cost) is not ported: git is run as on POSIX.
 - Windows has no signals Janet can catch (`os/sigaction` refuses there):
-  `serve` stops on the shutdown command or is ended whole, and the line
-  shell's Ctrl-C ends the shell rather than cancelling the running turn.
-- No warm launch images on Windows (`launch/warm-cache-directory`), as
-  upstream keeps none there.
+  `serve` stops on the home's stop event (`gateway stop`), on the console's
+  control events (the same `term/console-events` the line shell and the
+  TUI take), or on the shutdown command.
+- The background gateway is a Task Scheduler logon task where upstream has
+  no Windows arm (see "Background gateway").
+- Warm launch images on Windows (`launch/warm-cache-directory`), where
+  upstream keeps none (it execs an SBCL core; the port thaws in place). The
+  key reads each file's modification time to the nanosecond there
+  (`sys/modified`), and a folder is known by its volume and file index
+  (`util/file-identity`), since `os/stat` answers whole seconds and no
+  inode on Windows.
 - Text piped into a launch is read to its end without the one-second
   "reading the first prompt from stdin" notice.
 - A profile archive is packed, gzipped and unpacked in process
   (`archive.janet`), on Windows and POSIX alike: upstream's gzip-file
   everywhere, and no `tar`. A link is stored as a link on POSIX and by its
   content on Windows; unpacking makes symbolic links on POSIX only.
-- POSIX file modes (0600, 0700) are not set on Windows, as upstream sets
-  none there; the files sit in the user's profile.
+- Owner-only access lists where POSIX sets 0600 and 0700 (see Private
+  files above); upstream sets none on Windows.
 
 ### Building and testing on Linux
 
@@ -1893,21 +1983,25 @@ is that janet.exe (build/windows is on wine's PATH), busybox also stands
 in as `bash` (tools/build-windows.sh copies it so), and each file gets a
 test root of its own, named from its drive (`Z:/tmp/ncw-PID/N`): wine
 hands every process the same few pids, so scratch homes named by pid
-would meet. With no argument it runs every test file but the seven
-`windows-excluded` names below: 80 files, 8,637 checks, every one
-holding.
+would meet. With no argument it runs every test file but the four
+`windows-excluded` names below: every other file, every check
+holding (test-cell-team and test-channel-peers joined the run when the
+team's scripts and the board promote stopped calling flock).
 
 A check that asserts what Windows does not do is not run there, and says
 so (`not-on-windows` and `check-mode` in test/harness.janet print "(not
-checked on Windows) ... -- why"): POSIX modes (0600, 0700), which upstream
-does not set on Windows; systemd, launchd and the notify socket
-(test-background); the installed layout's symlinks and the restart
+checked on Windows) ... -- why"): POSIX modes other than 0600 and 0700
+(those are checked as owner-only access lists, `check-owner-only`, except
+under wine, which takes an access list and keeps none: there they are
+skipped, saying so); systemd, launchd and the notify socket
+(test-background, whose Task Scheduler checks run there instead); the
+installed layout's symlinks and the restart
 script stand-in (test-update, test-restart: test-windows covers the
-Windows layout); python3's pty (the TUI's end-to-end tests); ulimit
-(test-sandbox's memory cap); an empty environment variable, which
+Windows layout); python3's pty (the TUI's end-to-end tests); a job
+object's memory limit, which wine does not enforce (test-sandbox's memory
+cap; it runs on Windows); an empty environment variable, which
 `_putenv("X=")` removes (test-catalog); find(1) (test-home-sandbox,
-where `find` is Windows' FIND, under upstream too); the warm launch cache,
-which upstream keeps none of on Windows (test-snapshot); the no-terminal
+where `find` is Windows' FIND, under upstream too); the no-terminal
 refusal (on Windows the console is the line shell's); the hermetic
 posture (test-provider-wire); `web`'s no-display answer (Windows has no
 DISPLAY: the page goes to the default browser). Where Windows has its own
@@ -1928,9 +2022,24 @@ file times to the nanosecond,
 pid checks; a rename over a file another process holds open; the TLS
 context with the system stores; the shell through MinGit's sh.exe;
 nodecode.exe `serve`, `rpc`, `acp`, `mcp`, `web --print`, checkpoints
-across its restart; every cell's suite but team's.
+across its restart; the warm launch cache end to end (an image built,
+verified, published, booted, and asked for by a serving organism: the
+three warm tests of test-snapshot); a file's identity; every cell's suite,
+team's included (its ./note, ./lock and ./verify through sh.exe and
+`nodecode.exe append`/`lock`), and the board promote of test-channel-peers;
+the gateway's Task Scheduler task registered, read and deleted, its stop
+event and a serving organism stopped by it (`gateway stop`, in about
+0.6 s), the process parents from Toolhelp, and `gateway status`, `on` (to
+the task's registration), `logs` and `off` by hand.
 
 Compiled, not verified under wine:
+- Starting the gateway's task: wine 9.0's IRegisteredTask::Run answers
+  E_NOTIMPL, so `gateway on` registers the task and then reports that
+  error there, and `restart` likewise; its put_Enabled is a stub, so a
+  disabled task still reads enabled (test-background skips that check
+  under wine, saying so). The logon trigger, the restart on failure, and
+  `gateway run` leaving the task's console for its log (FreeConsole) need
+  a real logon session.
 - Junctions, and so the release layout's `current`: wine 9.0 answers
   FSCTL_SET_REPARSE_POINT with ERROR_NOT_SUPPORTED (50). test-windows
   skips those two tests under wine, saying so, and runs them on Windows.
@@ -1942,6 +2051,14 @@ Compiled, not verified under wine:
   under Xvfb with wine's explorer running it is taken and removed).
 - ShellExecuteExW's success (it would start a handler); its refusal of a
   file that is not there is checked.
+- The console's control events and its cooked line read: arming the
+  handler and an empty take are checked, and a console line read with no
+  console answers nil; a real Ctrl-C and a closing window need a console.
+- The links `util/link-folder` and `util/link-file` make: wine makes no
+  junction (above), and its CreateSymbolicLinkW answers success and makes
+  nothing, which `symlink-create` reads as no link -- so under wine a
+  profile's shared entries are copied, as before, and test-windows skips
+  the links test, saying so.
 
 The files left out (`windows-excluded`), each for a reason checked under
 wine:
@@ -1949,16 +2066,8 @@ wine:
   copies what POSIX links).
 - test-channel-cards (its voice card) and test-discord-voice: ffmpeg
   encodes the spoken answer; it is not on wine's PATH.
-- test-channel-peers: the promote script runs `flock`, which MinGit's
-  busybox has not ("flock: not found").
 - test-import: its fixtures' SQLite databases are written by python3, not
   on wine's PATH.
-- test-cell-team: a team folder holds the appender `./log` and its file
-  `LOG`, one file on a file system that ignores case (Windows'), so each
-  write of LOG replaces the script; its `flock` is busybox's missing one
-  too. A layout question for the cell, not a test's; the rest of its
-  Windows port (the folder named by drive, ./verify through sh.exe, the
-  rename over a held file) holds.
 
 What the wine runs found and fixed, besides the patches above: the
 organism's serve refused to stop (`os/sigaction`, which Windows has not,
@@ -1998,10 +2107,10 @@ what test-jail and test-secrets run the gated verbs through.
 (the shell, line or full-screen, and `setup`); with `serve`, `rpc` or a
 one-shot command it is refused, `--sandbox is a shell's flag`. Before
 anything paints, `jail/preflight`:
-- refuses with upstream's sentence when it cannot run: not Linux (macOS
-  and Windows are refused, as upstream: srt's macOS backend is
+- refuses with upstream's sentence when it cannot run: neither Linux nor
+  Windows (macOS is refused, as upstream: srt's macOS backend is
   `sandbox-exec`, but upstream wires no seatbelt profile and nor does the
-  port); no srt (`$NODECODE_SRT`, else `srt` on PATH); no `bwrap`; no
+  port; Windows has a jail of the port's own, below); on Linux no srt (`$NODECODE_SRT`, else `srt` on PATH); no `bwrap`; no
   `socat`, or one without `ACCEPT-FD` (before 1.7.4); a home whose
   `sandbox/srt/` path passes 72 bytes (srt's sockets live there); the
   background gateway serving this home; an organism already holding the
@@ -2093,6 +2202,50 @@ the bridge; that organism runs under seccomp, in a pid namespace of its
 own, `NODECODE_SANDBOXED=1`, on the plan's port; the home is marked, and a
 plain launch is refused afterwards.
 
+**Windows' jail** (where upstream refuses). No srt, namespace or seccomp
+exists there, so the settings above are carried out by Windows' own
+access checks (ncsys's win-native-sandbox block):
+- The serve runs under a restricted token (`sys/jail-run`:
+  CreateRestrictedToken with every privilege dropped but change-notify,
+  and restricting SIDs this home's jail SID -- `jail/jail-sid`, S-1-9-...
+  from the home's digest, the same at every launch -- Everyone, Users,
+  RESTRICTED and the logon session; CreateProcessAsUserW, a default DACL
+  that lets the jailed process open what it makes). Every open must pass
+  the account's access and, besides, be granted to one of those SIDs. The
+  account's profile is granted to the account alone, so it is closed to
+  the jail whole, as `$HOME`'s denyRead closes it on Linux.
+- srt's filesystem lists become ACL entries for the jail SID
+  (`jail/windows-acl`, `sys/acl-set`): allowWrite a grant of modify
+  (inherited), allowRead a grant of read, denyRead and denyWrite deny
+  entries -- auth.json, operator-token, backups/, link/state.json; the
+  config the launcher reads, sandbox.jsonc, the settings file, the mark,
+  secrets/, the executable. The profile and /tmp are no entries (nothing
+  grants them; a denial inherited over a whole profile would rewrite every
+  ACL under it). The entries stay on the files after the jail ends; they
+  name only the jail's SID. They are laid down once per policy (a stamp,
+  `sandbox/acl-applied`), since a folder's grant is rewritten into every
+  file under it.
+- `nodecode jail-run SETTINGS -- ARGV` (taken before the launch's options
+  are parsed) stands where srt stands: it reads the settings file's
+  `windows` part, lays the ACLs down, and runs the serve under the token
+  with NODECODE_SANDBOXED, the launch's NODECODE_GATEWAY_PORT, the cache
+  and TMP/TEMP under the home, NODECODE_PRISTINE taken away; it waits and
+  exits with the serve's code. The gateway binds the port on the host's
+  loopback itself (no namespace to bridge), so no listener is handed in
+  and its stdout is the log.
+- What Windows does not get: a domain allowlist (a restricted token does
+  not confine sockets, and the Windows Filtering Platform needs an
+  administrator), and masked keys (no proxy puts the real key back), so
+  secrets/ reads as itself inside, write-denied. Reads outside the profile
+  follow the files' own ACLs for Users and Everyone, as reads outside
+  `$HOME` do on Linux.
+
+Tested under wine (test-jail): the jail SID, the policy's entries,
+`jail-run` running a command with the jail's environment and its exit
+code. Not verified under wine, which stores no ACL entries and enforces
+none, nor a restricted token: the grants and denials themselves, and a
+jailed process refused auth.json (test-jail checks that on Windows).
+
 ## Not ported
 
 Nothing upstream ships is absent. `--sandbox`, withheld upstream at
@@ -2108,7 +2261,15 @@ writing cryptography. OpenSSL is bound through memory BIOs, so all socket
 I/O stays on Janet's event loop: nonblocking, cancellable and under ev
 deadlines. The same library supplies SHA-1 (the WebSocket handshake),
 SHA-256 (content keys) and the CSPRNG (tokens). File locks
-(`flock`/`LockFileEx`) are here too, because Janet has no lock primitive.
+(`fcntl`/`LockFileEx`) are here too, because Janet has no lock primitive;
+`nodecode lock FILE COMMAND` and `nodecode append FILE LINE`
+(file-lock.janet, internal verbs) give them to shell scripts in place of
+flock(1): a team's `./note`, `./lock` and `./verify` call them, and a
+channel board's promote takes the lock in-process. The terminal's raw
+mode, echo and size are the "posix-native-tty" block (`tty-attributes`,
+`tty-set-attributes`, `tty-raw`, `tty-echo`, `tty-sane`, `tty-size`:
+tcgetattr/tcsetattr and TIOCGWINSZ; the stty(1) calls they replace are
+gone, and on Windows they refuse, the console's modes serving there).
 
 `tls/peer-facts` reads the finished handshake's facts for the connection
 check: the protocol version, the key-exchange group and the peer
@@ -2180,9 +2341,41 @@ Windows"):
 - `replace-file` (MoveFileExW with REPLACE_EXISTING and WRITE_THROUGH),
   whose error number `util/rename-over` reads to wait out a reader holding
   the file (errors 5 and 32), as upstream's `rename-over` does;
+- private files and per-user folders (block "win-native-private"):
+  `owner-only` (SetEntriesInAclW and SetNamedSecurityInfoW with a
+  protected DACL), `owner-only?` (GetNamedSecurityInfoW: protected, one
+  allowing entry, this user's SID), `known-folder` (SHGetKnownFolderPath)
+  and `temp-path` (GetTempPathW);
+- the rest (block "win-native-rest"): the console's control events
+  (`console-ctrl-arm`, `console-ctrl-take`, `console-ctrl-done`,
+  `console-ctrl-disarm`: SetConsoleCtrlHandler, its count taken by a
+  fiber), `console-read-line` (ReadConsoleW, cooked), `symlink-create`
+  (CreateSymbolicLinkW, unprivileged where Developer Mode allows, and only
+  a link that is there counts: wine's call answers success and makes
+  nothing) and `file-id` (GetFileInformationByHandle's volume serial and
+  file index; stat(2)'s st_dev and st_ino on POSIX);
+- the sandbox (block "win-native-sandbox"): `job-confine` (a job object of
+  this process's own: JOB_OBJECT_LIMIT_PROCESS_MEMORY and JOB_MEMORY,
+  KILL_ON_JOB_CLOSE, DIE_ON_UNHANDLED_EXCEPTION and the UI limits),
+  `acl-set` and `acl-sids` (GetNamedSecurityInfoW, SetEntriesInAclW,
+  SetNamedSecurityInfoW: one SID's explicit entries replaced), `jail-run`
+  (CreateRestrictedToken, CreateProcessAsUserW, waited for);
+- the gateway's task (block "win-native-service"): `task-register`,
+  `task-delete`, `task-state`, `task-control` (the Task Scheduler 2.0 COM
+  API: ITaskService, ITaskFolder::RegisterTask with XML and the
+  interactive token, IRegisteredTask's state, Run, Stop and Enabled,
+  IRunningTask's pid), the stop event (`stop-event-open`,
+  `stop-event-wait`, `stop-event-close`, `stop-event-set`: CreateEventW,
+  WaitForSingleObject, OpenEventW and SetEvent), `console-detach`
+  (FreeConsole and the standard handles reopened on the log, only when
+  the console is the process's own) and `process-parents` (a Toolhelp
+  snapshot's pid to parent, where POSIX reads ps);
 - the TLS context also takes the Windows ROOT and CA certificate stores
   (CertOpenSystemStoreW), as upstream's `lib/dial.lisp` does: OpenSSL's
   default paths are empty on Windows.
+
+What is left of the Windows sweep (POSIX-only shell-outs, `HOME`
+readers, the gateway, the sandbox) is tabled in `docs/windows-audit.md`.
 
 ## A Janet runtime defect, its fix and its guard
 

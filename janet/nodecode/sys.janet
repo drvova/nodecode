@@ -124,3 +124,91 @@
               (os/spawn argv :p {:in null :out sink :err sink})
               true))
           ([_] nil))))))
+
+# ---- win-native-rest (native/ncsys.c's block of that name): the console's
+# control events and its lines, a file's identity, symbolic links.
+(def console-ctrl-arm
+  "Windows: take the console's control events from here on: Ctrl-C and
+  Ctrl-Break no longer end the process (`console-ctrl-take` reads them), and
+  a closing console waits up to HOLD-MS (4500) for `console-ctrl-done`."
+  n/console-ctrl-arm)
+(def console-ctrl-disarm "Windows: the console's control events end the process again." n/console-ctrl-disarm)
+(def console-ctrl-take
+  "Windows: the control events since the last take: an :interrupt for each
+  Ctrl-C or Ctrl-Break, then :close, :logoff or :shutdown while the console
+  ends."
+  n/console-ctrl-take)
+(def console-ctrl-done "Windows: a closing console's wait is over." n/console-ctrl-done)
+(def console-read-line
+  "Windows: one line typed at the console (ReadConsoleW, cooked), UTF-8
+  without its ending; :interrupt when a Ctrl-C cut it short; nil at the end
+  of input or without a console.  Blocks: a reader thread's call."
+  n/console-read-line)
+(def file-id
+  "The identity of what PATH names, links followed -- VOLUME:INDEX on
+  Windows, DEV:INO on POSIX -- or nil.  Janet's os/stat has no inode on
+  Windows."
+  n/file-id)
+(def symlink-create
+  "Windows: a symbolic link at LINK naming TARGET (a folder's with FOLDER),
+  made without a privilege where Developer Mode allows; true, or nil when
+  Windows grants no link."
+  n/symlink-create)
+(def os-version "Windows: the running Windows' MAJOR.MINOR.BUILD (RtlGetVersion), or nil." n/os-version)
+
+# ---- win-native-sandbox (native/ncsys.c's block of that name): the eval
+# worker's job object, and the --sandbox jail's ACLs and restricted token.
+(def job-confine
+  "Windows: put this process in a job object of its own -- MEMORY-MB of
+  committed memory at most (0: no bound), the UI limits (no clipboard,
+  desktops, display settings, global atoms, foreign USER handles, system
+  parameters, logoff) -- its children held in it and ended with it."
+  n/job-confine)
+(def acl-set
+  "Windows: PATH's explicit entries for SID (S-1-...) replaced by MODES, a
+  list of :read, :modify, :deny-read, :deny-write; inherited within a folder."
+  n/acl-set)
+(def acl-sids "Windows: PATH's DACL as [kind sid mask inherited] rows, or nil." n/acl-sids)
+(def jail-run
+  "Windows: run ARGV under this process's token restricted to JAIL-SID,
+  Everyone, Users, RESTRICTED and the logon session, no privileges, ENV its
+  whole environment, on this process's standard handles; its exit code."
+  n/jail-run)
+# ---- win-native-service (native/ncsys.c's block of that name): the
+# gateway's Task Scheduler task, its stop event, its console, the process
+# table's parents.
+(def task-register "Windows: register the Task Scheduler task NAME from its XML definition (this user's, interactive logon); true." n/task-register)
+(def task-delete "Windows: delete the task NAME; true, nil when there was none." n/task-delete)
+(def task-state "Windows: the task NAME as {:enabled :state :last-result :pids}, nil when none is registered." n/task-state)
+(def task-control "Windows: :run, :stop, :enable or :disable the task NAME; true, nil when there is none." n/task-control)
+(def stop-event-open "Windows: the named event NAME, made when none is, reset." n/stop-event-open)
+(def stop-event-wait "Windows: whether EVENT is signalled within MS milliseconds." n/stop-event-wait)
+(def stop-event-close "Windows: let go of EVENT." n/stop-event-close)
+(def stop-event-set "Windows: signal the named event NAME; true, nil when no process holds it." n/stop-event-set)
+(def console-detach "Windows: alone on a console of its own, let go of it and write stdout and stderr to LOG; whether it did." n/console-detach)
+(def process-parents "Windows: every process's parent pid, {pid ppid ...}." n/process-parents)
+# ---- win-native-private (native/ncsys.c's block of that name): what 0600
+# and 0700 are on Windows, and its per-user folders.
+(def owner-only
+  "Windows: PATH's DACL made protected with one ACE, full control for this
+  process's user (a FOLDER's inherited by what is made in it); whether it
+  took."
+  n/owner-only)
+(def owner-only?
+  "Windows: whether PATH's DACL is protected and admits this process's user
+  alone; nil when it cannot be read."
+  n/owner-only?)
+(def known-folder
+  "Windows: :profile, :local-app-data or :roaming-app-data's path
+  (SHGetKnownFolderPath), or nil."
+  n/known-folder)
+(def temp-path "Windows: the user's temporary folder (GetTempPathW), or nil." n/temp-path)
+# ---- posix-native-tty (native/ncsys.c's block of that name): the
+# terminal's attributes and size by termios and TIOCGWINSZ, in place of
+# stty(1); each refuses on Windows, where the console calls stand in.
+(def tty-attributes "POSIX: PATH's terminal attributes (opaque bytes), nil for no terminal." n/tty-attributes)
+(def tty-set-attributes "POSIX: set attributes tty-attributes answered; whether it took." n/tty-set-attributes)
+(def tty-raw "POSIX: PATH raw, as the port's stty line set it (output processing kept); whether it took." n/tty-raw)
+(def tty-echo "POSIX: PATH's echo ON or off; whether it took." n/tty-echo)
+(def tty-sane "POSIX: `stty sane`'s attributes on PATH; whether it took." n/tty-sane)
+(def tty-size "POSIX: [columns rows] of the terminal at PATH, nil when none." n/tty-size)

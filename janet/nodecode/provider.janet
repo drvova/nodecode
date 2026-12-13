@@ -185,13 +185,14 @@
 
 (defn- key-command
   "A key that starts with ! is a shell command (sh -lc, under a 10 second
-  bound, at every resolution) whose trimmed output is the key."
+  bound, at every resolution) whose trimmed output is the key.  On Windows
+  the shell is Git for Windows' sh.exe (util/shell-argv), as upstream's."
   [k]
   (defn fail [why] (error {:provider-error why :retryable false}))
   (if (and (string? k) (string/has-prefix? "!" k))
     (let [cmd (util/trim (string/slice k 1))]
       (when (empty? cmd) (fail "empty credential command"))
-      (def proc (try (os/spawn ["sh" "-lc" cmd] :p {:out :pipe :err :pipe})
+      (def proc (try (util/enroll (os/spawn (util/shell-argv cmd :login true) :p {:out :pipe :err :pipe}))
                   ([e] (fail (string "credential command failed to run: " e)))))
       (def out @"")
       (def done
@@ -203,8 +204,10 @@
         (try (util/kill-tree proc) ([_] nil))
         (try (os/proc-wait proc) ([_] nil))
         (try (os/proc-close proc) ([_] nil))
+        (util/release proc)
         (fail (string "credential command ran past " credential-command-seconds " seconds")))
       (os/proc-close proc)
+      (util/release proc)
       (unless (zero? done) (fail (string "credential command exited with status " done)))
       (def key (util/trim out))
       (when (empty? key) (fail "credential command produced no output"))

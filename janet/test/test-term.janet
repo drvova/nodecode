@@ -279,12 +279,12 @@
   (check (not (watchdog/win32-ctrl-c? 0x43 0 true 0x09)) "AltGr (Right Alt with Left Ctrl)")
   (check (not (watchdog/win32-ctrl-c? 0x43 99 true 0x10)) "Shift+C"))
 
-(deftest "watchdog's restore plan: stty on POSIX, the console's modes on Windows"
+(deftest "watchdog's restore plan: termios on POSIX, the console's modes on Windows"
   (def o {:device "/dev/tty" :stty "/dev/tty" :attributes "saved"})
-  (check (= [[:write "/dev/tty" "BYTES"] [:stty "/dev/tty" "saved"]] (watchdog/restore-plan o @{:restore "BYTES"}))
-         "the exit bytes, then the attributes stty saved")
-  (check (= [:stty "/dev/tty" "sane"] (last (watchdog/restore-plan {:device "/dev/tty" :stty "/dev/tty"} @{:restore ""})))
-         "stty sane when none were saved")
+  (check (= [[:write "/dev/tty" "BYTES"] [:tty-attributes "/dev/tty" "saved"]] (watchdog/restore-plan o @{:restore "BYTES"}))
+         "the exit bytes, then the attributes raw mode saved")
+  (check (= [:tty-attributes "/dev/tty" :sane] (last (watchdog/restore-plan {:device "/dev/tty" :stty "/dev/tty"} @{:restore ""})))
+         "stty sane's attributes when none were saved")
   (check (= [] (watchdog/restore-plan o @{:restore "BYTES" :restored true})) "a restored terminal is left alone")
   (def c {:console @{} :attributes [0x1F7 0x7 437 850]})
   (check (= [[:console-write "BYTES"] [:console-mode :in 0x1F7] [:console-mode :out 0x7] [:code-pages 437 850]]

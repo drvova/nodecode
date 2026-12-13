@@ -474,7 +474,7 @@
       nil)))
 
 (defn tty-echo
-  "Turn the terminal's echo ON or off (stty on /dev/tty; the console's echo
+  "Turn the terminal's echo ON or off (termios on /dev/tty; the console's echo
   bit on Windows): while a token is pasted at the :token step the line shell
   types nothing back. Answers whether the terminal took it."
   [on]

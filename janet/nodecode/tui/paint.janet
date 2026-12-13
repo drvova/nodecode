@@ -28,6 +28,7 @@
 (import ./transcript/layout :as lay)
 (import ./transcript/ingest :as ig)
 (import ../paths)
+(import ../util)
 (import ../config)
 (import ../provider)
 (import ../context)
@@ -158,10 +159,10 @@
 (defn workspace-footer-label "The cwd home-abbreviated: `~/src/thing'." []
   (or (workspace-label-memo :v)
       (let [cwd (os/cwd)
-            home (or (os/getenv "HOME") "")]
+            home (string/trimr (paths/account-home) "/\\")]
         (put workspace-label-memo :v
-             (cond (and (pos? (length home)) (= cwd home)) "~"
-                   (and (pos? (length home)) (string/has-prefix? (string home "/") cwd))
+             (cond (and (pos? (length home)) (util/same-path? cwd home)) "~"
+                   (and (pos? (length home)) (util/path-within? cwd home))
                    (string "~" (string/slice cwd (length home)))
                    cwd))
         (workspace-label-memo :v))))
@@ -464,8 +465,8 @@
 (defn home-meta-rows "The fact block: [[label value tone command] ...]." [width]
   (def lane (max 12 (min (- width home-meta-label-width 4) home-meta-value-width)))
   (def home (paths/home))
-  (def h (or (os/getenv "HOME") ""))
-  (def shown (if (and (pos? (length h)) (string/has-prefix? h home)) (string "~" (string/slice home (length h))) home))
+  (def h (string/trimr (paths/account-home) "/\\"))
+  (def shown (if (and (pos? (length h)) (util/path-within? home h)) (string "~" (string/slice home (length h))) home))
   (def name (clip-text-to-width (paths/profile-name) (max 1 (- lane 3 8))))
   (def folders (try (length (cells/discover)) ([_] 0)))
   [["/profile" (string name " · " (clipped-path shown (max 8 (- lane (theme/text-display-width name) 3)))) :chrome "profile"]

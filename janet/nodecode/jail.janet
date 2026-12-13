@@ -27,8 +27,29 @@
 #
 # Offered only while main.janet's `offer-sandbox` is on, as upstream's
 # *OFFER-SANDBOX*; off in 0.1.23.
+#
+# Windows has no srt, namespaces or seccomp: there the jail is Windows' own
+# (`windows-acl`, `run-main`, ncsys's win-native-sandbox block).  The
+# organism runs under a restricted token (every privilege dropped but
+# change-notify; restricting SIDs this home's jail SID, Everyone, Users,
+# RESTRICTED and the logon session), so beside the account's own access each
+# file it opens must be granted to one of those as well.  The account's
+# profile is the account's alone, so all of it -- ~/.ssh, the cloud
+# credentials, other agents' homes -- is closed to the jail, as $HOME's
+# denyRead closes it on Linux; srt's allowRead and allowWrite become grants
+# to the jail SID on the folder, the home, the executable's folder and
+# git's files, and denyRead and denyWrite deny entries for it on auth.json,
+# operator-token, backups/, the config the launcher reads, secrets/, the
+# mark and the executable.  The gateway binds the launch's port on the
+# host's loopback (no namespace to bridge into), and `nodecode jail-run`
+# stands where srt stands: it lays the ACLs down, starts the serve under the
+# token, and waits for it.  What Windows does not get: no domain allowlist
+# (a restricted token does not confine sockets; the Windows Filtering
+# Platform needs an administrator), and no masked keys (no proxy puts the
+# real one back), so secrets/ reads as itself inside, write-denied.
 
 (import ./util)
+(import ./sys)
 (import ./json)
 (import ./paths)
 (import ./config)
@@ -99,6 +120,15 @@
     entry))
 
 (defn- uid [] (os/stat "/proc/self" :uid))
+
+(defn jail-sid
+  "HOME's jail SID on Windows: S-1-9 (a resource manager's authority), a
+  nodecode tag, then four words of HOME's digest -- the same SID at every
+  launch of one home, never one an account or group holds."
+  [home]
+  (def hex (util/sha256-hex (string "nodecode-jail:" (string/ascii-lower (string/trimr (string home) "/\\")))))
+  (string "S-1-9-1852793699-"
+          (string/join (seq [i :range [0 4]] (string (scan-number (string/slice hex (* 8 i) (* 8 (inc i))) 16))) "-")))
 
 (defn run-directory
   "The user's runtime directory, whose sockets (dbus, the ssh agent) a jail
@@ -336,9 +366,9 @@
   (seq [name :in ["sandbox.jsonc" "config.jsonc"]
         :let [path (home-path home name)]
         :when (not (util/exists? path))]
-    (unless (util/dir? home) (util/mkdirp home) (unless util/windows? (os/chmod home 8r700)))
+    (unless (util/dir? home) (util/mkdirp home) (util/owner-only! home 8r700))
     (util/write-atomic path "{}\n")
-    (unless util/windows? (os/chmod path 8r600))
+    (util/owner-only! path 8r600)
     path))
 
 (defn unsplit-keys
@@ -372,18 +402,19 @@
   [store-path &named os]
   (def os (or os (os/which)))
   (def home (paths/home))
+  (def linux (= os :linux))
   (cond
-    (not= os :linux)
-    "--sandbox runs on Linux for now; macOS and Windows jails are not yet wired"
-    (nil? (srt-program))
+    (not (or linux (= os :windows)))
+    "--sandbox runs on Linux and Windows for now; the macOS jail is not yet wired"
+    (and linux (nil? (srt-program)))
     "--sandbox needs srt, Anthropic's sandbox runtime: npm install -g @anthropic-ai/sandbox-runtime (or set NODECODE_SRT to it)"
-    (nil? (util/which "bwrap"))
+    (and linux (nil? (util/which "bwrap")))
     "--sandbox needs bubblewrap: install bwrap"
-    (nil? (util/which "socat"))
+    (and linux (nil? (util/which "socat")))
     "--sandbox needs socat"
-    (not (socat-accepts-a-descriptor?))
+    (and linux (not (socat-accepts-a-descriptor?)))
     "--sandbox needs socat 1.7.4 or later: the jail takes its one way in as a listening socket (socat's ACCEPT-FD)"
-    (> (length (srt-temporary-directory home)) socket-path-room)
+    (and linux (> (length (srt-temporary-directory home)) socket-path-room))
     (string "this home's path is too long for srt's sockets under it (" (srt-temporary-directory home)
             "): use -p NAME for a home with a shorter one")
     (try (gateway-supervises? store-path) ([_] false))
@@ -409,6 +440,69 @@ if ! grep -q '^Seccomp:[[:space:]]*2' /proc/self/status; then
 fi
 socat ACCEPT-FD:3,fork TCP4:127.0.0.1:"$0" &
 exec 3>&- "$@"``)
+
+(defn native-path
+  "PATH as Windows names it: no trailing separator, backslashes."
+  [path]
+  (string/replace-all "/" "\\" (string/trimr (string path) "/\\")))
+
+(defn windows-acl
+  "SETTINGS (`settings`'s object) as Windows ACL entries for HOME's jail
+  SID: a list of [PATH MODES], MODES of :read, :modify, :deny-read and
+  :deny-write.  The user's home and the host's /tmp are left out of the
+  denials: neither is granted to the jail, so the restricted token closes
+  them already, and a denial inherited over a whole profile would rewrite
+  every ACL under it."
+  [settings home]
+  (def fs (settings "filesystem"))
+  (def skip @{})
+  (each h (user-homes) (put skip (native-path h) true))
+  (put skip (native-path "/tmp") true)
+  (def modes @{})
+  (def order @[])
+  (defn add [path mode]
+    (def p (native-path path))
+    (unless (or (skip p) (empty? p))
+      (unless (modes p) (put modes p @[]) (array/push order p))
+      (unless (index-of mode (modes p)) (array/push (modes p) mode))))
+  (each p (fs "allowWrite") (add p :modify))
+  (each p (fs "allowRead") (unless (index-of (native-path p) (map native-path (fs "allowWrite"))) (add p :read)))
+  (each p (fs "denyRead") (add p :deny-read))
+  (each p (fs "denyWrite") (add p :deny-write))
+  (seq [p :in order] [p (tuple ;(modes p))]))
+
+(defn- apply-acl
+  "Lay ACL (`windows-acl`'s entries) down for SID, each path that is there:
+  once per policy, a stamp in HOME's sandbox/ folder saying which, since a
+  folder's grant is inherited by everything under it and rewriting a big
+  tree at every launch would be slow."
+  [acl sid home]
+  (def stamp-path (home-path home "sandbox/acl-applied"))
+  (def stamp (util/sha256-hex (string sid "\n" (json/encode acl))))
+  (unless (= stamp (util/trim (or (util/slurp-or stamp-path) "")))
+    (each [path modes] acl
+      (when (util/exists? path)
+        (sys/acl-set path sid (map keyword modes))))
+    (util/write-atomic stamp-path (string stamp "\n"))))
+
+(defn run-main
+  "The `jail-run` verb, Windows' srt: SETTINGS-PATH's ACLs laid down for
+  the home's jail SID, then ARGV (after a `--`) run under the restricted
+  token with the settings' environment over this one's (NODECODE_PRISTINE
+  taken away), on this process's standard handles; exits with its code."
+  [settings-path & argv]
+  (def argv (if (= "--" (first argv)) (slice argv 1) argv))
+  (when (empty? argv) (error "jail-run: no command to run"))
+  (def object (json/decode (slurp settings-path)))
+  (def w (get object "windows"))
+  (unless w (error (string settings-path " holds no Windows jail")))
+  (def home (util/dirname (util/dirname settings-path)))
+  (apply-acl (w "acl") (w "sid") home)
+  (def env (merge (os/environ) (w "env")))
+  (put env "NODECODE_PRISTINE" nil)
+  (def code (sys/jail-run (map string argv) env (w "sid")))
+  (flush) (eflush)
+  (os/exit code))
 
 (defn wrap
   "ARGV, the serve's own, as the command line that runs it jailed: env sets
@@ -438,14 +532,22 @@ exec 3>&- "$@"``)
   by `preflight`; nil everywhere else."
   nil)
 
+(defn windows-wrap
+  "ARGV, the serve's own, as the command line that runs it jailed on
+  Windows: the same executable's `jail-run` with the settings file, which
+  lays the ACLs down and runs ARGV under the restricted token."
+  [argv settings]
+  [(first argv) "jail-run" settings "--" ;argv])
+
 (defn wrap-command
   "COMMAND, a serve argv, as this shell spawns it: unchanged outside a
-  sandboxed shell; inside one, jailed (`wrap`), to be spawned with the
-  plan's listener as its stdout (`call-with-stdout`)."
+  sandboxed shell; inside one, jailed (`wrap`, on Windows `windows-wrap`),
+  to be spawned with the plan's listener as its stdout (`call-with-stdout`)."
   [command]
-  (if (and plan command)
-    (wrap command ;(kvs plan))
-    command))
+  (cond
+    (not (and plan command)) command
+    (plan :windows) (windows-wrap command (plan :settings))
+    (wrap command ;(kvs plan))))
 
 (defn listener
   "A socket listening on the host's loopback PORT: the jail's one way in,
@@ -460,7 +562,9 @@ exec 3>&- "$@"``)
   once F returns: the jail alone holds it, so the port refuses once the jail
   is gone."
   [f]
-  (if (nil? plan)
+  # Windows' jail shares the host's loopback: the gateway binds the port
+  # itself, and its stdout is the log as anywhere else.
+  (if (or (nil? plan) (plan :windows))
     (f nil)
     (let [l (listener (plan :port))]
       (defer (net/close l) (f l)))))
@@ -481,7 +585,8 @@ exec 3>&- "$@"``)
   [store-path]
   (or (requirements store-path)
       (let [home (paths/home)
-            srt (srt-program)
+            windows (= :windows (os/which))
+            srt (unless windows (srt-program))
             run (home-path home "sandbox/run/")
             cache (home-path home "sandbox/cache/")]
         # An absent policy or config file would be the jail's to create, and
@@ -494,25 +599,41 @@ exec 3>&- "$@"``)
         (def srt-temporary (srt-temporary-directory home))
         (def jail-temporary (jail-temporary-directory home))
         (def port (free-port))
-        (def secret (secret-files))
+        # Windows has no proxy to put a masked key back: the keys under
+        # secrets/ read as themselves there (write-denied), none hidden.
+        (def secret (if windows [] (secret-files)))
         (def binary (let [b (first (client/serve-program))]
                       (try (os/realpath (or (util/which b) b)) ([_] b))))
         (def object (settings :home home :folder (os/cwd)
                               :binary binary
-                              :srt-dir (srt-tree srt)
+                              :srt-dir (when srt (srt-tree srt))
                               :policy (policy home)
                               :secret-files secret
-                              :hidden (hidden-files home (map first secret))
+                              :hidden (hidden-files home (if windows
+                                                           (map |(string (dir-name (home-path home "secrets")) $)
+                                                                (util/list-dir (home-path home "secrets")))
+                                                           (map first secret)))
                               :provider-hosts (provider-hosts)))
+        (when windows
+          (put object "windows"
+               @{"sid" (jail-sid home)
+                 "acl" (windows-acl object home)
+                 "env" @{"NODECODE_SANDBOXED" "1" "NODECODE_GATEWAY_PORT" (string port)
+                         "XDG_CACHE_HOME" (string/trimr cache "/")
+                         "TMPDIR" (string/trimr jail-temporary "/") "TEMP" (string/trimr jail-temporary "/")
+                         "TMP" (string/trimr jail-temporary "/")
+                         "CLAUDE_CODE_TMPDIR" (string/trimr jail-temporary "/")}}))
         # The jailed gateway and this shell share a token minted for this
         # launch: the home's operator-token is read-denied in the jail.
         (os/setenv "NODECODE_GATEWAY_OPERATOR_TOKEN" (util/token 32))
         (each d [run cache srt-temporary jail-temporary]
           (util/mkdirp d)
-          (unless util/windows? (os/chmod d 8r700)))
+          (util/owner-only! d 8r700))
         (util/write-atomic settings-path (json/encode object))
-        (unless util/windows? (os/chmod settings-path 8r600))
-        (set plan {:srt srt :settings settings-path :port port :run run :cache cache
-                   :srt-temporary srt-temporary :jail-temporary jail-temporary})
+        (util/owner-only! settings-path 8r600)
+        (set plan (if windows
+                    {:windows true :settings settings-path :port port}
+                    {:srt srt :settings settings-path :port port :run run :cache cache
+                     :srt-temporary srt-temporary :jail-temporary jail-temporary}))
         (set client/jail {:wrap wrap-command :stdout call-with-stdout})
         nil)))

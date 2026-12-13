@@ -5,6 +5,8 @@
 #
 # SPDX-License-Identifier: MIT
 
+(import ./sys)
+
 (defn- stream-lines
   "Stdin that is a pipe or a file, read on the event loop: no thread."
   [stream]
@@ -37,6 +39,23 @@
         (ev/give ch (string/trimr (string l) "\r\n")))))
   ch)
 
+(defn- console-lines
+  "Windows: the console's lines, read on an OS thread as the console's own
+  UTF-16 (sys/console-read-line, cooked: echoed and edited by the console),
+  PROMPT-TEXT written before each.  A read a Ctrl-C cut short is read again:
+  the Ctrl-C itself is the control handler's (term/console-events)."
+  [prompt-text]
+  (def ch (ev/thread-chan 64))
+  (ev/spawn-thread
+    (forever
+      (when prompt-text (prin prompt-text) (flush))
+      (def l (sys/console-read-line))
+      (cond
+        (= l :interrupt) (when prompt-text (print))
+        (nil? l) (do (ev/give ch :eof) (break))
+        (ev/give ch l))))
+  ch)
+
 (defn- device-lines
   "The lines of the terminal at PATH, read on an OS thread, PROMPT-TEXT
   written before each: the line shell whose stdin was a pipe."
@@ -60,4 +79,12 @@
   (def tty (os/isatty stdin))
   (def stream (when (and (not tty) (not= :windows (os/which)))
                 (try (os/open "/dev/stdin" :r) ([_] nil))))
-  (if stream (stream-lines stream) (threaded-lines prompt-text tty)))
+  (cond
+    stream (stream-lines stream)
+    # Windows' console is read as the console: Janet's getline reads bytes
+    # in its code page, and a Ctrl-C there ends the read as end of input.
+    # Asked of the handle itself (GetFileType): the console's CONIN$ can be
+    # there while stdin is a pipe, which is read as before.
+    (and tty (= :windows (os/which)) (nil? (sys/windows-stdin-kind)) (sys/console-mode :in))
+    (console-lines prompt-text)
+    (threaded-lines prompt-text tty)))

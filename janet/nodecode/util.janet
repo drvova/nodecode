@@ -7,6 +7,12 @@
 
 (def windows? (= :windows (os/which)))
 
+(var self-argv
+  "The argv that starts this program again -- the binary, or janet and
+  main.janet -- once main has set it (client/self-argv's twin, for what
+  cannot import the client: a cell writing a script that calls back)."
+  nil)
+
 (defn building?
   "Whether this code is being loaded to build the executable (jpm sets
   :build-dir in the root environment while it does), not run from source.
@@ -158,15 +164,56 @@
 (defn absolute? [p]
   (def p (string p))
   (or (string/has-prefix? "/" p)
-      (and windows? (> (length p) 2) (= (chr ":") (get p 1)))))
+      (and windows?
+           (or (and (> (length p) 2) (= (chr ":") (get p 1)))
+               # A share (\\server\share) or a device path (\\?\C:\...).
+               (string/has-prefix? "\\\\" p) (string/has-prefix? "//" p)))))
+
+# ---------------------------------------------------------- per-user folders
+#
+# POSIX reads HOME and the XDG roots.  Windows keeps its own per-user
+# folders (SHGetKnownFolderPath: the profile, LocalAppData, RoamingAppData);
+# the environment names them too (USERPROFILE, LOCALAPPDATA, APPDATA), and
+# an environment that names one wins -- a throwaway home is one
+# (launch/throwaway-environment) -- with the known folder behind it.
+
+(defn- env-value [name] (let [v (os/getenv name)] (when (and v (not= "" (string/trim v))) v)))
+
+(defn- known-folder [which] (when windows? (try (sys/known-folder which) ([_] nil))))
+
+(defn home-dir
+  "The operator's home: HOME; on Windows, without one, USERPROFILE, else the
+  profile folder (FOLDERID_Profile); else `.'."
+  []
+  (or (env-value "HOME")
+      (when windows? (or (env-value "USERPROFILE") (known-folder :profile)))
+      "."))
+
+(defn local-app-data
+  "Windows: the per-user folder for this machine's data (LOCALAPPDATA,
+  else FOLDERID_LocalAppData); nil elsewhere."
+  []
+  (when windows? (or (env-value "LOCALAPPDATA") (known-folder :local-app-data))))
+
+(defn roaming-app-data
+  "Windows: the per-user folder that roams with the account (APPDATA, else
+  FOLDERID_RoamingAppData); nil elsewhere."
+  []
+  (when windows? (or (env-value "APPDATA") (known-folder :roaming-app-data))))
+
+(defn cache-root
+  "Where caches go: XDG_CACHE_HOME, on Windows the local app-data folder,
+  else ~/.cache."
+  []
+  (or (env-value "XDG_CACHE_HOME") (local-app-data) (string (home-dir) "/.cache")))
 
 (defn expand-home
   "P with a leading `~/' (on Windows `~\\' too) or a bare `~' read against
-  the operator's home."
+  the operator's home (home-dir)."
   [p]
   (def p (string p))
   (if (or (= p "~") (string/has-prefix? "~/" p) (and windows? (string/has-prefix? "~\\" p)))
-    (string (or (os/getenv "HOME") (os/getenv "USERPROFILE") ".") (string/slice p 1))
+    (string (string/trimr (home-dir) "/\\") (string/slice p 1))
     p))
 
 (defn resolve-path
@@ -185,11 +232,28 @@
   [c]
   (truthy? (and c (string/find (string/from-bytes c) path-separators))))
 
+(defn path-key
+  "P as a path compares: itself on POSIX; on Windows, whose file systems
+  ignore case and take either separator, lowercased (ASCII) with every `/'
+  a `\\'.  Its length is P's, so a slice of one is a slice of the other."
+  [p]
+  (def p (string p))
+  (if windows? (string/replace-all "/" "\\" (string/ascii-lower p)) p))
+
+(defn same-path?
+  "Whether A and B name one path as the platform compares paths (path-key),
+  a trailing separator aside."
+  [a b]
+  (and a b (= (string/trimr (path-key a) "/\\") (string/trimr (path-key b) "/\\"))))
+
 (defn path-within?
   "Whether the native PATH is DIRECTORY or lies beneath it, both with no
   trailing separator but a root's (`/', `C:\\'), which keeps its own
-  (lib/os.lisp path-within-p): on Windows a step ends at `\\' or `/'."
+  (lib/os.lisp path-within-p): on Windows a step ends at `\\' or `/', and
+  letters compare without case (path-key)."
   [path directory]
+  (def path (path-key path))
+  (def directory (path-key directory))
   (or (= path directory)
       (and (< (length directory) (length path))
            (string/has-prefix? directory path)
@@ -206,13 +270,85 @@
     (try (sys/final-path p) ([_] nil))
     (try (os/realpath p) ([_] nil))))
 
+# ------------------------------------------------------------------- links
+#
+# Janet's os/symlink and os/readlink refuse on Windows, and its os/lstat
+# there follows every link.  These are the links each platform makes
+# without a privilege: on POSIX a symbolic link; on Windows a junction for
+# a folder (what install.ps1 makes; no privilege needed) and, for a file, a
+# symbolic link where Windows grants one unprivileged (Developer Mode),
+# else none -- the caller copies.
+
+(defn link?
+  "Whether P is itself a link: on POSIX a symbolic link, on Windows a
+  junction or symbolic link (its reparse point names a target)."
+  [p]
+  (if windows?
+    (truthy? (try (sys/link-target p) ([_] nil)))
+    (= :link (os/lstat p :mode))))
+
+(defn read-link
+  "What the link at P names, or nil when P is no link."
+  [p]
+  (if windows?
+    (try (sys/link-target p) ([_] nil))
+    (when (= :link (os/lstat p :mode)) (os/readlink p))))
+
+(defn link-folder
+  "A link at LINK to the folder TARGET (os/symlink's order): a symbolic
+  link on POSIX; on Windows a junction (TARGET made absolute), else -- a
+  share, which no junction may name -- a symbolic link where Windows grants
+  one.  => LINK; raises when no link could be made."
+  [target link]
+  (if windows?
+    (do
+      (def junction (try (do (sys/junction-create link target) true) ([e] e)))
+      (unless (= true junction)
+        (unless (try (sys/symlink-create link target true) ([_] nil))
+          (error (string "no link to the folder " target " at " link ": " junction)))))
+    (os/symlink target link))
+  link)
+
+(defn link-file
+  "A symbolic link at LINK to the file TARGET (os/symlink's order) => LINK;
+  nil on Windows when it grants no unprivileged link (Developer Mode off):
+  the caller copies instead."
+  [target link]
+  (if windows?
+    (when (sys/symlink-create link target) link)
+    (do (os/symlink target link) link)))
+
+(defn file-identity
+  "The identity of what P names, links followed -- equal for two names of
+  one file -- or nil when nothing is there.  On POSIX st_dev and st_ino; on
+  Windows the volume serial and file index (os/stat's inode is 0 there)."
+  [p]
+  (if windows?
+    (try (sys/file-id p) ([_] nil))
+    (when-let [st (os/stat p)] (string (st :dev) ":" (st :inode)))))
+
 (defn temp-dir
-  "The folder temporary files go in: TMPDIR, on Windows TEMP or TMP (the
-  user's AppData\\Local\\Temp), else /tmp."
+  "The folder temporary files go in: TMPDIR, else on Windows the user's own
+  (GetTempPathW: TMP, TEMP, else AppData\\Local\\Temp), else /tmp."
   []
-  (def v (some |(let [v (os/getenv $)] (when (not (blank? v)) v))
-               (if windows? ["TMPDIR" "TEMP" "TMP"] ["TMPDIR"])))
-  (or v "/tmp"))
+  (def v (os/getenv "TMPDIR"))
+  (cond (not (blank? v)) v
+        windows? (or (try (sys/temp-path) ([_] nil))
+                     (some |(let [v (os/getenv $)] (when (not (blank? v)) v)) ["TEMP" "TMP"])
+                     "C:\\Windows\\Temp")
+        "/tmp"))
+
+(defn owner-only!
+  "P made its owner's alone, as MODE (8r600 for a file, 8r700 for a folder)
+  makes it on POSIX: chmod there, byte for byte; on Windows a protected DACL
+  admitting this process's user alone (sys/owner-only), a folder's inherited
+  by what is made in it.  A Windows file system that keeps no access lists
+  (FAT, a share) leaves P as it was.  => P."
+  [p mode]
+  (if windows?
+    (try (sys/owner-only (string p) (= :directory (os/stat p :mode))) ([_] nil))
+    (os/chmod p mode))
+  p)
 
 (defn- mode-of
   "P's kind, as os/stat says.  Windows' stat finds no directory named with
@@ -450,16 +586,18 @@
             ["ProgramFiles" "LOCALAPPDATA"])))
 
 (defn shell-argv
-  "The argv running command string CMD through the shell: sh -c CMD, on
-  Windows through Git for Windows' sh.exe (windows-shell).  An argv (an
-  indexed CMD) is itself, every element a string."
-  [cmd]
+  "The argv running command string CMD through the shell: sh -c CMD (sh -lc
+  under LOGIN: a login shell reads the operator's profile, where a
+  credential helper's PATH lives), on Windows through Git for Windows'
+  sh.exe (windows-shell), as upstream's shell-argv.  An argv (an indexed
+  CMD) is itself, every element a string."
+  [cmd &named login]
   (if (indexed? cmd) (map string cmd)
     (let [sh (if windows?
                (or (windows-shell)
                    (error "no shell to run a command through: install Git for Windows (winget install Git.Git); its sh.exe is the shell"))
                "sh")]
-      [sh "-c" (string cmd)])))
+      [sh (if login "-lc" "-c") (string cmd)])))
 
 # ------------------------------------------------------------------- tables
 

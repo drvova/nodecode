@@ -247,9 +247,12 @@
       "unknown"))
 
 (defn machine-os
-  "The operating system and its release, as `Linux 6.18' reads."
+  "The operating system and its release, as `Linux 6.18' reads: on Windows
+  as `Windows 10.0.22631' (the kernel's own version, no uname there)."
   []
-  (or (first-line-of ["uname" "-sr"])
+  (or (when util/windows?
+        (when-let [v (try (sys/os-version) ([_] nil))] (string "Windows " v)))
+      (unless util/windows? (first-line-of ["uname" "-sr"]))
       (string (os/which))))
 
 (defn machine-arch
@@ -333,10 +336,10 @@
 
 (defn- write-auth [path auth]
   (def dir (util/dirname path))
-  (unless (util/dir? dir) (util/mkdirp dir) (unless util/windows? (os/chmod dir 8r700)))
+  (unless (util/dir? dir) (util/mkdirp dir) (util/owner-only! dir 8r700))
   (def tmp (string path ".tmp-" (os/getpid) "-" (util/token 4)))
   (def f (file/open tmp :wb))
-  (unless util/windows? (os/chmod tmp 8r600))
+  (util/owner-only! tmp 8r600)
   (file/write f (json/encode auth 2) "\n")
   (file/close f)
   (util/rename-over tmp path))
@@ -388,7 +391,7 @@
   (cond
     (not (bytes? v)) nil
     (string/has-prefix? "!" v)
-    (let [r (try (util/run ["sh" "-lc" (string/slice v 1)]) ([_] nil))]
+    (let [r (try (util/run (util/shell-argv (string/slice v 1) :login true)) ([_] nil))]
       (when (and r (zero? (r :code))) (let [t (util/trim (r :out))] (unless (empty? t) t))))
     (let [t (util/trim v)] (unless (empty? t) t))))
 

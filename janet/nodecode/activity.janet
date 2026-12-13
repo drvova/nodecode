@@ -385,7 +385,9 @@
             (array/concat out (shell-program-entries program (array/slice words 1) text)))
       (each [op target] (stage :redirects)
         (cond (and (= op "<") (zero? i)) (array/push out [:read target nil])
-              (and (index-of op [">" ">>" ">|" "&>" "<>"]) (not= target "/dev/null"))
+              # NUL is Windows' /dev/null, whatever its case.
+              (and (index-of op [">" ">>" ">|" "&>" "<>"]) (not= target "/dev/null")
+                   (not= "nul" (string/ascii-lower (string target))))
               (array/push out [:write target nil])))))
   out)
 

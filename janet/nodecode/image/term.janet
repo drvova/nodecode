@@ -657,13 +657,14 @@
   (if (or (= :windows (os/which)) (not (os/isatty stdin)) (not (os/isatty stdout)))
     @{}
     (do
-      (def saved (string/trim (or (get (util/run ["sh" "-c" "stty -g < /dev/tty"]) :out) "")))
-      (if (empty? saved) @{}
+      # termios on the device (ncsys's posix-native-tty), not stty(1).
+      (def saved (try (sys/tty-attributes "/dev/tty") ([_] nil)))
+      (if (nil? saved) @{}
         (do
-          (util/run ["sh" "-c" "stty -icanon -echo min 1 < /dev/tty"])
+          (sys/tty-raw "/dev/tty")
           (def tty (try (os/open "/dev/tty" :r) ([_] nil)))
           (def got @"")
-          (defer (do (when tty (:close tty)) (util/run ["sh" "-c" (string "stty " saved " < /dev/tty")]))
+          (defer (do (when tty (:close tty)) (sys/tty-set-attributes "/dev/tty" saved))
             (when tty
               (prin (kitty-query mux) attributes-query)
               (flush)
@@ -674,15 +675,10 @@
           (put (probe-replies got) :multiplexer mux))))))
 
 (defn terminal-columns
-  "The columns of the terminal on /dev/tty, by stty (on Windows the
+  "The columns of the terminal on /dev/tty, by TIOCGWINSZ (on Windows the
   console's window), else $COLUMNS, else 80."
   []
-  (def size (unless (= :windows (os/which))
-              (try (get (util/run ["sh" "-c" "stty size < /dev/tty 2>/dev/null"]) :out) ([_] nil))))
-  (def m (when size (peg/match ~(* :d+ :s+ (<- :d+)) size)))
-  (def n (if (= :windows (os/which))
-           (get (try (sys/console-size) ([_] nil)) 0)
-           (when m (scan-number (m 0)))))
+  (def n (get (try (if (= :windows (os/which)) (sys/console-size) (sys/tty-size "/dev/tty")) ([_] nil)) 0))
   (def env (scan-number (or (os/getenv "COLUMNS") "")))
   (cond (and n (pos? n)) n
         (and env (pos? env)) env

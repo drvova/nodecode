@@ -27,6 +27,7 @@
 # walk; off Windows it answers nothing and every capture walks.
 
 (import ./util)
+(import ./git)
 (import ./json)
 (import ./registry)
 (import ./paths)
@@ -101,6 +102,7 @@
              "LC_ALL" "C"
              "PATH" (os/getenv "PATH") "HOME" (os/getenv "HOME")
              "SYSTEMROOT" (os/getenv "SYSTEMROOT")})
+  (merge-into env (git/windows-environment))
   (when with-work-tree (put env "GIT_WORK_TREE" (store :workspace)))
   env)
 
@@ -163,8 +165,8 @@
   [store]
   (def storage (canonical-dir (util/dirname (store :git-dir))))
   (def root (store :workspace))
-  (when (and storage (string/has-prefix? root storage))
-    (def rel (string/trimr (string/slice storage (length root)) "/"))
+  (when (and storage (util/path-within? storage root))
+    (def rel (string/trimr (string/slice storage (length root)) "/\\"))
     (if (empty? rel) "." rel)))
 
 (defn- staging-pathspec [store]
@@ -479,7 +481,7 @@
                              ;(seq [sha :in shas]
                                 (string "\ngit -c core.fsmonitor= diff-index --cached --name-status --no-renames -z " sha
                                         "; printf '" marker "\\000%s\\000' \"$?\"")))
-              r (util/run ["sh" "-c" script] :env (git-env store true) :cwd (store :workspace))]
+              r (util/run (util/shell-argv script) :env (git-env store true) :cwd (store :workspace))]
           (when (and (zero? (r :code)) (<= (length (r :out)) max-output-bytes)) (r :out)))
         ([_] nil)))
     (when output
