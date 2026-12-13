@@ -288,6 +288,7 @@
     (check (string/find "auth file unreadable" (string (try (secrets/read-auth-file) ([e] e)))))
     (os/setenv "NODECODE_SANDBOXED" "1")
     (check (nil? (secrets/read-auth-file)) "inside the jail it is no store")
+    (check (deep= @{} (config/auth)) "nor does the config's read of it raise")
     (os/setenv "NODECODE_SANDBOXED" nil))
   # Writable again first: on Windows mode 000 is the read-only mark, which
   # refuses a delete.

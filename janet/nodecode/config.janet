@@ -210,7 +210,11 @@
 # --------------------------------------------------------------------- auth
 
 (defn auth []
-  (def text (util/slurp-or (paths/auth-path)))
+  # A jailed organism (NODECODE_SANDBOXED) has auth.json denied -- on
+  # Windows the file is there and refuses its read -- and the store it
+  # cannot read is no store, as secrets/read-auth-file has it.
+  (def text (try (util/slurp-or (paths/auth-path))
+              ([e] (if (util/blank? (os/getenv "NODECODE_SANDBOXED")) (error e) nil))))
   (if text (or (try (json/decode text) ([_] nil)) @{}) @{}))
 
 (defn auth-set! [provider entry]
