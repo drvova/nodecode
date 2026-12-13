@@ -169,7 +169,10 @@
 (deftest "the jail script: the listener moves to 3, socat forwards, no filter stops it"
   # Run with sh standing in for srt: the script's own steps, on this host.
   # Windows' jail is jail-run's, below: no sh, no /proc, no seccomp.
-  (unless (not-on-windows "the POSIX jail script" "Windows jails through jail-run and a restricted token")
+  (unless (or (not-on-windows "the POSIX jail script" "Windows jails through jail-run and a restricted token")
+              (when (not= :linux (os/which))
+                (eprint "  (skipped off Linux) the jail script -- the jail is Linux's srt and Windows' jail-run; --sandbox refuses elsewhere")
+                true))
   (def server (net/listen "127.0.0.1" 0))
   (def [_ inner] (net/localname server))
   (def got (ev/chan 1))

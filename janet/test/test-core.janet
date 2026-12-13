@@ -128,7 +128,8 @@
     (os/setenv "DISPLAY" nil)
     (os/setenv "WAYLAND_DISPLAY" "")
     (check (nil? (sys/open-argv "https://x" :linux)) "no display: nothing can show it")
-    (unless util/windows?
+    # Linux alone: a Mac's open(1) needs no display, and would open it.
+    (when (= :linux (os/which))
       (check (nil? (sys/open-target "https://x")) "and open-target says so"))
     (os/setenv "DISPLAY" ":0")
     (check (deep= ["xdg-open" "https://x"] (sys/open-argv "https://x" :linux)) "a display: xdg-open"))

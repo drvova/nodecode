@@ -19,6 +19,10 @@ on:
         description: "Seconds a test file may run before its stacks are taken"
         required: false
         default: "240"
+      eval:
+        description: "Janet source run first, in janet/ (janet -e), for at most a minute"
+        required: false
+        default: ""
   push:
     paths:
       - ".github/workflows/janet-macos-debug.yml"
@@ -62,6 +66,12 @@ jobs:
           echo "--- stderr"; tail -c 20000 "$RUNNER_TEMP/acp.err"
           pkill -9 -f 'build/nodecode' || true
           true
+      - name: A probe
+        if: inputs.eval != ''
+        working-directory: janet
+        env:
+          EVAL: ${{ inputs.eval }}
+        run: perl -e 'alarm 60; exec @ARGV' janet -e "$EVAL" || echo "the probe ended $?"
       - name: The chosen test files, under a watchdog
         working-directory: janet
         env:

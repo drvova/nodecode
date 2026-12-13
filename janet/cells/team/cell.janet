@@ -523,8 +523,10 @@ exec NODECODE lock best.lock "$1"
   nil when it printed none, an hour at most."
   [dir ref]
   # A shell script: on Windows Git for Windows' sh.exe runs it, as it runs
-  # every command (util/shell-argv).
-  (def r (run-bounded [;(if util/windows? [(util/windows-shell)] []) "./verify" "parent" ref]
+  # every command (util/shell-argv).  Elsewhere by its whole path: macOS's
+  # posix_spawn finds a relative program from this process's directory, not
+  # the one it is started in.
+  (def r (run-bounded (if util/windows? [(util/windows-shell) "./verify" "parent" ref] [(join dir "verify") "parent" ref])
                       :directory dir :seconds 3600))
   (def m (peg/match ~(* (any (if-not "score=" 1)) "score=" (<- ,number-peg) " met=") (r :out)))
   [(when m (scan-number (m 0))) (= 0 (r :code))])
