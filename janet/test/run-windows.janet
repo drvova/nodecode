@@ -25,6 +25,19 @@
     (seq [[k f] :pairs files :when (= (dec i) (% k n))] f)
     files))
 
+(defn- logs-under
+  "Every *.log file under DIR, at any depth."
+  [dir]
+  (def found @[])
+  (defn walk [d]
+    (each n (try (os/dir d) ([_] []))
+      (def p (util/path-join d n))
+      (case (os/stat p :mode)
+        :directory (walk p)
+        :file (when (string/has-suffix? ".log" n) (array/push found p)))))
+  (walk dir)
+  found)
+
 (defn main [_ & args]
   (def root (os/cwd))
   (def exe (util/path-join root "build/windows/janet.exe"))
@@ -82,6 +95,11 @@
     (util/release proc)
     (spit out-path out-buf)
     (spit err-path err-buf)
+    # The logs a test's processes left (an organism's own), kept beside its
+    # output: what a process that died there said.
+    (each lp (logs-under test-root)
+      (def name (string/replace-all "\\" "_" (string/replace-all "/" "_" (string/slice lp (inc (length test-root))))))
+      (try (spit (util/path-join capture (string f "." name)) (slurp lp)) ([_] nil)))
     (def out (string out-buf))
     (eprint err-buf)
     (def line (last (filter |(string/has-prefix? "{" $) (util/lines (string/replace-all "\r" "" out)))))

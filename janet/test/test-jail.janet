@@ -167,6 +167,8 @@
 
 (deftest "the jail script: the listener moves to 3, socat forwards, no filter stops it"
   # Run with sh standing in for srt: the script's own steps, on this host.
+  # Windows' jail is jail-run's, below: no sh, no /proc, no seccomp.
+  (unless (not-on-windows "the POSIX jail script" "Windows jails through jail-run and a restricted token")
   (def server (net/listen "127.0.0.1" 0))
   (def [_ inner] (net/localname server))
   (def got (ev/chan 1))
@@ -184,7 +186,7 @@
       (os/proc-kill proc true))
     (do (check (= 78 (os/proc-wait proc)) "no seccomp filter: exit 78")
       (check (string/find "--sandbox found no seccomp filter" (string (ev/read (proc :err) :all))))))
-  (net/close server))
+  (net/close server)))
 
 # ------------------------------------------------------------ Windows' jail
 

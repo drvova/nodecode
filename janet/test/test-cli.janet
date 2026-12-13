@@ -10,6 +10,7 @@
 
 (use /test/harness)
 (import /nodecode/util)
+(import /nodecode/sys)
 (import /nodecode/json)
 (import /nodecode/store)
 (import /nodecode/client)
@@ -270,9 +271,14 @@
   (check (string/find "Did you mean \"serve\"" (r :err)))
   (def v (nc "--version"))
   (check (string/find "0.9.0-janet" (v :out)))
-  (def l (nc "setup"))
-  (check (= 2 (l :code)) "setup with no terminal fails as a bad invocation")
-  (check (string/find "nodecode setup needs a terminal (no controlling tty); run it in one." (l :err)) "and says why")
+  # A Windows process with a console (a CI runner's, hidden) has a
+  # terminal, as one with a controlling tty has: setup would take it.
+  (if (and util/windows? (truthy? (try (sys/console-mode :out) ([_] nil))))
+    (eprint "  (not checked: a console is attached) " current ": setup with no terminal")
+    (do
+      (def l (nc "setup"))
+      (check (= 2 (l :code)) "setup with no terminal fails as a bad invocation")
+      (check (string/find "nodecode setup needs a terminal (no controlling tty); run it in one." (l :err)) "and says why")))
   (def g (nc "generations"))
   (check (zero? (g :code)))
   (check (string/find "boot" (g :out)) "generations are listed"))
