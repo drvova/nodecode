@@ -273,8 +273,11 @@
     (array/push media/png-transcoders
                 (if util/windows? ["janet" copier picture :target] ["cp" picture :target]))
     (def [b2 kind2 w2 h2] (fit/fit-image arithmetic :max-side 8))
+    (def probe-target (util/path-join home "probe-transcoded.png"))
+    (def probe (util/run (if util/windows? ["janet" copier picture probe-target] ["cp" picture probe-target])))
     (check (and (= kind2 "image/png") (= w2 8) (= h2 4) (deep= [8 4] (media/dimensions b2)))
-           (string/format "%j" [kind2 w2 h2 (media/dimensions b2)]))))
+           (string/format "%j" [kind2 w2 h2 (media/dimensions b2) (util/which "janet")
+                                (probe :code) (probe :err) (util/file? probe-target)]))))
 
 (defn ev [form]
   (exec/run @{"form" form "yield_time_ms" 60000} :session-id "s-image" :cwd home))

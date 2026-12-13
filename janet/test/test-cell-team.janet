@@ -309,7 +309,10 @@
   (repeat 4 (ev/give gate true))
   (check (wait-until |(settled? nodes) 20) "every node's turn ended")
   (each id nodes
-    (check (= 1 (length (facts-of id "turn.cancelled"))) "one cancel each")
+    (check (= 1 (length (facts-of id "turn.cancelled")))
+           (string "one cancel each: " id " ended "
+                   (string/format "%j" (seq [k :in ["turn.cancelled" "turn.completed" "turn.failed"]]
+                                         [k (length (facts-of id k))]))))
     (check (= 1 (length (facts-of id "turn.started"))) "and nothing is prompted after it")))
 
 # --- the watch ----------------------------------------------------------------------------

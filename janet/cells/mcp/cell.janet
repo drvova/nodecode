@@ -46,9 +46,20 @@
     :sign-in-wait-seconds 600
     :log-directory nil})
 
+(def- windows-essentials
+  "What a Windows program needs whatever the allowlist: without SystemRoot
+  Winsock cannot start (a server cannot listen or dial)."
+  ["SystemRoot" "windir"])
+
 (def default-inherit-env
   ["PATH" "HOME" "USER" "LANG" "LC_ALL" "LC_CTYPE" "TMPDIR" "TMP" "TEMP"
-   "SHELL" "TERM" "COLORTERM" "NO_COLOR" "TZ"])
+   "SHELL" "TERM" "COLORTERM" "NO_COLOR" "TZ"
+   # Windows' own: its shell, its program lookup, the user's folders.
+   ;(if (= :windows (os/which))
+      ["SystemRoot" "windir" "ComSpec" "PATHEXT" "SystemDrive" "USERNAME" "USERPROFILE"
+       "APPDATA" "LOCALAPPDATA" "ProgramData" "ProgramFiles" "ProgramFiles(x86)"
+       "HOMEDRIVE" "HOMEPATH"]
+      [])])
 
 (def protocol-version "2025-06-18")
 (def frame-limit (* 1024 1024))
@@ -348,11 +359,17 @@
 
 (defn child-environment
   "The child's whole environment as NAME=VALUE strings: the allowlisted
-  variables that exist here (exported shell functions skipped), then the
-  entry's env on top, its references resolved."
+  variables that exist here (exported shell functions skipped), and on
+  Windows SystemRoot and windir always, then the entry's env on top, its
+  references resolved."
   [spec allowlist]
   (def env (resolved-pairs (spec :env) "env" false))
   (def named (tabseq [[n _] :in env] n true))
+  # Windows' names are one whatever their case.
+  (def listed (tabseq [n :in allowlist] (string/ascii-upper n) true))
+  (def allowlist (if (= :windows (os/which))
+                   [;allowlist ;(filter |(not (listed (string/ascii-upper $))) windows-essentials)]
+                   allowlist))
   [;(seq [name :in allowlist
           :let [value (os/getenv name)]
           :when (and value (not (string/has-prefix? "() {" value)) (not (named name)))]
