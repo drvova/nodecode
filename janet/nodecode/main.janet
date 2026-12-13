@@ -47,6 +47,7 @@
 (import ./import/route :as import-route)
 (import ./freeze)
 (import ./launch)
+(import ./file-lock)
 (import ./images)
 (import ./account)
 (import ./update)
@@ -184,7 +185,11 @@
    (verb "worker" "an isolated evaluator (sandbox.janet)" :internal true)
    (verb "trial" "a fresh process of the folder that answers one form (launch.janet)" :internal true)
    (verb "warm" "the warm-image supervisor (launch.janet)" :internal true)
-   (verb "warm-dump" "build a warm image at PATH (launch.janet)" :arguments "PATH" :internal true)])
+   (verb "warm-dump" "build a warm image at PATH (launch.janet)" :arguments "PATH" :internal true)
+   (verb "lock" "run COMMAND through the shell holding FILE's lock: flock(1) for scripts (file-lock.janet)"
+         :arguments "FILE COMMAND" :internal true)
+   (verb "append" "append LINE to FILE in one write under FILE.lock (file-lock.janet)"
+         :arguments "FILE LINE" :internal true)])
 
 (def launch-options
   "The executable's options, in help's order (upstream's *launch-options*)."
@@ -983,6 +988,7 @@
                 (when util/windows? (try (sys/self-path) ([_] nil)))
                 (when-let [a (first argv)] (if (string/find "/" a) (util/resolve-path a) (util/which a)))
                 "nodecode")])))
+  (set util/self-argv client/self-argv)
   (def o (parse-args args))
   # Help and the version read no home, so a profile that does not exist yet
   # never stands between an operator and the help.
@@ -997,6 +1003,14 @@
   (paths/set-home!)
   (when (o :pristine) (os/setenv "NODECODE_PRISTINE" "1"))
   (def cmd (o :command))
+  # A script's lock or append (file-lock.janet): no home, no organism.
+  (when (index-of cmd ["lock" "append"])
+    (def [file arg] [(get (o :rest) 0) (get (o :rest) 1)])
+    (unless (and file arg (= 2 (length (o :rest))))
+      (refuse 2 (if (= cmd "lock") "lock takes a file and one command: nodecode lock FILE COMMAND"
+                  "append takes a file and one line: nodecode append FILE LINE")))
+    (flush)
+    (os/exit (if (= cmd "lock") (file-lock/lock-main file arg) (file-lock/append-main file arg))))
   (when (and (index-of cmd ["add" "remove" "profile" "profiles" "generations" "rollback" "update" "secrets" "sandbox" "snapshot" "snapshots" "trial" "warm" "warm-dump" "import"]) (or (o :store) (o :ephemeral)))
     (refuse 2 cmd " is a command of its own: nodecode [-p NAME] " cmd " ..."))
   # The jail fronts the organism a shell starts: a serve, rpc or one-shot

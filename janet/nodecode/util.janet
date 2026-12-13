@@ -7,6 +7,12 @@
 
 (def windows? (= :windows (os/which)))
 
+(var self-argv
+  "The argv that starts this program again -- the binary, or janet and
+  main.janet -- once main has set it (client/self-argv's twin, for what
+  cannot import the client: a cell writing a script that calls back)."
+  nil)
+
 (defn building?
   "Whether this code is being loaded to build the executable (jpm sets
   :build-dir in the root environment while it does), not run from source.

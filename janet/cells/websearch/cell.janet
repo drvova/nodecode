@@ -1007,7 +1007,7 @@
   neither pdftotext (poppler) nor python3 with pypdf."
   (fn [path]
     (cond
-      (zero? ((util/run ["sh" "-c" "command -v pdftotext >/dev/null 2>&1"]) :code)) ["pdftotext" "-layout" path "-"]
+      (util/which "pdftotext") ["pdftotext" "-layout" path "-"]
       (zero? (try ((util/run ["python3" "-c" "import pypdf"]) :code) ([_] 1)))
       ["python3" "-c" "import sys, pypdf\nprint('\\n'.join((page.extract_text() or '') for page in pypdf.PdfReader(sys.argv[1]).pages))" path])))
 

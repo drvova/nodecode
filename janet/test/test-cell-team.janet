@@ -20,6 +20,9 @@
 (import /test/mock)
 
 (def home (scratch-home "cell-team"))
+# The scripts a team's directory holds call this program back (its lock
+# and append); main sets this in the executable.
+(set util/self-argv (bin))
 (def m (mock/start))
 (mock-config home (m :url) "anthropic")
 (def store-path (util/path-join home "history.jsonl"))
@@ -98,7 +101,7 @@
   (def config ((cell-fn 'read-config) d))
   (def nodes (config :nodes))
   (check (wait-until |(settled? nodes) 20) "both nodes ran their first turn")
-  (each name ["TASK.md" "LOG" "DISCONFIRMED" "ADOPTED" "best.lock" "SCORES" "score" "verify" "log" "best" "slots" "team.jdn"]
+  (each name ["TASK.md" "LOG" "DISCONFIRMED" "ADOPTED" "best.lock" "SCORES" "score" "verify" "note" "lock" "best" "slots" "team.jdn"]
     (check (os/stat (util/path-join d name)) name))
   (check (nil? (os/stat (util/path-join d "SOLVED"))) "SOLVED is a node's to write")
   (check (deep= @["Make the number big."] (lines-of d "TASK.md")))
@@ -128,10 +131,17 @@
   (check (= :directory (os/stat (util/path-join d "slots/slot-1") :mode)))
   (check (= "solo task" ((cell-fn 'node-prompt) "solo task" 1)) "a team of one reads the task alone")
   # The scripts the nodes run.
-  (check (string/has-prefix? "[node 0 " (sh d "./log 0 note \"first finding\"")))
+  (check (string/has-prefix? "[node 0 " (sh d "./note 0 note \"first finding\"")))
   (check (string/find "note: first finding" (string (slurp (util/path-join d "LOG")))))
-  (sh d "./log 1 fail \"it broke\"")
+  (sh d "./note 1 fail \"it broke\"")
   (check (string/find "fail: it broke" (string (slurp (util/path-join d "DISCONFIRMED")))) "a failure goes to DISCONFIRMED")
+  # ./note and ./verify append under this program's own lock (no flock),
+  # ./lock runs a command holding best.lock: side by side, no line is cut.
+  (sh d "for i in 1 2 3 4 5 6; do ./note $i note \"many $i\" >/dev/null & done; wait")
+  (check (= 7 (length (filter |(string/find "] note: " $) (lines-of d "LOG")))) "six writers at once, six whole lines")
+  (check (= "held" (sh d "./lock 'echo held > best/held.txt && cat best/held.txt'")) "./lock runs its command")
+  (check (= "1" (sh d "./lock 'exit 1'; echo $?")) "and answers its exit code")
+  (check (not (string/find "flock" (string (slurp (util/path-join d "note"))))) "no flock(1) in the scripts")
   (spit (util/path-join d "work-0.txt") "7")
   (check (= "score=7 met=0" (sh d "./verify 0 work-0.txt")) "./verify prints the score")
   (spit (util/path-join d "work-1.txt") "12")
@@ -170,7 +180,7 @@
   (def body (string/slice (first (inputs (nodes 0))) (+ 3 (length (nodes 0)))))
   (check (string/find "This team has no scorer" body))
   (check (string/find (get (turn/session opener) "cwd") body) "the opener's directory rides in the task")
-  (sh d "./log 0 note \"a finding\"")
+  (sh d "./note 0 note \"a finding\"")
   (def best (as opener (cell-fn 'best) dir))
   (check (string/find "best: none -- the team has no scorer" best))
   (check (string/find "last 1 finding of LOG:" best))

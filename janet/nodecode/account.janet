@@ -388,7 +388,7 @@
   (cond
     (not (bytes? v)) nil
     (string/has-prefix? "!" v)
-    (let [r (try (util/run ["sh" "-lc" (string/slice v 1)]) ([_] nil))]
+    (let [r (try (util/run (util/shell-argv (string/slice v 1) :login true)) ([_] nil))]
       (when (and r (zero? (r :code))) (let [t (util/trim (r :out))] (unless (empty? t) t))))
     (let [t (util/trim v)] (unless (empty? t) t))))
 
