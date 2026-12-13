@@ -273,7 +273,8 @@
     (array/push media/png-transcoders
                 (if util/windows? ["janet" copier picture :target] ["cp" picture :target]))
     (def [b2 kind2 w2 h2] (fit/fit-image arithmetic :max-side 8))
-    (check (and (= kind2 "image/png") (= w2 8) (= h2 4) (deep= [8 4] (media/dimensions b2))))))
+    (check (and (= kind2 "image/png") (= w2 8) (= h2 4) (deep= [8 4] (media/dimensions b2)))
+           (string/format "%j" [kind2 w2 h2 (media/dimensions b2)]))))
 
 (defn ev [form]
   (exec/run @{"form" form "yield_time_ms" 60000} :session-id "s-image" :cwd home))

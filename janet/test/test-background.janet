@@ -70,8 +70,10 @@
                         "[Service]\nType=notify\nNotifyAccess=main\nWatchdogSec=30s\n"
                         "ExecStart=\"/opt/nc/v1/nodecode\" gateway run\n"
                         "WorkingDirectory=/work/100%%\n"
-                        "Environment=\"NODECODE_HOME=" home "\"\n"
-                        "Environment=\"HOME=" fake-home "\"\n"
+                        # A unit's quoted value doubles each backslash (a
+                        # Windows path's).
+                        "Environment=\"NODECODE_HOME=" (string/replace-all "\\" "\\\\" home) "\"\n"
+                        "Environment=\"HOME=" (string/replace-all "\\" "\\\\" fake-home) "\"\n"
                         "Environment=\"XDG_CONFIG_HOME=/x/cfg\"\n"
                         "Environment=\"PATH=/usr/bin:/bin\"\n"
                         "Restart=always\nRestartSec=5\nKillMode=mixed\nTimeoutStopSec=60\n\n"
