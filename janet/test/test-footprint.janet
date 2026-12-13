@@ -141,10 +141,13 @@
     # The rest of Windows made native (the console's control events, warm
     # launch, links), private files, per-user folders and paths, the eval
     # worker's job object and the jail's ACLs and restricted token, and the
-    # gateway's Task Scheduler task bound a few dozen more natives in
-    # sys.janet and util; none of it a module landed eager.
-    (check (< (x :image) 4830000) (string "the image is " (x :image) " bytes"))
-    (check (< (x :eager) 1950000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
+    # gateway's Task Scheduler task, the termios calls in place of stty and
+    # the file lock's verbs bound a few dozen more natives in sys.janet and
+    # util; none of it a module landed eager.  Together they took the image
+    # to 4,842,100 bytes (its eager part 1,971,219) on Windows, 4,833,973
+    # (1,964,760) on Linux: the limits moved to 4,870,000 and 2,000,000.
+    (check (< (x :image) 4870000) (string "the image is " (x :image) " bytes"))
+    (check (< (x :eager) 2000000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2470) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
