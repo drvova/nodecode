@@ -7,6 +7,11 @@ name: janet-windows
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Test files to run (names or parts of names, space-separated); empty runs the suite"
+        required: false
+        default: ""
   push:
     paths:
       - "janet/**"
@@ -65,11 +70,15 @@ jobs:
         working-directory: janet
         run: ls -l build build/windows
       - name: Run
-        shell: cmd
+        shell: pwsh
         working-directory: janet
         env:
           NODECODE_WINDOWS_SECONDS: "900"
-        run: build\windows\janet.exe test\run-windows.janet --shard ${{ matrix.shard }}/4
+          ONLY: ${{ inputs.only }}
+        run: |
+          $only = @("$env:ONLY" -split ' ' | Where-Object { $_ })
+          & build\windows\janet.exe test\run-windows.janet --shard ${{ matrix.shard }}/4 @only
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:

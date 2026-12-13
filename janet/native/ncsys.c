@@ -2651,7 +2651,10 @@ static Janet cfun_owner_only(int32_t argc, Janet *argv) {
     if (!user) return janet_wrap_false();
     EXPLICIT_ACCESSW ea;
     memset(&ea, 0, sizeof(ea));
-    ea.grfAccessPermissions = GENERIC_ALL;
+    /* FILE_ALL_ACCESS, not GENERIC_ALL: an inheritable ACE of generic
+     * rights is split by Windows into two (the folder's own, mapped, and
+     * an inherit-only one). */
+    ea.grfAccessPermissions = FILE_ALL_ACCESS;
     ea.grfAccessMode = SET_ACCESS;
     ea.grfInheritance = folder ? (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) : NO_INHERITANCE;
     ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
@@ -2670,8 +2673,8 @@ static Janet cfun_owner_only(int32_t argc, Janet *argv) {
     return janet_wrap_boolean(err == ERROR_SUCCESS);
 }
 
-/* (owner-only? path) -> whether PATH's DACL is protected and holds one
- * allowing ACE, for this process's user; nil when it cannot be read */
+/* (owner-only? path) -> whether PATH's DACL is protected and holds only
+ * allowing ACEs, for this process's user; nil when it cannot be read */
 static Janet cfun_owner_only_p(int32_t argc, Janet *argv) {
     janet_fixarity(argc, 1);
     wchar_t *path = wide((const char *) janet_getstring(argv, 0));
@@ -2684,12 +2687,17 @@ static Janet cfun_owner_only_p(int32_t argc, Janet *argv) {
     SECURITY_DESCRIPTOR_CONTROL control = 0;
     DWORD revision = 0;
     int ok = GetSecurityDescriptorControl(sd, &control, &revision) && (control & SE_DACL_PROTECTED)
-             && dacl && dacl->AceCount == 1;
+             && dacl && dacl->AceCount >= 1;
     if (ok) {
-        ACCESS_ALLOWED_ACE *ace = NULL;
+        /* Every ACE allows this user: one, or a folder's own and its
+         * inherit-only twin, as Windows splits generic rights. */
         TOKEN_USER *user = current_user();
-        ok = user && GetAce(dacl, 0, (LPVOID *) &ace) && ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE
-             && EqualSid((PSID) &ace->SidStart, user->User.Sid);
+        ok = user != NULL;
+        for (DWORD i = 0; ok && i < dacl->AceCount; i++) {
+            ACCESS_ALLOWED_ACE *ace = NULL;
+            ok = GetAce(dacl, i, (LPVOID *) &ace) && ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE
+                 && EqualSid((PSID) &ace->SidStart, user->User.Sid);
+        }
         if (user) janet_sfree(user);
     }
     LocalFree(sd);
@@ -3630,7 +3638,7 @@ static const JanetReg cfuns[] = {
     /* ---- end win-native-service ---- */
     /* ---- win-native-private ---- */
     {"owner-only", cfun_owner_only, "(owner-only path &opt folder)\n\nWindows: PATH's DACL made protected, one ACE: full control for this process's user (a FOLDER's inherited by what is made in it) -- what 0600 and 0700 are on POSIX; whether it took."},
-    {"owner-only?", cfun_owner_only_p, "(owner-only? path)\n\nWindows: whether PATH's DACL is protected and admits this process's user alone; nil when it cannot be read."},
+    {"owner-only?", cfun_owner_only_p, "(owner-only? path)\n\nWindows: whether PATH's DACL is protected and every entry admits this process's user; nil when it cannot be read."},
     {"known-folder", cfun_known_folder, "(known-folder which)\n\nWindows: the path of :profile, :local-app-data or :roaming-app-data (SHGetKnownFolderPath), or nil."},
     {"temp-path", cfun_temp_path, "(temp-path)\n\nWindows: the user's temporary folder (GetTempPathW), or nil."},
     /* ---- end win-native-private ---- */

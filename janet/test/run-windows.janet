@@ -50,6 +50,7 @@
   (def env (merge (os/environ)
                   {"PATH" (string (util/path-join root "build" "windows") ";" (os/getenv "PATH" ""))
                    "NODECODE_SERVICE_MANAGER" "none"
+                   "NODECODE_TEST_TRACE" "1"
                    "NODECODE_BIN" bin}))
   (var pass 0)
   (var fail 0)

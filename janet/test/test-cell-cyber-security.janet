@@ -275,11 +275,11 @@
   (check (= :absent (status "{\"kind\":\"wp-plugin\",\"slugs\":[\"updraftplus\"],\"fixed\":[\"1.26.13\"]}")))
   (check (= :skipped (((cell-fn "run-check") (check-of "{\"kind\":\"npm\",\"package\":\"x\",\"fixed\":[\"1.0\"]}")) :status)))
   (write-file dir "tmp/.pc_once_abc" "x")
-  (def files (check-of (string "{\"kind\":\"files\",\"paths\":[\"" dir "/tmp/.pc_once_*\"]}")))
+  (def files (check-of (string "{\"kind\":\"files\",\"paths\":[" (json/encode (string dir "/tmp/.pc_once_*")) "]}")))
   (def r ((cell-fn "run-check") files))
   (check (= :vulnerable (r :status)) "a sign on disk is found by its pattern")
   (check (has? (r :found) ".pc_once_abc"))
-  (check (= :ok (((cell-fn "run-check") (check-of (string "{\"kind\":\"files\",\"paths\":[\"" dir "/none-*\"]}"))) :status)))
+  (check (= :ok (((cell-fn "run-check") (check-of (string "{\"kind\":\"files\",\"paths\":[" (json/encode (string dir "/none-*")) "]}"))) :status)))
   (util/rm-rf dir))
 
 # ------------------------------------------------------------- what runs

@@ -89,6 +89,9 @@
 (defmacro deftest [name & body]
   ~(do
      (set current ,name)
+     # NODECODE_TEST_TRACE: each test named as it starts, so a process that
+     # dies in one (no summary, no line) says which.
+     (when (os/getenv "NODECODE_TEST_TRACE") (eprint "  > " ,name) (eflush))
      (def t0 (os/clock :monotonic))
      (try (do ,;body)
        ([e f]

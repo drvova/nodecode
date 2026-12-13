@@ -3,3 +3,7 @@
 # how the first Windows build died in Coalton (2026-09-06).
 *.lisp text eol=lf
 *.asd text eol=lf
+# The Janet port too: its sources' multi-line strings (scripts, units,
+# expected text) and its fixtures are LF on every checkout, Windows' included
+# (a CRLF checkout puts a Return in each of them).
+janet/** text=auto eol=lf

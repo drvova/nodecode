@@ -46,7 +46,7 @@
   (store/append s2 "s-1" "turn.completed" @{} :turn-id "t-1")
   (check (= [2 4] (tuple ;(map |($ "seq") (store/session-events s2 "s-1" 1)))) "session events past a cursor")
   (check (= "/x" ((store/session s2 "s-1") "cwd")))
-  (def r (util/run ["janet" "-e" (string `(import /nodecode/store) (print (store/owned-elsewhere? "` p `"))`)]))
+  (def r (util/run ["janet" "-e" (string `(import /nodecode/store) (print (store/owned-elsewhere? ` (string/format "%j" p) `))`)]))
   (check (string/find "true" (r :out)) "another process sees the lock held"))
 
 (deftest "url parsing and no_proxy"
