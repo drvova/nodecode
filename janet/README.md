@@ -49,7 +49,8 @@ No version is written in the source: `nodecode/version.janet` works one out
 from git when a build is made, and the TUI, `--version`, the web page and the
 update all show it. A commit after the release `janet-vX.Y.Z` builds as
 `X.Y.Z-janet.N.gLABEL` (N commits on, at LABEL), the tagged commit as
-`X.Y.Z-janet`, and with no release tag yet `0.0.0-janet.N.gLABEL`;
+`X.Y.Z-janet`, and with no release tag yet `0.9.0-janet.N.gLABEL` (the
+floor, `before-any-release`, the first bump counts from);
 `NODECODE_VERSION` set at build time overrides it.
 
 `.github/workflows/janet-release.yml` builds and lists a release. Run it

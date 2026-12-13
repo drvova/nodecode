@@ -7,7 +7,8 @@ name: Janet release
 # Two ways to list one:
 #
 #   Actions > Janet release > Run workflow, release: patch | minor | major
-#     bumps the newest janet-v* tag (none yet: from 0.0.0) and lists the
+#     bumps the newest janet-v* tag (none yet: from version.janet's floor,
+#     before-any-release) and lists the
 #     commit run on under the new tag, which the workflow creates;
 #
 #   git tag janet-vX.Y.Z <commit> && git push origin janet-vX.Y.Z
@@ -74,6 +75,9 @@ jobs:
           git fetch --force --tags origin
           label=$(git rev-parse --short=9 HEAD)
           semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          # Where the numbers start before any janet-v* tag (version.janet).
+          floor=$(sed -n 's/^(def before-any-release "[^"]*" "\([0-9.]*\)")$/\1/p' janet/nodecode/version.janet)
+          echo "$floor" | grep -Eq "$semver" || { echo "no before-any-release in janet/nodecode/version.janet"; exit 1; }
           tag=""
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             number=${GITHUB_REF_NAME#janet-v}
@@ -82,7 +86,7 @@ jobs:
             version="$number-janet"
           elif [ "$BUMP" != none ]; then
             newest=$(git tag -l 'janet-v*' | sed 's/^janet-v//' | grep -E "$semver" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
-            IFS=. read -r major minor patch <<< "${newest:-0.0.0}"
+            IFS=. read -r major minor patch <<< "${newest:-$floor}"
             case "$BUMP" in
               major) major=$((major + 1)); minor=0; patch=0 ;;
               minor) minor=$((minor + 1)); patch=0 ;;
@@ -102,7 +106,7 @@ jobs:
               rest=${described#janet-v}; number=${rest%%-*}; rest=${rest#*-}; past=${rest%%-*}
               if [ "$past" = 0 ]; then version="$number-janet"; else version="$number-janet.$past.${rest#*-}"; fi
             else
-              version="0.0.0-janet.$(git rev-list --count HEAD).g$label"
+              version="$floor-janet.$(git rev-list --count HEAD).g$label"
             fi
           fi
           echo "version: $version  label: $label  tag: ${tag:-none}"

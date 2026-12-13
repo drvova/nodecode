@@ -6,16 +6,23 @@
 #                              it from the release's tag: 0.9.1-janet)
 #   a janet-vX.Y.Z tag here    X.Y.Z-janet on the tagged commit;
 #                              X.Y.Z-janet.N.gLABEL N commits past it
-#   no such tag                0.0.0-janet.N.gLABEL
-#   no git                     0.0.0-janet
+#   no such tag yet            FLOOR-janet.N.gLABEL
+#   no git                     FLOOR-janet
 #
 # LABEL is the commit's first nine hex digits, as a release's label is.
 # The number grows with every commit: 0.9.0-janet.5 sorts after
 # 0.9.0-janet.4, and every one before the next release, 0.9.1-janet.
 #
+# FLOOR (before-any-release) is where the numbers start until the first
+# janet-v* tag is made: the series the cells' `:nodecode' ranges were written
+# for. Once a tag exists the tags decide, and the floor is not read again
+# (.github/workflows/janet-release.yml reads it too, for the first bump).
+#
 # SPDX-License-Identifier: MIT
 
 (def suffix "What every version of this port carries after its number." "janet")
+
+(def before-any-release "Where the numbers start until a janet-v* tag exists." "0.9.0")
 
 (defn- git
   "What `git -C DIR ARGS` prints, trimmed, or nil when it fails or there is
@@ -50,7 +57,7 @@
 
 (defn work-out
   "This build's version: NODECODE_VERSION, else what git says of DIR (this
-  source's folder), else 0.0.0-janet."
+  source's folder), else the floor's."
   [&opt dir]
   (def given (os/getenv "NODECODE_VERSION"))
   (if (and given (not= "" (string/trim given)))
@@ -59,7 +66,7 @@
       (or (from-describe (git dir "describe" "--tags" "--long" "--abbrev=9" "--match" "janet-v*"))
           (when-let [lbl (git dir "rev-parse" "--short=9" "HEAD")]
             (def n (or (git dir "rev-list" "--count" "HEAD") "0"))
-            (string "0.0.0-" suffix "." n ".g" lbl))
-          (string "0.0.0-" suffix)))))
+            (string before-any-release "-" suffix "." n ".g" lbl))
+          (string before-any-release "-" suffix)))))
 
 (def version "This build's version (work-out), fixed when the build was made." (work-out))
