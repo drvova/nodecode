@@ -490,7 +490,7 @@
     (check (= "aaaaaaa1" (update/link-release "bbbbbbb2")) "linking again answers the release it named")
     (check (= "bbbbbbb2" (update/current-label)))
     (def r (util/run [(util/path-join root "current" "nodecode.exe") "--version"]))
-    (check (string/has-prefix? (r :out) "nodecode ") "the executable runs through current")
+    (check (string/has-prefix? "nodecode " (r :out)) "the executable runs through current")
     (check (util/dir? (util/path-join root "aaaaaaa1")) "the release current named before is kept")
     (os/setenv "HOME" saved-home)))
 

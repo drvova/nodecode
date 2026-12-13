@@ -1,0 +1,98 @@
+# A Windows crash, looked at closely: the Windows build with debug
+# information, full page heap on janet.exe (a heap write out of bounds or
+# after a free faults where it happens, not later), and the chosen test
+# files run under gdb, which prints the faulting stack.  Run by hand.
+name: janet-windows-debug
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "Test files to run under gdb (space-separated, e.g. test-cell-slack.janet)"
+        required: false
+        default: ""
+  # Pushing this file runs it too (a dispatch needs it on the default
+  # branch first), on the files DEFAULT_TESTS names.
+  push:
+    paths:
+      - ".github/workflows/janet-windows-debug.yml"
+
+env:
+  DEFAULT_TESTS: "test-cell-slack.janet test-cell-telegram.janet test-gateway-control.janet"
+
+jobs:
+  build:
+    name: Cross-build (debug information)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y build-essential libssl-dev git mingw-w64 wine64 wine64-preloader perl unzip zip
+      - name: Janet at the pinned commit, with jpm
+        working-directory: janet
+        run: |
+          sudo WORK="$RUNNER_TEMP/janet-src" tools/build-runtime.sh /usr/local
+          git clone --depth 1 https://github.com/janet-lang/jpm.git "$RUNNER_TEMP/jpm"
+          (cd "$RUNNER_TEMP/jpm" && sudo janet bootstrap.janet)
+      - name: Cross-build with -g
+        working-directory: janet
+        env:
+          EXTRA_CFLAGS: "-g -fno-omit-frame-pointer"
+        run: tools/build-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-debug-build
+          path: |
+            janet/build/windows/janet.exe
+            janet/build/windows/nodecode.exe
+            janet/build/ncsys.dll
+          if-no-files-found: error
+
+  gdb:
+    name: Under gdb
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-debug-build
+          path: janet/build
+      - name: gdb (MSYS2)
+        shell: pwsh
+        run: |
+          C:\msys64\usr\bin\bash.exe -lc "pacman -S --noconfirm --needed mingw-w64-x86_64-gdb" | Out-Null
+          C:\msys64\mingw64\bin\gdb.exe --version | Select-Object -First 1
+      - name: Full page heap for janet.exe
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\janet.exe'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name GlobalFlag -PropertyType DWord -Value 0x02000000 -Force | Out-Null
+          New-ItemProperty -Path $k -Name PageHeapFlags -PropertyType DWord -Value 3 -Force | Out-Null
+      - name: Run
+        shell: pwsh
+        working-directory: janet
+        env:
+          TESTS: ${{ inputs.tests || env.DEFAULT_TESTS }}
+        run: |
+          $env:PATH = "$PWD\build\windows;$env:PATH"
+          $env:NODECODE_BIN = "$PWD\build\windows\nodecode.exe"
+          $env:NODECODE_SERVICE_MANAGER = "none"
+          $env:NODECODE_TEST_TRACE = "1"
+          foreach ($t in ("$env:TESTS" -split ' ' | Where-Object { $_ })) {
+            Write-Host "=== $t"
+            $root = Join-Path $env:RUNNER_TEMP ("ncdbg-" + [IO.Path]::GetFileNameWithoutExtension($t))
+            New-Item -ItemType Directory -Force -Path $root | Out-Null
+            $env:NODECODE_TEST_ROOT = $root
+            & C:\msys64\mingw64\bin\gdb.exe -batch -nx `
+              -ex "set pagination off" -ex "set print thread-events off" `
+              -ex "handle SIGSEGV stop print" -ex run `
+              -ex "echo \n--- faulting thread\n" -ex "bt 40" `
+              -ex "echo \n--- every thread\n" -ex "thread apply all bt 12" `
+              --args "$PWD\build\windows\janet.exe" "test\$t" 2>&1 | Select-Object -Last 200
+          }

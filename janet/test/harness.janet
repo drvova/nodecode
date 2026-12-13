@@ -63,6 +63,16 @@
     (eprint "  (not checked on Windows) " current ": " what " -- " why)
     true))
 
+(defn console-attached
+  "True on Windows when this process has a console (a CI runner's, hidden),
+  after printing that WHAT is not checked: there a shell has its terminal,
+  as a process with a controlling tty has on POSIX, and a check of the
+  shell with none cannot run.  False elsewhere, and with no console."
+  [what]
+  (when (and util/windows? (truthy? (try (sys/console-mode :out) ([_] nil))))
+    (eprint "  (not checked: a console is attached) " current ": " what)
+    true))
+
 (defn check-owner-only
   "Windows: check that PATH admits its owner alone -- a protected access
   list of one entry, this user's (util/owner-only!) -- what 0600 and 0700
@@ -89,6 +99,9 @@
 (defmacro deftest [name & body]
   ~(do
      (set current ,name)
+     # NODECODE_TEST_TRACE: each test named as it starts, so a process that
+     # dies in one (no summary, no line) says which.
+     (when (os/getenv "NODECODE_TEST_TRACE") (eprint "  > " ,name) (eflush))
      (def t0 (os/clock :monotonic))
      (try (do ,;body)
        ([e f]

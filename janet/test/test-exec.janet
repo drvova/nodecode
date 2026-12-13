@@ -40,7 +40,7 @@
   (def [t e] (exec/run @{"form" "(sh \"true\")" "yield_time_ms" 5000} :session-id "s-X" :cwd gone))
   (check e)
   (check (string/find (string "this session's folder cannot be worked in: there is no folder at " gone
-                              ". If it moved, (move-sessions \"" gone "\" \"NEW-FOLDER\") moves every session recorded there;"
+                              ". If it moved, (move-sessions " (string/format "%j" gone) " \"NEW-FOLDER\") moves every session recorded there;"
                               " :directory runs one command elsewhere.") t) t)
   (def [t2 e2] (exec/run @{"form" (string "(sh " pwd-argv " :directory \"/\")") "yield_time_ms" 5000} :session-id "s-X" :cwd gone))
   (check (and (not e2) (or (string/find "/" t2) (string/find "\\" t2))) ":directory still runs one elsewhere"))

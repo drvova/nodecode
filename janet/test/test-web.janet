@@ -357,7 +357,7 @@
 
 # ------------------------------------------------------------ a real browser
 
-(def chromium (find util/file? ["/opt/pw-browsers/chromium" (os/getenv "NODECODE_TEST_CHROMIUM")]))
+(def chromium (find |(and $ (util/file? $)) ["/opt/pw-browsers/chromium" (os/getenv "NODECODE_TEST_CHROMIUM")]))
 (def node (or (util/which "node") (find util/file? ["/opt/node22/bin/node"])))
 
 (defn playwright-usable? []

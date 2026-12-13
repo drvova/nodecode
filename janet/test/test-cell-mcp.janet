@@ -97,6 +97,8 @@
   (check (not (index-of "MCP_TEST_KEPT=kept" env)))
   (check (index-of "EXTRA=e" env))
   (check (not (find |(string/has-prefix? "MCP_TEST_DROPPED" $) env)) "nothing outside the allowlist")
+  (when util/windows?
+    (check (find |(string/has-prefix? "SystemRoot=" $) env) "Windows' SystemRoot, whatever the allowlist"))
   (def [specs allowlist] ((m "parse-mcp-section") @{"servers" @{} "inherit_env_allowlist" ["A"]}))
   (check (deep= @["A"] allowlist))
   (def [_ dflt] ((m "parse-mcp-section") @{"servers" @{}}))

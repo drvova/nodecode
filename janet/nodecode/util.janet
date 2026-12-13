@@ -360,6 +360,14 @@
              p)
            :mode))
 
+(defn file-length
+  "The length of the file at P as an open handle reads it, or nil when it
+  cannot be opened.  On Windows the directory entry stat reads lags a file
+  that some process still has open for writing (a log being appended), so
+  a log is measured this way."
+  [p]
+  (try (with [f (file/open p :rb)] (file/seek f :end) (file/tell f)) ([_] nil)))
+
 (defn exists? [p] (not (nil? (mode-of p))))
 (defn file? [p] (= :file (mode-of p)))
 (defn dir? [p] (= :directory (mode-of p)))
@@ -454,6 +462,21 @@
 
 # -------------------------------------------------------------- processes
 
+(defn windows-floor
+  "ENV, a child's whole environment, with what every Windows process needs
+  added where ENV leaves it out: SystemRoot and windir (without SystemRoot
+  Winsock cannot start, \"the requested service provider could not be
+  loaded\").  Elsewhere ENV as it is."
+  [env]
+  (if (and windows? env)
+    (let [have (tabseq [k :keys env :when (string? k)] (string/ascii-upper k) true)
+          out (table ;(kvs env))]
+      (each k ["SystemRoot" "windir"]
+        (when-let [v (os/getenv k)]
+          (unless (have (string/ascii-upper k)) (put out k v))))
+      out)
+    env))
+
 (defn run
   "Run ARGV to completion. Returns {:code :out :err}. Never raises on a
   nonzero exit."
@@ -461,7 +484,7 @@
   (def opts @{:out :pipe :err :pipe})
   (when input (put opts :in :pipe))
   (when cwd (put opts :cd cwd))
-  (when env (merge-into opts env))
+  (when env (merge-into opts (windows-floor env)))
   (def proc (os/spawn argv (if env :pe :p) opts))
   (when input
     (ev/write (proc :in) input)

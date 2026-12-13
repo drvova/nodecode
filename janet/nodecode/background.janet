@@ -974,7 +974,7 @@
   [path lines]
   (when-let [f (try (file/open path :rb) ([_] nil))]
     (defer (file/close f)
-      (def size (or (os/stat path :size) 0))
+      (def size (or (util/file-length path) 0))
       (file/seek f :set (max 0 (- size log-tail-window)))
       (def text (string/replace-all "\r\n" "\n" (string (or (file/read f :all) ""))))
       (def ls (util/lines (string/trimr text "\n")))
@@ -994,9 +994,9 @@
   (var at 0)
   (when-let [first-text (log-tail path (or lines 60))]
     (unless (empty? first-text) (write (string first-text "\n")))
-    (set at (or (os/stat path :size) 0)))
+    (set at (or (util/file-length path) 0)))
   (while (keep-going)
-    (def size (os/stat path :size))
+    (def size (util/file-length path))
     (cond
       (nil? size) (set at 0)
       (< size at) (set at 0)

@@ -270,9 +270,13 @@
   (check (string/find "Did you mean \"serve\"" (r :err)))
   (def v (nc "--version"))
   (check (string/find "0.9.0-janet" (v :out)))
-  (def l (nc "setup"))
-  (check (= 2 (l :code)) "setup with no terminal fails as a bad invocation")
-  (check (string/find "nodecode setup needs a terminal (no controlling tty); run it in one." (l :err)) "and says why")
+  # A Windows process with a console (a CI runner's, hidden) has a
+  # terminal, as one with a controlling tty has: setup would take it.
+  (unless (console-attached "setup with no terminal")
+    (do
+      (def l (nc "setup"))
+      (check (= 2 (l :code)) "setup with no terminal fails as a bad invocation")
+      (check (string/find "nodecode setup needs a terminal (no controlling tty); run it in one." (l :err)) "and says why")))
   (def g (nc "generations"))
   (check (zero? (g :code)))
   (check (string/find "boot" (g :out)) "generations are listed"))
@@ -379,6 +383,9 @@
   (check (= "stdin is not UTF-8 text; @FILE attaches an image" (bad :out)) (bad :out)))
 
 (deftest "the line shell's launch: the target pinned, @FILE text and images in the first prompt"
+  # With a console the shell reads its lines there, the pipe leading only
+  # the first prompt: the line shell over a pipe is the one with none.
+  (unless (console-attached "the line shell over a pipe")
   (def lm (mock/start @[{:text "first answer"}]))
   (def lhome (util/path-join home "launch"))
   (util/mkdirp lhome)
@@ -429,7 +436,7 @@
     (check (= 2 (bare :code)))
     (check (= "nodecode resume needs a terminal (no controlling tty); run it in one.\n" (bare :err)) (bare :err)))
   (util/run [;self "gateway" "stop"] :env lenv)
-  ((lm :close)))
+  ((lm :close))))
 
 (deftest "the executable links only the C library"
   (def b (first self))

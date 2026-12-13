@@ -29,7 +29,8 @@
 # (as build-runtime.sh), OPENSSL_VERSION, OPENSSL_SHA256, MINGIT_VERSION,
 # MINGIT_SHA256, CROSS (default
 # x86_64-w64-mingw32-), WINE (default wine64 on PATH, else
-# /usr/lib/wine/wine64), WINEPREFIX (default WORK/wineprefix).
+# /usr/lib/wine/wine64), WINEPREFIX (default WORK/wineprefix), EXTRA_CFLAGS
+# (added to Janet's and ncsys's compiles: -g for a debugger's build).
 #
 # SPDX-License-Identifier: MIT
 set -eu
@@ -69,7 +70,7 @@ if [ ! -f "$jw/janet.exe" ]; then
   done
   make -C "$janet_src" -j"$jobs" build/c/janet.c build/c/shell.c
   mkdir -p "$jw/include"
-  jflags="-std=c99 -O2 -DJANET_OS_NAME=windows -I$janet_src/src/include -I$janet_src/src/conf"
+  jflags="-std=c99 -O2 ${EXTRA_CFLAGS:-} -DJANET_OS_NAME=windows -I$janet_src/src/include -I$janet_src/src/conf"
   "$cc" $jflags -c "$janet_src/build/c/janet.c" -o "$jw/janet.o"
   "$cc" $jflags -c "$janet_src/build/c/shell.c" -o "$jw/shell.o"
   "${cross}ar" rcs "$jw/libjanet.a" "$jw/janet.o"
@@ -98,7 +99,7 @@ fi
 
 # --- 3. ncsys ---------------------------------------------------------------
 winlibs="-lws2_32 -lcrypt32 -ladvapi32 -luser32 -lgdi32 -lshell32 -lbcrypt -lpsapi -lwsock32 -lole32 -loleaut32 -ltaskschd -lwindowscodecs -luuid"
-nflags="-std=c99 -O2 -Wall -I$jw/include -I$ossl/include"
+nflags="-std=c99 -O2 ${EXTRA_CFLAGS:-} -Wall -I$jw/include -I$ossl/include"
 stage="$work/stage"
 mkdir -p "$stage/build"
 "$cc" $nflags -DJANET_DLL_IMPORT -shared -o "$stage/build/ncsys.dll" "$here/native/ncsys.c" \

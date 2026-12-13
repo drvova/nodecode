@@ -64,7 +64,7 @@
 
 (deftest "soul-md names the soul file"
   (def [t] (ev "(soul-md)"))
-  (check (string/find (util/path-join home "SOUL.md") t) t))
+  (check (string/find (describe (util/path-join home "SOUL.md")) t) t))
 
 (deftest "models lists the configured lanes and their ids"
   (os/setenv "NODECODE_PROVIDER_MODELS_CACHE" (util/path-join home "provider-models.json"))

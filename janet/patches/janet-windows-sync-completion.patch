@@ -1,0 +1,82 @@
+Windows: a write, or an accept, done at once is in flight until its completion
+arrives.  WriteFile, WSASendTo and AcceptEx that finish at once still post
+a completion to the port (no handle skips it): left unmarked, an end before
+it arrives (a stream closed under a write, a listener closed) frees the
+state, and the completion, finding no fiber, frees it again.
+
+--- a/src/core/ev.c	2026-12-13 03:49:17.047497331 +0000
++++ b/src/core/ev.c	2026-12-13 03:49:17.071675156 +0000
+@@ -3073,15 +3073,15 @@
+                 const struct sockaddr *to = state->dest_abst;
+                 int tolen = (int) janet_abstract_size((void *) to);
+                 status = WSASendTo(sock, &state->wbuf, 1, NULL, state->flags, to, tolen, &state->overlapped.as.wsaoverlapped, NULL);
+-                if (status) {
+-                    if (WSA_IO_PENDING == WSAGetLastError()) {
+-                        janet_async_in_flight(fiber);
+-                    } else {
+-                        janet_cancel(fiber, janet_ev_lasterr());
+-                        janet_async_end(fiber);
+-                        return;
+-                    }
++                if (status && WSA_IO_PENDING != WSAGetLastError()) {
++                    janet_cancel(fiber, janet_ev_lasterr());
++                    janet_async_end(fiber);
++                    return;
+                 }
++                /* Done at once or pending, its completion is posted to the
++                 * port all the same: in flight until it arrives, so an end
++                 * before then leaves the state to it (freed once). */
++                janet_async_in_flight(fiber);
+             } else
+ #endif
+             {
+@@ -3098,15 +3098,14 @@
+                 state->overlapped.as.overlapped.Offset = (DWORD) 0xFFFFFFFF;
+                 state->overlapped.as.overlapped.OffsetHigh = (DWORD) 0xFFFFFFFF;
+                 status = WriteFile(stream->handle, bytes, len, NULL, &state->overlapped.as.overlapped);
+-                if (!status) {
+-                    if (ERROR_IO_PENDING == GetLastError()) {
+-                        janet_async_in_flight(fiber);
+-                    } else {
+-                        janet_cancel(fiber, janet_ev_lasterr());
+-                        janet_async_end(fiber);
+-                        return;
+-                    }
++                if (!status && ERROR_IO_PENDING != GetLastError()) {
++                    janet_cancel(fiber, janet_ev_lasterr());
++                    janet_async_end(fiber);
++                    return;
+                 }
++                /* As WSASendTo's: a write done at once still posts its
++                 * completion, so it is in flight until that arrives. */
++                janet_async_in_flight(fiber);
+             }
+         }
+         break;
+--- a/src/core/net.c	2026-12-13 03:49:17.047567036 +0000
++++ b/src/core/net.c	2026-12-13 03:49:17.072020904 +0000
+@@ -350,16 +350,18 @@
+     JanetStream *astream = make_stream(asock, JANET_STREAM_READABLE | JANET_STREAM_WRITABLE);
+     state->astream = astream;
+     int socksize = sizeof(SOCKADDR_STORAGE) + 16;
++    memset(&state->overlapped, 0, sizeof(JanetOverlapped));
+     if (FALSE == AcceptEx(lsock, asock, state->buf, 0, socksize, socksize, NULL, &state->overlapped.as.wsaoverlapped)) {
+         int code = WSAGetLastError();
+-        if (code == WSA_IO_PENDING) {
+-            /* indicates io is happening async */
+-            janet_async_in_flight(fiber);
+-            return 0;
++        if (code != WSA_IO_PENDING) {
++            *err = janet_ev_lasterr();
++            return 1;
+         }
+-        *err = janet_ev_lasterr();
+-        return 1;
+     }
++    /* Accepted at once or pending, the completion is posted to the port:
++     * in flight until it arrives, so an end before then (the listener
++     * closed) leaves the state to it, freed once. */
++    janet_async_in_flight(fiber);
+     return 0;
+ }
+ 

@@ -88,8 +88,14 @@
   (def [opens fact] (first (w :image-bands)))
   (check (= (pictures/image-preview-rows fact 76) (pictures/image-preview-rows fact (w :width))))
   (check (string/find "Look" ((m/band-window-row w (dec opens)) 1)) "the band stands under the line naming it")
-  (check (string/find "image/png · 64x48" ((m/band-window-row w (+ opens (pictures/image-preview-rows fact (w :width)))) 1))
-         "the caption under the band")
+  # The caption opens under the band; a long path (a Windows temporary
+  # folder's) wraps it, its kind and size on the row after.
+  (def caption-at (+ opens (pictures/image-preview-rows fact (w :width))))
+  (def under (seq [i :range [caption-at (+ caption-at 2)]]
+               (get (try (m/band-window-row w i) ([_] nil)) 1 "")))
+  (check (string/find "⎿" (first under)) (string "the caption opens under the band: " (string/format "%j" under)))
+  (check (some |(string/find "image/png · 64x48" $) under)
+         (string "the caption under the band: " (string/format "%j" under)))
   (def plain (map |((m/band-window-row w $) 1) (range (w :count))))
   (check (find |(string/find "more words" $) plain) "the words after it follow"))
 

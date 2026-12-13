@@ -116,7 +116,7 @@
   # the worker moves to CWD itself once loaded.
   (def script (find |(string/has-suffix? ".janet" $) self))
   (def root (if script (util/dirname (util/dirname (util/resolve-path script))) (or cwd (os/cwd))))
-  (def proc (os/spawn limited :pe (merge env {:in :pipe :out :pipe :err :pipe :cd root})))
+  (def proc (os/spawn limited :pe (merge (util/windows-floor env) {:in :pipe :out :pipe :err :pipe :cd root})))
   (def out @"")
   (def errb @"")
   (def [ok v]
