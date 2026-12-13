@@ -773,7 +773,8 @@
                 (util/mkdirp (util/dirname log))
                 (when (> (or (os/stat log :size) 0) (* 8 1024 1024))
                   (try (util/rename-over log (string log ".old")) ([_] nil)))
-                (try (sys/console-detach log) ([_] nil))))
+                (try (sys/console-detach log) ([_] nil)))
+              (background/note-gateway-pid))
             (background/await-free-store store-path) (serve store-path))
     "stop" (do (nothing-more)
              (if util/windows?

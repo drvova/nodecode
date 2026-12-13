@@ -644,11 +644,28 @@
 (def task-running "The last result of a task running now (SCHED_S_TASK_RUNNING)." 0x41301)
 (def task-terminated "The last result of a task its Stop ended (SCHED_S_TASK_TERMINATED)." 0x41306)
 
+(defn gateway-pid-path
+  "Where a task's `gateway run' notes its own pid: the Task Scheduler names
+  only its engine's process (IRunningTask's EnginePID), not the program
+  the task runs."
+  [&opt home]
+  (util/path-join (or home (paths/home)) "gateway.pid"))
+
+(defn note-gateway-pid
+  "Note this process as HOME's running gateway (gateway-pid-path)."
+  [&opt home]
+  (try (util/write-atomic (gateway-pid-path home) (string (os/getpid) "\n")) ([_] nil)))
+
+(defn- noted-gateway-pid [home]
+  (when-let [pid (scan-number (util/trim (or (util/slurp-or (gateway-pid-path home)) "")))]
+    (when (util/pid-live? pid) pid)))
+
 (defn task-state-into
   "STATE with what the Task Scheduler says of its task (sys/task-state), in
   systemd's words: the task is the unit, its logon trigger the login, a
-  run with a failing result failed."
-  [state]
+  run with a failing result failed.  HOME's noted gateway pid stands for
+  the task's process (gateway-pid-path)."
+  [state &opt home]
   (def [ok t] (protect (sys/task-state (state :unit))))
   (cond
     (not ok)
@@ -662,7 +679,7 @@
                          :active (cond running "active" failed "failed" "inactive")
                          :sub (if running "running" "dead")
                          :result (when failed (string/format "exit 0x%x" last))
-                         :main-pid (when running (first (t :pids)))
+                         :main-pid (when running (or (and home (noted-gateway-pid home)) (first (t :pids))))
                          # A task under the interactive token ends at logoff.
                          :linger false})))
   state)
@@ -683,7 +700,7 @@
     (put state :owner-port (get owner "port")))
   (unless file (put state :reason (platform-reason)) (break state))
   (def manager (service-manager))
-  (when (= :taskscheduler manager) (break (task-state-into state)))
+  (when (= :taskscheduler manager) (break (task-state-into state home)))
   (def r (if (= :launchd manager)
            (manager-run "print" (launchd-target (state :unit)))
            (manager-run "show" (state :unit)

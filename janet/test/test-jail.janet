@@ -518,19 +518,22 @@
         (def st (client/command conn {"type" "start_turn" "session_id" sid "request" {"prompt" "probe the jail"}}))
         (check (= "accepted" (st "status")) (string/format "%j" st))
         (var result nil)
+        (def seen @[])
         (try
           (ev/with-deadline 60
             (while (nil? result)
               (def f ((conn :recv)))
-              (when (nil? f) (break))
+              (when (nil? f) (array/push seen "closed") (break))
               (def text (string/format "%j" f))
+              (array/push seen (string/slice text 0 (min 300 (length text))))
               (when (string/find "probe:" text)
                 (when-let [i (string/find "probe:" text) j (string/find ":end" text i)]
                   (set result (string/slice text i j))))))
           ([e] nil))
         (check (= "probe:1:denied:wrote:refused" result)
                (string "inside: sandboxed, auth.json denied, the folder written, the account's profile not: "
-                       result "\n-- its log:\n" (util/slurp-or (paths/log-path))))
+                       result "\n-- the provider was asked " (length (m :requests)) " times; frames:\n"
+                       (string/join seen "\n") "\n-- its log (" (paths/log-path) "):\n" (util/slurp-or (paths/log-path))))
         (check (= "in" (util/slurp-or (util/path-join wfolder "inside.txt"))) "the folder holds what it wrote")
         (check (not (util/exists? (util/path-join wout "escaped.txt"))) "nothing escaped")
         (def owner (store/read-owner wstore))
