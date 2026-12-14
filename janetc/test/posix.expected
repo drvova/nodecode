@@ -6,5 +6,5 @@ to-file
 err
 bar-
 command failed with non-zero exit code 1
-os/execute: sh is not an absolute path; pass :p to search PATH
+("sh"): No such file or directory
 true

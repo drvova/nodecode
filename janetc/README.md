@@ -123,9 +123,10 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   through temporary files; arguments are quoted for the system shell); also `eprint`, `eprin`,
   `eprintf`, `scan-number`, `keyword`, `symbol`. Not implemented: `os/spawn` and process
   streams, networking (`net/`), and native C modules, which need Janet's C ABI and VM.
-- Strings are Chez character strings and Janet's byte operations work on their UTF-8 encoding,
-  so a byte at or above 0x80 that is not part of valid UTF-8 (e.g. `"\xff"`) cannot be held as
-  one byte. `string/` has `join`, `format`, `slice`, `find`, `find-all`, `has-prefix?`,
+- Strings are byte strings, as in Janet: each byte is one Chez character (U+0000-U+00FF) and the
+  program's ports use Latin-1, so `"\xff"` is one byte, UTF-8 text passes through unchanged, and
+  `length` and indexing are constant time. Paths, environment variables and commands are
+  converted to and from UTF-8 at the OS boundary. `string/` has `join`, `format`, `slice`, `find`, `find-all`, `has-prefix?`,
   `has-suffix?`, `split`, `replace`, `replace-all`, `ascii-upper`, `ascii-lower`, `trim`,
   `triml`, `trimr`, `repeat`, `reverse`, `bytes` and `from-bytes`, all on UTF-8 bytes as in Janet.
 - Number printing follows Janet's `pp.c`: zero prints as `0`, integral values within ±2^53 print as integers,
@@ -147,6 +148,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
   as in Janet.
 - The `poc` and `features` golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
-  source) line for line. `strings`, `stdlib` and `posix` (string/, match, fibers, PEG, files, OS, the event loop)
-  were written from Janet's documentation and C source and have not yet been compared with a
-  Janet binary. `posix` is skipped on Windows.
+  source) line for line. `strings` also matches Janet 1.43.1 exactly. `stdlib`, `posix` and `bytes` (fibers, PEG, files,
+  OS, the event loop, byte strings) were written from Janet's C source; a first comparison with
+  Janet found terminal user signals, the `os/execute` path rule and its error text, all fixed
+  since. `posix` is skipped on Windows.

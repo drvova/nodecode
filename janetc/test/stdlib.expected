@@ -1,7 +1,9 @@
-hello user2
+hello user6
 1 pending
 done dead
-up user3 user3
+stop user2 false
+cannot resume fiber with status :user2
+up user7 user7
 got inner-done dead dead
 caught stop dead
 bye error

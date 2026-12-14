@@ -1,11 +1,15 @@
 # Fibers: masks, signals, propagation, cancel
-(def f (fiber/new (fn [] (signal :user2 :hello) (yield 1) :done) :2y))
+(def f (fiber/new (fn [] (signal :user6 :hello) (yield 1) :done) :6y))
 (print (resume f) " " (fiber/status f))
 (print (resume f) " " (fiber/status f))
 (print (resume f) " " (fiber/status f))
+# user0-4 are termination signals: the fiber cannot be resumed afterwards
+(def term (fiber/new (fn [] (signal :user2 :stop) :unreached) :2))
+(print (resume term) " " (fiber/status term) " " (fiber/can-resume? term))
+(print (try (resume term) ([e] e)))
 # a user signal not blocked by the inner fiber reaches the outer one
-(def inner (fiber/new (fn [] (signal :user3 :up) :inner-done) :y))
-(def outer (fiber/new (fn [] (string "got " (resume inner))) :3))
+(def inner (fiber/new (fn [] (signal :user7 :up) :inner-done) :y))
+(def outer (fiber/new (fn [] (string "got " (resume inner))) :7))
 (print (resume outer) " " (fiber/status outer) " " (fiber/status inner))
 (print (resume outer :back) " " (fiber/status outer) " " (fiber/status inner))
 # cancel raises inside the fiber at its yield point

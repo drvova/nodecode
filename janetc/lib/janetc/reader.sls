@@ -47,8 +47,9 @@
                          [(#\v) (write-char (integer->char 11) out)]
                          [(#\") (write-char #\" out)] [(#\\) (write-char #\\ out)]
                          [(#\x) (write-char (integer->char (hex-digits 2)) out)]
-                         [(#\u) (write-char (integer->char (hex-digits 4)) out)]
-                         [(#\U) (write-char (integer->char (hex-digits 6)) out)]
+                         ;; \u and \U name a code point; the string holds its UTF-8 bytes.
+                         [(#\u) (put-string out (bv->s (string->utf8 (string (integer->char (hex-digits 4))))))]
+                         [(#\U) (put-string out (bv->s (string->utf8 (string (integer->char (hex-digits 6))))))]
                          [else (fail (format "bad escape \\~a" e))])
                        (loop))]
                     [else (write-char c out) (loop)])))))
@@ -135,4 +136,7 @@
         (if (peek) (loop (cons (read-form) acc)) (reverse acc)))))
 
   (define (read-janet-file path)
-    (read-janet-string (call-with-input-file path get-string-all) path)))
+    ;; Source is read as bytes, one character per byte, like every Janet string.
+    (read-janet-string (let ([b (call-with-port (open-file-input-port path) get-bytevector-all)])
+                         (if (eof-object? b) "" (bv->s b)))
+                       path)))

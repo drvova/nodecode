@@ -243,7 +243,7 @@
                   '())
               '("/usr/local/lib/janet"))))
   (define (resolve-module p dir)
-    (let* ([p (path-string p)]
+    (let* ([p (jnative (path-string p))]
            [rel? (or (and (>= (string-length p) 2) (string=? (substring p 0 2) "./"))
                      (and (>= (string-length p) 3) (string=? (substring p 0 3) "../")))]
            [cands (cond [(path-absolute? p) (list (with-ext p) (string-append p "/init.janet"))]
