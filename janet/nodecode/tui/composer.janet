@@ -611,8 +611,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   in Standard, `ctrl+o standard view' in Developer; none without a chord."
   [model]
   (if-let [chord (first (get (model :keymap) :toggle-viewport []))]
-    [(seg :text (string (string/ascii-lower (keys/key-chord-label chord)) " ") :tone :muted)
-     (seg :text (if (= :developer (model :tool-detail)) "standard view  " "developer view  ") :tone :muted :dim true)]
+    # A click on it is the key: the view it names.
+    (let [to (if (= :developer (model :tool-detail)) "standard" "developer")
+          link [:command (string "details " to)]]
+      [(seg :text (string (string/ascii-lower (keys/key-chord-label chord)) " ") :tone :muted :link link)
+       (seg :text (string to " view  ") :tone :muted :dim true :link link)])
     []))
 
 (defn draft-token-spans
@@ -628,6 +631,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   row naming the keys while steering, the lines scrolled out of view
   counted on the pads), else one full-width row.  Returns painted rows."
   [model width height bg]
+  (put model :composer-links nil)
   (def ed (model :editor))
   (def value (editor/value ed))
   (def typed (pos? (length value)))
@@ -685,7 +689,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       # names the keys at its right while they fit.
       (def last-row (dec (length rows)))
       (def side (if steering (lay/seg-render (seg :text "▐" :tone :tool) bg) (lay/blank-frame-row 1 bg)))
-      (layout/strings
+      (def keys-node (when keys (bar/node {:left keys :width (lay/segs-display-width keys) :priority 0
+                                           :pen (lay/pen surface :lines true)})))
+      (def painted (layout/strings
         (layout/row {}
           (layout/row {:width 2 :pad [0 0 0 1]} (layout/block (array/new-filled (length rows) side) :width 1))
           (panel/panel {:ground surface :width (m/composer-box-width width)}
@@ -693,10 +699,15 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                (if (and keys (= i last-row))
                  (layout/row {}
                    (bar/node {:left segs :min-width (+ 2 (lay/segs-display-width segs))})
-                   (bar/node {:left keys :width (lay/segs-display-width keys) :priority 0
-                              :pen (lay/pen surface :lines true)}))
+                   keys-node)
                  (bar/node {:left segs})))))
         width (length rows) :pen (lay/pen bg)))
+      # Its keys' click targets, in the composer's own columns and row
+      # (the frame places them; tui/mouse).
+      (put model :composer-links
+           (when-let [b (and keys-node (keys-node :bar)) r (keys-node :rect)]
+             [last-row (seq [[from to v] :in (bar/spans b :link)] [(+ (r 0) from) (+ (r 0) to) v])]))
+      painted)
     (layout/strings (panel/panel {:ground surface}
                       (bar/node {:left (if (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})] (text-run 0 (first ta-lines)))}))
                     width 1 :pen (lay/pen bg))))

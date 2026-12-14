@@ -342,6 +342,10 @@
   (def rows (layout/strings screen width height :pen (lay/pen bg)))
   (def composer-y ((composer-block :rect) 1))
   (put model :footer-links (when footer (bar/spans (footer :bar) :link)))
+  # The composer's key hints (its view toggle), on the row they are drawn.
+  (let [[row links] (if panel [nil nil] (or (model :composer-links) [nil nil]))]
+    (put model :composer-links-y (and row (+ composer-y row)))
+    (put model :composer-key-links links))
   # The header's usage lane opens /context (tui/mouse).
   (put model :header-links (when (header :bar) (bar/spans (header :bar) :link)))
   (put model :header-y (when (header :bar) ((header :rect) 1)))

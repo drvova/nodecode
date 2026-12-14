@@ -2205,4 +2205,23 @@ print(json.dumps({"seen": seen}))
   (each c "zzq" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
   (check (string/find "Nothing matches \"zzq\"" (screen)) (screen)))
 
+(deftest "the composer's view hint is a link to the view it names; a backgrounded run reads running"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 100 30))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (model :composer-links-y))
+  (check y "the hint's row is known")
+  (def row (rows y))
+  (def x (string/find "developer view" row))
+  (check x row)
+  (check (deep= [:command "details developer"] (mouse/footer-link-at model (+ x 2) (inc y))) "a click on it names the view")
+  (check (nil? (mouse/footer-link-at model 1 (inc y))) "the text left of it is no link")
+  (def state (ig/make-state))
+  (ig/ingest-tool-call-fact state "call-1" "eval" {"code" "(sh \"sleep 9\")"} :turn-id "t1")
+  (ig/ingest-tool-result-fact state "call-1" "eval" "Started." :turn-id "t1"
+                              :metadata {"background_shell" {"status" "running"}})
+  (def card (find |(= :tool-call ($ :kind)) (ig/transcript-rows state)))
+  (check (= "background" (card :tool-status)) (card :tool-status))
+  (check (= "Running 1 command…" (lay/group-title @{:members @[card]})) "the run is not done while it runs in the background"))
+
 (finish)

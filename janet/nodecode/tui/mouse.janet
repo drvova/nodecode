@@ -134,6 +134,7 @@
   (or (on (model :footer-y) (model :footer-links))
       (on (model :status-line-y) (model :status-line-links))
       (on (model :header-y) (model :header-links))
+      (on (model :composer-links-y) (model :composer-key-links))
       (home-link-at model y)))
 
 # ------------------------------------------------------------- selection

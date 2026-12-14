@@ -184,7 +184,7 @@
       (let [images (prompt-images ev)
             meta (unless (empty? images) @{"images" images})]
         (if (= "wake" (p "kind"))
-          (row! view "notice" "system" {:turn-id tid :text (or (p "message") "")})
+          (row! view "notice" "system" {:turn-id tid :text (or (p "message") "") :wake true})
           (row! view "text" "user" {:turn-id tid :text (or (p "message") "")
                                     :prompt-id (p "prompt-id") :steer (= "steered" (p "disposition"))
                                     :metadata meta}))))

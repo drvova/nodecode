@@ -1340,7 +1340,8 @@
   [group]
   (def members (group :members))
   (def calls (filter |(= :tool-call ($ :kind)) members))
-  (def running (some |(= "running" ($ :tool-status)) calls))
+  # A call put in the background still runs: it is not done till its exit.
+  (def running (some |(index-of ($ :tool-status) ["running" "background"]) calls))
   (def mutations (count row-notice-summary members))
   (def tools (count |(not (command-call? $)) calls))
   (def commands (- (length calls) tools))

@@ -976,7 +976,8 @@
                                 (lane-call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}
                                            (fn [model r]
                                              (if-let [sid (get-in r ["response" "session_id"])]
-                                               (switch-to model sid)
+                                               (do (switch-to model sid)
+                                                 (show model "New session: ctrl+s goes back to the one before"))
                                                (show model (or (r "message") "could not start a session") :error-p true))))))
                 "rename" (fn [model args]
                            (def sid (session-id model))

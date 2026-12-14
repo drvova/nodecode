@@ -102,4 +102,22 @@
   (def started (find |(string/has-prefix? "- Started" $) (string/split "\n" md)))
   (check (peg/match ~(* "- Started " (thru " · ") :d+ " turn" (? "s") -1) started) (string/format "%j" started)))
 
+(deftest "a session's Markdown marks a turn an exit woke, and counts it"
+  (def f (open-store "f.jsonl"))
+  (store/append f "s3" "session.created" {"title" "bg" "cwd" "/tmp"})
+  (store/append f "s3" "turn.input_committed" {"message" "run it in the background" "disposition" "started"} :turn-id "u1")
+  (store/append f "s3" "turn.started" {} :turn-id "u1")
+  (store/append f "s3" "turn.assistant_message_completed" {"blocks" [{"type" "text" "text" "Started."}]} :turn-id "u1")
+  (store/append f "s3" "turn.completed" {} :turn-id "u1")
+  (store/append f "s3" "turn.input_committed" {"message" "[eval 1 exited: exited]\nfinished" "disposition" "started" "kind" "wake"}
+                :turn-id "u2")
+  (store/append f "s3" "turn.started" {} :turn-id "u2")
+  (store/append f "s3" "turn.assistant_message_completed" {"blocks" [{"type" "text" "text" "It finished."}]} :turn-id "u2")
+  (store/append f "s3" "turn.completed" {} :turn-id "u2")
+  (def md (string (api/session-markdown "s3")))
+  (check (string/find "_Woke: eval 1 exited: exited_" md) md)
+  (check (string/find " · 2 turns" md) "the woken turn is counted")
+  (check (= 2 (length (string/find-all "**Nodecode**" md))) "its answer heard as a reply of its own")
+  (put organism/state :store a))
+
 (finish)
