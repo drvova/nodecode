@@ -160,6 +160,22 @@
   (frame/compose-frame model)
   (check (= below-top (- ((model :parked-cursor) 1) (model :panel-top))) "a taller window moves it with the panel, at once"))
 
+(deftest "dialog: a tall docked panel in a short window takes the transcript's rows, not the header"
+  (def model (frame-model 60 20))
+  (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1"}})
+  (def st (model :state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" "Reply with only ok" "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {}))
+  (ig/apply-event st (ev "turn.completed" {"text" "ok"}))
+  (put model :session-title "Header title")
+  (frame/render-state model)
+  (commands/open-help-dialog model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (= 20 (length rows)))
+  (check (rows-carry? rows "Header title") "the header stays")
+  (check (not (rows-carry? rows "Worked for")) "the transcript gave its rows")
+  (check (rows-carry? rows "Shortcuts") "the panel shows"))
+
 (deftest "dialog: Enter on a command in /help runs it"
   (def model (frame-model 100 30))
   (commands/open-help-dialog model)
