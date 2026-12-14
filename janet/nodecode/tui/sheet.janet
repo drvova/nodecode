@@ -398,9 +398,14 @@
       (when (empty? v)
         # WHOLE, the one pane a narrow sheet has: the empty detail's words
         # too, which the wide one lays beside the list.
-        (def said (if-let [[_ & more] (and whole (sheet :empty-detail))]
-                    [(sheet :empty-label) ;(seq [[t] :in more :when (not (empty? t))] t)]
-                    [(sheet :empty-label)]))
+        (def query (or (sheet :query) ""))
+        (def said (cond
+                    # Items there, none matching: the search, not the list, is empty.
+                    (and (not (empty? query)) (not (empty? (or (sheet :items) []))))
+                    [(string "Nothing matches \"" query "\"")]
+                    (if-let [[_ & more] (and whole (sheet :empty-detail))]
+                      [(sheet :empty-label) ;(seq [[t] :in more :when (not (empty? t))] t)]
+                      [(sheet :empty-label)])))
         (var r top)
         (each text said
           (each line (theme/wrapped-lines text (dec w))

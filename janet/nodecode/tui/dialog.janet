@@ -298,9 +298,13 @@
     (when-let [notice (handler model (row :value))] (composer/show-status model notice))))
 
 (defn picker-search-mutate [dialog text]
+  # Cleared, the search leaves the highlight on the row it found.
+  (def kept (and (empty? text) (when-let [row (picker-highlighted-row dialog)] [(row :value)])))
   (put dialog :search text)
   (when-let [h (dialog :on-search)] (h dialog text))
-  (picker-seat-top dialog))
+  (if kept
+    (do (forget-visible-memo dialog) (picker-reseat-selection dialog (kept 0)))
+    (picker-seat-top dialog)))
 
 # ------------------------------------------------------------- the panel
 
@@ -895,8 +899,11 @@
         (and (= code :enter) (not (dialog :on-toggle)) (empty? rows)
              (pos? (length (or (dialog :search) ""))))
         nil
+        # Rows that only inform: Enter has nothing to take, and keeps them.
+        (and (= code :enter) (not (dialog :on-toggle)) (nil? (dialog :on-select)))
+        nil
         (= code :enter)
-        (do (set-dialog model nil)
+        (do (unless (dialog :enter-keeps) (set-dialog model nil))
           (if (dialog :on-toggle)
             (when-let [notice (and (dialog :on-select) ((dialog :on-select) model (dialog :marks)))]
               (composer/show-status model notice))

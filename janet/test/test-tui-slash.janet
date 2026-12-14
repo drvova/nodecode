@@ -340,7 +340,8 @@
   (check (and back (= "a" (back :search)) (= "README.md" (dialog/picker-highlighted-value back)))
          "Esc goes back to the ledger, its query and highlight kept")
   (press model :backspace)
-  (press model :down)
+  (check (= "README.md" (dialog/picker-highlighted-value back)) "the search cleared, the highlight stays on its file")
+  (press model :up)
   (check (= "src/a.janet" (dialog/picker-highlighted-value back)) (string (dialog/picker-highlighted-value back)))
   (press model :right)
   (def h (dialog/current model))
@@ -357,7 +358,7 @@
   # Enter opens the file, resolved against the session's folder.
   (def opened @[])
   (def was commands/changed-file-opener)
-  (set commands/changed-file-opener (fn [uri] (fn [] (array/push opened uri) nil)))
+  (set commands/changed-file-opener (fn [uri] (fn [] (array/push opened uri) true)))
   (put model :session-cwd "/work/tree")
   (press model :enter)
   (check (deep= @["file:///work/tree/src/new.janet"] opened) (string/format "%j" opened))
@@ -1059,5 +1060,42 @@
   (composer/show-status model "done")
   (put-in model [:composer-status :born] (- (os/clock :monotonic) 60))
   (check (nil? (composer/active-status model)) "news goes after its seconds"))
+
+(deftest "sheet: a search matching nothing says so, not that the list is empty"
+  (def model (frame-model 120 34))
+  (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}] (fn [item] @[]) []
+                         :empty-label "Nothing here")
+  (type-string model "zzz")
+  (def rows (map text/strip-escapes (sheet-rows model)))
+  (check (rows-carry? rows "Nothing matches \"zzz\"") "the search is named")
+  (check (not (rows-carry? rows "Nothing here")) "the empty label is not shown")
+  (press model :escape)
+  (press model :escape))
+
+(deftest "picker: Enter on rows that only inform keeps the dialog"
+  (def model (frame-model))
+  (dialog/open-picker-dialog model "Facts" [(dialog/picker-row :label "one" :value 1)] nil)
+  (press model :enter)
+  (check (dialog/current model) "no handler: Enter keeps it open")
+  (press model :escape)
+  (var took nil)
+  (dialog/open-picker-dialog model "Some" [(dialog/picker-row :label "sum" :value [:summary])
+                                           (dialog/picker-row :label "pick" :value [:session "s"])]
+                             (fn [model v] (when (= :session (first v)) (set took v) (dialog/set-dialog model nil)) nil)
+                             :enter-keeps true)
+  (press model :enter)
+  (check (and (dialog/current model) (nil? took)) "an :enter-keeps dialog stays on a row its handler passes over")
+  (press model :down)
+  (press model :enter)
+  (check (and (nil? (dialog/current model)) (deep= [:session "s"] took)) "and closes on the one it takes"))
+
+(deftest "/changes: with no opener here, Enter says so rather than Opened"
+  (def model (frame-model))
+  (def was commands/changed-file-opener)
+  (set commands/changed-file-opener (fn [uri] (fn [] nil)))
+  (check (= "Nothing here opens files: notes.txt" (commands/open-changed-file model "notes.txt")))
+  (set commands/changed-file-opener (fn [uri] (fn [] true)))
+  (check (= "Opened notes.txt" (commands/open-changed-file model "notes.txt")))
+  (set commands/changed-file-opener was))
 
 (finish)

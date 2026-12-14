@@ -455,6 +455,10 @@
       (editor/reset ed)
       (composer/show-status model nil)
       (run-slash model (string/trim text)))
+    # Nothing carries a prompt while the organism is away: kept, and said.
+    (model :disconnected)
+    (do (composer/show-status model "Not connected: your prompt is kept; send it once reconnected" :error-p true)
+      [model nil])
     (let [text-out (composer/expand-composer-pastes model text)
           content (composer/composer-content model text-out)
           lane (model :client)
@@ -829,8 +833,9 @@
     (and (matches :help) empty (chord-handlers :help)) ((chord-handlers :help) model)
     (and (matches :open-command-palette) empty) (editor/insert ed "/")
     (and (= code :escape) (= 0 md))
-    (cond (model :turn-in-flight) (set cmd (interrupt-turn model))
-          (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
+    # An open menu goes first: Esc there means "not this", never "stop".
+    (cond (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
+          (model :turn-in-flight) (set cmd (interrupt-turn model))
           (composer/active-status model) (composer/show-status model nil))
     (matches :copy-selection) (when-let [t (or (select/mark-text model) (model :selection-text))] (set cmd (copy-command t)))
     (matches :toggle-viewport) (do (toggle-tool-detail model) (render-state model))

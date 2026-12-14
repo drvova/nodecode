@@ -77,10 +77,15 @@
   [lane post]
   (def conn (client/reattach (lane :store-path) :client-id "nodecode-tui"
                              :extra-env {"NODECODE_AUTO_EXIT" "1"}
-                             :on-attempt (fn [n elapsed]
+                             :on-attempt (fn [n elapsed &opt stalled]
                                            (when (>= n 3)
                                              (post @{:type :status :error-p (>= elapsed failed-after-seconds)
-                                                     :text (if (>= elapsed failed-after-seconds)
+                                                     :text (cond
+                                                             # No more are started: say how to bring one back.
+                                                             stalled
+                                                             (string "the organism cannot be reached (" (math/floor elapsed)
+                                                                     " s); run `nodecode serve` or restart nodecode")
+                                                             (>= elapsed failed-after-seconds)
                                                              (string "the organism cannot be reached (" (math/floor elapsed) " s); still trying")
                                                              (string "reconnecting to the organism (attempt " n ")"))})))))
   (put lane :conn conn)

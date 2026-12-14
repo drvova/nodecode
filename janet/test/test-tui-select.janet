@@ -287,4 +287,15 @@
   (check (deep= @[0 16 16 16 0 0] (map |(get attrs $) (range 6))) "row 0, columns 1-3 reversed")
   (check (zero? (band (get attrs 1) screen/attr-blink)) "never blink"))
 
+(deftest "band: a pin covering one answer row shows that row, not a count of it"
+  (def p (prompt-ref))
+  (def w (band-of 6 [["ask" p] "" ;(seq [i :range [0 20]] (string "answer " i))]))
+  (var seen nil)
+  (for off 1 9
+    (m/set-band-window-offset w off)
+    (def vis (map |(string/trim ($ 1)) (m/band-window-visible w)))
+    (check (not (find |(= "↑ 1 line above" $) vis)) (string "no one-line count at offset " off))
+    (when (and (= "ask" (first vis)) (= "answer 0" (get vis 1))) (set seen true)))
+  (check seen "the covered row itself stands under the pin"))
+
 (finish)

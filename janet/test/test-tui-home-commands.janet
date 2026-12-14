@@ -549,7 +549,15 @@
   (check (string/find "exec 1 · failed" ((last ((dialog/current model) :rows)) :detail)))
   (press model :enter)
   (check (= "Exec 2" ((dialog/current model) :title)) "Enter opens one")
-  (press model :escape))
+  (check (find |(deep= ["esc" "back"] $) ((dialog/current model) :footer-hints)) "its footer says Esc goes back")
+  (press model :escape)
+  (check (= "Execs (2)" ((dialog/current model) :title)) "Esc comes back to the list")
+  (press model :down)
+  (press model :enter)
+  (press model :escape)
+  (check (= 1 (dialog/picker-highlighted-value (dialog/current model))) "on the row it opened")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "and Esc there closes"))
 
 (deftest "the status line counts an eval while it runs"
   (def model (frame-model))

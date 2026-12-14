@@ -253,8 +253,8 @@
 (defn reattach
   "Connect again to the organism serving STORE-PATH, walking the ladder
   until it answers or SECONDS (default: for ever) pass; ON-ATTEMPT, a
-  function of the attempt number and the seconds since the outage began,
-  hears each failed rung. => the new connection, or nil past SECONDS."
+  function of the attempt number, the seconds since the outage began and
+  whether it stopped starting organisms, hears each failed rung. => the new connection, or nil past SECONDS."
   [store-path &named seconds client-id extra-env on-attempt]
   (def began (util/monotonic))
   (var attempt 0)
@@ -271,10 +271,16 @@
                  (or (nil? spawned-at) (>= (- (util/monotonic) spawned-at) resurrect-rearm-seconds)))
         (++ spawns)
         (set spawned-at (util/monotonic))
-        (try (spawn-organism store-path extra-env) ([_] nil))))
+        # Kept and reaped: a dropped handle is collected, and Janet's
+        # collector kills a process nobody waited on.
+        (when-let [proc (try (spawn-organism store-path extra-env) ([_] nil))]
+          (ev/spawn (try (os/proc-wait proc) ([_] nil))))))
     (when (nil? conn)
       (def elapsed (- (util/monotonic) began))
-      (when on-attempt (try (on-attempt attempt elapsed) ([_] nil)))
+      # Given up starting: the budget spent and the last one long gone.
+      (def stalled (and (>= spawns resurrect-budget) spawned-at
+                        (>= (- (util/monotonic) spawned-at) resurrect-rearm-seconds)))
+      (when on-attempt (try (on-attempt attempt elapsed stalled) ([_] nil)))
       (when (and seconds (>= elapsed seconds)) (break))
       (ev/sleep (min backoff-max-seconds (* backoff-base-seconds (math/pow 2 (min 8 (dec attempt))))))))
   conn)

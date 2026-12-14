@@ -161,8 +161,8 @@
               (if (pos? omitted) (string " · +" omitted " hidden") "") " "))
     (string " " (if (row :exited) (exec-end (row :exited)) "exited") " ")))
 
-(defn exec-view-hints "The view's interrupt, close and scroll controls." [live]
-  [;(if live [["ctrl+x" "interrupt"]] []) ["esc" "close"] ["↑↓" "scroll"]])
+(defn exec-view-hints "The view's interrupt, close (or back) and scroll controls." [live &opt back]
+  [;(if live [["ctrl+x" "interrupt"]] []) ["esc" (if back "back" "close")] ["↑↓" "scroll"]])
 
 (defn interrupt-band-exec
   "Ask the gateway to interrupt exec ID of MODEL's session (the soft
@@ -190,7 +190,7 @@
                streamed))
   (def new (exec-view-rows (row :id) lines (when-let [e (row :exited)] (e "error"))))
   (def context (exec-view-context row live))
-  (def hints (exec-view-hints live))
+  (def hints (exec-view-hints live (dialog :on-cancel)))
   (unless live (put dialog :on-delete nil))
   (def summary [[(lay/seg :text (command-preview (row :command)) :tone :muted)]])
   (unless (and (deep= (map |($ :label) (dialog :rows)) (map |($ :label) new))
@@ -209,14 +209,15 @@
   "Open the exec view on exec ID: its retained output as the panel's rows,
   refreshed on every tick while it runs, and how it ended once it exited --
   an exec that ended before the view opened included."
-  [model id]
+  [model id &named back]
   (def state (model :state))
   (var row (or (find-band-row state id) (find |(= id ($ :id)) (ended-rows state))))
   (def live (truthy? (find-band-row state id)))
   (def d (dialog/open-picker-dialog
            model (string "Exec " id) (exec-view-rows id []) nil
            :kind :exec :context " exited " :empty-label "No output yet"
-           :footer-hints (exec-view-hints live)
+           :footer-hints (exec-view-hints live back)
+           :on-cancel back
            :on-tick (fn [model dialog]
                       (set row (or (find-band-row (model :state) id) row))
                       (and row (refresh-exec-view model dialog row)))
@@ -227,8 +228,9 @@
 (defn open-execs
   "/execs: the exec view of the one exec here, or a picker over them --
   running ones on top, then those that ended, newest first -- whose Enter
-  opens one.  Answers the notice when there is none."
-  [model]
+  opens one, seated on SEAT's row when given.  Answers the notice when
+  there is none."
+  [model &named seat]
   (def state (model :state))
   (def running (running-rows state))
   (def rows [;running ;(ended-rows state)])
@@ -242,6 +244,11 @@
                                :detail (string "exec " (r :id) " · "
                                                (if (find |(= r $) running) "running" (exec-end (r :exited))))
                                :value (r :id)))
-          (fn [model id] (open-exec-view model id) nil)
+          # Esc in the one opened comes back to this list, on its row.
+          (fn [model id]
+            (open-exec-view model id :back (fn [model] (open-execs model :seat id)))
+            nil)
           :kind :execs :hint "enter expand  esc close  ↑↓ navigate" :empty-label "No execs")
+      (when seat
+        (when-let [d (model :dialog)] (dialog/picker-reseat-selection d seat)))
       nil)))

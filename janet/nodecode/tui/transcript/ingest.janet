@@ -359,6 +359,10 @@
   [state call-id name result &named turn-id error-p metadata at-ms]
   (defn newest [pred] (find-last |(and (= :tool-call ($ :kind)) (row-turn-matches? $ turn-id) (pred $)) (state :tail-rows)))
   (def row (or (and call-id (newest |(= call-id ($ :tool-call-id))))
+               # A backgrounded eval exits after its turn ended: its card
+               # may have moved into the history by then.
+               (and call-id (find-last |(and (= :tool-call ($ :kind)) (= call-id ($ :tool-call-id)))
+                                       (or (state :history-rows) [])))
                (newest |(and (nil? ($ :tool-call-id)) (= (or name "") ($ :tool-name))))
                (tail-row state {:kind :tool-call :role "assistant" :turn-id turn-id :tool-name (or name "")})))
   (put row :tool-call-id (or (row :tool-call-id) call-id))
@@ -684,8 +688,19 @@
   (def prompt-id (p "prompt-id"))
   (def content (or (format/text? (p "message")) (format/content-text (p "content")) ""))
   (def turn-id (meta event "turn_id"))
-  (if (= disposition "follow-up")
+  (cond
+    (= disposition "follow-up")
     (ingest-pending-input-fact state content :prompt-id prompt-id :turn-id turn-id)
+    # A wake (an eval's exit telling the model) is no one's prompt: a muted
+    # notice, once -- the turn's start may have said it already.
+    (= "wake" (p "kind"))
+    (unless (find |(and (= :system-notice ($ :kind)) (= turn-id ($ :turn-id))
+                        (string/has-prefix? "woke: " (or ($ :text) "")))
+                  (state :tail-rows))
+      (def head (string/trim (or (first (string/split "\n" content)) "")))
+      (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head))
+                  (string/slice head 1 -2) head))
+      (ingest-system-notice state (string "woke: " bare) :turn-id turn-id))
     (do
       (when (= disposition "started") (clear-pending-input state prompt-id content))
       # A prompt sent to join the running turn, now taken at a round's start.

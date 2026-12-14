@@ -39,6 +39,8 @@
   (check (key-is (key-from 27 13) :enter :mod msg/mod-alt))
   (check (key-is (key-from 27 9) :tab :mod msg/mod-alt))
   (check (key-is (key-from 27 27) :escape :mod msg/mod-alt))
+  (check (key-is (key-from-string "\e\e[B") :down :mod msg/mod-alt) "ESC ESC [ B is Alt+Down, nothing typed")
+  (check (key-is (key-from-string "\e\eOA") :up :mod msg/mod-alt) "ESC ESC O A is Alt+Up")
   (check (key-is (key-from 27 1) "a" :mod (bor msg/mod-ctrl msg/mod-alt)))
   (check (key-is (key-from 27 120) "x" :mod msg/mod-alt) "ESC x is Alt+x")
   (check (key-is (key-from 27 127) :backspace :mod msg/mod-alt) "ESC DEL is Alt+Backspace")

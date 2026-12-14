@@ -248,7 +248,9 @@
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
     (def hidden (- content-start (band-window-after-prompt w pspan)))
-    (when (pos? spacer) (array/push prefix (if (pos? hidden) [:hidden hidden] :spacer)))
+    # One row covered is shown, not counted: the count takes its place.
+    (when (pos? spacer) (array/push prefix (cond (= 1 hidden) [(dec content-start) 1]
+                                                 (pos? hidden) [:hidden hidden] :spacer)))
     (set top content-start)
     (-= room (+ rows spacer)))
   (if (and (pos? room) (< top (w :count)))

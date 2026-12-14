@@ -2041,4 +2041,45 @@ print(json.dumps({"seen": seen}))
   (check (= "abcd · nodecode" (view/compose-window-title "ab\x7fc\xc2\x9bd" :idle)) "DEL and C1 are dropped too")
   (check (= "! nodecode" (view/compose-window-title "\e\a" :waiting)) "a title of controls alone is blank"))
 
+(deftest "esc with the slash menu open in a turn closes the menu, never stops the turn"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (put model :turn-in-flight "t-1")
+  (editor/insert (model :editor) "/")
+  (check (composer/composer-suggestions model) "the menu is open")
+  (frame/update model (msg/key :escape))
+  (check (not (model :stopping)) "the turn runs on")
+  (check (nil? (composer/composer-suggestions model)) "the menu closed")
+  (frame/update model (msg/key :escape))
+  (check (model :stopping) "a second Esc stops the turn"))
+
+(deftest "a prompt submitted while disconnected is kept, and said"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (put model :disconnected true)
+  (editor/insert (model :editor) "hello there")
+  (def [_ cmd] (frame/update model (msg/key :enter)))
+  (check (nil? cmd) "nothing is sent")
+  (check (= "hello there" (editor/value (model :editor))) "the draft stays")
+  (check (string/has-prefix? "Not connected" (get-in model [:composer-status :text])) "and the status says why"))
+
+(deftest "a backgrounded eval's exit closes its card in the history, and its wake is a notice"
+  (def state (ig/make-state))
+  (ig/ingest-tool-call-fact state "call-1" "eval" "{}" :turn-id "t1")
+  (ig/ingest-tool-result-fact state "call-1" "eval" "started" :turn-id "t1"
+                              :metadata {"background_shell" {"status" "running"}})
+  # The turn ends and its rows go into the history.
+  (array/concat (state :history-rows) (state :tail-rows))
+  (array/clear (state :tail-rows))
+  (ig/ingest-tool-result-fact state "call-1" "eval" "" :turn-id "t1"
+                              :metadata {"background_shell" {"status" "exited" "exit_code" 0 "tail" "done"}})
+  (def cards (filter |(= :tool-call ($ :kind)) (ig/transcript-rows state)))
+  (check (= 1 (length cards)) (string (length cards) " cards"))
+  (check (= "complete" ((first cards) :tool-status)) "the card is no longer waiting")
+  (ig/apply-event state (ev "turn.input_committed" {"kind" "wake" "disposition" "started" "role" "user"
+                                                    "message" "[eval 2 exited: exited]\n"} "t2"))
+  (def last-row (last (ig/transcript-rows state)))
+  (check (= :system-notice (last-row :kind)) "the wake is no user prompt")
+  (check (= "woke: eval 2 exited: exited" (last-row :text)) (last-row :text)))
+
 (finish)

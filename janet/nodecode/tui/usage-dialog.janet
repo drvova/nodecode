@@ -201,7 +201,7 @@
               model "Usage"
               (mapcat |(usage-dialog-rows model ($ 0) nil) usage-tabs)
               usage-dialog-pick
-              :kind :usage :context "every session"
+              :kind :usage :context "every session" :enter-keeps true
               :empty-label "Nothing ran in this range"
               :hint "tab range  enter open session  esc close  ↑↓ navigate")]
       (dialog/register-picker-tabs d (seq [[id word] :in usage-tabs] {:label word :value id})

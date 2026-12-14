@@ -463,8 +463,8 @@
   the desktop's opener; the notice."
   [model path]
   (def abs (if (md/absolute-path? path) path (util/path-join (session-directory model) path)))
-  (when-let [uri (md/file-uri abs) cmd (changed-file-opener uri)] (cmd))
-  (string "Opened " path))
+  (def taken (when-let [uri (md/file-uri abs) cmd (changed-file-opener uri)] (cmd)))
+  (if taken (string "Opened " path) (string "Nothing here opens files: " path)))
 
 (defn- live-ledger
   "Lay D's rows out with LAY-OUT, (fn [entries ledger]), now and again on

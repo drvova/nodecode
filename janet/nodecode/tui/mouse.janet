@@ -120,9 +120,7 @@
   opener (sys/open-target: the shell's open verb on Windows, open or
   xdg-open elsewhere)."
   [target]
-  (fn []
-    (sys/open-target target)
-    nil))
+  (fn [] (sys/open-target target)))
 
 (defn footer-link-at
   "The footer's (or the status line's, or the header's) link under frame cell X, Y
