@@ -1042,6 +1042,12 @@
          (cell-panels/panels ((slash/find-gateway-command name) :name)))
     (do ((cell-panels/panels ((slash/find-gateway-command name) :name)) model) [model nil])
     (slash/find-gateway-command name) (do (run-gateway-command model (slash/find-gateway-command name) args) [model nil])
+    # /cancel stops the running turn as Esc does, queued prompts back in
+    # the composer; with none, it says so in a sentence.
+    (= "cancel" (string/ascii-lower name))
+    (if-let [cmd (frame/interrupt-turn model)]
+      [model cmd]
+      (do (show model (if (model :turn-in-flight) "Stopping the turn…" "No turn is running")) [model nil]))
     (fallback model line)))
 
 # /gateway opens /settings, defined further down with the pickers its rows open.

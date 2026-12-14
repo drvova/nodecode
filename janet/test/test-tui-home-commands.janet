@@ -965,4 +965,15 @@ print(json.dumps(res))
   (check (deep= ["あいうえ" true] (commands/title-within "あいうえお" 4)) "characters, never bytes")
   (set commands/api-call was))
 
+(deftest "/cancel with no turn running says so in a sentence; with one, it stops it"
+  (def model (frame-model))
+  (run-line model "/cancel")
+  (check (= "No turn is running" (status-said model)) (status-said model))
+  (put model :turn-in-flight "t-1")
+  (def [_ cmd] (commands/execute-slash-command model "/cancel"))
+  (check (function? cmd) "a turn in flight: the stop is sent")
+  (check (model :stopping) "and the shell says it is stopping")
+  (put model :turn-in-flight nil)
+  (put model :stopping nil))
+
 (finish)
