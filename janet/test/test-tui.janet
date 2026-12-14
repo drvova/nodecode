@@ -2280,7 +2280,10 @@ print(json.dumps({"seen": seen}))
   (def script (call "c3" "(sh \"python3 calc.py\")"))
   (check (= "Edited 1 file" (lay/group-title @{:members @[edit]})) (lay/group-title @{:members @[edit]}))
   (check (= "Read 1 file, edited 1 file" (lay/group-title @{:members @[read edit]})) (lay/group-title @{:members @[read edit]}))
-  (check (= "Ran 3 commands" (lay/group-title @{:members @[read edit script]})) "a command no family names: counted as commands"))
+  (check (= "Ran 3 commands" (lay/group-title @{:members @[read edit script]})) "a command no family names: counted as commands")
+  (def wait (call "c4" "(sh \"sleep 20\")"))
+  (put wait :tool-status "stopped")
+  (check (= "Waiting 20s · stopped" (lay/group-title @{:members @[wait]})) (lay/group-title @{:members @[wait]})))
 
 (deftest "a turn done with an eval still running in the background says so"
   (def model (m/make-model :session-id "s-bg"))

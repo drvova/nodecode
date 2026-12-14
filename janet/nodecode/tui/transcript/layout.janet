@@ -1389,7 +1389,10 @@
   # command not done yet reads as finished.
   # Commands that only read, search, list, wait or edit say so: `Read 1
   # file, edited 1 file', not `Ran 2 commands'.
-  (def named (and (pos? commands) (commands-by-family (filter command-call? calls) running)))
+  # A run stopped mid-way did not do the whole of what it set out to: its
+  # family words stay in the present ("Waiting 20s") and it says stopped.
+  (def stopped (and (not running) (some |(= "stopped" ($ :tool-status)) calls)))
+  (def named (and (pos? commands) (commands-by-family (filter command-call? calls) (or running stopped))))
   (def counts (filter identity [;(or named [])
                                 (and (not named) (or (pos? commands) (zero? tools)) (string (if running "running " "ran ") commands " command" (if (= commands 1) "" "s")))
                                 (and (pos? tools) (string (if running "making " "made ") tools " tool call" (if (= tools 1) "" "s")))]))
@@ -1398,7 +1401,7 @@
           (string (string/ascii-upper (string/slice head 0 1)) (string/slice head 1)
                   (string/join (map |(string ", " $) (array/slice counts 1)) "")
                   (if (pos? mutations) (string ", Mutated " mutations " time" (if (= 1 mutations) "" "s")) "")
-                  (if running "…" "")))
+                  (cond running "…" stopped " · stopped" "")))
         (some |(and (= :reasoning ($ :kind)) (thinking? $)) members) "Thinking…"
         "Thought"))
 
