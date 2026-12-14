@@ -979,15 +979,24 @@
   (defn tidy
     # `work/../RE' as `RE': the path said back is the file written.
     [p]
-    (if util/windows? p
-      (let [out @[]]
-        (each part (string/split "/" p)
-          (case part
-            "" nil
-            "." nil
-            ".." (when (pos? (length out)) (array/pop out))
-            (array/push out part)))
-        (string (if (string/has-prefix? "/" p) "/" "") (string/join out "/")))))
+    # Each step with the separator before it, kept as typed: only the
+    # `.' and `..' steps fold.
+    (def steps @[])
+    (var sep "")
+    (var name @"")
+    (defn step [] (when (pos? (length name)) (array/push steps [sep (string name)])) (set name @""))
+    (each c p
+      (if (util/path-separator? c)
+        (do (step) (set sep (string/from-bytes c)))
+        (buffer/push-byte name c)))
+    (step)
+    (def out @[])
+    (each [s n] steps
+      (case n
+        "." nil
+        ".." (when (pos? (length out)) (array/pop out))
+        (array/push out [s n])))
+    (string ;(map |(string ;$) out)))
   (cond (nil? given) (util/path-join (os/cwd) name)
         (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join (tidy given) name)
         # A file named with no extension is Markdown all the same.
