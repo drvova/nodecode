@@ -295,6 +295,44 @@
     [;prefix [top (min room (- (w :count) top))]]
     prefix))
 
+(defn- band-content-run
+  "[first last] of the content rows W shows at offset TOP (the pinned
+  prompt's header rows aside), or nil."
+  [w top]
+  (put w :top top)
+  (def p (last (band-window-pieces w)))
+  (when (and (indexed? p) (number? (first p)) (pos? (p 1)))
+    [(p 0) (+ (p 0) (p 1) -1)]))
+
+(defn band-window-page
+  "Move a page down (DIR 1) or up (-1) by the rows the window shows of the
+  content, not its height: the pinned prompt's header covers the top of
+  every page, and a whole height would skip the rows it covers.  The row
+  last seen stays in view, the page's first (down) or last (up)."
+  [w dir]
+  (def cur (band-window-offset w))
+  (def run (band-content-run w cur))
+  (if (nil? run) (do (put w :top cur) (band-window-scroll w (* dir (w :height))))
+    (let [[first-row last-row] run
+          max-off (band-window-max-offset w)]
+      (var at cur)
+      (if (pos? dir)
+        # The furthest offset whose content starts at or before the row
+        # last seen, past the first so the page moves.
+        (let [target (max last-row (inc first-row))]
+          (loop [t :down-to [(min max-off target) (inc cur)] :until (not= at cur)]
+            (def r (band-content-run w t))
+            (when (and r (<= (r 0) target)) (set at t)))
+          (when (= at cur) (set at (min max-off (inc cur)))))
+        # The nearest offset back whose content ends before the row first
+        # seen gives one row too many: the page is the offset after it.
+        (do (var t (dec cur))
+          (while (>= t 0)
+            (def r (band-content-run w t))
+            (if (and r (< (r 1) first-row)) (break) (-- t)))
+          (set at (max 0 (min (dec cur) (inc t))))))
+      (set-band-window-offset w at))))
+
 (var omitted-row
   "(fn [n hover width] -> [painted plain]): the pinned prompt's `[+N lines
   omitted]' row in the prompt's fill; set by the frame, which paints."

@@ -199,8 +199,8 @@
   (def w (model :band))
   (put model :transcript-pin nil)
   (case action
-    :page-up (m/band-window-scroll w (- (w :height)))
-    :page-down (m/band-window-scroll w (w :height))
+    :page-up (m/band-window-page w -1)
+    :page-down (m/band-window-page w 1)
     :line-up (m/band-window-scroll w (- (or count 1)))
     :line-down (m/band-window-scroll w (or count 1))
     :home (m/band-window-goto-top w)
