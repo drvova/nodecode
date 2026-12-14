@@ -230,6 +230,12 @@
 (deftest "naming, the target and its pin"
   (def [s v] (api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "  Web\ntest  "}))
   (check (and (= 200 s) (= "Web test" (v "title"))) (string/format "%j" v))
+  (def [sc cleared] (api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" ""}))
+  (check (and (= 200 sc) (= "say hello" (cleared "title"))) (string "a cleared name gives back the first prompt's: " (string/format "%j" cleared)))
+  (def cmd (http "GET" (string "/api/gateway/sessions/" sid "/export?format=markdown")))
+  (check (string/has-prefix? "# say hello\n" (cmd :body)) "and an export is headed by it")
+  (check (string/find "say-hello.md" (get-in cmd [:headers "content-disposition"] "")) "and named by it")
+  (api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Web test"})
   (def [_ t] (api "GET" (string "/api/gateway/target?session_id=" sid)))
   (check (and (= "mock" (t "provider")) (= "m1" (t "model"))) (string/format "%j" t))
   (check (= :null (get t "pin" :null)) "it follows the default")

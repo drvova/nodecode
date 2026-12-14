@@ -15,6 +15,7 @@
 (import /nodecode/config)
 (import /nodecode/context)
 (import /nodecode/checkpoint)
+(import /nodecode/protobuf)
 (import /nodecode/snapshot)
 (import /nodecode/gateway)
 (import /nodecode/client)
@@ -547,4 +548,13 @@
   (stop c2 p2))
 
 ((m :close))
+(deftest "a checkpoint row's prompt keeps its first line past 48 bytes, never cut in a character"
+  (def long (string (string/repeat "word " 20) "x" (string/repeat "é" 200) "\nsecond"))
+  (def row (checkpoint/entry-json @{:kind "user_message" :turn-id "t" :log-position 1 :prompt long}))
+  (def p (row "prompt"))
+  (check (string/has-prefix? (string/repeat "word " 20) p) (string "the first 100 bytes stay: " (length p)))
+  (check (<= (length p) 400) "at most 400 bytes")
+  (check (not (string/find "second" p)) "the first line only")
+  (check (protobuf/utf8? p) "whole characters"))
+
 (finish)

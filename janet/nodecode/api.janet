@@ -352,6 +352,14 @@
 
 # ------------------------------------------------------------- naming
 
+(defn shown-name
+  "The name SID goes by: its title, else its first prompt's first line
+  (at most 64 characters), else \"\"."
+  [sid]
+  (or (get (store/session (st) sid) "title")
+      (when-let [p (prompt-line (events-of sid))] (clip (one-line p) 64))
+      ""))
+
 (defn set-title!
   "Name SID TITLE, one line of at most 64 characters; \"\" gives back the
   name its first prompt makes. Returns the name now in effect."
@@ -361,7 +369,7 @@
   (def named (or ((store/session (st) sid) "title") ""))
   (unless (empty? named)
     (organism/publish @{"type" "session_titled" "session_id" sid "title" named} nil))
-  named)
+  (shown-name sid))
 
 (route "title"
        (fn [req sid]
@@ -1011,7 +1019,7 @@
                                                       (row :error) " · failed"
                                                       "")))))))
   (flush)
-  (def name (one-line (or (s "title") "")))
+  (def name (one-line (shown-name sid)))
   (def parent (s "parent"))
   (def out @"")
   (buffer/push out "# " (if (empty? name) sid name) "\n\n- Session: `" sid "` · " (or (s "cwd") "") "\n- Started "
@@ -1023,7 +1031,7 @@
   (string out))
 
 (defn- markdown-file-name [sid]
-  (def title (string/ascii-lower (or ((store/session (st) sid) "title") "")))
+  (def title (string/ascii-lower (shown-name sid)))
   (def slug (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (capture (some (+ (range "az") (range "09")))) 1)) title)) "-"))
   (string (if (empty? slug) (string/replace-all ":" "-" sid) (string/trimr (clip slug 60) "-")) ".md"))
 

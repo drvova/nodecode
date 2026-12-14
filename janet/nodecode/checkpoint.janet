@@ -648,11 +648,11 @@
   out)
 
 (defn- excerpt
-  "TEXT's first line cut at 48 columns, \"\" for anything not a string."
+  "TEXT's first line, at most 400 bytes and never cut inside a character
+  (a client fits it to its own columns), \"\" for anything not a string."
   [text]
   (if (string? text)
-    (let [line (string/slice text 0 (or (string/find "\n" text) (length text)))]
-      (string/slice line 0 (min 48 (length line))))
+    (util/clip-utf8 (string/slice text 0 (or (string/find "\n" text) (length text))) 400)
     ""))
 
 (defn entry-json
