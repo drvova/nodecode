@@ -1,0 +1,17 @@
+copy 1,2,3,4 original 3
+inside do-thread
+do-thread 
+("t" "base" 3)
+ping-pong 9900
+fan-in 150
+count 1 capacity 2 full false type core/channel
+after close a 
+select take true from-thread
+supervisor error job-1
+supervisor ok
+plain cannot send a core/channel to another thread; use ev/thread-chan
+arity function must take 0 or 1 arguments
+lock main thread
+fiber 42
+end of main
+last

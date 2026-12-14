@@ -131,7 +131,7 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   block propagates through the resumer's fiber, and resuming that fiber resumes the child.
   Environments follow `fiber.c`: `:i` shares the creator's table, `:p` gets a child table, and
   otherwise a fiber has none; `dyn`, `setdyn`, `fiber/getenv`, `fiber/setenv`.
-- The program runs as the root task of an event loop (single-threaded, as in Janet): `ev/go`,
+- The program runs as the root task of an event loop (one per thread, as in Janet): `ev/go`,
   `ev/call`, `ev/spawn`, `ev/sleep`, `ev/chan`, `ev/give`, `ev/take`, `ev/chan-close`, `ev/count`,
   `ev/capacity`, `ev/full`, `ev/select`, `ev/cancel`, `ev/gather`, `ev/go-gather`. A waiting task
   emits the await signal (user9), which passes through nested fibers to the scheduler. As in
@@ -141,9 +141,24 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   tasks), which receives `[status fiber task-id]` as in `ev.c`. Also `ev/deadline` and
   `ev/rselect`; a waiting `ev/select` sits on every channel it names. Reading a process pipe
   (`ev/read`, `ev/chunk`, `:read`) and `os/proc-wait` suspend only the current task: when no task
-  is ready, the loop polls the waiting ones every millisecond (or sooner for a due timer). Locks
-  (`ev/lock`, `ev/rwlock`) work, but with one thread a held lock cannot be acquired again. Not
-  implemented: threads (`ev/thread`, `ev/spawn-thread`); plain file I/O blocks the loop.
+  is ready, the loop polls the waiting ones every millisecond (or sooner for a due timer). Plain
+  file I/O blocks the loop.
+- Threads (needs a threaded Chez build): `ev/thread` (flags `:n` and `:t`; `:a` and `:c` are
+  accepted and ignored), `ev/do-thread`, `ev/spawn-thread`, `ev/thread-chan`. Each thread runs
+  its own event loop, whose state lives in Chez virtual registers 0-7, so task switches cost
+  what they did before. Where Janet marshals, the value passed to the thread and every value
+  given to a thread channel is deep-copied (arrays, tables with their prototypes, buffers,
+  tuples, structs); functions, fibers and other abstract values are shared, not copied, so
+  state a thread function closes over (including top-level `var`s) is shared between threads
+  and must not be mutated from both. Sending a plain `ev/chan` is an error. Thread channels
+  support `ev/give`, `ev/take`, `ev/count`, `ev/capacity`, `ev/full`, `ev/chan-close` and
+  `ev/select` (whose clauses must then all be thread channels); a task waiting on one polls
+  every millisecond, so each hand-off across threads can take up to 1 ms. A thread's
+  supervisor must be a thread channel. Each thread has its own stdout and stderr ports, flushed
+  before it gives to or takes from a thread channel and when it ends, so output follows the
+  order the threads' messages impose. Locks (`ev/lock`, `ev/rwlock`) are shared between
+  threads: a task waiting for a lock held by another thread polls for it; acquiring a lock its
+  own thread holds is an error (Janet would block the thread forever).
 - Sockets, TCP and UDP, on Linux, macOS and Windows (Winsock): `net/connect`, `net/listen`,
   `net/server` (with a handler, run per connection by `net/accept-loop`), `net/accept`,
   `net/read`, `net/chunk`, `net/write`, `net/close`, `net/address`, `net/address-unpack`,
