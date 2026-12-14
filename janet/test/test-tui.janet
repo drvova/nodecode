@@ -2296,4 +2296,18 @@ print(json.dumps({"seen": seen}))
   (check (= "Completed · 1 eval still running in the background" (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text])))
 
+(deftest "frame: the footer and the status line under it drop whole parts, never cut a word"
+  (each w [40 44 48 50 54 58 62 70 80]
+    (def model (m/make-model :session-id "s-1"))
+    (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"})
+    (frame/update model (msg/window-size w 24))
+    (frame/update model (msg/tick))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def status (find |(string/find "▸ 0" $) rows))
+    (check status (string "the status line shows at " w))
+    (check (and status (not (string/find "…" status))) (string "it is never cut at " w ": " status))
+    (def footer (find |(string/find "claude-sonnet-5-5" $) rows))
+    (check footer (string "the footer names the model at " w))
+    (check (and footer (not (peg/find '(* "…" (+ " " -1)) footer))) (string "the footer's left is never cut at " w ": " footer))))
+
 (finish)

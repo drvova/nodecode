@@ -74,6 +74,16 @@
   (bar/node {:id id :left left :right rights :lead 3 :min-gap (or min-gap 2) :fill fill :fallback-gap (when min-gap 2)
              :trail (- width 2 (m/transcript-text-width width))}))
 
+(defn chrome-left-room
+  "The columns a chrome-bar's left lane has in a WIDTH-column frame."
+  [width]
+  (- (m/transcript-text-width width) 1))
+
+(defn first-fitting
+  "The first of ALTERNATIVES (seg lists) that fits ROOM columns, else the last."
+  [alternatives room]
+  (or (find |(<= (text/segs-width $) room) alternatives) (last alternatives)))
+
 (defn format-occupancy-percent "Occupancy as a tenth-precision percent, half-up." [used window]
   (if (or (nil? window) (zero? window)) "100.0%"
     (let [tenths (min 9999 (math/floor (/ (+ (* used 1000) (math/floor (/ window 2))) window)))]
@@ -228,13 +238,22 @@
   (def questions (length (or (model :questions) [])))
   (def queued (count |(and (= :pending-input ($ :kind)) (not ($ :steer-p))) (or (state :tail-rows) [])))
   (defn item [mark n word link]
-    (def s (seg :text (string mark " " n " " word (if (= 1 n) "" "s")) :tone (if (pos? n) :warn :muted) :dim (zero? n)))
+    (def s (seg :text (string mark " " n (if word (string " " word (if (= 1 n) "" "s")) "")) :tone (if (pos? n) :warn :muted) :dim (zero? n)))
     (when link (put s :link link))
     s)
-  (def dot (seg :text "  ·  " :tone :muted :dim true))
-  (chrome-bar [(item "▸" evals "eval" [:command "execs"]) dot
-               (item "?" questions "question" (when (pos? questions) [:command "answer"])) dot
-               (item "⧗" queued "queued prompt" nil)]
+  # Narrower, the gaps close, then "prompts" goes, then the words: never a
+  # word cut short.
+  (defn line [gap words]
+    (def dot (seg :text gap :tone :muted :dim true))
+    (def [e q p] words)
+    [(item "▸" evals e [:command "execs"]) dot
+     (item "?" questions q (when (pos? questions) [:command "answer"])) dot
+     (item "⧗" queued p nil)])
+  (chrome-bar (first-fitting [(line "  ·  " ["eval" "question" "queued prompt"])
+                              (line " · " ["eval" "question" "queued prompt"])
+                              (line " · " ["eval" "question" "queued"])
+                              (line "   " [nil nil nil])]
+                             (chrome-left-room width))
               nil width :id :status-line))
 
 (defn footer-bar
@@ -251,12 +270,15 @@
           (let [mid (if (string/has-prefix? (string provider "/") model-id) (string/slice model-id (inc (length provider))) model-id)]
             (if (= mid (format/status-identity-label provider mid)) mid (string provider " " mid)))
           (or model-id provider)))
-  (def left [;(if placeholder
+  (def who [;(if identity [(seg :text identity :tone (or connection-tone :muted) :link [:command "models"])] [])
+            ;(if (and provider model-id effort) [(seg :text (string " (" effort ")") :tone :muted :link [:command "think"])] [])])
+  # Narrow, the sessions hint goes before the model's name is cut.
+  (def left (if placeholder
               [(seg :text placeholder :tone :muted)]
-              [;(if identity [(seg :text identity :tone (or connection-tone :muted) :link [:command "models"])] [])
-               ;(if (and provider model-id effort) [(seg :text (string " (" effort ")") :tone :muted :link [:command "think"])] [])
-               (seg :text " · " :tone :muted)
-               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])])])
+              (first-fitting [[;who (seg :text " · " :tone :muted)
+                               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])]
+                              who]
+                             (chrome-left-room width))))
   (def profile (paths/profile-name))
   (def places
     [[(seg :text (string profile " · " (workspace-footer-label) " · gateway") :tone :muted)]
