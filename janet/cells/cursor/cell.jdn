@@ -1,0 +1,6 @@
+{:name "cursor"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Cursor as a provider: a browser sign-in, and Cursor's Agent protocol (Connect over HTTP, protobuf) as a wire of its own."
+ :nodecode ">=0.9.0"
+ :entry ["proto.janet" "models.janet" "account.janet" "agent.janet" "wire.janet" "cell.janet"]}
