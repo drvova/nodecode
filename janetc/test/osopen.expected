@@ -1,0 +1,10 @@
+core/stream
+@"hello"
+@" wo"
+"rld\n"
+nil
+"hello world\nmore\n"
+@[(1 "hello") (2 "hello")]
+"File exists"
+:failed
+done
