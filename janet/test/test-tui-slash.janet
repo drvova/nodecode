@@ -557,6 +557,13 @@
   (press model :enter)
   (check (deep= @["one twowork"] got) "Enter hands over the text"))
 
+(deftest "sheet: on a short window it takes the composer's rows too, up to the footer"
+  (def [x y w h edges] (sheet/sheet-box 50 14 110 32 :composer-rows 1))
+  (check (and (= 0 y) (not edges)) "from the top, edgeless")
+  (check (= 11 h) (string "every row above the footer: " h))
+  (def [_ _ _ tall-h tall-edges] (sheet/sheet-box 120 40 110 32 :composer-rows 1))
+  (check (and tall-edges (< tall-h 34)) "a tall window keeps it clear of the composer's box"))
+
 (deftest "sheet: the wheel over the list moves the selection, over the detail scrolls it"
   (def model (frame-model 120 34))
   (def s (sheet/open-list-sheet model "Things" (seq [i :range [0 12]] @{:label (string "thing " i)})

@@ -97,7 +97,9 @@
   # box peeked out around the sheet as a second frame.
   (def bottom (if (m/shell-footer? height) (- height 3 (+ 2 (or composer-rows 1))) height))
   (if (or whole (< width 50) (< bottom 16))
-    [0 0 width bottom false]
+    # Edgeless from the top, nothing peeks out around it: the composer's
+    # rows (keys go to the sheet) are the list's too.
+    [0 0 width (if (m/shell-footer? height) (- height 3) height) false]
     (let [box (layout/leaf {:width want-w :height want-h})]
       (layout/arrange (layout/stack {:pad [1 (cond (>= width 100) 6 (>= width 70) 4 2)] :align :center} box)
                       [0 0 width bottom])
