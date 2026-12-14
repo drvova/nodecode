@@ -495,9 +495,14 @@
                     (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
                     (put d :empty-label "No sessions yet")
                     (lay-out model nil)
-                    # On the session open now where it is listed: a fork
-                    # sits under its parent, not on top.
-                    (when (find |(= (session-id model) ($ :value)) (dialog/picker-visible-rows d))
+                    # On the newest session other than the one open now:
+                    # Enter there switches, where the open one would do
+                    # nothing. Alone, the open one keeps the seat.
+                    (def other (find |(and (string? ($ :value)) (not= (session-id model) ($ :value)))
+                                     (dialog/picker-visible-rows d)))
+                    (cond
+                      other (dialog/picker-reseat-selection d (other :value))
+                      (find |(= (session-id model) ($ :value)) (dialog/picker-visible-rows d))
                       (dialog/picker-reseat-selection d (session-id model))))))))
   nil)
 

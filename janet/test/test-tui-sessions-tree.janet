@@ -236,15 +236,27 @@
   (def starts (distinct (map |(string/find "/w" $) (filter |(string/find "/w" $) details))))
   (check (= 1 (length starts)) (string "every folder starts in one column: " (string/format "%q" details))))
 
-(deftest "sessions: the list opens on the session open now, a fork under its parent"
+(deftest "sessions: the list opens on the newest other session, the open fork shown under its parent"
   (def was commands/api-call)
   (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
   (def model (m/make-model :session-id "s-a1x"))
   (frame/update model (msg/window-size 100 30))
   (commands/open-sessions-dialog model)
-  (check (= "s-a1x" ((dialog/picker-highlighted-row (dialog/current model)) :value)) "the fork, not its parent on top")
+  (def d (dialog/current model))
+  (def seat ((dialog/picker-highlighted-row d) :value))
+  (check (and (string? seat) (not= "s-a1x" seat)) (string "Enter switches: " seat))
+  (check (= seat ((find |(string? ($ :value)) (dialog/picker-visible-rows d)) :value)) "the first one listed")
+  (check (find |(= "s-a1x" ($ :value)) (dialog/picker-visible-rows d)) "the open fork still shows")
+  (frame/update model (msg/key :escape))
+  # Alone, the open one keeps the seat.
+  (set commands/api-call (fn [model method path body then & _]
+                           (when (= method "GET") (then model @[(table/clone (find |(= "s-b" ($ "id")) entries))]))))
+  (def solo (m/make-model :session-id "s-b"))
+  (frame/update solo (msg/window-size 100 30))
+  (commands/open-sessions-dialog solo)
+  (check (= "s-b" ((dialog/picker-highlighted-row (dialog/current solo)) :value)) "the only one")
   (set commands/api-call was)
-  (frame/update model (msg/key :escape)))
+  (frame/update solo (msg/key :escape)))
 
 (deftest "sessions: another folder's forks take no room from this folder's rows"
   (def es [@{"id" "x" "title" "elsewhere" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/other"}
