@@ -143,7 +143,10 @@
       (let [chords (keys/keybind-chords-label (model :keymap) action)]
         (row :label (or chords "unbound") :detail words
              :value {:key-help (if chords (string "Press " chords ": " words)
-                                 (string words ": no key is bound to it"))})))])
+                                 (string words ": no key is bound to it"))})))
+   # Esc is no keymap action (it cannot be rebound), yet a search for it finds it.
+   (row :label "Esc" :detail "Close a menu or dialog, else stop the turn"
+        :value {:key-help "Press Esc: close a menu or dialog, else stop the turn"})])
 
 (defn open-help-dialog "The keyboard help dialog: `?` and /help." [model]
   (def rows (help-dialog-rows model))

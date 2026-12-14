@@ -330,6 +330,17 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "then closes"))
 
+(deftest "dialog: /help finds Esc and says which keys want an empty prompt"
+  (def model (frame-model 100 30))
+  (def rows (commands/help-dialog-rows model))
+  (check (find |(= "Esc" ($ :label)) rows) "Esc has a row")
+  (check (string/find "(empty prompt)" ((find |(string/find "Ctrl+P" ($ :label)) rows) :detail))
+         "ctrl+p says it wants an empty prompt")
+  (type-string model "draft")
+  (frame/update model (msg/key "p" :mod msg/mod-ctrl))
+  (check (= "draft" (editor/value (model :editor))) "the draft is kept")
+  (check (rows-carry? (frame/compose-frame model) "Clear the draft to open commands") "ctrl+p over a draft says why"))
+
 (deftest "dialog: /changes lists the files the calls changed, Right their calls, Esc back"
   (def was-openable commands/files-openable?)
   (set commands/files-openable? (fn [] true))
