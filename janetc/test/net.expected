@@ -3,4 +3,13 @@
 nil
 "echo:two"
 :refused
+("127.0.0.1" 18629)
+:core/stream
+@"ping"
+:core/socket-address
+true
+"pong"
+("127.0.0.1" 18631)
+("127.0.0.1" 18632)
+@"direct"
 end of net
