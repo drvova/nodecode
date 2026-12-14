@@ -259,10 +259,18 @@
   (def es [@{"id" "r" "title" "root" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}
            @{"id" "r1" "title" "fork a" "parent_id" "r" "depth" 1 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}
            @{"id" "r2" "title" "fork b" "parent_id" "r" "depth" 1 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}
-           @{"id" "o" "title" "other" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}])
+           @{"id" "o" "title" "other" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/v"}])
   (def rows (commands/session-tree-rows es @{} nil NOW-MS 20))
   (def plain (filter |(and ($ :value) (nil? ($ :forks))) rows))
   (check (not (empty? plain)) "rows with no forks listed")
   (each r plain (check (string/find "/" (r :detail)) (string "its folder kept: " (r :detail)))))
+
+(deftest "sessions: rows all in one folder name their length, not the folder they share"
+  (def es [@{"id" "a" "title" "one" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w" "message_count" 3}
+           @{"id" "b" "title" "two" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w/" "message_count" 1}])
+  (def rows (filter |($ :value) (commands/session-tree-rows es @{} nil NOW-MS 40)))
+  (check (string/find "3 msgs" ((first rows) :detail)) ((first rows) :detail))
+  (check (string/find "1 msg" ((last rows) :detail)) ((last rows) :detail))
+  (check (not (find |(string/find "/w" ($ :detail)) rows)) "the shared folder is not repeated"))
 
 (finish)
