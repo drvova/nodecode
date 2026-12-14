@@ -283,15 +283,18 @@
   (dialog/open-picker-dialog
     model "Setup"
     [;(seq [f :in found] (row :label (string "Bring over " ((f :world) :label)) :value f :detail (dialog/home-abbreviated (f :root))))
-     (row :label "Not now" :value :skip)]
+     (row :label "Not now" :value :skip :detail "nothing read; /import brings it later")]
     (fn [model f]
       (if (= f :skip)
-        (do (decline-worlds (map |(($ :world) :name) found)) (stage-provider model run))
+        (do (decline-worlds (map |(($ :world) :name) found))
+          (note run "import skipped; /import brings it later")
+          (stage-provider model run))
         # The walk brings a home's keys and the rest of it, as upstream's
         # does; its conversations stay where they are (/import brings them).
         (import-plan model run f {"source" ((f :world) :name) "without" "sessions" "json" true}))
       nil)
-    :kind :setup-import :context (setup-context run :import "Import") :subtitle "Other coding agents live on this box: bring one's providers, memory and skills over?"
+    :kind :setup-import :context (setup-context run :import "Import") :subtitle "Another coding agent lives here: bring its keys, memory and skills?"
+    :hint "enter select  esc skip  ↑↓ navigate"
     :on-cancel (fn [model] (stage-provider model run))))
 
 # ------------------------------------------------------------ the stages
