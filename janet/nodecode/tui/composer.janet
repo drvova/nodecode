@@ -160,7 +160,11 @@
       (let [id (inc (model :paste-counter))]
         (put model :paste-counter id)
         (editor/insert (model :editor) (string "[Paste #" id "] "))
-        (array/push (model :pastes) [id normalized]))
+        (array/push (model :pastes) [id normalized])
+        # The marker hides the size: the notice says what it holds.
+        (let [n (inc (length (string/find-all "\n" (string/trimr normalized))))]
+          (show-status model (string "[Paste #" id "] holds " n (if (= 1 n) " line" " lines")
+                                     ", " (length normalized) " characters · sent whole"))))
       (editor/insert (model :editor) normalized))
     true))
 

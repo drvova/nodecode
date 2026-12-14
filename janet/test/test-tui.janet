@@ -207,6 +207,8 @@
   (def big (string/join (seq [i :range [0 12]] (string "line " i)) "\n"))
   (composer/attach-composer-paste model big)
   (check (= "[Paste #1] " (editor/value (model :editor))) "past ten lines the paste collapses to a marker")
+  (check (= (string "[Paste #1] holds 12 lines, " (length big) " characters · sent whole") (get-in model [:composer-status :text]))
+         "and says what the marker holds")
   (check (= (string "see " big " and [Paste #9]") (composer/expand-composer-pastes model "see [Paste #1] and [Paste #9]"))
          "the marker expands at submit; an unknown one passes through"))
 
