@@ -21,6 +21,7 @@
 (import /nodecode/tui/dialog)
 (import /nodecode/tui/commands)
 (import /nodecode/tui/tree)
+(import /nodecode/tui/mouse)
 (import /nodecode/tui/format)
 (import /nodecode/tui/editor)
 
@@ -439,5 +440,18 @@
   (frame/update model (msg/window-size 70 30))
   (def row (find |(string/find "Run sleep 2" $) (frame/compose-frame model)))
   (check (and row (string/find "…" row)) (string row)))
+
+(deftest "tree: a narrow window gives the prompt the calls column's room"
+  (def entries
+    @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "is_head" true
+        "turn_number" 1 "prompt" "Run sleep 3 then say done please" "parent_turn_id" :null "depth" 0 "lanes" @[] "fork" false "checkpoint_id" "cpa"}
+      @{"kind" "tool_result" "turn_id" "a" "log_position" 2 "on_head_chain" true "tool_name" "bash"
+        "tool_command" "sleep 3" "tool_call_id" "c1" "depth" 0 "lanes" @[] "fork" false}])
+  (stub-gateway @{base [200 @{"checkpoints" entries}]})
+  (def model (frame-model 60 24))
+  (commands/execute-slash-command model "/tree")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Run sleep 3 then say done please" $) rows) (string (string/format "%j" (map |($ :suffix) ((dialog/current model) :rows))) (string/join rows "\n")))
+  (press model :escape))
 
 (finish)
