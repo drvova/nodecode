@@ -1073,7 +1073,10 @@
         :page-down [(min (dec total) (+ sel page)) (min max-offset (+ off page))]
         :scroll-home [0 0]
         :scroll-end [(dec total) max-offset]))
-    (put dialog :selection (past-headings (picker-visible-rows dialog) seat 1))
+    # Down the list, a heading at the seat (a trailing spacer) gives way
+    # upward: stepping on past the end wraps to the top.
+    (put dialog :selection (past-headings (picker-visible-rows dialog) seat
+                                          (if (index-of action [:page-down :scroll-end]) -1 1)))
     (put dialog :view-offset window)
     (dialog-body-viewport dialog visible)
     true))

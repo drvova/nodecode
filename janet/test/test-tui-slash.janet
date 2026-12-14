@@ -1745,4 +1745,17 @@
   (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "session_titled" "session_id" "s-slash" "title" "renamed"}}})
   (check (= "renamed" (model :session-title)) "this session's rename shows"))
 
+(deftest "dialog: End and PgDn over a list that ends on a spacer land on its last row"
+  (def model (frame-model 100 30))
+  (dialog/open-picker-dialog model "Things"
+                             [(dialog/picker-row :label "first" :value 1) (dialog/picker-row :label "second" :value 2)
+                              (dialog/picker-row :label "last" :value 3) (dialog/picker-row :label "" :heading true)]
+                             (fn [&] nil))
+  (press model :end)
+  (check (= 3 ((dialog/picker-highlighted-row (dialog/current model)) :value)) "End: the last row, not the top")
+  (press model :home)
+  (press model :page-down)
+  (check (= 3 ((dialog/picker-highlighted-row (dialog/current model)) :value)) "PgDn: the last row")
+  (press model :escape))
+
 (finish)
