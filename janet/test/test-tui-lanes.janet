@@ -137,13 +137,13 @@
 (deftest "lanes: the file lane stays the file lane's"
   (def model (model-with [["session" "#"]]))
   (put model :lane-rows @[["session" [["src" ""]]]])
-  (put model :file-catalog @["README.md" "src/main.janet"])
+  (set composer/catalog-source (fn [] @["README.md" "src/main.janet"]))
   (type-string model "#x @sr")
   (check (deep= @["@src/main.janet"] (map |($ :text) (composer/composer-suggestions model))) "the token nearest the caret decides"))
 
 (deftest "lanes: Enter over the @ menu takes the highlighted file, and a second Enter sends"
   (def model (model-with [["session" "#"]]))
-  (put model :file-catalog @["README.md" "src/main.janet"])
+  (set composer/catalog-source (fn [] @["README.md" "src/main.janet"]))
   (type-string model "read @REA")
   (frame/update model (msg/key :enter))
   (check (= "read @README.md " (editor/value (model :editor))) "the name completed, nothing sent")
@@ -151,7 +151,7 @@
 
 (deftest "lanes: a click on an @ menu row takes it; the wheel over the menu moves its highlight"
   (def model (model-with [["session" "#"]]))
-  (put model :file-catalog @["README.md" "src/main.janet" "src/more.janet"])
+  (set composer/catalog-source (fn [] @["README.md" "src/main.janet" "src/more.janet"]))
   (type-string model "see @")
   (frame/compose-frame model)
   (def dy (model :dropdown-y))
@@ -166,5 +166,17 @@
   (def second-text ((get (composer/composer-suggestions model) 1) :text))
   (frame/update model (msg/mouse :click 10 (+ 2 dy) :button :left))
   (check (string/find (string/slice second-text 1) (editor/value (model :editor))) (editor/value (model :editor))))
+
+(deftest "lanes: the @ menu offers a file made since the last @"
+  (def model (model-with [["session" "#"]]))
+  (def files @["README.md"])
+  (set composer/catalog-source (fn [] (array/slice files)))
+  (type-string model "see @REA")
+  (check (deep= @["@README.md"] (map |($ :text) (composer/composer-suggestions model))) "the file there")
+  (array/push files "inner.txt")
+  (frame/update model (msg/key :escape))
+  (each _ "see @REA" (frame/update model (msg/key :backspace)))
+  (type-string model "see @inn")
+  (check (deep= @["@inner.txt"] (map |($ :text) (composer/composer-suggestions model))) "a file made since is offered"))
 
 (finish)

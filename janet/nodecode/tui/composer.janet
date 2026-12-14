@@ -331,12 +331,22 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (when (and sigil (< s col) (= (sigil 0) (in line s)))
     [s (string/slice line (inc s) col)]))
 
+(var catalog-source
+  "Where the @ lane's files come from: the workspace walked (a test sets its own)."
+  (fn [] (keys/workspace-file-catalog (os/cwd))))
+
 (defn file-suggestions
   "The @ lane's rows for FILTER: [path ...] ranked by the search score,
-  the catalog walked once per token."
+  the catalog walked afresh for each token and when it is seconds old."
   [model filter]
-  (unless (model :file-catalog)
-    (put model :file-catalog (try (keys/workspace-file-catalog (os/cwd)) ([_] @[]))))
+  # A fresh @ (nothing typed after it yet) walks again, and so does a
+  # catalog seconds old: files made since, by hand or by a turn, are offered
+  # and files since removed are not.
+  (def now (os/clock :monotonic))
+  (when (or (nil? (model :file-catalog)) (empty? filter)
+            (> (- now (or (model :file-catalog-at) 0)) 3))
+    (put model :file-catalog (try (catalog-source) ([_] @[])))
+    (put model :file-catalog-at now))
   (def scored (seq [p :in (model :file-catalog)
                     :let [s (if (empty? filter) 0 (keys/search-score filter [p]))]
                     :when s]
