@@ -233,8 +233,7 @@
        (cond [(jarray? ds) (if (index-ok? k (jarray-count ds)) (vector-ref (jarray-data ds) k) dflt)]
              [(vector? ds) (if (index-ok? k (vector-length ds)) (vector-ref ds k) dflt)]
              [(hashtable? ds) (table-lookup ds (jkey k) dflt)]
-             [(string? ds) (let ([b (s->bv ds)])
-                             (if (index-ok? k (bytevector-length b)) (bytevector-u8-ref b k) dflt))]
+             [(string? ds) (if (index-ok? k (string-length ds)) (char->integer (string-ref ds k)) dflt)]
              [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
              [(list? ds) (if (and (fixnum? k) (fx>= k 0) (fx< k (length ds))) (list-ref ds k) dflt)]
              [(eq? ds jnil) dflt]
@@ -260,7 +259,7 @@
   (define ($length ds)
     (cond [(jarray? ds) (jarray-count ds)]
           [(vector? ds) (vector-length ds)]
-          [(string? ds) (bytevector-length (s->bv ds))]
+          [(string? ds) (string-length ds)]
           [(hashtable? ds) (hashtable-size ds)]
           [(jbuffer? ds) (jbuffer-len ds)]
           [(list? ds) (length ds)]
@@ -704,10 +703,11 @@
           [(fx> i n) (jfail "~a: index ~a out of range" who i)]
           [else i]))
   (define ($string/slice s . opt)
-    (let* ([b (bytes-of 'string/slice s)] [n (bytevector-length b)]
+    ;; One character per byte, so a string slices directly; buffers and others go via bytes.
+    (let* ([str (if (string? s) s (bv->s (bytes-of 'string/slice s)))] [n (string-length str)]
            [from (slice-index 'string/slice (if (pair? opt) (car opt) jnil) n 0)]
            [to (slice-index 'string/slice (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil) n n)])
-      (bv->string (if (fx< to from) (make-bytevector 0) (bv-sub b from to)))))
+      (if (fx< to from) "" (substring str from to))))
   (define (bv-find pat b start)
     (let ([m (bytevector-length pat)] [n (bytevector-length b)])
       (let loop ([i start])
@@ -1242,11 +1242,12 @@
               (values r got)))))
       (define (m p i gs)
         (cond
+          ;; Pattern strings hold one character per byte, so they compare without conversion.
           [(string? p)
-           (let ([b (s->bv p)])
-             (and (fx<= (fx+ i (bytevector-length b)) n)
-                  (let loop ([j 0]) (or (and (fx= j (bytevector-length b)) (fx+ i j))
-                                        (and (fx= (bytevector-u8-ref b j) (bytevector-u8-ref bytes (fx+ i j))) (loop (fx+ j 1)))))))]
+           (let ([len (string-length p)])
+             (and (fx<= (fx+ i len) n)
+                  (let loop ([j 0]) (or (and (fx= j len) (fx+ i j))
+                                        (and (fx= (char->integer (string-ref p j)) (bytevector-u8-ref bytes (fx+ i j))) (loop (fx+ j 1)))))))]
           [(fixnum? p) (if (fx>= p 0) (and (fx<= (fx+ i p) n) (fx+ i p)) (and (fx< (fx- n i) (fx- p)) i))]
           [(eq? p #t) i]
           [(eq? p #f) #f]
@@ -1277,10 +1278,13 @@
         (case h
           [(range) (and (fx< i n)
                         (let ([c (bytevector-u8-ref bytes i)])
-                          (and (exists (lambda (r) (let ([b (s->bv r)])
-                                                     (fx<= (bytevector-u8-ref b 0) c (bytevector-u8-ref b 1)))) a)
+                          (and (exists (lambda (r) (fx<= (char->integer (string-ref r 0)) c (char->integer (string-ref r 1)))) a)
                                (fx+ i 1))))]
-          [(set) (and (fx< i n) (memv (bytevector-u8-ref bytes i) (bytevector->u8-list (s->bv (car a)))) (fx+ i 1))]
+          [(set) (and (fx< i n)
+                      (let ([c (integer->char (bytevector-u8-ref bytes i))] [chars (car a)])
+                        (let scan ([k 0]) (and (fx< k (string-length chars))
+                                               (or (char=? c (string-ref chars k)) (scan (fx+ k 1))))))
+                      (fx+ i 1))]
           [(sequence *) (seq a i gs)]
           [(choice +) (let ([s (snapshot)])
                         (let loop ([ps a]) (cond [(null? ps) #f]
