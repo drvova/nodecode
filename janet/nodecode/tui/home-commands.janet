@@ -247,7 +247,7 @@
           (row :label l))
         nil
         :kind :context :empty-label "No rounds yet"
-        :hint "esc back  ↑↓ navigate"
+        :hint "esc back  ↑↓ scroll"
         :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))))
 
 (defn- context-call [model args then]

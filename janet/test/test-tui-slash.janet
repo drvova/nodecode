@@ -2004,4 +2004,12 @@
   (check (dialog/current model) "the dialog stays")
   (press model :escape))
 
+(deftest "a search placeholder too wide for a narrow panel ends with …"
+  (def model (frame-model 30 12))
+  (dialog/open-picker-dialog model "Things" [(dialog/picker-row :label "one" :value 1)] nil
+                             :searchable true :search-placeholder "Type to search every one of the many things…")
+  (def row (find |(string/find "Type to" $) (frame/compose-frame model)))
+  (check (and row (string/find "…" row)) (string/format "%q" row))
+  (press model :escape))
+
 (finish)

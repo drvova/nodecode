@@ -774,7 +774,8 @@
            # A row too wide loses whole " · " parts, a column kept clear of the rail.
            (map |(line nil (fit-summary-segs $ (dec room)) surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
            [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
-                  :mark (and (not (dialog :searchable)) dialog-row-overflow-mark))])
+                  # Typed words are not cut with a mark; a subtitle or the placeholder is.
+                  :mark (and (or (not (dialog :searchable)) (empty? (dialog :search))) dialog-row-overflow-mark))])
     ;(if (or tight (and (bare-header? dialog) (nil? (dialog :header-rows)))) [] [(line nil [] surface)])))
 
 (defn docked-dialog-list-rows
