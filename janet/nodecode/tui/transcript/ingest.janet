@@ -477,13 +477,13 @@
                           (= "assistant" ($ :role)) (row-turn-matches? $ turn-id)
                           (format/text? (string/trim (string ($ :text)))))
                     (state :tail-rows)))
+  # Dimmed, no label of their own: the turn's footer says it stopped
+  # ("Stopped after 4.8s"), once.
   (each row kept
     (end-thinking row)
     (put row :text (string (row :text)))
     (put row :hydrated true)
     (put row :voided (or (row :voided) true)))
-  (when-let [row (last kept)]
-    (put row :voided "Stopped."))
   state)
 
 (defn ingest-turn-terminal
@@ -736,11 +736,12 @@
                        (continued-part (format/fact-message-content p) (or (p "continued-content-chars") (p "continued_content_chars")))
                        :reasoning (continued-part (reasoning-of p) (or (p "continued-reasoning-chars") (p "continued_reasoning_chars")))
                        :turn-id (meta event "turn_id") :metadata (p "metadata"))
-  # An answer a cancel kept (turn.janet's keep-partial) reads as stopped.
+  # An answer a cancel kept (turn.janet's keep-partial) reads as stopped:
+  # dimmed, the turn's footer saying so.
   (when (p "interrupted")
     (when-let [row (find-last |(and (assistant-text? $) (row-turn-matches? $ (meta event "turn_id")))
                               (state :tail-rows))]
-      (put row :voided "Stopped.")))
+      (put row :voided (or (row :voided) true))))
   state)
 
 (def event-folds

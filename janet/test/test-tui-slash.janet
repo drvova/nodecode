@@ -1781,7 +1781,7 @@
   (def model (frame-model 60 20))
   (commands/rename-session model "s-slash" "old")
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-  (check (rows-carry? rows "the name the first prompt makes") (string/join rows "\n"))
+  (check (rows-carry? rows "first prompt's line names it") (string/join rows "\n"))
   (check (rows-carry? rows "One line, at most 64 characters;") "its start too")
   (press model :escape))
 
