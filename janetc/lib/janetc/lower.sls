@@ -377,13 +377,12 @@
         [else (lower-call head args env)])))
 
   (define (lower-call head args env)
-    (let ([largs (map (lambda (a) (lower a env)) args)])
+    (define (splice? a) (and (pair? a) (eq? (car a) 'splice)))
+    (let ([largs (map (lambda (a) (if (splice? a) #f (lower a env))) args)])
       (cond
-        [(exists (lambda (a) (and (pair? a) (eq? (car a) 'splice))) args)
+        [(exists splice? args)
          `($apply ,(lower head env)
-                  (append ,@(map (lambda (a la) (if (and (pair? a) (eq? (car a) 'splice))
-                                                    `($->list ,(lower (cadr a) env))
-                                                    `(list ,la)))
+                  (append ,@(map (lambda (a la) (if (splice? a) `($->list ,(lower (cadr a) env)) `(list ,la)))
                                  args largs)
                           '()))]
         [(and (symbol? head) (not (bound? env head)) (assq head fast-ops) (= (length args) 2))
@@ -638,9 +637,53 @@
   ;; ---- program -----------------------------------------------------------------------------------
   ;; Lowers a whole file to `(jmain (lambda () ...))`, with keywords hoisted. `dir` is where
   ;; relative imports resolve.
-  (define (lower-program forms dir)
+  ;; ---- prelude ----------------------------------------------------------------------------
+  ;; Prelude definitions the program needs: those whose names it (or a module it imports, or
+  ;; another needed prelude definition) mentions and does not define itself. Mentions are
+  ;; found syntactically, so a local binding that shadows a prelude name only costs code size.
+  (define (prelude-forms prelude forms dir)
+    (let ([index (make-eq-hashtable)] [seen-files (make-hashtable string-hash string=?)]
+          [mentioned (make-eq-hashtable)] [own (make-eq-hashtable)] [needed (make-eq-hashtable)])
+      (define (walk x k)
+        (cond [(symbol? x) (k x)]
+              [(pair? x) (walk (car x) k) (walk (cdr x) k)]
+              [(vector? x) (vector-for-each (lambda (e) (walk e k)) x)]
+              [(jarray? x) (for-each (lambda (e) (walk e k)) ($->list x))]
+              [(hashtable? x) (let-values ([(ks vs) (hashtable-entries x)])
+                                (vector-for-each (lambda (e) (walk e k)) ks)
+                                (vector-for-each (lambda (e) (walk e k)) vs))]))
+      ;; Private prelude helpers get unspellable names, so programs can reuse those names.
+      (let ([m (make-eq-hashtable)])
+        (for-each (lambda (f) (when (and (pair? f) (eq? (car f) 'defn-))
+                                (hashtable-set! m (cadr f) (string->symbol (format "prelude private ~a" (cadr f))))))
+                  prelude)
+        (set! prelude (map (lambda (f) (let ([g (rename-syms f m)]) (if (and (pair? g) (eq? (car g) 'defn-)) (cons 'defn (cdr g)) g)))
+                           prelude)))
+      (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! index n f)) (definer-names f))) prelude)
+      (let scan ([forms forms] [dir dir])
+        (for-each (lambda (f)
+                    (for-each (lambda (n) (hashtable-set! own n #t)) (definer-names f))
+                    (walk f (lambda (s) (hashtable-set! mentioned s #t)))
+                    (when (and (pair? f) (memq (car f) '(import use)) (pair? (cdr f)))
+                      (let ([file (resolve-module (cadr f) dir)])
+                        (when (and (file-exists? file) (not (hashtable-ref seen-files file #f)))
+                          (hashtable-set! seen-files file #t)
+                          (scan (read-janet-file file) (path-parent file))))))
+                  forms))
+      (let need ([names (vector->list (hashtable-keys mentioned))])
+        (for-each (lambda (n)
+                    (let ([f (hashtable-ref index n #f)])
+                      (when (and f (not (hashtable-ref own n #f)) (not (hashtable-ref needed f #f)))
+                        (hashtable-set! needed f #t)
+                        (let ([more '()]) (walk f (lambda (s) (set! more (cons s more)))) (need more)))))
+                  names))
+      (filter (lambda (f) (hashtable-ref needed f #f)) prelude)))
+
+  (define (lower-program forms dir . prelude)
     (set! ct-env (copy-environment (environment '(chezscheme) '(janet runtime)) #t))
-    (let* ([body (fluid-let ([current-dir (if (string=? dir "") "." dir)]) (lower-body forms '()))]
+    (let* ([dir (if (string=? dir "") "." dir)]
+           [forms (if (pair? prelude) (append (prelude-forms (car prelude) forms dir) forms) forms)]
+           [body (fluid-let ([current-dir dir]) (lower-body forms '()))]
            [kws (make-hashtable string-hash string=?)]
            [body (let walk ([e body])
                    (cond [(and (pair? e) (eq? (car e) '$kw) (pair? (cdr e)) (string? (cadr e)) (null? (cddr e)))

@@ -1,0 +1,107 @@
+(1 2)
+(2 3)
+"abc"
+(2 3)
+"ab"
+(1 3)
+(4 5)
+"a"
+@[(1 2) (3 4) (5)]
+@["ab" "cd" "e"]
+4
+:none
+2
+2
+-1
+true
+false
+true
+true
+nil
+3
+2
+@[1 1 2 2]
+@[10 30]
+@[1 0 2 0 3]
+@[1 :a 2 :b]
+@[1 2 3]
+@[1 2 3 4 5]
+@{97 2 98 1 99 1}
+@[1 3 5]
+@[2 4]
+@[@[1 3] @[2 4] @[5]]
+@{1 :a}
+@{:a 1 :b 2}
+@{:x 1 :y 2}
+@[1 2 :a :b]
+@{:a 3 :b 2}
+@{:a 1 :c 3}
+20
+:dflt
+@{:a @{:b 1}}
+@{:a @{:n 11}}
+@{:n 2}
+@["a" "b"]
+@[3 2 1]
+9
+2
+5
+2.5
+24
+true
+false
+true
+(1 {:a "x"})
+@[1 @{:a 2}]
+12
+6
+true
+(6 4)
+(true true false true true true)
+(false true false true true false)
+(true false true)
+(true true true 1)
+5 6
+no
+12
+then
+"assert failure in (= 1 2)"
+"custom"
+7
+42
+42
+:result
+"oops"
+@[:body :cleanup :cleanup2]
+012
+3
+nil
+9
+2
+1
+"bad 3"
+(3 4 3 -3 -3)
+(4 4 1024 0 1 3 3)
+(5 6 12 0)
+(true false true)
+3.1416
+@[1 :x :y 2 3]
+@[1 2 3]
+@[2 3]
+@[0 0 0]
+@[:z :z]
+(2 3)
+(1 2)
+"el"
+@[3 2 1]
+@"cba"
+@"ABcdef"
+@"ABcd"
+@"Bc"
+@"a1b"
+(@{:a 1} @{:a 1 :b 2})
+{:a 1 :b 2}
+@{:z 1}
+0
+nil
+"(+ 1 [2 \"x\"])"

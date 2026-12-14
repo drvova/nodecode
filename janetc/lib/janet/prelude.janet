@@ -1,0 +1,388 @@
+# Prelude: the part of Janet's boot.janet that janetc provides in Janet itself.
+#
+# The compiler splices in only the definitions a program refers to (directly or through
+# other prelude definitions), so an unused helper costs nothing. A program's own top-level
+# definition of the same name replaces the prelude one. Semantics follow boot.janet of
+# Janet 1.43; dictionaries are walked with `eachk`/`eachp` rather than `next`.
+
+# ---- predicates ----------------------------------------------------------------------
+(defn true? [x] (= x true))
+(defn false? [x] (= x false))
+(defn boolean? [x] (= (type x) :boolean))
+(defn bytes? [x] (def t (type x)) (or (= t :string) (= t :symbol) (= t :keyword) (= t :buffer)))
+(defn indexed? [x] (def t (type x)) (or (= t :array) (= t :tuple)))
+(defn dictionary? [x] (def t (type x)) (or (= t :table) (= t :struct)))
+(defn int? [x] (and (number? x) (= x (math/floor x)) (<= math/int-min x math/int-max)))
+(defn nat? [x] (and (int? x) (>= x 0)))
+(defn one? [x] (= x 1))
+(defn truthy? [x] (if x true false))
+(defn lengthable? [x] (or (bytes? x) (indexed? x) (dictionary? x)))
+(defn idempotent? [x]
+  (def t (type x))
+  (if (or (= t :array) (= t :tuple) (= t :table) (= t :struct) (= t :buffer) (= t :symbol))
+    false true))
+(defn has-key? [ds key] (not= nil (get ds key)))
+(defn has-value? [ds value]
+  (var found false)
+  (each v ds (when (= v value) (set found true) (break)))
+  found)
+
+# ---- functions -----------------------------------------------------------------------
+(defn errorf [fmt & args] (error (string/format fmt ;args)))
+(defn comp [& functions]
+  (case (length functions)
+    0 identity
+    1 (in functions 0)
+    (do
+      (def fs (reverse functions))
+      (fn [& args]
+        (var r (apply (in fs 0) args))
+        (for i 1 (length fs) (set r ((in fs i) r)))
+        r))))
+(defn complement [f] (fn [& args] (not (apply f args))))
+(defn partial [f & more]
+  (if (zero? (length more)) f (fn [& r] (f ;more ;r))))
+(defn juxt* [& funs]
+  (fn [& args]
+    (def ret @[])
+    (each f funs (array/push ret (apply f args)))
+    (tuple ;ret)))
+
+# ---- searching -----------------------------------------------------------------------
+(defn find-index [pred x &opt dflt]
+  (var ret dflt)
+  (if (dictionary? x)
+    (eachk k x (when (pred (in x k)) (set ret k) (break)))
+    (for i 0 (length x) (when (pred (in x i)) (set ret i) (break))))
+  ret)
+(defn find [pred x &opt dflt]
+  (var ret dflt)
+  (each item x (when (pred item) (set ret item) (break)))
+  ret)
+(defn index-of [val x &opt dflt]
+  (var ret dflt)
+  (if (dictionary? x)
+    (eachk k x (when (= (in x k) val) (set ret k) (break)))
+    (for i 0 (length x) (when (= (in x i) val) (set ret i) (break))))
+  ret)
+(defn some [pred ind & inds]
+  (var res nil)
+  (if (empty? inds)
+    (each x ind (when (set res (pred x)) (break)))
+    (do
+      (def n (min (length ind) ;(map length inds)))
+      (for i 0 n (when (set res (pred (in ind i) ;(map (fn [d] (in d i)) inds))) (break)))))
+  res)
+(defn every? [ind]
+  (var res true)
+  (each x ind (set res x) (unless x (break)))
+  res)
+(defn all [pred ind & inds]
+  (var res true)
+  (if (empty? inds)
+    (each x ind (unless (set res (pred x)) (break)))
+    (do
+      (def n (min (length ind) ;(map length inds)))
+      (for i 0 n (unless (set res (pred (in ind i) ;(map (fn [d] (in d i)) inds))) (break)))))
+  res)
+(defn count [pred x & xs]
+  (var res 0)
+  (if (empty? xs)
+    (each v x (when (pred v) (++ res)))
+    (do
+      (def n (min (length x) ;(map length xs)))
+      (for i 0 n (when (pred (in x i) ;(map (fn [d] (in d i)) xs)) (++ res)))))
+  res)
+
+# ---- slicing -------------------------------------------------------------------------
+(defn- take-n-slice [f n ind]
+  (def len (length ind))
+  (def m (+ len n))
+  (def start (if (< n 0 m) m 0))
+  (def end (if (<= 0 n len) n len))
+  (f ind start end))
+(defn take [n ind]
+  (cond
+    (indexed? ind) (take-n-slice tuple/slice n ind)
+    (bytes? ind) (take-n-slice string/slice n ind)
+    (do
+      (def res @[])
+      (var left n)
+      (each x ind (if (< (-- left) 0) (break)) (array/push res x))
+      res)))
+(defn- drop-n-slice [f n ind]
+  (def len (length ind))
+  (cond
+    (<= 0 n len) (f ind n)
+    (< (- len) n 0) (f ind 0 (+ len n))
+    (f ind len)))
+(defn drop [n ind]
+  (cond
+    (indexed? ind) (drop-n-slice tuple/slice n ind)
+    (bytes? ind) (drop-n-slice string/slice n ind)
+    (errorf "drop: unsupported type %v" (type ind))))
+(defn take-until [pred ind]
+  (def i (find-index pred ind))
+  (def end (if (nil? i) (length ind) i))
+  (cond
+    (indexed? ind) (tuple/slice ind 0 end)
+    (bytes? ind) (string/slice ind 0 end)
+    (errorf "take-until: unsupported type %v" (type ind))))
+(defn take-while [pred ind] (take-until (complement pred) ind))
+(defn drop-until [pred ind]
+  (def i (find-index pred ind))
+  (def start (if (nil? i) (length ind) i))
+  (cond
+    (indexed? ind) (tuple/slice ind start)
+    (bytes? ind) (string/slice ind start)
+    (errorf "drop-until: unsupported type %v" (type ind))))
+(defn drop-while [pred ind] (drop-until (complement pred) ind))
+(defn partition [n ind]
+  (var i 0)
+  (def len (length ind))
+  (def ret @[])
+  (def slicer (if (bytes? ind) string/slice tuple/slice))
+  (while (< i len)
+    (array/push ret (slicer ind i (min len (+ i n))))
+    (+= i n))
+  ret)
+
+# ---- building collections ------------------------------------------------------------
+(defn mapcat [f ind & inds]
+  (def res @[])
+  (each x (map f ind ;inds) (array/concat res x))
+  res)
+(defn keep [pred ind & inds]
+  (def res @[])
+  (each y (map pred ind ;inds) (if y (array/push res y)))
+  res)
+(defn interpose [sep ind]
+  (def res @[])
+  (var first? true)
+  (each x ind
+    (if first? (set first? false) (array/push res sep))
+    (array/push res x))
+  res)
+(defn interleave [& cols] (mapcat tuple ;cols))
+(defn distinct [xs]
+  (def ret @[])
+  (def seen @{})
+  (each x xs (unless (in seen x) (put seen x true) (array/push ret x)))
+  ret)
+(defn flatten-into [into ind]
+  (each elt ind (if (indexed? elt) (flatten-into into elt) (array/push into elt)))
+  into)
+(defn flatten [ind] (flatten-into @[] ind))
+(defn frequencies [x]
+  (def freqs @{})
+  (each v x (put freqs v (inc (in freqs v 0))))
+  freqs)
+(defn group-by [f x]
+  (def ret @{})
+  (each v x
+    (def y (f v))
+    (def arr (get ret y))
+    (if arr (array/push arr v) (put ret y @[v])))
+  ret)
+(defn partition-by [f x]
+  (def ret @[])
+  (var span nil)
+  (var categ nil)
+  (var new? true)
+  (each v x
+    (def y (f v))
+    (cond
+      new? (do (set new? false) (set categ y) (set span @[v]) (array/push ret span))
+      (= categ y) (array/push span v)
+      (do (set categ y) (set span @[v]) (array/push ret span))))
+  ret)
+(defn invert [x]
+  (def ret @{})
+  (eachk k x (put ret (in x k) k))
+  ret)
+(defn zipcoll [ks vs]
+  (def res @{})
+  (def n (min (length ks) (length vs)))
+  (for i 0 n (put res (in ks i) (in vs i)))
+  res)
+(defn from-pairs [ps]
+  (def ret @{})
+  (each [k v] ps (put ret k v))
+  ret)
+(defn kvs [dict]
+  (def ret @[])
+  (eachk k dict (array/push ret k (in dict k)))
+  ret)
+(defn merge-into [tab & dicts]
+  (each d dicts (eachk k d (put tab k (in d k))))
+  tab)
+(defn merge [& dicts]
+  (def container @{})
+  (each d dicts (eachk k d (put container k (in d k))))
+  container)
+
+# ---- nested access -------------------------------------------------------------------
+(defn get-in [ds ks &opt dflt]
+  (var d ds)
+  (each k ks (set d (get d k)) (if (= nil d) (break)))
+  (if (= nil d) dflt d))
+(defn- descend [x ks]
+  (var d x)
+  (for i 0 (- (length ks) 1)
+    (def k (get ks i))
+    (def v (get d k))
+    (if (= nil v)
+      (let [newv @{}] (put d k newv) (set d newv))
+      (set d v)))
+  d)
+(defn put-in [x ks val]
+  (if (zero? (length ks)) (error "expected at least 1 key in ks"))
+  (put (descend x ks) (last ks) val)
+  x)
+(defn update-in [x ks f & args]
+  (if (zero? (length ks)) (error "expected at least 1 key in ks"))
+  (def d (descend x ks))
+  (def k (last ks))
+  (put d k (f (get d k) ;args))
+  x)
+(defn update [x key f & args]
+  (put x key (f (get x key) ;args)))
+
+# ---- ordering and numbers ------------------------------------------------------------
+(defn sort-by [f x] (sort x (fn [i j] (< (f i) (f j)))))
+(defn sorted-by [f ind] (sorted ind (fn [x y] (< (f x) (f y)))))
+(defn extreme [order args]
+  (var ret nil)
+  (var first? true)
+  (each x args
+    (if first? (do (set first? false) (set ret x)) (if (order x ret) (set ret x))))
+  ret)
+(defn max-of [args] (extreme > args))
+(defn min-of [args] (extreme < args))
+(defn compare= [x y] (= (compare x y) 0))
+(defn compare< [x y] (< (compare x y) 0))
+(defn compare<= [x y] (<= (compare x y) 0))
+(defn compare> [x y] (> (compare x y) 0))
+(defn compare>= [x y] (>= (compare x y) 0))
+(defn mean [xs]
+  (if (zero? (length xs)) math/nan (/ (sum xs) (length xs))))
+(defn product [xs]
+  (var acc 1)
+  (each x xs (set acc (* acc x)))
+  acc)
+(defn geomean [xs]
+  (var acc 0)
+  (each x xs (+= acc (math/log x)))
+  (math/exp (/ acc (length xs))))
+(defn deep= [x y]
+  (def tx (type x))
+  (cond
+    (not= tx (type y)) false
+    (or (= tx :array) (= tx :tuple))
+    (and (= (length x) (length y))
+         (do (var same true)
+           (for i 0 (length x) (unless (deep= (in x i) (in y i)) (set same false) (break)))
+           same))
+    (or (= tx :table) (= tx :struct))
+    (and (= (length x) (length y))
+         (do (var same true)
+           (eachk k x (unless (deep= (in x k) (get y k)) (set same false) (break)))
+           same))
+    (= tx :buffer) (= (string x) (string y))
+    (= x y)))
+(defn deep-not= [x y] (not (deep= x y)))
+(defn freeze [x]
+  (case (type x)
+    :array (tuple ;(map freeze x))
+    :tuple (tuple ;(map freeze x))
+    :table (do (def kv @[]) (eachk k x (array/push kv (freeze k) (freeze (in x k)))) (struct ;kv))
+    :struct (do (def kv @[]) (eachk k x (array/push kv (freeze k) (freeze (in x k)))) (struct ;kv))
+    :buffer (string x)
+    x))
+(defn thaw [ds]
+  (case (type ds)
+    :array (map thaw ds)
+    :tuple (map thaw ds)
+    :table (do (def t @{}) (eachk k ds (put t (thaw k) (thaw (in ds k)))) t)
+    :struct (do (def t @{}) (eachk k ds (put t (thaw k) (thaw (in ds k)))) t)
+    :string (buffer ds)
+    ds))
+
+# ---- macros --------------------------------------------------------------------------
+(defmacro if-let [bindings tru &opt fal]
+  (if (zero? (length bindings))
+    tru
+    (do
+      (def pat (in bindings 0))
+      (def s (gensym))
+      (def more (tuple/slice bindings 2))
+      ~(do (def ,s ,(in bindings 1))
+         (if ,s
+           (do (def ,pat ,s) ,(if (zero? (length more)) tru ~(if-let ,more ,tru ,fal)))
+           ,fal)))))
+(defmacro when-let [bindings & body] ~(if-let ,bindings (do ,;body)))
+(defmacro if-not [condition then &opt else] ~(if ,condition ,else ,then))
+(defmacro assert [x &opt err]
+  (def v (gensym))
+  ~(do (def ,v ,x) (if ,v ,v (error ,(if err err (string/format "assert failure in %j" x))))))
+(defmacro default [sym val] ~(def ,sym (if (= nil ,sym) ,val ,sym)))
+(defmacro with-syms [syms & body]
+  (def bs @[])
+  (each s syms (array/push bs s ~(gensym)))
+  ~(let [,;bs] ,;body))
+(defmacro defer [form & body]
+  (def r (gensym))
+  (def e (gensym))
+  ~(do (def ,r (try (do ,;body) ([,e] ,form (error ,e)))) ,form ,r))
+(defmacro edefer [form & body]
+  (def e (gensym))
+  ~(try (do ,;body) ([,e] ,form (error ,e))))
+(defmacro forv [i start stop & body]
+  ~(do (var ,i ,start) (while (< ,i ,stop) ,;body (++ ,i))))
+(defmacro forever [& body] ~(while true ,;body))
+(defmacro juxt [& funs]
+  (def parts @[])
+  (def args (gensym))
+  (each f funs (array/push parts ~(apply ,f ,args)))
+  ~(fn [& ,args] [,;parts]))
+(defmacro -?> [x & forms]
+  (var acc x)
+  (each n forms
+    (def s (gensym))
+    (def [h t] (if (= :tuple (type n)) [(in n 0) (tuple/slice n 1)] [n []]))
+    (set acc ~(do (def ,s ,acc) (if (= nil ,s) nil (,h ,s ,;t)))))
+  acc)
+(defmacro -?>> [x & forms]
+  (var acc x)
+  (each n forms
+    (def s (gensym))
+    (def [h t] (if (= :tuple (type n)) [(in n 0) (tuple/slice n 1)] [n []]))
+    (set acc ~(do (def ,s ,acc) (if (= nil ,s) nil (,h ,;t ,s)))))
+  acc)
+(defmacro with-dyns [bindings & body]
+  (def olds @[])
+  (def sets @[])
+  (def restores @[])
+  (var i 0)
+  (while (< i (length bindings))
+    (def o (gensym))
+    (def k (in bindings i))
+    (array/push olds o ~(dyn ,k))
+    (array/push sets ~(setdyn ,k ,(in bindings (+ i 1))))
+    (array/push restores ~(setdyn ,k ,o))
+    (+= i 2))
+  (def r (gensym))
+  (def e (gensym))
+  ~(let [,;olds]
+     ,;sets
+     (def ,r (try (do ,;body) ([,e] ,;restores (error ,e))))
+     ,;restores
+     ,r))
+(defmacro with [[binding ctor dtor] & body]
+  (def e (gensym))
+  (def r (gensym))
+  (def close (if dtor dtor 'file/close))
+  ~(do (def ,binding ,ctor)
+     (def ,r (try (do ,;body) ([,e] (,close ,binding) (error ,e))))
+     (,close ,binding)
+     ,r))

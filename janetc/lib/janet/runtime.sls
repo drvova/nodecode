@@ -40,6 +40,15 @@
     $eprint $eprin $eprintf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
     $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ $flush $eflush
     $scan-number $keyword $symbol
+    $cmp $compare $next $math/floor $math/ceil $math/trunc $math/round $math/abs $math/sqrt $math/cbrt
+    $math/exp $math/exp2 $math/expm1 $math/log $math/log10 $math/log2 $math/log1p $math/sin $math/cos $math/tan
+    $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
+    $math/lcm $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
+    $math/int32-max $math/random $math/seedrandom $nan? $array/new $array/new-filled $array/clear $array/ensure
+    $array/trim $array/fill $array/insert $array/remove $array/slice $tuple/slice $slice $reverse $reverse!
+    $buffer/new $buffer/new-filled $buffer $buffer/push-byte $buffer/push $buffer/clear $buffer/popn $buffer/slice
+    $buffer/trim $buffer/format $table/new $table/clone $table/clear $table/rawget $table/to-struct $struct/to-table
+    $table/proto-flatten $hash
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all)
   (import (chezscheme))
 
@@ -808,13 +817,13 @@
                        ;; Pretty forms, always on one line here; %m/%n lift the truncation limits.
                        ;; As pp.c: width = columns (default 80), precision = depth; q/n are one-line,
                        ;; m/n lift truncation. Upper case only adds colour in Janet, omitted here.
-                       [(#\q #\Q #\p #\P #\m #\M #\n #\N)
+                       [(#\q #\Q #\p #\P #\m #\M #\n #\N #\j #\J)
                         (let* ([dot (let f ([k 0]) (cond [(fx= k (string-length spec)) #f]
                                                          [(char=? (string-ref spec k) #\.) k] [else (f (fx+ k 1))]))]
                                [w (string->number (substring spec 0 (or dot (string-length spec))))]
                                [d (and dot (string->number (substring spec (fx+ dot 1) (string-length spec))))]
                                [lc (char-downcase c)])
-                          (display (pretty (car args) (memv lc '(#\q #\p)) (memv lc '(#\q #\n))
+                          (display (pretty (car args) (memv lc '(#\q #\p)) (memv lc '(#\q #\n #\j))
                                            (if (and w (fx> w 0)) w 80) (if (and d (fx> d 0)) d 1024))
                                    out))
                         (loop (fx+ j 1) (cdr args))]
@@ -1703,5 +1712,157 @@
         (run-loop root)))
     (flush-output-port (current-output-port))
     (flush-output-port (current-error-port)))
+
+  ;; ---- core library tail (C functions of Janet's corelib, math, array, buffer, table) -------
+  (define ($cmp a b) (jcompare a b))
+  (define $compare $cmp)
+  ;; janet_next: keys in iteration order; nil starts and ends the walk.
+  (define $next
+    (case-lambda
+      [(ds) ($next ds jnil)]
+      [(ds k)
+       (cond [(hashtable? ds)
+              (let* ([ks (hashtable-keys ds)] [n (vector-length ks)])
+                (if (eq? k jnil)
+                    (if (fx= n 0) jnil (vector-ref ks 0))
+                    (let loop ([i 0])
+                      (cond [(fx= i n) jnil]
+                            [(equal? (vector-ref ks i) (jkey k)) (if (fx< (fx+ i 1) n) (vector-ref ks (fx+ i 1)) jnil)]
+                            [else (loop (fx+ i 1))]))))]
+             [else (let ([i (if (eq? k jnil) 0 (+ k 1))]) (if (< i ($length ds)) i jnil))])]))
+  (define (flo who x) (num-check who x) (inexact x))
+  ;; Math results are doubles; integral ones are kept exact within 2^53 so they print and
+  ;; index like Janet's.
+  (define (jnum x)
+    (if (and (flonum? x) (flinteger? x) (fl< (flabs x) 9007199254740992.0)) (exact x) x))
+  (define-syntax defmath
+    (syntax-rules ()
+      [(_ (name who) f) (define (name x) (jnum (f (flo 'who x))))]))
+  (defmath ($math/floor math/floor) flfloor)
+  (defmath ($math/ceil math/ceil) flceiling)
+  (defmath ($math/trunc math/trunc) fltruncate)
+  (defmath ($math/round math/round) (lambda (x) (if (fl< x 0.0) (fl- (flfloor (fl- 0.5 x))) (flfloor (fl+ x 0.5)))))
+  (defmath ($math/abs math/abs) flabs)
+  (defmath ($math/sqrt math/sqrt) (lambda (x) (if (fl< x 0.0) +nan.0 (flsqrt x))))
+  (defmath ($math/cbrt math/cbrt) (lambda (x) (if (fl< x 0.0) (fl- (flexpt (fl- x) (fl/ 1.0 3.0))) (flexpt x (fl/ 1.0 3.0)))))
+  (defmath ($math/exp math/exp) flexp)
+  (defmath ($math/exp2 math/exp2) (lambda (x) (flexpt 2.0 x)))
+  (defmath ($math/expm1 math/expm1) (lambda (x) (fl- (flexp x) 1.0)))
+  (define (fllog* x) (cond [(fl< x 0.0) +nan.0] [(fl= x 0.0) -inf.0] [else (fllog x)]))
+  (defmath ($math/log math/log) fllog*)
+  (defmath ($math/log10 math/log10) (lambda (x) (let ([r (fl/ (fllog* x) (fllog 10.0))]) (if (flinteger? (flround r)) (let ([e (flround r)]) (if (fl= (flexpt 10.0 e) x) e r)) r))))
+  (defmath ($math/log2 math/log2) (lambda (x) (let ([r (fl/ (fllog* x) (fllog 2.0))]) (let ([e (flround r)]) (if (fl= (flexpt 2.0 e) x) e r)))))
+  (defmath ($math/log1p math/log1p) (lambda (x) (fllog* (fl+ 1.0 x))))
+  (defmath ($math/sin math/sin) flsin)
+  (defmath ($math/cos math/cos) flcos)
+  (defmath ($math/tan math/tan) fltan)
+  (defmath ($math/asin math/asin) flasin)
+  (defmath ($math/acos math/acos) flacos)
+  (defmath ($math/atan math/atan) flatan)
+  (defmath ($math/sinh math/sinh) (lambda (x) (fl/ (fl- (flexp x) (flexp (fl- x))) 2.0)))
+  (defmath ($math/cosh math/cosh) (lambda (x) (fl/ (fl+ (flexp x) (flexp (fl- x))) 2.0)))
+  (defmath ($math/tanh math/tanh) (lambda (x) (let ([a (flexp x)] [b (flexp (fl- x))]) (fl/ (fl- a b) (fl+ a b)))))
+  (define ($math/atan2 y x) (jnum (flatan (flo 'math/atan2 y) (flo 'math/atan2 x))))
+  (define ($math/pow a b) (jnum (flexpt (flo 'math/pow a) (flo 'math/pow b))))
+  (define ($math/hypot a b) (let ([a (flo 'math/hypot a)] [b (flo 'math/hypot b)]) (jnum (flsqrt (fl+ (fl* a a) (fl* b b))))))
+  (define ($math/gcd a b) (gcd a b))
+  (define ($math/lcm a b) (lcm a b))
+  (define $math/pi (acos -1.0))
+  (define $math/e (exp 1.0))
+  (define $math/inf +inf.0)
+  (define $math/-inf -inf.0)
+  (define $math/nan +nan.0)
+  (define $math/int-min -9007199254740992)
+  (define $math/int-max 9007199254740992)
+  (define $math/int32-min -2147483648)
+  (define $math/int32-max 2147483647)
+  (define ($math/random) (random 1.0))
+  (define ($math/seedrandom n) (random-seed (+ 1 (mod (exact (floor (flo 'math/seedrandom n))) 4294967086))) jnil)
+  (define ($nan? x) (and (flonum? x) (flnan? x)))
+
+  ;; Arrays. Indices follow Janet's slice rule where Janet uses it (array/insert, array/slice).
+  (define (array-check who a) (unless (jarray? a) (jfail "~a: expected array, got ~a" who ($describe a))))
+  (define ($array/new n) (make-jarray (make-vector (max n 0) jnil) 0))
+  (define ($array/new-filled n . v)
+    (make-jarray (make-vector n (if (pair? v) (car v) jnil)) n))
+  (define ($array/clear a) (array-check 'array/clear a) (jarray-count-set! a 0) (jarray-data-set! a (make-vector 0)) a)
+  (define ($array/ensure a cap growth) (array-check 'array/ensure a) (jarray-reserve! a cap) a)
+  (define ($array/trim a) (array-check 'array/trim a) (jarray-data-set! a (vector-head (jarray-data a) (jarray-count a))) a)
+  (define (vector-head v n) (let ([o (make-vector n)]) (do ([i 0 (fx+ i 1)]) ((fx= i n) o) (vector-set! o i (vector-ref v i)))))
+  (define ($array/fill a . v)
+    (array-check 'array/fill a)
+    (let ([x (if (pair? v) (car v) jnil)])
+      (do ([i 0 (fx+ i 1)]) ((fx= i (jarray-count a)) a) (vector-set! (jarray-data a) i x))))
+  (define ($array/insert a i . xs)
+    (array-check 'array/insert a)
+    (let* ([n (jarray-count a)] [at (slice-index 'array/insert i n n)] [l ($->list a)])
+      (let ([v (list->vector (append (list-head l at) xs (list-tail l at)))])
+        (jarray-data-set! a v) (jarray-count-set! a (vector-length v)) a)))
+  (define ($array/remove a i . cnt)
+    (array-check 'array/remove a)
+    (let* ([n (jarray-count a)] [at (if (fx< i 0) (fx+ n i 1) i)]
+           [k (if (pair? cnt) (car cnt) 1)])
+      (when (or (fx< at 0) (fx> at n)) (jfail "array/remove: index ~a out of range" i))
+      (let* ([end (min n (fx+ at k))] [l ($->list a)]
+             [v (list->vector (append (list-head l at) (list-tail l end)))])
+        (jarray-data-set! a v) (jarray-count-set! a (vector-length v)) a)))
+  (define (slice-list who ds opt)
+    (let* ([l ($->list ds)] [n (length l)]
+           [from (slice-index who (if (pair? opt) (car opt) jnil) n 0)]
+           [to (slice-index who (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil) n n)])
+      (if (fx< to from) '() (list-head (list-tail l from) (fx- to from)))))
+  (define ($array/slice ds . opt) (list->jarray (slice-list 'array/slice ds opt)))
+  (define ($tuple/slice ds . opt) (list->vector (slice-list 'tuple/slice ds opt)))
+  (define ($slice ds . opt)
+    (cond [(or (string? ds) (jbuffer? ds)) (apply $string/slice ds opt)]
+          [(jkw? ds) ($kw (apply $string/slice (jkw-name ds) opt))]
+          [(symbol? ds) (string->symbol (apply $string/slice (symbol->string ds) opt))]
+          [else (list->vector (slice-list 'slice ds opt))]))
+  (define ($reverse ds)
+    ;; As boot.janet: bytes reverse into a buffer, anything else into an array.
+    (cond [(or (string? ds) (jkw? ds) (symbol? ds)) ($reverse (string->jbuffer (to-string ds)))]
+          [(jbuffer? ds) (string->jbuffer (list->string (reverse (string->list (jbuffer->string ds)))))]
+          [else (list->jarray (reverse ($->list ds)))]))
+  (define ($reverse! a)
+    (cond [(jarray? a) (let ([v (list->vector (reverse ($->list a)))]) (jarray-data-set! a v) a)]
+          [else ($reverse a)]))
+
+  ;; Buffers.
+  (define (buffer-check who b) (unless (jbuffer? b) (jfail "~a: expected buffer, got ~a" who ($describe b))))
+  (define ($buffer/new n) (make-jbuffer (make-bytevector (max n 0) 0) 0))
+  (define ($buffer/new-filled n . b)
+    (make-jbuffer (make-bytevector n (if (pair? b) (bitwise-and (car b) 255) 0)) n))
+  (define ($buffer . xs) (string->jbuffer (apply $string xs)))
+  (define ($buffer/push-byte b . xs)
+    (buffer-check 'buffer/push-byte b)
+    (jbuffer-append! b (u8-list->bytevector (map (lambda (x) (bitwise-and x 255)) xs)))
+    b)
+  (define ($buffer/push b . xs)
+    (buffer-check 'buffer/push b)
+    (for-each (lambda (x) (jbuffer-append! b (if (number? x) (bytevector (bitwise-and x 255)) (bytes-of 'buffer/push x)))) xs)
+    b)
+  (define ($buffer/clear b) (buffer-check 'buffer/clear b) (jbuffer-len-set! b 0) b)
+  (define ($buffer/popn b n)
+    (buffer-check 'buffer/popn b)
+    (jbuffer-len-set! b (max 0 (fx- (jbuffer-len b) n))) b)
+  (define ($buffer/slice b . opt) (string->jbuffer (apply $string/slice b opt)))
+  (define ($buffer/trim b) (buffer-check 'buffer/trim b) b)
+  (define ($buffer/format b fmt . xs) (apply $buffer/push-string b (list (apply $string/format fmt xs))))
+
+  ;; Tables and structs.
+  (define ($table/new n) (new-table))
+  (define ($table/clone t) (hashtable-copy t #t))
+  (define ($table/clear t) (hashtable-clear! t) t)
+  (define ($table/rawget t k) (hashtable-ref t (jkey k) jnil))
+  (define ($table/to-struct t) (hashtable-copy t #f))
+  (define ($struct/to-table s) (hashtable-copy s #t))
+  (define ($table/proto-flatten t)
+    (let ([out (new-table)])
+      (let loop ([t t])
+        (unless (eq? t jnil)
+          (loop (hashtable-ref protos t jnil))
+          (vector-for-each (lambda (k) (hashtable-set! out k (hashtable-ref t k jnil))) (hashtable-keys t))))
+      out))
+  (define ($hash x) (bitwise-and (equal-hash x) #x7fffffff))
 
 )

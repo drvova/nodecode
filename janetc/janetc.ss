@@ -33,7 +33,8 @@
 
 (define (generate input)
   `((import (chezscheme) (janet runtime))
-    ,(lower-program (read-janet-file input) (path-parent input))))
+    ,(lower-program (read-janet-file input) (path-parent input)
+                    (read-janet-file (string-append lib-dir "/janet/prelude.janet")))))
 
 (define (write-program forms out)
   (call-with-output-file out
