@@ -1,10 +1,10 @@
 ;; janetc: ahead-of-time Janet -> Chez Scheme -> native code.
 ;;
 ;;   scheme --script janetc.ss run      <in.janet>             compile natively, then run
-;;   scheme --script janetc.ss build    <in.janet> [-o DIR] [--exe] [--eval]
+;;   scheme --script janetc.ss build    <in.janet> [-o DIR] [--exe]
 ;;
-;; --eval links janet's reader and lowering into the output so eval, eval-string, compile,
-;; curenv, dofile and make-env work at run time; it is implied when the program uses them.
+;; Every output links janet's reader and lowering, so eval, eval-string, compile, curenv,
+;; dofile and make-env work at run time.
 ;;   scheme --script janetc.ss --emit-ss <in.janet>            print the generated Scheme program
 ;;
 ;; build writes into DIR (default ./<stem>.build):
@@ -34,12 +34,15 @@
     (mkdir-p (path-parent dir))
     (unless (file-exists? dir) (mkdir dir))))
 
-;; The runtime library is compiled once (optimize-level 2, with wpo data) into a cache directory,
-;; janetc/.cache/<chez version>-<machine> or $JANETC_CACHE/..., and rebuilt only when runtime.sls is
-;; newer than the cached object. The driver loads that object instead of expanding the source,
-;; and every build folds the cached wpo data into its program. Returns #f when the cache cannot
-;; be written, and builds then compile the runtime into their own obj directory as before.
+;; The linked libraries are compiled once (optimize-level 2, with wpo data) into a cache
+;; directory, janetc/.cache/<chez version>-<machine> or $JANETC_CACHE/..., and rebuilt only when
+;; a source is newer than the cached objects. The driver loads those objects instead of expanding
+;; the sources, and every build folds the cached wpo data into its program. runtime-cache is #f
+;; when the cache cannot be written; builds then compile the libraries into their obj directory.
 (define runtime-src (string-append lib-dir "/janet/runtime.sls"))
+;; The libraries every program links, in dependency order: the runtime, and janetc's own
+;; reader and lowering for runtime eval.
+(define linked-libs '("janet/runtime" "janetc/reader" "janetc/lower"))
 (define (runtime-compile-params thunk)
   (parameterize ([optimize-level 2]
                  [debug-level 0]
@@ -50,27 +53,40 @@
                  [library-directories (list (cons lib-dir lib-dir))]
                  [compile-file-message #f])
     (thunk)))
+;; Compiles the linked libraries into dir (as dir/<lib>.so and .wpo) unless every object there
+;; is newer than every source, since a change to one may change the others' expansions.
+(define (compile-linked-libs! dir)
+  (let ([newest-src (fold-left (lambda (t l) (let ([m (file-modification-time (string-append lib-dir "/" l ".sls"))])
+                                                (if (time<? t m) m t)))
+                               (make-time 'time-utc 0 0) linked-libs)])
+    (unless (for-all (lambda (l)
+                       (let ([so (string-append dir "/" l ".so")])
+                         (and (file-exists? so) (file-exists? (string-append dir "/" l ".wpo"))
+                              (time<=? newest-src (file-modification-time so)))))
+                     linked-libs)
+      (for-each
+        (lambda (l)
+          (mkdir-p (path-parent (string-append dir "/" l)))
+          ;; Compile under a private name and rename, so a concurrent build never sees half a file.
+          (let ([tmp (format "~a/~a-~a" dir l (time-nanosecond (current-time)))])
+            (runtime-compile-params
+              (lambda ()
+                (parameterize ([library-directories (list (cons lib-dir dir))])
+                  (compile-library (string-append lib-dir "/" l ".sls") (string-append tmp ".so")))))
+            (rename-file (string-append tmp ".wpo") (string-append dir "/" l ".wpo"))
+            (rename-file (string-append tmp ".so") (string-append dir "/" l ".so"))))
+        linked-libs))))
 (define runtime-cache
   (guard (e [#t #f])
     (let* ([root (or (getenv "JANETC_CACHE") (string-append here "/.cache"))]
-           [dir (format "~a/~a-~a" root (scheme-version-number-string) (machine-type))]
-           [so (string-append dir "/janet/runtime.so")])
-      (unless (and (file-exists? so)
-                   (file-exists? (string-append dir "/janet/runtime.wpo"))
-                   (time<=? (file-modification-time runtime-src) (file-modification-time so)))
-        (mkdir-p (string-append dir "/janet"))
-        ;; Compile under a private name and rename, so a concurrent build never sees half a file.
-        (let ([tmp (format "~a/janet/runtime-~a" dir (time-nanosecond (current-time)))])
-          (runtime-compile-params
-            (lambda () (compile-library runtime-src (string-append tmp ".so"))))
-          (rename-file (string-append tmp ".wpo") (string-append dir "/janet/runtime.wpo"))
-          (rename-file (string-append tmp ".so") so)))
+           [dir (format "~a/~a-~a" root (scheme-version-number-string) (machine-type))])
+      (compile-linked-libs! dir)
       dir)))
 (library-directories (list (cons lib-dir (or runtime-cache lib-dir))))
 (import (janetc reader) (janetc lower))
 
 (define (usage)
-  (display "usage: scheme --script janetc.ss (run|build|--emit-ss) <input.janet> [-o DIR] [--exe] [--eval]\n"
+  (display "usage: scheme --script janetc.ss (run|build|--emit-ss) <input.janet> [-o DIR] [--exe]\n"
            (current-error-port))
   (exit 2))
 
@@ -81,19 +97,14 @@
   (let ([b (call-with-port (open-file-input-port path) get-bytevector-all)])
     (if (eof-object? b) "" (list->string (map integer->char (bytevector->u8-list b))))))
 
-;; Runtime eval is opt-in: --eval, or a program that refers to eval, compile, curenv, ...
-;; Only then are the lowering library and the prelude source linked into the output.
-(define force-eval? #f)
-(define eval-mode? #f)
+;; Runtime eval is always available: the lowering library and the prelude source are linked
+;; into every output.
 (define (generate input)
   (let* ([prelude-file (string-append lib-dir "/janet/prelude.janet")]
          [body (lower-program (read-janet-file input) (path-parent input)
                               (read-janet-file prelude-file) input)])
-    (set! eval-mode? (or force-eval? (eval-used)))
-    (if eval-mode?
-        `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)))
-          (begin (set-eval-prelude! ,(slurp-text prelude-file)) ,body))
-        `((import (chezscheme) (janet runtime)) ,body))))
+    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)))
+      (begin (set-eval-prelude! ,(slurp-text prelude-file)) ,body))))
 
 (define (write-program forms out)
   (call-with-output-file out
@@ -120,18 +131,11 @@
                    [compile-file-message #f])
       (let ([wpo (string-append (path-root so-file) ".wpo")]
             [partial (string-append obj-dir "/" (path-last (path-root so-file)) ".partial.so")])
-        ;; Without a writable cache, compile the runtime here explicitly for its wpo data.
-        (unless runtime-cache
-          (unless (file-exists? (string-append obj-dir "/janet")) (mkdir (string-append obj-dir "/janet")))
-          (parameterize ([optimize-level 2])
-            (compile-library runtime-src (string-append obj-dir "/janet/runtime.so"))))
-        (when eval-mode?
-          (unless (file-exists? (string-append obj-dir "/janetc")) (mkdir (string-append obj-dir "/janetc")))
-          (for-each (lambda (l) (compile-library (string-append lib-dir "/janetc/" l ".sls") (string-append obj-dir "/janetc/" l ".so")))
-                    '("reader" "lower")))
+        ;; Without a writable cache, compile the linked libraries here for their wpo data.
+        (unless runtime-cache (compile-linked-libs! obj-dir))
         (compile-program ss-file partial)
         (rename-file (string-append (path-root partial) ".wpo") wpo)
-        (let ([missing (compile-whole-program wpo so-file eval-mode?)])
+        (let ([missing (compile-whole-program wpo so-file #t)])
           (unless (null? missing)
             (error 'janetc "libraries without wpo data were not folded in" missing)))))))
 
@@ -293,7 +297,6 @@ int main(int argc, char **argv) {
              input out exe?)]
       [(string=? (car args) "-o") (if (null? (cdr args)) (usage) (loop (cddr args) cmd input (cadr args) exe?))]
       [(string=? (car args) "--exe") (loop (cdr args) cmd input out #t)]
-      [(string=? (car args) "--eval") (set! force-eval? #t) (loop (cdr args) cmd input out exe?)]
       [(not input) (loop (cdr args) cmd (car args) out exe?)]
       [else (usage)])))
 

@@ -5,7 +5,7 @@ R6RS top-level program, and compiles that program at `optimize-level 3` into nat
 
 ```
 scheme --script janetc/janetc.ss run       prog.janet             # compile natively, then run
-scheme --script janetc/janetc.ss build     prog.janet [-o DIR] [--exe] [--eval]
+scheme --script janetc/janetc.ss build     prog.janet [-o DIR] [--exe]
 scheme --script janetc/janetc.ss --emit-ss prog.janet             # print the generated Scheme
 janetc/test/run.sh                                                # golden tests, .so and executable (each run killed after JANETC_TEST_TIMEOUT s, default 120)
 ```
@@ -134,8 +134,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **No VM introspection.** `debug/stack` returns a single placeholder frame without a source
   position and `debug/stacktrace` prints only the error line. They exist so that code mentioning
   them (such as Janet's `test/helper.janet`) compiles. Image functions are absent.
-- **Runtime eval (opt-in).** A program that refers to `eval`, `eval-string`, `compile`, `curenv`,
-  `dofile`, `make-env` or `import*` (or any program built with `--eval`) is linked with janetc's
+- **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `dofile`, `make-env` and
+  `import*` work in every program: each output is linked with janetc's
   own reader and lowering (`(janetc lower)`, compiled with the runtime and folded in with
   `compile-whole-program`'s libraries made visible) and the prelude source. At run time a form is
   lowered exactly as at build time and run by Chez's interpreter (`interpret`, part of
@@ -151,10 +151,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   code still binds names statically, so a top-level name a later `eval` redefines is not seen by
   compiled code; top-level `var`s are not registered in the environment; the program's own
   macros exist only at build time; functions still cannot be marshalled.
-  Cost, measured for `(print "hi")` with Chez 9.5.8 on x86-64 Linux: the executable grows from
-  3,324,040 to 3,745,928 bytes and startup from about 35 ms to 45 ms; a first `eval` (which
-  reads the prelude source) brings a run to about 54 ms. Programs that do not opt in build to
-  the same size and run at the same speed as without this mode.
+  Cost, measured for `(print "hi")` with Chez 9.5.8 on x86-64 Linux: linking eval into every
+  program grows the executable from about 3.32 MB to 3.80 MB and startup from about 35 ms to
+  40-45 ms; a first `eval` (which reads the prelude source) brings a run to about 54-60 ms.
 - **Tracing.** There is no VM to flag a function, so `trace`/`untrace` (`corelib.c`) record the
   function in a weak table, and every named function (`defn`, `(fn name ...)`) checks on entry
   whether any function is traced; if this one is, it prints `trace (name arg...)` (arguments

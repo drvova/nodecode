@@ -16,7 +16,7 @@
 ;; lowered and evaluated in a compile-time environment holding the same runtime library.
 ;; `import`/`use` splice a module's forms in place, with its top-level names prefixed.
 (library (janetc lower)
-  (export lower-program eval-used eval-names set-eval-prelude!
+  (export lower-program eval-names set-eval-prelude!
           $eval $eval-string $compile $curenv $dofile $make-env $import*)
   (import (except (chezscheme) map) (janet runtime) (janetc reader))
 
@@ -551,7 +551,7 @@
       [(symbol? x)
        (cond [(or (bound? env x) (and (hashtable-ref builtins x #f) (not eval-isolated?))) (mangle x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
-             [(memq x eval-names) (set! eval-used? #t) (mangle x)]
+             [(memq x eval-names) (mangle x)]
              [(and free-symbol-hook (free-symbol-hook x))]
              [else (fail "unknown symbol ~a" x)])]
       [(jkw? x) (kw-ref x)]
@@ -963,15 +963,12 @@
                   names))
       (filter (lambda (f) (hashtable-ref needed f #f)) prelude)))
 
-  ;; ---- runtime eval (opt-in) ------------------------------------------------------
-  ;; A program that mentions one of eval-names (or is built with --eval) is linked with this
-  ;; library and the runtime's exports visible, so eval lowers forms at run time exactly as
+  ;; ---- runtime eval ------------------------------------------------------------------
+  ;; Every program is linked with this library and the runtime's exports visible, so eval lowers forms at run time exactly as
   ;; janetc does at build time and runs them with Chez's interpreter in the macro environment.
   ;; Free symbols resolve through the environment table (the program's top-level defs and defns
   ;; are registered there by binding-entries), then through prelude definitions loaded on demand.
   (define eval-names '(eval eval-string compile curenv dofile make-env import*))
-  (define eval-used? #f)
-  (define (eval-used) eval-used?)
   (define free-symbol-hook #f)
   ;; True while eval lowers for an environment that does not inherit from root-env: as in
   ;; Janet, no core or prelude names are visible there.
@@ -1070,7 +1067,6 @@
 
   (define (lower-program forms dir prelude . file)
     (init-ct-env!)
-    (set! eval-used? #f)
     (let* ([dir (if (string=? dir "") "." dir)]
            [pforms (if prelude (prelude-forms prelude forms dir) '())]
            [forms (append pforms forms)]
