@@ -23,6 +23,7 @@
 (import /nodecode/tui/tree)
 (import /nodecode/tui/slash)
 (import /nodecode/tui/mouse)
+(import /nodecode/ui/text :as uitext)
 (import /nodecode/tui/format)
 (import /nodecode/tui/editor)
 
@@ -465,6 +466,21 @@
   (commands/execute-slash-command model "/tree")
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (find |(string/find "Run sleep 3 then say done please" $) rows) (string (string/format "%j" (map |($ :suffix) ((dialog/current model) :rows))) (string/join rows "\n")))
+  (press model :escape))
+
+(deftest "tree: the ending word stands in one column whether its turn made calls or not"
+  (def ended (map table/clone listing))
+  (put (ended 0) "ending" "failed")
+  (stub-gateway @{base [200 @{"checkpoints" ended}]})
+  (def model (frame-model 120 30))
+  (commands/execute-slash-command model "/tree")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def with-call (find |(and (string/find "first ask" $) (string/find "failed" $)) rows))
+  (def without (find |(and (string/find "branch ask" $) (string/find "failed" $)) rows))
+  (check (and with-call without) (string/format "%q" rows))
+  (defn col [row] (uitext/display-width (string/slice row 0 (string/find "failed" row))))
+  (check (= (col with-call) (col without))
+         (string "one column:\n" with-call "\n" without))
   (press model :escape))
 
 (finish)

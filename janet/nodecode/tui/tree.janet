@@ -426,9 +426,10 @@
                     (and (node :start) (nil? ending)) (seg :text "open" :tone quiet)))
     # Narrow, the calls column goes (→ lists them) and the prompt keeps
     # the room it took.
-    # A column with nothing to say takes no room either.
-    (def columns [;(if (and (>= room 72) (pos? calls))
-                     [(seg :text (string/format "%8s" (string calls " call" (if (= 1 calls) "" "s"))) :tone quiet)]
+    # A turn with no call keeps the column, blank: the ending word and the
+    # time stand in one column down the tree.
+    (def columns [;(if (>= room 72)
+                     [(seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) "")) :tone quiet)]
                      [])
                   ;(if span [(seg :text (string/format "  %7s " (format/format-turn-elapsed span)) :tone plain)] [])])
     (metro-row left ask suffix (and word [[word]]) columns room selected)))
