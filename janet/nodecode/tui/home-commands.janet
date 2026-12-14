@@ -125,8 +125,9 @@
   off), the occupancy against the
   window, the window as a gauge with the eviction line's tick, the summary
   and the room left before the line; then the session's prompt cache and
-  cost when a round has billed them (MODEL's usage), and the evictions so far."
-  [model data]
+  cost when a round has billed them (MODEL's usage), and the evictions so
+  far.  ROOM, the panel row's columns, sizes the gauge (never cut with …)."
+  [model data &opt room]
   (def total (data "total"))
   (def window (data "window"))
   (def ratio (or (data "trigger_ratio") 0.8))
@@ -143,7 +144,7 @@
                        (string/format "$%.2f this session" (or (session :cost) 0)))]))
   (def rounds (or (data "rounds") 0))
   (def evictions (or (data "evictions") 0))
-  (def gauge-width (min 56 (max 16 (- (or (model :term-width) 80) 16))))
+  (def gauge-width (min 56 (max 8 (dec (or room (- (or (model :term-width) 80) 15))))))
   (def t (or (model :target) {}))
   (def about (filter |(and $ (not= "" $)) [(and (t "effort") (not= "off" (t "effort")) (string "thinking " (t "effort")))
                                           (and window (string (tokens-text window) " window"))]))
@@ -279,6 +280,12 @@
                :kind :context
                :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
                :summary-rows (context-summary-rows model data)
+               # The gauge as wide as the panel gives it: a resize builds it again.
+               :on-width (fn [d panel]
+                           (def room (dialog/docked-panel-room panel))
+                           (unless (= room (d :gauge-room))
+                             (put d :gauge-room room)
+                             (put d :summary-rows (context-summary-rows model data room))))
                :selection (or (and back (find-index |(= back ($ :value)) rows)) 0)
                # The free row opens nothing: Enter keeps the list there, and
                # is offered only on a row it opens.
