@@ -883,6 +883,7 @@
                       (chord-handlers (if (matches :history-dialog) :history-dialog :sessions-dialog)))]
       (f model) true) nil
     (and (matches :help) empty (chord-handlers :help)) ((chord-handlers :help) model)
+    (and (matches :cycle-effort) (chord-handlers :cycle-effort)) ((chord-handlers :cycle-effort) model)
     (matches :open-command-palette)
     (if empty (editor/insert ed "/") (composer/show-status model "Clear the draft to open commands" :held true))
     # `/' over a rewound prompt left as it came back starts a command (the

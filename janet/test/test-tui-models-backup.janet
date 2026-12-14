@@ -276,4 +276,24 @@
     (def narrow (strip w))
     (check (and narrow (string/find "Backup" narrow) (string/find "Decider" narrow)) (string w ": " narrow))))
 
+(deftest "Shift+Tab steps the reasoning effort to the next rung, round past the last"
+  (def was models/api-call)
+  (var effort "high")
+  (def posts @[])
+  (set models/api-call (fn [model method path body then]
+                         (cond (string/has-prefix? "/api/gateway/target" path)
+                               (then model @{"provider" "acme" "model" "m1" "effort" effort "efforts" @["low" "medium" "high"]})
+                               (string/has-suffix? "/effort" path)
+                               (do (array/push posts (body "effort")) (set effort (body "effort")) (then model @{}))
+                               (then model @{}))))
+  (put frame/chord-handlers :cycle-effort models/cycle-effort)
+  (def model (m/make-model :session-id "s-cy"))
+  (frame/update model (msg/window-size 100 30))
+  (frame/update model (msg/key :tab :mod msg/mod-shift))
+  (check (deep= @["low"] posts) "past the last rung, the first")
+  (check (string/find "Reasoning effort: low" (get-in model [:composer-status :text] "")) "and it says so")
+  (frame/update model (msg/key :tab :mod msg/mod-shift))
+  (check (deep= @["low" "medium"] posts) "then the next")
+  (set models/api-call was))
+
 (finish)

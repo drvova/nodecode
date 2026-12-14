@@ -36,6 +36,7 @@
 (import ../provider)
 (import ./gateway :as gw)
 (import ./commands)
+(import ./models)
 (import ./account-meter)
 (import ./setup)
 (import ./themes)
@@ -151,7 +152,8 @@
   (commands/put-handlers)
   (merge-into frame/chord-handlers {:help commands/open-help-dialog
                                     :history-dialog commands/open-prompt-history-dialog
-                                    :sessions-dialog commands/open-sessions-dialog})
+                                    :sessions-dialog commands/open-sessions-dialog
+                                    :cycle-effort models/cycle-effort})
   (try (themes/engage-theme)
     ([e] (composer/show-status model (string "theme: " e) :error-p true)))
   # The launch's prompt waits in the composer, its @FILE images staged as a

@@ -127,6 +127,7 @@
    [:scroll-end "Jump to transcript bottom (empty prompt)" ["end"]]
    [:help "Open keyboard help (empty prompt)" ["?"]]
    [:open-command-palette "Open command palette (empty prompt)" ["ctrl+p"]]
+   [:cycle-effort "Cycle reasoning effort" ["shift+tab"]]
    [:paste-image "Paste image from clipboard" ["ctrl+v" "ctrl+alt+v"]]
    [:external-editor "Edit the prompt in $VISUAL/$EDITOR" ["ctrl+g"]]
    [:copy-selection "Copy selection" ["ctrl+shift+c"]]

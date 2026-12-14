@@ -570,6 +570,23 @@
               (if (v :error) (do (show model (v :error) :error-p true) (then model false))
                 (do (paint/refresh-target model) (then model true))))))
 
+(defn cycle-effort
+  "Shift+Tab's step: the target's next reasoning rung after the one it is
+  on (round to the first past the last), landed as /think lands it, and
+  said."
+  [model]
+  (api-call model "GET" (string "/api/gateway/target?session_id=" (session-id model)) nil
+            (fn [model v]
+              (def efforts (or (and (not (v :error)) (v "efforts")) []))
+              (if (empty? efforts)
+                (show model (or (v :error) "This model has no reasoning effort to change"))
+                (let [at (find-index |(= $ (v "effort")) efforts)
+                      next (efforts (if at (% (inc at) (length efforts)) 0))]
+                  (apply-effort model next
+                                (fn [model ok]
+                                  (when ok (show model (string "Reasoning effort: " next " · shift+tab for the next")))))))))
+  nil)
+
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
   Default the model's own (nil)."
