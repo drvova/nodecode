@@ -113,8 +113,8 @@
   (check (= [28 31 38] (bg p :background))))
 
 (deftest "the user document overlays the bundled theme"
-  (def p (theme-palette "Tungstene" :user (json/encode {"themes" [{"name" "Tungstene" "colors" {"accent1" [1 2 3]}}]})))
-  (check (= [1 2 3] (fg p :session-title)))
+  (def p (theme-palette "Tungstene" :user (json/encode {"themes" [{"name" "Tungstene" "colors" {"accent1" [250 210 120]}}]})))
+  (check (= [250 210 120] (fg p :session-title)))
   (check (= [85 191 163] (fg p :assistant))))
 
 (deftest "theme documents tolerate jsonc and reject the unknown"
@@ -212,6 +212,10 @@
     (defn c [t g] (theme/contrast-ratio ((p t) :fg) ((p g) :bg)))
     (check (>= (c :muted :panel-lift) 4.5) (string name ": a description on the chosen row"))
     (check (>= (c :dialog-accent :panel-lift) 4.5) (string name ": the accent on the chosen row"))
-    (check (>= (c :context-free :composer) 3) (string name ": the free swatch on its panel"))))
+    (check (>= (c :context-free :composer) 3) (string name ": the free swatch on its panel"))
+    # A transparent theme's header stands on the terminal's own canvas.
+    (when-let [ground ((p :background) :bg)]
+      (check (>= (theme/contrast-ratio-x100 ((p :session-title) :fg) ground) 450)
+             (string name ": the session title in the header")))))
 
 (finish)

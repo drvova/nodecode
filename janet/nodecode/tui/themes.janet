@@ -456,6 +456,7 @@
   (each [tones grounds] [[[:muted :steer-preview :danger :syntax-comment
                            :lane-recognised :lane-unresolved] [;theme/text-grounds :panel-lift]]
                          [[:dialog-accent] [:composer :user-block :sheet-rail :panel-lift]]
+                         [[:session-title] [:background]]
                          [[:diagnostic-block] [:diagnostic-block]]
                          [[:toast :toast-hover :toast-danger] [:toast :toast-hover]]]
     (each tone tones

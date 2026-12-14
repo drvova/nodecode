@@ -212,7 +212,8 @@
                       (>= share context-warn-ratio) :warn
                       :context-prompt))
       [(seg :text " ")
-       ;(seq [[t part] :in (progress/gauge share (- n 2) :tick context-eviction-trigger-ratio)]
+       # Any use fills at least one cell, so the meter never reads as a bare rule.
+       ;(seq [[t part] :in (progress/gauge (max share (/ 1 (- n 2))) (- n 2) :tick context-eviction-trigger-ratio)]
           (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest) :link [:command "context"]))
        (seg :text " ")])))
 
