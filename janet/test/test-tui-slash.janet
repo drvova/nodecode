@@ -1276,6 +1276,15 @@
               "Models" "cyber-v1" "Costliest sessions" "Costly today" "src/app" "Folders" "nodecode.ai account" "Base plan"]
     (check (rows-carry? rows what) (string "today says " what)))
   (check (rows-carry? (frame/compose-frame model) "calls · from cache · spend") "a table's column header still shows")
+  (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def starts (seq [words :in ["at API prices" "requests to a model" "of the prompt read" "slow ones" "ended in an error"]
+                    :let [line (find |(string/find words $) frame)]]
+                (when line (text/display-width (string/slice line 0 (string/find words line))))))
+  (check (and (all identity starts) (= 1 (length (distinct starts)))) (string "the stats' words start at one column: " (string/format "%j" starts)))
+  (frame/update model (msg/window-size 80 30))
+  (def narrow (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? narrow "of the prompt read from cache") (string "at 80 a stat's words are whole: " (string/join narrow "\n")))
+  (frame/update model (msg/window-size 140 44))
   (check (all |(or ($ :heading) (not (string/has-prefix? "Models" (string/trim ($ :label)))))
               (dialog/picker-visible-rows d)) "a table's title is a heading the arrows pass")
   (press model :tab)

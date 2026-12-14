@@ -80,10 +80,6 @@
 
 # ------------------------------------------------------------ /usage
 
-(defn- pad-label [text]
-  (def t (paint/clip-text-to-width (or text "") 34))
-  (string t (lay/spaces (- 34 (theme/text-display-width t)))))
-
 (defn usage-dialog-rows
   "RANGE's rows in the /usage dialog, each keyed by RANGE so its tab shows
   them: the account's slabs, the sentence, the totals, the models, the
@@ -96,8 +92,8 @@
   (defn table [title header items name-of detail &opt value]
     (if (empty? items) []
       # A table's title row is its column header: the arrows pass it.
-      [(r (pad-label title) header :heading true)
-       ;(seq [item :in items] (r (pad-label (string "  " (name-of item))) (detail item) :value (when value (value item))))]))
+      [(r title header :heading true)
+       ;(seq [item :in items] (r (string "  " (name-of item)) (detail item) :value (when value (value item))))]))
   (def failure (cond (dialog/off-loop-failure usage) (dialog/off-loop-failure usage)
                      (and (dictionary? usage) (usage :error)) (usage :error)))
   (cond
@@ -115,16 +111,22 @@
         (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
            :mark "■" :tone :accent :detail-yields true)
         ;(seq [s :in (usage/sentences usage)] (r s ""))
-        (r (pad-label "Spend")
-           (string (usage/usd-text cost) "  at API prices"
-                   (if (and (number? unpriced) (pos? unpriced)) (string " · " (account/grouped unpriced) " unpriced") "")))
-        (r (pad-label "Model calls") (string (account/grouped (or (field totals "calls") 0)) "  requests to a model"))
-        (r (pad-label "Sessions") (string (account/grouped (or (field totals "sessions") 0)) "  "
-                                          (usage/counted (or (field totals "turns") 0) "turn")))
-        (r (pad-label "From cache") (string (usage/share-text (field totals "cached_share")) "  of the prompt read from cache"))
-        (r (pad-label "First word, typical")
-           (string (usage/ms-text (field usage "wait_p50_ms")) "  slow ones " (usage/ms-text (field usage "wait_p90_ms"))))
-        (r (pad-label "Failed turns") (string (account/grouped (or (field totals "failed_turns") 0)) "  ended in an error"))
+        # The stats: each value in a column of its own, right-aligned, so
+        # the descriptions after them start at one column.
+        ;(let [stats [["Spend" (usage/usd-text cost)
+                       (string "at API prices"
+                               (if (and (number? unpriced) (pos? unpriced)) (string " · " (account/grouped unpriced) " unpriced") ""))]
+                      ["Model calls" (account/grouped (or (field totals "calls") 0)) "requests to a model"]
+                      ["Sessions" (account/grouped (or (field totals "sessions") 0))
+                       (usage/counted (or (field totals "turns") 0) "turn")]
+                      ["From cache" (usage/share-text (field totals "cached_share")) "of the prompt read from cache"]
+                      ["First word, typical" (usage/ms-text (field usage "wait_p50_ms"))
+                       (string "slow ones " (usage/ms-text (field usage "wait_p90_ms")))]
+                      ["Failed turns" (account/grouped (or (field totals "failed_turns") 0)) "ended in an error"]]
+               most (max 0 ;(map |(theme/text-display-width (string ($ 1))) stats))]
+           (seq [[label value words] :in stats]
+             (def value (string value))
+             (r label (string (lay/spaces (- most (theme/text-display-width value))) value "  " words))))
         ;(table "Models" "calls · from cache · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
                 |(string (account/grouped (or (field $ "calls") 0)) " · " (usage/share-text (field $ "cached_share"))
