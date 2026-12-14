@@ -562,13 +562,21 @@
           (let scan ([r rest])
             (and (pair? r) (jkw? (car r)) (pair? (cdr r))
                  (or (modifier? (car r) "while") (modifier? (car r) "until") (scan (cddr r)))))))
+    ;; As range-template: a one-term :range counts up from 0, a one-term :down counts down to 0.
+    ;; A nil limit compares as in janet_compare (numbers sort below nil), so an ascending
+    ;; range never ends and a descending one is empty.
     (define (range-loop pat arg cmp op inner)
       (let* ([bounds (if (vector? arg) (vector->list arg) (list arg))]
-             [bounds (if (= (length bounds) 1) (cons 0 bounds) bounds)]
-             [end (jgensym)] [step (jgensym)])
+             [bounds (if (= (length bounds) 1)
+                         (if (memq cmp '(> >=)) (list (car bounds) 0) (cons 0 bounds))
+                         bounds)]
+             [end (jgensym)] [step (jgensym)]
+             [test (cond [(number? (cadr bounds)) `(,cmp ,pat ,end)]
+                         [(memq cmp '(< <=)) `(if (nil? ,end) #t (,cmp ,pat ,end))]
+                         [else `(if (nil? ,end) #f (,cmp ,pat ,end))])])
         `(do (var ,pat ,(car bounds)) (def ,end ,(cadr bounds))
              (def ,step ,(if (pair? (cddr bounds)) (caddr bounds) 1))
-             (%%while (,cmp ,pat ,end) ,inner (set ,pat (,op ,pat ,step))))))
+             (%%while ,test ,inner (set ,pat (,op ,pat ,step))))))
     (let lvl ([specs specs] [block #f])
       (cond
         [(null? specs) `(do ,@body)]
