@@ -117,6 +117,13 @@
 (def- paste-marker-peg
   (peg/compile ~(any (+ (/ (* ($) "[Paste #" (some :d) "]" (? " ") ($)) ,(fn [a b] [a b])) 1))))
 
+(defn- marker-glue
+  "The spaces inside LINE's `[Paste #N]' markers, as break-fragments' GLUED:
+  a marker wraps whole, never `[Paste' on one row and `#N]' on the next."
+  [line]
+  (when (string/find "[Paste #" line)
+    (tabseq [[a _] :in (or (peg/match paste-marker-peg line) [])] (+ a 6) true)))
+
 (defn- out-of-marker
   "COL, or where it lands out of a `[Paste #N]' marker on LINE it sits
   strictly inside: the marker's start (DIR -1) or end (1).  A marker is
@@ -297,9 +304,9 @@
             kept (take-while |(<= ($ 1) safe) old)
             from (if (empty? kept) 0 ((last kept) 1))]
         (if (zero? from)
-          (theme/break-fragments line w w)
-          @[;kept ;(theme/break-fragments line w w :from from)]))
-      (theme/break-fragments line w w)))
+          (theme/break-fragments line w w :glued (marker-glue line))
+          @[;kept ;(theme/break-fragments line w w :from from :glued (marker-glue line))]))
+      (theme/break-fragments line w w :glued (marker-glue line))))
   (put memo row [line frags])
   frags)
 

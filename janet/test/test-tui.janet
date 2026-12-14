@@ -2494,4 +2494,12 @@ print(json.dumps({"seen": seen}))
   (check (not (string/find "Stopped" (get-in model [:composer-status :text] ""))) "stopped otherwise (Esc): the transcript says so, not the composer too")
   (exit-guard/set-clock! nil))
 
+(deftest "a paste marker wraps whole, never [Paste on one row and #1] on the next"
+  (def e (editor/make-editor :width 32))
+  (editor/insert e "count these lines: see [Paste #1] ok")
+  (check (deep= @["count these lines: see " "[Paste #1] ok"] (editor/visible-lines e)) (string/format "%q" (editor/visible-lines e)))
+  (def plain (editor/make-editor :width 32))
+  (editor/insert plain "count these lines: see [Paste in ok")
+  (check (= "count these lines: see [Paste " (first (editor/visible-lines plain))) "text that is no marker wraps as ever"))
+
 (finish)

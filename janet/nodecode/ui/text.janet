@@ -161,8 +161,10 @@
   word wider than any row is the one hard break; empty text yields one empty
   fragment.  FROM, a fragment's start an earlier break found, resumes there:
   the fragments from it on, as the whole text's would be (the wrap is
-  greedy, each fragment starting where the last ended)."
-  [text first-width cont-width &named hidden soft from]
+  greedy, each fragment starting where the last ended).  GLUED, a table of
+  byte offsets, names spaces that hold their neighbours together (a paste
+  marker's): never a break there."
+  [text first-width cont-width &named hidden soft from glued]
   (def len (length text))
   (defn shown? [i] (not (and hidden (get hidden i))))
   (if (zero? len)
@@ -180,7 +182,7 @@
             (do (+= fw delta)
               (def at index)
               (+= index n)
-              (when (and (= (in text at) 32) (shown? at)) (set break-end index)))))
+              (when (and (= (in text at) 32) (shown? at) (not (and glued (get glued at)))) (set break-end index)))))
         (defn soft-at []
           (var found nil)
           (var at (dec index))
