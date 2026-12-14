@@ -135,6 +135,9 @@
   (array/push (m :script) {:text "From a room."})
   (check (= "From a room." ((slash "/btw what now?" sid) "text")) "a room runs it as a slash command")
   (check (string/find "btw needs a session" (or (refused |(cells/api "POST" "/api/gateway/btw" {"question" "x"})) "")))
+  (array/push (m :script) {:status 400 :body "{\"error\":{\"message\":\"the model is down\"}}"})
+  (def failed (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "still there?"})) ""))
+  (check (and (string/find "the model is down" failed) (not (string/find "<struct" failed))) failed)
   (check (string/find "question must be" (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" sid})) ""))))
 
 (deftest "btw: only the turns the conversation still holds, a fork's inherited ones among them"
@@ -166,7 +169,12 @@
     (seq [e :in (gateway/visible-events id) :when (= "turn.input_committed" (e "type"))]
       (get-in e ["payload" "message"])))
   (check (deep= @["parent's first prompt"] (prompts child)) "before its first prompt, the parent's turns to the fork")
-  (gateway/materialize-standby child)
+  (array/push (m :script) {:text "The parent's."})
+  (check (= "The parent's." ((cells/api "POST" "/api/gateway/btw" {"session_id" child "question" "whose?"}) "text"))
+         "/btw on it answers")
+  (check (string/find "Person: parent's first prompt" (string/format "%j" ((last (m :requests)) :json)))
+         "from the turns it carries")
+  (check (store/session (st) child) "and makes it durable, as a first prompt does")
   (check (deep= @["parent's first prompt"] (prompts child)) "the same once it is durable")
   (check (deep= @["parent's first prompt" "parent's later prompt"] (prompts sid)) "the parent keeps its own"))
 
@@ -452,6 +460,25 @@
   (organism/notice nil :key "test-standing")
   ((c :close)))
 
+(deftest "subscribe: a fork's replay carries the turns it inherits, standing by or durable"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "the parent's prompt")
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (ask sid "after the fork")
+  (defn replayed [id]
+    (def c (attach id))
+    (def r (wait-until |(find |(= "session_stream_resumed" (get-in $ ["payload" "type"])) (c :frames))))
+    ((c :close))
+    (seq [f :in (get-in r ["payload" "accumulated_frames"] [])
+          :when (= "turn.input_committed" (get-in f ["event" "type"]))]
+      (get-in f ["event" "payload" "message"])))
+  (check (deep= @["the parent's prompt"] (replayed child)) "before its first prompt")
+  (gateway/materialize-standby child)
+  (ask child "the fork's own")
+  (check (deep= @["the parent's prompt" "the fork's own"] (replayed child)) "then its own after them")
+  (check (deep= @["the parent's prompt" "after the fork"] (replayed sid)) "the parent's are its own"))
+
 # ------------------------------------------------------------- notify
 
 (deftest "a shell attaching mid-fork is sent each running call's last progress frame"
@@ -593,6 +620,17 @@
   (defer (put gateway/state :admin admin)
     (def r (client/command conn {"type" "admin" "op" "digits" "args" ["2026-12"]}))
     (check (= "2026" (get-in r ["response" "value"])) (string/format "%j" r)))
+  ((conn :close)))
+
+(deftest "an admin op's refusal reaches the client as its words, not a struct"
+  (def conn (client/connect port))
+  (def admin (gateway/state :admin))
+  (put gateway/state :admin
+       (fn [op args] (cells/api "POST" "/api/gateway/btw" {"session_id" "s-nothere" "question" "q"})))
+  (defer (put gateway/state :admin admin)
+    (def r (client/command conn {"type" "admin" "op" "api" "args" [] "detached" true}))
+    (check (= "rejected" (r "status")))
+    (check (string/find "btw needs a session" (string (r "message"))) (string/format "%j" r)))
   ((conn :close)))
 
 ((m :close))

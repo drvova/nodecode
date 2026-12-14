@@ -168,6 +168,22 @@
   +max-sync-frame-bytes+ (16 MiB) less room for the envelope."
   (- 16777216 65536))
 
+(defn shown-events
+  "SID's facts of the kinds KEEP? takes, as a transcript from the start
+  shows them: those its head's chain carries, a fork's inherited turns
+  ahead of its own. A fork still standing by (no prompt yet) shows its
+  parent's up to the turn it forks at, as it will once its first prompt
+  makes it durable."
+  [sid keep?]
+  (def st (organism/store))
+  (def sb (and (nil? (store/session st sid)) (get-in state [:standby sid])))
+  (if (and sb (sb :parent) (sb :anchor))
+    (let [cut (checkpoint/turn-end-log-position st (sb :parent) (sb :anchor))]
+      (filter |(<= ($ "seq") cut) (shown-events (sb :parent) keep?)))
+    (let [[visible _] (checkpoint/visible-turn-set st sid)]
+      (filter |(and (keep? ($ "type")) (checkpoint/turn-visible? ($ "turn_id") visible))
+              (checkpoint/composed-events st sid)))))
+
 (defn- replay! [client sid &opt cursor]
   (def st (organism/store))
   (def s (store/session st sid))
@@ -176,10 +192,13 @@
   # takes turns off the chain, and then the whole replay comes instead.
   (def resume (and cursor (<= cursor head-cursor) (> cursor 0)
                    (<= (checkpoint/head-stamp st sid) cursor)))
-  (def [visible _] (checkpoint/visible-turn-set st sid))
-  (def events (filter |(and (streamed? ($ "type"))
-                            (checkpoint/turn-visible? ($ "turn_id") visible))
-                      (store/session-events st sid (if resume cursor 0))))
+  # From the start, a fork's inherited turns come ahead of its own (the
+  # fork's own log holds none of them); a resume is its own log's since.
+  (def events (if resume
+                (let [[visible _] (checkpoint/visible-turn-set st sid)]
+                  (filter |(and (streamed? ($ "type")) (checkpoint/turn-visible? ($ "turn_id") visible))
+                          (store/session-events st sid cursor)))
+                (shown-events sid streamed?)))
   # Chunked as upstream bounds a sync frame (16 MiB): every chunk carries
   # the one sequence, the last alone the cursor.
   (def frames (map store/accumulated-frame events))
@@ -235,19 +254,9 @@
 
 (defn visible-events
   "SID's facts a transcript shows: those its head's chain carries, a fork's
-  parent turns ahead of its own, the evidence kinds left out.  A fork still
-  standing by (no prompt yet) shows its parent's up to the turn it forks
-  at, as it will once its first prompt makes it durable."
+  parent turns ahead of its own, the evidence kinds left out."
   [sid]
-  (def st (organism/store))
-  (def sb (and (nil? (store/session st sid)) (get-in state [:standby sid])))
-  (if (and sb (sb :parent) (sb :anchor))
-    (let [cut (checkpoint/turn-end-log-position st (sb :parent) (sb :anchor))]
-      (filter |(<= ($ "seq") cut) (visible-events (sb :parent))))
-    (let [[visible _] (checkpoint/visible-turn-set st sid)]
-      (filter |(and (not (checkpoint/replay-suppressed ($ "type")))
-                    (checkpoint/turn-visible? ($ "turn_id") visible))
-              (checkpoint/composed-events st sid)))))
+  (shown-events sid |(not (checkpoint/replay-suppressed $))))
 
 (defn- open-rows!
   "Fold SID's log into CLIENT's rows of it and send them whole (reset)."
@@ -362,6 +371,14 @@
     (and sid (may-touch? client sid)) sid
     sid nil
     (create-session client (get-in cmd ["request" "cwd"]))))
+
+(defn- refusal-text
+  "A raised E as the words a rejected command carries: a control-surface
+  refusal's message (its JSON body's), else the error as text."
+  [e]
+  (if (and (dictionary? e) (e :refusal))
+    (get-in e [:refusal :body "error" "message"] (string/format "%j" e))
+    (string e)))
 
 (defn- handle-command [client cmd]
   (def kind (cmd "type"))
@@ -484,9 +501,7 @@
           [ok v] (try [true (if-let [f (state :slash)]
                               (f line (cmd "session_id"))
                               @{"text" (cells/run-command (cmd "name") (cmd "args") (cmd "session_id"))})]
-                   ([e] [false (if (and (dictionary? e) (e :refusal))
-                                 (get-in e [:refusal :body "error" "message"] (string/format "%j" e))
-                                 (string e))]))]
+                   ([e] [false (refusal-text e)]))]
       (if ok
         (result! client cmd "accepted" :message (v "text")
                  :response (tabseq [[k x] :pairs v :when (not= k "text")] k x))
@@ -494,7 +509,7 @@
     (= kind "admin")
     (if-let [f (state :admin)]
       (let [run (fn []
-                  (let [[ok v] (try [true (f (cmd "op") (or (cmd "args") []))] ([e] [false (string e)]))]
+                  (let [[ok v] (try [true (f (cmd "op") (or (cmd "args") []))] ([e] [false (refusal-text e)]))]
                     (if ok (result! client cmd "accepted" :message (if (string? v) v (string/format "%m" v))
                                     :response @{"value" (if (string? v) v (string/format "%m" v))})
                       (result! client cmd "rejected" :code "admin" :message v))))]

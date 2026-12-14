@@ -1069,6 +1069,17 @@
   (def rungs (filter |(pos? (or (effort-rank $) 0)) (or levels [])))
   (unless (empty? rungs) (first (sort-by effort-rank rungs))))
 
+(defn admitted-effort
+  "EFFORT as LEVELS (a model's declared rungs) admit it: itself when listed
+  or when nothing is, else the weakest listed rung above it, else the
+  strongest -- so the side work's `minimal' reaches a model whose lightest
+  rung is low as low."
+  [effort levels]
+  (def rungs (sort-by effort-rank (filter |(and (not= "off" $) (effort-rank $)) (or levels []))))
+  (cond (empty? rungs) effort
+        (index-of effort rungs) effort
+        (or (find |(> (effort-rank $) (or (effort-rank effort) -1)) rungs) (last rungs))))
+
 (defn- thinking-on? [effort] (and (string? effort) (not= "off" (string/ascii-lower effort))))
 
 (defn learn-thinking-refusal
@@ -1222,7 +1233,7 @@
   # A request about to take thinking off first learns how its model spells that.
   (when (and adaptive (not thinking)) (anthropic-thinking-types-of t true))
   (def off (when (and adaptive (not thinking)) (anthropic-thinking-off t)))
-  (def adaptive-effort (when adaptive (if thinking effort (when (nil? off) (lowest-effort levels)))))
+  (def adaptive-effort (when adaptive (if thinking (admitted-effort effort levels) (when (nil? off) (lowest-effort levels)))))
   # 1024 tokens of answer headroom inside max_tokens, and 1024 the wire's minimum budget
   (def tier (when (and (not adaptive) thinking) (get thinking-budgets (clamp-effort effort "high"))))
   (def budget (when tier (let [b (min tier (max 0 (- max-tokens 1024)))] (when (>= b 1024) b))))

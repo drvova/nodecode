@@ -2666,6 +2666,10 @@
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "btw is a POST"))
          (def body (request-json req))
          (def sid (body "session_id"))
+         # A session standing by (a /fork not yet spoken in) becomes
+         # durable here, as its first prompt would make it: the side call's
+         # spend is written to it, and a fork's carried turns are its context.
+         (when (and (string? sid) (standby sid)) (gateway/materialize-standby sid))
          (unless (and (string? sid) (store/session (st) sid))
            (refuse 400 "invalid_request" "btw needs a session: session_id names one"))
          (unless (and (string? (body "question")) (not (util/blank? (body "question"))))
@@ -2674,7 +2678,7 @@
            (refuse 400 "invalid_request" (string "question holds at most " btw-question-cap " bytes")))
          (def history (if (indexed? (body "history")) (body "history") []))
          (def [ok v] (try [true (btw-answer sid (body "question") history)] ([e] [false e])))
-         (unless ok (refuse 502 "btw_failed" (string v)))
+         (unless ok (refuse 502 "btw_failed" (account/error-text v)))
          @{"text" v}))
 
 # ------------------------------------------------------------- settings
