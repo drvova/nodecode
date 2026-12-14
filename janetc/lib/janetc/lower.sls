@@ -815,6 +815,10 @@
       [(defn defmacro defn- defmacro- import use)
        (lambda (a env) (lower-body (list (cons name a)) env))]
       [(upscope) (lambda (a env) (lower-body a env))]
+      ;; Emitted after the prelude definitions a program uses: (janetc register-core name)
+      ;; puts the prelude function in the core registry under its Janet name (see
+      ;; jregister-core! in the runtime). The space keeps the form unspellable in Janet source.
+      [(|janetc register-core|) (lambda (a env) `(jregister-core! ',(car a) ,(lower (car a) env)))]
       ;; boot.janet: (as-macro f & args) is (f ;args), expanded at compile time. f is a macro's
       ;; name or a function value, typically a macro unquoted into a template: (as-macro ,assert x).
       [(as-macro)
@@ -1003,7 +1007,13 @@
     (let ([need (filter (lambda (f) (not (for-all (lambda (n) (hashtable-ref eval-loaded n #f)) (definer-names f))))
                         (prelude-forms eval-prelude forms "."))])
       (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! eval-loaded n #t)) (definer-names f))) need)
-      (unless (null? need) (lower-body* need '() #f))))
+      (unless (null? need) (lower-body* (append need (core-registrations need)) '() #f))))
+  ;; The registration forms for the public prelude functions among forms (private helpers
+  ;; carry a space in their renamed names).
+  (define (core-registrations forms)
+    (map (lambda (n) (list '|janetc register-core| n))
+         (filter (lambda (n) (not (memv #\space (string->list (symbol->string n)))))
+                 (apply append (map (lambda (f) (if (and (pair? f) (eq? (car f) 'defn)) (definer-names f) '())) forms)))))
   ;; Lowering errors read as Janet's compiler messages ("unknown symbol x"), without the who.
   (define (condition-text c)
     (if (and (who-condition? c) (memq (condition-who c) '(janetc janet-read)) (message-condition? c)
@@ -1069,7 +1079,7 @@
     (init-ct-env!)
     (let* ([dir (if (string=? dir "") "." dir)]
            [pforms (if prelude (prelude-forms prelude forms dir) '())]
-           [forms (append pforms forms)]
+           [forms (append pforms (core-registrations pforms) forms)]
            [body (fluid-let ([current-dir dir]
                              [runtime-macros? (exists (lambda (f) (memq 'macex1 (definer-names f))) pforms)])
                    (lower-body* forms '() #t))]

@@ -65,7 +65,7 @@
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec $sandbox
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
-    $marshal $unmarshal $env-lookup
+    $marshal $unmarshal $env-lookup $make-image-dict $load-image-dict jregister-core!
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all
     jint? jint-kind jint-v make-jint $int/s64 $int/u64 $int/to-number $int/to-bytes)
   (import (chezscheme))
@@ -3726,6 +3726,7 @@
   ;; (boot.janet dofile); :executable is argv[0], as shell.c sets it.
   (define (jmain thunk . file)
     (open-std-ports!)
+    (fill-core-registry!)
     (when (pair? file) (hashtable-set! top-env (jkey ($kw "current-file")) (car file)))
     (let ([cl (command-line)])
       (when (and (pair? cl) (string? (car cl)))
@@ -5236,6 +5237,40 @@
     (or (number? x) (string? x) (symbol? x) (jkw? x) (vector? x) (pair? x) (null? x) (struct? x) (jint? x)))
   (define (int32-value? x)
     (and (if (fixnum? x) #t (and (flonum? x) (flinteger? x))) (<= -2147483648 x 2147483647)))
+;; The core registry: Janet builds make-image-dict (value -> name) and load-image-dict
+  ;; (name -> value) from its root environment, so core functions marshal by name (LB_REGISTRY)
+  ;; under a registry. Here they hold every procedure the runtime exports under its Janet name
+  ;; (filled on first use, from the runtime library's own environment, which only exists once
+  ;; the library has been initialised) and every public prelude function the program uses,
+  ;; which the compiled program registers through jregister-core! as it starts.
+  (define $make-image-dict (new-table))
+  (define $load-image-dict (new-table))
+  (define core-filled? #f)
+  (define (jregister-core! name v)
+    (hashtable-set! $make-image-dict (jkey v) name)
+    (hashtable-set! $load-image-dict (jkey name) v))
+  (define (fill-core-registry!)
+    (unless core-filled?
+      (set! core-filled? #t)
+      (let ([e (environment '(janet runtime))])
+        (for-each
+          (lambda (s)
+            (let ([str (symbol->string s)])
+              (when (and (fx> (string-length str) 1) (char=? (string-ref str 0) #\$))
+                (let ([v (guard (c [#t #f]) (top-level-value s e))])
+                  (when (procedure? v)
+                    (let ([name (string->symbol (substring str 1 (string-length str)))])
+                      ;; A prelude registration made before the fill keeps its entry.
+                      (unless (hashtable-contains? $load-image-dict name)
+                        (unless (hashtable-contains? $make-image-dict v)
+                          (hashtable-set! $make-image-dict v name))
+                        (hashtable-set! $load-image-dict name v))))))))
+          (environment-symbols e)))))
+  ;; Without a registry, a function in the core registry is written as a janetc record:
+  ;; LB_FUNCTION, then the 255 byte (which Janet's function reader rejects as an integer, so
+  ;; Janet never mistakes it for bytecode), then its name. janetc's unmarshal resolves the
+  ;; name through load-image-dict. Other functions cannot be marshalled (see below).
+  (define fn-marker 255)
   (define ($marshal x . opt)
     (let* ([rreg (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) #f)]
            [opt (if (pair? opt) (cdr opt) '())]
@@ -5321,6 +5356,8 @@
                (when p (one p))
                (dict-entries! x)
                (mark! x)))]
+        [(and (procedure? x) (begin (fill-core-registry!) (table-lookup $make-image-dict (jkey x) #f)))
+         => (lambda (name) (mark! x) (byte! LB-FUNCTION) (byte! fn-marker) (str! (symbol->string name)))]
         [(procedure? x)
          (jfail "cannot marshal ~a: janetc compiles functions to machine code, so they have no bytecode to marshal; pass them by name in a reverse-lookup table" ($describe x))]
         [(jfiber? x)
@@ -5448,6 +5485,13 @@
                           [(fx= lead LB-BUFFER) (make-jbuffer b n)]
                           [reg (table-lookup reg (string->symbol (bv->s b)) jnil)]
                           [else jnil])))]
+          [(and (fx= lead LB-FUNCTION) (fx< (fx+ pos 1) end) (fx= (bytevector-u8-ref bv (fx+ pos 1)) fn-marker))
+           (set! pos (fx+ pos 2))
+           (let* ([name (string->symbol (bv->s (read-bytes (readnat))))])
+             (fill-core-registry!)
+             (let ([v (table-lookup $load-image-dict (jkey name) jnil)])
+               (when (eq? v jnil) (jfail "cannot unmarshal function ~a: not in janetc's core registry" name))
+               (push! v)))]
           [(fx= lead LB-FUNCTION)
            (jfail "cannot unmarshal a function: janetc has no bytecode interpreter")]
           [(fx= lead LB-FIBER)

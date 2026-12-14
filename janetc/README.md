@@ -282,13 +282,24 @@ same way; compile time is a warm-cache `build --exe`):
   (`core/channel`, threaded or not), weak arrays and tables (with their weak lead bytes) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. Table and
   struct entries are written in this runtime's hash order rather than Janet's, so the bytes can
   differ while the value read back is the same. An empty bracket tuple marshals as an empty
-  paren tuple (there is only one empty tuple here). Functions, closures and fibers are compiled
-  to machine code and cannot be marshalled or unmarshalled: they travel only by name through
-  the lookup tables, and `make-image-dict`/`load-image-dict` start empty since a compiled
-  program has no root environment of bindings. A `core/peg` is written as its source pattern
+  paren tuple (there is only one empty tuple here). `make-image-dict` and `load-image-dict`
+  are the core registry, as Janet builds them from its root environment: every function the
+  runtime provides and every public prelude (boot.janet) function the program uses, under its
+  Janet name, so `(marshal identity make-image-dict)` writes Janet's bytes (`LB_REGISTRY` and
+  the name) and `make-image`/`load-image` carry core functions. Without a registry, a function
+  in the core registry is written as a janetc record (the function lead byte, a 255 byte that
+  Janet's reader rejects, then the name) that janetc's `unmarshal` resolves by name, so a peg
+  holding `identity` or `=` marshals and unmarshals here. User closures and fibers are compiled
+  to machine code and cannot be marshalled: they travel only by name through the lookup tables.
+  Marshalling a closure as its source form plus captured values, re-evaluated through runtime
+  `eval`, is not done because it is not correct for captured mutable state: closures that share
+  a `var` share one Scheme variable, and Janet's marshal keeps that sharing (`marsh.c` writes
+  the function environment once and references it), while re-evaluated source would give each
+  closure its own copy of the value; it would also need the source and captures recorded at
+  every closure creation. A `core/peg` is written as its source pattern
   behind a 255 byte, not as Janet's PEG bytecode; Janet rejects it ("invalid 64 bit integer")
   and janetc rejects Janet's, so each side reads only its own pegs, and a pattern that holds a
-  function cannot be marshalled.
+  user closure cannot be marshalled.
 - `sandbox` takes every capability of `corelib.c` (`:all :asm :chroot :compile :env :exit :ffi
   :ffi-define :ffi-jit :ffi-use :fs :fs-read :fs-temp :fs-write :hrtime :locale :modules :net
   :net-connect :net-listen :sandbox :signal :subprocess :threads :unmarshal`); flags only

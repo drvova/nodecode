@@ -661,11 +661,8 @@
 (defmacro ev/gather [& bodies]
   ~(ev/go-gather ,(seq [body :in bodies] ~(fn [] ,body))))
 # ---- images --------------------------------------------------------------------------
-# Janet fills these from the root environment so that core functions marshal by name.
-# Compiled programs have no runtime root environment of bindings, so here they start
-# empty; a program may add its own entries.
-(def load-image-dict @{})
-(def make-image-dict @{})
+# make-image-dict and load-image-dict are runtime tables holding every core and used
+# prelude function under its Janet name (runtime.sls, the core registry).
 (defn make-image [env] (marshal env make-image-dict))
 (defn load-image [image] (unmarshal image load-image-dict))
 # ---- runtime macro expansion ---------------------------------------------------------

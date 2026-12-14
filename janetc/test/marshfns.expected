@@ -1,0 +1,13 @@
+@"\xD8\bidentity"
+@"\xD2\x02\0\x01\xD8\x03map"
+true
+true
+reduce
+true
+true
+@["abc"]
+@["abcdf"]
+true
+true
+false
+false
