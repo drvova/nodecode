@@ -335,10 +335,50 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   "Where the @ lane's files come from: the workspace walked (a test sets its own)."
   (fn [] (keys/workspace-file-catalog (os/cwd))))
 
+(defn path-token-parts
+  "[folder-text fragment] of an @ FILTER that names a path outside the
+  catalog's own fuzzy search -- one starting /, ~, ./ or ../ -- split at
+  its last slash; nil for any other filter."
+  [filter]
+  (def f (if (= filter "~") "~/" filter))
+  (when (or (string/has-prefix? "/" f) (string/has-prefix? "~/" f)
+            (string/has-prefix? "./" f) (string/has-prefix? "../" f))
+    (def cut (inc (last (string/find-all "/" f))))
+    [(string/slice f 0 cut) (string/slice f cut)]))
+
+(var path-listing-source
+  "Where an @ path token's folder entries come from (a test sets its own)."
+  (fn [folder] (keys/path-listing folder)))
+
+(defn path-suggestions
+  "The @ lane's rows for a path FILTER (see path-token-parts): the named
+  folder's entries the fragment starts (else fuzzy-matches), folders first
+  with their slash, dot names only for a dot fragment; nil when FILTER is
+  no path."
+  [typed]
+  (when-let [[folder-text frag] (path-token-parts typed)]
+    (def home (or (os/getenv "HOME") (os/getenv "USERPROFILE") "~"))
+    (def folder (if (string/has-prefix? "~/" folder-text)
+                  (string home (string/slice folder-text 1))
+                  folder-text))
+    (def entries (or (try (path-listing-source folder) ([_] nil)) @[]))
+    (def low (string/ascii-lower frag))
+    (def shown (filter |(or (string/has-prefix? "." low) (not (string/has-prefix? "." ($ 0)))) entries))
+    (def starts (filter |(string/has-prefix? low (string/ascii-lower ($ 0))) shown))
+    (def picked (if (or (empty? frag) (not (empty? starts)))
+                  starts
+                  (map |($ 1) (sort-by |(- ($ 0))
+                                       (seq [e :in shown :let [s (keys/search-score frag [(e 0)])] :when s] [s e])))))
+    (def ordered (if (empty? frag) (array/concat (filter |($ 1) picked) (filter |(not ($ 1)) picked)) picked))
+    (seq [[name folder?] :in (array/slice ordered 0 (min 64 (length ordered)))]
+      (string folder-text name (if folder? "/" "")))))
+
 (defn file-suggestions
   "The @ lane's rows for FILTER: [path ...] ranked by the search score,
-  the catalog walked afresh for each token and when it is seconds old."
+  the catalog walked afresh for each token and when it is seconds old.  A
+  filter naming a path (/, ~, ./, ../) lists that folder instead."
   [model filter]
+  (when-let [rows (path-suggestions filter)] (break rows))
   # A fresh @ (nothing typed after it yet) walks again, and so does a
   # catalog seconds old: files made since, by hand or by a turn, are offered
   # and files since removed are not.
@@ -398,7 +438,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 (defn accept-suggestion
   "Complete the highlighted row: a slash row rewrites the composer with the
   canonical /name alone, an @ row replaces the token with its path and a
-  space.  True when one was accepted."
+  space (a folder's path, ending in a slash, none: its entries follow).  True when one was accepted."
   [model]
   (when-let [pick (selected-suggestion model)]
     (def ed (model :editor))
@@ -416,7 +456,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
         (put (ed :lines) (ed :row) (string (string/slice line 0 (inc start)) (string/slice line (ed :col))))
         (put ed :col (inc start))
         (put ed :epoch (inc (ed :epoch)))
-        (editor/insert ed (string (pick :path) " "))))
+        # A folder row keeps the menu open on that folder's entries: no space.
+        (editor/insert ed (if (string/has-suffix? "/" (pick :path)) (pick :path) (string (pick :path) " ")))))
     (put model :suggestion-selection 0)
     true))
 

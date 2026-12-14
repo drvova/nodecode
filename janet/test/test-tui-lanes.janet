@@ -179,4 +179,32 @@
   (type-string model "see @inn")
   (check (deep= @["@inner.txt"] (map |($ :text) (composer/composer-suggestions model))) "a file made since is offered"))
 
+(deftest "lanes: an @ path lists that folder, folders first, and Tab on a folder descends"
+  (def model (model-with [["session" "#"]]))
+  (set composer/catalog-source (fn [] @["README.md"]))
+  (def seen @[])
+  (set composer/path-listing-source
+       (fn [folder]
+         (array/push seen folder)
+         (case folder
+           "../" @[[".hidden" false] ["notes.md" false] ["src" true] ["zeta" true]]
+           "../src/" @[["main.janet" false]]
+           @[])))
+  (type-string model "see @../")
+  (check (deep= @["@../src/" "@../zeta/" "@../notes.md"] (map |($ :text) (composer/composer-suggestions model)))
+         "the folder above, folders first, no hidden names")
+  (check (= "../" (first seen)) "that folder was listed, not the catalog fuzzy-matched")
+  (frame/update model (msg/key :tab))
+  (check (= "see @../src/" (editor/value (model :editor))) "a folder taken leaves no space")
+  (check (deep= @["@../src/main.janet"] (map |($ :text) (composer/composer-suggestions model))) "its entries follow")
+  (frame/update model (msg/key :tab))
+  (check (= "see @../src/main.janet " (editor/value (model :editor))) "a file taken ends the token")
+  (editor/reset (model :editor))
+  (type-string model "see @../.h")
+  (check (deep= @["@../.hidden"] (map |($ :text) (composer/composer-suggestions model))) "a dot fragment shows dot names")
+  (editor/reset (model :editor))
+  (type-string model "see @REA")
+  (check (deep= @["@README.md"] (map |($ :text) (composer/composer-suggestions model))) "a bare name still searches the catalog")
+  (set composer/path-listing-source (fn [folder] @[])))
+
 (finish)
