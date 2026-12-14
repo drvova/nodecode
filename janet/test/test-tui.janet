@@ -2228,7 +2228,7 @@ print(json.dumps({"seen": seen}))
                               :metadata {"background_shell" {"status" "running"}})
   (def card (find |(= :tool-call ($ :kind)) (ig/transcript-rows state)))
   (check (= "background" (card :tool-status)) (card :tool-status))
-  (check (= "Running 1 command…" (lay/group-title @{:members @[card]})) "the run is not done while it runs in the background"))
+  (check (= "Waiting 9s…" (lay/group-title @{:members @[card]})) (lay/group-title @{:members @[card]})))
 
 (deftest "while a search is typed, the footer says Esc clears it"
   (def model (m/make-model :session-id "s-1"))
@@ -2265,5 +2265,19 @@ print(json.dumps({"seen": seen}))
   (frame/update model @{:type :gateway-lost})
   (check (= "Lost the connection to the gateway · reconnecting…" (get-in model [:composer-status :text])) "lost: in words the operator uses")
   (check (model :disconnected)))
+
+(deftest "a run is titled by what its commands did, else by how many ran"
+  (def state (ig/make-state))
+  (defn call [id code &opt files]
+    (ig/ingest-tool-call-fact state id "eval" {"code" code} :turn-id "t1")
+    (ig/ingest-tool-result-fact state id "eval" "ok" :turn-id "t1"
+                                :metadata (if files {"workspace_diff" {"files" (map |{"path" $ "added" 1 "removed" 0} files)}} {}))
+    (find |(and (= :tool-call ($ :kind)) (= id ($ :tool-call-id))) (ig/transcript-rows state)))
+  (def read (call "c1" "(sh \"cat calc.py\")"))
+  (def edit (call "c2" "(edit \"calc.py\" \"a\" \"b\")" ["calc.py"]))
+  (def script (call "c3" "(sh \"python3 calc.py\")"))
+  (check (= "Edited 1 file" (lay/group-title @{:members @[edit]})) (lay/group-title @{:members @[edit]}))
+  (check (= "Read 1 file, edited 1 file" (lay/group-title @{:members @[read edit]})) (lay/group-title @{:members @[read edit]}))
+  (check (= "Ran 3 commands" (lay/group-title @{:members @[read edit script]})) "a command no family names: counted as commands"))
 
 (finish)

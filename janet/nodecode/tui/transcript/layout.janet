@@ -829,7 +829,9 @@
   (def files (row-diff-files row))
   (or (tool-note row)
       (unless (empty? files)
-        (if (= 1 (length files)) (format/text? ((first files) "path")) (string "Edited " (length files) " files")))
+        (if (= 1 (length files))
+          (when-let [path (format/text? ((first files) "path"))] (string "Edited " path))
+          (string "Edited " (length files) " files")))
       # A call still running, or stopped mid-way, did not do the whole of
       # it: its title says it in the present ("Waiting 8s"), not "Waited".
       (and activity (activity/activity-title activity
@@ -1339,6 +1341,35 @@
     (when (= :tool-call ((members i) :kind)) (array/insert calls 0 (members i))))
   calls)
 
+(defn- call-family-entries
+  "What command call ROW did as activity entries [FAMILY SOURCE ...]: the
+  files its diff names as edits, else what its words name -- nil when it
+  ran something no family but `command' names (a script, a note)."
+  [row]
+  (def files (row-diff-files row))
+  (if (not (empty? files))
+    (map |[:edit (format/text? ($ "path")) nil] files)
+    (when-let [a (row-activity row)]
+      (def es (a :entries))
+      (unless (or (a :note) (empty? es) (some |(index-of ($ 0) [:command :eval :define]) es))
+        es))))
+
+(defn- commands-by-family
+  "COMMANDS' counts by family, `read 2 files', `edited 1 file', `waited
+  5s', in first-appearance order -- nil when any call names no family."
+  [commands running]
+  (def per (map call-family-entries commands))
+  (unless (or (empty? per) (some nil? per))
+    (def entries (array/concat @[] ;per))
+    (seq [family :in (distinct (map first entries))
+          :let [es (filter |(= family ($ 0)) entries)
+                props (activity/family-props family)
+                verb (string/ascii-lower (props (if running :present :past)))
+                n (length (distinct (map |(or ($ 1) $) es)))]]
+      (if (= family :wait)
+        (let [t (activity/waits-text (map |($ 1) es))] (if (empty? t) verb (string verb " " t)))
+        (string verb " " n " " (props (if (= 1 n) :one :many)))))))
+
 (defn group-title
   "A run's one line: `Ran 3 commands, made 1 tool call' once done,
   `Running 3 commands, making 1 tool call…' while it works,
@@ -1353,7 +1384,11 @@
   (def commands (- (length calls) tools))
   # While a call still runs the verbs are the present's: "Ran" over a
   # command not done yet reads as finished.
-  (def counts (filter identity [(and (or (pos? commands) (zero? tools)) (string (if running "running " "ran ") commands " command" (if (= commands 1) "" "s")))
+  # Commands that only read, search, list, wait or edit say so: `Read 1
+  # file, edited 1 file', not `Ran 2 commands'.
+  (def named (and (pos? commands) (commands-by-family (filter command-call? calls) running)))
+  (def counts (filter identity [;(or named [])
+                                (and (not named) (or (pos? commands) (zero? tools)) (string (if running "running " "ran ") commands " command" (if (= commands 1) "" "s")))
                                 (and (pos? tools) (string (if running "making " "made ") tools " tool call" (if (= tools 1) "" "s")))]))
   (cond (or (not (empty? calls)) (pos? mutations))
         (let [head (first counts)]
