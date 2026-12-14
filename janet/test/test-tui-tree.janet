@@ -271,6 +271,23 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "Esc closes without moving"))
 
+(deftest "tree: Esc in a turn's moves comes back to the tree; no code rewind with nothing changed"
+  (stub-gateway @{base [200 @{"checkpoints" listing}]
+                  (string base "/cp2/files") [200 @{"files" @[]}]})
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (frame/update model (msg/tick))
+  (def t (dialog/current model))
+  (def at (t :selection))
+  (press model :enter)
+  (check (= "Checkpoint" ((dialog/current model) :title)))
+  (check (deep= @["Rewind to before this message"] (labels (dialog/current model))) "0 files changed: the plain rewind alone")
+  (press model :escape)
+  (check (= t (dialog/current model)) "Esc: the tree again")
+  (check (= at (t :selection)) "on the row it opened from")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "Esc there closes"))
+
 (deftest "tree: Enter on a call navigates at once"
   (def asked (stub-gateway @{base [200 @{"checkpoints" listing}]}))
   (def model (frame-model))

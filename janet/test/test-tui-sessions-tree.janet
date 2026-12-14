@@ -90,4 +90,11 @@
   (frame/update model (msg/key :tab))
   (check (deep= @["Today" "▸ Build the parser" "Yesterday" "fix the build"] (labels (dialog/picker-visible-rows d))) "Tab: All"))
 
+(deftest "a session row names a long folder by its end"
+  (check (= "/w" (commands/short-folder "/w")) "a short one whole")
+  (check (= "…/scratchpad/tui/home/work" (commands/short-folder "/tmp/claude-0/s/277907002467/scratchpad/tui/home/work"))
+         "a long one by its last folders")
+  (check (= "…/a-folder-name-far-too-long-to-fit-whole" (commands/short-folder "/x/y/a-folder-name-far-too-long-to-fit-whole"))
+         "one too long alone keeps its own name"))
+
 (finish)

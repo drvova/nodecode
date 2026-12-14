@@ -100,7 +100,7 @@
   "The moves a picked prompt row offers, in order: continue from the turn
   (absent on the head row: the session is already there), rewind to before
   its message, and the same rewind with the code changes when a capture
-  recorded them (VALUE's :file-change-count, the static label while unknown)."
+  recorded some (VALUE's :file-change-count, the static label while unknown)."
   [value]
   (def count (value :file-change-count))
   [;(if (value :head-p) []
@@ -108,7 +108,8 @@
                           :value {:move :continue})])
    (dialog/picker-row :label "Rewind to before this message" :detail "the prompt returns to the composer"
                       :value {:move :rewind :restore-files false})
-   ;(if (value :checkpoint-id)
+   # With no file changed the code rewind is the plain one: not offered.
+   ;(if (and (value :checkpoint-id) (not= 0 count))
       [(dialog/picker-row
          :label (if (int? count)
                   (string "Rewind to before this message + code changes (" count " file" (if (= 1 count) "" "s") " changed)")
@@ -687,17 +688,20 @@
   "Enter on the /tree row whose value is VALUE: a prompt row opens the
   confirm stage of its moves, drawn on STATE's graph; a tool row navigates
   at once -- the head on the turn, the workspace at that call."
-  [model state value]
+  [model state value &opt tree]
   (cond
     (nil? (value :turn-id)) "checkpoint carries no turn"
     (= "user_message" (value :kind))
-    (open-checkpoint-dialog
+    (do
+      # Esc in the moves comes back to TREE, the row still highlighted.
+      (when tree (put model :return-to (fn [model] (dialog/set-dialog model tree))))
+      (open-checkpoint-dialog
       model value
       (fn [move restore-files]
         (case move
           :continue (navigate-to model value "turn" false)
           :rewind (navigate-to model value "user_message" restore-files)))
-      :preview (fn [option] (tree-move-rows state value option (dialog/docked-panel-room (model :term-width)))))
+      :preview (fn [option] (tree-move-rows state value option (dialog/docked-panel-room (model :term-width))))))
     (do (navigate-to model value "turn" true) nil)))
 
 (defn fill-tree-dialog
@@ -709,7 +713,7 @@
   (def rows (tree-fold-rows state))
   (put d :tree-fold state)
   (put d :rows rows)
-  (put d :on-select (fn [model value] (tree-select model state value)))
+  (put d :on-select (fn [model value] (tree-select model state value d)))
   # The graph's measure: ` 18 turns · 2 lines · 13:22 → 14:31'.
   (put d :context (tree-fold-context state))
   (put d :empty-label "No checkpoints available")

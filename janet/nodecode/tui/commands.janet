@@ -205,6 +205,20 @@
         (let [d (os/date (math/floor (/ ms 1000)) true)]
           (string (day-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month))))))
 
+(defn short-folder
+  "PATH as a session row names it: ~ for the home, and past 32 columns its
+  last folders under …/, the end that tells two folders apart."
+  [path]
+  (def p (dialog/home-abbreviated (or path "")))
+  (if (<= (length p) 32) p
+    (let [parts (filter |(not (empty? $)) (string/split "/" p))]
+      (var tail (last parts))
+      (var i (- (length parts) 2))
+      (while (and (>= i 0) (<= (+ (length (parts i)) 1 (length tail)) 30))
+        (set tail (string (parts i) "/" tail))
+        (-- i))
+      (string "…/" tail))))
+
 (defn session-tree-rows
   "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
   (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
@@ -237,7 +251,7 @@
                            # differ by it, and a long folder would cut it off.
                            :detail (string (format/age-ago (e "updated_at"))
                                            (if n (string "  " n (if (= n 1) " fork" " forks")) "")
-                                           "  " (dialog/home-abbreviated (or (e "working_directory") "")))
+                                           "  " (short-folder (e "working_directory")))
                            :badge (when (= here id) ["current" :success])))
       (when (and n (not (open id))) (set hide-below depth))))
   out)
