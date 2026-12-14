@@ -606,7 +606,9 @@
                         (when (model :unfocused) (put model :attention "failed"))
                         (account-meter/refresh model))
                     (put model :turn-in-flight nil) (put model :stopping nil))
-    "turn.cancelled" (do (put model :turn-in-flight nil) (put model :stopping nil))
+    "turn.cancelled" (do (when (and (model :turn-in-flight) (not (model :replaying)))
+                           (exit-guard/note-stopped! model))
+                       (put model :turn-in-flight nil) (put model :stopping nil))
     # The session's folder, the paths its calls name resolve against
     # (/changes): its birth's, then each move-sessions'.
     "session.created" (note-session-cwd model (get-in event ["payload" "cwd"]))
