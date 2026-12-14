@@ -968,9 +968,23 @@
                                  (and util/windows? (string/has-prefix? "~\\" args))))
                    (string home (string/slice args 1))
                    (util/resolve-path args)))
+  (defn tidy
+    # `work/../RE' as `RE': the path said back is the file written.
+    [p]
+    (if util/windows? p
+      (let [out @[]]
+        (each part (string/split "/" p)
+          (case part
+            "" nil
+            "." nil
+            ".." (when (pos? (length out)) (array/pop out))
+            (array/push out part)))
+        (string (if (string/has-prefix? "/" p) "/" "") (string/join out "/")))))
   (cond (nil? given) (util/path-join (os/cwd) name)
-        (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join given name)
-        given))
+        (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join (tidy given) name)
+        # A file named with no extension is Markdown all the same.
+        (let [path (tidy given)]
+          (if (string/find "." (util/basename path)) path (string path ".md")))))
 
 (defn export-target
   "Where /export ARGS writes NAME, or [nil why]: a file named outright that
@@ -983,7 +997,7 @@
   (def t (if force (string/trimr (string/slice t 0 -2)) t))
   (def path (markdown-export-path t name))
   # Named outright, the path ends in the name typed; else the export chose it.
-  (def chosen (or (empty? t) (not= (util/basename path) (util/basename t))))
+  (def chosen (or (empty? t) (not (index-of (util/basename path) [(util/basename t) (string (util/basename t) ".md")]))))
   (cond
     (not (os/stat path)) [path nil]
     force [path nil]

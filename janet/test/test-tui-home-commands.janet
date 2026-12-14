@@ -783,6 +783,8 @@ print(json.dumps(res))
   (check (= (util/path-join (os/cwd) "s.md") (commands/markdown-export-path "" "s.md")) "here by default")
   (check (= (util/path-join home-dir "out/s.md") (commands/markdown-export-path "~/out/" "s.md")) "a folder, ~/ the home's")
   (check (= (util/path-join home-dir "x.md") (commands/markdown-export-path (util/path-join home-dir "x.md") "s.md")) "a file")
+  (check (= (util/path-join home-dir "notes.md") (commands/markdown-export-path (util/path-join home-dir "notes") "s.md")) "a bare name is Markdown")
+  (check (= (util/path-join home-dir "x.md") (commands/markdown-export-path (string home-dir "/out/../x.md") "s.md")) "said without its ..")
   (def asked @[])
   (def server (net/server "127.0.0.1" "0"
                           (fn [conn]

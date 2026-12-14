@@ -1334,7 +1334,9 @@
   (check (and (nil? p) (string/find "already exists" why)) "a named file that exists is refused")
   (check (= (string d "/calc.py") ((commands/export-target (string d "/calc.py!") "s.md") 0)) "! replaces it")
   (check (= (string d "/s-2.md") ((commands/export-target d "s.md") 0)) "a folder's chosen name steps past the old export")
-  (check (= (string d "/new.md") ((commands/export-target (string d "/new.md") "s.md") 0)) "a new name is written as is"))
+  (check (= (string d "/new.md") ((commands/export-target (string d "/new.md") "s.md") 0)) "a new name is written as is")
+  (spit (string d "/plain.md") "x")
+  (check (nil? ((commands/export-target (string d "/plain") "s.md") 0)) "a bare name's .md file is not replaced unasked"))
 
 (deftest "/themes with a name nobody knows keeps the line and says how to list them"
   (def model (frame-model))
