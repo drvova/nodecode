@@ -520,8 +520,11 @@
                         # show it, if the operator picked it or the search was
                         # cleared or widened; else the best match.
                         (def widened (string/has-prefix? q (sheet :query)))
+                        # Out of a search nothing matched, the pick comes back.
                         (def chosen (let [c (list-sheet-chosen sheet)]
-                                      (and c (or widened (= c (sheet :picked))) c)))
+                                      (if c
+                                        (and (or widened (= c (sheet :picked))) c)
+                                        (and widened (sheet :picked)))))
                         (put sheet :query q)
                         (put sheet :sel (or (and chosen (find-index |(= $ chosen) (list-sheet-visible sheet))) 0))
                         (list-sheet-move sheet 0))) nil

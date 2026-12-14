@@ -324,8 +324,12 @@
   # Cleared or widened (Backspace), the search leaves the highlight on the
   # row it found; narrowed, it seats the best match on top.
   (def old (or (dialog :search) ""))
-  (def kept (and (or (empty? text) (and (< (length text) (length old)) (string/has-prefix? text old)))
-                 (when-let [row (picker-highlighted-row dialog)] [(row :value)])))
+  (def widened (or (empty? text) (and (< (length text) (length old)) (string/has-prefix? text old))))
+  (def row (picker-highlighted-row dialog))
+  # A search that matches nothing remembers the row it left, and a widening
+  # out of it comes back there: a typo and its Backspace move nothing.
+  (def kept (and widened (cond row [(row :value)] (dialog :search-left) [((dialog :search-left) 0)])))
+  (put dialog :search-left (if row (and (not widened) [(row :value)]) (dialog :search-left)))
   (put dialog :search text)
   (when-let [h (dialog :on-search)] (h dialog text))
   (if kept

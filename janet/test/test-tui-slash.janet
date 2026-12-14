@@ -1396,4 +1396,25 @@
   (frame/update model (msg/key :escape :mod msg/mod-alt))
   (check (nil? (dialog/current model)) (string/format "%j" (get (dialog/current model) :title))))
 
+(deftest "a typo that matches nothing and its Backspace leave the picked row where it was"
+  (def model (frame-model 120 34))
+  (def s (sheet/open-list-sheet model "Cells" @[@{:label "nodecode-acp"} @{:label "nodecode-gemini-acp"} @{:label "nodecode-kiro-acp"}]
+                                (fn [item] @[]) [["esc" "close"]]))
+  (type-string model "acp")
+  (press model :down) (press model :down)
+  (check (= "nodecode-kiro-acp" ((sheet/list-sheet-chosen s) :label)))
+  (type-string model "x")
+  (press model :backspace)
+  (check (= "nodecode-kiro-acp" ((sheet/list-sheet-chosen s) :label)) "the sheet keeps the pick")
+  (press model :escape) (press model :escape)
+  (def d (dialog/open-picker-dialog model "Things" (seq [l :in ["say one" "say two" "say three"]] (dialog/picker-row :label l :value l))
+                                    (fn [&] nil) :searchable true))
+  (type-string model "say")
+  (press model :down) (press model :down)
+  (check (= "say three" (dialog/picker-highlighted-value d)))
+  (type-string model "q")
+  (press model :backspace)
+  (check (= "say three" (dialog/picker-highlighted-value d)) "the picker keeps it too")
+  (press model :escape) (press model :escape))
+
 (finish)
