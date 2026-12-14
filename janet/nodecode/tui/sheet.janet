@@ -345,6 +345,16 @@
     (merge {:height :grow} (or props {}))
     (fn [canvas x top w h]
       (def w (dec w))
+      # Nothing to lay open: the sheet's :empty-detail, [TITLE [TEXT TONE]...],
+      # says in the wide pane what the list's column only names.
+      (when-let [[title & lines] (and (empty? (list-sheet-visible sheet)) (sheet :empty-detail))]
+        (canvas/write canvas x top (text/clip title w) (sheet-ink :title :ground ground :bold true))
+        (var r (+ top 2))
+        (each [text tone] lines
+          (each l (if (empty? text) [""] (theme/wrapped-lines text w))
+            (when (< r (+ top h))
+              (canvas/write canvas x r l (sheet-ink (or tone :foreground) :ground ground))
+              (++ r)))))
       (when-let [item (list-sheet-chosen sheet)]
         (canvas/write canvas x top (text/clip (item :label) w) (sheet-ink :title :ground ground :bold true))
         (def lines (mapcat (fn [[text tone]]
@@ -362,15 +372,24 @@
 (defn- item-list
   "The items on GROUND, the chosen lifted, each a row to click; while there
   are none, the empty label wrapped."
-  [sheet ground &opt props]
+  [sheet ground &opt props whole]
   (sheet-leaf
     (merge {:height :grow} (or props {}))
     (fn [canvas x top w h]
       (def v (list-sheet-visible sheet))
       (def sel (min (sheet :sel) (dec (length v))))
       (when (empty? v)
-        (eachp [i line] (theme/wrapped-lines (sheet :empty-label) (dec w))
-          (canvas/write canvas (inc x) (+ top i) line (sheet-ink :muted :ground ground))))
+        # WHOLE, the one pane a narrow sheet has: the empty detail's words
+        # too, which the wide one lays beside the list.
+        (def said (if-let [[_ & more] (and whole (sheet :empty-detail))]
+                    [(sheet :empty-label) ;(seq [[t] :in more :when (not (empty? t))] t)]
+                    [(sheet :empty-label)]))
+        (var r top)
+        (each text said
+          (each line (theme/wrapped-lines text (dec w))
+            (when (< r (+ top h))
+              (canvas/write canvas (inc x) r line (sheet-ink :muted :ground ground))
+              (++ r)))))
       (put sheet :offset
            (list/paint canvas x top w h (length v) sel (sheet :offset)
                        (fn [at r selected]
@@ -416,7 +435,7 @@
        [(detail sheet pane {:pad [0 (dec pad) 0 pad]}) (layout/space :height 2)]
        [(sheet-leaf {:pad [0 0 0 pad]} header)
         (layout/space :height 1)
-        (item-list sheet pane {:pad [0 (dec pad)]})])
+        (item-list sheet pane {:pad [0 (dec pad)]} true)])
     (key-row sheet pane {:pad [0 pad]})))
 
 (defn list-sheet-key

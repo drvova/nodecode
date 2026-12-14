@@ -153,17 +153,21 @@
   (check (string/find "…     inbox" row) "the pane's own title stands clear of it")
   (press model :escape))
 
-(deftest "/cron: an empty list's word wraps in the list, never run into the pane"
+(deftest "/cron: an empty list names it in the list and explains in the pane"
   (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
   (set cell-panels/api-call (fn [model method path body then] (then model @{"jobs" @[]})))
   (def model (frame-model 120 34))
   (slash-line model "/cron")
   (def rows (sheet-rows model))
-  (def at (find-index |(string/find "No jobs" $) rows))
-  (check (not (string/find "inbox" (rows at))) "its first row holds what the rail holds")
-  (check (string/find "as in “every weekday at 9am, sum" (rows (+ at 1))) "the rest on the rows under it")
-  (check (string/find "up my inbox”" (rows (+ at 2))))
-  (press model :escape))
+  (def at (find-index |(string/find "No jobs yet" $) rows))
+  (check at "the list says it")
+  (check (find |(string/find "Ask the agent for one in words" $) rows) "the pane says how to get one")
+  (check (not (find |(string/find "Ask the agent" $) (array/slice rows 0 at))) "never above the list's word")
+  (press model :escape)
+  (def narrow (frame-model 60 30))
+  (slash-line narrow "/cron")
+  (check (find |(string/find "Ask the agent" $) (sheet-rows narrow)) "a narrow sheet's one pane says it too")
+  (press narrow :escape))
 
 (deftest "sheet: a badge wider than its row is cut at the row's edge"
   (def model (frame-model 8 20))

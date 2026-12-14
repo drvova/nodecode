@@ -404,8 +404,15 @@
    ["Bring a profile in" "from an archive an export wrote" :import]
    ["Install a distribution" "a home from a git repository" :install]])
 
-(defn profile-roster-rows "One row per home, then the rows that make one." []
-  [;(seq [r :in (profiles/profiles)]
+(defn profile-roster-rows
+  "One row per home, then the rows that make one; a home this shell runs in
+  from outside the roster (NODECODE_HOME elsewhere) leads, marked current."
+  []
+  (def homes (profiles/profiles))
+  [;(if (find |($ :current) homes) []
+      [(row :label (paths/profile-name) :mark "*" :mark-tone :accent :value :here
+            :detail (string (string/trimr (paths/home) "/") "  ·  this shell's home, outside the roster"))])
+   ;(seq [r :in homes]
       (row :label (r :name) :mark (if (r :current) "*" " ") :mark-tone (if (r :current) :accent :muted)
            :detail (roster-detail r) :value (r :name)))
    ;(seq [[words detail value] :in roster-acts]
@@ -550,7 +557,9 @@
        (def d (dialog/open-picker-dialog
                 model "Profiles" (profile-roster-rows)
                 (fn [model value]
-                  (if (string? value) (switch-here model value) (roster-act model value))
+                  (cond (string? value) (switch-here model value)
+                        (= value :here) (show model (string "this shell already runs in " (paths/home)))
+                        (roster-act model value))
                   nil)
                 :kind :profiles :searchable true :context " Homes"
                 :search-placeholder "Search profiles" :empty-label "No profiles"

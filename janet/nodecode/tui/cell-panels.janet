@@ -201,7 +201,11 @@
                        (string n " " state))]
           (put s :items items)
           (put s :title (string "Cron (" (length items) ")" (if (empty? counts) "" (string " · " (string/join counts " · ")))))
-          (put s :empty-label "No jobs · ask the agent for one, as in “every weekday at 9am, sum up my inbox”")
+          (put s :empty-label "No jobs yet")
+          (put s :empty-detail ["No jobs yet"
+                                ["Ask the agent for one in words, as in “every weekday at 9am, sum up my inbox”." :foreground]
+                                ["" nil]
+                                ["Each job runs its prompt on its schedule in a session of its own; here you pause, run or remove it." :muted]])
           (sheet/list-sheet-move s 0)))))
   (defn act [model s op id saying]
     (sheet/sheet-call model s (fn [] nil)
