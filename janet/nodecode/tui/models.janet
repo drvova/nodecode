@@ -475,7 +475,7 @@
              :kind :models :searchable true :search-placeholder "Type to search models…"
              :empty-label "Loading the model list…"
              :hint (case lands
-                     :session "enter select  esc close  ↑↓ navigate  tab more"
+                     :session "enter select  esc close  ↑↓ navigate  tab next tab"
                      :backup "enter add as the last backup  esc back  ↑↓ navigate"
                      "enter select  esc close  ↑↓ navigate")
              :on-cancel (and then (fn [model] (then model nil)))))
