@@ -1967,4 +1967,16 @@
   (check (deep= ["→" "details"] (tuple ;(ks 1))) (string/format "%q" ks))
   (press model :escape))
 
+(deftest "a turn ending under an open dialog leaves its keys; Completed waits in the composer"
+  (def model (frame-model 100 30))
+  (press model "/") (type-string model "help") (press model :enter)
+  (check (dialog/current model) "/help is open")
+  (press model :down)
+  (put model :turn-in-flight "t1")
+  (frame/fold-event model @{"type" "turn.completed" "payload" @{} "metadata" @{"turn_id" "t1" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (def rows (frame/compose-frame model))
+  (check (rows-carry? rows "navigate") "the dialog's keys stay")
+  (check (= "Completed" (status-said model)) "said all the same")
+  (press model :escape))
+
 (finish)

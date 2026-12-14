@@ -682,7 +682,8 @@
           (composer/show-status model (if (pos? running)
                                         (string "Completed · " running " exec" (if (= 1 running) "" "s")
                                                 " still running in the background")
-                                        "Completed"))
+                                        "Completed")
+                                :ambient true)
           (when (model :unfocused) (put model :attention "finished"))
           # A turn may have spent the account's requests or credit.
           (account-meter/refresh model))

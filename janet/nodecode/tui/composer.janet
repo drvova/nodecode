@@ -84,8 +84,9 @@
   what fits, the last line saying how many lines were cut.  A several-line
   failure says its one-line summary in the Standard viewport (` · N more
   lines' after it), every line in Developer.  HELD holds any text so, a
-  word about the draft itself standing under it."
-  [model text &named error-p title held]
+  word about the draft itself standing under it.  AMBIENT news (a turn's
+  end) is no answer to the open dialog: it leaves that dialog's keys be."
+  [model text &named error-p title held ambient]
   (def text (and (bytes? text) (string/trimr text)))
   (def text (if (and text error-p (not= :developer (model :tool-detail)))
               (let [[said hidden] (format/error-summary text)]
@@ -112,7 +113,8 @@
            # its answer replaces it, however long that takes.
            @{:text shown :error-p (truthy? error-p)
              :held (truthy? (or held error-p (> (length lines) 1) (string/has-suffix? "…" shown)))
-             :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)})))
+             :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
+             :ambient (truthy? ambient)})))
   nil)
 
 (defn active-status

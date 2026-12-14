@@ -975,7 +975,7 @@
   # or later) takes its key row a while; one said under an earlier press
   # belongs to whatever was there, and leaves the keys alone.
   (def said (let [s (composer/active-status model)]
-              (and s (< (- (os/clock :monotonic) (s :born)) 5)
+              (and s (not (s :ambient)) (< (- (os/clock :monotonic) (s :born)) 5)
                    (>= (or (s :epoch) 0) (or (dialog :opened-epoch) 0)) s)))
   (def hint (or (when-let [f (dialog :hint-for)] (f dialog)) (dialog :hint)
                 (cond (dialog :on-detail) "enter select  i details  esc close"
@@ -1247,7 +1247,7 @@
       (def l (layout/find el id))
       (when (and l (hit/inside? (l :rect) x y)) (hit/seg-at (l :segs) from x)))
     (or (when ((current model) :tabs) (on :title docked-panel-pad-left))
-        (unless (composer/active-status model) (on :keys (+ docked-panel-pad-left docked-panel-content-col))))))
+        (unless (when-let [s (composer/active-status model)] (not (s :ambient))) (on :keys (+ docked-panel-pad-left docked-panel-content-col))))))
 
 (var key-handler "(fn [model key-msg] -> [model cmd]): the frame's key ladder, for a clicked key hint." nil)
 
