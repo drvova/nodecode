@@ -6,6 +6,7 @@
 ;; tables, arrays and buffers whose contents are still unevaluated forms, so macros see
 ;; ordinary values. 'x ~x ,x ;x -> (quote x) (quasiquote x) (unquote x) (splice x);
 ;; |body -> (short-fn body). Integer literals beyond +/-2^53 read as flonums, as Janet's doubles.
+;; A :s or :u suffix (-258:s, 0xff:u) reads an int/s64 or int/u64 box (strtod.c janet_scan_numeric).
 (library (janetc reader)
   (export read-janet-file read-janet-string)
   (import (chezscheme) (janet runtime))
