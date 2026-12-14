@@ -1,0 +1,2 @@
+# Golden files compare byte for byte; keep LF on every platform (Git for Windows checks out CRLF by default).
+* text=auto eol=lf
