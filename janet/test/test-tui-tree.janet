@@ -494,4 +494,17 @@
   (check (and keys (string/find "fold" keys)) (string/format "%q" keys))
   (press model :escape))
 
+(deftest "tree: a turn's files give way before its ask on a narrow row"
+  (def long (map table/clone listing))
+  (put (long 3) "prompt" "Create a file hello.txt containing the word hello and nothing else")
+  (stub-gateway @{base [200 @{"checkpoints" long}]
+                  (string base "/cp2/files") [200 @{"files" @["hello.txt"]}]})
+  (def model (frame-model 80 24))
+  (commands/execute-slash-command model "/tree")
+  (frame/update model (msg/tick))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def head (find |(string/find "Create a" $) rows))
+  (check (and head (string/find "Create a file hello.txt" head)) (string "the ask reads: " head))
+  (press model :escape))
+
 (finish)

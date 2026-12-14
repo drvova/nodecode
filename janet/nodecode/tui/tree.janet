@@ -379,7 +379,14 @@
               ;columns])
   (def has-right (not (empty? right)))
   (def open (max 0 (- room lead (lay/segs-display-width right) (if has-right 1 0))))
-  (def shown (lay/clip-segs words-label (if suffix (max (min 12 open) (- open (theme/text-display-width suffix))) open)
+  # The files chrome gives way before the ask: whole, then its count alone
+  # ("  ·  1 file change"), then not at all -- the ask keeps most of the row.
+  (def label-w (lay/segs-display-width words-label))
+  (def want (min label-w (max 12 (math/floor (* 0.6 open)))))
+  (def suffix (when suffix
+                (def short (when-let [i (string/find ":" suffix)] (string/slice suffix 0 i)))
+                (find |(>= (- open (theme/text-display-width $)) want) (filter identity [suffix short]))))
+  (def shown (lay/clip-segs words-label (if suffix (- open (theme/text-display-width suffix)) open)
                             :mark dialog/dialog-row-overflow-mark))
   (def tail (and suffix (paint/clip-text-to-width suffix (max 0 (- open (lay/segs-display-width shown))))))
   (def body [;left ;shown ;(if (and tail (pos? (length tail))) [(seg :text tail :tone :muted)] [])])
