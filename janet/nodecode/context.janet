@@ -247,7 +247,7 @@ What you define at top level -- defn, def, var, defmacro, define-hook -- goes li
 
 Helpers inside eval: (sh cmd) (sh ["argv" ...]) (edit path old new) (write-file path text) (read-file path) (look image-path) ($ "name") for the call's `strings`, (help), (recall-entry N), (recall-log :match "text"), (fork "task" ...), (define-memory name "one sentence" :type :feedback "detail"), (define-skill name "one sentence" "procedure"), (index "text"), (cells), (generations), (held-definitions), (revert 'name), (forget name), (define-tool name description schema fn), (notice text).
 
-Use `strings` for text with quotes, backslashes or newlines. A form that runs past yield_time_ms continues in the background; you are told when it exits. Keep forms short and the work visible. Write in plain words to the operator.``)
+Use `strings` for text with quotes, backslashes or newlines. A form that runs past yield_time_ms continues in the background; you are told when it exits. To run something in the background, give a short yield_time_ms rather than `&` or nohup: a detached job is not watched, and its end is never told. Keep forms short and the work visible. Write in plain words to the operator.``)
 
 (registry/defl system-prompt
   "The base prompt: ~/.nodecode/SYSTEM.md while it is there and not blank, else the shipped one."
