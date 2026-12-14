@@ -680,6 +680,24 @@
   [model]
   (< (max 4 (model :term-height)) 20))
 
+(defn fit-summary-segs
+  "SEGS, a summary row, within ROOM columns: whole trailing ` · ' parts
+  dropped (a segment's tail, or segments wholly) until it fits; the row
+  as it was when no part is left to drop."
+  [segs room]
+  (var out (array ;segs))
+  (while (> (lay/segs-display-width out) room)
+    (def at (find-index |(string/find " · " ($ :text)) (reverse out)))
+    (if (nil? at) (break)
+      (let [i (- (length out) 1 at)
+            part (out i)
+            text (part :text)
+            cut (last (string/find-all " · " text))
+            kept (string/slice text 0 cut)]
+        (set out (array/slice out 0 i))
+        (unless (empty? kept) (array/push out (merge part {:text kept}))))))
+  out)
+
 (defn- docked-header
   "The panel's header: the title (or the tab strip), a blank, the summary's
   rows or the search row (or the subtitle), a blank; cut to :header-rows.
@@ -716,7 +734,8 @@
     ;(if tight [] [(line nil [] surface)])
     ;(cond (and (bare-header? dialog) (nil? (dialog :header-rows))) []
            (pos? (length (dialog :summary-rows)))
-           (map |(line nil $ surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
+           # A row too wide loses whole " · " parts, a column kept clear of the rail.
+           (map |(line nil (fit-summary-segs $ (dec room)) surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
            [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
                   :mark (and (not (dialog :searchable)) dialog-row-overflow-mark))])
     ;(if (or tight (and (bare-header? dialog) (nil? (dialog :header-rows)))) [] [(line nil [] surface)])))

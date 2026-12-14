@@ -188,7 +188,7 @@
 
 (def- part-about
   {"prompt" "sent with every request; no eviction reaches it"
-   "tools" "each tool's schema, sent with every request; /cells unloads a cell's"
+   "tools" "each tool's schema, sent with every request; /cells unloads a cell's tools"
    "history" "the conversation; the oldest turns leave first at the eviction line"})
 
 (defn open-context-part

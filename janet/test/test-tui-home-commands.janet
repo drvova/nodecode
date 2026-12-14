@@ -129,6 +129,22 @@
   (check (= 1 (count |(string/find "mock/m1" $) lines)) (string/join lines "\n"))
   (check (find |(string/has-prefix? "default window · evicts at 80%" $) lines) "the window's line leads with the window"))
 
+(deftest "/context: a summary row too wide drops whole parts, never half a sentence"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] @{"text" "context" "context" (merge context-data {"window_line" "default window · evicts at 80% (160k)"})})})
+  (def model (frame-model 44 14))
+  (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"})
+  (run-line model "/context")
+  (def rows (map string (frame/compose-frame model)))
+  (def text (string/join rows "\n"))
+  (def summary (take-while |(not (string/find "██" $)) (drop-while |(not (string/find "Model" $)) rows)))
+  (check (and (pos? (length summary)) (not (find |(string/find "…" $) summary))) text)
+  (check (string/find "default window" text) "the window's first part stays")
+  (check (deep= @["a" " · b"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b · c"}] 5))) "a part cut off a segment's tail")
+  (check (deep= @["a"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b"}] 2))) "a segment of one part goes whole")
+  (press model :escape))
+
 (deftest "/context: a part says what it is, and Esc comes back to its row"
   (stub)
   (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})})
