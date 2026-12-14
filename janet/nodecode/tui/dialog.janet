@@ -606,7 +606,7 @@
                             (dialog :rows))
                 columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths))) (max 0 ;(map |($ 1) widths)) (max 0 ;(map |($ 2) widths))]
                 room (max 1 (- (docked-panel-room width true) lead-width
-                               (if (or (nil? surface) (dialog :option-marker)) 2 0)
+                               (if (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile))) 2 0)
                                (if (pos? (columns 2)) (inc (columns 2)) 0)))]
             (when (some |(pos? (length ($ :detail))) rows)
               (put columns 0 (min (columns 0) (math/floor (/ room 3))))
@@ -637,7 +637,8 @@
                          (when (and surface ground) ((theme/style-for-tone ground) :bg))])
                       [(when entry
                          (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns
-                                            :marker (or (nil? surface) (dialog :option-marker)) :room row-room))
+                                            :marker (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile)))
+                                            :room row-room))
                        # The cursor row lifted, as a sheet's is: a colour
                        # alone does not say which row it is.
                        (when (and surface entry (= index selection) (not (entry :heading)))

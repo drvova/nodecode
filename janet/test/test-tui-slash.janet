@@ -33,6 +33,7 @@
 (import /nodecode/tui/account-meter)
 (import /nodecode/tui/usage-dialog)
 (import /nodecode/tui/mouse)
+(import /nodecode/ui/text)
 (import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/paint)
@@ -240,6 +241,18 @@
   (press model :tab)
   (check (= 4 ((dialog/picker-highlighted-row d) :value)) "back: the named row")
   (press model :escape))
+
+(deftest "dialog: with 16 colours the cursor row carries a caret, in pickers and sheets"
+  (theme/set-color-profile! :ansi)
+  (def model (frame-model 100 30))
+  (dialog/open-picker-dialog model "Things" (seq [i :range [0 4]] (dialog/picker-row :label (string "item" i) :value i)) (fn [&] nil))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (some |(string/find "> item0" $) rows) "the picker's row")
+  (press model :escape)
+  (sheet/open-list-sheet model "Sheet" @[@{:label "alpha"} @{:label "beta"}] (fn [item] @[]) [])
+  (check (some |(string/find "›alpha" (text/strip-escapes $)) (sheet-rows model)) "the sheet's row")
+  (press model :escape)
+  (theme/set-color-profile! :none))
 
 (deftest "dialog: Enter over a search that matches nothing keeps the list and the search"
   (def model (frame-model 100 30))

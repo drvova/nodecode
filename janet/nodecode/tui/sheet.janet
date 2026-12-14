@@ -330,7 +330,10 @@
   (def g (if selected (sheet-ground :panel-lift) ground))
   (when selected
     (canvas/fill canvas x r w 1 (sheet-ink nil :ground g))
-    (when (= (theme/effective-color-profile) :none) (canvas/write canvas x r "›" nil)))
+    # With 16 colours or none the lift may not show (it reads as a bold
+    # heading): the caret says which row it is.
+    (when (index-of (theme/effective-color-profile) [:none :ansi])
+      (canvas/write canvas x r "›" (when (= :ansi (theme/effective-color-profile)) (sheet-ink :foreground :ground g)))))
   (if (item :heading)
     (canvas/write canvas (inc x) r (item :label) (sheet-ink :muted :ground ground :bold true) (+ x w))
     (do
