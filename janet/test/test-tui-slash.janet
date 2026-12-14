@@ -1884,4 +1884,15 @@
   (check (empty? (lay/tool-output-llines @{:text "\"\""} 80)) "a call that returned \"\" shows no ⎿ row")
   (check (= 1 (length (lay/tool-output-llines @{:text "\"x\""} 80))) "one that returned text does"))
 
+(deftest "a tall dialog on a short window sits under the header, no blank rows over it"
+  (def model (frame-model 50 16))
+  (ig/ingest-submitted-prompt (model :state) "Reply with the word hi")
+  (dialog/open-picker-dialog model "Things" (seq [i :range [0 30]] (dialog/picker-row :label (string "item" i) :value i))
+                             (fn [&] nil) :footer-hints [["enter" "open"] ["esc" "close"]])
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (model :dialog-fullscreen) "Ctrl+F takes the window")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (not (empty? (string/trim (rows 0)))) (string "the header holds the top row: " (string/format "%q" rows)))
+  (check (string/find "Reply with" (rows 0)) (string "the session's title in it: " (rows 0))))
+
 (finish)

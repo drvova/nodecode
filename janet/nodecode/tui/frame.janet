@@ -360,9 +360,14 @@
   (def composer-block (layout/block composer-part))
   (def tray-block (layout/block tray))
   (def dropdown-block (layout/block dropdown))
+  # A panel taller than the room under the header's padding (a tall
+  # dialog on a short window) sits right under the header: the column's
+  # top would otherwise go, header and all, and its blanks stay.
+  (def spare (- height 1 (length (or panel [])) (length tray) (length dropdown) (if footed 3 2)))
+  (def squeezed (and panel (< spare 3) (not (paint/home-screen? model))))
   (def screen
     (layout/column {:keep :end}
-      (blank) header (blank) band (blank)
+      ;(if squeezed [header ;(seq [_ :range [0 (max 0 spare)]] (blank))] [(blank) header (blank) band (blank)])
       tray-block
       composer-block
       dropdown-block

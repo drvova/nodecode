@@ -124,9 +124,9 @@
                        (string "slow ones " (usage/ms-text (field usage "wait_p90_ms")))]
                       ["Failed turns" (account/grouped (or (field totals "failed_turns") 0)) "ended in an error"]]
                most (max 0 ;(map |(theme/text-display-width (string ($ 1))) stats))]
-           (seq [[label value words] :in stats]
+           (seq [[name value words] :in stats]
              (def value (string value))
-             (r label (string (lay/spaces (- most (theme/text-display-width value))) value "  " words))))
+             (r name (string (lay/spaces (- most (theme/text-display-width value))) value "  " words))))
         ;(table "Models" "calls · from cache · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
                 |(string (account/grouped (or (field $ "calls") 0)) " · " (usage/share-text (field $ "cached_share"))

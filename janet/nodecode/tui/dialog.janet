@@ -877,10 +877,13 @@
   "[docked reach whole] for DIALOG in MODEL's window."
   [model dialog]
   (def height (max 4 (model :term-height)))
-  # A short window lends the panel the header's rows too (the column
-  # drops its top), and the panel drops its blank padding rows.
+  # A short window lends the panel the header's padding rows (the panel
+  # sits right under the header, tui/frame), and the panel drops its
+  # blank padding rows: from 16 rows the header's one row stays, the
+  # session named; under that, or on the landing screen (no session to
+  # name), the list takes it too.
   (def tight (docked-tight? model))
-  (def reach (if (and (m/shell-footer? height) (not tight)) (- height 5) (- height 3)))
+  (def reach (if (m/shell-footer? height) (- height (if tight (if (and (>= height 16) (not (paint/home-screen? model))) 4 3) 5)) (- height 3)))
   (def chrome (+ (dialog-header-row-count dialog tight) (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
   (def width (max 8 (model :term-width)))
   (def [picture whole lead] (dialog-picture-rows dialog (- reach chrome) width))
