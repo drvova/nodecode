@@ -783,8 +783,11 @@
     (fn [model percent]
       (when (= percent :through) (home/open-context model "history") (break nil))
       (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"percent" percent}
-                (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                (show model (string "Evicted " (v "evicted_turn_count") " turns from the context")))))
+                (fn [model v] (if (v :error)
+                                (let [e (string (v :error))]
+                                  (show model (string (string/ascii-upper (string/slice e 0 1)) (string/slice e 1)) :error-p true))
+                                (let [n (v "evicted_turn_count")]
+                                  (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
       nil))
   nil)
 
@@ -958,16 +961,16 @@
     (fallback model line)))
 
 (defn open-gateway-dialog
-  "/gateway typed alone: a chat channel to set up, or where the gateway
-  stands (/channels, the line shell's words)."
+  "/gateway typed alone: a chat channel to set up, or where the channels
+  stand (/settings, which lists each one)."
   [model]
   (dialog/open-picker-dialog
     model "Gateway"
     [(row :label "Set up Telegram" :value "telegram" :detail "a bot that answers you in Telegram")
      (row :label "Set up Slack" :value "slack" :detail "an app that answers you in Slack")
-     (row :label "The channels" :value :status :detail "the chat channels and whether they run (/channels)")]
+     (row :label "The channels" :value :status :detail "each chat channel and whether it runs, in /settings")]
     (fn [model v]
-      (if (= v :status) (fallback model "/channels")
+      (if (= v :status) (cell-control/run-here model "/settings")
         (channel-setup/open-channel-setup model v))
       nil)
     :kind :gateway)
