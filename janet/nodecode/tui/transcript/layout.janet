@@ -829,7 +829,7 @@
   (def files (row-diff-files row))
   (or (tool-note row)
       (unless (empty? files)
-        (if (= 1 (length files)) (format/text? ((first files) "path")) (string (length files) " files")))
+        (if (= 1 (length files)) (format/text? ((first files) "path")) (string "Edited " (length files) " files")))
       # A call still running, or stopped mid-way, did not do the whole of
       # it: its title says it in the present ("Waiting 8s"), not "Waited".
       (and activity (activity/activity-title activity

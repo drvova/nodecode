@@ -299,7 +299,11 @@
   (check (= "Waiting 8s" (lay/tool-summary-words call)) "running: Waiting 8s")
   (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "content" "nil" "is-error" false}))
   (def done (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
-  (check (= "Waited 8s" (lay/tool-summary-words done)) "done: Waited 8s"))
+  (check (= "Waited 8s" (lay/tool-summary-words done)) "done: Waited 8s")
+  (check (= "Edited 2 files"
+            (lay/tool-summary-words @{:kind :tool-call :tool-name "eval" :tool-status "complete"
+                                      :metadata {"workspace_diff" {"files" [{"path" "a"} {"path" "b"}]}}}))
+         "several files edited say the verb"))
 
 (deftest "ingest and layout: a turn folds into rows and projects"
   (def st (ig/make-state))
