@@ -135,13 +135,19 @@
            # The one-line description shows; the longer help words a search still finds.
            :detail (e :description) :search (e :help-detail)))
    ;(seq [[action words] :in keys/keybind-actions]
-      (row :label (or (keys/keybind-chords-label (model :keymap) action) "unbound") :detail words))])
+      (let [chords (keys/keybind-chords-label (model :keymap) action)]
+        (row :label (or chords "unbound") :detail words
+             :value {:key-help (if chords (string "Press " chords ": " words)
+                                 (string words ": no key is bound to it"))})))])
 
 (defn open-help-dialog "The keyboard help dialog: `?` and /help." [model]
   (def rows (help-dialog-rows model))
-  # Enter on a command runs it, as if typed; a key's row only says.
+  # Enter on a command runs it, as if typed; a key's row says which key to press.
   (dialog/open-picker-dialog model (string "Shortcuts (" (length rows) ")") rows
-                             (fn [model line] (when line (cell-control/run-here model line)) nil)
+                             (fn [model line]
+                               (cond (string? line) (cell-control/run-here model line)
+                                     (dictionary? line) (composer/show-status model (line :key-help)))
+                               nil)
                              :searchable true :search-placeholder "Type to search shortcuts…"
                              :empty-label "No shortcuts found." :footer-hints :help)
   nil)

@@ -162,7 +162,8 @@
   (def d2 (dialog/current model))
   (put d2 :selection (find-index |(= "Ctrl+C" ($ :label)) (dialog/picker-visible-rows d2)))
   (press model :enter)
-  (check (nil? (dialog/current model)) "a key's row only closes"))
+  (check (nil? (dialog/current model)) "a key's row closes")
+  (check (string/has-prefix? "Press Ctrl+C: " ((composer/active-status model) :text)) "and says which key to press"))
 
 (deftest "dialog: /help covers the catalog and searches"
   (def model (frame-model 100 30))
