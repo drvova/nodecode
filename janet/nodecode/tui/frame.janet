@@ -512,7 +512,8 @@
           lane (model :client)
           running (model :turn-in-flight)
           id (util/random-id "c-" 10)]
-      (history/note-submitted-prompt model text)
+      # History keeps the words sent, pastes in: a marker outlives its paste.
+      (history/note-submitted-prompt model text-out)
       (editor/reset ed)
       (composer/clear-composer-attachments model)
       (composer/show-status model nil)
@@ -872,7 +873,7 @@
     # kept in the prompt history (Up brings it back next time).
     (and (matches :quit) (not (and ctrl (= code "d"))) (or dlg (not empty)))
     (if (exit-guard/armed? model)
-      (do (unless empty (history/note-submitted-prompt model (editor/value ed)))
+      (do (unless empty (history/note-submitted-prompt model (composer/expand-composer-pastes model (editor/value ed))))
         (set cmd (msg/quit-cmd)))
       (exit-guard/arm! model (string "Press " (if (= code "d") "ctrl+d" "ctrl+q") " again to quit"
                                      (if empty "" "; your draft is kept in history"))))
@@ -890,7 +891,7 @@
     # on an empty composer a second press inside the window quits, the
     # first stops a running turn and arms the guard (tui/exit-guard).
     (and (matches :interrupt) (not (matches :copy-selection)))
-    (cond (not empty) (do (history/note-cleared-draft model (editor/value ed))
+    (cond (not empty) (do (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value ed)))
                         (editor/reset ed) (exit-guard/disarm! model))
           (exit-guard/armed? model) (set cmd (msg/quit-cmd))
           (do (set cmd (interrupt-turn model))
@@ -936,7 +937,7 @@
     # rewind's "/redo brings the turn back"); the prompt waits in the history (Up).
     (and (= code "/") (not ctrl) (not alt) (model :rewound-draft)
          (= (model :rewound-draft) (editor/value ed)))
-    (do (history/note-cleared-draft model (editor/value ed))
+    (do (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value ed)))
       (put model :rewound-draft nil)
       (editor/reset ed)
       (editor/insert ed "/"))

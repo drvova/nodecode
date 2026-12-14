@@ -185,7 +185,7 @@
       # A draft the pick replaces is kept, first in this list, not lost.
       (def draft (string/trim (editor/value (model :editor))))
       (def kept (and (not (empty? draft)) (not= draft (string/trim text))))
-      (when kept (history/note-cleared-draft model (editor/value (model :editor))))
+      (when kept (history/note-cleared-draft model (composer/expand-composer-pastes model (editor/value (model :editor)))))
       (history/replace-composer-text model text)
       (history/reset-history-navigation model)
       (when kept (show model "Your draft is kept: ctrl+r lists it first" :held true))

@@ -114,11 +114,25 @@
   (put e :row 0) (put e :col 0) (put e :offset 0)
   (touch e))
 
+(def- paste-marker-peg
+  (peg/compile ~(any (+ (/ (* ($) "[Paste #" (some :d) "]" (? " ") ($)) ,(fn [a b] [a b])) 1))))
+
+(defn- out-of-marker
+  "COL, or where it lands out of a `[Paste #N]' marker on LINE it sits
+  strictly inside: the marker's start (DIR -1) or end (1).  A marker is
+  one glyph: no motion or edit lands within it."
+  [line col dir]
+  (if-let [[a b] (find (fn [[a b]] (and (< a col) (< col b))) (or (peg/match paste-marker-peg line) []))]
+    (if (neg? dir) a b)
+    col))
+
 (defn insert
   "Insert TEXT at the caret, the caret after it; a newline splits the line.
   Trimmed to the char limit (newlines excluded); marked text is replaced."
   [e text]
   (delete-selection e)
+  # Typed inside a paste's marker, the text goes after it, the marker whole.
+  (put e :col (out-of-marker (current-line e) (e :col) 1))
   (def text
     (if (pos? (e :char-limit))
       (let [used (sum (map length (e :lines)))
@@ -147,9 +161,6 @@
   (put (e :lines) (e :row) (string (string/slice line 0 start) (or text "") (string/slice line end)))
   (touch e))
 
-(def- paste-marker-peg
-  (peg/compile ~(any (+ (/ (* ($) "[Paste #" (some :d) "]" (? " ") ($)) ,(fn [a b] [a b])) 1))))
-
 (defn- paste-marker-at
   "The [start end] of the `[Paste #N]' marker (its trailing space too) on
   the caret's line that BACKWARD (Backspace: the caret past its start, at
@@ -175,12 +186,12 @@
   (put e :col (length (current-line e))) e)
 
 (defn cursor-left "Caret one codepoint left, wrapping to the previous line." [e]
-  (cond (pos? (e :col)) (put e :col (width/prev-boundary (current-line e) (e :col)))
+  (cond (pos? (e :col)) (put e :col (out-of-marker (current-line e) (width/prev-boundary (current-line e) (e :col)) -1))
         (pos? (e :row)) (do (put e :row (dec (e :row))) (cursor-end e)))
   e)
 
 (defn cursor-right "Caret one codepoint right, wrapping to the next line." [e]
-  (cond (< (e :col) (length (current-line e))) (put e :col (width/next-boundary (current-line e) (e :col)))
+  (cond (< (e :col) (length (current-line e))) (put e :col (out-of-marker (current-line e) (width/next-boundary (current-line e) (e :col)) 1))
         (< (e :row) (dec (line-count e))) (do (put e :row (inc (e :row))) (put e :col 0)))
   e)
 
@@ -211,7 +222,8 @@
   [e direction &opt delete]
   (def col (e :col))
   (def line (current-line e))
-  (def to (if (neg? direction) (prev-word-boundary line col) (next-word-boundary line col)))
+  (def to (out-of-marker line (if (neg? direction) (prev-word-boundary line col) (next-word-boundary line col))
+                         (if (neg? direction) -1 1)))
   (cond (not delete) (put e :col to)
         (not= to col) (do (splice-text e (min to col) (max to col)) (put e :col (min to col))))
   e)

@@ -213,6 +213,14 @@
   (check (= (string "see " big " and [Paste #9]") (composer/expand-composer-pastes model "see [Paste #1] and [Paste #9]"))
          "the marker expands at submit; an unknown one passes through"))
 
+(deftest "composer: a sent or cleared prompt goes into the history with its pastes, never a bare marker"
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 80 24))
+  (def big (string/join (seq [i :range [0 12]] (string "row " i)) "\n"))
+  (composer/attach-composer-paste model big)
+  (frame/update model (msg/key "c" :mod msg/mod-ctrl))
+  (check (= big (string/trim (first (model :prompt-history)))) (string/format "%q" (first (model :prompt-history)))))
+
 (deftest "markdown: headings, emphasis, lists, fences, tables"
   (def ls (md/markdown-llines "# Title\n\nSome **bold** and `code`.\n\n- one\n  - two\n\n```js\nlet x = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" :width 60))
   (def texts (map |($ :text) ls))
@@ -2220,6 +2228,21 @@ print(json.dumps({"seen": seen}))
   (put g :col 5)
   (ed-key g :backspace)
   (check (= "plai" (editor/value g)) "other text a character at a time"))
+
+(deftest "editor: a paste's marker is one glyph to the arrows, the word keys and typing"
+  (def e (ed-make "see [Paste #1] ok"))
+  (put e :row 0) (put e :col 15)
+  (ed-key e :left)
+  (check (= 4 (e :col)) (string "Left steps over the marker: " (e :col)))
+  (ed-key e :right)
+  (check (= 15 (e :col)) (string "Right too: " (e :col)))
+  (put e :col 8)
+  (editor/insert e "Q")
+  (check (= "see [Paste #1] Qok" (editor/value e)) (string "typing inside lands after it: " (editor/value e)))
+  (def w (ed-make "see [Paste #2] "))
+  (put w :col 15)
+  (editor/word w -1 true)
+  (check (= "see " (editor/value w)) (string "a word delete takes it whole: " (editor/value w))))
 
 (deftest "a step opened from a list: Esc and Stay go back to the list, on its row; the footer says back"
   (def model (m/make-model :session-id "s-1"))
