@@ -259,6 +259,10 @@
   (when chord
     (def t (string ;(map |($ :text) (dialog/dialog-entry-segs chord false :room 70 :columns @[0 10 0 true]))))
     (check (string/find "Ctrl+Shift+C  Copy" t) t))
+  # A name over the column keeps whole; its description is what gets cut.
+  (def long (dialog/picker-row :label "/generations" :detail (string/repeat "the history of this organism " 4)))
+  (def t (string ;(map |($ :text) (dialog/dialog-entry-segs long false :room 70 :columns @[0 10 0 true]))))
+  (check (string/find "/generations  the history" t) t)
   (press model :escape))
 
 (deftest "dialog: a tab switched back to seats on the row the picker names"
@@ -1416,5 +1420,18 @@
   (press model :backspace)
   (check (= "say three" (dialog/picker-highlighted-value d)) "the picker keeps it too")
   (press model :escape) (press model :escape))
+
+(deftest "a line of prose with no detail does not widen the label column"
+  (def model (frame-model 80 24))
+  (dialog/open-picker-dialog model "Usage"
+                             [(dialog/picker-row :label "13 calls were side work, a session's title or a note, $0.01.")
+                              (dialog/picker-row :label "Spend" :detail "$1.20 today")
+                              (dialog/picker-row :label "First word, typical" :detail "509 ms typical · slow ones 1.2 s")]
+                             nil)
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (def spend (find |(string/find "Spend" $) rows))
+  (check (and spend (< (- (string/find "$1.20" spend) (string/find "Spend" spend)) 25)) spend)
+  (check (find |(string/find "509 ms typical · slow ones 1.2 s" $) rows) "the details whole")
+  (press model :escape))
 
 (finish)

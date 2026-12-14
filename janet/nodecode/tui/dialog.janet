@@ -428,7 +428,11 @@
     # and is dropped where they do not.
     (def label-width (lay/segs-display-width label-segs))
     (def over (and room (> label-width (columns 1)) (or (row :detail-yields) (get columns 3))))
-    (def run-on (and over (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))))
+    # Under :label-column :most the label is what is read (a command's
+    # name): it runs on whole, and the detail is what gets cut.
+    (def run-on (and over (or (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))
+                              (and (get columns 3) (not (row :detail-yields))
+                                   (<= (+ label-width 2 8) (room-past-key))))))
     (when (and over (row :detail-yields) (not run-on)) (set detail ""))
     (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
     (def room (cond run-on label-width
@@ -721,7 +725,13 @@
                 # not the longest: a few long ones (a chord of three keys)
                 # run on into the detail column on their own rows instead.
                 most (and (= :most (dialog :label-column)) (>= (length widths) 10))
-                label-widths (map |($ 1) widths)
+                # A row with no detail runs across the detail column, and a
+                # headline's detail yields: neither sizes the label column.
+                sizing (seq [[w row] :in (map tuple widths (dialog :rows))
+                             :when (and (or (pos? (length (or (row :detail) ""))) (row :detail-segs))
+                                        (not (row :detail-yields)))]
+                         (w 1))
+                label-widths (if (empty? sizing) (map |($ 1) widths) sizing)
                 columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths)))
                           (if most ((sorted label-widths) (math/floor (* 0.9 (dec (length label-widths))))) (max 0 ;label-widths))
                           (max 0 ;(map |($ 2) widths))
