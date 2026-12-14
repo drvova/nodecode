@@ -848,7 +848,7 @@
   (config/invalidate)
   (check (= "m1" (get-in dm [:badge 0])) "the rail shows the model alone")
   (check (= "mock · m1" (dm :now)) "the pane names its provider too")
-  (def ready (count |(= "connected" (get-in $ [:badge 0])) (models/provider-rows)))
+  (def ready (count |(and (not ($ :heading)) ($ :badge)) (models/provider-rows)))
   (def pv (find |(= "Providers" ($ :label)) (settings-sheet/settings-items model)))
   (check (= (if (zero? ready) "None" (string ready " connected")) (get-in pv [:badge 0]))
          "Providers counts what Connect marks connected, local ones too"))

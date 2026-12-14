@@ -102,6 +102,20 @@
 
 # ------------------------------------------------------------- the wizard
 
+(defn provider-badge
+  "The connect step's word for a ready provider NAME with SPEC: `local'
+  for one served on this machine (no key; nothing says it answers),
+  `connected (env)' for a key the environment holds, else `connected'."
+  [name spec]
+  (if (local-provider? spec)
+    ["local" :muted]
+    (let [k (try (provider/credential name spec) ([_] nil))
+          vars ["NODECODE_API_KEY" (get spec "api_key_env")
+                (string (string/ascii-upper (string/replace-all "-" "_" name)) "_API_KEY")
+                "ANTHROPIC_API_KEY" "ANTHROPIC_AUTH_TOKEN" "GOOGLE_API_KEY" "GEMINI_API_KEY" "OPENAI_API_KEY"]
+          from-env (find |(and (string? $) (= k (os/getenv $))) vars)]
+      [(if from-env "connected (env)" "connected") :success])))
+
 (defn provider-rows
   "The connect step's rows: every provider this build and its config know,
   the connected ones Suggested."
@@ -110,7 +124,7 @@
   (def on (filter (fn [[n s]] (provider-ready? n s)) all))
   (def off (filter (fn [[n s]] (not (provider-ready? n s))) all))
   [;(if (empty? on) [] [(row :label "Suggested" :heading true)
-                        ;(seq [[n s] :in on] (row :label n :value n :badge ["connected" :success]))])
+                        ;(seq [[n s] :in on] (row :label n :value n :badge (provider-badge n s)))])
    ;(if (empty? off) [] [(row :label "Connect another" :heading true)
                          ;(seq [[n s] :in off] (row :label n :value n :detail (or (key-pages n) "")))])])
 
