@@ -974,6 +974,42 @@
   (when (and (string? iso) (>= (length iso) 16))
     (string (string/slice iso 0 10) " " (string/slice iso 11 16))))
 
+(defn- export-diff-words
+  "What call ROW did to files, as the transcript says it: `Created hello.py
+  (+1 -0)', `Edited 3 files (+9 -2)'; nil for a call that changed none."
+  [row]
+  (def files (let [f (get-in (if (dictionary? (row :metadata)) (row :metadata) {}) ["workspace_diff" "files"])]
+               (if (indexed? f) (filter |(and (dictionary? $) (string? ($ "path"))) f) [])))
+  (unless (empty? files)
+    (defn verb [f]
+      (def patch (string (or (f "patch") "")))
+      (cond (or (string/find "new file mode" patch) (string/find "--- /dev/null" patch)) "Created"
+            (or (string/find "deleted file mode" patch) (string/find "+++ /dev/null" patch)) "Deleted"
+            "Edited"))
+    (def verbs (distinct (map verb files)))
+    (def added (sum (map |(let [n ($ "added")] (if (number? n) n 0)) files)))
+    (def removed (sum (map |(let [n ($ "removed")] (if (number? n) n 0)) files)))
+    (string (if (= 1 (length verbs)) (first verbs) "Changed") " "
+            (if (= 1 (length files)) ((first files) "path") (string (length files) " files"))
+            " (+" added " -" removed ")")))
+
+(defn- export-call-code
+  "Call ROW's code on one line, each ($ \"name\") its input's string put
+  back in, cut to 120 characters."
+  [row]
+  (def input (try (json/decode (or (row :tool-args) "")) ([_] nil)))
+  (def form (when (dictionary? input) (input "form")))
+  (when (string? form)
+    (def strs (if (dictionary? (input "strings")) (input "strings") {}))
+    (def filled
+      (or (first (peg/match ~(% (any (+ (/ (* "($" (any :s) "\"" (capture (to "\"")) "\"" (any :s) ")")
+                                           ,|(let [v (get strs $)] (if (string? v) (string/format "%j" v) (string "($ \"" $ "\")"))))
+                                        (capture 1))))
+                          form))
+          form))
+    (def line (one-line filled))
+    (if (> (length line) 120) (string (string/slice line 0 119) "…") line)))
+
 (defn session-markdown
   "SID as a Markdown document: its settled turns as the page shows them, a
   fork's parent turns above its own."
@@ -986,7 +1022,15 @@
   (def turns @{})
   (var speaker nil)
   (def stamps @{})
-  (each e (events-of sid) (when (and (= "turn.started" (e "type")) (e "turn_id")) (put stamps (e "turn_id") (e "occurred_at"))))
+  # A fork's inherited turns are stamped in its parents' events.
+  (var at sid)
+  (def walked @{})
+  (while (and at (not (walked at)))
+    (put walked at true)
+    (each e (events-of at)
+      (when (and (= "turn.started" (e "type")) (e "turn_id") (nil? (stamps (e "turn_id"))))
+        (put stamps (e "turn_id") (e "occurred_at"))))
+    (set at (get (store/session (st) at) "parent")))
   (defn flush [] (unless (empty? tools) (array/push blocks (string/join tools "\n")) (array/clear tools)))
   (defn speaking [who] (unless (= who speaker) (set speaker who) (array/push blocks "**Nodecode**")))
   (each row (view :rows)
@@ -1020,7 +1064,10 @@
                    (array/push blocks (string "_Woke: " (one-line (tfmt/wake-words bare)) "_"))))
         "tool_call" (do (speaking :nodecode)
                       (def face (rows/tool-face (row :tool-name) (or (row :tool-args) "") false))
-                      (def title (or (when-let [c (face :commands)] (first c)) (face :code) (face :title)))
+                      (def title (or (export-diff-words row)
+                                     (when-let [c (face :commands)] (first c))
+                                     (when (face :code) (export-call-code row))
+                                     (face :title)))
                       (array/push tools (string "- `" (or (row :tool-name) "tool") "`"
                                                 (if (util/blank? title) "" (string " " (one-line title)))
                                                 (if (get-in row [:metadata "image"]) " · image" "")

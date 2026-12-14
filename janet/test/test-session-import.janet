@@ -147,4 +147,41 @@
   (check (peg/find ~(* "- `eval`" (thru " · stopped")) md) md)
   (put organism/state :store a))
 
+(deftest "a session's Markdown says what a call wrote, not its placeholders"
+  (def f (open-store "i.jsonl"))
+  (store/append f "s6" "session.created" {"title" "write" "cwd" "/tmp"})
+  (store/append f "s6" "turn.input_committed" {"message" "make hello.py" "disposition" "started"} :turn-id "x1")
+  (store/append f "s6" "turn.started" {} :turn-id "x1")
+  (store/append f "s6" "turn.assistant_message_completed"
+                {"blocks" [{"type" "tool_call" "id" "c1" "name" "eval"
+                            "input" {"form" "(write-file \"hello.py\" ($ \"t\"))" "strings" {"t" "print(1)\n"}}}
+                           {"type" "tool_call" "id" "c2" "name" "eval"
+                            "input" {"form" "(slurp ($ \"p\"))" "strings" {"p" "notes.txt"}}}]} :turn-id "x1")
+  (store/append f "s6" "turn.tool_result"
+                {"call-id" "c1" "tool-name" "eval" "result" "ok"
+                 "metadata" {"workspace_diff" {"files" [{"path" "hello.py" "added" 1 "removed" 0
+                                                         "patch" "--- /dev/null\n+++ b/hello.py\n"}]}}} :turn-id "x1")
+  (store/append f "s6" "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" "hi"} :turn-id "x1")
+  (store/append f "s6" "turn.completed" {} :turn-id "x1")
+  (def md (string (api/session-markdown "s6")))
+  (check (string/find "- `eval` Created hello.py (+1 -0)" md) md)
+  (check (string/find "(slurp \"notes.txt\")" md) md)
+  (check (not (string/find "($ " md)) "no placeholder is left")
+  (put organism/state :store a))
+
+(deftest "a fork's Markdown stamps its parent's turns too"
+  (def f (open-store "j.jsonl"))
+  (store/append f "p1" "session.created" {"title" "parent" "cwd" "/tmp"})
+  (store/append f "p1" "turn.input_committed" {"message" "first" "disposition" "started"} :turn-id "y1")
+  (store/append f "p1" "turn.started" {} :turn-id "y1")
+  (def end (store/append f "p1" "turn.completed" {} :turn-id "y1"))
+  (store/append f "p1" "workspace.captured" {"checkpoint-id" "k1" "anchor-position" (end "seq")} :turn-id "y1")
+  (store/append f "f1" "session.created" {"title" "fork" "parent" "p1" "fork_cursor" (end "seq") "anchor-turn-id" "y1"})
+  (store/append f "f1" "turn.input_committed" {"message" "second" "disposition" "started"} :turn-id "y2")
+  (store/append f "f1" "turn.started" {"parent-turn-id" "y1"} :turn-id "y2")
+  (store/append f "f1" "turn.completed" {} :turn-id "y2")
+  (def md (string (api/session-markdown "f1")))
+  (check (= 2 (length (string/find-all "**You** · " md))) md)
+  (put organism/state :store a))
+
 (finish)
