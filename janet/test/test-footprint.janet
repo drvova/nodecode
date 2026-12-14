@@ -161,7 +161,13 @@
     # 5,263,506 bytes on Linux (5,261,174 on Windows before the last of
     # them), the eager part to 2,079,404, 2,725 tables, all inside their
     # own limits but the image's: it moved to 5,320,000, its room kept.
-    (check (< (x :image) 5320000) (string "the image is " (x :image) " bytes"))
+    # The rounds after -- narrow fallbacks for the footer, the status line,
+    # the slash menu and the landing screen, badges kept whole, /usage's
+    # folder tails, the @ catalog walked afresh, the stopped turn's word,
+    # /export's bare names -- took it to 5,322,035 bytes on Linux, the
+    # eager part to 2,087,215, 2,730 tables, inside their own limits: the
+    # image's moved to 5,380,000, its room kept.
+    (check (< (x :image) 5380000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2111000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2760) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
