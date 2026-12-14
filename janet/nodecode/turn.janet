@@ -589,6 +589,8 @@
     # The attempt's first and last delta: its wait and its streaming time.
     (def clock @{})
     (def publish (delta-publisher sid tid))
+    # The round's streamed answer so far, what a cancel keeps (finish-turn).
+    (put turn :partial @"")
     # The provider's context rejections this round has recovered from: past
     # context/max-overflow-recoveries the rejection is no longer stopped
     # before the failover chain, and walks the chain and the retry ladder
@@ -603,10 +605,14 @@
                                (def now (util/monotonic))
                                (unless (clock :first) (put clock :first now))
                                (put clock :last now)
+                               (when (and (= "text" (d "kind")) (turn :partial))
+                                 (buffer/push (turn :partial) (or (d "text") "")))
                                (publish d))
                              :session sid :recovers (< overflow-recoveries context/max-overflow-recoveries)
                              :on-event (fn [e]
                                          (table/clear clock)
+                                         # a new attempt streams the answer afresh
+                                         (when (index-of (e :kind) [:retry :voided]) (put turn :partial @""))
                                          (case (e :kind)
                                            :retry (append sid "turn.provider_retry"
                                                           (tabseq [k :in [:attempt :scope :stream-attempt :request-retries-used
@@ -673,6 +679,7 @@
     (def calls (filter |(= "tool_call" ($ "type")) (result "content")))
     # The pictures the answer names, read once as it completes.
     (def images (facts/answer-images (text-of (result "content")) (get (session sid) "cwd")))
+    (put turn :partial nil)
     (append sid "turn.assistant_message_completed"
             (merge @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
                      "stop_reason" (result "stop_reason") "provider" (result "provider") "model" (result "model")}
@@ -850,6 +857,19 @@
     (checkpoint/move-head st sid parent :reason checkpoint/head-move-reason-retract :boundary-kind "user_message")
     (checkpoint/broadcast-head-moved sid parent tid "user_message" checkpoint/head-move-reason-retract)))
 
+(defn- keep-partial
+  "What a cancelled round had streamed, kept as its answer: an assistant
+  message marked interrupted, so the transcript shows it after a reload and
+  the next turn's model sees how far it got."
+  [sid turn]
+  (def text (string/trimr (string (or (turn :partial) ""))))
+  (put turn :partial nil)
+  (unless (empty? text)
+    (def blocks @[@{"type" "text" "text" text}])
+    (append sid "turn.assistant_message_completed"
+            @{"role" "assistant" "message" (assistant-wire blocks) "blocks" blocks
+              "stop_reason" "cancelled" "interrupted" true} (turn :id))))
+
 (defn- finish-turn [sid turn status err]
   (def r (rt sid))
   (put r :turn nil)
@@ -857,7 +877,8 @@
   (put turn :previous-body nil)
   (case status
     :failed (append sid "turn.failed" @{"error" (string (if (dictionary? err) (or (err :provider-error) err) err))} (turn :id))
-    :cancelled (do (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract)) "reason" (turn :cancel-reason)} (turn :id))
+    :cancelled (do (keep-partial sid turn)
+                 (append sid "turn.cancelled" @{"retracted" (truthy? (turn :retract)) "reason" (turn :cancel-reason)} (turn :id))
                  (try (retract-if-asked sid turn) ([e] (eprint "retract: " e))))
     nil)
   (pump sid))

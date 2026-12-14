@@ -522,6 +522,10 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   user text (upstream's SYSTEM-STUB-TEXT)."
   "[system] ")
 
+(def cancelled-turn-text
+  "The harness's line where a turn the user stopped ended."
+  "The user stopped this turn before it finished. What was said above is as far as it got; do not resume it unless asked.")
+
 # --- thinned rounds ------------------------------------------------------------
 # Upstream: engine/context.lisp's thinned rounds.  A live turn that outgrows
 # its window thins its older rounds before any of them leaves: each long tool
@@ -646,6 +650,11 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
                       result))
           (array/push out @["tool" [@{"type" "tool_result" "id" (p "call-id") "name" (p "tool-name")
                                       "text" (string text "\n" (seq-line (e "seq") (get-in p ["metadata" "spend"]))) "is_error" (p "failed")}] id t]))
+        # A cancelled turn says so where it ended, as the harness's own
+        # message: the next prompt is then not read as asking for both.
+        "turn.cancelled"
+        (unless (p "retracted")
+          (array/push out @["user" [@{"type" "text" "text" (string system-stub-prefix cancelled-turn-text)}] nil t :reminder]))
         # A prompt change stands where it was noticed, as the harness's own
         # message (turn-prompt).
         "turn.context.prompt"

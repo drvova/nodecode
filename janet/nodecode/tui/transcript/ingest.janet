@@ -690,7 +690,13 @@
   (ingest-message-fact state "assistant"
                        (continued-part (format/fact-message-content p) (or (p "continued-content-chars") (p "continued_content_chars")))
                        :reasoning (continued-part (reasoning-of p) (or (p "continued-reasoning-chars") (p "continued_reasoning_chars")))
-                       :turn-id (meta event "turn_id") :metadata (p "metadata")))
+                       :turn-id (meta event "turn_id") :metadata (p "metadata"))
+  # An answer a cancel kept (turn.janet's keep-partial) reads as stopped.
+  (when (p "interrupted")
+    (when-let [row (find-last |(and (assistant-text? $) (row-turn-matches? $ (meta event "turn_id")))
+                              (state :tail-rows))]
+      (put row :voided "Stopped.")))
+  state)
 
 (def event-folds
   "Stored event type -> (fn [state event]) folding it.  The extension point a
