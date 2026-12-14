@@ -423,14 +423,26 @@
                                     (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil)))
                        :marks-ink (sheet-ink :muted :ground ground))))))
 
+(defn- rail-width
+  "The rail's columns at a sheet WIDTH wide: a third (36 at most), or as
+  much as its widest row asks -- a label and its value whole -- up to half."
+  [sheet width]
+  (def base (min 36 (math/floor (/ width 3))))
+  (def asks (max 0 ;(seq [item :in (or (sheet :items) [])]
+                      (+ (theme/text-display-width (or (item :label) ""))
+                         (if (item :heading) 1 3)
+                         (if-let [b (item :badge)] (+ 1 (theme/text-display-width (b 0))) 0)))))
+  # The lane's own padding, a column each side.
+  (max base (min (+ asks 2) (math/floor (/ width 2)))))
+
 (defn- list-sheet-wide
   "From 84 columns: the title, the search field and the list on a rail a
-  third of the sheet wide (36 at most), the chosen item and the key row in
-  the pane beside it."
+  third of the sheet wide (36 at most, more while a row asks for it), the
+  chosen item and the key row in the pane beside it."
   [sheet edges width height]
   (def [rail pane] [(sheet-ground :sheet-rail) (sheet-ground :sheet)])
   (layout/row {}
-    (sheet-lane rail edges {:width (min 36 (math/floor (/ width 3))) :pad [1 1 2 1]}
+    (sheet-lane rail edges {:width (rail-width sheet width) :pad [1 1 2 1]}
         (sheet-leaf {:pad [0 1]}
                     (fn [c x y w _]
                       (canvas/write c x y (text/clip (sheet :title) w) (sheet-ink :title :ground rail :bold true))))
