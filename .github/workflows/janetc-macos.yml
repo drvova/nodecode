@@ -1,4 +1,4 @@
-# janetc on a hosted Mac: builds every janetc golden test as a native .so and as a
+# janetc on hosted Macs (Apple Silicon and Intel): builds every janetc golden test as a native .so and as a
 # standalone executable (the launcher's macOS branch: Mach-O .incbin, mkstemp boot file,
 # libkernel.a from Homebrew's Chez Scheme), runs both, and diffs them against the
 # expected output.
@@ -13,7 +13,11 @@ on:
 
 jobs:
   golden:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]   # Apple Silicon and Intel
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Chez Scheme

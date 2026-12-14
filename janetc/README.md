@@ -104,8 +104,8 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, and li
 - Number printing follows Janet's `pp.c`: zero prints as `0`, integral values within ±2^53 print as integers,
   and everything else prints in C's `%.15g` form, e.g. `3.6028797018964e+16`. This matched glibc's
   `printf` exactly on 199,786 random doubles.
-- On macOS the golden tests pass on a hosted Apple Silicon Mac (`janetc-macos` workflow, Homebrew
-  Chez Scheme 10.4.1), as `.so` and as a standalone arm64 executable. Intel Macs have not been tested.
+- On macOS the `janetc-macos` workflow runs the golden tests on hosted Apple Silicon (`macos-15`) and
+  Intel (`macos-15-intel`) Macs with Homebrew Chez Scheme, as `.so` and as a standalone executable.
 - Value rendering follows Janet's `pp.c`. `print`/`string` show nil as empty and reference types as
   `<array 0x...>`. `describe` (and `%v`) quotes strings and keywords, but also keeps reference
   types opaque. `%p`/`%m` are a port of `janet_pretty_one`: they print over several lines and fold
@@ -114,9 +114,10 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, and li
   30 entries), its string escapes, `<cycle N>`, and the `_name` of a table's prototype. A quoted
   `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
   as in Janet.
-- Reference types print with their real address, as in Janet. Chez's collector moves objects,
-  so an object is pinned (`lock-object`) the first time its address is shown, and keeps it from
-  then on. A pinned object is never reclaimed, so printing very many distinct objects this way
-  retains them.
+- Reference types print with their real address, as in Janet: the address an object has when it
+  is first shown, remembered in a weak table so it stays the same for the object's life and the
+  object can still be collected. Chez's collector moves objects, so a newer object can end up
+  where an older, still live one was first shown; it then takes the next free 16-byte slot, so
+  two live objects never print the same address.
 - Both golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
   source) line for line.

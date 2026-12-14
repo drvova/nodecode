@@ -613,14 +613,30 @@
     (cond [(eq? x jnil) ""]
           [(jkw? x) (jkw-name x)]
           [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
-  ;; Real addresses, as Janet prints them. Chez's collector moves objects, so an object is
-  ;; pinned with lock-object the first time its address is shown; it then keeps that address
-  ;; for life, like a Janet object. The cost: a pinned object is never reclaimed, so only
-  ;; objects that were actually printed this way are retained.
+  ;; Real addresses, as Janet prints them, without pinning anything. An object's address is
+  ;; read the first time it is shown and remembered in a weak table, so it prints the same for
+  ;; its whole life (Janet's objects never move) and can still be collected. Chez's collector
+  ;; moves objects, so a newer object can come to occupy an address that an older, still live
+  ;; object was shown with; it then takes the next free 16-byte slot, so two live objects
+  ;; never print the same address.
+  (define shown-address (make-weak-eq-hashtable))
+  (define address-owner (make-eqv-hashtable))   ; address -> weak pair holding its object
+  (define owner-limit 1024)
+  (define (prune-owners!)
+    (let-values ([(ks vs) (hashtable-entries address-owner)])
+      (vector-for-each (lambda (k w) (when (bwp-object? (car w)) (hashtable-delete! address-owner k))) ks vs))
+    (set! owner-limit (max 1024 (* 2 (hashtable-size address-owner)))))
   (define (object-address x)
-    (unless (locked-object? x) (lock-object x))
-    (let ([a (#%$object-address x 0)])
-      (- a (logand a 7))))
+    (or (hashtable-ref shown-address x #f)
+        (let loop ([a (let ([raw (#%$object-address x 0)]) (- raw (logand raw 7)))])
+          (let ([w (hashtable-ref address-owner a #f)])
+            (if (and w (not (bwp-object? (car w))))
+                (loop (+ a 16))
+                (begin
+                  (when (>= (hashtable-size address-owner) owner-limit) (prune-owners!))
+                  (hashtable-set! address-owner a (weak-cons x '()))
+                  (hashtable-set! shown-address x a)
+                  a))))))
   (define (opaque-name type x)
     (let ([hex (string-upcase (number->string (object-address x) 16))])
       (string-append "<" type " 0x"
