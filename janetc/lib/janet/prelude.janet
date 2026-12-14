@@ -525,6 +525,8 @@
 (def *err* :err)
 (def *err-color* :err-color)
 (def *executable* :executable)
+(def *current-file* :current-file)
+(def *debug* :debug)
 (defmacro protect [& body]
   (def f (gensym))
   (def r (gensym))
