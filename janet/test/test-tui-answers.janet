@@ -312,9 +312,10 @@
   (cc/open-answer-dialog model (dialog-answer "View" @[@{"label" "Type one" "ask" @{"label" "Viewport" "line" "/details"}}]))
   (press model :enter)
   (type-string model "standard")
+  (check (string/find "esc back" ((dialog/current model) :hint)) "the field says Esc goes back")
   (press model :escape)
   (check (= :developer (model :tool-detail)) "Esc ran nothing")
-  (check (= "Viewport put away" (status-said model))))
+  (check (= "View" ((dialog/current model) :title)) "Esc goes back to the rows it came from"))
 
 (deftest "answers: a builtin's dialog here runs a row's line in this shell"
   (def model (frame-model))

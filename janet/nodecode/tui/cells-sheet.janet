@@ -302,14 +302,16 @@
   (put s :on-enter
        (fn [model s item]
          (unless (= (item :gen) (last gens))
+           (dialog/come-back-to model s)
            (dialog/open-picker-dialog
              model (string "Go back to generation " (item :value) "?")
              [(dialog/picker-row :label "Stay where it is" :value false)
               (dialog/picker-row :label (string "Restore generation " (item :value)) :value true :tone :danger)]
              (fn [model yes]
-               (when yes
+               (if yes
                  (admin-call model "rollback" [(string (item :value))]
-                             (fn [model text error-p] (composer/show-status model text :error-p error-p))))
+                             (fn [model text error-p] (composer/show-status model text :error-p error-p)))
+                 (dialog/back-to model s))
                nil)
              :subtitle "Every cell folder goes back to what it recorded; newer folders go to the trash."))))
   nil)

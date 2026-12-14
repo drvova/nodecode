@@ -195,18 +195,20 @@
 
 (defn ask-in-field
   "Ask for ASK's text (a row's ask as its JSON) in the panel's field: Enter
-  runs its line with the text as a typed line, Esc puts it away."
-  [model ask]
+  runs its line with the text as a typed line, Esc puts it away -- back on
+  PARENT's list when there is one."
+  [model ask &opt parent]
   (def what (or (jtext ask "label") "Text"))
   (def line (jtext ask "line"))
   (def d (dialog/picker-dialog :title what :input-label what :input ""
                                :input-context (or (jtext ask "placeholder") "")
-                               :hint (string "enter " (or (jtext ask "verb") "run") "  esc put away")
+                               :hint (string "enter " (or (jtext ask "verb") "run") (if parent "  esc back" "  esc put away"))
                                :kind :ask))
   (put d :on-input
        (fn [model text]
          (cond
-           (nil? text) (do (dialog/set-dialog model nil) (show model (string what " put away")))
+           (nil? text) (if parent (dialog/back-to model parent)
+                         (do (dialog/set-dialog model nil) (show model (string what " put away"))))
            (empty? (string/trim text)) (show model (string "Type the " (string/ascii-lower what) " first, or Esc"))
            (do (dialog/set-dialog model nil)
              (when line (run-here model (ask-line line text)))))))
@@ -252,7 +254,7 @@
     (defn ask [model value]
       (when-let [a (jobject value "ask")]
         (dialog/set-dialog model nil)
-        (ask-in-field model a)
+        (ask-in-field model a picker)
         true))
     (set picker
          (dialog/open-picker-dialog

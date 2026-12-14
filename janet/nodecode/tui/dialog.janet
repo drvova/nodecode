@@ -284,6 +284,18 @@
   (picker-notify-highlight model dialog :instant (not= delivery :staged))
   dialog)
 
+(defn come-back-to
+  "Esc in the step about to open, from PARENT (a dialog or sheet), seats
+  PARENT again as it was, its row still highlighted."
+  [model parent]
+  (when parent (put model :return-to (fn [model] (set-dialog model parent)))))
+
+(defn back-to
+  "Seat PARENT again now (a step's Stay or Keep): the step's way back is spent."
+  [model parent]
+  (put model :return-to nil)
+  (set-dialog model parent))
+
 (defn dismiss-dialog "Close the dialog, then call HANDLER (its on-cancel, or nil) on MODEL." [model handler]
   (set-dialog model nil)
   (when handler (handler model)))
@@ -740,7 +752,9 @@
   # With no row to act on, the keys that act on a row are left out.
   (def rowless (and (nil? (dialog :input-label)) (empty? (picker-visible-rows dialog))))
   (defn row-key? [unit] (and (indexed? unit) (index-of (unit 0) ["enter" "↑↓" "→" "←" "←→" "space" "f2" "i"])))
-  (def units (seq [unit :in [;(filter |(not (and rowless (row-key? $))) (or hints (hint-key-units hint)))
+  # A step with a way back says so: Esc there returns to the list it came from.
+  (defn esc-back [unit] (if (and (model :return-to) (indexed? unit) (= "esc" (unit 0)) (= "close" (unit 1))) ["esc" "back"] unit))
+  (def units (seq [unit :in [;(map esc-back (filter |(not (and rowless (row-key? $))) (or hints (hint-key-units hint))))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]

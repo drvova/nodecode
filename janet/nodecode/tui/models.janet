@@ -178,7 +178,7 @@
       nil)
     :kind :connect :searchable true :search-placeholder "Search providers"
     :context (or context "") :subtitle "Choose a provider."
-    :hint (or hint "enter select  esc close  ↑↓ navigate  type search")
+    :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate  type search"))
     :no-match-label "No matching providers" :on-cancel on-cancel)
   nil)
 

@@ -2145,4 +2145,35 @@ print(json.dumps({"seen": seen}))
   (ed-key g :backspace)
   (check (= "plai" (editor/value g)) "other text a character at a time"))
 
+(deftest "a step opened from a list: Esc and Stay go back to the list, on its row; the footer says back"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (defn press [code] (frame/update model (msg/key code)))
+  (var parent nil)
+  (defn open-parent []
+    (set parent (dialog/open-picker-dialog
+                  model "Things" [(dialog/picker-row :label "First" :value 1) (dialog/picker-row :label "Second" :value 2)]
+                  (fn [model v]
+                    (dialog/come-back-to model parent)
+                    (dialog/open-picker-dialog
+                      model "Sure?" [(dialog/picker-row :label "Stay" :value false) (dialog/picker-row :label "Go" :value true)]
+                      (fn [model yes] (unless yes (dialog/back-to model parent)) nil))
+                    nil)
+                  :enter-keeps true)))
+  (open-parent)
+  (press :down)
+  (press :enter)
+  (check (= "Sure?" ((dialog/current model) :title)) "the step opens")
+  (check (string/find "esc  back" (screen)) (screen))
+  (press :escape)
+  (check (= parent (dialog/current model)) "Esc seats the list again")
+  (check (= 1 (parent :selection)) "on the row it was on")
+  (check (string/find "esc  close" (screen)) "the list itself closes")
+  (press :enter)
+  (press :enter)
+  (check (= parent (dialog/current model)) "Stay seats the list again")
+  (press :escape)
+  (check (nil? (dialog/current model)) "Esc on the list then closes it, not back into the list"))
+
 (finish)

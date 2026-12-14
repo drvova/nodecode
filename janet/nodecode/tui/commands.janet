@@ -712,11 +712,14 @@
   (put d :on-delete
        (fn [model name]
          (unless (= name "fresh")
+           (dialog/come-back-to model d)
            (dialog/open-picker-dialog
              model (string "Delete " name "?")
              [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
              (fn [model yes]
-               (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model text :error-p error-p))))
+               (if yes
+                 (admin-call model "image-delete" [name] (fn [model text error-p] (show model text :error-p error-p)))
+                 (dialog/back-to model d))
                nil)))
          nil))
   (put d :on-rename
