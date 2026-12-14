@@ -244,8 +244,8 @@
                   "bytes" size "unsaved" unsaved})
   (write-private (manifest-path name) (json/encode manifest 2))
   (put organism/state :image @{:name name :saved saved})
-  (string "snapshot " name " taken in " (string/format "%.2f" (- (util/monotonic) started)) " s: "
-          (size-text (manifest "bytes")) ", running from it now; nodecode snapshots switch " name " goes back to it later"
+  (string "Snapshot " name " taken in " (string/format "%.2f" (- (util/monotonic) started)) " s ("
+          (size-text (manifest "bytes")) "); /snapshots, or `nodecode snapshots switch " name "`, goes back to it later"
           (if (empty? unsaved) ""
             (string "\nnot kept, it cannot be frozen (" (length unsaved) "):"
                     (string/join (map |(string "\n  " ($ "kind") " " ($ "name") ": " ($ "reason")) unsaved))))))

@@ -37,7 +37,7 @@
   (ev "(var counter 0)\n(defn bump [] (++ counter))\n(bump)\n(bump)\n(bump)")
   (ev "(def table-value @{:a [1 2 3] :nested @{:b \"text\"}})")
   (def said (images/save-image "first"))
-  (check (string/find "snapshot first taken" said) said)
+  (check (string/find "Snapshot first taken" said) said)
   (check (util/file? (images/image-path "first")) "the image is written under the home")
   (check (util/file? (images/manifest-path "first")) "with its manifest")
   (check-mode (images/image-directory "first") 8r700 "its directory is private")
@@ -169,7 +169,7 @@
 
 (deftest "a dated name is taken when none is given"
   (def said (images/save-image))
-  (check (peg/match ~(* "snapshot " :d :d :d :d "-" :d :d "-" :d :d "-" :d :d :d :d) said) said))
+  (check (peg/match ~(* "Snapshot " :d :d :d :d "-" :d :d "-" :d :d "-" :d :d :d :d) said) said))
 
 # ------------------------------------------------ the built program, restarted
 
@@ -241,7 +241,7 @@
   (eval-turn port "(hook 'bump :twice (fn [next] (next) (next)))")
   (def taken (nc "snapshot" "warm-state"))
   (check (zero? (taken :code)) (taken :err))
-  (check (string/find "snapshot warm-state taken" (taken :out)) (taken :out))
+  (check (string/find "Snapshot warm-state taken" (taken :out)) (taken :out))
   (eval-turn port "(tick)\n(bump)")
   (def listed (nc "snapshots"))
   (check (string/find "warm-state" (listed :out)) "the running organism lists it")
