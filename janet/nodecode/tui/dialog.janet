@@ -442,11 +442,20 @@
     (array/push segs (seg :text (string "  " (paint/clipped-path (home-abbreviated (row :path)) left)) :tone :muted))
     segs))
 
+(defn bare-header?
+  "Whether DIALOG's header has nothing under its title row: no search, no
+  subtitle, no summary -- no third row, and one blank, not three."
+  [dialog]
+  (and (not (dialog :searchable)) (empty? (or (dialog :summary-rows) []))
+       (zero? (length (or (dialog :subtitle) "")))))
+
 (defn dialog-header-row-count
   "Header rows: tab row, blank, summary (or its rows), blank; TIGHT
-  without the blanks."
+  without the blanks.  A bare header is its title row and a blank."
   [dialog &opt tight]
-  (or (dialog :header-rows) (+ (if tight 1 3) (max 1 (length (dialog :summary-rows))))))
+  (or (dialog :header-rows)
+      (if (bare-header? dialog) (if tight 1 2)
+        (+ (if tight 1 3) (max 1 (length (dialog :summary-rows)))))))
 
 
 (defn dialog-input-field "[label shown] of a dialog in input mode, or nil." [dialog]
@@ -615,11 +624,12 @@
            ;(if (and (not tabs) (pos? (length (dialog :context)))) [(seg :text (dialog :context) :tone :muted)] [])]
           surface :col 0 :right (when (and tabs (pos? (length context))) [(seg :text context :tone :muted)]))
     ;(if tight [] [(line nil [] surface)])
-    ;(if (pos? (length (dialog :summary-rows)))
-       (map |(line nil $ surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
-       [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
-              :mark (and (not (dialog :searchable)) dialog-row-overflow-mark))])
-    ;(if tight [] [(line nil [] surface)])))
+    ;(cond (and (bare-header? dialog) (nil? (dialog :header-rows))) []
+           (pos? (length (dialog :summary-rows)))
+           (map |(line nil $ surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
+           [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
+                  :mark (and (not (dialog :searchable)) dialog-row-overflow-mark))])
+    ;(if (or tight (and (bare-header? dialog) (nil? (dialog :header-rows)))) [] [(line nil [] surface)])))
 
 (defn docked-dialog-list-rows
   "The body's list: the windowed rows with the scrollbar, the input body, or

@@ -428,7 +428,9 @@
       (put sheet :offset
            (list/paint canvas x top w h (length v) sel (sheet :offset)
                        (fn [at r selected]
-                         (paint-item canvas x r w (v at) selected ground)
+                         # A list that scrolls keeps its last column for the
+                         # ▴/▾ marks, apart from the values.
+                         (paint-item canvas x r (if (> (length v) h) (dec w) w) (v at) selected ground)
                          (sheet-hit sheet r x (+ x w)
                                     (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil)))
                        :marks-ink (sheet-ink :muted :ground ground))))))
