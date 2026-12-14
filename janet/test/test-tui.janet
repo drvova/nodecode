@@ -333,6 +333,13 @@
             (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 24800 :tools 2
                                    :usage {:input 3600 :cached 32400 :output 4000}}))
          "elapse, calls, tokens and the cache's share")
+  (let [lines ((lay/row-display-block @{:kind :finish-divider :text ""
+                                        :worked @{:outcome "completed" :elapsed-ms 4500 :tools 1
+                                                  :usage {:input 6 :cached 2500 :output 100}}} :width 52) :lines)
+        texts (filter |(not (empty? $)) (map |(string/trim (lay/plain-frame-row $)) lines))]
+    (check (= 1 (length texts)) (string "narrow: the worked line stays one row: " (string/format "%q" texts)))
+    (check (string/has-prefix? "Worked for 4.5s · 1 tool call" (first texts)) "its time and calls kept")
+    (check (not (string/has-suffix? "·" (first texts))) "whole parts dropped"))
   (check (= "Stopped after 1m 05s · 0 tool calls" (ig/turn-worked-text @{:outcome "cancelled" :elapsed-ms 65000}))
          "a cancelled turn says so")
   (check (= "Worked · 1 tool call · ~12 tokens"

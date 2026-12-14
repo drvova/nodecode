@@ -1169,8 +1169,16 @@
                     [(error-summary-lline t :tone :diagnostic-block :role :diagnostic :italic true :keep "turn failed: " :open open)
                      ;(if open (map |(copy-lline $ :role :system-cont) (system-notice-llines t true)) [])])
                   (system-notice-llines t (row :error-p)))))))
-        :finish-divider (let [t (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))]
-                          [(lline :text t :tone :muted :role :status :hang 2 :spans (diamond-spans t))])
+        :finish-divider (let [t (if (row :worked) (ig/turn-worked-text (row :worked)) (string/trim text))
+                              build |(lline :text $ :tone :muted :role :status :hang 2 :spans (diamond-spans $))
+                              room ((lline-widths (build t) width) 0)
+                              parts (string/split " · " t)
+                              # Too wide for one row: whole " · " parts go from the end
+                              # (the time and the calls stay), never a lone word wrapped.
+                              fits (find |(<= (theme/text-display-width $) room)
+                                         (seq [n :down-to [(length parts) (min 2 (length parts))]]
+                                           (string/join (array/slice parts 0 n) " · ")))]
+                          [(build (or fits t))])
         :eviction-divider (let [t (string/trim text)]
                             [(lline :text t :tone :muted :role :status :hang 2 :dim true :spans (diamond-spans t))])
         :pending-input nil
