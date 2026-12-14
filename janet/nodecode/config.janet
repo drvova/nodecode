@@ -36,7 +36,8 @@
 (defn- file-stamp
   "What says the file at P changed: its mtime (whole seconds), and its inode
   and size -- every write here is an atomic rename, a new inode, so another
-  process's write in the same second as the last read is seen too."
+  process's write in the same second as the last read is seen too (Windows
+  reports no inode: there the size alone tells such a write)."
   [p]
   (when-let [st (os/stat p)] [(st :modified) (st :inode) (st :size)]))
 

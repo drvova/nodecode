@@ -292,6 +292,7 @@
   # atomic rename, a new inode, and the mtime of the same whole second
   (def tmp (string p ".other"))
   (spit tmp `{"general": {"default_model": {"effort": "high"}}}`)
+  (when util/windows? (os/rm p)) # as set-in! does: Windows renames onto no existing file
   (os/rename tmp p)
   (check (= "high" (config/get-in ["general" "default_model" "effort"])) "read again, not the cached low"))
 
