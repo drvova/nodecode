@@ -189,6 +189,13 @@
   (press model :enter)
   (check (= "half a thought" (editor/value (model :editor))) "the next ctrl+r brings it back"))
 
+(deftest "slash: a command that takes no arguments, given some, keeps the line to fix"
+  (def model (frame-model 100 30))
+  (type-string model "/redo now")
+  (press model :enter)
+  (check (= "/redo now" (editor/value (model :editor))) "the line stays")
+  (check (string/find "does not take arguments" ((composer/active-status model) :text)) "and the refusal shows"))
+
 (deftest "dialog: /help finds a command by its alias"
   (def model (frame-model 100 30))
   (commands/open-help-dialog model)
@@ -212,6 +219,27 @@
     (check (rows-carry? rows "esc") (string h " rows: the keys stay"))
     (set last-count n)
     (press model :escape)))
+
+(deftest "dialog: a panel over the home screen leaves the mark whole or none of it"
+  (each h [20 24 28 30 32 36 40]
+    (def model (frame-model 120 h))
+    (commands/open-help-dialog model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def top (take-while |(not (string/find "Shortcuts" $)) rows))
+    (def marked (length (filter |(peg/find ~(set "▄▀█") $) top)))
+    (check (index-of marked [0 3]) (string h " rows: " marked " mark rows above the panel"))
+    (press model :escape)))
+
+(deftest "dialog: a tab switched back to seats on the row the picker names"
+  (def model (frame-model 100 30))
+  (def d (dialog/open-picker-dialog model "Models" (seq [i :range [0 6]] (dialog/picker-row :label (string "m" i) :value i))
+                                    (fn [&] nil) :tabs [@{:label "Main" :value nil} @{:label "Other" :value nil}]))
+  (put d :seat-value (fn [d] (when (= 0 (d :tab)) 4)))
+  (press model :tab)
+  (check (= 0 (d :selection)) "another tab: the top")
+  (press model :tab)
+  (check (= 4 ((dialog/picker-highlighted-row d) :value)) "back: the named row")
+  (press model :escape))
 
 (deftest "dialog: Enter over a search that matches nothing keeps the list and the search"
   (def model (frame-model 100 30))
@@ -248,6 +276,8 @@
   (type-string model "gener")
   (def visible (map |($ :label) (dialog/picker-visible-rows (dialog/current model))))
   (check (= "/generations" (first visible)) "a query narrows the list")
+  (check (rows-carry? (frame/compose-frame model) (string "Shortcuts (" (length visible) " of " (length labels) ")"))
+         "the title counts what the query keeps")
   (press model :escape)
   (check (dialog/current model) "Esc first clears the query")
   (press model :escape)
@@ -375,6 +405,27 @@
               @{"name" "broken" "description" "A cell that failed" "source" "own" "on" true
                 "failures" @[@{"text" "boom: no such file"}]}
               @{"name" "voice" "description" "Voice in and out" "source" "shipped" "on" false}]})
+
+(deftest "sheet: Esc clearing the search keeps the selection on its item"
+  (def model (frame-model 120 34))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"} @{:label "gamma"}]
+                                (fn [item] @[]) []))
+  (type-string model "gam")
+  (check (= "gamma" ((sheet/list-sheet-chosen s) :label)) "the search finds it")
+  (press model :escape)
+  (check (= "" (s :query)) "Esc clears the search")
+  (check (= "gamma" ((sheet/list-sheet-chosen s) :label)) "and the selection stays on it")
+  (press model :escape))
+
+(deftest "sheet: an empty list sheet leaves out the keys that act on a row"
+  (def model (frame-model 120 34))
+  (sheet/open-list-sheet model "Jobs" @[] (fn [item] @[])
+                         [["space" "pause/resume"] ["enter" "run now"] ["x" "remove"] ["esc" "close"]])
+  (def rows (sheet-rows model))
+  (check (rows-carry? rows "close") "esc still closes")
+  (check (not (rows-carry? rows "run now")) "enter run now is left out")
+  (check (not (rows-carry? rows "remove")) "x remove too")
+  (press model :escape))
 
 (deftest "sheet: Home and End reach a list sheet's ends, past its headings"
   (def model (frame-model 120 34))

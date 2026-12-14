@@ -242,11 +242,19 @@
   (when (and picture (not (empty? (or (picture :rows) [])))) (put dialog :picture picture))
   dialog)
 
-(defn picker-tab-mutate "Move the strip DELTA tabs, wrapping; the list at its top." [dialog delta]
+(defn picker-tab-mutate
+  "Move the strip DELTA tabs, wrapping; the list at its top, or on the row
+  the dialog's :seat-value (fn [dialog] -> value) names when that tab shows
+  it (the model in use, back on /model's Main)."
+  [dialog delta]
   (when-let [tabs (dialog :tabs)]
     (put dialog :tab (% (+ (% (+ (dialog :tab) delta) (length tabs)) (length tabs)) (length tabs)))
     (forget-visible-memo dialog)
     (picker-seat-top dialog)
+    (when-let [f (dialog :seat-value)
+               v (f dialog)
+               i (find-index |(deep= ($ :value) v) (picker-visible-rows dialog))]
+      (put dialog :selection i))
     (dialog :tab)))
 
 (defn picker-tab-pick "Show tab INDEX of the open dialog's strip.  True when it is one." [model index]
@@ -536,6 +544,19 @@
   the first not tight, shows."
   6)
 
+(defn shown-title
+  "DIALOG's title as the header shows it: a count `(N)' of every row reads
+  `(M of N)' while a search keeps M of them."
+  [dialog]
+  (def title (dialog :title))
+  (def total (length (or (dialog :rows) [])))
+  (def suffix (string "(" total ")"))
+  (if (and (dialog :searchable) (pos? (length (or (dialog :search) "")))
+           (string/has-suffix? suffix title))
+    (let [shown (length (filter |(not ($ :heading)) (picker-visible-rows dialog)))]
+      (string (string/slice title 0 (- (length title) (length suffix))) "(" shown " of " total ")"))
+    title))
+
 (defn docked-tight?
   "Whether MODEL's window is short enough that a docked panel drops its
   blank padding rows: the list gets them."
@@ -554,7 +575,7 @@
     {:height (dialog :header-rows)}
     (line :title
           [;(if (or (not tabs) (pos? (length (dialog :title))))
-              [(seg :text (string " " (dialog :title) " " (if tabs " " "")) :tone (if tabs :muted (dialog :title-tone))
+              [(seg :text (string " " (shown-title dialog) " " (if tabs " " "")) :tone (if tabs :muted (dialog :title-tone))
                     :bold (and (not tabs) (not= (dialog :title-tone) :dialog-accent)))] [])
            ;(dialog-tab-segs dialog)
            ;(if (and (not tabs) (pos? (length (dialog :context)))) [(seg :text (dialog :context) :tone :muted)] [])]

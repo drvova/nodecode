@@ -830,7 +830,10 @@
   (or (tool-note row)
       (unless (empty? files)
         (if (= 1 (length files)) (format/text? ((first files) "path")) (string (length files) " files")))
-      (and activity (activity/activity-title activity))))
+      # A call still running, or stopped mid-way, did not do the whole of
+      # it: its title says it in the present ("Waiting 8s"), not "Waited".
+      (and activity (activity/activity-title activity
+                                             :running (truthy? (index-of (row :tool-status) ["running" "background" "stopped"]))))))
 
 (defn tool-call-words
   "What a listed call ROW reads as: its words, else its name as words with

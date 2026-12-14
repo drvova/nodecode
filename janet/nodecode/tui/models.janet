@@ -472,6 +472,9 @@
       (read-into "/api/gateway/decider-model" "decider" (fn [v] (set decider v))))
     (when (= lands :backup) (put d :title "Add a backup"))
     (var seated false)
+    # Back on Main, the selection is on the model in use.
+    (put d :seat-value (fn [d] (when (= "main" (on-tab))
+                                 (let [t (or (model :target) {})] [(get t "provider") (get t "model")]))))
     (defn take-models [model v]
       (when (= d (dialog/current model))
         (def rows (if (v :error) @[] (models-rows v)))

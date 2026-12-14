@@ -493,9 +493,19 @@
   (when (and (>= height 12) (>= (model :term-width) 48))
     (var meta (home-meta-rows width))
     (defn extra [rows] (if (empty? rows) 0 (inc (length rows))))
-    (defn pad [rows] (max 0 (- (home-logo-start-row height (extra rows)) 3)))
+    # The space above the mark gives way before the mark does.
+    (defn pad [rows] (max 0 (min (- (home-logo-start-row height (extra rows)) 3)
+                                 (- band-height 6 (extra rows)))))
     (while (and (not (empty? meta)) (> (+ (pad meta) 6 (extra meta)) band-height))
       (set meta (array/slice meta 0 (dec (length meta)))))
+    # Under the mark, its version and the tip (a panel docked over a short
+    # window), the band is left blank: a cut mark read as stray blocks.
+    (when (< band-height 6)
+      (put model :home-mark-row nil)
+      (put model :home-links @[])
+      (def blank (layout/column {}))
+      (break [(layout/strings blank width (max 1 band-height) :pen (lay/pen (lay/canvas-fill-bg) :lines true))
+              (layout/strings blank width (max 1 band-height) :pen layout/plain-pen)]))
     (defn line [segs &opt span id] (bar/node {:left segs :align :center :span span :id id}))
     (def heat (mark-glow-heat model))
     (def [before typed after] (home-tip model))

@@ -757,7 +757,10 @@
   [name f]
   (fn [model args]
     (if-let [refusal (slash/no-args-guard name args)]
-      (show model refusal :error-p true)
+      # The line goes back to fix, as an unknown command's stays.
+      (do (when (empty? (editor/value (model :editor)))
+            (history/replace-composer-text model (string "/" name " " args)))
+        (show model refusal :error-p true))
       (f model))
     [model nil]))
 

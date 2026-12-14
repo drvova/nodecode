@@ -146,7 +146,12 @@
   "SHEET's keys: (:keys-for SHEET) where the sheet names its keys by what
   is chosen (nil falls back), else its :keys."
   [sheet]
-  (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys)))
+  (def keys (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys)))
+  # With no row to act on, the keys that act on a row are left out, as a
+  # docked picker's are.
+  (if (and (indexed? (sheet :items)) (empty? (sheet :items)) keys)
+    (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "f2" "i" "↑↓" "→" "del"]))) keys)
+    keys))
 
 (defn key-row
   "SHEET's key row on GROUND, PROPS its leaf's (:pad): its keys as caps and
@@ -465,7 +470,12 @@
     (and (= code " ") (sheet :on-space)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))
     (sheet-type-query (sheet :query) k (fn [q] (put sheet :query q) (put sheet :sel 0) (list-sheet-move sheet 0))) nil
     (= code :escape)
-    (cond (pos? (length (sheet :query))) (do (put sheet :query "") (list-sheet-move sheet 0))
+    # The search cleared, the selection stays on the item it rested on.
+    (cond (pos? (length (sheet :query)))
+          (let [chosen (list-sheet-chosen sheet)]
+            (put sheet :query "")
+            (put sheet :sel (or (and chosen (find-index |(= $ chosen) (sheet :items))) 0))
+            (list-sheet-move sheet 0))
           (sheet :open) (put sheet :open nil)
           (dialog/dismiss-dialog model (sheet :on-cancel)))))
 

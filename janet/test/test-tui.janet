@@ -291,6 +291,16 @@
   (check (find |(string/find "Ran 1 command" $) plains) (string/join plains "\n"))
   (check (not (find |(string/find "Running" $) plains)) "nothing says it still runs"))
 
+(deftest "layout: a call still running says what it does in the present"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(ev/sleep 8)\"}"}))
+  (def call (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
+  (check (= "Waiting 8s" (lay/tool-summary-words call)) "running: Waiting 8s")
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "content" "nil" "is-error" false}))
+  (def done (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
+  (check (= "Waited 8s" (lay/tool-summary-words done)) "done: Waited 8s"))
+
 (deftest "ingest and layout: a turn folds into rows and projects"
   (def st (ig/make-state))
   (ig/apply-event st (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))
