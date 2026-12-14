@@ -104,8 +104,8 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, and li
 - Number printing follows Janet's `pp.c`: zero prints as `0`, integral values within ±2^53 print as integers,
   and everything else prints in C's `%.15g` form, e.g. `3.6028797018964e+16`. This matched glibc's
   `printf` exactly on 199,786 random doubles.
-- The macOS branch of the launcher has been cross-assembled to Mach-O objects for arm64 and x86_64,
-  but never linked or run on a Mac.
+- On macOS the golden tests pass on a hosted Apple Silicon Mac (`janetc-macos` workflow, Homebrew
+  Chez Scheme 10.4.1), as `.so` and as a standalone arm64 executable. Intel Macs have not been tested.
 - Value rendering follows Janet's `pp.c`. `print`/`string` show nil as empty and reference types as
   `<array 0x...>`. `describe` (and `%v`) quotes strings and keywords, but also keeps reference
   types opaque. `%p`/`%m` are a port of `janet_pretty_one`: they print over several lines and fold

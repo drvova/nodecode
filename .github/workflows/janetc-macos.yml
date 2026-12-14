@@ -20,7 +20,7 @@ jobs:
         run: brew install chezscheme lz4
       - name: Locate the Chez kernel
         run: |
-          dir=$(ls -d "$(brew --prefix chezscheme)"/lib/csv*/* | head -1)
+          dir=$(dirname "$(ls "$(brew --prefix chezscheme)"/lib/csv*/*/scheme.h | head -1)")
           ls -la "$dir"
           echo "CHEZ_LIB_DIR=$dir" >> "$GITHUB_ENV"
       - name: Golden tests (.so and executable)
