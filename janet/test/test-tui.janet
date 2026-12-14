@@ -2176,4 +2176,25 @@ print(json.dumps({"seen": seen}))
   (press :escape)
   (check (nil? (dialog/current model)) "Esc on the list then closes it, not back into the list"))
 
+(deftest "editor: the rows out of view count as wrapped, a long line by what it hides"
+  (def e (editor/make-editor :width 20 :max-height 3))
+  (editor/insert e (string/join (seq [i :range [0 60]] (string/format "w%03d" i)) " "))
+  (def [above below] (editor/hidden-lines e))
+  (check (> above 5) (string "one long line hides many rows above, not 1: " above))
+  (check (= 0 below) "the caret's row at the bottom")
+  (editor/insert e "\nlast")
+  (check (= (inc above) (first (editor/hidden-lines e))) "a new row pushes one more out of view"))
+
+(deftest "a status said under an earlier key leaves a dialog's keys; one said for it shows"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (composer/show-status model "No question is waiting for an answer")
+  (frame/update model (msg/key :f12))
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1)] (fn [m v] nil))
+  (check (string/find "esc  close" (screen)) "the keys show")
+  (check (not (string/find "No question is waiting" (screen))) "not the earlier notice")
+  (composer/show-status model "Saved")
+  (check (string/find "Saved" (screen)) "a notice said for it takes the row a while"))
+
 (finish)

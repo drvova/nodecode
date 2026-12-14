@@ -359,18 +359,15 @@
       (let [[r s en] (vs vi)] [((e :lines) r) s en r]))))
 
 (defn hidden-lines
-  "[above below]: the logical lines that start above the visible rows and
-  those that end below them."
+  "[above below]: the rows, as wrapped, out of view above the visible ones
+  and below them -- a long wrapped line counted by what it hides."
   [e]
   (def vs (settle e))
   (def top (e :offset))
   (def bottom (min (dec (length vs)) (+ top (height e) -1)))
-  (defn line-of [i] ((vs i) 0))
-  (defn same? [a b] (and (< -1 a (length vs)) (< -1 b (length vs)) (= (line-of a) (line-of b))))
   (if (neg? bottom)
     [0 0]
-    [(+ (line-of top) (if (same? (dec top) top) 1 0))
-     (+ (- (length (e :lines)) 1 (line-of bottom)) (if (same? bottom (inc bottom)) 1 0))]))
+    [top (- (length vs) 1 bottom)]))
 
 (defn cursor-screen-position
   "The caret's cell within the visible rows as [x y], or nil when the caret

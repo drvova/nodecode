@@ -126,6 +126,9 @@
   # chain: whatever an earlier one meant to come back to is gone.
   (when (and dialog (nil? (model :dialog)) (not (model :in-dialog-key)))
     (put model :return-to nil))
+  # The key press it first opened under: a status said under an earlier
+  # one is not its to show.
+  (when (and dialog (nil? (dialog :opened-epoch))) (put dialog :opened-epoch (or (model :key-epoch) 0)))
   (put model :dialog dialog)
   (def stack (model :overlays))
   (def i (index-of dialog-overlay stack))
@@ -743,7 +746,12 @@
   or a status said in the last five seconds -- a blank."
   [model dialog width surface]
   (def hints (if (indexed? (dialog :footer-hints)) (dialog :footer-hints) (get footer-hint-sets (dialog :footer-hints))))
-  (def said (let [s (composer/active-status model)] (and s (< (- (os/clock :monotonic) (s :born)) 5) s)))
+  # A status said since the panel opened (under the press that opened it,
+  # or later) takes its key row a while; one said under an earlier press
+  # belongs to whatever was there, and leaves the keys alone.
+  (def said (let [s (composer/active-status model)]
+              (and s (< (- (os/clock :monotonic) (s :born)) 5)
+                   (>= (or (s :epoch) 0) (or (dialog :opened-epoch) 0)) s)))
   (def hint (or (when-let [f (dialog :hint-for)] (f dialog)) (dialog :hint)
                 (cond (dialog :on-detail) "enter select  i details  esc close"
                       (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ navigate"

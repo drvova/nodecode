@@ -111,7 +111,7 @@
            # its answer replaces it, however long that takes.
            @{:text shown :error-p (truthy? error-p)
              :held (truthy? (or held error-p (> (length lines) 1) (string/has-suffix? "…" shown)))
-             :draft (composer-draft model) :born (os/clock :monotonic)})))
+             :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)})))
   nil)
 
 (defn active-status
@@ -407,7 +407,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     true))
 
 (defn composer-dropdown-key
-  "Move the dropdown's selection for :up / :down, accept for :tab.  True
+  "Move the dropdown's selection for :up / :down (:page-up /
+  :page-down a page, :first / :last an end), accept for :tab.  True
   when the key was the dropdown's."
   [model key]
   (when-let [rows (composer-suggestions model)]
@@ -416,6 +417,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (case key
       :up (do (put model :suggestion-selection (% (+ sel n -1) n)) true)
       :down (do (put model :suggestion-selection (% (inc sel) n)) true)
+      # A page is the rows the menu shows; it stops at an end, as a picker's does.
+      :page-up (do (put model :suggestion-selection (max 0 (- sel dropdown-max-rows))) true)
+      :page-down (do (put model :suggestion-selection (min (dec n) (+ sel dropdown-max-rows))) true)
+      :first (do (put model :suggestion-selection 0) true)
+      :last (do (put model :suggestion-selection (dec n)) true)
       :tab (accept-suggestion model))))
 
 (defn composer-ghost-remainder

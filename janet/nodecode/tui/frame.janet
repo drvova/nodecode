@@ -867,6 +867,10 @@
     (and (composer/composer-suggestions model)
          (let [dk (cond (matches :history-previous) :up
                         (or (matches :history-next) (and ctrl (= code "n"))) :down
+                        (matches :page-up) :page-up
+                        (matches :page-down) :page-down
+                        (and (= code :home) (not ctrl) (not alt)) :first
+                        (and (= code :end) (not ctrl) (not alt)) :last
                         (matches :accept-suggestion) :tab)]
            (and dk (composer/composer-dropdown-key model dk)))) nil
     # Accept-suggestion on an empty composer takes the status row that
@@ -930,6 +934,9 @@
   (var cmd nil)
   (var quiet false)
   (def overlay (m/top-overlay model))
+  # Which key press this is: a status said under an earlier one is not a
+  # dialog's this press opens (dialog.janet's footer).
+  (when (= :key (m :type)) (put model :key-epoch (inc (or (model :key-epoch) 0))))
   (case (m :type)
     :key
     (let [r (and overlay (overlay :key) ((overlay :key) model m))]
