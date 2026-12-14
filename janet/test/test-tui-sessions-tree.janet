@@ -198,7 +198,7 @@
   (commands/open-sessions-dialog other)
   (dialog/picker-reseat-selection (dialog/current other) "s-b")
   (frame/update other (msg/key :enter))
-  (check (string/has-prefix? "Opened \"" (said other)) (string "a switch names the session opened: " (said other)))
+  (check (string/has-prefix? "Opened “" (said other)) (string "a switch names the session opened: " (said other)))
   (set commands/api-call was))
 
 (deftest "sessions: a folder column too narrow to name anything is left out, not a lone …"

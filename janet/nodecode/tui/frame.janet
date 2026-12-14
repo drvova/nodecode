@@ -574,6 +574,10 @@
               # Queued behind the running turn: shown under the bar until it starts.
               (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id)
               (do (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
+                # A fork is named by its own first prompt, as the sessions list names it.
+                (when (model :fork-label)
+                  (put model :fork-label nil)
+                  (put model :session-label (util/first-line (string/trim text-out))))
                 (put model :pending-command-id id)))
           (render-state model)
           [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id
@@ -847,6 +851,8 @@
   (put model :session-id session-id)
   (put model :state (ig/make-state))
   (put model :session-title nil)
+  (put model :session-label nil)
+  (put model :fork-label nil)
   (put model :session-cwd nil)
   (put model :turn-in-flight nil)
   (put model :stopping nil)

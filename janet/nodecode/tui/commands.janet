@@ -473,7 +473,10 @@
                                               # Said as every other move is: which session is open now.
                                               (let [e (or (by-id sid) {})
                                                     t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]
-                                                (show model (if t (string "Opened \"" (text/clip (util/first-line (string/trim t)) 48) "\"")
+                                                # The header names it as the list did (a fork by its own prompt).
+                                                (when (and t (not (string/has-prefix? "Draft: " t)))
+                                                  (put model :session-label (util/first-line (string/trim t))))
+                                                (show model (if t (string "Opened “" (text/clip (util/first-line (string/trim t)) 48) "”")
                                                               "Opened the session"))))))
                                       # The folder it works in, for the paths its calls name.
                                       (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))

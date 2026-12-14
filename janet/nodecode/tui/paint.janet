@@ -131,10 +131,12 @@
   out)
 
 (defn session-display-title
-  "The session's name (session_titled), else the first prompt's first line,
-  else FALLBACK."
+  "The session's name (session_titled), else the name it was opened under
+  (:session-label: the sessions list's, or a fork's `Fork of …'), else the
+  first prompt's first line, else FALLBACK."
   [model fallback]
   (or (when-let [t (format/text? (model :session-title))] (format/one-line t :cap 200))
+      (when-let [t (format/text? (model :session-label))] (format/one-line t :cap 200))
       (when-let [r (ig/find-transcript-row |(and (= :text ($ :kind)) (= "user" ($ :role)) (pos? (length (string ($ :text)))))
                                            (model :state))]
         (format/one-line (first (string/split "\n" (string (r :text)))) :cap 200))

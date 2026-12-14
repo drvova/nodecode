@@ -12,6 +12,7 @@
 # SPDX-License-Identifier: MIT
 
 (use /test/harness)
+(import /nodecode/tui/paint)
 (import /nodecode/util)
 (import /nodecode/json)
 (import /nodecode/paths)
@@ -102,7 +103,13 @@
   (put-in model [:client :session-id] "s-home")
   (put model :session-title "Printf demo")
   (run-line model "/fork")
-  (check (= "Forked from \"Printf demo\": send a prompt to keep it" (status-said model)) "a named one by its name")
+  (check (= "Forked from “Printf demo”: send a prompt to keep it" (status-said model)) "a named one by its name")
+  # The switch starts the fork with no title of its own (the stub here does not).
+  (put model :session-title nil)
+  (check (= "Fork of Printf demo" (paint/session-display-title model nil)) (string "the header names the fork for its parent: " (paint/session-display-title model nil)))
+  (editor/insert (model :editor) "Now reply with just: fork ok")
+  (frame/submit model)
+  (check (= "Now reply with just: fork ok" (paint/session-display-title model nil)) (string "its first prompt names it: " (paint/session-display-title model nil)))
   (run-line model "/fork now")
   (check (string/find "does not take arguments" (status-said model))))
 
