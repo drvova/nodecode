@@ -1224,6 +1224,9 @@
               "Model calls" "12  requests to a model" "5 turns" "50%  of the prompt read from cache" "820 ms  slow ones 2.4 s"
               "Models" "cyber-v1" "Costliest sessions" "Costly today" "src/app" "Folders" "nodecode.ai account" "Base plan"]
     (check (rows-carry? rows what) (string "today says " what)))
+  (check (rows-carry? (frame/compose-frame model) "calls · from cache · spend") "a table's column header still shows")
+  (check (all |(or ($ :heading) (not (string/has-prefix? "Models" (string/trim ($ :label)))))
+              (dialog/picker-visible-rows d)) "a table's title is a heading the arrows pass")
   (press model :tab)
   (check (rows-carry? (map |($ :label) (dialog/picker-visible-rows d)) "Costly 7d") "Tab moves to 7 days")
   (press model :tab) (press model :tab)

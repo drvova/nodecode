@@ -90,12 +90,13 @@
   costliest sessions -- Enter opens one -- and the folders.  A nil USAGE is
   a read still out; a refusal is said in one row."
   [model range usage]
-  (defn r [words detail &named value mark tone detail-yields]
+  (defn r [words detail &named value mark tone detail-yields heading]
     (row :key range :label words :detail detail :value value :mark (or mark "") :mark-tone (or tone :muted)
-         :detail-yields detail-yields))
+         :detail-yields detail-yields :heading heading))
   (defn table [title header items name-of detail &opt value]
     (if (empty? items) []
-      [(r (pad-label title) header)
+      # A table's title row is its column header: the arrows pass it.
+      [(r (pad-label title) header :heading true)
        ;(seq [item :in items] (r (pad-label (string "  " (name-of item))) (detail item) :value (when value (value item))))]))
   (def failure (cond (dialog/off-loop-failure usage) (dialog/off-loop-failure usage)
                      (and (dictionary? usage) (usage :error)) (usage :error)))
