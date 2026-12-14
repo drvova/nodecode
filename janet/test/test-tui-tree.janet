@@ -392,4 +392,21 @@
     (check (and head (string/find "turns" head)) (string w ": " head))
     (check (every? (map |(string/find "→" $) clock)) (string w ": " head))))
 
+(deftest "tree: a call of the head's turn offers no Enter, for there is nowhere to go"
+  (def entries
+    @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "is_head" true
+        "turn_number" 1 "prompt" "ask" "parent_turn_id" :null "depth" 0 "lanes" @[] "fork" false "checkpoint_id" "cpa"}
+      @{"kind" "tool_result" "turn_id" "a" "log_position" 2 "on_head_chain" true "tool_name" "bash"
+        "tool_command" "ls" "tool_call_id" "c1" "depth" 0 "lanes" @[] "fork" false}])
+  (stub-gateway @{base [200 @{"checkpoints" entries}]})
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/tree")
+  (def d (dialog/current model))
+  (defn keys-row [] (find |(string/find "esc  close" $) (frame/compose-frame model)))
+  (check (string/find "enter  go here" (keys-row)) (keys-row))
+  (press model :right)
+  (press model :down)
+  (check (not= "user_message" (get-in (dialog/picker-highlighted-row d) [:value :kind])) "on the call")
+  (check (not (string/find "enter" (keys-row))) (keys-row)))
+
 (finish)

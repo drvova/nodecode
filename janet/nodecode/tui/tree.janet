@@ -766,7 +766,15 @@
            :searchable true
            :search-placeholder "Type to search checkpoints…"
            :empty-label "Reading the tree…"
-           :footer-hints :session-tree
+           # A call of the turn the session stands on has nowhere to go:
+           # Enter there only says so, and its hint goes.
+           :footer-hints (fn [d]
+                           (def row (dialog/picker-highlighted-row d))
+                           (def value (and row (row :value)))
+                           (def stays (and (dictionary? value) (not= "user_message" (value :kind)) (value :turn-id)
+                                           (get-in d [:tree-fold :by-id (value :turn-id) :head-p])))
+                           (def all (get dialog/footer-hint-sets :session-tree))
+                           (if stays (filter |(not= "enter" ($ 0)) all) all))
            :kind :session-tree
            :on-arrow tree-fold-gesture
            # The highlight fetch is a whole staged-diff read on the gateway,
