@@ -104,7 +104,11 @@
     \"prepare\"    (fn [req t]) the request a round sends, rewritten: its
                  :url, :headers or :body (T carries \"key\" and \"model\")
     \"listing\"    (fn [name spec key]) [ROWS ERROR], its models, in place
-                 of GET <base>/models"
+                 of GET <base>/models
+  and two more for its rounds:
+    \"dialect-for\" (fn [model]) the dialect of a model its rows do not name
+    \"retry\"      (fn [req resp t]) on a refused round, the request to send
+                 once more (another identity), or nil to let it fail"
   [name spec]
   (put registered-providers (string name) spec))
 
@@ -188,7 +192,11 @@
   provider's sdk (\"dialect\" is read too), or the id when it names one."
   [name spec &opt model]
   (def per-model (when model (find |(= model (get $ "id")) (or (get spec "models") []))))
-  (or (get per-model "sdk") (get spec "sdk") (get spec "dialect")
+  (or (get per-model "sdk")
+      # A provider routes a model its rows do not name (register-provider's
+      # "dialect-for").
+      (when-let [f (and model (get spec "dialect-for"))] (f model))
+      (get spec "sdk") (get spec "dialect")
       (when (default-endpoints name) name)
       (when (= name "openai") "openai-responses")))
 
@@ -1696,12 +1704,17 @@
   (def sent-at (util/monotonic))
   (var last-byte (util/monotonic))
   (def idle (or idle-seconds 180))
+  # Set once the exchange is over: a watchdog that never ran before a send
+  # raised (a cell's :send that fails at once) is not cancelled, it sees
+  # this and ends.
+  (var over false)
   (def watchdog
     (ev/go (fn []
              (try
                (forever
                  (ev/sleep 1)
                  (cond
+                   over (break)
                    (> (- (util/monotonic) last-byte) idle)
                    (do (ev/cancel me {:provider-error (string "no bytes from the provider for " idle " seconds") :retryable true})
                      (break))
@@ -1715,8 +1728,8 @@
                      (break))))
                ([_] nil)))))
   (defn on-event [e] (set last-byte (util/monotonic)) ((folder :on-event) e))
-  (defer (ev/cancel watchdog :done)
-    (def resp
+  (defn ok? [r] (and (<= 200 (r :status) 299) (not (r :whole))))
+  (defn send-once [req]
       (ev/with-deadline (or total-seconds 1800)
         # nodecode.ai's own API rides its WebSocket when the socket is there
         # for it (provider-websocket.janet), and HTTP otherwise.
@@ -1733,7 +1746,17 @@
                 (feed "\n\n"))
               r))
           (body-wire/post req session |(http/stream-sse $ on-event))))))
-    (unless (and (<= 200 (resp :status) 299) (not (resp :whole)))
+  (defer (do (set over true) (unless (= :new (fiber/status watchdog)) (ev/cancel watchdog :done)))
+    (var sent req)
+    (var resp (send-once req))
+    # A provider may answer a refusal by asking once more, another way
+    # (register-provider's "retry": an identity the account admits).
+    (when-let [f (spec "retry")]
+      (unless (ok? resp)
+        (when-let [again (f req resp t)]
+          (set sent again)
+          (set resp (send-once again)))))
+    (unless (ok? resp)
       (error {:provider-error (string "HTTP " (resp :status) ": " (error-text resp))
               :status (resp :status)
               :retryable (retryable-status? (resp :status))
@@ -1746,7 +1769,7 @@
         (when (or (and (= "thinking" (b "type")) (b "signature")) (redacted-thinking? b))
           (put b "reasoning_prefix" p))))
     # The request rides out with the message: cache warming repeats it.
-    (merge result {:request req :dialect (spec "sdk") :sent-at sent-at})))
+    (merge result {:request sent :dialect (spec "sdk") :sent-at sent-at})))
 
 (defn normalize-error [e]
   (cond

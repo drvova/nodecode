@@ -274,7 +274,7 @@
           fragment (when-let [h (string/find "#" target)] (query-params (string/slice target (inc h))))
           v (fn [k] (let [x (or (p k) (get fragment k))] (unless (util/blank? x) x)))]
       {:path (if (< start end) (string/slice target start end) "/")
-       :code (v "code") :state (v "state")
+       :code (or (v "code") (v "authCode")) :state (v "state")
        :error (when-let [e (v "error")] (or (v "error_description") e))})))
 
 (defn close-callback
@@ -373,8 +373,11 @@
 
 (defn run-login
   "Run WORK, (fn [login]), in the background as ID's sign-in, after ending
-  one in progress; LOGIN is its table (WORK checks :cancelled). A failure
-  is said as a notice unless cancelled; WORK says success itself. => LOGIN."
+  one in progress; LOGIN is its table (WORK checks :cancelled, and may put
+  the browser flow it listens with under :flow, closed when it ends). A
+  failure stands as a notice under ID until the next sign-in -- its text
+  (:failure-text LOGIN), (fn [text]) when given -- unless cancelled; WORK
+  says success itself (signed-in clears the notice). => LOGIN."
   [id work &opt login]
   (cancel id)
   (def login (or login @{}))
@@ -384,7 +387,10 @@
     (try (work login)
       ([e]
         (unless (login :cancelled)
-          (organism/notice (string id ": sign-in failed: " (failure-text e)) :level :warning))))
+          (def why (failure-text e))
+          (organism/notice (if-let [f (login :failure-text)] (f why) (string id ": sign-in failed: " why))
+                           :level :warning :key id))))
+    (when-let [f (login :flow)] (close-callback f))
     (when (= login (logins id)) (put logins id nil)))
   login)
 
@@ -497,10 +503,12 @@
   (merge req {:body (json/encode (if (dictionary? out) out body))}))
 
 (defn with-headers
-  "REQ with HEADERS over its own; a nil value takes a header out (any case)."
-  [req headers]
+  "REQ with HEADERS over its own, and the headers DROP names taken out; a
+  name matches in any case."
+  [req headers &opt drop]
   (def hs (table ;(kvs (or (req :headers) {}))))
-  (eachp [k v] headers
-    (each old (keys hs) (when (= (string/ascii-lower old) (string/ascii-lower k)) (put hs old nil)))
-    (unless (nil? v) (put hs k v)))
+  (defn take-out [name]
+    (each old (keys hs) (when (= (string/ascii-lower old) (string/ascii-lower name)) (put hs old nil))))
+  (each name (or drop []) (take-out name))
+  (eachp [k v] (or headers {}) (take-out k) (put hs k v))
   (merge req {:headers hs}))
