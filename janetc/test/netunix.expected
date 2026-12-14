@@ -1,0 +1,9 @@
+:core/stream
+true
+"unix:hello"
+true
+"bindhost not supported for unix domain sockets"
+"dgram"
+"timeout"
+:refused
+end of netunix

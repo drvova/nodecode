@@ -12,4 +12,17 @@ true
 ("127.0.0.1" 18631)
 ("127.0.0.1" 18632)
 @"direct"
+nil
+nil
+nil
+"unknown socket option :so-bogus"
+true
+"timeout"
+"timeout"
+"timeout"
+"timeout"
+@"abc"
+true
+nil
+"unexpected keyword :x"
 end of net

@@ -26,6 +26,8 @@ for src in "$root"/test/*.janet; do
   name=$(basename "$src" .janet)
   # posix.janet drives a POSIX shell through os/shell and os/execute.
   if [ "$name" = posix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
+  # Janet has no Unix domain sockets on Windows.
+  if [ "$name" = netunix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
   # spawnwin.janet drives cmd.exe.
   if [ "$name" = spawnwin ] && [ "${OS:-}" != Windows_NT ]; then echo "skip $name (not Windows)"; continue; fi
   ${SCHEME:-scheme} --script "$root/janetc.ss" build "$src" -o "$work/$name" --exe >/dev/null
