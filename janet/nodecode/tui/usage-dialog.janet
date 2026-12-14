@@ -114,15 +114,15 @@
            :mark "■" :tone :accent)
         ;(seq [s :in (usage/sentences usage)] (r s ""))
         (r (pad-label "Spend")
-           (string (usage/usd-text cost) "  sum cost_usd"
+           (string (usage/usd-text cost) "  at API prices"
                    (if (and (number? unpriced) (pos? unpriced)) (string " · " (account/grouped unpriced) " unpriced") "")))
-        (r (pad-label "Model calls") (string (account/grouped (or (field totals "calls") 0)) "  provider requests"))
+        (r (pad-label "Model calls") (string (account/grouped (or (field totals "calls") 0)) "  requests to a model"))
         (r (pad-label "Sessions") (string (account/grouped (or (field totals "sessions") 0)) "  "
                                           (usage/counted (or (field totals "turns") 0) "turn")))
-        (r (pad-label "From cache") (string (usage/share-text (field totals "cached_share")) "  cache hit"))
+        (r (pad-label "From cache") (string (usage/share-text (field totals "cached_share")) "  of the prompt read from cache"))
         (r (pad-label "First word, typical")
-           (string (usage/ms-text (field usage "wait_p50_ms")) "  TTFT p50 · p90 " (usage/ms-text (field usage "wait_p90_ms"))))
-        (r (pad-label "Failed turns") (string (account/grouped (or (field totals "failed_turns") 0)) "  turn.failed"))
+           (string (usage/ms-text (field usage "wait_p50_ms")) "  typical · slow ones " (usage/ms-text (field usage "wait_p90_ms"))))
+        (r (pad-label "Failed turns") (string (account/grouped (or (field totals "failed_turns") 0)) "  ended in an error"))
         ;(table "Models" "calls · from cache · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
                 |(string (account/grouped (or (field $ "calls") 0)) " · " (usage/share-text (field $ "cached_share"))

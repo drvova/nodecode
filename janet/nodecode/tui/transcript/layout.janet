@@ -1330,7 +1330,8 @@
   calls)
 
 (defn group-title
-  "A run's one line: `Ran 3 commands, made 1 tool call…' while it works,
+  "A run's one line: `Ran 3 commands, made 1 tool call' once done,
+  `Running 3 commands, making 1 tool call…' while it works,
   `Thinking…' / `Thought' before it has called anything."
   [group]
   (def members (group :members))
@@ -1339,8 +1340,10 @@
   (def mutations (count row-notice-summary members))
   (def tools (count |(not (command-call? $)) calls))
   (def commands (- (length calls) tools))
-  (def counts (filter identity [(and (or (pos? commands) (zero? tools)) (string "ran " commands " command" (if (= commands 1) "" "s")))
-                                (and (pos? tools) (string "made " tools " tool call" (if (= tools 1) "" "s")))]))
+  # While a call still runs the verbs are the present's: "Ran" over a
+  # command not done yet reads as finished.
+  (def counts (filter identity [(and (or (pos? commands) (zero? tools)) (string (if running "running " "ran ") commands " command" (if (= commands 1) "" "s")))
+                                (and (pos? tools) (string (if running "making " "made ") tools " tool call" (if (= tools 1) "" "s")))]))
   (cond (or (not (empty? calls)) (pos? mutations))
         (let [head (first counts)]
           (string (string/ascii-upper (string/slice head 0 1)) (string/slice head 1)

@@ -537,6 +537,25 @@
   (check (= "Exec 2" ((dialog/current model) :title)) "Enter opens one")
   (press model :escape))
 
+(deftest "the status line counts an eval while it runs"
+  (def model (frame-model))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "▸ 0 evals" (screen)) "none yet")
+  (fold model (frame-of 12 "running" "tick\n" 0))
+  (check (string/find "▸ 1 eval " (screen)) "one running, at once")
+  (fold model (frame-of 12 "exited" "" 5 {"exit_code" 0}))
+  (check (string/find "▸ 0 evals" (screen)) "none once it ended"))
+
+(deftest "/execs: an exec that printed nothing shows what its call answered"
+  (def model (frame-model))
+  (def card @{:kind :tool-call :tool-call-id "call-11" :tool-name "eval" :text "a.txt\nb.txt\n" :text-rev 1 :tool-status "success"})
+  (array/push (get-in model [:state :tail-rows]) card)
+  (fold model (frame-of 11 "exited" "" 0 {"exit_code" 0}))
+  (run-line model "/execs")
+  (check (= "Exec 11" ((dialog/current model) :title)))
+  (check (deep= @["a.txt" "b.txt"] (labels model)) "the result, not (no output yet)")
+  (press model :escape))
+
 # ------------------------------------------------------------ e2e
 
 (def driver-tail ``

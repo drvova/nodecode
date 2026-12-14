@@ -178,7 +178,16 @@
   gesture gone.  True when the panel moved."
   [model dialog row]
   (def live (truthy? (find |(= row $) (band-rows (model :state)))))
-  (def [lines] (row-output-lines row))
+  (def [streamed] (row-output-lines row))
+  # An eval that printed nothing still answered: its call's result (an
+  # (sh ...) returns what the command wrote) is what it ran to.
+  (def lines (if (and (empty? streamed) (not live))
+               (if-let [card (tool-row-of (model :state) (row :tool-call-id))
+                        text (card :text)
+                        _ (not (empty? (string/trim (string text))))]
+                 (string/split "\n" (string/trimr (string text) "\n"))
+                 streamed)
+               streamed))
   (def new (exec-view-rows (row :id) lines (when-let [e (row :exited)] (e "error"))))
   (def context (exec-view-context row live))
   (def hints (exec-view-hints live))

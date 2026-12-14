@@ -741,8 +741,8 @@
                   "/api/gateway/usage?range=all" "/api/gateway/account?fresh=1"] asked) "that range read first, then the rest")
   (def rows [;(frame/compose-frame model)
              ;(map |(string ($ :label) "  " ($ :detail)) (dialog/picker-visible-rows d))])
-  (each what ["Today, $1.25 across 2 sessions." "since Dec 1 · API-equivalent prices" "Spend" "$1.25  sum cost_usd"
-              "Model calls" "12  provider requests" "5 turns" "50%  cache hit" "820 ms  TTFT p50 · p90 2.4 s"
+  (each what ["Today, $1.25 across 2 sessions." "since Dec 1 · API-equivalent prices" "Spend" "$1.25  at API prices"
+              "Model calls" "12  requests to a model" "5 turns" "50%  of the prompt read from cache" "820 ms  typical · slow ones 2.4 s"
               "Models" "cyber-v1" "Costliest sessions" "Costly today" "src/app" "Folders" "nodecode.ai account" "Base plan"]
     (check (rows-carry? rows what) (string "today says " what)))
   (press model :tab)
@@ -857,5 +857,12 @@
   (check (= "Tungstene" themes/engaged-name) "Esc engages the theme the dialog opened on")
   (check (nil? (themes/saved-theme-selection)) "a preview persists nothing")
   (themes/engage-theme :name "Tungstene" :user-document false))
+
+(deftest "a run's title is in the present while a call still runs"
+  (defn call [status &opt tool] @{:kind :tool-call :tool-name (or tool "eval") :tool-status status})
+  (check (= "Running 1 command…" (lay/group-title @{:members @[(call "running")]})))
+  (check (= "Ran 1 command" (lay/group-title @{:members @[(call "success")]})))
+  (check (= "Running 1 command, making 1 tool call…" (lay/group-title @{:members @[(call "success") (call "running" "web_search")]})))
+  (check (= "Ran 2 commands" (lay/group-title @{:members @[(call "success") (call "error")]}))))
 
 (finish)

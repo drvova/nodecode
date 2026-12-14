@@ -60,6 +60,16 @@
   (check (empty? (filter |(= (ev :id) (get-in $ ["process" "shell_session_id"])) (execs/collect-updates)))
          "an ended eval says so once"))
 
+(deftest "a running eval that has printed nothing yet is framed once, at once"
+  (def ev (exec/start "(ev/sleep 0.3) :quiet" :session-id "s-quiet"))
+  (defn mine [] (filter |(= (ev :id) (get-in $ ["process" "shell_session_id"])) (execs/collect-updates)))
+  (def first-frames (mine))
+  (check (= 1 (length first-frames)) "framed before any output")
+  (check (= "running" (get-in first-frames [0 "process" "status"])))
+  (check (empty? (mine)) "and not again while still silent")
+  (finished ev)
+  (check (= "exited" (get-in (mine) [0 "process" "status"])) "its end still said"))
+
 (deftest "exit codes, the error report, the stop document and the tail"
   (def bad (finished (exec/start "(print \"before\") (error \"boom\")" :session-id "s-x")))
   (check (= 1 (execs/exit-code bad)))

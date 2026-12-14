@@ -151,7 +151,10 @@
       (def at (or (ev :projected) 0))
       (def len (length (ev :output)))
       (def ended (not= :running (ev :status)))
-      (when (or (> len at) ended)
+      # A first frame as soon as it runs, output or not: an (sh ...) says
+      # nothing until it returns, and the band, /execs and its interrupt
+      # should hold it meanwhile.
+      (when (or (> len at) ended (nil? (ev :projected)))
         (put ev :projected len)
         (when ended (put ev :projected-final true))
         (array/push out (process-json ev (buffer/slice (ev :output) at len) at)))))
