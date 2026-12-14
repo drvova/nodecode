@@ -782,9 +782,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                           (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
       (array/push rows (pad below "below"))
-      # The prompt's mark: a `>' two columns before the first text row.
+      # The prompt's mark: a `>' two columns before the draft's first line,
+      # only while it shows (scrolled off, the "+N lines above" row says so).
       (def first-text 1)
-      (when-let [segs (get rows first-text)
+      (when-let [_ (zero? above)
+                 segs (get rows first-text)
                  s (first segs)]
         (when (and (>= indent 2) (string/has-prefix? (lay/spaces indent) (s :text)))
           (put rows first-text

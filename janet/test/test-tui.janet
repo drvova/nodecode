@@ -2229,6 +2229,18 @@ print(json.dumps({"seen": seen}))
   (ed-key g :backspace)
   (check (= "plai" (editor/value g)) "other text a character at a time"))
 
+(deftest "composer: the prompt's > marks the draft's first line, never a line scrolled to the top"
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 80 24))
+  (editor/insert (model :editor) (string/join (seq [i :range [0 14]] (string "draft line " i)) "\n"))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def above (find-index |(string/find "lines above" $) rows))
+  (check above "the draft scrolls, the rows above counted")
+  (check (not (string/find "> draft" (rows (inc above)))) (string "no > on " (rows (inc above))))
+  (put (model :editor) :row 0) (put (model :editor) :col 0)
+  (def top (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "> draft line 0" $) top) "at the top, the first line carries it"))
+
 (deftest "editor: a paste's marker is one glyph to the arrows, the word keys and typing"
   (def e (ed-make "see [Paste #1] ok"))
   (put e :row 0) (put e :col 15)
