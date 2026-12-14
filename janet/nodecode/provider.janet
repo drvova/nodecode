@@ -93,7 +93,18 @@
 (def registered-providers @{})
 
 (defn register-provider
-  "Add or replace a provider NAME (a cell's seam): {\"sdk\" \"base_url\" \"api_key\" \"models\" \"headers\"}."
+  "Add or replace a provider NAME (a cell's seam): {\"sdk\" \"base_url\"
+  \"api_key\" \"models\" \"headers\"}, and for a provider that signs in
+  with an account (signin.janet) any of four functions:
+    \"credential\" (fn [name spec]) the key a round sends, after a key the
+                 config or /connect keeps; nil for none. The usual
+                 variables (OPENAI_API_KEY ...) are then never read: a
+                 sign-in's provider is sent no other vendor's key.
+    \"connected\"  (fn []) whether it is signed in: /models lists it
+    \"prepare\"    (fn [req t]) the request a round sends, rewritten: its
+                 :url, :headers or :body (T carries \"key\" and \"model\")
+    \"listing\"    (fn [name spec key]) [ROWS ERROR], its models, in place
+                 of GET <base>/models"
   [name spec]
   (put registered-providers (string name) spec))
 
@@ -228,14 +239,17 @@
       (secrets/provider-secret-key name)
       (get-in a ["api_keys" name "key"])
       (get-in a [name "key"])
-      (when-let [v (get spec "api_key_env")] (env v))
-      (env (string (string/ascii-upper (string/replace-all "-" "_" name)) "_API_KEY"))
-      (case d
-        "anthropic" (env "ANTHROPIC_API_KEY")
-        "google" (or (env "GOOGLE_API_KEY") (env "GEMINI_API_KEY"))
-        (env "OPENAI_API_KEY"))
-      (when (= name "anthropic") (env "ANTHROPIC_AUTH_TOKEN"))
-      "public"))
+      # A provider that signs in answers for itself, and is sent nothing else.
+      (if-let [f (get spec "credential")]
+        (or (f name spec) "public")
+        (or (when-let [v (get spec "api_key_env")] (env v))
+            (env (string (string/ascii-upper (string/replace-all "-" "_" name)) "_API_KEY"))
+            (case d
+              "anthropic" (env "ANTHROPIC_API_KEY")
+              "google" (or (env "GOOGLE_API_KEY") (env "GEMINI_API_KEY"))
+              (env "OPENAI_API_KEY"))
+            (when (= name "anthropic") (env "ANTHROPIC_AUTH_TOKEN"))
+            "public"))))
 
 (defn- env-or [v] (let [x (os/getenv v)] (unless (util/blank? x) x)))
 
@@ -377,6 +391,10 @@
   (def spec (or (get (providers) name) (catalog-provider-spec name) {}))
   (def d (dialect-of name spec))
   (cond
+    # A provider that signs in lists its models its own way.
+    (spec "listing")
+    (try ((spec "listing") name spec (or key (try (credential name spec) ([_] nil))))
+      ([e] [nil (util/truncate (if (dictionary? e) (or (e :provider-error) (string/format "%j" e)) (string e)) 120)]))
     (nil? base) [nil "no base_url configured"]
     (nil? d) [nil (string "providers." name ".sdk names no wire: set it to one of anthropic, openai-completions, openai-responses, google")]
     (let [k (or key (try (credential name spec) ([_] nil)) "public")
@@ -433,6 +451,11 @@
     (when (and (dictionary? e) (not (util/blank? (e "base_url")))) (put ids id true)))
   (each id (implicit-local-runtime-ids)
     (when-let [e (provider-models-entry id)] (unless (e :error) (put ids id true))))
+  # A provider a cell signs in to, once it is signed in.
+  (eachp [id spec] registered-providers
+    (when-let [f (get spec "connected")]
+      (when (and (or (spec "listing") (provider-listing-base id)) (try (f) ([_] nil)))
+        (put ids id true))))
   (def a (config/auth))
   (each id (distinct [;(keys (or (get a "api_keys") {})) ;(keys (or (config/get-in ["providers"]) {}))])
     (when (and (string? id) (provider-listing-base id)
@@ -555,6 +578,7 @@
               :let [spec (or (all id) (catalog-provider-spec id))]
               :when (and (string? id) spec (dialect-of id spec)
                          (or (not (util/blank? (get spec "api_key")))
+                             (when-let [f (get spec "connected")] (try (f) ([_] nil)))
                              (try (secrets/provider-secret-key id) ([_] nil))
                              (get-in a ["api_keys" id "key"])
                              (when-let [v (get spec "api_key_env")] (env v))
@@ -1653,7 +1677,10 @@
   (def spec (t "spec"))
   (def d (or (dialects (spec "sdk"))
              (error {:provider-error (string "unknown dialect " (spec "sdk")) :retryable false})))
-  (def req0 ((d :request) system messages tools t))
+  # A provider that signs in may rewrite the request: its address, headers
+  # or body (register-provider's "prepare").
+  (def req0 (let [r ((d :request) system messages tools t)]
+              (if-let [f (spec "prepare")] (f r t) r)))
   # providers.<id>.proxy: an http:// or socks5:// proxy for an endpoint with
   # no direct route; the app's name for a host that ranks apps.
   (def proxy (let [p (spec "proxy")] (unless (util/blank? p) (string/trim p))))
@@ -1693,6 +1720,10 @@
       (ev/with-deadline (or total-seconds 1800)
         # nodecode.ai's own API rides its WebSocket when the socket is there
         # for it (provider-websocket.janet), and HTTP otherwise.
+        # A dialect with a wire of its own (a cell's: Connect, a socket)
+        # sends the request itself and feeds the folder its events.
+        (if-let [send (d :send)]
+          (send req t on-event session)
         (if-let [r (unless proxy (provider-websocket/post (req :url) (req :body) (req :headers) session))]
           (if (r :whole)
             r
@@ -1701,7 +1732,7 @@
                 (while (def piece ((r :next))) (feed piece))
                 (feed "\n\n"))
               r))
-          (body-wire/post req session |(http/stream-sse $ on-event)))))
+          (body-wire/post req session |(http/stream-sse $ on-event))))))
     (unless (and (<= 200 (resp :status) 299) (not (resp :whole)))
       (error {:provider-error (string "HTTP " (resp :status) ": " (error-text resp))
               :status (resp :status)

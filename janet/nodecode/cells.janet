@@ -62,6 +62,7 @@
 (import ./regex)
 (import ./image/zlib)
 (import ./settings)
+(import ./signin)
 
 (def state @{:cells @{} :commands @{} :routes @{} :lanes @[] :no-start false :api nil :hub-source nil})
 # :cells name -> record; :commands slash command -> {:fn :description :cell};
