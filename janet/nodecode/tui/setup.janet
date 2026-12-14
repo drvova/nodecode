@@ -386,9 +386,12 @@
       nil)
     :kind :setup-ready :option-marker true :hint "enter select  esc start  ↑↓ navigate"
     :context (if (empty? caveats) "Ready" (string (length caveats) " issue" (if (= 1 (length caveats)) "" "s")))
-    :summary-rows (seq [[mark what text] :in lines]
-                    [(seg :text (string mark " ") :tone (case mark "!" :danger "✓" :success :muted))
-                     (seg :text (string what "  ") :tone :muted) (seg :text text :tone :foreground)]))
+    # The labels a column, the texts lined up after them.
+    :summary-rows (let [w (max 0 ;(map |(length ($ 1)) lines))]
+                    (seq [[mark what text] :in lines]
+                      [(seg :text (string mark " ") :tone (case mark "!" :danger "✓" :success :muted))
+                       (seg :text (string what (string/repeat " " (- (+ w 2) (length what)))) :tone :muted)
+                       (seg :text text :tone :foreground)])))
   (def d (dialog/current model))
   (put d :setup-run run)
   (when selection (put d :selection selection))

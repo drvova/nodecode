@@ -29,6 +29,7 @@
 (import /nodecode/tui/account-login)
 (import /nodecode/tui/channel-setup)
 (import /nodecode/tui/sheet)
+(import /nodecode/tui/transcript/layout :as lay)
 (import /test/mock)
 (import /test/channel-mock)
 
@@ -184,6 +185,8 @@
   (check (= "Setup" (d :title)) "the last page")
   (check (= "Ready" (d :context)) "nothing holds it")
   (check (frame-carries? model "loop/large") "it names the model")
+  (def starts (seq [r :in (d :summary-rows)] (lay/segs-display-width (array/slice r 0 2))))
+  (check (= 1 (length (distinct starts))) (string "its texts start in one column: " (string/format "%q" starts)))
   (check (frame-carries? model "imported Codex") "and the import")
   (choose model "Start")
   (check (nil? (dialog/current model)) "Start closes the walk")
