@@ -283,4 +283,16 @@
         (check (= text src) "an empty object merge says what the document says"))))
   (check (> runs 150) "enough edits ran"))
 
+(deftest "another process's write in the same second as the last read is seen"
+  (def p (paths/config-path))
+  (spit p `{"general": {"default_model": {"effort": "low"}}}`)
+  (config/invalidate)
+  (check (= "low" (config/get-in ["general" "default_model" "effort"])))
+  # as config/set-in! writes, from a process whose cache this is not: an
+  # atomic rename, a new inode, and the mtime of the same whole second
+  (def tmp (string p ".other"))
+  (spit tmp `{"general": {"default_model": {"effort": "high"}}}`)
+  (os/rename tmp p)
+  (check (= "high" (config/get-in ["general" "default_model" "effort"])) "read again, not the cached low"))
+
 (finish)

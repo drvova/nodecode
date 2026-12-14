@@ -12,6 +12,7 @@
 
 (use /test/harness)
 (import /nodecode/util)
+(import /nodecode/config)
 (import /nodecode/generations)
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/theme)
@@ -604,6 +605,20 @@
   (frame/compose-frame model)
   (note model "I'm back: the gateway restarted and your turn goes on")
   (check (= 1 (length (notes model))) "the same text again, as a later attach brings it, shows nothing new"))
+
+(deftest "the footer follows a model or effort that lands, from any shell"
+  (def before (config/get-in ["general" "default_model"]))
+  (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" "claude-opus-5-5" "effort" "low"})
+  (def model (frame-model 120 24))
+  (check (= "low" (get (paint/footer-identity model) 2)) "the footer reads the target once")
+  (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" "claude-opus-5-5" "effort" "high"})
+  (check (= "low" (get (paint/footer-identity model) 2)) "and holds it")
+  (frame/fold-frame model @{"payload" @{"type" "model_changed" "session_id" "s-1"}})
+  (check (= "high" (get (paint/footer-identity model) 2)) "a model_changed reads it again")
+  (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" "claude-fable-5-2" "effort" "high"})
+  (frame/fold-frame model @{"payload" @{"type" "model_changed"}})
+  (check (= "claude-fable-5-2" (get (paint/footer-identity model) 1)) "a model too")
+  (config/set-in! ["general" "default_model"] before))
 
 (deftest "account: the meter moves with the sign-in and after a turn"
   (def asked (stub-account))

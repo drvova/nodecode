@@ -472,7 +472,12 @@
            (refuse 400 "effort_unsupported" why))
          (def old (pin-of sid))
          (pin! sid @{"provider" (old "provider") "model" (old "model") "effort" effort})
-         (when effort (set-default! nil nil effort))
+         # the default follows: a rung, or Default (null), the model's own --
+         # a default effort left behind would answer for the session's none
+         (if effort
+           (set-default! nil nil effort)
+           (when (config/get-in ["general" "default_model" "effort"])
+             (config/set-in! ["general" "default_model" "effort"] :remove)))
          (broadcast-model-changed sid)
          (target-json sid)))
 

@@ -167,6 +167,13 @@
                    cwd))
         (workspace-label-memo :v))))
 
+(defn refresh-target
+  "Read the target the next turn runs on again, for the footer: after a
+  model or effort lands, here or in any shell (model_changed). A read that
+  fails keeps the one held."
+  [model]
+  (put model :target (try (provider/target) ([_] (model :target)))))
+
 (defn footer-identity
   "[provider model effort state] of the target the next turn runs on, state
   :configured or :unconfigured."

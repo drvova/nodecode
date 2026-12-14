@@ -33,11 +33,18 @@
       (if ok (or v @{})
         (error (string "config.jsonc: " v))))))
 
+(defn- file-stamp
+  "What says the file at P changed: its mtime (whole seconds), and its inode
+  and size -- every write here is an atomic rename, a new inode, so another
+  process's write in the same second as the last read is seen too."
+  [p]
+  (when-let [st (os/stat p)] [(st :modified) (st :inode) (st :size)]))
+
 (defn load
   "The whole config, defaults beneath the file."
   []
   (def p (paths/config-path))
-  (def mtime (os/stat p :modified))
+  (def mtime (file-stamp p))
   (when (or (nil? cache) (not= mtime cache-mtime))
     (set cache (util/deep-merge default-config (read-file)))
     (set cache-mtime mtime))

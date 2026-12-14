@@ -650,8 +650,11 @@
     (do (put model :questions (or (p "questions") @[]))
       (unless (model :asked) (put model :asked @{}))
       (questions/show-questions model))
-    # The sign-in moved: the meter goes, or is read again.
-    "model_changed" (when-let [a (p "account")] (account-meter/land-account-change model a (p "text")))
+    # A model or an effort landed, from this shell, another, or the model's
+    # own eval: the footer follows.  The sign-in moved: the meter goes, or is
+    # read again.
+    "model_changed" (do (paint/refresh-target model)
+                      (when-let [a (p "account")] (account-meter/land-account-change model a (p "text"))))
     # The board whole: the cells' status rows, the line over the footer.
     "organism.notices" (note-cell-rows model p)
     "organism.notice" (toast/toast model (string (p "text")) :key (p "key")

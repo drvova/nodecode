@@ -494,7 +494,8 @@
            (fn [model effort]
              (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= effort :default) :null effort)}
                        (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                       (show model (string "Reasoning effort: " (if (= effort :default) "Default" effort))))))
+                                       (do (paint/refresh-target model)
+                                         (show model (string "Reasoning effort: " (if (= effort :default) "Default" effort)))))))
              nil)
            :empty-label "Reading the target…"))
   (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil

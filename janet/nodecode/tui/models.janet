@@ -27,6 +27,7 @@
 (import ./composer)
 (import ./model :as m)
 (import ./transcript/layout :as lay)
+(import ./paint)
 
 (def seg lay/seg)
 (def row dialog/picker-row)
@@ -203,7 +204,7 @@
             (fn [model v]
               (if (v :error)
                 (do (show model (v :error) :error-p true) (when then (then model nil)))
-                (do (put model :target (try (provider/target) ([_] (model :target))))
+                (do (paint/refresh-target model)
                   (show model (string "Model: " p "/" mdl
                                       (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") "")))
                   (when then (then model tokens)))))))
@@ -504,7 +505,7 @@
   (api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/effort") {"effort" (or effort :null)}
             (fn [model v]
               (if (v :error) (do (show model (v :error) :error-p true) (then model false))
-                (then model true)))))
+                (do (paint/refresh-target model) (then model true))))))
 
 (defn open-effort-view
   "The target's reasoning ladder: ON-EFFORT (model effort) takes the pick,
