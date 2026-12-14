@@ -326,4 +326,16 @@
   (check (= "Back on the branch the rewind left" (commands/navigated-text model {"direction" "redo"} @{"response" @{}})))
   (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}}))))
 
+(deftest "after a rewind, / over the prompt left as it came back starts a command"
+  (def model (frame-model))
+  (def undo {"type" "navigate_checkpoint" "direction" "undo"})
+  (commands/navigated-text model undo @{"status" "accepted" "response" @{"undone_prompt" "fix the parser" "conflicts" 0}})
+  (press model "/")
+  (check (= "/" (editor/value (model :editor))) (editor/value (model :editor)))
+  (editor/reset (model :editor))
+  (commands/navigated-text model undo @{"status" "accepted" "response" @{"undone_prompt" "fix it" "conflicts" 0}})
+  (press model "!")
+  (press model "/")
+  (check (= "fix it!/" (editor/value (model :editor))) "an edited prompt takes the / as text"))
+
 (finish)

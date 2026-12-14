@@ -432,6 +432,8 @@
   (def ed (model :editor))
   (def restored (and (not (empty? undone)) ed (empty? (editor/value ed))
                      (do (editor/insert ed undone) true)))
+  # Typed over unchanged, `/' starts a command (frame): /redo is one step.
+  (put model :rewound-draft (when restored (editor/value ed)))
   (def conflicts (or (resp "conflicts") 0))
   (string (cond (= "redo" (cmd "direction")) "Back on the branch the rewind left"
                 (not (empty? undone)) (if restored "Rewound: the prompt is back in the composer" "Rewound to before that prompt")

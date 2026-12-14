@@ -846,6 +846,14 @@
       (f model) true) nil
     (and (matches :help) empty (chord-handlers :help)) ((chord-handlers :help) model)
     (and (matches :open-command-palette) empty) (editor/insert ed "/")
+    # `/' over a rewound prompt left as it came back starts a command (the
+    # rewind's "/redo returns"); the prompt waits in the history (Up).
+    (and (= code "/") (not ctrl) (not alt) (model :rewound-draft)
+         (= (model :rewound-draft) (editor/value ed)))
+    (do (history/note-cleared-draft model (editor/value ed))
+      (put model :rewound-draft nil)
+      (editor/reset ed)
+      (editor/insert ed "/"))
     (and (= code :escape) (= 0 md))
     # An open menu goes first: Esc there means "not this", never "stop".
     (cond (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
