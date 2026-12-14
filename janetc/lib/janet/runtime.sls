@@ -55,6 +55,7 @@
     $table/proto-flatten $hash $propagate $walk $string/check-set $buffer/push-uint16 $buffer/push-uint32
     $buffer/push-uint64 $buffer/push-float32 $buffer/push-float64 $buffer/push-word $buffer/bit $buffer/bit-set
     $buffer/bit-clear $buffer/bit-toggle $stdout $stderr $stdin $file/seek $file/tell $file/temp
+    $os/lstat $os/rmdir $os/strftime $os/cryptorand $os/perm-int $os/perm-string
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
@@ -1178,8 +1179,21 @@
     (or (native-getenv (to-string name)) (if (pair? dflt) (car dflt) jnil)))
   (define ($os/setenv name val) (putenv (jnative (to-string name)) (jnative (if (eq? val jnil) "" (to-string val)))) jnil)
   (define ($os/time) (time-second (current-time 'time-utc)))
-  (define ($os/clock)
-    (let ([t (current-time 'time-monotonic)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
+  ;; (os/clock &opt source as), os.c: sources :realtime (default), :monotonic, :cputime;
+  ;; output :double (default), :int, :tuple.
+  (define ($os/clock . args)
+    (let* ([src (if (pair? args) (car args) jnil)]
+           [as (if (and (pair? args) (pair? (cdr args))) (cadr args) jnil)]
+           [kind (cond [(eq? src jnil) 'time-utc]
+                       [(and (jkw? src) (string=? (jkw-name src) "realtime")) 'time-utc]
+                       [(and (jkw? src) (string=? (jkw-name src) "monotonic")) 'time-monotonic]
+                       [(and (jkw? src) (string=? (jkw-name src) "cputime")) 'time-process]
+                       [else (jfail "expected :realtime, :monotonic, or :cputime, got ~a" ($string/format "%v" src))])]
+           [t (current-time kind)] [sec (time-second t)] [ns (time-nanosecond t)])
+      (cond [(or (eq? as jnil) (and (jkw? as) (string=? (jkw-name as) "double"))) (+ sec (/ ns 1e9))]
+            [(and (jkw? as) (string=? (jkw-name as) "int")) sec]
+            [(and (jkw? as) (string=? (jkw-name as) "tuple")) (vector sec ns)]
+            [else (jfail "expected :double, :int, or :tuple, got ~a" ($string/format "%v" as))])))
   (define $os/exit
     (case-lambda
       [() ($os/exit 0)]
@@ -1191,13 +1205,19 @@
   (define ($os/rm p)
     (let ([p (jnative (to-string p))])
       (if (file-directory? p) (delete-directory p #t) (delete-file p #t)) jnil))
+  (define ($os/rmdir p) (delete-directory (jnative (to-string p)) #t) jnil)
   (define ($os/rename a b) (rename-file (jnative (to-string a)) (jnative (to-string b))) jnil)
   (define ($os/dir p) (list->jarray (map from-native (directory-list (jnative (to-string p))))))
-  (define ($os/which)
+  (define (os-name)
     (let ([mt (symbol->string (machine-type))])
       ($kw (cond [(string-search mt "osx") "macos"] [(string-search mt "nt") "windows"]
                  [(string-search mt "fb") "freebsd"] [(string-search mt "ob") "openbsd"]
                  [(string-search mt "nb") "netbsd"] [else "linux"]))))
+  (define ($os/which . test)
+    (if (and (pair? test) (jtruthy (car test)))
+        (begin (unless (jkw? (car test)) (jfail "bad slot #0, expected keyword, got ~a" ($string/format "%v" (car test))))
+               (eq? (car test) (os-name)))
+        (os-name)))
   (define windows? (let* ([mt (symbol->string (machine-type))] [n (string-length mt)])
                      (and (>= n 2) (string=? (substring mt (- n 2) n) "nt"))))
   ;; (os/shell str): the raw status of C's system(), as Janet returns it; on POSIX a normal
@@ -1458,7 +1478,10 @@
              [cenv (and (has #\e) (hashtable? env)
                         (c-string-array!
                           (filter values
-                                  (map (lambda (k) (and (string? k) (jnative (string-append k "=" (to-string ($get env k))))))
+                                  (map (lambda (k) (and (string? k)
+                                                    ;; os.c skips a key holding '=' or NUL.
+                                                    (not (exists (lambda (c) (memv c '(#\= #\nul))) (string->list k)))
+                                                    (jnative (string-append k "=" (to-string ($get env k))))))
                                        ($->list ($keys env))))))]
              [envp (or (and cenv (car cenv))
                        (if (foreign-entry? "_NSGetEnviron")
@@ -3037,11 +3060,14 @@
                                   (from-native (utf8->string (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) b)))
                                   (loop (fx+ n 1))))))))
   ;; os/stat subset: :mode, :size, :modified, :accessed, :changed; nil when the path is missing.
-  (define ($os/stat p . opt)
+  ;; os/lstat reports a symbolic link itself; os/stat follows it.
+  (define ($os/stat p . opt) (stat-path #t p opt))
+  (define ($os/lstat p . opt) (stat-path #f p opt))
+  (define (stat-path follow? p opt)
     (let ([path (jnative (to-string p))])
-      (if (not (or (file-exists? path #f)))
+      (if (not (file-exists? path follow?))
           jnil
-          (let* ([mode (cond [(file-symbolic-link? path) "link"] [(file-directory? path) "directory"]
+          (let* ([mode (cond [(and (not follow?) (file-symbolic-link? path)) "link"] [(file-directory? path) "directory"]
                              [(file-regular? path) "file"] [else "other"])]
                  [secs (lambda (t) (time-second t))]
                  [t (new-table)])
@@ -3050,9 +3076,9 @@
                             (if (string=? mode "file")
                                 (let* ([port (open-file-input-port path)] [n (port-length port)]) (close-port port) n)
                                 0))
-            (hashtable-set! t ($kw "modified") (secs (file-modification-time path)))
-            (hashtable-set! t ($kw "accessed") (secs (file-access-time path)))
-            (hashtable-set! t ($kw "changed") (secs (file-change-time path)))
+            (hashtable-set! t ($kw "modified") (secs (file-modification-time path follow?)))
+            (hashtable-set! t ($kw "accessed") (secs (file-access-time path follow?)))
+            (hashtable-set! t ($kw "changed") (secs (file-change-time path follow?)))
             (if (and (pair? opt) (jkw? (car opt))) (hashtable-ref t (car opt) jnil) t)))))
   ;; (os/date &opt time local): a struct of the broken-down time, 0-indexed as os.c.
   (define ($os/date . opt)
@@ -3064,6 +3090,83 @@
                     ($kw "month-day") (- (date-day d) 1) ($kw "month") (- (date-month d) 1)
                     ($kw "year") (date-year d) ($kw "week-day") (date-week-day d)
                     ($kw "year-day") (date-year-day d) ($kw "dst") (and local? (date-dst? d)))))
+  ;; (os/strftime fmt &opt time local): the C locale conversions of ISO C89 strftime, which
+  ;; os.c accepts ("aAbBcdHIjmMpSUwWxXyYZ%"); a result of 250 bytes or more yields "" as there.
+  (define $os/strftime
+    (let ([days '#("Sunday" "Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday")]
+          [months '#("January" "February" "March" "April" "May" "June" "July" "August"
+                     "September" "October" "November" "December")])
+      (lambda (fmt . opt)
+        (let* ([fmt (to-string fmt)] [n (string-length fmt)]
+               [secs (if (and (pair? opt) (not (eq? (car opt) jnil))) (exact (floor (car opt))) ($os/time))]
+               [local? (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt)))]
+               [t (make-time 'time-utc 0 secs)]
+               [d (if local? (time-utc->date t) (time-utc->date t 0))])
+          (let check ([i 0])
+            (when (< i n)
+              (if (char=? (string-ref fmt i) #\%)
+                  (cond [(= (+ i 1) n) (jfail "invalid conversion specifier")]
+                        [(not (memv (string-ref fmt (+ i 1)) (string->list "aAbBcdHIjmMpSUwWxXyYZ%")))
+                         (jfail "invalid conversion specifier '%~a'" (string-ref fmt (+ i 1)))]
+                        [else (check (+ i 2))])
+                  (check (+ i 1)))))
+          (let* ([wd (date-week-day d)] [yd (date-year-day d)] [h (date-hour d)]
+                 [p2 (lambda (x) (if (< x 10) (format "0~a" x) (number->string x)))]
+                 [p3 (lambda (x) (cond [(< x 10) (format "00~a" x)] [(< x 100) (format "0~a" x)] [else (number->string x)]))]
+                 [h12 (let ([x (mod h 12)]) (if (= x 0) 12 x))]
+                 [abbr (lambda (s) (substring s 0 3))]
+                 [md (lambda () (format "~a/~a/~a" (p2 (date-month d)) (p2 (date-day d)) (p2 (mod (date-year d) 100))))]
+                 [hms (lambda () (format "~a:~a:~a" (p2 h) (p2 (date-minute d)) (p2 (date-second d))))]
+                 [conv (lambda (c)
+                         (case c
+                           [(#\a) (abbr (vector-ref days wd))] [(#\A) (vector-ref days wd)]
+                           [(#\b) (abbr (vector-ref months (- (date-month d) 1)))]
+                           [(#\B) (vector-ref months (- (date-month d) 1))]
+                           [(#\c) (format "~a ~a ~a ~a ~a" (abbr (vector-ref days wd))
+                                          (abbr (vector-ref months (- (date-month d) 1)))
+                                          (let ([x (date-day d)]) (if (< x 10) (format " ~a" x) x))
+                                          (hms) (date-year d))]
+                           [(#\d) (p2 (date-day d))] [(#\H) (p2 h)] [(#\I) (p2 h12)] [(#\j) (p3 (+ yd 1))]
+                           [(#\m) (p2 (date-month d))] [(#\M) (p2 (date-minute d))]
+                           [(#\p) (if (< h 12) "AM" "PM")] [(#\S) (p2 (date-second d))]
+                           [(#\U) (p2 (quotient (+ yd 7 (- wd)) 7))]
+                           [(#\W) (p2 (quotient (+ yd 7 (- (mod (+ wd 6) 7))) 7))]
+                           [(#\w) (number->string wd)] [(#\x) (md)] [(#\X) (hms)]
+                           [(#\y) (p2 (mod (date-year d) 100))] [(#\Y) (number->string (date-year d))]
+                           [(#\Z) (if local? (or (date-zone-name d) "") "GMT")]
+                           [else "%"]))]
+                 [out (let loop ([i 0] [acc '()])
+                        (cond [(>= i n) (apply string-append (reverse acc))]
+                              [(char=? (string-ref fmt i) #\%) (loop (+ i 2) (cons (conv (string-ref fmt (+ i 1))) acc))]
+                              [else (loop (+ i 1) (cons (string (string-ref fmt i)) acc))]))])
+            (if (>= (string-length out) 250) "" out))))))
+  ;; (os/cryptorand n &opt buf): n bytes from the OS random source, appended to buf.
+  (define ($os/cryptorand n . opt)
+    (let ([bv (make-bytevector n 0)])
+      (if windows?
+          (begin (load-shared-object "advapi32.dll")
+                 (when (fx= 0 ((foreign-procedure "SystemFunction036" (u8* unsigned-32) int) bv n))
+                   (jfail "could not get random bytes")))
+          (let ([p (open-file-input-port "/dev/urandom")])
+            (let ([r (get-bytevector-n p n)]) (close-port p)
+              (unless (and (bytevector? r) (= (bytevector-length r) n)) (jfail "could not get random bytes"))
+              (set! bv r))))
+      (let ([buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) (make-jbuffer (make-bytevector 0) 0))])
+        (jbuffer-append! buf bv) buf)))
+  (define (unix-mode who x)
+    (cond [(and (fixnum? x) (<= 0 x #o777)) x]
+          [(number? x) (jfail "bad slot #0, expected integer in range [0, 8r777], got ~a" ($string/format "%v" x))]
+          [else (let ([s (to-string x)])
+                  (unless (= (string-length s) 9)
+                    (jfail "bad slot #0: expected byte sequence of length 9, got ~a" ($string/format "%v" x)))
+                  (let loop ([i 0] [m 0])
+                    (if (= i 9) m
+                        (loop (+ i 1) (if (char=? (string-ref s i) (string-ref "rwxrwxrwx" i))
+                                          (fxior m (fxsll 1 (- 8 i))) m)))))]))
+  (define ($os/perm-int x) (unix-mode "os/perm-int" x))
+  (define ($os/perm-string x)
+    (let ([m (unix-mode "os/perm-string" x)])
+      (list->string (map (lambda (i) (if (fxlogbit? (- 8 i) m) (string-ref "rwxrwxrwx" i) #\-)) (iota 9)))))
   (define ($os/mktime ds . opt)
     (let* ([g (lambda (k) (let ([v ($get ds ($kw k))]) (if (eq? v jnil) 0 v)))]
            [local? (and (pair? opt) (jtruthy (car opt)))]

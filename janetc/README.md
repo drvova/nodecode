@@ -193,8 +193,11 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
   `backref`/`backmatch`, `cmt`, `cms`, `number`, `lenprefix`, `error`, `sub`, `split`, `til`,
   `nth`, `only-tags`, `unref` and `uint`/`int`/`uint-be`/`int-be` (semantics from `peg.c`). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
-  `file/close`. OS: `os/getenv`, `os/setenv`, `os/time`, `os/clock`, `os/exit`, `os/cwd`,
-  `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`, `os/environ`, `os/shell` (C `system`
+  `file/close`. OS: `os/getenv`, `os/setenv`, `os/time`, `os/clock` (sources `:realtime`,
+  `:monotonic`, `:cputime`; outputs `:double`, `:int`, `:tuple`), `os/exit`, `os/cwd`,
+  `os/mkdir`, `os/rm`, `os/rmdir`, `os/rename`, `os/dir`, `os/which` (with an optional test
+  keyword), `os/lstat`, `os/strftime` (the C-locale C89 conversions), `os/cryptorand`
+  (`/dev/urandom`, `RtlGenRandom` on Windows), `os/perm-int`, `os/perm-string`, `os/environ`, `os/shell` (C `system`
   status, as Janet) and `os/execute` (flags `:e :p :x`; `:in`/`:out`/`:err` may be files, passed
   through temporary files; arguments are quoted for the system shell); also `eprint`, `eprin`,
   `eprintf`, `scan-number`, `keyword`, `symbol`. On POSIX, `os/spawn` and `os/execute` start
