@@ -881,7 +881,8 @@
   (def [from to] [(row :started-ms) (row :ended-ms)])
   (if (ember-call? row)
     (live-call-elapsed row)
-    (when (and from to (<= from to)) (format/format-turn-elapsed (- to from)))))
+    # Under a tenth of a second is no time worth reading (`0.0s').
+    (when (and from to (<= (+ from 100) to)) (format/format-turn-elapsed (- to from)))))
 
 (defn call-line-parts
   "A listed call's parts: [mark mark-tone name words counts took] -- ✓
@@ -904,7 +905,8 @@
                  (activity/tool-arguments-words name (row :tool-args))))
   (def up (if command (line-count command) 0))
   (def down (if (ember-call? row) 0 (line-count (row :text))))
-  (def counts (cond (and (pos? up) (pos? down)) (string "↑ " up " ↓ " down " lines")
+  # The noun agrees with the count next to it: `↑ 3 ↓ 1 line'.
+  (def counts (cond (and (pos? up) (pos? down)) (string "↑ " up " ↓ " down " line" (if (= 1 down) "" "s"))
                     (pos? up) (string "↑ " up " line" (if (= 1 up) "" "s"))
                     (pos? down) (string "↓ " down " line" (if (= 1 down) "" "s"))))
   [mark tone name (and words (not= words name) words) counts (call-duration row)])
@@ -919,13 +921,15 @@
   # (`↑ 1 line · stopped', not `↑ 1 line stopped').
   (def status (let [t (tool-status-text (row :tool-status))] (if (empty? t) t (string " ·" t))))
   (def [mark mark-tone name words counts took] (call-line-parts row))
-  (def lead (string mark " " name))
+  # Eval is every call's tool: where the call has words, they name it.
+  (def bare (and words (= name "eval")))
+  (def lead (if bare mark (string mark " " name)))
   (def tail (if counts (string " · " counts) ""))
   (defn build [w]
-    (def text (string lead (if w (string " · " w) "") tail))
+    (def text (string lead (if w (string (if bare " " " · ") w) "") tail))
     (def l (lline :text text :tone (if (ember-call? row) :tool :muted) :ember (and (ember-call? row) row) :role (or role :prose)
                   :spans @[(mspan 0 (length mark) :tone mark-tone :bold true)
-                           (mspan (inc (length mark)) (length lead) :tone (if (ember-call? row) :tool :foreground))]))
+                           ;(if bare [] [(mspan (inc (length mark)) (length lead) :tone (if (ember-call? row) :tool :foreground))])]))
     (append-status-text l (row :tool-status) status)
     (def l (if (and (row :backgrounded) (not= "background" (row :tool-status)))
              (append-lline-run l " · background" :tone :muted)
