@@ -1942,4 +1942,20 @@
   (check (rows-carry? rows "General") "its heading shows again")
   (press model :escape))
 
+(deftest "a long answer's search finds words in a fact, its wrapped rows kept with it"
+  (def model (frame-model 60 24))
+  (def long-fact (string "Store: " (string/repeat "the history file holds every session and turn " 3)))
+  (dialog/show-answer-list model (string/join ["Gateway: running on 127.0.0.1" long-fact "Model: none chosen" "Keys: two saved"] "\n") "Doctor")
+  (def d (dialog/current model))
+  (def all (length (dialog/picker-visible-rows d)))
+  (check (> all 4) "the long fact wraps to rows of its own")
+  (type-string model "session")
+  (def shown (map |($ :label) (dialog/picker-visible-rows d)))
+  (check (= (- all 3) (length shown)) (string/format "every row of the fact and only those: %q" shown))
+  (check (string/has-prefix? "Store:" (first shown)) "in order, its first row first")
+  (press model :escape)
+  (type-string model "gtwy")
+  (check (empty? (dialog/picker-visible-rows d)) "letters in order are no match")
+  (press model :escape) (press model :escape))
+
 (finish)

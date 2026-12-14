@@ -178,7 +178,9 @@
         (memo 4)
         (let [tab-match (get (get (dialog :tabs) (dialog :tab)) :match)
               shown (if tab (filter |(if tab-match (tab-match $ tab) (= ($ :key) tab)) rows) rows)
-              out (if (empty? search) shown
+              out (cond (empty? search) shown
+                        # A dialog that matches its own way keeps its order.
+                        (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
                     (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))]
           (put dialog :visible-memo [rows search tab (length rows) (array ;out)])
           (array ;out))))))
@@ -1332,9 +1334,15 @@
 (defn show-answer-list
   "TEXT too tall for the composer opened as a searchable list titled TITLE."
   [model text title]
-  (def lines (composer/status-text-lines text (m/composer-text-width (model :term-width))))
-  (open-picker-dialog model (or title "Answer") (map |(picker-row :label $) lines) nil
-                      :searchable true :search-placeholder "Type to search"
+  (def width (m/composer-text-width (model :term-width)))
+  # A row per wrapped line, each carrying its whole line: a search finds
+  # the words inside a fact and shows all of its rows, in order.
+  (def rows (seq [line :in (string/split "\n" text)
+                  piece :in (composer/status-text-lines line width)]
+              (picker-row :label piece :search (string/ascii-lower line))))
+  (open-picker-dialog model (or title "Answer") rows nil
+                      :searchable true :search-placeholder "Type to search the answer…"
+                      :search-match (fn [row q] (truthy? (string/find (string/ascii-lower (string/trim q)) (row :search))))
                       :hint "esc close  ↑↓ navigate  type search"))
 
 (set composer/answer-list-hook show-answer-list)
