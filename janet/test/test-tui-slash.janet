@@ -1127,4 +1127,18 @@
   (check (pos? (model :tray-height)) "the dropdown's rows are counted")
   (check (= (- was (model :tray-height)) ((model :band) :height)) "and come off the band"))
 
+(deftest "picker: Backspace widening a search keeps the row it found"
+  (def model (frame-model))
+  (def d (dialog/open-picker-dialog model "Words" [(dialog/picker-row :label "beta" :value "beta")
+                                                   (dialog/picker-row :label "alpha" :value "alpha")
+                                                   (dialog/picker-row :label "alpine" :value "alpine")]
+                                    (fn [m v] nil) :searchable true))
+  (type-string model "alpi")
+  (check (= "alpine" (dialog/picker-highlighted-value d)) "the search finds it")
+  (press model :backspace)
+  (check (= "alpine" (dialog/picker-highlighted-value d)) "widened, the highlight stays")
+  (press model :escape)
+  (check (= "alpine" (dialog/picker-highlighted-value d)) "cleared, too")
+  (press model :escape))
+
 (finish)

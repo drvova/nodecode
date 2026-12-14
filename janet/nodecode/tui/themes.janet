@@ -432,7 +432,13 @@
       (put-tone removed :bg (theme/blend-rgb danger void percent))))
   (put-tone :toast :bg (theme/blend-rgb (fg :foreground) (bg :composer) 5))
   (put-tone :toast-hover :bg (theme/blend-rgb (fg :foreground) (bg :composer) 10))
-  (put-tone :panel-lift :bg (theme/blend-rgb (fg :foreground) (bg :composer) 10))
+  # The lift must read as a row of its own: a light palette's 10% shade
+  # sits a hair off its ground, so it steps further until it stands out.
+  (put-tone :panel-lift :bg
+            (let [ground (bg :composer)]
+              (or (find |(>= (theme/contrast-ratio $ ground) 1.2)
+                        (seq [p :in [10 14 18 22]] (theme/blend-rgb (fg :foreground) ground p)))
+                  (theme/blend-rgb (fg :foreground) ground 22))))
   # Quiet text is still text to read: lifted toward the foreground until it
   # clears 4.5:1 on every ground it is painted on.
   (each [tones grounds] [[[:muted :steer-preview :danger :syntax-comment

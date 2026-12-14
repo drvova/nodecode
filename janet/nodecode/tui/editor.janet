@@ -147,6 +147,19 @@
   (put (e :lines) (e :row) (string (string/slice line 0 start) (or text "") (string/slice line end)))
   (touch e))
 
+(def- paste-marker-peg
+  (peg/compile ~(any (+ (/ (* ($) "[Paste #" (some :d) "]" (? " ") ($)) ,(fn [a b] [a b])) 1))))
+
+(defn- paste-marker-at
+  "The [start end] of the `[Paste #N]' marker (its trailing space too) on
+  the caret's line that BACKWARD (Backspace: the caret past its start, at
+  most at its end) or forward (Delete: the caret at or past its start,
+  before its end) would cut into, or nil."
+  [e backward]
+  (def col (e :col))
+  (find (fn [[a b]] (if backward (and (> col a) (<= col b)) (and (>= col a) (< col b))))
+        (or (peg/match paste-marker-peg (current-line e)) [])))
+
 (defn delete-before
   "Delete the COUNT codepoints before the caret on its line."
   [e count]
@@ -465,6 +478,13 @@
       (and alt (chord "u")) (case-word e string/ascii-upper)
       (or (= key :home) (and ctrl (chord "a"))) (put e :col 0)
       (or (= key :end) (and ctrl (chord "e"))) (cursor-end e)
+      # A paste's marker goes whole: cut, it would send its literal text and
+      # none of the paste.
+      (and (index-of key [:backspace :delete]) (not ctrl) (not alt)
+           (paste-marker-at e (= key :backspace)))
+      (let [[a b] (paste-marker-at e (= key :backspace))]
+        (splice-text e a b)
+        (put e :col a))
       (or (= key :delete) (and ctrl (chord "d"))
           (and (= key :backspace) (or (pos? (e :col)) (pos? (e :row))) (cursor-left e)))
       (cond (< (e :col) (length (current-line e)))

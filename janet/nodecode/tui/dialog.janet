@@ -298,8 +298,11 @@
     (when-let [notice (handler model (row :value))] (composer/show-status model notice))))
 
 (defn picker-search-mutate [dialog text]
-  # Cleared, the search leaves the highlight on the row it found.
-  (def kept (and (empty? text) (when-let [row (picker-highlighted-row dialog)] [(row :value)])))
+  # Cleared or widened (Backspace), the search leaves the highlight on the
+  # row it found; narrowed, it seats the best match on top.
+  (def old (or (dialog :search) ""))
+  (def kept (and (or (empty? text) (and (< (length text) (length old)) (string/has-prefix? text old)))
+                 (when-let [row (picker-highlighted-row dialog)] [(row :value)])))
   (put dialog :search text)
   (when-let [h (dialog :on-search)] (h dialog text))
   (if kept
