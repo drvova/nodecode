@@ -149,6 +149,14 @@
                 (map |($ :text) (composer/composer-suggestions model)))
          (string/format "%q" (map |($ :text) (composer/composer-suggestions model)))))
 
+(deftest "lanes: a long @ path keeps its file name in a narrow menu"
+  (def model (model-with [["session" "#"]]))
+  (frame/update model (msg/window-size 60 20))
+  (set composer/catalog-source (fn [] @["packages/frontend/components/navigation/sidebar/CollapsibleNavigationSidebarItem.tsx"]))
+  (type-string model "@Coll")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (some |(string/find "…/sidebar/CollapsibleNavigationSidebarItem.tsx" $) rows) (string/join rows "\n")))
+
 (deftest "lanes: Enter over the @ menu takes the highlighted file, and a second Enter sends"
   (def model (model-with [["session" "#"]]))
   (set composer/catalog-source (fn [] @["README.md" "src/main.janet"]))

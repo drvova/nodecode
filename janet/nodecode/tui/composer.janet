@@ -34,6 +34,7 @@
 (import ./transcript/layout :as lay)
 (import ../ui/layout)
 (import ../ui/bar)
+(import ../ui/text)
 (import ../ui/panel)
 
 (def seg lay/seg)
@@ -555,6 +556,13 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (def key-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) all-hotkeys)))
       (def scrolls (> count visible))
       (def text-room (max 1 (- box (if scrolls 5 0) (if (pos? key-width) (+ 2 key-width) 0))))
+      # A file's path too long for the menu keeps its name: the folders
+      # between give way (`@packages/…/sidebar/Item.tsx').
+      (defn row-label [r room]
+        (if (and (= :file (r :source)) (r :path) (> (theme/text-display-width (r :text)) room))
+          (let [sigil (string/slice (r :text) 0 (- (length (r :text)) (length (r :path))))]
+            (string sigil (text/clip-path (r :path) (max 8 (- room (theme/text-display-width sigil))))))
+          (r :text)))
       (defn label-width* [r aliases] (+ (theme/text-display-width (r :text))
                                         (if (and aliases (pos? (length (r :alias)))) (+ 3 (theme/text-display-width (r :alias))) 0)))
       # Measured over every row, not the window: the columns hold still
@@ -581,7 +589,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (def lane (if (pos? key-width) (+ 2 key-width) 0))
           (layout/row {}
             (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if selected (if surface "› " "> ") "  ")) :tone (if selected :dialog-accent :user-block) :target target)
-                              (seg :text (r :text) :tone :syntax-command :target target)
+                              (seg :text (row-label r (- text-width (max 0 (- indent 2)) 2)) :tone :syntax-command :target target)
                               ;(if (and aliases (pos? (length (r :alias)))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)
                               (seg :text (if details (r :detail) "") :tone (if selected :user-block :muted) :target target)]
