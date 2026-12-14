@@ -1958,4 +1958,13 @@
   (check (empty? (dialog/picker-visible-rows d)) "letters in order are no match")
   (press model :escape) (press model :escape))
 
+(deftest "sheet: a narrow stacked sheet keeps → details over its other keys"
+  (def model (frame-model 60 24))
+  (def s (sheet/open-list-sheet model "Cells" @[@{:label "one"} @{:label "two"}] (fn [item] @[["words" nil]])
+                                [["space" "on/off"] ["enter" "install"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]))
+  (put s :stacked true)
+  (def ks (sheet/sheet-keys s))
+  (check (deep= ["→" "details"] (tuple ;(ks 1))) (string/format "%q" ks))
+  (press model :escape))
+
 (finish)

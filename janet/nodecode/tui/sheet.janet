@@ -163,10 +163,13 @@
               # Stacked, the detail open, Esc goes back to the list; while a
               # query is typed it clears that first; each says so.
               (cond (not (indexed? ks)) ks
-                    # Stacked, the list alone shows: → lays the chosen row open, and says so.
+                    # Stacked, the list alone shows: → lays the chosen row open, and says so,
                     (and (sheet :stacked) (not (sheet :open)) (sheet :detail)
                          (not (find |(and (indexed? $) (= "→" ($ 0))) ks)))
-                    (let [at (or (find-index |(and (indexed? $) (string/has-prefix? "esc" ($ 0))) ks) (length ks))]
+                    # Second, after the row's own action: narrow, the keys
+                    # shed from the end (Esc kept), and the only way to the
+                    # detail must not be the one shed.
+                    (let [at (if (and (pos? (length ks)) (not= "esc" ((first ks) 0))) 1 0)]
                       [;(array/slice ks 0 at) ["→" "details"] ;(array/slice ks at)])
                     (and (sheet :stacked) (sheet :open))
                     (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "back"] $) ks)
