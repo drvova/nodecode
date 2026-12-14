@@ -1480,4 +1480,21 @@
   (check (and row (string/find "Name  abcdefghij" row)) (string "the start again at Home: " row))
   (press model :escape))
 
+(deftest "sheet: stacked, the arrows scroll the open detail rather than change items"
+  (def model (frame-model 70 20))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}]
+                                (fn [item] (seq [i :range [0 60]] [(string (item :label) " line " i) :foreground])) []))
+  (frame/compose-frame model)
+  (check (s :stacked))
+  (press model :right)
+  (press model :down) (press model :down)
+  (check (= "alpha" ((sheet/list-sheet-chosen s) :label)) "the item stays")
+  (frame/compose-frame model)
+  (check (= 2 (s :detail-offset)) (string (s :detail-offset)))
+  (press model :home)
+  (check (= 0 (s :detail-offset)))
+  (press model :left) (press model :down)
+  (check (= "beta" ((sheet/list-sheet-chosen s) :label)) "back on the list ↓ moves")
+  (press model :escape) (press model :escape))
+
 (finish)

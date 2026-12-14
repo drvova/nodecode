@@ -502,6 +502,11 @@
   (def code (k :code))
   (cond
     (and (sheet :on-key) ((sheet :on-key) model sheet k)) nil
+    # Stacked, the open detail stands where the list was: the arrows scroll
+    # it (← goes back to the list to move between items).
+    (and (sheet :stacked) (sheet :open) (index-of code [:up :down :page-up :page-down :home :end]))
+    (put sheet :detail-offset (case code :home 0 :end 100000
+                                (max 0 (+ (sheet :detail-offset) (case code :up -1 :down 1 :page-up -10 10)))))
     # A row moved to is the operator's pick: a search that still shows it
     # keeps it (else the search seats its best match).
     (index-of code [:up :down :page-up :page-down :home :end])
