@@ -750,7 +750,11 @@
                          (w 1))
                 label-widths (if (empty? sizing) (map |($ 1) widths) sizing)
                 columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths)))
-                          (if most ((sorted label-widths) (math/floor (* 0.9 (dec (length label-widths))))) (max 0 ;label-widths))
+                          # Labels a few columns past most still align.
+                          (if most
+                            (let [p90 ((sorted label-widths) (math/floor (* 0.9 (dec (length label-widths)))))]
+                              (max 0 ;(filter |(<= $ (+ p90 4)) label-widths)))
+                            (max 0 ;label-widths))
                           (max 0 ;(map |($ 2) widths))
                           most]
                 room (max 1 (- (docked-panel-room width true) lead-width

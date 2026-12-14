@@ -1536,4 +1536,18 @@
   (check (> (count |(peg/match ~(* (any " ") "r" :d) $) rows) 25) (string (count |(peg/match ~(* (any " ") "r" :d) $) rows) " list rows"))
   (press model :escape))
 
+(deftest "dialog: /help's names a few columns past most still line up"
+  (def model (frame-model 200 50))
+  (commands/open-help-dialog model)
+  (var cols @{})
+  (for i 0 60
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (each r rows
+      (when-let [[name col] (peg/match '(* (any " ") (<- (* "/" (some (range "az")))) (some " ") ($)) r)]
+        (when (> (length r) col) (put cols name col))))
+    (press model :down))
+  (check (cols "/generations") "/generations is listed")
+  (def distinct (distinct (values cols)))
+  (check (= 1 (length distinct)) (string "every description starts in one column: " (string/format "%q" cols))))
+
 (finish)
