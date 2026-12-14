@@ -637,11 +637,11 @@
 (deftest "the status line counts an eval while it runs"
   (def model (frame-model))
   (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
-  (check (string/find "▸ 0 evals" (screen)) "none yet")
+  (check (string/find "▸ 0 execs" (screen)) "none yet")
   (fold model (frame-of 12 "running" "tick\n" 0))
-  (check (string/find "▸ 1 eval " (screen)) "one running, at once")
+  (check (string/find "▸ 1 exec " (screen)) "one running, at once")
   (fold model (frame-of 12 "exited" "" 5 {"exit_code" 0}))
-  (check (string/find "▸ 0 evals" (screen)) "none once it ended"))
+  (check (string/find "▸ 0 execs" (screen)) "none once it ended"))
 
 (deftest "/execs: an exec that printed nothing shows what its call answered"
   (def model (frame-model))

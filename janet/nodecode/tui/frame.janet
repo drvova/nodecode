@@ -595,7 +595,7 @@
           # Done, but not with what it put in the background: say so.
           (def running (count |(= :running ($ :status)) (or (get-in model [:state :background-rows]) [])))
           (composer/show-status model (if (pos? running)
-                                        (string "Completed · " running " eval" (if (= 1 running) "" "s")
+                                        (string "Completed · " running " exec" (if (= 1 running) "" "s")
                                                 " still running in the background")
                                         "Completed"))
           (when (model :unfocused) (put model :attention "finished"))

@@ -229,7 +229,7 @@
        (seg :text " ")])))
 
 (defn status-line-bar
-  "The status line under the footer: the backgrounded evals still running
+  "The status line under the footer: the backgrounded execs still running
   (a link to /execs), the organism's open questions and the prompts queued
   behind the turn, each lit while above zero."
   [model width]
@@ -249,9 +249,9 @@
     [(item "▸" evals e [:command "execs"]) dot
      (item "?" questions q (when (pos? questions) [:command "answer"])) dot
      (item "⧗" queued p nil)])
-  (chrome-bar (first-fitting [(line "  ·  " ["eval" "question" "queued prompt"])
-                              (line " · " ["eval" "question" "queued prompt"])
-                              (line " · " ["eval" "question" "queued"])
+  (chrome-bar (first-fitting [(line "  ·  " ["exec" "question" "queued prompt"])
+                              (line " · " ["exec" "question" "queued prompt"])
+                              (line " · " ["exec" "question" "queued"])
                               (line "   " [nil nil nil])]
                              (chrome-left-room width))
               nil width :id :status-line))

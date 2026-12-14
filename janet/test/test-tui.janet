@@ -2287,13 +2287,13 @@ print(json.dumps({"seen": seen}))
   (put wait :tool-status "stopped")
   (check (= "Waiting 20s · stopped" (lay/group-title @{:members @[wait]})) (lay/group-title @{:members @[wait]})))
 
-(deftest "a turn done with an eval still running in the background says so"
+(deftest "a turn done with an exec still running in the background says so"
   (def model (m/make-model :session-id "s-bg"))
   (frame/update model (msg/window-size 100 30))
   (put model :turn-in-flight "t1")
   (put-in model [:state :background-rows] @[@{:status :running}])
   (frame/fold-event model @{"type" "turn.completed" "payload" @{} "metadata" @{"turn_id" "t1" "occurred_at" "2026-12-11T00:00:00Z"}})
-  (check (= "Completed · 1 eval still running in the background" (get-in model [:composer-status :text]))
+  (check (= "Completed · 1 exec still running in the background" (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text])))
 
 (deftest "frame: the footer and the status line under it drop whole parts, never cut a word"
