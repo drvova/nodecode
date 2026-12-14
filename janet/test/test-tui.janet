@@ -2296,8 +2296,19 @@ print(json.dumps({"seen": seen}))
   (check (= "Completed · 1 exec still running in the background" (get-in model [:composer-status :text]))
          (get-in model [:composer-status :text])))
 
+(deftest "frame: the landing screen shows on a narrow window, and the footer keeps the model's name"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"})
+  (frame/update model (msg/window-size 40 14))
+  (frame/update model (msg/tick))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Tip " $) rows) (string "the tip at 40 columns:\n" (string/join rows "\n")))
+  (frame/update model (msg/window-size 36 16))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "claude-sonnet-5-5 (medium)" $) rows) (string "the model whole, the provider's word gone:\n" (string/join rows "\n"))))
+
 (deftest "frame: the footer and the status line under it drop whole parts, never cut a word"
-  (each w [40 44 48 50 54 58 62 70 80]
+  (each w [36 40 44 48 50 54 58 62 70 80]
     (def model (m/make-model :session-id "s-1"))
     (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"})
     (frame/update model (msg/window-size w 24))

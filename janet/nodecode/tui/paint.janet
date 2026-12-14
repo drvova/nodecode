@@ -270,14 +270,20 @@
           (let [mid (if (string/has-prefix? (string provider "/") model-id) (string/slice model-id (inc (length provider))) model-id)]
             (if (= mid (format/status-identity-label provider mid)) mid (string provider " " mid)))
           (or model-id provider)))
-  (def who [;(if identity [(seg :text identity :tone (or connection-tone :muted) :link [:command "models"])] [])
-            ;(if (and provider model-id effort) [(seg :text (string " (" effort ")") :tone :muted :link [:command "think"])] [])])
-  # Narrow, the sessions hint goes before the model's name is cut.
+  (def mid (and provider model-id
+                (if (string/has-prefix? (string provider "/") model-id) (string/slice model-id (inc (length provider))) model-id)))
+  (defn who-of [name]
+    [;(if name [(seg :text name :tone (or connection-tone :muted) :link [:command "models"])] [])
+     ;(if (and provider model-id effort) [(seg :text (string " (" effort ")") :tone :muted :link [:command "think"])] [])])
+  (def who (who-of identity))
+  # Narrow, the sessions hint goes first, then the provider's word: the
+  # model's own name is cut last.
   (def left (if placeholder
               [(seg :text placeholder :tone :muted)]
               (first-fitting [[;who (seg :text " · " :tone :muted)
                                (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])]
-                              who]
+                              who
+                              ;(if (and mid (not= mid identity)) [(who-of mid)] [])]
                              (chrome-left-room width))))
   (def profile (paths/profile-name))
   (def places
@@ -523,10 +529,10 @@
 (defn home-band-lines
   "The landing screen as [painted plains], exactly BAND-HEIGHT rows: the
   mark, the version, the tip, the fact block, centred; nil on windows
-  under 12 rows or 48 columns."
+  under 12 rows or 32 columns."
   [model width band-height]
   (def height (model :term-height))
-  (when (and (>= height 12) (>= (model :term-width) 48))
+  (when (and (>= height 12) (>= (model :term-width) 32))
     (var meta (home-meta-rows width))
     (defn extra [rows] (if (empty? rows) 0 (inc (length rows))))
     # The space above the mark gives way before the mark does.
