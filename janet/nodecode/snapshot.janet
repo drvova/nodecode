@@ -109,12 +109,12 @@
 (defn run-git
   "Run one git plumbing call on STORE; CONFIG, KEY=VALUE strings, rides it as
   -c options. Returns stdout; any exit but 0 raises a snapshot error."
-  [store args &named no-work-tree config]
+  [store args &named no-work-tree config input]
   (def argv @["git" "-c" "core.fsmonitor="])
   (each c (or config []) (array/push argv "-c" c))
   (array/concat argv args)
   (def r (try (util/run argv :env (git-env store (not no-work-tree))
-                        :cwd (if no-work-tree (store :git-dir) (store :workspace)))
+                        :cwd (if no-work-tree (store :git-dir) (store :workspace)) :input input)
            ([e] (pass-cancel e) (fail :git-unavailable (string "git spawn failed: " e)))))
   (unless (zero? (r :code))
     (fail :git-failed (string "git " (string/join args " ") " exited " (r :code) ": " (r :err))))
@@ -508,6 +508,30 @@
   (stage store)
   (staged-changed-paths store tree))
 
+(def- diff-tree-header
+  "The line `diff-tree --stdin' prints ahead of each pair's paths."
+  (peg/compile ~(* (some :h) " " (some :h) "\n")))
+
+(defn windows-changed-paths
+  "Every path some call window changed: WINDOWS are [pre post] tree pairs,
+  all diffed by ONE `diff-tree --stdin'.  => a table path -> true; raises a
+  snapshot error when the diff fails."
+  [store windows]
+  (def pairs (distinct (seq [[pre post] :in windows
+                             :when (and (tree-sha? pre) (tree-sha? post) (not= pre post))]
+                         (string pre " " post "\n"))))
+  (def out @{})
+  (unless (empty? pairs)
+    (each field (split-nul (run-git store ["diff-tree" "--stdin" "-r" "--no-renames" "--name-only" "-z"]
+                                    :no-work-tree true :input (string ;pairs)))
+      # A pair's header rides ahead of its first path; one that changed
+      # nothing leaves its header alone ahead of the next.
+      (var path field)
+      (while (peg/match diff-tree-header path)
+        (set path (string/slice path (inc (string/find "\n" path)))))
+      (unless (empty? path) (put out path true))))
+  out)
+
 (defn- tree-files-beneath
   "Every file TREE records at or beneath one of PATHS, as [path mode sha]."
   [store tree paths]
@@ -535,13 +559,17 @@
 (defn- restore-paths
   "Apply CHANGES strictly per path, each guarded by the parallel EXPECTED sha.
   Never a whole-tree checkout. Returns [restored conflicts]."
-  [store tree changes expected]
+  [store tree changes expected &opt claimed]
   (def restored @[])
   (def conflicts @[])
   (var tree-read false)
   (eachp [i change] changes
     (def path (change :path))
     (cond
+      # No call of the undone stretch wrote PATH: whatever it holds was
+      # written outside the session's calls, and is never the restore's.
+      (and claimed (not (claimed path)))
+      (array/push conflicts @{:path path :reason :foreign-write})
       (not= (hash-path-contents store path) (expected i))
       (array/push conflicts @{:path path :reason :foreign-write})
       (= :added (change :status))
@@ -560,9 +588,13 @@
   Conflict expectations come from HEAD-TREE (the session's last recorded
   write), never from disk. The redo preimage -- the current tree, captured and
   anchored before anything is touched -- comes back so the abandoned state
-  stays restorable. Returns {:status :restored|:degraded|:skipped
-  :preimage-tree-sha :changes :conflicts :degradation-reason}."
-  [target-tree head-tree workspace sid]
+  stays restorable. WINDOWS, when given, are the [pre post] trees of the
+  calls whose writes the move undoes or redoes: only a path one of them
+  changed is touched, any other is left alone as a foreign write -- a file
+  the user wrote between turns is never the session's to delete. Returns
+  {:status :restored|:degraded|:skipped :preimage-tree-sha :changes
+  :conflicts :degradation-reason}."
+  [target-tree head-tree workspace sid &opt windows]
   (defn outcome [status preimage changes conflicts reason]
     @{:status status :preimage-tree-sha preimage :changes changes :conflicts conflicts
       :degradation-reason reason})
@@ -578,7 +610,8 @@
               (outcome :restored preimage @[] @[] nil)
               (let [changes (changed-paths store target-tree)
                     expected (map |(when head-tree (hash-in-tree store head-tree ($ :path))) changes)
-                    [restored conflicts] (restore-paths store target-tree changes expected)]
+                    claimed (when windows (windows-changed-paths store windows))
+                    [restored conflicts] (restore-paths store target-tree changes expected claimed)]
                 (outcome :restored preimage restored
                          (map |(merge $ {:expected-sha (hash-in-tree store target-tree ($ :path))
                                          :actual-sha (hash-path-contents store ($ :path))})

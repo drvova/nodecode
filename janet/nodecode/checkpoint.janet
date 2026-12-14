@@ -37,11 +37,11 @@
 (def- snapshot-slot
   (slot/declare "./snapshot" ['anchor-tree 'capture-anchored 'capture-tree 'enabled? 'ensure-store
                               'note-anchoring-capture 'restore 'stage 'staged-changed-paths
-                              'staged-tree-diffs-batched 'workspace-diff-document]))
+                              'staged-tree-diffs-batched 'windows-changed-paths 'workspace-diff-document]))
 (slot/stubs snapshot-slot "snapshot"
             [anchor-tree capture-anchored capture-tree enabled? ensure-store
              note-anchoring-capture restore stage staged-changed-paths
-             staged-tree-diffs-batched workspace-diff-document])
+             staged-tree-diffs-batched windows-changed-paths workspace-diff-document])
 (def- snapshot/empty-tree
   "The empty tree, hardwired inside git itself (snapshot.janet's)."
   "4b825dc642cb6eb9a060e54bf8d69288fbee4904")
@@ -218,11 +218,12 @@
   "Append session.head_moved re-pointing SID's head at TARGET (nil = the
   root, before the first turn). The caller has refused an active turn.
   Returns {:previous-turn-id :target-turn-id :log-position}."
-  [st sid target &named reason boundary-kind]
+  [st sid target &named reason boundary-kind restored-checkpoint-id]
   (def previous (head-turn-id st sid))
   (def payload @{"reason" (or reason "rewind") "boundary-kind" (or boundary-kind "turn")
                  "source-watermark" (store/session-cursor st sid)})
   (when target (put payload "target-turn-id" target))
+  (when restored-checkpoint-id (put payload "restored-checkpoint-id" restored-checkpoint-id))
   (when previous (put payload "previous-turn-id" previous))
   (def e (store/append st sid kind-head-moved payload))
   {:previous-turn-id previous :target-turn-id target :log-position (e "seq")})
@@ -473,6 +474,32 @@
   [captures parents head]
   (or (session-head-tree captures parents head) snapshot/empty-tree))
 
+(defn moved-turns
+  "The turns whose calls a head move from FROM to TO undoes or redoes: the
+  turns on one chain and not the other, plus EXTRA (the turn whose own
+  boundary is the target).  => a set."
+  [parents from to & extra]
+  (def a (chain-set-from parents from))
+  (def b (chain-set-from parents to))
+  (def out @{})
+  (eachk t a (unless (b t) (put out t true)))
+  (eachk t b (unless (a t) (put out t true)))
+  (each t extra (when t (put out t true)))
+  out)
+
+(defn call-windows
+  "The [pre post] trees of every call of TURNS that changed the workspace:
+  the bracket around the call (its tool_result capture), or a detached
+  call's window past its yield.  Only a path one of them changed is a
+  session write a restore may touch; what changed between them -- an
+  editor's save, an /export between turns -- is the user's."
+  [captures turns]
+  (seq [c :in captures
+        :when (= "tool_result" (c :boundary-kind))
+        :when (turns (c :turn-id))
+        :when (and (c :pre-tree-sha) (c :tree-sha) (not= (c :pre-tree-sha) (c :tree-sha)))]
+    [(c :pre-tree-sha) (c :tree-sha)]))
+
 (defn checkpoint-changed-files
   "The paths restoring CHECKPOINT-ID would actually touch: the worktree
   against the checkpoint's undo-target tree, minus the paths a restore would
@@ -502,7 +529,13 @@
                    (def baseline-paths (tree-paths baseline))
                    (def conflicts (tabseq [r :in baseline-paths] (r :path) true))
                    (def paths (if (= tree baseline) baseline-paths (tree-paths tree)))
-                   (seq [r :in paths :unless (conflicts (r :path))] (r :path))))
+                   # Only what a call of the undone stretch wrote is the
+                   # restore's to touch (snapshot/restore's WINDOWS).
+                   (def head (head-turn-id st sid))
+                   (def claimed (snapshot/windows-changed-paths
+                                  shadow (call-windows captures (moved-turns parents head (parents (capture :turn-id))
+                                                                             (capture :turn-id)))))
+                   (seq [r :in paths :unless (conflicts (r :path)) :when (claimed (r :path))] (r :path))))
                ([_] nil)))
            @[])
        true])))
@@ -695,12 +728,18 @@
 
 (defn- root-restored-tree
   "The tree the newest move to the root (before the first turn) put on disk:
-  the start of the turn it rewound, its user_message capture.  Nil when the
-  head reached the root otherwise, or never moved."
+  the checkpoint it restored (its restored-checkpoint-id), else the start of
+  the turn it moved off, its user_message capture.  Nil when the head
+  reached the root otherwise, or never moved."
   [st sid captures parents]
   (when-let [e (newest st sid (of-type kind-head-moved))]
     (def p (e "payload"))
     (def from (p "previous-turn-id"))
+    # A rewind to before the first turn from a later one restored the FIRST
+    # turn's start, not the start of the turn it moved off.
+    (when-let [cp (p "restored-checkpoint-id")]
+      (when (and (nil? (p "target-turn-id")) (find |(= cp ($ :checkpoint-id)) captures))
+        (break (restore-tree-for-checkpoint captures cp parents))))
     (when (and from (nil? (p "target-turn-id")) (= "user_message" (p "boundary-kind")))
       (when-let [c (find |(and (= from ($ :turn-id)) (= "user_message" ($ :boundary-kind))) captures)]
         (restore-tree-for-checkpoint captures (c :checkpoint-id) parents)))))
@@ -755,17 +794,30 @@
   # there restored, not the newest capture outside any turn.
   (def head-tree (or (when (nil? previous) (root-restored-tree st sid captures parents))
                      (session-head-tree captures parents previous)))
+  # The checkpoint whose undo-target tree the restore puts on disk, when one
+  # names it: a move to the root keeps it, the next move's baseline.
+  (def restored-checkpoint
+    (cond checkpoint-id checkpoint-id
+          (and target (= boundary "user_message"))
+          (get (find |(and (= target ($ :turn-id)) (= "user_message" ($ :boundary-kind))) captures)
+               :checkpoint-id)))
   (def target-tree
     (cond
       checkpoint-id (restore-tree-for-checkpoint captures checkpoint-id parents)
       (nil? target) (some |($ :tree-sha) captures)
       (= boundary "user_message")
-      (when-let [c (find |(and (= target ($ :turn-id)) (= "user_message" ($ :boundary-kind))) captures)]
-        (restore-tree-for-checkpoint captures (c :checkpoint-id) parents))
+      (when restored-checkpoint (restore-tree-for-checkpoint captures restored-checkpoint parents))
       (some |(and (= target ($ :turn-id)) ($ :tree-sha)) (reverse captures))))
-  (move-head st sid new-head :reason reason :boundary-kind boundary)
+  # The calls whose writes this move takes back or puts back: only their
+  # paths are the restore's (a file written between turns is the user's).
+  (def windows (call-windows captures
+                             (moved-turns parents previous new-head target
+                                          (when checkpoint-id
+                                            (get (find |(= checkpoint-id ($ :checkpoint-id)) captures) :turn-id)))))
+  (move-head st sid new-head :reason reason :boundary-kind boundary
+             :restored-checkpoint-id (when (and (nil? new-head) target-tree restore-files) restored-checkpoint))
   (def outcome (if (and workspace target-tree restore-files)
-                 (snapshot/restore target-tree head-tree workspace sid)
+                 (snapshot/restore target-tree head-tree workspace sid windows)
                  @{:status :skipped}))
   (when-let [preimage (outcome :preimage-tree-sha)]
     (when previous
