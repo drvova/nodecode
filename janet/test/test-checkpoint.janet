@@ -202,6 +202,60 @@
   (check (= 0 ((redo :response) "conflicts")) "the file the undo wrote is no conflict")
   (check (string/find "Add." (file w "calc.py")) "and the edit is back on disk"))
 
+(deftest "a rewind leaves alone the files written between turns, and redo puts back what it removed"
+  # The /export shape: a file the user writes into the folder between two
+  # turns is in the next prompt's capture but in no call's bracket.  The
+  # rewind before the first turn (the /tree move) must neither delete it nor
+  # advertise it, and redo must put back what the rewind did remove.
+  (def w (workspace))
+  (def s (turn/new-session :cwd w))
+  (array/push (m :script) {:text "hello"})
+  (def a (ask s "say hello"))
+  (spit (util/path-join w "plain-ascii-name.md") "exported")
+  (spit (util/path-join w "plain-ascii-name-2.md") "exported too")
+  (writes "wrote c" ["c.txt" "sea"])
+  (def b (ask s "write c"))
+  (def first-prompt (find |(and (= a ($ "turn-id")) (= "user_message" ($ "boundary-kind"))) (captures-of s)))
+  (def [files known] (checkpoint/checkpoint-changed-files (st) s (first-prompt "checkpoint-id")))
+  (check known)
+  (check (deep= @["c.txt"] files) (string/format "only the call's write is advertised: %j" files))
+  (def r (turn/navigate s @{"target_turn_id" a "boundary" "user_message"}))
+  (check (= "accepted" (r :status)))
+  (check (nil? (checkpoint/head-turn-id (st) s)) "back before the first turn")
+  (check (= 1 ((r :response) "removed")) (string/format "only c.txt is removed: %j" (r :response)))
+  (check (= 2 ((r :response) "conflicts")) "the two exports are left alone and said so")
+  (check (nil? (file w "c.txt")) "the call's file is gone")
+  (check (= "exported" (file w "plain-ascii-name.md")) "the export stays")
+  (check (= "exported too" (file w "plain-ascii-name-2.md")) "the second export stays")
+  (def redo (turn/navigate s @{"direction" "redo"}))
+  (check (= b ((redo :response) "turn_id")))
+  (check (= 0 ((redo :response) "conflicts")) (string/format "nothing left alone on redo: %j" (redo :response)))
+  (check (= "sea" (file w "c.txt")) "redo puts the call's file back")
+  (check (= "exported" (file w "plain-ascii-name.md")))
+  # Plain undo of the turn: the export written after its prompt is no call's.
+  (spit (util/path-join w "late.md") "exported late")
+  (def undo (turn/navigate s @{"direction" "undo"}))
+  (check (= "accepted" (undo :status)))
+  (check (nil? (file w "c.txt")) "undo takes the call's file back")
+  (check (= "exported late" (file w "late.md")) "the late export stays")
+  (check (= "exported" (file w "plain-ascii-name.md"))))
+
+(deftest "redo after a rewind to before the first turn puts back that turn's own writes"
+  (def w (workspace))
+  (def s (turn/new-session :cwd w))
+  (writes "wrote d" ["d.txt" "dee"])
+  (def a (ask s "write d"))
+  (writes "wrote e" ["e.txt" "eee"])
+  (def b (ask s "write e"))
+  (def r (turn/navigate s @{"target_turn_id" a "boundary" "user_message"}))
+  (check (= 2 ((r :response) "removed")) (string/format "both writes removed: %j" (r :response)))
+  (check (and (nil? (file w "d.txt")) (nil? (file w "e.txt"))))
+  (def redo (turn/navigate s @{"direction" "redo"}))
+  (check (= b ((redo :response) "turn_id")))
+  (check (= 0 ((redo :response) "conflicts")) (string/format "redo: %j" (redo :response)))
+  (check (= "dee" (file w "d.txt")) "the first turn's write is back")
+  (check (= "eee" (file w "e.txt")) "the second turn's write is back"))
+
 (deftest "a navigation refuses bad requests"
   (check (= "unknown_turn" ((turn/navigate sid @{"target_turn_id" "t-nope"}) :code)))
   (check (= "invalid_request" ((turn/navigate sid @{"target_turn_id" t1 "boundary" "x"}) :code)))
