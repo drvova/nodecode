@@ -271,6 +271,9 @@
   (def now-ms (or now-ms (* 1000 (os/time))))
   (def kids @{})
   (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
+  (defn forks-text [n] (if n (string "  " n (if (= n 1) " fork" " forks")) ""))
+  # One width for the forks part on every row: the folders line up.
+  (def forks-width (max 0 ;(map |(length (forks-text $)) (values kids))))
   (def out @[])
   (var hide-below nil)
   (var day nil)
@@ -293,7 +296,7 @@
                            # The age first: two sessions with one title in one folder
                            # differ by it, and a long folder would cut it off.
                            :detail (let [age (string/format "%-8s" (format/age-ago (e "updated_at")))
-                                         forks (if n (string "  " n (if (= n 1) " fork" " forks")) "")
+                                         forks (let [f (forks-text n)] (string f (string/repeat " " (- forks-width (length f)))))
                                          room (and detail-width (- detail-width (length age) (length forks) 2))]
                                      # Under six columns a folder is a lone "…" that names nothing: none.
                                      (if (and room (< room 6))

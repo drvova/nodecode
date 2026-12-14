@@ -224,4 +224,10 @@
     (check (nil? lone) (string w ": " lone))
     (frame/update model (msg/key :escape))))
 
+(deftest "sessions: a fork's folder lines up with its parent's"
+  (def opened (commands/session-tree-rows entries @{"s-a" true} nil NOW-MS 60))
+  (def details (map |($ :detail) (filter |($ :value) opened)))
+  (def starts (distinct (map |(string/find (if (string/find "…/" $) "…/" "/") $) (filter |(peg/find "/" $) details))))
+  (check (= 1 (length starts)) (string "every folder starts in one column: " (string/format "%q" details))))
+
 (finish)
