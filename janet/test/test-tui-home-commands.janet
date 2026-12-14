@@ -464,6 +464,8 @@
   (check (not (util/dir? (paths/profile-home "lab"))) "the home is gone")
   (check (= "deleted lab" (status-said model)))
   (dialog/picker-reseat-selection (dialog/current model) "default")
+  (check (not (string/find "delete" ((((dialog/current model) :hint-for) (dialog/current model)))))
+         "the default's row offers no Delete")
   (press model :delete)
   (check (string/find "profile: the default profile is" (status-said model)) (status-said model))
   # Enter on a home relaunches this shell there once the loop ends.

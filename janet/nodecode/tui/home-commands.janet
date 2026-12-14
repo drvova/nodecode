@@ -606,10 +606,12 @@
                 :kind :profiles :searchable true :context " Homes"
                 :search-placeholder "Type to search profiles…" :empty-label "No profiles"
                 # → and Delete act on a home of its own: the row on it says them.
+                # The default home is never deleted: its row offers no Delete.
                 :hint-for (fn [dialog]
-                            (if (string? (dialog/picker-highlighted-value dialog))
-                              "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate  type search"
-                              "enter choose  esc close  ↑↓ navigate  type search"))))
+                            (def v (dialog/picker-highlighted-value dialog))
+                            (cond (= "default" v) "enter switch  → more  esc close  ↑↓ navigate  type search"
+                                  (string? v) "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate  type search"
+                                  "enter choose  esc close  ↑↓ navigate  type search"))))
        (put d :on-arrow (fn [model dialog code]
                           (def v (dialog/picker-highlighted-value dialog))
                           (when (and (= code :right) (string? v)) (open-profile-actions model v) true)))
