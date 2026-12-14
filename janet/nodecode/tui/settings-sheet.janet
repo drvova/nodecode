@@ -146,6 +146,7 @@
                       (when (and opened (not= opened s))
                         (put model :return-to (fn [model] (open-settings-sheet model actions (item :label)))))))))))
   (when at
-    (when-let [i (find-index |(= at ($ :label)) (s :items))]
+    (when-let [i (find-index |(if (= at :channels) (and (indexed? ($ :act)) (= :channel (($ :act) 0))) (= at ($ :label)))
+                             (s :items))]
       (put s :sel i)))
   nil)

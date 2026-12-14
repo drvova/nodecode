@@ -848,7 +848,7 @@
   failed, running tasks, today's usage.  Enter refreshes."
   [model]
   (def d (dialog/open-picker-dialog model "Status" @[] nil :kind :status :empty-label "Reading…"
-                                    :hint "enter refresh  esc close"))
+                                    :hint "enter refresh  esc close  ↑↓ scroll"))
   (defn refresh [model]
     (lane-call model {"type" "organism_report"}
                (fn [model r]
@@ -1006,6 +1006,9 @@
     (slash/find-gateway-command name) (do (run-gateway-command model (slash/find-gateway-command name) args) [model nil])
     (fallback model line)))
 
+# /gateway opens /settings, defined further down with the pickers its rows open.
+(varfn open-settings [model &opt at] nil)
+
 (defn open-gateway-dialog
   "/gateway typed alone: a chat channel to set up, or where the channels
   stand (/settings, which lists each one)."
@@ -1016,7 +1019,8 @@
      (row :label "Set up Slack" :value "slack" :detail "an app that answers you in Slack")
      (row :label "The channels" :value :status :detail "each chat channel and whether it runs, in /settings")]
     (fn [model v]
-      (if (= v :status) (cell-control/run-here model "/settings")
+      # The channels' rows of /settings, not its first (the theme's).
+      (if (= v :status) (open-settings model :channels)
         (channel-setup/open-channel-setup model v))
       nil)
     :kind :gateway)
@@ -1032,6 +1036,12 @@
     :channel (fn [model ch] (channel-setup/open-channel-setup model ch))
     :login (fn [model] (account-login/open-login model))
     :logout (fn [model] (account-login/open-logout model))})
+
+(varfn open-settings
+  "/settings, the selection on AT: a row's label, or :channels for the first
+  chat channel's row."
+  [model &opt at]
+  (settings-sheet/open-settings-sheet model settings-actions at))
 
 # -------------------------------------------------------------- /export
 
@@ -1279,7 +1289,7 @@
                                 (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
                                 (fallback model (string "/cells " args))))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
-                "settings" (bare "settings" (fn [model] (settings-sheet/open-settings-sheet model settings-actions)))
+                "settings" (bare "settings" (fn [model] (open-settings model)))
                 "gateway" (fn [model args]
                             (def words (filter |(not (empty? $)) (string/split " " args)))
                             (cond
