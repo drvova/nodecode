@@ -421,7 +421,7 @@
                      :bold (truthy? head))])
     (def suffix (let [t (row :suffix)] (and selected (pos? (length t)) t)))
     (def word (cond (= ending "failed") (seg :text "failed" :tone :diff-removed)
-                    (= ending "cancelled") (seg :text "cancelled" :tone quiet)
+                    (= ending "cancelled") (seg :text "stopped" :tone quiet)
                     (and (node :start) (nil? ending)) (seg :text "open" :tone quiet)))
     (def columns [(seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) ""))
                        :tone quiet)
