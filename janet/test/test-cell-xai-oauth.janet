@@ -311,7 +311,7 @@
   (def p (run ""))
   (check (p :dialog) "a panel")
   (check (string/find "not signed in" (p :text)))
-  (check (deep= @["/xai-oauth login" "/xai-oauth logout"] (seq [r :in (get-in p [:dialog "rows"])] (get-in r ["run" "enter"]))))
+  (check (deep= @["/xai-oauth login" "/xai-oauth logout" "/xai-oauth accounts"] (seq [r :in (get-in p [:dialog "rows"])] (get-in r ["run" "enter"]))))
   (check (string/find "not one of its choices" ((run "frobnicate") :text))))
 
 (deftest "stopping the cell takes the provider and the tool back"

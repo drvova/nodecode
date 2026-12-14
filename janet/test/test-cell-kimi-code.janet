@@ -240,7 +240,7 @@
   (def p (run ""))
   (check (string/find "signed in as u-42" (p :text)))
   (check (string/find "expires in 10 min" (p :text)) (p :text))
-  (check (deep= @["/kimi-code login" "/kimi-code logout"] (filter identity (map |(get-in $ ["run" "enter"]) (get-in p [:dialog "rows"])))))
+  (check (deep= @["/kimi-code login" "/kimi-code logout" "/kimi-code accounts"] (filter identity (map |(get-in $ ["run" "enter"]) (get-in p [:dialog "rows"])))))
   (check (string/find "signed out" ((run "logout") :text)))
   (check (nil? (signin/entry "kimi-code")))
   (check (string/find "not one of its choices" ((run "frobnicate") :text))))

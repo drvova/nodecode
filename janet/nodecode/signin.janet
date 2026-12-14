@@ -11,6 +11,12 @@
 # of the file kept.  A provider cell reads it back through its spec's
 # "credential" function (provider/credential), so a key /connect saved
 # still answers first.
+#
+# A provider can hold several accounts (accounts below): the one in use is
+# oauth_tokens.<id> as ever, so every reader of auth.json sees one sign-in,
+# its name under "account_name"; the others wait under
+# oauth_accounts.<id>.<name>. Switching swaps them; a cell signs in and
+# refreshes the one in use without knowing there are others.
 
 (import ./util)
 (import ./json)
@@ -19,6 +25,7 @@
 (import ./sys)
 (import ./secrets)
 (import ./organism)
+(import ./provider)
 
 (defn now "Now, in whole seconds since 1970." [] (math/floor (os/time)))
 
@@ -49,19 +56,53 @@
              (or (not (util/blank? (e "access_token"))) (not (util/blank? (e "api_key")))))
     e))
 
-(defn save
-  "Keep ENTRY as oauth_tokens.<ID>, or take it out when ENTRY is nil. Every
-  other field of the store is kept. => ENTRY."
-  [id entry &opt path]
-  (def path (or path (auth-path)))
+(def account-field "The field of oauth_tokens.<id> naming the account in use." "account_name")
+(def default-account "The name of an account that was never given one." "default")
+
+(defn- edit-store
+  "Read the store at PATH, let F change its oauth_tokens and oauth_accounts
+  tables (fresh copies), and write it back atomically at mode 0600, every
+  other field kept. => what F answers."
+  [path f]
   (def auth (or (secrets/read-auth-file path) @{}))
-  (def tokens (let [t (get auth "oauth_tokens")] (if (dictionary? t) (table ;(kvs t)) @{})))
-  (put tokens id entry)
+  (defn copy [k] (let [t (get auth k)] (if (dictionary? t) (table ;(kvs t)) @{})))
+  (def tokens (copy "oauth_tokens"))
+  (def accounts (copy "oauth_accounts"))
+  (def answer (f tokens accounts))
   (put auth "oauth_tokens" tokens)
+  (put auth "oauth_accounts" (if (empty? accounts) nil accounts))
   (def dir (util/dirname path))
   (unless (util/dir? dir) (util/mkdirp dir) (util/owner-only! dir 8r700))
   (util/write-atomic path (string (json/encode auth 2) "\n"))
   (util/owner-only! path 8r600)
+  answer)
+
+(defn- name-of [e] (let [n (when (dictionary? e) (get e account-field))] (if (util/blank? n) default-account n)))
+
+(defn- waiting-of [accounts id]
+  (let [w (get accounts id)] (if (dictionary? w) (table ;(kvs w)) @{})))
+
+(defn save
+  "Keep ENTRY as the sign-in of ID's account in use (oauth_tokens.<ID>), or
+  sign that account out when ENTRY is nil. Every other field of the store is
+  kept. ENTRY keeps the account's name; an ENTRY that names another account
+  (a refresh that finished after a switch) goes back to that account, not
+  the one in use. => ENTRY."
+  [id entry &opt path]
+  (def path (or path (auth-path)))
+  (edit-store path
+    (fn [tokens accounts]
+      (def current (get tokens id))
+      (def named (when (dictionary? current) (get current account-field)))
+      (def own (when (dictionary? entry) (get entry account-field)))
+      (cond
+        # a sign-in of an account no longer in use: back to where it waits
+        (and own (not= own (or named default-account)))
+        (let [w (waiting-of accounts id)]
+          (when (get w own) (put w own entry) (put accounts id w)))
+        (nil? entry)
+        (put tokens id (when named @{account-field named}))
+        (put tokens id (if (and named (not own)) (merge entry {account-field named}) entry)))))
   entry)
 
 (defn update-entry
@@ -434,8 +475,16 @@
 (defn panel
   "What /<ID> typed alone answers beside its text (a list-dialog): SUMMARY
   over ROWS, each [label line detail] run on Enter, or [label line detail
-  :ask what placeholder], which asks for a line first and runs LINE with it."
+  :ask what placeholder], which asks for a line first and runs LINE with it.
+  A panel with a /<command> login row gains an Accounts row after it:
+  every sign-in cell answers /<command> accounts (accounts-command)."
   [title summary rows]
+  (def login (unless (find |(and (string? ($ 1)) (string/find " accounts" ($ 1))) rows)
+                (find |(and (string? ($ 1)) (string/has-suffix? " login" ($ 1))) rows)))
+  (def rows (if login
+              [;rows ["Accounts" (string (string/slice (login 1) 0 -7) " accounts")
+                      "more than one account: add, switch, sign out of, delete"]]
+              rows))
   {:dialog true :title title :summary summary
    :rows (seq [[lbl line detail kind what placeholder] :in rows]
            (if (= kind :ask)
@@ -512,3 +561,204 @@
   (each name (or drop []) (take-out name))
   (eachp [k v] (or headers {}) (take-out k) (put hs k v))
   (merge req {:headers hs}))
+
+# ------------------------------------------------------------- accounts
+# Several accounts of one provider: the one in use is oauth_tokens.<id>
+# (its name under account-field, `default' when it has none), the rest wait
+# under oauth_accounts.<id>.<name>. A cell only ever sees the one in use.
+
+(defn- holds-key? [e]
+  (and (dictionary? e)
+       (or (not (util/blank? (e "access_token"))) (not (util/blank? (e "api_key"))))))
+
+(defn account-name-problem
+  "Why NAME cannot name an account, or nil when it can."
+  [name]
+  (cond (or (not (string? name)) (empty? name)) "an account needs a name"
+        (> (length name) 40) "an account name is at most 40 characters"
+        (not (peg/match '(* (some (+ :w (set "._-@+"))) -1) name))
+        (string "`" name "' is not an account name: letters, digits and . _ - @ + only")))
+
+(defn- check-name [name]
+  (when-let [problem (account-name-problem name)] (fail problem)))
+
+(defn accounts
+  "ID's accounts, the one in use first and the rest by name: each
+  {:name :in-use :signed-in :entry}. Empty when ID has none kept."
+  [id &opt path]
+  (def auth (try (secrets/read-auth-file (or path (auth-path))) ([_] nil)))
+  (def current (get-in auth ["oauth_tokens" id]))
+  (def waiting (let [w (get-in auth ["oauth_accounts" id])] (if (dictionary? w) w {})))
+  (def out @[])
+  (when (dictionary? current)
+    (array/push out {:name (name-of current) :in-use true :signed-in (holds-key? current) :entry current}))
+  (each n (sort (filter string? (keys waiting)))
+    (def e (waiting n))
+    (array/push out {:name n :in-use false :signed-in (holds-key? e) :entry e}))
+  out)
+
+(defn account-in-use "The name of ID's account in use, or nil when it has none." [id &opt path]
+  (when-let [a (first (accounts id path))] (when (a :in-use) (a :name))))
+
+(defn account-ids
+  "Every provider id with an account kept, signed in or not, sorted."
+  [&opt path]
+  (def auth (try (secrets/read-auth-file (or path (auth-path))) ([_] nil)))
+  (def ids @{})
+  (each k ["oauth_tokens" "oauth_accounts"]
+    (def t (get auth k))
+    (when (dictionary? t) (eachp [id v] t (when (dictionary? v) (put ids id true)))))
+  (sort (keys ids)))
+
+(defn- find-account [id name tokens accounts]
+  (def current (get tokens id))
+  (cond (and (dictionary? current) (= name (name-of current))) :in-use
+        (get (waiting-of accounts id) name) :waiting))
+
+(defn use-account
+  "Put ID's account NAME in use, the one in use before waiting under its own
+  name. A NAME it has not kept is a new account, signed out until the
+  provider's sign-in fills it. Ends a sign-in in progress.
+  => :already, :switched or :new."
+  [id name &opt path]
+  (check-name name)
+  (def answer
+    (edit-store (or path (auth-path))
+      (fn [tokens accounts]
+        (def current (get tokens id))
+        (if (and (dictionary? current) (= name (name-of current)))
+          :already
+          (let [w (waiting-of accounts id)
+                target (get w name)]
+            (when (dictionary? current)
+              (put w (name-of current) (merge current {account-field (name-of current)})))
+            (put w name nil)
+            (put accounts id (if (empty? w) nil w))
+            (put tokens id (merge (or target @{}) {account-field name}))
+            (if target :switched :new))))))
+  (unless (= answer :already) (cancel id))
+  answer)
+
+(defn rename-account
+  "Rename ID's account OLD to NEW. => NEW."
+  [id old new &opt path]
+  (check-name new)
+  (edit-store (or path (auth-path))
+    (fn [tokens accounts]
+      (def where (find-account id old tokens accounts))
+      (unless where (fail id " has no account `" old "'"))
+      (when (and (not= old new) (find-account id new tokens accounts))
+        (fail id " has an account `" new "' already"))
+      (if (= where :in-use)
+        (put tokens id (merge (tokens id) {account-field new}))
+        (let [w (waiting-of accounts id)]
+          (put w new (merge (w old) {account-field new}))
+          (put w old nil)
+          (put accounts id w)))))
+  new)
+
+(defn sign-out-account
+  "Sign ID's account NAME out: its tokens go, its name stays, to sign in to
+  again. => :in-use or :waiting, where it was."
+  [id name &opt path]
+  (def where
+    (edit-store (or path (auth-path))
+      (fn [tokens accounts]
+        (def where (find-account id name tokens accounts))
+        (case where
+          :in-use (put tokens id @{account-field name})
+          :waiting (let [w (waiting-of accounts id)] (put w name @{account-field name}) (put accounts id w))
+          (fail id " has no account `" name "'"))
+        where)))
+  (when (= where :in-use) (cancel id))
+  where)
+
+(defn delete-account
+  "Forget ID's account NAME, its tokens and its name. Deleting the one in
+  use puts the first waiting one in use. => [WHERE NEXT]: :in-use or
+  :waiting, and the account now in use when that changed (else nil)."
+  [id name &opt path]
+  (def answer
+    (edit-store (or path (auth-path))
+      (fn [tokens accounts]
+        (def where (find-account id name tokens accounts))
+        (def w (waiting-of accounts id))
+        (case where
+          :waiting (do (put w name nil) (put accounts id (if (empty? w) nil w)) [:waiting nil])
+          :in-use (let [next (first (sort (keys w)))]
+                    (put tokens id (when next (merge (w next) {account-field next})))
+                    (when next (put w next nil))
+                    (put accounts id (if (empty? w) nil w))
+                    [:in-use next])
+          (fail id " has no account `" name "'")))))
+  (when (= (answer 0) :in-use) (cancel id))
+  answer)
+
+(defn- account-words [a]
+  (string (a :name) (cond (and (a :in-use) (a :signed-in)) " (in use)"
+                          (a :in-use) " (in use, signed out)"
+                          (a :signed-in) ""
+                          " (signed out)")))
+
+(defn accounts-text "What /<COMMAND> accounts says of ID's accounts." [id command]
+  (def all (accounts id))
+  (if (empty? all)
+    (string command ": no account kept; /" command " login signs one in, /" command " accounts add NAME names another")
+    (string command " accounts: " (string/join (map account-words all) " · "))))
+
+(defn accounts-panel "The panel /<COMMAND> accounts answers for ID." [id command]
+  (def all (accounts id))
+  (def cmd (string "/" command " accounts"))
+  (def rows @[])
+  (each a all
+    (def n (a :name))
+    (unless (a :in-use) (array/push rows [(string "Use " n) (string cmd " use " n) (if (a :signed-in) "signed in" "signed out")]))
+    (when (and (a :in-use) (not (a :signed-in)))
+      (array/push rows [(string "Sign in to " n) (string "/" command " login") "the account in use"]))
+    (when (a :signed-in) (array/push rows [(string "Sign out of " n) (string cmd " signout " n) "its tokens go, its name stays"]))
+    (array/push rows [(string "Rename " n) (string cmd " rename " n) "" :ask "New name" "the account's new name"])
+    (array/push rows [(string "Delete " n) (string cmd " delete " n) "its tokens and its name"]))
+  (array/push rows ["Add an account" (string cmd " add") "named, then signed in with its own sign-in" :ask "Name" "work, personal, ..."])
+  (panel (string command " accounts") (accounts-text id command) rows))
+
+(defn- after-change [id]
+  # another account's models, and no failure of the last one's sign-in left standing
+  (organism/notice nil :key id)
+  (try (provider/drop-provider-models [id]) ([_] nil)))
+
+(defn accounts-command
+  "/<COMMAND> accounts ARGS for provider ID: alone (or list) the accounts and
+  their panel; use NAME, add NAME, rename OLD NEW, signout NAME, delete NAME."
+  [id args command]
+  (def [verb rest] (verb-and-rest args))
+  (def words (filter |(not (empty? $)) (string/split " " rest)))
+  (defn one [] (if (= 1 (length words)) (words 0)
+                 (fail "/" command " accounts " verb " takes one account name")))
+  (defn shown [text] [text (accounts-panel id command)])
+  (case verb
+    "" (shown (accounts-text id command))
+    "list" (shown (accounts-text id command))
+    "use" (let [n (one) r (use-account id n)]
+            (after-change id)
+            (case r
+              :already (string command ": " n " is in use already")
+              :new (string command ": " n " is a new account, in use; /" command " login signs it in")
+              (string command ": now using " n
+                      (if (entry id) "" (string "; it is signed out, /" command " login signs it in")))))
+    "add" (let [n (one)]
+            (when (find |(= n ($ :name)) (accounts id)) (fail command " has an account `" n "' already; /" command " accounts use " n))
+            (use-account id n)
+            (after-change id)
+            (string command ": " n " added and in use; /" command " login signs it in"))
+    "rename" (do (unless (= 2 (length words)) (fail "/" command " accounts rename takes the old name and the new"))
+               (rename-account id (words 0) (words 1))
+               (string command ": " (words 0) " is now " (words 1)))
+    "signout" (let [n (one) where (sign-out-account id n)]
+                (when (= where :in-use) (after-change id))
+                (string command ": signed out of " n "; its name stays, to sign in to again"))
+    "logout" (accounts-command id (string "signout " rest) command)
+    "delete" (let [n (one) [where next] (delete-account id n)]
+               (when (= where :in-use) (after-change id))
+               (string command ": " n " deleted" (if next (string "; now using " next) "")))
+    "remove" (accounts-command id (string "delete " rest) command)
+    (shown (string command ": accounts " verb " is not one of its choices: use, add, rename, signout, delete"))))

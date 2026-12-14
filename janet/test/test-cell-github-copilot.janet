@@ -350,7 +350,7 @@
   (def p (run ""))
   (check (p :dialog) "a panel")
   (def prow (get-in p [:dialog "rows"]))
-  (check (deep= @["/github-copilot login" "/github-copilot logout"] (filter identity (map |(get-in $ ["run" "enter"]) prow))))
+  (check (deep= @["/github-copilot login" "/github-copilot logout" "/github-copilot accounts"] (filter identity (map |(get-in $ ["run" "enter"]) prow))))
   (check (deep= @["/github-copilot login"] (filter identity (map |(get-in $ ["ask" "line"]) prow))))
   (check (string/find "not one of its choices" ((run "frobnicate") :text))))
 

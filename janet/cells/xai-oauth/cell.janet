@@ -160,6 +160,7 @@
     (case verb
       "login" (login)
       "logout" (logout)
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "xai-oauth")
       "status" (status)
       "" (let [t (status)] [t (panel t)])
       (let [t (status)] [(string "xai-oauth: " verb " is not one of its choices") (panel t)]))

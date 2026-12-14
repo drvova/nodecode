@@ -473,6 +473,7 @@
       "login" (let [a (login)] [a (panel (status-text))])
       "code" (paste rest)
       "logout" (logout)
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "google-gemini-cli")
       "status" (status-text)
       [(string "google-gemini-cli: " verb " is not one of its choices") (panel (status-text))])
     ([e] (string id ": " (signin/failure-text e)))))

@@ -487,7 +487,7 @@
   (def p (run ""))
   (check (p :dialog) "a panel")
   (check (string/find "Signed in to GitLab" (p :text)))
-  (check (= 4 (length (get-in p [:dialog "rows"] (get-in p [:dialog :rows] [])))) (string/format "%j" (p :dialog)))
+  (check (= 5 (length (get-in p [:dialog "rows"] (get-in p [:dialog :rows] [])))) (string/format "%j" (p :dialog)))
   (check (string/find "not one of its choices" ((run "frobnicate") :text)))
   (check (string/find "Looking for the models" ((run "models") :text)))
   # a workflow waiting on a tool is stopped by the sign-out

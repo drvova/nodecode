@@ -95,6 +95,26 @@
   (check (= true (body "enable_thinking")) (req :body))
   (check (nil? (body "reasoning_effort")) "never reasoning_effort to a Qwen model"))
 
+(deftest "/kilo accounts: a second account signs in with kilo's own sign-in, and rounds follow the one in use"
+  (def spec (get (provider/providers) "kilo"))
+  (check (string/find "added and in use" ((run "accounts add work") :text)))
+  (check (= "public" (provider/credential "kilo" spec)) "the new account has no token yet")
+  (array/push polls 200)
+  (run "login")
+  (check (wait-until |(signin/entry "kilo") 5) "the sign-in fills the account in use")
+  (check (= "work" (signin/account-in-use "kilo")))
+  (signin/update-entry "kilo" {"access_token" "kilo-work-token"})
+  (check (= "kilo-work-token" (provider/credential "kilo" spec)))
+  (def a (run "accounts"))
+  (check (string/find "work (in use) · default" (a :text)) (a :text))
+  (check (a :dialog) "a panel")
+  (check (string/find "now using default" ((run "accounts use default") :text)))
+  (check (= "kilo-access-token" (provider/credential "kilo" spec)) "a round sends the account in use")
+  (check (string/find "work deleted" ((run "accounts delete work") :text)))
+  (check (= "default" (signin/account-in-use "kilo")))
+  (check (find |(= "/kilo accounts" (get-in $ ["run" "enter"])) (get-in (run "") [:dialog "rows"]))
+         "the panel names the accounts"))
+
 (deftest "an expired sign-in is refused with what to do, and a key answers instead"
   (signin/update-entry "kilo" {"expires_at" (- (signin/now) 10)})
   (def spec (get (provider/providers) "kilo"))

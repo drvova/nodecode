@@ -104,6 +104,7 @@
       "login" (let [a (login)] [a (panel (status-text))])
       "code" (paste rest)
       "logout" (logout)
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "devin")
       "status" (status-text)
       [(string "devin: " verb " is not one of its choices") (panel (status-text))])
     ([e] (string "devin: " (signin/failure-text e)))))

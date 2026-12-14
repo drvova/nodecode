@@ -366,7 +366,7 @@
   (check (p :dialog) "a panel")
   (check (string/find "not signed in" (p :text)))
   (def rows (get-in p [:dialog "rows"]))
-  (check (deep= @["/openai-codex login" "/openai-codex logout"] (seq [r :in rows :when (r "run")] (get-in r ["run" "enter"]))))
+  (check (deep= @["/openai-codex login" "/openai-codex logout" "/openai-codex accounts"] (seq [r :in rows :when (r "run")] (get-in r ["run" "enter"]))))
   (check (deep= @["/openai-codex code"] (seq [r :in rows :when (r "ask")] (get-in r ["ask" "line"]))))
   (check (string/find "not one of its choices" ((run "frobnicate") :text))))
 

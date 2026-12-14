@@ -331,6 +331,7 @@
   (try
     (case verb
       "" (let [t (status-text)] [t (panel t)])
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "gitlab-duo-agent")
       "status" (status-text)
       "login" (let [t (start-login)] [t (panel (status-text))])
       "code" (paste rest)

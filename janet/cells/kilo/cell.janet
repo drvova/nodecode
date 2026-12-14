@@ -150,6 +150,7 @@
       "login" (login)
       "logout" (do (signin/cancel id) (signin/save id nil) (notice nil :key id)
                  "kilo: signed out; the kilo token is gone from auth.json")
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "kilo")
       "status" (status-text)
       "" (let [t (status-text)] [t (panel t)])
       (let [t (status-text)] [(string "kilo: " verb " is not one of its choices") (panel t)]))

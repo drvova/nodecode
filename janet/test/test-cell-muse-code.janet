@@ -195,7 +195,7 @@
   (sign-in-as {"email" "muse@example.com"})
   (def p (run ""))
   (check (string/find "signed in as muse@example.com" (p :text)))
-  (check (deep= @["/muse-code login" "/muse-code logout"] (filter identity (map |(get-in $ ["run" "enter"]) (get-in p [:dialog "rows"])))))
+  (check (deep= @["/muse-code login" "/muse-code logout" "/muse-code accounts"] (filter identity (map |(get-in $ ["run" "enter"]) (get-in p [:dialog "rows"])))))
   (check (string/find "signed out" ((run "logout") :text)))
   (check (nil? (signin/entry "muse-code")))
   (check (string/find "not one of its choices" ((run "frobnicate") :text))))

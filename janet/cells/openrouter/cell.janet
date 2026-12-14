@@ -238,6 +238,7 @@
   (try
     (case verb
       "" (let [t (status-text)] [t (panel t)])
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "openrouter")
       "status" (status-text)
       "login" (let [a (login)] [a (panel (status-text))])
       "code" (paste rest)

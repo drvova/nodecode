@@ -389,6 +389,7 @@
       "code" (paste rest)
       "logout" (logout)
       "" (let [t (status-text)] [t (panel t)])
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "snowflake")
       "status" (status-text)
       [(string "snowflake: " verb " is not one of its choices") (panel (status-text))])
     ([e] (let [t (signin/failure-text e)]

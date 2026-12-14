@@ -392,6 +392,7 @@
     (case verb
       "login" (login)
       "logout" (logout)
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "kimi-code")
       "status" (status-text)
       "" (let [t (status-text)] [t (panel t)])
       [(string "kimi-code: " verb " is not one of its choices") (panel (status-text))])
