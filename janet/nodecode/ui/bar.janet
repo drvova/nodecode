@@ -43,8 +43,8 @@
   columns: a table of :segs (the segments in order, spacers included),
   :used (the columns LEAD and they take), :right (the alternative that
   stood, or nil) and :lead.  FILL, (fn [n]) -> segs or nil, draws the gap;
-  with no alternative fitting MIN-GAP it takes the room alone, and where
-  it draws nothing there the alternatives try FALLBACK-GAP."
+  with no alternative fitting MIN-GAP the alternatives try FALLBACK-GAP,
+  and with none fitting that either it takes the room alone."
   [left right width &named lead trail min-gap flush align span fill fallback-gap]
   (default lead 0) (default trail 0) (default min-gap 0) (default flush true)
   (def left (text/clip-segs left (max 1 (- width lead)) :mark "…"))
@@ -53,8 +53,9 @@
   (defn first-fit [gap] (find |(<= (+ lead lw gap (set rw (text/segs-width $)) trail) width) (or right [])))
   (def room (- width lead lw trail))
   (var chosen (first-fit min-gap))
+  # An alternative at the narrower gap outranks the fill alone.
+  (when (and (not chosen) fallback-gap) (set chosen (first-fit fallback-gap)))
   (def alone (and (not chosen) fill (pos? room) (fill room)))
-  (when (and (not chosen) (not alone) fallback-gap) (set chosen (first-fit fallback-gap)))
   (def segs @[])
   (var used (+ lead lw))
   (cond

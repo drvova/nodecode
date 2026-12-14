@@ -225,10 +225,16 @@
       (def tone (cond (>= share context-eviction-trigger-ratio) :danger
                       (>= share context-warn-ratio) :warn
                       :context-prompt))
+      # Its percent beside it where the room allows, so it reads as the
+      # context's use rather than a rule.
+      (def pct (string " " (format-occupancy-percent used window)))
+      (def with-pct (>= (- n 2 (length pct)) 6))
+      (def cells (- n 2 (if with-pct (length pct) 0)))
       [(seg :text " ")
        # Any use fills at least one cell, so the meter never reads as a bare rule.
-       ;(seq [[t part] :in (progress/gauge (max share (/ 1 (- n 2))) (- n 2) :tick context-eviction-trigger-ratio)]
+       ;(seq [[t part] :in (progress/gauge (max share (/ 1 cells)) cells :tick context-eviction-trigger-ratio)]
           (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest) :link [:command "context"]))
+       ;(if with-pct [(seg :text pct :tone :muted :link [:command "context"])] [])
        (seg :text " ")])))
 
 (defn status-line-bar

@@ -1004,7 +1004,9 @@
     (put (wide :state) :session-usage (state :session-usage))
     (put (wide :state) :context-usage (state :context-usage))
     (def row (lay/plain-frame-row (footer-text wide)))
-    (check (string/find "━" row) (string w " columns, a long folder: the gauge stays: " row)))
+    (check (string/find "━" row) (string w " columns, a long folder: the gauge stays: " row))
+    (check (string/find "work" row) (string w " columns: the folder stays beside it: " row))
+    (check (string/find "50.0%" row) (string w " columns: the gauge says its share: " row)))
   # Where neither the folder nor its room beside the gauge fit, the gauge
   # stands alone: never a lane of blank columns.
   (loop [w :range [44 100 2]]
