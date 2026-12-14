@@ -22,8 +22,10 @@ janetc/test/run.sh                                                # golden tests
 Requires Chez Scheme 9.5+ with `scheme.h` and `kernel.o` (Debian: `chezscheme chezscheme-dev`), plus
 `liblz4-dev` and `uuid-dev` for `--exe`. Set `CHEZ_LIB_DIR`, `CC` or `JANETC_LDLIBS` if your layout
 differs. The launcher hands Chez the boot image through `memfd_create` on Linux, and through an
-unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, and links Chez 10's `libkernel.a` as well as 9.5's
-`kernel.o`. The `janetc-macos` GitHub workflow runs the golden tests on a hosted Apple Silicon Mac.
+unlinked `mkstemp` file elsewhere, and on Windows through an `_O_TEMPORARY` file that Windows
+deletes on close. It emits Mach-O symbol names on macOS and COFF `.rdata` on Windows, and links
+Chez 10's `libkernel.a` as well as 9.5's `kernel.o`. On Windows (MinGW, `ta6nt`) it expects Chez's
+static `libz.a` and `liblz4.a` beside `libkernel.a`.
 
 ## Layout
 
@@ -106,6 +108,11 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, and li
   `printf` exactly on 199,786 random doubles.
 - On macOS the `janetc-macos` workflow runs the golden tests on hosted Apple Silicon (`macos-15`) and
   Intel (`macos-15-intel`) Macs with Homebrew Chez Scheme, as `.so` and as a standalone executable.
+- On Windows the `janetc-windows` workflow builds Chez Scheme 10.3.0 from source with MSYS2 UCRT64
+  and runs the same tests; the `.exe` depends only on Windows system DLLs.
+- Printed addresses (`<array 0x...>`) stay fixed for an object's life and are distinct among live
+  objects. On Chez 10 they are the address of an immobile identity cell (`box-immobile`) collected
+  with the object; on 9.5 the object's own address at first print. `test/address-check.ss` checks this.
 - Value rendering follows Janet's `pp.c`. `print`/`string` show nil as empty and reference types as
   `<array 0x...>`. `describe` (and `%v`) quotes strings and keywords, but also keeps reference
   types opaque. `%p`/`%m` are a port of `janet_pretty_one`: they print over several lines and fold
