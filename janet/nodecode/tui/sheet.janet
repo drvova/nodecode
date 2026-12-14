@@ -393,9 +393,13 @@
               (++ r)))))
       (when-let [item (list-sheet-chosen sheet)]
         (canvas/write canvas x top (text/clip (item :label) w) (sheet-ink :title :ground ground :bold true))
-        (def lines (mapcat (fn [[text tone]]
-                             (if (empty? text) [["" tone]]
-                               (map |[$ tone] (theme/wrapped-lines text w))))
+        # A line [LEAD TONE PATH] names a folder: the path is cut by its
+        # end to the pane (`/…/cells/channel-kit'), never broken mid-name.
+        (def lines (mapcat (fn [[t tone path]]
+                             (cond
+                               path [[(string t (text/clip-path path (max 8 (- w (theme/text-display-width t))))) tone]]
+                               (empty? t) [["" tone]]
+                               (map |[$ tone] (theme/wrapped-lines t w))))
                            (or ((sheet :detail) item) [])))
         (def room (- h 2))
         (def offset (max 0 (min (sheet :detail-offset) (- (length lines) room))))

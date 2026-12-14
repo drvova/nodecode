@@ -147,7 +147,7 @@
    ;(if-let [k (r "kind")] [[(string "Kind: " k) :muted]] [])
    ;(if-let [c (r "commands")] [[(string "Commands: " (string/join (map |(string "/" $) c) " ")) :muted]] [])
    ;(if-let [why (r "kept")] [[(string "Stays on: " why) :muted]] [])
-   ;(if-let [d (r "folder")] [[(string "Folder: " (dialog/home-abbreviated d)) :muted]] [])])
+   ;(if-let [d (r "folder")] [["Folder: " :muted (dialog/home-abbreviated d)]] [])])
 
 (defn open-cells-sheet
   "/cells: every cell, the chosen one laid open; the hub's on its tab."

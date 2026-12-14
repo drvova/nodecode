@@ -1575,4 +1575,18 @@
   (check (string/find "esc  clear search" (keys-row)) (keys-row))
   (check (not (string/find "close" (keys-row))) (keys-row)))
 
+(deftest "sheet: /cells names a long folder by its end, never broken mid-name"
+  (def long (string home "/a-rather-long-folder/that-goes-on/and-on-and-on/cells/channel-kit"))
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (then model @{"cells" @[@{"name" "kit" "description" "kit" "source" "made" "on" true
+                                                        "started" true "folder" long}]})))
+  (def model (frame-model 100 30))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def rows (sheet-rows model))
+  (def line (find |(string/find "Folder: " $) rows))
+  (check line "the folder line shows")
+  (check (and line (string/find "/cells/channel-kit" line)) (string "named by its end: " line))
+  (check (= 1 (count |(string/find "kit" (string/slice $ (min (length $) 40))) rows)) "no piece of it on a line of its own")
+  (press model :escape))
+
 (finish)
