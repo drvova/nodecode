@@ -613,30 +613,39 @@
     (cond [(eq? x jnil) ""]
           [(jkw? x) (jkw-name x)]
           [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
-  ;; Real addresses, as Janet prints them, without pinning anything. An object's address is
-  ;; read the first time it is shown and remembered in a weak table, so it prints the same for
-  ;; its whole life (Janet's objects never move) and can still be collected. Chez's collector
-  ;; moves objects, so a newer object can come to occupy an address that an older, still live
-  ;; object was shown with; it then takes the next free 16-byte slot, so two live objects
-  ;; never print the same address.
+  ;; Addresses, as Janet prints them. Janet's objects never move, so an object prints the same
+  ;; address for its whole life and no two live objects share one. Chez's collector moves
+  ;; objects, so the address is taken from an identity cell bound to the object in a weak table.
+  ;; Where the system offers immobile allocation (Chez 10: box-immobile), the cell is an
+  ;; immobile box: a real heap address that never moves, is unique among live cells by
+  ;; construction, and is reclaimed together with its object. Without it (Chez 9.5), the address
+  ;; is the object's own at first print, probed forward past addresses still shown for live
+  ;; objects. Neither path pins anything.
   (define shown-address (make-weak-eq-hashtable))
-  (define address-owner (make-eqv-hashtable))   ; address -> weak pair holding its object
+  (define make-anchor
+    (and (top-level-bound? 'box-immobile) (top-level-value 'box-immobile)))
+  (define address-owner (make-eqv-hashtable))   ; fallback: address -> weak pair holding its object
   (define owner-limit 1024)
   (define (prune-owners!)
     (let-values ([(ks vs) (hashtable-entries address-owner)])
       (vector-for-each (lambda (k w) (when (bwp-object? (car w)) (hashtable-delete! address-owner k))) ks vs))
     (set! owner-limit (max 1024 (* 2 (hashtable-size address-owner)))))
+  (define (aligned-address o) (let ([raw (#%$object-address o 0)]) (- raw (logand raw 7))))
   (define (object-address x)
-    (or (hashtable-ref shown-address x #f)
-        (let loop ([a (let ([raw (#%$object-address x 0)]) (- raw (logand raw 7)))])
-          (let ([w (hashtable-ref address-owner a #f)])
-            (if (and w (not (bwp-object? (car w))))
-                (loop (+ a 16))
-                (begin
-                  (when (>= (hashtable-size address-owner) owner-limit) (prune-owners!))
-                  (hashtable-set! address-owner a (weak-cons x '()))
-                  (hashtable-set! shown-address x a)
-                  a))))))
+    (let ([v (hashtable-ref shown-address x #f)])
+      (cond [(box? v) (aligned-address v)]
+            [v v]
+            [make-anchor (let ([b (make-anchor #f)]) (hashtable-set! shown-address x b) (aligned-address b))]
+            [else
+             (let loop ([a (aligned-address x)])
+               (let ([w (hashtable-ref address-owner a #f)])
+                 (if (and w (not (bwp-object? (car w))))
+                     (loop (+ a 16))
+                     (begin
+                       (when (>= (hashtable-size address-owner) owner-limit) (prune-owners!))
+                       (hashtable-set! address-owner a (weak-cons x '()))
+                       (hashtable-set! shown-address x a)
+                       a))))])))
   (define (opaque-name type x)
     (let ([hex (string-upcase (number->string (object-address x) 16))])
       (string-append "<" type " 0x"

@@ -31,6 +31,8 @@ jobs:
         env:
           SCHEME: chez
         run: janetc/test/run.sh
+      - name: Chez 10 takes the immobile address path
+        run: chez --script janetc/test/address-check.ss | tee /dev/stderr | grep -qx 'immobile-path: #t'
       - name: The executable is standalone
         run: |
           chez --script janetc/janetc.ss build janetc/test/poc.janet -o "$RUNNER_TEMP/poc" --exe

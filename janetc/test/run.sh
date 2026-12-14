@@ -18,4 +18,9 @@ for src in "$root"/test/*.janet; do
     fi
   done
 done
+if ${SCHEME:-scheme} --script "$root/test/address-check.ss" >"$work/addr.out"; then
+  echo "ok   addresses ($(head -1 "$work/addr.out"))"
+else
+  echo "FAIL addresses"; cat "$work/addr.out"; status=1
+fi
 exit $status
