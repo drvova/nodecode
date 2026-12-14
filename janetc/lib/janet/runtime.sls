@@ -39,6 +39,7 @@
     $os/spawn $os/proc-wait $os/proc-kill $os/proc-close $method
     $net/connect $net/listen $net/accept $net/accept-loop $net/server $net/read $net/chunk $net/write $net/close
     $net/address $net/address-unpack $net/localname $net/peername $net/recv-from $net/send-to
+    $net/shutdown $net/setsockopt $net/flush
     $slurp $spit $file/open $file/read $file/write $file/flush $file/close
     $eprint $eprin $eprintf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
     $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ $flush $eflush
@@ -1473,38 +1474,51 @@
   ;; nil at end of stream.
   ;; A procedure reading up to n bytes from stream s (a pipe or a socket), as a bytevector
   ;; or the eof object, waiting for data without blocking other tasks.
-  (define (stream-reader who s)
-    (cond [(jsock? s) (sock-check who s 'stream 'dgram) (lambda (n) (sock-recv s n))]
+  ;; deadline is #f or the (now) time after which the whole operation fails with "timeout".
+  (define (stream-reader who s deadline)
+    (cond [(jsock? s) (sock-check who s 'stream 'dgram) (lambda (n) (sock-recv s n deadline))]
           [else (stream-check who s)
                 (let ([in (jstream-in s)])
                   (unless in (jfail "stream is not readable"))
-                  (lambda (n) (read-when-ready in n)))]))
-  ;; (ev/read stream n &opt buf): up to n bytes (or :all to the end), appended to buf;
+                  (lambda (n) (read-when-ready in n deadline)))]))
+  ;; The deadline for an optional timeout in seconds at index i of opt, as janet_addtimeout.
+  (define (opt-deadline who opt i)
+    (let ([t (if (fx> (length opt) i) (list-ref opt i) jnil)])
+      (cond [(eq? t jnil) #f]
+            [(real? t) (+ (now) (max t 0))]
+            [else (jfail "~a: expected number for timeout, got ~a" who ($describe t))])))
+  ;; Inside a task: waits until (ready?) holds, failing with "timeout" past the deadline.
+  (define (await-ready ready? deadline)
+    (when (and current-fiber
+               (eq? 'timeout (await-poll (lambda () (cond [(ready?) #t]
+                                                          [(and deadline (>= (now) deadline)) 'timeout]
+                                                          [else #f])))))
+      (jfail "timeout")))
+  ;; (ev/read stream n &opt buf timeout): up to n bytes (or :all to the end), appended to buf;
   ;; nil at end of stream.
   (define ($ev/read s n . opt)
-    (let ([rd (stream-reader 'ev/read s)] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
+    (let ([rd (stream-reader 'ev/read s (opt-deadline 'ev/read opt 1))] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
       (if (and (jkw? n) (string=? (jkw-name n) "all"))
           (let loop ()
             (let ([b (rd 65536)])
               (if (eof-object? b) buf (begin (jbuffer-append! buf b) (loop)))))
           (let ([b (rd n)])
             (if (eof-object? b) jnil (begin (jbuffer-append! buf b) buf))))))
-  (define (read-when-ready in n)
-    (when (and current-fiber (not (input-port-ready? in)))
-      (await-poll (lambda () (input-port-ready? in))))
+  (define (read-when-ready in n deadline)
+    (await-ready (lambda () (input-port-ready? in)) deadline)
     (let* ([buf (make-bytevector (max n 1))] [k (get-bytevector-some! in buf 0 (max n 1))])
       (cond [(eof-object? k) k]
             [(fx= k (bytevector-length buf)) buf]
             [else (let ([h (make-bytevector k)]) (bytevector-copy! buf 0 h 0 k) h)])))
   (define ($ev/chunk s n . opt)
-    (let ([rd (stream-reader 'ev/chunk s)] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
+    (let ([rd (stream-reader 'ev/chunk s (opt-deadline 'ev/chunk opt 1))] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
       (let loop ([got 0])
         (if (fx>= got n) buf
             (let ([b (rd (fx- n got))])
               (if (eof-object? b)
                   (if (fx= got 0) jnil buf)
                   (begin (jbuffer-append! buf b) (loop (fx+ got (bytevector-length b))))))))))
-  (define ($ev/write s data)
+  (define ($ev/write s data . opt)
     (if (jsock? s)
         (begin (sock-check 'ev/write s 'stream 'dgram) (sock-send s (bytes-of 'ev/write data)) jnil)
         (begin
@@ -1523,11 +1537,11 @@
     (when (jstream-in s) (close-port (jstream-in s)) (jstream-in-set! s #f))
     (when (jstream-out s) (close-port (jstream-out s)) (jstream-out-set! s #f))
     jnil)
-  ;; Sockets, TCP and UDP, on POSIX and Windows (Winsock). A socket is a jsock: kind is
-  ;; stream (a connection), listen (a TCP server) or dgram (UDP). It is driven with recv and
-  ;; send directly rather than through Chez ports, since Winsock sockets are not descriptors.
-  ;; Reads and accepts wait through the poller, so they suspend only the current task;
-  ;; writes block.
+  ;; Sockets, TCP, UDP and (on POSIX) Unix domain, on POSIX and Windows (Winsock). A socket
+  ;; is a jsock: kind is stream (a connection), listen (a stream server) or dgram (UDP or a
+  ;; datagram Unix socket). It is driven with recv and send directly rather than through Chez
+  ;; ports, since Winsock sockets are not descriptors. Reads and accepts wait through the
+  ;; poller, so they suspend only the current task, with an optional timeout; writes block.
   (define-record-type jsock (fields (mutable fd) kind) (nongenerative janet-socket))
   (define-record-type jaddr (fields bytes) (nongenerative janet-socket-address))
   (define macos? (let ([mt (symbol->string (machine-type))])
@@ -1590,6 +1604,33 @@
                (unless windows? ((foreign-procedure "fcntl" (uptr int int) int) fd 2 1))  ; close-on-exec
                fd]
               [else (sock-close! fd) (loop (cdr as))]))))
+  ;; A sockaddr_un for (net/connect :unix path): AF_UNIX is 1 everywhere. Linux has a 16-bit
+  ;; sun_family and a 108-byte sun_path, and a leading @ names an abstract socket (address
+  ;; cut to the path's length); macOS has sun_len and an 8-bit sun_family, then 104 bytes.
+  ;; Janet has no Unix sockets on Windows, and neither does this.
+  (define (unix-sockaddr who path)
+    (when windows? (jfail "~a: unix domain sockets are not supported on Windows" who))
+    (net-init!)
+    (let* ([p (string->utf8 (to-string path))] [max-path (if macos? 104 108)]
+           [n (min (bytevector-length p) (fx- max-path 1))]
+           [abstract? (and (not macos?) (fx> n 0) (fx= (bytevector-u8-ref p 0) 64))]
+           [sa (make-bytevector (if abstract? (fx+ 2 (min (bytevector-length p) max-path)) (fx+ 2 max-path)) 0)])
+      (if macos?
+          (begin (bytevector-u8-set! sa 0 (bytevector-length sa)) (bytevector-u8-set! sa 1 1))
+          (bytevector-u16-native-set! sa 0 1))
+      (bytevector-copy! p 0 sa 2 (if abstract? (fx- (bytevector-length sa) 2) n))
+      (when abstract? (bytevector-u8-set! sa 2 0))
+      sa))
+  (define (unix-host? host) (and (jkw? host) (string=? (jkw-name host) "unix")))
+  ;; A Unix socket of the given type on which (f fd sockaddr) returned 0.
+  (define (open-unix-socket who path type f)
+    (let* ([sa (unix-sockaddr who path)] [fd (sock-new 1 type)])
+      (unless fd (jfail "could not create socket"))
+      (unless (fx= 0 (f fd sa))
+        (sock-close! fd)
+        (jfail "~a: could not ~a ~a" who (if (eq? who 'net/connect) "connect to" "bind") (to-string path)))
+      ((foreign-procedure "fcntl" (uptr int int) int) fd 2 1)
+      fd))
   (define (sock-connect fd sa) ((foreign-procedure "connect" (uptr u8* int) int) fd sa (bytevector-length sa)))
   (define (sock-bind fd sa) ((foreign-procedure "bind" (uptr u8* int) int) fd sa (bytevector-length sa)))
   ;; (net/connect host port &opt type bindhost bindport)
@@ -1597,26 +1638,44 @@
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/connect)]
            [bhost (if (fx>= (length opt) 2) (cadr opt) jnil)]
            [bport (if (fx>= (length opt) 3) (caddr opt) jnil)]
-           [bind-to (and (not (and (eq? bhost jnil) (eq? bport jnil))) (cdr (car (resolve 'net/connect bhost bport #t type))))])
-      (make-jsock (open-socket 'net/connect host port #f type
-                               (lambda (fd sa)
-                                 (if (and bind-to (not (fx= 0 (sock-bind fd bind-to)))) -1 (sock-connect fd sa))))
+           [bind-to (and (not (and (eq? bhost jnil) (eq? bport jnil)))
+                         (if (unix-host? host)
+                             (jfail "bindhost not supported for unix domain sockets")
+                             (cdr (car (resolve 'net/connect bhost bport #t type)))))])
+      (make-jsock (if (unix-host? host)
+                      (open-unix-socket 'net/connect port type sock-connect)
+                      (open-socket 'net/connect host port #f type
+                                   (lambda (fd sa)
+                                     (if (and bind-to (not (fx= 0 (sock-bind fd bind-to)))) -1 (sock-connect fd sa)))))
                   (if (fx= type 1) 'stream 'dgram))))
   ;; (net/listen host port &opt type no-reuse)
   (define ($net/listen host port . opt)
     (let ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/listen)]
           [no-reuse (and (fx>= (length opt) 2) (jtruthy (cadr opt)))])
-      (make-jsock (open-socket 'net/listen host port #t type
-                               (lambda (fd sa)
-                                 (unless (or no-reuse windows?)
-                                   (let ([one (make-bytevector 4 0)])
-                                     (bytevector-s32-native-set! one 0 1)
-                                     ((foreign-procedure "setsockopt" (uptr int int u8* int) int)
-                                      fd (if macos? #xffff 1) (if macos? 4 2) one 4)))
-                                 (cond [(not (fx= 0 (sock-bind fd sa))) -1]
-                                       [(fx= type 2) 0]
-                                       [else ((foreign-procedure "listen" (uptr int) int) fd 1024)])))
+      (define (bind-listen fd sa)
+        (unless (or no-reuse windows?) (sock-setopt fd sol-socket so-reuseaddr 1 4))
+        (cond [(not (fx= 0 (sock-bind fd sa))) -1]
+              [(fx= type 2) 0]
+              [else ((foreign-procedure "listen" (uptr int) int) fd 1024)]))
+      (make-jsock (if (unix-host? host)
+                      (open-unix-socket 'net/listen port type bind-listen)
+                      (open-socket 'net/listen host port #t type bind-listen))
                   (if (fx= type 1) 'listen 'dgram))))
+  ;; Socket option levels and names. Linux numbers differ from the BSD ones that macOS and
+  ;; Winsock share: SOL_SOCKET 1 / #xffff, SO_REUSEADDR 2 / 4, SO_KEEPALIVE 9 / 8,
+  ;; SO_BROADCAST 6 / #x20, IP_MULTICAST_TTL 33 / 10. IPPROTO_IP 0, IPPROTO_TCP 6 and
+  ;; TCP_NODELAY 1 are the same everywhere.
+  (define bsd-numbers? (or windows? macos?))
+  (define sol-socket (if bsd-numbers? #xffff 1))
+  (define so-reuseaddr (if bsd-numbers? 4 2))
+  (define so-keepalive (if bsd-numbers? 8 9))
+  (define so-broadcast (if bsd-numbers? #x20 6))
+  (define ip-multicast-ttl (if bsd-numbers? 10 33))
+  ;; setsockopt with an integer value of size bytes (4, or 1 for macOS's IP_MULTICAST_TTL).
+  (define (sock-setopt fd level name v size)
+    (let ([b (make-bytevector 4 0)])
+      (if (fx= size 1) (bytevector-u8-set! b 0 v) (bytevector-s32-native-set! b 0 v))
+      ((foreign-procedure "setsockopt" (uptr int int u8* int) int) fd level name b size)))
   (define (sock-check who s . kinds)
     (unless (and (jsock? s) (memq (jsock-kind s) kinds)) (jfail "~a: expected a suitable core/stream, got ~a" who ($describe s)))
     (unless (jsock-fd s) (jfail "stream is closed")))
@@ -1631,13 +1690,12 @@
           (bytevector-u16-native-set! p 4 1)  ; POLLIN
           (fx> ((foreign-procedure "poll" (u8* unsigned-long int) int) p 1 0) 0))))
   ;; Waits, in a task, until s is readable or closed; #t if it is still open.
-  (define (sock-wait s)
-    (when current-fiber
-      (await-poll (lambda () (or (not (jsock-fd s)) (sock-readable? (jsock-fd s))))))
+  (define (sock-wait s deadline)
+    (await-ready (lambda () (or (not (jsock-fd s)) (sock-readable? (jsock-fd s)))) deadline)
     (and (jsock-fd s) #t))
   ;; Up to n bytes as a bytevector, or the eof object at the end of the stream.
-  (define (sock-recv s n)
-    (if (not (sock-wait s)) (eof-object)
+  (define (sock-recv s n deadline)
+    (if (not (sock-wait s deadline)) (eof-object)
         (let* ([b (make-bytevector (max n 1))]
                [k ((foreign-procedure "recv" (uptr u8* int int) int) (jsock-fd s) b (max n 1) 0)])
           (cond [(fx< k 0) (jfail "net: read failed")]
@@ -1651,10 +1709,10 @@
               [(fx< k (bytevector-length b))
                (let ([r (make-bytevector (fx- (bytevector-length b) k))])
                  (bytevector-copy! b k r 0 (bytevector-length r)) (loop r))]))))
-  ;; (net/accept server): the next connection, or nil once the server is closed.
+  ;; (net/accept server &opt timeout): the next connection, or nil once the server is closed.
   (define ($net/accept l . opt)
     (sock-check 'net/accept l 'listen)
-    (if (not (sock-wait l)) jnil
+    (if (not (sock-wait l (opt-deadline 'net/accept opt 0))) jnil
         (let ([c (if windows?
                      ((foreign-procedure "accept" (uptr uptr uptr) uptr) (jsock-fd l) 0 0)
                      ((foreign-procedure "accept" (uptr uptr uptr) int) (jsock-fd l) 0 0))])
@@ -1680,7 +1738,22 @@
            [as (map (lambda (a) (make-jaddr (cdr a))) (resolve 'net/address host port #t type))])
       (if (and (fx>= (length opt) 2) (jtruthy (cadr opt))) (list->jarray as) (car as))))
   ;; [host port] of a sockaddr, numerically, as net/address-unpack.
+  ;; A Unix address unpacks to [path], as janet_so_getname: an abstract name gets its @ back,
+  ;; and an unnamed socket (no path bytes) reads as "@" there too.
+  (define (unix-sockaddr? sa)
+    (and (not windows?) (fx>= (bytevector-length sa) 2)
+         (fx= 1 (if macos? (bytevector-u8-ref sa 1) (bytevector-u16-native-ref sa 0)))))
+  (define (unix-unpack sa)
+    (let* ([n (fx- (bytevector-length sa) 2)]
+           [at (lambda (i) (if (fx< i n) (bytevector-u8-ref sa (fx+ 2 i)) 0))]
+           [abstract? (fx= 0 (at 0))])
+      (let loop ([i (if abstract? 1 0)] [acc (if abstract? '(64) '())])
+        (if (or (fx>= i n) (fx= 0 (at i)))
+            (vector (from-native (utf8->string (u8-list->bytevector (reverse acc)))))
+            (loop (fx+ i 1) (cons (at i) acc))))))
   (define (sockaddr-unpack sa)
+    (if (unix-sockaddr? sa) (unix-unpack sa) (inet-unpack sa)))
+  (define (inet-unpack sa)
     (let ([h (make-bytevector 1025 0)] [sv (make-bytevector 32 0)])
       (unless (fx= 0 ((foreign-procedure "getnameinfo" (u8* int u8* int u8* int int) int)
                       sa (bytevector-length sa) h 1025 sv 32 (if (or windows? macos?) 10 3)))
@@ -1703,7 +1776,7 @@
   ;; (net/recv-from stream nbytes buf): appends a datagram to buf and returns its sender.
   (define ($net/recv-from s n buf . opt)
     (sock-check 'net/recv-from s 'dgram)
-    (sock-wait s)
+    (sock-wait s (opt-deadline 'net/recv-from opt 0))
     (let ([b (make-bytevector (max n 1))] [sa (make-bytevector 128 0)] [len (make-bytevector 4 0)])
       (bytevector-s32-native-set! len 0 128)
       (let ([k ((foreign-procedure "recvfrom" (uptr u8* int int u8* u8*) int) (jsock-fd s) b (max n 1) 0 sa len)])
@@ -1720,10 +1793,47 @@
            [k ((foreign-procedure "sendto" (uptr u8* int int u8* int) int) (jsock-fd s) b (bytevector-length b) 0 a (bytevector-length a))])
       (when (fx< k 0) (jfail "net/send-to: write failed"))
       s))
-  (define ($net/read s n . opt) (apply $ev/read s n (if (pair? opt) (list (car opt)) '())))
-  (define ($net/chunk s n . opt) (apply $ev/chunk s n (if (pair? opt) (list (car opt)) '())))
+  (define ($net/read s n . opt) (apply $ev/read s n opt))
+  (define ($net/chunk s n . opt) (apply $ev/chunk s n opt))
   (define ($net/write s data . opt) ($ev/write s data))
   (define ($net/close s) ($ev/close s))
+  ;; (net/shutdown stream &opt mode): SHUT_RD/WR/RDWR are 0/1/2, as SD_RECEIVE/SEND/BOTH.
+  (define ($net/shutdown s . opt)
+    (sock-check 'net/shutdown s 'stream 'listen 'dgram)
+    (let* ([m (if (pair? opt) (car opt) jnil)]
+           [how (cond [(eq? m jnil) 2]
+                      [(not (jkw? m)) (jfail "net/shutdown: expected keyword, got ~a" ($describe m))]
+                      [(string=? (jkw-name m) "rw") 2]
+                      [(string=? (jkw-name m) "r") 0]
+                      [(string=? (jkw-name m) "w") 1]
+                      [else (jfail "unexpected keyword ~a" ($describe m))])])
+      (unless (fx= 0 ((foreign-procedure "shutdown" (uptr int) int) (jsock-fd s) how))
+        (jfail "could not shutdown socket"))
+      s))
+  ;; (net/setsockopt stream option val). :tcp-nodelay is an addition to Janet's list; the
+  ;; ip-*-membership and ipv6 options are not implemented.
+  (define ($net/setsockopt s opt v)
+    (sock-check 'net/setsockopt s 'stream 'listen 'dgram)
+    (let* ([name (if (jkw? opt) (jkw-name opt) (jfail "net/setsockopt: expected keyword, got ~a" ($describe opt)))]
+           [bool (lambda () (cond [(eq? v #t) 1] [(eq? v #f) 0]
+                                  [else (jfail "bad slot #2, expected boolean, got ~a" ($describe v))]))]
+           [r (cond [(string=? name "so-broadcast") (sock-setopt (jsock-fd s) sol-socket so-broadcast (bool) 4)]
+                    [(string=? name "so-reuseaddr") (sock-setopt (jsock-fd s) sol-socket so-reuseaddr (bool) 4)]
+                    [(string=? name "so-keepalive") (sock-setopt (jsock-fd s) sol-socket so-keepalive (bool) 4)]
+                    [(string=? name "tcp-nodelay") (sock-setopt (jsock-fd s) 6 1 (bool) 4)]
+                    [(string=? name "ip-multicast-ttl")
+                     (unless (and (fixnum? v) (fx>= v 0)) (jfail "bad slot #2, expected integer, got ~a" ($describe v)))
+                     (sock-setopt (jsock-fd s) 0 ip-multicast-ttl v (if macos? 1 4))]
+                    [else (jfail "unknown socket option ~a" ($describe opt))])])
+      (unless (fx= r 0) (jfail "setsockopt(~a): failed" ($describe opt)))
+      jnil))
+  ;; (net/flush stream): toggles TCP_NODELAY on and off to push out buffered data, as Janet
+  ;; (errors are ignored there, so a non-TCP socket is fine).
+  (define ($net/flush s)
+    (sock-check 'net/flush s 'stream 'dgram)
+    (sock-setopt (jsock-fd s) 6 1 1 4)
+    (sock-setopt (jsock-fd s) 6 1 0 4)
+    s)
   ;; Methods and fields of the abstract types, as janet_proc_get and the stream methods.
   (define (abstract-get x k)
     (let ([name (and (jkw? k) (jkw-name k))])
@@ -1742,7 +1852,8 @@
                    [(string=? name "write") $net/write] [(string=? name "close") $ev/close]
                    [(string=? name "accept") $net/accept] [(string=? name "recv-from") $net/recv-from]
                    [(string=? name "send-to") $net/send-to] [(string=? name "localname") $net/localname]
-                   [(string=? name "peername") $net/peername] [else jnil])]
+                   [(string=? name "peername") $net/peername] [(string=? name "shutdown") $net/shutdown]
+                   [(string=? name "setsockopt") $net/setsockopt] [(string=? name "flush") $net/flush] [else jnil])]
             [(jfile? x)
              (cond [(string=? name "read") $file/read] [(string=? name "write") $file/write]
                    [(string=? name "flush") $file/flush] [(string=? name "close") $file/close] [else jnil])]

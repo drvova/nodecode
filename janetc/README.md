@@ -144,13 +144,17 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   is ready, the loop polls the waiting ones every millisecond (or sooner for a due timer). Locks
   (`ev/lock`, `ev/rwlock`) work, but with one thread a held lock cannot be acquired again. Not
   implemented: threads (`ev/thread`, `ev/spawn-thread`); plain file I/O blocks the loop.
-- Sockets, TCP and UDP, on Linux, macOS and Windows (Winsock): `net/connect`, `net/listen`,
+- Sockets, TCP and UDP, on Linux, macOS and Windows (Winsock), and Unix domain sockets
+  (`:unix` as the host, stream or datagram) on Linux and macOS: `net/connect`, `net/listen`,
   `net/server` (with a handler, run per connection by `net/accept-loop`), `net/accept`,
   `net/read`, `net/chunk`, `net/write`, `net/close`, `net/address`, `net/address-unpack`,
-  `net/localname`, `net/peername`, `net/recv-from`, `net/send-to`, and the stream methods.
+  `net/localname`, `net/peername`, `net/recv-from`, `net/send-to`, `net/shutdown`,
+  `net/flush`, `net/setsockopt` (`:so-broadcast`, `:so-reuseaddr`, `:so-keepalive`,
+  `:ip-multicast-ttl`, and `:tcp-nodelay`, which Janet lacks), and the stream methods.
   Sockets are driven with recv/send through the FFI. Reads and accepts suspend only the current
-  task; writes block. Not implemented: Unix domain sockets, `net/setsockopt`, `net/shutdown`,
-  `net/flush`, and read timeouts.
+  task and take Janet's optional timeout (as do `ev/read` and `ev/chunk` on pipes); writes
+  block and ignore a timeout. Not implemented: the multicast membership and IPv6 socket options,
+  and Unix domain sockets on Windows (Janet has none there either).
 - The library is a core subset (see the runtime exports). PEG: `peg/compile`, `peg/match`,
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
