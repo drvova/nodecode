@@ -154,7 +154,14 @@
     # Together they took the image to 5,203,221 bytes, its eager part to
     # 2,069,304, 2,713 tables, on Linux: the limits moved to 5,260,000,
     # 2,111,000 and 2,760, their room kept.
-    (check (< (x :image) 5260000) (string "the image is " (x :image) " bytes"))
+    # The TUI's polish rounds -- the organism kept and reaped on a restart,
+    # /answer and the question link, the wake notice, the quit guard over
+    # a draft, /export's no-clobber, /model's direct form, whole paste
+    # markers, the sheet caret and lift, and their wording -- took it to
+    # 5,263,506 bytes on Linux (5,261,174 on Windows before the last of
+    # them), the eager part to 2,079,404, 2,725 tables, all inside their
+    # own limits but the image's: it moved to 5,320,000, its room kept.
+    (check (< (x :image) 5320000) (string "the image is " (x :image) " bytes"))
     (check (< (x :eager) 2111000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2760) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
