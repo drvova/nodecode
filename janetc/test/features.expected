@@ -17,5 +17,6 @@ proto: hello child true
 fiber :e -> oops status error
 coro: hi
 safe: caught caught
-big: 3.602879701896397e16 true
+big: 3.6028797018964e+16 true
+floats: 0.333333333333333 0.1 1e-05 1e+21 1000000000000000 0
 macro struct arg: 3

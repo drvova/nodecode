@@ -65,6 +65,7 @@
 
 # numbers: integers beyond 2^53 become doubles, as in Janet
 (print "big: " (* 9007199254740992 4) " " (= (+ 9007199254740992 1) 9007199254740992))
+(print "floats: " (/ 1 3) " " 0.1 " " 1e-5 " " 1e21 " " 1e15 " " (- 0))
 
 # macros see real collection values
 (defmacro count-entries [s] (length s))

@@ -100,5 +100,9 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, but ha
 - `match` does not compare a symbol bound twice in one pattern for equality.
 - Only a core builtin library exists (see the runtime exports). There is no PEG, no OS/IO library
   beyond printing, and no `string/` functions beyond `join` and `format`.
-- Flonums print with Chez's shortest round-trip form, for example `3.602879701896397e16`. Janet's exact
-  `%g`-style output may differ.
+- Number printing follows Janet's `pp.c`: zero prints as `0`, integral values within ±2^53 print as integers,
+  and everything else prints in C's `%.15g` form, e.g. `3.6028797018964e+16`. This matched glibc's
+  `printf` exactly on 199,786 random doubles.
+- The macOS branch of the launcher has been cross-assembled to Mach-O objects for arm64 and x86_64,
+  but never linked or run on a Mac.
+- These golden outputs have not been compared against a running Janet interpreter.

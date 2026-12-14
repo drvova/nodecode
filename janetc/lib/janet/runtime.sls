@@ -367,13 +367,43 @@
     (string->symbol (format "_~5,'0d" gensym-counter)))
 
   ;; ---- printing ---------------------------------------------------------------
+  ;; Janet's pp.c: zero prints as 0, integral values within +/-2^53 as "%.0f", anything else
+  ;; as C "%.15g" (15 significant digits, trailing zeros dropped, exponent of at least two digits).
   (define (num->string x)
     (cond [(and (exact? x) (integer? x)) (number->string x)]
-          [(and (flonum? x) (flinteger? x) (< (abs x) 1e15)) (number->string (exact x))]
           [(and (exact? x) (rational? x)) (num->string (inexact x))]
-          [(flonum? x) (cond [(flnan? x) "nan"] [(fl= x +inf.0) "inf"] [(fl= x -inf.0) "-inf"]
-                             [else (number->string x)])]
-          [else (number->string x)]))
+          [(not (flonum? x)) (number->string x)]
+          [(flnan? x) "nan"]
+          [(fl= x +inf.0) "inf"]
+          [(fl= x -inf.0) "-inf"]
+          [(fl= x 0.0) "0"]
+          [(and (flinteger? x) (fl<= (flabs x) 9007199254740992.0)) (number->string (exact x))]
+          [else (format-g15 x)]))
+  (define (format-g15 x)
+    (let* ([r (abs (exact x))]
+           [e0 (let loop ([e (- (exact (floor (fl/ (fllog (flabs x)) (fllog 10.0)))) 1)])
+                 (if (>= r (expt 10 (+ e 1))) (loop (+ e 1)) e))]
+           ;; Round to 15 significant digits on the exact value, ties to even, as printf does.
+           [m0 (round (/ r (expt 10 (- e0 14))))]
+           [carry? (= m0 (expt 10 15))]
+           [m (if carry? (/ m0 10) m0)]
+           [e (if carry? (+ e0 1) e0)]
+           [digits (number->string m)]
+           [sign (if (fl< x 0.0) "-" "")])
+      (define (strip s)
+        (let loop ([i (string-length s)])
+          (if (and (> i 1) (char=? (string-ref s (- i 1)) #\0)) (loop (- i 1)) (substring s 0 i))))
+      (if (or (< e -4) (>= e 15))
+          (let ([frac (strip (substring digits 1 15))])
+            (string-append sign (substring digits 0 1)
+                           (if (string=? frac "0") "" (string-append "." frac))
+                           "e" (if (< e 0) "-" "+")
+                           (let ([d (number->string (abs e))]) (if (< (string-length d) 2) (string-append "0" d) d))))
+          (let* ([padded (if (< e 0) (string-append (make-string (- e) #\0) digits) digits)]
+                 [point (if (< e 0) 1 (+ e 1))]
+                 [int-part (substring padded 0 point)]
+                 [frac (strip (substring padded point (string-length padded)))])
+            (string-append sign int-part (if (member frac (quote ("" "0"))) "" (string-append "." frac)))))))
   (define (sorted-entries h)
     (let-values ([(ks vs) (hashtable-entries h)])
       (list-sort (lambda (a b) (string<? (car a) (car b)))
