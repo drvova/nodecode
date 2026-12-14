@@ -816,6 +816,15 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
            (when-let [b (and keys-node (keys-node :bar)) r (keys-node :rect)]
              [last-row (seq [[from to v] :in (bar/spans b :link)] [(+ (r 0) from) (+ (r 0) to) v])]))
       painted)
-    (layout/strings (panel/panel {:ground surface}
-                      (bar/node {:left (if (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})] (text-run 0 (first ta-lines)))}))
-                    width 1 :pen (lay/pen bg))))
+    (let [segs (if (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})] (text-run 0 (first ta-lines)))
+          s (first segs)
+          [above] (editor/hidden-lines ed)
+          # The one row still says it is the prompt: a `>' in its indent, on
+          # the draft's first line, as the box draws it.
+          segs (if (and s (>= indent 2) (zero? above) (string/has-prefix? (lay/spaces indent) (s :text)))
+                 [(seg :text (string (lay/spaces (- indent 2)) "> ") :tone (if steering :tool :muted))
+                  (merge s {:text (string/slice (s :text) indent)})
+                  ;(array/slice segs 1)]
+                 segs)]
+      (layout/strings (panel/panel {:ground surface} (bar/node {:left segs}))
+                      width 1 :pen (lay/pen bg)))))

@@ -338,7 +338,9 @@
   (when (and (model :landing) (not= (model :home-height) ((model :band) :height)))
     (render-state model))
   (def band (transcript-band model text-width bg))
-  (def footer (when footed (paint/footer-bar model width :connection-tone (connection/connection-identity-tone (model :target)))))
+  # Short windows keep the footer too, in the first of their two last rows:
+  # without the model's name nothing says the shell is alive.
+  (def footer (paint/footer-bar model width :connection-tone (connection/connection-identity-tone (model :target))))
   (def status-line (when footed (paint/status-line-bar model width)))
   (def composer-part (or panel (composer/composer-rows model width height bg)))
   (defn blank [] (layout/space :height 1))
@@ -351,7 +353,7 @@
       tray-block
       composer-block
       dropdown-block
-      ;(if footed [(or (cell-rows-bar model width) (blank)) footer status-line] [(blank) (blank)])))
+      ;(if footed [(or (cell-rows-bar model width) (blank)) footer status-line] [footer (blank)])))
   (def rows (layout/strings screen width height :pen (lay/pen bg)))
   (def composer-y ((composer-block :rect) 1))
   # The menu's first row, for the pointer (tui/mouse): none without one.

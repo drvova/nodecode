@@ -2262,6 +2262,16 @@ print(json.dumps({"seen": seen}))
   (ed-key g :backspace)
   (check (= "plai" (editor/value g)) "other text a character at a time"))
 
+(deftest "a short window still marks its prompt and keeps its footer"
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 60 10))
+  (editor/insert (model :editor) "hi")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def at (find-index |(string/has-prefix? "> hi" $) rows))
+  (check at (string "the one-row composer has its >: " (string/format "%q" rows)))
+  (def under (get rows (inc at) ""))
+  (check (not (empty? (string/trim under))) (string "and a footer under it: " (string/format "%q" rows))))
+
 (deftest "composer: the prompt's > marks the draft's first line, never a line scrolled to the top"
   (def model (m/make-model :session-id "s"))
   (frame/update model (msg/window-size 80 24))
