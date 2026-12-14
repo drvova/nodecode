@@ -1,0 +1,6 @@
+{:name "muse-code"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Muse Code, Meta's Muse subscription, as a provider: sign in with a device code, mint the Model API key, and the Muse Spark models on Meta's Responses API."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}

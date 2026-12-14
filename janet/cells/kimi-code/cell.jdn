@@ -1,0 +1,6 @@
+{:name "kimi-code"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Kimi Code, Moonshot's coding subscription, as a provider: sign in with a device code, and its models on Kimi's Messages wire."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}
