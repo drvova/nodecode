@@ -567,9 +567,10 @@
     (def path (change :path))
     (cond
       # No call of the undone stretch wrote PATH: whatever it holds was
-      # written outside the session's calls, and is never the restore's.
+      # written outside the session's calls, and is never the restore's --
+      # nor a conflict to report: the move never had a claim on it.
       (and claimed (not (claimed path)))
-      (array/push conflicts @{:path path :reason :foreign-write})
+      nil
       (not= (hash-path-contents store path) (expected i))
       (array/push conflicts @{:path path :reason :foreign-write})
       (= :added (change :status))

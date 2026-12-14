@@ -223,7 +223,7 @@
   (check (= "accepted" (r :status)))
   (check (nil? (checkpoint/head-turn-id (st) s)) "back before the first turn")
   (check (= 1 ((r :response) "removed")) (string/format "only c.txt is removed: %j" (r :response)))
-  (check (= 2 ((r :response) "conflicts")) "the two exports are left alone and said so")
+  (check (= 0 ((r :response) "conflicts")) "the two exports are left alone, and no conflict: the rewind never had a claim on them")
   (check (nil? (file w "c.txt")) "the call's file is gone")
   (check (= "exported" (file w "plain-ascii-name.md")) "the export stays")
   (check (= "exported too" (file w "plain-ascii-name-2.md")) "the second export stays")
