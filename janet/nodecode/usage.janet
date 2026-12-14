@@ -36,7 +36,7 @@
 (import ./store)
 (import ./catalog)
 (import ./registry)
-(import ./ui/text)
+(import ./term/width)
 
 (def schema-version "The journal's shape; another one is derived again." 1)
 
@@ -676,14 +676,30 @@
               (string (grouped (or (field totals "failed_turns") 0)) " of " (counted turns "turn") " failed."))]))
 
 # Measured in columns, not bytes: an accented or CJK name keeps its row's
-# columns in line, and a cut never splits a character.
+# columns in line, and a cut never splits a character.  term/width's
+# measure, not ui/text's: this module rides the eager image, ui/text the
+# TUI's pack.
+(defn- cut-at
+  "The byte offset where S's first BUDGET columns end, and S's columns."
+  [s budget]
+  (var w 0) (var i 0) (var cut nil)
+  (while (< i (length s))
+    (def [cp len] (width/decode s i))
+    (+= w (width/codepoint-width cp))
+    (when (and (nil? cut) (> w budget)) (set cut i))
+    (+= i (max 1 len)))
+  [cut w])
+
+(defn- columns [s] ((cut-at s math/int-max) 1))
+
 (defn- clip [s width]
   (def s (string (or s "")))
-  (if (<= (text/display-width s) width) s (string (text/take-prefix s (dec width)) "~")))
+  (def [cut _] (cut-at s width))
+  (if (nil? cut) s (string (string/slice s 0 (or ((cut-at s (dec width)) 0) (length s))) "~")))
 
 (defn- pad [s width &opt right]
   (def s (string s))
-  (def gap (string/repeat " " (max 0 (- width (text/display-width s)))))
+  (def gap (string/repeat " " (max 0 (- width (columns s)))))
   (if right (string gap s) (string s gap)))
 
 (registry/defl report-text
