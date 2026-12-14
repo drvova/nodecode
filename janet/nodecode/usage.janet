@@ -584,11 +584,12 @@
         (string s "s")))
 
 (defn ms-text
-  "MS as a wait reads: milliseconds, seconds to a tenth, then duration-text."
+  "MS as a wait reads: milliseconds, seconds to a tenth, then duration-text
+  (its units against the number, as `12s' is)."
   [ms]
   (cond (not (number? ms)) "-"
-        (< ms 1000) (string (math/round ms) " ms")
-        (< ms 10000) (string/format "%.1f s" (/ ms 1000))
+        (< ms 1000) (string (math/round ms) "ms")
+        (< ms 10000) (string/format "%.1fs" (/ ms 1000))
         (duration-text (/ ms 1000))))
 
 (defn share-text [share] (if (number? share) (string (math/round (* 100 share)) "%") "-"))
@@ -695,7 +696,7 @@
 (defn- clip [s width]
   (def s (string (or s "")))
   (def [cut _] (cut-at s width))
-  (if (nil? cut) s (string (string/slice s 0 (or ((cut-at s (dec width)) 0) (length s))) "~")))
+  (if (nil? cut) s (string (string/slice s 0 (or ((cut-at s (dec width)) 0) (length s))) "…")))
 
 (defn- pad [s width &opt right]
   (def s (string s))

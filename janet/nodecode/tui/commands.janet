@@ -926,7 +926,7 @@
                                                         ;(map |(row :label (string/trim $) :tone :danger) failed)])
                                 (row :label "Runtime" :heading true)
                                 (row :label (string "nodecode " (or (rep "version") "?")) :detail (string "pid " (rep "pid")))
-                                (row :label "Running tasks" :detail (string (or (rep "tasks") 0)))
+                                (row :label "Background tasks" :detail (string (or (rep "tasks") 0)))
                                 (row :label "Default model" :detail (string (or (get target "provider") "none") "/" (or (get target "model") "none")))
                                 (row :label "Cells" :heading true)
                                 ;(let [cells (cell-status-rows (rep "cells"))]
@@ -1309,7 +1309,7 @@
                                          (fn [model v] (if (v :error) (show model (v :error) :error-p true)
                                                          (do (put model :session-title (v "title"))
                                                              (show model (named-text model (v "title")
-                                                                                     (if cut " · cut to 64 characters: F2 in ctrl+s edits it" "")))))))))
+                                                                                     (if cut " · cut to 64 characters" "")))))))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
