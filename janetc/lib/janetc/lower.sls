@@ -90,6 +90,10 @@
     (set! value-names (make-eq-hashtable))
     (define-top-level-value '%%macro-ref (lambda (name) (hashtable-ref macros name #f)) ct-env)
     (define-top-level-value '%%register-value! register-value! ct-env)
+    ;; Code run at compile time keeps the trace test (see lower-program).
+    (eval '(define-syntax %trace-entry
+             (syntax-rules () [(_ f name args) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name args))]))
+          ct-env)
     (vector-for-each
       (lambda (name) (guard (c [#t (void)]) (register-value! (ct-eval (mangle name)) name)))
       (hashtable-keys builtins)))
@@ -282,9 +286,8 @@
              ;; name must still mean the function itself, not a parameter that shadows it.
              [code (if (null? binds) code `(let* ,binds ,code))]
              [code (if (and self (not (memq self names)))
-                       `(begin (if (eq? (unbox jtrace-on) 0) (void)
-                                   (jtrace-call ,(mangle self) ,(symbol->string self)
-                                                ,(if more `(cons* ,@req-vars ,more) `(list ,@req-vars))))
+                       `(begin (%trace-entry ,(mangle self) ,(symbol->string self)
+                                             ,(if more `(cons* ,@req-vars ,more) `(list ,@req-vars)))
                                ,code)
                        code)]
              [inner `(lambda ,(if more (append req-vars more) req-vars) ,code)])
@@ -936,8 +939,18 @@
                              [runtime-macros? (exists (lambda (f) (memq 'macex1 (definer-names f))) pforms)])
                    (lower-body* forms '() #t))]
            [kws (make-hashtable string-hash string=?)]
+           ;; Names resolve statically, so a function can only become traced if the program
+           ;; refers to trace. Without it, the entry test on every named function is dropped.
+           [traced? (let scan ([e body])
+                      (cond [(eq? e '$trace) #t]
+                            [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                            [else #f]))]
            [body (let walk ([e body])
-                   (cond [(and (pair? e) (eq? (car e) '$kw) (pair? (cdr e)) (string? (cadr e)) (null? (cddr e)))
+                   (cond [(and (pair? e) (eq? (car e) '%trace-entry))
+                          (if traced?
+                              `(if (eq? (unbox jtrace-on) 0) (void) (jtrace-call ,@(walk (cdr e))))
+                              '(void))]
+                         [(and (pair? e) (eq? (car e) '$kw) (pair? (cdr e)) (string? (cadr e)) (null? (cddr e)))
                           (or (hashtable-ref kws (cadr e) #f)
                               (let ([t (temp "kw")]) (hashtable-set! kws (cadr e) t) t))]
                          [(and (pair? e) (eq? (car e) 'quote)) e]

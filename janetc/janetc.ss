@@ -20,7 +20,50 @@
             [(char=? (string-ref script i) #\/) (substring script 0 i)]
             [else (loop (- i 1))]))))
 (define lib-dir (string-append here "/lib"))
-(library-directories (list (cons lib-dir lib-dir)))
+
+(define (scheme-version-number-string)
+  (let* ([v (scheme-version)] [sp (let loop ([i (- (string-length v) 1)])
+                                   (if (char=? (string-ref v i) #\space) i (loop (- i 1))))])
+    (substring v (+ sp 1) (string-length v))))
+
+(define (mkdir-p dir)
+  (unless (or (string=? dir "") (file-exists? dir))
+    (mkdir-p (path-parent dir))
+    (unless (file-exists? dir) (mkdir dir))))
+
+;; The runtime library is compiled once (optimize-level 2, with wpo data) into a cache directory,
+;; janetc/.cache/<chez version>-<machine> or $JANETC_CACHE/..., and rebuilt only when runtime.sls is
+;; newer than the cached object. The driver loads that object instead of expanding the source,
+;; and every build folds the cached wpo data into its program. Returns #f when the cache cannot
+;; be written, and builds then compile the runtime into their own obj directory as before.
+(define runtime-src (string-append lib-dir "/janet/runtime.sls"))
+(define (runtime-compile-params thunk)
+  (parameterize ([optimize-level 2]
+                 [debug-level 0]
+                 [generate-inspector-information #f]
+                 [generate-procedure-source-information #f]
+                 [generate-wpo-files #t]
+                 [compile-imported-libraries #f]
+                 [library-directories (list (cons lib-dir lib-dir))]
+                 [compile-file-message #f])
+    (thunk)))
+(define runtime-cache
+  (guard (e [#t #f])
+    (let* ([root (or (getenv "JANETC_CACHE") (string-append here "/.cache"))]
+           [dir (format "~a/~a-~a" root (scheme-version-number-string) (machine-type))]
+           [so (string-append dir "/janet/runtime.so")])
+      (unless (and (file-exists? so)
+                   (file-exists? (string-append dir "/janet/runtime.wpo"))
+                   (time<=? (file-modification-time runtime-src) (file-modification-time so)))
+        (mkdir-p (string-append dir "/janet"))
+        ;; Compile under a private name and rename, so a concurrent build never sees half a file.
+        (let ([tmp (format "~a/janet/runtime-~a" dir (time-nanosecond (current-time)))])
+          (runtime-compile-params
+            (lambda () (compile-library runtime-src (string-append tmp ".so"))))
+          (rename-file (string-append tmp ".wpo") (string-append dir "/janet/runtime.wpo"))
+          (rename-file (string-append tmp ".so") so)))
+      dir)))
+(library-directories (list (cons lib-dir (or runtime-cache lib-dir))))
 (import (janetc reader) (janetc lower))
 
 (define (usage)
@@ -58,14 +101,15 @@
                    [generate-procedure-source-information #f]
                    [generate-wpo-files #t]
                    [compile-imported-libraries #t]
-                   [library-directories (list (cons lib-dir obj-dir))]
+                   [library-directories (list (cons lib-dir (or runtime-cache obj-dir)))]
                    [compile-file-message #f])
       (let ([wpo (string-append (path-root so-file) ".wpo")]
             [partial (string-append obj-dir "/" (path-last (path-root so-file)) ".partial.so")])
-        ;; The driver already loaded the runtime from source, so compile it explicitly for its wpo data.
-        (unless (file-exists? (string-append obj-dir "/janet")) (mkdir (string-append obj-dir "/janet")))
-        (parameterize ([optimize-level 2])
-          (compile-library (string-append lib-dir "/janet/runtime.sls") (string-append obj-dir "/janet/runtime.so")))
+        ;; Without a writable cache, compile the runtime here explicitly for its wpo data.
+        (unless runtime-cache
+          (unless (file-exists? (string-append obj-dir "/janet")) (mkdir (string-append obj-dir "/janet")))
+          (parameterize ([optimize-level 2])
+            (compile-library runtime-src (string-append obj-dir "/janet/runtime.so"))))
         (compile-program ss-file partial)
         (rename-file (string-append (path-root partial) ".wpo") wpo)
         (let ([missing (compile-whole-program wpo so-file)])
@@ -98,11 +142,6 @@
 ;; Quotes a path for the shell that system runs: cmd.exe on Windows, sh elsewhere.
 (define (shell-quote p)
   (if (machine-os? "nt") (string-append "\"" p "\"") (string-append "'" p "'")))
-
-(define (scheme-version-number-string)
-  (let* ([v (scheme-version)] [sp (let loop ([i (- (string-length v) 1)])
-                                   (if (char=? (string-ref v i) #\space) i (loop (- i 1))))])
-    (substring v (+ sp 1) (string-length v))))
 
 (define (build-exe so-file boot-file exe-file)
   (let* ([chez (chez-lib-dir)]
