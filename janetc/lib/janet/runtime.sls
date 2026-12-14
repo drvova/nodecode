@@ -49,7 +49,9 @@
     $array/trim $array/fill $array/insert $array/remove $array/slice $tuple/slice $slice $reverse $reverse!
     $buffer/new $buffer/new-filled $buffer $buffer/push-byte $buffer/push $buffer/clear $buffer/popn $buffer/slice
     $buffer/trim $buffer/format $table/new $table/clone $table/clear $table/rawget $table/to-struct $struct/to-table
-    $table/proto-flatten $hash
+    $table/proto-flatten $hash $propagate $walk $string/check-set $buffer/push-uint16 $buffer/push-uint32
+    $buffer/push-uint64 $buffer/push-float32 $buffer/push-float64 $buffer/push-word $buffer/bit $buffer/bit-set
+    $buffer/bit-clear $buffer/bit-toggle
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all)
   (import (chezscheme))
 
@@ -976,7 +978,10 @@
   (define $yield
     (case-lambda [() (emit-checked sig-yield jnil)] [(val) (emit-checked sig-yield val)]))
   (define (signal-code what)
-    (cond [(and (fixnum? what) (fx<= 0 what 13)) what]
+    ;; An integer names a user signal (corelib.c): (signal 0 x) is user0.
+    (cond [(fixnum? what)
+           (unless (fx<= 0 what 9) (jfail "expected user signal between 0 and 9, got ~a" what))
+           (sig-user what)]
           [(jkw? what)
            (let ([n (jkw-name what)])
              (cond [(string=? n "ok") 0] [(string=? n "error") 1] [(string=? n "debug") 2] [(string=? n "yield") 3]
@@ -2064,5 +2069,62 @@
           (vector-for-each (lambda (k) (hashtable-set! out k (hashtable-ref t k jnil))) (hashtable-keys t))))
       out))
   (define ($hash x) (bitwise-and (equal-hash x) #x7fffffff))
+
+  ;; (propagate x fiber): re-raise fiber's last signal with payload x in the current fiber.
+  (define ($propagate x fb)
+    (unless (jfiber? fb) (jfail "propagate: expected fiber"))
+    (let ([sig (or (jfiber-sig fb) 0)])
+      (cond [(fx= sig 0) x]
+            [(fx= sig sig-error) (jerror-raise x)]
+            [else (emit-checked sig x)])))
+  ;; (walk f form): f applied to each element, the container kind preserved.
+  (define ($walk f form)
+    (cond [(pair? form) (map (lambda (e) ($call f e)) form)]
+          [(vector? form) (vector-map (lambda (e) ($call f e)) form)]
+          [(jarray? form) (list->jarray (map (lambda (e) ($call f e)) ($->list form)))]
+          [(hashtable? form)
+           (let ([t (new-table)])
+             (vector-for-each (lambda (k) (let ([k2 ($call f k)] [v2 ($call f (hashtable-ref form k jnil))])
+                                            (unless (or (ignored-key? k2) (eq? v2 jnil)) (hashtable-set! t (jkey k2) v2))))
+                              (hashtable-keys form))
+             (if (table? form) t (hashtable-copy t #f)))]
+          [else form]))
+  (define ($string/check-set set s)
+    (let ([allowed (bytes-of 'string/check-set set)] [b (bytes-of 'string/check-set s)])
+      (let loop ([i 0])
+        (or (fx= i (bytevector-length b))
+            (and (let find ([j 0]) (and (fx< j (bytevector-length allowed))
+                                        (or (fx= (bytevector-u8-ref allowed j) (bytevector-u8-ref b i)) (find (fx+ j 1)))))
+                 (loop (fx+ i 1)))))))
+  ;; buffer/push-uintN, -floatN, -word: order is :le, :be or :native (nil); the host is little-endian
+  ;; on every platform janetc targets.
+  (define (byte-order who o)
+    (cond [(or (eq? o jnil) (and (jkw? o) (member (jkw-name o) '("le" "native")))) (endianness little)]
+          [(and (jkw? o) (string=? (jkw-name o) "be")) (endianness big)]
+          [else (jfail "~a: expected endianness :le, :be or :native, got ~a" who ($describe o))]))
+  (define (push-binary who size setter)
+    (lambda (b order . xs)
+      (buffer-check who b)
+      (let ([e (byte-order who order)])
+        (for-each (lambda (x) (let ([bv (make-bytevector size 0)]) (setter bv x e) (jbuffer-append! b bv))) xs))
+      b))
+  (define $buffer/push-uint16 (push-binary 'buffer/push-uint16 2 (lambda (bv x e) (bytevector-u16-set! bv 0 (bitwise-and (exact (truncate x)) #xffff) e))))
+  (define $buffer/push-uint32 (push-binary 'buffer/push-uint32 4 (lambda (bv x e) (bytevector-u32-set! bv 0 (bitwise-and (exact (truncate x)) #xffffffff) e))))
+  (define $buffer/push-uint64 (push-binary 'buffer/push-uint64 8 (lambda (bv x e) (bytevector-u64-set! bv 0 (bitwise-and (exact (truncate x)) #xffffffffffffffff) e))))
+  (define $buffer/push-float32 (push-binary 'buffer/push-float32 4 (lambda (bv x e) (bytevector-ieee-single-set! bv 0 (inexact x) e))))
+  (define $buffer/push-float64 (push-binary 'buffer/push-float64 8 (lambda (bv x e) (bytevector-ieee-double-set! bv 0 (inexact x) e))))
+  (define ($buffer/push-word b . xs) (apply $buffer/push-uint32 b jnil xs))
+  (define (bit-op who f)
+    (lambda (b i)
+      (buffer-check who b)
+      (let ([byte (fxsrl i 3)] [bit (fxsll 1 (fxand i 7))])
+        (unless (fx< byte (jbuffer-len b)) (jfail "~a: index ~a out of range" who i))
+        (f b byte bit))))
+  (define $buffer/bit (bit-op 'buffer/bit (lambda (b byte bit) (not (fx= 0 (fxand bit (bytevector-u8-ref (jbuffer-bytes b) byte)))))))
+  (define (bit-update who g)
+    (bit-op who (lambda (b byte bit) (bytevector-u8-set! (jbuffer-bytes b) byte (g (bytevector-u8-ref (jbuffer-bytes b) byte) bit)) b)))
+  (define $buffer/bit-set (bit-update 'buffer/bit-set (lambda (v bit) (fxior v bit))))
+  (define $buffer/bit-clear (bit-update 'buffer/bit-clear (lambda (v bit) (fxand v (fxxor bit 255)))))
+  (define $buffer/bit-toggle (bit-update 'buffer/bit-toggle (lambda (v bit) (fxxor v bit))))
 
 )

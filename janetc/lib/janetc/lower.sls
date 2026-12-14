@@ -359,8 +359,8 @@
              [else (fail "unknown symbol ~a" x)])]
       [(jkw? x) (kw-ref x)]
       [(eq? x jnil) '(void)]
-      [(vector? x) (ordered 'vector (map (lambda (e) (lower e env)) (vector->list x)))]
-      [(jarray? x) (ordered '$make-array (map (lambda (e) (lower e env)) ($->list x)))]
+      [(vector? x) (lower-elements 'vector (vector->list x) env)]
+      [(jarray? x) (lower-elements '$make-array ($->list x) env)]
       [(hashtable? x) (ordered (if (jtable? x) '$make-table '$make-struct)
                                (map (lambda (e) (lower e env)) (sorted-kvs x)))]
       [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
@@ -376,6 +376,16 @@
         [(jkw? head) (ordered '$method (cons (kw-ref head) (map (lambda (a) (lower a env)) args)))]
         [else (lower-call head args env)])))
 
+  ;; [a ;b] and @[;b c]: elements, with ;x spliced in, left to right.
+  (define (lower-elements ctor items env)
+    (if (exists (lambda (a) (and (pair? a) (eq? (car a) 'splice))) items)
+        `(apply ,ctor
+                (append ,@(map (lambda (a) (if (and (pair? a) (eq? (car a) 'splice))
+                                               `($->list ,(lower (cadr a) env))
+                                               `(list ,(lower a env))))
+                               items)
+                        '()))
+        (ordered ctor (map (lambda (e) (lower e env)) items))))
   (define (lower-call head args env)
     (define (splice? a) (and (pair? a) (eq? (car a) 'splice)))
     (let ([largs (map (lambda (a) (if (splice? a) #f (lower a env))) args)])

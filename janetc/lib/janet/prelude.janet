@@ -386,3 +386,57 @@
      (def ,r (try (do ,;body) ([,e] (,close ,binding) (error ,e))))
      (,close ,binding)
      ,r))
+
+# ---- control and walking -----------------------------------------------------------
+(defmacro prompt [tag & body]
+  (with-syms [res target payload fib]
+    ~(do
+       (def ,fib (fiber/new (fn [] [,tag (do ,;body)]) :i0))
+       (def ,res (resume ,fib))
+       (def [,target ,payload] ,res)
+       (if (= ,tag ,target) ,payload (propagate ,res ,fib)))))
+(defmacro label [name & body]
+  ~(do (def ,name @"") (prompt ,name ,;body)))
+(defn return [to &opt value] (signal 0 [to value]))
+(defn postwalk [f form] (f (walk (fn [x] (postwalk f x)) form)))
+(defn prewalk [f form] (walk (fn [x] (prewalk f x)) (f form)))
+(defmacro as-> [x as & forms]
+  (var prev x)
+  (each form forms
+    (def sym (gensym))
+    (def nxt (prewalk (fn [y] (if (= y as) sym y)) form))
+    (set prev ~(let [,sym ,prev] ,nxt)))
+  prev)
+(defmacro as?-> [x as & forms]
+  (var prev x)
+  (each form forms
+    (def sym (gensym))
+    (def nxt (prewalk (fn [y] (if (= y as) sym y)) form))
+    (set prev ~(if-let [,sym ,prev] ,nxt)))
+  prev)
+(defmacro tabseq [head key-body & value-body]
+  (def accum (gensym))
+  ~(do (def ,accum @{}) (loop ,head (put ,accum ,key-body (do ,;value-body))) ,accum))
+(defmacro catseq [head & body]
+  (def accum (gensym))
+  ~(do (def ,accum @[]) (loop ,head (array/concat ,accum (do ,;body))) ,accum))
+(defn reduce2 [f ind]
+  (var res nil)
+  (var first? true)
+  (each x ind (if first? (do (set first? false) (set res x)) (set res (f res x))))
+  res)
+(defn accumulate [f init ind]
+  (var res init)
+  (def ret @[])
+  (each x ind (array/push ret (set res (f res x))))
+  ret)
+(defn accumulate2 [f ind]
+  (var res nil)
+  (var first? true)
+  (def ret @[])
+  (each x ind
+    (if first? (do (set first? false) (set res x)) (set res (f res x)))
+    (array/push ret res))
+  ret)
+(defn file/lines [file]
+  (fiber/new (fn [] (while true (def line (file/read file :line)) (if line (yield line) (break))))))
