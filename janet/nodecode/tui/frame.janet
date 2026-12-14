@@ -899,7 +899,10 @@
     (and (matches :help) empty (chord-handlers :help)) ((chord-handlers :help) model)
     (and (matches :cycle-effort) (chord-handlers :cycle-effort)) ((chord-handlers :cycle-effort) model)
     (matches :open-command-palette)
-    (if empty (editor/insert ed "/") (composer/show-status model "Clear the draft to open commands" :held true))
+    (cond empty (editor/insert ed "/")
+          # A lone `/' is the menu already: it opens again, not refused.
+          (= "/" (editor/value ed)) (put model :suggestion-dismissed nil)
+          (composer/show-status model "Clear the draft to open commands" :held true))
     # `/' over a rewound prompt left as it came back starts a command (the
     # rewind's "/redo brings it back"); the prompt waits in the history (Up).
     (and (= code "/") (not ctrl) (not alt) (model :rewound-draft)
@@ -910,7 +913,10 @@
       (editor/insert ed "/"))
     (and (= code :escape) (= 0 md))
     # An open menu goes first: Esc there means "not this", never "stop".
-    (cond (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
+    # A lone `/' (Ctrl+P's, or typed) goes with its menu: kept, it only
+    # turns the next command into `//name'.
+    (cond (and (composer/composer-suggestions model) (= "/" (editor/value ed))) (editor/reset ed)
+          (composer/composer-suggestions model) (put model :suggestion-dismissed (editor/value ed))
           (model :turn-in-flight) (set cmd (interrupt-turn model))
           (composer/active-status model) (composer/show-status model nil))
     (matches :copy-selection) (when-let [t (or (select/mark-text model) (model :selection-text))] (set cmd (copy-command t)))

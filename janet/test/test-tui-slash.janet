@@ -1758,4 +1758,16 @@
   (check (= 3 ((dialog/picker-highlighted-row (dialog/current model)) :value)) "PgDn: the last row")
   (press model :escape))
 
+(deftest "slash menu: Esc over a lone / takes the / with the menu"
+  (def model (frame-model 100 30))
+  (frame/update model (msg/key "p" :mod msg/mod-ctrl))
+  (check (= "/" (composer-value model)))
+  (press model :escape)
+  (check (= "" (composer-value model)) "the palette's / goes with it")
+  (frame/update model (msg/key "p" :mod msg/mod-ctrl))
+  (check (= "/" (composer-value model)) "and Ctrl+P opens it again")
+  (type-string model "he")
+  (press model :escape)
+  (check (= "/he" (composer-value model)) "a typed command stays to fix"))
+
 (finish)
