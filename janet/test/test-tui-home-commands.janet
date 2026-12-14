@@ -425,7 +425,12 @@
   (def said (status-said model))
   (check (string/has-prefix? "Backed up (" said) said)
   (check (string/find "keep it where you keep passwords:\n" said) said)
-  (check (string/has-prefix? (string (backup/backups-dir) "/nodecode-") (last (string/split "\n" said))) "the path on a line of its own")
+  # From ~ when the backups sit under the account's home: short enough to fit.
+  (def h (string/trimr (util/home-dir) "/"))
+  (def dir (backup/backups-dir))
+  (def shown (if (string/has-prefix? (string h "/") dir) (string "~" (string/slice dir (length h))) dir))
+  (check (string/has-prefix? "~/" shown) (string "the scratch home is under ~: " dir))
+  (check (string/has-prefix? (string shown "/nodecode-") (last (string/split "\n" said))) "the path on a line of its own")
   (def made (backup/backups))
   (check (= 1 (length made)) "one archive kept")
   (check (string/find ((first made) "name") said) "the name it says is the one kept")

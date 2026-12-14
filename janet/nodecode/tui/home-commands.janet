@@ -405,10 +405,13 @@
   [listing]
   (def job (listing "job"))
   (def folder (string/trimr (or (listing "folder") "") "/"))
-  # The path on a line of its own, so a wrapped status never breaks it.
+  # The path on a line of its own, so a wrapped status never breaks it,
+  # and from ~ when it is under the account's home: short enough to fit.
+  (def path (string folder "/" (name-of (job "text"))))
+  (def h (string/trimr (or (util/home-dir) "") "/\\"))
   (string "Backed up" (if-let [s (size-of (job "text"))] (string " (" s ")") "")
           "; it holds this home's keys, so keep it where you keep passwords:\n"
-          folder "/" (name-of (job "text"))))
+          (if (and (pos? (length h)) (string/has-prefix? (string h "/") path)) (string "~" (string/slice path (length h))) path)))
 
 (var backup-poll-seconds "How often /backup reads the job while it runs." 0.5)
 
