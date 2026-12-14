@@ -186,12 +186,13 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   `eprintf`, `scan-number`, `keyword`, `symbol`. On POSIX, `os/spawn` and `os/execute` start
   the program directly with `posix_spawn` (`posix_spawnp` with `:p`) through Chez's foreign
   interface; streams not piped are inherited, files and streams are passed by descriptor, and
-  exit codes come from `waitpid` (128 + the signal when killed). On Windows the command runs
-  under `cmd.exe`, with its exit-status file in `%TEMP%` (a native path; an MSYS2 `TMPDIR` is ignored). `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
+  exit codes come from `waitpid` (128 + the signal when killed). On Windows they start it with
+  `CreateProcess` (arguments quoted by the C runtime's rules; `:p` searches `PATH`): streams not
+  piped are inherited, files are passed by handle, pipes are anonymous pipes read through custom
+  ports, and the exit code comes from `GetExitCodeProcess`. `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
   `:chunk`, `:write` and `:close` (also `ev/read`, `ev/chunk`, `ev/write`, `ev/close`), and
   `os/proc-wait`, `os/proc-kill`, `os/proc-close` and the fields `:pid` and `:return-code`
-  follow `os.c`. On Windows a standard stream that is not piped is copied to the program's own
-  output while waiting, and stdin that is not piped is closed. Not implemented:
+  follow `os.c`. Not implemented:
   networking (`net/`) and native C modules, which need Janet's C ABI and VM.
 - The standard library has two layers. The runtime holds what Janet writes in C (including
   `math/`, `array/`, `buffer/`, `table/`, `slice`, `cmp`, `next`, `hash`). `lib/janet/prelude.janet`

@@ -1214,15 +1214,13 @@
   (define (windows-quote a)
     (if (and (> (string-length a) 0) (not (exists (lambda (c) (memv c '(#\space #\tab #\"))) (string->list a))))
         a
-        (let loop ([cs (string->list a)] [bs 0] [acc '()])
+        (let loop ([cs (string->list a)] [bs 0] [acc '(#\")])
           (cond [(null? cs) (list->string (reverse (cons #\" (append (make-list bs #\\) acc '()) )) )]
                 [(char=? (car cs) #\\) (loop (cdr cs) (+ bs 1) (cons #\\ acc))]
                 [(char=? (car cs) #\") (loop (cdr cs) 0 (append (list #\" #\\) (make-list bs #\\) acc))]
                 [else (loop (cdr cs) 0 (cons (car cs) acc))]))))
   (define (quote-arg a) (if windows? (windows-quote a) (posix-quote a)))
-  ;; On Windows the path is also used by cmd.exe (redirection, move), so it must be a native
-  ;; path with backslashes: an MSYS2 TMPDIR such as /tmp is skipped, and a leading / would
-  ;; read as a switch to move, leaving the status file unwritten and os/proc-wait polling.
+  ;; On Windows the path must be native, with backslashes: an MSYS2 TMPDIR such as /tmp is skipped.
   (define (temp-path tag)
     (if windows?
         (let* ([native? (lambda (d) (and d (> (string-length d) 0) (not (char=? (string-ref d 0) #\/))))]
@@ -1232,58 +1230,6 @@
                  (string->list (format "~a/janetc-~a-~a-~a" dir tag (time-second (current-time)) (random 1000000000))))))
         (let ([dir (or (getenv "TMPDIR") "/tmp")])
           (format "~a/janetc-~a-~a-~a" dir tag (time-second (current-time)) (random 1000000000)))))
-  ;; The shell command for (os/execute args flags env) and os/spawn, with every argument
-  ;; quoted. :in, :out and :err in env may be core/file values, whose data goes through
-  ;; temporary files, or (for os/spawn) :pipe. Returns the command, the keys that are pipes,
-  ;; and a thunk that copies temporary output into its files and removes the files.
-  (define (prepare-command who args flags env)
-    (let* ([argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
-           [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
-           [has (lambda (c) (memv c (string->list fl)))]
-           [envget (lambda (k) (if (hashtable? env) ($get env ($kw k)) jnil))]
-           [pipe? (lambda (v) (and (jkw? v) (string=? (jkw-name v) "pipe")))])
-      (when (null? argv) (jfail "~a: expected at least one argument" who))
-      ;; Without :p Janet calls execve, which takes the name as a path (relative to the current
-      ;; directory) and does not search PATH; a missing program fails as below (os.c).
-      (unless (or (has #\p) (file-exists? (car argv)))
-        (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
-      (let* ([in-f (envget "in")] [out-f (envget "out")] [err-f (envget "err")]
-             [in-t (and (jfile? in-f) (temp-path "in"))]
-             [out-t (and (jfile? out-f) (temp-path "out"))]
-             [err-t (and (jfile? err-f) (temp-path "err"))]
-             [env-prefix
-              (if (and (has #\e) (hashtable? env))
-                  (begin
-                    (when windows? (jfail "~a: :e is not supported on Windows" who))
-                    (apply string-append "env -i "
-                           (map (lambda (k) (if (or (jkw? k) (eq? k jnil)) ""
-                                                (string-append (posix-quote (jnative (string-append (to-string k) "=" (to-string ($get env k))))) " ")))
-                                ($->list ($keys env)))))
-                  "")]
-             [prog (if (or (has #\p) (exists (lambda (c) (memv c '(#\/ #\\))) (string->list (car argv))))
-                       (car argv)
-                       (string-append "./" (car argv)))]
-             [cmd (string-append env-prefix
-                                 (apply string-append (map (lambda (a) (string-append (quote-arg a) " ")) (cons prog (cdr argv))))
-                                 (if in-t (string-append "< " (quote-arg in-t) " ") "")
-                                 (if out-t (string-append "> " (quote-arg out-t) " ") "")
-                                 (if err-t (string-append "2> " (quote-arg err-t)) ""))])
-        (when in-t
-          (let ([data (get-bytevector-all (file-in who in-f))])
-            (let ([p (open-file-output-port in-t (file-options no-fail))])
-              (unless (eof-object? data) (put-bytevector p data)) (close-port p))))
-        (values cmd
-                (filter (lambda (k) (pipe? (envget k))) '("in" "out" "err"))
-                (has #\x)
-                (lambda ()
-                  (define (drain t f)
-                    (when t
-                      (let ([p (open-file-input-port t)])
-                        (let ([b (get-bytevector-all p)]) (close-port p)
-                          (unless (eof-object? b) (put-bytevector (file-out who f) b))))
-                      (delete-file t)))
-                  (drain out-t out-f) (drain err-t err-f)
-                  (when in-t (delete-file in-t)))))))
   (define (check-exit who code x?)
     (when (and x? (not (eqv? code 0))) (jfail "command failed with non-zero exit code ~a" code))
     code)
@@ -1292,23 +1238,13 @@
       [(args) ($os/execute args jnil jnil)]
       [(args flags) ($os/execute args flags jnil)]
       [(args flags env)
-       (if windows? (shell-execute args flags env)
-           ($os/proc-wait (posix-spawn 'os/execute args flags env)))]))
-  (define (shell-execute args flags env)
-       (let-values ([(cmd pipes x? finish) (prepare-command 'os/execute args flags env)])
-         (flush-output-port (current-output-port))
-         (let ([code (system cmd)])
-           (finish)
-           (check-exit 'os/execute code x?))))
-
+       ($os/proc-wait (if windows? (shell-spawn args flags env) (posix-spawn 'os/execute args flags env)))]))
   ;; ---- subprocesses and streams --------------------------------------------------
-  ;; A core/stream is a pair of binary ports (either may be #f). A core/process runs its
-  ;; command under the shell, which records the exit status in a file once the command
-  ;; ends; os/proc-wait polls for it. Standard streams not requested as :pipe are pumped to
-  ;; this program's own ports while waiting; stdin not piped is closed at once.
+  ;; A core/stream is a pair of binary ports (either may be #f). A core/process records its
+  ;; pid and, on Windows, its process handle; os/proc-wait waits on one or the other.
   (define-record-type jstream (fields (mutable in) (mutable out)) (nongenerative janet-stream))
   (define-record-type jproc
-    (fields pid in out err (mutable code) status-file pumps x? finish)
+    (fields pid in out err (mutable code) handle x?)
     (nongenerative janet-process))
   (define (stream-check who s) (unless (jstream? s) (jfail "~a: expected core/stream, got ~a" who ($describe s))))
   (define $os/spawn
@@ -1316,28 +1252,120 @@
       [(args) ($os/spawn args jnil jnil)]
       [(args flags) ($os/spawn args flags jnil)]
       [(args flags env) (if windows? (shell-spawn args flags env) (posix-spawn 'os/spawn args flags env))]))
-  ;; Windows: the command runs under cmd.exe, which records the exit status in a file once
-  ;; the command ends (`call` defers expanding %errorlevel% until then).
+  ;; Windows: the program is started directly with CreateProcess, its command line quoted by
+  ;; the C runtime's rules. Streams that are not piped are inherited; a core/file or stream is
+  ;; passed by its OS handle; :pipe gives a core/stream over an anonymous pipe, read through a
+  ;; custom port (Chez's fd ports do not take Windows handles).
+  (define kernel32-ready #f)
+  (define (load-kernel32!)
+    (unless kernel32-ready (load-shared-object "kernel32.dll") (set! kernel32-ready #t)))
+  (define (close-handle h) ((foreign-procedure "CloseHandle" (uptr) int) h))
+  ;; Readiness of ports over Windows handles: input-port-ready? raises on an empty custom
+  ;; port, so each one registers a check here.
+  (define handle-ready (make-weak-eq-hashtable))
+  (define (port-ready? in)
+    (let ([f (eq-hashtable-ref handle-ready in #f)])
+      (if f (or (fx> (port-input-count in) 0) (f)) (input-port-ready? in))))
+  (define (handle-input-port h)
+    (let ([p (make-custom-binary-input-port "pipe"
+               (lambda (bv start n)
+                 (let ([tmp (make-bytevector n)] [got (make-bytevector 4 0)])
+                   ;; ReadFile fails with ERROR_BROKEN_PIPE once the writer has closed: end of file.
+                   (if (fx= 0 ((foreign-procedure "ReadFile" (uptr u8* unsigned-32 u8* uptr) int) h tmp n got 0))
+                       0
+                       (let ([k (bytevector-u32-native-ref got 0)]) (bytevector-copy! tmp 0 bv start k) k))))
+               #f #f (lambda () (close-handle h)))])
+      (eq-hashtable-set! handle-ready p
+        (lambda ()
+          (let ([avail (make-bytevector 4 0)])
+            (or (fx= 0 ((foreign-procedure "PeekNamedPipe" (uptr uptr unsigned-32 uptr u8* uptr) int) h 0 0 0 avail 0))
+                (fx> (bytevector-u32-native-ref avail 0) 0)))))
+      p))
+  (define (handle-output-port h)
+    (make-custom-binary-output-port "pipe"
+      (lambda (bv start n)
+        (let ([tmp (make-bytevector n)] [put (make-bytevector 4 0)])
+          (bytevector-copy! bv start tmp 0 n)
+          (when (fx= 0 ((foreign-procedure "WriteFile" (uptr u8* unsigned-32 u8* uptr) int) h tmp n put 0))
+            (jfail "stream write failed"))
+          (bytevector-u32-native-ref put 0)))
+      #f #f (lambda () (close-handle h))))
+  ;; An anonymous pipe; the end this program keeps is made non-inheritable.
+  (define (win-pipe! mine-reads?)
+    (let ([r (make-bytevector 8 0)] [w (make-bytevector 8 0)] [sa (make-bytevector 24 0)])
+      (bytevector-u32-native-set! sa 0 24)   ; SECURITY_ATTRIBUTES.nLength
+      (bytevector-u32-native-set! sa 16 1)   ; bInheritHandle
+      (when (fx= 0 ((foreign-procedure "CreatePipe" (u8* u8* u8* unsigned-32) int) r w sa 0))
+        (jfail "os/spawn: cannot create a pipe"))
+      (let ([r (bytevector-u64-native-ref r 0)] [w (bytevector-u64-native-ref w 0)])
+        ((foreign-procedure "SetHandleInformation" (uptr unsigned-32 unsigned-32) int) (if mine-reads? r w) 1 0)
+        (values r w))))
+  (define (port-handle who port)
+    (let ([fd (guard (c [#t (jfail "~a: cannot pass this port to a process" who)]) (port-file-descriptor port))])
+      ((foreign-procedure "_get_osfhandle" (int) uptr) fd)))
   (define (shell-spawn args flags env)
-       (let-values ([(cmd pipes x? finish) (prepare-command 'os/spawn args flags env)])
-         (let ([status (temp-path "status")])
-           (flush-output-port (current-output-port))
-           (flush-output-port (current-error-port))
-           (let-values ([(to-in from-out from-err pid)
-                         (open-process-ports
-                           (string-append cmd " & call echo %^errorlevel% > " (quote-arg (string-append status ".t"))
-                                          " & move /y " (quote-arg (string-append status ".t")) " " (quote-arg status) " > nul")
-                           (buffer-mode block))])
-             (define (piped k) (member k pipes))
-             (unless (piped "in") (close-port to-in))
-             (make-jproc pid
-                         (if (piped "in") (make-jstream #f to-in) jnil)
-                         (if (piped "out") (make-jstream from-out #f) jnil)
-                         (if (piped "err") (make-jstream from-err #f) jnil)
-                         #f status
-                         (append (if (piped "out") '() (list (cons from-out (standard-output-port))))
-                                 (if (piped "err") '() (list (cons from-err (standard-error-port)))))
-                         x? finish)))))
+    (load-libc!) (load-kernel32!)
+    (let* ([who 'os/spawn]
+           [argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
+           [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
+           [has (lambda (c) (memv c (string->list fl)))]
+           [envget (lambda (k) (if (hashtable? env) ($get env ($kw k)) jnil))]
+           [pipe? (lambda (v) (and (jkw? v) (string=? (jkw-name v) "pipe")))]
+           [child-close '()]
+           [streams '()])
+      (when (null? argv) (jfail "~a: expected at least one argument" who))
+      (unless (or (has #\p) (file-exists? (car argv)))
+        (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
+      (when (and (has #\e) (hashtable? env)) (jfail "~a: :e is not supported on Windows" who))
+      (let ([std (map (lambda (key n)
+                        (let ([v (envget key)] [in? (string=? key "in")])
+                          (cond [(pipe? v)
+                                 (let-values ([(r w) (win-pipe! (not in?))])
+                                   (let-values ([(child mine) (if in? (values r w) (values w r))])
+                                     (set! child-close (cons child child-close))
+                                     (set! streams (cons (cons key (if in?
+                                                                       (make-jstream #f (handle-output-port mine))
+                                                                       (make-jstream (handle-input-port mine) #f)))
+                                                         streams))
+                                     child))]
+                                [(jfile? v)
+                                 (let ([port (if in? (jfile-in v) (jfile-out v))])
+                                   (unless port (jfail "~a: file for :~a is not ~a" who key (if in? "readable" "writable")))
+                                   (when (output-port? port) (flush-output-port port))
+                                   (port-handle who port))]
+                                [else ((foreign-procedure "GetStdHandle" (int) uptr) n)])))
+                      '("in" "out" "err") '(-10 -11 -12))]
+            [si (make-bytevector 104 0)] [pi (make-bytevector 24 0)]
+            [cmdline (string->utf8 (string-append (apply string-append
+                                                         (map (lambda (a) (string-append (windows-quote a) " ")) argv))
+                                                  "\x0;"))])
+        (bytevector-u32-native-set! si 0 104)        ; STARTUPINFOA.cb
+        (bytevector-u32-native-set! si 60 #x100)     ; dwFlags = STARTF_USESTDHANDLES
+        (bytevector-u64-native-set! si 80 (car std))
+        (bytevector-u64-native-set! si 88 (cadr std))
+        (bytevector-u64-native-set! si 96 (caddr std))
+        (flush-output-port (current-output-port))
+        (flush-output-port (current-error-port))
+        (let ([ok ((foreign-procedure "CreateProcessA" (uptr u8* uptr uptr int unsigned-32 uptr uptr u8* u8*) int)
+                   0 cmdline 0 0 1 0 0 0 si pi)])
+          (for-each close-handle child-close)
+          (when (fx= ok 0)
+            (for-each (lambda (s) ($ev/close (cdr s))) streams)
+            (jfail "~a: could not start process" ($string/format "%p" (list->vector (map from-native argv)))))
+          (close-handle (bytevector-u64-native-ref pi 8))  ; the thread handle is not needed
+          (let ([stream (lambda (k) (let ([e (assoc k streams)]) (if e (cdr e) jnil)))])
+            (make-jproc (bytevector-u32-native-ref pi 16) (stream "in") (stream "out") (stream "err")
+                        #f (bytevector-u64-native-ref pi 0) (has #\x)))))))
+  ;; Waits for a process started by CreateProcess; in a task, polls so other tasks run.
+  (define (win-wait p)
+    (let ([h (jproc-handle p)] [code (make-bytevector 4 0)])
+      (define (done?) (fx= 0 ((foreign-procedure "WaitForSingleObject" (uptr unsigned-32) unsigned-32) h 0)))
+      (if current-fiber
+          (await-poll done?)
+          ((foreign-procedure "WaitForSingleObject" (uptr unsigned-32) unsigned-32) h #xFFFFFFFF))
+      ((foreign-procedure "GetExitCodeProcess" (uptr u8*) int) h code)
+      (close-handle h)
+      (bytevector-u32-native-ref code 0)))
 
   ;; POSIX: the program is started directly with posix_spawn(p) (execv without :p, as Janet's
   ;; execve; PATH search with :p). Streams that are not piped are inherited; a core/file is
@@ -1454,7 +1482,7 @@
                  ((foreign-procedure "strerror" (int) string) rc)))
         (let ([stream (lambda (k) (let ([e (assoc k streams)]) (if e (cdr e) jnil)))])
           (make-jproc (bytevector-s32-native-ref pidbuf 0) (stream "in") (stream "out") (stream "err")
-                      #f #f '() (has #\x) void)))))
+                      #f #f (has #\x))))))
   ;; waitpid, decoded as os.c: the exit status, or 128 + the signal that ended the process.
   (define (posix-wait pid)
     (let ([st (make-bytevector 4 0)] [waitpid (foreign-procedure "waitpid" (int u8* int) int)])
@@ -1466,35 +1494,13 @@
           (when (fx< (waitpid pid st 0) 0) (jfail "os/proc-wait: cannot wait for process ~a" pid)))
       (let ([s (bytevector-s32-native-ref st 0)])
         (if (fx= (fxand s #x7f) 0) (fxand (fxsrl s 8) #xff) (fx+ 128 (fxand s #x7f))))))
-  (define (pump! pumps final?)
-    (for-each (lambda (pp)
-                (let loop ()
-                  (when (or final? (input-port-ready? (car pp)))
-                    (let ([b (get-bytevector-some (car pp))])
-                      (unless (eof-object? b)
-                        (put-bytevector (cdr pp) b) (flush-output-port (cdr pp))
-                        (loop))))))
-              pumps))
   (define ($os/proc-wait p)
     (unless (jproc? p) (jfail "os/proc-wait: expected core/process, got ~a" ($describe p)))
     (when (jproc-code p) (jfail "cannot wait twice on a process"))
     (flush-output-port (current-output-port))
-    (let ([code (if (jproc-status-file p) (shell-wait p) (posix-wait (jproc-pid p)))])
+    (let ([code (if (jproc-handle p) (win-wait p) (posix-wait (jproc-pid p)))])
       (jproc-code-set! p code)
-      ((jproc-finish p))
       (check-exit 'os/proc-wait code (jproc-x? p))))
-  (define (shell-wait p)
-    (let loop ()
-      (pump! (jproc-pumps p) #f)
-      (unless (file-exists? (jproc-status-file p))
-        (sleep (make-time 'time-duration 2000000 0))
-        (loop)))
-    (pump! (jproc-pumps p) #t)
-    (for-each (lambda (pp) (close-port (car pp))) (jproc-pumps p))
-    (let* ([f (jproc-status-file p)] [port (open-file-input-port f)] [txt (bv->s (get-bytevector-all port))])
-      (close-port port)
-      (delete-file f)
-      (or (string->number (list->string (filter char-numeric? (string->list txt)))) -1)))
   ;; (os/proc-kill proc &opt wait? signal): SIGKILL unless a signal keyword is given.
   (define ($os/proc-kill p . opt)
     (unless (jproc? p) (jfail "os/proc-kill: expected core/process"))
@@ -1503,7 +1509,7 @@
                      (if e (cdr e) (jfail "os/proc-kill: unsupported signal ~a" ($describe (cadr opt)))))
                    9)])
       (if windows?
-          (system (format "taskkill /F /PID ~a > nul 2>&1" (jproc-pid p)))
+          ((foreign-procedure "TerminateProcess" (uptr unsigned-32) int) (jproc-handle p) 1)
           (begin (load-libc!) ((foreign-procedure "kill" (int int) int) (jproc-pid p) sig))))
     (if (and (pair? opt) (jtruthy (car opt))) ($os/proc-wait p) p))
   (define ($os/proc-close p)
@@ -1545,13 +1551,13 @@
           (let ([b (rd n)])
             (if (eof-object? b) jnil (begin (jbuffer-append! buf b) buf))))))
   (define (read-when-ready in n deadline)
-    (await-ready (lambda () (input-port-ready? in)) deadline)
+    (await-ready (lambda () (port-ready? in)) deadline)
     ;; Keep reading while more is ready, so a regular file gives n bytes or the rest of the
     ;; file, as read(2) does; a pipe gives what is available.
     (let* ([n (max n 1)] [buf (make-bytevector n)]
            [k (let loop ([k (get-bytevector-some! in buf 0 n)] [got 0])
                 (cond [(eof-object? k) (if (fx= got 0) k got)]
-                      [(and (fx< (fx+ got k) n) (input-port-ready? in))
+                      [(and (fx< (fx+ got k) n) (port-ready? in))
                        (loop (get-bytevector-some! in buf (fx+ got k) (fx- n (fx+ got k))) (fx+ got k))]
                       [else (fx+ got k)]))])
       (cond [(eof-object? k) k]
