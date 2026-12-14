@@ -920,6 +920,16 @@
   (put (narrow :state) :session-usage (state :session-usage))
   (put (narrow :state) :context-usage (state :context-usage))
   (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
+  # A long folder is named shorter before the gauge goes.
+  (def deep (util/path-join home "a-rather-long-folder-name" "another-long-one" "and-deeper-still" "work"))
+  (util/mkdirp deep)
+  (os/cd deep)
+  (each w [80 100 120 140]
+    (def wide (frame-model w 24))
+    (put (wide :state) :session-usage (state :session-usage))
+    (put (wide :state) :context-usage (state :context-usage))
+    (def row (lay/plain-frame-row (footer-text wide)))
+    (check (string/find "━" row) (string w " columns, a long folder: the gauge stays: " row)))
   (os/cd was-cwd)
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
