@@ -586,7 +586,14 @@
       (if (checkpoint-turn-entry? e)
         (put turns turn-id true)
         (when (turns turn-id)
-          (array/push (or (children turn-id) (do (put children turn-id @[]) (children turn-id))) e)))))
+          (def kids (or (children turn-id) (do (put children turn-id @[]) (children turn-id))))
+          # A backgrounded call's exit comes as a later row of the same
+          # call: one call, as the transcript counts it, ended by the exit.
+          (def cid (e "tool_call_id"))
+          (if-let [at (and (string? cid) (find-index |(= cid ($ "tool_call_id")) kids))]
+            (put kids at (merge e (let [first-row (kids at)]
+                                    (if (first-row "started_at") {"started_at" (first-row "started_at")} {}))))
+            (array/push kids e))))))
   (def [nodes by-id] (metro-nodes entries children))
   @{:entries entries :turns turns :children children :open @{}
     :nodes nodes :by-id by-id

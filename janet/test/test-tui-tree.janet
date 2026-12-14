@@ -144,6 +144,20 @@
   (def rows (tree/tree-fold-rows state))
   (check (get-in rows [0 :value :head-p]) "the turn's row offers what the head's does"))
 
+(deftest "tree: a backgrounded call's exit row is the same call, not another"
+  (def entries
+    @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "prompt" "ask" "parent_turn_id" :null}
+      @{"kind" "tool_result" "turn_id" "a" "log_position" 2 "tool_call_id" "c1" "tool_name" "eval"
+        "started_at" "2026-01-01T00:00:00.000Z" "ended_at" "2026-01-01T00:00:01.000Z"}
+      @{"kind" "tool_result" "turn_id" "a" "log_position" 3 "tool_call_id" "c2" "tool_name" "eval"}
+      @{"kind" "tool_result" "turn_id" "a" "log_position" 4 "tool_call_id" "c1" "tool_name" "eval"
+        "started_at" "2026-01-01T00:00:04.000Z" "ended_at" "2026-01-01T00:00:05.000Z"}])
+  (def state (tree/tree-fold-index entries))
+  (def calls ((state :children) "a"))
+  (check (= 2 (length calls)) "two calls, as the transcript counts them")
+  (check (= "2026-01-01T00:00:00.000Z" ((first calls) "started_at")) "it started when it started")
+  (check (= "2026-01-01T00:00:05.000Z" ((first calls) "ended_at")) "and ended at its exit"))
+
 (deftest "tree: the move in a sentence"
   (def state (tree/tree-fold-index listing))
   (def by-id (state :by-id))
