@@ -836,6 +836,16 @@
   # mark its room.
   (def landing (and (not tight) (paint/home-screen? model)))
   (def reach (if landing (- height 3) reach))
+  # Over a short transcript the panel may take the rows its text leaves
+  # blank (a row to spare): a long list then shows more of itself, and no
+  # line of the conversation is pushed off.
+  (def band (model :band))
+  (def spare (and (not tight) (not landing) band
+                  # A transcript longer than the window has no rows to spare
+                  # (and is not scanned on every frame).
+                  (<= (+ (length (or (band :plains) [])) (length (or (band :tail-plains) []))) (* 2 reach))
+                  (- reach (m/band-content-rows band) 1)))
+  (def cap (if (and spare (> spare cap)) (min reach spare) cap))
   [(min reach wants
         (if landing reach cap)
         # Tight, the list stops at the rows a window just tall enough not

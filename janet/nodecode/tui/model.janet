@@ -178,6 +178,16 @@
     (if (and (< n cap) (or (nil? p) (empty? (string/trim (string p))))) (++ n) (set done true)))
   n)
 
+(defn band-content-rows
+  "The rows W's text spans, its first written row to its last (blank fill
+  around it left out)."
+  [w]
+  (def ps [;(or (w :plains) []) ;(or (w :tail-plains) [])])
+  (defn text? [p] (and p (not (empty? (string/trim (string p))))))
+  (def first-at (find-index text? ps))
+  (if (nil? first-at) 0
+    (- (length ps) first-at (length (take-while |(not (text? $)) (reverse ps)))))) 
+
 (defn band-window-max-offset
   "The last scroll offset, including the pinned prompt's separator budget."
   [w]

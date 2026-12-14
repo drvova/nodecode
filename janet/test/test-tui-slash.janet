@@ -1525,4 +1525,15 @@
     (check (string/find "%/1M" header) (string w ": " header)))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "over a short transcript a long list takes the rows its text leaves blank"
+  (def model (frame-model 200 50))
+  (array/push (get-in model [:state :tail-rows]) (ig/make-row {:kind :text :role "user" :text "hi" :hydrated true}))
+  (put model :transcript-dirty true)
+  (frame/compose-frame model)
+  (dialog/open-picker-dialog model "Many" (seq [i :range [0 70]] (dialog/picker-row :label (string "r" i) :value i)) nil)
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "hi" $) rows) "the conversation still shows")
+  (check (> (count |(peg/match ~(* (any " ") "r" :d) $) rows) 25) (string (count |(peg/match ~(* (any " ") "r" :d) $) rows) " list rows"))
+  (press model :escape))
+
 (finish)
