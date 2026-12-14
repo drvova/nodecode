@@ -1,0 +1,32 @@
+true
+true
+true
+some-dir/abc
+some-dir/abc
+some-dir/def.txt
+some-dir/abc/sub/def.txt
+/def.txt
+def.txt
+../def.txt
+../def.txt
+/sys/lib/hello.janet
+a/b
+x/y
+x
+/opt/foo/bar
+buffer
+d debug 1
+back dead 2
+true
+trace (add3 1 2 3)
+trace (add3 1 2 3)
+trace (named "s" @[1])
+1
+2 true a doc 2
+quux
+(documented x &opt y)
+
+Adds one.
+true
+"(bare)\n\n"
+true

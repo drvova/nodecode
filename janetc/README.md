@@ -124,7 +124,23 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `defn` or top-level `def` bound to it; any other closure cannot be embedded and is an error.
 - **No VM introspection.** `debug/stack` returns a single placeholder frame without a source
   position, `debug/stacktrace` prints only the error line, and `compile` always raises. They exist
-  so that code mentioning them (such as Janet's `test/helper.janet`) compiles.
+  so that code mentioning them (such as Janet's `test/helper.janet`) compiles. `eval`, `macex`,
+  `macex1`, `curenv`, `dofile`, `import*` and image functions need a runtime compiler and are absent.
+- **Tracing.** There is no VM to flag a function, so `trace`/`untrace` (`corelib.c`) record the
+  function in a weak table, and every named function (`defn`, `(fn name ...)`) checks on entry
+  whether any function is traced; if this one is, it prints `trace (name arg...)` (arguments
+  with `%p`) to `(dyn :err)`. Anonymous functions never report, and untraced programs pay one
+  test per named-function call.
+- **Binding metadata.** Each top-level `def` and `defn` of the program, its imported modules and
+  the prelude also puts Janet's binding table into the root environment, so `(dyn 'name)` gives
+  `@{:value v ...}` with the keyword (true), string (`:doc`) and struct attributes merged as in
+  `specials.c`; `defn` adds boot.janet's `:doc` of `"(name args...)\n\ndocstring"`. Janet's
+  `:source-map` is not recorded, vars (Janet's `:ref` entries) and private names are not
+  registered, and macros live only at compile time.
+- **Program dynamics.** `(dyn :current-file)` is the source path as given to janetc, and
+  `(dyn :executable)` is argv[0] (the executable, or Chez's own name under `scheme --program`).
+  `module/expand-path` follows `corelib.c`, with its platform constants: on Windows `\` also
+  separates segments and `:native:` is `.dll`, elsewhere `.so`.
 - **Fibers.** `resume` saves its continuation as the fiber's caller and jumps in. `yield` saves the
   fiber's continuation and jumps back. An error inside a fiber marks it `:error`. `resume` returns
   that error if the fiber was created with `:e` or `:a`, and re-raises it otherwise. Also provided:
@@ -162,7 +178,7 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   through `JANET_PATH`, `/usr/local/lib/janet`, then the importing file's directory, as `x.janet`
   or `x/init.janet`. Native (C) modules are not supported.
   Private definitions (`def-`, `defn-`, ...) are usable inside their module and invisible to importers.
-- Fibers follow Janet's signal model: error, debug, yield and user0-9, the masks `:a :d :e :t :u :y
+- Fibers follow Janet's signal model: error, debug (`(debug x)` leaves the fiber `:debug` and resumable), yield and user0-9, the masks `:a :d :e :t :u :y
   :w :r :0-:9`, `signal`, `cancel`, `fiber/current` and `fiber/root`. A signal the fiber does not
   block propagates through the resumer's fiber, and resuming that fiber resumes the child.
   Environments follow `fiber.c`: `:i` shares the creator's table, `:p` gets a child table, and

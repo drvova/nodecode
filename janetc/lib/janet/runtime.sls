@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $cancel $fiber/current $fiber/root $dyn $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace jtrace-on jtrace-call $module/expand-path $cancel $fiber/current $fiber/root $dyn $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/go-gather $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -1295,6 +1295,111 @@
                   (cond [(fx= sig sig-error) ($error x)]
                         [(fx= sig 0) x]
                         [else (emit-checked sig x)]))]))
+
+  ;; (debug &opt x) (corelib.c): a debug signal to the parent fiber, which leaves this fiber
+  ;; with status :debug and resumable; returns the value it is resumed with.
+  (define $debug
+    (case-lambda [() (emit-checked sig-debug jnil)] [(x) (emit-checked sig-debug x)]))
+  ;; trace/untrace (corelib.c) set a flag on a function that makes every call print
+  ;; "trace (name arg...)" to (dyn :err). Here the flag is membership in a weak table; compiled
+  ;; named functions (defn, (fn name ...)) test the box `jtrace-on` (the number of traced
+  ;; functions) on entry and report through jtrace-call, so untraced programs pay one test per
+  ;; such call.
+  (define traced (make-weak-eq-hashtable))
+  (define jtrace-on (box 0))
+  (define (trace-check who f)
+    (unless (procedure? f) (jfail "~a: expected function, got ~a" who ($describe f))))
+  (define ($trace f)
+    (trace-check "trace" f)
+    (unless (hashtable-contains? traced f)
+      (hashtable-set! traced f #t) (set-box! jtrace-on (fx+ (unbox jtrace-on) 1)))
+    f)
+  (define ($untrace f)
+    (trace-check "untrace" f)
+    (when (hashtable-contains? traced f)
+      (hashtable-delete! traced f) (set-box! jtrace-on (fx- (unbox jtrace-on) 1)))
+    f)
+  ;; vm.c vm_do_trace: the function's name, then each argument printed with %p.
+  (define (jtrace-call f name args)
+    (when (hashtable-contains? traced f)
+      ($eprinf "%s" (apply string-append "trace (" name
+                           (append (map (lambda (a) (string-append " " ($string/format "%p" a))) args)
+                                   (list ")\n"))))))
+  ;; (module/expand-path path template), corelib.c janet_core_expand_path. Platform constants
+  ;; as there: on Windows `\` also separates path segments and :native: is ".dll", else ".so".
+  (define ($module/expand-path input template)
+    (define (str who x)
+      (unless (string? x) (jfail "~a: expected string, got ~a" who ($describe x)))
+      x)
+    (define (dynstr k)
+      (let ([v ($dyn ($kw k))])
+        (cond [(eq? v jnil) ""] [(string? v) v] [else (jfail "expected string, got ~a" ($string/format "%v" v))])))
+    (define (sep? c) (or (char=? c #\/) (and windows? (char=? c #\\))))
+    (define (prefix? s i p) (let ([n (string-length p)]) (and (<= (+ i n) (string-length s)) (string=? (substring s i (+ i n)) p))))
+    (let* ([input (str "module/expand-path" input)] [template (str "module/expand-path" template)]
+           [curfile (dynstr "current-file")] [syspath (dynstr "syspath")]
+           [ilen (string-length input)]
+           [name-start (let loop ([i ilen]) (if (and (> i 0) (not (sep? (string-ref input (- i 1))))) (loop (- i 1)) i))]
+           ;; As the C code, the scan for the directory of the current file starts at its
+           ;; terminating NUL, so it stops at the last separator.
+           [cur-end (let loop ([i (string-length curfile)])
+                      (cond [(= i 0) 0]
+                            [(and (< i (string-length curfile)) (sep? (string-ref curfile i))) i]
+                            [else (loop (- i 1))]))]
+           [curdir (if (= cur-end 0) "." (substring curfile 0 cur-end))]
+           [tlen (string-length template)])
+      (let-values ([(o get) (open-string-output-port)])
+        (let loop ([i 0])
+          (when (< i tlen)
+            (let ([c (string-ref template i)])
+              (cond
+                [(not (char=? c #\:)) (write-char c o) (loop (+ i 1))]
+                [(prefix? template i ":all:") (put-string o input) (loop (+ i 5))]
+                [(prefix? template i ":@all:")
+                 (if (and (> ilen 0) (char=? (string-ref input 0) #\@))
+                     (let ([p (let scan ([p 0]) (if (and (< p ilen) (not (sep? (string-ref input p)))) (scan (+ p 1)) p))])
+                       (put-string o ($string/format "%V" ($dyn ($kw (substring input 1 p)))))
+                       (put-string o (substring input p ilen)))
+                     (put-string o input))
+                 (loop (+ i 6))]
+                [(prefix? template i ":cur:") (put-string o curdir) (loop (+ i 5))]
+                [(prefix? template i ":dir:") (put-string o (substring input 0 name-start)) (loop (+ i 5))]
+                [(prefix? template i ":sys:") (put-string o syspath) (loop (+ i 5))]
+                [(prefix? template i ":name:") (put-string o (substring input name-start ilen)) (loop (+ i 6))]
+                [(prefix? template i ":native:") (put-string o (if windows? ".dll" ".so")) (loop (+ i 8))]
+                [else (write-char c o) (loop (+ i 1))]))))
+        ;; Normalize "." and ".." segments, as the C code does in place.
+        (let* ([s (get)] [n (string-length s)] [out (make-string (* 2 (+ n 1)))])
+          (let loop ([scan 0] [print 0] [sections 0] [dots 0])
+            (define (emit-dots p k) (let d ([p p] [k k]) (if (> k 0) (begin (string-set! out p #\.) (d (+ p 1) (- k 1))) p)))
+            (if (= scan n)
+                (string->jbuffer (substring out 0 print))
+                (let ([c (string-ref s scan)])
+                  (cond
+                    [(char=? c #\.)
+                     (if (>= dots 0)
+                         (loop (+ scan 1) print sections (+ dots 1))
+                         (begin (string-set! out print #\.) (loop (+ scan 1) (+ print 1) sections dots)))]
+                    [(sep? c)
+                     (cond
+                       [(= dots 1) (loop (+ scan 1) print sections 0)]
+                       [(= dots 2)
+                        (if (> sections 0)
+                            (let back ([p (- print 1)])
+                              (if (and (> p 0) (not (sep? (string-ref out (- p 1)))))
+                                  (back (- p 1))
+                                  (loop (+ scan 1) p (- sections 1) 0)))
+                            (let ([p (emit-dots print 2)])
+                              (string-set! out p #\/) (loop (+ scan 1) (+ p 1) sections 0)))]
+                       [(or (= scan 0) (not (= dots 0)))
+                        (let ([p (emit-dots print (max dots 0))])
+                          (string-set! out p #\/)
+                          (loop (+ scan 1) (+ p 1) (if (> scan 0) (+ sections 1) sections) 0))]
+                       [else (loop (+ scan 1) print sections 0)])]
+                    [else
+                     (let ([p (emit-dots print (max dots 0))])
+                       (string-set! out p c)
+                       (loop (+ scan 1) (+ p 1) sections -1))]))))))))
 
   ;; ---- files and the OS -----------------------------------------------------------
   ;; A core/file wraps binary Chez ports. Contents travel as bytes, so buffers round-trip.
@@ -3157,8 +3262,14 @@
           (if job
               (let ([fb (car job)]) ((jfiber-caller fb) (fiber-body fb (cdr job))))
               (run-loop (start!)))))))
-  (define (jmain thunk)
+  ;; `file` is the source path given to janetc, which Janet's runner puts in :current-file
+  ;; (boot.janet dofile); :executable is argv[0], as shell.c sets it.
+  (define (jmain thunk . file)
     (open-std-ports!)
+    (when (pair? file) (hashtable-set! top-env (jkey ($kw "current-file")) (car file)))
+    (let ([cl (command-line)])
+      (when (and (pair? cl) (string? (car cl)))
+        (hashtable-set! top-env (jkey ($kw "executable")) (car cl))))
     (run-event-loop
       (lambda ()
         (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env #f #f)])

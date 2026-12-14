@@ -248,8 +248,11 @@
           [(eq? mode 'opt) (loop (cdr ps) req (cons (car ps) opt) mode)]
           [else (loop (cdr ps) (cons (car ps) req) opt mode)]))))
 
+  ;; Name of the defn whose function lower-fn is building (defn->fn drops it), for tracing.
+  (define defn-self #f)
   (define (build-lambda named req opt rest body env)
-    (let* ([req-vars (map (lambda (p) (if (symbol? p) (mangle p) (temp "p"))) req)]
+    (let* ([self (or named defn-self)]
+[req-vars (map (lambda (p) (if (symbol? p) (mangle p) (temp "p"))) req)]
            [more (and (or (pair? opt) rest) (temp "rest"))]
            [binds '()] [names '()])
       (define (bind! pat expr)
@@ -269,10 +272,18 @@
                      (set! binds (append binds `((,s (apply $make-struct ,more)))))
                      (for-each (lambda (n) (bind! n `($get ,s ($kw ,(symbol->string n))))) (cdr rest)))]))
       (let* ([env (extend (extend env names) (if named (list named) '()) 'fn)]
-             [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f])
+             [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f] [defn-self #f])
                      (with-break body (lambda () (lower-body body env))))]
-             [inner `(lambda ,(if more (append req-vars more) req-vars)
-                       ,(if (null? binds) code `(let* ,binds ,code)))])
+             ;; trace (corelib.c): a named function reports its calls while it is traced. The
+             ;; name must still mean the function itself, not a parameter that shadows it.
+             [code (if (null? binds) code `(let* ,binds ,code))]
+             [code (if (and self (not (memq self names)))
+                       `(begin (if (eq? (unbox jtrace-on) 0) (void)
+                                   (jtrace-call ,(mangle self) ,(symbol->string self)
+                                                ,(if more `(cons* ,@req-vars ,more) `(list ,@req-vars))))
+                               ,code)
+                       code)]
+             [inner `(lambda ,(if more (append req-vars more) req-vars) ,code)])
         (if named `(letrec ([,(mangle named) ,inner]) ,(mangle named)) inner))))
 
   ;; |(+ $ 1): parameters are $, $N (N up to 9999, as boot.janet's max-shortfn-params) and $& (rest).
@@ -425,7 +436,41 @@
                  ,v)))
           (lower-body (list f) env))))
 
-  (define (lower-body forms env)
+  ;; Janet's binding table for a top-level definition (specials.c handleattr and defleaf): a
+  ;; keyword attribute maps to true, a string to :doc, a struct is merged in; :value is the
+  ;; value. Janet also records :source-map, which janetc does not track. The table goes in
+  ;; the root environment, so (dyn 'name) finds it. Vars (whose entry is a :ref array kept in
+  ;; step with `set`) and private names are not registered.
+  (define (binding-entries names attrs env)
+    (let ([kvs (apply append
+                      (map (lambda (a)
+                             (cond [(jkw? a) (list (kw-ref a) #t)]
+                                   [(string? a) (list (kw-ref ($kw "doc")) a)]
+                                   [(jstruct? a) (map (lambda (e) (quote-data e env #f)) (sorted-kvs a))]
+                                   [else (fail "cannot add metadata ~a to binding ~a" ($describe a)
+                                               (if (and (pair? names) (null? (cdr names))) (car names) "<multiple bindings>"))]))
+                           attrs))])
+      (map (lambda (n) `($setdyn ',n ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n))))
+           (filter (lambda (n) (not (memv #\space (string->list (symbol->string n))))) names))))
+  ;; (defn name & more) attributes, as boot.janet's defn: keywords, structs and the docstring
+  ;; in order, then a :doc of the signature "(name arg...)" followed by a blank line and the
+  ;; docstring.
+  (define (defn-attrs d)
+    (let loop ([rest (cddr d)] [mods '()] [doc ""])
+      (if (vector? (car rest))
+          (reverse (cons (apply string-append "(" (symbol->string (cadr d))
+                                (append (map (lambda (p) (string-append " " ($string/format "%j" p)))
+                                             (vector->list (car rest)))
+                                        (list ")\n\n" doc)))
+                         mods))
+          (if (string? (car rest))
+              (loop (cdr rest) mods (car rest))
+              (loop (cdr rest) (cons (car rest) mods) doc)))))
+  (define (with-entries entries body)
+    (if (null? entries) body `(begin ,@entries ,body)))
+  (define (lower-body forms env) (lower-body* forms env #f))
+  ;; top? is true for the forms of the program's top-level scope (Janet's JANET_SCOPE_TOP).
+  (define (lower-body* forms env top?)
     (if (null? forms)
         '(void)
         (let ([f (expand-macros (car forms) env)] [more (cdr forms)])
@@ -438,31 +483,39 @@
                    (let-values ([(binds names) (destructure pat (lower val env) env)])
                      (when (and (= fn-depth 0) (symbol? pat))
                        (ct-define-lazy! pat (cadar binds)))
-                     (let ([env2 (extend env names)])
-                       `(let* ,binds ,(if (null? more) (caar (last-pair binds)) (lower-body more env2))))))))]
+                     (let* ([env2 (extend env names)]
+                            [entries (if (and top? (eq? (car f) 'def))
+                                         (binding-entries names (reverse (cdr (reverse (cddr f)))) env2)
+                                         '())]
+                            [last (caar (last-pair binds))])
+                       `(let* ,binds ,(if (null? more)
+                                          (if (null? entries) last `(begin ,@entries ,last))
+                                          (with-entries entries (lower-body* more env2 top?)))))))))]
             ;; (upscope body...) is a block whose definitions stay visible after it.
             [(and (pair? f) (eq? (car f) 'upscope) (not (bound? env 'upscope)))
-             (lower-body (append (if (null? (cdr f)) (list jnil) (cdr f)) more) env)]
+             (lower-body* (append (if (null? (cdr f)) (list jnil) (cdr f)) more) env top?)]
             [(defn-form? f)
              (let loop ([fs (list f)] [more more])
                (let ([nxt (and (pair? more) (expand-macros (car more) env))])
                  (if (and nxt (defn-form? nxt))
                      (loop (cons nxt fs) (cdr more))
                      (let* ([fs (reverse fs)] [names (map cadr fs)] [env2 (extend env names 'fn)]
-                            [lams (map (lambda (d) (lower-fn (defn->fn d) env2)) fs)])
+                            [lams (map (lambda (d) (fluid-let ([defn-self (cadr d)]) (lower-fn (defn->fn d) env2))) fs)]
+                            [entries (if top? (apply append (map (lambda (d) (binding-entries (list (cadr d)) (defn-attrs d) env2)) fs)) '())])
                        (when (= fn-depth 0)
                          (for-each (lambda (n l) (ct-define! n l)) names lams))
                        `(letrec* ,(map (lambda (n l) (list (mangle n) l)) names lams)
-                          ,(if (null? more) (mangle (car (last-pair names))) (lower-body more env2)))))))]
+                          ,(with-entries entries
+                             (if (null? more) (mangle (car (last-pair names))) (lower-body* more env2 top?))))))))]
             [(and (pair? f) (eq? (car f) 'defmacro))
              (define-macro! (cadr f) (defn->fn f) env)
-             (lower-body more env)]
+             (lower-body* more env top?)]
             [(and (pair? f) (memq (car f) '(import use)))
-             (lower-body (append (load-module f) more) env)]
+             (lower-body* (append (load-module f) more) env top?)]
             [(null? more) (with-scope-defs f env (lambda (env) (lower f env)))]
             [else (with-scope-defs f env
                     (lambda (env)
-                      (let ([rest (lower-body more env)] [e (lower f env)])
+                      (let ([rest (lower-body* more env top?)] [e (lower f env)])
                         (if (and (pair? rest) (eq? (car rest) 'begin))
                             `(begin ,e ,@(cdr rest))
                             `(begin ,e ,rest)))))]))))
@@ -865,11 +918,11 @@
                   names))
       (filter (lambda (f) (hashtable-ref needed f #f)) prelude)))
 
-  (define (lower-program forms dir . prelude)
+  (define (lower-program forms dir prelude . file)
     (init-ct-env!)
     (let* ([dir (if (string=? dir "") "." dir)]
-           [forms (if (pair? prelude) (append (prelude-forms (car prelude) forms dir) forms) forms)]
-           [body (fluid-let ([current-dir dir]) (lower-body forms '()))]
+           [forms (if prelude (append (prelude-forms prelude forms dir) forms) forms)]
+           [body (fluid-let ([current-dir dir]) (lower-body* forms '() #t))]
            [kws (make-hashtable string-hash string=?)]
            [body (let walk ([e body])
                    (cond [(and (pair? e) (eq? (car e) '$kw) (pair? (cdr e)) (string? (cadr e)) (null? (cddr e)))
@@ -881,4 +934,5 @@
       (let-values ([(names temps) (hashtable-entries kws)])
         `(jmain (lambda ()
                   (let ,(map (lambda (n t) `(,t ($kw ,n))) (vector->list names) (vector->list temps))
-                    ,body)))))))
+                    ,body))
+                ,@file)))))
