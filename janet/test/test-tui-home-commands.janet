@@ -976,4 +976,17 @@ print(json.dumps(res))
   (put model :turn-in-flight nil)
   (put model :stopping nil))
 
+(deftest "a rename's status is cut once, to the room the status row has"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title")})})
+  (def model (frame-model 70 22))
+  (run-line model (string "/rename " (string/repeat "ABCDEFGHIJ" 6) "FF"))
+  (def said (status-said model))
+  (check (string/has-suffix? "…" said) said)
+  (check (not (string/find " …" said)) (string "one cut, no second ' …': " said))
+  (check (<= (length said) (+ 2 (m/composer-text-width 70))) said)
+  (set commands/api-call was))
+
 (finish)

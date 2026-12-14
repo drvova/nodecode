@@ -208,10 +208,12 @@
   nil)
 
 (defn- named-text
-  "The status a rename says: the new title, cut with an … past 60 columns
-  (the header and the sessions list show it whole)."
-  [title]
-  (string "Named: " (text/clip (string (or title "")) 60)))
+  "The status a rename says: the new title, then SUFFIX, cut once with an …
+  to the status row's room (the header and the sessions list show it whole)."
+  [model title &opt suffix]
+  (def suffix (or suffix ""))
+  (def room (- (m/composer-text-width (or (model :term-width) 80)) (length "Named: ") (text/display-width suffix)))
+  (string "Named: " (text/clip (string (or title "")) (max 8 room)) suffix))
 
 (defn title-within
   "TEXT on one line in at most MOST characters, cut at its last word that
@@ -233,7 +235,7 @@
   [model sid current &opt after]
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (if (string? current) current "")
                                :input-max 64
-                               :input-context "One line, at most 64 characters; empty gives back the name the first prompt makes"
+                               :input-context "One line, at most 64 characters; left empty, the first prompt's line names it"
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
   (put d :on-input
        (fn [model text]
@@ -244,7 +246,7 @@
                      (fn [model v]
                        (if (v :error) (show model (v :error) :error-p true)
                          (do (when (= sid (session-id model)) (put model :session-title (v "title")))
-                           (show model (named-text (v "title")))
+                           (show model (named-text model (v "title")))
                            (when after (after model (v "title"))))))))))
   (dialog/set-dialog model d)
   nil)
@@ -1247,8 +1249,8 @@
                                (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
                                          (fn [model v] (if (v :error) (show model (v :error) :error-p true)
                                                          (do (put model :session-title (v "title"))
-                                                             (show model (string (named-text (v "title"))
-                                                                                 (if cut " · cut to 64 characters: F2 in ctrl+s edits it" "")))))))))
+                                                             (show model (named-text model (v "title")
+                                                                                     (if cut " · cut to 64 characters: F2 in ctrl+s edits it" "")))))))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
