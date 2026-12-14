@@ -1,0 +1,20 @@
+@[1 2 3]
+@[]
+(false :oops)
+siblings cancelled: 2
+(false "late")
+@["sibling canceled"]
+(false "deadline expired")
+:done
+(false "deadline expired")
+(:take true :tick)
+(1 2 false 1)
+(:close true)
+(:take 1)
+42
+(:error "deadline expired" nil)
+pipe reads: 20
+@[:core/stream :core/stream]
+(false "unexpected flag X, expected one of \"WR\"")
+core/stream
+server closed

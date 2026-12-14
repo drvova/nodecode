@@ -790,12 +790,10 @@
       [(generate) (lambda (a env) (lower `(fiber/new (fn #() (loop ,(car a) (yield (do ,@(cdr a)))))) env))]
       [(coro) (lambda (a env) (lower `(fiber/new (fn #() ,@a)) env))]
       ;; boot.janet: (ev/spawn & body) is (ev/go (fn [&] ;body)); ev/do-thread and ev/spawn-thread
-      ;; are (ev/thread (fn [&] ;body)), the latter with :n; (ev/gather & bodies) is
-      ;; (ev/go-gather [(fn [] body) ...]).
+      ;; are (ev/thread (fn [&] ;body)), the latter with :n. ev/gather is a prelude macro.
       [(ev/spawn) (lambda (a env) (lower `(ev/go (fn #() ,@a)) env))]
       [(ev/do-thread) (lambda (a env) (lower `(ev/thread (fn #() ,@a)) env))]
       [(ev/spawn-thread) (lambda (a env) (lower `(ev/thread (fn #() ,@a) ,jnil ,($kw "n")) env))]
-      [(ev/gather) (lambda (a env) (lower `(ev/go-gather (array ,@(map (lambda (b) `(fn #() ,b)) a))) env))]
       ;; (try body ([err fib] catch...)): err and fib are optional. Without fib the error is
       ;; caught in place; with fib the body runs in a fiber, as boot.janet's try does, so fib
       ;; names the fiber that raised.

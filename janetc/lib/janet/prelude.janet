@@ -613,3 +613,36 @@
     ds))
 (defn even? [x] (= 0 (compare 0 (mod x 2))))
 (defn odd? [x] (= 0 (compare 1 (mod x 2))))
+
+# ---- ev/go-gather (boot.janet) ---------------------------------------------------------
+# Each thunk runs as a task supervised by one channel; when one fails, the others are
+# cancelled with "sibling canceled" and the failure propagates. If the gathering fiber is
+# itself cancelled, the children get "parent canceled".
+(defn- gather-cancel-all [chan fibers reason]
+  (each f fibers (ev/cancel f reason))
+  (let [n (length fibers)]
+    (table/clear fibers)
+    (repeat n (ev/take chan))))
+(defn- gather-wait-for-fibers [chan fibers]
+  (defer (gather-cancel-all chan fibers "parent canceled")
+    (repeat (length fibers)
+      (def [sig fiber] (ev/take chan))
+      (if (= sig :ok)
+        (put fibers fiber nil)
+        (do
+          (gather-cancel-all chan fibers "sibling canceled")
+          (propagate (fiber/last-value fiber) fiber))))))
+(defn ev/go-gather [thunks]
+  (def fset @{})
+  (def chan (ev/chan))
+  (def results @[])
+  (each thunk thunks
+    (def ftemp (ev/go thunk nil chan))
+    (array/push results ftemp)
+    (put fset ftemp ftemp))
+  (gather-wait-for-fibers chan fset)
+  (for i 0 (length results)
+    (set (results i) (fiber/last-value (in results i))))
+  results)
+(defmacro ev/gather [& bodies]
+  ~(ev/go-gather ,(seq [body :in bodies] ~(fn [] ,body))))

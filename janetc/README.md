@@ -174,25 +174,37 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   `ev.c`, a task left waiting on a channel keeps the program running forever. Tasks get Janet's
   `:t` mask and a child environment; an uncaught task error is printed and the loop goes
   on unless the task has a supervisor channel (`ev/go`'s third argument, inherited by child
-  tasks), which receives `[status fiber task-id]` as in `ev.c`. Also `ev/deadline` and
-  `ev/rselect`; a waiting `ev/select` sits on every channel it names. Reading a process pipe
+  tasks), which receives `[status fiber task-id]` as in `ev.c`. `ev/gather` and `ev/go-gather`
+  are boot.janet's: when one task fails, the others are cancelled ("sibling canceled") and the
+  error propagates. As in `ev.c`, scheduling a task supersedes its earlier pending wakeups, and
+  a pending cancel wins over later ones. `ev/deadline` cancels with "deadline expired"; with
+  its interrupt argument a busy task is stopped too: Chez's timer interrupt (armed only while
+  such a deadline is pending) raises the error in the running fiber of the task to cancel.
+  Expired deadlines whose fiber has finished do not keep the loop alive. Also `ev/rselect`; a
+  waiting `ev/select` sits on every channel it names. Channels have Janet's methods
+  (`:select :rselect :count :take :give :capacity :full :close`). Reading a process pipe
   (`ev/read`, `ev/chunk`, `:read`) and `os/proc-wait` suspend only the current task: when no task
   is ready, the loop polls the waiting ones every millisecond (or sooner for a due timer).
   `os/open` (flags `:r :w :c :e :t :a`, POSIX `:x :C :N`, Windows `:V`; mode as for `os/chmod`,
   ignored on Windows) gives a `core/stream` over a file for `ev/read`, `ev/chunk`, `ev/write`,
   `ev/close` and the stream methods; reads of a regular file are always ready, so they return at
-  once. `file/` I/O still blocks the loop. A stream opened with `:N`/`:V` or without `:r`/`:w`
+  once. `os/pipe` gives `[reader writer]` streams over pipe(2) (CreatePipe on Windows); their
+  descriptors are blocking, which is what `:R`/`:W` request (the loop polls readiness). `file/` I/O still blocks the loop. A stream opened with `:N`/`:V` or without `:r`/`:w`
   holds no descriptor.
 - Threads (needs a threaded Chez build): `ev/thread` (flags `:n` and `:t`; `:a` and `:c` are
   accepted and ignored), `ev/do-thread`, `ev/spawn-thread`, `ev/thread-chan`. Each thread runs
-  its own event loop, whose state lives in Chez virtual registers 0-7, so task switches cost
+  its own event loop, whose state lives in Chez virtual registers 0-9, so task switches cost
   what they did before. Where Janet marshals, the value passed to the thread and every value
   given to a thread channel is deep-copied (arrays, tables with their prototypes, buffers,
   tuples, structs); functions, fibers and other abstract values are shared, not copied, so
   state a thread function closes over (including top-level `var`s) is shared between threads
-  and must not be mutated from both. Sending a plain `ev/chan` is an error. Thread channels
+  and must not be mutated from both. A file closed in a thread other than the one that opened
+  it is flushed and closed for that thread only, as Janet's per-thread `dup` of the
+  descriptor behaves. A thread's supervisor gets `[status last-value task-id]`. Sending a plain
+  `ev/chan` is an error. Thread channels
   support `ev/give`, `ev/take`, `ev/count`, `ev/capacity`, `ev/full`, `ev/chan-close` and
-  `ev/select` (whose clauses must then all be thread channels); a task waiting on one polls
+  `ev/select` (also mixed with plain channels: it waits in the plain channels' queues and polls
+  the thread channels); a task waiting on one polls
   every millisecond, so each hand-off across threads can take up to 1 ms. A thread's
   supervisor must be a thread channel. Each thread has its own stdout and stderr ports, flushed
   before it gives to or takes from a thread channel and when it ends, so output follows the
@@ -201,8 +213,10 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   own thread holds is an error (Janet would block the thread forever).
 - Sockets, TCP and UDP, on Linux, macOS and Windows (Winsock), and Unix domain sockets
   (`:unix` as the host, stream or datagram) on Linux and macOS: `net/connect`, `net/listen`,
-  `net/server` (with a handler, run per connection by `net/accept-loop`), `net/accept`,
-  `net/read`, `net/chunk`, `net/write`, `net/close`, `net/address`, `net/address-unpack`,
+  `net/server` (with a handler, run per connection by `net/accept-loop`, started before
+  `net/server` returns), `net/socket` (an unbound socket; `:ipv4` or `:ipv6`), `net/accept`,
+  `net/read`, `net/chunk`, `net/write`, `net/close`, `net/address` (also `:unix`, with a
+  leading `@` for a Linux abstract name, cut to fit `sun_path`), `net/address-unpack`,
   `net/localname`, `net/peername`, `net/recv-from`, `net/send-to`, `net/shutdown`,
   `net/flush`, `net/setsockopt` (`:so-broadcast`, `:so-reuseaddr`, `:so-keepalive`,
   `:ip-multicast-ttl`, and `:tcp-nodelay`, which Janet lacks), and the stream methods.
