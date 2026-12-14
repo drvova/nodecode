@@ -134,7 +134,11 @@
   the organism holds no session under does, saying so.  Returns the exit
   code."
   [store-path &named session first-prompt continue setup images target pick]
-  (def [lane proc notice refusal] (gw/attach store-path :session session :continue continue :target target))
+  # No organism to talk to (a home that will not start): one line that
+  # says so, not the stack of the call that found out.
+  (def [lane proc notice refusal]
+    (try (gw/attach store-path :session session :continue continue :target target)
+      ([e] (eprint "nodecode: could not start in " (util/dirname store-path) ": " e) (os/exit 1))))
   (def model (m/make-model :session-id (lane :session-id) :client lane))
   # Each message's update and each paint are the spans /gc attributes.
   (def prog (program/make-program model :init init
@@ -193,7 +197,9 @@
            (try ((get-in lane [:conn :close])) ([_] nil)))
     (program/run prog))
   # /profile's Enter: this shell again, in the home it picked.
+  # The way back to the session left is said first: run-in-place does
+  # not return.
+  (print "resume with: nodecode resume " (lane :session-id))
   (when-let [name home-commands/relaunch-profile]
     (util/run-in-place [;(client/self) "-p" name]))
-  (print "resume with: nodecode resume " (lane :session-id))
   0)
