@@ -872,4 +872,11 @@
   (def grid (lay/stamp-transcript-llines [(lay/lline :text "a │ b" :grid true :role :prose)] "4:23 AM" 100))
   (check (= 2 (length grid)) "a table still gets one above it"))
 
+(deftest "a long `label  value' answer line hangs its rows under the value"
+  (def ls (composer/status-text-lines "gateway            off — nothing keeps this organism running once its last shell closes" 50))
+  (check (= 3 (length ls)) (string/format "%j" ls))
+  (check (all |(string/has-prefix? (string/repeat " " 19) $) (array/slice ls 1)) "under the value's column")
+  (check (deep= @["plain words that" "run on and on"] (composer/status-text-lines "plain words that run on and on" 20))
+         "prose wraps flush"))
+
 (finish)

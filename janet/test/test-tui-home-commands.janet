@@ -358,7 +358,7 @@
   # The test's home is outside the roster: it leads, marked current.
   (def here (paths/profile-name))
   (check (deep= @[here "default" "New profile" "New empty profile" "New fork" "Bring a profile in" "Install a distribution"] (labels model)))
-  (check (string/find "this shell's home, outside the roster" ((first ((dialog/current model) :rows)) :detail)))
+  (check (string/find "running here · not in the roster" ((first ((dialog/current model) :rows)) :detail)))
   (dialog/picker-reseat-selection (dialog/current model) :new) (press model :enter)
   (type-string model "work") (press model :enter)
   (check (util/dir? (paths/profile-home "work")) "the field makes the home")

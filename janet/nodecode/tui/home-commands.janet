@@ -411,7 +411,7 @@
   (def homes (profiles/profiles))
   [;(if (find |($ :current) homes) []
       [(row :label (paths/profile-name) :mark "*" :mark-tone :accent :value :here
-            :detail (string (string/trimr (paths/home) "/") "  ·  this shell's home, outside the roster"))])
+            :detail (string (string/trimr (paths/home) "/") "  ·  running here · not in the roster"))])
    ;(seq [r :in homes]
       (row :label (r :name) :mark (if (r :current) "*" " ") :mark-tone (if (r :current) :accent :muted)
            :detail (roster-detail r) :value (r :name)))

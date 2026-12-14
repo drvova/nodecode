@@ -45,8 +45,27 @@
 
 (defn composer-draft "The composer's text." [model] (editor/value (model :editor)))
 
-(defn status-text-lines "TEXT's lines at WIDTH, each wrapped, a blank line kept." [text width]
-  (mapcat |(let [w (theme/wrapped-lines $ (max 1 width))] (if (empty? w) @[""] w))
+(defn- hang-column
+  "Where LINE's value starts when it reads `label  value' (a label, two or
+  more blanks, then words) inside the first half of WIDTH, else 0."
+  [line width]
+  (if-let [m (peg/match ~(* (some (if-not "  " 1)) (some " ") ($)) line)]
+    (let [at (m 0)] (if (and (< at (/ width 2)) (< at (length line))) at 0))
+    0))
+
+(defn status-text-lines
+  "TEXT's lines at WIDTH, each wrapped, a blank line kept; a `label  value'
+  line's rows past its first hang under its value."
+  [text width]
+  (def width (max 1 width))
+  (mapcat (fn [line]
+            (def w (theme/wrapped-lines line width))
+            (def hang (if (> (length w) 1) (hang-column line width) 0))
+            (cond (empty? w) @[""]
+                  (zero? hang) w
+                  (let [rest (string/trim (string/slice line (length (first (theme/wrapped-lines line width)))))
+                        pad (string/repeat " " hang)]
+                    @[(first w) ;(map |(string pad $) (theme/wrapped-lines rest (- width hang)))])))
           (string/split "\n" text)))
 
 (var answer-list-hook
