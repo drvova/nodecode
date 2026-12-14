@@ -260,7 +260,9 @@
   (def places
     [[(seg :text (string profile " · " (workspace-footer-label) " · gateway") :tone :muted)]
      [(seg :text (string (workspace-footer-label) " · gateway") :tone :muted)]
-     [(seg :text (workspace-footer-label) :tone :muted)]])
+     [(seg :text (workspace-footer-label) :tone :muted)]
+     # A long folder is named by its end rather than dropped.
+     ;(seq [w :in [28 16]] [(seg :text (text/clip-path (workspace-footer-label) w) :tone :muted)])])
   # The nodecode.ai meter (tui/account-meter) leads while it fits: it is
   # shed after the profile and the gateway, before the folder.
   (def meter (account-meter/meter-segs model provider))

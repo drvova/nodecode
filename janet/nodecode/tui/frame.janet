@@ -713,14 +713,16 @@
                                    :error-p (index-of (p "level") ["danger" "error"]))
     # A note the organism says once, in the model's words (a boot that is
     # back), once per text in this shell -- it comes again with every
-    # attach while fresh.  A chat that has begun shows it as a bare row;
+    # attach while fresh.  A chat that has begun shows it as a notice row;
     # the landing screen shows none, and a note that came to it is spent.
     "organism.note"
     (let [t (string (p "text"))]
       (unless (index-of t organism-notes-shown)
         (array/push organism-notes-shown t)
         (unless (paint/home-screen? model)
-          (ig/ingest-system-notice (model :state) t :metadata {"bare" true}))))
+          # A notice row, ruled and filled as one: bare it passed for the
+          # model's answer to something nobody asked.
+          (ig/ingest-system-notice (model :state) t :metadata {"organism" true}))))
     "session_resync_required" (let [lane (model :client)]
                                 (put model :resync-pending true)
                                 (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))

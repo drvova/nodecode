@@ -772,6 +772,16 @@
   (check (= " 41.2k " ((segs 1) :text)) "the value chip")
   (check (dictionary? ((segs 1) :tone)) "on the meter's colour"))
 
+(deftest "the footer names a long folder by its end rather than dropping it"
+  (def was-cwd (os/cwd))
+  (def deep (util/path-join home "a-rather-long-folder-name" "another-long-one" "work"))
+  (util/mkdirp deep)
+  (os/cd deep)
+  (def model (frame-model 64 24))
+  (def row (lay/plain-frame-row (footer-text model)))
+  (check (string/find "…/another-long-one/work" row) row)
+  (os/cd was-cwd))
+
 (deftest "the footer's context gauge: the window between its lanes, a click opens /context"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
   # The footer names the folder: a short one, so the checkout's own path
@@ -979,7 +989,7 @@
   (frame/run-slash model "/usage")
   (check (= 1 ((dialog/current model) :tab)) "alone, seven days"))
 
-(deftest "organism.note: a bare row once a chat has begun, once per text, never on the landing screen"
+(deftest "organism.note: a notice row once a chat has begun, once per text, never on the landing screen"
   (defn note [model text] (frame/fold-frame model @{"payload" @{"type" "organism.note" "text" text}}))
   (defn notes [model] (filter |(= :system-notice ($ :kind)) (ig/transcript-rows (model :state))))
   (def landing (frame-model 100 24))
@@ -995,7 +1005,7 @@
   (def rows (notes model))
   (check (= 1 (length rows)) "a begun chat shows it")
   (check (= "I'm back: the gateway restarted and your turn goes on" ((first rows) :text)) "in the organism's words")
-  (check (lay/row-notice-bare? (first rows)) "as a bare row")
+  (check (not (lay/row-notice-bare? (first rows))) "as a notice, not a bare line that reads as a reply")
   (frame/compose-frame model)
   (note model "I'm back: the gateway restarted and your turn goes on")
   (check (= 1 (length (notes model))) "the same text again, as a later attach brings it, shows nothing new"))
