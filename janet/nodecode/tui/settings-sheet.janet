@@ -102,7 +102,7 @@
     @{:label "Popups" :badge [(popups-text) :muted] :act :popups :search "tui notification_popups"
       :doc "Show notification popups in the top-right corner. Off by default; notices remain available in /cells."}
     @{:label "Turn end" :badge [(turn-end-text) :muted] :act :turn-end :search "tui notify_on_turn_end bell"
-      :doc "How a turn that ends while the terminal is in the background calls you back: the terminal bell, a desktop notification (OSC 9), or nothing. Enter steps through them."}
+      :doc "How a turn that ends while the terminal is in the background calls you back: the terminal bell, a desktop notification (OSC 9), or Off. Enter steps through them."}
     @{:label "Account" :heading true}
     # The footer's meter knows whether this home is signed in: the one
     # action that applies, with the state beside it; both while unknown.

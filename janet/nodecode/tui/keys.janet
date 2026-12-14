@@ -119,7 +119,7 @@
    [:history-dialog "Browse every past prompt" ["ctrl+r"]]
    [:sessions-dialog "Open or close the sessions picker" ["ctrl+s"]]
    [:rename "Rename the highlighted session in the sessions picker" ["f2"]]
-   [:toggle-viewport "Switch Developer / Standard viewport" ["ctrl+o"]]
+   [:toggle-viewport "Switch Developer / Standard view" ["ctrl+o"]]
    [:toggle-dialog-fullscreen "Expand dialog to full height" ["ctrl+f"]]
    [:page-up "Scroll transcript up" ["pgup"]]
    [:page-down "Scroll transcript down" ["pgdn"]]

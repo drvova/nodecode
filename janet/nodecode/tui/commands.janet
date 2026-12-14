@@ -579,7 +579,7 @@
 (defn open-details-dialog "Developer or Standard viewport, the one in use marked." [model]
   (def now (or (model :tool-detail) :standard))
   (def d (dialog/open-picker-dialog
-           model "Viewport"
+           model "Transcript view"
            [(row :label "Standard" :value :standard :detail "each call as tool name plus comment" :badge (when (= now :standard) ["current" :success]))
             (row :label "Developer" :value :developer :detail "routine calls grouped, output previewed" :badge (when (= now :developer) ["current" :success]))]
            (fn [model v] (frame/toggle-tool-detail model v) (frame/render-state model) nil)))

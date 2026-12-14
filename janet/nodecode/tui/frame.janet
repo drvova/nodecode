@@ -518,7 +518,7 @@
 (defn toggle-tool-detail "Developer or Standard: NEXT, by default the other." [model &opt next]
   (def next (or next (if (= :developer (model :tool-detail)) :standard :developer)))
   (put model :tool-detail next)
-  (composer/show-status model (string "Switched to " (if (= next :developer) "Developer" "Standard") " viewport"))
+  (composer/show-status model (string "Switched to " (if (= next :developer) "Developer" "Standard") " view"))
   next)
 
 # ------------------------------------------------------ the gateway fold
