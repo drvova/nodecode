@@ -688,6 +688,18 @@
 
 # ---------------------------------------------------------- navigation
 
+(defn- root-restored-tree
+  "The tree the newest move to the root (before the first turn) put on disk:
+  the start of the turn it rewound, its user_message capture.  Nil when the
+  head reached the root otherwise, or never moved."
+  [st sid captures parents]
+  (when-let [e (newest st sid (of-type kind-head-moved))]
+    (def p (e "payload"))
+    (def from (p "previous-turn-id"))
+    (when (and from (nil? (p "target-turn-id")) (= "user_message" (p "boundary-kind")))
+      (when-let [c (find |(and (= from ($ :turn-id)) (= "user_message" ($ :boundary-kind))) captures)]
+        (restore-tree-for-checkpoint captures (c :checkpoint-id) parents)))))
+
 (defn plan-navigation
   "Resolve a navigate_checkpoint request (the command's own fields) against
   SID's tree. Returns {:reject [code message]} or the plan to execute."
@@ -734,7 +746,10 @@
   (def captures (workspace-captures st sid))
   (def parents (composed-parents st sid))
   (def previous (head-turn-id st sid))
-  (def head-tree (session-head-tree captures parents previous))
+  # At the root the head names no turn: what is on disk is what the rewind
+  # there restored, not the newest capture outside any turn.
+  (def head-tree (or (when (nil? previous) (root-restored-tree st sid captures parents))
+                     (session-head-tree captures parents previous)))
   (def target-tree
     (cond
       checkpoint-id (restore-tree-for-checkpoint captures checkpoint-id parents)

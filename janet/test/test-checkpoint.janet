@@ -185,6 +185,22 @@
   (check (= c (((turn/navigate s @{"direction" "redo"}) :response) "turn_id")) "the second goes on")
   (check (= "noop" ((turn/navigate s @{"direction" "redo"}) :code)) "then nothing more"))
 
+(deftest "redo of a session's first turn puts its edit back"
+  (def w (workspace))
+  (spit (util/path-join w "calc.py") "def add(a, b):\n    return a + b\n")
+  (def s (turn/new-session :cwd w))
+  (writes "documented" ["calc.py" "def add(a, b):\n    \"\"\"Add.\"\"\"\n    return a + b\n"])
+  (def a (ask s "document add"))
+  (check (string/find "Add." (file w "calc.py")) "the turn wrote the edit")
+  (def undo (turn/navigate s @{"direction" "undo"}))
+  (check (= "accepted" (undo :status)))
+  (check (nil? (checkpoint/head-turn-id (st) s)) "back before the first turn")
+  (check (= "def add(a, b):\n    return a + b\n" (file w "calc.py")) "the undo put the file back")
+  (def redo (turn/navigate s @{"direction" "redo"}))
+  (check (= a ((redo :response) "turn_id")) "the redo returns to the turn")
+  (check (= 0 ((redo :response) "conflicts")) "the file the undo wrote is no conflict")
+  (check (string/find "Add." (file w "calc.py")) "and the edit is back on disk"))
+
 (deftest "a navigation refuses bad requests"
   (check (= "unknown_turn" ((turn/navigate sid @{"target_turn_id" "t-nope"}) :code)))
   (check (= "invalid_request" ((turn/navigate sid @{"target_turn_id" t1 "boundary" "x"}) :code)))
