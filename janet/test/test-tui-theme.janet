@@ -215,6 +215,10 @@
     (check (>= (c :context-free :composer) 3) (string name ": the free swatch on its panel"))
     (check (>= (theme/contrast-ratio-x100 ((p :sheet-undone) :fg) ((p :panel-lift) :bg)) 450)
            (string name ": /tree's quiet text on the chosen row"))
+    (check (>= (theme/contrast-ratio-x100 ((p :rail-on) :fg) ((p :panel-lift) :bg)) 450)
+           (string name ": a rail's on/now on the chosen row"))
+    (check (>= (theme/contrast-ratio-x100 ((p :syntax-string) :fg) ((p :slab) :bg)) 450)
+           (string name ": a code block's strings on its slab"))
     # A transparent theme's header stands on the terminal's own canvas.
     (when-let [ground ((p :background) :bg)]
       (check (>= (theme/contrast-ratio-x100 ((p :session-title) :fg) ground) 450)

@@ -43,6 +43,7 @@
    :own-model [[:success :syntax-builtin :accent4] []]
    :assistant [[:success :syntax-builtin :accent4] []]
    :success [[:success :syntax-builtin :accent4] []]
+   :rail-on [[:success :syntax-builtin :accent4] []]
    :user [[:user-input :accent2] []]
    :steer-preview [[:tertiary :secondary] []]
    :tool [[:syntax-string :accent1 :info] []]
@@ -457,6 +458,13 @@
                            :lane-recognised :lane-unresolved] [;theme/text-grounds :panel-lift]]
                          [[:dialog-accent] [:composer :user-block :sheet-rail :panel-lift]]
                          [[:session-title] [:background]]
+                         # A code block's slab is a ground of its own: its
+                         # syntax colours and its language label read on it.
+                         [[:syntax-keyword :syntax-string :syntax-type :syntax-function :syntax-number
+                           :syntax-punctuation :syntax-constant :syntax-builtin :syntax-operator
+                           :syntax-flag :syntax-variable :syntax-command :muted] [:slab]]
+                         # A rail's "on" and "now" read on the chosen row too.
+                         [[:rail-on] [:sheet-rail :panel-lift]]
                          [[:diagnostic-block] [:diagnostic-block]]
                          [[:toast :toast-hover :toast-danger] [:toast :toast-hover]]]
     (each tone tones

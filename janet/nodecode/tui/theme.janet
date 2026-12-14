@@ -46,6 +46,7 @@
    :own-model (vstyle :fg [130 214 176])
    :assistant (vstyle :fg [130 214 176])
    :success (vstyle :fg [130 214 176])
+   :rail-on (vstyle :fg [130 214 176])
    :user (vstyle :fg [132 178 255])
    :steer-preview (vstyle :fg [142 150 164] :dim true)
    :tool (vstyle :fg [228 184 96])

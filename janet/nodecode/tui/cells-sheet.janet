@@ -47,7 +47,7 @@
     @{:label (r "name") :value (r "name") :row r :search (or (r "description") "")
       :badge (cond (r "failures") ["failed" :danger]
                    (r "refused") ["refused" :danger]
-                   (r "started") ["on" :success]
+                   (r "started") ["on" :rail-on]
                    (r "on") ["on" :muted]
                    ["off" :muted])})
   (def groups [["Needs a look" |(or ($ "failures") ($ "refused"))]
@@ -278,7 +278,7 @@
       :search (string (g "at") " " (g "version"))
       :tone (if (= g newest) :foreground :muted)
       # The one stood on is now; the rest say how long ago they were sealed.
-      :badge (if (= g newest) ["now" :success] [(format/age-ago (g "at")) :muted])}))
+      :badge (if (= g newest) ["now" :rail-on] [(format/age-ago (g "at")) :muted])}))
 
 (defn generation-detail [item]
   (def g (item :gen))
