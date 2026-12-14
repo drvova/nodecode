@@ -48,7 +48,8 @@
 
 (deftest "decoder reads csi keys"
   (each [s k] [["A" :up] ["B" :down] ["C" :right] ["D" :left] ["H" :home] ["F" :end]
-               ["2~" :insert] ["3~" :delete] ["5~" :page-up] ["6~" :page-down]]
+               ["2~" :insert] ["3~" :delete] ["5~" :page-up] ["6~" :page-down]
+               ["1~" :home] ["4~" :end] ["7~" :home] ["8~" :end]]
     (check (key-is (key-from-string (csi s)) k) (string "CSI " s)))
   (check (key-is (key-from-string (csi "Z")) :tab :mod msg/mod-shift) "CSI Z is backtab")
   (check (key-is (key-from-string (csi "1;2A")) :up :mod msg/mod-shift) "CSI 1;2A is Shift+Up")

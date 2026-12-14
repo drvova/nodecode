@@ -233,6 +233,7 @@
     (let [[groups term] (read-parameters sq 1 (- ch 48))
           params (map first groups)
           key (case (first params)
+                1 :home 4 :end 7 :home 8 :end
                 2 :insert 3 :delete 5 :page-up 6 :page-down
                 11 :f1 12 :f2 13 :f3 14 :f4 15 :f5 17 :f6
                 18 :f7 19 :f8 20 :f9 21 :f10 23 :f11 24 :f12 nil)]
