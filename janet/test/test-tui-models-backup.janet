@@ -152,7 +152,11 @@
   (highlight model "✓ refusal")
   (press model :enter)
   (check (deep= @["rate_limit" "outage" "slow_start" "broken_answer"] (config/get-in ["failover" "on"])) "refusal off")
-  (check (find |(= "  refusal" $) (visible model)) "the row says it is off"))
+  (check (find |(= "  refusal" $) (visible model)) "the row says it is off")
+  (check (string/find "refusal" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "the selection stays on it")
+  (press model :enter)
+  (check (index-of "refusal" (config/get-in ["failover" "on"])) "a second Enter turns it back on, adds nothing")
+  (check (= 1 (length (config/get-in ["failover" "chain"]))) "the chain as it was"))
 
 (deftest "/models: Auxiliary lands the side model and asks its effort; Same as main takes it out"
   (def model (m/make-model :session-id "s-ma"))

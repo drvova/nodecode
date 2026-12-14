@@ -388,13 +388,13 @@
 
 (defn- write-backups
   "POST BODY to the failover route, say what it holds, and open /models on
-  its Backup tab again."
-  [model body]
+  its Backup tab again, on the row whose value is SELECT when it is there."
+  [model body &opt select]
   (api-call model "POST" "/api/gateway/failover" body
             (fn [model v]
               (if (v :error) (show model (v :error) :error-p true)
                 (show model (backup-summary v)))
-              (unless (model :dialog) (open-models-picker model :tab "backup")))))
+              (unless (model :dialog) (open-models-picker model :tab "backup" :select select)))))
 
 (defn open-auxiliary-effort-picker
   "After an Auxiliary pick, the auxiliary model's reasoning ladder, the rung
@@ -460,7 +460,7 @@
 
 (set open-models-picker
   (fn open-models-picker
-    [model &named lands then provider tab setup]
+    [model &named lands then provider tab setup select]
     (def lands (or lands :session))
     (var state nil)
     (var aux nil)
@@ -479,17 +479,20 @@
                  (= tokens :connect)
                  (let [here (on-tab)]
                    (open-connect-dialog model (fn [model p] (open-models-picker model :lands lands :then then :provider p :tab here))
-                                        :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here))))
+                                        :on-cancel (fn [model] (open-models-picker model :lands lands :then then :tab here :select :connect))))
                  (and (indexed? tokens) (= :backup (first tokens)))
                  (case (tokens 1)
                    :remove (let [chain (chain-pairs state)]
                              (dialog/set-dialog model nil)
-                             (write-backups model {"chain" [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))]}))
+                             # The row that takes its place stays selected.
+                             (def next (min (tokens 2) (- (length chain) 2)))
+                             (write-backups model {"chain" [;(array/slice chain 0 (tokens 2)) ;(array/slice chain (inc (tokens 2)))]}
+                                            (when (>= next 0) [:backup :remove next])))
                    :toggle (let [on (seq [t :in (or (state "triggers") [])
                                           :when (if (= (t "id") (tokens 2)) (not (t "on")) (t "on"))]
                                       (t "id"))]
                              (dialog/set-dialog model nil)
-                             (write-backups model {"on" on}))
+                             (write-backups model {"on" on} tokens))
                    :test (do (show model "Testing backups…")
                            (api-call model "POST" "/api/gateway/failover/test" {}
                                      (fn [model v]
@@ -531,7 +534,12 @@
                        (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
                        ;model-rows ;(backup-rows state)]))
       (dialog/forget-visible-memo d)
-      (if keep (dialog/picker-reseat-selection d (keep :value)) (dialog/picker-seat-top d)))
+      # Seated afresh, on the row SELECT names (the row an action left)
+      # while it is there, else the first.
+      (cond keep (dialog/picker-reseat-selection d (keep :value))
+            (and select (find |(deep= select ($ :value)) (dialog/picker-visible-rows d)))
+            (dialog/picker-reseat-selection d select)
+            (dialog/picker-seat-top d)))
     (defn read-into [path own-tab setter]
       (api-call model "GET" path nil
                 (fn [model v]
@@ -565,7 +573,7 @@
         (when provider (put d :title (string "Models · " provider)))
         (put d :empty-label (if (v :error) (v :error) "No models found"))
         (def t (or (model :target) {}))
-        (when (and (not seated) (= "main" (on-tab)))
+        (when (and (not seated) (not select) (= "main" (on-tab)))
           (def visible (dialog/picker-visible-rows d))
           (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) visible)
                                 # Past the Connect row and the provider's heading,
