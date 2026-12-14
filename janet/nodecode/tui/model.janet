@@ -57,8 +57,12 @@
 (defn composer-left-margin "Canvas columns left of the composer." [height]
   (if (shell-footer? height) 2 0))
 
-(defn composer-text-indent "Columns from the composer's left edge to its text." [height]
-  (if (shell-footer? height) (composer-text-inset) 2))
+(defn composer-text-indent
+  "Columns from the composer's left edge to its text.  A short window's one
+  row has no box, yet its `>' and text stand where the box's do: in line
+  with the header, the transcript and the footer."
+  [height]
+  (if (shell-footer? height) (composer-text-inset) (+ 2 (composer-text-inset))))
 
 (defn composer-text-width
   "Columns the composer's text wraps at: the box less its inset and two
@@ -450,7 +454,7 @@
   (def w (model :term-width))
   (def h (model :term-height))
   (def ed (model :editor))
-  (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w 4))))
+  (put ed :width (if (shell-footer? h) (composer-text-width w) (max 1 (- w (composer-text-indent h) 2))))
   (put ed :max-height (composer-max-rows h))
   (def band (model :band))
   (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))
