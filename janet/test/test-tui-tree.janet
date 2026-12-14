@@ -345,7 +345,7 @@
   (check (= "Rewound: the prompt is back in the composer · 2 files left alone: changed outside this session · /redo returns"
             (commands/navigated-text model undo @{"response" @{"undone_prompt" @[@{"type" "text" "text" "x"}] "conflicts" 2}}))
          "a structured prompt's text; files the restore left alone")
-  (check (= "Back on the branch the rewind left" (commands/navigated-text model {"direction" "redo"} @{"response" @{}})))
+  (check (= "Redone: the turn is back" (commands/navigated-text model {"direction" "redo"} @{"response" @{}})))
   (editor/reset (model :editor))
   (check (= "Rewound the turn a finished command woke · /redo returns"
             (commands/navigated-text model undo @{"response" @{"undone_wake" true "conflicts" 0}}))
@@ -356,7 +356,7 @@
   (check (= "Rewound the turn a finished command woke · 2 files put back, 1 removed · /redo returns"
             (commands/navigated-text model undo @{"response" @{"undone_wake" true "restored" 2 "removed" 1}}))
          "a rewind says what it did to files")
-  (check (= "Back on the branch the rewind left · 1 file removed"
+  (check (= "Redone: the turn is back · 1 file removed"
             (commands/navigated-text model {"direction" "redo"} @{"response" @{"restored" 0 "removed" 1}}))
          "one file reads singular")
   (check (= "Moved to that turn · files left as they are"

@@ -510,7 +510,7 @@
   (put model :rewound-draft (when restored (editor/value ed)))
   (def conflicts (or (resp "conflicts") 0))
   (def woken (= true (resp "undone_wake")))
-  (string (cond (= "redo" (cmd "direction")) "Back on the branch the rewind left"
+  (string (cond (= "redo" (cmd "direction")) "Redone: the turn is back"
                 woken "Rewound the turn a finished command woke"
                 (not (empty? undone)) (if restored "Rewound: the prompt is back in the composer" "Rewound to before that prompt")
                 "Moved to that turn")
