@@ -1598,4 +1598,15 @@
   (check (rows-carry? rows "A fairly long title number 1  ") (string/join rows "\n"))
   (press model :escape))
 
+(deftest "slash menu: Backspace keeps the row picked, as a picker's search does"
+  (def model (frame-model 100 30))
+  (type-string model "/se")
+  (press model :down)
+  (def picked (get (composer/selected-suggestion model) :text))
+  (check (not= 0 (model :suggestion-selection)) "a row below the top picked")
+  (press model :backspace)
+  (check (= picked (get (composer/selected-suggestion model) :text)) (string "still " picked ", not the top"))
+  (type-string model "t")
+  (check (= 0 (model :suggestion-selection)) "a narrowing seats the best match on top"))
+
 (finish)

@@ -934,9 +934,16 @@
     (matches :submit-turn-queue) nil
     (= code :enter) nil
     (set pass true))
+  # The menu's pick before the edit: a widening (Backspace) keeps it, as a
+  # picker's search does; a narrowing seats the best match on top.
+  (def picked (when pass (get (composer/selected-suggestion model) :text)))
+  (def was (when pass (editor/value ed)))
   (when (and pass (editor/handle-key ed k))
     (history/reset-history-navigation model)
-    (put model :suggestion-selection 0)
+    (put model :suggestion-selection
+         (or (when (and picked (string/has-prefix? (editor/value ed) was) (< (length (editor/value ed)) (length was)))
+               (find-index |(= picked ($ :text)) (or (composer/composer-suggestions model) [])))
+             0))
     # A command's trigger character opens its dialog over the draft.
     (when trigger-hook (trigger-hook model k)))
   # Esc on the menu holds for the draft it was pressed over: once the
