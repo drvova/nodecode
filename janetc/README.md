@@ -67,6 +67,15 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   through the checked runtime, so a misuse is a Janet error that `try` can catch, not a crash.
 - **Arithmetic and comparison.** Binary `+ - * < > <= >= =` get an inline fixnum fast path that falls
   back to the checked generic op. Integer results are normalized to the ±2^53 range.
+  `div`, `mod` and `%` are variadic like Janet's (`(mod x 0)` is `x`, `(% x 0)` is NaN); `band`,
+  `bor`, `bxor`, `bnot`, `blshift`, `brshift` and `brushift` work on 32-bit integers with the VM's
+  range errors. `compare`, `<` and friends follow `janet_compare`'s total order: by type, then
+  by value, tuples element-wise (functions and C functions share one rank). `hash` hashes
+  numbers, strings, tuples (ignoring brackets) and structs by value, the rest by identity; the
+  numbers differ from Janet's. `math/rng`, `math/rng-int`, `math/rng-uniform`, `math/rng-buffer`,
+  `math/random` and `math/seedrandom` (integer or byte seed) use Janet's xorwow generator and
+  seeding; `math/gamma` and `math/log-gamma` use a Lanczos approximation. Also `range` (as
+  `janet_core_range`), `memcmp`, `abstract?`, and `int?`/`nat?` checking the 32-bit range.
 - **Calls.** A call to a known `defn` or builtin is emitted directly. Any other callee is tested with
   `procedure?`; if it is not a procedure, a table, struct, array, tuple or keyword in call position
   is treated as a lookup.
