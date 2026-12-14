@@ -118,6 +118,9 @@
                                    :composer-rows (m/composer-visible-rows model)))
   (put sheet :hits (hit/regions))
   (put sheet :stacked (< w 84))
+  # Wide, the detail always shows: a detail opened while narrow is not
+  # left open behind it, to eat the next Esc.
+  (unless (sheet :stacked) (put sheet :open nil))
   (put sheet :caret nil)
   (def canvas (layout/render ((if (sheet :stacked) stacked wide) sheet edges w h) w h))
   (def caret (sheet :caret))

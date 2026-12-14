@@ -579,6 +579,18 @@
   (check (and (not (s :open)) (= "al" (s :query))) "Esc goes back to the list, the search kept")
   (press model :escape) (press model :escape))
 
+(deftest "sheet: a detail opened narrow does not eat Esc once the window is wide"
+  (def model (frame-model 70 20))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}]
+                                (fn [item] @[]) [["enter" "pick"] ["esc" "close"]]))
+  (frame/compose-frame model)
+  (press model :right)
+  (check (s :open) "narrow: → opens the detail")
+  (frame/update model (msg/window-size 120 36))
+  (frame/compose-frame model)
+  (press model :escape)
+  (check (nil? (dialog/current model)) "wide: one Esc closes"))
+
 (deftest "sheet: stacked, the list names → and the search; a click on the chosen row acts"
   (def model (frame-model 70 20))
   (def picked @[])
