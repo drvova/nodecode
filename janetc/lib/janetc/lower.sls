@@ -266,7 +266,7 @@
                        ,(if (null? binds) code `(let* ,binds ,code)))])
         (if named `(letrec ([,(mangle named) ,inner]) ,(mangle named)) inner))))
 
-  ;; |(+ $ 1): parameters are $, $0..$9 and $& (rest).
+  ;; |(+ $ 1): parameters are $, $N (N up to 9999, as boot.janet's max-shortfn-params) and $& (rest).
   (define (lower-short-fn body env)
     (let ([max-idx -1] [rest? #f])
       (let scan ([x body])
@@ -275,8 +275,11 @@
               [(eq? x '$) (set! max-idx (max max-idx 0))]
               [(eq? x '$&) (set! rest? #t)]
               [(symbol? x) (let ([s (symbol->string x)])
-                             (when (and (= (string-length s) 2) (char=? (string-ref s 0) #\$) (char-numeric? (string-ref s 1)))
-                               (set! max-idx (max max-idx (- (char->integer (string-ref s 1)) 48)))))]))
+                             (when (and (> (string-length s) 1) (char=? (string-ref s 0) #\$)
+                                        (for-all char-numeric? (cdr (string->list s))))
+                               (let ([k (string->number (substring s 1 (string-length s)))])
+                                 (when (> k 9999) (error 'short-fn (format "too many short-fn parameters (~a)" s)))
+                                 (set! max-idx (max max-idx k)))))]))
       (let* ([ps (map (lambda (i) (string->symbol (format "$~a" i))) (iota (+ max-idx 1)))]
              [params (list->vector (append ps (if rest? '(& $&) '())))]
              [alias (if (> max-idx -1) `((def $ $0)) '())])
