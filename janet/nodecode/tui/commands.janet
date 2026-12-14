@@ -798,14 +798,28 @@
 
 (defn open-privacy-dialog "Who can read a prompt to the chosen model, and how it gets there." [model]
   (def target (or (model :target) @{}))
-  (def rows (connection/connection-dialog-rows target))
+  (def key [(get target "provider") (get target "model")])
+  # Opening it measures the connection when nothing has yet; the rows
+  # fill in on the tick the verdict lands.
+  (connection/check-connection target)
+  (defn rows-now [] (seq [r :in (or (connection/connection-dialog-rows target) [])] (row ;(kvs r))))
+  (defn empty-now []
+    (cond (nil? (get target "model")) "No model chosen yet"
+          (= :checking (connection/connection-checks key)) "Checking…"
+          "Could not be measured"))
+  (var seen (connection/connection-checks key))
   (dialog/open-picker-dialog
-    model "Connection"
-    (seq [r :in (or rows [])] (row ;(kvs r)))
+    model "Connection" (rows-now)
     nil :kind :privacy :header-rows 2 :hint "esc close"
-    :empty-label (cond (nil? (get target "model")) "No model chosen yet"
-                       (= :checking (connection/connection-checks [(get target "provider") (get target "model")])) "Checking…"
-                       "Not checked yet"))
+    :empty-label (empty-now)
+    :on-tick (fn [model d]
+               (def now (connection/connection-checks key))
+               (unless (= now seen)
+                 (set seen now)
+                 (put d :rows (rows-now))
+                 (put d :empty-label (empty-now))
+                 (dialog/forget-visible-memo d)
+                 true)))
   nil)
 
 # ------------------------------------------------- /status, /usage, /account

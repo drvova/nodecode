@@ -27,6 +27,7 @@
 (import /nodecode/tui/slash)
 (import /nodecode/tui/keys)
 (import /nodecode/tui/commands)
+(import /nodecode/tui/connection)
 (import /nodecode/tui/cells-sheet)
 (import /nodecode/tui/settings-sheet)
 (import /nodecode/tui/models)
@@ -777,6 +778,22 @@
                 "git" "https://github.com/x/cells" "commit" (string/repeat "a" 40) "path" "notes"}
               @{"name" "theirs" "description" "Someone's cell" "source" "hub" "on" false "index" "community"
                 "git" "https://github.com/y/z" "commit" (string/repeat "b" 40)}]})
+
+(deftest "/privacy: a check under way fills the box in when its verdict lands"
+  (def model (frame-model 100 30))
+  (put model :target @{"provider" "p-priv" "model" "m-priv"})
+  (def key ["p-priv" "m-priv"])
+  (put connection/connection-checks key :checking)
+  (commands/open-privacy-dialog model)
+  (def d (dialog/current model))
+  (check (= "Checking…" (d :empty-label)) (d :empty-label))
+  (check (empty? (d :rows)) "nothing to show yet")
+  (put connection/connection-checks key @{:level :private :name "direct" :label "private" :rows [[:ok "TLS to the provider"]]})
+  (check ((d :on-tick) model d) "the tick that sees the verdict repaints")
+  (check (= 2 (length (d :rows))) (string/format "%q" (d :rows)))
+  (check (not ((d :on-tick) model d)) "and the next one has nothing new")
+  (put connection/connection-checks key nil)
+  (press model :escape))
 
 (deftest "sheet: /cells' Tab and back lands on the row left; Space on + New cell only says Enter"
   (set cells-sheet/api-call (fn [model method path body then]
