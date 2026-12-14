@@ -230,11 +230,16 @@
 
 # --------------------------------------------------------------- handlers
 
-(defn handle
-  "One pointer message: [model cmd quiet]."
-  [model mm]
-  (def x (mm :x))
-  (def y (mm :y))
+(defn dropdown-index-at
+  "The suggestion index of the slash or @ menu's row at frame row Y
+  (1-based), or nil."
+  [model y]
+  (when-let [dy (model :dropdown-y)
+             [top visible] (model :dropdown-window)]
+    (def r (- (dec y) dy))
+    (when (and (>= r 0) (< r visible)) (+ top r))))
+
+(defn- handle-pointer [model mm x y]
   (case (mm :kind)
     :wheel
     (let [delta (* wheel-rows (max 1 (or (mm :count) 1)))]
@@ -376,6 +381,24 @@
             [model nil false])
           [model nil true])))
     [model nil true]))
+
+(defn handle
+  "One pointer message: [model cmd quiet]."
+  [model mm]
+  (def x (mm :x))
+  (def y (mm :y))
+  (def menu-row (and (composer/composer-suggestions model) (dropdown-index-at model y)))
+  (cond
+    # The wheel over the menu moves its highlight, not the transcript behind.
+    (and menu-row (= :wheel (mm :kind)))
+    (do (composer/composer-dropdown-key model (if (= :up (mm :direction)) :up :down))
+      [model nil false])
+    # A click on a menu row takes it, as Tab does.
+    (and menu-row (= :click (mm :kind)) (= :left (mm :button)))
+    (do (put model :suggestion-selection menu-row)
+      (composer/accept-suggestion model)
+      [model nil false])
+    (handle-pointer model mm x y)))
 
 (set frame/mouse-handler handle)
 (set select/scroll-hook (fn [model action count] (frame/scroll-transcript model action count)))

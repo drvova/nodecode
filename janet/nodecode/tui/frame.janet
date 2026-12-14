@@ -332,15 +332,18 @@
   (defn blank [] (layout/space :height 1))
   (def composer-block (layout/block composer-part))
   (def tray-block (layout/block tray))
+  (def dropdown-block (layout/block dropdown))
   (def screen
     (layout/column {:keep :end}
       (blank) header (blank) band (blank)
       tray-block
       composer-block
-      (layout/block dropdown)
+      dropdown-block
       ;(if footed [(or (cell-rows-bar model width) (blank)) footer status-line] [(blank) (blank)])))
   (def rows (layout/strings screen width height :pen (lay/pen bg)))
   (def composer-y ((composer-block :rect) 1))
+  # The menu's first row, for the pointer (tui/mouse): none without one.
+  (put model :dropdown-y (unless (empty? dropdown) ((dropdown-block :rect) 1)))
   (put model :footer-links (when footer (bar/spans (footer :bar) :link)))
   # The composer's key hints (its view toggle), on the row they are drawn.
   (let [[row links] (if panel [nil nil] (or (model :composer-links) [nil nil]))]

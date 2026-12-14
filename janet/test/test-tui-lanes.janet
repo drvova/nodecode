@@ -19,6 +19,7 @@
 (import /nodecode/tui/history)
 (import /nodecode/tui/model :as m)
 (import /nodecode/tui/frame)
+(import /nodecode/tui/mouse)
 (import /nodecode/tui/composer)
 (import /nodecode/tui/composer-lanes :as lanes)
 (import /nodecode/tui/editor)
@@ -147,5 +148,19 @@
   (frame/update model (msg/key :enter))
   (check (= "read @README.md " (editor/value (model :editor))) "the name completed, nothing sent")
   (check (empty? (or (composer/composer-suggestions model) [])) "the menu is done"))
+
+(deftest "lanes: a click on an @ menu row takes it; the wheel over the menu moves its highlight"
+  (def model (model-with [["session" "#"]]))
+  (put model :file-catalog @["README.md" "src/main.janet" "src/more.janet"])
+  (type-string model "see @")
+  (frame/compose-frame model)
+  (def dy (model :dropdown-y))
+  (check (number? dy) "the menu's place is known")
+  (frame/update model (msg/mouse :wheel 10 (+ 1 dy) :direction :down))
+  (check (= 1 (model :suggestion-selection)) "the wheel moved the highlight")
+  (frame/compose-frame model)
+  (def second-text ((get (composer/composer-suggestions model) 1) :text))
+  (frame/update model (msg/mouse :click 10 (+ 2 dy) :button :left))
+  (check (string/find (string/slice second-text 1) (editor/value (model :editor))) (editor/value (model :editor))))
 
 (finish)

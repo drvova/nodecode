@@ -469,6 +469,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (def sel (% (or (model :suggestion-selection) 0) count))
       (def top (max 0 (min (- count visible) (inc (- sel visible)))))
       (def window (array/slice rows top (+ top visible)))
+      # The rows on screen, for the pointer (tui/mouse): the first index shown, how many.
+      (put model :dropdown-window [top visible])
       (def margin (m/composer-left-margin height))
       (def indent (m/composer-text-indent height))
       (def box (m/composer-box-width width))
