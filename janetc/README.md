@@ -116,6 +116,5 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, but ha
 - The `0x...` addresses are per-object stand-ins. Chez's garbage collector moves objects, so a real
   address would change between prints. Janet's addresses differ from run to run anyway, so no
   program can depend on their values.
-- The golden tests matched Janet 1.43.1 line for line before the pretty-printer section was added
-  to `features.janet`. That section, and `%p`'s multi-line layout, have not yet been compared
-  with Janet.
+- Both golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
+  source) line for line.
