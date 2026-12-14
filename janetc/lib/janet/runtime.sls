@@ -1918,7 +1918,10 @@
     (jq-head-set! q xs) (jq-tail-set! q (if (null? xs) '() (last-pair xs))) (jq-n-set! q (length xs)))
   (define (q-remove! q x) (q-reset! q (remq x (jq-head q))))
   (define (now) (let ([t (current-time 'time-monotonic)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
+  ;; Tasks waiting on anything; as in ev.c's listener_count, they keep the loop alive.
+  (define parked 0)
   (define (schedule! fb v)
+    (when (jfiber-wait fb) (set! parked (fx- parked 1)))
     (jfiber-wait-set! fb #f)
     (let ([cell (list (cons fb v))])
       (if (null? ready) (begin (set! ready cell) (set! ready-tail cell))
@@ -2086,6 +2089,7 @@
       [(poll) (set! pollers (remp (lambda (p) (eq? (car p) fb)) pollers))]
       [else (void)]))
   (define (park! fb req)
+    (unless (jfiber-wait fb) (set! parked (fx+ parked 1)))
     (jfiber-wait-set! fb req)
     (case (car req)
       [(sleep) (add-timer! (cadr req) fb)]
@@ -2150,6 +2154,9 @@
             [(pair? timers)
              (sleep-seconds (- (car (car timers)) (now)))
              (loop)]
+            ;; Only tasks waiting on channels remain, and nothing can wake them: Janet
+            ;; waits forever here rather than exiting, and so does this loop.
+            [(fx> parked 0) (let forever () (sleep-seconds 3600) (forever))]
             [else (void)])))
   ;; (ev/go-gather thunks): runs each as a task and waits for all; an error in one is raised.
   (define ($ev/go-gather thunks)

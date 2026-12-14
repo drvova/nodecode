@@ -43,7 +43,4 @@
 (ev/spawn (ev/sleep 0.01) (ev/chan-close sc))
 (def [k3 ch3] (ev/select sc))
 (pp [k3 (= ch3 sc)])
-# a reader left waiting forever does not keep the program alive
-(def idle (ev/chan))
-(ev/spawn (ev/select idle) (print "never"))
 (print "end of evextra")

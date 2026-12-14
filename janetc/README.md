@@ -134,7 +134,8 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
 - The program runs as the root task of an event loop (single-threaded, as in Janet): `ev/go`,
   `ev/call`, `ev/spawn`, `ev/sleep`, `ev/chan`, `ev/give`, `ev/take`, `ev/chan-close`, `ev/count`,
   `ev/capacity`, `ev/full`, `ev/select`, `ev/cancel`, `ev/gather`, `ev/go-gather`. A waiting task
-  emits the await signal (user9), which passes through nested fibers to the scheduler. Tasks get
+  emits the await signal (user9), which passes through nested fibers to the scheduler. As in `ev.c`, a task left waiting on a channel keeps the program running
+  forever. Tasks get
   Janet's `:t` mask and a child environment; an uncaught task error is printed and the loop goes
   on unless the task has a supervisor channel (`ev/go`'s third argument, inherited by child
   tasks), which receives `[status fiber task-id]` as in `ev.c`. Also `ev/deadline` and
