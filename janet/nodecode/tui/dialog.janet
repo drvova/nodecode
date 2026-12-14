@@ -133,6 +133,8 @@
   # one is not its to show.
   (when (and dialog (nil? (dialog :opened-epoch))) (put dialog :opened-epoch (or (model :key-epoch) 0)))
   (put model :dialog dialog)
+  # Full screen was the closed dialog's: the next one opens docked.
+  (unless dialog (put model :dialog-fullscreen nil))
   (def stack (model :overlays))
   (def i (index-of dialog-overlay stack))
   (cond (and dialog (nil? i)) (m/push-overlay! model dialog-overlay)

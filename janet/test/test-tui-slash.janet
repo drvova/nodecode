@@ -1532,6 +1532,13 @@
   (check (not (model :dialog-fullscreen)) "not flipped")
   (check (= "Every row already shows" (get-in model [:composer-status :text])) (string/format "%j" (model :composer-status)))
   (press model :escape)
+  # On the landing screen a long list already takes the window's height:
+  # its rows scroll, and Ctrl+F says so rather than "every row".
+  (dialog/open-picker-dialog model "Many" (seq [i :range [0 80]] (dialog/picker-row :label (string "r" i) :value i)) nil)
+  (frame/compose-frame model)
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (= "The panel is at full height: ↑↓ scrolls" (get-in model [:composer-status :text])) (string/format "%j" (model :composer-status)))
+  (press model :escape)
   # Over a transcript a long list is capped: full screen shows more.
   (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
   (put model :transcript-dirty true)
@@ -1789,5 +1796,15 @@
   (check many "some binding has more than one chord")
   (check (not (string/find " / " (many :label))) (string "one chord in the column: " (many :label)))
   (check (string/find (many :label) (many :search)) "a search finds every chord"))
+
+(deftest "dialog: full screen is the dialog's it was pressed in, not every later one's"
+  (def model (frame-model 100 30))
+  (commands/open-help-dialog model)
+  # As Ctrl+F leaves it where there is more to show.
+  (put model :dialog-fullscreen true)
+  (press model :escape)
+  (dialog/open-picker-dialog model "Things" [(dialog/picker-row :label "one" :value 1)] (fn [&] nil))
+  (check (not (model :dialog-fullscreen)) "the next dialog opens docked")
+  (press model :escape))
 
 (finish)

@@ -876,7 +876,9 @@
     # flipped into a full screen with nothing more and a restore to undo.
     (if (or (model :dialog-fullscreen) (dialog/sheet? dlg) (dialog/dialog-fullscreen-hint model dlg))
       (put model :dialog-fullscreen (not (model :dialog-fullscreen)))
-      (composer/show-status model "Every row already shows"))
+      # At the window's full height with more below, the rows scroll.
+      (let [[docked _ whole] (dialog/docked-dialog-heights model dlg)]
+        (composer/show-status model (if (> whole docked) "The panel is at full height: ↑↓ scrolls" "Every row already shows"))))
     # The chord that opened the history or sessions panel takes it away.
     (and dlg (or (and (= :prompt-history (dlg :kind)) (matches :history-dialog))
                  (and (= :sessions (dlg :kind)) (matches :sessions-dialog))))
