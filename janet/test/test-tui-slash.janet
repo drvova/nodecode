@@ -1497,4 +1497,17 @@
   (check (= "beta" ((sheet/list-sheet-chosen s) :label)) "back on the list ↓ moves")
   (press model :escape) (press model :escape))
 
+(deftest "sheet: one that fills the width leaves no letter of the transcript beside it"
+  (each w [70 80 100 120]
+    (def [x _ sw] (sheet/sheet-box w 30 110 32))
+    (check (<= x 2) (string w ": the sheet starts at " x ", past the gutter's text"))
+    (check (>= (+ x sw) (- w 2)) (string w ": and reaches the right edge")))
+  (def [x] (sheet/sheet-box 160 40 110 32))
+  (check (> x 6) "a wide window still floats it")
+  (each w [80 100 125 129]
+    (def model (frame-model w 34))
+    (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}] (fn [item] @[["detail" :foreground]]) [])
+    (check (= 34 (length (frame/compose-frame model))) (string w ": the sheet paints"))
+    (press model :escape)))
+
 (finish)

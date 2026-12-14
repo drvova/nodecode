@@ -100,8 +100,11 @@
     # Edgeless from the top, nothing peeks out around it: the composer's
     # rows (keys go to the sheet) are the list's too.
     [0 0 width (if (m/shell-footer? height) (- height 3) height) false]
-    (let [box (layout/leaf {:width want-w :height want-h})]
-      (layout/arrange (layout/stack {:pad [1 (cond (>= width 100) 6 (>= width 70) 4 2)] :align :center} box)
+    # A margin under ten columns shows a letter or two of each transcript
+    # line beside the sheet: it takes the width instead, clear of the gutter.
+    (let [fill (< (- width want-w) 20)
+          box (layout/leaf {:width (if fill (- width 4) want-w) :height want-h})]
+      (layout/arrange (layout/stack {:pad [1 (if fill 2 6)] :align :center} box)
                       [0 0 width bottom])
       [;(box :rect) true])))
 
