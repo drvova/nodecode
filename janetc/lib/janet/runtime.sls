@@ -1192,11 +1192,14 @@
       [(args) ($os/execute args jnil jnil)]
       [(args flags) ($os/execute args flags jnil)]
       [(args flags env)
+       (if windows? (shell-execute args flags env)
+           ($os/proc-wait (posix-spawn 'os/execute args flags env)))]))
+  (define (shell-execute args flags env)
        (let-values ([(cmd pipes x? finish) (prepare-command 'os/execute args flags env)])
          (flush-output-port (current-output-port))
          (let ([code (system cmd)])
            (finish)
-           (check-exit 'os/execute code x?)))]))
+           (check-exit 'os/execute code x?))))
 
   ;; ---- subprocesses and streams --------------------------------------------------
   ;; A core/stream is a pair of binary ports (either may be #f). A core/process runs its
@@ -1212,16 +1215,18 @@
     (case-lambda
       [(args) ($os/spawn args jnil jnil)]
       [(args flags) ($os/spawn args flags jnil)]
-      [(args flags env)
-       (when windows? (jfail "os/spawn: not supported on Windows"))
+      [(args flags env) (if windows? (shell-spawn args flags env) (posix-spawn 'os/spawn args flags env))]))
+  ;; Windows: the command runs under cmd.exe, which records the exit status in a file once
+  ;; the command ends (`call` defers expanding %errorlevel% until then).
+  (define (shell-spawn args flags env)
        (let-values ([(cmd pipes x? finish) (prepare-command 'os/spawn args flags env)])
          (let ([status (temp-path "status")])
            (flush-output-port (current-output-port))
            (flush-output-port (current-error-port))
            (let-values ([(to-in from-out from-err pid)
                          (open-process-ports
-                           (string-append "{ " cmd " ; } ; echo $? > " (quote-arg (string-append status ".t"))
-                                          " ; mv " (quote-arg (string-append status ".t")) " " (quote-arg status))
+                           (string-append cmd " & call echo %^errorlevel% > " (quote-arg (string-append status ".t"))
+                                          " & move /y " (quote-arg (string-append status ".t")) " " (quote-arg status) " > nul")
                            (buffer-mode block))])
              (define (piped k) (member k pipes))
              (unless (piped "in") (close-port to-in))
@@ -1232,7 +1237,114 @@
                          #f status
                          (append (if (piped "out") '() (list (cons from-out (standard-output-port))))
                                  (if (piped "err") '() (list (cons from-err (standard-error-port)))))
-                         x? finish))))]))
+                         x? finish)))))
+
+  ;; POSIX: the program is started directly with posix_spawn(p) (execv without :p, as Janet's
+  ;; execve; PATH search with :p). Streams that are not piped are inherited; a core/file is
+  ;; passed by its descriptor; :pipe gives a core/stream over a fresh pipe.
+  (define libc-ready #f)
+  (define (load-libc!)
+    (unless libc-ready
+      (let loop ([names '("libc.so.6" "libc.so" "/usr/lib/libSystem.B.dylib" "libc.dylib")])
+        (cond [(null? names) (jfail "os/spawn: cannot load the C library")]
+              [(guard (c [#t #f]) (load-shared-object (car names)) #t) (void)]
+              [else (loop (cdr names))]))
+      (set! libc-ready #t)))
+  (define (c-string! s)
+    (let* ([b (string->utf8 s)] [n (bytevector-length b)] [p (foreign-alloc (+ n 1))])
+      (do ([i 0 (fx+ i 1)]) ((fx= i n)) (foreign-set! 'unsigned-8 p i (bytevector-u8-ref b i)))
+      (foreign-set! 'unsigned-8 p n 0)
+      p))
+  ;; A NULL-terminated char* array; returns the array and the strings, for freeing.
+  (define (c-string-array! strs)
+    (let* ([ps (map c-string! strs)] [w (foreign-sizeof 'void*)] [arr (foreign-alloc (* w (+ 1 (length ps))))])
+      (let loop ([ps ps] [i 0])
+        (if (null? ps) (foreign-set! 'void* arr (* w i) 0)
+            (begin (foreign-set! 'void* arr (* w i) (car ps)) (loop (cdr ps) (+ i 1)))))
+      (cons arr ps)))
+  (define (free-c-array! a) (for-each foreign-free (cdr a)) (foreign-free (car a)))
+  (define (make-pipe!)
+    (let ([fds (make-bytevector 8 0)])
+      (unless (fx= 0 ((foreign-procedure "pipe" (u8*) int) fds)) (jfail "os/spawn: cannot create a pipe"))
+      (let ([r (bytevector-s32-native-ref fds 0)] [w (bytevector-s32-native-ref fds 4)])
+        ;; Close-on-exec, so later children do not hold this pipe open; dup2 in the child clears it.
+        (for-each (lambda (fd) ((foreign-procedure "fcntl" (int int int) int) fd 2 1)) (list r w))
+        (values r w))))
+  (define (posix-spawn who args flags env)
+    (load-libc!)
+    (let* ([argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
+           [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
+           [has (lambda (c) (memv c (string->list fl)))]
+           [envget (lambda (k) (if (hashtable? env) ($get env ($kw k)) jnil))]
+           [pipe? (lambda (v) (and (jkw? v) (string=? (jkw-name v) "pipe")))]
+           [close (foreign-procedure "close" (int) int)]
+           [fa (foreign-alloc 512)]
+           [parent-close '()]
+           [streams '()])
+      (when (null? argv) (jfail "~a: expected at least one argument" who))
+      (unless (or (has #\p) (file-exists? (car argv)))
+        (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
+      ((foreign-procedure "posix_spawn_file_actions_init" (void*) int) fa)
+      (let ([adddup2 (foreign-procedure "posix_spawn_file_actions_adddup2" (void* int int) int)])
+        (for-each
+          (lambda (key target)
+            (let ([v (envget key)])
+              (cond [(pipe? v)
+                     (let-values ([(r w) (make-pipe!)])
+                       (let-values ([(child mine) (if (fx= target 0) (values r w) (values w r))])
+                         (adddup2 fa child target)
+                         (set! parent-close (cons child parent-close))
+                         (set! streams (cons (cons key (if (fx= target 0)
+                                                           (make-jstream #f (open-fd-output-port mine (buffer-mode block)))
+                                                           (make-jstream (open-fd-input-port mine (buffer-mode block)) #f)))
+                                             streams))))]
+                    [(jfile? v)
+                     (let ([port (if (fx= target 0) (jfile-in v) (jfile-out v))])
+                       (unless port (jfail "~a: file for :~a is not ~a" who key (if (fx= target 0) "readable" "writable")))
+                       (when (output-port? port) (flush-output-port port))
+                       (adddup2 fa (port-file-descriptor port) target))]
+                    [(jstream? v)
+                     (let ([port (if (fx= target 0) (jstream-in v) (jstream-out v))])
+                       (unless port (jfail "~a: stream for :~a has no ~a end" who key (if (fx= target 0) "read" "write")))
+                       (adddup2 fa (port-file-descriptor port) target))])))
+          '("in" "out" "err") '(0 1 2)))
+      (flush-output-port (current-output-port))
+      (flush-output-port (current-error-port))
+      (let* ([cargv (c-string-array! argv)]
+             [cenv (and (has #\e) (hashtable? env)
+                        (c-string-array!
+                          (filter values
+                                  (map (lambda (k) (and (string? k) (jnative (string-append k "=" (to-string ($get env k))))))
+                                       ($->list ($keys env))))))]
+             [envp (or (and cenv (car cenv))
+                       (if (foreign-entry? "_NSGetEnviron")
+                           (foreign-ref 'void* ((foreign-procedure "_NSGetEnviron" () void*)) 0)
+                           (foreign-ref 'void* (foreign-entry "environ") 0)))]
+             [pidbuf (make-bytevector 8 0)]
+             [prog (c-string! (car argv))]
+             [rc ((if (has #\p)
+                      (foreign-procedure "posix_spawnp" (u8* void* void* void* void* void*) int)
+                      (foreign-procedure "posix_spawn" (u8* void* void* void* void* void*) int))
+                  pidbuf prog fa 0 (car cargv) envp)])
+        (foreign-free prog)
+        (free-c-array! cargv)
+        (when cenv (free-c-array! cenv))
+        ((foreign-procedure "posix_spawn_file_actions_destroy" (void*) int) fa)
+        (foreign-free fa)
+        (for-each close parent-close)
+        (unless (fx= rc 0)
+          (for-each (lambda (s) ($ev/close (cdr s))) streams)
+          (jfail "~a: ~a" ($string/format "%p" (list->vector (map from-native argv)))
+                 ((foreign-procedure "strerror" (int) string) rc)))
+        (let ([stream (lambda (k) (let ([e (assoc k streams)]) (if e (cdr e) jnil)))])
+          (make-jproc (bytevector-s32-native-ref pidbuf 0) (stream "in") (stream "out") (stream "err")
+                      #f #f '() (has #\x) void)))))
+  ;; waitpid, decoded as os.c: the exit status, or 128 + the signal that ended the process.
+  (define (posix-wait pid)
+    (let ([st (make-bytevector 4 0)] [waitpid (foreign-procedure "waitpid" (int u8* int) int)])
+      (when (fx< (waitpid pid st 0) 0) (jfail "os/proc-wait: cannot wait for process ~a" pid))
+      (let ([s (bytevector-s32-native-ref st 0)])
+        (if (fx= (fxand s #x7f) 0) (fxand (fxsrl s 8) #xff) (fx+ 128 (fxand s #x7f))))))
   (define (pump! pumps final?)
     (for-each (lambda (pp)
                 (let loop ()
@@ -1246,6 +1358,11 @@
     (unless (jproc? p) (jfail "os/proc-wait: expected core/process, got ~a" ($describe p)))
     (when (jproc-code p) (jfail "cannot wait twice on a process"))
     (flush-output-port (current-output-port))
+    (let ([code (if (jproc-status-file p) (shell-wait p) (posix-wait (jproc-pid p)))])
+      (jproc-code-set! p code)
+      ((jproc-finish p))
+      (check-exit 'os/proc-wait code (jproc-x? p))))
+  (define (shell-wait p)
     (let loop ()
       (pump! (jproc-pumps p) #f)
       (unless (file-exists? (jproc-status-file p))
@@ -1253,18 +1370,20 @@
         (loop)))
     (pump! (jproc-pumps p) #t)
     (for-each (lambda (pp) (close-port (car pp))) (jproc-pumps p))
-    (let* ([f (jproc-status-file p)]
-           [port (open-file-input-port f)]
-           [txt (bv->s (get-bytevector-all port))])
+    (let* ([f (jproc-status-file p)] [port (open-file-input-port f)] [txt (bv->s (get-bytevector-all port))])
       (close-port port)
       (delete-file f)
-      (let ([code (or (string->number (list->string (filter char-numeric? (string->list txt)))) -1)])
-        (jproc-code-set! p code)
-        ((jproc-finish p))
-        (check-exit 'os/proc-wait code (jproc-x? p)))))
+      (or (string->number (list->string (filter char-numeric? (string->list txt)))) -1)))
+  ;; (os/proc-kill proc &opt wait? signal): SIGKILL unless a signal keyword is given.
   (define ($os/proc-kill p . opt)
     (unless (jproc? p) (jfail "os/proc-kill: expected core/process"))
-    (system (format "kill ~a 2>/dev/null" (jproc-pid p)))
+    (let ([sig (if (and (pair? opt) (pair? (cdr opt)) (jkw? (cadr opt)))
+                   (let ([e (assoc (jkw-name (cadr opt)) '(("hup" . 1) ("int" . 2) ("quit" . 3) ("kill" . 9) ("usr1" . 10) ("usr2" . 12) ("term" . 15)))])
+                     (if e (cdr e) (jfail "os/proc-kill: unsupported signal ~a" ($describe (cadr opt)))))
+                   9)])
+      (if windows?
+          (system (format "taskkill /F /PID ~a > nul 2>&1" (jproc-pid p)))
+          (begin (load-libc!) ((foreign-procedure "kill" (int int) int) (jproc-pid p) sig))))
     (if (and (pair? opt) (jtruthy (car opt))) ($os/proc-wait p) p))
   (define ($os/proc-close p)
     (unless (jproc? p) (jfail "os/proc-close: expected core/process"))

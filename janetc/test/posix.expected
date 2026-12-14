@@ -19,3 +19,10 @@ nil
 0
 :core/process
 "command failed with non-zero exit code 2"
+before child
+child writes directly
+0
+137
+"2"
+(0 0)
+"(\"no-such-program-janetc\"): No such file or directory"
