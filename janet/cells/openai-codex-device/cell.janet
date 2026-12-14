@@ -157,7 +157,8 @@
       "login" (login)
       "logout" (do (signin/cancel login-id) (signin/save id nil) (say nil)
                  "openai-codex-device: signed out; the openai-codex token is gone from auth.json")
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "openai-codex-device")
+      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "openai-codex-device"
+                                            :login-id login-id)
       "status" (status-text)
       "" (let [t (status-text)] [t (panel t)])
       (let [t (status-text)] [(string "openai-codex-device: " verb " is not one of its choices") (panel t)]))

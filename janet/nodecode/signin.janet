@@ -721,15 +721,19 @@
   (array/push rows ["Add an account" (string cmd " add") "named, then signed in with its own sign-in" :ask "Name" "work, personal, ..."])
   (panel (string command " accounts") (accounts-text id command) rows))
 
-(defn- after-change [id]
+(defn- after-change [id login-id]
+  # a sign-in a cell runs under a key of its own ends too
+  (when login-id (cancel login-id) (organism/notice nil :key login-id))
   # another account's models, and no failure of the last one's sign-in left standing
   (organism/notice nil :key id)
   (try (provider/drop-provider-models [id]) ([_] nil)))
 
 (defn accounts-command
   "/<COMMAND> accounts ARGS for provider ID: alone (or list) the accounts and
-  their panel; use NAME, add NAME, rename OLD NEW, signout NAME, delete NAME."
-  [id args command]
+  their panel; use NAME, add NAME, rename OLD NEW, signout NAME, delete NAME.
+  LOGIN-ID names the key a cell runs its sign-in under when it is not ID: a
+  change of the account in use ends that sign-in too."
+  [id args command &named login-id]
   (def [verb rest] (verb-and-rest args))
   (def words (filter |(not (empty? $)) (string/split " " rest)))
   (defn one [] (if (= 1 (length words)) (words 0)
@@ -739,7 +743,7 @@
     "" (shown (accounts-text id command))
     "list" (shown (accounts-text id command))
     "use" (let [n (one) r (use-account id n)]
-            (after-change id)
+            (after-change id login-id)
             (case r
               :already (string command ": " n " is in use already")
               :new (string command ": " n " is a new account, in use; /" command " login signs it in")
@@ -748,17 +752,17 @@
     "add" (let [n (one)]
             (when (find |(= n ($ :name)) (accounts id)) (fail command " has an account `" n "' already; /" command " accounts use " n))
             (use-account id n)
-            (after-change id)
+            (after-change id login-id)
             (string command ": " n " added and in use; /" command " login signs it in"))
     "rename" (do (unless (= 2 (length words)) (fail "/" command " accounts rename takes the old name and the new"))
                (rename-account id (words 0) (words 1))
                (string command ": " (words 0) " is now " (words 1)))
     "signout" (let [n (one) where (sign-out-account id n)]
-                (when (= where :in-use) (after-change id))
+                (when (= where :in-use) (after-change id login-id))
                 (string command ": signed out of " n "; its name stays, to sign in to again"))
-    "logout" (accounts-command id (string "signout " rest) command)
+    "logout" (accounts-command id (string "signout " rest) command :login-id login-id)
     "delete" (let [n (one) [where next] (delete-account id n)]
-               (when (= where :in-use) (after-change id))
+               (when (= where :in-use) (after-change id login-id))
                (string command ": " n " deleted" (if next (string "; now using " next) "")))
-    "remove" (accounts-command id (string "delete " rest) command)
+    "remove" (accounts-command id (string "delete " rest) command :login-id login-id)
     (shown (string command ": accounts " verb " is not one of its choices: use, add, rename, signout, delete"))))
