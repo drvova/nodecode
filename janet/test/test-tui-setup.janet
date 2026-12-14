@@ -187,6 +187,7 @@
   (check (deep= ["POST" "/api/gateway/model" {"provider" "loop" "model" "large"}]
                 (find |(= "/api/gateway/model" ($ 1)) calls)) "the default model lands")
   (check (string/find "Step 3. Choose reasoning effort" (context model)))
+  (check (not (frame-carries? model "Model: loop/large")) "no status over the step's hints: the step names the model")
   (choose model "high")
   (check (find |(and (string/has-suffix? "/effort" ($ 1)) (= "high" (get ($ 2) "effort"))) calls) "the effort lands")
   (def d (dialog/current model))

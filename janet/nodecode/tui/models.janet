@@ -215,8 +215,9 @@
 (defn land-model
   "Land the picked [provider model]: LANDS :session pins this session and
   makes it the default; :default moves the gateway default alone.  THEN
-  gets (model picked-or-nil)."
-  [model tokens lands then]
+  gets (model picked-or-nil).  QUIET says nothing on success: the setup
+  walk's next step names the model, and a status there would take its hints."
+  [model tokens lands then &named quiet]
   (def [p mdl] tokens)
   (def path (if (= lands :session) (string "/api/gateway/sessions/" (session-id model) "/model") "/api/gateway/model"))
   (api-call model "POST" path {"provider" p "model" mdl}
@@ -224,8 +225,9 @@
               (if (v :error)
                 (do (show model (v :error) :error-p true) (when then (then model nil)))
                 (do (paint/refresh-target model)
-                  (show model (string "Model: " p "/" mdl
-                                      (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") "")))
+                  (unless (and quiet (not= "failed" (v "shared_config")))
+                    (show model (string "Model: " p "/" mdl
+                                        (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
                   (when then (then model tokens)))))))
 
 (defn land-model-named
@@ -485,7 +487,7 @@
                  (do (dialog/set-dialog model nil) (land-decider model (tokens 1)))
                  (= lands :backup) (do (dialog/set-dialog model nil) (when then (then model tokens)))
                  (= "aux" (on-tab)) (do (dialog/set-dialog model nil) (land-auxiliary model tokens))
-                 (land-model model tokens lands then))
+                 (land-model model tokens lands then :quiet setup))
                nil)
              :kind :models :searchable true :search-placeholder "Type to search models…"
              :empty-label "Loading the model list…"
