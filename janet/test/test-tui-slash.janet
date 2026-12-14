@@ -524,6 +524,27 @@
   (check (and (not (s :open)) (= "al" (s :query))) "Esc goes back to the list, the search kept")
   (press model :escape) (press model :escape))
 
+(deftest "dialog: a text field edits at a caret that moves, holds its limit, and takes a pasted block as one line"
+  (def model (frame-model 100 30))
+  (def got @[])
+  (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input "parser work" :input-max 16))
+  (put d :on-input (fn [model text] (array/push got text) (dialog/set-dialog model nil)))
+  (dialog/set-dialog model d)
+  (press model :home)
+  (type-string model "the ")
+  (check (= "the parser work" (d :input)) "Home, then typing goes in at the start")
+  (press model :end) (press model :left) (press model :left) (press model :left) (press model :left)
+  (press model :backspace)
+  (check (= "the parserwork" (d :input)) "← moves the caret; Backspace takes the character before it")
+  (type-string model " new long")
+  (check (= 16 (length (d :input))) "typing stops at the limit")
+  (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+  (check (= "work" (d :input)) "Ctrl+U clears to the start")
+  (frame/update model (msg/paste "one\ntwo\n"))
+  (check (= "one twowork" (d :input)) "a pasted block: its lines joined with spaces, at the caret")
+  (press model :enter)
+  (check (deep= @["one twowork"] got) "Enter hands over the text"))
+
 (deftest "sheet: the wheel over the list moves the selection, over the detail scrolls it"
   (def model (frame-model 120 34))
   (def s (sheet/open-list-sheet model "Things" (seq [i :range [0 12]] @{:label (string "thing " i)})

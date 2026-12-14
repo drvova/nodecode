@@ -478,6 +478,35 @@
         (+ (if tight 1 3) (max 1 (length (dialog :summary-rows)))))))
 
 
+(defn dialog-input-caret
+  "DIALOG's field caret: a byte offset into :input, at its end unless a key
+  moved it (:input-caret), never past it."
+  [dialog]
+  (def n (length (dialog :input)))
+  (min n (or (dialog :input-caret) n)))
+
+(defn dialog-input-key
+  "Key CODE against DIALOG's field at its caret, held to :input-max bytes.
+  True when the field took it."
+  [dialog code &named ctrl alt]
+  (def f @{:text (dialog :input) :caret (dialog-input-caret dialog)})
+  (when (field/key f code :ctrl ctrl :alt alt :max (dialog :input-max))
+    (put dialog :input (f :text))
+    (put dialog :input-caret (f :caret))
+    true))
+
+(defn dialog-input-insert
+  "TEXT put in DIALOG's field at its caret, held to :input-max bytes."
+  [dialog text]
+  (def f @{:text (dialog :input) :caret (dialog-input-caret dialog)})
+  (def room (if-let [m (dialog :input-max)] (max 0 (- m (length (f :text)))) (length text)))
+  # Cut on a character's start, never inside one.
+  (var cut (min room (length text)))
+  (while (and (pos? cut) (< cut (length text)) (= 0x80 (band (in text cut) 0xC0))) (-- cut))
+  (field/insert f (string/slice text 0 cut))
+  (put dialog :input (f :text))
+  (put dialog :input-caret (f :caret)))
+
 (defn dialog-input-field "[label shown] of a dialog in input mode, or nil." [dialog]
   (when (and dialog (dialog :input-label))
     [(dialog :input-label)
@@ -913,7 +942,8 @@
     (cond
       (dialog :input-label)
       (let [[field-label value] (dialog-input-field dialog)]
-        (past :body field-label (lay/spaces dialog-input-field-gap) value))
+        (past :body field-label (lay/spaces dialog-input-field-gap)
+              (string/slice value 0 (min (length value) (dialog-input-caret dialog)))))
       (layout/find el :search) (past :search (dialog :search)))))
 
 # ------------------------------------------------------------- the keys
@@ -968,7 +998,7 @@
         (let [on-input (dialog :on-input)]
           (cond (= code :enter) (when on-input (on-input model (dialog :input)))
                 (= code :escape) (if on-input (on-input model nil) (put dialog :input-label nil))
-                (when-let [new (text-field-edit (dialog :input) code :ctrl ctrl :alt alt)] (put dialog :input new))))
+                (dialog-input-key dialog code :ctrl ctrl :alt alt)))
         delta (when (pos? count) (put dialog :selection (past-headings rows (wrap-selection (dialog :selection) count delta) delta)))
         (when-let [edge (find |(key-matches model $ k) [:page-up :page-down :scroll-home :scroll-end])]
           (picker-page-move model dialog edge) true) nil
@@ -1036,12 +1066,15 @@
   "Route pasted TEXT to the open dialog as one typed line.  True when it landed."
   [model text]
   (def dialog (current model))
-  (def line (string/trim (string/join (seq [c :in (string/split "\n" (or text ""))] c) "") " \t\r"))
+  # Lines join with a space, not glued end to end.
+  (def line (string/join (filter |(not (empty? $)) (map |(string/trim $ " \t\r") (string/split "\n" (or text "")))) " "))
   (def line (string/join (filter |(not= "" $) (peg/match ~(any (+ (/ (set "\t\r\x00\x01\x02\x03\x04\x05\x06\x07\x08\x0b\x0c\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f") "") (<- 1))) line)) ""))
   (when (and dialog (pos? (length line)))
     (cond
       (sheet? dialog) (do ((dialog :paste) model dialog line) true)
-      (dialog :input-label) (do (put dialog :input (string (dialog :input) line)) true)
+      # Pasted lines join with a space at the caret, not glued end to end.
+      (dialog :input-label)
+      (do (dialog-input-insert dialog line) true)
       (and (dialog :step) (not= :provider (dialog :step)) (not (dialog :searchable))) nil
       (dialog :searchable)
       (do (picker-search-mutate dialog (let [t (string (dialog :search) line)]

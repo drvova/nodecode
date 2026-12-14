@@ -206,6 +206,7 @@
   rename is cancelled (Esc) -- the list it came from takes the screen back."
   [model sid current &opt after]
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (if (string? current) current "")
+                               :input-max 64
                                :input-context "One line, at most 64 characters; empty gives back the name the first prompt makes"
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
   (put d :on-input
