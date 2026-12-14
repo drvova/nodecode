@@ -86,7 +86,7 @@
         (= "accepted" (r "status")) (json/decode (get-in r ["response" "value"] "null"))
         (error (string (r "message")))))
 
-(defn api-call
+(varfn api-call
   "METHOD PATH BODY on the organism's control surface off the loop; THEN
   gets (model value) with VALUE the decoded answer, or a table carrying
   :error on a refusal.  :seconds is how long to wait (30); :detached runs
@@ -119,9 +119,9 @@
 (defn show
   "A command's answer TEXT: the composer status, the Answer picker titled
   TITLE when it is too tall there."
-  [model text &named error-p title]
+  [model text &named error-p title held]
   (def t (string/trimr (string (or text ""))))
-  (unless (empty? t) (composer/show-status model t :error-p error-p :title title))
+  (unless (empty? t) (composer/show-status model t :error-p error-p :title title :held held))
   nil)
 
 # -------------------------------------------------------------- /help, `?`
@@ -133,7 +133,9 @@
   [;(seq [e :in [;slash/slash-catalog ;slash/gateway-commands]]
       (row :label (slash/command-label e) :value (slash/command-label e)
            # The one-line description shows; the longer help words a search still finds.
-           :detail (e :description) :search (e :help-detail)))
+           # The aliases too: "effort" finds /think, as the slash menu does.
+           :detail (e :description)
+           :search (string/join [(or (e :help-detail) "") ;(map |(string "/" $) (or (e :aliases) []))] " ")))
    ;(seq [[action words] :in keys/keybind-actions]
       (let [chords (keys/keybind-chords-label (model :keymap) action)]
         (row :label (or chords "unbound") :detail words
@@ -163,8 +165,13 @@
     model (string "History (" (length prompts) ")")
     (seq [p :in prompts] (row :label (string/replace-all "\n" " ⏎ " p) :value p))
     (fn [model text]
+      # A draft the pick replaces is kept, first in this list, not lost.
+      (def draft (string/trim (editor/value (model :editor))))
+      (def kept (and (not (empty? draft)) (not= draft (string/trim text))))
+      (when kept (history/note-cleared-draft model (editor/value (model :editor))))
       (history/replace-composer-text model text)
       (history/reset-history-navigation model)
+      (when kept (show model "Your draft is kept: ctrl+r lists it first" :held true))
       nil)
     :kind :prompt-history :searchable true :search-placeholder "Type to search prompts…"
     :empty-label "No prompts submitted yet" :no-match-label "No prompts match this filter"
@@ -182,21 +189,23 @@
 
 (defn rename-session
   "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
-  POST it; AFTER runs once named."
+  POST it; AFTER runs with the new name once named, and with nil when the
+  rename is cancelled (Esc) -- the list it came from takes the screen back."
   [model sid current &opt after]
-  (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (or current "")
+  (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (if (string? current) current "")
                                :input-context "One line, at most 64 characters; empty gives back the name the first prompt makes"
                                :hint "enter save  esc cancel"))
   (put d :on-input
        (fn [model text]
          (dialog/set-dialog model nil)
-         (when text
+         (if (nil? text)
+           (when after (after model nil))
            (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" text}
                      (fn [model v]
                        (if (v :error) (show model (v :error) :error-p true)
                          (do (when (= sid (session-id model)) (put model :session-title (v "title")))
                            (show model (string "Named: " (v "title")))
-                           (when after (after model)))))))))
+                           (when after (after model (v "title"))))))))))
   (dialog/set-dialog model d)
   nil)
 
@@ -358,7 +367,13 @@
     true)
   (put d :on-rename (fn [model dialog]
                       (when-let [r (dialog/picker-highlighted-row dialog)]
-                        (rename-session model (r :value) (r :title) open-sessions-dialog))))
+                        (def sid (r :value))
+                        # Back to this list as it stood: its tab, its search, the row renamed.
+                        (rename-session model sid (r :title)
+                                        (fn [model title]
+                                          (when-let [e (by-id sid)] (when (and title (table? e)) (put e "title" title)))
+                                          (dialog/set-dialog model d)
+                                          (lay-out model sid))))))
   # A fold gesture with nothing to fold declines: the arrow walks the tabs.
   (put d :on-arrow (fn [model dialog code]
                      (when-let [r (dialog/picker-highlighted-row dialog)]
@@ -381,7 +396,11 @@
                     (open-ancestors open by-id (session-id model))
                     # The counts arrive with the rows, on the tab the
                     # operator may already have moved to.
-                    (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (d :tab))
+                    # The session open now begun in another folder: the
+                    # list opens on All, where it is, unless a tab was picked.
+                    (def elsewhere (and (= 0 (d :tab)) (by-id (session-id model))
+                                        (not= here (session-folder by-id (session-id model)))))
+                    (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
                     (put d :empty-label "No sessions yet")
                     (lay-out model nil))))))
   nil)
@@ -414,7 +433,9 @@
 (defn- navigate [model cmd]
   (lane-call model cmd (fn [model r]
                          (if (= "accepted" (r "status"))
-                           (show model (navigated-text model cmd r))
+                           # Held: the rewound prompt fills the composer,
+                           # and the word of what moved stands over it.
+                           (show model (navigated-text model cmd r) :held true)
                            (show model (or (r "message") (r "status")) :error-p true)))))
 
 # --------------------------------------------------------------- /changes

@@ -1236,6 +1236,29 @@
     (check (= shown (length (tray))) (string h " rows: " shown " item rows"))
     (check (>= (get-in model [:band :height]) 4) (string h " rows: the transcript keeps 4"))))
 
+(deftest "frame: an undo's resync drops the rewound turn from the screen; a plain replay keeps the fold"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}) (frame/update model (msg/tick)))
+  (defn turn-evs [id text]
+    [{"event" (ev "turn.started" {"model" "m1" "provider" "mock"} id)}
+     {"event" (ev "turn.input_committed" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"} id)}
+     {"event" (ev "turn.completed" {"rounds" 1} id)}])
+  (defn shown? [s] (some |(string/find s $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" [;(turn-evs "t1" "first prompt") ;(turn-evs "t2" "second prompt")]})
+  (check (and (shown? "first prompt") (shown? "second prompt")) "both turns show")
+  (payload {"type" "session_resync_required"})
+  (check (model :resync-pending) "the resync is awaited")
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" (turn-evs "t1" "first prompt")})
+  (check (shown? "first prompt") "the kept turn shows")
+  (check (not (shown? "second prompt")) "the rewound turn is gone")
+  (check (nil? (model :resync-pending)) "once")
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true "accumulated_frames" []})
+  (check (shown? "first prompt") "a replay no resync asked for keeps what it had"))
+
 (deftest "frame: a turn that ends while the terminal is in the background rings it"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

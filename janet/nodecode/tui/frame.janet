@@ -642,7 +642,16 @@
       # A replay from the start carries only what the head's chain shows:
       # a list an undo hid has no fact in it to overwrite it with.
       (when (and (nil? (p "resumed_after")) (= 0 (or (p "replay_chunk_index") 0)))
-        (put (model :state) :todos nil))
+        (put (model :state) :todos nil)
+        # A replay the organism asked for (an undo, a rewind from /tree)
+        # is the chain whole: the fold starts over, or the turns the move
+        # left behind stay on the screen.
+        (when (model :resync-pending)
+          (put model :resync-pending nil)
+          (put model :state (ig/make-state))
+          (put model :expanded-tool-call nil)
+          (put model :folds (table/weak-keys 64))
+          (put model :mark nil) (put model :select nil)))
       (each fr (or (p "accumulated_frames") [])
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (put model :replaying false)
@@ -696,7 +705,9 @@
         (array/push organism-notes-shown t)
         (unless (paint/home-screen? model)
           (ig/ingest-system-notice (model :state) t :metadata {"bare" true}))))
-    "session_resync_required" (let [lane (model :client)] (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
+    "session_resync_required" (let [lane (model :client)]
+                                (put model :resync-pending true)
+                                (set cmd (fn [] (when lane (gw/subscribe lane)) nil)))
     "sync_protocol_error" (composer/show-status model (string "protocol: " (p "message")) :error-p true))
   (put model :transcript-dirty true)
   [model cmd])

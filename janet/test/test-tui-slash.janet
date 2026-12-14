@@ -175,6 +175,28 @@
   (check (= "History (2)" (d :title)))
   (press model :escape))
 
+(deftest "dialog: a Ctrl+R pick over a draft keeps the draft, first in the list"
+  (def model (frame-model 100 30))
+  (put model :history-loaded true)
+  (put model :prompt-history @["fix it"])
+  (type-string model "half a thought")
+  (commands/open-prompt-history-dialog model)
+  (press model :enter)
+  (check (= "fix it" (editor/value (model :editor))) "the pick is in the composer")
+  (check (= "half a thought" (first (model :prompt-history))) "the draft is kept")
+  (check (= "Your draft is kept: ctrl+r lists it first" ((composer/active-status model) :text)) "and the status says so over the pick")
+  (commands/open-prompt-history-dialog model)
+  (press model :enter)
+  (check (= "half a thought" (editor/value (model :editor))) "the next ctrl+r brings it back"))
+
+(deftest "dialog: /help finds a command by its alias"
+  (def model (frame-model 100 30))
+  (commands/open-help-dialog model)
+  (type-string model "effort")
+  (def visible (map |($ :label) (dialog/picker-visible-rows (dialog/current model))))
+  (check (index-of "/think" visible) "effort finds /think")
+  (press model :escape))
+
 (deftest "dialog: an empty list's footer leaves out the keys that act on a row"
   (def model (frame-model 100 30))
   (dialog/open-picker-dialog model "Changes (0)" @[] (fn [model v] nil)
