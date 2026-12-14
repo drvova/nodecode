@@ -154,9 +154,11 @@
 
 # ------------------------------------------------------- /history, Ctrl+R
 
-(defn open-prompt-history-dialog "Every prompt this shell submitted, newest first: Enter puts one in the composer." [model]
+(defn open-prompt-history-dialog "The prompts this shell submitted, newest first, each once: Enter puts one in the composer." [model]
   (history/ensure-composer-history model)
-  (def prompts (model :prompt-history))
+  # One row a prompt, where it was last sent: Up in the composer still walks every send.
+  (def seen @{})
+  (def prompts (filter |(unless (seen $) (put seen $ true)) (model :prompt-history)))
   (dialog/open-picker-dialog
     model (string "History (" (length prompts) ")")
     (seq [p :in prompts] (row :label (string/replace-all "\n" " ⏎ " p) :value p))

@@ -165,6 +165,16 @@
   (check (nil? (dialog/current model)) "a key's row closes")
   (check (string/has-prefix? "Press Ctrl+C: " ((composer/active-status model) :text)) "and says which key to press"))
 
+(deftest "dialog: Ctrl+R history lists a prompt sent twice once"
+  (def model (frame-model 100 30))
+  (put model :history-loaded true)
+  (put model :prompt-history @["/models" "/models" "fix it" "/models"])
+  (commands/open-prompt-history-dialog model)
+  (def d (dialog/current model))
+  (check (deep= @["/models" "fix it"] (map |($ :label) (dialog/picker-visible-rows d))) "newest place kept")
+  (check (= "History (2)" (d :title)))
+  (press model :escape))
+
 (deftest "dialog: /help covers the catalog and searches"
   (def model (frame-model 100 30))
   (def labels (map |($ :label) (commands/help-dialog-rows model)))
