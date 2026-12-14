@@ -150,7 +150,8 @@
                         (if window (string " / " (tokens-text window)) "") " tokens") :bold true)
      (seg :text (if window (string " · " (share total data) " used") " · window unknown") :tone :muted)]
     ;(if window
-       [(seq [[t part] :in (progress/gauge share-of gauge-width :tick ratio)]
+       # Any use at all fills a cell, as the footer's gauge does.
+       [(seq [[t part] :in (progress/gauge (if (pos? total) (max share-of (/ 1 gauge-width)) share-of) gauge-width :tick ratio)]
           (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest)))]
        [])
     # The window's line: the model is named on the line above it.

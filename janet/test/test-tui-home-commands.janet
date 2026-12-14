@@ -796,4 +796,10 @@ print(json.dumps(res))
   (check (= "/context x" (string/trim (editor/value (model :editor)))) (editor/value (model :editor)))
   (check (= "/context: no part named \"x\"; /context alone lists them" (status-said model)) (status-said model)))
 
+(deftest "/context's meter fills a cell at any use, as the footer's does"
+  (def model (frame-model))
+  (def rows (home/context-summary-rows model (merge context-data {"total" 3000 "window" 1000000})))
+  (def gauge (find |(some (fn [sg] (string/find "─" (sg :text))) $) rows))
+  (check (and gauge (some |(string/find "━" ($ :text)) gauge)) "a used cell shows at 0.3%"))
+
 (finish)
