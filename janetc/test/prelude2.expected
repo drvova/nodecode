@@ -1,0 +1,29 @@
+(false "boom")
+(true 2)
+(97 10)
+5
+(false "bad 7")
+(10 20)
+(1 2)
+(false "x")
+1
+close 10
+11
+nil
+close 3
+6
+:no
+:a
+(:val :val 1)
+3
+:yes
+nil
+(3 nil false 1)
+@{:a @[1] :b 1}
+@{(1 2) @"s"}
+(true false true true false true)
+(1 -1 -1 true)
+@[true false true false false true]
+@[false true true false true]
+(:out :err :err-color :lint-warn :executable)
+:done

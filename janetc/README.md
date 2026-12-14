@@ -210,9 +210,13 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   networking (`net/`) and native C modules, which need Janet's C ABI and VM.
 - The standard library has two layers. The runtime holds what Janet writes in C (including
   `math/`, `array/`, `buffer/`, `table/`, `slice`, `cmp`, `next`, `hash`). `lib/janet/prelude.janet`
-  ports about 90 functions and macros of `boot.janet` (`take`/`drop`, `find`, `some`, `mapcat`,
-  `frequencies`, `group-by`, `get-in`/`put-in`/`update-in`, `merge`, `deep=`, `freeze`, `if-let`,
-  `when-let`, `assert`, `defer`, `with-syms`, `with-dyns`, `-?>`, ...); the compiler splices in
+  ports about 110 functions and macros of `boot.janet` (`take`/`drop`, `find`, `some`, `mapcat`,
+  `frequencies`, `group-by`, `get-in`/`put-in`/`update-in`, `merge`, `deep=`, `freeze`, `thaw`,
+  `if-let`, `when-let`, `assert`, `assertf`, `protect`, `defer`, `with-syms`, `with-dyns`,
+  `with-vars`, `with-env`, `when-with`/`if-with`, `delay`, `chr`, `any?`, polymorphic `compare`
+  and `compare<` and friends, `ev/with-deadline`, `-?>`, ...). `comptime` and `compwhen`
+  evaluate their form at compile time by expanding a local macro, so the form may use only
+  what a macro body may. The compiler splices in
   only the definitions a program (or a module it imports) mentions, and a program's own
   definition of a name replaces the prelude's.
 - `(:m obj & args)` is a method call, as in Janet's VM: it calls `(get obj :m)` with `obj` and

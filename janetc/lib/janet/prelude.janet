@@ -259,11 +259,28 @@
   ret)
 (defn max-of [args] (extreme > args))
 (defn min-of [args] (extreme < args))
-(defn compare= [x y] (= (compare x y) 0))
-(defn compare< [x y] (< (compare x y) 0))
-(defn compare<= [x y] (<= (compare x y) 0))
-(defn compare> [x y] (> (compare x y) 0))
-(defn compare>= [x y] (>= (compare x y) 0))
+# Polymorphic compare: a :compare method on either argument wins over cmp.
+(defn compare [x y]
+  (def f (get x :compare))
+  (def f-res (if f (f x y)))
+  (if f-res
+    f-res
+    (do
+      (def g (get y :compare))
+      (def g-res (if g (- (g y x))))
+      (if g-res g-res (cmp x y)))))
+(defn- compare-reduce [op xs]
+  (var res true)
+  (var x (get xs 0))
+  (for i 1 (length xs)
+    (def y (in xs i))
+    (if (op (compare x y) 0) (set x y) (do (set res false) (break))))
+  res)
+(defn compare= [& xs] (compare-reduce = xs))
+(defn compare< [& xs] (compare-reduce < xs))
+(defn compare<= [& xs] (compare-reduce <= xs))
+(defn compare> [& xs] (compare-reduce > xs))
+(defn compare>= [& xs] (compare-reduce >= xs))
 (defn mean [xs]
   (if (zero? (length xs)) math/nan (/ (sum xs) (length xs))))
 (defn product [xs]
@@ -303,7 +320,7 @@
   (case (type ds)
     :array (map thaw ds)
     :tuple (map thaw ds)
-    :table (do (def t @{}) (eachk k ds (put t (thaw k) (thaw (in ds k)))) t)
+    :table (do (def t @{}) (eachp [k v] (table/proto-flatten ds) (put t (thaw k) (thaw v))) t)
     :struct (do (def t @{}) (eachk k ds (put t (thaw k) (thaw (in ds k)))) t)
     :string (buffer ds)
     ds))
@@ -460,3 +477,99 @@
   fiber)
 (defn compile [ast &opt env source lints]
   (error "compile: janetc compiles ahead of time and has no runtime compiler"))
+
+# ---- more boot.janet macros and functions -------------------------------------------
+# Dynamic binding names, as defdyn makes them.
+(def *lint-warn* :lint-warn)
+(def *out* :out)
+(def *err* :err)
+(def *err-color* :err-color)
+(def *executable* :executable)
+(defmacro protect [& body]
+  (def f (gensym))
+  (def r (gensym))
+  ~(let [,f (fiber/new (fn [] ,;body) :ie)
+         ,r (resume ,f)]
+     [(not= :error (fiber/status ,f)) ,r]))
+(defmacro chr [c]
+  (unless (and (string? c) (= (length c) 1))
+    (error (string/format "expected string of length 1, got %v" c)))
+  (in c 0))
+(defmacro assertf [x fmt & args]
+  (def v (gensym))
+  ~(do (def ,v ,x) (if ,v ,v (errorf ,fmt ,;args))))
+(defmacro with-vars [vars & body]
+  (def len (length vars))
+  (unless (even? len) (error "expected even number of argument to vars"))
+  (def saveold @[])
+  (def setnew @[])
+  (def restoreold @[])
+  (var i 0)
+  (while (< i len)
+    (def t (gensym))
+    (array/push saveold ~(def ,t ,(in vars i)))
+    (array/push setnew ~(set ,(in vars i) ,(in vars (+ i 1))))
+    (array/push restoreold ~(set ,(in vars i) ,t))
+    (+= i 2))
+  (def ret (gensym))
+  (def f (gensym))
+  ~(do
+     ,;saveold
+     (def ,f (fiber/new (fn [] ,;setnew ,;body) :ti))
+     (def ,ret (resume ,f))
+     ,;restoreold
+     (if (= (fiber/status ,f) :dead) ,ret (propagate ,ret ,f))))
+(defmacro when-with [[binding ctor dtor] & body]
+  ~(when-let [,binding ,ctor] (with [,binding ,binding ,dtor] ,;body)))
+(defmacro if-with [[binding ctor dtor] truthy &opt falsey]
+  ~(if-let [,binding ,ctor] (with [,binding ,binding ,dtor] ,truthy) ,falsey))
+# Janet passes the table as fiber/new's environment argument; janetc's fiber/new takes no
+# third argument, so the environment is attached with fiber/setenv before the first resume.
+(defmacro with-env [env & body]
+  ~(resume (fiber/setenv (fiber/new (fn [] ,;body) "") ,env)))
+(defmacro delay [& forms]
+  (def state (gensym))
+  (def loaded (gensym))
+  ~((fn []
+      (var ,state nil)
+      (var ,loaded nil)
+      (fn []
+        (if ,loaded
+          ,state
+          (do (set ,loaded true) (set ,state (do ,;forms))))))))
+# janetc has no runtime eval; a macro body already runs at compile time, so the form is
+# evaluated by expanding a fresh local macro whose body it is.
+(defmacro comptime [x]
+  (def m (gensym))
+  ~(do (defmacro ,m [] ,x) (,m)))
+(defmacro compwhen [cnd & body]
+  (def m (gensym))
+  ~(upscope (defmacro ,m [] (if ,cnd '(upscope ,;body))) (,m)))
+(defmacro ev/with-deadline [sec & body]
+  (def f (gensym))
+  ~(let [,f (coro ,;body)]
+     (ev/deadline ,sec nil ,f)
+     (resume ,f)))
+(defn any? [x]
+  (var res nil)
+  (loop [v :in x :until res] (set res v))
+  res)
+# Needs tuple/type, tuple/setmap and tuple/sourcemap from the runtime.
+(defn keep-syntax [before after]
+  (if (and (= :tuple (type before)) (= :tuple (type after)))
+    (do
+      (def res (if (= :parens (tuple/type before)) (tuple/slice after) (tuple/brackets ;after)))
+      (tuple/setmap res ;(tuple/sourcemap before)))
+    after))
+(defn keep-syntax! [before after]
+  (keep-syntax before (if (= :array (type after)) (tuple/slice after) after)))
+(defn thaw-keep-keys [ds]
+  (case (type ds)
+    :array (map thaw-keep-keys ds)
+    :tuple (map thaw-keep-keys ds)
+    :table (do (def t @{}) (eachp [k v] (table/proto-flatten ds) (put t k (thaw-keep-keys v))) t)
+    :struct (do (def t @{}) (eachk k ds (put t k (thaw-keep-keys (in ds k)))) t)
+    :string (buffer ds)
+    ds))
+(defn even? [x] (= 0 (compare 0 (mod x 2))))
+(defn odd? [x] (= 0 (compare 1 (mod x 2))))
