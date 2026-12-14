@@ -1895,4 +1895,14 @@
   (check (not (empty? (string/trim (rows 0)))) (string "the header holds the top row: " (string/format "%q" rows)))
   (check (string/find "Reply with" (rows 0)) (string "the session's title in it: " (rows 0))))
 
+(deftest "the landing tip: the first run's first, later ones vary from launch to launch"
+  (def was paint/generation-count)
+  (set paint/generation-count (fn [] 1))
+  (check (= (first paint/home-tips) (paint/home-tip (frame-model 100 30))) "the first run's tip says what to try")
+  (set paint/generation-count (fn [] 5))
+  (def seen @{})
+  (for _ 0 40 (put seen (paint/home-tip (frame-model 100 30)) true))
+  (check (> (length seen) 2) (string "later launches vary: " (length seen) " tips seen"))
+  (set paint/generation-count was))
+
 (finish)

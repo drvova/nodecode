@@ -519,12 +519,15 @@
 (defn home-logo-start-row "The row the logo starts at." [height &opt extra]
   (if (<= height 12) 2 (max 2 (math/floor (/ (- height 11 (or extra 0)) 2)))))
 
-(defn- generation-count [] (try (length (generations/all)) ([_] 0)))
+(varfn generation-count "How many generations this home holds." [] (try (length (generations/all)) ([_] 0)))
 
 (defn home-tip "MODEL's tip, picked at its first landing screen." [model]
   (or (model :home-tip)
-      (let [tip (if (zero? (generation-count)) (first home-tips)
-                  (home-tips (math/floor (* (math/random) (length home-tips)))))]
+      # The first run (the boot's sealed generation alone) has the first
+      # tip; later ones any, picked anew each launch (math/random is not
+      # seeded per process, so it picked the same one every time).
+      (let [tip (if (<= (generation-count) 1) (first home-tips)
+                  (home-tips (% (get (os/cryptorand 1) 0) (length home-tips))))]
         (put model :home-tip tip)
         tip)))
 
