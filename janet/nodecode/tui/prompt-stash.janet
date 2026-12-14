@@ -10,16 +10,34 @@
 # `[Image #N]' pictures its markers name (both live on the model, not the
 # editor, so they travel with it).
 #
+# A draft left when the shell quits is kept on disk, under the session
+# it was typed in (~/.nodecode/drafts), and put back when that session
+# opens in a later shell; staged pictures are not kept.
+#
 # Narrowed: prime queues a new head in front of an unrestored draft; here
 # a switch always empties the composer before restoring, so a session's
 # draft is always restored on its opening and one draft per session is
 # all there is to keep.
 
+(import ../json)
+(import ../paths)
 (import ./editor)
 (import ./history)
 (import ./composer)
 
 (def restored-status "What the composer says over a draft put back." "Draft restored")
+(def kept-status "What the composer says over a draft a quit left." "Your draft from last time is back")
+
+(var drafts-path
+  "Where drafts left at a quit persist, a JSON object by session id; nil
+  persists nothing (tests)."
+  :default)
+
+(defn set-drafts-path! "Point the kept drafts at PATH (nil: no file)." [path]
+  (set drafts-path path))
+
+(defn- drafts-file []
+  (if (= drafts-path :default) (paths/home "drafts") drafts-path))
 
 (defn- stashes [model] (model :prompt-stashes))
 
@@ -52,9 +70,11 @@
     (put ed :row row)
     (put ed :col (min (s :col) (length ((ed :lines) row))))
     (put model :pastes (array/concat @[] (model :pastes) (s :pastes)))
+    # A paste made next numbers past the markers put back.
+    (put model :paste-counter (max (or (model :paste-counter) 0) ;(map |(or (get $ 0) 0) (s :pastes))))
     (put model :pending-images (array/concat @[] (or (model :pending-images) @[]) (s :images)))
     (history/reset-history-navigation model)
-    (composer/show-status model restored-status)
+    (composer/show-status model (if (s :kept) kept-status restored-status))
     # Held under the draft until it changes: a draft hides a passing status.
     (when-let [st (model :composer-status)] (put st :held true))
     true))
@@ -68,3 +88,47 @@
   (when (not= from to)
     (stash-draft model from)
     (restore-draft model to)))
+
+(defn- read-kept []
+  (def f (drafts-file))
+  (def v (when f (try (json/decode (slurp f)) ([_] nil))))
+  (if (dictionary? v) v @{}))
+
+(defn load-kept-drafts
+  "Take the drafts a quit left (~/.nodecode/drafts) into the stash, each
+  for its session's opening, and put SESSION-ID's back now; true when it
+  was.  Taken drafts leave the file: two shells never both put one back."
+  [model session-id]
+  (def kept (read-kept))
+  (when (pos? (length kept))
+    (eachp [sid d] kept
+      (when (and (string? sid) (dictionary? d) (string? (d "text")) (not (get (stashes model) sid)))
+        (put (stashes model) sid
+             @{:text (d "text") :row (or (d "row") 0) :col (or (d "col") 0) :kept true
+               :pastes (seq [p :in (or (d "pastes") []) :when (and (indexed? p) (number? (get p 0)) (string? (get p 1)))]
+                         [(p 0) (p 1)])
+               :images @[]})))
+    (when-let [f (drafts-file)] (try (os/rm f) ([_] nil))))
+  (restore-draft model session-id))
+
+(defn save-kept-drafts
+  "Write the composer's draft under SESSION-ID and every stashed one to
+  ~/.nodecode/drafts, beside what another shell left there, for a later
+  shell to put back."
+  [model session-id]
+  (when-let [f (drafts-file)]
+    (def out (read-kept))
+    (defn keep [sid text row col pastes]
+      (put out sid @{"text" text "row" row "col" col
+                     "pastes" (seq [[id t] :in (or pastes [])] [id t])}))
+    (eachp [sid s] (stashes model)
+      (when (and (string? sid) s) (keep sid (s :text) (s :row) (s :col) (s :pastes))))
+    (def ed (model :editor))
+    (when session-id
+      (if (editor/empty-editor? ed)
+        (put out session-id nil)
+        (keep session-id (editor/value ed) (ed :row) (ed :col) (model :pastes))))
+    (try
+      (if (empty? out) (when (os/stat f) (os/rm f))
+        (spit f (json/encode out)))
+      ([_] nil))))

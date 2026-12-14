@@ -30,6 +30,7 @@
 (import ./frame)
 (import ./view)
 (import ./mouse)
+(import ./prompt-stash)
 (import ./composer)
 (import ./editor)
 (import ./connection)
@@ -166,6 +167,8 @@
     (composer/show-status model "The prompt sends once the organism answers; edit it to keep it here"))
   (when refusal (put model :launch-refusal refusal))
   (when notice (composer/show-status model notice))
+  # A draft a quit left, in this session or another: back with its session.
+  (try (prompt-stash/load-kept-drafts model (lane :session-id)) ([_] nil))
   (put model :target (try (provider/target) ([_] @{})))
   (def fibers @[])
   (def boot
@@ -198,6 +201,9 @@
   (defer (do (each f fibers (try (ev/cancel f "stopped") ([_] nil)))
            (try ((get-in lane [:conn :close])) ([_] nil)))
     (program/run prog))
+  # The draft left now, for the shell that opens its session next.
+  (let [model (or (prog :model) model)]
+    (try (prompt-stash/save-kept-drafts model (model :session-id)) ([_] nil)))
   # /profile's Enter: this shell again, in the home it picked.
   # The way back to the session left is said first: run-in-place does
   # not return.
