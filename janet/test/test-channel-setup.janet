@@ -101,4 +101,14 @@
 
 ((tg :close))
 ((provider :close))
+(deftest "a setup left before anything is saved turns its cell off again"
+  (defn on? [name] (get (find |(= name ($ "name")) ((call "GET" "/api/gateway/cells" nil) "cells")) "on"))
+  (def setup (cs/new-setup call "slack"))
+  (cs/start setup)
+  (check (on? "channel-slack") "on, to read what it asks")
+  (check (find |(string/find "leaving before you save turns it off" ($ 0)) (setup :done)) "and it says so, not that it is on for good")
+  (check (= "Nothing saved: channel-slack is off again" (cs/abandon setup)))
+  (check (not (on? "channel-slack")) "off again")
+  (check (nil? (cs/abandon setup)) "and once only"))
+
 (finish)

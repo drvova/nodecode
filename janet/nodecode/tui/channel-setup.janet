@@ -65,12 +65,20 @@
                      (when (= busy (dialog/current model))
                        (if (= r :closed) (dialog/set-dialog model nil) (refresh model setup))))))
 
+(defn- leave
+  "Esc out of SETUP: a cell it switched on with nothing saved goes off."
+  [model setup]
+  (when (and (setup :turned-on) (not (setup :kept)))
+    (dialog/off-loop model (fn [] (cs/abandon setup))
+                     (fn [model r] (when (string? r) (composer/show-status model r))))))
+
 (defn step-dialog
   "The open step of SETUP as a dialog."
   [model setup]
   (def title (string "Set up " (cs/channel-label setup)))
   (def summary (summary-rows setup))
-  (def common [:kind :channel-setup :summary-rows summary :header-rows (+ 3 (max 1 (length summary)))])
+  (def common [:kind :channel-setup :summary-rows summary :header-rows (+ 3 (max 1 (length summary)))
+               :on-cancel (fn [model] (leave model setup))])
   (defn reply [text] (fn [model _] (act model setup |(cs/reply $ text)) nil))
   (cond
     (setup :busy)
@@ -92,7 +100,7 @@
                                                    (or (field "doc") ""))
                                   :hint "enter save  esc close  ctrl+u clear" ;common)]
       (put d :on-input (fn [model text]
-                         (if (nil? text) (dialog/set-dialog model nil)
+                         (if (nil? text) (do (dialog/set-dialog model nil) (leave model setup))
                            (act model setup |(cs/reply $ text)))))
       d)
     (= :check (setup :step))
@@ -100,7 +108,8 @@
                           :summary-rows @[;summary ;(seq [l :in (setup :check)] [(seg :text (string "  " l) :tone :muted)])]
                           :header-rows (+ 3 (length summary) (length (setup :check)))
                           :rows @[(row :label "Go on" :value "") (row :label "Paste another token" :value "e")]
-                          :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) :kind :channel-setup)
+                          :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) :kind :channel-setup
+                          :on-cancel (fn [model] (leave model setup)))
     (= :wait (setup :step))
     (let [since (os/clock :monotonic)
           d (dialog/picker-dialog :title title :context "Waiting" :rows @[]

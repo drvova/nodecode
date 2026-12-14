@@ -193,8 +193,21 @@
       (do (put setup :step :loading)
         (ask setup (fn [] (call setup "POST" "/api/gateway/cells" @{"name" cell "on" true}))
              (fn [answer]
-               (fold setup (first (util/lines (or (get answer "text") (string cell " is on")))))
+               # On to read its settings, not yet to keep: leaving before
+               # anything is saved turns it off again (abandon).
+               (put setup :turned-on cell)
+               (fold setup (string cell " is on while you set it up; leaving before you save turns it off"))
                (read-section setup)))))))
+
+(defn abandon
+  "Leave SETUP: a channel cell it switched on, with nothing saved for it,
+  goes off again.  Returns the words to say, or nil."
+  [setup]
+  (when-let [cell (and (not (setup :kept)) (setup :turned-on))]
+    (put setup :turned-on nil)
+    (def [ok _] (try [true (call setup "POST" "/api/gateway/cells" @{"name" cell "on" false})] ([e] [false e])))
+    (if ok (string "Nothing saved: " cell " is off again")
+      (string "Nothing saved, yet " cell " stays on: /cells turns it off"))))
 
 (defn secret
   "The section's secret pair as [NOUN ENV FILE SET], SET the member that
@@ -229,7 +242,7 @@
   (cond
     (not (empty? text))
     (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" (setup :path) "secret" text}))
-         (fn [_] (read-section setup check)))
+         (fn [_] (put setup :kept true) (read-section setup check)))
     (get (secret setup) 3) (check setup)
     (say setup (string "Paste the " (get (secret setup) 0) " first.") :system)))
 
@@ -315,7 +328,7 @@
 (defn- write [setup value summary]
   (def name ((setup :field) "name"))
   (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) name] "value" value}))
-       (fn [_] (fold setup summary) (next-field setup))))
+       (fn [_] (put setup :kept true) (fold setup summary) (next-field setup))))
 
 (defn keep-field
   "Leave the open field as it stands, folded into what it says."
