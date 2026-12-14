@@ -37,6 +37,15 @@
 
 (defn model-of [w] @{:band w :term-width 84})
 
+(deftest "band: a short band ends on its last text, not on trailing blank rows"
+  (def rows ["one" "two" "three" "Worked for 1s" "" ""])
+  (def short (band-of 3 rows))
+  (m/band-window-goto-bottom short)
+  (check (= 1 (m/band-window-offset short)) "three rows down to Worked for")
+  (def tall (band-of 8 ["a" "b" "c" "d" "e" "f" "g" "h" "i" "" ""]))
+  (m/band-window-goto-bottom tall)
+  (check (= 3 (m/band-window-offset tall)) "a taller band keeps its trailing room"))
+
 (deftest "band: a projection's prompt blocks are spans of the lines they own"
   (def p1 (prompt-ref)) (def p2 (prompt-ref))
   (def spans (m/refs-prompt-spans [p1 p1 @{:role "assistant" :kind :text} p2 @{:role "user" :kind :text :recorded true}]))

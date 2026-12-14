@@ -159,9 +159,30 @@
                  0))
   [start rows (if (pos? rows) spacer 0) omitted])
 
+(def band-short-rows
+  "A band this short (a short window under a docked panel) ends on its
+  last text: its trailing blank rows would be all it showed."
+  5)
+
+(defn- band-trailing-blanks
+  "The blank rows ending W's content (its tail lanes, then its lines), at
+  most W's height."
+  [w]
+  (var n 0)
+  (var done false)
+  (def tail (or (w :tail-plains) []))
+  (def lines (or (w :plains) []))
+  (def cap (or (w :height) 0))
+  (loop [i :down-to [(dec (+ (length lines) (length tail))) 0] :until done]
+    (def p (if (>= i (length lines)) (tail (- i (length lines))) (lines i)))
+    (if (and (< n cap) (or (nil? p) (empty? (string/trim (string p))))) (++ n) (set done true)))
+  n)
+
 (defn band-window-max-offset
   "The last scroll offset, including the pinned prompt's separator budget."
   [w]
+  (def trim (if (<= (or (w :height) 0) band-short-rows) (band-trailing-blanks w) 0))
+  (def w (if (pos? trim) (merge w {:count (- (w :count) trim)}) w))
   (def end (max 0 (- (w :count) (w :height))))
   (def span (ig/find-last |(<= ($ 0) end) (or (w :prompt-spans) [])))
   (def [_ _ spacer omitted] (if span (band-window-prompt-header w span) [0 0 0 0]))

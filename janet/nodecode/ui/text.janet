@@ -263,7 +263,9 @@
               # A cut through a word goes back to the word's start when
               # that keeps most of the room: "Start a fresh…", not "ses…".
               (when (and mark (pos? (length head)) (< (length head) (length (s :text)))
-                         (not= 32 (last head)) (not= 32 ((s :text) (length head))))
+                         (not= 32 (last head))
+                         # A whole word followed by its punctuation is no cut through one.
+                         (not (index-of ((s :text) (length head)) (string/bytes " ,.;:)!?"))))
                 (when-let [sp (last (string/find-all " " head))]
                   (when (>= (+ used (display-width (string/slice head 0 sp))) (* 0.6 budget))
                     (set head (string/slice head 0 sp)))))
