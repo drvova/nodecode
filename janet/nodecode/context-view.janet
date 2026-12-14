@@ -31,9 +31,10 @@
 
 (defn- turn-units
   "SID's retained turns, in the order they end, each @{:turn-id :number
-  :tokens :prompt :terminal}: the units an eviction takes, oldest first."
+  :tokens :prompt :terminal}: the units an eviction takes, oldest first.
+  A fork's carried turns count: its requests send them."
   [st sid running]
-  (def events (store/session-events st sid))
+  (def events (checkpoint/composed-events st sid))
   (def evicted (context/evicted-turns events))
   (def [visible _] (checkpoint/visible-turn-set st sid))
   (def order (context/turn-order events))
@@ -101,7 +102,8 @@
   (def history (sum (map |($ :tokens) units)))
   (def estimate (+ standing tools-total history))
   (when (pos? estimate)
-    (def events (store/session-events st sid))
+    # A fork's carried rounds measured the window it inherits.
+    (def events (checkpoint/composed-events st sid))
     (def newest (last (filter |(and (= "turn.usage" ($ "type")) (not (get-in $ ["payload" "voided"]))
                                  (pos? (usage-occupancy ($ "payload")))) events)))
     (def evicted-after (and newest (find |(and (context/eviction-fact? $) (> ($ "seq") (newest "seq"))) events)))

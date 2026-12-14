@@ -86,7 +86,10 @@
   (check (= "s-home" (body "parent")) "the fork names this session its parent")
   (check (nil? (body "cwd")) "and no folder: it works where its parent does")
   (check (= switched (body "session_id")) "the shell switches to it")
-  (check (= "Forked from s-home" (status-said model)))
+  (check (= "Forked from s-home" (status-said model)) "an untitled parent by its id")
+  (put model :session-title "Printf demo")
+  (run-line model "/fork")
+  (check (= "Forked from \"Printf demo\"" (status-said model)) "a named one by its name")
   (run-line model "/fork now")
   (check (string/find "does not take arguments" (status-said model))))
 

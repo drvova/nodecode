@@ -59,11 +59,12 @@
   "/fork: a new session at the current head of this one, switched to."
   [model]
   (def parent (session-id model))
+  (def title (format/text? (model :session-title)))
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]
               (if (v :error) (show model (string "fork: " (v :error)) :error-p true)
                 (do (switch-to model (v "session_id"))
-                  (show model (string "Forked from " parent)))))))
+                  (show model (string "Forked from " (if title (string "\"" title "\"") parent))))))))
 
 # --------------------------------------------------------------- /context
 

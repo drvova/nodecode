@@ -1050,7 +1050,8 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   "Turns of SID to evict so the context fits the window: oldest first,
   never the running one. Returns the turn ids."
   [st sid running-turn budget]
-  (def events (store/session-events st sid))
+  # A fork's carried turns are in its window too, and leave it the same way.
+  (def events (checkpoint/composed-events st sid))
   (def evicted (evicted-turns events))
   (def [visible _] (checkpoint/visible-turn-set st sid))
   (def order (filter |(and (not= $ running-turn) (not (evicted $)) (visible $)) (turn-order events)))

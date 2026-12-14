@@ -920,7 +920,8 @@
   (half by default, never the newest) or THROUGH a turn. {:count :ids :kept},
   or the refusal."
   [sid percent through]
-  (def events (events-of sid))
+  # A fork's carried turns too: its requests send them.
+  (def events (checkpoint/composed-events (st) sid))
   (def gone @{})
   (each e events (when (context/eviction-fact? e) (each t (get-in e ["payload" "turns"] []) (put gone t true))))
   (def kept (filter |(not (gone $)) (context/turn-order events)))
@@ -1652,6 +1653,11 @@
   (context/context-answer), over the session's standing prompt, tools and
   target."
   [sid args]
+  # A fork standing by becomes durable here, as /btw makes it: the turns
+  # it carries are its context, and eviction then reaches them.
+  (when (and (string? sid) (get (standby sid) :parent)) (gateway/materialize-standby sid))
+  (when (and (string? sid) (standby sid))
+    (refuse 409 "nothing_in_context" "nothing in the context yet: the session has no prompt"))
   (unless (and (string? sid) (store/session (st) sid))
     (refuse 400 "invalid_request" "context needs a session: session_id names one"))
   (def s (turn/session sid))
