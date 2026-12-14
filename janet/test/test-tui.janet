@@ -944,6 +944,8 @@
   (defn row [] (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
   (put lay/scope :now-ms nil)
   (check (and (nil? ((row) :ended-ms)) (nil? ((lay/call-line-parts (row)) 5))) "detached: no end, no time yet")
+  (def detached ((lay/run-tail-lline (row) 100) :text))
+  (check (string/has-suffix? " · in the background" (string/trimr detached)) (string "a part of its own: " detached))
   (ig/apply-event st (at "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
                                              "metadata" {"background_shell" {"status" "exited" "exit_code" 0}}}
                          "2026-01-01T10:01:05.500Z"))

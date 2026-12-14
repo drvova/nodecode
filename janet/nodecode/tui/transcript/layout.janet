@@ -911,7 +911,9 @@
   words cut inside so the rest stays whole on one row, laid in ROLE's
   gutter."
   [row width &named role]
-  (def status (tool-status-text (row :tool-status)))
+  # The status is a part of its own, not a word run onto the counts
+  # (`↑ 1 line · stopped', not `↑ 1 line stopped').
+  (def status (let [t (tool-status-text (row :tool-status))] (if (empty? t) t (string " ·" t))))
   (def [mark mark-tone name words counts took] (call-line-parts row))
   (def lead (string mark " " name))
   (def tail (if counts (string " · " counts) ""))
