@@ -143,6 +143,7 @@
   (check (string/find "default window" text) "the window's first part stays")
   (check (deep= @["a" " · b"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b · c"}] 5))) "a part cut off a segment's tail")
   (check (deep= @["a"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b"}] 2))) "a segment of one part goes whole")
+  (check (deep= @["learned window · evicts at 85% (850k)"] (map |($ :text) (dialog/fit-summary-segs [{:text "learned window · evicts at 85% (850k), down to 50%"}] 40))) "a part's , clause goes before the part")
   (press model :escape))
 
 (deftest "/context: a part says what it is, and Esc comes back to its row"
