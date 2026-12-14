@@ -2550,7 +2550,7 @@ print(json.dumps({"seen": seen}))
   # Another session's draft, stashed by a switch, is kept too.
   (frame/switch-session one "s-2")
   (editor/insert (one :editor) "second")
-  (prompt-stash/save-kept-drafts one "s-2")
+  (check (prompt-stash/save-kept-drafts one "s-2") "the composer's draft is said kept")
   (check (os/stat path) "the drafts are written")
   (def two (m/make-model :session-id "s-1"))
   (frame/update two (msg/window-size 80 24))

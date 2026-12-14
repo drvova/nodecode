@@ -114,7 +114,7 @@
 (defn save-kept-drafts
   "Write the composer's draft under SESSION-ID and every stashed one to
   ~/.nodecode/drafts, beside what another shell left there, for a later
-  shell to put back."
+  shell to put back; true when the composer's own draft was kept."
   [model session-id]
   (when-let [f (drafts-file)]
     (def out (read-kept))
@@ -129,6 +129,7 @@
         (put out session-id nil)
         (keep session-id (editor/value ed) (ed :row) (ed :col) (model :pastes))))
     (try
-      (if (empty? out) (when (os/stat f) (os/rm f))
-        (spit f (json/encode out)))
+      (do (if (empty? out) (when (os/stat f) (os/rm f))
+            (spit f (json/encode out)))
+        (and session-id (not (editor/empty-editor? ed))))
       ([_] nil))))

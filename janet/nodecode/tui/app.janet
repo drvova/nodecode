@@ -202,12 +202,13 @@
            (try ((get-in lane [:conn :close])) ([_] nil)))
     (program/run prog))
   # The draft left now, for the shell that opens its session next.
-  (let [model (or (prog :model) model)]
-    (try (prompt-stash/save-kept-drafts model (model :session-id)) ([_] nil)))
+  (def kept (let [model (or (prog :model) model)]
+               (try (prompt-stash/save-kept-drafts model (model :session-id)) ([_] nil))))
   # /profile's Enter: this shell again, in the home it picked.
   # The way back to the session left is said first: run-in-place does
   # not return.
   (print "resume with: nodecode resume " (lane :session-id))
+  (when kept (print "your draft is kept: it is back when the session opens again"))
   (when-let [name home-commands/relaunch-profile]
     (util/run-in-place [;(client/self) "-p" name]))
   0)
