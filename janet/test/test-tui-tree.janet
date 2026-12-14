@@ -163,7 +163,7 @@
   (def state (tree/tree-fold-index listing))
   (def by-id (state :by-id))
   (def head-value @{:turn-id "t2" :file-change-count 2})
-  (check (= "Rewind to before turn 2: its ask returns to the composer; 1 turn leaves the head line (/redo returns); files stay as they are."
+  (check (= "Rewind to before turn 2: its ask returns to the composer; 1 turn leaves the head line (/redo brings it back); files stay as they are."
             (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files false} head-value
                                      [(by-id "t2")] [])))
   (check (string/has-suffix? "; 2 files restored." (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} head-value [] [])))
@@ -337,24 +337,24 @@
   (def model (frame-model))
   (def undo {"type" "navigate_checkpoint" "direction" "undo"})
   (def r @{"status" "accepted" "response" @{"undone_prompt" "fix the parser" "conflicts" 0}})
-  (check (= "Rewound: the prompt is back in the composer · /redo returns" (commands/navigated-text model undo r)))
+  (check (= "Rewound: your prompt is back in the composer · /redo brings it back" (commands/navigated-text model undo r)))
   (check (= "fix the parser" (editor/value (model :editor))) "the words to edit and send again")
-  (check (= "Rewound to before that prompt · /redo returns" (commands/navigated-text model undo r))
+  (check (= "Rewound to before that prompt · /redo brings it back" (commands/navigated-text model undo r))
          "a draft already there is never overwritten")
   (check (= "fix the parser" (editor/value (model :editor))))
   (editor/reset (model :editor))
-  (check (= "Rewound: the prompt is back in the composer · 2 files left alone: changed outside this session · /redo returns"
+  (check (= "Rewound: your prompt is back in the composer · 2 files left alone: changed outside this session · /redo brings it back"
             (commands/navigated-text model undo @{"response" @{"undone_prompt" @[@{"type" "text" "text" "x"}] "conflicts" 2}}))
          "a structured prompt's text; files the restore left alone")
   (check (= "Redone: the turn is back" (commands/navigated-text model {"direction" "redo"} @{"response" @{}})))
   (editor/reset (model :editor))
-  (check (= "Rewound the turn a finished command woke · /redo returns"
+  (check (= "Rewound: the woken turn is gone · /redo brings it back"
             (commands/navigated-text model undo @{"response" @{"undone_wake" true "conflicts" 0}}))
          "a woken turn says what it was")
   (check (= "" (editor/value (model :editor))) "and gives nothing back to the composer")
   (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}})))
   (editor/reset (model :editor))
-  (check (= "Rewound the turn a finished command woke · 2 files put back, 1 removed · /redo returns"
+  (check (= "Rewound: the woken turn is gone · 2 files put back, 1 removed · /redo brings it back"
             (commands/navigated-text model undo @{"response" @{"undone_wake" true "restored" 2 "removed" 1}}))
          "a rewind says what it did to files")
   (check (= "Redone: the turn is back · 1 file removed"

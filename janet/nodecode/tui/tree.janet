@@ -492,7 +492,7 @@
             (if (> (length joining) 1) (string "; " (length joining) " turns join the head line") "")
             ".")
     (string "Rewind to before " name ": its ask returns to the composer; "
-            (plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo returns); "
+            (plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo brings " (if (= 1 count) "it" "them") " back); "
             (let [files (value :file-change-count)]
               (cond (not (option :restore-files)) "files stay as they are"
                     (int? files) (string (plural files "file") " restored")

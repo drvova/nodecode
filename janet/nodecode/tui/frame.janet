@@ -883,7 +883,7 @@
     (matches :open-command-palette)
     (if empty (editor/insert ed "/") (composer/show-status model "Clear the draft to open commands" :held true))
     # `/' over a rewound prompt left as it came back starts a command (the
-    # rewind's "/redo returns"); the prompt waits in the history (Up).
+    # rewind's "/redo brings it back"); the prompt waits in the history (Up).
     (and (= code "/") (not ctrl) (not alt) (model :rewound-draft)
          (= (model :rewound-draft) (editor/value ed)))
     (do (history/note-cleared-draft model (editor/value ed))

@@ -111,7 +111,7 @@
   (check (= "rewound to before: second thing" ((slash "/undo" sid) "text")))
   (check (string/has-prefix? "redone: the head is back on " ((slash "/redo" sid) "text")))
   (check (= "nothing to redo" ((slash "/redo" sid) "text")))
-  (check (= "cleared: the session is back at its start; /redo returns" ((slash "/new" sid) "text")) "an alias")
+  (check (= "cleared: the session is back at its start; /redo brings it back" ((slash "/new" sid) "text")) "an alias")
   (check (= "nothing to clear: the session is at its start" ((slash "/clear" sid) "text"))))
 
 (deftest "btw: a side question answered over the recent turns, the session untouched but for its spend"

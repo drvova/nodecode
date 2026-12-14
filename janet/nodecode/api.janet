@@ -1814,7 +1814,7 @@
   (if (nil? (checkpoint/head-turn-id (st) sid))
     "nothing to clear: the session is at its start"
     (do (head-move sid {"target_turn_id" nil "boundary" "turn"})
-      "cleared: the session is back at its start; /redo returns")))
+      "cleared: the session is back at its start; /redo brings it back")))
 
 (defn- headless-rename [args sid]
   (require-session sid "rename")
