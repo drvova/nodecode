@@ -2285,7 +2285,11 @@ print(json.dumps({"seen": seen}))
   (check (= "Ran 3 commands" (lay/group-title @{:members @[read edit script]})) "a command no family names: counted as commands")
   (def wait (call "c4" "(sh \"sleep 20\")"))
   (put wait :tool-status "stopped")
-  (check (= "Waiting 20s · stopped" (lay/group-title @{:members @[wait]})) (lay/group-title @{:members @[wait]})))
+  (check (= "Waiting 20s · stopped" (lay/group-title @{:members @[wait]})) (lay/group-title @{:members @[wait]}))
+  # The arguments as the gateway hands them: a JSON text.
+  (put wait :tool-args "{\"code\": \"(sh \\\"sleep 20\\\")\"}")
+  (def [_ _ _ words] (lay/call-line-parts wait))
+  (check (= "(sh \"sleep 20\")" words) (string "its own line names the command, not the run's words again: " words)))
 
 (deftest "a turn done with an exec still running in the background says so"
   (def model (m/make-model :session-id "s-bg"))

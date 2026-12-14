@@ -895,8 +895,12 @@
                          ["✓" :context-tools]))
   (def name (or (format/text? (row :tool-name)) "…"))
   (def command (tool-command-string (row :tool-args)))
-  (def words (or (tool-summary-words row)
-                 (and command (format/one-line (first (string/split "\n" (string/trim command)))))
+  (def first-line (and command (format/one-line (first (string/split "\n" (string/trim command))))))
+  # A stopped call's run already says its family words ("Waiting 15s ·
+  # stopped"): its own line names the command that was stopped instead.
+  (def words (or (and (= "stopped" status) first-line)
+                 (tool-summary-words row)
+                 first-line
                  (activity/tool-arguments-words name (row :tool-args))))
   (def up (if command (line-count command) 0))
   (def down (if (ember-call? row) 0 (line-count (row :text))))
