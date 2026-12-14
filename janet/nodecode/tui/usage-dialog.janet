@@ -122,7 +122,7 @@
                                           (usage/counted (or (field totals "turns") 0) "turn")))
         (r (pad-label "From cache") (string (usage/share-text (field totals "cached_share")) "  of the prompt read from cache"))
         (r (pad-label "First word, typical")
-           (string (usage/ms-text (field usage "wait_p50_ms")) "  typical · slow ones " (usage/ms-text (field usage "wait_p90_ms"))))
+           (string (usage/ms-text (field usage "wait_p50_ms")) "  slow ones " (usage/ms-text (field usage "wait_p90_ms"))))
         (r (pad-label "Failed turns") (string (account/grouped (or (field totals "failed_turns") 0)) "  ended in an error"))
         ;(table "Models" "calls · from cache · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
@@ -135,7 +135,8 @@
                            (usage/counted (or (field $ "calls") 0) "call")))
                 |[:session (field $ "id")])
         ;(table "Folders" "sessions · time · spend" folders
-                |(usage/folder-tail (field $ "folder"))
+                (let [tails (zipcoll folders (usage/folder-tails (map |(field $ "folder") folders)))]
+                  |(tails $))
                 |(string (account/grouped (or (field $ "sessions") 0)) " · " (usage/ms-text (field $ "ms"))
                          " · " (usage/usd-text (field $ "cost_usd"))))])))
 

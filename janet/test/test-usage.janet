@@ -138,4 +138,11 @@
     (check (= 401 s5) "a wrong token is refused"))
   (os/proc-kill proc true))
 
+(deftest "folder tails read alike only where the folders are one"
+  (check (deep= @["a/home/work" "b/home/work" "x/y"]
+                (usage/folder-tails ["/tmp/a/home/work" "/tmp/b/home/work" "/x/y"]))
+         (string/format "%q" (usage/folder-tails ["/tmp/a/home/work" "/tmp/b/home/work" "/x/y"])))
+  (check (deep= @["home/work" "home/work"] (usage/folder-tails ["/a/home/work" "/a/home/work"])) "the same folder twice stays short")
+  (check (deep= @["-"] (usage/folder-tails [nil])) "none is a dash"))
+
 (finish)

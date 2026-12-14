@@ -593,10 +593,29 @@
 (defn share-text [share] (if (number? share) (string (math/round (* 100 share)) "%") "-"))
 
 (defn folder-tail
-  "DIR's last two segments: what tells one project from another."
-  [dir]
+  "DIR's last N (two unless said) segments: what tells one project from another."
+  [dir &opt n]
   (def parts (filter |(not (empty? $)) (string/split "/" (or dir ""))))
-  (if (empty? parts) "-" (string/join (slice parts (max 0 (- (length parts) 2))) "/")))
+  (if (empty? parts) "-" (string/join (slice parts (max 0 (- (length parts) (or n 2)))) "/")))
+
+(defn folder-tails
+  "DIRS' tails, each as short as folder-tail's and longer only where two
+  would read alike (`tui/home/work', `r8/home/work')."
+  [dirs]
+  (def n (array/new-filled (length dirs) 2))
+  (var labels (seq [[i d] :pairs dirs] (folder-tail d (n i))))
+  (var grew true)
+  (while grew
+    (set grew false)
+    # A label two different folders share grows; one folder twice stays.
+    (def owners @{})
+    (eachp [i d] dirs (put owners (labels i) (put (or (owners (labels i)) @{}) d true)))
+    (eachp [i d] dirs
+      (when (and (> (length (owners (labels i))) 1) (< (n i) (length (string/split "/" (or d "")))))
+        (++ (n i))
+        (set grew true)))
+    (set labels (seq [[i d] :pairs dirs] (folder-tail d (n i)))))
+  labels)
 
 (defn counted [n word] (string (grouped n) " " word (if (= n 1) "" "s")))
 
