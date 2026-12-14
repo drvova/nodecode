@@ -914,9 +914,10 @@
   # While a search is typed Esc clears it first, and says so.
   (def searching (and (dialog :searchable) (pos? (length (or (dialog :search) "")))))
   (defn esc-back [unit]
-    (cond (not (and (indexed? unit) (= "esc" (unit 0)) (index-of (unit 1) ["close" "back"]))) unit
+    # "esc/ctrl+r close" too: Esc is what clears a search.
+    (cond (not (and (indexed? unit) (string/has-prefix? "esc" (unit 0)) (index-of (unit 1) ["close" "back"]))) unit
           searching ["esc" "clear search"]
-          (model :return-to) ["esc" "back"]
+          (model :return-to) [(unit 0) "back"]
           unit))
   # Scroll keys are left out while every row already shows.
   (def still (let [[docked reach whole] (docked-dialog-heights model dialog)]

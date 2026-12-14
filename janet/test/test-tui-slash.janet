@@ -1562,4 +1562,15 @@
         (def start (last (string/find-all "  " (string/slice r 0 cut))))
         (check (>= (- cut start 2) 8) (string w ": no description cut to a word or two: " r))))))
 
+(deftest "history: while a search is typed the footer says Esc clears it"
+  (def model (frame-model 100 24))
+  (put model :history-loaded true)
+  (put model :prompt-history @["fix it" "write tests"])
+  (commands/open-prompt-history-dialog model)
+  (defn keys-row [] (find |(string/find "navigate" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (check (string/find "esc/ctrl+r  close" (or (keys-row) "")) (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (type-string model "fix")
+  (check (string/find "esc  clear search" (keys-row)) (keys-row))
+  (check (not (string/find "close" (keys-row))) (keys-row)))
+
 (finish)
