@@ -124,3 +124,15 @@ nil
 (1)
 (:u2 :user2)
 @[@"x\n" @"y\n"]
+()
+1
+via stdout
+after stdout
+@"world"
+11
+@"hello world"
+(:file 5 5 nil)
+(1970 0 1 0 5 1)
+1700000000
+true
+@{:k 1}

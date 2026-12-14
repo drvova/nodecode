@@ -51,7 +51,10 @@
     $buffer/trim $buffer/format $table/new $table/clone $table/clear $table/rawget $table/to-struct $struct/to-table
     $table/proto-flatten $hash $propagate $walk $string/check-set $buffer/push-uint16 $buffer/push-uint32
     $buffer/push-uint64 $buffer/push-float32 $buffer/push-float64 $buffer/push-word $buffer/bit $buffer/bit-set
-    $buffer/bit-clear $buffer/bit-toggle
+    $buffer/bit-clear $buffer/bit-toggle $stdout $stderr $stdin $file/seek $file/tell $file/temp
+    $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec
+    $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
+    $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all)
   (import (chezscheme))
 
@@ -1077,8 +1080,55 @@
                [(jbuffer? buf) (jbuffer-append! buf got) buf]
                [else (bv->jbuffer got)]))]))
   (define ($file/write f . xs)
-    (let ([out (file-out 'file/write f)]) (for-each (lambda (x) (put-bytevector out (bytes-out x))) xs) f))
-  (define ($file/flush f) (flush-output-port (file-out 'file/flush f)) f)
+    (let ([out (file-out 'file/write f)])
+      (for-each (lambda (x) (put-bytevector out (bytes-out x))) xs)
+      ;; The standard files share the program's own ports, so their bytes keep their place
+      ;; among print's output.
+      (when (memq f std-files) (flush-output-port out))
+      f))
+  (define ($file/flush f)
+    (flush-output-port (file-out 'file/flush f))
+    (cond [(eq? f $stdout) (flush-output-port (current-output-port))]
+          [(eq? f $stderr) (flush-output-port (current-error-port))])
+    f)
+  ;; stdout, stderr and stdin as core/file values. Output goes through the program's current
+  ;; (Latin-1) ports, one character per byte.
+  (define (std-out-port name get-port)
+    (make-custom-binary-output-port name
+      (lambda (bv start n)
+        (let ([p (get-port)])
+          (do ([i start (fx+ i 1)]) ((fx= i (fx+ start n))) (write-char (integer->char (bytevector-u8-ref bv i)) p)))
+        n)
+      #f #f #f))
+  (define $stdout (make-jfile #f (std-out-port "stdout" (lambda () (current-output-port)))))
+  (define $stderr (make-jfile #f (std-out-port "stderr" (lambda () (current-error-port)))))
+  (define $stdin (make-jfile (standard-input-port) #f))
+  (define std-files (list $stdout $stderr $stdin))
+  ;; (file/seek f whence &opt n): whence :cur, :set or :end; returns f.
+  (define ($file/seek f whence . n)
+    (let* ([port (or (jfile-in f) (jfile-out f) (jfail "file/seek: file is closed"))]
+           [off (if (pair? n) (exact (truncate (car n))) 0)]
+           [w (if (jkw? whence) (jkw-name whence) "cur")])
+      (unless (port-has-set-port-position!? port) (jfail "file/seek: file is not seekable"))
+      (set-port-position! port
+        (cond [(string=? w "set") off]
+              [(string=? w "cur") (+ (port-position port) off)]
+              [(string=? w "end") (+ (let ([p (port-position port)])
+                                       (set-port-position! port p)
+                                       (if (input-port? port)
+                                           (let loop ([k p]) (if (eof-object? (get-u8 port)) k (loop (+ k 1))))
+                                           p))
+                                     off)]
+              [else (jfail "file/seek: expected :cur, :set or :end, got ~a" ($describe whence))]))
+      f))
+  (define ($file/tell f)
+    (port-position (or (jfile-in f) (jfile-out f) (jfail "file/tell: file is closed"))))
+  ;; (file/temp): a temporary file opened for reading and writing, removed at once (POSIX)
+  ;; so it disappears when closed, as tmpfile().
+  (define ($file/temp)
+    (let* ([p (temp-path "tmp")] [f (open-jfile p "w+")])
+      (unless windows? (delete-file p))
+      f))
   (define ($file/close f)
     (unless (jfile? f) (jfail "file/close: expected core/file, got ~a" ($describe f)))
     (let ([i (jfile-in f)] [o (jfile-out f)])
@@ -1913,13 +1963,36 @@
   (define ($ev/full c) (chan-check 'ev/full c) (>= (q-count (jchan-items c)) (jchan-capacity c)))
   ;; Give: hand the value to a waiting taker, or queue it; a giver blocks while the queue
   ;; holds more than the capacity, and wakes when a taker makes room.
+  ;; A task waiting in ev/select sits in the queues of every channel it names, as one `selw`
+  ;; shared between them; the first give, take or close that reaches it completes it (marks
+  ;; it done and wakes the task with the select result), and the others skip it.
+  (define-record-type selw (fields fiber flag chan value) (sealed #t))   ; flag: a box shared by one select
+  (define (selw-done? w) (unbox (selw-flag w)))
+  (define (selw-complete! w result) (set-box! (selw-flag w) #t) (schedule! (selw-fiber w) result))
+  ;; Pops the first waiter that is not a finished select, or #f.
+  (define (q-pop-live! q)
+    (let loop ()
+      (cond [(q-empty? q) #f]
+            [else (let ([x (q-pop! q)]) (if (and (selw? x) (selw-done? x)) (loop) x))])))
+  (define (q-has-live? q) (exists (lambda (x) (not (and (selw? x) (selw-done? x)))) (q-list q)))
+  ;; Give: hand the value to a waiting taker, or queue it; a giver blocks while the queue
+  ;; holds more than the capacity, and wakes when a taker makes room.
   (define ($ev/give c v)
     (chan-check 'ev/give c)
     (cond [(jchan-closed? c) (jfail "cannot write to closed channel")]
-          [(not (q-empty? (jchan-takers c))) (schedule! (q-pop! (jchan-takers c)) v) c]
+          [(q-pop-live! (jchan-takers c))
+           => (lambda (t)
+                (if (selw? t) (selw-complete! t (vector ($kw "take") c v)) (schedule! t v))
+                c)]
           [else
            (q-push! (jchan-items c) v)
            (if (> (q-count (jchan-items c)) (jchan-capacity c)) (await (list 'give c)) c)]))
+  ;; Wakes one blocked giver after a take made room; a select giver's value joins the queue.
+  (define (wake-giver! c)
+    (let ([g (q-pop-live! (jchan-givers c))])
+      (cond [(not g) (void)]
+            [(selw? g) (q-push! (jchan-items c) (selw-value g)) (selw-complete! g (vector ($kw "give") c))]
+            [else (schedule! g c)])))
   ;; ev/take always suspends, as in ev.c: a value that is ready (or nil, from a closed
   ;; channel) is handed back by scheduling the taker behind any writer it woke.
   (define ($ev/take c)
@@ -1927,37 +2000,52 @@
     (cond [(jchan-closed? c) (await (list 'now jnil))]
           [(not (q-empty? (jchan-items c)))
            (let ([v (q-pop! (jchan-items c))])
-             (unless (q-empty? (jchan-givers c)) (schedule! (q-pop! (jchan-givers c)) c))
+             (wake-giver! c)
              (await (list 'now v)))]
+          [(let ([g (q-pop-live! (jchan-givers c))])
+             ;; Only a select giver can wait on an empty queue (an unbuffered channel).
+             (and g (selw? g) g))
+           => (lambda (g) (selw-complete! g (vector ($kw "give") c)) (await (list 'now (selw-value g))))]
           [else (await (list 'take c))]))
   (define ($ev/chan-close c)
     (chan-check 'ev/chan-close c)
     (unless (jchan-closed? c)
       (jchan-closed?-set! c #t)
-      (for-each (lambda (t) (schedule! t jnil)) (q-list (jchan-takers c)))
-      (for-each (lambda (g) (schedule! g jnil)) (q-list (jchan-givers c)))
+      (for-each (lambda (w)
+                  (cond [(not (selw? w)) (schedule! w jnil)]
+                        [(not (selw-done? w)) (selw-complete! w (vector ($kw "close") c))]))
+                (append (q-list (jchan-takers c)) (q-list (jchan-givers c))))
       (q-reset! (jchan-takers c) '()) (q-reset! (jchan-givers c) '()))
     c)
   ;; (ev/select & clauses): each clause is a channel (take) or [channel value] (give). Returns
   ;; [:take chan value], [:give chan] or [:close chan] for the first clause that can proceed,
   ;; waiting until one can.
   (define ($ev/select . clauses)
-    (let loop ()
-      (let try ([cs clauses])
-        (if (null? cs)
-            (begin (await (list 'select clauses)) (loop))
-            (let ([cl (car cs)])
-              (cond [(jchan? cl)
-                     (cond [(not (q-empty? (jchan-items cl))) (vector ($kw "take") cl ($ev/take cl))]
-                           [(jchan-closed? cl) (vector ($kw "close") cl)]
-                           [else (try (cdr cs))])]
-                    [(and ($tuple? cl) (jchan? ($get cl 0)))
-                     (let ([c ($get cl 0)])
-                       (cond [(jchan-closed? c) (vector ($kw "close") c)]
-                             [(or (not (q-empty? (jchan-takers c))) (< (q-count (jchan-items c)) (jchan-capacity c)))
-                              ($ev/give c ($get cl 1)) (vector ($kw "give") c)]
-                             [else (try (cdr cs))]))]
-                    [else (jfail "ev/select: expected channel or [channel value], got ~a" ($describe cl))]))))))
+    (define (give-clause? cl) (and ($tuple? cl) (jchan? ($get cl 0))))
+    (for-each (lambda (cl) (unless (or (jchan? cl) (give-clause? cl))
+                             (jfail "ev/select: expected channel or [channel value], got ~a" ($describe cl))))
+              clauses)
+    (let try ([cs clauses])
+      (if (null? cs)
+          ;; Nothing ready: wait on every clause at once.
+          (let ([flag (box #f)])
+            (for-each (lambda (cl)
+                        (if (jchan? cl)
+                            (q-push! (jchan-takers cl) (make-selw current-fiber flag cl #f))
+                            (q-push! (jchan-givers ($get cl 0)) (make-selw current-fiber flag ($get cl 0) ($get cl 1)))))
+                      clauses)
+            (await (list 'select flag)))
+          (let ([cl (car cs)])
+            (if (jchan? cl)
+                (cond [(not (q-empty? (jchan-items cl))) (vector ($kw "take") cl ($ev/take cl))]
+                      [(jchan-closed? cl) (vector ($kw "close") cl)]
+                      [(q-has-live? (jchan-givers cl)) (vector ($kw "take") cl ($ev/take cl))]
+                      [else (try (cdr cs))])
+                (let ([c ($get cl 0)])
+                  (cond [(jchan-closed? c) (vector ($kw "close") c)]
+                        [(or (q-has-live? (jchan-takers c)) (< (q-count (jchan-items c)) (jchan-capacity c)))
+                         ($ev/give c ($get cl 1)) (vector ($kw "give") c)]
+                        [else (try (cdr cs))])))))))
   (define ($ev/rselect . clauses)
     ;; ev/select with the clauses tried in random order.
     (let ([v (list->vector clauses)])
@@ -1975,15 +2063,15 @@
       [(take) (q-remove! (jchan-takers (cadr w)) fb)]
       [(give) (q-remove! (jchan-givers (cadr w)) fb)]
       [(sleep) (set! timers (remp (lambda (t) (eq? (cadr t) fb)) timers))]
+      [(select) (set-box! (cadr w) #t)]
       [else (void)]))
-  (define select-waiters '())
   (define (park! fb req)
     (jfiber-wait-set! fb req)
     (case (car req)
       [(sleep) (add-timer! (cadr req) fb)]
       [(take) (q-push! (jchan-takers (cadr req)) fb)]
       [(give) (q-push! (jchan-givers (cadr req)) fb)]
-      [(select) (set! select-waiters (queue-push select-waiters fb))]
+      [(select) (void)]   ; already queued on its channels
       [(now) (schedule! fb (cadr req))]))
   ;; Runs a task until it waits or ends. Errors in the root task end the program; in other
   ;; tasks they are reported on stderr and the loop goes on, as without a supervisor.
@@ -2009,9 +2097,7 @@
                    r))])
       (cond [(fx= (or (jfiber-sig fb) 0) sig-await) (park! fb r)]
             [(eq? (jfiber-status fb) 'pending) (schedule! fb jnil)])
-      ;; A select waiter re-checks its clauses after any step.
-      (unless (null? select-waiters)
-        (let ([ws select-waiters]) (set! select-waiters '()) (for-each (lambda (w) (schedule! w jnil)) ws)))))
+))
   (define (run-loop root)
     (let loop ()
       (cond [(pair? ready)
@@ -2265,5 +2351,128 @@
   (define $buffer/bit-set (bit-update 'buffer/bit-set (lambda (v bit) (fxior v bit))))
   (define $buffer/bit-clear (bit-update 'buffer/bit-clear (lambda (v bit) (fxand v (fxxor bit 255)))))
   (define $buffer/bit-toggle (bit-update 'buffer/bit-toggle (lambda (v bit) (fxxor v bit))))
+
+  ;; ---- more of os/ ----------------------------------------------------------------
+  (define ($os/sleep secs)
+    (unless (real? secs) (jfail "os/sleep: expected number, got ~a" ($describe secs)))
+    (when (> secs 0)
+      (let ([whole (exact (floor secs))])
+        (sleep (make-time 'time-duration (exact (floor (* (- secs whole) 1e9))) whole))))
+    jnil)
+  (define ($os/cd p) (current-directory (jnative (to-string p))) jnil)
+  (define ($os/getpid)
+    (if windows? ((foreign-procedure "_getpid" () int))
+        (begin (load-libc!) ((foreign-procedure "getpid" () int)))))
+  (define ($os/touch p . times)
+    (let ([path (jnative (to-string p))])
+      (if (file-exists? path)
+          (let ([now (current-time 'time-utc)])
+            (load-libc!)
+            ((foreign-procedure "utime" (string void*) int) path 0))
+          (close-port (open-file-output-port path (file-options no-fail no-truncate))))
+      jnil))
+  (define ($os/chmod p mode)
+    (let ([m (if (string? mode)
+                 ;; "rwxr-xr--" form
+                 (let loop ([cs (string->list mode)] [acc 0])
+                   (if (null? cs) acc (loop (cdr cs) (+ (* acc 2) (if (char=? (car cs) #\-) 0 1)))))
+                 mode)])
+      (chmod (jnative (to-string p)) m)
+      jnil))
+  (define ($os/realpath p)
+    (if windows?
+        (from-native (let ([q (jnative (to-string p))]) (if (path-absolute? q) q (string-append (current-directory) "\\" q))))
+        (begin
+          (load-libc!)
+          (let* ([buf (make-bytevector 4096 0)]
+                 [r ((foreign-procedure "realpath" (string u8*) void*) (jnative (to-string p)) buf)])
+            (when (eqv? r 0) (jfail "os/realpath: ~a" ((foreign-procedure "strerror" (int) string) 2)))
+            (let loop ([n 0]) (if (fx= 0 (bytevector-u8-ref buf n))
+                                  (from-native (utf8->string (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) b)))
+                                  (loop (fx+ n 1))))))))
+  ;; os/stat subset: :mode, :size, :modified, :accessed, :changed; nil when the path is missing.
+  (define ($os/stat p . opt)
+    (let ([path (jnative (to-string p))])
+      (if (not (or (file-exists? path #f)))
+          jnil
+          (let* ([mode (cond [(file-symbolic-link? path) "link"] [(file-directory? path) "directory"]
+                             [(file-regular? path) "file"] [else "other"])]
+                 [secs (lambda (t) (time-second t))]
+                 [t (new-table)])
+            (hashtable-set! t ($kw "mode") ($kw mode))
+            (hashtable-set! t ($kw "size")
+                            (if (string=? mode "file")
+                                (let* ([port (open-file-input-port path)] [n (port-length port)]) (close-port port) n)
+                                0))
+            (hashtable-set! t ($kw "modified") (secs (file-modification-time path)))
+            (hashtable-set! t ($kw "accessed") (secs (file-access-time path)))
+            (hashtable-set! t ($kw "changed") (secs (file-change-time path)))
+            (if (and (pair? opt) (jkw? (car opt))) (hashtable-ref t (car opt) jnil) t)))))
+  ;; (os/date &opt time local): a struct of the broken-down time, 0-indexed as os.c.
+  (define ($os/date . opt)
+    (let* ([secs (if (and (pair? opt) (not (eq? (car opt) jnil))) (exact (floor (car opt))) ($os/time))]
+           [local? (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt)))]
+           [t (make-time 'time-utc 0 secs)]
+           [d (if local? (time-utc->date t) (time-utc->date t 0))])
+      ($make-struct ($kw "seconds") (date-second d) ($kw "minutes") (date-minute d) ($kw "hours") (date-hour d)
+                    ($kw "month-day") (- (date-day d) 1) ($kw "month") (- (date-month d) 1)
+                    ($kw "year") (date-year d) ($kw "week-day") (date-week-day d)
+                    ($kw "year-day") (date-year-day d) ($kw "dst") (and local? (date-dst? d)))))
+  (define ($os/mktime ds . opt)
+    (let* ([g (lambda (k) (let ([v ($get ds ($kw k))]) (if (eq? v jnil) 0 v)))]
+           [local? (and (pair? opt) (jtruthy (car opt)))]
+           [offset (if local? (date-zone-offset (current-date)) 0)]
+           [d (make-date 0 (g "seconds") (g "minutes") (g "hours") (+ 1 (g "month-day")) (+ 1 (g "month")) (g "year") offset)])
+      (time-second (date->time-utc d))))
+  ;; (os/posix-exec args &opt flags env): replace this process (POSIX).
+  (define $os/posix-exec
+    (case-lambda
+      [(args) ($os/posix-exec args jnil jnil)]
+      [(args flags) ($os/posix-exec args flags jnil)]
+      [(args flags env)
+       (when windows? (jfail "os/posix-exec: not supported on Windows"))
+       (load-libc!)
+       (let* ([argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
+              [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
+              [cargv (c-string-array! argv)])
+         (flush-output-port (current-output-port))
+         (flush-output-port (current-error-port))
+         ((if (memv #\p (string->list fl))
+              (foreign-procedure "execvp" (string void*) int)
+              (foreign-procedure "execv" (string void*) int))
+          (car argv) (car cargv))
+         (free-c-array! cargv)
+         (jfail "~a: could not execute" ($string/format "%p" (list->vector (map from-native argv)))))]))
+
+  ;; ---- weak tables, GC, locks ---------------------------------------------------
+  ;; Weak tables hold their keys weakly (Chez weak eqv tables); keys compare by eqv, which
+  ;; agrees with Janet for keywords, symbols, numbers and reference types. table/weak-values
+  ;; holds its values strongly.
+  (define ($table/weak n) (make-weak-eqv-hashtable))
+  (define ($table/weak-keys n) (make-weak-eqv-hashtable))
+  (define ($table/weak-values n) (new-table))
+  (define ($gccollect) (collect (collect-maximum-generation)) jnil)
+  (define gc-interval 0)
+  (define ($gcinterval) gc-interval)
+  (define ($gcsetinterval n) (set! gc-interval n) jnil)
+  ;; Locks exclude other threads; this runtime has one thread, so a lock held by the program
+  ;; cannot be released by anyone else, and acquiring it again would block forever.
+  (define-record-type jlock (fields (mutable held) (mutable readers)) (nongenerative janet-lock))
+  (define ($ev/lock) (make-jlock #f 0))
+  (define ($ev/rwlock) (make-jlock #f 0))
+  (define (lock-check who l) (unless (jlock? l) (jfail "~a: expected lock, got ~a" who ($describe l))))
+  (define ($ev/acquire-lock l)
+    (lock-check 'ev/acquire-lock l)
+    (when (or (jlock-held l) (fx> (jlock-readers l) 0)) (jfail "ev/acquire-lock: lock is held; no other thread can release it"))
+    (jlock-held-set! l #t) l)
+  (define ($ev/release-lock l) (lock-check 'ev/release-lock l) (jlock-held-set! l #f) l)
+  (define $ev/acquire-wlock $ev/acquire-lock)
+  (define $ev/release-wlock $ev/release-lock)
+  (define ($ev/acquire-rlock l)
+    (lock-check 'ev/acquire-rlock l)
+    (when (jlock-held l) (jfail "ev/acquire-rlock: lock is held for writing; no other thread can release it"))
+    (jlock-readers-set! l (fx+ (jlock-readers l) 1)) l)
+  (define ($ev/release-rlock l)
+    (lock-check 'ev/release-rlock l) (jlock-readers-set! l (max 0 (fx- (jlock-readers l) 1))) l)
 
 )

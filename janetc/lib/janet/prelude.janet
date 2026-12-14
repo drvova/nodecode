@@ -440,3 +440,13 @@
   ret)
 (defn file/lines [file]
   (fiber/new (fn [] (while true (def line (file/read file :line)) (if line (yield line) (break))))))
+(defn eprinf [fmt & args] (eprin (string/format fmt ;args)))
+(defn prinf [fmt & args] (prin (string/format fmt ;args)))
+# Janet adds the form's line and column; janetc keeps no source positions, so the
+# "trace:" form without them is used (as Janet does for a form without a sourcemap).
+(defmacro tracev [x]
+  (def s (gensym))
+  ~(do (def ,s ,x)
+     (eprinf "trace: %j is " ',x)
+     (eprintf "%q" ,s)
+     ,s))

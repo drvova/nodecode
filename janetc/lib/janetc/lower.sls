@@ -168,7 +168,8 @@
         (cond
           [(null? ps) (done #f)]
           [(eq? (car ps) '&opt) (loop (cdr ps) req opt 'opt)]
-          [(eq? (car ps) '&) (done (cons 'tuple (cadr ps)))]
+          ;; A bare trailing & accepts and ignores extra arguments.
+          [(eq? (car ps) '&) (done (cons 'tuple (if (pair? (cdr ps)) (cadr ps) (jgensym))))]
           [(eq? (car ps) '&keys) (done (cons 'keys (cadr ps)))]
           [(eq? (car ps) '&named) (done (cons 'named (cdr ps)))]
           [(eq? mode 'opt) (loop (cdr ps) req (cons (car ps) opt) mode)]
@@ -365,7 +366,7 @@
                                (map (lambda (e) (lower e env)) (sorted-kvs x)))]
       [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
       [(pair? x) (lower-list x env)]
-      [(null? x) (fail "empty call form ()")]
+      [(null? x) '(vector)]   ; () evaluates to the empty tuple
       [else x]))
 
   (define (lower-list x env)
