@@ -479,6 +479,7 @@
              :response @{"sessions" (seq [s :in (take 200 (filter |(may-touch? client ($ :id)) (store/sessions (organism/store))))]
                                       @{"session_id" (s :id) "title" (s "title") "cwd" (s "cwd")
                                         "kind" (s "kind") "created_at" (s :created-at)
+                                        "prompted" (truthy? (s :prompted))
                                         "cursor" (last (s :seqs))})})
     (= kind "list_models")
     (result! client cmd "accepted"

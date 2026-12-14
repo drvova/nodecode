@@ -684,4 +684,18 @@
   (check (= :null ((cells/api "GET" "/api/gateway/auxiliary-model") "model")) "kept, it clears: Same as main"))
 
 ((m :close))
+(deftest "the store's sessions: a rename is no activity, and a prompted session says so"
+  (def st (store/open (util/path-join (scratch-home "store-activity") "history.jsonl")))
+  (store/append st "s-old" "session.created" {"cwd" "/w" "kind" "shell"})
+  (store/append st "s-old" "turn.input_committed" {"content" [] "disposition" "started" "role" "user"})
+  (store/append st "s-new" "session.created" {"cwd" "/w" "kind" "shell"})
+  (check (deep= @["s-new" "s-old"] (map |($ :id) (store/sessions st))) "newest activity first")
+  (check (and (get (store/session st "s-old") :prompted) (not (get (store/session st "s-new") :prompted)))
+         "the empty session is no prompted one")
+  (def before (get (store/session st "s-old") :updated-at))
+  (store/append st "s-old" "session.title" {"title" "Renamed"})
+  (check (deep= @["s-new" "s-old"] (map |($ :id) (store/sessions st))) "a rename leaves it where it was")
+  (check (= before (get (store/session st "s-old") :updated-at)) "and its age as it was")
+  (check (= "Renamed" (get (store/session st "s-old") "title")) "named all the same"))
+
 (finish)

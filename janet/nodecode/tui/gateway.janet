@@ -137,8 +137,11 @@
     (set sid nil))
   (when (and (nil? sid) continue)
     (def r (client/command conn {"type" "list_sessions"}))
-    (def mine (find |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"]))
-                    (get-in r ["response" "sessions"] [])))
+    # The newest this folder's shell worked in: a session a prompt was
+    # sent in, never the empty one the last plain launch left.
+    (def ours (filter |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"]))
+                      (get-in r ["response" "sessions"] [])))
+    (def mine (or (find |($ "prompted") ours) (first ours)))
     (if mine (set sid (mine "session_id"))
       (set notice "no session was begun in this folder; a fresh one")))
   (when (and (nil? sid) target)

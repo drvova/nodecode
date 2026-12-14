@@ -77,7 +77,13 @@
       (put (store :sessions) sid @{:id sid :seqs @[]}))
     (def s (get-in store [:sessions sid]))
     (array/push (s :seqs) (ev "seq"))
-    (put s :updated-at (ev "occurred_at"))
+    # A name or a model picked is no activity: the session keeps its place
+    # and its age in the list (a rename never moves it to the top).
+    (unless (index-of (ev "type") ["session.title" "session.titled" "session.model_selected"])
+      (put s :updated-at (ev "occurred_at"))
+      (put s :active-seq (ev "seq")))
+    # A session a prompt was ever sent in: `nodecode -c' continues one.
+    (when (= "turn.input_committed" (ev "type")) (put s :prompted true))
     (case (ev "type")
       "session.created" (merge-into s payload {:created-at (ev "occurred_at")})
       # session.title is upstream's name for the fact; before it this
@@ -241,7 +247,7 @@
 (defn sessions
   "Every session's metadata, newest first."
   [store]
-  (sort-by |(- (or (last ($ :seqs)) 0)) (values (store :sessions))))
+  (sort-by |(- (or ($ :active-seq) (last ($ :seqs)) 0)) (values (store :sessions))))
 
 (defn cursor [store] (store :seq))
 
