@@ -472,6 +472,12 @@
   (check (nil? ((store/session (st) sid3) "title")) "markup names nothing")
   (put (m :title-state) :title nil))
 
+(deftest "a title's own quotes stay paired when its wrapping ones go"
+  (check (= "Reply with just \"ok\"" (turn/written-title "Reply with just \"ok\"")) "a closing quote the trim took comes back")
+  (check (= "\"ok\" as the whole answer" (turn/written-title "\"ok\" as the whole answer.")) "an opening one too")
+  (check (= "Reply with \"ok\"" (turn/written-title "\"Reply with \"ok\"\"")) "wrapping ones still go")
+  (check (= "Port it" (turn/written-title "\"Port it.\"")) "a plain wrapped title as before"))
+
 (deftest "an old log's session.titled still names its session"
   (def sid "s-old-title")
   (store/append (st) sid "session.created" @{"cwd" proj})

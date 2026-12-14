@@ -96,4 +96,10 @@
   (check (string/find "has no created fact" (get-in r [:body "error" "message"])))
   (check (zero? (store/cursor e)) "nothing landed"))
 
+(deftest "a session's Markdown counts its turns in digits"
+  (put organism/state :store a)
+  (def md (string (api/session-markdown "s1")))
+  (def started (find |(string/has-prefix? "- Started" $) (string/split "\n" md)))
+  (check (peg/match ~(* "- Started " (thru " · ") :d+ " turn" (? "s") -1) started) (string/format "%j" started)))
+
 (finish)

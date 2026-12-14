@@ -40,9 +40,16 @@
   (when (and (string? text) (not (peg/find title-markup text)))
     (when-let [line (find |(not (util/blank? $)) (string/split "\n" text))]
       (def bag " \t\r\"'`*")
+      (def raw (string/trim line))
       (def line (string/triml line bag))
       (def bare (string/trim (if (string/has-prefix? "title:" (string/ascii-lower line)) (string/slice line 6) line)
                              (string "." bag)))
+      # Wrapping quotes go, the title's own stay: a closing quote the trim
+      # took (Reply with just "ok") comes back to pair its opening one.
+      (def bare (cond (even? (length (string/find-all "\"" bare))) bare
+                      (string/has-suffix? "\"" (string/trimr raw ".")) (string bare "\"")
+                      (string/has-prefix? "\"" raw) (string "\"" bare)
+                      bare))
       (def words (split-words bare))
       (when (<= 1 (length words) 12)
         (def title (string/join words " "))

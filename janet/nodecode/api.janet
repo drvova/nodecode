@@ -993,7 +993,7 @@
   (def parent (s "parent"))
   (def out @"")
   (buffer/push out "# " (if (empty? name) sid name) "\n\n- Session: `" sid "` · " (or (s "cwd") "") "\n- Started "
-               (or (local-stamp (s :created-at)) "") " · " (length turns) " turn" (if (= 1 (length turns)) "" "s") "\n")
+               (or (local-stamp (s :created-at)) "") " · " (string (length turns)) " turn" (if (= 1 (length turns)) "" "s") "\n")
   (when (and parent (s "anchor-turn-id"))
     (buffer/push out "- Forked from \"" (one-line (or (get (store/session (st) parent) "title") "")) "\" (`" parent "`)\n"))
   (each b blocks (buffer/push out "\n" b "\n"))
