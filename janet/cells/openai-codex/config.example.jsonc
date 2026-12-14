@@ -1,0 +1,22 @@
+// The section ~/.nodecode/config.jsonc may carry for this cell --
+// documentation, not config. A present section is enabled; "enabled": false
+// vetoes it. The sign-in lives in auth.json under oauth_tokens.openai-codex
+// (/openai-codex), or a token in OPENAI_CODEX_OAUTH_TOKEN; a key /connect
+// saved answers before both.
+{
+  "openai-codex": {
+    "enabled": true,
+
+    // The Codex backend: its root, its /codex, or its /codex/responses. A
+    // relay's address goes here. Rounds go to <it>/codex/responses; the
+    // model listing is asked only of https://chatgpt.com/backend-api/codex.
+    "base_url": "https://chatgpt.com/backend-api",
+
+    // The client name the sign-in and every request carry.
+    "originator": "codex_cli_rs",
+
+    // The client_version a model listing is asked with; empty asks with a
+    // ceiling (99.0.0), so every model the account is served is listed.
+    "client_version": ""
+  }
+}
