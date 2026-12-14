@@ -267,6 +267,17 @@
 (defn- session-meta [id]
   (when-let [st (state :store)] (store/session st id)))
 
+(defn- first-prompt
+  "The first line that says something of session ID's first prompt, or nil:
+  what names a session no title has yet."
+  [id]
+  (when-let [st (state :store)
+             ev (find |(and (= "turn.input_committed" ($ "type"))
+                            (not (index-of (get-in $ ["payload" "disposition"]) ["attached" "limit"]))
+                            (not= "wake" (get-in $ ["payload" "kind"])))
+                      (store/session-events st id))]
+    (find |(not (util/blank? $)) (util/lines (or (get-in ev ["payload" "message"]) "")))))
+
 (defn- note-session? [id]
   (when-let [s (session-meta id)] (= note-source (s "source"))))
 
@@ -510,7 +521,7 @@
            "sessions" (seq [[id sum] :in top
                             :let [m (session-meta id)]]
                         (put sum :ms (or (timed id) 0))
-                        (sum-json sum "id" id "title" (or (get m "title") (get m "prompt") "") "folder" (or (get m "cwd") "")))})
+                        (sum-json sum "id" id "title" (or (get m "title") (first-prompt id) "") "folder" (or (get m "cwd") "")))})
   (when start (put o "from" since))
   (when p50 (put o "wait_p50_ms" p50))
   (when p90 (put o "wait_p90_ms" p90))

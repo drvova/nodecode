@@ -30,6 +30,7 @@
 (defn fact [sid tid type payload] (store/append st sid type payload :turn-id tid))
 
 (def sid (turn/new-session :cwd "/work/project"))
+(fact sid "t1" "turn.input_committed" @{"message" "\nFix the parser\nand the lexer" "disposition" "started"})
 (fact sid "t1" "turn.started" @{"provider" "mock" "model" "m1"})
 (fact sid "t1" "turn.provider_request" @{"provider" "mock" "model" "m1" "ttft-ms" 300 "stream-duration-ms" 1000})
 (fact sid "t1" "turn.usage" @{"input-tokens" 1000 "cached-input-tokens" 3000 "cache-write-tokens" 0 "output-tokens" 500
@@ -60,7 +61,8 @@
   (check (= 500 (m1 "speed")) "500 tokens written in a second")
   (check (= 300 (u "wait_p50_ms")))
   (check (= "/work/project" (get-in u ["folders" 0 "folder"])))
-  (check (= sid (get-in u ["sessions" 0 "id"]))))
+  (check (= sid (get-in u ["sessions" 0 "id"])))
+  (check (= "Fix the parser" (get-in u ["sessions" 0 "title"])) "an untitled session by its first prompt"))
 
 (deftest "the usage read as text"
   (def text (usage/headless-usage ""))
