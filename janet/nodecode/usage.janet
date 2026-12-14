@@ -36,6 +36,7 @@
 (import ./store)
 (import ./catalog)
 (import ./registry)
+(import ./ui/text)
 
 (def schema-version "The journal's shape; another one is derived again." 1)
 
@@ -674,13 +675,15 @@
             (when (pos? turns)
               (string (grouped (or (field totals "failed_turns") 0)) " of " (counted turns "turn") " failed."))]))
 
+# Measured in columns, not bytes: an accented or CJK name keeps its row's
+# columns in line, and a cut never splits a character.
 (defn- clip [s width]
   (def s (string (or s "")))
-  (if (<= (length s) width) s (string (string/slice s 0 (dec width)) "~")))
+  (if (<= (text/display-width s) width) s (string (text/take-prefix s (dec width)) "~")))
 
 (defn- pad [s width &opt right]
   (def s (string s))
-  (def gap (string/repeat " " (max 0 (- width (length s)))))
+  (def gap (string/repeat " " (max 0 (- width (text/display-width s)))))
   (if right (string gap s) (string s gap)))
 
 (registry/defl report-text

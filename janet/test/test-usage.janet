@@ -14,6 +14,7 @@
 (import /nodecode/config)
 (import /nodecode/turn)
 (import /nodecode/usage)
+(import /nodecode/ui/text)
 (import /nodecode/update)
 (import /nodecode/client)
 (import /test/mock)
@@ -144,5 +145,13 @@
          (string/format "%q" (usage/folder-tails ["/tmp/a/home/work" "/tmp/b/home/work" "/x/y"])))
   (check (deep= @["home/work" "home/work"] (usage/folder-tails ["/a/home/work" "/a/home/work"])) "the same folder twice stays short")
   (check (deep= @["-"] (usage/folder-tails [nil])) "none is a dash"))
+
+(deftest "the report's tables line up by columns, a wide-character title too"
+  (def text (usage/report-text @{"sessions" @[@{"id" "a" "title" "日本語のセッション名前テスト漢字" "folder" "/h1/work" "ms" 1300 "cost_usd" 0.006}
+                                             @{"id" "b" "title" "reply with the word ok" "folder" "/h1/work" "ms" 431 "cost_usd" 0.001}]}))
+  (def rows (filter |(string/find "work" $) (string/split "\n" text)))
+  (check (= 2 (length rows)) text)
+  (def at (map |(text/display-width (string/slice $ 0 (string/find "h1/work" $))) rows))
+  (check (= (at 0) (at 1)) (string "the folder column lines up: " (string/format "%q" at))))
 
 (finish)
