@@ -2244,4 +2244,14 @@ print(json.dumps({"seen": seen}))
   (check (string/find "All" (screen)) (screen))
   (check (not (string/find "whole of time" (screen))) "the context is what goes"))
 
+(deftest "standard view: words said between a turn's calls ride in its run, not dropped"
+  (def a @{:kind :text :role "assistant" :turn-id "t1" :text "It's running; I'll tell you."})
+  (def call @{:kind :tool-call :turn-id "t1" :tool-name "eval" :tool-status "complete"})
+  (def b @{:kind :text :role "assistant" :turn-id "t1" :text "It finished."})
+  (def items (lay/group-rows @[a call b]))
+  (def run (find |($ :group) items))
+  (check (index-of a (run :members)) "the earlier words are in the run")
+  (check (index-of b items) "the newest stand after it")
+  (check (not (index-of a items)) "not twice"))
+
 (finish)

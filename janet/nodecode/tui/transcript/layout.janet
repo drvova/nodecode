@@ -1315,7 +1315,13 @@
                     (array/push (run :members) row))
                   (= :system-notice (row :kind)) (do (close-run) (array/push items row))
                   (ig/assistant-text? row)
-                  (when (= row (newest (row :turn-id))) (array/push aside row))
+                  (if (= row (newest (row :turn-id)))
+                    (array/push aside row)
+                    # Earlier words of the turn (said between its calls) ride
+                    # in the run: shown when it is opened, never dropped.
+                    (unless (blank? (row :text))
+                      (unless run (set run @{:group true :turn-id (row :turn-id) :members @[] :key [:process (row :turn-id)]}))
+                      (array/push (run :members) row)))
                   (do (close-run) (array/push items row))))
           (do (close-run) (array/push items row))))
       (close-run)
@@ -1368,12 +1374,13 @@
   # Open adds the run's thinking and notices; a run of calls alone has
   # nothing more to show, and an arrow that opens nothing reads as broken:
   # its title stands plain (each call still opens on its own).
-  (def foldable (some |(or (row-notice-summary $) (and (= :reasoning ($ :kind)) (not (blank? ($ :text)))))
+  (def foldable (some |(or (row-notice-summary $) (and (= :reasoning ($ :kind)) (not (blank? ($ :text))))
+                          (ig/assistant-text? $))
                       (group :members)))
   (def title (lline :text (group-title group) :tone :muted
                     :role (cond (not foldable) :prose open :disclosure-open :disclosure) :gutter-tone :muted))
   (def title (if (= group (scope :hover-row)) (copy-lline title :tone :disclosure-hover) title))
-  (def listing (cond open (filter |(or (= :tool-call ($ :kind)) (row-notice-summary $)
+  (def listing (cond open (filter |(or (= :tool-call ($ :kind)) (row-notice-summary $) (ig/assistant-text? $)
                                        (and (= :reasoning ($ :kind)) (not (blank? ($ :text))))) (group :members))
                      (group :live) (newest-round (group :members))
                      (filter |(= :tool-call ($ :kind)) (group :members))))
