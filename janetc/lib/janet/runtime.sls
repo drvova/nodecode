@@ -859,7 +859,9 @@
   (define-record-type jfiber
     (fields fn mask (mutable k) (mutable caller) (mutable status) (mutable error) (mutable last) (mutable sig) (mutable env)
             ;; What a parked task waits on (a request), or #f; ev/cancel uses it to unpark.
-            (mutable wait))
+            (mutable wait)
+            ;; The task's supervisor channel, or #f.
+            (mutable sup))
     (nongenerative janet-fiber))
   (define current-fiber #f)
   (define root-fiber #f)
@@ -897,7 +899,7 @@
                       (cond [(memv #\i (string->list fl)) (ensure-env!)]
                             [(memv #\p (string->list fl)) (let ([t (new-table)]) ($table/setproto t (ensure-env!)) t)]
                             [else #f])
-                      #f))]))
+                      #f #f))]))
   ;; The program's own environment plays the part of the root fiber's.
   (define top-env (new-table))
   (define (current-env) (if current-fiber (jfiber-env current-fiber) top-env))
@@ -923,16 +925,36 @@
   (define ($fiber/root) (or root-fiber jnil))
   ;; `cancel` resumes a fiber with this token; the fiber raises the error where it is suspended.
   (define-record-type cancel-token (fields error) (sealed #t))
+  ;; A fiber's body carries no exception handler of its own: a handler in a fiber's dynamic
+  ;; extent is unwound and rewound on every switch, which made each task switch several times
+  ;; dearer. Instead a fiber starts on `base-launch`, a continuation captured once inside
+  ;; jmain's handler, so its errors reach `fiber-error-handler` and never a handler of
+  ;; whichever code happened to resume it first.
+  (define base-launch #f)
+  (define (fiber-body fb val)
+    (let ([f (jfiber-fn fb)])
+      (when (cancel-token? val) ($error (cancel-token-error val)))
+      (let ([r (if (logbit? 1 (procedure-arity-mask f)) (f val) (f))])
+        (jfiber-sig-set! fb 0)
+        (jfiber-status-set! fb 'dead)
+        r)))
+  (define (fiber-failed! fb c)
+    (jfiber-error-set! fb c) (jfiber-sig-set! fb sig-error) (jfiber-status-set! fb 'error)
+    (jerror-value c))
   (define (fiber-start fb val)
-    (let* ([f (jfiber-fn fb)]
-           [out (guard (c [#t (jfiber-error-set! fb c) (jfiber-sig-set! fb sig-error) (jfiber-status-set! fb 'error)
-                              (jerror-value c)])
-                  (when (cancel-token? val) ($error (cancel-token-error val)))
-                  (let ([r (if (logbit? 1 (procedure-arity-mask f)) (f val) (f))])
-                    (jfiber-sig-set! fb 0)
-                    (jfiber-status-set! fb 'dead)
-                    r))])
-      ((jfiber-caller fb) out)))
+    (if base-launch
+        (base-launch (cons fb val))
+        ;; Outside jmain (macros at compile time): a handler per fiber.
+        ((jfiber-caller fb) (guard (c [#t (fiber-failed! fb c)]) (fiber-body fb val)))))
+  (define (fiber-error-handler c)
+    (let ([fb current-fiber])
+      (if fb
+          ((jfiber-caller fb) (fiber-failed! fb c))
+          (begin
+            (flush-output-port (current-output-port))
+            (let ([e (current-error-port)])
+              (display "error: " e) (display (to-string (jerror-value c)) e) (newline e) (flush-output-port e))
+            (exit 1)))))
   ;; Suspends the current fiber with a signal; returns the value it is resumed with.
   (define (emit sig val)
     (let ([fb current-fiber])
@@ -1843,16 +1865,15 @@
                      [(procedure? f)
                       (let ([t (new-table)])
                         ($table/setproto t (or (current-env) top-env))
-                        (make-jfiber f (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t #f))]
+                        (make-jfiber f (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t #f #f))]
                      [else (jfail "ev/go: expected function or fiber, got ~a" ($describe f))])]
            ;; A task without a supervisor of its own inherits the current task's.
            [sup (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil)))
                     (begin (chan-check 'ev/go (cadr opt)) (cadr opt))
-                    (and root-fiber (hashtable-ref supervisors root-fiber #f)))])
-      (when sup (hashtable-set! supervisors fb sup))
+                    (and root-fiber (jfiber-sup root-fiber)))])
+      (when sup (jfiber-sup-set! fb sup))
       (schedule! fb v)
       fb))
-  (define supervisors (make-weak-eq-hashtable))   ; task -> supervisor channel
   ;; janet_channel_push mode 2: hand to a waiting taker, else queue regardless of capacity.
   (define (chan-push-nowait! c v)
     (unless (jchan-closed? c)
@@ -1973,7 +1994,7 @@
   (define (step! fb v root)
     (let ([r (if (eq? fb root)
                  (resume-with fb v)
-                 (let* ([sup (hashtable-ref supervisors fb #f)]
+                 (let* ([sup (jfiber-sup fb)]
                         [r (if (logbit? sig-error (jfiber-mask fb))
                               ;; The usual case: the task's mask stops its errors at resume-with,
                               ;; so no handler (and no continuation capture) is needed per step.
@@ -2024,16 +2045,15 @@
   (define (jmain thunk)
     (current-output-port (transcoded-port (standard-output-port (buffer-mode block)) latin1))
     (current-error-port (transcoded-port (standard-error-port (buffer-mode block)) latin1))
-    (guard (c [#t (flush-output-port (current-output-port))
-                  (let ([e (current-error-port)])
-                    (display "error: " e)
-                    (display (to-string (jerror-value c)) e)
-                    (newline e)
-                    (flush-output-port e))
-                  (exit 1)])
-      (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env #f)])
-        (schedule! root jnil)
-        (run-loop root)))
+    (with-exception-handler fiber-error-handler
+      (lambda ()
+        ;; A full continuation, re-entered once per new fiber to run its body (see base-launch).
+        (let ([job (call/cc (lambda (k) (set! base-launch k) #f))])
+          (if job
+              (let ([fb (car job)]) ((jfiber-caller fb) (fiber-body fb (cdr job))))
+              (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env #f #f)])
+                (schedule! root jnil)
+                (run-loop root))))))
     (flush-output-port (current-output-port))
     (flush-output-port (current-error-port)))
 

@@ -106,7 +106,7 @@ binary on the same machine; both print the same checksums:
 | `collections` | 0.11 s | 0.09 s | array/table puts and gets |
 | `strings`     | 0.10 s | 0.05 s | buffer building, slicing, split |
 | `peg`         | 0.05 s | 0.01 s | one grammar matched 300 times |
-| `chan`        | 0.06 s | 0.01 s | 50,000 values through a channel |
+| `chan`        | 0.04 s | 0.01 s | 50,000 values through a channel |
 
 About 28 ms of every janetc run is startup: the executable embeds Chez's `petite.boot` (the
 runtime without the compiler) and builds its heap from it. Loading `petite.boot` alone takes
@@ -115,8 +115,10 @@ closures (on `peg/compile`, or on first use of a pattern value); the matching lo
 `peg` benchmark itself takes about 8 ms.
 Channels follow `ev.c`'s scheduling order exactly (`ev/take` always suspends, so every take is a
 task switch); `test/evorder.janet` holds a trace whose expected output is Janet's own. A task
-switch costs about half a microsecond, most of it the stack segments that Chez's one-shot
-continuations allocate; 500,000 values take 0.24 s.
+switch is a pair of one-shot continuation jumps. Fibers carry no exception handler of their own
+(a handler in a fiber's extent would be unwound and rewound on every switch); they start on a
+continuation captured inside one global handler instead. 500,000 values take 0.11 s, of which
+28 ms is startup, so the `chan` gap is now mostly startup.
 
 ## Known limitations
 
@@ -147,12 +149,15 @@ continuations allocate; 500,000 values take 0.24 s.
   `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`, `os/environ`, `os/shell` (C `system`
   status, as Janet) and `os/execute` (flags `:e :p :x`; `:in`/`:out`/`:err` may be files, passed
   through temporary files; arguments are quoted for the system shell); also `eprint`, `eprin`,
-  `eprintf`, `scan-number`, `keyword`, `symbol`. `os/spawn` (POSIX only) runs the command under
-  the shell; `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
+  `eprintf`, `scan-number`, `keyword`, `symbol`. On POSIX, `os/spawn` and `os/execute` start
+  the program directly with `posix_spawn` (`posix_spawnp` with `:p`) through Chez's foreign
+  interface; streams not piped are inherited, files and streams are passed by descriptor, and
+  exit codes come from `waitpid` (128 + the signal when killed). On Windows the command runs
+  under `cmd.exe`. `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
   `:chunk`, `:write` and `:close` (also `ev/read`, `ev/chunk`, `ev/write`, `ev/close`), and
   `os/proc-wait`, `os/proc-kill`, `os/proc-close` and the fields `:pid` and `:return-code`
-  follow `os.c`. Differences: a standard stream that is not piped is pumped to the program's own
-  output while waiting (not inherited), and stdin that is not piped is closed. Not implemented:
+  follow `os.c`. On Windows a standard stream that is not piped is copied to the program's own
+  output while waiting, and stdin that is not piped is closed. Not implemented:
   networking (`net/`) and native C modules, which need Janet's C ABI and VM.
 - The standard library has two layers. The runtime holds what Janet writes in C (including
   `math/`, `array/`, `buffer/`, `table/`, `slice`, `cmp`, `next`, `hash`). `lib/janet/prelude.janet`
