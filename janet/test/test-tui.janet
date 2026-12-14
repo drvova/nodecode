@@ -2509,4 +2509,34 @@ print(json.dumps({"seen": seen}))
                                   "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
   (check (= "Now reply with just: fork ok" (paint/session-display-title model "")) (paint/session-display-title model "")))
 
+(deftest "a session left scrolled up opens there again; one left at its end, at its end"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 80 24))
+  (defn replay []
+    (for n 1 31
+      (def turn (string "t" n))
+      (frame/fold-event model {"type" "turn.input_committed" "session_id" (model :session-id)
+                               "payload" {"content" [{"type" "text" "text" (string "ask " n)}] "disposition" "started" "role" "user"}
+                               "metadata" {"turn_id" turn "log_position" (* 10 n) "occurred_at" "2026-01-01T10:00:00.000Z"}})
+      (frame/fold-event model {"type" "turn.assistant_message_completed" "session_id" (model :session-id)
+                               "payload" {"content" [{"type" "text" "text" (string "answer " n)}]}
+                               "metadata" {"turn_id" turn "log_position" (inc (* 10 n)) "occurred_at" "2026-01-01T10:00:01.000Z"}}))
+    (frame/render-state model))
+  (replay)
+  (frame/scroll-transcript model :page-up)
+  (frame/scroll-transcript model :page-up)
+  (def top (frame/transcript-top-position model))
+  (check (and top (not (model :follow-bottom))) "scrolled up")
+  (frame/switch-session model "s-b")
+  (check (model :follow-bottom) "the other session opens at its end")
+  (frame/switch-session model "s-a")
+  (replay)
+  (check (not (model :follow-bottom)) "back where it was read, not at the end")
+  (check (= top (frame/transcript-top-position model)) (string "on the same block: " top " vs " (frame/transcript-top-position model)))
+  (frame/scroll-transcript model :end)
+  (frame/switch-session model "s-b")
+  (frame/switch-session model "s-a")
+  (replay)
+  (check (model :follow-bottom) "left at its end: at its end"))
+
 (finish)

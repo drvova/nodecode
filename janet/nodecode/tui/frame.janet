@@ -155,6 +155,19 @@
         (m/set-band-window-offset band i))))
   model)
 
+(defn transcript-top-position
+  "The log position of the first found block at or under the band's top
+  row, or nil: what a pin opens the transcript on again."
+  [model]
+  (def band (model :band))
+  (def refs (band :refs))
+  (var found nil)
+  (loop [i :range [(m/band-window-offset band) (length refs)] :until found]
+    (def r (refs i))
+    (when (and (dictionary? r) (not (r :group)) (number? (r :log-position)))
+      (set found (r :log-position))))
+  found)
+
 (defn pin-transcript-position
   "Pin the found block at log POSITION of SESSION-ID to the band's top: the
   sessions search's hit opens the conversation scrolled to it."
@@ -791,7 +804,13 @@
   [model session-id &opt position]
   (def lane (model :client))
   (when lane (put lane :session-id session-id))
-  # The draft stays with the session it was typed in.
+  # The draft stays with the session it was typed in, and so does where it
+  # was read from: a session left scrolled up opens there again, one left at
+  # its end at its end.
+  (unless (model :scroll-by-session) (put model :scroll-by-session @{}))
+  (when-let [left (model :session-id)]
+    (put (model :scroll-by-session) left (unless (model :follow-bottom) (transcript-top-position model))))
+  (def position (or position (get (model :scroll-by-session) session-id)))
   (prompt-stash/switch-draft model (model :session-id) session-id)
   (put model :session-id session-id)
   (put model :state (ig/make-state))
