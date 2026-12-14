@@ -1323,7 +1323,7 @@
   [model text title]
   (def lines (composer/status-text-lines text (m/composer-text-width (model :term-width))))
   (open-picker-dialog model (or title "Answer") (map |(picker-row :label $) lines) nil
-                      :searchable true :search-placeholder "Search"
+                      :searchable true :search-placeholder "Type to search"
                       :hint "esc close  ↑↓ navigate  type search"))
 
 (set composer/answer-list-hook show-answer-list)

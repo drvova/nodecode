@@ -91,7 +91,7 @@
       :doc "How hard the model thinks before it answers, on the target's own ladder."}
     @{:label "Providers" :badge [(if (empty? providers) "None" (string (length providers) " connected")) :muted] :act :connect
       :search (string/join providers " ")
-      :doc (string "Providers with a saved key: " (if (empty? providers) "none yet" (string/join providers ", "))
+      :doc (string "Providers ready: " (if (empty? providers) "none yet" (string/join providers ", "))
                    ". Enter connects another, its key checked before it is saved.")}
     @{:label "Channels" :heading true}
     ;(seq [ch :in ["telegram" "slack"]]

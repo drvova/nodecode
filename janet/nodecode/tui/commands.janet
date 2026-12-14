@@ -858,6 +858,20 @@
   (usage-dialog/open-account model)
   nil)
 
+(defn cell-status-rows
+  "The organism report's cell lines (`channel-kit 0.1.0 peripheral LOADED')
+  as rows: the cell and its version, then what it is and its state, as the
+  rows above them read."
+  [text]
+  (seq [l :in (string/split "\n" (string (or text "")))
+        :let [words (filter |(not (empty? $)) (string/split " " (string/trim l)))]
+        :when (not (empty? words))]
+    (if (>= (length words) 3)
+      (row :label (string/join (array/slice words 0 2) " ")
+           :detail (string/join (map string/ascii-lower (array/slice words 2)) " · ")
+           :tone (when (string/find "fail" (string/ascii-lower l)) :danger))
+      (row :label (string/join words " ")))))
+
 (defn open-status-dialog
   "The serving organism right now: version, uptime, the target, cells that
   failed, running tasks, today's usage.  Enter refreshes."
@@ -877,7 +891,7 @@
                                 (row :label "Running tasks" :detail (string (or (rep "tasks") 0)))
                                 (row :label "Default model" :detail (string (or (get target "provider") "none") "/" (or (get target "model") "none")))
                                 (row :label "Cells" :heading true)
-                                ;(let [cells (text-rows (rep "cells"))]
+                                ;(let [cells (cell-status-rows (rep "cells"))]
                                    (if (empty? cells) [(row :label "none loaded: /cells turns one on" :tone :muted)] cells))])
                  (dialog/forget-visible-memo d)
                  (admin-call model "usage" ["today"]

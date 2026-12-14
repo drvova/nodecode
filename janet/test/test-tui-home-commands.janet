@@ -989,4 +989,10 @@ print(json.dumps(res))
   (check (<= (length said) (+ 2 (m/composer-text-width 70))) said)
   (set commands/api-call was))
 
+(deftest "/status lists a cell by name and version, then what it is and its state, in lower case"
+  (def rows (commands/cell-status-rows "channel-kit 0.1.0 peripheral LOADED\nnotes 2.0 organ FAILED\n"))
+  (check (= "channel-kit 0.1.0" ((rows 0) :label)))
+  (check (= "peripheral · loaded" ((rows 0) :detail)) ((rows 0) :detail))
+  (check (= :danger ((rows 1) :tone)) "a failed cell stands out"))
+
 (finish)

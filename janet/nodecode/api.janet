@@ -1435,7 +1435,7 @@
     (array/push out
                 (cond
                   (not (background/gateway-installed?))
-                  (fact "gateway" "gateway" "off — nothing keeps this organism running once its last shell closes; `nodecode gateway on' does")
+                  (fact "gateway" "gateway" "off — nothing keeps this organism running once its last shell closes: nodecode gateway on keeps it running")
                   (and owner (string/find (background/gateway-unit-name) (or (background/process-cgroup owner) "")))
                   (fact "gateway" "gateway" (string "on — serving, pid " owner))
                   owner (fact "gateway" "gateway" (string "on — takes the organism over when pid " owner " closes"))

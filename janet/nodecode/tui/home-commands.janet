@@ -392,7 +392,7 @@
   (api-call model "POST" "/api/gateway/doctor" {}
             (fn [model v]
               (if (v :error) (show model (string "doctor: " (v :error)) :error-p true)
-                (show model (doctor-text (or (v "facts") [])) :title "/doctor")))))
+                (show model (doctor-text (or (v "facts") [])) :title "Doctor")))))
 
 # ---------------------------------------------------------------- /backup
 
