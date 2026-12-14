@@ -674,11 +674,12 @@
           (let scan ([r rest])
             (and (pair? r) (jkw? (car r)) (pair? (cdr r))
                  (or (modifier? (car r) "while") (modifier? (car r) "until") (scan (cddr r)))))))
-    ;; As range-template: a one-term :range counts up from 0, a one-term :down counts down to 0.
+    ;; As range-template, the bounds are a tuple, bracketed or parenthesized: a one-term :range
+    ;; counts up from 0, a one-term :down counts down to 0.
     ;; A nil limit compares as in janet_compare (numbers sort below nil), so an ascending
     ;; range never ends and a descending one is empty.
     (define (range-loop pat arg cmp op inner)
-      (let* ([bounds (if (vector? arg) (vector->list arg) (list arg))]
+      (let* ([bounds (cond [(vector? arg) (vector->list arg)] [(pair? arg) arg] [else (list arg)])]
              [bounds (if (= (length bounds) 1)
                          (if (memq cmp '(> >=)) (list (car bounds) 0) (cons 0 bounds))
                          bounds)]
@@ -1058,10 +1059,15 @@
       (if (null? forms) last (loop (cdr forms) ($eval (car forms) env)))))
   (define ($eval-string src . env)
     (eval-forms (read-janet-string (if (string? src) src ($string src)) "eval") (env-arg env)))
-  ;; (dofile path-or-stream): runs the source in a fresh environment and returns it.
+  ;; (dofile path-or-stream &named env): runs the source in env (default a fresh environment),
+  ;; with :current-file set to the path as boot.janet's dofile does, and returns env.
   (define ($dofile f . opts)
-    (let ([env ($make-env)]
-          [src (if (string? f) ($slurp f) ($ev/read f ($kw "all")))])
+    (let* ([given (let loop ([a opts]) (cond [(or (null? a) (null? (cdr a))) #f]
+                                            [(and (jkw? (car a)) (string=? (jkw-name (car a)) "env")) (cadr a)]
+                                            [else (loop (cddr a))]))]
+           [env (if (jtable? given) given ($make-env))]
+           [src (if (string? f) ($slurp f) ($ev/read f ($kw "all")))])
+      (when (string? f) ($put env ($kw "current-file") f))
       (eval-forms (read-janet-string (if (string? src) src ($string src)) (if (string? f) f "<stream>")) env)
       env))
 

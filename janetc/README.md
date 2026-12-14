@@ -39,6 +39,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - `lib/janetc/lower.sls`: lowering from Janet to Scheme, plus compile-time macro expansion.
 - `lib/janet/runtime.sls`: the value model and builtins that every compiled program links against.
 - `janetc.ss`: the CLI driver and the native build pipeline.
+- `cli/janet.janet`: a janet-compatible command-line program, written in Janet and compiled by
+  janetc like any program (see "The janet CLI" below).
 
 ## Value model
 
@@ -165,14 +167,39 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `specials.c`; `defn` adds boot.janet's `:doc` of `"(name args...)\n\ndocstring"`. Janet's
   `:source-map` is not recorded, vars (Janet's `:ref` entries) and private names are not
   registered, and macros are registered only as described under runtime macro expansion.
-- **Program dynamics.** `(dyn :current-file)` is the source path as given to janetc, and
-  `(dyn :executable)` is argv[0] (the executable, or Chez's own name under `scheme --program`).
+- **Program dynamics.** `(dyn :current-file)` is the source path as given to janetc,
+  `(dyn :args)` is an array of the program path and its arguments (as janet gives a script), and
+  `(dyn :executable)` is the janet CLI described below: `$JANETC_JANET` when set, else the path
+  baked in at build time when that file exists, else argv[0] (the executable, or the `.so` path
+  under `scheme --program`). `janet/version` is `"1.43.1"`, `janet/build` is `"janetc"`.
   `module/expand-path` follows `corelib.c`, with its platform constants: on Windows `\` also
   separates segments and `:native:` is `.dll`, elsewhere `.so`.
 - **Fibers.** `resume` saves its continuation as the fiber's caller and jumps in. `yield` saves the
   fiber's continuation and jumps back. An error inside a fiber marks it `:error`. `resume` returns
   that error if the fiber was created with `:e` or `:a`, and re-raises it otherwise. Also provided:
   `fiber/last-value` and `fiber/can-resume?`.
+
+## The janet CLI
+
+`cli/janet.janet` follows `cli-main` in boot.janet: `janet [options] script args...` runs the
+script (through runtime eval, so it is interpreted by Chez, not compiled ahead of time) and then
+its `main` with the script arguments; `-` reads the script from stdin (an addition: janet itself
+rejects `-` as an unknown flag). Options: `-e code`, `-E code args...`, `-l lib`, `-q`, `-n`,
+`-N`, `-s`, `-r` and `-i` (a line REPL over `parser/consume`; `-i` enters it instead of loading
+an image, as janetc has no images), `-p`, `-k` (compiles every form without running it, running
+only `defn`, `defmacro`, `import` and `use` forms so later forms can refer to them), `-d`,
+`-w level`, `-x level`, `-v`, `-h`, `--` and the long names. Without a script or `-e`/`-E` it
+enters the REPL. `-e` code, `-l` libraries and scripts share one environment; the dynamic
+bindings cli-main sets (`:args`, `:debug`, `:lint-warn`, ...) go into the root environment.
+Not supported: `-c` and images, `-m`/`JANET_PATH`, `-t`, `-R`/`JANET_PROFILE`, the bundle flags,
+and the REPL's line editing.
+
+Every `build` first makes sure the CLI is built in the cache (`.cache/<chez>-<machine>/cli/janet`,
+`janet.exe` on Windows), rebuilding it when `cli/janet.janet`, the prelude or a linked library is
+newer, and bakes its absolute path into the program as `(dyn :executable)`. This is what upstream
+tests that spawn `[janet "-e" ...]` or run scripts need. A program moved to another machine
+falls back to argv[0] (or to `$JANETC_JANET`, which overrides the baked path); without a
+writable cache, or when the CLI fails to build, nothing is baked.
 
 ## Performance
 
