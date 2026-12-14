@@ -396,6 +396,14 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 (defn- editor-at-end? [ed]
   (and (= (ed :row) (dec (length (ed :lines)))) (= (ed :col) (length (last (ed :lines))))))
 
+(defn- slash-current-value
+  "What command ENTRY sets, as it stands now on MODEL's target -- the model
+  for /models, the effort for /think -- or nil."
+  [model e]
+  (def t (or (model :target) {}))
+  (def v (case (e :name) "models" (t "model") "think" (t "effort")))
+  (when (and (string? v) (pos? (length v))) v))
+
 (defn slash-suggestion-rows
   "The slash lane's rows for the composer's TEXT: one per catalog entry
   whose name or alias the typed /prefix starts, nil when none."
@@ -408,7 +416,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
         (def via (if (and alias (not (string/has-prefix? (string/ascii-lower typed) (e :name)))) alias nil))
         @{:source :slash :entry e :text (slash/command-label e)
           :alias (if (empty? (e :aliases)) "" (string/join (map |(string "/" $) (e :aliases)) ", "))
-          :detail (e :description)
+          # A setting's command leads with its value now, as prime's menu does.
+          :detail (if-let [v (slash-current-value model e)] (string v " · " (e :description)) (e :description))
           :remainder (let [n (or via (e :name))]
                        (if (string/has-prefix? (string/ascii-lower typed) n) (string/slice n (length typed)) ""))}))))
 

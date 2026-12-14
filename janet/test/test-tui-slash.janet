@@ -330,6 +330,18 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "then closes"))
 
+(deftest "slash menu: a setting's command leads with its value now"
+  (def model (frame-model 100 30))
+  (put model :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"})
+  (type-string model "/mod")
+  (def row (find |(= "models" (get-in $ [:entry :name])) (composer/composer-suggestions model)))
+  (check (string/has-prefix? "claude-sonnet-5-5 · " (row :detail)) (row :detail))
+  (editor/reset (model :editor))
+  (type-string model "/thi")
+  (def row (find |(= "think" (get-in $ [:entry :name])) (composer/composer-suggestions model)))
+  (check (string/has-prefix? "medium · " (row :detail)) (row :detail))
+  (editor/reset (model :editor)))
+
 (deftest "dialog: /help finds Esc and says which keys want an empty prompt"
   (def model (frame-model 100 30))
   (def rows (commands/help-dialog-rows model))
