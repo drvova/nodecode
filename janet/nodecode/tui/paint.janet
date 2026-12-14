@@ -138,7 +138,8 @@
   usage lane fits beside it, the usage lane at the right."
   [model width]
   (def parts (header-status-parts model))
-  (def right (and parts [(header-status-segs parts)]))
+  # The lane gives way part by part from its end, occupancy kept longest.
+  (def right (and parts (seq [n :down-to [(length parts) 1]] (header-status-segs (array/slice parts 0 n)))))
   (if (home-screen? model)
     (chrome-bar [] right width)
     (let [dev (= :developer (model :tool-detail))

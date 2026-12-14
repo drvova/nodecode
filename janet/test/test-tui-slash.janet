@@ -1510,4 +1510,19 @@
     (check (= 34 (length (frame/compose-frame model))) (string w ": the sheet paints"))
     (press model :escape)))
 
+(deftest "the header's lane gives way part by part, its occupancy kept longest"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def model (frame-model 62 20))
+  (def state (model :state))
+  (array/push (state :tail-rows) (ig/make-row {:kind :text :role "user" :text "Run sleep then write hello file" :hydrated true}))
+  (put model :session-title "Run sleep then write hello file")
+  (put model :transcript-dirty true)
+  (put state :session-usage @{:input 5000 :output 10 :cached 4996 :cost-known true :cost 0.01})
+  (put state :context-usage @{:input 5000 :cached 4000 :cache-write 0 :provider "mock" :model "m-lane"})
+  (each w [56 58 60 62 64 66]
+    (frame/update model (msg/window-size w 20))
+    (def header (lay/plain-frame-row ((frame/compose-frame model) 1)))
+    (check (string/find "%/1M" header) (string w ": " header)))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)
