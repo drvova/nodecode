@@ -478,6 +478,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (def hotkeys (array/slice all-hotkeys top (+ top visible)))
       (def key-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) all-hotkeys)))
       (def scrolls (> count visible))
+      # The text column as wide as its widest row asks, no wider: on a wide
+      # window the keys sit by the words they go with, the slack after them.
+      (def text-width (min (+ (max 0 (- indent 2)) 2 widest 2
+                              (max 0 ;(map |(theme/text-display-width (or ($ :detail) "")) rows)))
+                           (max 1 (- box (if scrolls 5 0) (if (pos? key-width) (+ 2 key-width) 0)))))
       (def body
         (seq [[i r] :pairs window]
           (def selected (= (+ top i) sel))
@@ -489,14 +494,16 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                               (seg :text (r :text) :tone :syntax-command :target target)
                               ;(if (pos? (length (r :alias))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)
-                              (seg :text (r :detail) :tone (if selected :user-block :muted) :target target)]})
+                              (seg :text (r :detail) :tone (if selected :user-block :muted) :target target)]
+                       :width text-width})
             # Every row keeps the key lane (two columns of lead), so a cut
             # description never runs into a key and all cut at one column.
             ;(if (pos? key-width)
                [(bar/node {:left [(seg :text (string (lay/spaces (+ 2 (- key-width (theme/text-display-width (or h ""))))) (or h ""))
                                        :tone :muted)]
                            :width (+ 2 key-width)})]
-               []))))
+               [])
+            (bar/node {:left []}))))
       # The rows on the composer's surface, under the box; the rail's lane
       # at their right while they scroll, then a padding row.
       (layout/strings
