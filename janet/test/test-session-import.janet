@@ -120,4 +120,19 @@
   (check (= 2 (length (string/find-all "**Nodecode**" md))) "its answer heard as a reply of its own")
   (put organism/state :store a))
 
+(deftest "a session's Markdown marks a cancelled turn and a stopped call"
+  (def f (open-store "g.jsonl"))
+  (store/append f "s4" "session.created" {"title" "stop" "cwd" "/tmp"})
+  (store/append f "s4" "turn.input_committed" {"message" "run sleep 20" "disposition" "started"} :turn-id "v1")
+  (store/append f "s4" "turn.started" {} :turn-id "v1")
+  (store/append f "s4" "turn.assistant_message_completed"
+                {"blocks" [{"type" "tool_call" "id" "c1" "name" "eval" "input" {"form" "(sh \"sleep 20\")"}}]} :turn-id "v1")
+  (store/append f "s4" "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" "stopped" "failed" true
+                                           "metadata" {"stopped" {"by" "turn"}}} :turn-id "v1")
+  (store/append f "s4" "turn.cancelled" {} :turn-id "v1")
+  (def md (string (api/session-markdown "s4")))
+  (check (string/find "_Cancelled_" md) md)
+  (check (peg/find ~(* "- `eval`" (thru " · stopped")) md) md)
+  (put organism/state :store a))
+
 (finish)

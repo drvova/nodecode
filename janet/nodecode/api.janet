@@ -985,19 +985,31 @@
                    (do (speaking :nodecode) (array/push blocks (row :text)))))
         # A turn an exit woke: its own, marked, the answer under it heard
         # as a new reply rather than more of the one before.
-        "notice" (when (row :wake)
+        # A turn that did not finish says so: its last words read as
+        # whole otherwise.
+        "finish_divider" (when (= "cancelled" (row :outcome))
+                           (flush) (set speaker nil)
+                           (array/push blocks "_Cancelled_"))
+        "notice" (if (= "failed" (row :outcome))
+                   (do (flush) (set speaker nil)
+                     (array/push blocks (string "_Failed: " (one-line (string/replace "turn failed: " "" (or (row :text) ""))) "_")))
+                   (when (row :wake)
                    (flush)
                    (put turns (row :turn-id) true)
                    (set speaker nil)
                    (def head (string/trim (or (first (string/split "\n" (or (row :text) ""))) "")))
                    (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head)) (string/slice head 1 -2) head))
-                   (array/push blocks (string "_Woke: " (one-line bare) "_")))
+                   (array/push blocks (string "_Woke: " (one-line bare) "_"))))
         "tool_call" (do (speaking :nodecode)
                       (def face (rows/tool-face (row :tool-name) (or (row :tool-args) "") false))
                       (def title (or (when-let [c (face :commands)] (first c)) (face :code) (face :title)))
                       (array/push tools (string "- `" (or (row :tool-name) "tool") "`"
                                                 (if (util/blank? title) "" (string " " (one-line title)))
-                                                (if (get-in row [:metadata "image"]) " · image" "")))))))
+                                                (if (get-in row [:metadata "image"]) " · image" "")
+                                                # How a call ended when it did not end well.
+                                                (cond (= "stopped" (row :status)) " · stopped"
+                                                      (row :error) " · failed"
+                                                      "")))))))
   (flush)
   (def name (one-line (or (s "title") "")))
   (def parent (s "parent"))

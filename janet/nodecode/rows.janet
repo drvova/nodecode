@@ -226,6 +226,8 @@
       (def shell (get-in p ["metadata" "background_shell"]))
       (def exited (= "exited" (get shell "status")))
       (put row :status (cond (and exited (shell "stopped")) "stopped"
+                             # Stopped in the foreground (Ctrl+C, a cancelled turn), as the TUI says.
+                             (dictionary? (get-in p ["metadata" "stopped"])) "stopped"
                              (and exited (= 1 (shell "exit_code"))) "error"
                              (p "failed") "error" "completed"))
       (put row :error (truthy? (or (p "failed") (and exited (= 1 (shell "exit_code"))))))
