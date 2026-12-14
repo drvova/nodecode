@@ -45,6 +45,9 @@
     $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ $flush $eflush
     $scan-number $keyword $symbol
     janet-read janet-scan-number $parse $parse-all
+    $parser/new $parser/consume $parser/byte $parser/eof $parser/insert $parser/has-more $parser/status
+    $parser/error $parser/produce $parser/flush $parser/where $parser/clone $parser/state
+    $filewatch/new $filewatch/add $filewatch/remove $filewatch/listen $filewatch/unlisten
     $cmp $compare $next $math/floor $math/ceil $math/trunc $math/round $math/abs $math/sqrt $math/cbrt
     $math/exp $math/exp2 $math/expm1 $math/log $math/log10 $math/log2 $math/log1p $math/sin $math/cos $math/tan
     $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
@@ -759,7 +762,7 @@
                (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)))
            ($get (car args) f)]
           [else (jfail "expected lengthable, got ~a" ($describe (car args)))]))
-  (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x) (jchan? x) (jtchan? x) (jint? x)))
+  (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x) (jchan? x) (jtchan? x) (jint? x) (jparser? x)))
 
   ;; ---- predicates & types ---------------------------------------------------
   (define ($not x) (not (jtruthy x)))
@@ -786,7 +789,7 @@
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jint? x) (int-type-name x)] [else "abstract"])))
+               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jparser? x) "core/parser"] [(jwatcher? x) "filewatch/watcher"] [(jint? x) (int-type-name x)] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -858,7 +861,7 @@
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
-          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jint? x) (int-type-name x)] [else "abstract"]))
+          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jparser? x) "core/parser"] [(jwatcher? x) "filewatch/watcher"] [(jint? x) (int-type-name x)] [else "abstract"]))
   (define (int-type-name x) (if (eq? (jint-kind x) 's64) "core/s64" "core/u64"))
   (define (scalar-string x)
     (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
@@ -2680,6 +2683,7 @@
     (let ([name (and (jkw? k) (jkw-name k))])
       (cond [(not name) jnil]
             [(jint? x) (or (int-method x name) jnil)]
+            [(jparser? x) (parser-method name)]
             [(jrng? x)
              (cond [(string=? name "uniform") $math/rng-uniform] [(string=? name "int") $math/rng-int]
                    [(string=? name "buffer") $math/rng-buffer] [else jnil])]
@@ -4515,6 +4519,511 @@
     (let ([fs (parse-forms 'parse str)])
       (if (null? fs) (jerror-raise "no value") (car fs))))
   (define ($parse-all str) (list->jarray (parse-forms 'parse-all str)))
+
+  ;; ---- core/parser: a port of parse.c ----------------------------------------------
+  ;; The incremental byte-driven parser behind parser/*. States are records on a list (top
+  ;; first); each names its consumer as a symbol. Values are built in this runtime's model:
+  ;; ( ) tuples are lists, [ ] tuples immutable (bracket) vectors. Tuples carry no source map here (see
+  ;; tuple/sourcemap), so the root wrapping tuples and quote forms have none either.
+  (define-record-type jparser
+    (fields (mutable states) (mutable args) (mutable argcount) (mutable buf) (mutable bufcount)
+            (mutable error) (mutable generated?) (mutable lookback) (mutable line) (mutable column)
+            (mutable pending) (mutable dead?))
+    (nongenerative janet-parser))
+  (define-record-type pstate
+    (fields (mutable counter) (mutable argn) (mutable flags) (mutable consumer) line column)
+    (nongenerative janet-parse-state))
+  (define PF-CONTAINER #x100) (define PF-BUFFER #x200) (define PF-PARENS #x400)
+  (define PF-SQR #x800) (define PF-CURLY #x1000) (define PF-STRING #x2000)
+  (define PF-LONGSTRING #x4000) (define PF-READERMAC #x8000) (define PF-ATSYM #x10000)
+  (define PF-COMMENT #x20000) (define PF-TOKEN #x40000) (define PF-INSTRING #x100000)
+  (define PF-END-CANDIDATE #x200000)
+  (define (pflag? s f) (not (fx= 0 (fxand (pstate-flags s) f))))
+  (define (parser-init)
+    (let ([p (make-jparser '() (make-vector 8) 0 (make-bytevector 16) 0 #f #f -1 1 0 0 #f)])
+      (pushstate! p 'root PF-CONTAINER)
+      p))
+  (define (pushstate! p consumer flags)
+    (jparser-states-set! p (cons (make-pstate 0 0 flags consumer (jparser-line p) (jparser-column p)) (jparser-states p))))
+  (define (statecount p) (length (jparser-states p)))
+  (define (drop-state! p) (jparser-states-set! p (cdr (jparser-states p))))
+  (define (push-buf! p b)
+    (let ([n (jparser-bufcount p)] [bv (jparser-buf p)])
+      (when (fx= n (bytevector-length bv))
+        (let ([nb (make-bytevector (fx* 2 (fx+ n 1)))]) (bytevector-copy! bv 0 nb 0 n) (jparser-buf-set! p nb)))
+      (bytevector-u8-set! (jparser-buf p) n b)
+      (jparser-bufcount-set! p (fx+ n 1))))
+  (define (push-arg! p v)
+    (let ([n (jparser-argcount p)] [a (jparser-args p)])
+      (when (fx= n (vector-length a))
+        (let ([na (make-vector (fx* 2 (fx+ n 1)))]) (do ([i 0 (fx+ i 1)]) ((fx= i n)) (vector-set! na i (vector-ref a i))) (jparser-args-set! p na)))
+      (vector-set! (jparser-args p) n v)
+      (jparser-argcount-set! p (fx+ n 1))))
+  (define (pop-args! p k)
+    (let* ([n (jparser-argcount p)] [a (jparser-args p)]
+           [xs (let loop ([i (fx- n 1)] [acc '()]) (if (fx< i (fx- n k)) acc (loop (fx- i 1) (cons (vector-ref a i) acc))))])
+      (jparser-argcount-set! p (fx- n k))
+      xs))
+  (define (buf-string p start end)
+    (let ([bv (jparser-buf p)] [s (make-string (fx- end start))])
+      (do ([i start (fx+ i 1)]) ((fx= i end) s) (string-set! s (fx- i start) (integer->char (bytevector-u8-ref bv i))))))
+  (define (readermac-name c)
+    (case (integer->char c) [(#\') 'quote] [(#\,) 'unquote] [(#\;) 'splice] [(#\|) 'short-fn] [(#\~) 'quasiquote] [else '<unknown>]))
+  (define (popstate! p val)
+    (let loop ([val val])
+      (drop-state! p)
+      (let ([newtop (car (jparser-states p))])
+        (cond [(pflag? newtop PF-CONTAINER)
+               (pstate-argn-set! newtop (fx+ 1 (pstate-argn newtop)))
+               (if (null? (cdr (jparser-states p)))
+                   (begin (jparser-pending-set! p (fx+ 1 (jparser-pending p))) (push-arg! p (list val)))
+                   (push-arg! p val))]
+              [(pflag? newtop PF-READERMAC)
+               (loop (list (readermac-name (fxand (pstate-flags newtop) #xff)) val))]
+              [else (void)]))))
+  (define (delim-open-string s)
+    (cond [(pflag? s PF-PARENS) "("] [(pflag? s PF-SQR) "["] [(pflag? s PF-CURLY) "{"]
+          [(pflag? s PF-STRING) "\""] [(pflag? s PF-LONGSTRING) (make-string (pstate-argn s) #\`)] [else ""]))
+  ;; stack_index counts from the bottom (0 is the root frame), as parse.c's delim_error.
+  (define (delim-error! p idx c msg)
+    (let ([s (list-ref (reverse (jparser-states p)) idx)])
+      (jparser-error-set! p
+        (string-append msg (if c (string (integer->char c)) "")
+                       (if (fx> idx 0)
+                           (format ", ~a opened at line ~a, column ~a" (delim-open-string s) (pstate-line s) (pstate-column s))
+                           "")))
+      (jparser-generated?-set! p #t)))
+  (define (to-hex c)
+    (cond [(fx<= 48 c 57) (fx- c 48)] [(fx<= 65 c 70) (fx- c 55)] [(fx<= 97 c 102) (fx- c 87)] [else -1]))
+  (define (check-escape c)
+    (case (integer->char c)
+      [(#\x #\u #\U) 1] [(#\n) 10] [(#\t) 9] [(#\r) 13] [(#\0 #\z) 0] [(#\f) 12] [(#\v) 11]
+      [(#\a) 7] [(#\b) 8] [(#\') 39] [(#\?) 63] [(#\e) 27] [(#\") 34] [(#\\) 92] [else -1]))
+  (define (write-codepoint! p cp)
+    (for-each (lambda (b) (push-buf! p b)) (bytevector->u8-list (string->utf8 (string (integer->char cp))))))
+  (define (parser-whitespace? c) (memv c '(32 9 10 13 0 11 12)))
+  ;; parse.c's symchars table: A-Z a-z 0-9 !$%&*+-./:<=>?@^_| and every byte above 127.
+  (define (parser-symbol-char? c)
+    (or (fx> c 127) (fx<= 65 c 90) (fx<= 97 c 122) (fx<= 48 c 57)
+        (memv c '(33 36 37 38 42 43 45 46 47 58 60 61 62 63 64 94 95 124))))
+  (define (valid-utf8? bv start end)
+    (let loop ([i start])
+      (if (fx>= i end) #t
+          (let* ([c (bytevector-u8-ref bv i)]
+                 [nexti (cond [(fx< c #x80) (fx+ i 1)] [(fx= (fxsrl c 5) 6) (fx+ i 2)]
+                              [(fx= (fxsrl c 4) #xe) (fx+ i 3)] [(fx= (fxsrl c 3) #x1e) (fx+ i 4)] [else #f])])
+            (and nexti (fx<= nexti end)
+                 (let tl ([j (fx+ i 1)]) (or (fx>= j nexti) (and (fx= (fxsrl (bytevector-u8-ref bv j) 6) 2) (tl (fx+ j 1)))))
+                 (not (and (fx= nexti (fx+ i 2)) (fx< c #xc2)))
+                 (not (and (fx= c #xe0) (fx< (bytevector-u8-ref bv (fx+ i 1)) #xa0)))
+                 (not (and (fx= c #xf0) (fx< (bytevector-u8-ref bv (fx+ i 1)) #x90)))
+                 (loop nexti))))))
+  ;; janet_scan_numeric: a :s, :u or :n suffix reads an int/s64, an int/u64 or a number.
+  (define (scan-numeric tok)
+    (let ([n (string-length tok)])
+      (if (and (>= n 2) (char=? (string-ref tok (- n 2)) #\:))
+          (let ([body (substring tok 0 (- n 2))])
+            (case (string-ref tok (- n 1))
+              [(#\n) (janet-scan-number body)]
+              [(#\s) (let ([v (scan-int 's64 body)]) (and v (make-jint 's64 v)))]
+              [(#\u) (let ([v (scan-int 'u64 body)]) (and v (make-jint 'u64 v)))]
+              [else #f]))
+          (janet-scan-number tok))))
+  (define (string-end! p s)
+    (let* ([raw (buf-string p 0 (jparser-bufcount p))]
+           [str (if (pflag? s PF-LONGSTRING) (long-string-post raw (fx- (pstate-column s) 1)) raw)])
+      (jparser-bufcount-set! p 0)
+      (popstate! p (if (pflag? s PF-BUFFER) (string->jbuffer str) str))))
+  (define (token-end! p s)
+    (let* ([blen (jparser-bufcount p)] [bv (jparser-buf p)] [tok (buf-string p 0 blen)]
+           [b0 (bytevector-u8-ref bv 0)]
+           [start-dig (fx<= 48 b0 57)]
+           [start-num (or start-dig (memv b0 '(45 43 46)))]
+           [ascii? (fx= 0 (pstate-argn s))])
+      (define (done v) (jparser-bufcount-set! p 0) (popstate! p v))
+      (cond [(fx= b0 58)
+             (if (or ascii? (valid-utf8? bv 1 blen))
+                 (done ($kw (substring tok 1 blen)))
+                 (jparser-error-set! p "invalid utf-8 in keyword"))]
+            [(and start-num (scan-numeric tok)) => done]
+            [(string=? tok "nil") (done jnil)]
+            [(string=? tok "false") (done #f)]
+            [(string=? tok "true") (done #t)]
+            [start-dig (jparser-error-set! p "symbol literal cannot start with a digit")]
+            [(or ascii? (valid-utf8? bv 0 blen)) (done (string->symbol tok))]
+            [else (jparser-error-set! p "invalid utf-8 in symbol")])))
+  (define (close-container! p s c)
+    (let ([argn (pstate-argn s)])
+      (cond [(or (and (fx= c 41) (pflag? s PF-PARENS)) (and (fx= c 93) (pflag? s PF-SQR)))
+             (let ([xs (pop-args! p argn)])
+               (popstate! p (cond [(pflag? s PF-ATSYM) (list->jarray xs)] [(fx= c 93) (vector->immutable-vector (list->vector xs))] [else xs])))]
+            [(and (fx= c 125) (pflag? s PF-CURLY))
+             (if (odd? argn)
+                 (jparser-error-set! p "struct and table literals expect even number of arguments")
+                 (let ([xs (pop-args! p argn)])
+                   (popstate! p (apply (if (pflag? s PF-ATSYM) $make-table $make-struct) xs))))]
+            [else (delim-error! p (fx- (statecount p) 1) c "mismatched delimiter ")])))
+  ;; One consumer step; returns #t when the byte was consumed.
+  (define (parser-step! p s c)
+    (case (pstate-consumer s)
+      [(root)
+       (cond [(memv c '(39 44 59 126 124)) (pushstate! p 'root (fxior PF-READERMAC c)) #t]
+             [(fx= c 34) (pushstate! p 'string PF-STRING) #t]
+             [(fx= c 35) (pushstate! p 'comment PF-COMMENT) #t]
+             [(fx= c 64) (pushstate! p 'atsign PF-ATSYM) #t]
+             [(fx= c 96) (pushstate! p 'longstring PF-LONGSTRING) #t]
+             [(memv c '(41 93 125))
+              (if (fx= (statecount p) 1)
+                  (delim-error! p 0 c "unexpected closing delimiter ")
+                  (close-container! p s c))
+              #t]
+             [(fx= c 40) (pushstate! p 'root (fxior PF-CONTAINER PF-PARENS)) #t]
+             [(fx= c 91) (pushstate! p 'root (fxior PF-CONTAINER PF-SQR)) #t]
+             [(fx= c 123) (pushstate! p 'root (fxior PF-CONTAINER PF-CURLY)) #t]
+             [(parser-whitespace? c) #t]
+             [(not (parser-symbol-char? c)) (jparser-error-set! p "unexpected character") #t]
+             [else (pushstate! p 'token PF-TOKEN) #f])]
+      [(token)
+       (if (parser-symbol-char? c)
+           (begin (push-buf! p c) (when (fx> c 127) (pstate-argn-set! s 1)) #t)
+           (begin (token-end! p s) #f))]
+      [(string)
+       (cond [(fx= c 92) (pstate-consumer-set! s 'escape1)]
+             [(fx= c 34) (string-end! p s)]
+             [(not (memv c '(10 13))) (push-buf! p c)])
+       #t]
+      [(escape1)
+       (let ([e (check-escape c)])
+         (cond [(fx< e 0) (jparser-error-set! p "invalid string escape sequence")]
+               [(fx= c 120) (pstate-counter-set! s 2) (pstate-argn-set! s 0) (pstate-consumer-set! s 'escapeh)]
+               [(memv c '(117 85)) (pstate-counter-set! s (if (fx= c 117) 4 6)) (pstate-argn-set! s 0) (pstate-consumer-set! s 'escapeu)]
+               [else (push-buf! p e) (pstate-consumer-set! s 'string)]))
+       #t]
+      [(escapeh escapeu)
+       (let ([d (to-hex c)] [u? (eq? (pstate-consumer s) 'escapeu)])
+         (if (fx< d 0)
+             (jparser-error-set! p (if u? "invalid hex digit in unicode escape" "invalid hex digit in hex escape"))
+             (begin
+               (pstate-argn-set! s (+ (* 16 (pstate-argn s)) d))
+               (pstate-counter-set! s (fx- (pstate-counter s) 1))
+               (when (fx= 0 (pstate-counter s))
+                 (cond [(not u?) (push-buf! p (fxand (pstate-argn s) #xff)) (pstate-argn-set! s 0) (pstate-consumer-set! s 'string)]
+                       [(or (> (pstate-argn s) #x10ffff) (<= #xd800 (pstate-argn s) #xdfff))
+                        ;; Chez cannot build surrogate characters; parse.c encodes them as is.
+                        (if (> (pstate-argn s) #x10ffff)
+                            (jparser-error-set! p "invalid unicode codepoint")
+                            (let ([cp (pstate-argn s)])
+                              (push-buf! p (fxior #xe0 (fxand (fxsrl cp 12) #x0f)))
+                              (push-buf! p (fxior #x80 (fxand (fxsrl cp 6) #x3f)))
+                              (push-buf! p (fxior #x80 (fxand cp #x3f)))
+                              (pstate-argn-set! s 0) (pstate-consumer-set! s 'string)))]
+                       [else (write-codepoint! p (pstate-argn s)) (pstate-argn-set! s 0) (pstate-consumer-set! s 'string)])))))
+       #t]
+      [(comment)
+       (if (fx= c 10) (begin (drop-state! p) (jparser-bufcount-set! p 0)) (push-buf! p c))
+       #t]
+      [(longstring)
+       (cond [(pflag? s PF-INSTRING)
+              (if (fx= c 96)
+                  (begin (pstate-flags-set! s (fxand (fxior (pstate-flags s) PF-END-CANDIDATE) (fxnot PF-INSTRING)))
+                         (pstate-counter-set! s 1))
+                  (push-buf! p c))
+              #t]
+             [(pflag? s PF-END-CANDIDATE)
+              (cond [(fx= (pstate-counter s) (pstate-argn s)) (string-end! p s) #f]
+                    [(and (fx= c 96) (fx< (pstate-counter s) (pstate-argn s))) (pstate-counter-set! s (fx+ 1 (pstate-counter s))) #t]
+                    [else (do ([i 0 (fx+ i 1)]) ((fx= i (pstate-counter s))) (push-buf! p 96))
+                          (push-buf! p c)
+                          (pstate-counter-set! s 0)
+                          (pstate-flags-set! s (fxior (fxand (pstate-flags s) (fxnot PF-END-CANDIDATE)) PF-INSTRING))
+                          #t])]
+             [else
+              (pstate-argn-set! s (fx+ 1 (pstate-argn s)))
+              (unless (fx= c 96) (pstate-flags-set! s (fxior (pstate-flags s) PF-INSTRING)) (push-buf! p c))
+              #t])]
+      [(atsign)
+       (drop-state! p)
+       (case (integer->char c)
+         [(#\{) (pushstate! p 'root (fxior PF-CONTAINER PF-CURLY PF-ATSYM)) #t]
+         [(#\") (pushstate! p 'string (fxior PF-BUFFER PF-STRING)) #t]
+         [(#\`) (pushstate! p 'longstring (fxior PF-BUFFER PF-LONGSTRING)) #t]
+         [(#\[) (pushstate! p 'root (fxior PF-CONTAINER PF-SQR PF-ATSYM)) #t]
+         [(#\() (pushstate! p 'root (fxior PF-CONTAINER PF-PARENS PF-ATSYM)) #t]
+         [else (pushstate! p 'token PF-TOKEN) (push-buf! p 64) #f])]
+      [else (jfail "parser: bad state")]))
+  (define (parser-check-dead p)
+    (when (jparser-dead? p) (jfail "parser is dead, cannot consume"))
+    (when (jparser-error p) (jfail "parser has unchecked error, cannot consume")))
+  (define (parser-consume-byte! p c)
+    (parser-check-dead p)
+    (cond [(fx= c 13) (jparser-line-set! p (+ 1 (jparser-line p))) (jparser-column-set! p 0)]
+          [(fx= c 10) (jparser-column-set! p 0) (unless (eqv? (jparser-lookback p) 13) (jparser-line-set! p (+ 1 (jparser-line p))))]
+          [else (jparser-column-set! p (+ 1 (jparser-column p)))])
+    (let loop ()
+      (unless (jparser-error p)
+        (unless (parser-step! p (car (jparser-states p)) c) (loop))))
+    (jparser-lookback-set! p c))
+  (define (parser-status p)
+    (cond [(jparser-error p) 'error] [(jparser-dead? p) 'dead] [(fx> (statecount p) 1) 'pending] [else 'root]))
+  (define (parser-flush! p)
+    (jparser-argcount-set! p 0)
+    (jparser-states-set! p (last-pair (jparser-states p)))
+    (jparser-bufcount-set! p 0)
+    (jparser-pending-set! p 0)
+    (pstate-argn-set! (car (jparser-states p)) 0))
+  (define (parser-arg who p)
+    (unless (jparser? p) (jfail "bad slot #0, expected core/parser, got ~a" ($describe p))) p)
+  (define (parser-int who x)
+    (unless (and (number? x) (integer? x) (exact? (if (flonum? x) (exact x) x))) (jfail "bad slot, expected integer, got ~a" ($describe x)))
+    (exact x))
+  (define (bytes-view who x)
+    (cond [(string? x) (s->bv x)]
+          [(jbuffer? x) (let ([b (make-bytevector (jbuffer-len x))]) (bytevector-copy! (jbuffer-bytes x) 0 b 0 (jbuffer-len x)) b)]
+          [(symbol? x) (s->bv (symbol->string x))]
+          [(jkw? x) (s->bv (jkw-name x))]
+          [else (jfail "bad slot #1, expected bytes, got ~a" ($describe x))]))
+  (define ($parser/new) (parser-init))
+  (define ($parser/consume p bytes . opt)
+    (parser-arg 'parser/consume p)
+    (let* ([bv (bytes-view 'parser/consume bytes)] [len (bytevector-length bv)]
+           [off (if (pair? opt) (parser-int 'parser/consume (car opt)) 0)])
+      (when (or (< off 0) (> off len)) (jfail "invalid offset ~a out of range [0,~a]" off len))
+      (let loop ([i off])
+        (if (fx= i len) (fx- i off)
+            (begin (parser-consume-byte! p (bytevector-u8-ref bv i))
+                   (if (memq (parser-status p) '(root pending)) (loop (fx+ i 1)) (fx- (fx+ i 1) off)))))))
+  (define ($parser/byte p b)
+    (parser-arg 'parser/byte p)
+    (parser-consume-byte! p (fxand #xff (parser-int 'parser/byte b)))
+    p)
+  (define ($parser/eof p)
+    (parser-arg 'parser/eof p)
+    (parser-check-dead p)
+    (let ([oldline (jparser-line p)] [oldcol (jparser-column p)])
+      (parser-consume-byte! p 10)
+      (when (fx> (statecount p) 1) (delim-error! p (fx- (statecount p) 1) #f "unexpected end of source"))
+      (jparser-line-set! p oldline)
+      (jparser-column-set! p oldcol)
+      (jparser-dead?-set! p #t))
+    p)
+  (define ($parser/insert p v)
+    (parser-arg 'parser/insert p)
+    (when (eq? (pstate-consumer (car (jparser-states p))) 'token)
+      (parser-consume-byte! p 32)
+      (jparser-column-set! p (- (jparser-column p) 1)))
+    (let* ([sts (jparser-states p)]
+           [sts (if (pflag? (car sts) PF-COMMENT) (cdr sts) sts)]
+           [s (car sts)])
+      (cond [(pflag? s PF-CONTAINER)
+             (pstate-argn-set! s (fx+ 1 (pstate-argn s)))
+             (if (null? (cdr sts))
+                 (begin (jparser-pending-set! p (fx+ 1 (jparser-pending p))) (push-arg! p (list v)))
+                 (push-arg! p v))]
+            [(pflag? s (fxior PF-STRING PF-LONGSTRING))
+             (for-each (lambda (b) (push-buf! p b)) (bytevector->u8-list (s->bv ($string v))))]
+            [else (jfail "cannot insert value into parser")]))
+    p)
+  (define ($parser/has-more p) (parser-arg 'parser/has-more p) (fx> (jparser-pending p) 0))
+  (define ($parser/status p) (parser-arg 'parser/status p) ($kw (symbol->string (parser-status p))))
+  (define ($parser/error p)
+    (parser-arg 'parser/error p)
+    (if (eq? (parser-status p) 'error)
+        (let ([e (jparser-error p)])
+          (jparser-error-set! p #f)
+          (jparser-generated?-set! p #f)
+          (parser-flush! p)
+          e)
+        jnil))
+  (define ($parser/produce p . opt)
+    (parser-arg 'parser/produce p)
+    (if (fx= 0 (jparser-pending p)) jnil
+        (let* ([a (jparser-args p)] [n (jparser-argcount p)] [w (vector-ref a 0)])
+          (do ([i 1 (fx+ i 1)]) ((fx= i n)) (vector-set! a (fx- i 1) (vector-ref a i)))
+          (jparser-pending-set! p (fx- (jparser-pending p) 1))
+          (jparser-argcount-set! p (fx- n 1))
+          (let ([root (car (last-pair (jparser-states p)))]) (pstate-argn-set! root (fx- (pstate-argn root) 1)))
+          (if (and (pair? opt) (jtruthy (car opt))) w (car w)))))
+  (define ($parser/flush p) (parser-arg 'parser/flush p) (parser-flush! p) p)
+  (define ($parser/where p . opt)
+    (parser-arg 'parser/where p)
+    (when (pair? opt)
+      (let ([line (parser-int 'parser/where (car opt))])
+        (when (< line 1) (jfail "invalid line number ~a" line))
+        (jparser-line-set! p line))
+      (when (pair? (cdr opt))
+        (let ([col (parser-int 'parser/where (cadr opt))])
+          (when (< col 0) (jfail "invalid column number ~a" col))
+          (jparser-column-set! p col))))
+    (vector (jparser-line p) (jparser-column p)))
+  (define ($parser/clone p)
+    (parser-arg 'parser/clone p)
+    (let ([bv (make-bytevector (max 1 (jparser-bufcount p)))] [av (make-vector (max 1 (jparser-argcount p)))])
+      (bytevector-copy! (jparser-buf p) 0 bv 0 (jparser-bufcount p))
+      (do ([i 0 (fx+ i 1)]) ((fx= i (jparser-argcount p))) (vector-set! av i (vector-ref (jparser-args p) i)))
+      (make-jparser (map (lambda (s) (make-pstate (pstate-counter s) (pstate-argn s) (pstate-flags s) (pstate-consumer s) (pstate-line s) (pstate-column s)))
+                         (jparser-states p))
+                    av (jparser-argcount p) bv (jparser-bufcount p) (jparser-error p) (jparser-generated? p)
+                    (jparser-lookback p) (jparser-line p) (jparser-column p) (jparser-pending p) (jparser-dead? p))))
+  (define (parse-state-frame s args buf)
+    (let ([t (new-table)] [buffer? #f])
+      (define (put! k v) (hashtable-set! t ($kw k) v))
+      (when (pflag? s PF-CONTAINER) (put! "args" (list->jarray args)))
+      (put! "type"
+        ($kw (cond [(or (pflag? s PF-PARENS) (pflag? s PF-SQR)) (if (pflag? s PF-ATSYM) "array" "tuple")]
+                   [(pflag? s PF-CURLY) (if (pflag? s PF-ATSYM) "table" "struct")]
+                   [(or (pflag? s PF-STRING) (pflag? s PF-LONGSTRING)) (set! buffer? #t) (if (pflag? s PF-BUFFER) "buffer" "string")]
+                   [(pflag? s PF-COMMENT) (set! buffer? #t) "comment"]
+                   [(pflag? s PF-TOKEN) (set! buffer? #t) "token"]
+                   [(pflag? s PF-ATSYM) "at"]
+                   [(pflag? s PF-READERMAC)
+                    (case (integer->char (fxand (pstate-flags s) #xff))
+                      [(#\') "quote"] [(#\,) "unquote"] [(#\;) "splice"] [(#\~) "quasiquote"] [else "<reader>"])]
+                   [else "root"])))
+      (when buffer? (put! "buffer" buf))
+      (put! "line" (pstate-line s))
+      (put! "column" (pstate-column s))
+      t))
+  (define (parser-frames p)
+    (let ([buf (buf-string p 0 (jparser-bufcount p))])
+      ;; Walk from the top frame down, taking each container's args off the end of the stack.
+      (let loop ([sts (jparser-states p)] [end (jparser-argcount p)] [acc '()])
+        (if (null? sts) (list->jarray acc)
+            (let* ([s (car sts)]
+                   [k (if (pflag? s PF-CONTAINER) (pstate-argn s) 0)]
+                   [args (let collect ([i (fx- end 1)] [xs '()]) (if (fx< i (fx- end k)) xs (collect (fx- i 1) (cons (vector-ref (jparser-args p) i) xs))))])
+              (loop (cdr sts) (fx- end k) (cons (parse-state-frame s args buf) acc)))))))
+  (define (parser-delimiters p)
+    (apply string-append (map delim-open-string (reverse (jparser-states p)))))
+  (define ($parser/state p . opt)
+    (parser-arg 'parser/state p)
+    (if (and (pair? opt) (not (eq? (car opt) jnil)))
+        (let ([k (car opt)])
+          (unless (jkw? k) (jfail "bad slot #1, expected keyword, got ~a" ($describe k)))
+          (cond [(string=? (jkw-name k) "frames") (parser-frames p)]
+                [(string=? (jkw-name k) "delimiters") (parser-delimiters p)]
+                [else (jfail "unexpected keyword ~a" ($describe k))]))
+        ($make-table ($kw "frames") (parser-frames p) ($kw "delimiters") (parser-delimiters p))))
+  (define (parser-method name)
+    (cond [(assoc name `(("byte" . ,$parser/byte) ("clone" . ,$parser/clone) ("consume" . ,$parser/consume)
+                         ("eof" . ,$parser/eof) ("error" . ,$parser/error) ("flush" . ,$parser/flush)
+                         ("has-more" . ,$parser/has-more) ("insert" . ,$parser/insert) ("produce" . ,$parser/produce)
+                         ("state" . ,$parser/state) ("status" . ,$parser/status) ("where" . ,$parser/where)))
+           => cdr]
+          [else jnil]))
+
+
+  ;; ---- filewatch: filewatch.c's Linux (inotify) backend --------------------------------
+  ;; The inotify descriptor is non-blocking; filewatch/listen starts a task that polls it with
+  ;; read(2) and gives one struct per event to the channel, as watcher_callback_read. The
+  ;; kqueue (macOS, BSD) and ReadDirectoryChangesW (Windows) backends are not ported: there
+  ;; every filewatch/* raises filewatch.c's own "filewatch not supported on this platform".
+  (define-record-type jwatcher
+    (fields (mutable fd) wds chan default-flags (mutable watching?))
+    (nongenerative janet-filewatch))
+  (define linux-watch-flags
+    '(("access" . #x1) ("all" . #xfff) ("attrib" . #x4) ("close-nowrite" . #x10) ("close-write" . #x8)
+      ("create" . #x100) ("delete" . #x200) ("delete-self" . #x400) ("ignored" . #x8000) ("modify" . #x2)
+      ("move-self" . #x800) ("moved-from" . #x40) ("moved-to" . #x80) ("open" . #x20)
+      ("q-overflow" . #x4000) ("unmount" . #x2000)))
+  (define (filewatch-supported?) (eq? (os-name) ($kw "linux")))
+  (define (filewatch-check-platform)
+    (unless (filewatch-supported?) (jfail "filewatch not supported on this platform")))
+  (define (last-errno-string)
+    ((foreign-procedure "strerror" (int) string)
+     (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0)))
+  (define (last-errno) (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0))
+  (define (decode-watch-flags opts)
+    (fold-left (lambda (acc o)
+                 (unless (jkw? o) (jfail "expected keyword, got ~a" ($describe o)))
+                 (let ([e (assoc (jkw-name o) linux-watch-flags)])
+                   (unless e (jfail "unknown linux flag ~a" ($describe o)))
+                   (logor acc (cdr e))))
+               0 opts))
+  (define (watcher-arg w) (unless (jwatcher? w) (jfail "bad slot #0, expected filewatch/watcher, got ~a" ($describe w))) w)
+  (define ($filewatch/new chan . flags)
+    (sandbox-assert sb-fs-read)
+    (filewatch-check-platform)
+    (chan-check 'filewatch/new chan)
+    (let ([dflags (decode-watch-flags flags)])
+      (load-libc!)
+      (let ([fd ((foreign-procedure "inotify_init1" (int) int) (logor #x800 #x80000))])
+        (when (fx< fd 0) (jfail "~a" (last-errno-string)))
+        (make-jwatcher fd (new-table) chan dflags #f))))
+  (define ($filewatch/add w path . flags)
+    (sandbox-assert sb-fs-read)
+    (filewatch-check-platform)
+    (watcher-arg w)
+    (unless (string? path) (jfail "bad slot #1, expected string, got ~a" ($describe path)))
+    (let* ([fl (logor (jwatcher-default-flags w) (decode-watch-flags flags))]
+           [cp (c-string! (jnative path))]
+           [wd ((foreign-procedure "inotify_add_watch" (int uptr unsigned-32) int) (jwatcher-fd w) cp fl)])
+      (foreign-free cp)
+      (when (fx< wd 0) (jfail "~a" (last-errno-string)))
+      (hashtable-set! (jwatcher-wds w) path wd)
+      (hashtable-set! (jwatcher-wds w) wd path)
+      w))
+  (define ($filewatch/remove w path)
+    (filewatch-check-platform)
+    (watcher-arg w)
+    (let ([wd (hashtable-ref (jwatcher-wds w) path #f)])
+      (unless (number? wd) (jfail "bad watch descriptor"))
+      (when (fx< ((foreign-procedure "inotify_rm_watch" (int int) int) (jwatcher-fd w) wd) 0)
+        (jfail "~a" (last-errno-string)))
+      w))
+  ;; One struct per inotify_event (int wd; uint32 mask, cookie, len; char name[len]).
+  (define (watcher-events w bv n)
+    (let loop ([i 0] [acc '()])
+      (if (fx> (fx+ i 16) n) (reverse acc)
+          (let* ([wd (bytevector-s32-native-ref bv i)] [mask (bytevector-u32-native-ref bv (fx+ i 4))]
+                 [cookie (bytevector-u32-native-ref bv (fx+ i 8))] [len (bytevector-u32-native-ref bv (fx+ i 12))]
+                 [name (and (> len 0)
+                            (let ([end (let z ([j (fx+ i 16)]) (if (or (fx= j (fx+ i 16 len)) (fx= 0 (bytevector-u8-ref bv j))) j (z (fx+ j 1))))])
+                              (let ([s (make-string (fx- end (fx+ i 16)))])
+                                (do ([j (fx+ i 16) (fx+ j 1)]) ((fx= j end) s) (string-set! s (fx- j (fx+ i 16)) (integer->char (bytevector-u8-ref bv j)))))))]
+                 [path (hashtable-ref (jwatcher-wds w) wd jnil)]
+                 [t (new-table)])
+            (define (put! k v) (unless (eq? v jnil) (hashtable-set! t ($kw k) v)))
+            (put! "wd" wd)
+            (put! "wd-path" path)
+            (if name
+                (begin (put! "dir-name" path) (put! "file-name" name))
+                ;; A file watched directly: split its path into dirname and basename.
+                (let ([slash (and (string? path) (let s ([k (fx- (string-length path) 1)]) (cond [(fx< k 1) #f] [(char=? (string-ref path k) #\/) k] [else (s (fx- k 1))])))])
+                  (if slash
+                      (begin (put! "dir-name" (substring path 0 slash)) (put! "file-name" (substring path (fx+ slash 1) (string-length path))))
+                      (put! "dir-name" path))))
+            (put! "cookie" cookie)
+            (for-each (lambda (e) (when (= (logand mask (cdr e)) (cdr e)) (put! "type" ($kw (car e))))) linux-watch-flags)
+            (loop (fx+ i 16 len) (cons (hashtable-copy t #f) acc))))))
+  (define ($filewatch/listen w)
+    (filewatch-check-platform)
+    (watcher-arg w)
+    (when (jwatcher-watching? w) (jfail "already watching"))
+    (jwatcher-watching?-set! w #t)
+    (let ([buf (make-bytevector 4096)] [rd (foreign-procedure "read" (int u8* size_t) ssize_t)])
+      ($ev/go
+        (lambda ()
+          (let loop ()
+            (let ([n (await-poll (lambda ()
+                                   (cond [(not (jwatcher-watching? w)) 'closed]
+                                         [else (let ([n (rd (jwatcher-fd w) buf (bytevector-length buf))])
+                                                 (cond [(fx>= n 0) n]
+                                                       [(memv (last-errno) '(4 11)) #f]
+                                                       [else 'closed]))])))])
+              (unless (eq? n 'closed)
+                (for-each (lambda (ev) ($ev/give (jwatcher-chan w) ev)) (watcher-events w buf n))
+                (loop))))
+          jnil)))
+    jnil)
+  (define ($filewatch/unlisten w)
+    (filewatch-check-platform)
+    (watcher-arg w)
+    (when (jwatcher-watching? w)
+      (jwatcher-watching?-set! w #f)
+      ((foreign-procedure "close" (int) int) (jwatcher-fd w))
+      ;; As janet_stream_close: the handle becomes -1, so later calls fail with EBADF.
+      (jwatcher-fd-set! w -1))
+    jnil)
 
   (define (symbol-char? c)
     (or (char-alphabetic? c) (char-numeric? c)

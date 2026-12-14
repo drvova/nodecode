@@ -215,6 +215,20 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   once. `os/pipe` gives `[reader writer]` streams over pipe(2) (CreatePipe on Windows); their
   descriptors are blocking, which is what `:R`/`:W` request (the loop polls readiness). `file/` I/O still blocks the loop. A stream opened with `:N`/`:V` or without `:r`/`:w`
   holds no descriptor.
+- `parser/new` and the rest of `parser/*` (`consume`, `byte`, `eof`, `insert`, `produce` with
+  its wrap flag, `has-more`, `status`, `error`, `flush`, `where`, `clone`, `state` with
+  `:frames`/`:delimiters`) port `parse.c`'s byte-driven state machine, with its error messages,
+  line/column tracking and UTF-8 checks of symbols and keywords; a `core/parser` also answers
+  the matching methods (`(:consume p s)`). Produced tuples carry no source map (see
+  `tuple/sourcemap`). `parse` and `parse-all` still use the one-shot reader.
+- `filewatch/new`, `filewatch/add`, `filewatch/remove`, `filewatch/listen` and
+  `filewatch/unlisten` follow `filewatch.c`'s Linux backend: inotify flags by name, events as
+  structs (`:type :file-name :dir-name :wd :wd-path :cookie`) given to the channel by a task
+  that polls the non-blocking inotify descriptor. The kqueue (macOS, BSD) and
+  ReadDirectoryChangesW (Windows) backends are not ported; there every `filewatch/*` raises
+  `filewatch.c`'s "filewatch not supported on this platform". `quit` is boot.janet's, but a
+  compiled program has no run-context between top-level forms, so it only sets `:exit` and
+  `:exit-value`.
 - `marshal` (with the reverse-lookup table, output buffer and no-cycles arguments), `unmarshal`
   (with a lookup table), `env-lookup`, `make-image` and `load-image` follow `marsh.c` and write
   Janet's byte format: lead bytes, the 1/2/5-byte integer encoding, reals as 8 little-endian
