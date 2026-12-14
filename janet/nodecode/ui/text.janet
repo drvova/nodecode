@@ -99,8 +99,12 @@
 (defn spaces "COUNT spaces (none for a count under one)." [n] (string/repeat " " (max 0 n)))
 
 (defn clip "TEXT in at most MAX-WIDTH columns, an … at the cut." [text max-width]
-  (if (<= (display-width text) (max 0 max-width))
+  (cond
+    (<= (display-width text) (max 0 max-width))
     text
+    # Only trailing blanks cut: no words lost, so no mark.
+    (<= (display-width (string/trimr text)) (max 0 max-width))
+    (string/trimr text)
     (let [budget (dec max-width)]
       (if (pos? budget) (string (take-prefix text budget) "…") ""))))
 
@@ -239,8 +243,12 @@
   "SEGS when they fit WIDTH, else the longest prefix that does, MARK (an …)
   painted at the cut when it fits, in the style of the segment cut."
   [segs width &named mark]
-  (if (<= (segs-width segs) width)
+  (cond
+    (<= (segs-width segs) width)
     segs
+    # Only trailing blanks cut (a padded label): no words lost, no mark.
+    (and mark (<= (display-width (string/trimr (string/join (map |($ :text) segs)))) width))
+    (clip-segs segs width)
     (let [mark (and mark (>= width (display-width mark)) mark)
           budget (max 0 (- width (if mark (display-width mark) 0)))
           kept @[]]

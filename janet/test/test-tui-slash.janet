@@ -1141,4 +1141,16 @@
   (check (= "alpine" (dialog/picker-highlighted-value d)) "cleared, too")
   (press model :escape))
 
+(deftest "a sheet stops above the composer's box"
+  (def [x y w h] (sheet/sheet-box 120 36 84 40 :composer-rows 1))
+  (check (<= (+ y h) 30) (string "the sheet ends at row " (+ y h) ", the composer box from 30")))
+
+(deftest "slash menu: a cut description keeps two columns before its key"
+  (def model (frame-model 60 16))
+  (type-string model "/s")
+  (def rows (map text/strip-escapes (frame/compose-frame model)))
+  (def row (find |(string/find "ctrl+s" $) rows))
+  (check row "the sessions row shows its key")
+  (check (string/find "  ctrl+s" row) row))
+
 (finish)

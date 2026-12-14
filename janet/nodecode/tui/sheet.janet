@@ -92,8 +92,10 @@
   HEIGHT frame -- centred over the rows above the footer, a row and a margin
   clear of their edges -- or, under 50 columns or 16 rows, or WHOLE, every
   one of those rows from the top."
-  [width height want-w want-h &named whole]
-  (def bottom (if (m/shell-footer? height) (- height 3) height))
+  [width height want-w want-h &named whole composer-rows]
+  # Clear of the composer's box too (its rows and two pads): over it, the
+  # box peeked out around the sheet as a second frame.
+  (def bottom (if (m/shell-footer? height) (- height 3 (+ 2 (or composer-rows 1))) height))
   (if (or whole (< width 50) (< bottom 16))
     [0 0 width bottom false]
     (let [box (layout/leaf {:width want-w :height want-h})]
@@ -107,7 +109,8 @@
   height]) answering its ui/layout tree; a part with a caret leaves it in the sheet's
   :caret.  [rows x y caret]."
   [model sheet width height size wide stacked]
-  (def [x y w h edges] (sheet-box width height (size 0) (size 1) :whole (model :dialog-fullscreen)))
+  (def [x y w h edges] (sheet-box width height (size 0) (size 1) :whole (model :dialog-fullscreen)
+                                   :composer-rows (m/composer-visible-rows model)))
   (put sheet :hits (hit/regions))
   (put sheet :stacked (< w 84))
   (put sheet :caret nil)

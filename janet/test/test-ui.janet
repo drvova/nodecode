@@ -606,4 +606,10 @@
   (def bad (util/run ["janet" "examples/ui-gallery.janet" "--dump" "nonsense"]))
   (check (not (zero? (bad :code))) "a size it cannot read is refused"))
 
+(deftest "text: a cut of trailing blanks only wears no ellipsis"
+  (check (= "Spend" (text/clip "Spend      " 6)) "clip trims")
+  (check (= "Spend…" (text/clip "Spending money" 6)) "a real cut keeps its mark")
+  (check (deep= @["Spend  "] (map |($ :text) (text/clip-segs [{:text "Spend     "} {:text "  "}] 7 :mark "…")))
+         "clip-segs cuts the blanks without a mark"))
+
 (finish)

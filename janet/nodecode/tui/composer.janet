@@ -484,8 +484,13 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                               ;(if (pos? (length (r :alias))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)
                               (seg :text (r :detail) :tone (if selected :user-block :muted) :target target)]})
-            ;(if h [(bar/node {:left [(seg :text (string (lay/spaces (- key-width (theme/text-display-width h))) h) :tone :muted)]
-                               :width key-width})] []))))
+            # Every row keeps the key lane (two columns of lead), so a cut
+            # description never runs into a key and all cut at one column.
+            ;(if (pos? key-width)
+               [(bar/node {:left [(seg :text (string (lay/spaces (+ 2 (- key-width (theme/text-display-width (or h ""))))) (or h ""))
+                                       :tone :muted)]
+                           :width (+ 2 key-width)})]
+               []))))
       # The rows on the composer's surface, under the box; the rail's lane
       # at their right while they scroll, then a padding row.
       (layout/strings
