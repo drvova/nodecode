@@ -104,7 +104,8 @@
 
 (defn shell-pipelines
   "COMMAND as an array of pipelines, each an array of commands in pipe
-  order: @{:words :redirects [[op target]...] :substitution :start :end}.
+  order: @{:words :redirects [[op target]...] :substitution :start :end},
+  the first also :background when a lone & ends it.
   Lists split on ; & && || and newlines; a here-document's body is skipped;
   a compound command (for/while/until ... done, if ... fi, case ... esac,
   { }, ( )) is one command.  Never raises: an unterminated quote closes
@@ -114,7 +115,7 @@
   (var pos 0)
   (def pipelines @[]) (var pipeline @[]) (var words @[]) (var redirects @[])
   (var substitution false) (var word nil) (var start nil) (var pending nil)
-  (var heredocs @[]) (var head true) (def closers @[]) (var nested 0)
+  (var heredocs @[]) (var head true) (def closers @[]) (var nested 0) (var background false)
   (defn ch [i] (when (< i len) (command i)))
   (defn out [] (unless start (set start pos)) (or word (set word @"")))
   (defn reserve [text]
@@ -142,7 +143,10 @@
     (set words @[]) (set redirects @[]) (set substitution false) (set start nil) (set pending nil) (set head true))
   (defn flush-pipeline []
     (flush-command)
-    (unless (empty? pipeline) (array/push pipelines pipeline))
+    (unless (empty? pipeline)
+      (when background (put (first pipeline) :background true))
+      (array/push pipelines pipeline))
+    (set background false)
     (set pipeline @[]))
   (defn separate [width flush]
     (if (pos? nested)
@@ -209,7 +213,9 @@
         (when (= (ch pos) (chr ">")) (++ pos))
         (set pending ">"))
       (and (index-of c [(chr "&") (chr "|")]) (= (ch (inc pos)) c)) (separate 2 flush-pipeline)
-      (index-of c [(chr ";") (chr "&")]) (separate 1 flush-pipeline)
+      (index-of c [(chr ";") (chr "&")])
+      (do (when (and (= c (chr "&")) (zero? nested) (empty? closers)) (set background true))
+        (separate 1 flush-pipeline))
       (= c (chr "|")) (separate 1 flush-command)
       (index-of c [(chr ">") (chr "<")])
       (do (flush-word true)
@@ -373,8 +379,9 @@
   write for every redirect into a file."
   [command]
   (def command (or command ""))
-  (def out @[])
+  (def all @[])
   (each pipeline (shell-pipelines command)
+    (def out @[])
     (def text (string/trim (string/slice command ((first pipeline) :start) (min (length command) ((last pipeline) :end))) " \t\n"))
     (eachp [i stage] pipeline
       (def filters (if (zero? i) [] shell-filters))
@@ -388,8 +395,14 @@
               # NUL is Windows' /dev/null, whatever its case.
               (and (index-of op [">" ">>" ">|" "&>" "<>"]) (not= target "/dev/null")
                    (not= "nul" (string/ascii-lower (string target))))
-              (array/push out [:write target nil])))))
-  out)
+              (array/push out [:write target nil]))))
+    # Sent to the background it returns at once: what it sleeps on is not
+    # waited for, and a call that only starts it ran a command.
+    (if ((first pipeline) :background)
+      (let [kept (filter |(not= :wait ($ 0)) out)]
+        (array/concat all (if (= (length kept) (length out)) out [[:command text nil] ;kept])))
+      (array/concat all out)))
+  all)
 
 (put shell-command-entries-ref 0 shell-command-entries)
 

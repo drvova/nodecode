@@ -197,4 +197,13 @@
   (check (= "Read n.txt, Searched 'hello'" (title "(foo)" @{"calls" calls})) "the receipts word an opaque snippet")
   (check (nil? (exec/receipt "sh" "x")) "outside an eval a receipt does nothing"))
 
+(deftest "a command sent to the background is not a wait"
+  (each [command expected]
+        [["nohup sh -c 'sleep 6; echo done' > /tmp/bg.out 2>&1 &"
+          [[:command "nohup sh -c 'sleep 6; echo done' > /tmp/bg.out 2>&1" nil] [:write "/tmp/bg.out" nil]]]
+         ["sleep 3 & ls" [[:command "sleep 3" nil] [:list "." nil]]]
+         ["sleep 2 && ls" [[:wait "2" nil] [:list "." nil]]]
+         ["cat a &> b" [[:read "a" nil] [:write "b" nil]]]]
+    (check (deep= (map tuple/slice (a/shell-command-entries command)) (map tuple/slice expected)) command)))
+
 (finish)
