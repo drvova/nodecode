@@ -223,6 +223,12 @@
   (def w (model :band))
   (def visible (m/band-window-visible w (model :hover-row)))
   (animate/note-band-rows model visible)
+  # Scrolled up while a turn runs, its live bar stays pinned on the band's
+  # last row: the one sign the turn is running and writing below.
+  (when (and (model :turn-in-flight) (>= (w :height) 3) (not (m/band-window-at-bottom? w)))
+    (when-let [bar (paint/live-status-line model text-width)]
+      (while (< (length visible) (w :height)) (array/push visible ["" "" nil]))
+      (put visible (dec (w :height)) [(bar 0) (bar 1) :status])))
   (def hot (or (model :rail-hover) (model :scrollbar-drag)))
   (layout/row {:id :band :height (w :height) :pad [0 0 0 2]}
     (layout/leaf

@@ -582,6 +582,25 @@
                                                                       "prompt-id" (queued :prompt-id)} "t3")}}))
   (check (not (string/find "queued: next one" (screen))) "its turn starting takes it off"))
 
+(deftest "frame: scrolled up while a turn runs, its live bar stays pinned"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"})}}))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+  (frame/update model (frame-of {"type" "item_delta" "turn_id" "t1"
+                                 "delta" {"type" "text" "text" (string/join (seq [i :range [0 60]] (string "line " i)) "\n\n")}}))
+  (frame/update model (msg/tick))
+  (defn rows [] (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (some |(string/find "streaming" $) (rows)) "at the bottom, the bar ends the transcript")
+  (frame/update model (msg/key :page-up))
+  (check (not (m/band-window-at-bottom? (model :band))) "scrolled up")
+  (def shown (rows))
+  (check (some |(string/find "streaming" $) shown) (string "the bar is pinned:\n" (string/join shown "\n")))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.completed" {"rounds" 1})}}))
+  (check (not (some |(string/find "streaming" $) (rows))) "the turn over, no bar"))
+
 (deftest "frame: gateway frames fold, typing lands in the composer, keys route"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
