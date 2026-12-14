@@ -48,6 +48,14 @@
   (def deep (commands/session-tree-rows entries @{"s-a" true "s-a1" true} nil NOW-MS))
   (check (= "    deeper" ((deep 3) :label)) "two levels in"))
 
+(deftest "sessions: the fork open now is shown where it hangs"
+  (def by-id (tabseq [e :in entries] (e "id") e))
+  (def open (commands/open-ancestors @{} by-id "s-a1x"))
+  (check (deep= @{"s-a" true "s-a1" true} open) "every session above it opened")
+  (def rows (commands/session-tree-rows entries open "s-a1x" NOW-MS))
+  (check (deep= ["current" :success] ((find |(= "s-a1x" ($ :value)) rows) :badge)) "and it shows, badged")
+  (check (empty? (commands/open-ancestors @{} by-id "s-b")) "a top-level session opens nothing"))
+
 (deftest "sessions: a session nothing was said in is not listed, but the open one is"
   (def es [@{"id" "used" "message_count" 4 "title" :null "parent_id" :null}
            @{"id" "blank" "message_count" 0 "title" :null "parent_id" :null}

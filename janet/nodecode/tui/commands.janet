@@ -319,6 +319,17 @@
                (pos? (or ($ "message_count") 1)))
           entries))
 
+(defn open-ancestors
+  "Put in OPEN every session above SID (BY-ID the entries by id): a fork
+  shown where it hangs."
+  [open by-id sid]
+  (var up (get-in by-id [sid "parent_id"]))
+  (var hops 0)
+  (while (and (string? up) (by-id up) (< (++ hops) 64))
+    (put open up true)
+    (set up (get-in by-id [up "parent_id"])))
+  open)
+
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
   (the sessions begun in this shell's folder) and All: Enter switches to
@@ -366,6 +377,8 @@
                   (put d :empty-label (v :error))
                   (do (set entries (listable-sessions (if (indexed? v) v @[]) (session-id model)))
                     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
+                    # A fork open now shows where it is: the sessions above it opened.
+                    (open-ancestors open by-id (session-id model))
                     # The counts arrive with the rows, on the tab the
                     # operator may already have moved to.
                     (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (d :tab))
