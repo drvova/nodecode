@@ -319,14 +319,19 @@
 (defn open
   "Send a request and read the response head. Returns a response table:
   {:status :headers :next (fn [] piece-or-nil) :close (fn [])}.
-  REQ: {:method :url :headers :body :proxy}; :proxy, a provider's own
-  proxy URL, outranks the environment's."
+  REQ: {:method :url :headers :body :proxy}; :method defaults to POST when
+  there is a body, GET when not; :proxy, a provider's own proxy URL,
+  outranks the environment's."
   [req]
   (def u (parse-url (req :url)))
   (def transport (connect u (req :proxy)))
   (def body (req :body))
   (def head @"")
-  (buffer/push head (or (req :method) "GET") " " (if (transport :absolute) (req :url) (u :path)) " HTTP/1.1\r\n")
+  # A request that carries a body and names no method is a POST: a
+  # provider's round is built as {:url :headers :body}, and a GET with a body
+  # is refused by every provider (405), a mock accepting it was no proof.
+  (def method (or (req :method) (if body "POST" "GET")))
+  (buffer/push head method " " (if (transport :absolute) (req :url) (u :path)) " HTTP/1.1\r\n")
   (when-let [a (transport :proxy-auth)] (buffer/push head "proxy-authorization: " a "\r\n"))
   (def hs @{"host" (if (or (= (u :port) 443) (= (u :port) 80)) (u :host) (string (u :host) ":" (u :port)))
             "user-agent" "nodecode-janet"

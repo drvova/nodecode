@@ -149,7 +149,10 @@
           # kept in :titles, answered with a title of its own.
           (def title? (truthy? (string/find "You name conversations." (req :body))))
           (array/push (cond note? notes title? titles requests) (merge req {:dialect dialect :json parsed}))
-          (var reply (cond note? {:text "Back on my feet, none the worse for the nap."}
+          (var reply (cond
+                           # as every provider does: a round is a POST, a GET with a body is refused
+                           (and (not= dialect "unknown") (not= "POST" (req :method))) {:status 405 :body (json/encode {"error" {"message" (string (req :method) " is not allowed: a round is a POST")}})}
+                           note? {:text "Back on my feet, none the worse for the nap."}
                            title? {:text (or (script-title) "Mock conversation title")}
                            (empty? script) {:text "(script exhausted)"}
                            (first script)))
