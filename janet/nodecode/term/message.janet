@@ -67,6 +67,11 @@
   [thunk]
   @{:type :hand-over :thunk thunk})
 
+(defn repaint
+  "Have the loop paint the next frame whole, the screen cleared first (a
+  terminal's own idea of a glyph's width may have left cells astray)."
+  []
+  @{:type :repaint})
 (defn is? "Whether MSG is a message of TYPE." [msg type] (and (dictionary? msg) (= type (msg :type))))
 
 # --- the declarative view --------------------------------------------------
@@ -103,6 +108,8 @@
   "A command that has the loop call WRITE with the terminal output buffer."
   [write]
   (fn [] (terminal-io write)))
+
+(defn repaint-cmd "A command that has the loop paint the screen whole again." [] (fn [] (repaint)))
 
 (defn hand-over-cmd
   "A command that has the loop lend the terminal to THUNK (`hand-over`)."

@@ -131,7 +131,8 @@
    [:paste-image "Paste image from clipboard" ["ctrl+v" "ctrl+alt+v"]]
    [:external-editor "Edit the prompt in $VISUAL/$EDITOR" ["ctrl+g"]]
    [:copy-selection "Copy selection" ["ctrl+shift+c"]]
-   [:select-transcript "Select transcript text with the keyboard" ["ctrl+y"]]])
+   [:select-transcript "Select transcript text with the keyboard" ["ctrl+y"]]
+   [:redraw "Paint the screen again" ["ctrl+l"]]])
 
 (defn keybinds-path
   "Where user keybind overrides live: ~/.nodecode/keybinds.json, a JSON object

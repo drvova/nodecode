@@ -948,6 +948,8 @@
       (when (= code "x") (editor/delete-selection ed) (history/reset-history-navigation model)))
     # Ctrl+C over an open dialog (a docked pane too) is its Esc, and only
     # that: no draft cleared, no turn stopped, the quit guard not armed.
+    # Ctrl+L, over anything: the screen painted whole again.
+    (matches :redraw) (set cmd (msg/repaint-cmd))
     (and dlg (matches :interrupt) (not (matches :copy-selection)))
     (do (exit-guard/disarm! model)
       (dialog/picker-dialog-key model (merge k {:code :escape :mod 0})))

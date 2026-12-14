@@ -117,7 +117,8 @@
   (put renderer :last-view view)
   # A new size clears the screen inside the synchronized update, so a
   # terminal that holds the frame shows no blank between.
-  (var cleared false)
+  (var cleared (truthy? (renderer :clear-next)))
+  (put renderer :clear-next nil)
   (when-let [old (renderer :last-buffer)]
     (when (or (not= width (old :width)) (not= height (old :height)))
       (set cleared true)
@@ -149,3 +150,9 @@
   (put renderer :last-buffer nil)
   (put renderer :last-view nil)
   (put renderer :last-images @[]))
+
+(defn repaint
+  "Paint the next frame whole over a cleared screen."
+  [renderer]
+  (forget renderer)
+  (put renderer :clear-next true))

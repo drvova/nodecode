@@ -268,6 +268,7 @@
       (let [r (hand-over program (m :thunk))]
         (when (dictionary? r) (send program r))
         (set updated true))
+      (msg/is? m :repaint) (do (render/repaint (program :renderer)) (set updated true))
       (msg/is? m :terminal-io)
       (let [out @""]
         (def f (fiber/new (fn [] ((m :thunk) out)) :ei))

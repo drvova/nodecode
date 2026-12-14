@@ -12,6 +12,7 @@
 (import /nodecode/term/screen)
 (import /nodecode/term/width)
 (import /nodecode/term/program)
+(import /nodecode/term/render)
 (import /nodecode/term/terminal)
 (import /nodecode/term/watchdog)
 (import /nodecode/util)
@@ -507,5 +508,19 @@
                  (string mode ": the console's modes and code pages are put back, " (string/format "%j" (console-state))))
           (check (= "restored" (string (slurp device))) (string mode ": the terminal bytes are written")))
         (os/proc-close proc)))))
+
+(deftest "a repaint paints the next frame whole over a cleared screen"
+  (def r (render/make-renderer :width 4 :height 1))
+  (def v (msg/make-view ["abcd"]))
+  (render/render r v @"")
+  (def again @"")
+  (render/render r v again)
+  (check (not (string/find "abcd" again)) "an unchanged frame writes no cells")
+  (render/repaint r)
+  (def whole @"")
+  (render/render r v whole)
+  (check (string/find "\e[2J" whole) "the screen cleared")
+  (check (string/find "abcd" whole) "every cell written")
+  (check (msg/is? ((msg/repaint-cmd)) :repaint) "the command's message"))
 
 (finish)

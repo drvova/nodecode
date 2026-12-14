@@ -1994,4 +1994,14 @@
   (check (zero? (d :view-offset)) "grown again, the top shows")
   (press model :escape))
 
+(deftest "Ctrl+L asks the loop for a whole repaint, a dialog open or not"
+  (def model (frame-model))
+  (def [_ cmd] (frame/update model (msg/key "l" :mod msg/mod-ctrl)))
+  (check (and cmd (msg/is? (cmd) :repaint)) "with no dialog")
+  (press model "/") (type-string model "help") (press model :enter)
+  (def [_ cmd2] (frame/update model (msg/key "l" :mod msg/mod-ctrl)))
+  (check (and cmd2 (msg/is? (cmd2) :repaint)) "over /help")
+  (check (dialog/current model) "the dialog stays")
+  (press model :escape))
+
 (finish)
