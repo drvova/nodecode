@@ -788,7 +788,11 @@
              (admin-call model "image-switch" [name] (fn [model text error-p] (show model text :error-p error-p)))
              nil)
            :searchable true :empty-label "No snapshots yet: /snapshot takes one"
-           :footer-hints [["enter" "switch"] ["f2" "rename"] ["del" "delete"] ["esc" "close"]]))
+           # Fresh from files is no snapshot: nothing to rename or delete.
+           :footer-hints (fn [d]
+                           (if (= "fresh" (get (dialog/picker-highlighted-row d) :value))
+                             [["enter" "switch"] ["esc" "close"]]
+                             [["enter" "switch"] ["f2" "rename"] ["del" "delete"] ["esc" "close"]]))))
   (put d :on-delete
        (fn [model name]
          (unless (= name "fresh")

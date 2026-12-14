@@ -203,7 +203,13 @@
               usage-dialog-pick
               :kind :usage :context "every session" :enter-keeps true
               :empty-label "Nothing ran in this range"
-              :hint "tab range  enter open session  esc close  ↑↓ navigate")]
+              :hint "tab range  esc close  ↑↓ navigate"
+              # Enter is offered only on a row it opens: a session's.
+              :hint-for (fn [d]
+                          (def v (get (dialog/picker-highlighted-row d) :value))
+                          (if (and (indexed? v) (= :session (first v)))
+                            "tab range  enter open session  esc close  ↑↓ navigate"
+                            "tab range  esc close  ↑↓ navigate")))]
       (dialog/register-picker-tabs d (seq [[id word] :in usage-tabs] {:label word :value id})
                                    (find-index |(= range ($ 0)) usage-tabs))
       (dialog/picker-seat-top d)

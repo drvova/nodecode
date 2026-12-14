@@ -172,4 +172,15 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "snapshots: Fresh from files offers no rename or delete"
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-snapshots-dialog model)
+  (def d (dialog/current model))
+  (dialog/picker-reseat-selection d "fresh")
+  (def ks (map first ((d :footer-hints) d)))
+  (check (not (index-of "f2" ks)) "no f2 rename")
+  (check (not (index-of "del" ks)) "no del delete")
+  (frame/update model (msg/key :escape)))
+
 (finish)
