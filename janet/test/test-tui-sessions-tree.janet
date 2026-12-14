@@ -230,4 +230,14 @@
   (def starts (distinct (map |(string/find (if (string/find "…/" $) "…/" "/") $) (filter |(peg/find "/" $) details))))
   (check (= 1 (length starts)) (string "every folder starts in one column: " (string/format "%q" details))))
 
+(deftest "sessions: the list opens on the session open now, a fork under its parent"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
+  (def model (m/make-model :session-id "s-a1x"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (check (= "s-a1x" ((dialog/picker-highlighted-row (dialog/current model)) :value)) "the fork, not its parent on top")
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)
