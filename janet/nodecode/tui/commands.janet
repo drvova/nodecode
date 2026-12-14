@@ -29,6 +29,7 @@
 # today's usage) without upstream's attention ranking.
 
 (import ../util)
+(import ../sys)
 (import ../paths)
 (import ../json)
 (import ../client)
@@ -525,6 +526,11 @@
   link opens with."
   mouse/open-target)
 
+(var files-openable?
+  "(fn [] -> truthy) whether this machine has an opener for a file (a
+  display to show it on, or Windows): /changes offers Enter open only then."
+  (fn [] (or (= :windows (os/which)) (sys/open-argv "file:///"))))
+
 (defn session-directory "The folder MODEL's session works in." [model]
   (or (model :session-cwd) (os/cwd)))
 
@@ -559,10 +565,13 @@
   added and removed, its turn and its command, live while open; Enter
   opens the file, Esc goes BACK."
   [model path back]
+  # With nothing here to open a file, Enter is offered nowhere: the calls
+  # are the place to read what changed.
+  (def openable (files-openable?))
   (def d (dialog/open-picker-dialog
-           model path @[] (fn [model path] (open-changed-file model path))
+           model path @[] (when openable (fn [model path] (open-changed-file model path)))
            :kind :file-changes :empty-label "No call changed it." :on-cancel back
-           :footer-hints [["enter" "open"] ["esc" "back"]]))
+           :footer-hints (if openable [["enter" "open"] ["esc" "back"]] [["esc" "back"]])))
   (live-ledger
     model d
     (fn [entries _]
@@ -587,16 +596,19 @@
   SEARCH and PATH, the highlighted file, are where it opens."
   [model &named search path]
   (var d nil)
+  (defn calls [model path]
+    (def search (d :search))
+    (when path
+      (open-file-changes-dialog model path |(open-changes-dialog $ :search search :path path)))
+    nil)
+  # With nothing here to open a file, Enter lists its calls instead.
+  (def openable (files-openable?))
   (set d (dialog/open-picker-dialog
-           model "Changes" @[] (fn [model path] (when path (open-changed-file model path)))
+           model "Changes" @[] (if openable (fn [model path] (when path (open-changed-file model path))) calls)
            :kind :changes :searchable true :search (or search "") :search-placeholder "Type to search files…"
            :empty-label "No call has changed a file yet."
-           :footer-hints [["enter" "open"] ["→" "calls"] ["esc" "close"]]
-           :on-detail (fn [model path]
-                        (def search (d :search))
-                        (when path
-                          (open-file-changes-dialog model path |(open-changes-dialog $ :search search :path path)))
-                        nil)))
+           :footer-hints (if openable [["enter" "open"] ["→" "calls"] ["esc" "close"]] [["enter" "calls"] ["esc" "close"]])
+           :on-detail calls))
   (live-ledger
     model d
     (fn [entries ledger]

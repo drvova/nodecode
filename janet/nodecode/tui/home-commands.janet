@@ -216,6 +216,21 @@
     :hint (if (= key "history") "enter evict through  esc back  ↑↓ navigate" "esc back  ↑↓ navigate")
     :on-cancel (fn [model] (open-context model ""))))
 
+(defn- open-context-time
+  "/context's over time, a step of its own: each round's line, Esc back to
+  /context on its row (rather than a line left in the composer)."
+  [model v]
+  (if (v :error) (show model (v :error) :error-p true)
+    (do (put model :context-part :time)
+      (dialog/open-picker-dialog
+        model "Context / over time"
+        (seq [l :in (string/split "\n" (string/trimr (string (or (v "text") ""))))]
+          (row :label l))
+        nil
+        :kind :context :empty-label "No rounds yet"
+        :hint "esc back  ↑↓ navigate"
+        :on-cancel (fn [model] (open-context model ""))))))
+
 (defn- context-call [model args then]
   (api-call model "POST" "/api/gateway/slash" {"line" (string "/context" (if (empty? args) "" (string " " args)))
                                                "session_id" (session-id model)}
@@ -237,7 +252,7 @@
              (dialog/open-picker-dialog
                model "Context" rows
                (fn [model key]
-                 (cond (= key :time) (context-call model "time" (fn [model v] (show model (or (v :error) (v "text")))))
+                 (cond (= key :time) (context-call model "time" (fn [model v] (open-context-time model v)))
                        (= key :free) nil
                        (open-context-part model data key))
                  nil)

@@ -306,6 +306,8 @@
   (check (nil? (dialog/current model)) "then closes"))
 
 (deftest "dialog: /changes lists the files the calls changed, Right their calls, Esc back"
+  (def was-openable commands/files-openable?)
+  (set commands/files-openable? (fn [] true))
   (def model (frame-model 100 30))
   (defn ev [type payload turn] {"type" type "payload" payload "metadata" (if turn {"turn_id" turn} {})})
   (defn call [turn id files &opt truncated]
@@ -377,6 +379,15 @@
   (press model :enter)
   (press model :enter)
   (check (= "file:///work/tree/src/new.janet" (last opened)) "Enter on a ledger row opens it too")
+  (set commands/files-openable? (fn [] false))
+  (type-string model "/changes")
+  (press model :enter)
+  (check (not (rows-carry? (sheet-rows model) "enter  open")) "with no opener, Enter is not offered as open")
+  (press model :enter)
+  (check (= "src/new.janet" ((dialog/current model) :title)) "it lists the file's calls instead")
+  (check (not (rows-carry? (sheet-rows model) "enter  open")) "and there too, no open")
+  (press model :escape) (press model :escape)
+  (set commands/files-openable? was-openable)
   (set commands/changed-file-opener was))
 
 (deftest "dialog: a tall answer opens the Answer picker, Enter on a row closes it"

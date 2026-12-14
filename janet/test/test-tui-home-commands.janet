@@ -147,6 +147,24 @@
   (run-line model "/context")
   (check (= "prompt" ((dialog/picker-highlighted-row (dialog/current model)) :value)) "a fresh /context starts at the top"))
 
+(deftest "/context: over time opens as a step, and Esc comes back to its row"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] (if (= "/context time" (body "line"))
+                              @{"text" "round 1  5.2k\nround 2  6.0k"}
+                              @{"text" "context" "context" context-data}))})
+  (def model (frame-model))
+  (run-line model "/context")
+  (press model :end) (press model :enter)
+  (def d (dialog/current model))
+  (check (= "Context / over time" (d :title)) "a step of its own, not a line in the composer")
+  (check (= 2 (length (d :rows))) "a row for each round")
+  (press model :escape)
+  (def back (dialog/current model))
+  (check (= "Context" (back :title)) "Esc goes back")
+  (check (= :time ((dialog/picker-highlighted-row back) :value)) "on the over time row")
+  (press model :escape))
+
 (deftest "/context: the parts as rows, history opens to its turns, Enter evicts through one"
   (stub)
   (set answers @{["POST" "/api/gateway/slash"]
