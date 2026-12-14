@@ -62,6 +62,7 @@
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
+    $marshal $unmarshal $env-lookup
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all)
   (import (chezscheme))
 
@@ -2506,6 +2507,11 @@
            (let ([main (table-lookup p ($kw "main") #f)])
              (unless main (pfail "grammar has no :main rule"))
              (rule-in p ($kw "main") main (cons p gs)))]
+          ;; peg.c reads every tuple, whatever its brackets, as an operator form when its head
+          ;; is a symbol or an integer (a repeat); other vectors are sequences here.
+          [(and (vector? p) (fx> (vector-length p) 0)
+                (let ([h (vector-ref p 0)]) (or (symbol? h) (fixnum? h))))
+           (c (vector->list p) gs)]
           [(vector? p) (seq (map (lambda (x) (c x gs)) (vector->list p)))]
           [(peg-head p) => (lambda (h) (when (eq? h 'repeat-n) (arity "repeat" p 2 2) (nat (car p))) (op h (if (eq? h 'repeat-n) p (cdr p)) gs))]
           [else (pfail "bad pattern ~a" ($describe p))]))
@@ -4198,5 +4204,274 @@
         (skip-ws!)
         (if (peek) (loop (cons (read-form) acc)) (reverse acc)))))
 
+
+  ;; ---- marshal / unmarshal: a port of marsh.c ------------------------------------
+  ;; The byte format is Janet's: the same lead bytes (LB_REAL = 200 ... LB_ARRAY_WEAK = 232),
+  ;; the same 1/2/5-byte integer encoding, reals as 8 little-endian IEEE bytes (marsh.c swaps
+  ;; on big-endian hosts, so the wire order is little-endian everywhere), and the same
+  ;; reference numbering (strings, reals, buffers, arrays and tables when first seen; tuples
+  ;; and structs after their contents), so bytes written here unmarshal in Janet and back.
+  ;; Two differences: table and struct entries come out in this runtime's hash order, not
+  ;; Janet's (the decoded value is the same), and functions, closures and fibers cannot be
+  ;; marshalled, since janetc compiles them to machine code and has no bytecode to write; they
+  ;; travel only by name through a reverse-lookup table. Abstract types: core/channel uses
+  ;; Janet's layout; core/peg holds the source pattern rather than Janet's PEG bytecode,
+  ;; behind a 255 byte that Janet's reader rejects ("invalid 64 bit integer"), so neither side
+  ;; mistakes the other's pegs.
+  (define LB-REAL 200) (define LB-NIL 201) (define LB-FALSE 202) (define LB-TRUE 203)
+  (define LB-FIBER 204) (define LB-INTEGER 205) (define LB-STRING 206) (define LB-SYMBOL 207)
+  (define LB-KEYWORD 208) (define LB-ARRAY 209) (define LB-TUPLE 210) (define LB-TABLE 211)
+  (define LB-TABLE-PROTO 212) (define LB-STRUCT 213) (define LB-BUFFER 214) (define LB-FUNCTION 215)
+  (define LB-REGISTRY 216) (define LB-ABSTRACT 217) (define LB-REFERENCE 218)
+  (define LB-STRUCT-PROTO 223) (define LB-TABLE-WEAKK 226) (define LB-TABLE-WEAKV 227)
+  (define LB-TABLE-WEAKKV 228) (define LB-TABLE-WEAKK-PROTO 229) (define LB-TABLE-WEAKV-PROTO 230)
+  (define LB-TABLE-WEAKKV-PROTO 231) (define LB-ARRAY-WEAK 232)
+  (define peg-marker 255)
+  ;; Values Janet compares by value (janet_equals) share one reference; the rest by identity.
+  (define (by-value? x)
+    (or (number? x) (string? x) (symbol? x) (jkw? x) (vector? x) (pair? x) (null? x) (struct? x)))
+  (define (int32-value? x)
+    (and (if (fixnum? x) #t (and (flonum? x) (flinteger? x))) (<= -2147483648 x 2147483647)))
+  (define ($marshal x . opt)
+    (let* ([rreg (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) #f)]
+           [opt (if (pair? opt) (cdr opt) '())]
+           [buf (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) (make-jbuffer (make-bytevector 10 0) 0))]
+           [cycles? (not (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt))))])
+      (when (and rreg (not (table? rreg))) (jfail "bad slot #1, expected table, got ~a" ($describe rreg)))
+      (unless (jbuffer? buf) (jfail "bad slot #2, expected buffer, got ~a" ($describe buf)))
+      (let-values ([(port extract) (open-bytevector-output-port)])
+        (marshal-into port x rreg cycles?)
+        (jbuffer-append! buf (extract))
+        buf)))
+  (define (marshal-into port x rreg cycles?)
+    (define seen-val (make-hashtable (lambda (v) (hash32 v)) jequal?))
+    (define seen-ref (make-eq-hashtable))
+    (define nextid 0)
+    (define (byte! b) (put-u8 port b))
+    (define (bytes! bv) (put-bytevector port bv))
+    (define (str! s) (int! (string-length s)) (bytes! (s->bv s)))
+    (define (int! n)
+      (cond [(and (fx>= n 0) (fx< n 128)) (byte! n)]
+            [(and (fx>= n -8192) (fx<= n 8191))
+             (byte! (fxior (fxand (fxsra n 8) #x3f) #x80)) (byte! (fxand n #xff))]
+            [else (byte! LB-INTEGER)
+                  (let ([u (bitwise-and n #xffffffff)])
+                    (byte! (bitwise-arithmetic-shift-right u 24)) (byte! (fxand (bitwise-arithmetic-shift-right u 16) #xff))
+                    (byte! (fxand (bitwise-arithmetic-shift-right u 8) #xff)) (byte! (fxand u #xff)))]))
+    (define (mark! x)
+      (when cycles?
+        (if (by-value? x) (hashtable-set! seen-val x nextid) (hashtable-set! seen-ref x nextid)))
+      (set! nextid (fx+ nextid 1)))
+    (define (seen x)
+      (and cycles? (if (by-value? x)
+                       (and (not (and (flonum? x) (flnan? x))) (hashtable-ref seen-val x #f))
+                       (hashtable-ref seen-ref x #f))))
+    (define (dict-entries! h)
+      (let-values ([(ks vs) (hashtable-entries h)])
+        (vector-for-each (lambda (k v) (one k) (one v)) ks vs)))
+    (define (cannot x) (jfail "no registry value and cannot marshal ~a" ($describe x)))
+    (define (one x)
+      (cond
+        [(eq? x jnil) (byte! LB-NIL)]
+        [(eq? x #t) (byte! LB-TRUE)]
+        [(eq? x #f) (byte! LB-FALSE)]
+        [(and (number? x) (int32-value? x)) (int! (exact x))]
+        [(seen x) => (lambda (id) (byte! LB-REFERENCE) (int! id))]
+        [(and rreg (let ([r (table-lookup rreg (jkey x) jnil)]) (and (symbol? r) r)))
+         => (lambda (name) (mark! x) (byte! LB-REGISTRY) (str! (symbol->string name)))]
+        [(number? x)
+         (let ([bv (make-bytevector 8)])
+           (bytevector-ieee-double-set! bv 0 (inexact x) (endianness little))
+           (byte! LB-REAL) (bytes! bv) (mark! x))]
+        [(string? x) (mark! x) (byte! LB-STRING) (str! x)]
+        [(symbol? x) (mark! x) (byte! LB-SYMBOL) (str! (symbol->string x))]
+        [(jkw? x) (mark! x) (byte! LB-KEYWORD) (str! (jkw-name x))]
+        [(jbuffer? x)
+         (mark! x) (byte! LB-BUFFER) (int! (jbuffer-len x))
+         (put-bytevector port (jbuffer-bytes x) 0 (jbuffer-len x))]
+        [(jarray? x)
+         (mark! x) (byte! LB-ARRAY) (int! (jarray-count x))
+         (do ([i 0 (fx+ i 1)]) ((fx= i (jarray-count x))) (one (vector-ref (jarray-data x) i)))]
+        [(or (vector? x) (pair? x) (null? x))
+         (let ([items ($->list x)])
+           (byte! LB-TUPLE) (int! (length items)) (int! (if (bracket-tuple? x) 1 0))
+           (for-each one items)
+           (mark! x))]
+        [(table? x)
+         (let ([p (hashtable-ref protos x #f)])
+           (mark! x)
+           (byte! (if p LB-TABLE-PROTO LB-TABLE))
+           (int! (hashtable-size x))
+           (when p (one p))
+           (dict-entries! x))]
+        [(hashtable? x)
+         (if (hashtable-mutable? x)
+             (cannot x)
+             (let ([p (hashtable-ref protos x #f)])
+               (byte! (if p LB-STRUCT-PROTO LB-STRUCT))
+               (int! (hashtable-size x))
+               (when p (one p))
+               (dict-entries! x)
+               (mark! x)))]
+        [(procedure? x)
+         (jfail "cannot marshal ~a: janetc compiles functions to machine code, so they have no bytecode to marshal; pass them by name in a reverse-lookup table" ($describe x))]
+        [(jfiber? x)
+         (jfail "cannot marshal ~a: janetc fibers run on native continuations, which cannot be marshalled" ($describe x))]
+        [(or (jchan? x) (jtchan? x))
+         (byte! LB-ABSTRACT) (one 'core/channel)
+         (byte! (if (jtchan? x) 1 0))
+         (mark! x)
+         (let-values ([(closed? cap items)
+                       (if (jtchan? x)
+                           (with-tchan x (values (jtchan-closed? x) (jtchan-capacity x) (list-copy (jq-head (jtchan-items x)))))
+                           (values (jchan-closed? x) (jchan-capacity x) (jq-head (jchan-items x))))])
+           (byte! (if closed? 1 0)) (int! cap) (int! (length items))
+           (for-each one items))]
+        [(jpeg? x)
+         (byte! LB-ABSTRACT) (one 'core/peg)
+         (byte! peg-marker)
+         (mark! x)
+         (one (jpeg-pattern x))]
+        [else (cannot x)]))
+    (one x))
+  (define ($unmarshal b . opt)
+    (let ([bv (cond [(string? b) (s->bv b)] [(symbol? b) (s->bv (symbol->string b))] [(jkw? b) (s->bv (jkw-name b))]
+                    [(jbuffer? b) (let ([o (make-bytevector (jbuffer-len b))]) (bytevector-copy! (jbuffer-bytes b) 0 o 0 (jbuffer-len b)) o)]
+                    [else (jfail "bad slot #0, expected bytes, got ~a" ($describe b))])]
+          [reg (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) #f)])
+      (when (and reg (not (table? reg))) (jfail "bad slot #1, expected table, got ~a" ($describe reg)))
+      (unmarshal-from bv reg)))
+  (define (unmarshal-from bv reg)
+    (define end (bytevector-length bv))
+    (define pos 0)
+    (define lookup (make-eqv-hashtable))
+    (define nlookup 0)
+    (define (push! v) (hashtable-set! lookup nlookup v) (set! nlookup (fx+ nlookup 1)) v)
+    (define (eos! at) (when (fx>= at end) (jfail "unexpected end of source")))
+    (define (u8) (eos! pos) (let ([b (bytevector-u8-ref bv pos)]) (set! pos (fx+ pos 1)) b))
+    (define (readint)
+      (eos! pos)
+      (let ([b (bytevector-u8-ref bv pos)])
+        (cond [(fx< b 128) (set! pos (fx+ pos 1)) b]
+              [(fx< b 192)
+               (eos! (fx+ pos 1))
+               (let ([u (fx+ (fxsll (fxand b #x3f) 8) (bytevector-u8-ref bv (fx+ pos 1)))])
+                 (set! pos (fx+ pos 2))
+                 (if (fx>= u 8192) (fx- u 16384) u))]
+              [(fx= b LB-INTEGER)
+               (eos! (fx+ pos 4))
+               (let ([u (bytevector-u32-ref bv (fx+ pos 1) (endianness big))])
+                 (set! pos (fx+ pos 5))
+                 (if (>= u #x80000000) (- u #x100000000) u))]
+              [else (jfail "expected integer, got byte ~x at index ~a" b pos)])))
+    (define (readnat) (let ([n (readint)]) (when (< n 0) (jfail "expected integer >= 0, got ~a" n)) n))
+    (define (read-bytes n)
+      (when (fx> n 0) (eos! (fx+ pos (fx- n 1))))
+      (let ([o (make-bytevector n)]) (bytevector-copy! bv pos o 0 n) (set! pos (fx+ pos n)) o))
+    (define (put-key! h k v)
+      (unless (or (eq? v jnil) (ignored-key? k)) (hashtable-set! h (jkey k) v)))
+    (define (expect-dict v ok? name)
+      (unless (ok? v) (jfail "expected type ~a, got ~a" name ($describe v))) v)
+    (define (abstract!)
+      (let ([name (one)])
+        (case name
+          [(core/channel)
+           (let* ([threaded? (not (fx= 0 (u8)))] [closed? (not (fx= 0 (u8)))] [cap (readint)] [count (readint)])
+             (when (< count 0) (jfail "invalid negative channel count"))
+             (when (> count cap) (jfail "invalid channel count"))
+             (let* ([q (q-new)]
+                    [c (push! (if threaded? (make-jtchan (make-mutex) cap q closed?) (make-jchan cap q (q-new) (q-new) closed?)))])
+               (do ([i 0 (fx+ i 1)]) ((fx= i count) c) (q-push! q (one)))))]
+          [(core/peg)
+           (unless (and (fx< pos end) (fx= (bytevector-u8-ref bv pos) peg-marker))
+             (jfail "cannot unmarshal core/peg: Janet's PEG bytecode is not readable by janetc"))
+           (set! pos (fx+ pos 1))
+           (let ([slot nlookup])
+             (push! jnil)
+             (let ([p ($peg/compile (one))])
+               (hashtable-set! lookup slot p)
+               p))]
+          [else (jfail "unknown abstract type")])))
+    (define (one)
+      (eos! pos)
+      (let ([lead (bytevector-u8-ref bv pos)])
+        (cond
+          [(fx< lead LB-REAL) (readint)]
+          [(fx= lead LB-NIL) (set! pos (fx+ pos 1)) jnil]
+          [(fx= lead LB-FALSE) (set! pos (fx+ pos 1)) #f]
+          [(fx= lead LB-TRUE) (set! pos (fx+ pos 1)) #t]
+          [(fx= lead LB-INTEGER) (readint)]
+          [(fx= lead LB-REAL)
+           (eos! (fx+ pos 8))
+           (let ([d (bytevector-ieee-double-ref bv (fx+ pos 1) (endianness little))])
+             (set! pos (fx+ pos 9))
+             ;; Integral doubles within 2^53 are exact integers in this runtime, as literals are.
+             (push! (if (and (flinteger? d) (not (eqv? d -0.0)) (fl<= (flabs d) 9007199254740992.0)) (exact d) d)))]
+          [(memv lead (list LB-STRING LB-SYMBOL LB-KEYWORD LB-BUFFER LB-REGISTRY))
+           (set! pos (fx+ pos 1))
+           (let* ([n (readnat)] [b (read-bytes n)])
+             (push! (cond [(fx= lead LB-STRING) (bv->s b)]
+                          [(fx= lead LB-SYMBOL) (string->symbol (bv->s b))]
+                          [(fx= lead LB-KEYWORD) ($kw (bv->s b))]
+                          [(fx= lead LB-BUFFER) (make-jbuffer b n)]
+                          [reg (table-lookup reg (string->symbol (bv->s b)) jnil)]
+                          [else jnil])))]
+          [(fx= lead LB-FUNCTION)
+           (jfail "cannot unmarshal a function: janetc has no bytecode interpreter")]
+          [(fx= lead LB-FIBER)
+           (jfail "cannot unmarshal a fiber: janetc has no bytecode interpreter")]
+          [(fx= lead LB-ABSTRACT) (set! pos (fx+ pos 1)) (abstract!)]
+          [(or (fx= lead LB-REFERENCE) (fx= lead LB-ARRAY) (fx= lead LB-ARRAY-WEAK) (fx= lead LB-TUPLE)
+               (fx= lead LB-STRUCT) (fx= lead LB-STRUCT-PROTO) (fx<= LB-TABLE lead LB-TABLE-PROTO)
+               (fx<= LB-TABLE-WEAKK lead LB-TABLE-WEAKKV-PROTO))
+           (set! pos (fx+ pos 1))
+           (let ([n (readnat)])
+             (unless (fx= lead LB-REFERENCE) (when (fx> n 0) (eos! (fx+ pos (fx- n 1)))))
+             (cond
+               [(fx= lead LB-REFERENCE)
+                (when (fx>= n nlookup) (jfail "invalid reference ~a" n))
+                (hashtable-ref lookup n jnil)]
+               [(or (fx= lead LB-ARRAY) (fx= lead LB-ARRAY-WEAK))
+                (let* ([v (make-vector n jnil)] [a (push! (make-jarray v n))])
+                  (do ([i 0 (fx+ i 1)]) ((fx= i n) a) (vector-set! v i (one))))]
+               [(fx= lead LB-TUPLE)
+                (let* ([flag (readint)] [v (make-vector n jnil)])
+                  (do ([i 0 (fx+ i 1)]) ((fx= i n)) (vector-set! v i (one)))
+                  ;; JANET_TUPLE_FLAG_BRACKETCTOR is bit 16 of the flags, bit 0 on the wire.
+                  (push! (if (and (fx= 1 (fxand flag 1)) (fx> n 0)) (vector->immutable-vector v) v)))]
+               [(or (fx= lead LB-STRUCT) (fx= lead LB-STRUCT-PROTO))
+                (let ([p (and (fx= lead LB-STRUCT-PROTO) (expect-dict (one) struct? "struct"))] [h (new-table)])
+                  (do ([i 0 (fx+ i 1)]) ((fx= i n)) (let* ([k (one)] [v (one)]) (put-key! h k v)))
+                  (let ([s (hashtable-copy h #f)])
+                    (when p (with-mutex protos-lock (hashtable-set! protos s p)))
+                    (push! s)))]
+               [else
+                (let* ([proto? (memv lead (list LB-TABLE-PROTO LB-TABLE-WEAKK-PROTO LB-TABLE-WEAKV-PROTO LB-TABLE-WEAKKV-PROTO))]
+                       [t (push! (cond [(memv lead (list LB-TABLE-WEAKK LB-TABLE-WEAKK-PROTO)) ($table/weak-keys n)]
+                                       [(memv lead (list LB-TABLE-WEAKV LB-TABLE-WEAKV-PROTO)) ($table/weak-values n)]
+                                       [(memv lead (list LB-TABLE-WEAKKV LB-TABLE-WEAKKV-PROTO)) ($table/weak n)]
+                                       [else (new-table)]))])
+                  (when proto? ($table/setproto t (expect-dict (one) table? "table")))
+                  (do ([i 0 (fx+ i 1)]) ((fx= i n) t) (let* ([k (one)] [v (one)]) (put-key! t k v))))]))]
+          [else (jfail "unknown byte ~x at index ~a" lead pos)])))
+    (one))
+  ;; env-lookup (marsh.c janet_env_lookup): symbol -> :value (or :ref) of each entry, through
+  ;; the prototype chain.
+  (define ($env-lookup env)
+    (unless (table? env) (jfail "bad slot #0, expected table, got ~a" ($describe env)))
+    (let ([out (new-table)])
+      (let loop ([e env])
+        (when (and e (table? e))
+          (vector-for-each
+            (lambda (k)
+              (when (and (symbol? k) (not (hashtable-contains? out k)))
+                (let* ([entry (hashtable-ref e k jnil)]
+                       [v (if (hashtable? entry)
+                              (let ([v (hashtable-ref entry ($kw "value") jnil)]) (if (eq? v jnil) (hashtable-ref entry ($kw "ref") jnil) v))
+                              jnil)])
+                  (unless (eq? v jnil) (hashtable-set! out k v)))))
+            (hashtable-keys e))
+          (loop (hashtable-ref protos e #f))))
+      out))
 
 )
