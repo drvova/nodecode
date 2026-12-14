@@ -236,13 +236,17 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   once. `os/pipe` gives `[reader writer]` streams over pipe(2) (CreatePipe on Windows); their
   descriptors are blocking, which is what `:R`/`:W` request (the loop polls readiness). `file/` I/O still blocks the loop. A stream opened with `:N`/`:V` or without `:r`/`:w`
   holds no descriptor.
+- `array/weak`, `table/weak`, `table/weak-keys` and `table/weak-values` make weak containers.
+  Weak keys are dropped by every Chez collection; weak values and weak array slots are weakened
+  only by `gccollect`, which turns a dead array slot into nil and removes a table entry whose
+  value died, as Janet's sweep does. Numbers, nil, booleans and symbols are never collected.
 - `marshal` (with the reverse-lookup table, output buffer and no-cycles arguments), `unmarshal`
   (with a lookup table), `env-lookup`, `make-image` and `load-image` follow `marsh.c` and write
   Janet's byte format: lead bytes, the 1/2/5-byte integer encoding, reals as 8 little-endian
   bytes on every platform, tuple bracket flags, table and struct prototypes, and back-references
   numbered as Janet numbers them, so plain data (nil, booleans, numbers, strings, symbols,
   keywords, buffers, arrays, tuples, tables, structs, cycles and shared values) and channels
-  (`core/channel`, threaded or not) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. Table and
+  (`core/channel`, threaded or not), weak arrays and tables (with their weak lead bytes) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. Table and
   struct entries are written in this runtime's hash order rather than Janet's, so the bytes can
   differ while the value read back is the same. An empty bracket tuple marshals as an empty
   paren tuple (there is only one empty tuple here). Functions, closures and fibers are compiled
