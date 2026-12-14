@@ -124,7 +124,10 @@
   room CHANNEL and THREAD name -- SESSION naming the lane itself -- and the
   turn running there; an error naming WHAT when there is none."
   [what platform channel thread session]
-  (when (blank-arg? platform) (errorf "%s names no platform" what))
+  # A turn no channel runs has no answer of a channel's to ride: say so,
+  # so the model answers in words rather than trying again.
+  (when (blank-arg? platform)
+    (errorf "%s names no platform: this turn is no channel's, so there is no channel answer to add to -- answer in words" what))
   (when (and (blank-arg? channel) (blank-arg? thread) (blank-arg? session))
     (errorf "%s names no room for %s" what platform))
   (def host (or (find |(= (string/ascii-lower platform) (string/ascii-lower ($ :id))) (values hosts))
