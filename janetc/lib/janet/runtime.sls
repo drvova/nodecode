@@ -44,6 +44,7 @@
     $eprint $eprin $eprintf $eprinf $prinf $xprin $xprint $xprintf $xprinf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
     $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ $flush $eflush
     $scan-number $keyword $symbol
+    janet-read janet-scan-number $parse $parse-all
     $cmp $compare $next $math/floor $math/ceil $math/trunc $math/round $math/abs $math/sqrt $math/cbrt
     $math/exp $math/exp2 $math/expm1 $math/log $math/log10 $math/log2 $math/log1p $math/sin $math/cos $math/tan
     $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
@@ -3614,5 +3615,236 @@
     (lock-check 'ev/release-rlock l)
     (with-mutex (jlock-m l) (jlock-readers-set! l (max 0 (fx- (jlock-readers l) 1))))
     l)
+
+  ;; ---- reader ------------------------------------------------------------------
+  ;; The Janet reader lives here so that compiled programs can call `parse`; (janetc reader)
+  ;; wraps it for the compiler. Form encoding is documented there. `fail-with` receives the
+  ;; error message and must not return.
+  (define (long-string-post s indent)
+    (let* ([n (string-length s)]
+           [crlf? (lambda (i) (and (< (+ i 1) n) (char=? (string-ref s i) #\return) (char=? (string-ref s (+ i 1)) #\newline)))]
+           [reindent?
+            (let scan ([r 0])
+              (cond [(>= r n) #t]
+                    [(char=? (string-ref s r) #\newline)
+                     (let col ([r (+ r 1)] [j 0])
+                       (cond [(or (>= r n) (char=? (string-ref s r) #\newline) (>= j indent)) (scan r)]
+                             [(char=? (string-ref s r) #\space) (col (+ r 1) (+ j 1))]
+                             [(crlf? r) (scan r)]
+                             [else #f]))]
+                    [else (scan (+ r 1))]))]
+           [s (if (not reindent?) s
+                  (let ([out (open-output-string)])
+                    (let loop ([r 0])
+                      (cond [(>= r n) (get-output-string out)]
+                            [(char=? (string-ref s r) #\newline)
+                             (write-char #\newline out)
+                             (let skip ([r (+ r 1)] [j 0])
+                               (if (and (< r n) (not (char=? (string-ref s r) #\newline)) (< j indent))
+                                   (skip (+ r 1) (+ j 1))
+                                   (if (crlf? r) (begin (write-char #\return out) (loop (+ r 1))) (loop r))))]
+                            [else (write-char (string-ref s r) out) (loop (+ r 1))]))))]
+           [n (string-length s)]
+           [a (cond [(and (> n 1) (char=? (string-ref s 0) #\return) (char=? (string-ref s 1) #\newline)) 2]
+                    [(and (> n 0) (char=? (string-ref s 0) #\newline)) 1]
+                    [else 0])]
+           [len (- n a)]
+           [b (cond [(and (> len 1) (char=? (string-ref s (- n 2)) #\return) (char=? (string-ref s (- n 1)) #\newline)) 2]
+                    [(and (> len 0) (char=? (string-ref s (- n 1)) #\newline)) 1]
+                    [else 0])])
+      (substring s a (- n b))))
+
+  ;; Port of strtod.c's janet_scan_number: [-+]R[rR]I.F[eE&][-+]X with `_` separators after the
+  ;; first digit, `0x` hex, `&` exponents in the radix, and `p` binary exponents for hex. Returns
+  ;; #f when tok is not a number. Literals with a point or exponent are flonums, as before.
+  (define (janet-scan-number tok)
+    (let ([n (string-length tok)])
+      (define (digit c)
+        (cond [(char<=? #\0 c #\9) (- (char->integer c) 48)]
+              [(char<=? #\a (char-downcase c) #\z) (+ 10 (- (char->integer (char-downcase c)) 97))]
+              [else 99]))
+      (call/cc
+        (lambda (k)
+          (define (bad) (k #f))
+          (when (or (= n 0) (> n 1000)) (bad))
+          (let* ([i 0] [neg #f] [base 0] [mant 0] [ex 0] [seenpoint #f] [seendigit #f] [foundexp #f] [exp-base 0] [inexact? #f])
+            (define (ch j) (string-ref tok j))
+            (cond [(char=? (ch 0) #\-) (set! neg #t) (set! i 1)] [(char=? (ch 0) #\+) (set! i 1)])
+            (cond [(and (< (+ i 1) n) (char=? (ch i) #\0) (char=? (ch (+ i 1)) #\x)) (set! base 16) (set! i (+ i 2))]
+                  [(and (< (+ i 1) n) (char-numeric? (ch i)) (char=? (ch (+ i 1)) #\r)) (set! base (digit (ch i))) (set! i (+ i 2))]
+                  [(and (< (+ i 2) n) (char-numeric? (ch i)) (char-numeric? (ch (+ i 1))) (char=? (ch (+ i 2)) #\r))
+                   (set! base (+ (* 10 (digit (ch i))) (digit (ch (+ i 1)))))
+                   (unless (<= 2 base 36) (bad))
+                   (set! i (+ i 3))])
+            (when (= base 0) (set! base 10))
+            (when (< base 2) (bad))
+            (set! exp-base base)
+            (let loop ()
+              (when (and (< i n) (memv (ch i) '(#\0 #\.)))
+                (when seenpoint (set! ex (- ex 1)))
+                (if (char=? (ch i) #\.)
+                    (begin (when seenpoint (bad)) (set! seenpoint #t))
+                    (set! seendigit #t))
+                (set! i (+ i 1))
+                (loop)))
+            (let loop ()
+              (when (< i n)
+                (let ([c (ch i)])
+                  (cond [(char=? c #\.) (when seenpoint (bad)) (set! seenpoint #t) (set! i (+ i 1)) (loop)]
+                        [(char=? c #\&) (set! foundexp #t)]
+                        [(and (= base 16) (memv c '(#\P #\p)))
+                         (set! foundexp #t) (set! exp-base 10) (set! base 2) (set! ex (* ex 4))]
+                        [(and (= base 10) (memv c '(#\E #\e))) (set! foundexp #t)]
+                        [(char=? c #\_) (unless seendigit (bad)) (set! i (+ i 1)) (loop)]
+                        [else
+                         (let ([d (digit c)])
+                           (when (>= d base) (bad))
+                           (when seenpoint (set! ex (- ex 1)))
+                           (set! mant (+ (* mant base) d))
+                           (set! seendigit #t)
+                           (set! i (+ i 1))
+                           (loop))]))))
+            (unless seendigit (bad))
+            (when (and (< i n) foundexp)
+              (let ([eneg #f] [ee 0])
+                (set! seendigit #f)
+                (set! i (+ i 1))
+                (when (>= i n) (bad))
+                (cond [(char=? (ch i) #\-) (set! eneg #t) (set! i (+ i 1))] [(char=? (ch i) #\+) (set! i (+ i 1))])
+                (let loop ()
+                  (when (< i n)
+                    (let ([d (digit (ch i))])
+                      (when (>= d exp-base) (bad))
+                      (when (< ee 53687091) (set! ee (+ (* exp-base ee) d)))
+                      (set! seendigit #t)
+                      (set! i (+ i 1))
+                      (loop))))
+                (set! ex (if eneg (- ex ee) (+ ex ee)))))
+            (unless seendigit (bad))
+            (let* ([mag (cond [(= mant 0) 0]
+                              [(> (abs ex) 2000) (if (> ex 0) +inf.0 0.0)]
+                              [else (* mant (expt base ex))])]
+                   [v (if neg (- mag) mag)])
+              (if (or seenpoint foundexp (not (integer? v))) (inexact v) (jnorm v))))))))
+
+  ;; parse and parse-all as boot.janet: reading errors and a missing value raise Janet errors.
+  (define (parse-forms who str)
+    (unless (or (string? str) (jbuffer? str)) (jfail "~a: expected string, got ~a" who ($describe str)))
+    (janet-read (if (string? str) str (jbuffer->string str)) "" jerror-raise))
+  (define ($parse str)
+    (let ([fs (parse-forms 'parse str)])
+      (if (null? fs) (jerror-raise "no value") (car fs))))
+  (define ($parse-all str) (list->jarray (parse-forms 'parse-all str)))
+
+  (define (symbol-char? c)
+    (or (char-alphabetic? c) (char-numeric? c)
+        (memv c '(#\! #\$ #\% #\& #\* #\+ #\- #\. #\/ #\: #\< #\= #\> #\? #\@ #\^ #\_ #\|))
+        (char>? c #\x7f)))
+
+  (define (janet-read src name fail-with)
+    (let ([n (string-length src)] [pos 0] [line 1])
+      (define (fail msg) (fail-with (format "~a:~a: ~a" name line msg)))
+      (define (peek) (if (< pos n) (string-ref src pos) #f))
+      (define (next!) (let ([c (string-ref src pos)]) (set! pos (+ pos 1)) (when (char=? c #\newline) (set! line (+ line 1))) c))
+      (define (skip-ws!)
+        (let ([c (peek)])
+          (cond [(not c) (void)]
+                [(char-whitespace? c) (next!) (skip-ws!)]
+                [(char=? c #\#) (let loop () (let ([c (peek)]) (when (and c (not (char=? c #\newline))) (next!) (loop)))) (skip-ws!)]
+                [else (void)])))
+      (define (read-seq close)
+        (let loop ([acc '()])
+          (skip-ws!)
+          (let ([c (peek)])
+            (cond [(not c) (fail (format "unterminated form, expected ~a" close))]
+                  [(char=? c close) (next!) (reverse acc)]
+                  [else (loop (cons (read-form) acc))]))))
+      (define (read-string-lit)
+        (let ([out (open-output-string)])
+          (let loop ()
+            (let ([c (if (< pos n) (next!) (fail "unterminated string"))])
+              (cond [(char=? c #\") (get-output-string out)]
+                    [(char=? c #\\)
+                     (let ([e (next!)])
+                       (case e
+                         [(#\n) (write-char #\newline out)] [(#\t) (write-char #\tab out)]
+                         [(#\r) (write-char #\return out)] [(#\0) (write-char #\nul out)]
+                         [(#\e) (write-char (integer->char 27) out)] [(#\f) (write-char (integer->char 12) out)]
+                         [(#\v) (write-char (integer->char 11) out)]
+                         [(#\") (write-char #\" out)] [(#\\) (write-char #\\ out)]
+                         [(#\x) (write-char (integer->char (hex-digits 2)) out)]
+                         ;; \u and \U name a code point; the string holds its UTF-8 bytes.
+                         [(#\u) (put-string out (bv->s (string->utf8 (string (integer->char (hex-digits 4))))))]
+                         [(#\U) (put-string out (bv->s (string->utf8 (string (integer->char (hex-digits 6))))))]
+                         [else (fail (format "bad escape \\~a" e))])
+                       (loop))]
+                    [else (write-char c out) (loop)])))))
+      (define (hex-digits k)
+        (let ([s (make-string k)])
+          (do ([i 0 (+ i 1)]) ((= i k)) (string-set! s i (next!)))
+          (or (string->number s 16) (fail "bad hex escape"))))
+      ;; `...` long strings: the opening run of backticks must be matched exactly. As parse.c's
+      ;; stringend, the body is reindented by the opening backtick's column when every line holds
+      ;; only spaces up to that column, then one leading and one trailing EOL are dropped.
+      (define (read-long-string)
+        (let* ([col (let loop ([i (- pos 1)]) (if (or (< i 0) (memv (string-ref src i) '(#\newline #\return))) (- pos i 1) (loop (- i 1))))]
+               [ticks (let loop ([k 0]) (if (eqv? (peek) #\`) (begin (next!) (loop (+ k 1))) k))])
+          (let ([delim (make-string ticks #\`)] [start pos])
+            (let loop ()
+              (cond [(> (+ pos ticks) n) (fail "unterminated long string")]
+                    [(string=? (substring src pos (+ pos ticks)) delim)
+                     (let ([s (substring src start pos)])
+                       (do ([i 0 (+ i 1)]) ((= i ticks)) (next!))
+                       (long-string-post s col))]
+                    [else (next!) (loop)])))))
+      (define (read-token)
+        (let ([start pos])
+          (let loop () (let ([c (peek)]) (when (and c (symbol-char? c)) (next!) (loop))))
+          (substring src start pos)))
+      (define (parse-atom tok)
+        (cond
+          [(string=? tok "true") #t]
+          [(string=? tok "false") #f]
+          [(string=? tok "nil") jnil]
+          [(and (> (string-length tok) 0) (char=? (string-ref tok 0) #\:)) ($kw (substring tok 1 (string-length tok)))]
+          [(parse-number tok) => (lambda (x) x)]
+          [else (string->symbol tok)]))
+      (define (parse-number tok) (janet-scan-number tok))
+      (define (prefixed tag) (list tag (read-form)))
+      (define (dict make items)
+        (when (odd? (length items)) (fail "struct/table literal needs an even number of forms"))
+        (apply make items))
+      (define (read-form)
+        (skip-ws!)
+        (let ([c (peek)])
+          (cond
+            [(not c) (fail "unexpected end of input")]
+            [(char=? c #\() (next!) (read-seq #\))]
+            [(char=? c #\[) (next!) (list->vector (read-seq #\]))]
+            [(char=? c #\{) (next!) (dict $make-struct (read-seq #\}))]
+            [(char=? c #\") (next!) (read-string-lit)]
+            [(char=? c #\`) (read-long-string)]
+            [(char=? c #\') (next!) (prefixed 'quote)]
+            [(char=? c #\~) (next!) (prefixed 'quasiquote)]
+            [(char=? c #\,) (next!) (prefixed 'unquote)]
+            [(char=? c #\;) (next!) (prefixed 'splice)]
+            [(char=? c #\|) (next!) (prefixed 'short-fn)]
+            [(char=? c #\@)
+             (next!)
+             (let ([d (peek)])
+               (case d
+                 [(#\[) (next!) (list->jarray (read-seq #\]))]
+                 [(#\() (next!) (list->jarray (read-seq #\)))]
+                 [(#\{) (next!) (dict $make-table (read-seq #\}))]
+                 [(#\") (next!) (string->jbuffer (read-string-lit))]
+                 [(#\`) (string->jbuffer (read-long-string))]
+                 [else (set! pos (- pos 1)) (parse-atom (read-token))]))]
+            [(memv c '(#\) #\] #\})) (fail (format "unexpected ~a" c))]
+            [(symbol-char? c) (parse-atom (read-token))]
+            [else (fail (format "unexpected character ~s" c))])))
+      (let loop ([acc '()])
+        (skip-ws!)
+        (if (peek) (loop (cons (read-form) acc)) (reverse acc)))))
+
 
 )

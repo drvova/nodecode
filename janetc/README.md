@@ -29,8 +29,11 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 
 ## Layout
 
-- `lib/janetc/reader.sls`: the Janet reader. Handles `()`, `[]`, `{}`, `@[]`, `@()`, `@{}`, `"..."`, `` `...` ``,
-  `@"..."`, `:keywords`, numbers (`0x`, `16r`, `_`), `true/false/nil`, `#` comments, `' ~ , ;` and `|`.
+- `lib/janetc/reader.sls`: the compiler's entry to the Janet reader, which lives in the runtime
+  (`janet-read`) so compiled programs get `parse` and `parse-all`. Handles `()`, `[]`, `{}`, `@[]`,
+  `@()`, `@{}`, `"..."`, `` `...` `` (reindented and EOL-trimmed as parse.c does), `@"..."`,
+  `:keywords`, numbers (a port of strtod.c: `0x`, `16r`, `_`, `e`, radix `&` exponents, hex `p`),
+  `true/false/nil`, `#` comments, `' ~ , ;` and `|` (short-fn takes `$0` up to `$9999`).
   As in Janet, collection literals read as real structs, tables, arrays and buffers, so macros
   receive ordinary values.
 - `lib/janetc/lower.sls`: lowering from Janet to Scheme, plus compile-time macro expansion.
