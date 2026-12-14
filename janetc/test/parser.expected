@@ -1,0 +1,26 @@
+core/parser
+42
+root true
+(a :brackets @{:k 3} (quote x))
+"sA\xC3\xA9"
+(@"buf")
+nil
+({"
+(:root @[] nil 1 0)
+(:tuple @[1] nil 1 43)
+(:struct @[2] nil 1 46)
+(:string nil "ab" 1 49)
+pending
+(1 51)
+4
+error
+mismatched delimiter ], ( opened at line 1, column 1
+root
+unexpected end of source, ( opened at line 1, column 5
+abc
+5
+12
+symbol literal cannot start with a digit
+:ok
+invalid utf-8 in symbol
+5

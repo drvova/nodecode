@@ -839,3 +839,9 @@
     (set previous current)
     (set current (macex1 current on-binding)))
   current)
+# boot.janet's quit. A compiled program has no run-context reading the :exit binding between
+# top-level forms, so here it only sets the bindings, as quit does outside a run-context.
+(defn quit [&opt value]
+  (setdyn :exit true)
+  (setdyn :exit-value value)
+  nil)

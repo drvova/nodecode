@@ -1,0 +1,8 @@
+filewatch/watcher
+(false "unknown linux flag :bogus")
+(false "already watching")
+create a.txt true true
+close-write a.txt true true
+delete a.txt true true
+ignored
+(false "Bad file descriptor")
