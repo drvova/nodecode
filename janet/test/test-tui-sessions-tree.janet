@@ -227,7 +227,7 @@
 (deftest "sessions: a fork's folder lines up with its parent's"
   (def opened (commands/session-tree-rows entries @{"s-a" true} nil NOW-MS 60))
   (def details (map |($ :detail) (filter |($ :value) opened)))
-  (def starts (distinct (map |(string/find (if (string/find "…/" $) "…/" "/") $) (filter |(peg/find "/" $) details))))
+  (def starts (distinct (map |(string/find "/w" $) (filter |(string/find "/w" $) details))))
   (check (= 1 (length starts)) (string "every folder starts in one column: " (string/format "%q" details))))
 
 (deftest "sessions: the list opens on the session open now, a fork under its parent"
@@ -239,5 +239,14 @@
   (check (= "s-a1x" ((dialog/picker-highlighted-row (dialog/current model)) :value)) "the fork, not its parent on top")
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
+
+(deftest "sessions: another folder's forks take no room from this folder's rows"
+  (def es [@{"id" "x" "title" "elsewhere" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/other"}
+           @{"id" "x1" "title" "fork a" "parent_id" "x" "depth" 1 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/other"}
+           @{"id" "x2" "title" "fork b" "parent_id" "x" "depth" 1 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/other"}
+           @{"id" "h" "title" "here" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}])
+  (def rows (commands/session-tree-rows es @{} nil NOW-MS 40))
+  (def here (find |(= "h" ($ :value)) rows))
+  (check (not (string/find "        /w" (here :detail))) (string "no forks padding: " (here :detail))))
 
 (finish)
