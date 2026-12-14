@@ -68,10 +68,10 @@
 (defn some [pred ind & inds]
   (var res nil)
   (if (empty? inds)
-    (each x ind (when (set res (pred x)) (break)))
+    (each x ind (def r (pred x)) (when r (set res r) (break)))
     (do
       (def n (min (length ind) ;(map length inds)))
-      (for i 0 n (when (set res (pred (in ind i) ;(map (fn [d] (in d i)) inds))) (break)))))
+      (for i 0 n (def r (pred (in ind i) ;(map (fn [d] (in d i)) inds))) (when r (set res r) (break)))))
   res)
 (defn every? [ind]
   (var res true)
