@@ -21,7 +21,7 @@
     jnil jtruthy jnorm jmain jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
-    $< $> $<= $>= $= $not= $/ $% $mod $+ $- $* $call $apply-ds jerror-raise jerror-value
+    $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
     $make-struct $make-table $make-array $make-buffer $->list $each $eachk $eachp
     $print $prin $string $describe $length $get $in $put $array/push $array/pop $array/peek
     $array/concat $buffer/push-string $keys $values $pairs $map $filter $reduce $range $sum
@@ -180,17 +180,81 @@
           [else (let ([r (/ a b)]) (if (and (exact? r) (not (integer? r))) (inexact r) r))]))
   (define $/
     (case-lambda [(a) (div2 1 a)] [(a . rest) (fold-left div2 a rest)]))
-  (define ($% a b) (num-check '% a) (num-check '% b)
-    (if (and (exact? a) (exact? b)) (remainder a b) (let ([x (inexact a)] [y (inexact b)]) (fl- x (fl* y (fltruncate (fl/ x y)))))))
-  (define ($mod a b) (num-check 'mod a) (num-check 'mod b)
-    (if (and (exact? a) (exact? b)) (modulo a b) (flmod (inexact a) (inexact b))))
+  ;; templatize_varop (corelib.c): no arguments give `nullary`, one argument x gives
+  ;; (op unary x), more fold op from the left.
+  (define (varop nullary unary op)
+    (case-lambda [() nullary] [(x) (op unary x)] [(x . rest) (fold-left op x rest)]))
+  ;; JOP_REMAINDER is C fmod; JOP_MODULO is x - y*floor(x/y), and x when y is 0.
+  (define (rem2 a b) (num-check '% a) (num-check '% b)
+    (if (and (exact? a) (exact? b) (not (zero? b))) (remainder a b)
+        (let ([x (inexact a)] [y (inexact b)]) (fl- x (fl* y (fltruncate (fl/ x y)))))))
+  (define (mod2 a b) (num-check 'mod a) (num-check 'mod b)
+    (cond [(zero? b) a]
+          [(and (exact? a) (exact? b)) (modulo a b)]
+          [else (let ([x (inexact a)] [y (inexact b)]) (jnum (fl- x (fl* y (flfloor (fl/ x y))))))]))
+  (define (div-floor2 a b) (num-check 'div a) (num-check 'div b)
+    (if (and (exact? a) (exact? b) (not (zero? b))) (jnorm (floor (/ a b)))
+        (jnum (flfloor (fl/ (inexact a) (inexact b))))))
+  (define $% (varop 0 1 rem2))
+  (define $mod (varop 0 1 mod2))
+  (define $div (varop 1 1 div-floor2))
+  ;; Bit operations work on 32-bit integers as Janet's VM does (_vm_bitop): the left operand
+  ;; must fit the operation's integer type, the right a signed 32-bit integer; results wrap.
+  ;; Shift counts are taken modulo 32, as x86 does for C's otherwise undefined large shifts.
+  (define (int-in? x lo hi) (and (number? x) (integer? x) (<= lo x hi)))
+  (define (wrap32 n) (let ([m (bitwise-and n #xffffffff)]) (if (>= m #x80000000) (- m #x100000000) m)))
+  (define (bitop f unsigned?)
+    (lambda (a b)
+      (unless (if unsigned? (int-in? a 0 #xffffffff) (int-in? a -2147483648 2147483647))
+        (jfail "value ~a out of range for 32-bit ~a integers" ($describe a) (if unsigned? "unsigned" "signed")))
+      (unless (int-in? b -2147483648 2147483647)
+        (jfail "rhs must be valid 32-bit signed integer, got ~a" ($describe b)))
+      (f (exact a) (exact b))))
+  (define $band (varop -1 -1 (bitop (lambda (a b) (bitwise-and a b)) #f)))
+  (define $bor (varop 0 0 (bitop (lambda (a b) (bitwise-ior a b)) #f)))
+  (define $bxor (varop 0 0 (bitop (lambda (a b) (bitwise-xor a b)) #f)))
+  (define $blshift (varop 1 1 (bitop (lambda (a b) (wrap32 (bitwise-arithmetic-shift-left a (bitwise-and b 31)))) #f)))
+  (define $brshift (varop 1 1 (bitop (lambda (a b) (bitwise-arithmetic-shift-right a (bitwise-and b 31))) #f)))
+  (define $brushift (varop 1 1 (bitop (lambda (a b) (bitwise-arithmetic-shift-right a (bitwise-and b 31))) #t)))
+  (define ($bnot x) (num-check 'bnot x) (wrap32 (bitwise-not (exact (truncate x)))))
 
-  ;; Janet orders numbers numerically and other values of one type by content.
+  ;; janet_compare (value.c): a total order, first by type in JanetType enum order, then by
+  ;; value. Tuples compare element-wise then by length, bracket tuples after paren tuples;
+  ;; structs by size, then hash, then sorted entries; reference types by identity, for which
+  ;; the stand-in address serves. Functions and Janet's cfunctions share one rank here.
   (define (jcompare a b)
-    (cond [(and (number? a) (number? b)) (cond [(< a b) -1] [(> a b) 1] [else 0])]
-          [(and (string? a) (string? b)) (cond [(string<? a b) -1] [(string>? a b) 1] [else 0])]
-          [(and (jkw? a) (jkw? b)) (jcompare (jkw-name a) (jkw-name b))]
-          [else (jfail "cannot compare ~a and ~a" ($describe a) ($describe b))]))
+    (let ([ra (type-rank a)] [rb (type-rank b)])
+      (cond [(not (fx= ra rb)) (if (fx< ra rb) -1 1)]
+            [(number? a) (cond [(= a b) 0] [(< a b) -1] [else 1])]
+            [(eq? a jnil) 0]
+            [(boolean? a) (cond [(eq? a b) 0] [a 1] [else -1])]
+            [(string? a) (str-cmp a b)]
+            [(symbol? a) (str-cmp (symbol->string a) (symbol->string b))]
+            [(jkw? a) (str-cmp (jkw-name a) (jkw-name b))]
+            [(fx= ra 8)
+             (let ([fa (bracket-tuple? a)] [fb (bracket-tuple? b)])
+               (if (not (eq? fa fb)) (if fa 1 -1)
+                   (let loop ([xs ($->list a)] [ys ($->list b)])
+                     (cond [(and (null? xs) (null? ys)) 0]
+                           [(null? xs) -1]
+                           [(null? ys) 1]
+                           [else (let ([c (jcompare (car xs) (car ys))]) (if (fx= c 0) (loop (cdr xs) (cdr ys)) c))]))))]
+            [(and (struct? a) (struct? b))
+             (let ([na (hashtable-size a)] [nb (hashtable-size b)] [ha ($hash a)] [hb ($hash b)])
+               (cond [(not (= na nb)) (if (< na nb) -1 1)]
+                     [(not (= ha hb)) (if (< ha hb) -1 1)]
+                     [else (let loop ([xs (struct-entries a)] [ys (struct-entries b)])
+                             (if (null? xs) 0
+                                 (let ([c (jcompare (caar xs) (caar ys))])
+                                   (if (fx= c 0)
+                                       (let ([c (jcompare (cdar xs) (cdar ys))]) (if (fx= c 0) (loop (cdr xs) (cdr ys)) c))
+                                       c))))]))]
+            [(eq? a b) 0]
+            [else (if (< (object-address a) (object-address b)) -1 1)])))
+  (define (str-cmp a b) (cond [(string<? a b) -1] [(string=? a b) 0] [else 1]))
+  (define (struct-entries s)
+    (let-values ([(ks vs) (hashtable-entries s)])
+      (list-sort (lambda (x y) (fx< (jcompare (car x) (car y)) 0)) (map cons (vector->list ks) (vector->list vs)))))
   (define (chain ok?)
     (case-lambda
       [(a b) (ok? (jcompare a b))]
@@ -277,7 +341,7 @@
              [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
              [(list? ds) (if (and (fixnum? k) (fx>= k 0) (fx< k (length ds))) (list-ref ds k) dflt)]
              [(eq? ds jnil) dflt]
-             [(or (jproc? ds) (jstream? ds) (jsock? ds) (jaddr? ds) (jfile? ds)) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
+             [(abstract-get-able? ds) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
              ;; Like janet_get: any other type has no keys, so the lookup misses.
              [else dflt])]))
   (define $in $get)
@@ -370,12 +434,22 @@
                      (list->jarray (apply map f (map (lambda (l) (list-head l n)) ls)))))]))
   (define ($filter p ds) (list->jarray (filter (lambda (x) (jtruthy (p x))) ($->list ds))))
   (define ($reduce f init ds) (fold-left f init ($->list ds)))
+  ;; janet_core_range: the element count is computed up front, so a zero step gives an empty
+  ;; array and an oversized range errors before allocating.
   (define $range
     (case-lambda
-      [(n) ($range 0 n 1)]
-      [(a b) ($range a b 1)]
-      [(a b s) (let loop ([i a] [acc '()])
-                 (if (if (> s 0) (>= i b) (<= i b)) (list->jarray (reverse acc)) (loop (+ i s) (cons i acc))))]))
+      [(n) (num-check 'range n) (range-n 0 1 n)]
+      [(a b) (num-check 'range a) (num-check 'range b) (range-n a 1 (- b a))]
+      [(a b s) (num-check 'range a) (num-check 'range b) (num-check 'range s)
+       (range-n a s (if (zero? s) 0 (/ (inexact (- b a)) (inexact s))))]))
+  (define (range-n start step count)
+    (when (and (flonum? step) (flinfinite? step)) (jfail "infinite step not allowed"))
+    (let ([count (if (> count 0) count 0)])
+      (when (> count 2147483647) (let ([m (exact (round (* count 1000000)))])
+        (jfail "range is too large, ~a.~6,'0d elements" (quotient m 1000000) (remainder m 1000000))))
+      (let ([n (exact (ceiling count))])
+        (let loop ([i (- n 1)] [acc '()])
+          (if (< i 0) (list->jarray acc) (loop (- i 1) (cons (jnorm (+ start (* i step))) acc)))))))
   (define (sort-list xs less)
     (list-sort (if less (lambda (a b) (jtruthy (less a b))) (lambda (a b) (fx< (jcompare a b) 0))) xs))
   (define ($sorted ds . less) (list->jarray (sort-list ($->list ds) (and (pair? less) (car less)))))
@@ -413,7 +487,12 @@
           [(not (and (pair? args) (null? (cdr args))))
            (jfail "~a called with ~a arguments, possibly expected 1" ($describe f) (length args))]
           [(or (hashtable? f) (jarray? f) (vector? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jsock? f) (jfile? f)) ($get f (car args))]
-          [else ($get (car args) f)]))
+          ;; janet_in on the argument: it must be a data structure.
+          [(or (hashtable? (car args)) (jarray? (car args)) (vector? (car args)) (pair? (car args)) (null? (car args))
+               (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)))
+           ($get (car args) f)]
+          [else (jfail "expected lengthable, got ~a" ($describe (car args)))]))
+  (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x)))
 
   ;; ---- predicates & types ---------------------------------------------------
   (define ($not x) (not (jtruthy x)))
@@ -438,7 +517,7 @@
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [else "abstract"])))
+               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -510,7 +589,7 @@
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
-          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [else "abstract"]))
+          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [else "abstract"]))
   (define (scalar-string x)
     (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
           [(number? x) (num->string x)]
@@ -1954,6 +2033,9 @@
   (define (abstract-get x k)
     (let ([name (and (jkw? k) (jkw-name k))])
       (cond [(not name) jnil]
+            [(jrng? x)
+             (cond [(string=? name "uniform") $math/rng-uniform] [(string=? name "int") $math/rng-int]
+                   [(string=? name "buffer") $math/rng-buffer] [else jnil])]
             [(jproc? x)
              (cond [(string=? name "in") (jproc-in x)] [(string=? name "out") (jproc-out x)]
                    [(string=? name "err") (jproc-err x)] [(string=? name "pid") (jproc-pid x)]
@@ -2851,8 +2933,89 @@
   (define $math/int-max 9007199254740992)
   (define $math/int32-min -2147483648)
   (define $math/int32-max 2147483647)
-  (define ($math/random) (random 1.0))
-  (define ($math/seedrandom n) (random-seed (+ 1 (mod (exact (floor (flo 'math/seedrandom n))) 4294967086))) jnil)
+  ;; Janet's core/rng (math.c): Marsaglia's xorwow with Janet's seeding, so seeded sequences
+  ;; match Janet's. The default generator behind math/random starts from seed 0 as in vm.c.
+  (define-record-type jrng (fields (mutable a) (mutable b) (mutable c) (mutable d) (mutable counter))
+    (nongenerative janet-rng))
+  (define (u32 x) (bitwise-and x #xffffffff))
+  (define (rng-u32! r)
+    (let* ([t (jrng-d r)] [s (jrng-a r)])
+      (jrng-d-set! r (jrng-c r))
+      (jrng-c-set! r (jrng-b r))
+      (jrng-b-set! r s)
+      (let* ([t (bitwise-xor t (bitwise-arithmetic-shift-right t 2))]
+             [t (u32 (bitwise-xor t (bitwise-arithmetic-shift-left t 1)))]
+             [t (u32 (bitwise-xor t s (bitwise-arithmetic-shift-left s 4)))])
+        (jrng-a-set! r t)
+        (jrng-counter-set! r (u32 (+ (jrng-counter r) 362437)))
+        (u32 (+ t (jrng-counter r))))))
+  (define (rng-seed! r seed)
+    (cond [(int-in? seed -2147483648 2147483647)
+           (jrng-a-set! r (u32 (exact seed))) (jrng-b-set! r #x97654321) (jrng-c-set! r 123871873) (jrng-d-set! r #xf23f56c8)]
+          [else
+           (let ([bv (bytes-of 'math/rng seed)] [st (make-bytevector 16 0)])
+             (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bv)))
+               (let ([j (fxand i 15)]) (bytevector-u8-set! st j (fxxor (bytevector-u8-ref st j) (bytevector-u8-ref bv i)))))
+             (jrng-a-set! r (let ([a (bytevector-u32-ref st 0 (endianness little))]) (if (= a 0) 1 a)))
+             (jrng-b-set! r (bytevector-u32-ref st 4 (endianness little)))
+             (jrng-c-set! r (bytevector-u32-ref st 8 (endianness little)))
+             (jrng-d-set! r (bytevector-u32-ref st 12 (endianness little))))])
+    (jrng-counter-set! r 0)
+    (do ([i 0 (fx+ i 1)]) ((fx= i 16)) (rng-u32! r)))
+  (define (rng-double! r)
+    (let* ([hi (rng-u32! r)] [lo (rng-u32! r)])
+      (jnum (inexact (/ (bitwise-arithmetic-shift-right (bitwise-ior lo (bitwise-arithmetic-shift-left hi 32)) 12) (expt 2 52))))))
+  (define (rng-check who r) (unless (jrng? r) (jfail "~a: expected core/rng, got ~a" who ($describe r))))
+  (define default-rng (let ([r (make-jrng 0 0 0 0 0)]) (rng-seed! r 0) r))
+  (define $math/rng
+    (case-lambda [() ($math/rng 0)] [(seed) (let ([r (make-jrng 0 0 0 0 0)]) (rng-seed! r seed) r)]))
+  (define ($math/rng-uniform r) (rng-check 'math/rng-uniform r) (rng-double! r))
+  (define $math/rng-int
+    (case-lambda
+      [(r) (rng-check 'math/rng-int r) (bitwise-arithmetic-shift-right (rng-u32! r) 1)]
+      [(r m)
+       (rng-check 'math/rng-int r)
+       (unless (int-in? m 0 2147483647) (jfail "math/rng-int: expected non-negative 32-bit integer, got ~a" ($describe m)))
+       (if (= m 0) 0
+           (let ([maxword (- 2147483647 (mod 2147483647 m))])
+             (let loop () (let ([w (bitwise-arithmetic-shift-right (rng-u32! r) 1)]) (if (> w maxword) (loop) (mod w m))))))]))
+  (define $math/rng-buffer
+    (case-lambda
+      [(r n) ($math/rng-buffer r n ($buffer/new n))]
+      [(r n buf)
+       (rng-check 'math/rng-buffer r)
+       (unless (int-in? n 0 2147483647) (jfail "math/rng-buffer: expected non-negative 32-bit integer, got ~a" ($describe n)))
+       (let ([bv (make-bytevector (* 4 (quotient (+ n 3) 4)))])
+         (do ([i 0 (+ i 4)]) ((>= i n)) (bytevector-u32-set! bv i (rng-u32! r) (endianness little)))
+         ($buffer/push-string buf (bv->s (bv-sub bv 0 n)))
+         buf)]))
+  (define ($math/random) (rng-double! default-rng))
+  (define ($math/seedrandom seed) (rng-seed! default-rng seed) jnil)
+  ;; tgamma and lgamma by the Lanczos approximation (g = 7, 9 terms), with the reflection
+  ;; formula below 1/2; about 15 significant digits.
+  (define lanczos-coefs
+    '(0.99999999999980993 676.5203681218851 -1259.1392167224028 771.32342877765313 -176.61502916214059
+      12.507343278686905 -0.13857109526572012 9.9843695780195716e-6 1.5056327351493116e-7))
+  (define (log-gamma+ x)   ; x >= 1/2
+    (let* ([x (fl- x 1.0)]
+           [a (let loop ([cs (cdr lanczos-coefs)] [i 1.0] [a (car lanczos-coefs)])
+                (if (null? cs) a (loop (cdr cs) (fl+ i 1.0) (fl+ a (fl/ (car cs) (fl+ x i))))))]
+           [t (fl+ x 7.5)])
+      (fl+ (fl* 0.5 (fllog (fl* 2.0 $math/pi))) (fl- (fl* (fl+ x 0.5) (fllog t)) t) (fllog a))))
+  (define (gamma x)
+    (cond [(flnan? x) x]
+          [(fl= x 0.0) (if (eqv? x -0.0) -inf.0 +inf.0)]
+          [(and (fl< x 0.0) (flinteger? x)) +nan.0]
+          [(fl< x 0.5) (fl/ $math/pi (fl* (flsin (fl* $math/pi x)) (gamma (fl- 1.0 x))))]
+          [(fl> x 171.7) +inf.0]
+          [else (flexp (log-gamma+ x))]))
+  (define (log-gamma x)
+    (cond [(flnan? x) x]
+          [(and (fl<= x 0.0) (flinteger? x)) +inf.0]
+          [(fl< x 0.5) (fl- (fllog (fl/ $math/pi (flabs (flsin (fl* $math/pi x))))) (log-gamma (fl- 1.0 x)))]
+          [else (log-gamma+ x)]))
+  (define ($math/gamma x) (jnum (gamma (flo 'math/gamma x))))
+  (define ($math/log-gamma x) (jnum (log-gamma (flo 'math/log-gamma x))))
   (define ($nan? x) (and (flonum? x) (flnan? x)))
 
   ;; Arrays. Indices follow Janet's slice rule where Janet uses it (array/insert, array/slice).
@@ -2938,7 +3101,58 @@
           (loop (hashtable-ref protos t jnil))
           (vector-for-each (lambda (k) (hashtable-set! out k (hashtable-ref t k jnil))) (hashtable-keys t))))
       out))
-  (define ($hash x) (bitwise-and (equal-hash x) #x7fffffff))
+  ;; janet_hash: by value for numbers (1 and 1.0, 0 and -0 alike), strings, symbols,
+  ;; keywords, tuples (whatever their brackets) and structs (whatever their construction
+  ;; order); by identity for everything else. Every byte and the length take part, and the
+  ;; type is mixed in so empty values of different types differ. The result is a signed
+  ;; 32-bit integer like Janet's, though not the same numbers.
+  (define (hash-mix h x) (bitwise-and (+ (* h 16777619) x 1) #xffffffff))
+  (define (hash-fin h)
+    (let* ([h (bitwise-and (* (bitwise-xor h (bitwise-arithmetic-shift-right h 16)) #x85ebca6b) #xffffffff)]
+           [h (bitwise-and (* (bitwise-xor h (bitwise-arithmetic-shift-right h 13)) #xc2b2ae35) #xffffffff)])
+      (bitwise-xor h (bitwise-arithmetic-shift-right h 16))))
+  (define (hash-str seed s)
+    (let ([n (string-length s)])
+      (let loop ([i 0] [h (hash-mix seed n)])
+        (if (fx= i n) (hash-fin h) (loop (fx+ i 1) (hash-mix h (char->integer (string-ref s i))))))))
+  (define (hash32 x)
+    (cond [(number? x)
+           (let ([bv (make-bytevector 8)])
+             (bytevector-ieee-double-set! bv 0 (fl+ (inexact x) 0.0) (endianness little))
+             (hash-fin (hash-mix (hash-mix 1 (bytevector-u32-ref bv 0 (endianness little))) (bytevector-u32-ref bv 4 (endianness little)))))]
+          [(eq? x jnil) 2]
+          [(eq? x #t) 3]
+          [(eq? x #f) 4]
+          [(string? x) (hash-str 5 x)]
+          [(symbol? x) (hash-str 6 (symbol->string x))]
+          [(jkw? x) (hash-str 7 (jkw-name x))]
+          [(or (vector? x) (pair? x) (null? x))
+           (hash-fin (fold-left (lambda (h e) (hash-mix h (hash32 e))) (hash-mix 8 0) ($->list x)))]
+          [(struct? x)
+           (let-values ([(ks vs) (hashtable-entries x)])
+             (hash-fin (bitwise-and
+                         (fold-left (lambda (h k v) (+ h (hash-fin (hash-mix (hash32 k) (hash32 v)))))
+                                    (hash-mix 9 (vector-length ks)) (vector->list ks) (vector->list vs))
+                         #xffffffff)))]
+          [else (hash-fin (hash-mix 10 (bitwise-and (object-address x) #xffffffffffff)))]))
+  (define ($hash x) (let ([h (hash32 x)]) (if (>= h #x80000000) (- h #x100000000) h)))
+  (define ($abstract? x) (fx= (type-rank x) 14))
+  (define $memcmp
+    (case-lambda
+      [(a b) (let ([a (bytes-of 'memcmp a)] [b (bytes-of 'memcmp b)])
+               ($memcmp a b (min (bytevector-length a) (bytevector-length b)) 0 0))]
+      [(a b n) ($memcmp a b n 0 0)]
+      [(a b n oa) ($memcmp a b n oa 0)]
+      [(a b n oa ob)
+       (let ([a (if (bytevector? a) a (bytes-of 'memcmp a))] [b (if (bytevector? b) b (bytes-of 'memcmp b))])
+         (for-each (lambda (v) (unless (int-in? v 0 2147483647) (jfail "memcmp: expected non-negative 32-bit integer, got ~a" ($describe v))))
+                   (list n oa ob))
+         (when (> n (- (bytevector-length a) oa)) (jfail "invalid offset-a: ~a" oa))
+         (when (> n (- (bytevector-length b) ob)) (jfail "invalid offset-b: ~a" ob))
+         (let loop ([i 0])
+           (if (= i n) 0
+               (let ([x (bytevector-u8-ref a (+ oa i))] [y (bytevector-u8-ref b (+ ob i))])
+                 (if (fx= x y) (loop (+ i 1)) (fx- x y))))))]))
 
   ;; (propagate x fiber): re-raise fiber's last signal with payload x in the current fiber.
   (define ($propagate x fb)

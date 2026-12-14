@@ -12,7 +12,8 @@
 (defn bytes? [x] (def t (type x)) (or (= t :string) (= t :symbol) (= t :keyword) (= t :buffer)))
 (defn indexed? [x] (def t (type x)) (or (= t :array) (= t :tuple)))
 (defn dictionary? [x] (def t (type x)) (or (= t :table) (= t :struct)))
-(defn int? [x] (and (number? x) (= x (math/floor x)) (<= math/int-min x math/int-max)))
+# As janet_checkint: exactly representable as a 32-bit signed integer.
+(defn int? [x] (and (number? x) (= x (math/floor x)) (<= math/int32-min x math/int32-max)))
 (defn nat? [x] (and (int? x) (>= x 0)))
 (defn one? [x] (= x 1))
 (defn truthy? [x] (if x true false))
