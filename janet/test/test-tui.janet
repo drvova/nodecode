@@ -272,6 +272,22 @@
   (ig/apply-event st2 (ev "turn.completed" {"rounds" 1}))
   (check (not (find ig/assistant-text? (ig/transcript-rows st2))) "a completed turn still drops text no fact confirmed"))
 
+(deftest "ingest and layout: a call a cancelled turn never answered reads stopped"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(sh [\\\"sleep\\\" \\\"8\\\"])\"}"}))
+  (ig/apply-event st {"type" "turn.cancelled" "payload" {"retracted" false}
+                      "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:03.000Z"}})
+  (def call (find |(= :tool-call ($ :kind)) (ig/transcript-rows st)))
+  (check (= "stopped" (call :tool-status)) "the call reads stopped")
+  (check (call :ended-ms) "its clock stopped at the turn's end")
+  (put lay/scope :detail :standard)
+  (put lay/scope :expanded nil)
+  (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
+  (check (find |(string/find "Ran 1 command" $) plains) (string/join plains "\n"))
+  (check (not (find |(string/find "Running" $) plains)) "nothing says it still runs"))
+
 (deftest "ingest and layout: a turn folds into rows and projects"
   (def st (ig/make-state))
   (ig/apply-event st (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))

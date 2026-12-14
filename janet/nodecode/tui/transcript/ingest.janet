@@ -485,6 +485,12 @@
   (when (= kind "cancelled") (keep-stopped-rows state turn-id))
   # A prompt sent to join the turn that the turn did not take goes with it.
   (remove-transcript-rows state |(and (= :pending-input ($ :kind)) ($ :steer-p)))
+  # A call the turn ended over never answered: it reads stopped, its clock stilled.
+  (each k [:tail-rows :history-rows]
+    (each row (or (state k) [])
+      (when (and (= :tool-call (row :kind)) (= "running" (row :tool-status)) (row-turn-matches? row turn-id))
+        (put row :tool-status "stopped")
+        (when ended-at-ms (put row :ended-ms ended-at-ms)))))
   (when-let [tally (state :turn-retries)]
     (when (= turn-id (tally :turn-id))
       (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true
