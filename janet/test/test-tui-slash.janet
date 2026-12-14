@@ -1686,4 +1686,15 @@
   (type-string model "t")
   (check (= 0 (model :suggestion-selection)) "a narrowing seats the best match on top"))
 
+(deftest "slash menu: Ctrl+C then Ctrl+P opens it on its top row, not the row left"
+  (def model (frame-model 100 30))
+  (type-string model "/")
+  (each _ (range 5) (press model :down))
+  (check (= 5 (model :suggestion-selection)) "moved down")
+  (frame/update model (msg/key "c" :mod msg/mod-ctrl))
+  (check (= "" (composer-value model)) "the draft cleared")
+  (frame/update model (msg/key "p" :mod msg/mod-ctrl))
+  (check (= "/" (composer-value model)))
+  (check (= 0 (model :suggestion-selection)) "the menu opens on its top row"))
+
 (finish)

@@ -815,6 +815,9 @@
   # The space an @ row taken by the key before left (composer), for this key alone.
   (def auto-space (model :auto-space))
   (put model :auto-space nil)
+  # The draft as the key found it: a key that replaces it outside the
+  # editor (Ctrl+C, Ctrl+P, history) seats the menu on its top row.
+  (def draft-before (editor/value (model :editor)))
   (unless (or (matches :interrupt) (matches :quit)) (exit-guard/disarm! model))
   (cond
     # The keyboard selection owns every key but the quit chord while it runs.
@@ -962,6 +965,8 @@
              0))
     # A command's trigger character opens its dialog over the draft.
     (when trigger-hook (trigger-hook model k)))
+  (when (and (not pass) (not= draft-before (editor/value ed)))
+    (put model :suggestion-selection 0))
   # Esc on the menu holds for the draft it was pressed over: once the
   # draft moves off it, a `/' typed again opens the menu again.
   (when-let [gone (model :suggestion-dismissed)]
