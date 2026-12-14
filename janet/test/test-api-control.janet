@@ -99,7 +99,9 @@
   (check (string/find "nodecode" ((dk "build") "detail")))
   (check (dk "config"))
   (check (number? (d "seconds")))
-  (check (string/find "is a POST" (caught |(cells/api "GET" "/api/gateway/doctor")))))
+  (check (string/find "is a POST" (caught |(cells/api "GET" "/api/gateway/doctor"))))
+  (check (= "256 MB" (api/size-words (* 256 1024 1024))) "a whole size says no .0")
+  (check (= "1.5 MB" (api/size-words (* 1.5 1024 1024))) "a part of one keeps its place"))
 
 (deftest "generations: listed newest first, and a rollback"
   (generations/seal! "test one")

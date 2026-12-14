@@ -1379,11 +1379,13 @@
 # doctor's further looks: the store read back whole, the build, git, the
 # home's disk and config.jsonc.  A fact is {key label detail tone remedy?}.
 
-(defn- size-words
+(defn size-words
   "N bytes as upstream's size-text says them."
   [n]
-  (cond (>= n (* 1024 1024 1024)) (string/format "%.1f GB" (/ n 1024 1024 1024))
-        (>= n (* 1024 1024)) (string/format "%.1f MB" (/ n 1024 1024))
+  # A whole size says no ".0": 256 MB, not 256.0 MB.
+  (defn one-place [x unit] (string (string/replace ".0" "" (string/format "%.1f" x)) " " unit))
+  (cond (>= n (* 1024 1024 1024)) (one-place (/ n 1024 1024 1024) "GB")
+        (>= n (* 1024 1024)) (one-place (/ n 1024 1024) "MB")
         (>= n 1024) (string/format "%d KB" (math/round (/ n 1024)))
         (string n " B")))
 
@@ -1449,7 +1451,7 @@
     (array/push out (fact "requests" "requests kept"
                           (string (thousands n) " call" (if (= 1 n) "" "s") " in " (size-words bytes)
                                   " (" (size-words size) " as sent), up to " (size-words (observe/bodies-cap))
-                                  " · request_bodies.keep_mb"))))
+                                  " (request_bodies.keep_mb)"))))
   out)
 
 (defn config-facts
