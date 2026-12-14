@@ -499,6 +499,8 @@
                 (not (empty? undone)) (if restored "Rewound: the prompt is back in the composer" "Rewound to before that prompt")
                 "Moved to that turn")
           (files-moved-text resp)
+          # A move that left the files says so: what the dropped turns wrote stays.
+          (if (and (= false (cmd "restore_files")) (not= "redo" (cmd "direction"))) " · files left as they are" "")
           (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
           (if (or woken (not (empty? undone))) " · /redo returns" "")))
 

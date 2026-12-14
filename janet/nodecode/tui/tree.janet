@@ -709,7 +709,23 @@
           :continue (navigate-to model value "turn" false)
           :rewind (navigate-to model value "user_message" restore-files)))
       :preview (fn [option] (tree-move-rows state value option (dialog/docked-panel-room (model :term-width))))))
-    (do (navigate-to model value "turn" true) nil)))
+    # A call of the turn the session stands on: nowhere to move.
+    (get-in state [:by-id (value :turn-id) :head-p])
+    "The session is already on this turn"
+    # A call row moves the head and, chosen so, the files: a confirm first,
+    # as a turn row's, for files may go.
+    (do
+      (when tree (put model :return-to (fn [model] (dialog/set-dialog model tree))))
+      (dialog/open-picker-dialog
+        model "Checkpoint"
+        [(dialog/picker-row :label "Go to this call + code changes" :detail "files as they were after it"
+                            :value true)
+         (dialog/picker-row :label "Go to this call" :detail "files left as they are" :value false)]
+        (fn [model restore] (navigate-to model value "turn" restore) nil)
+        :subtitle "Move the session to this call; /redo comes back"
+        :option-marker true
+        :footer-hints :checkpoint)
+      nil)))
 
 (defn fill-tree-dialog
   "Lay the listing ENTRIES into the open /tree DIALOG: the fold, the rows,

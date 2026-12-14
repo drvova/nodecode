@@ -303,13 +303,21 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "Esc there closes"))
 
-(deftest "tree: Enter on a call navigates at once"
+(deftest "tree: Enter on a call asks first, then navigates; Esc goes back"
   (def asked (stub-gateway @{base [200 @{"checkpoints" listing}]}))
   (def model (frame-model))
   (commands/execute-slash-command model "/tree")
+  (def tree (dialog/current model))
   (press model :up)
   (press model :right)
   (press model :down)
+  (def before (length (or (asked :navigates) [])))
+  (press model :enter)
+  (check (= before (length (or (asked :navigates) []))) "nothing moves on the first Enter")
+  (check (= "Checkpoint" ((dialog/current model) :title)) "a confirm step")
+  (press model :escape)
+  (check (= tree (dialog/current model)) "Esc goes back to the tree")
+  (press model :enter)
   (press model :enter)
   (check (deep= {"type" "navigate_checkpoint" "target_turn_id" "t1" "boundary" "turn" "restore_files" true}
                 (last (asked :navigates))))
@@ -350,7 +358,10 @@
          "a rewind says what it did to files")
   (check (= "Back on the branch the rewind left · 1 file removed"
             (commands/navigated-text model {"direction" "redo"} @{"response" @{"restored" 0 "removed" 1}}))
-         "one file reads singular"))
+         "one file reads singular")
+  (check (= "Moved to that turn · files left as they are"
+            (commands/navigated-text model {"target_turn_id" "t1" "restore_files" false} @{"response" @{}}))
+         "a move that leaves the files says so"))
 
 (deftest "after a rewind, / over the prompt left as it came back starts a command"
   (def model (frame-model))
