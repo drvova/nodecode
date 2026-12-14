@@ -438,6 +438,13 @@
   (press model :escape)
   (check (= "" (s :query)) "Esc clears the search")
   (check (= "gamma" ((sheet/list-sheet-chosen s) :label)) "and the selection stays on it")
+  (type-string model "gam")
+  (press model :backspace) (press model :backspace) (press model :backspace)
+  (check (= "gamma" ((sheet/list-sheet-chosen s) :label)) "Backspace to empty keeps it too")
+  (put s :keys [["enter" "pick"] ["esc" "close"]])
+  (type-string model "zzq")
+  (check (deep= @[["esc" "clear search"]] (sheet/sheet-keys s)) "no row matches: no row keys")
+  (press model :escape)
   (press model :escape))
 
 (deftest "sheet: the wheel over the list moves the selection, over the detail scrolls it"

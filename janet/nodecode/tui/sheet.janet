@@ -145,6 +145,8 @@
       (search edited))
     true))
 
+(var- visible-of "list-sheet-visible, set where it is defined." nil)
+
 (defn sheet-keys
   "SHEET's keys: (:keys-for SHEET) where the sheet names its keys by what
   is chosen (nil falls back), else its :keys."
@@ -156,7 +158,9 @@
                 ks)))
   # With no row to act on, the keys that act on a row are left out, as a
   # docked picker's are.
-  (if (and (indexed? (sheet :items)) (empty? (sheet :items)) keys)
+  (if (and (indexed? (sheet :items)) keys
+           (or (empty? (sheet :items))
+               (and visible-of (pos? (length (or (sheet :query) ""))) (empty? (visible-of sheet)))))
     (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "ctrl+r" "f2" "i" "↑↓" "→" "del"]))) keys)
     keys))
 
@@ -314,6 +318,8 @@
                        :when s]
                    [s i it])]
       (map |($ 2) (sort scored (fn [a b] (if (= (a 0) (b 0)) (< (a 1) (b 1)) (> (a 0) (b 0)))))))))
+
+(set visible-of list-sheet-visible)
 
 (defn list-sheet-chosen "The item the selection rests on, or nil." [sheet]
   (def v (list-sheet-visible sheet))
@@ -498,7 +504,14 @@
     (and (= code :left) (sheet :open)) (put sheet :open nil)
     (and (= code :enter) (sheet :on-enter)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-enter) model sheet i))
     (and (= code " ") (sheet :on-space)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))
-    (sheet-type-query (sheet :query) k (fn [q] (put sheet :query q) (put sheet :sel 0) (list-sheet-move sheet 0))) nil
+    (sheet-type-query (sheet :query) k
+                      (fn [q]
+                        # The row it rested on stays while the new words still
+                        # show it (a cleared or widened search); else the best match.
+                        (def chosen (list-sheet-chosen sheet))
+                        (put sheet :query q)
+                        (put sheet :sel (or (and chosen (find-index |(= $ chosen) (list-sheet-visible sheet))) 0))
+                        (list-sheet-move sheet 0))) nil
     (= code :escape)
     # The search cleared, the selection stays on the item it rested on.
     (cond (pos? (length (sheet :query)))
