@@ -167,7 +167,13 @@
     # /export's bare names -- took it to 5,322,035 bytes on Linux, the
     # eager part to 2,087,215, 2,730 tables, inside their own limits: the
     # image's moved to 5,380,000, its room kept.
-    (check (< (x :image) 5380000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    # The ship-readiness rounds -- drafts kept across a quit, the scroll
+    # line kept through a switch and a resize, /models' seat, the fork's
+    # name, the channel kit turned off with its channel, /tree's cut-off
+    # calls -- took it to 5,383,931 bytes, the eager part to 2,101,751,
+    # 2,734 tables, inside their own limits: the image's moved to
+    # 5,440,000, its room kept.
+    (check (< (x :image) 5440000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2111000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2760) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
