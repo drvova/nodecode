@@ -1846,18 +1846,18 @@ def wait_for_gone(text, t):
     return text not in scr.text()
 res = {}
 if os.environ.get('DRIVE_MODE') == 'setup':
-    res['walk'] = wait_for('Step 1. Choose provider', 40)
+    res['walk'] = wait_for('Choose provider · step 1', 40)
     res['first'] = scr.text()
     os.write(fd, b'loop')
     pump(0.5)
     os.write(fd, b'\r')
-    res['model'] = wait_for('Step 2. Choose model', 40)
+    res['model'] = wait_for('Choose model · step 2', 40)
     res['listed'] = wait_for('m1', 10)
     # newest first (upstream model-choices): m1 leads, Down picks m0
     os.write(fd, b'\x1b[B')
     pump(0.3)
     os.write(fd, b'\r')
-    res['effort'] = wait_for('Step 3. Choose reasoning effort', 20)
+    res['effort'] = wait_for('Choose reasoning effort · step 3', 20)
     os.write(fd, b'\r')
     res['ready'] = wait_for('Ready', 20)
     res['named'] = wait_for('loop/m0', 5)

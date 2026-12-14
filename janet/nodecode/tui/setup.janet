@@ -8,8 +8,8 @@
 # SPDX-License-Identifier: MIT
 #
 # Port of src/tui/setup.lisp: the same stages and words ("Looking for
-# other coding agents…", "Step 1. Choose provider", "Step 2. Choose
-# model", "Step 3. Choose reasoning effort", the ready page's Start row and
+# other coding agents…", "Choose provider", "Choose model", "Choose
+# reasoning effort", each with its "step N/3", the ready page's Start row and
 # its "type a task" line, the caveats that hold it), Left and Right moving
 # the walk a step.  The import offer reads this box's agent homes
 # (import/worlds) and lands one through the organism's import op, as
@@ -318,13 +318,15 @@
        (models/open-connect-dialog
          model
          (fn [model p]
-           (unless (index-of p (run :providers)) (array/push (run :providers) p))
+           # Ticked on the last page once a model from it lands.
+           (put run :provider p)
            (stage-model model run p))
-         :context (setup-context run :provider "Step 1. Choose provider")
+         :context (setup-context run :provider "Choose provider")
          :hint "enter select  esc skip  ←→ steps  ↑↓ navigate  type search"
+         :select (run :provider)
          :on-cancel (fn [model] (stage-finish model run)))
        (when-let [d (dialog/current model)]
-         (put d :on-arrow (arrows run :provider :after (fn [model] (stage-model model run nil)))))))
+         (put d :on-arrow (arrows run :provider :after (fn [model] (stage-model model run (run :provider))))))))
 
 (set stage-model
      (fn [model run chosen]
@@ -332,11 +334,13 @@
          model :lands :default :provider chosen :setup true
          :then (fn [model picked]
                  (if picked
-                   (do (put run :model picked) (stage-effort model run))
+                   (do (put run :model picked)
+                     (unless (index-of (picked 0) (run :providers)) (array/push (run :providers) (picked 0)))
+                     (stage-effort model run))
                    (stage-provider model run))))
        (when-let [d (dialog/current model)]
-         (put d :context (setup-context run :model "Step 2. Choose model"))
-         (put d :hint "enter select  esc skip  ←→ steps  ↑↓ navigate  type search")
+         (put d :context (setup-context run :model "Choose model"))
+         (put d :hint "enter select  esc back  ←→ steps  ↑↓ navigate  type search")
          (put d :on-arrow (arrows run :model :before (fn [model] (stage-provider model run))
                                   :after (fn [model] (stage-effort model run)))))))
 
@@ -351,11 +355,11 @@
                                   (if ok (note run (string "reasoning effort: " (or effort "provider default")))
                                     (caveat run "reasoning effort was not saved"))
                                   (finish model))))
-         :context (setup-context run :effort "Step 3. Choose reasoning effort")
+         :context (setup-context run :effort "Choose reasoning effort")
          :hint "enter choose  esc keep current  ← back  ↑↓ navigate"
          :on-cancel finish)
        (when-let [d (dialog/current model)]
-         (put d :on-arrow (arrows run :effort :before (fn [model] (stage-model model run nil)))))))
+         (put d :on-arrow (arrows run :effort :before (fn [model] (stage-model model run (run :provider))))))))
 
 (defn setup-caveats
   "What to check before trusting the walk: [label text] each."
@@ -382,11 +386,15 @@
     model "Setup"
     [;(if (empty? caveats)
         [(row :label "Start" :detail setup-try-text :value :start)]
-        [(row :label "Change provider or key" :value :provider) (row :label "Start anyway" :value :start)])
+        [;(if (find |(= "provider" ($ 0)) caveats)
+            [(row :label "Change provider or key" :value :provider)]
+            [(row :label "Choose a model" :value :model)])
+         (row :label "Start anyway" :value :start)])
      ;(if (run :report) [(row :label "Details" :value :details)] [])]
     (fn [model choice]
       (case choice
         :provider (stage-provider model run)
+        :model (stage-model model run (run :provider))
         :details (dialog/open-picker-dialog model "Details" (seq [l :in (string/split "\n" (run :report))] (row :label l)) nil
                                             :searchable true :on-cancel (fn [model] (ready-page model run)))
         nil)

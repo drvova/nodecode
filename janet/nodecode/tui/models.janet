@@ -86,7 +86,8 @@
   (def [ok r] (try [true (http/request req)] ([e] [false (string e)])))
   (cond (not ok) [:unreachable r]
         (= 200 (r :status)) [:ok]
-        (index-of (r :status) [401 403])
+        # Google answers a bad key 400; the others 401 or 403.
+        (index-of (r :status) [400 401 403])
         [:refused (string "HTTP " (r :status) ": " (string/slice (string (r :body)) 0 (min 160 (length (string (r :body))))))]
         [:unreachable (string "HTTP " (r :status))]))
 
@@ -155,7 +156,7 @@
   answer.  ON-SUCCESS gets (model provider) once a key is saved (or a
   local provider picked); ON-CANCEL (model) on Esc.  CONTEXT labels the
   header (a walk's step)."
-  [model on-success &named on-cancel context hint]
+  [model on-success &named on-cancel context hint select]
   (var top nil)
   # Back to the provider list as it was left: its row, its search, and
   # whatever the walk hung on it (setup's arrows).
@@ -182,7 +183,8 @@
                                             (dialog/set-dialog model nil)
                                             (show model (string name ": key saved"))
                                             (on-success model name))
-                                      :refused (result-dialog model (string name " refused the key: " (v 1))
+                                      :refused (result-dialog model (string name " refused the key: " (v 1)
+                                                                            (if-let [p (key-pages name)] (string " · check it at " p) ""))
                                                               (fn [model] (ask-key model name spec)) back)
                                       (result-dialog model (string "Could not ask " name ": " (v 1))
                                                      (fn [model] (ask-key model name spec)) back)))))))))
@@ -199,6 +201,9 @@
     :context (or context "") :subtitle "Choose a provider."
     :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate  type search"))
     :on-cancel on-cancel))
+  # SELECT, the provider a walk comes back to, is where the list opens.
+  (when-let [i (and select (find-index |(= select ($ :value)) (dialog/picker-visible-rows top)))]
+    (put top :selection i))
   nil)
 
 # ------------------------------------------------------------- the picker
