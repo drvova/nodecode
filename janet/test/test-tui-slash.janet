@@ -551,6 +551,31 @@
   (check (and (not (s :open)) (= "al" (s :query))) "Esc goes back to the list, the search kept")
   (press model :escape) (press model :escape))
 
+(deftest "sheet: stacked, the list names → and the search; a click on the chosen row acts"
+  (def model (frame-model 70 20))
+  (def picked @[])
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}]
+                                (fn [item] @[]) [["enter" "pick"] ["esc" "close"]]
+                                :on-enter (fn [model sheet item] (array/push picked (item :label)) nil)))
+  (frame/compose-frame model)
+  (def [rows left top] (s :layout))
+  (def plain (map text/strip-escapes rows))
+  (check (deep= [["enter" "pick"] ["→" "details"] ["esc" "close"]] (tuple ;(sheet/sheet-keys s))) "→ says it lays the row open")
+  (check (rows-carry? plain "type to search") "the header names the search")
+  (def y (find-index |(string/find "beta" $) plain))
+  (def x (theme/text-display-width (string/slice (plain y) 0 (string/find "beta" (plain y)))))
+  (def click |(each kind [:click :release] (frame/update model (msg/mouse kind (+ left x 1) (+ top y 1) :button :left))))
+  (click)
+  (check (and (= "beta" ((sheet/list-sheet-chosen s) :label)) (empty? picked)) "a first click chooses")
+  (frame/compose-frame model)
+  (click)
+  (check (deep= @["beta"] picked) "a second click on it acts as Enter")
+  (put s :keys [["esc" "close"]])
+  (frame/compose-frame model)
+  (click)
+  (check (s :open) "with no Enter, the click lays the row open")
+  (press model :escape) (press model :escape))
+
 (deftest "dialog: a text field edits at a caret that moves, holds its limit, and takes a pasted block as one line"
   (def model (frame-model 100 30))
   (def got @[])

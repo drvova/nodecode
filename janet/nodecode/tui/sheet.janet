@@ -160,6 +160,11 @@
               # Stacked, the detail open, Esc goes back to the list; while a
               # query is typed it clears that first; each says so.
               (cond (not (indexed? ks)) ks
+                    # Stacked, the list alone shows: → lays the chosen row open, and says so.
+                    (and (sheet :stacked) (not (sheet :open)) (sheet :detail)
+                         (not (find |(and (indexed? $) (= "→" ($ 0))) ks)))
+                    (let [at (or (find-index |(and (indexed? $) (string/has-prefix? "esc" ($ 0))) ks) (length ks))]
+                      [;(array/slice ks 0 at) ["→" "details"] ;(array/slice ks at)])
                     (and (sheet :stacked) (sheet :open))
                     (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "back"] $) ks)
                     (pos? (length (or (sheet :query) "")))
@@ -445,8 +450,18 @@
                          # ▴/▾ marks, apart from the values.
                          (paint-item canvas x r (if (> (length v) h) (dec w) w) (v at) selected ground)
                          (sheet-hit sheet r x (+ x w)
-                                    (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0)
-                                      (put sheet :picked (list-sheet-chosen sheet)) nil)))
+                                    (fn [model sheet]
+                                      # A click on the row already chosen acts as Enter does,
+                                      # as one click runs a picker's row (a first only chooses,
+                                      # so no click acts by accident); with no Enter, a
+                                      # stacked sheet lays the row open.
+                                      (def again (and (= at (sheet :sel)) (not (sheet :open))))
+                                      (put sheet :sel at) (put sheet :detail-offset 0)
+                                      (put sheet :picked (list-sheet-chosen sheet))
+                                      (when again
+                                        (if (find |(and (indexed? $) (= "enter" ($ 0))) (or (sheet-keys sheet) []))
+                                          @{:type :key :code :enter :mod 0 :text ""}
+                                          (when (sheet :stacked) (put sheet :open true) nil))))))
                        :marks-ink (sheet-ink :muted :ground ground))))))
 
 (defn- rail-width
@@ -489,6 +504,11 @@
   (def pad (if (>= width 60) 3 2))
   (defn header [c x y w _]
     (canvas/write c x y (sheet :title) (sheet-ink :title :ground pane :bold true))
+    # No query yet: the search the wide sheet shows as a field is named, room permitting.
+    (def after (+ x (theme/text-display-width (sheet :title)) 2))
+    (when (and (empty? (sheet :query)) (not (empty? (or (sheet :items) [])))
+               (<= (+ after (length "type to search")) (+ x w (- pad))))
+      (canvas/write c after y "type to search" (sheet-ink :muted :ground pane)))
     (when (pos? (length (sheet :query)))
       (def at (canvas/write c (+ x (theme/text-display-width (sheet :title)) 2) y "Search " (sheet-ink :muted :ground pane)))
       (canvas/write c at y (text/clip-tail (sheet :query) (max 1 (- w pad 20))) (sheet-ink :foreground :ground pane))))
