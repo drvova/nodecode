@@ -59,7 +59,7 @@
     $buffer/push-uint64 $buffer/push-float32 $buffer/push-float64 $buffer/push-word $buffer/bit $buffer/bit-set
     $buffer/bit-clear $buffer/bit-toggle $stdout $stderr $stdin $file/seek $file/tell $file/temp
     $os/lstat $os/rmdir $os/strftime $os/cryptorand $os/perm-int $os/perm-string
-    $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec
+    $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec $sandbox
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
     $marshal $unmarshal $env-lookup
@@ -162,6 +162,35 @@
                (guard (_ [#t (format "~a ~s" msg irr)]) (apply format msg irr))))]
           [else c]))
   (define (jfail fmt . args) (jerror-raise (apply format fmt args)))
+  ;; ---- sandbox (corelib.c janet_core_sandbox, vm.c janet_sandbox_assert) ----------
+  ;; The JANET_SANDBOX_* bits of janet.h. Flags only accumulate; a denied capability raises
+  ;; "operation forbidden by sandbox" from each function Janet checks.
+  (define sb-sandbox 1) (define sb-subprocess 2) (define sb-net-connect 4) (define sb-net-listen 8)
+  (define sb-ffi-define 16) (define sb-fs-write 32) (define sb-fs-read 64) (define sb-hrtime 128)
+  (define sb-env 256) (define sb-modules 512) (define sb-fs-temp 1024) (define sb-ffi-use 2048)
+  (define sb-ffi-jit 4096) (define sb-signal 8192) (define sb-chroot 16384) (define sb-compile 32768)
+  (define sb-asm 65536) (define sb-threads 131072) (define sb-unmarshal 262144) (define sb-exit 524288)
+  (define sb-locale 1048576)
+  (define sb-fs (logor sb-fs-write sb-fs-read sb-fs-temp))
+  (define sandbox-options
+    `(("all" . #xffffffff) ("asm" . ,sb-asm) ("chroot" . ,sb-chroot) ("compile" . ,sb-compile)
+      ("env" . ,sb-env) ("exit" . ,sb-exit) ("ffi" . ,(logor sb-ffi-define sb-ffi-use sb-ffi-jit))
+      ("ffi-define" . ,sb-ffi-define) ("ffi-jit" . ,sb-ffi-jit) ("ffi-use" . ,sb-ffi-use)
+      ("fs" . ,sb-fs) ("fs-read" . ,sb-fs-read) ("fs-temp" . ,sb-fs-temp) ("fs-write" . ,sb-fs-write)
+      ("hrtime" . ,sb-hrtime) ("locale" . ,sb-locale) ("modules" . ,sb-modules)
+      ("net" . ,(logor sb-net-connect sb-net-listen)) ("net-connect" . ,sb-net-connect)
+      ("net-listen" . ,sb-net-listen) ("sandbox" . ,sb-sandbox) ("signal" . ,sb-signal)
+      ("subprocess" . ,sb-subprocess) ("threads" . ,sb-threads) ("unmarshal" . ,sb-unmarshal)))
+  (define sandbox-flags 0)
+  (define (sandbox-assert bits)
+    (unless (fx= 0 (logand bits sandbox-flags)) (jfail "operation forbidden by sandbox")))
+  ;; io.c checkflags: the first mode character, then each '+'.
+  (define (file-mode-sandbox m)
+    (when (> (string-length m) 0)
+      (case (string-ref m 0)
+        [(#\w) (sandbox-assert sb-fs-write)] [(#\a) (sandbox-assert sb-fs)] [(#\r) (sandbox-assert sb-fs-read)]
+        [else (void)])
+      (when (memv #\+ (string->list m)) (sandbox-assert sb-fs-write))))
 
   ;; ---- numbers --------------------------------------------------------------
   (define-syntax jnorm
@@ -1651,7 +1680,9 @@
   (define $file/open
     (case-lambda
       [(path) ($file/open path jnil)]
-      [(path mode) (guard (c [(i/o-error? c) jnil]) (open-jfile path (mode-string 'file/open mode)))]))
+      [(path mode) (let ([m (mode-string 'file/open mode)])
+                     (file-mode-sandbox m)
+                     (guard (c [(i/o-error? c) jnil]) (open-jfile path m)))]))
   (define (file-in who f)
     (unless (jfile? f) (jfail "~a: expected core/file, got ~a" who ($describe f)))
     (or (open-in f) (jfail "~a: file not open for reading" who)))
@@ -1726,7 +1757,7 @@
     (port-position (or (open-in f) (open-out f) (jfail "file/tell: file is closed"))))
   ;; (file/temp): a temporary file opened for reading and writing, removed at once (POSIX)
   ;; so it disappears when closed, as tmpfile().
-  (define ($file/temp)
+  (define ($file/temp) (sandbox-assert sb-fs-temp)
     (let* ([p (temp-path "tmp")] [f (open-jfile p "w+")])
       (unless windows? (delete-file p))
       f))
@@ -1745,14 +1776,17 @@
       (jfile-in-set! f #f) (jfile-out-set! f #f))])
     jnil)
   (define ($slurp path)
+    (sandbox-assert sb-fs-read)
     (let ([f (guard (c [(i/o-error? c) (jfail "could not open file ~a" (to-string path))]) (open-jfile path "r"))])
       (let ([b ($file/read f ($kw "all"))]) ($file/close f) b)))
   (define $spit
     (case-lambda
       [(path contents) ($spit path contents ($kw "w"))]
       [(path contents mode)
-       (let ([f (guard (c [(i/o-error? c) (jfail "could not open file ~a" (to-string path))])
-                  (open-jfile path (mode-string 'spit mode)))])
+       (let* ([m (mode-string 'spit mode)]
+              [f (begin (file-mode-sandbox m)
+                        (guard (c [(i/o-error? c) (jfail "could not open file ~a" (to-string path))])
+                          (open-jfile path m)))])
          ($file/write f contents) ($file/close f) jnil)]))
   (define (to-stderr . xs)
     (flush-output-port (current-output-port))
@@ -1762,13 +1796,13 @@
   (define ($eflush) (flush-output-port (current-error-port)) jnil)
   (define ($eprin . xs) (print-to ($dyn ($kw "err")) stderr-port (lazy-strings xs) #f))
   (define ($eprint . xs) (print-to ($dyn ($kw "err")) stderr-port (lazy-strings xs) #t))
-  (define ($os/getenv name . dflt)
+  (define ($os/getenv name . dflt) (sandbox-assert sb-env)
     (or (native-getenv (to-string name)) (if (pair? dflt) (car dflt) jnil)))
-  (define ($os/setenv name val) (putenv (jnative (to-string name)) (jnative (if (eq? val jnil) "" (to-string val)))) jnil)
+  (define ($os/setenv name val) (sandbox-assert sb-env) (putenv (jnative (to-string name)) (jnative (if (eq? val jnil) "" (to-string val)))) jnil)
   (define ($os/time) (time-second (current-time 'time-utc)))
   ;; (os/clock &opt source as), os.c: sources :realtime (default), :monotonic, :cputime;
   ;; output :double (default), :int, :tuple.
-  (define ($os/clock . args)
+  (define ($os/clock . args) (sandbox-assert sb-hrtime)
     (let* ([src (if (pair? args) (car args) jnil)]
            [as (if (and (pair? args) (pair? (cdr args))) (cadr args) jnil)]
            [kind (cond [(eq? src jnil) 'time-utc]
@@ -1784,17 +1818,17 @@
   (define $os/exit
     (case-lambda
       [() ($os/exit 0)]
-      [(code) (flush-output-port (current-output-port)) (flush-output-port (current-error-port))
+      [(code) (sandbox-assert sb-exit) (flush-output-port (current-output-port)) (flush-output-port (current-error-port))
               (exit (cond [(fixnum? code) code] [(eq? code #f) 1] [else 0]))]))
   (define ($os/cwd) (from-native (current-directory)))
-  (define ($os/mkdir p)
+  (define ($os/mkdir p) (sandbox-assert sb-fs-write)
     (let ([p (jnative (to-string p))]) (if (file-exists? p) #f (begin (mkdir p) #t))))
-  (define ($os/rm p)
+  (define ($os/rm p) (sandbox-assert sb-fs-write)
     (let ([p (jnative (to-string p))])
       (if (file-directory? p) (delete-directory p #t) (delete-file p #t)) jnil))
-  (define ($os/rmdir p) (delete-directory (jnative (to-string p)) #t) jnil)
-  (define ($os/rename a b) (rename-file (jnative (to-string a)) (jnative (to-string b))) jnil)
-  (define ($os/dir p) (list->jarray (map from-native (directory-list (jnative (to-string p))))))
+  (define ($os/rmdir p) (sandbox-assert sb-fs-write) (delete-directory (jnative (to-string p)) #t) jnil)
+  (define ($os/rename a b) (sandbox-assert sb-fs-write) (rename-file (jnative (to-string a)) (jnative (to-string b))) jnil)
+  (define ($os/dir p) (sandbox-assert sb-fs-read) (list->jarray (map from-native (directory-list (jnative (to-string p))))))
   (define (os-name)
     (let ([mt (symbol->string (machine-type))])
       ($kw (cond [(string-search mt "osx") "macos"] [(string-search mt "nt") "windows"]
@@ -1812,7 +1846,7 @@
   (define $os/shell
     (case-lambda
       [() #t]   ; system(NULL): a command processor is available
-      [(cmd) (flush-output-port (current-output-port))
+      [(cmd) (sandbox-assert sb-subprocess) (flush-output-port (current-output-port))
              (let ([c (system (jnative (to-string cmd)))])
                (cond [windows? c] [(< c 0) (- c)] [else (* c 256)]))]))
   (define (posix-quote a)
@@ -1845,6 +1879,7 @@
       [(args) ($os/execute args jnil jnil)]
       [(args flags) ($os/execute args flags jnil)]
       [(args flags env)
+       (sandbox-assert sb-subprocess)
        ($os/proc-wait (if windows? (shell-spawn args flags env) (posix-spawn 'os/execute args flags env)))]))
   ;; ---- subprocesses and streams --------------------------------------------------
   ;; A core/stream is a pair of binary ports (either may be #f). A core/process records its
@@ -1858,7 +1893,7 @@
     (case-lambda
       [(args) ($os/spawn args jnil jnil)]
       [(args flags) ($os/spawn args flags jnil)]
-      [(args flags env) (if windows? (shell-spawn args flags env) (posix-spawn 'os/spawn args flags env))]))
+      [(args flags env) (sandbox-assert sb-subprocess) (if windows? (shell-spawn args flags env) (posix-spawn 'os/spawn args flags env))]))
   ;; Windows: the program is started directly with CreateProcess, its command line quoted by
   ;; the C runtime's rules. Streams that are not piped are inherited; a core/file or stream is
   ;; passed by its OS handle; :pipe gives a core/stream over an anonymous pipe, read through a
@@ -2026,7 +2061,7 @@
   ;; Janet makes both ends non-blocking unless :R or :W says otherwise, for its event loop;
   ;; here the descriptors are always blocking (the loop polls for readiness instead), which
   ;; is what :R and :W ask for, so the flags are only checked.
-  (define ($os/pipe . opt)
+  (define ($os/pipe . opt) (sandbox-assert (logor sb-fs-write sb-fs-temp))
     (let ([fl (cond [(or (null? opt) (eq? (car opt) jnil)) ""]
                     [(jkw? (car opt)) (jkw-name (car opt))]
                     [else (jfail "bad slot #0, expected keyword, got ~a" ($describe (car opt)))])])
@@ -2237,6 +2272,11 @@
            [rd (and (has #\r) #t)]
            [wr (and (or (has #\w) (and windows? (has #\a))) #t)]
            [usable (not (or (has #\N) (has #\V)))])
+      ;; os.c os_open: each flag character, then the access mode it adds up to.
+      (sandbox-assert (logor (if (has #\r) sb-fs-read 0)
+                             (if (exists has (string->list "wact")) sb-fs-write 0)
+                             (cond [(and rd (not wr)) sb-fs-read] [(and wr (not rd)) sb-fs-write]
+                                   [else (logor sb-fs-read sb-fs-write)])))
       (let ([port (if windows? (open-windows p has rd wr) (open-posix p has mode))])
         (if (and usable (or rd wr))
             (make-jstream (and rd port) (and wr port))
@@ -2383,7 +2423,7 @@
   (define (sock-connect fd sa) ((foreign-procedure "connect" (uptr u8* int) int) fd sa (bytevector-length sa)))
   (define (sock-bind fd sa) ((foreign-procedure "bind" (uptr u8* int) int) fd sa (bytevector-length sa)))
   ;; (net/connect host port &opt type bindhost bindport)
-  (define ($net/connect host port . opt)
+  (define ($net/connect host port . opt) (sandbox-assert sb-net-connect)
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/connect)]
            [bhost (if (fx>= (length opt) 2) (cadr opt) jnil)]
            [bport (if (fx>= (length opt) 3) (caddr opt) jnil)]
@@ -2399,7 +2439,7 @@
                   (if (fx= type 1) 'stream 'dgram))))
   ;; (net/socket &opt type family): an unbound socket. AF_INET is 2 everywhere; AF_INET6 is
   ;; 10 on Linux, 30 on macOS and 23 on Windows; AF_UNSPEC (0) takes getaddrinfo's first.
-  (define ($net/socket . opt)
+  (define ($net/socket . opt) (sandbox-assert sb-net-connect)
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/socket)]
            [f (if (fx>= (length opt) 2) (cadr opt) jnil)]
            [family (cond [(eq? f jnil) 0]
@@ -2412,7 +2452,7 @@
           (cond [fd (unless windows? (set-cloexec! fd)) (make-jsock fd (if (fx= type 1) 'stream 'dgram))]
                 [else (loop (cdr as))])))))
   ;; (net/listen host port &opt type no-reuse)
-  (define ($net/listen host port . opt)
+  (define ($net/listen host port . opt) (sandbox-assert sb-net-listen)
     (let ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/listen)]
           [no-reuse (and (fx>= (length opt) 2) (jtruthy (cadr opt)))])
       (define (bind-listen fd sa)
@@ -2499,7 +2539,7 @@
         ($ev/sleep 0))
       l))
   ;; (net/address host port &opt type multi)
-  (define ($net/address host port . opt)
+  (define ($net/address host port . opt) (sandbox-assert sb-net-connect)
     (let* ([type (sock-type (if (pair? opt) (car opt) jnil) 'net/address)]
            [as (if (unix-host? host)
                    (list (make-jaddr (unix-sockaddr 'net/address port)))
@@ -2519,7 +2559,10 @@
         (if (or (fx>= i n) (fx= 0 (at i)))
             (vector (from-native (utf8->string (u8-list->bytevector (reverse acc)))))
             (loop (fx+ i 1) (cons (at i) acc))))))
+  ;; janet_so_getname: an address too short to hold sa_family (an unbound unix sender) is
+  ;; an unknown family.
   (define (sockaddr-unpack sa)
+    (when (fx< (bytevector-length sa) 2) (jfail "unknown address family"))
     (if (unix-sockaddr? sa) (unix-unpack sa) (inet-unpack sa)))
   (define (inet-unpack sa)
     (let ([h (make-bytevector 1025 0)] [sv (make-bytevector 32 0)])
@@ -2640,7 +2683,7 @@
                    [(string=? name "find-all") $peg/find-all] [(string=? name "replace") $peg/replace]
                    [(string=? name "replace-all") $peg/replace-all] [else jnil])]
             [else jnil])))
-  (define ($os/environ)
+  (define ($os/environ) (sandbox-assert sb-env)
     (let ([t (new-table)])
       (for-each (lambda (line)
                   (let ([i (let loop ([i 0]) (cond [(= i (string-length line)) #f] [(char=? (string-ref line i) #\=) i] [else (loop (+ i 1))]))])
@@ -3583,7 +3626,7 @@
   ;; (ev/thread main &opt value flags supervisor): flags :n (return nil at once instead of
   ;; waiting for the thread to end) and :t (value is also the task-id); :a and :c are accepted
   ;; and do nothing. The supervisor must be a thread channel.
-  (define ($ev/thread main . opt)
+  (define ($ev/thread main . opt) (sandbox-assert sb-threads)
     (let* ([value (if (pair? opt) (car opt) jnil)]
            [flags (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil)]
            [sup (if (and (pair? opt) (pair? (cdr opt)) (pair? (cddr opt))) (caddr opt) jnil)]
@@ -4088,12 +4131,24 @@
       (let ([whole (exact (floor secs))])
         (sleep (make-time 'time-duration (exact (floor (* (- secs whole) 1e9))) whole))))
     jnil)
-  (define ($os/cd p) (current-directory (jnative (to-string p))) jnil)
-  (define ($os/getpid)
+  ;; (sandbox & forbidden-capabilities)
+  (define ($sandbox . caps)
+    (sandbox-assert sb-sandbox)
+    (let loop ([cs caps] [i 0] [flags 0])
+      (if (null? cs)
+          (set! sandbox-flags (logor sandbox-flags flags))
+          (let ([k (car cs)])
+            (unless (jkw? k) (jfail "bad slot #~a, expected keyword, got ~a" i ($string/format "%v" k)))
+            (let ([o (assoc (jkw-name k) sandbox-options)])
+              (unless o (jfail "unknown capability ~a" ($string/format "%v" k)))
+              (loop (cdr cs) (+ i 1) (logor flags (cdr o)))))))
+    jnil)
+  (define ($os/cd p) (sandbox-assert (logor sb-fs-read sb-fs-write)) (current-directory (jnative (to-string p))) jnil)
+  (define ($os/getpid) (sandbox-assert sb-subprocess)
     (if windows?
         (begin (load-shared-object "kernel32.dll") ((foreign-procedure "GetCurrentProcessId" () unsigned-32)))
         (begin (load-libc!) ((foreign-procedure "getpid" () int)))))
-  (define ($os/touch p . times)
+  (define ($os/touch p . times) (sandbox-assert sb-fs-write)
     (let ([path (jnative (to-string p))])
       (if (file-exists? path)
           (let ([now (current-time 'time-utc)])
@@ -4101,7 +4156,7 @@
             ((foreign-procedure (if windows? "_utime" "utime") (string void*) int) path 0))
           (close-port (open-file-output-port path (file-options no-fail no-truncate))))
       jnil))
-  (define ($os/chmod p mode)
+  (define ($os/chmod p mode) (sandbox-assert sb-fs-write)
     (let ([m (if (string? mode)
                  ;; "rwxr-xr--" form
                  (let loop ([cs (string->list mode)] [acc 0])
@@ -4109,7 +4164,7 @@
                  mode)])
       (chmod (jnative (to-string p)) m)
       jnil))
-  (define ($os/realpath p)
+  (define ($os/realpath p) (sandbox-assert sb-fs-read)
     (if windows?
         (from-native (let ([q (jnative (to-string p))]) (if (path-absolute? q) q (string-append (current-directory) "\\" q))))
         (begin
@@ -4122,8 +4177,8 @@
                                   (loop (fx+ n 1))))))))
   ;; os/stat subset: :mode, :size, :modified, :accessed, :changed; nil when the path is missing.
   ;; os/lstat reports a symbolic link itself; os/stat follows it.
-  (define ($os/stat p . opt) (stat-path #t p opt))
-  (define ($os/lstat p . opt) (stat-path #f p opt))
+  (define ($os/stat p . opt) (sandbox-assert sb-fs-read) (stat-path #t p opt))
+  (define ($os/lstat p . opt) (sandbox-assert sb-fs-read) (stat-path #f p opt))
   (define (stat-path follow? p opt)
     (let ([path (jnative (to-string p))])
       (if (not (file-exists? path follow?))
@@ -4240,6 +4295,7 @@
       [(args) ($os/posix-exec args jnil jnil)]
       [(args flags) ($os/posix-exec args flags jnil)]
       [(args flags env)
+       (sandbox-assert sb-subprocess)
        (when windows? (jfail "os/posix-exec: not supported on Windows"))
        (load-libc!)
        (let* ([argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
@@ -4561,7 +4617,7 @@
   (define peg-marker 255)
   ;; Values Janet compares by value (janet_equals) share one reference; the rest by identity.
   (define (by-value? x)
-    (or (number? x) (string? x) (symbol? x) (jkw? x) (vector? x) (pair? x) (null? x) (struct? x)))
+    (or (number? x) (string? x) (symbol? x) (jkw? x) (vector? x) (pair? x) (null? x) (struct? x) (jint? x)))
   (define (int32-value? x)
     (and (if (fixnum? x) #t (and (flonum? x) (flinteger? x))) (<= -2147483648 x 2147483647)))
   (define ($marshal x . opt)
@@ -4659,6 +4715,16 @@
                            (values (jchan-closed? x) (jchan-capacity x) (jq-head (jchan-items x))))])
            (byte! (if closed? 1 0)) (int! cap) (int! (length items))
            (for-each one items))]
+        [(jint? x)   ; inttypes.c int64_marshal: the value as push64 writes it
+         (byte! LB-ABSTRACT) (one (if (eq? (jint-kind x) 's64) 'core/s64 'core/u64))
+         (mark! x)
+         (let ([u (wrap-u64 (jint-v x))])
+           (if (<= u #xf0)
+               (byte! u)
+               (let loop ([u u] [acc '()])
+                 (if (zero? u)
+                     (begin (byte! (fx+ #xf0 (length acc))) (for-each byte! (reverse acc)))
+                     (loop (bitwise-arithmetic-shift-right u 8) (cons (bitwise-and u #xff) acc))))))]
         [(jpeg? x)
          (byte! LB-ABSTRACT) (one 'core/peg)
          (byte! peg-marker)
@@ -4666,7 +4732,7 @@
          (one (jpeg-pattern x))]
         [else (cannot x)]))
     (one x))
-  (define ($unmarshal b . opt)
+  (define ($unmarshal b . opt) (sandbox-assert sb-unmarshal)
     (let ([bv (cond [(string? b) (s->bv b)] [(symbol? b) (s->bv (symbol->string b))] [(jkw? b) (s->bv (jkw-name b))]
                     [(jbuffer? b) (let ([o (make-bytevector (jbuffer-len b))]) (bytevector-copy! (jbuffer-bytes b) 0 o 0 (jbuffer-len b)) o)]
                     [else (jfail "bad slot #0, expected bytes, got ~a" ($describe b))])]
@@ -4723,6 +4789,20 @@
              (let ([p ($peg/compile (one))])
                (hashtable-set! lookup slot p)
                p))]
+          [(core/s64 core/u64)   ; int64_unmarshal: read64
+           (let ([slot nlookup])
+             (push! jnil)
+             (let* ([b (u8)]
+                    [u (if (fx<= b #xf0)
+                           b
+                           (let ([n (fx- b #xf0)])
+                             (when (fx> n 8) (jfail "invalid 64 bit integer"))
+                             (eos! (fx+ pos (fx- n 1)))
+                             (do ([i (fx- n 1) (fx- i 1)] [acc 0 (+ (* acc 256) (bytevector-u8-ref bv (fx+ pos i)))])
+                                 ((fx< i 0) (set! pos (fx+ pos n)) acc))))]
+                    [x (make-jint (if (eq? name 'core/s64) 's64 'u64) (if (eq? name 'core/s64) (wrap-s64 u) u))])
+               (hashtable-set! lookup slot x)
+               x))]
           [else (jfail "unknown abstract type")])))
     (define (one)
       (eos! pos)

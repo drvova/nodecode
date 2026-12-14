@@ -1,0 +1,44 @@
+217 207 8 99 111 114 101 47 115 54 52 1
+217 207 8 99 111 114 101 47 115 54 52 248 255 255 255 255 255 255 255 255
+217 207 8 99 111 114 101 47 117 54 52 242 44 1
+217 207 8 99 111 114 101 47 117 54 52 240
+217 207 8 99 111 114 101 47 117 54 52 241 241
+210 2 0 217 207 8 99 111 114 101 47 115 54 52 5 218 1
+core/s64 0 true
+core/s64 -1 true
+core/s64 -9223372036854775808 true
+core/s64 9223372036854775807 true
+core/u64 0 true
+core/u64 241 true
+core/u64 18446744073709551615 true
+core/u64 20015998343868 true
+core/u64 7 true
+invalid 64 bit integer
+unknown capability :bogus
+bad slot #0, expected keyword, got "env"
+ok string
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+number
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+array
+operation forbidden by sandbox
+buffer
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox
+operation forbidden by sandbox

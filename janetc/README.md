@@ -213,7 +213,7 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   bytes on every platform, tuple bracket flags, table and struct prototypes, and back-references
   numbered as Janet numbers them, so plain data (nil, booleans, numbers, strings, symbols,
   keywords, buffers, arrays, tuples, tables, structs, cycles and shared values) and channels
-  (`core/channel`, threaded or not) pass between janetc and Janet in both directions. Table and
+  (`core/channel`, threaded or not) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. Table and
   struct entries are written in this runtime's hash order rather than Janet's, so the bytes can
   differ while the value read back is the same. An empty bracket tuple marshals as an empty
   paren tuple (there is only one empty tuple here). Functions, closures and fibers are compiled
@@ -223,6 +223,19 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   behind a 255 byte, not as Janet's PEG bytecode; Janet rejects it ("invalid 64 bit integer")
   and janetc rejects Janet's, so each side reads only its own pegs, and a pattern that holds a
   function cannot be marshalled.
+- `sandbox` takes every capability of `corelib.c` (`:all :asm :chroot :compile :env :exit :ffi
+  :ffi-define :ffi-jit :ffi-use :fs :fs-read :fs-temp :fs-write :hrtime :locale :modules :net
+  :net-connect :net-listen :sandbox :signal :subprocess :threads :unmarshal`); flags only
+  accumulate, and threads started later share them. Each function janetc implements that Janet
+  checks with `janet_sandbox_assert` raises "operation forbidden by sandbox" when its capability
+  is denied: `os/getenv`, `os/setenv`, `os/environ` (:env), `os/clock` (:hrtime), `os/exit`,
+  `os/execute`, `os/spawn`, `os/posix-exec`, `os/shell`, `os/getpid` (:subprocess), `file/open`
+  and `spit` by mode as io.c's checkflags, `slurp`, `file/temp`, `os/open` by flags, `os/pipe`,
+  `os/mkdir`, `os/rm`, `os/rmdir`, `os/rename`, `os/touch`, `os/chmod`, `os/cd`, `os/dir`,
+  `os/stat`, `os/lstat`, `os/realpath` (the :fs flags), `net/address`, `net/connect`,
+  `net/socket`, `net/listen` and `net/server` (:net-connect, :net-listen), `ev/thread`
+  (:threads) and `unmarshal` (:unmarshal). Capabilities whose functions janetc lacks (:asm,
+  :compile, :ffi, :modules, :signal, :chroot, :locale) are accepted and have nothing to guard.
 - Threads (needs a threaded Chez build): `ev/thread` (flags `:n` and `:t`; `:a` and `:c` are
   accepted and ignored), `ev/do-thread`, `ev/spawn-thread`, `ev/thread-chan`. Each thread runs
   its own event loop, whose state lives in Chez virtual registers 0-9, so task switches cost
@@ -266,7 +279,9 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   modulo 64 (C leaves 64 and above undefined; x86-64 and arm64 do this), and in the primitive
   order (`<`, `cmp`, `sort`) every `core/s64` comes before every `core/u64` (Janet orders the
   two by their type's address). Boxes are values: `=`, `hash` and table keys compare type and
-  value. PEG `int`/`uint` captures wider than 6 bytes give boxes. Not implemented: marshalling.
+  value. PEG `int`/`uint` captures wider than 6 bytes give boxes. `marshal` writes them as
+  `inttypes.c` does (LB_ABSTRACT, the symbol `core/s64` or `core/u64`, then the 64-bit value in
+  marsh.c's push64 form), equal boxes sharing one reference, and `unmarshal` reads them back.
 - The library is a core subset (see the runtime exports). PEG: `peg/compile`, `peg/match`,
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
