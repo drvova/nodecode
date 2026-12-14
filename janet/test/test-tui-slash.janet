@@ -1705,4 +1705,11 @@
   (check (rows-carry? rows "One line, at most 64 characters;") "its start too")
   (press model :escape))
 
+(deftest "slash menu: a row with no key takes the key lane for its words"
+  (def model (frame-model 60 20))
+  (type-string model "/")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows "Start a fresh session") (string/join rows "\n"))
+  (check (rows-carry? rows "ctrl+s") "a row's key still shows"))
+
 (finish)

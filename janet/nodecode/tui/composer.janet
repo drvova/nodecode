@@ -578,16 +578,18 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (def target [:suggestion (+ top i)])
           (def gap (+ 2 (- widest (label-width r))))
           (def h (get hotkeys i))
+          (def lane (if (pos? key-width) (+ 2 key-width) 0))
           (layout/row {}
             (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if selected (if surface "› " "> ") "  ")) :tone (if selected :dialog-accent :user-block) :target target)
                               (seg :text (r :text) :tone :syntax-command :target target)
                               ;(if (and aliases (pos? (length (r :alias)))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)
                               (seg :text (if details (r :detail) "") :tone (if selected :user-block :muted) :target target)]
-                       :width text-width})
-            # Every row keeps the key lane (two columns of lead), so a cut
-            # description never runs into a key and all cut at one column.
-            ;(if (pos? key-width)
+                       # A row with no key takes the key lane for its words.
+                       :width (if h text-width (+ text-width lane))})
+            # A row with a key keeps the lane (two columns of lead), so its
+            # description never runs into the key and all cut at one column.
+            ;(if (and h (pos? key-width))
                [(bar/node {:left [(seg :text (string (lay/spaces (+ 2 (- key-width (theme/text-display-width (or h ""))))) (or h ""))
                                        :tone :muted)]
                            :width (+ 2 key-width)})]
