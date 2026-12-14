@@ -1317,7 +1317,8 @@
   (define libc-ready #f)
   (define (load-libc!)
     (unless libc-ready
-      (let loop ([names '("libc.so.6" "libc.so" "/usr/lib/libSystem.B.dylib" "libc.dylib")])
+      (let loop ([names (if windows? '("ucrtbase.dll" "msvcrt.dll")
+                            '("libc.so.6" "libc.so" "/usr/lib/libSystem.B.dylib" "libc.dylib"))])
         (cond [(null? names) (jfail "os/spawn: cannot load the C library")]
               [(guard (c [#t #f]) (load-shared-object (car names)) #t) (void)]
               [else (loop (cdr names))]))
@@ -2401,14 +2402,15 @@
     jnil)
   (define ($os/cd p) (current-directory (jnative (to-string p))) jnil)
   (define ($os/getpid)
-    (if windows? ((foreign-procedure "_getpid" () int))
+    (if windows?
+        (begin (load-shared-object "kernel32.dll") ((foreign-procedure "GetCurrentProcessId" () unsigned-32)))
         (begin (load-libc!) ((foreign-procedure "getpid" () int)))))
   (define ($os/touch p . times)
     (let ([path (jnative (to-string p))])
       (if (file-exists? path)
           (let ([now (current-time 'time-utc)])
             (load-libc!)
-            ((foreign-procedure "utime" (string void*) int) path 0))
+            ((foreign-procedure (if windows? "_utime" "utime") (string void*) int) path 0))
           (close-port (open-file-output-port path (file-options no-fail no-truncate))))
       jnil))
   (define ($os/chmod p mode)
