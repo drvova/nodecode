@@ -188,7 +188,7 @@
     (= name "eval")
     (let [
           [text err ev] (exec/run input :session-id sid :cwd (s "cwd")
-                                  :no-keep (turn :no-keep)
+                                  :no-keep (turn :no-keep) :tool-call-id (call "id")
                                   :on-exit (fn [ev]
                                              # The durable exit fact first, then the wake that tells the model.
                                              (execs/record-exit ev)

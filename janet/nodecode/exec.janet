@@ -659,13 +659,15 @@
 
 (defn run
   "The eval tool: {\"form\" \"yield_time_ms\" \"strings\"} -> [text is-error ev]."
-  [args &named session-id cwd on-held-failure on-exit no-keep]
+  [args &named session-id cwd on-held-failure on-exit no-keep tool-call-id]
   (def form (get args "form"))
   (if (or (not (string? form)) (util/blank? form))
     ["eval needs `form`: one or more Janet forms as a string" true nil]
     (let [yield-ms (min (limits :max-yield-ms) (max 0 (or (get args "yield_time_ms") (limits :default-yield-ms))))
           ev (start form :strings (get args "strings") :session-id session-id :cwd cwd
                     :on-held-failure on-held-failure :on-exit on-exit :no-keep no-keep)
+          # The call it runs for, named before its first frame goes out.
+          _ (when tool-call-id (put ev :tool-call-id tool-call-id))
           status (wait ev (/ yield-ms 1000))]
       (if (= status :running)
         (do (put ev :background true)

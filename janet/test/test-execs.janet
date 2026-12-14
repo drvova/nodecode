@@ -70,6 +70,13 @@
   (finished ev)
   (check (= "exited" (get-in (mine) [0 "process" "status"])) "its end still said"))
 
+(deftest "an eval names the call it runs for while it still runs"
+  (def done (ev/chan 1))
+  (ev/spawn (ev/give done (exec/run {"form" "(ev/sleep 0.4) :ok" "yield_time_ms" 5000} :session-id "s-call" :tool-call-id "call-42")))
+  (def running (wait-until |(find |(and (= "call-42" ($ :tool-call-id)) (= :running ($ :status))) (values (exec/state :evals))) 2))
+  (check running "named before it ends, so its frames carry it")
+  (ev/take done))
+
 (deftest "exit codes, the error report, the stop document and the tail"
   (def bad (finished (exec/start "(print \"before\") (error \"boom\")" :session-id "s-x")))
   (check (= 1 (execs/exit-code bad)))
