@@ -1737,4 +1737,12 @@
   (check (not (rows-carry? rows "▐")) (string/join rows "\n"))
   (press model :escape))
 
+(deftest "header: another session's rename does not name this one"
+  (def model (frame-model 100 30))
+  (put model :session-title "mine")
+  (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "session_titled" "session_id" "s-other" "title" "theirs"}}})
+  (check (= "mine" (model :session-title)) "another session's name stays off this header")
+  (frame/update model @{:type :gateway-frame :frame {"payload" {"type" "session_titled" "session_id" "s-slash" "title" "renamed"}}})
+  (check (= "renamed" (model :session-title)) "this session's rename shows"))
+
 (finish)

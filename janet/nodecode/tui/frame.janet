@@ -696,7 +696,9 @@
       (set cmd (send-launch-prompt model)))
     "session_stream_event" (when-let [ev (get-in p ["frame" "event"])] (fold-event model ev))
     "item_delta" (fold-delta model (or (p "delta") {}) (p "turn_id"))
-    "session_titled" (put model :session-title (p "title"))
+    # Any session's rename is published: only this one's names the header.
+    "session_titled" (when (or (nil? (p "session_id")) (= (p "session_id") (or (get-in model [:client :session-id]) (model :session-id))))
+                       (put model :session-title (p "title")))
     # A running eval's output and end: the band's window and /execs.
     "session_background_process_updated" (tui-execs/fold-process (model :state) p)
     # A cell started or stopped: its lanes may have moved.
