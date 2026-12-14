@@ -156,6 +156,17 @@
                                 [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
                                 :empty-label "Reading the cells…"))
   (put s :tab :home)
+  # The Home tab's keys follow the chosen row: Enter and r only where they act.
+  (put s :keys-for
+       (fn [s]
+         (when (= :home (s :tab))
+           (def item (sheet/list-sheet-chosen s))
+           (def on (and item (truthy? (get-in item [:row "on"]))))
+           (cond (nil? item) nil
+                 (item :new) [["enter" "new cell"] ["tab" "hub"] ["esc" "close"]]
+                 (item :heading) nil
+                 on [["space" "off"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                 [["space" "on"] ["tab" "hub"] ["esc" "close"]]))))
   (put s :home-items @[(new-cell-item)])
   (put s :items (s :home-items))
   (put s :hub-items nil)

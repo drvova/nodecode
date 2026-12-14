@@ -142,6 +142,12 @@
       (search edited))
     true))
 
+(defn sheet-keys
+  "SHEET's keys: (:keys-for SHEET) where the sheet names its keys by what
+  is chosen (nil falls back), else its :keys."
+  [sheet]
+  (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys)))
+
 (defn key-row
   "SHEET's key row on GROUND, PROPS its leaf's (:pad): its keys as caps and
   words, as many whole as fit, and its flash [text tone] flush right; a cap
@@ -150,7 +156,7 @@
   (def flash (sheet :flash))
   (sheet-leaf (or props {})
               (fn [c x y w _]
-                (hints/paint c y x (+ x w) (sheet :keys)
+                (hints/paint c y x (+ x w) (sheet-keys sheet)
                              :flash flash :flash-ink (and flash (flash 0) (sheet-ink (flash 1) :ground ground))
                              :cap-ink (sheet-ink :key-chip) :word-ink (sheet-ink :muted :ground ground)
                              :on-key (fn [key start end]
