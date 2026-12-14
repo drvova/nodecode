@@ -943,6 +943,14 @@
     (set last-count n)
     (press model :escape)))
 
+(deftest "the landing screen too short for its mark shows the version and the tip"
+  (each [w h] [[50 14] [60 15]]
+    (def model (frame-model w h))
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? rows "Tip ") (string w "x" h ": the tip shows"))
+    (check (some |(peg/find ~(* "v" :d) $) rows) (string w "x" h ": the version shows"))
+    (check (not (some |(peg/find ~(set "▄▀█") $) rows)) "no piece of the mark")))
+
 (deftest "a cell switched on is its /NAME at once: commands_changed reads the slash commands again"
   (check (= commands/refresh-gateway-commands frame/on-commands-changed) "the shell's commands are what it reads")
   (def model (frame-model 100 30))

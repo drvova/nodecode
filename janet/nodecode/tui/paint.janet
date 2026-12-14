@@ -505,25 +505,34 @@
                                  (- band-height 6 (extra rows)))))
     (while (and (not (empty? meta)) (> (+ (pad meta) 6 (extra meta)) band-height))
       (set meta (array/slice meta 0 (dec (length meta)))))
-    # Under the mark, its version and the tip (a panel docked over a short
-    # window), the band is left blank: a cut mark read as stray blocks.
-    (when (< band-height 6)
-      (put model :home-mark-row nil)
-      (put model :home-links @[])
-      (def blank (layout/column {}))
-      (break [(layout/strings blank width (max 1 band-height) :pen (lay/pen (lay/canvas-fill-bg) :lines true))
-              (layout/strings blank width (max 1 band-height) :pen layout/plain-pen)]))
     (defn line [segs &opt span id] (bar/node {:left segs :align :center :span span :id id}))
     (def heat (mark-glow-heat model))
     (def [before typed after] (home-tip model))
+    (def tip-line (line [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)]
+                        nil :tip))
+    (def tip-command (when (string/has-prefix? "/" typed) (string/slice typed 1)))
+    (def version-line (line [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)]))
+    # Under the mark's rows (a short window, or a panel docked over one) a
+    # cut mark reads as stray blocks: the version and the tip stand alone,
+    # and under three rows the band is left blank.
+    (when (< band-height 6)
+      (put model :home-mark-row nil)
+      (put model :home-links @[])
+      (def small (if (>= band-height 3)
+                   (layout/column {:pad [(max 0 (math/floor (/ (- band-height 3) 2))) 0 0 0]}
+                     version-line (layout/space :height 1) tip-line)
+                   (layout/column {})))
+      (def painted (layout/strings small width (max 1 band-height) :pen (lay/pen (lay/canvas-fill-bg) :lines true)))
+      (when (and (>= band-height 3) tip-command)
+        (put model :home-links @[[(((layout/find small :tip) :rect) 1) tip-command]]))
+      (break [painted (layout/strings small width (max 1 band-height) :pen layout/plain-pen)]))
     (def span (+ home-meta-label-width (max 0 ;(map |(theme/text-display-width ($ 1)) meta))))
     (def screen
       (layout/column {:pad [(pad meta) 0 0 0]}
         ;(seq [[r l] :pairs home-mark] (line (mark-line-segs l r heat) nil (when (zero? r) :mark)))
-        (line [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)])
+        version-line
         (layout/space :height 1)
-        (line [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)]
-              nil :tip)
+        tip-line
         ;(if (empty? meta) []
            [(layout/space :height 1)
             ;(seq [[i [lbl value tone]] :pairs meta]
@@ -534,7 +543,6 @@
     (put model :home-mark-row (((layout/find screen :mark) :rect) 1))
     # A click on a fact row runs its command, and on the tip, the command it
     # names (tui/mouse): [band-row command] each.
-    (def tip-command (when (string/has-prefix? "/" typed) (string/slice typed 1)))
     (put model :home-links
          @[;(if tip-command [[(((layout/find screen :tip) :rect) 1) tip-command]] [])
            ;(seq [[i r] :pairs meta] [(((layout/find screen (keyword "meta-" i)) :rect) 1) (r 3)])])
