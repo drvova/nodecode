@@ -265,8 +265,11 @@
   "The sealed generations, newest first, the one stood on marked."
   [gens]
   (def newest (last gens))
+  # The numbers right-aligned, so the reasons start at one column.
+  (def wide (max 0 ;(map |(length (string ($ "n"))) gens)))
   (seq [g :in (reverse gens)]
-    @{:label (string (g "n") ". " (or (g "reason") "")) :value (g "n") :gen g
+    @{:label (string (string/repeat " " (- wide (length (string (g "n"))))) (g "n") ". " (or (g "reason") ""))
+      :value (g "n") :gen g
       :search (string (g "at") " " (g "version"))
       :tone (if (= g newest) :foreground :muted)
       # The one stood on is now; the rest say how long ago they were sealed.
@@ -281,8 +284,10 @@
       # A generation with no cell folder of its own says so, not a heading over nothing.
       (if (empty? heads)
         [["No cell folders of your own at this generation" :muted]]
-        [["Cell folders at" :foreground]
-         ;(seq [[name sha] :in heads] [(string "  " name "  " (string/slice sha 0 (min 12 (length sha)))) :muted])]))])
+        (let [wide (max ;(map |(length ($ 0)) heads))]
+          [["Cell folders at" :foreground]
+           ;(seq [[name sha] :in heads]
+              [(string "  " name (string/repeat " " (- wide (length name))) "  " (string/slice sha 0 (min 12 (length sha)))) :muted])])))])
 
 (defn open-generations-sheet
   "/generations: the organism's history, and the way back to a change in it."
@@ -291,6 +296,9 @@
   (def s (sheet/open-list-sheet model (string "Generations (" (length gens) ")") (generation-items gens) generation-detail
                                 [["enter" "go back to it"] ["esc" "close"]]
                                 :empty-label "No generation sealed yet"))
+  # The generation stood on is no way back.
+  (put s :keys-for (fn [s] (when-let [item (sheet/list-sheet-chosen s)]
+                             (when (= (item :gen) (last gens)) [["esc" "close"]]))))
   (put s :on-enter
        (fn [model s item]
          (unless (= (item :gen) (last gens))

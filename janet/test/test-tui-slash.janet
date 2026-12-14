@@ -470,7 +470,12 @@
   (def items (cells-sheet/generation-items @[@{"n" 1 "at" "2026-01-01T00:00:00Z" "reason" "boot"}
                                             @{"n" 2 "at" "2026-01-02T00:00:00Z" "reason" "boot"}]))
   (check (= "now" (get-in items [0 :badge 0])) "the one stood on is now")
-  (check (string/has-suffix? "d ago" (get-in items [1 :badge 0])) "an older one says how long ago"))
+  (check (string/has-suffix? "d ago" (get-in items [1 :badge 0])) "an older one says how long ago")
+  (def many (cells-sheet/generation-items (seq [n :range [1 11]] @{"n" n "at" "x" "reason" "boot"})))
+  (check (= "10. boot" ((first many) :label)) "two digits")
+  (check (= " 9. boot" ((get many 1) :label)) "one digit right-aligned under them")
+  (def two (cells-sheet/generation-detail @{:gen @{"n" 3 "at" "x" "version" "y" "heads" @{"web" "0123456789abcdef" "channel-kit" "fedcba9876543210"}}}))
+  (check (= (string/find "0123" ((last two) 0)) (string/find "fedc" ((get two (- (length two) 2)) 0))) "the hashes in one column"))
 
 (deftest "sheet: /settings lists what the port reads, Enter opens its dialog"
   (def model (frame-model 120 34))
