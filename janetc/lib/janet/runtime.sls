@@ -843,14 +843,16 @@
   ;; fiber's mask blocks stops at its resumer; any other is re-raised by the resumer's own
   ;; fiber, and resuming that fiber later resumes the child that signalled.
   (define-record-type jfiber
-    (fields fn mask (mutable k) (mutable caller) (mutable status) (mutable error) (mutable last) (mutable sig) (mutable env))
+    (fields fn mask (mutable k) (mutable caller) (mutable status) (mutable error) (mutable last) (mutable sig) (mutable env)
+            ;; What a parked task waits on (a request), or #f; ev/cancel uses it to unpark.
+            (mutable wait))
     (nongenerative janet-fiber))
   (define current-fiber #f)
   (define root-fiber #f)
   (define sig-error 1) (define sig-debug 2) (define sig-yield 3)
   (define (sig-user n) (fx+ 4 n))
-  (define (sig-status sig)
-    (case sig [(1) 'error] [(2) 'debug] [(3) 'pending] [else (string->symbol (format "user~a" (fx- sig 4)))]))
+  (define sig-statuses '#(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9))
+  (define (sig-status sig) (vector-ref sig-statuses sig))
   (define (bits . sigs) (fold-left (lambda (m s) (logor m (ash 1 s))) 0 sigs))
   (define (mask-of flags)
     (fold-left
@@ -880,7 +882,8 @@
          (make-jfiber f (mask-of fl) #f #f 'new #f jnil #f
                       (cond [(memv #\i (string->list fl)) (ensure-env!)]
                             [(memv #\p (string->list fl)) (let ([t (new-table)]) ($table/setproto t (ensure-env!)) t)]
-                            [else #f])))]))
+                            [else #f])
+                      #f))]))
   ;; The program's own environment plays the part of the root fiber's.
   (define top-env (new-table))
   (define (current-env) (if current-fiber (jfiber-env current-fiber) top-env))
@@ -1538,10 +1541,28 @@
   (define ready '())          ; (fiber . value), oldest first
   (define ready-tail '())
   (define timers '())         ; (wake-seconds fiber . value), soonest first
-  (define parked (make-eq-hashtable))   ; task -> what it waits on, for ev/cancel
+  ;; FIFO queues (channel items, takers, givers): O(1) push and pop, no copying.
+  (define-record-type jq (fields (mutable head) (mutable tail) (mutable n)) (sealed #t))
+  (define (q-new) (make-jq '() '() 0))
+  (define (q-empty? q) (null? (jq-head q)))
+  (define (q-count q) (jq-n q))
+  (define (q-push! q x)
+    (let ([cell (list x)])
+      (if (null? (jq-head q)) (jq-head-set! q cell) (set-cdr! (jq-tail q) cell))
+      (jq-tail-set! q cell)
+      (jq-n-set! q (fx+ (jq-n q) 1))))
+  (define (q-pop! q)
+    (let ([cell (jq-head q)])
+      (jq-head-set! q (cdr cell))
+      (jq-n-set! q (fx- (jq-n q) 1))
+      (car cell)))
+  (define (q-list q) (jq-head q))
+  (define (q-reset! q xs)
+    (jq-head-set! q xs) (jq-tail-set! q (if (null? xs) '() (last-pair xs))) (jq-n-set! q (length xs)))
+  (define (q-remove! q x) (q-reset! q (remq x (jq-head q))))
   (define (now) (let ([t (current-time 'time-monotonic)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
   (define (schedule! fb v)
-    (hashtable-delete! parked fb)
+    (jfiber-wait-set! fb #f)
     (let ([cell (list (cons fb v))])
       (if (null? ready) (begin (set! ready cell) (set! ready-tail cell))
           (begin (set-cdr! ready-tail cell) (set! ready-tail cell)))))
@@ -1556,7 +1577,7 @@
                      [(procedure? f)
                       (let ([t (new-table)])
                         ($table/setproto t (or (current-env) top-env))
-                        (make-jfiber f (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t))]
+                        (make-jfiber f (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t #f))]
                      [else (jfail "ev/go: expected function or fiber, got ~a" ($describe f))])])
       (schedule! fb v)
       fb))
@@ -1568,41 +1589,38 @@
     (case-lambda
       [() ($ev/chan 0)]
       [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "ev/chan: expected non-negative capacity"))
-             (make-jchan cap '() '() '() #f)]))
+             (make-jchan cap (q-new) (q-new) (q-new) #f)]))
   (define (chan-check who c) (unless (jchan? c) (jfail "~a: expected core/channel, got ~a" who ($describe c))))
   (define (queue-push l x) (append l (list x)))
-  (define ($ev/count c) (chan-check 'ev/count c) (length (jchan-items c)))
+  (define ($ev/count c) (chan-check 'ev/count c) (q-count (jchan-items c)))
   (define ($ev/capacity c) (chan-check 'ev/capacity c) (jchan-capacity c))
-  (define ($ev/full c) (chan-check 'ev/full c) (>= (length (jchan-items c)) (jchan-capacity c)))
+  (define ($ev/full c) (chan-check 'ev/full c) (>= (q-count (jchan-items c)) (jchan-capacity c)))
   ;; Give: hand the value to a waiting taker, or queue it; a giver blocks while the queue
   ;; holds more than the capacity, and wakes when a taker makes room.
   (define ($ev/give c v)
     (chan-check 'ev/give c)
     (cond [(jchan-closed? c) (jfail "cannot write to closed channel")]
-          [(pair? (jchan-takers c))
-           (let ([t (car (jchan-takers c))]) (jchan-takers-set! c (cdr (jchan-takers c))) (schedule! t v) c)]
+          [(not (q-empty? (jchan-takers c))) (schedule! (q-pop! (jchan-takers c)) v) c]
           [else
-           (jchan-items-set! c (queue-push (jchan-items c) v))
-           (if (> (length (jchan-items c)) (jchan-capacity c)) (await (list 'give c)) c)]))
+           (q-push! (jchan-items c) v)
+           (if (> (q-count (jchan-items c)) (jchan-capacity c)) (await (list 'give c)) c)]))
   ;; ev/take always suspends, as in ev.c: a value that is ready (or nil, from a closed
   ;; channel) is handed back by scheduling the taker behind any writer it woke.
   (define ($ev/take c)
     (chan-check 'ev/take c)
     (cond [(jchan-closed? c) (await (list 'now jnil))]
-          [(pair? (jchan-items c))
-           (let ([v (car (jchan-items c))])
-             (jchan-items-set! c (cdr (jchan-items c)))
-             (when (pair? (jchan-givers c))
-               (let ([g (car (jchan-givers c))]) (jchan-givers-set! c (cdr (jchan-givers c))) (schedule! g c)))
+          [(not (q-empty? (jchan-items c)))
+           (let ([v (q-pop! (jchan-items c))])
+             (unless (q-empty? (jchan-givers c)) (schedule! (q-pop! (jchan-givers c)) c))
              (await (list 'now v)))]
           [else (await (list 'take c))]))
   (define ($ev/chan-close c)
     (chan-check 'ev/chan-close c)
     (unless (jchan-closed? c)
       (jchan-closed?-set! c #t)
-      (for-each (lambda (t) (schedule! t jnil)) (jchan-takers c))
-      (for-each (lambda (g) (schedule! g jnil)) (jchan-givers c))
-      (jchan-takers-set! c '()) (jchan-givers-set! c '()))
+      (for-each (lambda (t) (schedule! t jnil)) (q-list (jchan-takers c)))
+      (for-each (lambda (g) (schedule! g jnil)) (q-list (jchan-givers c)))
+      (q-reset! (jchan-takers c) '()) (q-reset! (jchan-givers c) '()))
     c)
   ;; (ev/select & clauses): each clause is a channel (take) or [channel value] (give). Returns
   ;; [:take chan value], [:give chan] or [:close chan] for the first clause that can proceed,
@@ -1614,54 +1632,56 @@
             (begin (await (list 'select clauses)) (loop))
             (let ([cl (car cs)])
               (cond [(jchan? cl)
-                     (cond [(pair? (jchan-items cl)) (vector ($kw "take") cl ($ev/take cl))]
+                     (cond [(not (q-empty? (jchan-items cl))) (vector ($kw "take") cl ($ev/take cl))]
                            [(jchan-closed? cl) (vector ($kw "close") cl)]
                            [else (try (cdr cs))])]
                     [(and ($tuple? cl) (jchan? ($get cl 0)))
                      (let ([c ($get cl 0)])
                        (cond [(jchan-closed? c) (vector ($kw "close") c)]
-                             [(or (pair? (jchan-takers c)) (< (length (jchan-items c)) (jchan-capacity c)))
+                             [(or (not (q-empty? (jchan-takers c))) (< (q-count (jchan-items c)) (jchan-capacity c)))
                               ($ev/give c ($get cl 1)) (vector ($kw "give") c)]
                              [else (try (cdr cs))]))]
                     [else (jfail "ev/select: expected channel or [channel value], got ~a" ($describe cl))]))))))
   (define ($ev/cancel fb err)
     (unless (jfiber? fb) (jfail "ev/cancel: expected fiber"))
-    (let ([w (hashtable-ref parked fb #f)])
+    (let ([w (jfiber-wait fb)])
       (when w (unpark! fb w))
       (schedule! fb (make-cancel-token err))
       fb))
   (define (unpark! fb w)
     (case (car w)
-      [(take) (jchan-takers-set! (cadr w) (remq fb (jchan-takers (cadr w))))]
-      [(give) (jchan-givers-set! (cadr w) (remq fb (jchan-givers (cadr w))))]
+      [(take) (q-remove! (jchan-takers (cadr w)) fb)]
+      [(give) (q-remove! (jchan-givers (cadr w)) fb)]
       [(sleep) (set! timers (remp (lambda (t) (eq? (cadr t) fb)) timers))]
       [else (void)]))
   (define select-waiters '())
   (define (park! fb req)
-    (hashtable-set! parked fb req)
+    (jfiber-wait-set! fb req)
     (case (car req)
       [(sleep) (set! timers (let ins ([ts timers])
                               (if (or (null? ts) (< (cadr req) (caar ts))) (cons (list (cadr req) fb) ts)
                                   (cons (car ts) (ins (cdr ts))))))]
-      [(take) (jchan-takers-set! (cadr req) (queue-push (jchan-takers (cadr req)) fb))]
-      [(give) (jchan-givers-set! (cadr req) (queue-push (jchan-givers (cadr req)) fb))]
+      [(take) (q-push! (jchan-takers (cadr req)) fb)]
+      [(give) (q-push! (jchan-givers (cadr req)) fb)]
       [(select) (set! select-waiters (queue-push select-waiters fb))]
       [(now) (schedule! fb (cadr req))]))
   ;; Runs a task until it waits or ends. Errors in the root task end the program; in other
   ;; tasks they are reported on stderr and the loop goes on, as without a supervisor.
+  (define (report-task-error v)
+    (flush-output-port (current-output-port))
+    (let ([e (current-error-port)])
+      (display "error: " e) (display (to-string v) e) (newline e) (flush-output-port e)))
   (define (step! fb v root)
     (let ([r (if (eq? fb root)
                  (resume-with fb v)
-                 (guard (c [#t (flush-output-port (current-output-port))
-                               (let ([e (current-error-port)])
-                                 (display "error: " e) (display (to-string (jerror-value c)) e) (newline e) (flush-output-port e))
-                               jnil])
-                   (let ([r (resume-with fb v)])
-                     (when (eq? (jfiber-status fb) 'error)
-                       (let ([e (current-error-port)])
-                         (flush-output-port (current-output-port))
-                         (display "error: " e) (display (to-string r) e) (newline e) (flush-output-port e)))
-                     r)))])
+                 (let ([r (if (logbit? sig-error (jfiber-mask fb))
+                              ;; The usual case: the task's mask stops its errors at resume-with,
+                              ;; so no handler (and no continuation capture) is needed per step.
+                              (resume-with fb v)
+                              (guard (c [#t (report-task-error (jerror-value c)) jnil])
+                                (resume-with fb v)))])
+                   (when (eq? (jfiber-status fb) 'error) (report-task-error r))
+                   r))])
       (cond [(fx= (or (jfiber-sig fb) 0) sig-await) (park! fb r)]
             [(eq? (jfiber-status fb) 'pending) (schedule! fb jnil)])
       ;; A select waiter re-checks its clauses after any step.
@@ -1707,7 +1727,7 @@
                     (newline e)
                     (flush-output-port e))
                   (exit 1)])
-      (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env)])
+      (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env #f)])
         (schedule! root jnil)
         (run-loop root)))
     (flush-output-port (current-output-port))
