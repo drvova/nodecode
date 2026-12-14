@@ -720,9 +720,11 @@
           :continue (navigate-to model value "turn" false)
           :rewind (navigate-to model value "user_message" restore-files)))
       :preview (fn [option] (tree-move-rows state value option (dialog/docked-panel-room (model :term-width))))))
-    # A call of the turn the session stands on: nowhere to move.
+    # A call of the turn the session stands on: nowhere to move, and the
+    # tree stays open on it (its footer offers no Enter there).
     (get-in state [:by-id (value :turn-id) :head-p])
-    "The session is already on this turn"
+    (do (when tree (dialog/set-dialog model tree))
+      "The session is already on this turn")
     # A call row moves the head and, chosen so, the files: a confirm first,
     # as a turn row's, for files may go.
     (do

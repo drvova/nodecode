@@ -407,7 +407,10 @@
   (press model :right)
   (press model :down)
   (check (not= "user_message" (get-in (dialog/picker-highlighted-row d) [:value :kind])) "on the call")
-  (check (not (string/find "enter" (keys-row))) (keys-row)))
+  (check (not (string/find "enter" (keys-row))) (keys-row))
+  (press model :enter)
+  (check (= d (dialog/current model)) "Enter there leaves the tree open")
+  (check (= "The session is already on this turn" (get-in model [:composer-status :text])) "and says why"))
 
 (deftest "tree: a turn with no calls offers no fold, and neither does a search"
   (stub-gateway @{base [200 @{"checkpoints" listing}]})
