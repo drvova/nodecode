@@ -1712,4 +1712,13 @@
   (check (rows-carry? rows "Start a fresh session") (string/join rows "\n"))
   (check (rows-carry? rows "ctrl+s") "a row's key still shows"))
 
+(deftest "composer: Up over a draft no earlier prompt starts says so"
+  (def model (frame-model 100 30))
+  (put model :prompt-history @["hello there"])
+  (type-string model "next idea")
+  (press model :up)
+  (check (= "next idea" (composer-value model)) "the draft stays")
+  (check (string/find "No earlier prompt starts \"next idea\"" (status-said model)) (status-said model))
+  )
+
 (finish)
