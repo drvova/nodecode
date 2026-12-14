@@ -189,6 +189,24 @@
   (frame/update model (msg/key :escape :mod msg/mod-alt))
   (check (nil? (dialog/current model)) "closed, not back on the list"))
 
+(deftest "/evict: Through a turn you pick, then Esc, is back on /evict's list, on its row"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] (case (body "line")
+                              "/context" @{"text" "context" "context" context-data}
+                              "/context history" @{"text" "history" "context" context-data "part" "history"}))})
+  (def model (frame-model))
+  (run-line model "/evict")
+  (def ev (dialog/current model))
+  (check (= "Evict context" (ev :title)))
+  (press model :end) (press model :enter)
+  (check (= "Context / history" ((dialog/current model) :title)) "the turns to pick from")
+  (press model :escape)
+  (check (= ev (dialog/current model)) (string "Esc is back on /evict, not " ((dialog/current model) :title)))
+  (check (= :through (dialog/picker-highlighted-value ev)) "on the row it came from")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "and a second Esc closes it"))
+
 (deftest "/context: the parts as rows, history opens to its turns, Enter evicts through one"
   (stub)
   (set answers @{["POST" "/api/gateway/slash"]

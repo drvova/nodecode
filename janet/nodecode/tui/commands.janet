@@ -774,7 +774,8 @@
 
 (defn open-evict-dialog "How much of the retained history to drop from the provider context." [model]
   (def sid (session-id model))
-  (dialog/open-picker-dialog
+  (var self nil)
+  (set self (dialog/open-picker-dialog
     model "Evict context"
     [(row :label "Half" :value 50 :detail "the older half of the retained turns")
      (row :label "A quarter" :value 25 :detail "the oldest quarter of the retained turns")
@@ -782,14 +783,15 @@
      (row :label "All" :value 100 :detail "every retained turn but the newest")
      (row :label "Through a turn you pick" :value :through :detail "the retained turns, each with what evicting through it frees")]
     (fn [model percent]
-      (when (= percent :through) (home/open-context model "history") (break nil))
+      # Esc in the turns list comes back here, on this row.
+      (when (= percent :through) (home/open-context model "history" self) (break nil))
       (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"percent" percent}
                 (fn [model v] (if (v :error)
                                 (let [e (string (v :error))]
                                   (show model (string (string/ascii-upper (string/slice e 0 1)) (string/slice e 1)) :error-p true))
                                 (let [n (v "evicted_turn_count")]
                                   (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
-      nil))
+      nil)))
   nil)
 
 # ------------------------------------------------------------- /privacy
@@ -1208,7 +1210,8 @@
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
                                       (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                                      (show model (string "Evicted " (v "evicted_turn_count") " turns from the context")))))
+                                                      (let [n (v "evicted_turn_count")]
+                                                        (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
                             (show model (home/unoffered "evict") :error-p true))
                           [model nil])
                 "execs" (bare "execs" home/run-execs)

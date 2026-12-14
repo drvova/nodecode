@@ -249,14 +249,15 @@
             then))
 
 (set open-context
-     (fn [model args]
+     # BACK, the dialog it was opened from (/evict's), is where a part's Esc goes.
+     (fn [model args &opt back]
        (context-call
          model args
          (fn [model v]
            (def data (and (dictionary? v) (v "context")))
            (cond
              (v :error) (show model (v :error) :error-p true)
-             (and data (v "part")) (open-context-part model data (v "part"))
+             (and data (v "part")) (open-context-part model data (v "part") back)
              (and data (empty? args))
              (let [rows (context-rows data)
                    back (model :context-part)]
