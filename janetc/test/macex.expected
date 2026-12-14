@@ -1,0 +1,22 @@
+(do (print 1) (print 1))
+(do (twice a) (twice a))
+(do (do a a) (do a a))
+(if (+ a 2) (do b))
+(if a c b)
+(g (f x 1))
+(g (f 1 x))
+(if a 1 (if b 2 3))
+(do (def a 1) (def b 2) (+ a b))
+(foo (bar 1) [1 (+ 2 2)] @[(+ 3 2)])
+(quote (inc2 1))
+(def x (+ 1 2))
+(fn :short-fn [_00001$0 _00001$1] (+ _00001$0 _00001$1))
+true
+(false "too many short-fn parameters ($10000)")
+(false "expected indexed parameter, got $8.8")
+true
+true
+(+ 5 2)
+nil
+sym
+my-x

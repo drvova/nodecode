@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace jtrace-on jtrace-call $module/expand-path $cancel $fiber/current $fiber/root $dyn $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace jtrace-on jtrace-call $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -1395,11 +1395,22 @@
   (define (current-env) (if current-fiber (jfiber-env current-fiber) top-env))
   (define (ensure-env!)
     (or (current-env) (let ([t (new-table)]) (jfiber-env-set! current-fiber t) t)))
+  ;; Macros the compiled program defines, when it uses macex/macex1 (the compiler then emits
+  ;; a registration per defmacro): symbol -> the binding table Janet keeps in its environment,
+  ;; @{:macro true :value f}, which `dyn` returns for that symbol unless it is rebound.
+  (define macro-table (make-eq-hashtable))
+  (define (jmacro-register! name f)
+    (let ([t (new-table)])
+      (hashtable-set! t ($kw "macro") #t)
+      (hashtable-set! t ($kw "value") f)
+      (hashtable-set! macro-table name t)))
   (define $dyn
     (case-lambda
       [(k) ($dyn k jnil)]
       [(k dflt) (let* ([e (current-env)] [v (if e (table-lookup e (jkey k) jnil) jnil)])
-                  (if (eq? v jnil) dflt v))]))
+                  (cond [(not (eq? v jnil)) v]
+                        [(and (symbol? k) (hashtable-ref macro-table k #f))]
+                        [else dflt]))]))
   (define ($setdyn k v) (hashtable-set! (ensure-env!) (jkey k) v) v)
   (define ($fiber/getenv f) (or (jfiber-env f) jnil))
   (define ($fiber/setenv f t)
