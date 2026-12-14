@@ -265,6 +265,10 @@
                                                   :ended-ms ended :finish-reason (u "finish-reason"))})
                        (put view :active false) (put view :verb nil) (put view :retry nil))
     "turn.cancelled" (do (settle! view)
+                       # A call the cancel cut short never answered: it reads stopped.
+                       (each r (view :rows)
+                         (when (and (= "tool_call" (r :kind)) (= tid (r :turn-id)) (= "running" (r :status)))
+                           (put r :status "stopped") (touch! r)))
                        (def started (view :started-ms))
                        (def ended (iso-ms (ev "occurred_at")))
                        (def t (or (view :target) {}))

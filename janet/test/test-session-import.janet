@@ -115,7 +115,7 @@
   (store/append f "s3" "turn.assistant_message_completed" {"blocks" [{"type" "text" "text" "It finished."}]} :turn-id "u2")
   (store/append f "s3" "turn.completed" {} :turn-id "u2")
   (def md (string (api/session-markdown "s3")))
-  (check (string/find "_Woke: eval 1 exited: exited_" md) md)
+  (check (string/find "_Woke: exec 1 finished_" md) md)
   (check (string/find " · 2 turns" md) "the woken turn is counted")
   (check (= 2 (length (string/find-all "**Nodecode**" md))) "its answer heard as a reply of its own")
   (put organism/state :store a))
@@ -132,6 +132,18 @@
   (store/append f "s4" "turn.cancelled" {} :turn-id "v1")
   (def md (string (api/session-markdown "s4")))
   (check (string/find "_Stopped_" md) md)
+  (check (peg/find ~(* "- `eval`" (thru " · stopped")) md) md)
+  (put organism/state :store a))
+
+(deftest "a session's Markdown marks a call the cancel cut short as stopped"
+  (def f (open-store "h.jsonl"))
+  (store/append f "s5" "session.created" {"title" "cut" "cwd" "/tmp"})
+  (store/append f "s5" "turn.input_committed" {"message" "run sleep 20" "disposition" "started"} :turn-id "w1")
+  (store/append f "s5" "turn.started" {} :turn-id "w1")
+  (store/append f "s5" "turn.assistant_message_completed"
+                {"blocks" [{"type" "tool_call" "id" "c1" "name" "eval" "input" {"form" "(sh \"sleep 20\")"}}]} :turn-id "w1")
+  (store/append f "s5" "turn.cancelled" {} :turn-id "w1")
+  (def md (string (api/session-markdown "s5")))
   (check (peg/find ~(* "- `eval`" (thru " · stopped")) md) md)
   (put organism/state :store a))
 

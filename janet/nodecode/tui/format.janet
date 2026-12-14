@@ -224,3 +224,11 @@
   (def m (and (dictionary? payload) (payload "message")))
   (def t (if (bytes? m) m (and (dictionary? m) (content-text (m "content")))))
   (when (and (bytes? t) (pos? (length t))) t))
+
+(defn wake-words
+  "A wake input's bare head, `eval 2 exited: exited', as the transcript says
+  it: `exec 2 finished' (its end said once, named as /execs names it); any
+  other head as it stands."
+  [bare]
+  (def m (peg/match ~(* "eval " (<- :d+) " exited: " (<- (some 1))) bare))
+  (if m (string "exec " (m 0) " " (case (m 1) "exited" "finished" (m 1))) bare))

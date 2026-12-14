@@ -999,7 +999,7 @@
                    (set speaker nil)
                    (def head (string/trim (or (first (string/split "\n" (or (row :text) ""))) "")))
                    (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head)) (string/slice head 1 -2) head))
-                   (array/push blocks (string "_Woke: " (one-line bare) "_"))))
+                   (array/push blocks (string "_Woke: " (one-line (tfmt/wake-words bare)) "_"))))
         "tool_call" (do (speaking :nodecode)
                       (def face (rows/tool-face (row :tool-name) (or (row :tool-args) "") false))
                       (def title (or (when-let [c (face :commands)] (first c)) (face :code) (face :title)))

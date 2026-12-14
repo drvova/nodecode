@@ -659,11 +659,7 @@
   [content]
   (def head (string/trim (or (first (string/split "\n" (or content ""))) "")))
   (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head)) (string/slice head 1 -2) head))
-  # `eval 2 exited: exited' says its end once: `exec 2 finished'.
-  (def m (peg/match ~(* "eval " (<- :d+) " exited: " (<- (some 1))) bare))
-  (string "woke: " (if m
-                     (string "exec " (m 0) " " (case (m 1) "exited" "finished" (m 1)))
-                     bare)))
+  (string "woke: " (format/wake-words bare)))
 
 (defn ingest-turn-started
   "Stamp the durable start time; retire the previous turn's resting status
