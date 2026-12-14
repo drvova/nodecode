@@ -1010,7 +1010,7 @@
     (do (put model :disconnected nil)
       (set cmd ((switch-session model (model :session-id)) 1))
       (account-meter/refresh model)
-      (composer/show-status model "reconnected"))
+      (composer/show-status model "Reconnected"))
     :status (composer/show-status model (m :text) :error-p (m :error-p))
     :slash-output (do (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))
     :off-loop (let [r ((m :then) model (m :value))]

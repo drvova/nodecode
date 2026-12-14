@@ -130,7 +130,7 @@
   (check (= 1 (length (n1 :calls))) "the call filed under its turn")
   (check (= 5000 (n1 :span)))
   (def ctx (tree/tree-fold-context state))
-  (check (string/has-prefix? " 3 turns · 2 lines · " ctx) "the graph's measure")
+  (check (string/has-prefix? " 3 turns · 2 branches · " ctx) "the graph's measure")
   (check (string/find (tree/metro-clock (format/iso-8601-ms "2026-08-03T12:00:00.000Z")) ctx) "from the first turn's clock"))
 
 (deftest "tree: a recap is a note on its turn, and a recap at the head puts the head there"
@@ -185,7 +185,7 @@
   (check (= "Session tree" (d :title)))
   (check (deep= @["t1" "t2" "t3"] (map |(get-in $ [:value :turn-id]) (dialog/picker-visible-rows d))) "a row per turn, folded")
   (check (= "t2" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])) "the selection opens on the head")
-  (check (string/has-prefix? " 3 turns · 2 lines" (d :context)) "the graph's measure is the context")
+  (check (string/has-prefix? " 3 turns · 2 branches" (d :context)) "the graph's measure is the context")
   (def frame (string/join (frame/compose-frame model) "\n"))
   (check (string/find " HEAD " frame) "the head's tag")
   (check (string/find "◉" frame) "its mark")
@@ -374,5 +374,9 @@
   (press model "!")
   (press model "/")
   (check (= "fix it!/" (editor/value (model :editor))) "an edited prompt takes the / as text"))
+
+(deftest "tree: a woken turn is named as the transcript names it"
+  (check (= "woke: eval 2 finished" (tree/prompt-words "[eval 2 exited: exited]\nok")))
+  (check (= "fix the parser" (tree/prompt-words "fix the parser")) "a prompt is itself"))
 
 (finish)

@@ -758,7 +758,7 @@ print(json.dumps(res))
   (def out (util/path-join home-dir "exports/"))
   (run-line model (string "/export " out))
   (check (= "GET /api/gateway/sessions/s-home/export?format=markdown HTTP/1.1" (last asked)) (string/format "%j" asked))
-  (check (= (string "exported to " out "s-home.md") (status-said model)) (status-said model))
+  (check (= (string "Exported to " out "s-home.md") (status-said model)) (status-said model))
   (check (= "# the session\n" (util/slurp-or (string out "s-home.md"))) "the file the gateway named")
   # Somewhere else: its field's Esc goes back to the two choices.
   (run-line model "/export")

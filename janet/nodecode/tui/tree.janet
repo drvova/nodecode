@@ -26,6 +26,7 @@
 (import ./format)
 (import ./dialog)
 (import ./transcript/layout :as lay)
+(import ./transcript/ingest :as ig)
 (import ./paint)
 
 (def seg lay/seg)
@@ -144,6 +145,14 @@
                         (when row (put (dialog/current model) :summary-rows (preview (row :value)))))]
        []))
   nil)
+
+(defn prompt-words
+  "A turn's prompt as the tree names it: a wake's runtime words as the
+  transcript's notice says them (`woke: eval 2 finished')."
+  [text]
+  (if (and (bytes? text) (peg/match ~(* "[" (+ "eval " "held definition ")) text))
+    (ig/wake-notice-text (string text))
+    text))
 
 (defn checkpoint-row-excerpt
   "TEXT's first line cut at 48 characters, `…' marking the cut -- the row's excerpt of a prompt
@@ -404,7 +413,7 @@
                ;(if head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)
                           (seg :text " " :tone plain)] [])
                (seg :text arrow :tone quiet)])
-    (def ask [(seg :text (checkpoint-row-excerpt ((node :entry) "prompt"))
+    (def ask [(seg :text (checkpoint-row-excerpt (prompt-words ((node :entry) "prompt")))
                      :tone (cond head :title
                                  (= ending "cancelled") quiet
                                  (node :on-chain) :foreground
@@ -458,7 +467,7 @@
         (= "wake" (e "origin")) "the wake"
         "this turn"))
 
-(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
+(defn- plural [n word] (string n " " word (if (= 1 n) "" (if (string/has-suffix? "h" word) "es" "s"))))
 
 (defn tree-move-sentence
   "OPTION's move on NODE, the turn of picked row VALUE, in a sentence: where
@@ -510,7 +519,7 @@
   (def lines (count |(not (empty? ($ :nodes))) (get-in state [:layout :lines])))
   (def starts (seq [n :in nodes :when (n :start)] (n :start)))
   (def ends (seq [n :in nodes :when (n :start)] (+ (n :start) (or (n :span) 0))))
-  (string " " (plural (length nodes) "turn") " · " (plural lines "line")
+  (string " " (plural (length nodes) "turn") " · " (plural lines "branch")
           (if (empty? starts) ""
             (string " · " (metro-clock (min ;starts)) " → " (metro-clock (max ;ends))))))
 
@@ -534,7 +543,7 @@
   (def on-chain (yes (entry "on_head_chain")))
   (def lanes (let [l (entry "lanes")] (if (indexed? l) (map yes l) [])))
   (def indent (tree-lane-prefix (yes (entry "fork")) lanes))
-  (def ask (checkpoint-row-excerpt (entry "prompt")))
+  (def ask (checkpoint-row-excerpt (prompt-words (entry "prompt"))))
   (def command (checkpoint-row-excerpt (entry "tool_command")))
   (def caret (if (and (not child) children) (if open "▾ " "▸ ") ""))
   (def origin (str (entry "origin")))

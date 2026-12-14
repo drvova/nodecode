@@ -510,7 +510,10 @@
                            # Held: the rewound prompt fills the composer,
                            # and the word of what moved stands over it.
                            (show model (navigated-text model cmd r) :held true)
-                           (show model (or (r "message") (r "status")) :error-p true)))))
+                           # The gateway's words, as a sentence: "Nothing to redo".
+                           (show model (let [t (string (or (r "message") (r "status")))]
+                                         (if (empty? t) t (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
+                                 :error-p true)))))
 
 # --------------------------------------------------------------- /changes
 
@@ -968,7 +971,7 @@
           (when refusal (error refusal))
           (try (do (util/mkdirp (util/dirname path)) (spit path body))
             ([e] (error (string "could not write " path " (" e ")"))))
-          (string "exported to " path))
+          (string "Exported to " path))
         (fn [model v]
           (if-let [why (dialog/off-loop-failure v)]
             # The line goes back to fix, as a refused command's does.
