@@ -1179,7 +1179,8 @@
   (dialog/set-dialog model nil)
   (put model :account-meter nil)
   (commands/open-account-dialog model)
-  (check (rows-carry? (frame/compose-frame model) "Not signed in to nodecode.ai: /login signs in") "not signed in"))
+  (check (rows-carry? (frame/compose-frame model) "Not signed in to nodecode.ai: /login signs in") "not signed in")
+  (check (= "Account" ((dialog/current model) :title)) "titled for the command that opened it"))
 
 (deftest "account: the slabs as plan, credit and an unlimited account draw them"
   (def model (frame-model 140 40))

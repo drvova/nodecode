@@ -807,7 +807,10 @@
 
 # ------------------------------------------------- /status, /usage, /account
 
-(defn- text-rows [text] (seq [l :in (string/split "\n" (string/trimr (or text "")))] (row :label l)))
+(defn- text-rows [text]
+  # Empty text is no rows (not one blank row): a caller's "none" stands.
+  (def t (string/trimr (or text "")))
+  (if (empty? (string/trim t)) @[] (seq [l :in (string/split "\n" t)] (row :label l))))
 
 (defn open-usage-dialog "What every session spent: today, 7 days, 30 days, all." [model &opt args]
   (usage-dialog/open-usage model args)

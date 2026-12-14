@@ -231,7 +231,7 @@
   /usage's breakdown."
   [model]
   (def d (dialog/open-picker-dialog
-           model "Usage" (or (account-slab-rows model "") @[]) (fn [model _] nil)
+           model "Account" (or (account-slab-rows model "") @[]) (fn [model _] nil)
            :kind :account
            :empty-label "Not signed in to nodecode.ai: /login signs in"
            :hint "esc close"))
