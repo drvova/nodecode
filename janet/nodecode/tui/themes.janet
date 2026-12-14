@@ -453,7 +453,7 @@
   # clears 4.5:1 on every ground it is painted on.
   # The lifted (selected) row is a ground too: a picker's chosen row keeps
   # its description and its accent label readable.
-  (each [tones grounds] [[[:muted :steer-preview :danger :syntax-comment
+  (each [tones grounds] [[[:muted :steer-preview :danger :syntax-comment :sheet-undone
                            :lane-recognised :lane-unresolved] [;theme/text-grounds :panel-lift]]
                          [[:dialog-accent] [:composer :user-block :sheet-rail :panel-lift]]
                          [[:session-title] [:background]]

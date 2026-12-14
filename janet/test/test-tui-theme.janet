@@ -213,6 +213,8 @@
     (check (>= (c :muted :panel-lift) 4.5) (string name ": a description on the chosen row"))
     (check (>= (c :dialog-accent :panel-lift) 4.5) (string name ": the accent on the chosen row"))
     (check (>= (c :context-free :composer) 3) (string name ": the free swatch on its panel"))
+    (check (>= (theme/contrast-ratio-x100 ((p :sheet-undone) :fg) ((p :panel-lift) :bg)) 450)
+           (string name ": /tree's quiet text on the chosen row"))
     # A transparent theme's header stands on the terminal's own canvas.
     (when-let [ground ((p :background) :bg)]
       (check (>= (theme/contrast-ratio-x100 ((p :session-title) :fg) ground) 450)

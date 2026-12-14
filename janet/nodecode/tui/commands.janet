@@ -647,6 +647,9 @@
                       (put model :transcript-dirty true)
                       (string "Theme: " name))
                  ([e] (string "themes: " e))))
+             # Opened on the current theme: the preview of row 0 at open
+             # painted every screen in another palette.
+             :selection (or (index-of current names) 0)
              :searchable true :search-placeholder "Type to search themes…"
              :on-highlight (fn [model row] (try (themes/engage-theme :name (row :value)) ([_] nil)) (put model :transcript-dirty true))
              :on-cancel (fn [model] (try (themes/engage-theme :name current) ([_] nil)) (put model :transcript-dirty true))))

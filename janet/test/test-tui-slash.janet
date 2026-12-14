@@ -1097,6 +1097,17 @@
   (check (nil? (themes/saved-theme-selection)) "a preview persists nothing")
   (themes/engage-theme :name "Tungstene" :user-document false))
 
+(deftest "/themes opens on the engaged theme and paints it, not the first row's"
+  (themes/engage-theme :name "Komorebi" :user-document false)
+  (def model (frame-model))
+  (commands/open-themes-dialog model)
+  (dialog/picker-flush-highlight model)
+  (os/sleep 0.3)
+  (dialog/picker-flush-highlight model)
+  (check (= "Komorebi" themes/engaged-name) "the screen stays in the engaged theme")
+  (press model :escape)
+  (themes/engage-theme :name "Tungstene" :user-document false))
+
 (deftest "a run's title is in the present while a call still runs"
   (defn call [status &opt tool] @{:kind :tool-call :tool-name (or tool "eval") :tool-status status})
   (check (= "Running 1 command…" (lay/group-title @{:members @[(call "running")]})))
