@@ -133,7 +133,7 @@
   "How well an item exposing FIELDS (priority order) answers QUERY: a number
   to rank by, or nil when some query token answers no field.  A token found
   whole at a field's start ranks above one at a word start, above one
-  inside a word, above its letters in order."
+  inside a word, above its letters in order (in the first field alone)."
   [search fields]
   (def tokens (array/slice (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (or search "")))) 0))
   (var total 0)
@@ -149,10 +149,12 @@
               at (if (word-start? field at) 3 2)
               (let [bare (strip-seps token) plain (strip-seps field)
                     bat (and (pos? (length bare)) (find-ci bare plain))]
+                # Letters in order answer only the item's name: across a
+                # long description they answer nearly any word.
                 (cond (lead-tier bare plain bat) (lead-tier bare plain bat)
-                      (subsequence? token field true) 3
+                      (and (zero? index) (subsequence? token field true)) 3
                       bat 2
-                      (subsequence? token field) 1))))
+                      (and (zero? index) (subsequence? token field)) 1))))
       (when tier (array/push scores (- (* 4 tier) index))))
     (if (empty? scores) (set rejected true) (+= total (max ;scores))))
   (unless rejected total))

@@ -128,7 +128,7 @@
   action with its resolved chords."
   [model]
   [;(seq [e :in [;slash/slash-catalog ;slash/gateway-commands]]
-      (row :label (slash/command-label e)
+      (row :label (slash/command-label e) :value (slash/command-label e)
            # The one-line description shows; the longer help words a search still finds.
            :detail (e :description) :search (e :help-detail)))
    ;(seq [[action words] :in keys/keybind-actions]
@@ -136,7 +136,9 @@
 
 (defn open-help-dialog "The keyboard help dialog: `?` and /help." [model]
   (def rows (help-dialog-rows model))
-  (dialog/open-picker-dialog model (string "Shortcuts (" (length rows) ")") rows nil
+  # Enter on a command runs it, as if typed; a key's row only says.
+  (dialog/open-picker-dialog model (string "Shortcuts (" (length rows) ")") rows
+                             (fn [model line] (when line (cell-control/run-here model line)) nil)
                              :searchable true :search-placeholder "Type to search shortcuts…"
                              :empty-label "No shortcuts found." :footer-hints :help)
   nil)

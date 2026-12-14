@@ -150,6 +150,20 @@
   (frame/compose-frame model)
   (check (= below-top (- ((model :parked-cursor) 1) (model :panel-top))) "a taller window moves it with the panel, at once"))
 
+(deftest "dialog: Enter on a command in /help runs it"
+  (def model (frame-model 100 30))
+  (commands/open-help-dialog model)
+  (def d (dialog/current model))
+  (put d :selection (find-index |(= "/details" ($ :label)) (dialog/picker-visible-rows d)))
+  (press model :enter)
+  (check (= "Viewport" ((dialog/current model) :title)) "/details opened its picker")
+  (press model :escape)
+  (commands/open-help-dialog model)
+  (def d2 (dialog/current model))
+  (put d2 :selection (find-index |(= "Ctrl+C" ($ :label)) (dialog/picker-visible-rows d2)))
+  (press model :enter)
+  (check (nil? (dialog/current model)) "a key's row only closes"))
+
 (deftest "dialog: /help covers the catalog and searches"
   (def model (frame-model 100 30))
   (def labels (map |($ :label) (commands/help-dialog-rows model)))

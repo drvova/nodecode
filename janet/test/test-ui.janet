@@ -406,6 +406,10 @@
   (check (> (list/match-score "foo" ["foo"]) (list/match-score "foo" ["xfoo"])) "whole at the start ranks first")
   (check (list/match-score "gc" ["git-commit"]) "letters at word starts")
   (check (list/match-score "gc" ["GitCommit"]) "camelCase humps are word starts")
+  (check (nil? (list/match-score "sessions" ["/models" "Show or change the main, auxiliary and decider models"]))
+         "letters in order across a description answer nothing")
+  (check (list/match-score "auxiliary" ["/models" "Show or change the main, auxiliary and decider models"])
+         "a word the description holds still does")
   (def items [@{:l "barfoo"} @{:l "foo"} @{:heading true :l "foo"} @{:l "fxoxo"} @{:l "nope"}])
   (check (deep= @["foo" "barfoo" "fxoxo"]
                 (map |($ :l) (list/rank items "foo" |(unless ($ :heading) [($ :l)]))))

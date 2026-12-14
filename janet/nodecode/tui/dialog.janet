@@ -667,7 +667,7 @@
   {:sessions [["enter" "open"] ["tab" "this folder/all"] ["→" "forks"] ["f2" "rename"]]
    :session-tree [["enter" "navigate"] ["esc" "close"] ["↑↓" "select"] ["←→" "fold"]]
    :checkpoint [["enter" "select"] ["esc" "close"] ["↑↓" "navigate"]]
-   :help [["esc" "close"] ["↑↓" "navigate"]]})
+   :help [["enter" "run"] ["esc" "close"] ["↑↓" "navigate"]]})
 
 (defn- docked-footer
   "The panel's footer: a blank, the key row (:keys) -- the hints that fit,
