@@ -1087,7 +1087,18 @@
   (def narrow (frame-model 30 24))
   (put narrow :session-title "A rather long title for thirty")
   (ig/ingest-submitted-prompt (narrow :state) "hi")
-  (check (= 3 (string/find "A rather" (lay/plain-frame-row (get (frame/compose-frame narrow) 1)))) "too long: from the left"))
+  (check (= 3 (string/find "A rather" (lay/plain-frame-row (get (frame/compose-frame narrow) 1)))) "too long: from the left")
+  # Centred against the usage lane with two columns between, the title read
+  # as the lane's first part: it goes left unless clear of it.
+  (def busy (frame-model 100 24))
+  (put busy :session-title "Run sleep, list files, say done")
+  (ig/ingest-submitted-prompt (busy :state) "hi")
+  (put (busy :state) :session-usage @{:input 400 :cached 260000 :cost-known true :cost 0.0123})
+  (put (busy :state) :context-usage @{:input 3000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+  (def r (lay/plain-frame-row (get (frame/compose-frame busy) 1)))
+  (def end (+ (string/find "say done" r) 8))
+  (def lane (or (find-index |(not= 32 $) (string/slice r end)) 0))
+  (check (or (= 3 (string/find "Run sleep" r)) (>= lane 8)) (string "the title stands clear of the lane: " r)))
 
 (deftest "the status line counts the running evals, questions and queued prompts"
   (def model (frame-model 120 24))

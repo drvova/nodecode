@@ -145,7 +145,8 @@
 
 (defn header-bar
   "The header row: the title (and the id in Developer) centred while the
-  usage lane fits beside it, the usage lane at the right."
+  usage lane stands well clear of it, else at the left; the usage lane at
+  the right."
   [model width]
   (def parts (header-status-parts model))
   # The lane gives way part by part from its end, occupancy kept longest.
@@ -164,7 +165,9 @@
           tw (text/segs-width left)
           rw (if right (text/segs-width (first right)) 0)
           lag (math/floor (/ (- room tw) 2))
-          centred (and (pos? lag) (<= (+ lag tw (if right (+ 2 rw) 0)) room))]
+          # A gap of a few columns would read the title as the lane's
+          # first part: centred only with room clear of it, else at the left.
+          centred (and (pos? lag) (<= (+ lag tw (if right (+ 8 rw) 0)) room))]
       (chrome-bar (if centred [@{:text (text/spaces lag)} ;left] left) right width))))
 
 # --------------------------------------------------------------- the footer
