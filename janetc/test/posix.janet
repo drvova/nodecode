@@ -45,3 +45,10 @@
 (pp (string/trim (string (:read (consumer :out) :all))))
 (pp [(os/proc-wait producer) (os/proc-wait consumer)])
 (pp (try (os/spawn ["no-such-program-janetc"] :p) ([e] e)))
+# reading a pipe and waiting for a process suspend only the current task
+(def slow (os/spawn ["sh" "-c" "sleep 0.5; echo slow"] :p {:out :pipe}))
+(ev/spawn (for i 0 3 (print "tick " i) (ev/sleep 0.05)))
+(pp (ev/read (slow :out) 100))
+(def napper (os/spawn ["sleep" "0.1"] :p))
+(ev/spawn (print "other task runs while waiting"))
+(pp [(os/proc-wait napper) (os/proc-wait slow)])

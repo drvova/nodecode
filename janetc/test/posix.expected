@@ -26,3 +26,9 @@ child writes directly
 "2"
 (0 0)
 "(\"no-such-program-janetc\"): No such file or directory"
+tick 0
+tick 1
+tick 2
+@"slow\n"
+other task runs while waiting
+(0 0)

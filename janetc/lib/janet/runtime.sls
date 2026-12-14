@@ -1414,7 +1414,12 @@
   ;; waitpid, decoded as os.c: the exit status, or 128 + the signal that ended the process.
   (define (posix-wait pid)
     (let ([st (make-bytevector 4 0)] [waitpid (foreign-procedure "waitpid" (int u8* int) int)])
-      (when (fx< (waitpid pid st 0) 0) (jfail "os/proc-wait: cannot wait for process ~a" pid))
+      (if current-fiber
+          ;; WNOHANG (1): poll, so other tasks run while the process does.
+          (await-poll (lambda () (let ([r (waitpid pid st 1)])
+                                   (when (fx< r 0) (jfail "os/proc-wait: cannot wait for process ~a" pid))
+                                   (fx= r pid))))
+          (when (fx< (waitpid pid st 0) 0) (jfail "os/proc-wait: cannot wait for process ~a" pid)))
       (let ([s (bytevector-s32-native-ref st 0)])
         (if (fx= (fxand s #x7f) 0) (fxand (fxsrl s 8) #xff) (fx+ 128 (fxand s #x7f))))))
   (define (pump! pumps final?)
@@ -1467,17 +1472,30 @@
     (stream-check 'ev/read s)
     (let ([in (jstream-in s)] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
       (unless in (jfail "stream is not readable"))
-      (let ([b (if (and (jkw? n) (string=? (jkw-name n) "all")) (get-bytevector-all in) (get-bytevector-some in))])
-        (cond [(eof-object? b) (if (and (jkw? n) (string=? (jkw-name n) "all")) buf jnil)]
-              [(and (fixnum? n) (fx> (bytevector-length b) n))
-               (jfail "ev/read: internal error, read more than requested")]
-              [else (jbuffer-append! buf b) buf]))))
+      (if (and (jkw? n) (string=? (jkw-name n) "all"))
+          (let loop ()
+            (let ([b (read-when-ready in 65536)])
+              (if (eof-object? b) buf (begin (jbuffer-append! buf b) (loop)))))
+          (let ([b (read-when-ready in n)])
+            (if (eof-object? b) jnil (begin (jbuffer-append! buf b) buf))))))
+  ;; Up to n bytes from in, waiting for data without blocking other tasks.
+  (define (read-when-ready in n)
+    (when (and current-fiber (not (input-port-ready? in)))
+      (await-poll (lambda () (input-port-ready? in))))
+    (let* ([buf (make-bytevector (max n 1))] [k (get-bytevector-some! in buf 0 (max n 1))])
+      (cond [(eof-object? k) k]
+            [(fx= k (bytevector-length buf)) buf]
+            [else (let ([h (make-bytevector k)]) (bytevector-copy! buf 0 h 0 k) h)])))
   (define ($ev/chunk s n . opt)
     (stream-check 'ev/chunk s)
     (let ([in (jstream-in s)] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
       (unless in (jfail "stream is not readable"))
-      (let ([b (get-bytevector-n in n)])
-        (if (eof-object? b) jnil (begin (jbuffer-append! buf b) buf)))))
+      (let loop ([got 0])
+        (if (fx>= got n) buf
+            (let ([b (read-when-ready in (fx- n got))])
+              (if (eof-object? b)
+                  (if (fx= got 0) jnil buf)
+                  (begin (jbuffer-append! buf b) (loop (fx+ got (bytevector-length b))))))))))
   (define ($ev/write s data)
     (stream-check 'ev/write s)
     (let ([out (jstream-out s)])
@@ -2064,6 +2082,7 @@
       [(give) (q-remove! (jchan-givers (cadr w)) fb)]
       [(sleep) (set! timers (remp (lambda (t) (eq? (cadr t) fb)) timers))]
       [(select) (set-box! (cadr w) #t)]
+      [(poll) (set! pollers (remp (lambda (p) (eq? (car p) fb)) pollers))]
       [else (void)]))
   (define (park! fb req)
     (jfiber-wait-set! fb req)
@@ -2072,6 +2091,7 @@
       [(take) (q-push! (jchan-takers (cadr req)) fb)]
       [(give) (q-push! (jchan-givers (cadr req)) fb)]
       [(select) (void)]   ; already queued on its channels
+      [(poll) (set! pollers (cons (cons fb (cadr req)) pollers))]
       [(now) (schedule! fb (cadr req))]))
   ;; Runs a task until it waits or ends. Errors in the root task end the program; in other
   ;; tasks they are reported on stderr and the loop goes on, as without a supervisor.
@@ -2098,17 +2118,37 @@
       (cond [(fx= (or (jfiber-sig fb) 0) sig-await) (park! fb r)]
             [(eq? (jfiber-status fb) 'pending) (schedule! fb jnil)])
 ))
+  ;; Tasks waiting on the OS (a pipe to read, a process to end): (fiber . check), where check
+  ;; returns #f while the task must keep waiting, or the value to resume it with.
+  (define pollers '())
+  ;; Inside a task: the check's value, waiting (and letting other tasks run) until it has one.
+  (define (await-poll check) (or (check) (await (list 'poll check))))
+  (define (run-pollers!)
+    (let ([waiting pollers])
+      (set! pollers '())
+      (for-each (lambda (p) (let ([v ((cdr p))]) (if v (schedule! (car p) v) (set! pollers (cons p pollers)))))
+                (reverse waiting))))
+  (define (sleep-seconds wait)
+    (when (> wait 0)
+      (sleep (make-time 'time-duration (exact (floor (* (- wait (floor wait)) 1e9))) (exact (floor wait))))))
   (define (run-loop root)
     (let loop ()
       (cond [(pair? ready)
              (let ([e (car ready)]) (set! ready (cdr ready)) (step! (car e) (cdr e) root) (loop))]
-            [(pair? timers)
-             (let* ([t (car timers)] [wait (- (car t) (now))])
-               (when (> wait 0)
-                 (sleep (make-time 'time-duration (exact (floor (* (- wait (floor wait)) 1e9))) (exact (floor wait)))))
+            [(and (pair? timers) (<= (car (car timers)) (now)))
+             (let ([t (car timers)])
                (set! timers (cdr timers))
                (let ([x (cadr t)]) (if (procedure? x) (x) (schedule! x jnil)))
                (loop))]
+            [(pair? pollers)
+             (run-pollers!)
+             (when (null? ready)
+               ;; Nothing became ready: wait a millisecond, or less if a timer is due sooner.
+               (sleep-seconds (if (pair? timers) (min 0.001 (- (car (car timers)) (now))) 0.001)))
+             (loop)]
+            [(pair? timers)
+             (sleep-seconds (- (car (car timers)) (now)))
+             (loop)]
             [else (void)])))
   ;; (ev/go-gather thunks): runs each as a task and waits for all; an error in one is raised.
   (define ($ev/go-gather thunks)
