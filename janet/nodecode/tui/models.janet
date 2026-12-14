@@ -24,6 +24,7 @@
 (import ../json)
 (import ../provider)
 (import ./dialog)
+(import ./format)
 (import ./composer)
 (import ./model :as m)
 (import ./transcript/layout :as lay)
@@ -190,7 +191,7 @@
       (set last-p (r "provider"))
       (array/push out (row :label (r "provider") :heading true)))
     (array/push out (row :label (or (r "name") (r "model")) :value [(r "provider") (r "model")]
-                         :key (r "provider") :detail (if (r "context") (string (r "context") " context") ""))))
+                         :key (r "provider") :detail (if-let [c (r "context")] (string (if (number? c) (format/format-token-count c) c) " context") ""))))
   out)
 
 (defn land-model

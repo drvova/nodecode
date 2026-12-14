@@ -464,10 +464,21 @@
 
 # ----------------------------------------------------------------- tool cards
 
+(defn- string-preview
+  "A ($ \"name\") string as the call shows it: quoted, a one-line string
+  whole, a longer one its first line and `… +N lines', so a file written
+  through strings reads as a string, not as code run together."
+  [v]
+  (def ls (string/split "\n" (string/trimr v)))
+  (def quoted (string "\"" (string/replace-all "\"" "\\\"" (string/replace-all "\\" "\\\\" (first ls))) "\""))
+  (if (<= (length ls) 1)
+    quoted
+    (string (string/slice quoted 0 -2) "…\" +" (dec (length ls)) " lines")))
+
 (defn tool-command-string
   "The executable text a tool call's ARGUMENTS JSON carries: the first of
   command, cmd, code, form that is a string, ($ \"name\") references
-  resolved from its strings; nil when none (a streaming partial)."
+  resolved from its strings as quoted previews; nil when none (a streaming partial)."
   [arguments]
   (when (and (bytes? arguments) (pos? (length arguments)))
     (def root (try (json/decode arguments) ([_] nil)))
@@ -481,7 +492,7 @@
           (def m (peg/match ref text i))
           (def v (and m (dictionary? strings) (strings (m 0))))
           (if (bytes? v)
-            (do (buffer/push out (string/join (filter |(not (empty? $)) (map string/trim (string/split "\n" v))) " "))
+            (do (buffer/push out (string-preview v))
               (set i (m 1)))
             (do (buffer/push-byte out (in text i)) (++ i))))
         (string out)))))

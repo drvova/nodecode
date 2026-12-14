@@ -459,10 +459,30 @@
           (if (and finish (not (index-of (string/ascii-lower finish) ["stop" "tool_calls" "end_turn" "tool_use"])))
             (string " (" finish ")") "")))
 
+(defn keep-stopped-rows
+  "Keep what a cancelled turn had streamed: its unconfirmed thinking and text
+  rows sealed as history, dimmed, the last closing on `Stopped.' -- settling
+  would drop them, and the reader loses what they were reading."
+  [state turn-id]
+  (def kept (filter |(and (not ($ :hydrated)) (index-of ($ :kind) [:text :reasoning])
+                          (= "assistant" ($ :role)) (row-turn-matches? $ turn-id)
+                          (format/text? (string/trim (string ($ :text)))))
+                    (state :tail-rows)))
+  (each row kept
+    (end-thinking row)
+    (put row :text (string (row :text)))
+    (put row :hydrated true)
+    (put row :voided (or (row :voided) true)))
+  (when-let [row (last kept)]
+    (put row :voided "Stopped."))
+  state)
+
 (defn ingest-turn-terminal
   "Fold one terminal turn fact: the retry tally line, the resting row (the
-  finish divider, or a failed turn's notice), then settle the tail."
+  finish divider, or a failed turn's notice), then settle the tail.  A
+  cancelled turn keeps what it streamed."
   [state kind &named turn-id detail ended-at-ms facts]
+  (when (= kind "cancelled") (keep-stopped-rows state turn-id))
   (when-let [tally (state :turn-retries)]
     (when (= turn-id (tally :turn-id))
       (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true

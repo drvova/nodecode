@@ -37,6 +37,13 @@
 
 (defn caught [f] (try (do (f) nil) ([e] (string e))))
 
+(deftest "/models: a row's context reads compactly, as the header counts tokens"
+  (def rows (models/models-rows {"models" [{"provider" "p" "model" "a" "context" 1000000}
+                                           {"provider" "p" "model" "b" "context" 200000}
+                                           {"provider" "p" "model" "c"}]}))
+  (check (deep= @["1M context" "200k context" ""] (map |($ :detail) (filter |(not ($ :heading)) rows)))
+         "1M and 200k, nothing when the catalogue has no size"))
+
 (deftest "route: /api/gateway/failover reads and writes the chain and the triggers"
   (def empty (cells/api "GET" "/api/gateway/failover"))
   (check (deep= @[] (empty "chain")))

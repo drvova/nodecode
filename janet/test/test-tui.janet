@@ -233,6 +233,37 @@
   {"type" type "payload" payload
    "metadata" {"turn_id" (or turn "t1") "occurred_at" "2026-01-01T10:00:00.000Z"}})
 
+(deftest "layout: a ($ name) string shows as a quoted preview, not as code run together"
+  (defn cmd [form strings] (lay/tool-command-string (json/encode {"form" form "strings" strings})))
+  (check (= `(sh "git status")` (cmd `(sh ($ "s"))` {"s" "git status"})) "a one-line string is quoted whole")
+  (check (= `(write-file "calc.py" "def add(a, b):…" +3 lines)`
+            (cmd `(write-file "calc.py" ($ "t"))` {"t" "def add(a, b):\n    return a\n\nprint(1)\n"}))
+         "a file is its first line and how many more")
+  (check (= `(sh "say \"hi\" \\ there")` (cmd `(sh ($ "s"))` {"s" `say "hi" \ there`})) "quotes and backslashes are escaped")
+  (check (= `(sh ($ "missing"))` (cmd `(sh ($ "missing"))` {})) "an unknown name stays as written"))
+
+(deftest "ingest and layout: a cancelled turn keeps what it streamed, dimmed and marked stopped"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))
+  (ig/apply-event st (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-delta st {"type" "reasoning" "text" "pondering"} "t1")
+  (ig/apply-delta st {"type" "text" "text" "# Decorators\n\nA decorator wraps"} "t1")
+  (ig/apply-event st (ev "turn.cancelled" {}))
+  (def answer (find ig/assistant-text? (ig/transcript-rows st)))
+  (check (and answer (= "# Decorators\n\nA decorator wraps" (answer :text))) "the streamed answer survives the cancel")
+  (check (and answer (= "Stopped." (answer :voided))) "sealed, closing on Stopped.")
+  (put lay/scope :detail :standard)
+  (put lay/scope :expanded nil)
+  (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
+  (check (find |(string/find "A decorator wraps" $) plains) "Standard still shows it")
+  (check (find |(= "Stopped." (string/trim $)) plains) "with the line saying it was stopped")
+  (check (find |(string/find "Cancelled after" $) plains) "and the cancelled footer")
+  (def st2 (ig/make-state))
+  (ig/apply-event st2 (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-delta st2 {"type" "text" "text" "half"} "t1")
+  (ig/apply-event st2 (ev "turn.completed" {"rounds" 1}))
+  (check (not (find ig/assistant-text? (ig/transcript-rows st2))) "a completed turn still drops text no fact confirmed"))
+
 (deftest "ingest and layout: a turn folds into rows and projects"
   (def st (ig/make-state))
   (ig/apply-event st (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))
