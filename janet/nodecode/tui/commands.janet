@@ -108,7 +108,7 @@
                              @{:error (string v)})))
              seconds))
 
-(defn admin-call
+(varfn admin-call
   "The admin OP with ARGS off the loop; THEN gets (model text error-p)."
   [model op args then]
   (lane-call model {"type" "admin" "op" op "args" args}
@@ -853,7 +853,7 @@
 
 # -------------------------------------------------------------- snapshots
 
-(defn snapshot-names "This machine's snapshots, newest first." []
+(varfn snapshot-names "This machine's snapshots, newest first." []
   (try (reverse (images/saved-image-names)) ([_] @[])))
 
 (defn open-snapshots-dialog
@@ -874,6 +874,16 @@
                            (if (= "fresh" (get (dialog/picker-highlighted-row d) :value))
                              [["enter" "switch"] ["esc" "close"]]
                              [["enter" "switch"] ["f2" "rename"] ["del" "delete"] ["esc" "close"]]))))
+  # The snapshot this organism runs from (or Fresh from files) carries the
+  # current badge once the gateway says which.
+  (admin-call model "images" []
+              (fn [model text error-p]
+                (unless error-p
+                  (def running (some |(when (string/find "<- running now" $) (first (string/split "  " $)))
+                                     (string/split "\n" text)))
+                  (each r (d :rows)
+                    (when (= (r :value) (or running "fresh")) (put r :badge ["current" :success])))
+                  (dialog/forget-visible-memo d))))
   (put d :on-delete
        (fn [model name]
          (unless (= name "fresh")
@@ -893,12 +903,23 @@
            (unless (= "fresh" (r :value))
              (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
                                           :hint "enter rename  esc back"))
+             (defn refuse [why]
+               (put f :subtitle (string (string/ascii-upper (string/slice why 0 1)) (string/slice why 1)))
+               (put f :summary-tone :danger))
              (put f :on-input (fn [model text]
-                                # Esc: back on the list, on the row.
-                                (if (nil? text) (dialog/back-to model dialog) (dialog/set-dialog model nil))
-                                (when (and text (pos? (length text)))
-                                  (admin-call model "image-rename" [(r :value) text]
-                                              (fn [model out error-p] (show model out :error-p error-p))))))
+                                (def text (and text (string/trim text)))
+                                (cond
+                                  # Esc: back on the list, on the row.
+                                  (nil? text) (dialog/back-to model dialog)
+                                  (= text (r :value)) (dialog/back-to model dialog)
+                                  # A name the store refuses stays in the field to fix.
+                                  (images/image-name-refusal text) (refuse (images/image-name-refusal text))
+                                  (do (dialog/set-dialog model nil)
+                                      (admin-call model "image-rename" [(r :value) text]
+                                                  (fn [model out error-p]
+                                                    (if error-p
+                                                      (do (refuse (string/trim out)) (dialog/set-dialog model f))
+                                                      (show model out))))))))
              (dialog/set-dialog model f)))))
   nil)
 

@@ -218,6 +218,43 @@
   (check (not (index-of "del" ks)) "no del delete")
   (frame/update model (msg/key :escape)))
 
+(deftest "snapshots: the running one is marked; a refused new name stays in the field"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (def calls @[])
+  (set commands/snapshot-names (fn [] @["snap-b" "snap-a"]))
+  (set commands/admin-call
+       (fn [model op args then]
+         (array/push calls [op ;args])
+         (case op
+           "images" (then model "snap-a  2026  1 MB  <- running now\nsnap-b  2026  1 MB\n" false)
+           "image-rename" (then model "\"snap-a\" is already a snapshot" true))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-snapshots-dialog model)
+  (def d (dialog/current model))
+  (check (= ["current" :success] ((find |(= "snap-a" ($ :value)) (d :rows)) :badge)) "the running snapshot carries current")
+  (check (nil? ((find |(= "snap-b" ($ :value)) (d :rows)) :badge)) "only that one")
+  (dialog/picker-reseat-selection d "snap-b")
+  (frame/update model (msg/key :f2))
+  (def f (dialog/current model))
+  (check (string/has-prefix? "Rename" (f :title)) "f2 opens the rename field")
+  (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+  (each c "bad name" (frame/update model (msg/key (string/from-bytes c))))
+  (frame/update model (msg/key :enter))
+  (check (= f (dialog/current model)) "a refused name keeps the field open")
+  (check (string/find "letters, digits" (f :subtitle)) (string "and says why: " (f :subtitle)))
+  (check (not (find |(= "image-rename" (first $)) calls)) "nothing sent")
+  (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+  (each c "snap-a" (frame/update model (msg/key (string/from-bytes c))))
+  (frame/update model (msg/key :enter))
+  (check (= f (dialog/current model)) "the store's refusal reopens the field")
+  (check (string/find "already" (f :subtitle)) (f :subtitle))
+  (frame/update model (msg/key :escape))
+  (frame/update model (msg/key :escape))
+  (set commands/admin-call was-call)
+  (set commands/snapshot-names was-names))
+
 (deftest "sessions at 50 columns: no row ends on a lone …"
   (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
   (each w [50 56 62 70]
