@@ -85,11 +85,16 @@
           [else (error 'janetc "no libkernel.a or kernel.o in Chez library directory" chez)])))
 
 ;; The kernel's own dependencies. zlib and LZ4 are linked from the system (Homebrew on macOS).
+(define (machine-os? suffix)
+  (let ([mt (symbol->string (machine-type))] [n (string-length suffix)])
+    (and (>= (string-length mt) n) (string=? (substring mt (- (string-length mt) n) (string-length mt)) suffix))))
 (define (default-ldlibs)
-  (let ([mt (symbol->string (machine-type))])
-    (if (and (>= (string-length mt) 3) (string=? (substring mt (- (string-length mt) 3) (string-length mt)) "osx"))
-        "-L/opt/homebrew/lib -L/usr/local/lib -llz4 -lz -liconv -lncurses"
-        "-lm -ldl -lpthread -luuid -lz -llz4 -ltinfo")))
+  (cond [(machine-os? "osx") "-L/opt/homebrew/lib -L/usr/local/lib -llz4 -lz -liconv -lncurses"]
+        [(machine-os? "nt") "-lshell32 -luser32 -lole32 -lrpcrt4 -luuid -lws2_32"]
+        [else "-lm -ldl -lpthread -luuid -lz -llz4 -ltinfo"]))
+;; Quotes a path for the shell that system runs: cmd.exe on Windows, sh elsewhere.
+(define (shell-quote p)
+  (if (machine-os? "nt") (string-append "\"" p "\"") (string-append "'" p "'")))
 
 (define (scheme-version-number-string)
   (let* ([v (scheme-version)] [sp (let loop ([i (- (string-length v) 1)])
@@ -107,8 +112,9 @@
       'replace)
     ;; Override the libraries with JANETC_LDLIBS if your Chez build differs.
     ;; -fno-lto: distro kernel.o files are fat LTO objects that may come from another GCC release.
-    (run-cmd "~a -O2 -fno-lto -o '~a' '~a' -I'~a' '~a' ~a"
-             (or (getenv "CC") "cc") exe-file c-file chez (kernel-file chez)
+    (run-cmd "~a -O2 -fno-lto -o ~a ~a -I~a ~a ~a"
+             (or (getenv "CC") (if (machine-os? "nt") "gcc" "cc"))
+             (shell-quote exe-file) (shell-quote c-file) (shell-quote chez) (shell-quote (kernel-file chez))
              (or (getenv "JANETC_LDLIBS") (default-ldlibs)))))
 
 ;; The boot image is embedded with .incbin and handed to Chez as a file descriptor: an anonymous
@@ -117,8 +123,19 @@
   (format "#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
 #include \"scheme.h\"
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#define write _write
+#define lseek _lseek
+typedef int ssize_t_;
+#else
+#include <unistd.h>
+typedef ssize_t ssize_t_;
+#endif
 #ifdef __linux__
 #include <sys/mman.h>
 #endif
@@ -126,6 +143,9 @@
 #ifdef __APPLE__
 #define SYM(s) \"_\" #s
 #define RODATA \".const_data\"
+#elif defined(_WIN32)
+#define SYM(s) #s
+#define RODATA \".section .rdata,\\\"dr\\\"\"
 #else
 #define SYM(s) #s
 #define RODATA \".section .rodata\"
@@ -134,6 +154,12 @@ __asm__(RODATA \"\\n.globl \" SYM(janet_boot) \"\\n\" SYM(janet_boot) \":\\n.inc
 extern const char janet_boot[], janet_boot_end[];
 
 static int boot_fd(void) {
+#ifdef _WIN32
+  /* _O_TEMPORARY: Windows deletes the file when the last descriptor on it closes. */
+  char dir[MAX_PATH], path[MAX_PATH];
+  if (!GetTempPathA(MAX_PATH, dir) || !GetTempFileNameA(dir, \"jnb\", 0, path)) return -1;
+  return _open(path, _O_RDWR | _O_BINARY | _O_TRUNC | _O_TEMPORARY, _S_IREAD | _S_IWRITE);
+#else
 #ifdef __linux__
   int fd = memfd_create(\"janet.boot\", 0);
   if (fd >= 0) return fd;
@@ -142,6 +168,7 @@ static int boot_fd(void) {
   int tfd = mkstemp(path);
   if (tfd >= 0) unlink(path);
   return tfd;
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -149,7 +176,7 @@ int main(int argc, char **argv) {
   if (fd < 0) { perror(\"janetc launcher\"); return 1; }
   size_t len = (size_t)(janet_boot_end - janet_boot), off = 0;
   while (off < len) {
-    ssize_t n = write(fd, janet_boot + off, len - off);
+    ssize_t_ n = write(fd, janet_boot + off, (unsigned)(len - off));
     if (n <= 0) { perror(\"janetc launcher\"); return 1; }
     off += (size_t)n;
   }
@@ -161,7 +188,11 @@ int main(int argc, char **argv) {
   Sscheme_deinit();
   return status;
 }
-" (path-absolute boot-file)))
+" (forward-slashes (path-absolute boot-file))))
+
+;; The boot path lands inside a C string and an assembler directive, where a Windows
+;; backslash would start an escape; every Windows API accepts forward slashes.
+(define (forward-slashes p) (list->string (map (lambda (c) (if (char=? c #\\) #\/ c)) (string->list p))))
 
 (define (path-absolute p) (if (path-absolute? p) p (string-append (current-directory) "/" p)))
 

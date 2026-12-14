@@ -1,0 +1,67 @@
+# janetc on hosted Windows: builds Chez Scheme 10 from source with MSYS2 MinGW (UCRT64, ta6nt),
+# then builds every janetc golden test as a native .so and as a standalone .exe (the launcher's
+# Windows branch: COFF .incbin, _O_TEMPORARY boot file), runs both and diffs them against the
+# expected output.
+name: janetc-windows
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "janetc/**"
+      - ".github/workflows/janetc-windows.yml"
+
+env:
+  CHEZ_VERSION: "10.3.0"
+
+jobs:
+  golden:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: make tar diffutils
+          pacboy: gcc:p
+      - name: Cache Chez Scheme
+        id: chez-cache
+        uses: actions/cache@v4
+        with:
+          path: D:/chez
+          key: chez-${{ env.CHEZ_VERSION }}-ucrt64-v1
+      - name: Build Chez Scheme
+        if: steps.chez-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL -o csv.tgz "https://github.com/cisco/ChezScheme/releases/download/v$CHEZ_VERSION/csv$CHEZ_VERSION.tar.gz"
+          tar xzf csv.tgz
+          cd "csv$CHEZ_VERSION"
+          ./configure --installprefix=/d/chez --disable-x11
+          make -j4
+          make install
+      - name: Locate the Chez kernel
+        run: |
+          ls -R /d/chez | head -40
+          echo "/d/chez/bin" >> "$GITHUB_PATH"
+          dir=$(dirname "$(ls /d/chez/lib/csv*/*/scheme.h | head -1)")
+          ls -la "$dir"
+          echo "CHEZ_LIB_DIR=$(cygpath -m "$dir")" >> "$GITHUB_ENV"
+      - name: Golden tests (.so and executable)
+        run: |
+          export PATH="/d/chez/bin:$PATH"
+          SCHEME=scheme janetc/test/run.sh
+      - name: Chez 10 takes the immobile address path
+        run: |
+          export PATH="/d/chez/bin:$PATH"
+          scheme --script janetc/test/address-check.ss | tee addr.out
+          grep -qx 'immobile-path: #t' <(tr -d '\r' < addr.out)
+      - name: The executable is standalone
+        run: |
+          export PATH="/d/chez/bin:$PATH"
+          scheme --script janetc/janetc.ss build janetc/test/poc.janet -o "$RUNNER_TEMP/poc" --exe
+          ldd "$RUNNER_TEMP/poc/poc.exe"
+          cd / && env -i "$(cygpath -u "$RUNNER_TEMP")/poc/poc.exe" | head -3
