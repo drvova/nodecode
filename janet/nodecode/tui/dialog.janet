@@ -744,7 +744,7 @@
   [model dialog width surface]
   (def hints (if (indexed? (dialog :footer-hints)) (dialog :footer-hints) (get footer-hint-sets (dialog :footer-hints))))
   (def said (let [s (composer/active-status model)] (and s (< (- (os/clock :monotonic) (s :born)) 5) s)))
-  (def hint (or (dialog :hint)
+  (def hint (or (when-let [f (dialog :hint-for)] (f dialog)) (dialog :hint)
                 (cond (dialog :on-detail) "enter select  i details  esc close"
                       (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ navigate"
                               (if (dialog :searchable) "  type search" "")))))

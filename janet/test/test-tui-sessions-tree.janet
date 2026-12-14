@@ -143,6 +143,15 @@
   (check (= d (dialog/current model)) "named: back to the list")
   (check (= 1 (d :tab)) "on the tab it was on")
   (check (= "s-b" ((dialog/picker-highlighted-row d) :value)) "the row renamed highlighted")
+  # The arrows only fold forks: they never walk the tabs, Tab does.
+  (frame/update model (msg/key :right))
+  (frame/update model (msg/key :right))
+  (check (= 1 (d :tab)) "→ stays on the tab")
+  (frame/update model (msg/key :left))
+  (frame/update model (msg/key :left))
+  (check (= 1 (d :tab)) "← too")
+  (frame/update model (msg/key :tab))
+  (check (= 0 (d :tab)) "Tab walks them")
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 

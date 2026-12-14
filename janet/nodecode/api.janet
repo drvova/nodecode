@@ -2408,7 +2408,8 @@
          :tabs [{:label "all" :count (length rows)} ;(map (fn [l] {:label l :value l :count (count |(= l ($ :key)) rows)}) labels)]
          :searchable true :search-placeholder "Type to filter what is kept…"
          :empty-label "Nothing kept yet — (help :layer) says how to keep a memory or a skill"
-         :hint "esc close  up/down navigate  enter insert $name  tab cell  type search"
+         :hint (string "enter " (if (empty? rows) "choose" "insert $name") (if (empty? labels) "" "  tab cell")
+                       "  esc close  ↑↓ navigate  type search")
          :rows [;rows
                 (cells/ask-row "Search what is kept" "Search" "/index"
                                :detail "names, descriptions and the files' own text, hot and cold"

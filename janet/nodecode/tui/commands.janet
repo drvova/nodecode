@@ -365,8 +365,8 @@
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
   (the sessions begun in this shell's folder) and All: Enter switches to
-  one, Right opens a session's forks and Left folds them (an arrow with
-  nothing to fold walks the tabs), Tab moves between the tabs, F2 renames."
+  one, Right opens a session's forks and Left folds them, Tab moves
+  between the tabs, F2 renames."
   [model]
   (def open @{})
   (var entries @[])
@@ -398,7 +398,8 @@
                                           (when-let [e (by-id sid)] (when (and title (table? e)) (put e "title" title)))
                                           (dialog/set-dialog model d)
                                           (lay-out model sid))))))
-  # A fold gesture with nothing to fold declines: the arrow walks the tabs.
+  # The arrows only fold: Tab walks the tabs, so → on a row with no forks
+  # does nothing rather than jump to another list.
   (put d :on-arrow (fn [model dialog code]
                      (when-let [r (dialog/picker-highlighted-row dialog)]
                        (def id (r :value))
@@ -408,7 +409,8 @@
                          (and (= code :left) (pos? (or (r :depth) 0)))
                          # Left on a fork folds the session it came off.
                          (let [parent (get (find |(= id ($ "id")) entries) "parent_id")]
-                           (when (string? parent) (put open parent nil) (lay-out model parent)))))))
+                           (when (string? parent) (put open parent nil) (lay-out model parent)))))
+                     true))
   (api-call model "GET" "/api/gateway/sessions?limit=300" nil
             (fn [model v]
               (when (= d (dialog/current model))

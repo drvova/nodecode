@@ -552,7 +552,8 @@
           :delete (profile-delete model name))
         nil)
       :kind :profiles :context (string " " name)
-      :hint "enter choose  esc back to the roster  ↑↓ navigate"
+      :hint "enter choose  ← back  esc back to the roster  ↑↓ navigate"
+      :on-arrow (fn [model dialog code] (when (= code :left) (open-profiles model :seat name) true))
       :on-cancel (fn [model] (open-profiles model :seat name))))
   nil)
 
@@ -578,7 +579,11 @@
                 :kind :profiles :searchable true :context " Homes"
                 :search-placeholder "Search profiles" :empty-label "No profiles"
                 :no-match-label "No matching profiles"
-                :hint "enter switch/create  → more  del/ctrl+x delete  esc close  ↑↓ navigate  type search"))
+                # → and Delete act on a home of its own: the row on it says them.
+                :hint-for (fn [dialog]
+                            (if (string? (dialog/picker-highlighted-value dialog))
+                              "enter switch  → more  del/ctrl+x delete  esc close  ↑↓ navigate  type search"
+                              "enter choose  esc close  ↑↓ navigate  type search"))))
        (put d :on-arrow (fn [model dialog code]
                           (def v (dialog/picker-highlighted-value dialog))
                           (when (and (= code :right) (string? v)) (open-profile-actions model v) true)))

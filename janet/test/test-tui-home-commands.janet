@@ -386,6 +386,13 @@
   (press model :right)
   (check (deep= @["Run it here, now" "Boot it by default" "Export its home…" "Export it whole…"
                   "New profile from it…" "Delete its whole home"] (labels model)) (string/format "%j" (labels model)))
+  (press model :left)
+  (check (= "work" (dialog/picker-highlighted-value (dialog/current model))) "← comes back to the roster, on its row")
+  (check (string/find "→ more" (((dialog/current model) :hint-for) (dialog/current model))) "a home's row offers → more")
+  (dialog/picker-reseat-selection (dialog/current model) :new)
+  (check (not (string/find "→" (((dialog/current model) :hint-for) (dialog/current model)))) "a row it does nothing on does not")
+  (dialog/picker-reseat-selection (dialog/current model) "work")
+  (press model :right)
   (press model :down) (press model :enter)
   (check (= "work" (paths/sticky-profile)) "it boots by default now")
   (check (string/find "work boots by default" (status-said model)))
