@@ -705,6 +705,45 @@
 
 (def diff-files-shown "Changed files a listed call names before `+N files'." 3)
 
+(def- diff-owners
+  "Per call row, its changed files' click owners: one table a file, the
+  same table every projection, so hover and the accordion know it again.
+  Weak on the row: a row the transcript let go takes its owners with it."
+  (table/weak-keys 8))
+
+(defn diff-file-owner
+  "The click owner of call ROW's changed file F: its :diff-key opens the
+  file's patch under its row."
+  [row f]
+  (unless (diff-owners row) (put diff-owners row @{}))
+  (def by-row (diff-owners row))
+  (def path (or (format/text? (f "path")) ""))
+  (unless (by-row path)
+    (put by-row path @{:diff-key [:diff (or (row :tool-call-id) row) path] :diff-row row}))
+  (by-row path))
+
+(def diff-patch-max-lines "The patch lines an opened file shows before the rest is counted." 60)
+
+(defn diff-patch-llines
+  "File F's patch, as an opened changed-file row shows it under itself: the
+  hunks, added lines in the added tone, removed in the danger tone, the
+  rest muted; past diff-patch-max-lines, how many more."
+  [f &named role owner]
+  (def patch (or (format/text? (f "patch")) ""))
+  (def body (filter |(not (or (string/has-prefix? "diff --git" $) (string/has-prefix? "index " $)
+                              (string/has-prefix? "--- " $) (string/has-prefix? "+++ " $)))
+                    (string/split "\n" (string/trimr patch))))
+  (defn one [l]
+    (lline :text (string "      " l) :role (or role :prose) :owner owner
+           :tone (cond (string/has-prefix? "+" l) :diff-added (string/has-prefix? "-" l) :danger :muted)))
+  (cond
+    (empty? patch) [(lline :text "      (no patch kept for this file)" :tone :muted :role (or role :prose) :owner owner)]
+    (> (length body) diff-patch-max-lines)
+    [;(map one (take diff-patch-max-lines body))
+     (lline :text (string "      … " (- (length body) diff-patch-max-lines) " more lines: /changes opens the file")
+            :tone :muted :role (or role :prose) :owner owner)]
+    (map one body)))
+
 (defn diff-file-llines
   "A listed call's changed files, prime's sub-rows under its line:
   `  ▸ src/x.janet +3 -1', the path muted, the added green, the removed in
@@ -716,20 +755,22 @@
   (def files (row-diff-files row))
   (def cut (row-diff-unlisted row))
   (def more (max 0 (- (length files) diff-files-shown)))
-  (defn build [path f]
-    (def lead (string "  ▸ " path))
+  (defn build [path f open]
+    (def lead (string "  " (if open "▾" "▸") " " path))
     (def plus (string "+" (or (f "added") 0)))
     (def text (string lead " " plus " -" (or (f "removed") 0)))
-    (lline :text text :tone :muted :role (or role :prose)
+    (lline :text text :tone :muted :role (or role :prose) :owner (diff-file-owner row f)
            :spans @[(mspan (inc (length lead)) (+ 1 (length lead) (length plus)) :tone :diff-added)
                     (mspan (+ 2 (length lead) (length plus)) (length text) :tone :danger)]))
   (defn fit [f]
     (def path (or (format/text? (f "path")) "…"))
-    (def line (build path f))
+    (def open (detail-open? ((diff-file-owner row f) :diff-key)))
+    (def line (build path f open))
     (def over (if width (- (theme/text-display-width (line :text)) ((lline-widths line width) 0)) 0))
     (def keep (- (theme/text-display-width path) over))
-    (if (pos? over) (build (text/clip-path path (max 8 keep)) f) line))
-  [;(map fit (take diff-files-shown files))
+    [(if (pos? over) (build (text/clip-path path (max 8 keep)) f open) line)
+     ;(if open (diff-patch-llines f :role role :owner (diff-file-owner row f)) [])])
+  [;(mapcat fit (take diff-files-shown files))
    ;(if (pos? more) [(lline :text (string "    +" more " file" (if (= 1 more) "" "s")) :tone :muted :role (or role :prose))] [])
    ;(if (pos? cut) [(lline :text (string "    " (unlisted-files-text cut)) :tone :muted :role (or role :prose))] [])])
 
@@ -1316,7 +1357,13 @@
   line an element owned by the row it shows."
   [group width]
   (def open (detail-open? (group :key)))
-  (def title (lline :text (group-title group) :tone :muted :role (if open :disclosure-open :disclosure) :gutter-tone :muted))
+  # Open adds the run's thinking and notices; a run of calls alone has
+  # nothing more to show, and an arrow that opens nothing reads as broken:
+  # its title stands plain (each call still opens on its own).
+  (def foldable (some |(or (row-notice-summary $) (and (= :reasoning ($ :kind)) (not (blank? ($ :text)))))
+                      (group :members)))
+  (def title (lline :text (group-title group) :tone :muted
+                    :role (cond (not foldable) :prose open :disclosure-open :disclosure) :gutter-tone :muted))
   (def title (if (= group (scope :hover-row)) (copy-lline title :tone :disclosure-hover) title))
   (def listing (cond open (filter |(or (= :tool-call ($ :kind)) (row-notice-summary $)
                                        (and (= :reasoning ($ :kind)) (not (blank? ($ :text))))) (group :members))

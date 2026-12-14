@@ -171,8 +171,8 @@
   (def ms (and (string? at) (try (format/iso-8601-ms at) ([_] nil))))
   (if ms
     (let [s (max 0 (math/floor (- (os/time) (/ ms 1000))))]
-      (cond (< s 60) "now" (< s 3600) (string (div s 60) "m") (< s 86400) (string (div s 3600) "h")
-            (string (div s 86400) "d")))
+      (cond (< s 60) "just now" (< s 3600) (string (div s 60) "m ago") (< s 86400) (string (div s 3600) "h ago")
+            (string (div s 86400) "d ago")))
     ""))
 
 (defn rename-session
@@ -239,9 +239,11 @@
                                         (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p "(untitled)")))))
       (array/push out (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
                            :value id :title (e "title") :depth depth :forks n
-                           :detail (string (dialog/home-abbreviated (or (e "working_directory") "")) "  "
-                                           (session-age (e "updated_at"))
-                                           (if n (string "  " n (if (= n 1) " fork" " forks")) ""))
+                           # The age first: two sessions with one title in one folder
+                           # differ by it, and a long folder would cut it off.
+                           :detail (string (session-age (e "updated_at"))
+                                           (if n (string "  " n (if (= n 1) " fork" " forks")) "")
+                                           "  " (dialog/home-abbreviated (or (e "working_directory") "")))
                            :badge (when (= here id) ["current" :success])))
       (when (and n (not (open id))) (set hide-below depth))))
   out)
@@ -531,7 +533,8 @@
   (dialog/open-picker-dialog
     model "Evict context"
     [(row :label "Half" :value 50 :detail "the older half of the retained turns")
-     (row :label "A quarter" :value 25) (row :label "Three quarters" :value 75)
+     (row :label "A quarter" :value 25 :detail "the oldest quarter of the retained turns")
+     (row :label "Three quarters" :value 75 :detail "the oldest three quarters of the retained turns")
      (row :label "All" :value 100 :detail "every retained turn but the newest")
      (row :label "Through a turn you pick" :value :through :detail "the retained turns, each with what evicting through it frees")]
     (fn [model percent]

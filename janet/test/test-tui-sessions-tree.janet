@@ -40,6 +40,7 @@
   (def rows (commands/session-tree-rows entries @{} "s-b" NOW-MS))
   (check (deep= @["Today" "▸ Build the parser" "Yesterday" "fix the build"] (labels rows)) "forks hidden, days headed")
   (check (string/find "2 forks" ((rows 1) :detail)) "the forks counted")
+  (check (peg/match ~(+ "just now" (* :d+ (set "mhd") " ago")) ((rows 1) :detail)) (string "the age leads: " ((rows 1) :detail)))
   (check (deep= ["current" :success] ((rows 3) :badge)) "the current session badged")
   (def opened (commands/session-tree-rows entries @{"s-a" true} nil NOW-MS))
   (check (deep= @["Today" "▾ Build the parser" "  ▸ try the peg" "  try regex" "Yesterday" "fix the build"] (labels opened))

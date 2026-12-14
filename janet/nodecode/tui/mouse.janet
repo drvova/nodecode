@@ -84,7 +84,8 @@
         (hit 2)))))
 
 (defn expand-key "The accordion key a click on ITEM toggles, or nil." [item]
-  (cond (item :group) (item :key)
+  (cond (item :diff-key) (item :diff-key)
+        (item :group) (item :key)
         (= :tool-call (item :kind)) (lay/tool-row-expand-key item)
         (lay/row-notice-summary item) [:notice item]))
 
