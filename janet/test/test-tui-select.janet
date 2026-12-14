@@ -65,7 +65,7 @@
 (deftest "band: a long prompt pins truncated, an omission marker between"
   (def p (prompt-ref))
   (def body [["" p] ;(seq [i :range [0 10]] [(string "line " i) p]) ["" p]])
-  (def w (band-of 8 [;body "" ;(seq [i :range [0 30]] (string "a" i))]))
+  (def w (band-of 16 [;body "" ;(seq [i :range [0 30]] (string "a" i))]))
   (m/set-band-window-offset w 20)
   (def pieces (m/band-window-pieces w))
   (def om (find |(and (indexed? $) (= :omitted (first $))) pieces))
@@ -78,6 +78,17 @@
   (check (= 0 (m/band-window-row-index w row true)) "with OWNER it answers its prompt's first row")
   (check (= "line 0" ((vis (dec row)) 1)) "the first body line stands above the marker")
   (check (= "line 9" ((vis (inc row)) 1)) "the final body line follows the marker"))
+
+(deftest "band: a short band cuts the pin to leave the answer rows"
+  (def p (prompt-ref))
+  (def body [["" p] ;(seq [i :range [0 10]] [(string "line " i) p]) ["" p]])
+  (def w (band-of 8 [;body "" ;(seq [i :range [0 30]] (string "a" i))]))
+  (m/set-band-window-offset w 20)
+  (def vis (m/band-window-visible w))
+  (check (>= (length (filter |(string/has-prefix? "a" ($ 1)) vis)) 4) "half the band is answer")
+  (def tiny (band-of 4 [;body "" ;(seq [i :range [0 30]] (string "a" i))]))
+  (m/set-band-window-offset tiny 20)
+  (check (all |(not (string/has-prefix? "line" ($ 1))) (m/band-window-visible tiny)) "no room: no pin"))
 
 (deftest "band: the max offset budgets the pinned separator"
   (def p (prompt-ref))

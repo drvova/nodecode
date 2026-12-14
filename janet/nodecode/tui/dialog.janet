@@ -665,7 +665,7 @@
 (def footer-hint-sets
   "The key-hint sets by dialog kind."
   {:sessions [["enter" "open"] ["tab" "this folder/all"] ["→" "forks"] ["f2" "rename"]]
-   :session-tree [["enter" "navigate"] ["esc" "close"] ["↑↓" "select"] ["←→" "fold"]]
+   :session-tree [["enter" "go here"] ["esc" "close"] ["↑↓" "navigate"] ["←→" "fold"]]
    :checkpoint [["enter" "select"] ["esc" "close"] ["↑↓" "navigate"]]
    :help [["enter" "run"] ["esc" "close"] ["↑↓" "navigate"]]})
 

@@ -213,7 +213,7 @@
   (def sheet (dialog/current model))
   (when (dialog/sheet? sheet)
     (def [rows x y cursor] ((sheet :paint) model sheet width height))
-    (put sheet :layout [rows x y (max 0 ;(map theme/text-display-width rows))])
+    (put sheet :layout [rows x y (max 0 ;(map |(theme/text-display-width (text/strip-escapes $)) rows))])
     (put model :parked-cursor cursor)
     true))
 

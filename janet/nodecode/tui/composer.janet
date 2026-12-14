@@ -363,7 +363,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   catalog owns a `/` draft outright, the @ file lane takes the rest."
   [model]
   (def text (composer-draft model))
-  (unless (or (= (model :suggestion-dismissed) text) (model :dialog))
+  # A history walk owns the arrows: a past `/' line it lands on opens no
+  # menu over them until the line is edited.
+  (unless (or (= (model :suggestion-dismissed) text) (model :dialog) (model :history-index))
     (or (slash-suggestion-rows model text)
         (when-let [[lane token] (and (editor-at-end? (model :editor)) (lanes/composer-active-lane model text))]
           (def rows (lanes/lane-token-suggestions model lane token text))
@@ -429,11 +431,13 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 (defn suggestion-hotkey
   "The chord ROW's command also answers to, or nil."
   [model row]
-  (when-let [e (row :entry)]
-    (or (when-let [action (e :keybind)
-                   chord (first (get (model :keymap) action []))]
-          (keys/key-chord-label chord))
-        (keys/keybind-line-label (model :keymap) (string "/" (e :name))))))
+  (when-let [e (row :entry)
+             # Lowercase, as the footer's and the status line's key chips say it.
+             label (or (when-let [action (e :keybind)
+                                  chord (first (get (model :keymap) action []))]
+                         (keys/key-chord-label chord))
+                       (keys/keybind-line-label (model :keymap) (string "/" (e :name))))]
+    (string/ascii-lower label)))
 
 (defn dropdown-rows
   "The suggestion panel docked under the composer: the windowed rows (eight

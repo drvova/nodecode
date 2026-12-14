@@ -998,6 +998,49 @@
   (check (find |(string/find "▸ Th" $) (frame-text)) "a second click folds it back")
   (check (model :expanded-tool-call) "the run stays open"))
 
+(deftest "composer: a named key on an empty draft types nothing"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (each k [:backspace :insert :f1 :delete :home]
+    (frame/update model (msg/key k)))
+  (check (= "" (editor/value (model :editor))) "no key's name lands in the composer"))
+
+(deftest "composer: Esc closes the slash menu for its draft; a `/' typed again opens it"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (frame/update model (msg/key "/" :text "/"))
+  (check (composer/composer-suggestions model) "the menu opens")
+  (frame/update model (msg/key :escape))
+  (check (not (composer/composer-suggestions model)) "Esc closes it")
+  (frame/update model (msg/key :backspace))
+  (frame/update model (msg/key "/" :text "/"))
+  (check (composer/composer-suggestions model) "a / typed again opens it"))
+
+(deftest "composer: Tab with no turn running and nothing to complete sends nothing"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (each c "look at @zzqx" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (frame/update model (msg/key :escape))
+  (def [_ cmd] (frame/update model (msg/key :tab)))
+  (check (nil? cmd) "no command goes out")
+  (check (= "look at @zzqx" (editor/value (model :editor))) "the draft stays"))
+
+(deftest "composer: Up and Down walk past a slash line in the history"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (put model :history-loaded true)
+  (put model :prompt-history @["first" "/models" "older"])
+  (frame/update model (msg/key :up))
+  (check (= "first" (editor/value (model :editor))))
+  (frame/update model (msg/key :up))
+  (check (= "/models" (editor/value (model :editor))) "the slash line")
+  (check (not (composer/composer-suggestions model)) "opens no menu over the walk")
+  (frame/update model (msg/key :up))
+  (check (= "older" (editor/value (model :editor))) "Up walks on past it")
+  (frame/update model (msg/key :down))
+  (frame/update model (msg/key :down))
+  (check (= "first" (editor/value (model :editor))) "and Down back"))
+
 (deftest "composer: an empty draft names the viewport key at its right"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

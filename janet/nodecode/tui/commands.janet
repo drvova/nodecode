@@ -356,6 +356,7 @@
                                       (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
                                       nil)
                                     :kind :sessions :searchable true :search-placeholder "Type to search sessions…"
+                                    :no-match-label "No sessions match this search"
                                     :empty-label "Reading sessions…"
                                     :footer-hints [["enter" "open"] ["→" "forks"] ["tab" "folder/all"] ["f2" "rename"] ["esc" "close"]]))
   # The picker opens on this folder's sessions, and Tab reaches every one.

@@ -441,6 +441,6 @@
             (do (set-lines e (e :row) (inc (e :row)) @[])
               (when (pos? (e :row)) (put e :row (dec (e :row))) (cursor-end e))
               (touch e)))
-      (and (bytes? key) (not ctrl) (not alt))
+      (and (string? key) (not ctrl) (not alt))
       (insert e (let [t (m :text)] (if (and t (pos? (length t))) t key)))))
   (not= before (e :epoch)))

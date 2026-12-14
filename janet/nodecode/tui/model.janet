@@ -150,6 +150,10 @@
                                    (max max-pinned-prompt-rows (- height 2 below)))))
   (def spacer (if (pos? rows) (min (- height rows) (if (< (+ start rows) e) 2 1)) 0))
   (when (and (not (empty? (w :tail))) (>= (+ rows spacer) height)) (set rows 0))
+  # A short window keeps its rows for the answer: the pin is cut to leave
+  # half the band at least, and 3 rows, to read; no room, no pin.
+  (def allowed (- height spacer (max 3 (div height 2))))
+  (when (> rows allowed) (set rows (if (< allowed 2) 0 allowed)))
   (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
                  (- (- e s 2) (+ (max 0 (- rows 2 (if (= start s) 1 0))) (if (>= rows 2) 1 0)))
                  0))

@@ -849,7 +849,10 @@
     (when-let [line (keys/keybind-slash-line keymap code md)]
       (def [_ c] (run-slash model line)) (set cmd c) true) nil
     (matches :submit) (let [[_ c] (submit model)] (set cmd c))
-    (and (matches :submit-turn-queue) (not empty)) (let [[_ c] (submit model :queue true)] (set cmd c))
+    # Tab queues behind a running turn; with none running there is nothing
+    # to queue behind, and a Tab that completed nothing sends nothing.
+    (and (matches :submit-turn-queue) (not empty) (model :turn-in-flight)) (let [[_ c] (submit model :queue true)] (set cmd c))
+    (matches :submit-turn-queue) nil
     (= code :enter) nil
     (set pass true))
   (when (and pass (editor/handle-key ed k))
@@ -857,6 +860,10 @@
     (put model :suggestion-selection 0)
     # A command's trigger character opens its dialog over the draft.
     (when trigger-hook (trigger-hook model k)))
+  # Esc on the menu holds for the draft it was pressed over: once the
+  # draft moves off it, a `/' typed again opens the menu again.
+  (when-let [gone (model :suggestion-dismissed)]
+    (unless (= gone (editor/value ed)) (put model :suggestion-dismissed nil)))
   [model cmd])
 
 (set dialog/key-handler handle-key)
