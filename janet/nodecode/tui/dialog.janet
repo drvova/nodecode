@@ -439,11 +439,11 @@
                     (and free (> free (columns 1))) free
                     (columns 1)))
     # A badge (`current', `main') stays whole: the title gives way to it,
-    # unless the column is too narrow to hold a title worth reading too.
+    # down to a letter of it (a lone "…" for a badge says nothing).
     (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))
     (def badge-width (if badge (lay/segs-display-width badge) 0))
     (set label-segs
-         (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 12))
+         (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 2))
            (let [text (array/slice label-segs 0 (- (length label-segs) (length badge)))]
              (array/concat (lay/clip-segs text (- room badge-width) :mark "…") badge))
            (lay/clip-segs label-segs room :mark "…"))))

@@ -625,7 +625,10 @@
   (def r (dialog/picker-row :label "Run ls -la and format output" :badge ["current" :success] :value 1 :detail "2m ago"))
   (def t (text/segs-text (dialog/dialog-entry-segs r false :columns [0 26 0] :room 60)))
   (check (string/find "current" t) t)
-  (check (string/find "Run ls -la and…" t) t))
+  (check (string/find "Run ls -la and…" t) t)
+  (each w [12 14 16]
+    (def n (text/segs-text (dialog/dialog-entry-segs r false :columns [0 w 0] :room 40)))
+    (check (string/find "current" n) (string "a narrow column of " w " keeps it too: " n))))
 
 (deftest "a path cut keeps its own separator and its width"
   (check (= `~\…\another-long-one\work` (text/clip-path `~\a-rather-long-folder-name\another-long-one\work` 28)))
