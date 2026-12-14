@@ -340,8 +340,9 @@
     (check (= 1 (length texts)) (string "narrow: the worked line stays one row: " (string/format "%q" texts)))
     (check (string/has-prefix? "Worked for 4.5s · 1 tool call" (first texts)) "its time and calls kept")
     (check (not (string/has-suffix? "·" (first texts))) "whole parts dropped"))
-  (check (= "Stopped after 1m 05s · 0 tool calls" (ig/turn-worked-text @{:outcome "cancelled" :elapsed-ms 65000}))
-         "a cancelled turn says so")
+  (check (= "Stopped after 1m 05s" (ig/turn-worked-text @{:outcome "cancelled" :elapsed-ms 65000}))
+         "a cancelled turn says so; no calls, no count")
+  (check (= "Worked for 2.0s · 1 tool call" (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 2000 :tools 1})))
   (check (= "Worked · 1 tool call · ~12 tokens"
             (ig/turn-worked-text @{:outcome "completed" :tools 1 :usage {:input 10 :output 2 :estimated true}}))
          "no clock, an estimate marked")
