@@ -86,10 +86,23 @@
   (check (= "s-home" (body "parent")) "the fork names this session its parent")
   (check (nil? (body "cwd")) "and no folder: it works where its parent does")
   (check (= switched (body "session_id")) "the shell switches to it")
-  (check (= "Forked from s-home" (status-said model)) "an untitled parent by its id")
+  (check (= "Forked from s-home: send a prompt to keep it" (status-said model)) "an untitled parent by its id")
+  # Till a prompt is sent the gateway lists it not; the sessions list
+  # shows it from here, under its parent, while it is the one open.
+  (put-in model [:client :session-id] switched)
+  (def listed (commands/with-standby-fork model @[@{"id" "s-new" "depth" 0} @{"id" "s-home" "title" "Home" "depth" 0}
+                                                  @{"id" "s-old" "depth" 0}]))
+  (check (= switched ((listed 2) "id")) "the fresh fork is listed, right under its parent")
+  (check (= 1 ((listed 2) "depth")) "a level deeper")
+  (check (= "s-home" ((listed 2) "parent_id")) "its parent named")
+  (check (find |(= switched ($ "id")) (commands/listable-sessions listed switched)) "and kept, though nothing was said in it")
+  (check (= 1 (length (commands/with-standby-fork model @[@{"id" switched}]))) "once the gateway lists it, it is not doubled")
+  (put-in model [:client :session-id] "s-other")
+  (check (= 1 (length (commands/with-standby-fork model @[@{"id" "s-home"}]))) "left, it is not shown")
+  (put-in model [:client :session-id] "s-home")
   (put model :session-title "Printf demo")
   (run-line model "/fork")
-  (check (= "Forked from \"Printf demo\"" (status-said model)) "a named one by its name")
+  (check (= "Forked from \"Printf demo\": send a prompt to keep it" (status-said model)) "a named one by its name")
   (run-line model "/fork now")
   (check (string/find "does not take arguments" (status-said model))))
 

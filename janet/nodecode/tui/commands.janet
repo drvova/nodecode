@@ -336,6 +336,21 @@
                (pos? (or ($ "message_count") 1)))
           entries))
 
+(defn with-standby-fork
+  "ENTRIES and, while it is the session open and the gateway lists it not
+  yet (no prompt sent), the fork /fork just made."
+  [model entries]
+  (def f (model :standby-fork))
+  (def sid (session-id model))
+  (if (and f (= sid (f "id")) (not (find |(= sid ($ "id")) entries)))
+    # In the tree's order: right under its parent, a level deeper.
+    (if-let [i (find-index |(= (f "parent_id") ($ "id")) entries)]
+      (let [out (array ;entries)]
+        (array/insert out (inc i) (merge f {"depth" (inc (or ((entries i) "depth") 0))}))
+        out)
+      @[f ;entries])
+    entries))
+
 (defn open-ancestors
   "Put in OPEN every session above SID (BY-ID the entries by id): a fork
   shown where it hangs."
@@ -399,7 +414,7 @@
               (when (= d (dialog/current model))
                 (if (and (dictionary? v) (v :error))
                   (put d :empty-label (v :error))
-                  (do (set entries (listable-sessions (if (indexed? v) v @[]) (session-id model)))
+                  (do (set entries (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model)))
                     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
                     # A fork open now shows where it is: the sessions above it opened.
                     (open-ancestors open by-id (session-id model))
