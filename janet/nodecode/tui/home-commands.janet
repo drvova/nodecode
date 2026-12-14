@@ -260,7 +260,12 @@
                :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
                :summary-rows (context-summary-rows model data)
                :selection (or (and back (find-index |(= back ($ :value)) rows)) 0)
-               :hint "enter open  esc close  ↑↓ navigate"))
+               # The free row opens nothing: Enter keeps the list there, and
+               # is offered only on a row it opens.
+               :enter-keeps true
+               :hint "enter open  esc close  ↑↓ navigate"
+               :hint-for (fn [d] (if (= :free (get (dialog/picker-highlighted-row d) :value))
+                                   "esc close  ↑↓ navigate" "enter open  esc close  ↑↓ navigate"))))
              # A part by no name: said as a refusal, the line back to fix.
              (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
              (do (when (empty? (editor/value (model :editor)))

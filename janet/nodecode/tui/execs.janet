@@ -238,7 +238,7 @@
   (def running (running-rows state))
   (def rows [;running ;(ended-rows state)])
   (cond
-    (empty? rows) "no exec has run here yet"
+    (empty? rows) "No exec has run in this window yet"
     (= 1 (length rows)) (open-exec-view model ((first rows) :id))
     (do (dialog/open-picker-dialog
           model (string "Execs (" (length rows) ")")

@@ -993,7 +993,7 @@
   [model args]
   (def lane (model :client))
   (if (paint/home-screen? model)
-    (show model "nothing to export yet: the session has no prompt")
+    (show model "Nothing to export yet: the session has no prompt")
     (do
       (show model "export: writing…")
       (dialog/off-loop
@@ -1025,7 +1025,7 @@
   "/export typed alone: this folder, or a folder or file it asks for."
   [model]
   (if (paint/home-screen? model)
-    (show model "nothing to export yet: the session has no prompt")
+    (show model "Nothing to export yet: the session has no prompt")
     (let [here (string (os/cwd) "/")]
       (var choice nil)
       (set choice (dialog/open-picker-dialog

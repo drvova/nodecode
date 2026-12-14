@@ -391,7 +391,9 @@
   (cond
     # The wheel over the menu moves its highlight, not the transcript behind.
     (and menu-row (= :wheel (mm :kind)))
-    (do (composer/composer-dropdown-key model (if (= :up (mm :direction)) :up :down))
+    # A fast burst arrives folded, its notches in :count: one row each.
+    (do (repeat (max 1 (or (mm :count) 1))
+          (composer/composer-dropdown-key model (if (= :up (mm :direction)) :up :down)))
       [model nil false])
     # A click on a menu row takes it, as Tab does.
     (and menu-row (= :click (mm :kind)) (= :left (mm :button)))
