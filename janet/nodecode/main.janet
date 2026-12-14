@@ -504,7 +504,10 @@
     "usage" (usage/headless-usage (string/join (filter string? args) " "))
     # The control surface (the channel kit's routes among it), as
     # /gateway setup calls it: [METHOD PATH BODY] -> the answer as JSON.
-    "api" (json/encode (cells/api (get args 0) (get args 1) (get args 2)))
+    # A fourth argument, BODY as JSON text, keeps its null members (a lane
+    # frame's decoding drops them): {"model": null} clears, {} does not.
+    "api" (json/encode (cells/api (get args 0) (get args 1)
+                                  (let [raw (get args 3)] (if (string? raw) (json/decode raw true) (get args 2)))))
     (if (index-of op images/admin-ops)
       (images/admin-op op args)
       (error (string "no admin op " op)))))

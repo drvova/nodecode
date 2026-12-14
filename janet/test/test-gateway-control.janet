@@ -647,5 +647,13 @@
     (check (string/find "btw needs a session" (string (r "message"))) (string/format "%j" r)))
   ((conn :close)))
 
+(deftest "a cleared setting's null lives through the admin lane's raw body"
+  (cells/api "POST" "/api/gateway/auxiliary-model" {"provider" "mock" "model" "m1"})
+  (check (= "m1" ((cells/api "GET" "/api/gateway/auxiliary-model") "model")) "picked")
+  (check (refused |(cells/api "POST" "/api/gateway/auxiliary-model" (json/decode "{\"model\": null}")))
+         "decoded as a lane frame is, the null is gone: refused")
+  (cells/api "POST" "/api/gateway/auxiliary-model" (json/decode "{\"model\": null}" true))
+  (check (= :null ((cells/api "GET" "/api/gateway/auxiliary-model") "model")) "kept, it clears: Same as main"))
+
 ((m :close))
 (finish)

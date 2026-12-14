@@ -476,11 +476,12 @@
       (when (= d (dialog/current model))
         (def rows (if (v :error) @[] (models-rows v)))
         (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
-        # The model this session runs on says so, on whichever tab shows it.
+        # The model this session runs on says so: "main", which reads true
+        # on Auxiliary too, where it is not the auxiliary's own pick.
         (let [t (or (model :target) {})]
           (each r model-rows
             (when (deep= (r :value) [(get t "provider") (get t "model")])
-              (put r :badge ["this session" :success]))))
+              (put r :badge ["main" :success]))))
         # A second reading (the refreshed listings) keeps the reader's row.
         (restock (not seated))
         (when provider (put d :title (string "Models · " provider)))

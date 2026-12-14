@@ -464,6 +464,14 @@
   (run-line model "/gc bogus")
   (check (string/find "offers no such choice" (status-said model))))
 
+(deftest "an api call sends its body as JSON text too, its nulls kept"
+  (array/clear sent)
+  (def model (frame-model))
+  (put (model :client) :awaiting @{})
+  (commands/api-call model "POST" "/api/gateway/auxiliary-model" {"model" :null} (fn [&] nil) :seconds 0.05)
+  (def args (get-in (last sent) ["command" "args"]))
+  (check (= "{\"model\":null}" (get args 3)) (string/format "%j" (last sent))))
+
 # ------------------------------------------------------------ the band, /execs
 
 (defn frame-of [id status chunk offset &opt extra]

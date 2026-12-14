@@ -865,4 +865,11 @@
   (check (= "Running 1 command, making 1 tool call…" (lay/group-title @{:members @[(call "success") (call "running" "web_search")]})))
   (check (= "Ran 2 commands" (lay/group-title @{:members @[(call "success") (call "error")]}))))
 
+(deftest "an answer that opens on a heading wears its clock on the heading's row"
+  (def lines (lay/stamp-transcript-llines [(lay/lline :text "Demo" :role :heading)] "4:23 AM" 100))
+  (check (= 1 (length lines)) "no row of its own for the clock")
+  (check (= "4:23 AM" (get-in lines [0 :aside :text])))
+  (def grid (lay/stamp-transcript-llines [(lay/lline :text "a │ b" :grid true :role :prose)] "4:23 AM" 100))
+  (check (= 2 (length grid)) "a table still gets one above it"))
+
 (finish)

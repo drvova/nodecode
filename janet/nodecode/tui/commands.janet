@@ -93,7 +93,10 @@
   it on its own fiber organism-side, the lane's other commands not held
   behind it."
   [model method path body then &named seconds detached]
-  (lane-call model {"type" "admin" "op" "api" "args" [method path body] "detached" detached}
+  # The body also as JSON text: its null members (a setting cleared) live
+  # through the lane only so.
+  (lane-call model {"type" "admin" "op" "api" "args" [method path body (if (nil? body) :null (json/encode body))]
+                    "detached" detached}
              (fn [model r]
                (def [ok v] (try [true (api-value r)] ([e] [false e])))
                (then model (if ok (if (and (dictionary? v) (v "error"))

@@ -105,8 +105,8 @@
   (models/open-models-picker model)
   (def rows (dialog/picker-visible-rows (dialog/current model)))
   (def m1 (find |(deep= ["acme" "m1"] ($ :value)) rows))
-  (check (and m1 (= "this session" (get-in m1 [:badge 0]))) (string/format "%j" (map |[($ :label) ($ :badge)] rows)))
-  (check (not (find |(and (not= m1 $) ($ :badge) (= "this session" (get-in $ [:badge 0]))) rows)) "no other row"))
+  (check (and m1 (= "main" (get-in m1 [:badge 0]))) (string/format "%j" (map |[($ :label) ($ :badge)] rows)))
+  (check (not (find |(and (not= m1 $) ($ :badge) (= "main" (get-in $ [:badge 0]))) rows)) "no other row"))
 
 (deftest "/models: Backup with no chain says so, and offers nothing to test"
   (def rows (models/backup-rows @{"chain" @[] "triggers" @[]}))
