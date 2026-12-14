@@ -2259,4 +2259,11 @@ print(json.dumps({"seen": seen}))
   (check (index-of b items) "the newest stand after it")
   (check (not (index-of a items)) "not twice"))
 
+(deftest "a lost gateway is said plainly, then its return"
+  (def model (m/make-model :session-id "s-lost"))
+  (frame/update model (msg/window-size 100 30))
+  (frame/update model @{:type :gateway-lost})
+  (check (= "Lost the connection to the gateway · reconnecting…" (get-in model [:composer-status :text])) "lost: in words the operator uses")
+  (check (model :disconnected)))
+
 (finish)
