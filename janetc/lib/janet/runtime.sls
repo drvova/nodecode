@@ -57,11 +57,22 @@
     $buffer/bit-clear $buffer/bit-toggle $stdout $stderr $stdin $file/seek $file/tell $file/temp
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
-    $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
+    $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all)
   (import (chezscheme))
 
   (define jnil (void))
+  ;; Event-loop state is per OS thread (ev/thread runs its own loop). Each such variable lives
+  ;; in one of Chez's per-thread virtual registers, which cost about as much as a global
+  ;; (thread parameters made task switches several times dearer). The register number is
+  ;; given explicitly; this library owns registers 0-7. A new thread must set every one of
+  ;; them before use (see `reset-loop-state!`).
+  (define-syntax define-thread-local
+    (syntax-rules ()
+      [(_ name reg init)
+       (begin (define init-reg (set-virtual-register! reg init))
+              (define-syntax name
+                (identifier-syntax [id (virtual-register reg)] [(set! id e) (set-virtual-register! reg e)])))]))
   ;; Janet strings are byte strings. Here each byte is one Chez character (U+0000-U+00FF), and
   ;; the program's ports use Latin-1, which maps those characters to bytes one to one; UTF-8
   ;; text therefore passes through byte for byte. Text crossing into the OS (paths, the
@@ -84,11 +95,15 @@
   ;; ---- keywords -----------------------------------------------------------
   (define-record-type jkw (fields name) (sealed #t) (nongenerative janet-kw))
   (define kw-table (make-hashtable string-hash string=?))
+  ;; Shared by all threads: inserts take the lock, and a miss is checked again under it.
+  (define kw-lock (make-mutex))
   (define ($kw name)
     (or (hashtable-ref kw-table name #f)
-        (let ([k (make-jkw (string->immutable-string name))])
-          (hashtable-set! kw-table name k)
-          k)))
+        (with-mutex kw-lock
+          (or (hashtable-ref kw-table name #f)
+              (let ([k (make-jkw (string->immutable-string name))])
+                (hashtable-set! kw-table name k)
+                k)))))
 
 
   ;; ---- arrays & buffers ---------------------------------------------------
@@ -216,9 +231,10 @@
   (define jtable? table?)
   ;; Table prototypes live beside the tables, so tables stay plain Chez hashtables.
   (define protos (make-weak-eq-hashtable))
+  (define protos-lock (make-mutex))   ; writers from several threads
   (define ($table/setproto t p)
     (unless (table? t) (jfail "table/setproto: expected table"))
-    (if (eq? p jnil) (hashtable-delete! protos t) (hashtable-set! protos t p))
+    (with-mutex protos-lock (if (eq? p jnil) (hashtable-delete! protos t) (hashtable-set! protos t p)))
     t)
   (define ($table/getproto t) (hashtable-ref protos t jnil))
   (define missing (list 'missing))
@@ -422,7 +438,7 @@
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [else "abstract"])))
+               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -494,7 +510,7 @@
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
-          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [else "abstract"]))
+          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [else "abstract"]))
   (define (scalar-string x)
     (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
           [(number? x) (num->string x)]
@@ -869,8 +885,8 @@
             ;; The task's supervisor channel, or #f.
             (mutable sup))
     (nongenerative janet-fiber))
-  (define current-fiber #f)
-  (define root-fiber #f)
+  (define-thread-local current-fiber 0 #f)
+  (define-thread-local root-fiber 1 #f)
   (define sig-error 1) (define sig-debug 2) (define sig-yield 3)
   (define (sig-user n) (fx+ 4 n))
   (define sig-statuses '#(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9))
@@ -936,7 +952,7 @@
   ;; dearer. Instead a fiber starts on `base-launch`, a continuation captured once inside
   ;; jmain's handler, so its errors reach `fiber-error-handler` and never a handler of
   ;; whichever code happened to resume it first.
-  (define base-launch #f)
+  (define-thread-local base-launch 2 #f)
   (define (fiber-body fb val)
     (let ([f (jfiber-fn fb)])
       (when (cancel-token? val) ($error (cancel-token-error val)))
@@ -2311,9 +2327,9 @@
   (define sig-await (sig-user 9))
   (define-record-type jchan (fields capacity (mutable items) (mutable takers) (mutable givers) (mutable closed?))
     (nongenerative janet-channel))
-  (define ready '())          ; (fiber . value), oldest first
-  (define ready-tail '())
-  (define timers '())         ; (wake-seconds fiber . value), soonest first
+  (define-thread-local ready 3 '())          ; (fiber . value), oldest first
+  (define-thread-local ready-tail 4 '())
+  (define-thread-local timers 5 '())         ; (wake-seconds fiber . value), soonest first
   ;; FIFO queues (channel items, takers, givers): O(1) push and pop, no copying.
   (define-record-type jq (fields (mutable head) (mutable tail) (mutable n)) (sealed #t))
   (define (q-new) (make-jq '() '() 0))
@@ -2335,7 +2351,7 @@
   (define (q-remove! q x) (q-reset! q (remq x (jq-head q))))
   (define (now) (let ([t (current-time 'time-monotonic)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
   ;; Tasks waiting on anything; as in ev.c's listener_count, they keep the loop alive.
-  (define parked 0)
+  (define-thread-local parked 6 0)
   (define (schedule! fb v)
     (when (jfiber-wait fb) (set! parked (fx- parked 1)))
     (jfiber-wait-set! fb #f)
@@ -2357,15 +2373,17 @@
                      [else (jfail "ev/go: expected function or fiber, got ~a" ($describe f))])]
            ;; A task without a supervisor of its own inherits the current task's.
            [sup (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil)))
-                    (begin (chan-check 'ev/go (cadr opt)) (cadr opt))
+                    (begin (unless (jtchan? (cadr opt)) (chan-check 'ev/go (cadr opt))) (cadr opt))
                     (and root-fiber (jfiber-sup root-fiber)))])
       (when sup (jfiber-sup-set! fb sup))
       (schedule! fb v)
       fb))
   ;; janet_channel_push mode 2: hand to a waiting taker, else queue regardless of capacity.
   (define (chan-push-nowait! c v)
+    (if (jtchan? c)
+        (let ([v (thread-copy v)]) (with-tchan c (unless (jtchan-closed? c) (q-push! (jtchan-items c) v))))
     (unless (jchan-closed? c)
-      (if (q-empty? (jchan-takers c)) (q-push! (jchan-items c) v) (schedule! (q-pop! (jchan-takers c)) v))))
+      (if (q-empty? (jchan-takers c)) (q-push! (jchan-items c) v) (schedule! (q-pop! (jchan-takers c)) v)))))
   ;; make_supervisor_event: [signal-name fiber task-id].
   (define (supervisor-event fb)
     (vector ($kw (if (eq? (jfiber-status fb) 'dead) "ok" (symbol->string (jfiber-status fb))))
@@ -2396,9 +2414,11 @@
              (make-jchan cap (q-new) (q-new) (q-new) #f)]))
   (define (chan-check who c) (unless (jchan? c) (jfail "~a: expected core/channel, got ~a" who ($describe c))))
   (define (queue-push l x) (append l (list x)))
-  (define ($ev/count c) (chan-check 'ev/count c) (q-count (jchan-items c)))
-  (define ($ev/capacity c) (chan-check 'ev/capacity c) (jchan-capacity c))
-  (define ($ev/full c) (chan-check 'ev/full c) (>= (q-count (jchan-items c)) (jchan-capacity c)))
+  (define ($ev/count c)
+    (if (jtchan? c) (with-tchan c (q-count (jtchan-items c))) (begin (chan-check 'ev/count c) (q-count (jchan-items c)))))
+  (define ($ev/capacity c)
+    (if (jtchan? c) (jtchan-capacity c) (begin (chan-check 'ev/capacity c) (jchan-capacity c))))
+  (define ($ev/full c) (>= ($ev/count c) ($ev/capacity c)))
   ;; Give: hand the value to a waiting taker, or queue it; a giver blocks while the queue
   ;; holds more than the capacity, and wakes when a taker makes room.
   ;; A task waiting in ev/select sits in the queues of every channel it names, as one `selw`
@@ -2416,8 +2436,9 @@
   ;; Give: hand the value to a waiting taker, or queue it; a giver blocks while the queue
   ;; holds more than the capacity, and wakes when a taker makes room.
   (define ($ev/give c v)
-    (chan-check 'ev/give c)
-    (cond [(jchan-closed? c) (jfail "cannot write to closed channel")]
+    (cond [(jtchan? c) (tchan-give c v)]
+          [(not (jchan? c)) (chan-check 'ev/give c)]
+          [(jchan-closed? c) (jfail "cannot write to closed channel")]
           [(q-pop-live! (jchan-takers c))
            => (lambda (t)
                 (if (selw? t) (selw-complete! t (vector ($kw "take") c v)) (schedule! t v))
@@ -2434,8 +2455,9 @@
   ;; ev/take always suspends, as in ev.c: a value that is ready (or nil, from a closed
   ;; channel) is handed back by scheduling the taker behind any writer it woke.
   (define ($ev/take c)
-    (chan-check 'ev/take c)
-    (cond [(jchan-closed? c) (await (list 'now jnil))]
+    (cond [(jtchan? c) (tchan-take c)]
+          [(not (jchan? c)) (chan-check 'ev/take c)]
+          [(jchan-closed? c) (await (list 'now jnil))]
           [(not (q-empty? (jchan-items c)))
            (let ([v (q-pop! (jchan-items c))])
              (wake-giver! c)
@@ -2446,23 +2468,30 @@
            => (lambda (g) (selw-complete! g (vector ($kw "give") c)) (await (list 'now (selw-value g))))]
           [else (await (list 'take c))]))
   (define ($ev/chan-close c)
-    (chan-check 'ev/chan-close c)
+    (cond [(jtchan? c) (tchan-close c)]
+          [else (chan-check 'ev/chan-close c) (close-chan! c)])
+    c)
+  (define (close-chan! c)
     (unless (jchan-closed? c)
       (jchan-closed?-set! c #t)
       (for-each (lambda (w)
                   (cond [(not (selw? w)) (schedule! w jnil)]
                         [(not (selw-done? w)) (selw-complete! w (vector ($kw "close") c))]))
                 (append (q-list (jchan-takers c)) (q-list (jchan-givers c))))
-      (q-reset! (jchan-takers c) '()) (q-reset! (jchan-givers c) '()))
-    c)
+      (q-reset! (jchan-takers c) '()) (q-reset! (jchan-givers c) '())))
   ;; (ev/select & clauses): each clause is a channel (take) or [channel value] (give). Returns
   ;; [:take chan value], [:give chan] or [:close chan] for the first clause that can proceed,
   ;; waiting until one can.
   (define ($ev/select . clauses)
-    (define (give-clause? cl) (and ($tuple? cl) (jchan? ($get cl 0))))
-    (for-each (lambda (cl) (unless (or (jchan? cl) (give-clause? cl))
+    (define (give-clause? cl) (and ($tuple? cl) (let ([c ($get cl 0)]) (or (jchan? c) (jtchan? c)))))
+    (define (threaded? cl) (jtchan? (if (jtchan? cl) cl ($get cl 0))))
+    (for-each (lambda (cl) (unless (or (jchan? cl) (jtchan? cl) (give-clause? cl))
                              (jfail "ev/select: expected channel or [channel value], got ~a" ($describe cl))))
               clauses)
+    (cond
+     [(and (pair? clauses) (for-all threaded? clauses)) (tchan-select clauses)]
+     [(exists threaded? clauses) (jfail "ev/select: cannot wait on thread channels and other channels at once")]
+     [else
     (let try ([cs clauses])
       (if (null? cs)
           ;; Nothing ready: wait on every clause at once.
@@ -2483,7 +2512,7 @@
                   (cond [(jchan-closed? c) (vector ($kw "close") c)]
                         [(or (q-has-live? (jchan-takers c)) (< (q-count (jchan-items c)) (jchan-capacity c)))
                          ($ev/give c ($get cl 1)) (vector ($kw "give") c)]
-                        [else (try (cdr cs))])))))))
+                        [else (try (cdr cs))]))))))]))
   (define ($ev/rselect . clauses)
     ;; ev/select with the clauses tried in random order.
     (let ([v (list->vector clauses)])
@@ -2541,7 +2570,7 @@
 ))
   ;; Tasks waiting on the OS (a pipe to read, a process to end): (fiber . check), where check
   ;; returns #f while the task must keep waiting, or the value to resume it with.
-  (define pollers '())
+  (define-thread-local pollers 7 '())
   ;; Inside a task: the check's value, waiting (and letting other tasks run) until it has one.
   (define (await-poll check) (or (check) (await (list 'poll check))))
   (define (run-pollers!)
@@ -2591,21 +2620,157 @@
               (when (eq? (car m) 'ok) (vector-set! results (cadr m) (caddr m)))
               (loop (+ k 1) (or err (and (eq? (car m) 'error) (caddr m)))))))))
 
+  ;; ---- threads ----------------------------------------------------------------------
+  ;; ev/thread runs a task on a new OS thread with an event loop of its own. Janet threads
+  ;; share no heap and pass values by marshalling; here the value given to the thread and
+  ;; every value sent over a thread channel is deep-copied instead (arrays, tables, buffers,
+  ;; tuples, structs). Functions, fibers and abstract values cannot be copied and are shared,
+  ;; so state a thread function closes over is shared with the thread that made it.
+  ;; Each thread writes through its own stdout and stderr ports, flushed whenever it hands
+  ;; something to another thread, so output keeps the order the threads' messages impose.
+  (define (thread-copy x)
+    (let ([seen (make-eq-hashtable)])
+      (let copy ([x x])
+        (cond [(or (eq? x jnil) (boolean? x) (number? x) (string? x) (symbol? x) (jkw? x) (null? x)) x]
+              [(hashtable-ref seen x #f)]
+              [(vector? x)
+               (let ([v (vector-map copy x)]) (if (immutable-vector? x) (vector->immutable-vector v) v))]
+              [(pair? x) (cons (copy (car x)) (copy (cdr x)))]
+              [(jarray? x)
+               (let* ([n (jarray-count x)] [a (make-jarray (make-vector n jnil) n)])
+                 (hashtable-set! seen x a)
+                 (do ([i 0 (fx+ i 1)]) ((fx= i n) a)
+                   (vector-set! (jarray-data a) i (copy (vector-ref (jarray-data x) i)))))]
+              [(jbuffer? x) (let ([b (make-jbuffer (jbuffer-bytes-copy x) (jbuffer-len x))]) (hashtable-set! seen x b) b)]
+              [(hashtable? x)
+               (let ([t (new-table)])
+                 (when (hashtable-mutable? x) (hashtable-set! seen x t))
+                 (let-values ([(ks vs) (hashtable-entries x)])
+                   (vector-for-each (lambda (k v) (hashtable-set! t (copy k) (copy v))) ks vs))
+                 (if (hashtable-mutable? x)
+                     (let ([p ($table/getproto x)]) (unless (eq? p jnil) ($table/setproto t (copy p))) t)
+                     (hashtable-copy t #f)))]
+              [(jchan? x) (jfail "cannot send a core/channel to another thread; use ev/thread-chan")]
+              [else x]))))
+  ;; Thread channels: a locked queue. A task waits on one by polling (see await-poll), so a
+  ;; wakeup across threads takes up to a millisecond.
+  (define-record-type jtchan (fields lock capacity items (mutable closed?)) (nongenerative janet-thread-channel))
+  (define $ev/thread-chan
+    (case-lambda
+      [() ($ev/thread-chan 0)]
+      [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "ev/thread-chan: expected non-negative capacity"))
+             (make-jtchan (make-mutex) cap (q-new) #f)]))
+  (define-syntax with-tchan
+    (syntax-rules () [(_ c body ...) (with-mutex (jtchan-lock c) body ...)]))
+  (define (tchan-push! c v)
+    (with-tchan c
+      (when (jtchan-closed? c) (jfail "cannot write to closed channel"))
+      (q-push! (jtchan-items c) v)))
+  (define (tchan-give c v)
+    (let ([v (thread-copy v)])
+      (flush-std-ports!)
+      (tchan-push! c v)
+      (await-poll (lambda () (with-tchan c (or (jtchan-closed? c) (<= (q-count (jtchan-items c)) (jtchan-capacity c))))))
+      c))
+  ;; Pops a value as (list v), or (list nil) from a closed channel; #f while there is none.
+  (define (tchan-try-take c)
+    (with-tchan c
+      (cond [(not (q-empty? (jtchan-items c))) (list (q-pop! (jtchan-items c)))]
+            [(jtchan-closed? c) (list jnil)]
+            [else #f])))
+  (define (tchan-take c)
+    (flush-std-ports!)
+    (car (await-poll (lambda () (tchan-try-take c)))))
+  (define (tchan-close c) (with-tchan c (jtchan-closed?-set! c #t)) c)
+  ;; ev/select over thread channels only: polls every clause until one can proceed. A give
+  ;; clause proceeds while the queue holds fewer than (max capacity 1) values.
+  (define (tchan-select clauses)
+    (await-poll
+      (lambda ()
+        (let try ([cs clauses])
+          (and (pair? cs)
+               (let ([cl (car cs)])
+                 (if (jtchan? cl)
+                     (let ([r (tchan-try-take cl)])
+                       (cond [(not r) (try (cdr cs))]
+                             [(with-tchan cl (jtchan-closed? cl)) (vector ($kw "close") cl)]
+                             [else (vector ($kw "take") cl (car r))]))
+                     (let ([c ($get cl 0)])
+                       (or (with-tchan c
+                             (cond [(jtchan-closed? c) (vector ($kw "close") c)]
+                                   [(< (q-count (jtchan-items c)) (max (jtchan-capacity c) 1))
+                                    (q-push! (jtchan-items c) (thread-copy ($get cl 1)))
+                                    (vector ($kw "give") c)]
+                                   [else #f]))
+                           (try (cdr cs)))))))))))
+  (define (reset-loop-state!)
+    (set! current-fiber #f) (set! root-fiber #f) (set! base-launch #f)
+    (set! ready '()) (set! ready-tail '()) (set! timers '()) (set! parked 0) (set! pollers '()))
+  ;; The new thread's body: runs main as the only task of a fresh event loop. done is a
+  ;; thread channel that receives one value when the loop ends.
+  (define (thread-main main value task-id? sup done)
+    (reset-loop-state!)
+    (open-std-ports!)
+    (let ([fb (if (jfiber? main)
+                  main
+                  (make-jfiber main (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f #f #f #f))])
+      (unless (jfiber-env fb) (jfiber-env-set! fb (new-table)))
+      (when task-id? (hashtable-set! (jfiber-env fb) ($kw "task-id") value))
+      (when sup (jfiber-sup-set! fb sup))
+      (run-event-loop (lambda () (schedule! fb value) #f)))
+    (flush-std-ports!)
+    (tchan-push! done #t))
+  ;; (ev/thread main &opt value flags supervisor): flags :n (return nil at once instead of
+  ;; waiting for the thread to end) and :t (value is also the task-id); :a and :c are accepted
+  ;; and do nothing. The supervisor must be a thread channel.
+  (define ($ev/thread main . opt)
+    (let* ([value (if (pair? opt) (car opt) jnil)]
+           [flags (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil)]
+           [sup (if (and (pair? opt) (pair? (cdr opt)) (pair? (cddr opt))) (caddr opt) jnil)]
+           [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [(eq? flags jnil) ""]
+                     [else (jfail "ev/thread: expected keyword flags, got ~a" ($describe flags))])])
+      (cond [(procedure? main)
+             (unless (fxlogtest (procedure-arity-mask main) 3) (jfail "function must take 0 or 1 arguments"))]
+            [(not (jfiber? main)) (jfail "ev/thread: expected function or fiber, got ~a" ($describe main))])
+      (for-each (lambda (c) (unless (memv c '(#\n #\a #\c #\t)) (jfail "ev/thread: invalid flag ~a" c))) (string->list fl))
+      (let ([sup (cond [(jtchan? sup) sup]
+                       [(eq? sup jnil) (let ([s (and root-fiber (jfiber-sup root-fiber))]) (and (jtchan? s) s))]
+                       [else (jfail "ev/thread: supervisor must be a thread channel (ev/thread-chan), got ~a" ($describe sup))])]
+            [value (thread-copy value)]
+            [done ($ev/thread-chan 1)])
+        (flush-std-ports!)
+        (fork-thread (lambda () (thread-main main value (memv #\t (string->list fl)) sup done)))
+        (if (memv #\n (string->list fl))
+            ;; A bare task waits for the thread, keeping this loop alive until it ends.
+            (schedule! (make-jfiber (lambda () (tchan-take done) jnil) (bits sig-error) #f #f 'new #f jnil #f #f #f #f) jnil)
+            (tchan-take done))
+        jnil)))
+
   ;; ---- entry point ----------------------------------------------------------------
-  (define (jmain thunk)
+  (define (open-std-ports!)
     (current-output-port (transcoded-port (standard-output-port (buffer-mode block)) latin1))
-    (current-error-port (transcoded-port (standard-error-port (buffer-mode block)) latin1))
+    (current-error-port (transcoded-port (standard-error-port (buffer-mode block)) latin1)))
+  (define (flush-std-ports!)
+    (flush-output-port (current-output-port))
+    (flush-output-port (current-error-port)))
+  ;; Runs this thread's event loop until no task is left; start! schedules the first task and
+  ;; returns the root task (whose errors end the program), or #f for none.
+  (define (run-event-loop start!)
     (with-exception-handler fiber-error-handler
       (lambda ()
         ;; A full continuation, re-entered once per new fiber to run its body (see base-launch).
         (let ([job (call/cc (lambda (k) (set! base-launch k) #f))])
           (if job
               (let ([fb (car job)]) ((jfiber-caller fb) (fiber-body fb (cdr job))))
-              (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env #f #f)])
-                (schedule! root jnil)
-                (run-loop root))))))
-    (flush-output-port (current-output-port))
-    (flush-output-port (current-error-port)))
+              (run-loop (start!)))))))
+  (define (jmain thunk)
+    (open-std-ports!)
+    (run-event-loop
+      (lambda ()
+        (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env #f #f)])
+          (schedule! root jnil)
+          root)))
+    (flush-std-ports!))
 
   ;; ---- core library tail (C functions of Janet's corelib, math, array, buffer, table) -------
   (define ($cmp a b) (jcompare a b))
@@ -2920,24 +3085,35 @@
   (define gc-interval 0)
   (define ($gcinterval) gc-interval)
   (define ($gcsetinterval n) (set! gc-interval n) jnil)
-  ;; Locks exclude other threads; this runtime has one thread, so a lock held by the program
-  ;; cannot be released by anyone else, and acquiring it again would block forever.
-  (define-record-type jlock (fields (mutable held) (mutable readers)) (nongenerative janet-lock))
-  (define ($ev/lock) (make-jlock #f 0))
-  (define ($ev/rwlock) (make-jlock #f 0))
+  ;; Locks are shared between threads. A task waiting for a lock another thread holds polls
+  ;; for it (see await-poll); one held by its own thread cannot be released while that thread
+  ;; waits (Janet blocks the whole thread), so acquiring it again is an error.
+  (define-record-type jlock (fields m (mutable owner) (mutable readers)) (nongenerative janet-lock))
+  (define ($ev/lock) (make-jlock (make-mutex) #f 0))
+  (define ($ev/rwlock) ($ev/lock))
   (define (lock-check who l) (unless (jlock? l) (jfail "~a: expected lock, got ~a" who ($describe l))))
   (define ($ev/acquire-lock l)
     (lock-check 'ev/acquire-lock l)
-    (when (or (jlock-held l) (fx> (jlock-readers l) 0)) (jfail "ev/acquire-lock: lock is held; no other thread can release it"))
-    (jlock-held-set! l #t) l)
-  (define ($ev/release-lock l) (lock-check 'ev/release-lock l) (jlock-held-set! l #f) l)
+    (let ([me (get-thread-id)])
+      (when (with-mutex (jlock-m l) (eqv? (jlock-owner l) me))
+        (jfail "ev/acquire-lock: lock is held by this thread"))
+      (await-poll (lambda () (with-mutex (jlock-m l)
+                               (and (not (jlock-owner l)) (fx= (jlock-readers l) 0) (begin (jlock-owner-set! l me) #t)))))
+      l))
+  (define ($ev/release-lock l) (lock-check 'ev/release-lock l) (with-mutex (jlock-m l) (jlock-owner-set! l #f)) l)
   (define $ev/acquire-wlock $ev/acquire-lock)
   (define $ev/release-wlock $ev/release-lock)
   (define ($ev/acquire-rlock l)
     (lock-check 'ev/acquire-rlock l)
-    (when (jlock-held l) (jfail "ev/acquire-rlock: lock is held for writing; no other thread can release it"))
-    (jlock-readers-set! l (fx+ (jlock-readers l) 1)) l)
+    (let ([me (get-thread-id)])
+      (when (with-mutex (jlock-m l) (eqv? (jlock-owner l) me))
+        (jfail "ev/acquire-rlock: lock is held for writing by this thread"))
+      (await-poll (lambda () (with-mutex (jlock-m l)
+                               (and (not (jlock-owner l)) (begin (jlock-readers-set! l (fx+ (jlock-readers l) 1)) #t)))))
+      l))
   (define ($ev/release-rlock l)
-    (lock-check 'ev/release-rlock l) (jlock-readers-set! l (max 0 (fx- (jlock-readers l) 1))) l)
+    (lock-check 'ev/release-rlock l)
+    (with-mutex (jlock-m l) (jlock-readers-set! l (max 0 (fx- (jlock-readers l) 1))))
+    l)
 
 )
