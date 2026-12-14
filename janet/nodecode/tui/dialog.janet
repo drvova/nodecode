@@ -744,11 +744,19 @@
   (def width (max 8 (model :term-width)))
   (def [picture whole lead] (dialog-picture-rows dialog (- reach chrome) width))
   (def beside (if lead (math/ceil (/ (length (get-in dialog [:picture :rows])) 2)) 0))
-  [(min reach (+ chrome picture (max (dialog-body-height dialog width) beside))
-        (if (or whole (index-of (dialog :kind) [:status :privacy])) reach dialog-frame-max-height)
+  (def wants (+ chrome picture (max (dialog-body-height dialog width) beside)))
+  (def cap (if (or whole (index-of (dialog :kind) [:status :privacy])) reach dialog-frame-max-height))
+  # The landing screen shows nothing above the panel but its mark, which
+  # needs six rows and a blank: short of those, the panel takes the rows up
+  # to the top, as a short window's does, not leave them blank.
+  (def landing (and (not tight) (paint/home-screen? model) (< (- reach (min reach wants cap)) 7)))
+  (def reach (if landing (- height 3) reach))
+  [(min reach wants
+        (if landing reach cap)
         # Tight, the list stops at the rows a window just tall enough not
         # to be tight shows: a taller window never shows a shorter list.
-        (if tight (+ chrome picture docked-tight-list-rows) reach))
+        # The landing screen's 20-row window lends its panel two rows more.
+        (if tight (+ chrome picture docked-tight-list-rows (if (paint/home-screen? model) 2 0)) reach))
    reach
    (+ chrome picture (max (dialog-content-rows dialog width) beside))])
 

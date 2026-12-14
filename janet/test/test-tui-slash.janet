@@ -240,6 +240,15 @@
     (check (index-of marked [0 3]) (string h " rows: " marked " mark rows above the panel"))
     (press model :escape)))
 
+(deftest "dialog: over the landing screen, rows the mark cannot use go to the list"
+  (each [w h] [[80 24] [60 16] [120 30]]
+    (def model (frame-model w h))
+    (commands/open-help-dialog model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def top (take-while |(not (string/find "Shortcuts" $)) rows))
+    (check (<= (length top) 2) (string w "x" h ": " (length top) " rows above the panel"))
+    (press model :escape)))
+
 (deftest "dialog: a tab switched back to seats on the row the picker names"
   (def model (frame-model 100 30))
   (def d (dialog/open-picker-dialog model "Models" (seq [i :range [0 6]] (dialog/picker-row :label (string "m" i) :value i))
