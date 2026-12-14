@@ -1,0 +1,12 @@
+(:error true nil)
+(:ok true :fine)
+deadline expired
+dead
+error
+(:take true :x)
+hi you from obj
+6
+"unknown method :nope invoked on 5"
+1
+20
+nil

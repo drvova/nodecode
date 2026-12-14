@@ -8,3 +8,14 @@ bar-
 command failed with non-zero exit code 1
 ("sh"): No such file or directory
 true
+@"hello pipe"
+0
+0
+spawned
+3
+@"abcd"
+@"ef"
+nil
+0
+:core/process
+"command failed with non-zero exit code 2"

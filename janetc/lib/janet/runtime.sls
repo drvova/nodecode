@@ -35,7 +35,8 @@
     $fiber/new $fiber/status $resume $yield $first $last $empty?
     $signal $cancel $fiber/current $fiber/root $dyn $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
-    $ev/cancel $ev/go-gather $ev/select
+    $ev/cancel $ev/go-gather $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
+    $os/spawn $os/proc-wait $os/proc-kill $os/proc-close $method
     $slurp $spit $file/open $file/read $file/write $file/flush $file/close
     $eprint $eprin $eprintf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
     $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ $flush $eflush
@@ -252,6 +253,7 @@
              [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
              [(list? ds) (if (and (fixnum? k) (fx>= k 0) (fx< k (length ds))) (list-ref ds k) dflt)]
              [(eq? ds jnil) dflt]
+             [(or (jproc? ds) (jstream? ds) (jfile? ds)) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
              ;; Like janet_get: any other type has no keys, so the lookup misses.
              [else dflt])]))
   (define $in $get)
@@ -374,10 +376,20 @@
   (define ($call f . args)
     (cond [(procedure? f) (apply f args)]
           [else ($apply-ds f args)]))
+  ;; A keyword callee is a method call (vm.c resolve_method): (:m obj & args) calls
+  ;; (get obj :m) with obj and args. Other data called with one argument is looked up as in
+  ;; janet_method_invoke: collections index by the argument, anything else is a key into it.
+  (define ($method name . args)
+    (when (null? args) (jfail "method call (~a) takes at least 1 argument, got 0" ($describe name)))
+    (let ([m ($get (car args) name)])
+      (when (eq? m jnil) (jfail "unknown method ~a invoked on ~a" ($describe name) ($describe (car args))))
+      (apply $call m args)))
   (define ($apply-ds f args)
-    (cond [(jkw? f) (apply $get (car args) f (cdr args))]
-          [(or (hashtable? f) (jarray? f) (vector? f) (string? f) (jbuffer? f)) (apply $get f args)]
-          [else (jfail "~a is not callable" ($describe f))]))
+    (cond [(jkw? f) (apply $method f args)]
+          [(not (and (pair? args) (null? (cdr args))))
+           (jfail "~a called with ~a arguments, possibly expected 1" ($describe f) (length args))]
+          [(or (hashtable? f) (jarray? f) (vector? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jfile? f)) ($get f (car args))]
+          [else ($get (car args) f)]))
 
   ;; ---- predicates & types ---------------------------------------------------
   (define ($not x) (not (jtruthy x)))
@@ -402,7 +414,7 @@
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [else "abstract"])))
+               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [(jproc? x) "core/process"] [(jstream? x) "core/stream"] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -474,7 +486,7 @@
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
-          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [else "abstract"]))
+          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [(jproc? x) "core/process"] [(jstream? x) "core/stream"] [else "abstract"]))
   (define (scalar-string x)
     (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
           [(number? x) (num->string x)]
@@ -1115,60 +1127,190 @@
   (define (temp-path tag)
     (let ([dir (or (getenv "TMPDIR") (getenv "TEMP") (if windows? "." "/tmp"))])
       (format "~a/janetc-~a-~a-~a" dir tag (time-second (current-time)) (random 1000000000))))
-  ;; (os/execute args &opt flags env). Runs through the system shell with every argument quoted.
-  ;; :in, :out and :err in env may be core/file values; their data goes through temporary files.
+  ;; The shell command for (os/execute args flags env) and os/spawn, with every argument
+  ;; quoted. :in, :out and :err in env may be core/file values, whose data goes through
+  ;; temporary files, or (for os/spawn) :pipe. Returns the command, the keys that are pipes,
+  ;; and a thunk that copies temporary output into its files and removes the files.
+  (define (prepare-command who args flags env)
+    (let* ([argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
+           [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
+           [has (lambda (c) (memv c (string->list fl)))]
+           [envget (lambda (k) (if (hashtable? env) ($get env ($kw k)) jnil))]
+           [pipe? (lambda (v) (and (jkw? v) (string=? (jkw-name v) "pipe")))])
+      (when (null? argv) (jfail "~a: expected at least one argument" who))
+      ;; Without :p Janet calls execve, which takes the name as a path (relative to the current
+      ;; directory) and does not search PATH; a missing program fails as below (os.c).
+      (unless (or (has #\p) (file-exists? (car argv)))
+        (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
+      (let* ([in-f (envget "in")] [out-f (envget "out")] [err-f (envget "err")]
+             [in-t (and (jfile? in-f) (temp-path "in"))]
+             [out-t (and (jfile? out-f) (temp-path "out"))]
+             [err-t (and (jfile? err-f) (temp-path "err"))]
+             [env-prefix
+              (if (and (has #\e) (hashtable? env))
+                  (begin
+                    (when windows? (jfail "~a: :e is not supported on Windows" who))
+                    (apply string-append "env -i "
+                           (map (lambda (k) (if (or (jkw? k) (eq? k jnil)) ""
+                                                (string-append (posix-quote (jnative (string-append (to-string k) "=" (to-string ($get env k))))) " ")))
+                                ($->list ($keys env)))))
+                  "")]
+             [prog (if (or (has #\p) (exists (lambda (c) (memv c '(#\/ #\\))) (string->list (car argv))))
+                       (car argv)
+                       (string-append "./" (car argv)))]
+             [cmd (string-append env-prefix
+                                 (apply string-append (map (lambda (a) (string-append (quote-arg a) " ")) (cons prog (cdr argv))))
+                                 (if in-t (string-append "< " (quote-arg in-t) " ") "")
+                                 (if out-t (string-append "> " (quote-arg out-t) " ") "")
+                                 (if err-t (string-append "2> " (quote-arg err-t)) ""))])
+        (when in-t
+          (let ([data (get-bytevector-all (file-in who in-f))])
+            (let ([p (open-file-output-port in-t (file-options no-fail))])
+              (unless (eof-object? data) (put-bytevector p data)) (close-port p))))
+        (values cmd
+                (filter (lambda (k) (pipe? (envget k))) '("in" "out" "err"))
+                (has #\x)
+                (lambda ()
+                  (define (drain t f)
+                    (when t
+                      (let ([p (open-file-input-port t)])
+                        (let ([b (get-bytevector-all p)]) (close-port p)
+                          (unless (eof-object? b) (put-bytevector (file-out who f) b))))
+                      (delete-file t)))
+                  (drain out-t out-f) (drain err-t err-f)
+                  (when in-t (delete-file in-t)))))))
+  (define (check-exit who code x?)
+    (when (and x? (not (eqv? code 0))) (jfail "command failed with non-zero exit code ~a" code))
+    code)
   (define $os/execute
     (case-lambda
       [(args) ($os/execute args jnil jnil)]
       [(args flags) ($os/execute args flags jnil)]
       [(args flags env)
-       (let* ([argv (map (lambda (a) (jnative (to-string a))) ($->list args))]
-              [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
-              [has (lambda (c) (memv c (string->list fl)))]
-              [envget (lambda (k) (if (hashtable? env) ($get env ($kw k)) jnil))])
-         (when (null? argv) (jfail "os/execute: expected at least one argument"))
-         ;; Without :p Janet calls execve, which takes the name as a path (relative to the current
-         ;; directory) and does not search PATH; a missing program fails as below (os.c).
-         (unless (or (has #\p) (file-exists? (car argv)))
-           (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
-         (let* ([in-f (envget "in")] [out-f (envget "out")] [err-f (envget "err")]
-                [in-t (and (jfile? in-f) (temp-path "in"))]
-                [out-t (and (jfile? out-f) (temp-path "out"))]
-                [err-t (and (jfile? err-f) (temp-path "err"))]
-                [env-prefix
-                 (if (and (has #\e) (hashtable? env))
-                     (begin
-                       (when windows? (jfail "os/execute: :e is not supported on Windows"))
-                       (apply string-append "env -i "
-                              (map (lambda (k) (if (or (jkw? k) (eq? k jnil)) ""
-                                                   (string-append (posix-quote (jnative (string-append (to-string k) "=" (to-string ($get env k))))) " ")))
-                                   ($->list ($keys env)))))
-                     "")]
-                [prog (if (or (has #\p) (exists (lambda (c) (memv c '(#\/ #\\))) (string->list (car argv))))
-                          (car argv)
-                          (string-append "./" (car argv)))]
-                [cmd (string-append env-prefix
-                                    (apply string-append (map (lambda (a) (string-append (quote-arg a) " ")) (cons prog (cdr argv))))
-                                    (if in-t (string-append "< " (quote-arg in-t) " ") "")
-                                    (if out-t (string-append "> " (quote-arg out-t) " ") "")
-                                    (if err-t (string-append "2> " (quote-arg err-t)) ""))])
-           (when in-t
-             (let ([data (get-bytevector-all (file-in 'os/execute in-f))])
-               (let ([p (open-file-output-port in-t (file-options no-fail))])
-                 (unless (eof-object? data) (put-bytevector p data)) (close-port p))))
+       (let-values ([(cmd pipes x? finish) (prepare-command 'os/execute args flags env)])
+         (flush-output-port (current-output-port))
+         (let ([code (system cmd)])
+           (finish)
+           (check-exit 'os/execute code x?)))]))
+
+  ;; ---- subprocesses and streams --------------------------------------------------
+  ;; A core/stream is a pair of binary ports (either may be #f). A core/process runs its
+  ;; command under the shell, which records the exit status in a file once the command
+  ;; ends; os/proc-wait polls for it. Standard streams not requested as :pipe are pumped to
+  ;; this program's own ports while waiting; stdin not piped is closed at once.
+  (define-record-type jstream (fields (mutable in) (mutable out)) (nongenerative janet-stream))
+  (define-record-type jproc
+    (fields pid in out err (mutable code) status-file pumps x? finish)
+    (nongenerative janet-process))
+  (define (stream-check who s) (unless (jstream? s) (jfail "~a: expected core/stream, got ~a" who ($describe s))))
+  (define $os/spawn
+    (case-lambda
+      [(args) ($os/spawn args jnil jnil)]
+      [(args flags) ($os/spawn args flags jnil)]
+      [(args flags env)
+       (when windows? (jfail "os/spawn: not supported on Windows"))
+       (let-values ([(cmd pipes x? finish) (prepare-command 'os/spawn args flags env)])
+         (let ([status (temp-path "status")])
            (flush-output-port (current-output-port))
-           (let ([code (system cmd)])
-             (define (drain t f)
-               (when t
-                 (let ([p (open-file-input-port t)])
-                   (let ([b (get-bytevector-all p)]) (close-port p)
-                     (unless (eof-object? b) (put-bytevector (file-out 'os/execute f) b))))
-                 (delete-file t)))
-             (drain out-t out-f) (drain err-t err-f)
-             (when in-t (delete-file in-t))
-             (when (and (has #\x) (not (eqv? code 0)))
-               (jfail "command failed with non-zero exit code ~a" code))
-             code)))]))
+           (flush-output-port (current-error-port))
+           (let-values ([(to-in from-out from-err pid)
+                         (open-process-ports
+                           (string-append "{ " cmd " ; } ; echo $? > " (quote-arg (string-append status ".t"))
+                                          " ; mv " (quote-arg (string-append status ".t")) " " (quote-arg status))
+                           (buffer-mode block))])
+             (define (piped k) (member k pipes))
+             (unless (piped "in") (close-port to-in))
+             (make-jproc pid
+                         (if (piped "in") (make-jstream #f to-in) jnil)
+                         (if (piped "out") (make-jstream from-out #f) jnil)
+                         (if (piped "err") (make-jstream from-err #f) jnil)
+                         #f status
+                         (append (if (piped "out") '() (list (cons from-out (standard-output-port))))
+                                 (if (piped "err") '() (list (cons from-err (standard-error-port)))))
+                         x? finish))))]))
+  (define (pump! pumps final?)
+    (for-each (lambda (pp)
+                (let loop ()
+                  (when (or final? (input-port-ready? (car pp)))
+                    (let ([b (get-bytevector-some (car pp))])
+                      (unless (eof-object? b)
+                        (put-bytevector (cdr pp) b) (flush-output-port (cdr pp))
+                        (loop))))))
+              pumps))
+  (define ($os/proc-wait p)
+    (unless (jproc? p) (jfail "os/proc-wait: expected core/process, got ~a" ($describe p)))
+    (when (jproc-code p) (jfail "cannot wait twice on a process"))
+    (flush-output-port (current-output-port))
+    (let loop ()
+      (pump! (jproc-pumps p) #f)
+      (unless (file-exists? (jproc-status-file p))
+        (sleep (make-time 'time-duration 2000000 0))
+        (loop)))
+    (pump! (jproc-pumps p) #t)
+    (for-each (lambda (pp) (close-port (car pp))) (jproc-pumps p))
+    (let* ([f (jproc-status-file p)]
+           [port (open-file-input-port f)]
+           [txt (bv->s (get-bytevector-all port))])
+      (close-port port)
+      (delete-file f)
+      (let ([code (or (string->number (list->string (filter char-numeric? (string->list txt)))) -1)])
+        (jproc-code-set! p code)
+        ((jproc-finish p))
+        (check-exit 'os/proc-wait code (jproc-x? p)))))
+  (define ($os/proc-kill p . opt)
+    (unless (jproc? p) (jfail "os/proc-kill: expected core/process"))
+    (system (format "kill ~a 2>/dev/null" (jproc-pid p)))
+    (if (and (pair? opt) (jtruthy (car opt))) ($os/proc-wait p) p))
+  (define ($os/proc-close p)
+    (unless (jproc? p) (jfail "os/proc-close: expected core/process"))
+    (for-each (lambda (s) (when (jstream? s) ($ev/close s))) (list (jproc-in p) (jproc-out p) (jproc-err p)))
+    (if (jproc-code p) jnil ($os/proc-wait p)))
+  ;; (ev/read stream n &opt buf): up to n bytes (or :all to the end), appended to buf;
+  ;; nil at end of stream.
+  (define ($ev/read s n . opt)
+    (stream-check 'ev/read s)
+    (let ([in (jstream-in s)] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
+      (unless in (jfail "stream is not readable"))
+      (let ([b (if (and (jkw? n) (string=? (jkw-name n) "all")) (get-bytevector-all in) (get-bytevector-some in))])
+        (cond [(eof-object? b) (if (and (jkw? n) (string=? (jkw-name n) "all")) buf jnil)]
+              [(and (fixnum? n) (fx> (bytevector-length b) n))
+               (jfail "ev/read: internal error, read more than requested")]
+              [else (jbuffer-append! buf b) buf]))))
+  (define ($ev/chunk s n . opt)
+    (stream-check 'ev/chunk s)
+    (let ([in (jstream-in s)] [buf (if (and (pair? opt) (jbuffer? (car opt))) (car opt) ($buffer/new 0))])
+      (unless in (jfail "stream is not readable"))
+      (let ([b (get-bytevector-n in n)])
+        (if (eof-object? b) jnil (begin (jbuffer-append! buf b) buf)))))
+  (define ($ev/write s data)
+    (stream-check 'ev/write s)
+    (let ([out (jstream-out s)])
+      (unless out (jfail "stream is not writable"))
+      (put-bytevector out (bytes-of 'ev/write data))
+      (flush-output-port out)
+      jnil))
+  (define ($ev/close s)
+    (stream-check 'ev/close s)
+    (when (jstream-in s) (close-port (jstream-in s)) (jstream-in-set! s #f))
+    (when (jstream-out s) (close-port (jstream-out s)) (jstream-out-set! s #f))
+    jnil)
+  ;; Methods and fields of the abstract types, as janet_proc_get and the stream methods.
+  (define (abstract-get x k)
+    (let ([name (and (jkw? k) (jkw-name k))])
+      (cond [(not name) jnil]
+            [(jproc? x)
+             (cond [(string=? name "in") (jproc-in x)] [(string=? name "out") (jproc-out x)]
+                   [(string=? name "err") (jproc-err x)] [(string=? name "pid") (jproc-pid x)]
+                   [(string=? name "return-code") (or (jproc-code x) jnil)]
+                   [(string=? name "wait") $os/proc-wait] [(string=? name "kill") $os/proc-kill]
+                   [(string=? name "close") $os/proc-close] [else jnil])]
+            [(jstream? x)
+             (cond [(string=? name "read") $ev/read] [(string=? name "chunk") $ev/chunk]
+                   [(string=? name "write") $ev/write] [(string=? name "close") $ev/close] [else jnil])]
+            [(jfile? x)
+             (cond [(string=? name "read") $file/read] [(string=? name "write") $file/write]
+                   [(string=? name "flush") $file/flush] [(string=? name "close") $file/close] [else jnil])]
+            [else jnil])))
   (define ($os/environ)
     (let ([t (new-table)])
       (for-each (lambda (line)
@@ -1578,9 +1720,38 @@
                       (let ([t (new-table)])
                         ($table/setproto t (or (current-env) top-env))
                         (make-jfiber f (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t #f))]
-                     [else (jfail "ev/go: expected function or fiber, got ~a" ($describe f))])])
+                     [else (jfail "ev/go: expected function or fiber, got ~a" ($describe f))])]
+           ;; A task without a supervisor of its own inherits the current task's.
+           [sup (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil)))
+                    (begin (chan-check 'ev/go (cadr opt)) (cadr opt))
+                    (and root-fiber (hashtable-ref supervisors root-fiber #f)))])
+      (when sup (hashtable-set! supervisors fb sup))
       (schedule! fb v)
       fb))
+  (define supervisors (make-weak-eq-hashtable))   ; task -> supervisor channel
+  ;; janet_channel_push mode 2: hand to a waiting taker, else queue regardless of capacity.
+  (define (chan-push-nowait! c v)
+    (unless (jchan-closed? c)
+      (if (q-empty? (jchan-takers c)) (q-push! (jchan-items c) v) (schedule! (q-pop! (jchan-takers c)) v))))
+  ;; make_supervisor_event: [signal-name fiber task-id].
+  (define (supervisor-event fb)
+    (vector ($kw (if (eq? (jfiber-status fb) 'dead) "ok" (symbol->string (jfiber-status fb))))
+            fb
+            (let ([e (jfiber-env fb)]) (if e (table-lookup e ($kw "task-id") jnil) jnil))))
+  ;; (ev/deadline sec &opt tocancel tocheck): after sec seconds, cancel tocancel with
+  ;; "deadline expired" if tocheck can still be resumed.
+  (define ($ev/deadline sec . opt)
+    (unless (real? sec) (jfail "ev/deadline: expected number, got ~a" ($describe sec)))
+    (let ([tocancel (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) root-fiber)]
+          [tocheck (if (and (pair? opt) (pair? (cdr opt)) (not (eq? (cadr opt) jnil))) (cadr opt) current-fiber)])
+      (unless (and (jfiber? tocancel) (jfiber? tocheck)) (jfail "ev/deadline: expected fibers"))
+      (add-timer! (+ (now) (max sec 0))
+                  (lambda () (when ($fiber/can-resume? tocheck) ($ev/cancel tocancel "deadline expired"))))
+      tocancel))
+  ;; Timers hold a task to wake or a procedure to call, soonest first; equal times keep order.
+  (define (add-timer! when x)
+    (set! timers (let ins ([ts timers])
+                   (if (or (null? ts) (< when (caar ts))) (cons (list when x) ts) (cons (car ts) (ins (cdr ts)))))))
   (define ($ev/call f . args) ($ev/go (lambda () (apply f args))))
   (define ($ev/sleep secs)
     (unless (real? secs) (jfail "ev/sleep: expected number, got ~a" ($describe secs)))
@@ -1642,6 +1813,12 @@
                               ($ev/give c ($get cl 1)) (vector ($kw "give") c)]
                              [else (try (cdr cs))]))]
                     [else (jfail "ev/select: expected channel or [channel value], got ~a" ($describe cl))]))))))
+  (define ($ev/rselect . clauses)
+    ;; ev/select with the clauses tried in random order.
+    (let ([v (list->vector clauses)])
+      (do ([i (fx- (vector-length v) 1) (fx- i 1)]) ((fx< i 1))
+        (let* ([j (random (fx+ i 1))] [t (vector-ref v i)]) (vector-set! v i (vector-ref v j)) (vector-set! v j t)))
+      (apply $ev/select (vector->list v))))
   (define ($ev/cancel fb err)
     (unless (jfiber? fb) (jfail "ev/cancel: expected fiber"))
     (let ([w (jfiber-wait fb)])
@@ -1658,9 +1835,7 @@
   (define (park! fb req)
     (jfiber-wait-set! fb req)
     (case (car req)
-      [(sleep) (set! timers (let ins ([ts timers])
-                              (if (or (null? ts) (< (cadr req) (caar ts))) (cons (list (cadr req) fb) ts)
-                                  (cons (car ts) (ins (cdr ts))))))]
+      [(sleep) (add-timer! (cadr req) fb)]
       [(take) (q-push! (jchan-takers (cadr req)) fb)]
       [(give) (q-push! (jchan-givers (cadr req)) fb)]
       [(select) (set! select-waiters (queue-push select-waiters fb))]
@@ -1674,13 +1849,18 @@
   (define (step! fb v root)
     (let ([r (if (eq? fb root)
                  (resume-with fb v)
-                 (let ([r (if (logbit? sig-error (jfiber-mask fb))
+                 (let* ([sup (hashtable-ref supervisors fb #f)]
+                        [r (if (logbit? sig-error (jfiber-mask fb))
                               ;; The usual case: the task's mask stops its errors at resume-with,
                               ;; so no handler (and no continuation capture) is needed per step.
                               (resume-with fb v)
                               (guard (c [#t (report-task-error (jerror-value c)) jnil])
                                 (resume-with fb v)))])
-                   (when (eq? (jfiber-status fb) 'error) (report-task-error r))
+                   (let ([sig (or (jfiber-sig fb) 0)])
+                     (unless (or (fx= sig sig-await) (fx= sig sig-yield))
+                       (cond [(and sup (or (fx= sig 0) (logbit? sig (jfiber-mask fb))))
+                              (chan-push-nowait! sup (supervisor-event fb))]
+                             [(eq? (jfiber-status fb) 'error) (report-task-error r)])))
                    r))])
       (cond [(fx= (or (jfiber-sig fb) 0) sig-await) (park! fb r)]
             [(eq? (jfiber-status fb) 'pending) (schedule! fb jnil)])
@@ -1696,7 +1876,7 @@
                (when (> wait 0)
                  (sleep (make-time 'time-duration (exact (floor (* (- wait (floor wait)) 1e9))) (exact (floor wait)))))
                (set! timers (cdr timers))
-               (schedule! (cadr t) jnil)
+               (let ([x (cadr t)]) (if (procedure? x) (x) (schedule! x jnil)))
                (loop))]
             [else (void)])))
   ;; (ev/go-gather thunks): runs each as a task and waits for all; an error in one is raised.

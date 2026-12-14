@@ -373,7 +373,7 @@
       (cond
         [(macro-form? x env) (lower (expand-macros x env) env)]
         [(and (symbol? head) (not (bound? env head)) (special head)) => (lambda (h) (h args env))]
-        [(jkw? head) (ordered '$get (cons (lower (car args) env) (cons (kw-ref head) (map (lambda (a) (lower a env)) (cdr args)))))]
+        [(jkw? head) (ordered '$method (cons (kw-ref head) (map (lambda (a) (lower a env)) args)))]
         [else (lower-call head args env)])))
 
   (define (lower-call head args env)
