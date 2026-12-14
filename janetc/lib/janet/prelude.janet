@@ -105,10 +105,17 @@
   (cond
     (indexed? ind) (take-n-slice tuple/slice n ind)
     (bytes? ind) (take-n-slice string/slice n ind)
+    (dictionary? ind) (do
+                        (def res @{})
+                        (var left n)
+                        (loop [[i x] :pairs ind :until (< (-- left) 0)] (put res i x))
+                        res)
     (do
       (def res @[])
-      (var left n)
-      (each x ind (if (< (-- left) 0) (break)) (array/push res x))
+      (var key nil)
+      (repeat n
+        (if (= nil (set key (next ind key))) (break))
+        (array/push res (in ind key)))
       res)))
 (defn- drop-n-slice [f n ind]
   (def len (length ind))
@@ -116,36 +123,62 @@
     (<= 0 n len) (f ind n)
     (< (- len) n 0) (f ind 0 (+ len n))
     (f ind len)))
+(defn- drop-n-dict [f n ind]
+  (def res (f ind))
+  (var left n)
+  (loop [[i x] :pairs ind :until (< (-- left) 0)] (put res i nil))
+  res)
 (defn drop [n ind]
   (cond
     (indexed? ind) (drop-n-slice tuple/slice n ind)
     (bytes? ind) (drop-n-slice string/slice n ind)
-    (errorf "drop: unsupported type %v" (type ind))))
+    (struct? ind) (drop-n-dict struct/to-table n ind)
+    (table? ind) (drop-n-dict table/clone n ind)
+    (do
+      (var key nil)
+      (repeat n
+        (if (= nil (set key (next ind key))) (break)))
+      ind)))
 (defn take-until [pred ind]
-  (def i (find-index pred ind))
-  (def end (if (nil? i) (length ind) i))
   (cond
-    (indexed? ind) (tuple/slice ind 0 end)
-    (bytes? ind) (string/slice ind 0 end)
-    (errorf "take-until: unsupported type %v" (type ind))))
+    (indexed? ind) (tuple/slice ind 0 (or (find-index pred ind) (length ind)))
+    (bytes? ind) (string/slice ind 0 (or (find-index pred ind) (length ind)))
+    (dictionary? ind) (do
+                        (def res @{})
+                        (loop [[i x] :pairs ind :until (pred x)] (put res i x))
+                        res)
+    (do
+      (def res @[])
+      (loop [x :in ind :until (pred x)] (array/push res x))
+      res)))
 (defn take-while [pred ind] (take-until (complement pred) ind))
+(defn- drop-until-dict [f pred ind]
+  (def res (f ind))
+  (loop [[i x] :pairs ind :until (pred x)] (put res i nil))
+  res)
 (defn drop-until [pred ind]
-  (def i (find-index pred ind))
-  (def start (if (nil? i) (length ind) i))
   (cond
-    (indexed? ind) (tuple/slice ind start)
-    (bytes? ind) (string/slice ind start)
-    (errorf "drop-until: unsupported type %v" (type ind))))
+    (indexed? ind) (tuple/slice ind (or (find-index pred ind) (length ind)))
+    (bytes? ind) (string/slice ind (or (find-index pred ind) (length ind)))
+    (struct? ind) (drop-until-dict struct/to-table pred ind)
+    (table? ind) (drop-until-dict table/clone pred ind)
+    (do
+      (find pred ind)
+      ind)))
 (defn drop-while [pred ind] (drop-until (complement pred) ind))
-(defn partition [n ind]
+(defn- partition-slice [f n x]
   (var i 0)
-  (def len (length ind))
+  (def len (length x))
   (def ret @[])
-  (def slicer (if (bytes? ind) string/slice tuple/slice))
   (while (< i len)
-    (array/push ret (slicer ind i (min len (+ i n))))
+    (array/push ret (f x i (min len (+ i n))))
     (+= i n))
   ret)
+(defn partition [n x]
+  (cond
+    (indexed? x) (partition-slice tuple/slice n x)
+    (bytes? x) (partition-slice string/slice n x)
+    (partition-slice tuple/slice n (values x))))
 
 # ---- building collections ------------------------------------------------------------
 (defn mapcat [f ind & inds]
@@ -264,8 +297,14 @@
 (defn compare<= [x y] (<= (compare x y) 0))
 (defn compare> [x y] (> (compare x y) 0))
 (defn compare>= [x y] (>= (compare x y) 0))
-(defn mean [xs]
-  (if (zero? (length xs)) math/nan (/ (sum xs) (length xs))))
+(defn mean [x]
+  (if (lengthable? x)
+    (if (zero? (length x)) math/nan (/ (sum x) (length x)))
+    (do
+      (var accum 0)
+      (var total 0)
+      (each v x (+= accum v) (++ total))
+      (if (zero? total) math/nan (/ accum total)))))
 (defn product [xs]
   (var acc 1)
   (each x xs (set acc (* acc x)))

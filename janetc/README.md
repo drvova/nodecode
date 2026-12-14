@@ -86,6 +86,13 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **loop.** `loop`, `seq` and `generate` take the verbs `:in`, `:keys`, `:pairs`, `:range`, `:range-to`,
   `:down`, `:down-to` and `:iterate`, and the modifiers `:while`, `:until`, `:let`, `:before`,
   `:after`, `:repeat`, `:when` and `:unless`. They are rewritten into internal loops.
+  As in boot.janet, a one-term `:down [n]` counts down to 0, and a nil limit makes `:range` endless
+  and `:down` empty.
+- **Sequences.** `next`, `in`, `each`, `keys`, `values` and `pairs` walk a fiber by resuming it (key 0,
+  the last yielded value), so the prelude's sequence functions (`take`, `drop`, `take-until`,
+  `drop-until`, `partition`, `mean`, `filter`, `find`, `frequencies`, `distinct`, ...) accept fibers.
+  `take`/`drop` (and the `-until` forms) on a dictionary return a table; keywords and symbols are
+  byte sequences.
 - **match.** In a pattern, a symbol binds and `_` ignores. `(@ x)` compares with `x`, and `(pattern guard)`
   adds a condition. Tuple patterns (with `&` rest) match indexed values at least as long as the
   pattern. Struct patterns match dictionaries that hold every key. Anything else is compared with `=`.

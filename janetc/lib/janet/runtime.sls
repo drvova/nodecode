@@ -277,6 +277,7 @@
              [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
              [(list? ds) (if (and (fixnum? k) (fx>= k 0) (fx< k (length ds))) (list-ref ds k) dflt)]
              [(eq? ds jnil) dflt]
+             [(jfiber? ds) (if (eqv? k 0) (jfiber-last ds) dflt)]
              [(or (jproc? ds) (jstream? ds) (jsock? ds) (jaddr? ds) (jfile? ds)) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
              ;; Like janet_get: any other type has no keys, so the lookup misses.
              [else dflt])]))
@@ -304,6 +305,8 @@
           [(hashtable? ds) (hashtable-size ds)]
           [(jbuffer? ds) (jbuffer-len ds)]
           [(list? ds) (length ds)]
+          [(symbol? ds) (bytevector-length (s->bv (symbol->string ds)))]
+          [(jkw? ds) (bytevector-length (s->bv (jkw-name ds)))]
           [else (jfail "length: no length for ~a" ($describe ds))]))
 
   ;; Values of an indexed or associative collection as a Scheme list (iteration order for tables is unspecified).
@@ -317,6 +320,8 @@
           [(jbuffer? ds) (let loop ([i (fx- (jbuffer-len ds) 1)] [acc '()])
                            (if (fx< i 0) acc (loop (fx- i 1) (cons (bytevector-u8-ref (jbuffer-bytes ds) i) acc))))]
           [(eq? ds jnil) '()]
+          [(or (symbol? ds) (jkw? ds)) (bytevector->u8-list (bytes-of 'each ds))]
+          [(jfiber? ds) (let loop ([acc '()]) (if (fiber-step! ds) (loop (cons (jfiber-last ds) acc)) (reverse acc)))]
           [else (jfail "cannot iterate over ~a" ($describe ds))]))
 
   (define ($each ds f)
@@ -324,22 +329,28 @@
            ;; Re-read the count each step so pushes during iteration are visited, as in Janet.
            (let loop ([i 0]) (when (fx< i (jarray-count ds)) (f (vector-ref (jarray-data ds) i)) (loop (fx+ i 1))))]
           [(vector? ds) (vector-for-each f ds)]
-          [(jfiber? ds)
-           (let loop ()
-             (let ([v ($resume ds)])
-               (when (eq? (jfiber-status ds) 'pending) (f v) (loop))))]
+          [(jfiber? ds) (let loop () (when (fiber-step! ds) (f (jfiber-last ds)) (loop)))]
           [else (for-each f ($->list ds))])
     jnil)
   (define ($slice-from ds i)
     (let ([l ($->list ds)]) (list->vector (if (> (length l) i) (list-tail l i) '()))))
+  ;; janet_next on a fiber: resume a new or suspended fiber; #t when it yielded (key 0, value
+  ;; in its last value), #f once it has finished or cannot be resumed.
+  (define (fiber-step! fb)
+    (and (memq (jfiber-status fb) '(new pending))
+         (begin ($resume fb) (eq? (jfiber-status fb) 'pending))))
   (define (keys-of ds)
     (cond [(hashtable? ds) (vector->list (hashtable-keys ds))]
+          [(jfiber? ds) (map (lambda (v) 0) ($->list ds))]
           [else (iota ($length ds))]))
   (define ($eachk ds f) (for-each f (keys-of ds)) jnil)
-  (define ($eachp ds f) (for-each (lambda (k) (f (vector k ($get ds k)))) (keys-of ds)) jnil)
+  (define ($eachp ds f)
+    (if (jfiber? ds) (for-each (lambda (v) (f (vector 0 v))) ($->list ds)) (for-each (lambda (k) (f (vector k ($get ds k)))) (keys-of ds)))
+    jnil)
   (define ($keys ds) (list->jarray (keys-of ds)))
   (define ($values ds) (list->jarray ($->list ds)))
-  (define ($pairs ds) (list->jarray (map (lambda (k) (vector k ($get ds k))) (keys-of ds))))
+  (define ($pairs ds)
+    (if (jfiber? ds) (list->jarray (map (lambda (v) (vector 0 v)) ($->list ds))) (list->jarray (map (lambda (k) (vector k ($get ds k))) (keys-of ds)))))
 
   (define ($array/push a . xs) (for-each (lambda (x) (jarray-push! a x)) xs) a)
   (define ($array/pop a)
@@ -2796,7 +2807,8 @@
     (case-lambda
       [(ds) ($next ds jnil)]
       [(ds k)
-       (cond [(hashtable? ds)
+       (cond [(jfiber? ds) (if (fiber-step! ds) 0 jnil)]
+             [(hashtable? ds)
               (let* ([ks (hashtable-keys ds)] [n (vector-length ks)])
                 (if (eq? k jnil)
                     (if (fx= n 0) jnil (vector-ref ks 0))
