@@ -403,6 +403,9 @@
     (var aux nil)
     (var decider nil)
     (var model-rows @[])
+    # Why the list could not be read, said over its rows (the Connect row
+    # stays, so the list is never empty and the empty label never shows).
+    (var load-error (when (model :disconnected) "the organism is not connected"))
     (var d nil)
     (defn on-tab [] (get-in d [:tabs (or (d :tab) 0) :value]))
     (set d (dialog/open-picker-dialog
@@ -453,7 +456,8 @@
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))
       (put d :rows (if (= lands :backup) (array ;model-rows)
-                     @[;(auxiliary-rows aux model-rows) ;(decider-rows decider)
+                     @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
+                       ;(auxiliary-rows aux model-rows) ;(decider-rows decider)
                        (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
                        ;model-rows ;(backup-rows state)]))
       (dialog/forget-visible-memo d)
@@ -477,6 +481,7 @@
                                  (let [t (or (model :target) {})] [(get t "provider") (get t "model")]))))
     (defn take-models [model v]
       (when (= d (dialog/current model))
+        (set load-error (v :error))
         (def rows (if (v :error) @[] (models-rows v)))
         (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
         # The model this session runs on says so: "main", which reads true
@@ -491,17 +496,22 @@
         (put d :empty-label (if (v :error) (v :error) "No models found"))
         (def t (or (model :target) {}))
         (when (and (not seated) (= "main" (on-tab)))
-          (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) (dialog/picker-visible-rows d))
-                                (if provider 2 0))))
+          (def visible (dialog/picker-visible-rows d))
+          (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) visible)
+                                (dialog/past-headings visible (if provider 2 0) 1))))
         (set seated true)
         (dialog/forget-visible-memo d)))
-    (api-call model "GET" "/api/gateway/models" nil take-models)
+    # Away from the organism nothing answers: said at once, not after the
+    # read's long wait.
+    (if load-error
+      (take-models model {:error load-error})
+      (api-call model "GET" "/api/gateway/models" nil take-models))
     # The listings past their time (or never fetched) are fetched anew by
     # the gateway, whose cells' hooks on a listing run, then the list is
     # read again into the picker still open (upstream's
     # start-provider-models-refresh).  One refresh at a time.
     (def stale (try (provider/stale-provider-ids) ([_] [])))
-    (when (and (not (empty? stale)) (not refreshing))
+    (when (and (not (empty? stale)) (not refreshing) (not (model :disconnected)))
       (set refreshing true)
       (api-call model "POST" "/api/gateway/provider-models/refresh" {"ids" stale}
                 (fn [model _]

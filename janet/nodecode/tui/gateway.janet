@@ -122,6 +122,8 @@
   REFUSAL why the organism would not run on TARGET."
   [store-path &named session continue target]
   (def [port proc] (client/find-or-start store-path :extra-env {"NODECODE_AUTO_EXIT" "1"}))
+  # Reaped when it ends, or it lingers as a zombie under this shell.
+  (when proc (ev/spawn (try (os/proc-wait proc) ([_] nil))))
   (def conn (client/connect port :client-id "nodecode-tui"))
   (var sid session)
   (var notice nil)

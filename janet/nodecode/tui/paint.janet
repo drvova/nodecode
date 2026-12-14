@@ -199,7 +199,9 @@
   under 12 columns."
   [model n]
   (def state (model :state))
-  (when (and (>= n 12) (state :session-usage))
+  # Away from the organism the session's figures stand still: no meter
+  # beside the word that says so.
+  (when (and (>= n 12) (state :session-usage) (not (model :disconnected)))
     (def used (ig/context-occupancy-tokens (state :context-usage)))
     (def window (context-window (state :context-usage)))
     (when (and window (pos? window) (pos? used))

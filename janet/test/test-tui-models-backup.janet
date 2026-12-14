@@ -232,4 +232,18 @@
   (check (= "/api/gateway/models" (last paths)) "the list read again after it")
   (check (< 1 (length (filter |(= "/api/gateway/models" $) paths))) "twice in all"))
 
+(deftest "/models: away from the organism the list says why it is empty, at once"
+  (array/clear calls)
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 100 40))
+  (put model :disconnected true)
+  (models/open-models-picker model)
+  (def d (dialog/current model))
+  (def rows (dialog/picker-visible-rows d))
+  (check (= "Couldn't load models: the organism is not connected" ((first rows) :label)) ((first rows) :label))
+  (check ((first rows) :heading) "a row that cannot be picked")
+  (check (not ((dialog/picker-highlighted-row d) :heading)) "the highlight is past it")
+  (check (not (find |(= "/api/gateway/models" ($ 1)) calls)) "nothing is asked of the organism")
+  (press model :escape))
+
 (finish)

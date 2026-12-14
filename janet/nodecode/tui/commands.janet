@@ -35,6 +35,7 @@
 (import ../images)
 (import ../term/message :as msg)
 (import ./theme)
+(import /nodecode/ui/text)
 (import ./themes)
 (import ./keys)
 (import ./model :as m)
@@ -187,6 +188,12 @@
   (when cmd (ev/go (fn [] (cmd))))
   nil)
 
+(defn- named-text
+  "The status a rename says: the new title, cut with an … past 60 columns
+  (the header and the sessions list show it whole)."
+  [title]
+  (string "Named: " (text/clip (string (or title "")) 60)))
+
 (defn rename-session
   "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
   POST it; AFTER runs with the new name once named, and with nil when the
@@ -204,7 +211,7 @@
                      (fn [model v]
                        (if (v :error) (show model (v :error) :error-p true)
                          (do (when (= sid (session-id model)) (put model :session-title (v "title")))
-                           (show model (string "Named: " (v "title")))
+                           (show model (named-text (v "title")))
                            (when after (after model (v "title"))))))))))
   (dialog/set-dialog model d)
   nil)
@@ -852,12 +859,15 @@
                           n)
                         "session.md"))
           (def path (markdown-export-path args name))
-          (util/mkdirp (util/dirname path))
-          (spit path body)
+          (try (do (util/mkdirp (util/dirname path)) (spit path body))
+            ([e] (error (string "could not write " path " (" e ")"))))
           (string "exported to " path))
         (fn [model v]
           (if-let [why (dialog/off-loop-failure v)]
-            (show model (string "export failed: " why) :error-p true)
+            # The line goes back to fix, as a refused command's does.
+            (do (when (empty? (editor/value (model :editor)))
+                  (history/replace-composer-text model (string/trimr (string "/export " (or args "")))))
+              (show model (string "export failed: " why) :error-p true))
             (show model v))))))
   nil)
 
@@ -909,7 +919,7 @@
                              (rename-session model sid (model :session-title))
                              (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" args}
                                        (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                                       (do (put model :session-title (v "title")) (show model (string "Named: " (v "title"))))))))
+                                                       (do (put model :session-title (v "title")) (show model (named-text (v "title"))))))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
