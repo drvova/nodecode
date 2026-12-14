@@ -619,6 +619,10 @@
                  (lower `(do (def ,acc (array)) (loop ,(car a) (array/push ,acc (do ,@(cdr a)))) ,acc) env)))]
       [(generate) (lambda (a env) (lower `(fiber/new (fn #() (loop ,(car a) (yield (do ,@(cdr a)))))) env))]
       [(coro) (lambda (a env) (lower `(fiber/new (fn #() ,@a)) env))]
+      ;; boot.janet: (ev/spawn & body) is (ev/go (fn [&] ;body)); (ev/gather & bodies) is
+      ;; (ev/go-gather [(fn [] body) ...]).
+      [(ev/spawn) (lambda (a env) (lower `(ev/go (fn #() ,@a)) env))]
+      [(ev/gather) (lambda (a env) (lower `(ev/go-gather (array ,@(map (lambda (b) `(fn #() ,b)) a))) env))]
       [(try) (lambda (a env)
                (let* ([handler (cadr a)] [bind (vector->list (car handler))] [c (temp "c")])
                  (let*-values ([(binds names) (destructure (car bind) `(jerror-value ,c) env)]

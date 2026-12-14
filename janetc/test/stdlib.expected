@@ -32,6 +32,33 @@ core/peg 0
 @[true]
 @[:1 :2]
 (31 255 1000 -2.5 nil 1000)
+@["a" "bb" "" "c"]
+@["1" "22" "333"]
+@["1234" "1" "2"]
+@["key" "42"]
+@["y"]
+@[513 258 127 32512]
+@["7" "7"]
+@["q"]
+@["q"]
+red dflt
+red
+red/missing
+no-env
+red
+green
+42 42
+took 0
+took 1
+took 2
+@[:fast :slow]
+@[1 2 3]
+2 2 true
+take a
+task saw stopped
+dead
+inner-woke
+main continues
 true false
 line one
 line two

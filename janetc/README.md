@@ -102,16 +102,30 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   Private definitions (`def-`, `defn-`, ...) are usable inside their module and invisible to importers.
 - Fibers follow Janet's signal model: error, debug, yield and user0-9, the masks `:a :d :e :t :u :y
   :w :r :0-:9`, `signal`, `cancel`, `fiber/current` and `fiber/root`. A signal the fiber does not
-  block propagates through the resumer's fiber, and resuming that fiber resumes the child. Fiber
-  environments (`:i`/`:p`) are accepted but not modelled; there is no event loop (`ev/`).
+  block propagates through the resumer's fiber, and resuming that fiber resumes the child.
+  Environments follow `fiber.c`: `:i` shares the creator's table, `:p` gets a child table, and
+  otherwise a fiber has none; `dyn`, `setdyn`, `fiber/getenv`, `fiber/setenv`.
+- The program runs as the root task of an event loop (single-threaded, as in Janet): `ev/go`,
+  `ev/call`, `ev/spawn`, `ev/sleep`, `ev/chan`, `ev/give`, `ev/take`, `ev/chan-close`, `ev/count`,
+  `ev/capacity`, `ev/full`, `ev/select`, `ev/cancel`, `ev/gather`, `ev/go-gather`. A waiting task
+  emits the await signal (user9), which passes through nested fibers to the scheduler. Tasks get
+  Janet's `:t` mask and a child environment; an uncaught task error is printed and the loop goes
+  on. Not implemented: supervisors, `ev/deadline`, `ev/rselect`, threads (`ev/thread`), and
+  asynchronous streams; file and process I/O block the loop.
 - The library is a core subset (see the runtime exports). PEG: `peg/compile`, `peg/match`,
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
-  `backref`/`backmatch`, `cmt`, `number`, `lenprefix` and `error`; `split`, `sub`, `uint` and `int`
-  are not implemented. Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
+  `backref`/`backmatch`, `cmt`, `cms`, `number`, `lenprefix`, `error`, `sub`, `split`, `til`,
+  `nth`, `only-tags`, `unref` and `uint`/`int`/`uint-be`/`int-be` (semantics from `peg.c`). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
   `file/close`. OS: `os/getenv`, `os/setenv`, `os/time`, `os/clock`, `os/exit`, `os/cwd`,
-  `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`; also `eprint`, `eprin`, `eprintf`,
-  `scan-number`, `keyword`, `symbol`. There is no networking, no `os/shell`/`os/spawn`. `string/` has `join`, `format`, `slice`, `find`, `find-all`, `has-prefix?`,
+  `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`, `os/environ`, `os/shell` (C `system`
+  status, as Janet) and `os/execute` (flags `:e :p :x`; `:in`/`:out`/`:err` may be files, passed
+  through temporary files; arguments are quoted for the system shell); also `eprint`, `eprin`,
+  `eprintf`, `scan-number`, `keyword`, `symbol`. Not implemented: `os/spawn` and process
+  streams, networking (`net/`), and native C modules, which need Janet's C ABI and VM.
+- Strings are Chez character strings and Janet's byte operations work on their UTF-8 encoding,
+  so a byte at or above 0x80 that is not part of valid UTF-8 (e.g. `"\xff"`) cannot be held as
+  one byte. `string/` has `join`, `format`, `slice`, `find`, `find-all`, `has-prefix?`,
   `has-suffix?`, `split`, `replace`, `replace-all`, `ascii-upper`, `ascii-lower`, `trim`,
   `triml`, `trimr`, `repeat`, `reverse`, `bytes` and `from-bytes`, all on UTF-8 bytes as in Janet.
 - Number printing follows Janet's `pp.c`: zero prints as `0`, integral values within ±2^53 print as integers,
@@ -133,5 +147,6 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
   as in Janet.
 - The `poc` and `features` golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
-  source) line for line. `strings` and `stdlib` (string/, match, fibers, PEG, files, OS) were written from Janet's
-  documentation and have not yet been compared with a Janet binary.
+  source) line for line. `strings`, `stdlib` and `posix` (string/, match, fibers, PEG, files, OS, the event loop)
+  were written from Janet's documentation and C source and have not yet been compared with a
+  Janet binary. `posix` is skipped on Windows.

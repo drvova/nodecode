@@ -33,10 +33,12 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $cancel $fiber/current $fiber/root
+    $signal $cancel $fiber/current $fiber/root $dyn $setdyn $fiber/getenv $fiber/setenv
+    $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
+    $ev/cancel $ev/go-gather $ev/select
     $slurp $spit $file/open $file/read $file/write $file/flush $file/close
     $eprint $eprin $eprintf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
-    $os/rm $os/rename $os/dir $os/which
+    $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ
     $scan-number $keyword $symbol
     $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all)
   (import (chezscheme))
@@ -376,7 +378,7 @@
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [else "abstract"])))
+               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -448,7 +450,7 @@
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
-          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [else "abstract"]))
+          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [else "abstract"]))
   (define (scalar-string x)
     (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
           [(number? x) (num->string x)]
@@ -816,7 +818,7 @@
   ;; fiber's mask blocks stops at its resumer; any other is re-raised by the resumer's own
   ;; fiber, and resuming that fiber later resumes the child that signalled.
   (define-record-type jfiber
-    (fields fn mask (mutable k) (mutable caller) (mutable status) (mutable error) (mutable last) (mutable sig))
+    (fields fn mask (mutable k) (mutable caller) (mutable status) (mutable error) (mutable last) (mutable sig) (mutable env))
     (nongenerative janet-fiber))
   (define current-fiber #f)
   (define root-fiber #f)
@@ -838,7 +840,7 @@
             [(#\y) (bits sig-yield)]
             [(#\w) (bits (sig-user 9))]
             [(#\r) (bits (sig-user 8))]
-            [(#\i #\p) 0]
+            [(#\i #\p) 0]   ; environment flags, handled by fiber/new
             [else (if (char-numeric? c) (bits (sig-user (fx- (char->integer c) 48)))
                       (jfail "fiber/new: invalid flag ~a" c))])))
       0 (string->list flags)))
@@ -848,7 +850,27 @@
       [(f flags)
        (unless (procedure? f) (jfail "fiber/new: expected function"))
        (let ([fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])])
-         (make-jfiber f (mask-of fl) #f #f 'new #f jnil #f))]))
+         ;; :i shares the creator's environment table, :p gets a new one whose prototype is the
+         ;; creator's; otherwise the fiber has none and dyn sees nothing (fiber.c).
+         (make-jfiber f (mask-of fl) #f #f 'new #f jnil #f
+                      (cond [(memv #\i (string->list fl)) (ensure-env!)]
+                            [(memv #\p (string->list fl)) (let ([t (new-table)]) ($table/setproto t (ensure-env!)) t)]
+                            [else #f])))]))
+  ;; The program's own environment plays the part of the root fiber's.
+  (define top-env (new-table))
+  (define (current-env) (if current-fiber (jfiber-env current-fiber) top-env))
+  (define (ensure-env!)
+    (or (current-env) (let ([t (new-table)]) (jfiber-env-set! current-fiber t) t)))
+  (define $dyn
+    (case-lambda
+      [(k) ($dyn k jnil)]
+      [(k dflt) (let* ([e (current-env)] [v (if e (table-lookup e (jkey k) jnil) jnil)])
+                  (if (eq? v jnil) dflt v))]))
+  (define ($setdyn k v) (hashtable-set! (ensure-env!) (jkey k) v) v)
+  (define ($fiber/getenv f) (or (jfiber-env f) jnil))
+  (define ($fiber/setenv f t)
+    (jfiber-env-set! f (if (eq? t jnil) #f (begin (unless (table? t) (jfail "fiber/setenv: expected table")) t)))
+    f)
   (define ($fiber/last-value f) (jfiber-last f))
   (define ($fiber/can-resume? f) (and (not (memq (jfiber-status f) '(dead error alive))) #t))
   (define ($fiber/status f) ($kw (symbol->string (jfiber-status f))))
@@ -1033,6 +1055,95 @@
       ($kw (cond [(string-search mt "osx") "macos"] [(string-search mt "nt") "windows"]
                  [(string-search mt "fb") "freebsd"] [(string-search mt "ob") "openbsd"]
                  [(string-search mt "nb") "netbsd"] [else "linux"]))))
+  (define windows? (let* ([mt (symbol->string (machine-type))] [n (string-length mt)])
+                     (and (>= n 2) (string=? (substring mt (- n 2) n) "nt"))))
+  ;; (os/shell str): the raw status of C's system(), as Janet returns it; on POSIX a normal
+  ;; exit code n reads as n*256 and death by signal s as s. Chez's system decodes both.
+  (define $os/shell
+    (case-lambda
+      [() #t]   ; system(NULL): a command processor is available
+      [(cmd) (flush-output-port (current-output-port))
+             (let ([c (system (to-string cmd))])
+               (cond [windows? c] [(< c 0) (- c)] [else (* c 256)]))]))
+  (define (posix-quote a)
+    (string-append "'" (apply string-append (map (lambda (c) (if (char=? c #\') "'\\''" (string c))) (string->list a))) "'"))
+  ;; CommandLineToArgvW rules: backslashes double only before a quote.
+  (define (windows-quote a)
+    (if (and (> (string-length a) 0) (not (exists (lambda (c) (memv c '(#\space #\tab #\"))) (string->list a))))
+        a
+        (let loop ([cs (string->list a)] [bs 0] [acc '()])
+          (cond [(null? cs) (list->string (reverse (cons #\" (append (make-list bs #\\) acc '()) )) )]
+                [(char=? (car cs) #\\) (loop (cdr cs) (+ bs 1) (cons #\\ acc))]
+                [(char=? (car cs) #\") (loop (cdr cs) 0 (append (list #\" #\\) (make-list bs #\\) acc))]
+                [else (loop (cdr cs) 0 (cons (car cs) acc))]))))
+  (define (quote-arg a) (if windows? (windows-quote a) (posix-quote a)))
+  (define (temp-path tag)
+    (let ([dir (or (getenv "TMPDIR") (getenv "TEMP") (if windows? "." "/tmp"))])
+      (format "~a/janetc-~a-~a-~a" dir tag (time-second (current-time)) (random 1000000000))))
+  ;; (os/execute args &opt flags env). Runs through the system shell with every argument quoted.
+  ;; :in, :out and :err in env may be core/file values; their data goes through temporary files.
+  (define $os/execute
+    (case-lambda
+      [(args) ($os/execute args jnil jnil)]
+      [(args flags) ($os/execute args flags jnil)]
+      [(args flags env)
+       (let* ([argv (map to-string ($->list args))]
+              [fl (cond [(jkw? flags) (jkw-name flags)] [(string? flags) flags] [else ""])]
+              [has (lambda (c) (memv c (string->list fl)))]
+              [envget (lambda (k) (if (hashtable? env) ($get env ($kw k)) jnil))])
+         (when (null? argv) (jfail "os/execute: expected at least one argument"))
+         (unless (or (has #\p) (path-absolute? (car argv)) (exists (lambda (c) (memv c '(#\/ #\\))) (string->list (car argv))))
+           (jfail "os/execute: ~a is not an absolute path; pass :p to search PATH" (car argv)))
+         (let* ([in-f (envget "in")] [out-f (envget "out")] [err-f (envget "err")]
+                [in-t (and (jfile? in-f) (temp-path "in"))]
+                [out-t (and (jfile? out-f) (temp-path "out"))]
+                [err-t (and (jfile? err-f) (temp-path "err"))]
+                [env-prefix
+                 (if (and (has #\e) (hashtable? env))
+                     (begin
+                       (when windows? (jfail "os/execute: :e is not supported on Windows"))
+                       (apply string-append "env -i "
+                              (map (lambda (k) (if (or (jkw? k) (eq? k jnil)) ""
+                                                   (string-append (posix-quote (string-append (to-string k) "=" (to-string ($get env k)))) " ")))
+                                   ($->list ($keys env)))))
+                     "")]
+                [cmd (string-append env-prefix
+                                    (apply string-append (map (lambda (a) (string-append (quote-arg a) " ")) argv))
+                                    (if in-t (string-append "< " (quote-arg in-t) " ") "")
+                                    (if out-t (string-append "> " (quote-arg out-t) " ") "")
+                                    (if err-t (string-append "2> " (quote-arg err-t)) ""))])
+           (when in-t
+             (let ([data (get-bytevector-all (file-in 'os/execute in-f))])
+               (let ([p (open-file-output-port in-t (file-options no-fail))])
+                 (unless (eof-object? data) (put-bytevector p data)) (close-port p))))
+           (flush-output-port (current-output-port))
+           (let ([code (system cmd)])
+             (define (drain t f)
+               (when t
+                 (let ([p (open-file-input-port t)])
+                   (let ([b (get-bytevector-all p)]) (close-port p)
+                     (unless (eof-object? b) (put-bytevector (file-out 'os/execute f) b))))
+                 (delete-file t)))
+             (drain out-t out-f) (drain err-t err-f)
+             (when in-t (delete-file in-t))
+             (when (and (has #\x) (not (eqv? code 0)))
+               (jfail "command failed with non-zero exit code ~a" code))
+             code)))]))
+  (define ($os/environ)
+    (let ([t (new-table)])
+      (for-each (lambda (line)
+                  (let ([i (let loop ([i 0]) (cond [(= i (string-length line)) #f] [(char=? (string-ref line i) #\=) i] [else (loop (+ i 1))]))])
+                    (when (and i (> i 0)) (hashtable-set! t (substring line 0 i) (substring line (+ i 1) (string-length line))))))
+                (environ-lines))
+      t))
+  (define (environ-lines)
+    (let-values ([(to-stdin from-stdout from-stderr pid)
+                  (open-process-ports (if windows? "set" "env") (buffer-mode block) (native-transcoder))])
+      (close-port to-stdin)
+      (let loop ([acc '()])
+        (let ([l (get-line from-stdout)])
+          (if (eof-object? l) (begin (close-port from-stdout) (close-port from-stderr) (reverse acc))
+              (loop (cons (let ([n (string-length l)]) (if (and (> n 0) (char=? (string-ref l (- n 1)) #\return)) (substring l 0 (- n 1)) l)) acc)))))))
   (define (string-search s sub)
     (let ([n (string-length s)] [m (string-length sub)])
       (let loop ([i 0]) (cond [(> (+ i m) n) #f] [(string=? (substring s i (+ i m)) sub) #t] [else (loop (+ i 1))]))))
@@ -1205,14 +1316,72 @@
           [(drop) (let-values ([(j got) (collect (lambda () (m (car a) i gs)))]) j)]
           [(backref ->)
            (let ([e (assoc (car a) tags)])
-             (unless e (pfail "no capture tagged ~a" ($describe (car a))))
-             (push! (cdr e) (opt-tag (cdr a))) i)]
+             (and e (begin (push! (cdr e) (opt-tag (cdr a))) i)))]
           [(backmatch)
            (let ([e (if (null? a) (and (pair? caps) (cons #f (car caps))) (assoc (car a) tags))])
              (and e (m (to-string (cdr e)) i gs)))]
           [(error)
            (let ([j (if (null? a) i (m (car a) i gs))])
              (and j (pfail "match error at line ~a" (let loop ([k 0] [l 1]) (if (fx= k i) l (loop (fx+ k 1) (if (fx= (bytevector-u8-ref bytes k) 10) (fx+ l 1) l)))))))]
+          ;; (sub window p): p must match inside the text window matched; consumes the window.
+          [(sub) (let ([w (m (car a) i gs)])
+                   (and w (let ([saved n])
+                            (set! n w)
+                            (let ([r (m (cadr a) i gs)]) (set! n saved) (and r w)))))]
+          ;; (til terminus p): p must match the text before the terminus; consumes through it.
+          [(til) (let loop ([t i])
+                   (cond [(fx> t n) #f]
+                         [(let ([s (snapshot)]) (let ([e (m (car a) t gs)]) (restore! s) e))
+                          => (lambda (e) (let ([saved n])
+                                           (set! n t)
+                                           (let ([r (m (cadr a) i gs)]) (set! n saved) (and r e))))]
+                         [else (loop (fx+ t 1))]))]
+          ;; (split sep p): p must match every chunk between separators; consumes all input.
+          [(split)
+           (let ([saved n])
+             (let outer ([text i] [chunk-start i])
+               (if (fx> text saved)
+                   saved
+                   (let find ([text text])
+                     (let* ([chunk-end text]
+                            [check (and (fx<= text saved) (let ([s (snapshot)]) (let ([c (m (car a) text gs)]) (restore! s) c)))])
+                       (cond [(and (not check) (fx< text saved)) (find (fx+ text 1))]
+                             [else
+                              (let ([next (or check (fx+ saved 1))])
+                                (set! n chunk-end)
+                                (let ([r (m (cadr a) chunk-start gs)])
+                                  (set! n saved)
+                                  (cond [(not r) #f]
+                                        [(fx= next chunk-start) #f]
+                                        [else (outer next next)])))]))))))]
+          [(nth)
+           (let-values ([(j got) (collect (lambda () (m (cadr a) i gs)))])
+             (and j (fx< (car a) (length got)) (begin (push! (list-ref got (car a)) (opt-tag (cddr a))) j)))]
+          [(only-tags) (let-values ([(j got) (collect (lambda () (m (car a) i gs)))]) j)]
+          [(unref)
+           (let* ([before tags] [j (m (car a) i gs)])
+             (and j (let keep ([ts tags] [acc '()])
+                      (if (eq? ts before)
+                          (begin (set! tags (append (reverse acc) before)) j)
+                          (keep (cdr ts) (if (and (pair? (cdr a)) (not (equal? (caar ts) (cadr a)))) (cons (car ts) acc) acc))))))]
+          [(uint int uint-be int-be)
+           (let ([w (car a)])
+             (and (fx<= (fx+ i w) n)
+                  (let* ([be? (memq h '(uint-be int-be))]
+                         [u (let loop ([k 0] [acc 0])
+                              (if (fx= k w) acc
+                                  (loop (fx+ k 1) (+ (* acc 256) (bytevector-u8-ref bytes (fx+ i (if be? k (fx- w k 1))))))))]
+                         [v (if (and (memq h '(int int-be)) (fx> w 0) (>= u (expt 2 (- (* 8 w) 1)))) (- u (expt 2 (* 8 w))) u)])
+                    (push! (jnorm v) (opt-tag (cdr a)))
+                    (fx+ i w))))]
+          ;; (cms p f): like cmt, but splices the indexed value f returns into the captures.
+          [(cms)
+           (let-values ([(j got) (collect (lambda () (m (car a) i gs)))])
+             (and j (let ([v (apply (cadr a) got)])
+                      (and (jtruthy v)
+                           (begin (for-each (lambda (x) (push! x jnil)) (if (or (jarray? v) (vector? v) (list? v)) ($->list v) (list v)))
+                                  j)))))]
+          [(debug ??) i]
           [(lenprefix)
            (let-values ([(j got) (collect (lambda () (m (car a) i gs)))])
              (and j (pair? got) (fixnum? (car got)) (repeat (cadr a) j gs (car got) (car got))))]
@@ -1259,6 +1428,172 @@
   (define ($peg/replace p sub text) (peg-replace 'peg/replace p sub text #f))
   (define ($peg/replace-all p sub text) (peg-replace 'peg/replace-all p sub text #t))
 
+  ;; ---- event loop -------------------------------------------------------------------
+  ;; The program runs as the root task. A task that must wait (sleep, a channel) emits the
+  ;; await signal (user9) with a request; nested fibers do not block user9, so it reaches the
+  ;; scheduler, which parks the task and later resumes it with the result. Resuming a task
+  ;; resumes the nested fiber that waited, as for any propagated signal.
+  (define sig-await (sig-user 9))
+  (define-record-type jchan (fields capacity (mutable items) (mutable takers) (mutable givers) (mutable closed?))
+    (nongenerative janet-channel))
+  (define ready '())          ; (fiber . value), oldest first
+  (define ready-tail '())
+  (define timers '())         ; (wake-seconds fiber . value), soonest first
+  (define parked (make-eq-hashtable))   ; task -> what it waits on, for ev/cancel
+  (define (now) (let ([t (current-time 'time-monotonic)]) (+ (time-second t) (/ (time-nanosecond t) 1e9))))
+  (define (schedule! fb v)
+    (hashtable-delete! parked fb)
+    (let ([cell (list (cons fb v))])
+      (if (null? ready) (begin (set! ready cell) (set! ready-tail cell))
+          (begin (set-cdr! ready-tail cell) (set! ready-tail cell)))))
+  (define (await req) (emit-checked sig-await req))
+  (define (task-of-current)
+    (let loop ([f current-fiber]) (and f f)))
+  (define ($ev/go f . opt)
+    (let* ([v (if (pair? opt) (car opt) jnil)]
+           [fb (cond [(jfiber? f)
+                      (unless (eq? (jfiber-status f) 'new) (jfail "can only schedule new fibers where (= (fiber/status f) :new)"))
+                      f]
+                     [(procedure? f)
+                      (let ([t (new-table)])
+                        ($table/setproto t (or (current-env) top-env))
+                        (make-jfiber f (apply bits sig-error (map sig-user '(0 1 2 3 4))) #f #f 'new #f jnil #f t))]
+                     [else (jfail "ev/go: expected function or fiber, got ~a" ($describe f))])])
+      (schedule! fb v)
+      fb))
+  (define ($ev/call f . args) ($ev/go (lambda () (apply f args))))
+  (define ($ev/sleep secs)
+    (unless (real? secs) (jfail "ev/sleep: expected number, got ~a" ($describe secs)))
+    (await (list 'sleep (+ (now) secs))))
+  (define $ev/chan
+    (case-lambda
+      [() ($ev/chan 0)]
+      [(cap) (unless (and (fixnum? cap) (fx>= cap 0)) (jfail "ev/chan: expected non-negative capacity"))
+             (make-jchan cap '() '() '() #f)]))
+  (define (chan-check who c) (unless (jchan? c) (jfail "~a: expected core/channel, got ~a" who ($describe c))))
+  (define (queue-push l x) (append l (list x)))
+  (define ($ev/count c) (chan-check 'ev/count c) (length (jchan-items c)))
+  (define ($ev/capacity c) (chan-check 'ev/capacity c) (jchan-capacity c))
+  (define ($ev/full c) (chan-check 'ev/full c) (>= (length (jchan-items c)) (jchan-capacity c)))
+  ;; Give: hand the value to a waiting taker, or queue it; a giver blocks while the queue
+  ;; holds more than the capacity, and wakes when a taker makes room.
+  (define ($ev/give c v)
+    (chan-check 'ev/give c)
+    (cond [(jchan-closed? c) jnil]
+          [(pair? (jchan-takers c))
+           (let ([t (car (jchan-takers c))]) (jchan-takers-set! c (cdr (jchan-takers c))) (schedule! t v) c)]
+          [else
+           (jchan-items-set! c (queue-push (jchan-items c) v))
+           (if (> (length (jchan-items c)) (jchan-capacity c)) (await (list 'give c)) c)]))
+  (define ($ev/take c)
+    (chan-check 'ev/take c)
+    (cond [(pair? (jchan-items c))
+           (let ([v (car (jchan-items c))])
+             (jchan-items-set! c (cdr (jchan-items c)))
+             (when (pair? (jchan-givers c))
+               (let ([g (car (jchan-givers c))]) (jchan-givers-set! c (cdr (jchan-givers c))) (schedule! g c)))
+             v)]
+          [(jchan-closed? c) jnil]
+          [else (await (list 'take c))]))
+  (define ($ev/chan-close c)
+    (chan-check 'ev/chan-close c)
+    (unless (jchan-closed? c)
+      (jchan-closed?-set! c #t)
+      (for-each (lambda (t) (schedule! t jnil)) (jchan-takers c))
+      (for-each (lambda (g) (schedule! g jnil)) (jchan-givers c))
+      (jchan-takers-set! c '()) (jchan-givers-set! c '()))
+    c)
+  ;; (ev/select & clauses): each clause is a channel (take) or [channel value] (give). Returns
+  ;; [:take chan value], [:give chan] or [:close chan] for the first clause that can proceed,
+  ;; waiting until one can.
+  (define ($ev/select . clauses)
+    (let loop ()
+      (let try ([cs clauses])
+        (if (null? cs)
+            (begin (await (list 'select clauses)) (loop))
+            (let ([cl (car cs)])
+              (cond [(jchan? cl)
+                     (cond [(pair? (jchan-items cl)) (vector ($kw "take") cl ($ev/take cl))]
+                           [(jchan-closed? cl) (vector ($kw "close") cl)]
+                           [else (try (cdr cs))])]
+                    [(and ($tuple? cl) (jchan? ($get cl 0)))
+                     (let ([c ($get cl 0)])
+                       (cond [(jchan-closed? c) (vector ($kw "close") c)]
+                             [(or (pair? (jchan-takers c)) (< (length (jchan-items c)) (jchan-capacity c)))
+                              ($ev/give c ($get cl 1)) (vector ($kw "give") c)]
+                             [else (try (cdr cs))]))]
+                    [else (jfail "ev/select: expected channel or [channel value], got ~a" ($describe cl))]))))))
+  (define ($ev/cancel fb err)
+    (unless (jfiber? fb) (jfail "ev/cancel: expected fiber"))
+    (let ([w (hashtable-ref parked fb #f)])
+      (when w (unpark! fb w))
+      (schedule! fb (make-cancel-token err))
+      fb))
+  (define (unpark! fb w)
+    (case (car w)
+      [(take) (jchan-takers-set! (cadr w) (remq fb (jchan-takers (cadr w))))]
+      [(give) (jchan-givers-set! (cadr w) (remq fb (jchan-givers (cadr w))))]
+      [(sleep) (set! timers (remp (lambda (t) (eq? (cadr t) fb)) timers))]
+      [else (void)]))
+  (define select-waiters '())
+  (define (park! fb req)
+    (hashtable-set! parked fb req)
+    (case (car req)
+      [(sleep) (set! timers (let ins ([ts timers])
+                              (if (or (null? ts) (< (cadr req) (caar ts))) (cons (list (cadr req) fb) ts)
+                                  (cons (car ts) (ins (cdr ts))))))]
+      [(take) (jchan-takers-set! (cadr req) (queue-push (jchan-takers (cadr req)) fb))]
+      [(give) (jchan-givers-set! (cadr req) (queue-push (jchan-givers (cadr req)) fb))]
+      [(select) (set! select-waiters (queue-push select-waiters fb))]))
+  ;; Runs a task until it waits or ends. Errors in the root task end the program; in other
+  ;; tasks they are reported on stderr and the loop goes on, as without a supervisor.
+  (define (step! fb v root)
+    (let ([r (if (eq? fb root)
+                 (resume-with fb v)
+                 (guard (c [#t (flush-output-port (current-output-port))
+                               (let ([e (current-error-port)])
+                                 (display "error: " e) (display (to-string (jerror-value c)) e) (newline e))
+                               jnil])
+                   (let ([r (resume-with fb v)])
+                     (when (eq? (jfiber-status fb) 'error)
+                       (let ([e (current-error-port)])
+                         (flush-output-port (current-output-port))
+                         (display "error: " e) (display (to-string r) e) (newline e)))
+                     r)))])
+      (cond [(fx= (or (jfiber-sig fb) 0) sig-await) (park! fb r)]
+            [(eq? (jfiber-status fb) 'pending) (schedule! fb jnil)])
+      ;; A select waiter re-checks its clauses after any step.
+      (unless (null? select-waiters)
+        (let ([ws select-waiters]) (set! select-waiters '()) (for-each (lambda (w) (schedule! w jnil)) ws)))))
+  (define (run-loop root)
+    (let loop ()
+      (cond [(pair? ready)
+             (let ([e (car ready)]) (set! ready (cdr ready)) (step! (car e) (cdr e) root) (loop))]
+            [(pair? timers)
+             (let* ([t (car timers)] [wait (- (car t) (now))])
+               (when (> wait 0)
+                 (sleep (make-time 'time-duration (exact (floor (* (- wait (floor wait)) 1e9))) (exact (floor wait)))))
+               (set! timers (cdr timers))
+               (schedule! (cadr t) jnil)
+               (loop))]
+            [else (void)])))
+  ;; (ev/go-gather thunks): runs each as a task and waits for all; an error in one is raised.
+  (define ($ev/go-gather thunks)
+    (let* ([c ($ev/chan)] [ths ($->list thunks)] [n (length ths)] [results (make-vector n jnil)])
+      (let start ([ths ths] [i 0])
+        (unless (null? ths)
+          (let ([th (car ths)] [i i])
+            ($ev/go (lambda ()
+                      (guard (e [#t ($ev/give c (list 'error i e))])
+                        ($ev/give c (list 'ok i (if (jfiber? th) ($resume th) (th))))))))
+          (start (cdr ths) (+ i 1))))
+      (let loop ([k 0] [err #f])
+        (if (= k n)
+            (if err (raise err) (list->jarray (vector->list results)))
+            (let ([m ($ev/take c)])
+              (when (eq? (car m) 'ok) (vector-set! results (cadr m) (caddr m)))
+              (loop (+ k 1) (or err (and (eq? (car m) 'error) (caddr m)))))))))
+
   ;; ---- entry point ----------------------------------------------------------------
   (define (jmain thunk)
     (guard (c [#t (flush-output-port (current-output-port))
@@ -1267,5 +1602,9 @@
                     (display (to-string (jerror-value c)) e)
                     (newline e))
                   (exit 1)])
-      (thunk))
-    (flush-output-port (current-output-port))))
+      (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env)])
+        (schedule! root jnil)
+        (run-loop root)))
+    (flush-output-port (current-output-port)))
+
+)

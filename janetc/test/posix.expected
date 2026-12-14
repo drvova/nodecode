@@ -1,0 +1,10 @@
+768 0 true
+5
+it's a "test"
+0
+to-file
+err
+bar-
+command failed with non-zero exit code 1
+os/execute: sh is not an absolute path; pass :p to search PATH
+true
