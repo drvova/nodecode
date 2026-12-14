@@ -37,6 +37,7 @@
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/ui/panel)
+(import /nodecode/ui/text :as uitext)
 (import /nodecode/shell)
 (import /test/mock)
 (import /nodecode/image/fit)
@@ -235,7 +236,12 @@
   (check (string/find title (header 100)) (header 100))
   (def narrow (header 40))
   (check (and (string/find "…" narrow) (not (string/find "..." narrow))) narrow)
-  (check (= "日本語…" (format/one-line "日本語のセッション" :cap 7)) "a cap counts columns, never cuts a character"))
+  (check (= "日本語のセッ…" (format/one-line "日本語のセッション" :cap 7)) "a cap counts characters, never cuts one")
+  # The header measures columns itself: a wide title never overruns its row.
+  (def wide (string/repeat "日本語" 30))
+  (set (model :session-title) wide)
+  (check (all |(<= (uitext/display-width $) 60) (string/split "\n" (header 60))) (header 60))
+  (check (string/find "…" (header 60)) "cut with its …"))
 
 (deftest "markdown: headings, emphasis, lists, fences, tables"
   (def ls (md/markdown-llines "# Title\n\nSome **bold** and `code`.\n\n- one\n  - two\n\n```js\nlet x = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" :width 60))
