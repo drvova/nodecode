@@ -167,8 +167,6 @@
   (when cmd (ev/go (fn [] (cmd))))
   nil)
 
-(def- session-age format/age-ago)
-
 (defn rename-session
   "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
   POST it; AFTER runs once named."
@@ -235,7 +233,7 @@
                            :value id :title (e "title") :depth depth :forks n
                            # The age first: two sessions with one title in one folder
                            # differ by it, and a long folder would cut it off.
-                           :detail (string (session-age (e "updated_at"))
+                           :detail (string (format/age-ago (e "updated_at"))
                                            (if n (string "  " n (if (= n 1) " fork" " forks")) "")
                                            "  " (dialog/home-abbreviated (or (e "working_directory") "")))
                            :badge (when (= here id) ["current" :success])))
