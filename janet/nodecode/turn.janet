@@ -566,8 +566,8 @@
     (checkpoint/capture-boundary st sid tid :command-id (turn :command-id) :boundary-kind "user_message"
                                  :anchor-position (store/session-cursor st sid)))
   (when (t "unconfigured")
-    (error (string "no model is configured: set \"provider\" and \"model\" in " (config/get-in ["_path"] "config.jsonc")
-                   ", or name them on the command")))
+    (error (string "no model is configured: /setup or /model chooses one (or set \"provider\" and \"model\" in "
+                   (config/get-in ["_path"] "config.jsonc") ")")))
   (def max-rounds (or (config/get-in ["turn" "max_rounds"]) 64))
   (def parallel (or (config/get-in ["turn" "parallel_tools"]) 4))
   (def totals @{})

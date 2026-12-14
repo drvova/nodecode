@@ -89,6 +89,10 @@
 (deftest "setup: a first launch needs the walk without a provider or a default model"
   (configure {})
   (check (setup/setup-required?) "nothing configured")
+  (check (not (setup/provider-connected?)) "a built-in provider on this machine (ollama) is no connection")
+  (os/setenv "OPENROUTER_API_KEY" "sk-or-env")
+  (check (setup/provider-connected?) "a built-in one whose key the environment holds is, as Step 1 lists it")
+  (os/setenv "OPENROUTER_API_KEY" nil)
   (configure {"providers" {"loop" {"sdk" "openai" "base_url" "http://127.0.0.1:9/v1"}}})
   (check (setup/provider-connected?) "a provider on this machine needs no key")
   (check (setup/setup-required?) "but no default model yet")

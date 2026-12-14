@@ -65,14 +65,18 @@
 
 (defn provider-connected?
   "Whether the default provider resolves a key (or serves on this machine),
-  or any configured provider does (or serves on this machine)."
+  or any provider does -- a configured one, or a built-in one whose key
+  the environment holds, as Step 1 lists it `connected (env)'."
   []
   (def t (try (provider/target) ([_] @{})))
   (def configured (or (config/get-in ["providers"]) {}))
-  (or (some (fn [[n s]] (let [spec (or (get (provider/providers) n) s)
-                              k (try (provider/credential n spec) ([_] nil))]
-                          (or (models/local-provider? spec) (and (string? k) (not= k "public")))))
+  (defn keyed? [n spec] (let [k (try (provider/credential n spec) ([_] nil))] (and (string? k) (not= k "public"))))
+  (or (some (fn [[n s]] (let [spec (or (get (provider/providers) n) s)]
+                          (or (models/local-provider? spec) (keyed? n spec))))
             (pairs configured))
+      # A built-in one counts by its key alone: one on this machine (ollama)
+      # is listed for everyone, and serves only once configured.
+      (some (fn [[n spec]] (keyed? n spec)) (pairs (try (provider/providers) ([_] {}))))
       (when-let [n (t "provider") spec (t "spec")]
         (or (models/local-provider? spec)
             (let [k (try (provider/credential n spec) ([_] nil))] (and (string? k) (not= k "public")))))))
