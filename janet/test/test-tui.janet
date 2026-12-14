@@ -2234,4 +2234,14 @@ print(json.dumps({"seen": seen}))
   (frame/update model (msg/key "z" :text "z"))
   (check (string/find "esc  clear search" (screen)) (screen)))
 
+(deftest "a narrow tab row keeps every tab; the context gives way"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 60 16))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (dialog/open-picker-dialog model "Usage" [(dialog/picker-row :label "One" :value 1)] (fn [m v] nil)
+                             :context "every session over the whole of time"
+                             :tabs [{:label "Today"} {:label "7 days"} {:label "30 days"} {:label "All"}])
+  (check (string/find "All" (screen)) (screen))
+  (check (not (string/find "whole of time" (screen))) "the context is what goes"))
+
 (finish)

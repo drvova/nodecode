@@ -353,7 +353,11 @@
   (def col (min col inner))
   (def bar (and scrollbar (> inner col)))
   (def room (- inner col (if bar 1 0)))
-  (def right (lay/clip-segs (or right []) (max 0 room)))
+  # The left words come first: a right lane that would cut them goes
+  # (a tab strip keeps every tab, the context gives way).
+  (def right (if (<= (+ (lay/segs-display-width (or segs [])) docked-panel-lane-gap (lay/segs-display-width (or right []))) room)
+               (or right [])
+               []))
   (def right-width (lay/segs-display-width right))
   (def kept (lay/clip-segs (or segs []) (max 0 (- room right-width (if (pos? right-width) docked-panel-lane-gap 0))) :mark mark))
   (defn fill [n &opt g] (lay/blank-frame-row (max 0 n) (or g surface)))
