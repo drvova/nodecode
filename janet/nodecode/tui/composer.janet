@@ -76,7 +76,8 @@
 (defn show-status
   "Say TEXT in the composer status (a failure with ERROR-P); nil or empty
   takes it down.  A failure or a several-line answer is held until the
-  composer moves off the draft it was said over; news stands 5 seconds.
+  composer moves off the draft it was said over, and so is work under way
+  (text ending in `…'); news stands 5 seconds.
   Text taller than the composer may grow opens as a searchable list titled
   TITLE (the Answer picker) while no dialog is open; under one it is cut to
   what fits, the last line saying how many lines were cut.  A several-line
@@ -105,7 +106,10 @@
                           "\n… " (- (length lines) cap -1) " more lines")
                   text)]
       (put model :composer-status
-           @{:text shown :error-p (truthy? error-p) :held (truthy? (or error-p (> (length lines) 1)))
+           # Work under way ("import: reading Claude Code…") stands until
+           # its answer replaces it, however long that takes.
+           @{:text shown :error-p (truthy? error-p)
+             :held (truthy? (or error-p (> (length lines) 1) (string/has-suffix? "…" shown)))
              :draft (composer-draft model) :born (os/clock :monotonic)})))
   nil)
 

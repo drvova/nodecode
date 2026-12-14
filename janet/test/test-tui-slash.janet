@@ -879,4 +879,13 @@
   (check (deep= @["plain words that" "run on and on"] (composer/status-text-lines "plain words that run on and on" 20))
          "prose wraps flush"))
 
+(deftest "a status saying work is under way stands until its answer"
+  (def model (frame-model 100 30))
+  (composer/show-status model "import: reading Claude Code…")
+  (put-in model [:composer-status :born] (- (os/clock :monotonic) 60))
+  (check (composer/active-status model) "still up a minute on")
+  (composer/show-status model "done")
+  (put-in model [:composer-status :born] (- (os/clock :monotonic) 60))
+  (check (nil? (composer/active-status model)) "news goes after its seconds"))
+
 (finish)

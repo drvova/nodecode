@@ -628,6 +628,9 @@
   (admin-call model "import" [request false]
               (fn [model text error-p]
                 (if error-p (show model (string "import: " text) :error-p true)
+                  (do
+                  # The preview answers the reading: its status goes.
+                  (show model nil)
                   (dialog/open-picker-dialog
                     model "Import"
                     [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
@@ -639,7 +642,7 @@
                       nil)
                     :kind :import :context (string " " named)
                     :summary-rows (seq [l :in (array/slice (string/split "\n" (string/trimr text)) 0)]
-                                    [(lay/seg :text l :tone :muted)]))))))
+                                    [(lay/seg :text l :tone :muted)])))))))
 
 (defn open-import
   "/import: where to read from -- each coding agent's home found here, or a
