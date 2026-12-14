@@ -140,8 +140,13 @@
            :detail (e :description)
            :search (string/join [(or (e :help-detail) "") ;(map |(string "/" $) (or (e :aliases) []))] " ")))
    ;(seq [[action words] :in keys/keybind-actions]
-      (let [chords (keys/keybind-chords-label (model :keymap) action)]
-        (row :label (or chords "unbound") :detail words
+      (let [chords (keys/keybind-chords-label (model :keymap) action)
+            # The key column holds one chord, so the descriptions stay in
+            # one column; the others are named after the words.
+            [lead & more] (if chords (string/split " / " chords) [nil])]
+        (row :label (or lead "unbound")
+             :detail (if (empty? more) words (string words " · also " (string/join more ", ")))
+             :search (or chords "")
              :value {:key-help (if chords (string "Press " chords ": " words)
                                  (string words ": no key is bound to it"))})))
    # Esc is no keymap action (it cannot be rebound), yet a search for it finds it.

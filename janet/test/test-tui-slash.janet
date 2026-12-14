@@ -1782,4 +1782,12 @@
   (press model :escape)
   (check (= "/he" (composer-value model)) "a typed command stays to fix"))
 
+(deftest "/help: a key with several chords shows one in the key column, the rest after its words"
+  (def model (frame-model 120 36))
+  (def rows (commands/help-dialog-rows model))
+  (def many (find |(and ($ :detail) (string/find " · also " ($ :detail))) rows))
+  (check many "some binding has more than one chord")
+  (check (not (string/find " / " (many :label))) (string "one chord in the column: " (many :label)))
+  (check (string/find (many :label) (many :search)) "a search finds every chord"))
+
 (finish)
