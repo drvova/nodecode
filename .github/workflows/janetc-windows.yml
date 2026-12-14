@@ -33,16 +33,20 @@ jobs:
         uses: actions/cache@v4
         with:
           path: D:/chez
-          key: chez-${{ env.CHEZ_VERSION }}-ucrt64-v1
+          key: chez-${{ env.CHEZ_VERSION }}-ucrt64-v2
       - name: Build Chez Scheme
         if: steps.chez-cache.outputs.cache-hit != 'true'
         run: |
           curl -sSfL -o csv.tgz "https://github.com/cisco/ChezScheme/releases/download/v$CHEZ_VERSION/csv$CHEZ_VERSION.tar.gz"
           tar xzf csv.tgz
           cd "csv$CHEZ_VERSION"
-          ./configure --installprefix=/d/chez --disable-x11
+          ./configure --disable-x11
           make -j4
-          make install
+          # make install calls a POSIX installsh through cmd.exe, which fails; copy the workarea.
+          m=ta6nt
+          mkdir -p /d/chez/bin "/d/chez/lib/csv$CHEZ_VERSION/$m"
+          cp $m/bin/$m/scheme.exe $m/boot/$m/petite.boot $m/boot/$m/scheme.boot /d/chez/bin/
+          cp $m/boot/$m/* "/d/chez/lib/csv$CHEZ_VERSION/$m/"
       - name: Locate the Chez kernel
         run: |
           ls -R /d/chez | head -40
