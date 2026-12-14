@@ -170,7 +170,7 @@
   (check (wait-until |(index-of :gateway-reattached lane-messages) 30) "the TUI's lane reconnects by itself")
   (check (< (index-of :gateway-lost lane-messages) (index-of :gateway-reattached lane-messages)))
   (check (not (tui-model :disconnected)) "and the TUI says it is connected again")
-  (check (= "reconnected" (get-in tui-model [:composer-status :text])) (string/format "%j" (tui-model :composer-status)))
+  (check (= "Reconnected" (get-in tui-model [:composer-status :text])) (string/format "%j" (tui-model :composer-status)))
   (check (not (lane :closed)) "its lane rides the new connection")
   (check (string/find "the organism went away; reconnecting" shell-out) (string shell-out))
   (array/push (m :script) {:text "the shell's answer, after the swap"})
