@@ -446,7 +446,17 @@
 # "trace:" form without them is used (as Janet does for a form without a sourcemap).
 (defmacro tracev [x]
   (def s (gensym))
-  ~(do (def ,s ,x)
+  ~(upscope (def ,s ,x)
      (eprinf "trace: %j is " ',x)
      (eprintf "%q" ,s)
      ,s))
+# janetc has no VM frames and no runtime compiler. These minimal stand-ins let code that
+# mentions them (such as Janet's test/helper.janet) compile: debug/stack returns one
+# placeholder frame with no source position, debug/stacktrace prints only the error line,
+# and compile always raises.
+(defn debug/stack [fiber] @[@{:name "<unknown>" :source "<unknown>" :source-line 0 :source-column 0}])
+(defn debug/stacktrace [fiber &opt err prefix]
+  (eprint (or prefix "") "error: " (if (bytes? err) err (describe err)))
+  fiber)
+(defn compile [ast &opt env source lints]
+  (error "compile: janetc compiles ahead of time and has no runtime compiler"))

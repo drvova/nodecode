@@ -73,8 +73,13 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **Special forms.** `fn` (with patterns, `&opt`, `&` rest, `&keys` and `&named`), `defn`, `def`,
   `var` (and the private `-` variants), `let`, `do`, `if`, `when`, `unless`, `cond`, `case`, `match`,
   `and`, `or`, `while`, `for`, `repeat`, `each`, `eachk`, `eachp` (including `each` over a fiber),
-  `loop`, `seq`, `generate`, `coro`, `break`, `try`, `quote`, `quasiquote`, `->`, `->>`, `++`, `--`,
-  `+=` and the other compound assignments, `|` short fns, and `;` splice in calls.
+  `loop`, `seq`, `generate`, `coro`, `break`, `try`, `quote`, `quasiquote` (nested, with Janet's
+  unquote levels), `upscope`, `as-macro`, `->`, `->>`, `++`, `--`, `+=` and the other compound
+  assignments, `|` short fns, and `;` splice in calls. Paren tuples destructure like bracket tuples.
+- **def in expression position.** A `def`/`var` used as a value (`(def a (def b 1))`, a call
+  argument) binds in the enclosing scope; in an `if`, `while` or `cond` test it is visible in the
+  branches and body. `try`'s catch binding may be empty (`([] ...)`); with `[err fib]` the body runs
+  in a fiber, as in boot.janet, and `fib` is that fiber.
 - **break.** `break` leaves the innermost loop, or returns from the function when used outside a loop.
   A construct that contains a `break` is wrapped in a one-shot escape continuation; constructs
   without one cost nothing extra.
@@ -88,7 +93,16 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   forms in at compile time. The module's top-level names are renamed to `prefix/name`
   throughout the module, including in macro templates. Each module/prefix pair is included once.
 - **Macros.** `defmacro` bodies are lowered and `eval`ed at compile time, in an environment holding the
-  same runtime library. Top-level `defn`s are evaluated there too, so macros can call them.
+  same runtime library. Top-level `defn`s are evaluated there too, so macros can call them, and
+  top-level `def`/`var` values are computed there the first time a macro reads them (so top-level
+  side effects do not run at compile time unless a macro needs the value). Updates a macro makes
+  to a top-level `var` stay at compile time: the compiled program starts from the source value.
+  Macros expand in source order. A function or macro value unquoted into an expansion
+  (`(,assert-no-tail x)`, `(as-macro ,assert x)`) becomes a reference to a builtin, top-level
+  `defn` or top-level `def` bound to it; any other closure cannot be embedded and is an error.
+- **No VM introspection.** `debug/stack` returns a single placeholder frame without a source
+  position, `debug/stacktrace` prints only the error line, and `compile` always raises. They exist
+  so that code mentioning them (such as Janet's `test/helper.janet`) compiles.
 - **Fibers.** `resume` saves its continuation as the fiber's caller and jumps in. `yield` saves the
   fiber's continuation and jumps back. An error inside a fiber marks it `:error`. `resume` returns
   that error if the fiber was created with `:e` or `:a`, and re-raises it otherwise. Also provided:

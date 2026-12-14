@@ -1,0 +1,18 @@
+5 20
+4 6
+5 1 2
+passed 2
+true
+(a (quasiquote (b (unquote (+ 1 2)) (unquote (foo 4 d)) e)) f)
+500 500
+280 280
+if 1
+else true
+cond false 
+while 1,2,3
+30 3
+7 8
+caught
+x true error
+fine
+zz 1
