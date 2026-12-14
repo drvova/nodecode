@@ -82,8 +82,9 @@
   TITLE (the Answer picker) while no dialog is open; under one it is cut to
   what fits, the last line saying how many lines were cut.  A several-line
   failure says its one-line summary in the Standard viewport (` · N more
-  lines' after it), every line in Developer."
-  [model text &named error-p title]
+  lines' after it), every line in Developer.  HELD holds any text so, a
+  word about the draft itself standing under it."
+  [model text &named error-p title held]
   (def text (and (bytes? text) (string/trimr text)))
   (def text (if (and text error-p (not= :developer (model :tool-detail)))
               (let [[said hidden] (format/error-summary text)]
@@ -109,7 +110,7 @@
            # Work under way ("import: reading Claude Code…") stands until
            # its answer replaces it, however long that takes.
            @{:text shown :error-p (truthy? error-p)
-             :held (truthy? (or error-p (> (length lines) 1) (string/has-suffix? "…" shown)))
+             :held (truthy? (or held error-p (> (length lines) 1) (string/has-suffix? "…" shown)))
              :draft (composer-draft model) :born (os/clock :monotonic)})))
   nil)
 
@@ -164,7 +165,8 @@
         # The marker hides the size: the notice says what it holds.
         (let [n (inc (length (string/find-all "\n" (string/trimr normalized))))]
           (show-status model (string "[Paste #" id "] holds " n (if (= 1 n) " line" " lines")
-                                     ", " (length normalized) " characters · sent whole"))))
+                                     ", " (length normalized) " characters · sent whole")
+                       :held true)))
       (editor/insert (model :editor) normalized))
     true))
 
