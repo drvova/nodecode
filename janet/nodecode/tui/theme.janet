@@ -52,6 +52,7 @@
    :tool (vstyle :fg [228 184 96])
    :disclosure-hover (vstyle :fg [232 78 14])
    :thought (vstyle :fg [96 140 228])
+   :context-history (vstyle :fg [96 140 228])
    :system (vstyle :fg [178 184 196])
    :danger (vstyle :fg [255 126 126])
    :section (vstyle :fg [162 170 184] :bg [24 27 34] :bold true)

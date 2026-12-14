@@ -219,6 +219,8 @@
            (string name ": a rail's on/now on the chosen row"))
     (check (>= (theme/contrast-ratio-x100 ((p :syntax-string) :fg) ((p :slab) :bg)) 450)
            (string name ": a code block's strings on its slab"))
+    (each t [:context-history :context-prompt :context-tools]
+      (check (>= (c t :composer) 3) (string name ": /context's " t " swatch on its panel")))
     # A transparent theme's header stands on the terminal's own canvas.
     (when-let [ground ((p :background) :bg)]
       (check (>= (theme/contrast-ratio-x100 ((p :session-title) :fg) ground) 450)

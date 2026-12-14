@@ -27,7 +27,7 @@
 
 (def context-parts
   "The parts /context splits the window into, as [key label tone]."
-  [[:prompt "standing prompt" "context-prompt"] [:tools "tools" "context-tools"] [:history "history" "thought"]])
+  [[:prompt "standing prompt" "context-prompt"] [:tools "tools" "context-tools"] [:history "history" "context-history"]])
 
 (defn- turn-units
   "SID's retained turns, in the order they end, each @{:turn-id :number

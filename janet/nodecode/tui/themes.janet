@@ -449,7 +449,17 @@
                 (seq [p :range [from 75 5]] (theme/blend-rgb (fg :foreground) ground p)))
           (theme/blend-rgb (fg :foreground) ground 70)))
     (put-tone :context-free :fg (swatch 30))
-    (put-tone :context-other :fg (swatch 50)))
+    (put-tone :context-other :fg (swatch 50))
+    # The parts' own swatches are graphics too: each lifted toward the
+    # foreground until it clears 3:1 on the panel.
+    (defn graphic [c]
+      (when c
+        (or (find |(>= (theme/contrast-ratio $ ground) 3)
+                  (seq [p :range-to [0 100 5]] (theme/blend-rgb (fg :foreground) c p)))
+            (fg :foreground))))
+    (put-tone :context-history :fg (graphic (fg :thought)))
+    (each t [:context-prompt :context-tools]
+      (when-let [c (graphic (fg t))] (put-tone t :fg c))))
   # Quiet text is still text to read: lifted toward the foreground until it
   # clears 4.5:1 on every ground it is painted on.
   # The lifted (selected) row is a ground too: a picker's chosen row keeps
