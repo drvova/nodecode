@@ -1,0 +1,18 @@
+fib(20) = 6765
+sum-to(100) = 4950
+squares: 0,1,4,9,16
+length: 5, third: 4, in: 16
+name=janet version=2 tuple=tuple-key
+keys: 3
+norm2 = 25
+head-tail = 10:2
+variadic = 4
+hello, world (12 bytes)
+fiber: 0 10 20 done status=dead
+first resume: 100
+accumulate: 105 112
+each over fiber: 6
+macro expanded
+negative zero positive
+caught: boom
+struct: {:a 1 :b (1 2)} array: @[1 "s" :k nil]
