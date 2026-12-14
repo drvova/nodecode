@@ -172,6 +172,19 @@
   (def again (turn/navigate sid @{"direction" "redo"}))
   (check (= ["rejected" "noop" "nothing to redo"] [(again :status) (again :code) (again :message)])))
 
+(deftest "redo after redo climbs back through every rewind"
+  (def w (workspace))
+  (def s (turn/new-session :cwd w))
+  (array/push (m :script) {:text "a"}) (def a (ask s "first"))
+  (array/push (m :script) {:text "b"}) (def b (ask s "second"))
+  (array/push (m :script) {:text "c"}) (def c (ask s "third"))
+  (check (= "accepted" ((turn/navigate s @{"direction" "undo"}) :status)))
+  (check (= "accepted" ((turn/navigate s @{"direction" "undo"}) :status)))
+  (check (= a (checkpoint/head-turn-id (st) s)) "two rewinds back")
+  (check (= b (((turn/navigate s @{"direction" "redo"}) :response) "turn_id")) "the first redo")
+  (check (= c (((turn/navigate s @{"direction" "redo"}) :response) "turn_id")) "the second goes on")
+  (check (= "noop" ((turn/navigate s @{"direction" "redo"}) :code)) "then nothing more"))
+
 (deftest "a navigation refuses bad requests"
   (check (= "unknown_turn" ((turn/navigate sid @{"target_turn_id" "t-nope"}) :code)))
   (check (= "invalid_request" ((turn/navigate sid @{"target_turn_id" t1 "boundary" "x"}) :code)))

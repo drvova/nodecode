@@ -235,13 +235,40 @@
     (unless (= head-move-reason-retract (get-in e ["payload" "reason"]))
       (get-in e ["payload" "previous-turn-id"]))))
 
-(defn redo-origin
-  "Where a redo returns to: the last head move's origin once it is off the
-  visible chain, else nil."
+(defn- redo-chain-origin
+  "The origin of the newest head move no later redo answered: walking the
+  moves back, each redo passes over one rewind before it, so redo after
+  redo climbs back through as many rewinds.  A retraction ends the walk."
   [st sid]
-  (def origin (last-head-move-origin st sid))
+  (def s (store/session st sid))
+  (var owed 0)
+  (var out nil)
+  (var done false)
+  (when s
+    (def seqs (s :seqs))
+    (var i (dec (length seqs)))
+    (while (and (not done) (>= i 0))
+      (def e (store/event st (seqs i)))
+      (when (= kind-head-moved (e "type"))
+        (def reason (get-in e ["payload" "reason"]))
+        (cond
+          (= head-move-reason-retract reason) (set done true)
+          (= "redo" reason) (++ owed)
+          (pos? owed) (-- owed)
+          (do (set out (get-in e ["payload" "previous-turn-id"])) (set done true))))
+      (-- i)))
+  out)
+
+(defn redo-origin
+  "Where a redo returns to: the origin of the newest rewind no redo has
+  answered yet, once it is off the visible chain, else nil."
+  [st sid]
+  (def origin (redo-chain-origin st sid))
+  (def head (head-turn-id st sid))
+  # Forward only: the origin's own chain runs through where the head is.
   (when (and origin (not ((first (visible-turn-set st sid)) origin))
-             (known-turn? st sid origin))
+             (known-turn? st sid origin)
+             (or (nil? head) ((chain-set-from (composed-parents st sid) origin) head)))
     origin))
 
 (defn broadcast-head-moved
