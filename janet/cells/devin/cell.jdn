@@ -3,4 +3,4 @@
  :kind :peripheral
  :description "Devin as a provider: Codeium's Cascade over Connect and protobuf, signed in with the browser or a key, and the account's roster."
  :nodecode ">=0.9.0"
- :entry ["proto.janet" "roster.janet" "wire.janet" "login.janet" "cell.janet"]}
+ :entry ["cascade.janet" "roster.janet" "wire.janet" "login.janet" "cell.janet"]}

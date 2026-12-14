@@ -101,7 +101,7 @@
         (not ok) [nil (util/truncate (string url " could not be reached: " (if (dictionary? r) (string/format "%j" r) r)) 120)]
         (<= 200 (r :status) 299)
         (let [bytes (string (or (r :body) ""))]
-          [(listing-rows (usable-models (or (connect-unary-body bytes) bytes))) nil])
+          [(listing-rows (usable-models (or (pb/unary-body bytes) bytes))) nil])
         [nil (refusal-reason (r :status) (r :body))]))))
 
 (defn spec []

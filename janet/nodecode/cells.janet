@@ -63,6 +63,7 @@
 (import ./image/zlib)
 (import ./settings)
 (import ./signin)
+(import ./protobuf)
 
 (def state @{:cells @{} :commands @{} :routes @{} :lanes @[] :no-start false :api nil :hub-source nil})
 # :cells name -> record; :commands slash command -> {:fn :description :cell};
@@ -113,7 +114,8 @@
                   ["textrules" (require "./textrules")] ["questions" (require "./questions")]
                   ["regex" (require "./regex")] ["usage" (require "./usage")]
                   ["catalog" (require "./catalog")] ["image" (require "./image/fit")]
-                  ["account" (require "./account")] ["settings" (require "./settings")]]
+                  ["account" (require "./account")] ["settings" (require "./settings")]
+                  ["pb" (require "./protobuf")]]
   (provide prefix m))
 
 (defn kit

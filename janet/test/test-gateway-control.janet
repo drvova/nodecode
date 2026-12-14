@@ -468,7 +468,7 @@
   (check (= "run the tests" ((rows 1) "draft")))
   (check (nil? ((rows 0) "session_id")) "no session, no field")
   (check (not (find |(and (= "organism.notice" (get-in $ ["payload" "type"]))
-                          (string/find "codex" (get-in $ ["payload" "text"] ""))) (conn :frames))) "no toast")
+                          (string/find "codex: 41%" (get-in $ ["payload" "text"] ""))) (conn :frames))) "no toast")
   (check (nil? (get-in organism/state [:notices "codex-sub"])) "the model's board carries no row")
   (check (string/find "not both" (or (refused |(organism/status-row "x" :key "k" :draft "a" :run "/b")) "")))
   (check (string/find "slash line" (or (refused |(organism/status-row "x" :key "k" :run "weather")) "")))

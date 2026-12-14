@@ -100,7 +100,7 @@
   binary protobuf, never control characters (devinErrorDetail)."
   [body content-type]
   (def text (string (or body "")))
-  (when (and (utf8? text) (not (string/find "text/html" (string/ascii-lower (or content-type "")))))
+  (when (and (pb/utf8? text) (not (string/find "text/html" (string/ascii-lower (or content-type "")))))
     (def trimmed (string/trim text))
     (def parsed (try (json/decode trimmed) ([_] nil)))
     (def said (or (when (dictionary? parsed)
@@ -189,7 +189,7 @@
   when neither decodes."
   [decoder bytes]
   (or (try (decoder bytes) ([_] nil))
-      (try (decoder (gunzip bytes)) ([_] nil))))
+      (try (decoder (pb/gunzip bytes)) ([_] nil))))
 
 # ---------------------------------------------------------------- GetUserJwt
 
@@ -551,7 +551,7 @@
   (def url (string chat-base (paths :chat)))
   (on-event {:devin-model model-id})
   (def resp (try (http/open {:method "POST" :url url :headers stream-headers
-                             :body (string (connect-frame (gzip request) compressed-flag)) :proxy (req :proxy)})
+                             :body (string (pb/frame (pb/gzip request) pb/compressed-flag)) :proxy (req :proxy)})
               ([e] (if (= e registry/cancel-signal) (error e)
                      (fail-round (string url " could not be reached: " (util/truncate (string e) 200))
                                  :retryable true :transport true)))))
@@ -560,7 +560,7 @@
       (def body @"")
       (try (while (def piece ((resp :next))) (buffer/push body piece)) ([_] nil))
       (error (http-error "API" (resp :status) (string body) (get-in resp [:headers "content-type"]))))
-    (def reader (frame-reader))
+    (def reader (pb/frame-reader))
     (var output false)
     (var ended false)
     (defn incomplete [detail] (fail-round detail :retryable true))
@@ -570,18 +570,18 @@
     (var piece (next-piece))
     (while (and (not ended) piece)
       (each [flags payload0] (try ((reader :feed) piece)
-                               ([e] (if (proto-failure? e) (incomplete (e :proto-error)) (error e))))
+                               ([e] (if (pb/failure? e) (incomplete (e :proto-error)) (error e))))
         (unless ended
-          (def payload (if (pos? (band flags compressed-flag))
-                         (try (gunzip payload0) ([e] (incomplete (if (proto-failure? e) (e :proto-error) (string e)))))
+          (def payload (if (pos? (band flags pb/compressed-flag))
+                         (try (pb/gunzip payload0) ([e] (incomplete (if (pb/failure? e) (e :proto-error) (string e)))))
                          payload0))
-          (if (pos? (band flags end-stream-flag))
+          (if (pos? (band flags pb/end-stream-flag))
             (do (set ended true)
               (when-let [trailer (trailer-error payload)]
                 (error (trailer-failure trailer output prompts (active-tail messages)))))
             (let [r (try (decode-chat-response payload)
                       ([e] (incomplete (string "a GetChatMessageResponse did not decode: "
-                                               (if (proto-failure? e) (e :proto-error) e)))))]
+                                               (if (pb/failure? e) (e :proto-error) e)))))]
               (when (or (not (empty? (r :delta-text))) (not (empty? (r :delta-thinking))) (not (empty? (r :tool-calls))))
                 (set output true))
               (on-event r)))))

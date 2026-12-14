@@ -1,5 +1,5 @@
-# test-cell-cursor.janet -- the cursor cell end to end: its protobuf and
-# Connect framing, the browser sign-in and its refresh against a stub
+# test-cell-cursor.janet -- the cursor cell end to end: its messages (the
+# codec itself is test-protobuf's), the browser sign-in and its refresh against a stub
 # standing in for Cursor's account service, the key a round sends, the
 # roster, and whole rounds through provider/stream-once against a local
 # stand-in for Cursor's agent service that answers with Connect-framed
@@ -24,6 +24,7 @@
 (import /nodecode/provider)
 (import /nodecode/signin)
 (import /nodecode/organism)
+(import /nodecode/protobuf :as pb)
 
 (def home (scratch-home "cell-cursor"))
 (write-config home {"general" {"default_model" {"provider" "none" "model" "none"}}})
@@ -130,11 +131,11 @@
 (defn cell-fn [name]
   (def binding (get cell-env (symbol name)))
   (if (binding :ref) (get-in binding [:ref 0]) (binding :value)))
-(defn decode [bytes] ((cell-fn "pb-decode") bytes))
-(defn field [fields n] ((cell-fn "pb-get") fields n))
+(defn decode [bytes] (pb/decode bytes))
+(defn field [fields n] (pb/value fields n))
 (defn sub [fields n] (when-let [v (field fields n)] (decode v)))
-(defn all-of [fields n] ((cell-fn "pb-all") fields n))
-(defn member [fields] ((cell-fn "pb-oneof") fields [1 2 3 4 5 6 7 8]))
+(defn all-of [fields n] (pb/values fields n))
+(defn member [fields] (pb/oneof fields [1 2 3 4 5 6 7 8]))
 
 (defn agent-service [script]
   (def srv @{:runs @[] :appends @[] :chans @{} :order @[] :script script})
@@ -262,48 +263,6 @@
   (check (find |(= "claude-opus-5-5" ($ "id")) (s "models")))
   (check (= (agent :url) (s "base_url")))
   (check (not (index-of "cursor" (provider/connected-provider-ids))) "not connected before a sign-in"))
-
-# ----------------------------------------------------------------- protobuf
-
-(deftest "varints, values and doubles are written as protobuf writes them"
-  (def varint (cell-fn "varint"))
-  (check (= (b 0xac 0x02) (varint 300)))
-  (check (= (b 0 ) (varint 0)))
-  (check (= (b 0xff 0xff 0xff 0xff 0xff 0xff 0xff 0xff 0xff 0x01) (varint -1)) "a negative is ten bytes")
-  (def value (cell-fn "json-value-bytes"))
-  # struct_value 5 { fields 1 { key 1, value 2 } }; string_value 3, bool_value 4
-  (check (= (len 0x2a (len 0x0a (len 0x0a "a") (len 0x12 (len 0x1a "x")))
-                      (len 0x0a (len 0x0a "b") (len 0x12 0x20 0x01)))
-            (value {"a" "x" "b" true})))
-  (check (= (b 0x11 0 0 0 0 0 0 0xf8 0x3f) (value 1.5)) "1.5 is the double 0x3ff8000000000000")
-  (def read-value (cell-fn "bytes-json-value"))
-  (def v (read-value (len 0x2a (len 0x0a (len 0x0a "n")
-                                       (len 0x12 (len 0x32 (len 0x0a 0x11 0 0 0 0 0 0 0xf0 0x3f)
-                                                      (len 0x0a 0x08 0x00)
-                                                      (len 0x0a 0x20 0x01)))))))
-  (check (deep= @[1 :null true] (v "n")) (string/format "%j" v))
-  (def big (decode (b 0x08 0xff 0xff 0xff 0xff 0xff 0xff 0xff 0xff 0xff 0x01)))
-  (check (= -1 ((cell-fn "pb-signed") (field big 1))) "a ten-byte varint reads back as -1"))
-
-(deftest "fields read back in wire order, the last of a repeat winning"
-  (def fields (decode (b 0x08 0x96 0x01 (len 0x12 "hi") 0x08 0x05)))
-  (check (deep= @[1 2 1] (map |($ 0) fields)))
-  (check (= 150 ((fields 0) 2)))
-  (check (= 5 (field fields 1)) "the last of a repeated scalar wins")
-  (check (= "hi" ((cell-fn "pb-text") fields 2)))
-  (def r (try (decode (b 0x12 0x05 "hi")) ([e] e)))
-  (check (and (dictionary? r) (r :malformed-proto)) "a field cut short is refused")
-  (check (= (b 0x0a 0x02 "hi" 0x10 0x07) ((cell-fn "pb") ((cell-fn "pb-raw") [1 2 "hi"]) ((cell-fn "pb-raw") [2 0 7])))
-         "a field read goes back as it came"))
-
-(deftest "Connect messages are framed and unframed"
-  (check (= (b 0 0 0 0 3 1 2 3) ((cell-fn "connect-frame") (b 1 2 3))))
-  (def [frames rest] ((cell-fn "connect-frames") (b (frame (b 9)) (frame "{}" 2) 0 0 0)))
-  (check (deep= @[0 2] (map |($ 0) frames)))
-  (check (= "{}" ((frames 1) 1)))
-  (check (= (b 0 0 0) rest) "a frame cut short waits for the rest")
-  (check (= (b 7 7) ((cell-fn "connect-unary-body") (b (frame "{}" 2) (frame (b 7 7))))))
-  (check (nil? ((cell-fn "connect-unary-body") (frame (b 7) 1))) "a compressed frame is not read"))
 
 (deftest "a model is routed the way omp routes it"
   (def wire-model-id (cell-fn "wire-model-id"))

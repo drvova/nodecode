@@ -19,7 +19,7 @@
 #   listing          /models asks GetCliModelConfigs, Cascade having no /models
 #   /devin           login, code ADDRESS, logout, status; alone, its panel
 #
-# The files, loaded in order: proto.janet (protobuf, Connect, gzip),
+# The files, loaded in order: cascade.janet (the Cascade messages, over pb/),
 # roster.janet (identity, seeds, roster normalization), wire.janet (the
 # exchanges and the dialect), login.janet (the browser sign-in), this one.
 #

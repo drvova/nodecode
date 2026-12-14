@@ -38,21 +38,21 @@
   2 execClientMessage, 5 execClientControlMessage, 3 kvClientMessage,
   6 interactionResponse, 7 clientHeartbeat."
   [field bytes]
-  (pb-message field bytes))
+  (pb/msg field bytes))
 
 (defn heartbeat-message "A ClientHeartbeat, sent every five seconds while a run is open." []
-  (client-message 7 (pb)))
+  (client-message 7 (pb/cat)))
 
 (defn bidi-request-id "A BidiRequestId naming the run." [request-id]
-  (pb (pb-string 1 request-id)))
+  (pb/cat (pb/str 1 request-id)))
 
 (defn bidi-append-request
   "One BidiAppend: the run's id, the append's sequence number, and DATA, an
   AgentClientMessage."
   [request-id seqno data]
-  (pb (pb-message 2 (bidi-request-id request-id))
-      (pb-int 3 seqno)
-      (pb-bytes 4 data)))
+  (pb/cat (pb/msg 2 (bidi-request-id request-id))
+      (pb/int 3 seqno)
+      (pb/bin 4 data)))
 
 # ------------------------------------------------------------ the run request
 
@@ -60,35 +60,35 @@
   "ModelDetails: the account-usable slug, the picker's id and name, max
   mode only when on."
   [details-id display-id display-name max-mode]
-  (pb (pb-string 1 details-id)
-      (pb-string 3 display-id)
-      (pb-string 4 display-name)
-      (pb-bool* 7 (when max-mode true))))
+  (pb/cat (pb/str 1 details-id)
+      (pb/str 3 display-id)
+      (pb/str 4 display-name)
+      (pb/bool* 7 (when max-mode true))))
 
 (defn requested-model "RequestedModel: the base id, max mode, and PARAMETERS [[ID VALUE] ...]."
   [model-id max-mode parameters]
-  (pb (pb-string 1 model-id)
-      (pb-bool 2 max-mode)
-      (pb-messages 3 (map (fn [[k v]] (pb (pb-string 1 k) (pb-string 2 v))) parameters))))
+  (pb/cat (pb/str 1 model-id)
+      (pb/bool 2 max-mode)
+      (pb/msgs 3 (map (fn [[k v]] (pb/cat (pb/str 1 k) (pb/str 2 v))) parameters))))
 
 (defn selected-image "A SelectedImage carrying DATA inline." [mime-type data]
-  (pb (pb-string 2 (uuid))
-      (pb-string 7 mime-type)
-      (pb-bytes* 8 data)))
+  (pb/cat (pb/str 2 (uuid))
+      (pb/str 7 mime-type)
+      (pb/bin* 8 data)))
 
 (defn user-message
   "A UserMessage; IMAGES, [[MIME BYTES] ...], ride as its selected context."
   [text message-id images]
-  (pb (pb-string 1 text)
-      (pb-string 2 message-id)
+  (pb/cat (pb/str 1 text)
+      (pb/str 2 message-id)
       (unless (empty? images)
-        (pb-message 3 (pb (pb-messages 1 (map (fn [[m d]] (selected-image m d)) images)))))))
+        (pb/msg 3 (pb/cat (pb/msgs 1 (map (fn [[m d]] (selected-image m d)) images)))))))
 
 (defn conversation-action "A ConversationAction: the user's message when there is one, else a resume."
   [user-msg]
   (if user-msg
-    (pb (pb-message 1 (pb (pb-message 1 user-msg))))
-    (pb (pb-message 2 (pb)))))
+    (pb/cat (pb/msg 1 (pb/cat (pb/msg 1 user-msg))))
+    (pb/cat (pb/msg 2 (pb/cat)))))
 
 (def state-field-order "ConversationStateStructure's fields in the order its codec writes them."
   [2 1 8 3 4 5 6 7 9 10 11 12 15 13 14 16 17 18])
@@ -99,57 +99,57 @@
   list, lends every other field it holds (todos, file states, summaries)."
   [root-ids turn-ids &opt cached]
   (def rest (filter |(not (index-of ($ 0) [1 8])) (or cached [])))
-  (pb (seq [n :in state-field-order]
+  (pb/cat (seq [n :in state-field-order]
         (case n
-          1 (map |(len-field 1 $) root-ids)
-          8 (map |(len-field 8 $) turn-ids)
-          (seq [f :in rest :when (= (f 0) n)] (pb-raw f))))
+          1 (map |(pb/len-field 1 $) root-ids)
+          8 (map |(pb/len-field 8 $) turn-ids)
+          (seq [f :in rest :when (= (f 0) n)] (pb/raw f))))
       # fields this client does not name ride last, as a codec keeps them
-      (seq [f :in rest :unless (index-of (f 0) state-field-order)] (pb-raw f))))
+      (seq [f :in rest :unless (index-of (f 0) state-field-order)] (pb/raw f))))
 
 (defn run-request "The AgentClientMessage that opens a run."
   [state action details requested conversation-id]
-  (client-message 1 (pb (pb-message 1 state)
-                        (pb-message 2 action)
-                        (pb-message 3 details)
-                        (pb-message 9 requested)
-                        (pb-string* 5 conversation-id))))
+  (client-message 1 (pb/cat (pb/msg 1 state)
+                        (pb/msg 2 action)
+                        (pb/msg 3 details)
+                        (pb/msg 9 requested)
+                        (pb/str* 5 conversation-id))))
 
 # ---------------------------------------------------- the history's own structures
 
 (defn agent-turn "A ConversationTurnStructure holding one agent turn of blob ids." [user-blob step-blobs]
-  (pb (pb-message 1 (pb (pb-bytes 1 user-blob) (map |(len-field 2 $) step-blobs)))))
+  (pb/cat (pb/msg 1 (pb/cat (pb/bin 1 user-blob) (map |(pb/len-field 2 $) step-blobs)))))
 
 (defn assistant-step "A ConversationStep of assistant text." [text]
-  (pb (pb-message 1 (pb (pb-string 1 text)))))
+  (pb/cat (pb/msg 1 (pb/cat (pb/str 1 text)))))
 
 (defn thinking-step "A ConversationStep of thinking." [text]
-  (pb (pb-message 3 (pb (pb-string 1 text)))))
+  (pb/cat (pb/msg 3 (pb/cat (pb/str 1 text)))))
 
 (defn mcp-args
   "McpArgs of one call of the tool NAME: ARGUMENTS, [[KEY JSON] ...], each a
   google.protobuf.Value."
   [name arguments tool-call-id]
-  (pb (pb-string 1 name)
-      (pb-bytes-map 2 (map (fn [[k v]] [k (json-value-bytes v)]) arguments))
-      (pb-string 3 tool-call-id)
-      (pb-string 4 provider-identifier)
-      (pb-string 5 name)))
+  (pb/cat (pb/str 1 name)
+      (pb/bytes-map 2 (map (fn [[k v]] [k (pb/json-value-bytes v)]) arguments))
+      (pb/str 3 tool-call-id)
+      (pb/str 4 provider-identifier)
+      (pb/str 5 name)))
 
 (defn mcp-text-item "An McpToolResultContentItem of text." [text]
-  (pb (pb-message 1 (pb (pb-string 1 text)))))
+  (pb/cat (pb/msg 1 (pb/cat (pb/str 1 text)))))
 
 (defn mcp-image-item "An McpToolResultContentItem of an image." [mime-type data]
-  (pb (pb-message 2 (pb (pb-bytes 1 data) (pb-string 2 mime-type)))))
+  (pb/cat (pb/msg 2 (pb/cat (pb/bin 1 data) (pb/str 2 mime-type)))))
 
 (defn tool-call-step
   "A ConversationStep of one MCP call; RESULT-ITEMS, its result's content
   items, when the history holds the result."
   [tool-call-id name arguments result-items]
-  (pb (pb-message 2 (pb (pb-string* 57 tool-call-id)
-                        (pb-message 15 (pb (pb-message 1 (mcp-args name arguments tool-call-id))
+  (pb/cat (pb/msg 2 (pb/cat (pb/str* 57 tool-call-id)
+                        (pb/msg 15 (pb/cat (pb/msg 1 (mcp-args name arguments tool-call-id))
                                            (when result-items
-                                             (pb-message 2 (pb (pb-message 1 (pb (pb-messages 1 result-items))))))))))))
+                                             (pb/msg 2 (pb/cat (pb/msg 1 (pb/cat (pb/msgs 1 result-items))))))))))))
 
 # ---------------------------------------- the request context: the rules and the tools
 
@@ -157,21 +157,21 @@
   "A CursorRule that always applies: the system prompt rides as one, since
   the service rebuilds the model's prompt from the rules."
   [path content]
-  (pb (pb-string 1 path)
-      (pb-string 2 content)
-      (pb-message 3 (pb (pb-message 1 (pb))))
-      (pb-int 4 2)))
+  (pb/cat (pb/str 1 path)
+      (pb/str 2 content)
+      (pb/msg 3 (pb/cat (pb/msg 1 (pb/cat))))
+      (pb/int 4 2)))
 
 (defn mcp-tool-definition "An McpToolDefinition of one of Nodecode's tools; SCHEMA its JSON schema."
   [name description schema]
-  (pb (pb-string 1 name)
-      (pb-string 4 provider-identifier)
-      (pb-string 5 name)
-      (pb-string 2 description)
-      (pb-bytes 3 (json-value-bytes schema))))
+  (pb/cat (pb/str 1 name)
+      (pb/str 4 provider-identifier)
+      (pb/str 5 name)
+      (pb/str 2 description)
+      (pb/bin 3 (pb/json-value-bytes schema))))
 
 (defn request-context "A RequestContext of RULES and TOOLS, encoded; everything else empty." [rules tools]
-  (pb (pb-messages 2 rules) (pb-messages 7 tools)))
+  (pb/cat (pb/msgs 2 rules) (pb/msgs 7 tools)))
 
 # ---------------------------------------------------------- reading the server
 
@@ -203,12 +203,12 @@
   [9 10 12 24 37 68])
 
 (defn- member-of [fields numbers]
-  (if-let [[n v] (pb-oneof fields numbers)]
-    [n (when (string? v) (pb-decode v))]
+  (if-let [[n v] (pb/oneof fields numbers)]
+    [n (when (string? v) (pb/decode v))]
     [nil nil]))
 
 (defn server-member "[MEMBER FIELDS] of the AgentServerMessage BYTES." [bytes]
-  (member-of (pb-decode bytes) server-members))
+  (member-of (pb/decode bytes) server-members))
 
 (defn update-member "[MEMBER FIELDS] of the InteractionUpdate FIELDS." [fields]
   (member-of fields update-members))
@@ -218,7 +218,7 @@
 
 (defn mcp-call-of "The McpArgs fields of TOOL-CALL when it is an MCP call, else nil." [tool-call]
   (def [variant fields] (tool-call-variant tool-call))
-  (when (= variant 15) (pb-sub fields 1)))
+  (when (= variant 15) (pb/sub fields 1)))
 
 (defn- parse-json-text [text]
   (def t (string/trim text))
@@ -229,25 +229,25 @@
   "One MCP argument as JSON (decodeMcpArgValue): a Value, a string that is
   itself JSON parsed, anything else the text it spells."
   [bytes]
-  (def [ok value] (try [true (bytes-json-value bytes)] ([_] [false nil])))
+  (def [ok value] (try [true (pb/bytes-json-value bytes)] ([_] [false nil])))
   (cond (not ok) (parse-json-text bytes)
         (and (string? value) (index-of (get (string/triml (string value " ")) 0) [123 91 34]))
         (parse-json-text value)
         value))
 
 (defn mcp-call-arguments "The McpArgs ARGS's argument map as a JSON object, or nil when it has none." [args]
-  (def entries (pb-all args 2))
+  (def entries (pb/values args 2))
   (unless (empty? entries)
     (def object @{})
     (each entry entries
-      (def fields (pb-decode entry))
-      (def v (decode-mcp-arg (or (pb-get fields 2) "")))
-      (put object (pb-text* fields 1) (if (= v :null) nil v)))
+      (def fields (pb/decode entry))
+      (def v (decode-mcp-arg (or (pb/value fields 2) "")))
+      (put object (pb/text* fields 1) (if (= v :null) nil v)))
     object))
 
 (defn mcp-call-name "The tool an McpArgs names: its tool_name, else its name." [args]
-  (def tool-name (pb-text* args 5))
-  (if (pos? (length tool-name)) tool-name (pb-text* args 1)))
+  (def tool-name (pb/text* args 5))
+  (if (pos? (length tool-name)) tool-name (pb/text* args 1)))
 
 # ------------------------------------------------------- answering the exec channel
 
@@ -255,28 +255,28 @@
   "The AgentClientMessage answering the ExecServerMessage EXEC with RESULT
   as ExecClientMessage member MEMBER."
   [exec member result]
-  (client-message 2 (pb (pb-int 1 (pb-get exec 1))
-                        (pb-string 15 (pb-text exec 15))
-                        (pb-message member result))))
+  (client-message 2 (pb/cat (pb/int 1 (pb/value exec 1))
+                        (pb/str 15 (pb/text exec 15))
+                        (pb/msg member result))))
 
 (defn exec-control "The AgentClientMessage carrying the ExecClientControlMessage CONTROL." [control]
   (client-message 5 control))
 
 (defn exec-stream-close "Close EXEC's stream." [exec]
-  (exec-control (pb (pb-message 1 (pb (pb-int 1 (pb-get exec 1)))))))
+  (exec-control (pb/cat (pb/msg 1 (pb/cat (pb/int 1 (pb/value exec 1)))))))
 
 (defn exec-throw "Fail EXEC in band (sendExecClientThrow): a throw, then the stream's close." [exec err code]
-  [(exec-control (pb (pb-message 2 (pb (pb-int 1 (pb-get exec 1)) (pb-string 2 err) (pb-string* 4 code)))))
+  [(exec-control (pb/cat (pb/msg 2 (pb/cat (pb/int 1 (pb/value exec 1)) (pb/str 2 err) (pb/str* 4 code)))))
    (exec-stream-close exec)])
 
 (defn result "A result oneof set to MEMBER, a message of FIELDS." [member & fields]
-  (pb (pb-message member (pb ;fields))))
+  (pb/cat (pb/msg member (pb/cat ;fields))))
 
 (defn path-reason "The {path, reason} (or {path, error}) a refusal names." [path reason]
-  (pb (pb-string 1 path) (pb-string 2 reason)))
+  (pb/cat (pb/str 1 path) (pb/str 2 reason)))
 
 (defn shell-rejected "A ShellRejected." [command directory reason]
-  (pb (pb-string 1 command) (pb-string 2 directory) (pb-string 3 reason)))
+  (pb/cat (pb/str 1 command) (pb/str 2 directory) (pb/str 3 reason)))
 
 (defn empty-grep-pattern-rejection "The refusal of a grep with an empty pattern, or nil when it has one."
   [pattern glob]
@@ -290,11 +290,11 @@
   "What a refused streaming shell answers (handleShellStreamArgs with no
   handler): start, the refusal, the exit, the shellResult, the close."
   [exec args directory]
-  (def rejected (shell-rejected (pb-text* args 1) directory tool-not-available))
-  [(exec-reply exec 14 (result 4 (pb)))
-   (exec-reply exec 14 (pb (pb-message 5 rejected)))
-   (exec-reply exec 14 (result 3 (pb-int 1 1) (pb-string 2 directory)))
-   (exec-reply exec 2 (pb (pb-message 4 rejected)))
+  (def rejected (shell-rejected (pb/text* args 1) directory tool-not-available))
+  [(exec-reply exec 14 (result 4 (pb/cat)))
+   (exec-reply exec 14 (pb/cat (pb/msg 5 rejected)))
+   (exec-reply exec 14 (result 3 (pb/int 1 1) (pb/str 2 directory)))
+   (exec-reply exec 2 (pb/cat (pb/msg 4 rejected)))
    (exec-stream-close exec)])
 
 (defn mcp-state-result
@@ -303,10 +303,10 @@
   [tools identifiers]
   (def wanted (and (not (empty? identifiers)) (index-of provider-identifier identifiers)))
   (result 1 (when (and (not (empty? tools)) (or (empty? identifiers) wanted))
-              (pb-message 1 (pb (pb-string 1 provider-identifier)
-                                (pb-string 2 provider-identifier)
-                                (pb-messages 5 (map |($ 1) tools))
-                                (pb-string* 7 "connected"))))))
+              (pb/msg 1 (pb/cat (pb/str 1 provider-identifier)
+                                (pb/str 2 provider-identifier)
+                                (pb/msgs 5 (map |($ 1) tools))
+                                (pb/str* 7 "connected"))))))
 
 (def exec-members "ExecServerMessage's members."
   [2 3 4 5 7 8 9 10 11 14 16 17 18 20 21 22 23 29 36 27 28 30 31 37 38 40 41 42 43 44
@@ -326,58 +326,58 @@
   (def [member args] (exec-member exec))
   (defn reply [field bytes] [(exec-reply exec field bytes)])
   (defn refuse-path [field variant]
-    (reply field (result variant (path-reason (pb-text* args 1) tool-not-available))))
-  (defn dir-of [a] (let [d (pb-text* a 2)] (if (pos? (length d)) d directory)))
+    (reply field (result variant (path-reason (pb/text* args 1) tool-not-available))))
+  (defn dir-of [a] (let [d (pb/text* a 2)] (if (pos? (length d)) d directory)))
   (case member
     nil (exec-throw exec "Unknown exec message variant" "unknown_exec_variant")
-    10 (reply 10 (result 1 (pb-message 1 (request-context (or rules []) (map |($ 1) (or tools []))))))
+    10 (reply 10 (result 1 (pb/msg 1 (request-context (or rules []) (map |($ 1) (or tools []))))))
     7 (refuse-path 7 3)             # read: rejected
     8 (refuse-path 8 3)             # ls: rejected
-    5 (reply 5 (result 2 (pb-string 1 (or (empty-grep-pattern-rejection (pb-text args 1) (pb-text args 3))
+    5 (reply 5 (result 2 (pb/str 1 (or (empty-grep-pattern-rejection (pb/text args 1) (pb/text args 3))
                                           tool-not-available))))
     3 (refuse-path 3 6)             # write: rejected
     4 (refuse-path 4 6)             # delete: rejected
-    2 (reply 2 (pb (pb-message 4 (shell-rejected (pb-text* args 1) (dir-of args) tool-not-available))))
+    2 (reply 2 (pb/cat (pb/msg 4 (shell-rejected (pb/text* args 1) (dir-of args) tool-not-available))))
     14 (shell-stream-refusal exec args (dir-of args))
-    16 (reply 16 (pb (pb-message 3 (shell-rejected (pb-text* args 1) (pb-text* args 2) "Not implemented"))))
-    23 (reply 23 (result 2 (pb-string 1 "Not implemented")))
-    20 (reply 20 (result 2 (pb-string 1 (pb-text* args 1)) (pb-string 2 "Not implemented")))
+    16 (reply 16 (pb/cat (pb/msg 3 (shell-rejected (pb/text* args 1) (pb/text* args 2) "Not implemented"))))
+    23 (reply 23 (result 2 (pb/str 1 "Not implemented")))
+    20 (reply 20 (result 2 (pb/str 1 (pb/text* args 1)) (pb/str 2 "Not implemented")))
     9 (refuse-path 9 3)             # diagnostics: rejected
-    11 (let [call-id (pb-text* args 3)
+    11 (let [call-id (pb/text* args 3)
              name (mcp-call-name args)]
-         (if (pb-get args 7)
+         (if (pb/value args 7)
            # an approval probe, not a call: nothing here can approve
-           (reply 11 (result 3 (pb-string 1 (string "Tool \"" name "\" is not approved to run without asking."))))
+           (reply 11 (result 3 (pb/str 1 (string "Tool \"" name "\" is not approved to run without asking."))))
            (do
              (when handoff (handoff call-id name (or (mcp-call-arguments args) @{})))
-             (reply 11 (result 1 (pb-message 1 (mcp-text-item handoff-text)))))))
+             (reply 11 (result 1 (pb/msg 1 (mcp-text-item handoff-text)))))))
     17 (reply 17 (result 1))        # no MCP servers of its own: an empty listing
-    18 (reply 18 (result 4 (pb-string 1 (pb-text* args 2))))
-    21 (reply 21 (result 4 (pb-string 1 not-implemented)))
-    22 (reply 22 (result 2 (pb-string 1 not-implemented)))
-    29 (reply 29 (result 2 (path-reason (pb-text* args 1) "Secret redaction is not implemented by this client")))
-    36 (reply 36 (mcp-state-result (or tools []) (pb-all args 1)))
-    27 (if-let [[c] (pb-oneof (pb-sub args 1) [1 2 3 4 5 6 7 8 9 11])]
-         (reply 27 (pb (pb-message 1 (pb (pb-message c (pb))))))
+    18 (reply 18 (result 4 (pb/str 1 (pb/text* args 2))))
+    21 (reply 21 (result 4 (pb/str 1 not-implemented)))
+    22 (reply 22 (result 2 (pb/str 1 not-implemented)))
+    29 (reply 29 (result 2 (path-reason (pb/text* args 1) "Secret redaction is not implemented by this client")))
+    36 (reply 36 (mcp-state-result (or tools []) (pb/values args 1)))
+    27 (if-let [[c] (pb/oneof (pb/sub args 1) [1 2 3 4 5 6 7 8 9 11])]
+         (reply 27 (pb/cat (pb/msg 1 (pb/cat (pb/msg c (pb/cat))))))
          (exec-throw exec "Unsupported hook request: unset" "unknown_hook_request"))
-    28 (reply 28 (result 2 (pb-string 2 (string "Subagents are " not-implemented-suffix))))
-    37 (reply 37 (result 3 (pb-string 1 (pb-text* args 1))))
-    30 (reply 30 (pb (pb-int 1 2)))   # NOT_FOUND
-    31 (reply 31 (pb (pb-int 1 2)))   # NOT_FOUND
-    38 (reply 38 (result 2 (pb-string 1 (string "Smart-mode classification is " not-implemented-suffix))))
-    40 (reply 40 (result 2 (pb-string 1 (pb-text* args 1))
-                         (pb-string 2 (string "Canvas diagnostics are " not-implemented-suffix))))
-    53 (reply 53 (result 2 (pb-string 1 (string "Conversation search is " not-implemented-suffix))))
-    54 (reply 54 (result 2 (pb-string 1 (string "Agent store conflicts are " not-implemented-suffix))))
+    28 (reply 28 (result 2 (pb/str 2 (string "Subagents are " not-implemented-suffix))))
+    37 (reply 37 (result 3 (pb/str 1 (pb/text* args 1))))
+    30 (reply 30 (pb/cat (pb/int 1 2)))   # NOT_FOUND
+    31 (reply 31 (pb/cat (pb/int 1 2)))   # NOT_FOUND
+    38 (reply 38 (result 2 (pb/str 1 (string "Smart-mode classification is " not-implemented-suffix))))
+    40 (reply 40 (result 2 (pb/str 1 (pb/text* args 1))
+                         (pb/str 2 (string "Canvas diagnostics are " not-implemented-suffix))))
+    53 (reply 53 (result 2 (pb/str 1 (string "Conversation search is " not-implemented-suffix))))
+    54 (reply 54 (result 2 (pb/str 1 (string "Agent store conflicts are " not-implemented-suffix))))
     44 (exec-throw exec (string "Git diff is " not-implemented-suffix) "exec_variant_unsupported")
-    52 (reply 55 (pb (pb-message 4 (shell-rejected (pb-text* args 1) (dir-of args) tool-not-available))))
+    52 (reply 55 (pb/cat (pb/msg 4 (shell-rejected (pb/text* args 1) (dir-of args) tool-not-available))))
     (cond
       # pi_read, pi_bash, pi_grep, pi_find, pi_ls: error
-      (index-of member [45 46 49 50 51]) (reply (inc member) (result 2 (pb-string 1 tool-not-available)))
+      (index-of member [45 46 49 50 51]) (reply (inc member) (result 2 (pb/str 1 tool-not-available)))
       # pi_edit, pi_write: rejected
-      (index-of member [47 48]) (reply (inc member) (result 3 (pb-string 1 tool-not-available)))
+      (index-of member [47 48]) (reply (inc member) (result 3 (pb/str 1 tool-not-available)))
       # allowlisted: false
-      (index-of member [41 42 43]) (reply member (pb))
+      (index-of member [41 42 43]) (reply member (pb/cat))
       (exec-throw exec (string "No handler for exec message of type " member) "exec_variant_unsupported"))))
 
 # ---------------------------------------------------- answering an interaction query
@@ -388,14 +388,14 @@
   web fetch are approved, a question, a mode switch and a plan refused, VM
   setup left alone."
   [query]
-  (def qid (pb-get query 1))
-  (defn respond [member bytes] (client-message 6 (pb (pb-int 1 qid) (pb-message member bytes))))
-  (defn refusal [text] (pb (pb-message 2 (pb (pb-string 1 text)))))
-  (def [member] (or (pb-oneof query [2 3 4 5 6 7 8 9]) [nil]))
+  (def qid (pb/value query 1))
+  (defn respond [member bytes] (client-message 6 (pb/cat (pb/int 1 qid) (pb/msg member bytes))))
+  (defn refusal [text] (pb/cat (pb/msg 2 (pb/cat (pb/str 1 text)))))
+  (def [member] (or (pb/oneof query [2 3 4 5 6 7 8 9]) [nil]))
   (case member
-    3 (respond 3 (pb (pb-message 1 (pb (pb-message 3 (pb (pb-string 1 (string "Interactive questions are " not-implemented-suffix))))))))
+    3 (respond 3 (pb/cat (pb/msg 1 (pb/cat (pb/msg 3 (pb/cat (pb/str 1 (string "Interactive questions are " not-implemented-suffix))))))))
     4 (respond 4 (refusal (string "Mode switches are " not-implemented-suffix)))
-    7 (respond 7 (pb (pb-message 1 (pb (pb-message 2 (pb (pb-string 1 (string "Plan files are " not-implemented-suffix))))))))
+    7 (respond 7 (pb/cat (pb/msg 1 (pb/cat (pb/msg 2 (pb/cat (pb/str 1 (string "Plan files are " not-implemented-suffix))))))))
     8 nil
     (if (index-of member [2 5 6 9])
       (respond member (result 1))
@@ -416,13 +416,13 @@
   store BLOBS (hex id -> bytes): a read answers the blob when it is held, a
   write keeps it."
   [kv blobs]
-  (def kid (pb-get kv 1))
+  (def kid (pb/value kv 1))
   (def [member args] (member-of kv [2 3]))
   (case member
-    2 (let [data (blobs (hex (or (pb-get args 1) "")))]
-        (client-message 3 (pb (pb-int 1 kid) (pb-message 2 (pb (pb-bytes* 1 data))))))
-    3 (do (put blobs (hex (or (pb-get args 1) "")) (or (pb-get args 2) ""))
-        (client-message 3 (pb (pb-int 1 kid) (pb-message 3 (pb)))))))
+    2 (let [data (blobs (hex (or (pb/value args 1) "")))]
+        (client-message 3 (pb/cat (pb/int 1 kid) (pb/msg 2 (pb/cat (pb/bin* 1 data))))))
+    3 (do (put blobs (hex (or (pb/value args 1) "")) (or (pb/value args 2) ""))
+        (client-message 3 (pb/cat (pb/int 1 kid) (pb/msg 3 (pb/cat)))))))
 
 # -------------------------------------------------------------- the model roster
 
@@ -430,17 +430,17 @@
   "The ModelDetails a GetUsableModelsResponse BYTES lists, each
   {:id :name :names :max-mode :thinking}."
   [bytes]
-  (seq [model :in (pb-all (pb-decode bytes) 1)
-        :let [fields (pb-decode model)
-              mid (string/trim (pb-text* fields 1))
-              names (filter |(not (nil? $)) [(pb-text fields 4) (pb-text fields 5) (pb-text fields 3)
-                                             ;(pb-all fields 6)])]
+  (seq [model :in (pb/values (pb/decode bytes) 1)
+        :let [fields (pb/decode model)
+              mid (string/trim (pb/text* fields 1))
+              names (filter |(not (nil? $)) [(pb/text fields 4) (pb/text fields 5) (pb/text fields 3)
+                                             ;(pb/values fields 6)])]
         :when (pos? (length mid))]
     {:id mid
      :name (string/trim (or (find |(not (util/blank? $)) names) mid))
      :names names
-     :max-mode (let [v (pb-get fields 7)] (and (not (nil? v)) (not= v 0)))
-     :thinking (pb-has fields 2)}))
+     :max-mode (let [v (pb/value fields 7)] (and (not (nil? v)) (not= v 0)))
+     :thinking (pb/has fields 2)}))
 
 # ---------------------------------------------------------------- a Connect error
 
@@ -494,14 +494,14 @@
       (when (and (index-of kind ["aiserver.v1.ErrorDetails" "type.googleapis.com/aiserver.v1.ErrorDetails"])
                  (string? encoded) (pos? (length encoded)))
         (when-let [raw (unbase64 encoded)
-                   detail (try (pb-decode raw) ([_] nil))]
-          (def code (or (pb-get detail 1) 0))
+                   detail (try (pb/decode raw) ([_] nil))]
+          (def code (or (pb/value detail 1) 0))
           (def row (find |(= code ($ 0)) cursor-errors))
           (def name (if row (row 1) (string "ERROR_" code)))
-          (def custom (pb-sub detail 2))
-          (def parts (filter |(not (empty? $)) [(string/trim (pb-text* custom 1)) (string/trim (pb-text* custom 2))]))
+          (def custom (pb/sub detail 2))
+          (def parts (filter |(not (empty? $)) [(string/trim (pb/text* custom 1)) (string/trim (pb/text* custom 2))]))
           (def message (string/join parts ": "))
-          (def flag (pb-get custom 4))
+          (def flag (pb/value custom 4))
           (set out [code name (if (empty? message) name message)
                     (when flag (if (not= flag 0) :true :false))])))))
   out)

@@ -321,7 +321,7 @@
   [entries blobs system-ids history-end target cached]
   (def turns (turn-blobs entries blobs history-end target))
   (def root (root-prompt-blobs entries blobs system-ids (or history-end (length entries)) target))
-  (def cached-root (pb-all cached 1))
+  (def cached-root (pb/values cached 1))
   (def head (array/slice cached-root 0 (min (length system-ids) (length cached-root))))
   (def matching (and (= (length head) (length system-ids)) (deep= (tuple ;head) (tuple ;system-ids))))
   (conversation-state root turns (when matching cached)))
@@ -569,8 +569,8 @@
   "toolCallStarted: an MCP call opens a call of the round's message; a call
   the service resolves itself, or the exec channel owns, files nothing here."
   [fold update]
-  (def call-id (pb-text* update 1))
-  (def tool-call (pb-sub update 2))
+  (def call-id (pb/text* update 1))
+  (def tool-call (pb/sub update 2))
   (close-blocks fold)
   (put fold :last-kind :tool)
   (def [variant] (tool-call-variant tool-call))
@@ -578,16 +578,16 @@
     (index-of variant exec-owned-tool-calls) nil
     (= variant 15)
     (let [args (mcp-call-of tool-call)
-          cid (let [x (pb-text* args 3)] (if (empty? x) (uuid) x))]
+          cid (let [x (pb/text* args 3)] (if (empty? x) (uuid) x))]
       (unless (get-in fold [:emitted cid])
         (retain fold call-id :mcp (emit-call fold cid (mcp-call-name args) nil))))
     (index-of variant server-resolved-tool-calls) (retain fold call-id :resolved)))
 
 (defn- partial-tool-call "partialToolCall: the cumulative argument text of an open MCP call." [fold update]
-  (def entry (resolve-open fold (pb-text* update 1)))
+  (def entry (resolve-open fold (pb/text* update 1)))
   (when (and entry (= :mcp (entry 0)))
     (def index (entry 1))
-    (def snapshot (pb-text* update 3))
+    (def snapshot (pb/text* update 3))
     (def current (get-in fold [:partial index] ""))
     (def chunk (if (string/has-prefix? current snapshot) (string/slice snapshot (length current)) snapshot))
     (unless (empty? chunk)
@@ -599,12 +599,12 @@
   "toolCallCompleted: an MCP call's arguments settle, its streamed text read
   whole and the completion's own map laid over it."
   [fold update]
-  (when-let [entry (resolve-open fold (pb-text* update 1))]
+  (when-let [entry (resolve-open fold (pb/text* update 1))]
     (when (= :mcp (entry 0))
       (def index (entry 1))
       (def partial (get-in fold [:partial index]))
       (def streamed (when partial (try (json/decode partial) ([_] nil))))
-      (def completion (mcp-call-arguments (mcp-call-of (pb-sub update 2))))
+      (def completion (mcp-call-arguments (mcp-call-of (pb/sub update 2))))
       (cond (or (nil? partial) (dictionary? streamed))
             (settle-arguments fold index (merge-arguments streamed completion))
             # a buffer that does not parse but is no cut-off prefix: the
@@ -615,7 +615,7 @@
 
 (defn- apply-turn-ended "applyTurnEndedUsage: the turn's own counters replace the streamed estimate." [fold update]
   (def usage (fold :usage))
-  (defn n [k] (or (pb-signed (pb-get update k)) 0))
+  (defn n [k] (or (pb/signed (pb/value update k)) 0))
   (def [input output cache-read cache-write reasoning] [(n 1) (n 2) (n 3) (n 4) (n 5)])
   (when (some pos? [input output cache-read cache-write])
     (when (pos? input) (put usage "input_tokens" (max 0 (- input cache-read cache-write))))
@@ -627,14 +627,14 @@
 (defn- interaction-update "processInteractionUpdate over the round's message. => the member." [fold update]
   (def [member fields] (update-member update))
   (case member
-    1 (let [text (pb-text* fields 1)]
+    1 (let [text (pb/text* fields 1)]
         (unless (fold :text-open) (put fold :last-kind :text))
         (put fold :text-open true)
         (put fold :reasoning-open false)
         (unless (empty? text)
           (buffer/push (fold :text) text)
           (say fold {"kind" "text" "index" 0 "text" text})))
-    4 (let [text (pb-text* fields 1)]
+    4 (let [text (pb/text* fields 1)]
         (unless (fold :reasoning-open) (put fold :last-kind :thinking))
         (put fold :reasoning-open true)
         (put fold :text-open false)
@@ -649,7 +649,7 @@
     14 (apply-turn-ended fold fields)
     8 (do (put fold :token-delta true)
         (put-in fold [:usage "output_tokens"] (+ (get-in fold [:usage "output_tokens"] 0)
-                                                 (or (pb-signed (pb-get fields 1)) 0)))))
+                                                 (or (pb/signed (pb/value fields 1)) 0)))))
   member)
 
 (defn- handoff "An MCP call the exec channel asks for, filed unless the stream already opened it." [fold cid name arguments]
@@ -663,7 +663,7 @@
 (defn- exec-call-block? [exec]
   (def [member args] (exec-member exec))
   (and (index-of member exec-call-blocks)
-       (not (and (= member 5) (empty-grep-pattern-rejection (pb-text args 1) (pb-text args 3))))))
+       (not (and (= member 5) (empty-grep-pattern-rejection (pb/text args 1) (pb/text args 3))))))
 
 (defn server-message "handleServerMessage: fold one AgentServerMessage, answer what it asks." [fold bytes]
   (def [member fields] (server-member bytes))
@@ -796,7 +796,7 @@
   (var resp nil)
   (defer (do (pipe-close pipe) (when resp (try ((resp :close)) ([_] nil))))
     (set resp (try (http/open {:method "POST" :url (string (run :base) run-sse-path) :headers headers
-                               :body (connect-frame (bidi-request-id request-id)) :proxy (run :proxy)})
+                               :body (pb/frame (bidi-request-id request-id)) :proxy (run :proxy)})
                 ([e] (error (if (string-error? e) (provider-failure nil (string "Cursor RunSSE failed: " e)) e)))))
     (unless (= 200 (resp :status))
       (def status (resp :status))
@@ -814,12 +814,12 @@
         (nil? piece) (set done true)
         (do
           (buffer/push buf piece)
-          (def [frames rest] (connect-frames buf))
+          (def [frames rest] (pb/frames buf))
           (buffer/clear buf)
           (buffer/push buf rest)
           (each [flags payload] frames
             (unless done
-              (if (not= 0 (band flags connect-end-stream))
+              (if (not= 0 (band flags pb/end-stream-flag))
                 (if-let [failure (end-stream-error payload)]
                   (do (put fold :end-error failure) (set cut true) (set done true))
                   (do (put pipe :ended true)))
@@ -854,7 +854,7 @@
                (case (e :kind)
                  :reset (do (set fold (make-fold on-delta)) (put e :fold fold))
                  :frame (try (server-message fold (e :payload))
-                          ([err] (unless (malformed? err) (error err))))))
+                          ([err] (unless (pb/failure? err) (error err))))))
    :result (fn [] (round-result fold))})
 
 (defn- session-directory "The working directory a refused shell names: the session's, else this process's." [sid]
