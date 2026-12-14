@@ -1392,7 +1392,8 @@
   (check (= "Running 1 command…" (lay/group-title @{:members @[(call "running")]})))
   (check (= "Ran 1 command" (lay/group-title @{:members @[(call "success")]})))
   (check (= "Running 1 command, making 1 tool call…" (lay/group-title @{:members @[(call "success") (call "running" "web_search")]})))
-  (check (= "Ran 2 commands" (lay/group-title @{:members @[(call "success") (call "error")]}))))
+  (check (= "Ran 2 commands · 1 failed" (lay/group-title @{:members @[(call "success") (call "error")]})) "a failed call counted")
+  (check (= "Ran 1 command · failed" (lay/group-title @{:members @[(call "error")]})) "all failed: never a plain success"))
 
 (deftest "an answer that opens on a heading wears its clock on the heading's row"
   (def lines (lay/stamp-transcript-llines [(lay/lline :text "Demo" :role :heading)] "4:23 AM" 100))

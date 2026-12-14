@@ -348,6 +348,15 @@
          "and lists its call the prime way, done, its lines in and out, its time")
   (check (find |(string/find "Hello world" $) plains) "the answer's markdown is rendered")
   (check (not (find |(string/find "completed" $) plains)) "the terminal divider is hidden")
+  (def st2 (ig/make-state))
+  (ig/apply-event st2 (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))
+  (ig/apply-event st2 (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-event st2 (ev "turn.tool_call_started" {"call-id" "c2" "tool-name" "eval" "arguments" "{\"form\":\"(spit p x)\"}"}))
+  (ig/apply-event st2 (ev "turn.tool_result" {"call-id" "c2" "tool-name" "eval" "result" `""`}))
+  (ig/apply-event st2 (ev "turn.completed" {"rounds" 1}))
+  (def [_ plains2] (lay/transcript-line-table (lay/project-state st2 :width 60)))
+  (def call-line (find |(string/find "✓" $) plains2))
+  (check (and call-line (not (string/find "↓" call-line))) (string "an empty answer is no output line: " call-line))
   (check (find |(= "Worked for 0.0s · 1 tool call" (string/trim $)) plains) "the turn's worked footer stands in for it")
   (check (= "Worked for 24.8s · 2 tool calls · 40k tokens · 90.0% cached"
             (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 24800 :tools 2

@@ -863,7 +863,8 @@
 
 (defn- line-count [text]
   (def t (string/trimr (string (or text ""))))
-  (if (empty? t) 0 (inc (length (string/find-all "\n" t)))))
+  # An eval that answered the empty string printed `""': no output to count.
+  (if (or (empty? t) (= t `""`)) 0 (inc (length (string/find-all "\n" t)))))
 
 (defn live-call-elapsed
   "How long running call ROW has run, whole seconds (`45s', `2m 05s'), from
@@ -1410,7 +1411,12 @@
   # A run stopped mid-way did not do the whole of what it set out to: its
   # family words stay in the present ("Waiting 20s") and it says stopped.
   (def stopped (and (not running) (some |(= "stopped" ($ :tool-status)) calls)))
-  (def named (and (pos? commands) (commands-by-family (filter command-call? calls) (or running stopped))))
+  # Calls that failed: all of them, and the run's words are what it set out
+  # to do, said failed ("Listing 1 directory · failed"); some, it counts them.
+  (def failed (if (or running stopped) 0
+                (count |(or ($ :error-p) (index-of ($ :tool-status) ["error" "exited"])) calls)))
+  (def all-failed (and (pos? failed) (= failed (length calls))))
+  (def named (and (pos? commands) (commands-by-family (filter command-call? calls) (or running stopped all-failed))))
   (def counts (filter identity [;(or named [])
                                 (and (not named) (or (pos? commands) (zero? tools)) (string (if running "running " "ran ") commands " command" (if (= commands 1) "" "s")))
                                 (and (pos? tools) (string (if running "making " "made ") tools " tool call" (if (= tools 1) "" "s")))]))
@@ -1419,7 +1425,8 @@
           (string (string/ascii-upper (string/slice head 0 1)) (string/slice head 1)
                   (string/join (map |(string ", " $) (array/slice counts 1)) "")
                   (if (pos? mutations) (string ", Mutated " mutations " time" (if (= 1 mutations) "" "s")) "")
-                  (cond running "…" stopped " · stopped" "")))
+                  (cond running "…" stopped " · stopped" all-failed " · failed"
+                        (pos? failed) (string " · " failed " failed") "")))
         (some |(and (= :reasoning ($ :kind)) (thinking? $)) members) "Thinking…"
         "Thought"))
 
