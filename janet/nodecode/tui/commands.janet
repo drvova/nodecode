@@ -382,10 +382,20 @@
   (def open @{})
   (var entries @[])
   (var by-id @{})
+  # The ids the gateway lists: an unsent fork is not among them.
+  (def listed @{})
   (def here (string/trimr (os/cwd) "/\\"))
   (def d (dialog/open-picker-dialog model "Sessions" @[]
                                     (fn [model sid]
-                                      (switch-to model sid)
+                                      (def current (session-id model))
+                                      (def fork (model :standby-fork))
+                                      # Say what Enter did when nothing on screen shows it.
+                                      (if (= sid current)
+                                        (show model "Already in this session")
+                                        (do (switch-to model sid)
+                                            # A fork the gateway lists not yet had no prompt sent.
+                                            (when (and fork (= current (fork "id")) (not (listed current)))
+                                              (show model "Left the unsent fork: nothing was kept"))))
                                       # The folder it works in, for the paths its calls name.
                                       (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
                                       nil)
@@ -444,7 +454,8 @@
               (when (= d (dialog/current model))
                 (if (and (dictionary? v) (v :error))
                   (put d :empty-label (v :error))
-                  (do (set entries (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model)))
+                  (do (each e (if (indexed? v) v []) (when (dictionary? e) (put listed (e "id") true)))
+                    (set entries (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model)))
                     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
                     # A fork open now shows where it is: the sessions above it opened.
                     (open-ancestors open by-id (session-id model))

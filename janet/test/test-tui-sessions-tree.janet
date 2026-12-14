@@ -172,6 +172,26 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: Enter says what it did when the screen would not"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
+  (defn said [model] (get-in model [:composer-status :text] ""))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (dialog/picker-reseat-selection (dialog/current model) "s-b")
+  (frame/update model (msg/key :enter))
+  (check (= "Already in this session" (said model)) "Enter on the open session's row")
+  # A fork /fork made and no prompt sent: the gateway lists it not yet.
+  (def fork (m/make-model :session-id "s-f"))
+  (put fork :standby-fork {"id" "s-f" "parent_id" "s-a" "title" nil "message_count" 0})
+  (frame/update fork (msg/window-size 100 30))
+  (commands/open-sessions-dialog fork)
+  (dialog/picker-reseat-selection (dialog/current fork) "s-b")
+  (frame/update fork (msg/key :enter))
+  (check (= "Left the unsent fork: nothing was kept" (said fork)) "leaving it says nothing was kept")
+  (set commands/api-call was))
+
 (deftest "snapshots: Fresh from files offers no rename or delete"
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
