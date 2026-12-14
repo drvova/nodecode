@@ -403,9 +403,10 @@
   [listing]
   (def job (listing "job"))
   (def folder (string/trimr (or (listing "folder") "") "/"))
-  (string "backed up to " folder "/" (name-of (job "text"))
-          (if-let [s (size-of (job "text"))] (string " (" s ")") "")
-          "; it holds this home's keys, so keep it where you keep passwords"))
+  # The path on a line of its own, so a wrapped status never breaks it.
+  (string "Backed up" (if-let [s (size-of (job "text"))] (string " (" s ")") "")
+          "; it holds this home's keys, so keep it where you keep passwords:\n"
+          folder "/" (name-of (job "text"))))
 
 (var backup-poll-seconds "How often /backup reads the job while it runs." 0.5)
 
@@ -682,8 +683,9 @@
               (fn [model text error-p]
                 (if error-p (show model (string "import: " text) :error-p true)
                   (do
-                  # The preview answers the reading: its status goes.
-                  (show model nil)
+                  # The preview answers the reading: its status goes (show
+                  # skips an empty text, so it is cleared here).
+                  (composer/show-status model nil)
                   (dialog/open-picker-dialog
                     model "Import"
                     [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
