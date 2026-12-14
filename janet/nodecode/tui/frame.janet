@@ -170,6 +170,7 @@
   (var lines lines) (var plains plains) (var refs refs)
   (when (and (empty? lines) (paint/home-screen? model))
     (when-let [[hl hp] (paint/home-band-lines model width (band :height))]
+      (put model :home-height (band :height))
       (set lines hl) (set plains hp) (set refs (array/new-filled (length hl) nil))
       (put band :image-bands @[])))
   (def [tl tp tr] (compose-status-block model width (last-blank? lines)))
@@ -311,6 +312,10 @@
                 @[]))
   (put model :tray-height (length tray))
   (m/sync-viewport-geometry model)
+  # The landing screen is laid out for the band's height: a panel docked
+  # since (a dialog opened over it) lays it out again, the mark whole.
+  (when (and (model :home) (not= (model :home-height) ((model :band) :height)))
+    (render-state model))
   (def band (transcript-band model text-width bg))
   (def footer (when footed (paint/footer-bar model width :connection-tone (connection/connection-identity-tone (model :target)))))
   (def status-line (when footed (paint/status-line-bar model width)))

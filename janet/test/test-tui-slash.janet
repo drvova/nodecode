@@ -539,6 +539,15 @@
   (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "the landing screen under a dialog: laid out again for the rows left, the mark whole"
+  (def model (frame-model 120 36))
+  (frame/compose-frame model)
+  (frame/run-slash model "/help")
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (dialog/current model) "a dialog stands over it")
+  (check (some |(string/find "▄  ▄" $) rows) (string/join rows "\n"))
+  (check (= (model :home-height) ((model :band) :height)) "laid out for the band it has"))
+
 (deftest "a cell switched on is its /NAME at once: commands_changed reads the slash commands again"
   (check (= commands/refresh-gateway-commands frame/on-commands-changed) "the shell's commands are what it reads")
   (def model (frame-model 100 30))
