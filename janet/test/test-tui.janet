@@ -947,7 +947,9 @@
   (ig/apply-event st (at "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "result" ""
                                              "metadata" {"background_shell" {"status" "exited" "exit_code" 0}}}
                          "2026-01-01T10:01:05.500Z"))
-  (check (= "1m 05s" ((lay/call-line-parts (row)) 5)) "exited: from its start to its exit"))
+  (check (= "1m 05s" ((lay/call-line-parts (row)) 5)) "exited: from its start to its exit")
+  (def line ((lay/run-tail-lline (row) 100) :text))
+  (check (string/find " · background · 1m 05s" line) (string "it still says it ran in the background: " line)))
 
 (deftest "a thought folds: ▸ its header in Standard, ▾ and its words in Developer"
   (put lay/scope :expanded nil)
@@ -2087,7 +2089,7 @@ print(json.dumps({"seen": seen}))
                                                     "message" "[eval 2 exited: exited]\n"} "t2"))
   (def last-row (last (ig/transcript-rows state)))
   (check (= :system-notice (last-row :kind)) "the wake is no user prompt")
-  (check (= "woke: eval 2 finished" (last-row :text)) (last-row :text)))
+  (check (= "woke: exec 2 finished" (last-row :text)) (last-row :text)))
 
 (deftest "a wake whose input does not name it turns into a notice once its turn starts"
   (def state (ig/make-state))
@@ -2096,7 +2098,7 @@ print(json.dumps({"seen": seen}))
   (ig/apply-event state (ev "turn.started" {"kind" "wake" "input" "[eval 3 exited: exited]\nfinished"} "t9"))
   (def rows (ig/transcript-rows state))
   (check (not (find |(and (= :text ($ :kind)) (= "user" ($ :role))) rows)) "no user prompt left")
-  (check (find |(= "woke: eval 3 finished" ($ :text)) rows) "the notice in its place"))
+  (check (find |(= "woke: exec 3 finished" ($ :text)) rows) "the notice in its place"))
 
 (deftest "a backgrounded eval that printed nothing closes its card with what it ran to"
   (def state (ig/make-state))

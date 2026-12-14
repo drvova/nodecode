@@ -148,7 +148,7 @@
 
 (defn prompt-words
   "A turn's prompt as the tree names it: a wake's runtime words as the
-  transcript's notice says them (`woke: eval 2 finished')."
+  transcript's notice says them (`woke: exec 2 finished')."
   [text]
   (if (and (bytes? text) (peg/match ~(* "[" (+ "eval " "held definition ")) text))
     (ig/wake-notice-text (string text))

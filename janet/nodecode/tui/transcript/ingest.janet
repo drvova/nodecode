@@ -386,6 +386,9 @@
                               (= "running" (get shell "status")) "background"
                               "complete"))
   (put row :error-p (and error-p true))
+  # Once handed to the background a call says so after it ends too: its
+  # answer may land after replies that said it was still running.
+  (when (dictionary? shell) (put row :backgrounded true))
   # The exit fact names the tree's change only when it moved after the
   # yield; else the handoff's diff still says what the call changed.
   (def kept (and exited (not (get metadata "workspace_diff")) (get (row :metadata) "workspace_diff")))
@@ -651,14 +654,15 @@
   state)
 
 (defn wake-notice-text
-  "`woke: eval 2 exited: exited', a wake input's first line as a notice."
+  "A wake input's first line, `[eval 2 exited: exited]', as a notice:
+  `woke: exec 2 finished', named as /execs names it."
   [content]
   (def head (string/trim (or (first (string/split "\n" (or content ""))) "")))
   (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head)) (string/slice head 1 -2) head))
-  # `eval 2 exited: exited' says its end once: `eval 2 finished'.
+  # `eval 2 exited: exited' says its end once: `exec 2 finished'.
   (def m (peg/match ~(* "eval " (<- :d+) " exited: " (<- (some 1))) bare))
   (string "woke: " (if m
-                     (string "eval " (m 0) " " (case (m 1) "exited" "finished" (m 1)))
+                     (string "exec " (m 0) " " (case (m 1) "exited" "finished" (m 1)))
                      bare)))
 
 (defn ingest-turn-started
@@ -680,7 +684,7 @@
   (when (and (indexed? wake) (pos? (length wake)))
     (tail-row state {:kind :system-notice :role "system" :turn-id turn-id :hydrated true
                      :metadata {"wake" wake}
-                     :text (string "woke: " (string/join (map |(string "eval " (get $ "eval_id") " " (or (get $ "end") "exited")) wake) ", "))}))
+                     :text (string "woke: " (string/join (map |(string "exec " (get $ "eval_id") " " (or (get $ "end") "exited")) wake) ", "))}))
   (when (and (bytes? wake) (pos? (length wake)))
     (tail-row state {:kind :system-notice :role "system" :turn-id turn-id :hydrated true
                      :text (string "woke: " wake)}))

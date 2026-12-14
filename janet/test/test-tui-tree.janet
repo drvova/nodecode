@@ -376,7 +376,7 @@
   (check (= "fix it!/" (editor/value (model :editor))) "an edited prompt takes the / as text"))
 
 (deftest "tree: a woken turn is named as the transcript names it"
-  (check (= "woke: eval 2 finished" (tree/prompt-words "[eval 2 exited: exited]\nok")))
+  (check (= "woke: exec 2 finished" (tree/prompt-words "[eval 2 exited: exited]\nok")))
   (check (= "fix the parser" (tree/prompt-words "fix the parser")) "a prompt is itself"))
 
 (deftest "tree: a narrow header drops the context's last parts whole, never a lone arrow"
