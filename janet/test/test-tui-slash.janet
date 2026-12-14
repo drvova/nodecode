@@ -1697,4 +1697,12 @@
   (check (= "/" (composer-value model)))
   (check (= 0 (model :suggestion-selection)) "the menu opens on its top row"))
 
+(deftest "dialog: a field's context wraps at its words instead of being cut"
+  (def model (frame-model 60 20))
+  (commands/rename-session model "s-slash" "old")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows "the name the first prompt makes") (string/join rows "\n"))
+  (check (rows-carry? rows "One line, at most 64 characters;") "its start too")
+  (press model :escape))
+
 (finish)

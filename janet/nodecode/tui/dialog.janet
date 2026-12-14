@@ -26,6 +26,7 @@
 (import ../ui/layout)
 (import ../ui/list)
 (import ../ui/field)
+(import ../ui/text)
 (import ../ui/hints)
 (import ../ui/hit)
 (import ./keys)
@@ -548,8 +549,13 @@
                              (if (pos? (length value)) (seg :text value :tone :composer) (seg :text "(empty)" :tone :muted))]
                             width surface)
           (docked-panel-row [] width surface)]
+        # The context wraps (three rows at most) rather than cut mid-word:
+        # its end is often the part that explains the field.
         (if (pos? (length (dialog :input-context)))
-          @[(docked-panel-row [(seg :text (dialog :input-context) :tone :muted)] width surface)] @[])))))
+          (let [room (max 8 (- width docked-panel-pad-left docked-panel-pad-right docked-panel-content-col))]
+            (map |(docked-panel-row [(seg :text $ :tone :muted)] width surface)
+                 (text/cap-lines (text/wrap (dialog :input-context) room) 3 room)))
+          @[])))))
 
 (defn- fit-dialog-width
   "Hand WIDTH, the panel's, to DIALOG's :on-width before its rows are read:
