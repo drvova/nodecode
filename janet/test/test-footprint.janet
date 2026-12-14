@@ -146,9 +146,17 @@
     # util; none of it a module landed eager.  Together they took the image
     # to 4,842,100 bytes (its eager part 1,971,219) on Windows, 4,833,973
     # (1,964,760) on Linux: the limits moved to 4,870,000 and 2,000,000.
-    (check (< (x :image) 4870000) (string "the image is " (x :image) " bytes"))
-    (check (< (x :eager) 2000000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
-    (check (< (x :tables) 2470) (string "the eager image holds " (x :tables) " tables"))
+    # The providers that sign in with an account -- seventeen shipped cells
+    # (kilo, cursor, devin, the codex pair, ...), the packed part -- and what
+    # they share in the kit, eager because a cell reaches it by prefix: the
+    # sign-in kit (signin.janet, its several accounts per provider) and one
+    # protobuf codec (protobuf.janet, pb/), with the provider seam's hooks.
+    # Together they took the image to 5,203,221 bytes, its eager part to
+    # 2,069,304, 2,713 tables, on Linux: the limits moved to 5,260,000,
+    # 2,111,000 and 2,760, their room kept.
+    (check (< (x :image) 5260000) (string "the image is " (x :image) " bytes"))
+    (check (< (x :eager) 2111000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
+    (check (< (x :tables) 2760) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
     (check (= (x :slots) (x :slots-deflated)) "every slot is packed, deflated")

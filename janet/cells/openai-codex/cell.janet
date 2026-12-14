@@ -182,7 +182,10 @@
       "code" (paste-code rest)
       "logout" (do (signin/cancel id) (signin/save id nil) (forget-catalogue id) (say nil)
                  "openai-codex: signed out; the token is gone from auth.json")
-      "accounts" (signin/accounts-command id (get (signin/verb-and-rest args) 1) "openai-codex")
+      "accounts" (let [answer (signin/accounts-command id (get (signin/verb-and-rest args) 1) "openai-codex")]
+                   # another account may be offered another catalogue
+                   (forget-catalogue id)
+                   answer)
       "status" (string (status-text) "\n" (catalogue-status))
       "" (let [t (status-text)] [t (panel t)])
       (let [t (status-text)] [(string "openai-codex: " verb " is not one of its choices") (panel t)]))
