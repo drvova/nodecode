@@ -90,6 +90,16 @@
   (frame/update model (msg/key :tab))
   (check (deep= @["Today" "▸ Build the parser" "Yesterday" "fix the build"] (labels (dialog/picker-visible-rows d))) "Tab: All"))
 
+(deftest "sessions: the folder starts at one column whatever the age"
+  (def now (* 1000 (os/time)))
+  (def rows (commands/session-tree-rows
+              [@{"id" "n1" "title" "fresh" "parent_id" :null "depth" 0 "updated_at" (iso now) "working_directory" "/w"}
+               @{"id" "n2" "title" "older" "parent_id" :null "depth" 0 "updated_at" (iso (- now 300000)) "working_directory" "/v"}]
+              @{} nil now))
+  (def [a b] [((rows 1) :detail) ((rows 2) :detail)])
+  (check (not= (string/slice a 0 3) (string/slice b 0 3)) (string "two ages: " a " | " b))
+  (check (= (string/find "/w" a) (string/find "/v" b)) (string "lined up: " a " | " b)))
+
 (deftest "a session row names a long folder by its end"
   (check (= "/w" (commands/short-folder "/w")) "a short one whole")
   (check (= "…/scratchpad/tui/home/work" (commands/short-folder "/tmp/claude-0/s/277907002467/scratchpad/tui/home/work"))

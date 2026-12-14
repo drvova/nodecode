@@ -252,7 +252,7 @@
                            :value id :title (e "title") :depth depth :forks n
                            # The age first: two sessions with one title in one folder
                            # differ by it, and a long folder would cut it off.
-                           :detail (string (format/age-ago (e "updated_at"))
+                           :detail (string (string/format "%-8s" (format/age-ago (e "updated_at")))
                                            (if n (string "  " n (if (= n 1) " fork" " forks")) "")
                                            "  " (short-folder (e "working_directory")))
                            :badge (when (= here id) ["current" :success])))
