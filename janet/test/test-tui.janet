@@ -2368,7 +2368,7 @@ print(json.dumps({"seen": seen}))
   (check (not= "Stopped · ctrl+c again quits" (get-in model [:composer-status :text])) "the hint goes with the guard")
   (put model :turn-in-flight "t-2")
   (cancelled)
-  (check (= "Stopped" (get-in model [:composer-status :text])) "stopped otherwise (Esc): said plainly")
+  (check (not (string/find "Stopped" (get-in model [:composer-status :text] ""))) "stopped otherwise (Esc): the transcript says so, not the composer too")
   (exit-guard/set-clock! nil))
 
 (finish)

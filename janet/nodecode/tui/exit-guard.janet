@@ -51,14 +51,14 @@
 (def stopped-hint "What it says once the stopped turn has ended, still armed." "Stopped · ctrl+c again quits")
 
 (defn note-stopped!
-  "The turn ended stopped: an armed guard's stop hint turns past tense,
-  else a plain \"Stopped\" (Esc arms nothing, and said nothing)."
+  "The turn ended stopped: an armed guard's stop hint turns past tense.
+  Esc arms nothing and the composer says nothing: the answer's `Stopped.'
+  and the turn's `Stopped after' already do."
   [model]
-  (if (and (armed? model) (= stop-hint (model :exit-hint)))
-    (do (put model :exit-hint stopped-hint)
-      (when-let [s (model :composer-status)]
-        (when (= stop-hint (s :text)) (put s :text stopped-hint))))
-    (unless (armed? model) (composer/show-status model "Stopped")))
+  (when (and (armed? model) (= stop-hint (model :exit-hint)))
+    (put model :exit-hint stopped-hint)
+    (when-let [s (model :composer-status)]
+      (when (= stop-hint (s :text)) (put s :text stopped-hint))))
   nil)
 
 (defn disarm!
