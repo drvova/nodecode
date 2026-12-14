@@ -783,10 +783,11 @@
   (def beside (if lead (math/ceil (/ (length (get-in dialog [:picture :rows])) 2)) 0))
   (def wants (+ chrome picture (max (dialog-body-height dialog width) beside)))
   (def cap (if (or whole (index-of (dialog :kind) [:status :privacy])) reach dialog-frame-max-height))
-  # The landing screen shows nothing above the panel but its mark, which
-  # needs six rows and a blank: short of those, the panel takes the rows up
-  # to the top, as a short window's does, not leave them blank.
-  (def landing (and (not tight) (paint/home-screen? model) (< (- reach (min reach wants cap)) 7)))
+  # The landing screen shows nothing above the panel but its mark: a panel
+  # with more to show takes the rows up to the top (the mark gives way
+  # whole), so a taller window never lists fewer; a short one leaves the
+  # mark its room.
+  (def landing (and (not tight) (paint/home-screen? model)))
   (def reach (if landing (- height 3) reach))
   [(min reach wants
         (if landing reach cap)

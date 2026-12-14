@@ -926,11 +926,22 @@
 (deftest "the landing screen under a dialog: laid out again for the rows left, the mark whole"
   (def model (frame-model 120 36))
   (frame/compose-frame model)
-  (frame/run-slash model "/help")
+  # A short list: a long one (/help) takes the mark's rows instead.
+  (dialog/open-picker-dialog model "Things" (seq [i :range [0 3]] (dialog/picker-row :label (string "item" i) :value i)) (fn [&] nil))
   (def rows (map lay/plain-frame-row (frame/compose-frame model)))
   (check (dialog/current model) "a dialog stands over it")
   (check (some |(string/find "▄  ▄" $) rows) (string/join rows "\n"))
-  (check (= (model :home-height) ((model :band) :height)) "laid out for the band it has"))
+  (check (= (model :home-height) ((model :band) :height)) "laid out for the band it has")
+  (press model :escape)
+  # Taller windows never list fewer rows of /help.
+  (var last-count 0)
+  (each [w h] [[100 30] [120 36] [140 40] [200 50]]
+    (def model (frame-model w h))
+    (commands/open-help-dialog model)
+    (def n (length (filter |(peg/find ~(* "/" :a) $) (map lay/plain-frame-row (frame/compose-frame model)))))
+    (check (>= n last-count) (string w "x" h ": " n " rows, no fewer than " last-count))
+    (set last-count n)
+    (press model :escape)))
 
 (deftest "a cell switched on is its /NAME at once: commands_changed reads the slash commands again"
   (check (= commands/refresh-gateway-commands frame/on-commands-changed) "the shell's commands are what it reads")
