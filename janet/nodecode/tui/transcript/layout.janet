@@ -832,10 +832,12 @@
         (if (= 1 (length files))
           (when-let [path (format/text? ((first files) "path"))] (string "Edited " path))
           (string "Edited " (length files) " files")))
-      # A call still running, or stopped mid-way, did not do the whole of
-      # it: its title says it in the present ("Waiting 8s"), not "Waited".
+      # A call still running, stopped mid-way, or failed did not do the
+      # whole of it: its title says it in the present ("Waiting 8s",
+      # "Listing /x · failed"), not "Waited" or "Listed", as its run's does.
       (and activity (activity/activity-title activity
-                                             :running (truthy? (index-of (row :tool-status) ["running" "background" "stopped"]))))))
+                                             :running (or (row :error-p)
+                                                          (truthy? (index-of (row :tool-status) ["running" "background" "stopped" "error" "exited"])))))))
 
 (defn tool-call-words
   "What a listed call ROW reads as: its words, else its name as words with
@@ -1007,7 +1009,9 @@
   two head rows, `+N lines (click to expand)', two tail rows."
   [row width]
   (def stop (and (dictionary? (row :metadata)) (dictionary? ((row :metadata) "stopped")) ((row :metadata) "stopped")))
-  (def body (string/trim (string (or (row :text) ""))))
+  (def raw (string/trim (string (or (row :text) ""))))
+  # An empty string a call returned prints as "": nothing to show.
+  (def body (if (= raw "\"\"") "" raw))
   (def lines (if (empty? body) @[] (string/split "\n" body)))
   (def error-p (row :error-p))
   (def llines (seq [[i l] :pairs lines]

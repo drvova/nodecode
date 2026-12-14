@@ -1393,7 +1393,12 @@
   (check (= "Ran 1 command" (lay/group-title @{:members @[(call "success")]})))
   (check (= "Running 1 command, making 1 tool call…" (lay/group-title @{:members @[(call "success") (call "running" "web_search")]})))
   (check (= "Ran 2 commands · 1 failed" (lay/group-title @{:members @[(call "success") (call "error")]})) "a failed call counted")
-  (check (= "Ran 1 command · failed" (lay/group-title @{:members @[(call "error")]})) "all failed: never a plain success"))
+  (check (= "Ran 1 command · failed" (lay/group-title @{:members @[(call "error")]})) "all failed: never a plain success")
+  # The failed call's own row agrees with its run: what it set out to do.
+  (defn ls [status] @{:kind :tool-call :tool-name "eval" :tool-status status :error-p (= status "error")
+                      :tool-args @{"code" "(sh \"ls /no/such\")"}})
+  (check (= "Listed /no/such" (lay/tool-summary-words (ls "success"))))
+  (check (= "Listing /no/such" (lay/tool-summary-words (ls "error"))) "a failed list never reads Listed"))
 
 (deftest "an answer that opens on a heading wears its clock on the heading's row"
   (def lines (lay/stamp-transcript-llines [(lay/lline :text "Demo" :role :heading)] "4:23 AM" 100))
@@ -1847,5 +1852,12 @@
   (dialog/open-picker-dialog model "Things" [(dialog/picker-row :label "one" :value 1)] (fn [&] nil))
   (check (not (model :dialog-fullscreen)) "the next dialog opens docked")
   (press model :escape))
+
+(deftest "/help: Ctrl+D's quit says it is an empty prompt's; a developer view's empty string shows no output row"
+  (def model (frame-model 120 36))
+  (def quit (find |(= "Ctrl+Q" ($ :label)) (commands/help-dialog-rows model)))
+  (check (and quit (string/find "Ctrl+D (empty prompt)" (quit :detail))) (string/format "%q" (and quit (quit :detail))))
+  (check (empty? (lay/tool-output-llines @{:text "\"\""} 80)) "a call that returned \"\" shows no ⎿ row")
+  (check (= 1 (length (lay/tool-output-llines @{:text "\"x\""} 80))) "one that returned text does"))
 
 (finish)

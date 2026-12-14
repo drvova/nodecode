@@ -145,7 +145,10 @@
             # one column; the others are named after the words.
             [lead & more] (if chords (string/split " / " chords) [nil])]
         (row :label (or lead "unbound")
-             :detail (if (empty? more) words (string words " · also " (string/join more ", ")))
+             # Ctrl+D quits on an empty prompt only: over a draft it deletes.
+             :detail (if (empty? more) words
+                       (string words " · also " (string/join more ", ")
+                               (if (and (= action :quit) (find |(= "Ctrl+D" $) more)) " (empty prompt)" "")))
              :search (or chords "")
              :value {:key-help (if chords (string "Press " chords ": " words)
                                  (string words ": no key is bound to it"))})))
