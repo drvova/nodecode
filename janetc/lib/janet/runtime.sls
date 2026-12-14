@@ -4032,6 +4032,8 @@
   ;; The program's root environment table. Compiled code resolves names statically, so this
   ;; table is only a store: writing to it does not define anything.
   (define $root-env (new-table))
+  ;; As in Janet, the program's environment inherits from the root environment.
+  (define top-env-proto ($table/setproto top-env $root-env))
   (define ($table/proto-flatten t)
     (let ([out (new-table)])
       (let loop ([t t])

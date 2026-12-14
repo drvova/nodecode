@@ -16,7 +16,8 @@
 ;; lowered and evaluated in a compile-time environment holding the same runtime library.
 ;; `import`/`use` splice a module's forms in place, with its top-level names prefixed.
 (library (janetc lower)
-  (export lower-program)
+  (export lower-program eval-used eval-names set-eval-prelude!
+          $eval $eval-string $compile $curenv $dofile $make-env $import*)
   (import (except (chezscheme) map) (janet runtime) (janetc reader))
 
   ;; Left to right, unlike Chez's map: lowering expands macros, and macros may have
@@ -34,7 +35,7 @@
       (for-each (lambda (s) (let ([str (symbol->string s)])
                               (when (and (> (string-length str) 1) (char=? (string-ref str 0) #\$))
                                 (hashtable-set! h (string->symbol (substring str 1 (string-length str))) #t))))
-                (library-exports '(janet runtime)))
+                (environment-symbols (environment '(janet runtime))))
       h))
   ;; Most builtins are procedures and are called directly; a few (root-env, math/pi) are data,
   ;; which a call must look up through $apply-ds instead.
@@ -113,6 +114,12 @@
                     (define ,v (lambda () (let ([x ,expr]) (%%register-value! x ',name) (set! ,v (lambda () x)) x)))
                     (define-syntax ,n
                       (identifier-syntax [id (,v)] [(set! id e) (let ([x e]) (set! ,v (lambda () x)))])))))))
+  ;; Under runtime eval a macro sees its form as (dyn :macro-form), for maclintf.
+  (define (call-macro m x)
+    (if free-symbol-hook
+        (let* ([k ($kw "macro-form")] [old ($dyn k)])
+          (dynamic-wind (lambda () ($setdyn k x)) (lambda () (apply m (cdr x))) (lambda () ($setdyn k old))))
+        (apply m (cdr x))))
   (define (macro-form? x env)
     (and (pair? x)
          (or (and (symbol? (car x)) (not (bound? env (car x))) (hashtable-ref macros (car x) #f))
@@ -120,7 +127,7 @@
   ;; Expands macros at the head, and maps private definers (defn- ...) to their public forms.
   (define (expand-macros x env)
     (let ([m (macro-form? x env)])
-      (cond [m (expand-macros (apply m (cdr x)) env)]
+      (cond [m (expand-macros (call-macro m x) env)]
             [(and (pair? x) (assq (car x) '((def- . def) (var- . var) (defn- . defn) (defmacro- . defmacro))))
              => (lambda (p) (cons (cdr p) (cdr x)))]
             [else x])))
@@ -539,8 +546,10 @@
   (define (lower x env)
     (cond
       [(symbol? x)
-       (cond [(or (bound? env x) (hashtable-ref builtins x #f)) (mangle x)]
+       (cond [(or (bound? env x) (and (hashtable-ref builtins x #f) (not eval-isolated?))) (mangle x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
+             [(memq x eval-names) (set! eval-used? #t) (mangle x)]
+             [(and free-symbol-hook (free-symbol-hook x))]
              [else (fail "unknown symbol ~a" x)])]
       [(jkw? x) (kw-ref x)]
       [(eq? x jnil) '(void)]
@@ -582,11 +591,11 @@
                   (append ,@(map (lambda (a la) (if (splice? a) `($->list ,(lower (cadr a) env)) `(list ,la)))
                                  args largs)
                           '()))]
-        [(and (symbol? head) (not (bound? env head)) (assq head fast-ops) (= (length args) 2))
+        [(and (symbol? head) (not (bound? env head)) (not eval-isolated?) (assq head fast-ops) (= (length args) 2))
          (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
            `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
               (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(mangle head) ,a ,b))))]
-        [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (builtin-procedure? head))
+        [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (not eval-isolated?) (builtin-procedure? head))
          (ordered (mangle head) largs)]
         [(and (symbol? head) (eq? (kind env head) 'fn))
          (ordered (mangle head) largs)]
@@ -628,6 +637,30 @@
                               [else (list step acc)]))
                       (car args) (cdr args))
            env))
+  ;; boot.janet import*: runs the module (cached by resolved path unless :fresh) and merges its
+  ;; public bindings into the current environment under the prefix (:as, :prefix, or the file's stem).
+  (define module-cache (make-hashtable string-hash string=?))
+  (define ($import* path . args)
+    (let* ([opt (lambda (k) (let loop ([a args]) (cond [(or (null? a) (null? (cdr a))) jnil]
+                                                        [(and (jkw? (car a)) (string=? (jkw-name (car a)) k)) (cadr a)]
+                                                        [else (loop (cddr a))])))]
+           [file (resolve-module path ".")]
+           [menv (or (and (not (jtruthy (opt "fresh"))) (hashtable-ref module-cache file #f))
+                     (let ([e ($dofile file)]) (hashtable-set! module-cache file e) e))]
+           [prefix (cond [(jtruthy (opt "as")) (string-append ($string (opt "as")) "/")]
+                         [(jtruthy (opt "prefix")) ($string (opt "prefix"))]
+                         [else (let* ([base (path-root (path-last (path-string path)))]) (string-append base "/"))])]
+           [env ($curenv)])
+      (vector-for-each
+        (lambda (k)
+          (let ([e ($get menv k)])
+            (when (and (symbol? k) (jtable? e) (not (jtruthy ($get e ($kw "private")))))
+              (let ([t ($make-table)])
+                ($table/setproto t e)
+                (unless (jtruthy (opt "export")) ($put t ($kw "private") #t))
+                ($put env (string->symbol (string-append prefix (symbol->string k))) t)))))
+        (hashtable-keys menv))
+      env))
 
   ;; (loop [bindings & modifiers] body): rewritten into the internal loops below. Each binding
   ;; level that a :while/:until/:iterate may cut short is wrapped in an escape (%%block).
@@ -927,8 +960,114 @@
                   names))
       (filter (lambda (f) (hashtable-ref needed f #f)) prelude)))
 
+  ;; ---- runtime eval (opt-in) ------------------------------------------------------
+  ;; A program that mentions one of eval-names (or is built with --eval) is linked with this
+  ;; library and the runtime's exports visible, so eval lowers forms at run time exactly as
+  ;; janetc does at build time and runs them with Chez's interpreter in the macro environment.
+  ;; Free symbols resolve through the environment table (the program's top-level defs and defns
+  ;; are registered there by binding-entries), then through prelude definitions loaded on demand.
+  (define eval-names '(eval eval-string compile curenv dofile make-env import*))
+  (define eval-used? #f)
+  (define (eval-used) eval-used?)
+  (define free-symbol-hook #f)
+  ;; True while eval lowers for an environment that does not inherit from root-env: as in
+  ;; Janet, no core or prelude names are visible there.
+  (define eval-isolated? #f)
+  (define eval-prelude-src #f)
+  (define eval-prelude #f)
+  (define eval-loaded #f)
+  (define (set-eval-prelude! src) (set! eval-prelude-src src))
+  (define eval-procs
+    (lambda () (list (cons 'eval $eval) (cons 'eval-string $eval-string) (cons 'compile $compile)
+                     (cons 'curenv $curenv) (cons 'dofile $dofile) (cons 'make-env $make-env)
+                     (cons 'import* $import*))))
+  (define (eval-init!)
+    (unless eval-loaded
+      (init-ct-env!)
+      (set! eval-loaded (make-eq-hashtable))
+      (set! eval-prelude (if eval-prelude-src (read-janet-string eval-prelude-src "boot.janet") '()))
+      (for-each (lambda (p) (define-top-level-value (mangle (car p)) (cdr p) ct-env)) (eval-procs))))
+  (define (env-lookup env x)
+    (let ([e (if (jtable? env) ($get env x) jnil)])
+      (cond [(not (jtable? e)) #f]
+            [(jarray? ($get e ($kw "ref"))) `($get ',($get e ($kw "ref")) 0)]
+            [else `',($get e ($kw "value"))])))
+  (define (eval-hook env)
+    (lambda (x)
+      (cond [(env-lookup env x)]
+            [(and (not eval-isolated?) (hashtable-ref eval-loaded x #f)) (mangle x)]
+            [else #f])))
+  ;; Prelude definitions the forms need that no earlier eval loaded: lowering them at depth 0
+  ;; defines them in the macro environment (macros, defns, and defs lazily).
+  (define (eval-load-prelude! forms)
+    (let ([need (filter (lambda (f) (not (for-all (lambda (n) (hashtable-ref eval-loaded n #f)) (definer-names f))))
+                        (prelude-forms eval-prelude forms "."))])
+      (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! eval-loaded n #t)) (definer-names f))) need)
+      (unless (null? need) (lower-body* need '() #f))))
+  ;; Lowering errors read as Janet's compiler messages ("unknown symbol x"), without the who.
+  (define (condition-text c)
+    (if (and (who-condition? c) (memq (condition-who c) '(janetc janet-read)) (message-condition? c)
+             (not (and (irritants-condition? c) (pair? (condition-irritants c)))))
+        (condition-message c)
+        (let ([v (jerror-value c)]) (if (string? v) v ($describe v)))))
+  ;; form -> (values thunk #f), or (values #f message) when it does not compile.
+  (define (eval-compile form env)
+    (eval-init!)
+    (guard (c [#t (values #f (condition-text c))])
+      (let ([expr (fluid-let ([free-symbol-hook (eval-hook env)] [fn-depth 0] [break-target #f]
+                              [ct-lowering? #f] [current-dir "."]
+                              [eval-isolated? (let loop ([e env]) (cond [(eq? e $root-env) #f]
+                                                                        [(jtable? e) (loop ($table/getproto e))]
+                                                                        [else #t]))])
+                    (unless eval-isolated? (eval-load-prelude! (list form)))
+                    (lower-body* (list form) '() #t))])
+        (let ([thunk (ct-eval `(lambda () ,expr))])
+          ;; Top-level defs register themselves in the current fiber's environment.
+          (values (lambda ()
+                    (let ([f ($fiber/current)])
+                      (if (eq? f jnil)
+                          (thunk)
+                          (let ([old ($fiber/getenv f)])
+                            (dynamic-wind (lambda () ($fiber/setenv f env)) thunk
+                                          (lambda () ($fiber/setenv f old)))))))
+                  #f)))))
+  (define (env-arg rest)
+    (if (and (pair? rest) (jtable? (car rest))) (car rest) ($curenv)))
+  (define ($curenv . n)
+    (let ([f ($fiber/current)])
+      (let loop ([e (if (eq? f jnil) jnil ($fiber/getenv f))] [n (if (and (pair? n) (fixnum? (car n))) (car n) 0)])
+        (if (or (eq? e jnil) (<= n 0)) e (loop ($table/getproto e) (- n 1))))))
+  (define ($make-env . parent)
+    (let ([t ($make-table)])
+      ($table/setproto t (if (and (pair? parent) (jtable? (car parent))) (car parent) $root-env))
+      t))
+  (define ($eval form . env)
+    (let-values ([(thunk msg) (eval-compile form (env-arg env))])
+      (if thunk (thunk) ($error msg))))
+  ;; Janet's compile returns a function, or a table describing the compile error.
+  ;; The fourth argument, an array, collects maclintf warnings as [level line column message].
+  (define ($compile form . opt)
+    (let* ([k ($kw "macro-lints")] [old ($dyn k)]
+           [lints (if (and (= (length opt) 3) (jarray? (caddr opt))) (caddr opt) old)])
+      (let-values ([(thunk msg) (dynamic-wind (lambda () ($setdyn k lints))
+                                              (lambda () (eval-compile form (env-arg opt)))
+                                              (lambda () ($setdyn k old)))])
+        (or thunk ($make-table ($kw "error") msg)))))
+  (define (eval-forms forms env)
+    (let loop ([forms forms] [last jnil])
+      (if (null? forms) last (loop (cdr forms) ($eval (car forms) env)))))
+  (define ($eval-string src . env)
+    (eval-forms (read-janet-string (if (string? src) src ($string src)) "eval") (env-arg env)))
+  ;; (dofile path-or-stream): runs the source in a fresh environment and returns it.
+  (define ($dofile f . opts)
+    (let ([env ($make-env)]
+          [src (if (string? f) ($slurp f) ($ev/read f ($kw "all")))])
+      (eval-forms (read-janet-string (if (string? src) src ($string src)) (if (string? f) f "<stream>")) env)
+      env))
+
   (define (lower-program forms dir prelude . file)
     (init-ct-env!)
+    (set! eval-used? #f)
     (let* ([dir (if (string=? dir "") "." dir)]
            [pforms (if prelude (prelude-forms prelude forms dir) '())]
            [forms (append pforms forms)]

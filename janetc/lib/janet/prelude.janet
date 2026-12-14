@@ -509,14 +509,12 @@
      ,s))
 # janetc has no VM frames and no runtime compiler. These minimal stand-ins let code that
 # mentions them (such as Janet's test/helper.janet) compile: debug/stack returns one
-# placeholder frame with no source position, debug/stacktrace prints only the error line,
-# and compile always raises.
+# placeholder frame with no source position, and debug/stacktrace prints only the error line.
+# compile, eval and friends belong to janetc's opt-in eval mode (lib/janetc/lower.sls).
 (defn debug/stack [fiber] @[@{:name "<unknown>" :source "<unknown>" :source-line 0 :source-column 0}])
 (defn debug/stacktrace [fiber &opt err prefix]
   (eprint (or prefix "") "error: " (if (bytes? err) err (describe err)))
   fiber)
-(defn compile [ast &opt env source lints]
-  (error "compile: janetc compiles ahead of time and has no runtime compiler"))
 
 # ---- more boot.janet macros and functions -------------------------------------------
 # Dynamic binding names, as defdyn makes them.
@@ -527,6 +525,20 @@
 (def *executable* :executable)
 (def *current-file* :current-file)
 (def *debug* :debug)
+(def *macro-lints* :macro-lints)
+(def *macro-form* :macro-form)
+# Lints are collected by compile's lints argument (eval mode); elsewhere this does nothing.
+(defn maclintf [level fmt & args]
+  (def lints (dyn *macro-lints*))
+  (if lints
+    (do
+      (def form (dyn *macro-form*))
+      (def [l c] (if (tuple? form) (tuple/sourcemap form) [nil nil]))
+      (def l (if (not= -1 l) l))
+      (def c (if (not= -1 c) c))
+      (def msg (string/format fmt ;args))
+      (array/push lints [level l c msg])))
+  nil)
 (defmacro protect [& body]
   (def f (gensym))
   (def r (gensym))

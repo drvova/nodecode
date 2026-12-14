@@ -5,7 +5,7 @@ R6RS top-level program, and compiles that program at `optimize-level 3` into nat
 
 ```
 scheme --script janetc/janetc.ss run       prog.janet             # compile natively, then run
-scheme --script janetc/janetc.ss build     prog.janet [-o DIR] [--exe]
+scheme --script janetc/janetc.ss build     prog.janet [-o DIR] [--exe] [--eval]
 scheme --script janetc/janetc.ss --emit-ss prog.janet             # print the generated Scheme
 janetc/test/run.sh                                                # golden tests, .so and executable (each run killed after JANETC_TEST_TIMEOUT s, default 120)
 ```
@@ -132,8 +132,29 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   other compiler-internal forms (`loop`, `seq`, `each`, `case`, `defn`, ...) are left unexpanded.
   An empty bracket tuple cannot be told from `()`, so it prints as `()`.
 - **No VM introspection.** `debug/stack` returns a single placeholder frame without a source
-  position, `debug/stacktrace` prints only the error line, and `compile` always raises. They exist
-  so that code mentioning them (such as Janet's `test/helper.janet`) compiles. `eval`, `curenv`, `dofile`, `import*` and image functions need a runtime compiler and are absent.
+  position and `debug/stacktrace` prints only the error line. They exist so that code mentioning
+  them (such as Janet's `test/helper.janet`) compiles. Image functions are absent.
+- **Runtime eval (opt-in).** A program that refers to `eval`, `eval-string`, `compile`, `curenv`,
+  `dofile`, `make-env` or `import*` (or any program built with `--eval`) is linked with janetc's
+  own reader and lowering (`(janetc lower)`, compiled with the runtime and folded in with
+  `compile-whole-program`'s libraries made visible) and the prelude source. At run time a form is
+  lowered exactly as at build time and run by Chez's interpreter (`interpret`, part of
+  petite.boot, so no compiler boot file is added), in the environment the macros use. Free
+  symbols resolve through the environment table: the program's top-level `def`s and `defn`s are
+  there (as their `:value` entries), and so are the definitions earlier `eval`s made; prelude
+  functions and macros are loaded the first time a form mentions them. `compile` returns a
+  function, or `@{:error msg}` when lowering fails, and collects `maclintf` warnings into its
+  `lints` argument. `curenv` walks the fiber's environment and its prototypes (the program's
+  environment inherits from `root-env`); an environment that does not reach `root-env` sees no
+  core names. `dofile` takes a path or a stream and returns the new environment; `import*` runs a
+  module once (unless `:fresh`) and merges its public bindings with a prefix. Limits: compiled
+  code still binds names statically, so a top-level name a later `eval` redefines is not seen by
+  compiled code; top-level `var`s are not registered in the environment; the program's own
+  macros exist only at build time; functions still cannot be marshalled.
+  Cost, measured for `(print "hi")` with Chez 9.5.8 on x86-64 Linux: the executable grows from
+  3,324,040 to 3,745,928 bytes and startup from about 35 ms to 45 ms; a first `eval` (which
+  reads the prelude source) brings a run to about 54 ms. Programs that do not opt in build to
+  the same size and run at the same speed as without this mode.
 - **Tracing.** There is no VM to flag a function, so `trace`/`untrace` (`corelib.c`) record the
   function in a weak table, and every named function (`defn`, `(fn name ...)`) checks on entry
   whether any function is traced; if this one is, it prints `trace (name arg...)` (arguments

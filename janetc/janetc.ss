@@ -1,7 +1,10 @@
 ;; janetc: ahead-of-time Janet -> Chez Scheme -> native code.
 ;;
 ;;   scheme --script janetc.ss run      <in.janet>             compile natively, then run
-;;   scheme --script janetc.ss build    <in.janet> [-o DIR] [--exe]
+;;   scheme --script janetc.ss build    <in.janet> [-o DIR] [--exe] [--eval]
+;;
+;; --eval links janet's reader and lowering into the output so eval, eval-string, compile,
+;; curenv, dofile and make-env work at run time; it is implied when the program uses them.
 ;;   scheme --script janetc.ss --emit-ss <in.janet>            print the generated Scheme program
 ;;
 ;; build writes into DIR (default ./<stem>.build):
@@ -24,18 +27,30 @@
 (import (janetc reader) (janetc lower))
 
 (define (usage)
-  (display "usage: scheme --script janetc.ss (run|build|--emit-ss) <input.janet> [-o DIR] [--exe]\n"
+  (display "usage: scheme --script janetc.ss (run|build|--emit-ss) <input.janet> [-o DIR] [--exe] [--eval]\n"
            (current-error-port))
   (exit 2))
 
 (define (path-stem path)
   (let* ([base (path-last path)] [root (path-root base)]) root))
 
+(define (slurp-text path)
+  (let ([b (call-with-port (open-file-input-port path) get-bytevector-all)])
+    (if (eof-object? b) "" (list->string (map integer->char (bytevector->u8-list b))))))
+
+;; Runtime eval is opt-in: --eval, or a program that refers to eval, compile, curenv, ...
+;; Only then are the lowering library and the prelude source linked into the output.
+(define force-eval? #f)
+(define eval-mode? #f)
 (define (generate input)
-  `((import (chezscheme) (janet runtime))
-    ,(lower-program (read-janet-file input) (path-parent input)
-                    (read-janet-file (string-append lib-dir "/janet/prelude.janet"))
-                    input)))
+  (let* ([prelude-file (string-append lib-dir "/janet/prelude.janet")]
+         [body (lower-program (read-janet-file input) (path-parent input)
+                              (read-janet-file prelude-file) input)])
+    (set! eval-mode? (or force-eval? (eval-used)))
+    (if eval-mode?
+        `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)))
+          (begin (set-eval-prelude! ,(slurp-text prelude-file)) ,body))
+        `((import (chezscheme) (janet runtime)) ,body))))
 
 (define (write-program forms out)
   (call-with-output-file out
@@ -66,9 +81,13 @@
         (unless (file-exists? (string-append obj-dir "/janet")) (mkdir (string-append obj-dir "/janet")))
         (parameterize ([optimize-level 2])
           (compile-library (string-append lib-dir "/janet/runtime.sls") (string-append obj-dir "/janet/runtime.so")))
+        (when eval-mode?
+          (unless (file-exists? (string-append obj-dir "/janetc")) (mkdir (string-append obj-dir "/janetc")))
+          (for-each (lambda (l) (compile-library (string-append lib-dir "/janetc/" l ".sls") (string-append obj-dir "/janetc/" l ".so")))
+                    '("reader" "lower")))
         (compile-program ss-file partial)
         (rename-file (string-append (path-root partial) ".wpo") wpo)
-        (let ([missing (compile-whole-program wpo so-file)])
+        (let ([missing (compile-whole-program wpo so-file eval-mode?)])
           (unless (null? missing)
             (error 'janetc "libraries without wpo data were not folded in" missing)))))))
 
@@ -235,6 +254,7 @@ int main(int argc, char **argv) {
              input out exe?)]
       [(string=? (car args) "-o") (if (null? (cdr args)) (usage) (loop (cddr args) cmd input (cadr args) exe?))]
       [(string=? (car args) "--exe") (loop (cdr args) cmd input out #t)]
+      [(string=? (car args) "--eval") (set! force-eval? #t) (loop (cdr args) cmd input out exe?)]
       [(not input) (loop (cdr args) cmd (car args) out exe?)]
       [else (usage)])))
 
