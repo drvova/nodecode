@@ -564,6 +564,20 @@
   (fold model (frame-of 9 "running" "tick\n" 0))
   (check (= "tick" (bg :text)) "a backgrounded call's card still follows its output"))
 
+(deftest "/execs: an exec's command reads as its call's card does, its strings filled in"
+  (def model (frame-model))
+  (def card @{:kind :tool-call :tool-call-id "call-21" :tool-name "eval" :text "" :text-rev 0 :tool-status "running"
+              :tool-args (json/encode {"code" "(write-file \"notes.txt\" ($ \"t\"))" "strings" {"t" "hi"}})})
+  (array/push (get-in model [:state :tail-rows]) card)
+  (fold model (frame-of 21 "running" "" 0 {"command" "(write-file \"notes.txt\" ($ \"t\"))"}))
+  (run-line model "/execs")
+  (def d (dialog/current model))
+  (def header (string/join (map |($ :text) (first (d :summary-rows)))))
+  (check (string/find "\"hi\"" header) header)
+  (check (not (string/find "($" header)) "no placeholder left")
+  (press model :escape)
+  (fold model (frame-of 21 "exited" "" 0 {"exit_code" 0})))
+
 (deftest "/execs: one opens its view, live; Ctrl+X interrupts; more open a picker"
   (array/clear sent)
   (def model (frame-model))

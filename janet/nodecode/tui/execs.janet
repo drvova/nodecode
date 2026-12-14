@@ -135,7 +135,12 @@
 
 # ------------------------------------------------------------- the view
 
-(defn- command-preview [command]
+(defn- command-preview
+  "ROW's command's first line, as its call's card shows it: the ($ \"name\")
+  references resolved from the call's strings."
+  [state row]
+  (def card (tool-row-of state (row :tool-call-id)))
+  (def command (or (and card (lay/tool-command-string (card :tool-args))) (row :command)))
   (def first-line (or (find |(not (empty? (string/trim $))) (string/split "\n" (or command ""))) ""))
   (def t (string/trim first-line))
   (if (> (length t) 80) (string (string/slice t 0 79) "…") t))
@@ -195,7 +200,7 @@
   (def context (exec-view-context row live))
   (def hints (exec-view-hints live (dialog :on-cancel)))
   (unless live (put dialog :on-delete nil))
-  (def summary [[(lay/seg :text (command-preview (row :command)) :tone :muted)]])
+  (def summary [[(lay/seg :text (command-preview (model :state) row) :tone :muted)]])
   (unless (and (deep= (map |($ :label) (dialog :rows)) (map |($ :label) new))
                (= context (dialog :context)) (deep= hints (dialog :footer-hints)))
     # The tail stays pinned only while the reader was already there.
@@ -243,7 +248,7 @@
     (do (dialog/open-picker-dialog
           model (string "Execs (" (length rows) ")")
           (seq [r :in rows]
-            (dialog/picker-row :label (command-preview (r :command))
+            (dialog/picker-row :label (command-preview (model :state) r)
                                :detail (string "exec " (r :id) " · "
                                                (if (find |(= r $) running) "running" (exec-end (r :exited))))
                                :value (r :id)))
