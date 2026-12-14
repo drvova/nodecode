@@ -324,6 +324,11 @@
             (commands/navigated-text model undo @{"response" @{"undone_prompt" @[@{"type" "text" "text" "x"}] "conflicts" 2}}))
          "a structured prompt's text; files the restore left alone")
   (check (= "Back on the branch the rewind left" (commands/navigated-text model {"direction" "redo"} @{"response" @{}})))
+  (editor/reset (model :editor))
+  (check (= "Rewound the turn a finished command woke · /redo returns"
+            (commands/navigated-text model undo @{"response" @{"undone_wake" true "conflicts" 0}}))
+         "a woken turn says what it was")
+  (check (= "" (editor/value (model :editor))) "and gives nothing back to the composer")
   (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}}))))
 
 (deftest "after a rewind, / over the prompt left as it came back starts a command"

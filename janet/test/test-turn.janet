@@ -12,6 +12,7 @@
 (import /nodecode/config)
 (import /nodecode/provider)
 (import /nodecode/tasks)
+(import /nodecode/exec)
 (import /nodecode/replay)
 (import /test/mock)
 
@@ -184,7 +185,12 @@
   (def r (turn/submit sid (turn/content-of "long eval")))
   (wait-until |(not (empty? (events-of sid "turn.tool_call_started"))))
   (turn/cancel sid (r :turn_id))
-  (check (= "turn.cancelled" ((turn/await-turn sid (r :turn_id) 5) "type"))))
+  (check (= "turn.cancelled" ((turn/await-turn sid (r :turn_id) 5) "type")))
+  # Cancelled while the call still waited on it: the eval itself stops,
+  # not only the wait.
+  (def ev (find |(= (r :turn_id) ($ :turn-id)) (values (exec/state :evals))))
+  (check ev "the eval is known to its turn")
+  (check (= :interrupted (and ev (ev :status))) (string/format "%q" (and ev (ev :status)))))
 
 (deftest "a steer joins the running turn at the next round"
   (use-dialect "anthropic")

@@ -204,6 +204,14 @@
                    (get-in e ["payload" "input"])))
         (standing-chain st sid)))
 
+(defn turn-woken?
+  "Whether TURN-ID began on a wake (a background exit), not on a prompt."
+  [st sid turn-id]
+  (truthy? (some (fn [id] (find |(and (= turn-id ($ "turn_id")) (= "turn.input_committed" ($ "type"))
+                                      (= "wake" (get-in $ ["payload" "kind"])))
+                                (own-events st id)))
+                 (standing-chain st sid))))
+
 # ------------------------------------------------------- the head writer
 
 (defn move-head
@@ -680,7 +688,10 @@
     {:target target :boundary boundary :new-head new-head
      :checkpoint-id (req "checkpoint_id")
      :restore-files (not (false? (req "restore_files")))
-     :undone-prompt (when (and target (= boundary "user_message")) (turn-input st sid target))
+     # A woken turn's input is the runtime's word, not a prompt to give back.
+     :undone-wake (and target (= boundary "user_message") (turn-woken? st sid target))
+     :undone-prompt (when (and target (= boundary "user_message") (not (turn-woken? st sid target)))
+                      (turn-input st sid target))
      :redo (truthy? (and new-head (or (nil? current) ((chain-set-from parents new-head) current))))}))
 
 (defn execute-navigation
@@ -690,7 +701,7 @@
   broadcast. Returns the command result's response."
   [st sid plan]
   (def {:target target :boundary boundary :new-head new-head :checkpoint-id checkpoint-id
-        :restore-files restore-files :undone-prompt undone-prompt :redo redo} plan)
+        :restore-files restore-files :undone-prompt undone-prompt :undone-wake undone-wake :redo redo} plan)
   (def reason (if redo "redo" "rewind"))
   (def workspace (get (store/session st sid) "cwd"))
   (def captures (workspace-captures st sid))
@@ -721,4 +732,5 @@
   (when-let [d (outcome :degradation-reason)]
     (put response "degradation_reason" (string/ascii-lower (string (if (indexed? d) (first d) d)))))
   (when undone-prompt (put response "undone_prompt" undone-prompt))
+  (when undone-wake (put response "undone_wake" true))
   {:response response :outcome outcome})

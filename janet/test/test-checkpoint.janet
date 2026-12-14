@@ -131,6 +131,13 @@
 
 # ------------------------------------------------------------ undo / redo
 
+(deftest "a turn a background exit woke is known as one"
+  (def w (turn/new-session :cwd ws))
+  (store/append (st) w "turn.input_committed" {"message" "[eval 1 exited: exited]" "kind" "wake"} :turn-id "tw")
+  (store/append (st) w "turn.input_committed" {"message" "hello"} :turn-id "tp")
+  (check (checkpoint/turn-woken? (st) w "tw"))
+  (check (not (checkpoint/turn-woken? (st) w "tp")) "a prompt's turn is not"))
+
 (deftest "undo rewinds the conversation and restores the files"
   (def r (turn/navigate sid @{"direction" "undo"}))
   (check (= "accepted" (r :status)))

@@ -659,7 +659,7 @@
 
 (defn run
   "The eval tool: {\"form\" \"yield_time_ms\" \"strings\"} -> [text is-error ev]."
-  [args &named session-id cwd on-held-failure on-exit no-keep tool-call-id]
+  [args &named session-id cwd on-held-failure on-exit no-keep tool-call-id on-start]
   (def form (get args "form"))
   (if (or (not (string? form)) (util/blank? form))
     ["eval needs `form`: one or more Janet forms as a string" true nil]
@@ -668,6 +668,9 @@
                     :on-held-failure on-held-failure :on-exit on-exit :no-keep no-keep)
           # The call it runs for, named before its first frame goes out.
           _ (when tool-call-id (put ev :tool-call-id tool-call-id))
+          # Known to its caller before the wait: a turn cancelled while it
+          # waits interrupts it, not only the call that waited on it.
+          _ (when on-start (on-start ev))
           status (wait ev (/ yield-ms 1000))]
       (if (= status :running)
         (do (put ev :background true)

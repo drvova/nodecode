@@ -468,11 +468,13 @@
   # Typed over unchanged, `/' starts a command (frame): /redo is one step.
   (put model :rewound-draft (when restored (editor/value ed)))
   (def conflicts (or (resp "conflicts") 0))
+  (def woken (= true (resp "undone_wake")))
   (string (cond (= "redo" (cmd "direction")) "Back on the branch the rewind left"
+                woken "Rewound the turn a finished command woke"
                 (not (empty? undone)) (if restored "Rewound: the prompt is back in the composer" "Rewound to before that prompt")
                 "Moved to that turn")
           (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
-          (if (not (empty? undone)) " · /redo returns" "")))
+          (if (or woken (not (empty? undone))) " · /redo returns" "")))
 
 (defn- navigate [model cmd]
   (lane-call model cmd (fn [model r]

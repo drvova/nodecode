@@ -189,6 +189,10 @@
     (let [
           [text err ev] (exec/run input :session-id sid :cwd (s "cwd")
                                   :no-keep (turn :no-keep) :tool-call-id (call "id")
+                                  :on-start (fn [ev]
+                                              (put ev :tool-call-id (call "id"))
+                                              (put ev :turn-id (turn :id))
+                                              (array/push turn-evals (ev :id)))
                                   :on-exit (fn [ev]
                                              # The durable exit fact first, then the wake that tells the model.
                                              (execs/record-exit ev)
@@ -198,7 +202,6 @@
         # Its exit fact and its frames name the call and turn it ran for.
         (put ev :tool-call-id (call "id"))
         (put ev :turn-id (turn :id))
-        (array/push turn-evals (ev :id))
         (each a (get-in ev [:ctx :attachments] []) (array/push (turn :attachments) a)))
       # The verbs' receipts ride the result for the transcript's words.
       [text err (get-in ev [:ctx :calls]) (get-in ev [:ctx :image])])
