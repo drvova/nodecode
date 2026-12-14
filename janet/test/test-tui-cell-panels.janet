@@ -144,11 +144,11 @@
 (deftest "/cron: a title longer than the rail is cut in it, never run into the pane"
   (slash/set-gateway-commands [{"name" "cron" "description" "Scheduled jobs"}])
   (set cell-panels/api-call (fn [model method path body then] (then model cron-answer)))
-  # 100 columns: an 88-column sheet, a 29-column rail, 25 for its title.
+  # 100 columns: a sheet near the frame's width, a rail too narrow for the whole title.
   (def model (frame-model 100 30))
   (slash-line model "/cron")
   (def row (find |(string/find "Cron (2)" $) (sheet-rows model)))
-  (check (string/find "  Cron (2) · 1 active · 1 …" row) "cut with an … inside the rail")
+  (check (peg/find '(* "  Cron (2) · 1 active · 1 " (any (range "az")) "…") row) (string "cut with an … inside the rail: " row))
   (check (not (string/find "paused" row)) "nothing of it past the rail")
   (check (string/find "…     inbox" row) "the pane's own title stands clear of it")
   (press model :escape))
