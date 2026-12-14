@@ -504,13 +504,20 @@
         ;(seq [[r l] :pairs home-mark] (line (mark-line-segs l r heat) nil (when (zero? r) :mark)))
         (line [(seg :text (string "v" (first (string/split "+" organism/version))) :tone :muted)])
         (layout/space :height 1)
-        (line [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)])
+        (line [(seg :text "Tip " :tone :tool) (seg :text before :tone :muted) (seg :text typed :tone :chrome) (seg :text after :tone :muted)]
+              nil :tip)
         ;(if (empty? meta) []
            [(layout/space :height 1)
-            ;(seq [[lbl value tone] :in meta]
+            ;(seq [[i [lbl value tone]] :pairs meta]
                (line [(seg :text (string lbl (lay/spaces (- home-meta-label-width (length lbl)))) :tone :muted)
                       (seg :text value :tone tone)]
-                     span))])))
+                     span (keyword "meta-" i)))])))
     (def lines (layout/strings screen width band-height :pen (lay/pen (lay/canvas-fill-bg) :lines true)))
     (put model :home-mark-row (((layout/find screen :mark) :rect) 1))
+    # A click on a fact row runs its command, and on the tip, the command it
+    # names (tui/mouse): [band-row command] each.
+    (def tip-command (when (string/has-prefix? "/" typed) (string/slice typed 1)))
+    (put model :home-links
+         @[;(if tip-command [[(((layout/find screen :tip) :rect) 1) tip-command]] [])
+           ;(seq [[i r] :pairs meta] [(((layout/find screen (keyword "meta-" i)) :rect) 1) (r 3)])])
     [lines (layout/strings screen width band-height :pen layout/plain-pen)]))

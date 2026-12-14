@@ -6,7 +6,7 @@
 # [KEY WORD]: the cap (" esc ") and the word after it (" close").  A hint
 # line written as text ("esc close  ↑↓ navigate") splits into units at its
 # two-space runs.  Hints are shed from the end, whole, when the row is too
-# narrow; a flash (a line said for a while: "Saved") stands flush right.
+# narrow (an esc key, the way out, kept); a flash (a line said for a while: "Saved") stands flush right.
 #
 #   (units hint cap?)          HINT's runs: [KEY WORDS] for a run led by a
 #                              word CAP? accepts, the run's text otherwise
@@ -48,25 +48,36 @@
 (defn paint
   "KEYS, [KEY WORD] pairs, on ROW of canvas C from column FROM: each a cap \" KEY \"
   in CAP-INK and \" WORD\" in WORD-INK, two columns apart, as many whole as
-  fit before TO and FLASH [text ink] flush against TO.  ON-KEY (fn [key
-  start end]) hears where each cap and word was drawn."
+  fit before TO -- shed from the end, but an esc key, the way out, kept
+  wherever it stands -- and FLASH [text ink] flush against TO.  ON-KEY (fn
+  [key start end]) hears where each cap and word was drawn."
   [c row from to keys &named flash cap-ink word-ink flash-ink on-key]
   (def flash-text (and flash (flash 0)))
   (def room (- to from (if flash-text (+ 2 (text/display-width flash-text)) 0)))
-  (var used 0)
-  (var at from)
+  (defn width [[key word]] (+ (text/display-width key) 3 (text/display-width word)))
+  (def out (find-index |(= "esc" ($ 0)) keys))
+  # The way out's room is held first; the rest take what is left, in order.
+  (var used (if out (width (keys out)) 0))
+  (def kept @{})
+  (when (and out (<= used room)) (put kept out true))
+  (unless (kept out) (set used 0))
   (var stop false)
-  (each [key word] keys
-    (unless stop
-      (def w (+ (text/display-width key) 3 (text/display-width word) (if (pos? used) 2 0)))
+  (eachp [i k] keys
+    (unless (or stop (= i out))
+      (def w (+ (width k) (if (pos? used) 2 0)))
       (if (> (+ used w) room)
         (set stop true)
-        (do (when (pos? used) (+= at 2))
-          (def start at)
-          (set at (canvas/write c at row (string " " key " ") cap-ink))
-          (set at (canvas/write c at row (string " " word) word-ink))
-          (when on-key (on-key key start at))
-          (+= used w)))))
+        (do (put kept i true) (+= used w)))))
+  (var at from)
+  (var first true)
+  (eachp [i [key word]] keys
+    (when (kept i)
+      (unless first (+= at 2))
+      (set first false)
+      (def start at)
+      (set at (canvas/write c at row (string " " key " ") cap-ink))
+      (set at (canvas/write c at row (string " " word) word-ink))
+      (when on-key (on-key key start at))))
   (when (and flash-text (<= from (- to (text/display-width flash-text))))
     (canvas/write c (- to (text/display-width flash-text)) row flash-text (or flash-ink (get flash 1))))
   c)

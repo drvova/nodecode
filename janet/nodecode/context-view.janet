@@ -74,12 +74,26 @@
                        (when (pos? tokens) (array/push rounds [tokens pending]) (set pending false))))))
   [rounds pending])
 
+(defn- prompt-items
+  "The standing prompt's pieces SECTIONS ([[name text] ...]) as [name tokens]
+  rows that add up to TOTAL, the biggest first; the one row when no
+  sections are known."
+  [sections total]
+  (def sized (seq [[n text] :in (or sections []) :let [k (context/estimate-tokens (or text ""))] :when (pos? k)] [n k]))
+  (def whole (sum (map |($ 1) sized)))
+  (if (or (empty? sized) (zero? whole)) @[["standing prompt" total]]
+    (let [rows (seq [[n k] :in sized] @[n (math/floor (/ (* total k) whole))])]
+      # What the floors left goes to the biggest piece, so the rows add up.
+      (def ranked (sort-by |(- ($ 1)) rows))
+      (put (first ranked) 1 (+ ((first ranked) 1) (- total (sum (map |($ 1) ranked)))))
+      ranked)))
+
 (defn context-breakdown
   "SID's window split into CONTEXT-PARTS: @{:total :estimated :parts
   :units}, SYSTEM the standing prompt and TOOLS the specs the next request
   carries, RUNNING the turn in flight.  nil when there is nothing to
   estimate."
-  [st sid system tools &opt running]
+  [st sid system tools &opt running sections]
   (def units (turn-units st sid running))
   (def standing (context/estimate-tokens (or system "")))
   (def tool-sizes (seq [t :in (or tools [])] [(or (t "name") "tool") (context/estimate-tokens t)]))
@@ -99,7 +113,7 @@
     (def prompt-s (scaled standing))
     (def tools-s (scaled tools-total))
     @{:total total :estimated (not measured) :units scaled-units
-      :parts @[@{:key :prompt :tokens prompt-s :items @[["standing prompt" prompt-s]]}
+      :parts @[@{:key :prompt :tokens prompt-s :items (prompt-items sections prompt-s)}
                @{:key :tools :tokens tools-s :items (seq [[n k] :in tool-sizes] [n (scaled k)])}
                @{:key :history :tokens (max 0 (- total prompt-s tools-s))
                  :items (seq [u :in scaled-units] [(u :prompt) (u :tokens)])}]}))
@@ -133,11 +147,11 @@
   occupancy readout, and the breakdown a shell draws its picker from.
   ARGS opens a part (prompt, tools, history) or `time', each round's
   prompt from the log.  ABOUT names the target."
-  [st sid args &named system tools running about target]
+  [st sid args &named system sections tools running about target]
   (def asked (string/ascii-lower (string/trim (or args ""))))
   (def part (find |(= asked (string ($ 0))) context-parts))
   (def [window grade] (context-window-view st target))
-  (def b (context-breakdown st sid system tools running))
+  (def b (context-breakdown st sid system tools running sections))
   (def [rounds trailing] (context-rounds st sid))
   (def evictions (+ (count |($ 1) rounds) (if trailing 1 0)))
   (cond
@@ -159,9 +173,13 @@
                        @{"turn_id" (u :turn-id) "number" (u :number) "tokens" (u :tokens)
                          "prompt" (u :prompt) "terminal" (truthy? (u :terminal))})
           [summary tone] (context-summary about grade window (b :total))
+          # The same without the target: a shell that names the model on a
+          # line of its own reads this one under it.
+          [window-line _] (context-summary nil grade window (b :total))
           mark (if (b :estimated) "~" "")
           data @{"total" (b :total) "estimated" (b :estimated) "window" window "grade" grade
                  "trigger_ratio" context/eviction-trigger-ratio "summary" summary "summary_tone" (string tone)
+                 "window_line" window-line
                  "rounds" (length rounds) "evictions" evictions
                  "parts" parts-json "units" units-json}]
       (if part

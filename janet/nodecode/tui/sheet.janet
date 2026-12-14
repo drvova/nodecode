@@ -283,13 +283,19 @@
 # a query typed narrows the list; the key row at the bottom.
 
 (defn list-sheet-visible
-  "SHEET's items its query keeps, headings only over a kept item."
+  "SHEET's items its query keeps, best match first (a name's before a
+  description's scattered letters), the list's order among equals; no
+  headings while a query is typed."
   [sheet]
   (def q (sheet :query))
   (def items (sheet :items))
   (if (empty? q) items
-    (let [kept (filter |(and (not ($ :heading)) (keys/search-score q [($ :label) (or ($ :search) "")])) items)]
-      kept)))
+    (let [scored (seq [[i it] :pairs items
+                       :when (not (it :heading))
+                       :let [s (keys/search-score q [(it :label) (or (it :search) "")])]
+                       :when s]
+                   [s i it])]
+      (map |($ 2) (sort scored (fn [a b] (if (= (a 0) (b 0)) (< (a 1) (b 1)) (> (a 0) (b 0)))))))))
 
 (defn list-sheet-chosen "The item the selection rests on, or nil." [sheet]
   (def v (list-sheet-visible sheet))

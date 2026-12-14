@@ -316,6 +316,24 @@
   (press model :escape) (press model :escape)
   (check (nil? (dialog/current model)) "Esc clears, then closes"))
 
+(deftest "sheet: a cell switched on moves to the On group and the selection goes with it"
+  (def on @{})
+  (defn answer [] @{"cells" (seq [n :in ["alpha" "beta" "gamma"]]
+                               @{"name" n "description" n "source" "shipped" "on" (truthy? (on n))})})
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (when (= "POST" method) (put on (body "name") (body "on")))
+                              (then model (answer))))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (while (not= "gamma" ((sheet/list-sheet-chosen s) :label)) (press model :down))
+  (press model " ")
+  (check (= "gamma" ((sheet/list-sheet-chosen s) :label)) "still on gamma, now in the On group")
+  (press model " ")
+  (check (not (on "gamma")) "a second Space turns that same cell back off")
+  (check (not (on "alpha")) "no other cell was touched")
+  (check (= "gamma" ((sheet/list-sheet-chosen s) :label))))
+
 (deftest "sheet: /cells' + New cell row leaves the sentence a cell starts from"
   (set cells-sheet/api-call (fn [model method path body then] (then model cells-answer)))
   (def model (frame-model 120 34))
@@ -403,7 +421,15 @@
   (check (not (find |(= "Cell folders at" ($ 0)) bare)) "no heading")
   (def some (cells-sheet/generation-detail @{:gen @{"n" 2 "at" "x" "version" "y" "heads" @{"web" "0123456789abcdef"}}}))
   (check (find |(= "Cell folders at" ($ 0)) some) "with heads, the heading")
-  (check (= "  web  0123456789ab" ((last some) 0)) "and each head under it"))
+  (check (= "  web  0123456789ab" ((last some) 0)) "and each head under it")
+  (def sealed ((first bare) 0))
+  (check (and (string/has-prefix? "Sealed " sealed) (string/find " ago)" sealed) (not (string/find "T02:28" sealed)))
+         (string "when, on the clock and how long ago, not the raw stamp: " sealed))
+  (check (= "Sealed x" ((first some) 0)) "a stamp that reads as no time stays as it is")
+  (def items (cells-sheet/generation-items @[@{"n" 1 "at" "2026-01-01T00:00:00Z" "reason" "boot"}
+                                            @{"n" 2 "at" "2026-01-02T00:00:00Z" "reason" "boot"}]))
+  (check (= "now" (get-in items [0 :badge 0])) "the one stood on is now")
+  (check (string/has-suffix? "d ago" (get-in items [1 :badge 0])) "an older one says how long ago"))
 
 (deftest "sheet: /settings lists what the port reads, Enter opens its dialog"
   (def model (frame-model 120 34))
@@ -512,6 +538,39 @@
   (put (narrow :state) :context-usage (state :context-usage))
   (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
+(deftest "a sheet's search ranks a name's match over a description's scattered letters"
+  (def s @{:query "cron"
+           :items @[@{:heading true :label "Hub"}
+                    @{:label "aave" :search "transactions through Aave's server"}
+                    @{:label "abstract" :search "contracts on the chain"}
+                    @{:label "cron-jobs" :search "prompts on a schedule"}
+                    @{:label "web" :search "pages"}]})
+  (def names (map |($ :label) (sheet/list-sheet-visible s)))
+  (check (= "cron-jobs" (first names)) (string/join names " "))
+  (check (not (index-of "web" names)) "a row that answers nothing is gone")
+  (check (not (index-of "Hub" names)) "no heading while a query is typed"))
+
+(deftest "the landing screen: a click on /profile, /cells or /generations runs it, and on the tip's command"
+  (def model (frame-model 100 30))
+  (def rows (frame/compose-frame model))
+  (check (model :home) "the landing screen shows")
+  (defn row-of [text] (find-index |(string/find text (lay/plain-frame-row $)) rows))
+  (each [label cmd] [["/profile" "profile"] ["/cells" "cells"] ["/generations" "generations"]]
+    (def y (row-of (string label "  ")))
+    (check y (string label " is on the screen"))
+    (when y
+      (check (deep= [:command cmd] (mouse/footer-link-at model 30 (inc y))) (string "a click on " label " is /" cmd))))
+  (defn tip-link [tip]
+    (def model (m/make-model :session-id "s-slash"))
+    (put model :home-tip tip)
+    (frame/update model (msg/window-size 100 30))
+    (def rows (frame/compose-frame model))
+    (def y (find-index |(string/find "Tip " (lay/plain-frame-row $)) rows))
+    (mouse/footer-link-at model 40 (inc y)))
+  (check (deep= [:command "tree"] (tip-link ["" "/tree" " rewinds to any turn, or continues from it."])) "the tip's command")
+  (check (nil? (tip-link ["Try \"" "a prompt" "\""])) "a tip naming no command is no link")
+  (check (nil? (mouse/footer-link-at model 40 2)) "nor is a row of the mark"))
 
 (deftest "the header's usage lane: a click on it opens /context"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")

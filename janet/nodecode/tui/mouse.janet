@@ -68,6 +68,14 @@
   (truthy? (and (model :home) first-row
                 (<= first-row (- y 1 select/band-top) (+ first-row (length paint/home-mark) -1)))))
 
+(defn home-link-at
+  "The landing screen's link on frame row Y (1-based) -- a fact row's
+  command, or the one the tip names -- as [:command NAME], or nil."
+  [model y]
+  (when (model :home)
+    (when-let [hit (find |(= ($ 0) (- y 1 select/band-top)) (or (model :home-links) []))]
+      [:command (hit 1)])))
+
 (defn item-at "The transcript item (row or run) owning frame row Y, or nil." [model y]
   (when-let [i (band-line-at model y)]
     (def entry (m/band-window-row (model :band) i))
@@ -127,7 +135,8 @@
         (hit 2))))
   (or (on (model :footer-y) (model :footer-links))
       (on (model :status-line-y) (model :status-line-links))
-      (on (model :header-y) (model :header-links))))
+      (on (model :header-y) (model :header-links))
+      (home-link-at model y)))
 
 # ------------------------------------------------------------- selection
 

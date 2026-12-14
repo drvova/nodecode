@@ -59,6 +59,25 @@
   [[(d :year) (inc (d :month)) (inc (d :month-day))]
    (string (weekday-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month)))])
 
+(defn age-ago
+  "How long ago ISO-8601 AT was: `just now', `12m ago', `3h ago', `2d ago';
+  empty when AT reads as no time."
+  [at]
+  (def ms (and (string? at) (iso-8601-ms at)))
+  (if ms
+    (let [s (max 0 (math/floor (- (os/time) (/ ms 1000))))]
+      (cond (< s 60) "just now" (< s 3600) (string (div s 60) "m ago") (< s 86400) (string (div s 3600) "h ago")
+            (string (div s 86400) "d ago")))
+    ""))
+
+(defn when-said
+  "ISO-8601 AT on the operator's clock, `Mon 14 Dec, 3:21 AM (12m ago)'; AT
+  itself when it reads as no time."
+  [at]
+  (if-let [ms (and (string? at) (iso-8601-ms at))]
+    (string ((local-date (math/floor (/ ms 1000))) 1) ", " (format-clock-minute ms) " (" (age-ago at) ")")
+    (string (or at ""))))
+
 (defn now-seconds "The monotonic clock, seconds." [] (os/clock :monotonic))
 
 (defn since-ms

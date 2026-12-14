@@ -435,6 +435,18 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   [st session]
   ((turn-prompt st session) 0))
 
+(defn system-sections
+  "The pieces SESSION's standing prompt is built from, as it would be sent
+  now: [[NAME TEXT] ...], its base instructions first, then each section
+  (the pinned ones when a pin stands)."
+  [st session]
+  (def sid (get session :id))
+  (def cp (and sid (fold-prompt-facts (prompt-facts st sid))))
+  (if cp
+    @[["instructions" (cp :base)] ;(map |[($ 0) ($ 1)] (cp :sections))]
+    @[["instructions" (compose-system session)]
+      ;(map |[($ 0) ($ 1)] (kept-sections (standing-sections session (index-text session))))]))
+
 # ------------------------------------------------------------ the replay
 
 (defn evicted-turns

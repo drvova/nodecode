@@ -29,6 +29,7 @@
 
 (import ../generations)
 (import ./sheet)
+(import ./format)
 (import ./dialog)
 (import ./composer)
 (import ./history)
@@ -141,7 +142,7 @@
   [[(or (r "description") "") :foreground] ["" nil]
    ;(if-let [f (r "failures")] [["Failed" :danger] ;(seq [x :in f] [(x "text") :danger]) ["" nil]] [])
    ;(if-let [why (r "refused")] [["Refused" :danger] [why :danger] ["" nil]] [])
-   [(string "Runs: " (cond (r "started") "yes, started" (r "on") "on, not started" "no, off")) :muted]
+   [(cond (r "started") "On and running" (r "on") "On, not started yet" "Off: space turns it on") :muted]
    [(string "Source: " (r "source")) :muted]
    ;(if-let [k (r "kind")] [[(string "Kind: " k) :muted]] [])
    ;(if-let [c (r "commands")] [[(string "Commands: " (string/join (map |(string "/" $) c) " ")) :muted]] [])
@@ -177,12 +178,18 @@
   (defn load [model answer]
     (when (= s (dialog/current model))
       (if (answer :error) (put s :empty-label (answer :error))
-        (do (put s :home-items @[(new-cell-item) ;(cell-items answer)])
+        (do (def chosen (sheet/list-sheet-chosen s))
+            (def was (when (and (= :home (s :tab)) chosen (chosen :row)) (chosen :value)))
+          (put s :home-items @[(new-cell-item) ;(cell-items answer)])
           (when (= :home (s :tab))
             (put s :items (s :home-items)) (put s :empty-label "No cells")
-            # The sheet opens on a cell, so Space never starts one.
-            (unless (get-in s [:items (s :sel) :row])
-              (put s :sel (or (find-index |($ :row) (s :items)) 0)))
+            (if-let [at (and was (find-index |(= was ($ :value)) (sheet/list-sheet-visible s)))]
+              # A cell turned on or off moves between the groups: the
+              # selection goes with it, so a second Space turns it back.
+              (put s :sel at)
+              # The sheet opens on a cell, so Space never starts one.
+              (unless (get-in s [:items (s :sel) :row])
+                (put s :sel (or (find-index |($ :row) (s :items)) 0))))
             (sheet/list-sheet-move s 0))))
       (when-let [t (and (not (answer :error)) (answer "text"))]
         (sheet/sheet-flash s t :success))))
@@ -251,11 +258,12 @@
     @{:label (string (g "n") ". " (or (g "reason") "")) :value (g "n") :gen g
       :search (string (g "at") " " (g "version"))
       :tone (if (= g newest) :foreground :muted)
-      :badge (when (= g newest) ["now" :success])}))
+      # The one stood on is now; the rest say how long ago they were sealed.
+      :badge (if (= g newest) ["now" :success] [(format/age-ago (g "at")) :muted])}))
 
 (defn generation-detail [item]
   (def g (item :gen))
-  [[(string "Sealed " (g "at")) :muted]
+  [[(string "Sealed " (format/when-said (g "at"))) :muted]
    [(string "nodecode " (g "version")) :muted]
    ["" nil]
    ;(let [heads (sort (pairs (or (g "heads") {})))]

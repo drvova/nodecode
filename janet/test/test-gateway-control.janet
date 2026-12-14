@@ -178,6 +178,20 @@
   (check (deep= @["parent's first prompt"] (prompts child)) "the same once it is durable")
   (check (deep= @["parent's first prompt" "parent's later prompt"] (prompts sid)) "the parent keeps its own"))
 
+(deftest "/context: the standing prompt opens to the pieces it is built from"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "hello there")
+  (def r (slash "/context prompt" sid))
+  (def part (find |(= "prompt" ($ "key")) (get-in r ["context" "parts"] [])))
+  (check part (string/format "%j" r))
+  (def items (part "items"))
+  (def names (map |($ "text") items))
+  (check (index-of "instructions" names) (string/join names " "))
+  (check (index-of "folder" names) "a section by its name")
+  (check (> (length items) 1) "more than the one line that repeated the part")
+  (check (= (part "tokens") (sum (map |($ "tokens") items))) "the pieces add up to the part")
+  (check (>= ((first items) "tokens") ((last items) "tokens")) "the biggest first"))
+
 (deftest "btw: bounded -- the context cut on a character, the question and the thread capped"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid (string/repeat "é" 7000))

@@ -1658,6 +1658,7 @@
   (def t (turn/session-target sid))
   (context/context-answer (st) sid args
                           :system (context/system-message (st) s) :tools (turn/tool-specs s)
+                          :sections (try (context/system-sections (st) s) ([_] nil))
                           :target t
                           :running (turn/running-turn sid)
                           :about (when (t "model") (string (t "provider") "/" (t "model")

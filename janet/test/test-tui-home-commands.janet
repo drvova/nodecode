@@ -102,6 +102,17 @@
     "units" @[@{"turn_id" "t-1" "number" 1 "tokens" 10000 "prompt" "first ask" "terminal" true}
               @{"turn_id" "t-2" "number" 2 "tokens" 30000 "prompt" "second ask" "terminal" true}]})
 
+(deftest "/context: the model named once, the window's line under the gauge without it"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] @{"text" "context" "context" (merge context-data {"window_line" "default window · evicts at 80% (160k)"})})})
+  (def model (frame-model))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "medium"})
+  (run-line model "/context")
+  (def lines (map |(string/join (map (fn [sg] (sg :text)) $)) ((dialog/current model) :summary-rows)))
+  (check (= 1 (count |(string/find "mock/m1" $) lines)) (string/join lines "\n"))
+  (check (find |(string/has-prefix? "default window · evicts at 80%" $) lines) "the window's line leads with the window"))
+
 (deftest "/context: the parts as rows, history opens to its turns, Enter evicts through one"
   (stub)
   (set answers @{["POST" "/api/gateway/slash"]

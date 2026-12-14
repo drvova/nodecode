@@ -144,7 +144,8 @@
        [(seq [[t part] :in (progress/gauge share-of gauge-width :tick ratio)]
           (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest)))]
        [])
-    [(seg :text (data "summary") :tone (keyword (data "summary_tone")))
+    # The window's line: the model is named on the line above it.
+    [(seg :text (or (data "window_line") (data "summary")) :tone (keyword (data "summary_tone")))
      ;(if (and window (< total (* window ratio)))
         [(seg :text (string " · " (tokens-text (math/floor (- (* window ratio) total))) " to go") :tone :muted)]
         [])]

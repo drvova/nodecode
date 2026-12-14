@@ -488,7 +488,11 @@
   (hints/paint c 0 0 34 [["esc" "close"] ["enter" "open"] ["tab" "switch"]]
                :flash ["Saved" :ok] :on-key (fn [k s e] (array/push drawn [k s e])))
   (check (= " esc  close   enter  open    Saved" ((plain-rows c) 0)) "hints shed whole before the flash")
-  (check (deep= @[["esc" 0 11] ["enter" 13 25]] drawn) "where each was drawn"))
+  (check (deep= @[["esc" 0 11] ["enter" 13 25]] drawn) "where each was drawn")
+  (def c2 (canvas/make 40 1))
+  (hints/paint c2 0 0 40 [["space" "on/off"] ["enter" "install"] ["tab" "hub"] ["esc" "close"]])
+  (check (= " space  on/off   esc  close" (string/trimr ((plain-rows c2) 0)))
+         "the way out kept at the end, the ones before it shed"))
 
 (deftest "hit regions answer what lies under a cell"
   (def hits (hit/regions))

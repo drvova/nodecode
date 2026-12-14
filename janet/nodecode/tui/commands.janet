@@ -167,13 +167,7 @@
   (when cmd (ev/go (fn [] (cmd))))
   nil)
 
-(defn- session-age [at]
-  (def ms (and (string? at) (try (format/iso-8601-ms at) ([_] nil))))
-  (if ms
-    (let [s (max 0 (math/floor (- (os/time) (/ ms 1000))))]
-      (cond (< s 60) "just now" (< s 3600) (string (div s 60) "m ago") (< s 86400) (string (div s 3600) "h ago")
-            (string (div s 86400) "d ago")))
-    ""))
+(def- session-age format/age-ago)
 
 (defn rename-session
   "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
