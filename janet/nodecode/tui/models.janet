@@ -59,6 +59,12 @@
   (def base (or (get spec "base_url") ""))
   (truthy? (or (string/find "127.0.0.1" base) (string/find "localhost" base))))
 
+(defn provider-ready?
+  "Whether provider NAME with SPEC can serve a turn now: local, or keyed."
+  [name spec]
+  (def k (try (provider/credential name spec) ([_] nil)))
+  (or (local-provider? spec) (and (string? k) (not= k "public"))))
+
 (defn key-check-request
   "The request that asks provider NAME whether it takes KEY: its model
   listing, the key where its dialect sends it."
@@ -99,11 +105,8 @@
   the connected ones Suggested."
   []
   (def all (sort-by first (pairs (provider/providers))))
-  (defn connected? [name spec]
-    (def k (try (provider/credential name spec) ([_] nil)))
-    (or (local-provider? spec) (and (string? k) (not= k "public"))))
-  (def on (filter (fn [[n s]] (connected? n s)) all))
-  (def off (filter (fn [[n s]] (not (connected? n s))) all))
+  (def on (filter (fn [[n s]] (provider-ready? n s)) all))
+  (def off (filter (fn [[n s]] (not (provider-ready? n s))) all))
   [;(if (empty? on) [] [(row :label "Suggested" :heading true)
                         ;(seq [[n s] :in on] (row :label n :value n :badge ["connected" :success]))])
    ;(if (empty? off) [] [(row :label "Connect another" :heading true)
@@ -167,8 +170,7 @@
     model "Connect" (provider-rows)
     (fn [model name]
       (def spec (get (provider/providers) name {}))
-      (def k (try (provider/credential name spec) ([_] nil)))
-      (if (or (local-provider? spec) (and (string? k) (not= k "public")))
+      (if (provider-ready? name spec)
         (on-success model name)
         (ask-key model name spec))
       nil)

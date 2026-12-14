@@ -27,6 +27,7 @@
 (import ./dialog)
 (import ./themes)
 (import ./account-meter)
+(import ./models)
 
 (defn- target-text []
   (def t (try (provider/target) ([_] nil)))
@@ -42,9 +43,7 @@
 
 (defn- connected-providers []
   (def all (try (provider/providers) ([_] @{})))
-  (seq [name :in (sort (keys all))
-        :let [k (try (provider/credential name (all name)) ([_] nil))]
-        :when (and (string? k) (not= k "public"))]
+  (seq [name :in (sort (keys all)) :when (models/provider-ready? name (all name))]
     name))
 
 (defn- popups-text []
@@ -140,17 +139,12 @@
                     (= act :turn-end) (switch-turn-end item)
                     (do
                       (if (indexed? act) ((actions (act 0)) model (act 1)) ((actions act) model))
-                      # Esc in the picker that opened comes back here, on
-                      # this row, after the picker's own cancel (a theme's
-                      # preview put back).
+                      # Esc in what that opened, a walk of several steps
+                      # too, comes back here on this row (after its own
+                      # cancel, a theme's preview put back).
                       (def opened (dialog/current model))
                       (when (and opened (not= opened s))
-                        (def own (opened :on-cancel))
-                        (put opened :on-cancel
-                             (fn [model]
-                               (when own (own model))
-                               (unless (dialog/current model)
-                                 (open-settings-sheet model actions (item :label))))))))))))
+                        (put model :return-to (fn [model] (open-settings-sheet model actions (item :label)))))))))))
   (when at
     (when-let [i (find-index |(= at ($ :label)) (s :items))]
       (put s :sel i)))

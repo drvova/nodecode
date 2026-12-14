@@ -29,6 +29,7 @@
 (import /nodecode/tui/commands)
 (import /nodecode/tui/cells-sheet)
 (import /nodecode/tui/settings-sheet)
+(import /nodecode/tui/models)
 (import /nodecode/tui/account-meter)
 (import /nodecode/tui/usage-dialog)
 (import /nodecode/tui/mouse)
@@ -465,7 +466,11 @@
   (config/set-in! ["general" "default_model"] saved)
   (config/invalidate)
   (check (= "m1" (get-in dm [:badge 0])) "the rail shows the model alone")
-  (check (= "mock · m1" (dm :now)) "the pane names its provider too"))
+  (check (= "mock · m1" (dm :now)) "the pane names its provider too")
+  (def ready (count |(= "connected" (get-in $ [:badge 0])) (models/provider-rows)))
+  (def pv (find |(= "Providers" ($ :label)) (settings-sheet/settings-items model)))
+  (check (= (if (zero? ready) "None" (string ready " connected")) (get-in pv [:badge 0]))
+         "Providers counts what Connect marks connected, local ones too"))
 
 (deftest "sheet: a long value gives way to its label, not the label to it"
   (def saved (config/get-in ["general" "default_model"]))

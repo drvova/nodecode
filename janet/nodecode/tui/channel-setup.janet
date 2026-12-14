@@ -55,11 +55,15 @@
   [model setup f]
   (put setup :busy true)
   (refresh model setup)
+  (def busy (dialog/current model))
   (dialog/off-loop model (fn [] (f setup))
                    (fn [model r]
                      (put setup :busy nil)
                      (when-let [e (dialog/off-loop-failure r)] (put setup :said [e :danger]))
-                     (if (= r :closed) (dialog/set-dialog model nil) (refresh model setup)))))
+                     # Closed while it worked (Esc, or another dialog over
+                     # it): the walk stays closed.
+                     (when (= busy (dialog/current model))
+                       (if (= r :closed) (dialog/set-dialog model nil) (refresh model setup))))))
 
 (defn step-dialog
   "The open step of SETUP as a dialog."

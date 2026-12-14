@@ -122,6 +122,10 @@
 (defn set-dialog
   "Make DIALOG the open one (nil closes); the overlay comes and goes with it."
   [model dialog]
+  # A dialog opened from nothing, outside a dialog's own key, starts a new
+  # chain: whatever an earlier one meant to come back to is gone.
+  (when (and dialog (nil? (model :dialog)) (not (model :in-dialog-key)))
+    (put model :return-to nil))
   (put model :dialog dialog)
   (def stack (model :overlays))
   (def i (index-of dialog-overlay stack))
@@ -802,7 +806,7 @@
   "(fn [model dialog k] -> truthy when the /models wizard took the key)."
   nil)
 
-(defn picker-dialog-key
+(defn- route-dialog-key
   "Route the key K to the open dialog; true when it consumed it."
   [model k]
   (def dialog (current model))
@@ -862,6 +866,23 @@
           (picker-search-mutate dialog new)))
       (when (= dialog (current model)) (picker-notify-highlight model dialog))
       true)))
+
+(defn picker-dialog-key
+  "Route the key K to the open dialog; true when it consumed it.  When the
+  key closes the last dialog of a chain that set :return-to (fn [model]),
+  Esc runs it (Settings coming back after a picker it opened); any other
+  close forgets it."
+  [model k]
+  (def back (model :return-to))
+  (def had (current model))
+  (put model :in-dialog-key true)
+  (def r (try (route-dialog-key model k)
+           ([e f] (put model :in-dialog-key nil) (propagate e f))))
+  (put model :in-dialog-key nil)
+  (when (and back had (nil? (current model)) (= back (model :return-to)))
+    (put model :return-to nil)
+    (when (= :escape (k :code)) (back model)))
+  r)
 
 (defn picker-dialog-paste
   "Route pasted TEXT to the open dialog as one typed line.  True when it landed."
