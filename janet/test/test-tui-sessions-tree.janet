@@ -192,6 +192,13 @@
   (check (= "Left the unsent fork: nothing was kept" (said fork)) "leaving it says nothing was kept")
   (set commands/api-call was))
 
+(deftest "sessions: a folder column too narrow to name anything is left out, not a lone …"
+  (def narrow (commands/session-tree-rows entries @{} "s-b" NOW-MS 14))
+  (def row (find |(= "s-b" ($ :value)) narrow))
+  (check (not (string/find "/" (row :detail))) (row :detail))
+  (def wide (commands/session-tree-rows entries @{} "s-b" NOW-MS 30))
+  (check (string/find "/v" ((find |(= "s-b" ($ :value)) wide) :detail)) "with room, the folder shows"))
+
 (deftest "snapshots: Fresh from files offers no rename or delete"
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
