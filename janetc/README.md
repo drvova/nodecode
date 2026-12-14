@@ -106,15 +106,17 @@ binary on the same machine; both print the same checksums:
 | `collections` | 0.11 s | 0.09 s | array/table puts and gets |
 | `strings`     | 0.10 s | 0.05 s | buffer building, slicing, split |
 | `peg`         | 0.05 s | 0.01 s | one grammar matched 300 times |
-| `chan`        | 0.08 s | 0.01 s | 50,000 values through a channel |
+| `chan`        | 0.06 s | 0.01 s | 50,000 values through a channel |
 
 About 28 ms of every janetc run is startup: the executable embeds Chez's `petite.boot` (the
-runtime without the compiler) and builds its heap from it. PEG patterns compile once into
+runtime without the compiler) and builds its heap from it. Loading `petite.boot` alone takes
+about 25 ms; an uncompressed copy saves about 2 ms at 3.7 times the size, so it is not used. PEG patterns compile once into
 closures (on `peg/compile`, or on first use of a pattern value); the matching loop of the
 `peg` benchmark itself takes about 8 ms.
 Channels follow `ev.c`'s scheduling order exactly (`ev/take` always suspends, so every take is a
 task switch); `test/evorder.janet` holds a trace whose expected output is Janet's own. A task
-switch costs about a microsecond (a one-shot continuation each way), which is the `chan` gap.
+switch costs about half a microsecond, most of it the stack segments that Chez's one-shot
+continuations allocate; 500,000 values take 0.24 s.
 
 ## Known limitations
 
@@ -132,8 +134,10 @@ switch costs about a microsecond (a one-shot continuation each way), which is th
   `ev/capacity`, `ev/full`, `ev/select`, `ev/cancel`, `ev/gather`, `ev/go-gather`. A waiting task
   emits the await signal (user9), which passes through nested fibers to the scheduler. Tasks get
   Janet's `:t` mask and a child environment; an uncaught task error is printed and the loop goes
-  on. Not implemented: supervisors, `ev/deadline`, `ev/rselect`, threads (`ev/thread`), and
-  asynchronous streams; file and process I/O block the loop.
+  on unless the task has a supervisor channel (`ev/go`'s third argument, inherited by child
+  tasks), which receives `[status fiber task-id]` as in `ev.c`. Also `ev/deadline` and
+  `ev/rselect`. Not implemented: threads (`ev/thread`) and asynchronous streams; file and process
+  I/O block the loop.
 - The library is a core subset (see the runtime exports). PEG: `peg/compile`, `peg/match`,
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
@@ -143,8 +147,23 @@ switch costs about a microsecond (a one-shot continuation each way), which is th
   `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`, `os/environ`, `os/shell` (C `system`
   status, as Janet) and `os/execute` (flags `:e :p :x`; `:in`/`:out`/`:err` may be files, passed
   through temporary files; arguments are quoted for the system shell); also `eprint`, `eprin`,
-  `eprintf`, `scan-number`, `keyword`, `symbol`. Not implemented: `os/spawn` and process
-  streams, networking (`net/`), and native C modules, which need Janet's C ABI and VM.
+  `eprintf`, `scan-number`, `keyword`, `symbol`. `os/spawn` (POSIX only) runs the command under
+  the shell; `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
+  `:chunk`, `:write` and `:close` (also `ev/read`, `ev/chunk`, `ev/write`, `ev/close`), and
+  `os/proc-wait`, `os/proc-kill`, `os/proc-close` and the fields `:pid` and `:return-code`
+  follow `os.c`. Differences: a standard stream that is not piped is pumped to the program's own
+  output while waiting (not inherited), and stdin that is not piped is closed. Not implemented:
+  networking (`net/`) and native C modules, which need Janet's C ABI and VM.
+- The standard library has two layers. The runtime holds what Janet writes in C (including
+  `math/`, `array/`, `buffer/`, `table/`, `slice`, `cmp`, `next`, `hash`). `lib/janet/prelude.janet`
+  ports about 90 functions and macros of `boot.janet` (`take`/`drop`, `find`, `some`, `mapcat`,
+  `frequencies`, `group-by`, `get-in`/`put-in`/`update-in`, `merge`, `deep=`, `freeze`, `if-let`,
+  `when-let`, `assert`, `defer`, `with-syms`, `with-dyns`, `-?>`, ...); the compiler splices in
+  only the definitions a program (or a module it imports) mentions, and a program's own
+  definition of a name replaces the prelude's.
+- `(:m obj & args)` is a method call, as in Janet's VM: it calls `(get obj :m)` with `obj` and
+  `args`, so `(:area rect)` works through table prototypes, and `(:a {:a 1})` is nil (Janet calls
+  `1` as a method, which indexes `{:a 1}` by `1`).
 - Strings are byte strings, as in Janet: each byte is one Chez character (U+0000-U+00FF) and the
   program's ports use Latin-1, so `"\xff"` is one byte, UTF-8 text passes through unchanged, and
   `length` and indexing are constant time. Paths, environment variables and commands are
