@@ -1116,4 +1116,15 @@
   (check (= "/themes nosuch" (string/trim (composer-value model))) (composer-value model))
   (check (string/has-prefix? "/themes: no theme named" (status-said model)) (status-said model)))
 
+(deftest "the slash menu takes its rows from the band, never the header"
+  (def model (frame-model 80 24))
+  (frame/compose-frame model)
+  (def was ((model :band) :height))
+  (type-string model "/")
+  (def after (frame/compose-frame model))
+  (frame/compose-frame model)
+  (check (= 24 (length after)) "the frame keeps its height")
+  (check (pos? (model :tray-height)) "the dropdown's rows are counted")
+  (check (= (- was (model :tray-height)) ((model :band) :height)) "and come off the band"))
+
 (finish)

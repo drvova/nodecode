@@ -35,10 +35,13 @@
     (< (- (clock) at) exit-window)))
 
 (defn arm!
-  "Record a first press and say the hint for the window's length."
-  [model]
+  "Record a first press and say HINT (the Ctrl+C one by default) for the
+  window's length."
+  [model &opt hint]
+  (def hint (or hint exit-hint))
   (put model :exit-armed-at (clock))
-  (composer/show-status model exit-hint)
+  (put model :exit-hint hint)
+  (composer/show-status model hint)
   (when-let [s (model :composer-status)] (put s :for exit-window))
   nil)
 
@@ -47,6 +50,6 @@
   [model]
   (when (model :exit-armed-at)
     (put model :exit-armed-at nil)
-    (when (= exit-hint (get (model :composer-status) :text))
+    (when (= (or (model :exit-hint) exit-hint) (get (model :composer-status) :text))
       (composer/show-status model nil)))
   nil)

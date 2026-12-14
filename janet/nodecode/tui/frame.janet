@@ -317,7 +317,9 @@
                      (composer/todo-tray-rows model width bg
                                               (- height (m/shell-overhead height (m/composer-visible-rows model)) 4)))
                 @[]))
-  (put model :tray-height (length tray))
+  # The dropdown's rows come off the band too: else the column, full, drops
+  # its top -- the header and the conversation above the last line.
+  (put model :tray-height (+ (length tray) (length dropdown)))
   (m/sync-viewport-geometry model)
   # The landing screen is laid out for the band's height: a panel docked
   # since (a dialog opened over it) lays it out again, the mark whole.
@@ -782,7 +784,7 @@
   (defn matches [action] (keys/keybind-matches? keymap action code md))
   (var cmd nil)
   (var pass false)
-  (unless (matches :interrupt) (exit-guard/disarm! model))
+  (unless (or (matches :interrupt) (matches :quit)) (exit-guard/disarm! model))
   (cond
     # The keyboard selection owns every key but the quit chord while it runs.
     (and (model :select) (not dlg)
@@ -796,6 +798,18 @@
     nil
     (and (matches :select-transcript) (not dlg))
     (select/begin-transcript-select model (fn [model text] (composer/show-status model text)))
+    # Ctrl+D in a dialog is Esc, as Ctrl+C is; over a draft it deletes
+    # forward (the editor's, below).
+    (and (matches :quit) dlg ctrl (= code "d"))
+    (dialog/picker-dialog-key model (merge k {:code :escape :mod 0}))
+    # Quitting over a dialog or a draft asks a second press; the draft is
+    # kept in the prompt history (Up brings it back next time).
+    (and (matches :quit) (not (and ctrl (= code "d"))) (or dlg (not empty)))
+    (if (exit-guard/armed? model)
+      (do (unless empty (history/note-submitted-prompt model (editor/value ed)))
+        (set cmd (msg/quit-cmd)))
+      (exit-guard/arm! model (string "Press " (if (= code "d") "ctrl+d" "ctrl+q") " again to quit"
+                                     (if empty "" "; your draft is kept in history"))))
     (and (matches :quit) (not (and ctrl (= code "d") (not empty))))
     (set cmd (msg/quit-cmd))
     (and ctrl (not alt) (index-of code ["c" "x"]) (editor/selection ed))
