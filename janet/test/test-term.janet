@@ -71,6 +71,8 @@
   (check (nil? (key-from-string (csi "97;5:3u"))) "a release is nothing")
   (check (key-is (key-from-string (csi "97;5:2u")) "a" :mod msg/mod-ctrl) "a repeat is a press")
   (check (key-is (key-from-string (csi "13;2u")) :enter :mod msg/mod-shift))
+  (check (key-is (key-from-string (csi "27;2;13~")) :enter :mod msg/mod-shift) "modifyOtherKeys' Shift+Enter (tmux)")
+  (check (key-is (key-from-string (csi "27;5;97~")) "a" :mod msg/mod-ctrl) "and its Ctrl+a")
   (check (key-is (key-from-string (csi "106;5u")) "j" :mod msg/mod-ctrl) "CSI 106;5u is Ctrl+J")
   (check (key-is (key-from-string (csi "27u")) :escape) "CSI 27u is Escape")
   (check (key-is (key-from-string (csi "57352u")) :up) "CSI 57352u is Up")
@@ -270,7 +272,7 @@
   (:close far) (:close tty) (:close server))
 
 (deftest "the exit path's bytes are one pure sequence"
-  (def all (string "\e[?1002l\e[?1003l\e[?1006l" (if util/windows? "\e[<u\e[?9001l" "\e[<u")
+  (def all (string "\e[?1002l\e[?1003l\e[?1006l" (if util/windows? "\e[<u\e[>4m\e[?9001l" "\e[<u\e[>4m")
                    "\e]2;\e\\\e[23;0t\e[?1049l\e[?7h"
                    "\e[?1004l\e[?2031l\e[?2004l\e[0 q\e[?25h"))
   (check (= all (terminal/exit-sequence)) "no frame known: every mode undone, then the session's")

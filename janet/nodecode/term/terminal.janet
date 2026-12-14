@@ -413,8 +413,10 @@
   too, which is how Windows Terminal and conhost tell Shift+Enter from
   Enter (`win32-input-text`)."
   [out]
-  (buffer/push out "\e[>1u" (if util/windows? "\e[?9001h" "")))
-(defn pop-kitty-keyboard [out] (buffer/push out "\e[<u" (if util/windows? "\e[?9001l" "")))
+  # xterm's modifyOtherKeys too, level 1, for a terminal (tmux among them)
+  # that speaks it and not the kitty keyboard: Shift+Enter is not Enter there.
+  (buffer/push out "\e[>1u" "\e[>4;1m" (if util/windows? "\e[?9001h" "")))
+(defn pop-kitty-keyboard [out] (buffer/push out "\e[<u" "\e[>4m" (if util/windows? "\e[?9001l" "")))
 
 (defn request-truecolor
   "Ask the terminal whether its SGR honors 24-bit colour: a sentinel RGB

@@ -239,6 +239,10 @@
                 18 :f7 19 :f8 20 :f9 21 :f10 23 :f11 24 :f12 nil)]
       (cond
         (= term (chr "u")) (parse-kitty-key-sequence groups)
+        # xterm's modifyOtherKeys (tmux's extended keys): CSI 27 ; MOD ; CODE ~
+        # is the kitty CSI CODE ; MOD u -- Shift+Enter among them.
+        (and (= term (chr "~")) (= 27 (first params)) (= 3 (length params)))
+        (parse-kitty-key-sequence @[(groups 2) (groups 1)])
         (and (final-byte-key term) (<= 1 (length params) 2) (= (first params) 1))
         (msg/key (final-byte-key term) :mod (modifier-mask (or (get params 1) 1)))
         (and (= term (chr "~")) key)
