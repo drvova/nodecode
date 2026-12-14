@@ -877,6 +877,10 @@
         (set cmd (msg/quit-cmd)))
       (exit-guard/arm! model (string "Press " (if (= code "d") "ctrl+d" "ctrl+q") " again to quit"
                                      (if empty "" "; your draft is kept in history"))))
+    # A turn running: a stray Ctrl+D or Ctrl+Q would end it with the shell,
+    # so quitting asks a second press, as Ctrl+C does.
+    (and (matches :quit) empty (model :turn-in-flight) (not (exit-guard/armed? model)))
+    (exit-guard/arm! model (string "A turn is running: press " (if (= code "d") "ctrl+d" "ctrl+q") " again to quit and stop it"))
     (and (matches :quit) (not (and ctrl (= code "d") (not empty))))
     (set cmd (msg/quit-cmd))
     (and ctrl (not alt) (index-of code ["c" "x"]) (editor/selection ed))
