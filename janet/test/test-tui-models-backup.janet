@@ -296,4 +296,12 @@
   (check (deep= @["low" "medium"] posts) "then the next")
   (set models/api-call was))
 
+(deftest "a decider's address is tried: nothing listening is told apart from a server"
+  (def srv (net/listen "127.0.0.1" "0"))
+  (def [_ port] (net/localname srv))
+  (check (= true (models/decider-answers? (string "http://127.0.0.1:" port))) "a listening server answers")
+  (:close srv)
+  (check (= false (models/decider-answers? (string "http://127.0.0.1:" port))) "a closed port does not")
+  (check (nil? (models/decider-answers? "not a url")) "an address it cannot read: no verdict"))
+
 (finish)

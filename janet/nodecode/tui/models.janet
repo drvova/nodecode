@@ -433,14 +433,30 @@
                     (do (show model (string "Auxiliary model: " (tokens 0) "/" (tokens 1)))
                       (open-auxiliary-effort-picker model))))))
 
+(varfn decider-answers?
+  "Whether anything takes a connection at BASE (http://HOST:PORT...), within
+  two seconds."
+  [base]
+  (def m (peg/match ~(* "http" (? "s") "://" (<- (some (if-not (set ":/") 1))) (? (* ":" (<- :d+)))) (string base)))
+  (when m
+    (def [host port] [(m 0) (or (get m 1) (if (string/has-prefix? "https" base) "443" "80"))])
+    (try (ev/with-deadline 2 (:close (net/connect host port)) true) ([_] false))))
+
 (defn- land-decider
-  "Pin decider ID (nil: None)."
+  "Pin decider ID (nil: None); a decider nothing answers for is said so."
   [model id]
   (api-call model "POST" "/api/gateway/decider-model" {"provider" (or id :null)}
             (fn [model v]
-              (if (v :error) (show model (v :error) :error-p true)
-                (show model (if id (string "Decider: " (v "provider") "/" (v "model") " at " (v "base_url"))
-                              "Decider: none; nothing decides"))))))
+              (cond
+                (v :error) (show model (v :error) :error-p true)
+                (nil? id) (show model "Decider: none; nothing decides")
+                (do (def said (string "Decider: " (v "provider") "/" (v "model") " at " (v "base_url")))
+                    (show model said)
+                    (dialog/off-loop model (fn [] (decider-answers? (v "base_url")))
+                                     (fn [model up]
+                                       (unless (= true up)
+                                         (show model (string said ": nothing answers there yet, so judgments go without it")
+                                               :error-p true)))))))))
 
 (set open-models-picker
   (fn open-models-picker
