@@ -499,7 +499,9 @@
              :hint (case lands
                      :session "enter select  esc close  ↑↓ navigate  tab next tab"
                      :backup "enter add as the last backup  esc back  ↑↓ navigate"
-                     "enter select  esc close  ↑↓ navigate")
+                     # Main, Auxiliary, Decider, Backup: Tab walks them (setup
+                     # has the main one alone).
+                     (if setup "enter select  esc close  ↑↓ navigate" "enter select  esc close  ↑↓ navigate  tab next tab"))
              :on-cancel (and then (fn [model] (then model nil)))))
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))

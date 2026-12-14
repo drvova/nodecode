@@ -935,6 +935,15 @@
 (defn fitted-hint-segs "UNITS two columns apart, as many from the first as ROOM holds." [units room]
   (hints/fit units room (seg :text "  " :tone :muted)))
 
+(defn- tight-units
+  "UNITS, the footer's key hints, without the ones every list has (↑↓
+  navigate, ctrl+f full screen) when all of them would not fit ROOM: the
+  keys this panel alone has (tab, →, ←→) are the ones kept."
+  [units room]
+  (defn width [us] (+ (sum (map |(lay/segs-display-width $) us)) (* 2 (max 0 (dec (length us))))))
+  (if (<= (width units) room) units
+    (filter (fn [u] (not (some |(index-of ($ :text) [" navigate" " full screen"]) u))) units)))
+
 (def footer-hint-sets
   "The key-hint sets by dialog kind."
   {:sessions [["enter" "open"] ["tab" "this folder/all"] ["→" "forks"] ["f2" "rename"]]
@@ -989,7 +998,7 @@
     ;(if tight [] [(line nil [] surface)])
     (line :keys (if said
                   [(seg :text (string/replace-all "\n" " " (said :text)) :tone (if (said :error-p) :danger :muted))]
-                  (fitted-hint-segs units (docked-panel-room width)))
+                  (fitted-hint-segs (tight-units units (docked-panel-room width)) (docked-panel-room width)))
           surface :mark dialog-row-overflow-mark)
     ;(if tight [] [(line nil [] surface)])))
 

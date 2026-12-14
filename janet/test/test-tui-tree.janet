@@ -483,4 +483,15 @@
          (string "one column:\n" with-call "\n" without))
   (press model :escape))
 
+(deftest "tree at 56 columns: the footer keeps ←→ fold, dropping ↑↓ navigate first"
+  (stub-gateway @{base [200 @{"checkpoints" listing}]})
+  (def model (frame-model 56 18))
+  (commands/execute-slash-command model "/tree")
+  # On the first turn, which has a call to fold.
+  (press model :up)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def keys (find |(string/find "go here" $) rows))
+  (check (and keys (string/find "fold" keys)) (string/format "%q" keys))
+  (press model :escape))
+
 (finish)
