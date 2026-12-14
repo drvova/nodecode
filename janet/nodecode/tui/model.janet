@@ -223,7 +223,8 @@
           [start pinned content-start content-rows])))))
 
 (defn band-window-pieces
-  "The window's runs: [start count] of content rows, :spacer, or [:omitted
+  "The window's runs: [start count] of content rows, :spacer, [:hidden N]
+  (the spacer over N answer rows under the pin), or [:omitted
   N prompt-start], the pinned prompt's header first."
   [w]
   (def pinned (band-window-pinned w))
@@ -240,7 +241,10 @@
       (array/push prefix [:omitted omitted (pspan 0)])
       (when (>= rows 2) (array/push prefix [(- (pspan 1) 2) 1])))
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
-    (when (pos? spacer) (array/push prefix :spacer))
+    # The row under the pin says how much of the answer it covers: a blank
+    # there read as the answer starting mid-way.
+    (def hidden (- content-start (band-window-after-prompt w pspan)))
+    (when (pos? spacer) (array/push prefix (if (pos? hidden) [:hidden hidden] :spacer)))
     (set top content-start)
     (-= room (+ rows spacer)))
   (if (and (pos? room) (< top (w :count)))
@@ -252,6 +256,11 @@
   omitted]' row in the prompt's fill; set by the frame, which paints."
   (fn [n hover width] (def t (string "[+" n " lines omitted]")) [t t]))
 
+(var hidden-row
+  "(fn [n width] -> [painted plain]): the `↑ N lines above' row under a pin
+  that covers part of its answer; set by the frame, which paints."
+  (fn [n width] (def t (string "↑ " n " line" (if (= n 1) "" "s") " above")) [t t]))
+
 (defn band-window-visible
   "The rows the window shows: [[painted plain ref] ...], at most HEIGHT; a
   pinned prompt's rows first, then the content under it."
@@ -259,6 +268,8 @@
   (def out @[])
   (each piece (band-window-pieces w)
     (cond (= piece :spacer) (array/push out ["" "" nil])
+          (= :hidden (first piece))
+          (let [[p pl] (hidden-row (piece 1) (or (w :width) 80))] (array/push out [p pl nil]))
           (= :omitted (first piece))
           (let [owner (get-in (band-window-row w (piece 2)) [2])
                 [p pl] (omitted-row (piece 1) (and owner (= owner hover-row)) (or (w :width) 80))]
@@ -276,9 +287,9 @@
     (var done false)
     (each piece (band-window-pieces w)
       (unless done
-        (if (or (= piece :spacer) (= :omitted (first piece)))
+        (if (or (= piece :spacer) (index-of (first piece) [:omitted :hidden]))
           (if (zero? r)
-            (do (set done true) (set found (and owner (not= piece :spacer) (piece 2))))
+            (do (set done true) (set found (and owner (indexed? piece) (get piece 2))))
             (-- r))
           (let [[start count] piece]
             (if (< r count) (do (set done true) (set found (+ start r))) (-= r count))))))

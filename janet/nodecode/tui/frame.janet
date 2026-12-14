@@ -18,11 +18,11 @@
 # painted over the frame by the view.  A long slash answer opens the
 # Answer picker.
 #
-# Narrowed, said here: the pinned prompt band (the governing prompt held at
-# the band's top while its answer scrolls) and the found-block pin are not
-# ported -- the band scrolls as one list; the frame guard's repairs are
-# not needed because every row here is painted by render-row/pad-frame-row
-# to the width.
+# The pinned prompt band (tui/model.janet) holds the governing prompt at the
+# band's top while its answer scrolls, a `↑ N lines above' row under it.
+# Narrowed, said here: the found-block pin is not ported; the frame guard's
+# repairs are not needed because every row here is painted by
+# render-row/pad-frame-row to the width.
 
 (import ../term/message :as msg)
 (import ../config)
@@ -827,6 +827,12 @@
      (fn [n hover width]
        (def l (lay/lline :text (string "[+" n " lines omitted]") :tone (if hover :user-block-hover :muted)
                          :dim (not hover) :fill (if hover :user-block-hover :user-block)))
+       (def [ps pls] (lay/lline-rows l width))
+       [(first ps) (first pls)]))
+
+(set m/hidden-row
+     (fn [n width]
+       (def l (lay/lline :text (string "↑ " n " line" (if (= n 1) "" "s") " above") :tone :muted :dim true :role :prose))
        (def [ps pls] (lay/lline-rows l width))
        [(first ps) (first pls)]))
 
