@@ -22,6 +22,7 @@
 (import /nodecode/tui/commands)
 (import /nodecode/tui/tree)
 (import /nodecode/tui/format)
+(import /nodecode/tui/editor)
 
 (def home (scratch-home "tui-tree"))
 (os/setenv "HOME" home)
@@ -308,5 +309,21 @@
   (stub-gateway @{base [200 @{"checkpoints" @[]}]})
   (commands/execute-slash-command model "/tree")
   (check (= "No checkpoints available" ((dialog/current model) :empty-label))))
+
+(deftest "a rewind says what it did and gives its prompt back to an empty composer"
+  (def model (frame-model))
+  (def undo {"type" "navigate_checkpoint" "direction" "undo"})
+  (def r @{"status" "accepted" "response" @{"undone_prompt" "fix the parser" "conflicts" 0}})
+  (check (= "Rewound: the prompt is back in the composer · /redo returns" (commands/navigated-text model undo r)))
+  (check (= "fix the parser" (editor/value (model :editor))) "the words to edit and send again")
+  (check (= "Rewound to before that prompt · /redo returns" (commands/navigated-text model undo r))
+         "a draft already there is never overwritten")
+  (check (= "fix the parser" (editor/value (model :editor))))
+  (editor/reset (model :editor))
+  (check (= "Rewound: the prompt is back in the composer · 2 files left alone: changed outside this session · /redo returns"
+            (commands/navigated-text model undo @{"response" @{"undone_prompt" @[@{"type" "text" "text" "x"}] "conflicts" 2}}))
+         "a structured prompt's text; files the restore left alone")
+  (check (= "Back on the branch the rewind left" (commands/navigated-text model {"direction" "redo"} @{"response" @{}})))
+  (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}}))))
 
 (finish)

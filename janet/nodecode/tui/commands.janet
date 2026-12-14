@@ -364,9 +364,34 @@
 
 # ---------------------------------------------------------------- /tree
 
+(defn- prompt-text
+  "A turn's committed input as the words typed: a string, or its text parts."
+  [input]
+  (cond (bytes? input) (string input)
+        (indexed? input) (string/join (seq [p :in input :when (and (dictionary? p) (bytes? (p "text")))] (p "text")) "\n")
+        ""))
+
+(defn navigated-text
+  "What a head move that answered R did, in words; a rewind's prompt goes
+  back into an empty composer of MODEL (as the tree's Rewind promises)."
+  [model cmd r]
+  (def resp (let [v (r "response")] (if (dictionary? v) v {})))
+  (def undone (prompt-text (resp "undone_prompt")))
+  (def ed (model :editor))
+  (def restored (and (not (empty? undone)) ed (empty? (editor/value ed))
+                     (do (editor/insert ed undone) true)))
+  (def conflicts (or (resp "conflicts") 0))
+  (string (cond (= "redo" (cmd "direction")) "Back on the branch the rewind left"
+                (not (empty? undone)) (if restored "Rewound: the prompt is back in the composer" "Rewound to before that prompt")
+                "Moved to that turn")
+          (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
+          (if (not (empty? undone)) " · /redo returns" "")))
+
 (defn- navigate [model cmd]
   (lane-call model cmd (fn [model r]
-                         (show model (or (r "message") (r "status")) :error-p (= "rejected" (r "status"))))))
+                         (if (= "accepted" (r "status"))
+                           (show model (navigated-text model cmd r))
+                           (show model (or (r "message") (r "status")) :error-p true)))))
 
 # --------------------------------------------------------------- /changes
 
