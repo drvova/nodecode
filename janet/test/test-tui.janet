@@ -305,6 +305,18 @@
                                       :metadata {"workspace_diff" {"files" [{"path" "a"} {"path" "b"}]}}}))
          "several files edited say the verb"))
 
+(deftest "layout: a run of one call whose words are its title draws the call line alone"
+  (def st (ig/make-state))
+  (ig/apply-event st (ev "turn.started" {"model" "m1" "provider" "mock"}))
+  (ig/apply-event st (ev "turn.tool_call_started" {"call-id" "c1" "tool-name" "eval" "arguments" "{\"form\":\"(ev/sleep 8)\"}"}))
+  (ig/apply-event st (ev "turn.tool_result" {"call-id" "c1" "tool-name" "eval" "content" "nil" "is-error" false}))
+  (put lay/scope :detail :standard)
+  (put lay/scope :expanded nil)
+  (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 80)))
+  (def said (filter |(string/find "Waited 8s" $) plains))
+  (check (= 1 (length said)) (string "said once: " (string/join plains "\n")))
+  (check (string/find "✓" (first said)) "the call line, its mark"))
+
 (deftest "ingest and layout: a turn folds into rows and projects"
   (def st (ig/make-state))
   (ig/apply-event st (ev "turn.input_committed" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}))

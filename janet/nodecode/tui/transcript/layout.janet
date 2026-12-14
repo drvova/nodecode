@@ -1453,7 +1453,15 @@
                           (or body @[]))
                      row))
             listing))
-  (def card (panel/panel {:heading (first (nodes [title] :group))} ;members))
+  # One call whose own words are the title: the title would say it twice
+  # (three times live, the spinner's label too), so the call line alone.
+  (def lone (and (not open) (not foldable) (= 1 (length listing)) (= :tool-call ((first listing) :kind))))
+  (def bare-title (let [t (group-title group)]
+                    (cond (string/has-suffix? "…" t) (string/slice t 0 (- (length t) (length "…")))
+                          (string/has-suffix? " · stopped" t) (string/slice t 0 (- (length t) (length " · stopped")))
+                          t)))
+  (def echo (and lone (= bare-title (tool-summary-words (first listing)))))
+  (def card (panel/panel {:heading (unless echo (first (nodes [title] :group)))} ;members))
   (def [lines plains] (element-rows card width))
   [lines plains (mapcat |(array/new-filled (($ :rect) 3) ($ :owner)) (card :children))])
 
