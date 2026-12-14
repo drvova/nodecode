@@ -94,6 +94,26 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   that error if the fiber was created with `:e` or `:a`, and re-raises it otherwise. Also provided:
   `fiber/last-value` and `fiber/can-resume?`.
 
+## Performance
+
+`bench/` holds five small programs that print a checksum. Wall time of the standalone
+executable on the development machine (Linux x86-64, Chez 9.5.8), against the Janet 1.43.1
+binary on the same machine; both print the same checksums:
+
+| benchmark     | janetc | janet  | note |
+|---------------|--------|--------|------|
+| `fib`         | 0.06 s | 0.07 s | recursive calls, integer arithmetic |
+| `collections` | 0.11 s | 0.09 s | array/table puts and gets |
+| `strings`     | 0.11 s | 0.05 s | buffer building, slicing, split |
+| `peg`         | 0.12 s | 0.01 s | one grammar matched 300 times |
+| `chan`        | 0.06 s | -      | 50,000 values through a channel (Janet not yet timed on this version) |
+
+About 28 ms of every janetc run is startup: the executable embeds Chez's `petite.boot` (the
+runtime without the compiler) and builds its heap from it. The PEG engine interprets the
+pattern on every match, where Janet compiles it to bytecode once; that is the largest gap.
+The producer/consumer interleaving of channels differs slightly from Janet's: when a channel
+is closed with values still queued, janetc and Janet may drop a different number of them.
+
 ## Known limitations
 
 - `import` resolves `./x` and `../x` against the importing file, `/x` as given, and a bare name

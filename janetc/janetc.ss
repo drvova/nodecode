@@ -107,7 +107,7 @@
          [c-file (string-append (path-root exe-file) "-main.c")])
     ;; One self-contained boot file: base heaps first, then the program, which runs while the heap is built.
     (make-boot-file boot-file '()
-                    (string-append chez "/petite.boot") (string-append chez "/scheme.boot") so-file)
+                    (string-append chez "/petite.boot") so-file)
     (call-with-output-file c-file
       (lambda (p) (display (launcher-source boot-file) p))
       'replace)

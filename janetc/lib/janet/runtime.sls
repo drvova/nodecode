@@ -49,8 +49,14 @@
   ;; text therefore passes through byte for byte. Text crossing into the OS (paths, the
   ;; environment, commands) is converted to and from the native UTF-8 strings Chez expects.
   (define latin1 (make-transcoder (latin-1-codec) (eol-style none) (error-handling-mode raise)))
-  (define (s->bv s) (string->bytevector s latin1))
-  (define (bv->s b) (bytevector->string b latin1))
+  ;; Direct copies: far cheaper per call than going through the transcoder. A character
+  ;; above U+00FF (never produced for Janet data) fails bytevector-u8-set!.
+  (define (s->bv s)
+    (let* ([n (string-length s)] [b (make-bytevector n)])
+      (do ([i 0 (fx+ i 1)]) ((fx= i n) b) (bytevector-u8-set! b i (char->integer (string-ref s i))))))
+  (define (bv->s b)
+    (let* ([n (bytevector-length b)] [s (make-string n)])
+      (do ([i 0 (fx+ i 1)]) ((fx= i n) s) (string-set! s i (integer->char (bytevector-u8-ref b i))))))
   (define (jnative s) (utf8->string (s->bv s)))
   (define (from-native s) (bv->s (string->utf8 s)))
   (define (native-getenv name) (let ([v (getenv (jnative name))]) (and v (from-native v))))
@@ -1506,21 +1512,22 @@
   ;; holds more than the capacity, and wakes when a taker makes room.
   (define ($ev/give c v)
     (chan-check 'ev/give c)
-    (cond [(jchan-closed? c) jnil]
+    (cond [(jchan-closed? c) (jfail "cannot write to closed channel")]
           [(pair? (jchan-takers c))
            (let ([t (car (jchan-takers c))]) (jchan-takers-set! c (cdr (jchan-takers c))) (schedule! t v) c)]
           [else
            (jchan-items-set! c (queue-push (jchan-items c) v))
            (if (> (length (jchan-items c)) (jchan-capacity c)) (await (list 'give c)) c)]))
+  ;; A closed channel yields nil even while items are still queued (ev.c drops them).
   (define ($ev/take c)
     (chan-check 'ev/take c)
-    (cond [(pair? (jchan-items c))
+    (cond [(jchan-closed? c) jnil]
+          [(pair? (jchan-items c))
            (let ([v (car (jchan-items c))])
              (jchan-items-set! c (cdr (jchan-items c)))
              (when (pair? (jchan-givers c))
                (let ([g (car (jchan-givers c))]) (jchan-givers-set! c (cdr (jchan-givers c))) (schedule! g c)))
              v)]
-          [(jchan-closed? c) jnil]
           [else (await (list 'take c))]))
   (define ($ev/chan-close c)
     (chan-check 'ev/chan-close c)
