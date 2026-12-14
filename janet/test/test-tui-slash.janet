@@ -1550,4 +1550,16 @@
   (def distinct (distinct (values cols)))
   (check (= 1 (length distinct)) (string "every description starts in one column: " (string/format "%q" cols))))
 
+(deftest "slash menu: narrow, aliases then descriptions go rather than cut to a letter"
+  (each w [40 44 50 60 80]
+    (def model (frame-model w 24))
+    (press model "/")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def menu (filter |(peg/match '(* (any " ") (opt (+ "›" ">")) (any " ") "/" (range "az")) $) rows))
+    (check (>= (length menu) 4) (string w ": the menu shows"))
+    (each r menu
+      (when-let [cut (string/find "…" r)]
+        (def start (last (string/find-all "  " (string/slice r 0 cut))))
+        (check (>= (- cut start 2) 8) (string w ": no description cut to a word or two: " r))))))
+
 (finish)

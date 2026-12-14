@@ -475,20 +475,28 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (def indent (m/composer-text-indent height))
       (def box (m/composer-box-width width))
       (def surface (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :user-block) :bg)))
-      (defn label-width [r] (+ (theme/text-display-width (r :text))
-                               (if (pos? (length (r :alias))) (+ 3 (theme/text-display-width (r :alias))) 0)))
-      # Measured over every row, not the window: the columns hold still
-      # while the menu scrolls.
-      (def widest (max 0 ;(map label-width rows)))
       (def all-hotkeys (map |(suggestion-hotkey model $) rows))
       (def hotkeys (array/slice all-hotkeys top (+ top visible)))
       (def key-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) all-hotkeys)))
       (def scrolls (> count visible))
+      (def text-room (max 1 (- box (if scrolls 5 0) (if (pos? key-width) (+ 2 key-width) 0))))
+      (defn label-width* [r aliases] (+ (theme/text-display-width (r :text))
+                                        (if (and aliases (pos? (length (r :alias)))) (+ 3 (theme/text-display-width (r :alias))) 0)))
+      # Measured over every row, not the window: the columns hold still
+      # while the menu scrolls.
+      (defn widest-of [aliases] (max 0 ;(map |(label-width* $ aliases) rows)))
+      (defn detail-room [aliases] (- text-room (max 0 (- indent 2)) 2 (widest-of aliases) 2))
+      # Narrow, the aliases go before the descriptions are cut to a word,
+      # and a description with no room to say anything goes whole.
+      (def aliases (>= (detail-room true) 12))
+      (def details (>= (detail-room aliases) 12))
+      (defn label-width [r] (label-width* r aliases))
+      (def widest (widest-of aliases))
       # The text column as wide as its widest row asks, no wider: on a wide
       # window the keys sit by the words they go with, the slack after them.
       (def text-width (min (+ (max 0 (- indent 2)) 2 widest 2
                               (max 0 ;(map |(theme/text-display-width (or ($ :detail) "")) rows)))
-                           (max 1 (- box (if scrolls 5 0) (if (pos? key-width) (+ 2 key-width) 0)))))
+                           text-room))
       (def body
         (seq [[i r] :pairs window]
           (def selected (= (+ top i) sel))
@@ -498,9 +506,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (layout/row {}
             (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if selected (if surface "› " "> ") "  ")) :tone (if selected :dialog-accent :user-block) :target target)
                               (seg :text (r :text) :tone :syntax-command :target target)
-                              ;(if (pos? (length (r :alias))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
+                              ;(if (and aliases (pos? (length (r :alias)))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)
-                              (seg :text (r :detail) :tone (if selected :user-block :muted) :target target)]
+                              (seg :text (if details (r :detail) "") :tone (if selected :user-block :muted) :target target)]
                        :width text-width})
             # Every row keeps the key lane (two columns of lead), so a cut
             # description never runs into a key and all cut at one column.
