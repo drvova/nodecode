@@ -653,6 +653,15 @@
   (check (deep= @["a.txt" "b.txt"] (labels model)) "the result, not (no output yet)")
   (press model :escape))
 
+(deftest "/execs: an ended exec whose call answered an empty string says it wrote nothing"
+  (def model (frame-model))
+  (def card @{:kind :tool-call :tool-call-id "call-13" :tool-name "eval" :text "\"\"" :text-rev 1 :tool-status "success"})
+  (array/push (get-in model [:state :tail-rows]) card)
+  (fold model (frame-of 13 "exited" "" 0 {"exit_code" 0}))
+  (run-line model "/execs")
+  (check (deep= @["(no output)"] (labels model)) (string/format "%j" (labels model)))
+  (press model :escape))
+
 # ------------------------------------------------------------ e2e
 
 (def driver-tail ``

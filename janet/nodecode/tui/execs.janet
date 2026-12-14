@@ -149,9 +149,9 @@
   "The view's rows: one per output line, then REPORT, the condition the
   exec failed on, `error: ' first and in the danger tone -- every row's
   value the exec id, the interrupt gesture's argument."
-  [id lines &opt report]
+  [id lines &opt report ended]
   (def report-lines (if (and (string? report) (not (empty? report))) (string/split "\n" report) []))
-  [;(seq [l :in (if (and (empty? lines) (empty? report-lines)) ["(no output yet)"] lines)]
+  [;(seq [l :in (if (and (empty? lines) (empty? report-lines)) [(if ended "(no output)" "(no output yet)")] lines)]
       (dialog/picker-row :label l :value id))
    ;(seq [[i l] :pairs report-lines]
       (dialog/picker-row :label (if (zero? i) (string "error: " l) l) :tone :danger :value id))])
@@ -186,17 +186,19 @@
   (def [streamed] (row-output-lines row))
   # An eval that printed nothing still answered: its call's result (an
   # (sh ...) returns what the command wrote) is what it ran to.
+  # An empty string answered ("" as the result prints) says nothing.
+  (defn says? [t] (not (index-of (string/trim (string t)) ["" `""` `=> ""`])))
   (def lines (if (and (empty? streamed) (not live))
                (if-let [r (get (row :exited) "result")
-                        _ (not (empty? (string/trim r)))]
+                        _ (says? r)]
                  (string/split "\n" (string/trimr r "\n"))
                (if-let [card (tool-row-of (model :state) (row :tool-call-id))
                         text (card :text)
-                        _ (not (empty? (string/trim (string text))))]
+                        _ (says? text)]
                  (string/split "\n" (string/trimr (string text) "\n"))
                  streamed))
                streamed))
-  (def new (exec-view-rows (row :id) lines (when-let [e (row :exited)] (e "error"))))
+  (def new (exec-view-rows (row :id) lines (when-let [e (row :exited)] (e "error")) (not live)))
   (def context (exec-view-context row live))
   (def hints (exec-view-hints live (dialog :on-cancel)))
   (unless live (put dialog :on-delete nil))
