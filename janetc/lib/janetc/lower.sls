@@ -179,6 +179,7 @@
         [(jarray? x) `(list->jarray ,(seq ($->list x)))]
         [(hashtable? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (sorted-kvs x)))]
         [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
+        [(jint? x) `(make-jint ',(jint-kind x) ,(jint-v x))]
         [(symbol? x) `',x]
         [(jkw? x) (kw-ref x)]
         [(eq? x jnil) '(void)]
@@ -486,6 +487,7 @@
       [(hashtable? x) (ordered (if (jtable? x) '$make-table '$make-struct)
                                (map (lambda (e) (lower e env)) (sorted-kvs x)))]
       [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
+      [(jint? x) `(make-jint ',(jint-kind x) ,(jint-v x))]
       [(pair? x) (lower-list x env)]
       [(null? x) '(vector)]   ; () evaluates to the empty tuple
       [(procedure? x) (value-ref x env)]

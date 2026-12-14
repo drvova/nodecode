@@ -210,6 +210,17 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   task and take Janet's optional timeout (as do `ev/read` and `ev/chunk` on pipes); writes
   block and ignore a timeout. Not implemented: the multicast membership and IPv6 socket options,
   and Unix domain sockets on Windows (Janet has none there either).
+- 64-bit integers (`inttypes.c`): `int/s64`, `int/u64`, `int/to-number`, `int/to-bytes`, the
+  reader literals `-258:s`, `0xff:u` (and `:n`), printing (`string` gives the digits, `%q`
+  `<core/s64 N>`, `%j` the literal), and the methods `+ - * / % div mod & | ^ ~ << >>`
+  (with their `r` forms) and `compare`, which `+`, `bor`, `mod`, `compare` and the rest
+  dispatch to as Janet's VM does (`janet_binop_call`; tables and structs with such methods
+  work the same way). Arithmetic wraps to 64 bits; `>>` is logical for both types, as the C
+  code's casts make it. Two platform-dependent points are fixed here: shift counts are taken
+  modulo 64 (C leaves 64 and above undefined; x86-64 and arm64 do this), and in the primitive
+  order (`<`, `cmp`, `sort`) every `core/s64` comes before every `core/u64` (Janet orders the
+  two by their type's address). Boxes are values: `=`, `hash` and table keys compare type and
+  value. PEG `int`/`uint` captures wider than 6 bytes give boxes. Not implemented: marshalling.
 - The library is a core subset (see the runtime exports). PEG: `peg/compile`, `peg/match`,
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,

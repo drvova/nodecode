@@ -1,0 +1,28 @@
+-5 255 -258 3141592 10
+core/s64 core/u64 true false false
+<core/s64 7> <core/u64 7> -258:s 18446744073709551615:u
+true
+9223372036854775807 1099511627775 9007199254740992
+can not convert string "0x1_ffff_ffff_ffff_ffff" to a 64 bit unsigned integer
+can not convert number 1.5 to 64 bit signed integer
+can not convert number -1 to a 64 bit unsigned integer
+3 7 -3 24 3 -1
+-4 1 7 0 7
+-9223372036854775808 18446744073709551615 0
+15 15 2 -1 18446744073709551615
+9223372036854775808 9223372036854775804 4
+1152921504606846975 10
+division by zero
+INT64_MIN divided by -1
+division by zero
+can not convert keyword :a to 64 bit signed integer
+true false false true true
+0 -1 -1 -1 0
+true true true true true
+one uone  2
+64250 -9007199254740991
+cannot convert <core/u64 9007199254740993> to a number, must be in the range [-9007199254740992, 9007199254740992]
+@"\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFB" @"ab,\x01\0\0\0\0\0\0"
+int/to-bytes: expected endianness :le, :be or nil, got :little
+@"\0\0\0\0\0\0\x01\x02"
+@[-1:s 300:u -2]

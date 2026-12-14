@@ -62,7 +62,8 @@
     $os/sleep $os/cd $os/getpid $os/touch $os/chmod $os/realpath $os/stat $os/date $os/mktime $os/posix-exec
     $table/weak $table/weak-keys $table/weak-values $gccollect $gcinterval $gcsetinterval $ev/lock $ev/rwlock
     $ev/thread $ev/thread-chan $ev/acquire-lock $ev/release-lock $ev/acquire-wlock $ev/release-wlock $ev/acquire-rlock $ev/release-rlock
-    $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all)
+    $peg/compile $peg/match $peg/find $peg/find-all $peg/replace $peg/replace-all
+    jint? jint-kind jint-v make-jint $int/s64 $int/u64 $int/to-number $int/to-bytes)
   (import (chezscheme))
 
   (define jnil (void))
@@ -169,22 +170,36 @@
   (define (norm-slow r)
     (if (and (exact? r) (integer? r) (> (abs r) 9007199254740992)) (inexact r) r))
   (define (num-check who x) (unless (number? x) (jfail "~a: expected number, got ~a" who ($describe x))))
+  ;; Arithmetic on anything but two numbers dispatches as vm.c janet_binop_call: the left
+  ;; operand's method `lname`, else the right operand's `rname` called as (rname rhs lhs).
+  (define (method-lookup x name)
+    (cond [(jint? x) (int-method x name)]
+          [(hashtable? x) (let ([m ($get x ($kw name))]) (and (not (eq? m jnil)) m))]
+          [else #f]))
+  (define (binop-call lname rname a b)
+    (cond [(method-lookup a lname) => (lambda (m) ($call m a b))]
+          [(method-lookup b rname) => (lambda (m) ($call m b a))]
+          [else (jfail "could not find method :~a for ~a or :~a for ~a" lname ($describe a) rname ($describe b))]))
+  (define (binop lname op)
+    (lambda (a b) (if (and (number? a) (number? b)) (op a b) (binop-call lname (string-append "r" lname) a b))))
   (define (fold-num who op id)
-    (case-lambda
-      [() id]
-      [(a) (num-check who a) (op id a)]
-      [(a b) (num-check who a) (num-check who b) (op a b)]
-      [(a . rest) (let loop ([acc a] [xs rest])
-                    (if (null? xs) acc (begin (num-check who (car xs)) (loop (op acc (car xs)) (cdr xs)))))]))
+    (let ([op (binop (symbol->string who) op)])
+      (case-lambda
+        [() id]
+        [(a) (op id a)]
+        [(a b) (op a b)]
+        [(a . rest) (fold-left op a rest)])))
   (define $+ (fold-num '+ (lambda (a b) (jnorm (+ a b))) 0))
   (define $* (fold-num '* (lambda (a b) (jnorm (* a b))) 1))
+  ;; The compiler turns (- x) into x times -1 (cfuns.c opreduce).
   (define $-
-    (case-lambda [(a) (num-check '- a) (- a)]
-                 [(a . rest) (apply (fold-num '- (lambda (a b) (jnorm (- a b))) 0) a rest)]))
-  (define (div2 a b)
-    (num-check '/ a) (num-check '/ b)
-    (cond [(and (exact? b) (zero? b)) (/ (inexact a) 0.0)]
-          [else (let ([r (/ a b)]) (if (and (exact? r) (not (integer? r))) (inexact r) r))]))
+    (let ([sub (fold-num '- (lambda (a b) (jnorm (- a b))) 0)] [mul (binop "*" (lambda (a b) (jnorm (* a b))))])
+      (case-lambda [(a) (if (number? a) (- a) (mul a -1))] [(a . rest) (apply sub a rest)])))
+  (define div2
+    (binop "/"
+      (lambda (a b)
+        (cond [(and (exact? b) (zero? b)) (/ (inexact a) 0.0)]
+              [else (let ([r (/ a b)]) (if (and (exact? r) (not (integer? r))) (inexact r) r))]))))
   (define $/
     (case-lambda [(a) (div2 1 a)] [(a . rest) (fold-left div2 a rest)]))
   ;; templatize_varop (corelib.c): no arguments give `nullary`, one argument x gives
@@ -192,38 +207,213 @@
   (define (varop nullary unary op)
     (case-lambda [() nullary] [(x) (op unary x)] [(x . rest) (fold-left op x rest)]))
   ;; JOP_REMAINDER is C fmod; JOP_MODULO is x - y*floor(x/y), and x when y is 0.
-  (define (rem2 a b) (num-check '% a) (num-check '% b)
-    (if (and (exact? a) (exact? b) (not (zero? b))) (remainder a b)
-        (let ([x (inexact a)] [y (inexact b)]) (fl- x (fl* y (fltruncate (fl/ x y)))))))
-  (define (mod2 a b) (num-check 'mod a) (num-check 'mod b)
-    (cond [(zero? b) a]
-          [(and (exact? a) (exact? b)) (modulo a b)]
-          [else (let ([x (inexact a)] [y (inexact b)]) (jnum (fl- x (fl* y (flfloor (fl/ x y))))))]))
-  (define (div-floor2 a b) (num-check 'div a) (num-check 'div b)
-    (if (and (exact? a) (exact? b) (not (zero? b))) (jnorm (floor (/ a b)))
-        (jnum (flfloor (fl/ (inexact a) (inexact b))))))
+  (define rem2
+    (binop "%"
+      (lambda (a b)
+        (if (and (exact? a) (exact? b) (not (zero? b))) (remainder a b)
+            (let ([x (inexact a)] [y (inexact b)]) (fl- x (fl* y (fltruncate (fl/ x y)))))))))
+  (define mod2
+    (binop "mod"
+      (lambda (a b)
+        (cond [(zero? b) a]
+              [(and (exact? a) (exact? b)) (modulo a b)]
+              [else (let ([x (inexact a)] [y (inexact b)]) (jnum (fl- x (fl* y (flfloor (fl/ x y))))))]))))
+  (define div-floor2
+    (binop "div"
+      (lambda (a b)
+        (if (and (exact? a) (exact? b) (not (zero? b))) (jnorm (floor (/ a b)))
+            (jnum (flfloor (fl/ (inexact a) (inexact b))))))))
   (define $% (varop 0 1 rem2))
   (define $mod (varop 0 1 mod2))
   (define $div (varop 1 1 div-floor2))
   ;; Bit operations work on 32-bit integers as Janet's VM does (_vm_bitop): the left operand
   ;; must fit the operation's integer type, the right a signed 32-bit integer; results wrap.
   ;; Shift counts are taken modulo 32, as x86 does for C's otherwise undefined large shifts.
+  ;; Other operands go to their methods; brushift uses ">>" like the VM's stringified op.
   (define (int-in? x lo hi) (and (number? x) (integer? x) (<= lo x hi)))
   (define (wrap32 n) (let ([m (bitwise-and n #xffffffff)]) (if (>= m #x80000000) (- m #x100000000) m)))
-  (define (bitop f unsigned?)
-    (lambda (a b)
-      (unless (if unsigned? (int-in? a 0 #xffffffff) (int-in? a -2147483648 2147483647))
-        (jfail "value ~a out of range for 32-bit ~a integers" ($describe a) (if unsigned? "unsigned" "signed")))
-      (unless (int-in? b -2147483648 2147483647)
-        (jfail "rhs must be valid 32-bit signed integer, got ~a" ($describe b)))
-      (f (exact a) (exact b))))
-  (define $band (varop -1 -1 (bitop (lambda (a b) (bitwise-and a b)) #f)))
-  (define $bor (varop 0 0 (bitop (lambda (a b) (bitwise-ior a b)) #f)))
-  (define $bxor (varop 0 0 (bitop (lambda (a b) (bitwise-xor a b)) #f)))
-  (define $blshift (varop 1 1 (bitop (lambda (a b) (wrap32 (bitwise-arithmetic-shift-left a (bitwise-and b 31)))) #f)))
-  (define $brshift (varop 1 1 (bitop (lambda (a b) (bitwise-arithmetic-shift-right a (bitwise-and b 31))) #f)))
-  (define $brushift (varop 1 1 (bitop (lambda (a b) (bitwise-arithmetic-shift-right a (bitwise-and b 31))) #t)))
-  (define ($bnot x) (num-check 'bnot x) (wrap32 (bitwise-not (exact (truncate x)))))
+  (define (bitop name f unsigned?)
+    (binop name
+      (lambda (a b)
+        (unless (if unsigned? (int-in? a 0 #xffffffff) (int-in? a -2147483648 2147483647))
+          (jfail "value ~a out of range for 32-bit ~a integers" ($describe a) (if unsigned? "unsigned" "signed")))
+        (unless (int-in? b -2147483648 2147483647)
+          (jfail "rhs must be valid 32-bit signed integer, got ~a" ($describe b)))
+        (f (exact a) (exact b)))))
+  (define $band (varop -1 -1 (bitop "&" (lambda (a b) (bitwise-and a b)) #f)))
+  (define $bor (varop 0 0 (bitop "|" (lambda (a b) (bitwise-ior a b)) #f)))
+  (define $bxor (varop 0 0 (bitop "^" (lambda (a b) (bitwise-xor a b)) #f)))
+  (define $blshift (varop 1 1 (bitop "<<" (lambda (a b) (wrap32 (bitwise-arithmetic-shift-left a (bitwise-and b 31)))) #f)))
+  (define $brshift (varop 1 1 (bitop ">>" (lambda (a b) (bitwise-arithmetic-shift-right a (bitwise-and b 31))) #f)))
+  (define $brushift (varop 1 1 (bitop ">>" (lambda (a b) (bitwise-arithmetic-shift-right a (bitwise-and b 31))) #t)))
+  ;; janet_unary_call("~", x) for non-numbers.
+  (define ($bnot x)
+    (cond [(number? x) (wrap32 (bitwise-not (exact (truncate x))))]
+          [(method-lookup x "~") => (lambda (m) ($call m x))]
+          [else (jfail "could not find method :~~ for ~a" ($describe x))]))
+
+  ;; ---- 64-bit integers: a port of inttypes.c ---------------------------------
+  ;; int/s64 and int/u64 box an exact integer, kept in [-2^63, 2^63) or [0, 2^64). Their
+  ;; operations compute exactly and wrap to 64 bits, which is the two's complement arithmetic
+  ;; inttypes.c performs on uint64_t. The boxes are values: equal? and equal-hash (hence
+  ;; table keys) compare type and value, as janet_equals and janet_hash do. C leaves shifts by
+  ;; 64 or more undefined; counts here are taken modulo 64, as x86-64 and arm64 do. Between
+  ;; the two types, janet_compare orders by type pointer; core/s64 is put first here.
+  (define-record-type jint (fields kind v) (sealed #t) (nongenerative janet-int64))
+  (define jint-equal-set! (record-type-equal-procedure (record-type-descriptor jint)
+    (lambda (a b eql?) (and (eq? (jint-kind a) (jint-kind b)) (= (jint-v a) (jint-v b))))))
+  (define jint-hash-set! (record-type-hash-procedure (record-type-descriptor jint)
+    (lambda (a hash) (+ (hash (jint-v a)) (if (eq? (jint-kind a) 's64) 0 1)))))
+  (define two64 #x10000000000000000)
+  (define int64-min (- #x8000000000000000))
+  (define (wrap-u64 n) (bitwise-and n #xffffffffffffffff))
+  (define (wrap-s64 n) (let ([m (wrap-u64 n)]) (if (>= m #x8000000000000000) (- m two64) m)))
+  (define (wrap-int kind n) (if (eq? kind 's64) (wrap-s64 n) (wrap-u64 n)))
+  (define (new-int kind n) (make-jint kind (wrap-int kind n)))
+  ;; strtod.c scan_uint64: [-+], then 0x, DrR or DDrR, digits with `_` after the first.
+  ;; Returns the signed magnitude, or #f.
+  (define (scan-int-magnitude s)
+    (let ([n (string-length s)])
+      (call/cc
+        (lambda (k)
+          (define (bad) (k #f))
+          (when (or (= n 0) (> n 1000)) (bad))
+          (let* ([c0 (string-ref s 0)]
+                 [neg (char=? c0 #\-)]
+                 [i (if (memv c0 '(#\- #\+)) 1 0)]
+                 [dig? (lambda (j) (and (< j n) (char<=? #\0 (string-ref s j) #\9)))]
+                 [dv (lambda (j) (- (char->integer (string-ref s j)) 48))])
+            (let-values ([(base i)
+                          (cond [(and (< (+ i 1) n) (char=? (string-ref s i) #\0) (char=? (string-ref s (+ i 1)) #\x)) (values 16 (+ i 2))]
+                                [(and (dig? i) (< (+ i 1) n) (char=? (string-ref s (+ i 1)) #\r)) (values (dv i) (+ i 2))]
+                                [(and (dig? i) (dig? (+ i 1)) (< (+ i 2) n) (char=? (string-ref s (+ i 2)) #\r))
+                                 (let ([b (+ (* 10 (dv i)) (dv (+ i 1)))]) (unless (<= 2 b 36) (bad)) (values b (+ i 3)))]
+                                [else (values 10 i)])])
+              (let loop ([i i] [acc 0] [seen #f])
+                (if (= i n)
+                    (begin (unless seen (bad)) (if neg (- acc) acc))
+                    (let ([c (string-ref s i)])
+                      (if (char=? c #\_)
+                          (begin (unless seen (bad)) (loop (+ i 1) acc seen))
+                          (let ([d (cond [(char<=? #\0 c #\9) (- (char->integer c) 48)]
+                                         [(char<=? #\a (char-downcase c) #\z) (+ 10 (- (char->integer (char-downcase c)) 97))]
+                                         [else 99])])
+                            (when (>= d base) (bad))
+                            (let ([acc (+ (* acc base) d)])
+                              (when (> acc #xffffffffffffffff) (bad))
+                              (loop (+ i 1) acc #t)))))))))))))
+  ;; janet_scan_int64 / janet_scan_uint64. Note "-0" is a valid u64 only if it is not negative.
+  (define (scan-int kind s)
+    (let ([m (scan-int-magnitude s)])
+      (and m
+           (if (eq? kind 's64)
+               (and (<= int64-min m #x7fffffffffffffff) m)
+               (and (>= m 0) (not (and (eqv? m 0) (char=? (string-ref s 0) #\-))) m)))))
+  ;; janet_unwrap_s64 / janet_unwrap_u64: integral numbers within 2^53, strings, or either box
+  ;; (reinterpreting its bits).
+  (define (int-unwrap kind x)
+    (cond [(and (number? x) (integer? x)
+                (if (eq? kind 's64) (<= -9007199254740992 x 9007199254740992) (<= 0 x 9007199254740992)))
+           (exact x)]
+          [(and (string? x) (scan-int kind x)) => (lambda (v) v)]
+          [(jint? x) (wrap-int kind (jint-v x))]
+          [else (jfail (if (eq? kind 's64) "can not convert ~a ~a to 64 bit signed integer"
+                           "can not convert ~a ~a to a 64 bit unsigned integer")
+                       (jkw-name ($type x)) ($string/format "%q" x))]))
+  (define ($int/s64 x) (make-jint 's64 (int-unwrap 's64 x)))
+  (define ($int/u64 x) (make-jint 'u64 (int-unwrap 'u64 x)))
+  (define ($int/to-number x)
+    (unless (jint? x) (jfail "expected int/u64 or int/s64, got ~a" ($string/format "%q" x)))
+    (unless (<= -9007199254740992 (jint-v x) 9007199254740992)
+      (jfail "cannot convert ~a to a number, must be in the range [-9007199254740992, 9007199254740992]" ($string/format "%q" x)))
+    (jint-v x))
+  (define ($int/to-bytes x . opt)
+    (unless (jint? x) (jfail "int/to-bytes: expected an int/s64 or int/u64, got ~a" ($string/format "%q" x)))
+    (when (> (length opt) 2) (jfail "arity mismatch, expected at most 3, got ~a" (+ 1 (length opt))))
+    (let* ([e (if (or (null? opt) (eq? (car opt) jnil)) (native-endianness)
+                  (let ([k (car opt)])
+                    (unless (jkw? k) (jfail "bad slot #1, expected keyword, got ~a" ($describe k)))
+                    (cond [(string=? (jkw-name k) "le") (endianness little)]
+                          [(string=? (jkw-name k) "be") (endianness big)]
+                          [else (jfail "int/to-bytes: expected endianness :le, :be or nil, got ~a" ($describe k))])))]
+           [buf (if (or (null? opt) (null? (cdr opt)) (eq? (cadr opt) jnil)) (make-jbuffer (make-bytevector 8 0) 0)
+                    (let ([b (cadr opt)])
+                      (unless (jbuffer? b) (jfail "int/to-bytes: expected buffer or nil, got ~a" ($string/format "%q" b)))
+                      b))]
+           [bv (make-bytevector 8)])
+      (bytevector-u64-set! bv 0 (wrap-u64 (jint-v x)) e)
+      (jbuffer-append! buf bv)
+      buf))
+  ;; The method tables (it_s64_methods / it_u64_methods).
+  (define (int-arity who n lo)
+    (when (< n lo) (jfail "arity mismatch, expected at least ~a, got ~a" lo n)))
+  (define (int-fold kind f)
+    (lambda (a . rest)
+      (int-arity 'op (+ 1 (length rest)) 2)
+      (let loop ([acc (int-unwrap kind a)] [xs rest])
+        (if (null? xs) (make-jint kind acc)
+            (loop (wrap-int kind (f acc (int-unwrap kind (car xs)))) (cdr xs))))))
+  (define (int-inverted kind f)
+    (lambda (a b) (make-jint kind (wrap-int kind (f (int-unwrap kind b) (int-unwrap kind a))))))
+  (define (check-divisor kind acc d)
+    (when (= d 0) (jfail "division by zero"))
+    (when (and (eq? kind 's64) (= d -1) (= acc int64-min)) (jfail "INT64_MIN divided by -1")))
+  (define (int-div-step kind f) (lambda (acc d) (check-divisor kind acc d) (f acc d)))
+  ;; Floored division and modulo (cfun_it_s64_divf, cfun_it_s64_mod); u64 mod by zero returns
+  ;; the value so far.
+  (define (floor-div acc d) (check-divisor 's64 acc d) (floor (/ acc d)))
+  (define (s64-mod a d) (cond [(= d 0) a] [(= d -1) 0] [else (modulo a d)]))
+  (define (u64-mod kind)
+    (lambda (a . rest)
+      (int-arity 'mod (+ 1 (length rest)) 2)
+      (let loop ([acc (int-unwrap kind a)] [xs rest])
+        (if (null? xs) (make-jint kind acc)
+            (let ([d (int-unwrap kind (car xs))])
+              (if (= d 0) (make-jint kind acc) (loop (remainder acc d) (cdr xs))))))))
+  (define (int-not kind) (lambda (a) (make-jint kind (wrap-int kind (bitwise-not (int-unwrap kind a))))))
+  (define (shl a b) (bitwise-arithmetic-shift-left a (bitwise-and b 63)))
+  ;; (T)((uint64_t)x) >> (uint64_t)y converts back to uint64_t: a logical shift for both types.
+  (define (shr a b) (bitwise-arithmetic-shift-right (wrap-u64 a) (bitwise-and b 63)))
+  ;; compare_int64_double / compare_uint64_double and the cross-type cases of the compare methods.
+  (define (sign3 x y) (cond [(< x y) -1] [(> x y) 1] [else 0]))
+  (define (int-compare-number kind x y)
+    (let ([y (inexact y)])
+      (cond [(flnan? y) 0]
+            [(and (eq? kind 'u64) (fl< y 0.0)) 1]
+            [(fl< (if (eq? kind 's64) -9007199254740992.0 -1.0) y 9007199254740992.0) (sign3 (inexact x) y)]
+            [(fl> y (if (eq? kind 's64) 9223372036854775807.0 18446744073709551615.0)) -1]
+            [(and (eq? kind 's64) (fl< y -9223372036854775808.0)) 1]
+            [else (sign3 x (exact (fltruncate y)))])))
+  (define (int-compare kind)
+    (lambda (x y)
+      (unless (and (jint? x) (eq? (jint-kind x) kind))
+        (jfail "compare method requires int/~a as first argument" (if (eq? kind 's64) "s64" "u64")))
+      (cond [(number? y) (int-compare-number kind (jint-v x) y)]
+            [(jint? y) (sign3 (jint-v x) (jint-v y))]
+            [else jnil])))
+  (define (int-methods kind)
+    (let* ([op (lambda (f) (int-fold kind f))]
+           [inv (lambda (f) (int-inverted kind f))]
+           [quo (int-div-step kind quotient)]
+           [rem (int-div-step kind remainder)]
+           [s? (eq? kind 's64)]
+           [fdiv (if s? floor-div quo)]
+           [fmod (if s? s64-mod #f)]
+           [add (op +)] [mul (op *)] [and_ (op bitwise-and)] [or_ (op bitwise-ior)] [xor_ (op bitwise-xor)])
+      (list (cons "+" add) (cons "r+" add) (cons "-" (op -)) (cons "r-" (inv -))
+            (cons "*" mul) (cons "r*" mul) (cons "/" (op quo)) (cons "r/" (inv quo))
+            (cons "div" (if s? (lambda (a b) (make-jint kind (wrap-int kind (fdiv (int-unwrap kind a) (int-unwrap kind b))))) (op quo)))
+            (cons "rdiv" (inv fdiv))
+            (cons "mod" (if s? (lambda (a b) (make-jint kind (fmod (int-unwrap kind a) (int-unwrap kind b)))) (u64-mod kind)))
+            (cons "rmod" (if s? (inv fmod) (lambda (a b) ((u64-mod kind) b a))))
+            (cons "%" (op rem)) (cons "r%" (inv rem))
+            (cons "&" and_) (cons "r&" and_) (cons "|" or_) (cons "r|" or_) (cons "^" xor_) (cons "r^" xor_)
+            (cons "~" (int-not kind)) (cons "<<" (op shl)) (cons ">>" (op shr))
+            (cons "compare" (int-compare kind)))))
+  (define s64-methods (int-methods 's64))
+  (define u64-methods (int-methods 'u64))
+  (define (int-method x name)
+    (let ([e (assoc name (if (eq? (jint-kind x) 's64) s64-methods u64-methods))]) (and e (cdr e))))
 
   ;; janet_compare (value.c): a total order, first by type in JanetType enum order, then by
   ;; value. Tuples compare element-wise then by length, bracket tuples after paren tuples;
@@ -257,6 +447,10 @@
                                        (let ([c (jcompare (cdar xs) (cdar ys))]) (if (fx= c 0) (loop (cdr xs) (cdr ys)) c))
                                        c))))]))]
             [(eq? a b) 0]
+            [(and (jint? a) (jint? b))
+             (if (eq? (jint-kind a) (jint-kind b)) (sign3 (jint-v a) (jint-v b)) (if (eq? (jint-kind a) 's64) -1 1))]
+            [(jint? a) -1]
+            [(jint? b) 1]
             [else (if (< (object-address a) (object-address b)) -1 1)])))
   (define (str-cmp a b) (cond [(string<? a b) -1] [(string=? a b) 0] [else 1]))
   (define (struct-entries s)
@@ -277,6 +471,7 @@
     (cond [(eq? a b) #t]
           [(and (number? a) (number? b)) (= a b)]
           [(and (string? a) (string? b)) (string=? a b)]
+          [(and (jint? a) (jint? b)) (and (eq? (jint-kind a) (jint-kind b)) (= (jint-v a) (jint-v b)))]
           [(and (vector? a) (vector? b))
            ;; value.c janet_equals: a bracket tuple never equals a paren tuple.
            (and (fx= (vector-length a) (vector-length b))
@@ -534,7 +729,7 @@
                (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)))
            ($get (car args) f)]
           [else (jfail "expected lengthable, got ~a" ($describe (car args)))]))
-  (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x)))
+  (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x) (jint? x)))
 
   ;; ---- predicates & types ---------------------------------------------------
   (define ($not x) (not (jtruthy x)))
@@ -552,14 +747,16 @@
   (define ($buffer? x) (jbuffer? x))
   (define ($even? x) (even? x))
   (define ($odd? x) (odd? x))
-  (define ($zero? x) (and (number? x) (zero? x)))
-  (define ($pos? x) (> x 0))
-  (define ($neg? x) (< x 0))
+  ;; boot.janet compares with 0 polymorphically; the boxed integers' compare method gives
+  ;; the sign of their value.
+  (define ($zero? x) (or (and (number? x) (zero? x)) (and (jint? x) (zero? (jint-v x)))))
+  (define ($pos? x) (if (jint? x) (> (jint-v x) 0) (> x 0)))
+  (define ($neg? x) (if (jint? x) (< (jint-v x) 0) (< x 0)))
   (define ($type x)
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [else "abstract"])))
+               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jint? x) (int-type-name x)] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -631,7 +828,8 @@
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
-          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [else "abstract"]))
+          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(or (jchan? x) (jtchan? x)) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jsock? x)) "core/stream"] [(jaddr? x) "core/socket-address"] [(jrng? x) "core/rng"] [(jint? x) (int-type-name x)] [else "abstract"]))
+  (define (int-type-name x) (if (eq? (jint-kind x) 's64) "core/s64" "core/u64"))
   (define (scalar-string x)
     (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
           [(number? x) (num->string x)]
@@ -644,6 +842,7 @@
           [(string? x) (escape-bytes (s->bv x))]
           [(jbuffer? x) (string-append "@" (escape-bytes (jbuffer-bytes-copy x)))]
           [(jkw? x) (string-append ":" (jkw-name x))]
+          [(jint? x) (string-append "<" (int-type-name x) " " (number->string (jint-v x)) ">")]
           [(scalar-string x) => (lambda (s) s)]
           [else (opaque-name (ref-type-name x) x)]))
 
@@ -667,6 +866,12 @@
   ;; Works on UTF-8 bytes like Janet. Every separator is first written as a newline plus
   ;; indentation; `backtrack!` then folds a just-closed collection back onto one line when it
   ;; fits in `width` columns. One-line mode writes spaces instead.
+  ;; print_jdn_one writes the boxed integers as their reader literals, N:s and N:u.
+  (define pretty-jdn? (make-parameter #f))
+  (define (leaf-description x)
+    (if (and (jint? x) (pretty-jdn?))
+        (string-append (number->string (jint-v x)) (if (eq? (jint-kind x) 's64) ":s" ":u"))
+        ($describe x)))
   (define array-limit 160)
   (define dict-limit 30)
   (define dict-keysort-limit 2000)
@@ -788,7 +993,7 @@
                   (set! depth (fx+ depth 1)))
                 (push-byte! 125)
                 (set! align (fx+ align 1))]
-               [else (set! align (fx+ align (push-string! ($describe x))))])
+               [else (set! align (fx+ align (push-string! (leaf-description x))))])
              (when track? (hashtable-delete! seen x)))]))
       (one x)
       (backtrack!)
@@ -805,6 +1010,7 @@
   (define (to-string x)
     (cond [(eq? x jnil) ""]
           [(jkw? x) (jkw-name x)]
+          [(jint? x) (number->string (jint-v x))]
           [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
   ;; Addresses, as Janet prints them. Janet's objects never move, so an object prints the same
   ;; address for its whole life and no two live objects share one. Chez's collector moves
@@ -1060,7 +1266,7 @@
   ;; janet_jdn_: like %q on one line, but fails on anything that would not read back.
   (define (jdn-check x depth)
     (when (fx= depth 0) (jfail "could not print to jdn format"))
-    (cond [(or (eq? x jnil) (boolean? x) (string? x) (jbuffer? x) (symbol? x) (jkw? x)) #t]
+    (cond [(or (eq? x jnil) (boolean? x) (string? x) (jbuffer? x) (symbol? x) (jkw? x) (jint? x)) #t]
           [(number? x) (when (and (flonum? x) (or (flnan? x) (flinfinite? x))) (jfail "could not print to jdn format"))]
           [(or (jarray? x) (vector? x) (pair? x) (null? x)) (for-each (lambda (e) (jdn-check e (fx- depth 1))) ($->list x))]
           [(hashtable? x) (vector-for-each (lambda (k) (jdn-check k (fx- depth 1)) (jdn-check (hashtable-ref x k jnil) (fx- depth 1)))
@@ -1115,7 +1321,7 @@
                            out))]
                [(#\j) (let ([d (if (and prec (fx> prec 0)) prec 1024)])
                         (jdn-check x d)
-                        (display (pretty x #f #t 80 d) out))]
+                        (display (parameterize ([pretty-jdn? #t]) (pretty x #f #t 80 d)) out))]
                [else (jfail "invalid conversion '%~a' to 'format'" (substring fmt (fx+ i 1) (fxmin n (fx+ pe 1))))])
              (loop (fx+ pe 1) (cdr args)))]))))
   (define (lazy-format fmt args) (list (lambda () (apply $string/format fmt args))))
@@ -2230,6 +2436,7 @@
   (define (abstract-get x k)
     (let ([name (and (jkw? k) (jkw-name k))])
       (cond [(not name) jnil]
+            [(jint? x) (or (int-method x name) jnil)]
             [(jrng? x)
              (cond [(string=? name "uniform") $math/rng-uniform] [(string=? name "int") $math/rng-int]
                    [(string=? name "buffer") $math/rng-buffer] [else jnil])]
@@ -2638,7 +2845,8 @@
                                   (if (fx= k w) acc
                                       (loop (fx+ k 1) (+ (* acc 256) (bytevector-u8-ref (pst-bytes st) (fx+ i (if be? k (fx- w k 1))))))))]
                              [v (if (and signed? (fx> w 0) (>= u (expt 2 (- (* 8 w) 1)))) (- u (expt 2 (* 8 w))) u)])
-                        (pst-push! st (jnorm v) tag)
+                        ;; Wider than 6 bytes, RULE_READINT captures an int/s64 or int/u64.
+                        (pst-push! st (if (fx> w 6) (make-jint (if signed? 's64 'u64) v) (jnorm v)) tag)
                         (fx+ i w)))))]
             [(debug ??) (arity h a 0 0) peg-debug]
             [else (pfail "unknown operator ~a" h)])))
@@ -3524,6 +3732,9 @@
                          (fold-left (lambda (h k v) (+ h (hash-fin (hash-mix (hash32 k) (hash32 v)))))
                                     (hash-mix 9 (vector-length ks)) (vector->list ks) (vector->list vs))
                          #xffffffff)))]
+          ;; janet_int64_hash: the 64 bits, so equal boxes hash alike.
+          [(jint? x) (let ([u (wrap-u64 (jint-v x))])
+                       (hash-fin (hash-mix (hash-mix 11 (bitwise-and u #xffffffff)) (bitwise-arithmetic-shift-right u 32))))]
           [else (hash-fin (hash-mix 10 (bitwise-and (object-address x) #xffffffffffff)))]))
   (define ($hash x) (let ([h (hash32 x)]) (if (>= h #x80000000) (- h #x100000000) h)))
   (define ($abstract? x) (fx= (type-rank x) 14))
@@ -3584,7 +3795,7 @@
       b))
   (define $buffer/push-uint16 (push-binary 'buffer/push-uint16 2 (lambda (bv x e) (bytevector-u16-set! bv 0 (bitwise-and (exact (truncate x)) #xffff) e))))
   (define $buffer/push-uint32 (push-binary 'buffer/push-uint32 4 (lambda (bv x e) (bytevector-u32-set! bv 0 (bitwise-and (exact (truncate x)) #xffffffff) e))))
-  (define $buffer/push-uint64 (push-binary 'buffer/push-uint64 8 (lambda (bv x e) (bytevector-u64-set! bv 0 (bitwise-and (exact (truncate x)) #xffffffffffffffff) e))))
+  (define $buffer/push-uint64 (push-binary 'buffer/push-uint64 8 (lambda (bv x e) (bytevector-u64-set! bv 0 (if (jint? x) (wrap-u64 (jint-v x)) (bitwise-and (exact (truncate x)) #xffffffffffffffff)) e))))
   (define $buffer/push-float32 (push-binary 'buffer/push-float32 4 (lambda (bv x e) (bytevector-ieee-single-set! bv 0 (inexact x) e))))
   (define $buffer/push-float64 (push-binary 'buffer/push-float64 8 (lambda (bv x e) (bytevector-ieee-double-set! bv 0 (inexact x) e))))
   (define ($buffer/push-word b . xs)
@@ -4014,7 +4225,17 @@
           [(and (> (string-length tok) 0) (char=? (string-ref tok 0) #\:)) ($kw (substring tok 1 (string-length tok)))]
           [(parse-number tok) => (lambda (x) x)]
           [else (string->symbol tok)]))
-      (define (parse-number tok) (janet-scan-number tok))
+      ;; janet_scan_numeric: a :s, :u or :n suffix reads an int/s64, an int/u64 or a number.
+      (define (parse-number tok)
+        (let ([n (string-length tok)])
+          (if (and (>= n 2) (char=? (string-ref tok (- n 2)) #\:))
+              (let ([body (substring tok 0 (- n 2))])
+                (case (string-ref tok (- n 1))
+                  [(#\n) (janet-scan-number body)]
+                  [(#\s) (let ([v (scan-int 's64 body)]) (and v (make-jint 's64 v)))]
+                  [(#\u) (let ([v (scan-int 'u64 body)]) (and v (make-jint 'u64 v)))]
+                  [else #f]))
+              (janet-scan-number tok))))
       (define (prefixed tag) (list tag (read-form)))
       (define (dict make items)
         (when (odd? (length items)) (fail "struct/table literal needs an even number of forms"))
