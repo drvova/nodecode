@@ -627,4 +627,9 @@
   (check (string/find "current" t) t)
   (check (string/find "Run ls -la and…" t) t))
 
+(deftest "a path cut keeps its own separator and its width"
+  (check (= `~\…\another-long-one\work` (text/clip-path `~\a-rather-long-folder-name\another-long-one\work` 28)))
+  (each w [10 14 16 20]
+    (check (<= (text/display-width (text/clip-path "/aa/bbbbbb/cccc/dd/work" w)) w) (string "fits " w))))
+
 (finish)

@@ -122,9 +122,14 @@
 
 (defn clip-path "PATH in WIDTH columns: its head, an … and whole trailing folders." [path width]
   (if (<= (display-width path) width) path
-    (let [head (if (string/has-prefix? "~/" path) "~/" (if (string/has-prefix? "/" path) "/" ""))
-          parts (reverse (string/split "/" (string/slice path (length head))))
-          room (- width (display-width head) 1)
+    # Windows paths cut at their own separator.
+    (let [sep (if (and (string/find "\\" path) (not (string/find "/" path))) "\\" "/")
+          head (cond (string/has-prefix? (string "~" sep) path) (string "~" sep)
+                     (string/has-prefix? sep path) sep
+                     (peg/match ~(* :a ":" ,sep) path) (string/slice path 0 3)
+                     "")
+          parts (reverse (string/split sep (string/slice path (length head))))
+          room (- width (display-width head) 2)
           kept @[]]
       (var used 0)
       (var stop false)
@@ -132,7 +137,7 @@
         (unless stop
           (def w (+ (display-width p) (if (empty? kept) 0 1)))
           (if (<= (+ used w) room) (do (array/insert kept 0 p) (+= used w)) (set stop true))))
-      (if (empty? kept) (clip path width) (string head "…/" (string/join kept "/"))))))
+      (if (empty? kept) (clip path width) (string head "…" sep (string/join kept sep))))))
 
 (defn pad
   "TEXT clipped (an … at the cut) and padded with spaces to exactly WIDTH

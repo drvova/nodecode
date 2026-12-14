@@ -790,7 +790,8 @@
   (os/cd deep)
   (def model (frame-model 64 24))
   (def row (lay/plain-frame-row (footer-text model)))
-  (check (string/find "…/another-long-one/work" row) row)
+  # Its own separator: / here, \ on Windows.
+  (check (peg/find ~(* "…" (set "/\\") "another-long-one" (set "/\\") "work") row) row)
   (os/cd was-cwd))
 
 (deftest "the footer's context gauge: the window between its lanes, a click opens /context"
