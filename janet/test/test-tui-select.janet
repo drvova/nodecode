@@ -307,4 +307,14 @@
     (when (and (= "ask" (first vis)) (= "answer 0" (get vis 1))) (set seen true)))
   (check seen "the covered row itself stands under the pin"))
 
+(deftest "band: at the bottom of a short band the pin gives way when only the turn's summary would show under it"
+  (def p (prompt-ref))
+  (def done @{:kind :finish-divider})
+  (def w (band-of 6 [["Run ls then say done" p] "" "Ran 1 command" "  eval ls" "" "The output" "listed two files." "" "Done." ""
+                     ["Worked for 1.5s · 1 tool call" done] ["  cached" done] ""]))
+  (m/band-window-goto-bottom w)
+  (check (nil? (m/band-window-pinned w)) "no pin over the summary alone")
+  (def shown (map |(get $ 1) (m/band-window-visible w)))
+  (check (index-of "Done." shown) (string/format "%j" shown)))
+
 (finish)

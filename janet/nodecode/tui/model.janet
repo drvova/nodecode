@@ -244,7 +244,14 @@
         (def content-start (min (w :count) (max after (+ top pinned))))
         (def content-rows (min (- height pinned spacer) (- (w :count) content-start)))
         (def answer-end (get-in spans [(inc i) 0]))
-        (unless (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows))
+        # At the bottom, rows under the pin holding only the turn's summary
+        # and blanks would hide the answer's end for nothing: no pin.
+        (def summary-only
+          (and bottom
+               (all |(or (blank-band-row? $) (= :finish-divider (get (get $ 2) :kind)))
+                    (band-window-range w content-start (+ content-start content-rows)))))
+        (unless (or summary-only
+                    (and answer-end (band-window-answer-passed? w after answer-end content-start content-rows)))
           [start pinned content-start content-rows])))))
 
 (defn band-window-pieces
