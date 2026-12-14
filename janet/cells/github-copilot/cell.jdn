@@ -1,0 +1,6 @@
+{:name "github-copilot"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "GitHub Copilot as a provider: sign in with a GitHub device code (github.com or an Enterprise instance), and each model on the wire Copilot serves it on."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}
