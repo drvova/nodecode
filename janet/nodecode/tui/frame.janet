@@ -816,6 +816,9 @@
   (when-let [left (model :session-id)]
     (put (model :scroll-by-session) left (unless (model :follow-bottom) (transcript-top-position model))))
   (def position (or position (get (model :scroll-by-session) session-id)))
+  # The session left, for Ctrl+S to offer first: back is one Enter away.
+  (when (and (model :session-id) (not= session-id (model :session-id)))
+    (put model :previous-session (model :session-id)))
   (prompt-stash/switch-draft model (model :session-id) session-id)
   (put model :session-id session-id)
   (put model :state (ig/make-state))

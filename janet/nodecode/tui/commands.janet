@@ -310,7 +310,7 @@
       (def id (e "id"))
       (def n (kids id))
       (when (zero? depth)
-        (when-let [ms (try (format/iso-8601-ms (e "updated_at")) ([_] nil))]
+        (when-let [ms (or (e "tree_updated_ms") (try (format/iso-8601-ms (e "updated_at")) ([_] nil)))]
           (def heading (session-day-heading ms now-ms))
           (unless (= heading day)
             (set day heading)
@@ -406,6 +406,27 @@
         out)
       @[f ;entries])
     entries))
+
+(defn newest-trees-first
+  "ENTRIES, the directory in fork-tree order, each top-level session's tree
+  moved by the newest updated_at among its members (stable otherwise): a
+  fork worked in just now brings its tree up.  Each root's
+  \"tree_updated_ms\" is that time, for its day heading."
+  [entries]
+  (def trees @[])
+  (each e entries
+    (if (or (zero? (or (e "depth") 0)) (empty? trees))
+      (array/push trees @[e])
+      (array/push (last trees) e)))
+  (defn newest [tree] (max ;(map |(or (try (format/iso-8601-ms ($ "updated_at")) ([_] nil)) 0) tree)))
+  (def keyed (seq [[i tree] :pairs trees] [(- (newest tree)) i tree]))
+  (sort keyed)
+  (def out @[])
+  (each [n _ tree] keyed
+    (def root (first tree))
+    (array/push out (if (and (table? root) (pos? (- n))) (merge root {"tree_updated_ms" (- n)}) root))
+    (array/concat out (array/slice tree 1)))
+  out)
 
 (defn open-ancestors
   "Put in OPEN every session above SID (BY-ID the entries by id): a fork
@@ -506,10 +527,13 @@
                 (if (and (dictionary? v) (v :error))
                   (put d :empty-label (v :error))
                   (do (each e (if (indexed? v) v []) (when (dictionary? e) (put listed (e "id") true)))
-                    (set entries (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model)))
+                    (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model))))
                     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
                     # A fork open now shows where it is: the sessions above it opened.
                     (open-ancestors open by-id (session-id model))
+                    # And the one left last, for the seat below.
+                    (def previous (model :previous-session))
+                    (when (and previous (by-id previous)) (open-ancestors open by-id previous))
                     # The counts arrive with the rows, on the tab the
                     # operator may already have moved to.
                     # The session open now begun in another folder: the
@@ -519,11 +543,14 @@
                     (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
                     (put d :empty-label "No sessions yet")
                     (lay-out model nil)
-                    # On the newest session other than the one open now:
-                    # Enter there switches, where the open one would do
-                    # nothing. Alone, the open one keeps the seat.
-                    (def other (find |(and (string? ($ :value)) (not= (session-id model) ($ :value)))
-                                     (dialog/picker-visible-rows d)))
+                    # On the session left last, else the newest other than
+                    # the one open now: Enter there switches (back), where
+                    # the open one would do nothing. Alone, the open one
+                    # keeps the seat.
+                    (def other (or (and previous (not= previous (session-id model))
+                                        (find |(= previous ($ :value)) (dialog/picker-visible-rows d)))
+                                   (find |(and (string? ($ :value)) (not= (session-id model) ($ :value)))
+                                         (dialog/picker-visible-rows d))))
                     (cond
                       other (dialog/picker-reseat-selection d (other :value))
                       (find |(= (session-id model) ($ :value)) (dialog/picker-visible-rows d))

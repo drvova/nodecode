@@ -342,4 +342,28 @@
   (check (string/find "1 msg" ((last rows) :detail)) ((last rows) :detail))
   (check (not (find |(string/find "/w" ($ :detail)) rows)) "the shared folder is not repeated"))
 
+(deftest "sessions: Ctrl+S seats on the session left last, its fork opened; a tree moves by its newest member"
+  (def was commands/api-call)
+  (def later (iso (- NOW-MS 1000)))
+  (def mine (map |(table/clone $) entries))
+  # The fork s-a2 was worked in last, after s-b, whose root is older.
+  (put (find |(= "s-a2" ($ "id")) mine) "updated_at" later)
+  (put (find |(= "s-a" ($ "id")) mine) "updated_at" yesterday)
+  (put (find |(= "s-a1" ($ "id")) mine) "updated_at" yesterday)
+  (put (find |(= "s-a1x" ($ "id")) mine) "updated_at" yesterday)
+  (put (find |(= "s-b" ($ "id")) mine) "updated_at" today)
+  (def ordered [(mine 4) (mine 0) (mine 1) (mine 2) (mine 3)])
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) ordered)))))
+  (def model (m/make-model :session-id "s-a2"))
+  (frame/update model (msg/window-size 100 30))
+  (frame/switch-session model "s-b")
+  (check (= "s-a2" (model :previous-session)) "the session left is remembered")
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (= "s-a2" ((dialog/picker-highlighted-row d) :value)) (string "Enter goes back: " ((dialog/picker-highlighted-row d) :value)))
+  (def ids (filter string? (map |($ :value) (dialog/picker-visible-rows d))))
+  (check (= "s-a" (first ids)) (string "the tree worked in last comes first: " (string/format "%j" ids)))
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)
