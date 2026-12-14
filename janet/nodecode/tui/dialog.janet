@@ -873,7 +873,11 @@
           searching ["esc" "clear search"]
           (model :return-to) ["esc" "back"]
           unit))
-  (def units (seq [unit :in [;(map esc-back (filter |(not (and rowless (row-key? $))) (or hints (hint-key-units hint))))
+  # Scroll keys are left out while every row already shows.
+  (def still (let [[docked reach whole] (docked-dialog-heights model dialog)]
+               (>= (if (model :dialog-fullscreen) reach docked) whole)))
+  (defn scroll-key? [unit] (and still (indexed? unit) (= "scroll" (unit 1))))
+  (def units (seq [unit :in [;(map esc-back (filter |(not (or (and rowless (row-key? $)) (scroll-key? $))) (or hints (hint-key-units hint))))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]

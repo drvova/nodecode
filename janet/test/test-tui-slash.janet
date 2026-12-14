@@ -1367,4 +1367,15 @@
   (check row "the sessions row shows its key")
   (check (string/find "  ctrl+s" row) row))
 
+(deftest "a panel offers its scroll keys only while rows overflow"
+  (defn keys-row [n]
+    (def model (frame-model 100 30))
+    (dialog/open-picker-dialog model "Out" (seq [i :range [0 n]] (dialog/picker-row :label (string "line" i) :value i)) nil
+                               :footer-hints [["esc" "close"] ["↑↓" "scroll"]])
+    (find |(string/find "esc  close" $) (map lay/plain-frame-row (frame/compose-frame model))))
+  (def few (keys-row 3))
+  (check (and few (not (string/find "scroll" few))) few)
+  (def many (keys-row 60))
+  (check (and many (string/find "↑↓  scroll" many)) many))
+
 (finish)
