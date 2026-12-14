@@ -384,13 +384,21 @@
 (defn listable-sessions
   "ENTRIES less the sessions nothing was said in -- no message, no title,
   no fork -- each shell start leaves one behind; HERE, the session open
-  now, stays."
-  [entries here]
+  now, stays, and so does one holding a draft (DRAFTED, by id): left
+  for another, it is where the draft waits."
+  [entries here &opt drafted]
   (def parents @{})
   (each e entries (when (string? (e "parent_id")) (put parents (e "parent_id") true)))
   (filter |(or (= here ($ "id")) (parents ($ "id")) (string? ($ "title"))
+               (and drafted (get drafted ($ "id")))
                (pos? (or ($ "message_count") 1)))
-          entries))
+          # A session with no prompt yet is named by its draft.
+          (map (fn [e]
+                 (def d (and drafted (get drafted (e "id"))))
+                 (if (and d (not (string? (e "title"))) (not (and (string? (e "prompt")) (pos? (length (e "prompt"))))))
+                   (merge e {"prompt" (string "Draft: " (util/first-line (string/trim (d :text))))})
+                   e))
+               entries)))
 
 (defn with-standby-fork
   "ENTRIES and, while it is the session open and the gateway lists it not
@@ -527,7 +535,7 @@
                 (if (and (dictionary? v) (v :error))
                   (put d :empty-label (v :error))
                   (do (each e (if (indexed? v) v []) (when (dictionary? e) (put listed (e "id") true)))
-                    (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model))))
+                    (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model) (model :prompt-stashes))))
                     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
                     # A fork open now shows where it is: the sessions above it opened.
                     (open-ancestors open by-id (session-id model))

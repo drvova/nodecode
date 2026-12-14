@@ -8,6 +8,7 @@
 # (session-picker-rows, session-day-heading) as far as this port draws it.
 
 (use /test/harness)
+(import /nodecode/tui/editor)
 (import /nodecode/tui/mouse)
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/theme)
@@ -381,5 +382,24 @@
   (frame/update model (msg/key :escape))
   (set commands/admin-call was-call)
   (set commands/snapshot-names was-names))
+
+(deftest "sessions: an empty session left with a draft stays listed, named by it, and Enter brings the draft back"
+  (def was commands/api-call)
+  (def fresh @{"id" "s-new" "title" :null "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 0})
+  (set commands/api-call (fn [model method path body then & _]
+                           (when (= method "GET") (then model @[(table/clone fresh) ;(map |(table/clone $) entries)]))))
+  (def model (m/make-model :session-id "s-new"))
+  (frame/update model (msg/window-size 100 30))
+  (editor/insert (model :editor) "draft in new session")
+  (frame/switch-session model "s-b")
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (def r (find |(= "s-new" ($ :value)) (d :rows)))
+  (check r "the drafted session is listed")
+  (check (and r (string/find "Draft: draft in new session" (r :label))) (string "named by its draft: " (and r (r :label))))
+  (check (= "s-new" (dialog/picker-highlighted-value d)) "and seated on, the session left")
+  (frame/update model (msg/key :enter))
+  (check (= "draft in new session" (editor/value (model :editor))) "Enter brings the draft back")
+  (set commands/api-call was))
 
 (finish)
