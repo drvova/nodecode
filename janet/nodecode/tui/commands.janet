@@ -875,6 +875,22 @@
 
 # -------------------------------------------------------------- snapshots
 
+(defn- sentence "TEXT with its first letter up, as the TUI's lines are." [text]
+  (def t (string/trim (string text)))
+  (if (empty? t) t (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
+
+(defn- snapshot-name-refusal
+  "Why NAME cannot name a snapshot, in the field's words: the store's
+  reasons, its CLI manual's quoting left out."
+  [name]
+  (def why (images/image-name-refusal name))
+  (cond (nil? why) nil
+        (string/find "letters, digits" why) "Letters, digits, . _ and - only"
+        (string/find "starts with" why) "A name starts with a letter or a digit"
+        (string/find "longer than" why) "At most 64 characters"
+        (string/find "pointer" why) "restore is a word the snapshots keep for themselves"
+        (sentence why)))
+
 (varfn snapshot-names "This machine's snapshots, newest first." []
   (try (reverse (images/saved-image-names)) ([_] @[])))
 
@@ -883,12 +899,17 @@
   removes after a confirm."
   [model]
   (def names (snapshot-names))
-  (def d (dialog/open-picker-dialog
+  (var d nil)
+  (set d (dialog/open-picker-dialog
            model (string "Snapshots (" (length names) ")")
            [(row :label "Fresh from files" :value "fresh" :detail "the cells as their files say")
             ;(seq [n :in names] (row :label n :value n))]
            (fn [model name]
-             (admin-call model "image-switch" [name] (fn [model text error-p] (show model text :error-p error-p)))
+             (def r (find |(= name ($ :value)) (d :rows)))
+             (if (and r (r :badge))
+               # The one already running: nothing to switch to.
+               (show model (if (= name "fresh") "Already running fresh from files" (string "Already running from snapshot " name)))
+               (admin-call model "image-switch" [name] (fn [model text error-p] (show model (sentence text) :error-p error-p))))
              nil)
            :searchable true :empty-label "No snapshots yet: /snapshot takes one"
            # Fresh from files is no snapshot: nothing to rename or delete.
@@ -915,7 +936,7 @@
              [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
              (fn [model yes]
                (if yes
-                 (admin-call model "image-delete" [name] (fn [model text error-p] (show model text :error-p error-p)))
+                 (admin-call model "image-delete" [name] (fn [model text error-p] (show model (sentence text) :error-p error-p)))
                  (dialog/back-to model d))
                nil)))
          nil))
@@ -925,8 +946,7 @@
            (unless (= "fresh" (r :value))
              (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
                                           :hint "enter rename  esc back"))
-             (defn refuse [why]
-               (dialog/dialog-input-refuse f (string (string/ascii-upper (string/slice why 0 1)) (string/slice why 1))))
+             (defn refuse [why] (dialog/dialog-input-refuse f (sentence why)))
              (put f :on-input (fn [model text]
                                 (def text (and text (string/trim text)))
                                 (cond
@@ -934,13 +954,18 @@
                                   (nil? text) (dialog/back-to model dialog)
                                   (= text (r :value)) (dialog/back-to model dialog)
                                   # A name the store refuses stays in the field to fix.
-                                  (images/image-name-refusal text) (refuse (images/image-name-refusal text))
+                                  (images/image-name-refusal text) (refuse (snapshot-name-refusal text))
                                   (do (dialog/set-dialog model nil)
                                       (admin-call model "image-rename" [(r :value) text]
                                                   (fn [model out error-p]
                                                     (if error-p
                                                       (do (refuse (string/trim out)) (dialog/set-dialog model f))
-                                                      (show model out))))))))
+                                                      # Back on the list, on the row by its new name.
+                                                      (do (open-snapshots-dialog model)
+                                                          (when-let [nd (dialog/current model)
+                                                                     i (find-index |(= text ($ :value)) (dialog/picker-visible-rows nd))]
+                                                            (put nd :selection i))
+                                                          (show model (string "Renamed " (r :value) " to " text))))))))))
              (dialog/set-dialog model f)))))
   nil)
 
