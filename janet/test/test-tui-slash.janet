@@ -539,6 +539,16 @@
   (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "a cell switched on is its /NAME at once: commands_changed reads the slash commands again"
+  (check (= commands/refresh-gateway-commands frame/on-commands-changed) "the shell's commands are what it reads")
+  (def model (frame-model 100 30))
+  (def heard @[])
+  (def wired frame/on-commands-changed)
+  (set frame/on-commands-changed (fn [m] (array/push heard m)))
+  (defer (set frame/on-commands-changed wired)
+    (frame/fold-frame model @{"payload" @{"type" "commands_changed"}}))
+  (check (= 1 (length heard)) "the frame asks for them"))
+
 (deftest "a sheet's search ranks a name's match over a description's scattered letters"
   (def s @{:query "cron"
            :items @[@{:heading true :label "Hub"}

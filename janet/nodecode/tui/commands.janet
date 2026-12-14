@@ -646,6 +646,8 @@
   (api-call model "GET" "/api/gateway/slash" nil
             (fn [model v] (unless (v :error) (slash/set-gateway-commands (v "commands"))))))
 
+(set frame/on-commands-changed refresh-gateway-commands)
+
 (defn run-gateway-command
   "Run ENTRY, a cell command the gateway serves, with ARGS: its answer's
   effects done and the dialog it carries opened, else its text shown

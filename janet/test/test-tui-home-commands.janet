@@ -113,6 +113,24 @@
   (check (= 1 (count |(string/find "mock/m1" $) lines)) (string/join lines "\n"))
   (check (find |(string/has-prefix? "default window · evicts at 80%" $) lines) "the window's line leads with the window"))
 
+(deftest "/context: a part says what it is, and Esc comes back to its row"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})})
+  (def model (frame-model))
+  (run-line model "/context")
+  (press model :down) (press model :enter)
+  (def d (dialog/current model))
+  (check (= "Context / tools" (d :title)))
+  (check (string/find "each tool's schema" (string/join (map |($ :text) (first (d :summary-rows)))))
+         "the part's line under its title")
+  (press model :escape)
+  (def back (dialog/current model))
+  (check (= "Context" (back :title)) "Esc goes back")
+  (check (= "tools" ((dialog/picker-highlighted-row back) :value)) "on the row it opened from")
+  (press model :escape)
+  (run-line model "/context")
+  (check (= "prompt" ((dialog/picker-highlighted-row (dialog/current model)) :value)) "a fresh /context starts at the top"))
+
 (deftest "/context: the parts as rows, history opens to its turns, Enter evicts through one"
   (stub)
   (set answers @{["POST" "/api/gateway/slash"]

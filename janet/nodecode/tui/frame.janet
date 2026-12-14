@@ -610,6 +610,11 @@
   comes again with every attach while it is fresh."
   @[])
 
+(var on-commands-changed
+  "(fn [model]) a cell's start or stop calls: tui/commands reads the
+  gateway's slash commands again (set there, which imports this)."
+  nil)
+
 (defn fold-frame
   "Fold one gateway FRAME into the model.  [model cmd]."
   [model f]
@@ -636,7 +641,9 @@
     # A running eval's output and end: the band's window and /execs.
     "session_background_process_updated" (tui-execs/fold-process (model :state) p)
     # A cell started or stopped: its lanes may have moved.
-    "commands_changed" (lanes/refresh-gateway-lanes model)
+    "commands_changed" (do (lanes/refresh-gateway-lanes model)
+                         # Its slash commands too: a cell switched on is /NAME at once.
+                         (when on-commands-changed (on-commands-changed model)))
     "gateway_turn_command_result"
     (let [r (or (p "result") {})]
       (cond (= "rejected" (r "status"))

@@ -187,6 +187,8 @@
   [model data key]
   (def part (find |(= key ($ "key")) (data "parts")))
   (def sid (session-id model))
+  # Esc comes back to /context on this part's row.
+  (put model :context-part key)
   (def rows (if (= key "history") (history-rows data)
               (seq [it :in (sort-by |(- ($ "tokens")) (array ;(part "items")))]
                 (row :label (or (util/first-line (string/trim (or (it "text") ""))) "(empty)")
@@ -201,7 +203,7 @@
                                     (show model (string "Evicted " (v "evicted_turn_count") " turns from the context"))))))
         nil))
     :kind :context :context (string " " (context-amount (part "tokens") data))
-    :summary (part-about key) :empty-label "Nothing here"
+    :summary-rows @[[(seg :text (part-about key) :tone :muted)]] :empty-label "Nothing here"
     :hint (if (= key "history") "enter evict through  esc back  ↑↓ navigate" "esc back  ↑↓ navigate")
     :on-cancel (fn [model] (open-context model ""))))
 
@@ -220,8 +222,11 @@
              (v :error) (show model (v :error) :error-p true)
              (and data (v "part")) (open-context-part model data (v "part"))
              (and data (empty? args))
+             (let [rows (context-rows data)
+                   back (model :context-part)]
+               (put model :context-part nil)
              (dialog/open-picker-dialog
-               model "Context" (context-rows data)
+               model "Context" rows
                (fn [model key]
                  (cond (= key :time) (context-call model "time" (fn [model v] (show model (or (v :error) (v "text")))))
                        (= key :free) nil
@@ -230,7 +235,8 @@
                :kind :context
                :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
                :summary-rows (context-summary-rows model data)
-               :hint "enter open  esc close  ↑↓ navigate")
+               :selection (or (and back (find-index |(= back ($ :value)) rows)) 0)
+               :hint "enter open  esc close  ↑↓ navigate"))
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
 
 # ------------------------------------------------------------------- /btw
