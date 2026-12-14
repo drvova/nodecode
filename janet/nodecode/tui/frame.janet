@@ -242,7 +242,10 @@
                     # prompt's fill row is wider than its words.
                     (if bg line (lay/pad-frame-row line (theme/text-display-width (lay/plain-frame-row line)) text-width nil)))))})
     (layout/space :width 1)
-    (panel/rail {:visible (w :height) :total (+ (w :height) (m/band-window-max-offset w))
+    # Under a docked panel the panel's own bar is the one that scrolls:
+    # the band's goes, so two bars never stand side by side.
+    (panel/rail {:visible (w :height)
+                 :total (if (pos? (or (model :panel-height) 0)) (w :height) (+ (w :height) (m/band-window-max-offset w)))
                  :offset (m/band-window-offset w) :thumb (seg :text "▐" :tone (if hot :foreground :muted))})))
 
 # ---------------------------------------------------------------- the frame

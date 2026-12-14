@@ -1721,4 +1721,20 @@
   (check (string/find "No earlier prompt starts \"next idea\"" (status-said model)) (status-said model))
   )
 
+(deftest "dialog: under a docked panel the band's scroll bar steps aside for the panel's"
+  (def model (frame-model 100 30))
+  (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.input_committed" {"content" "long" "disposition" "started" "role" "user"})}}))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+  (frame/update model (frame-of {"type" "item_delta" "turn_id" "t1"
+                                 "delta" {"type" "text" "text" (string/join (seq [i :range [0 80]] (string "line " i)) "\n\n")}}))
+  (frame/update model (msg/tick))
+  (check (rows-carry? (map mouse/plain-frame-row (frame/compose-frame model)) "▐") "a long transcript has its bar")
+  (commands/open-help-dialog model)
+  (frame/compose-frame model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (not (rows-carry? rows "▐")) (string/join rows "\n"))
+  (press model :escape))
+
 (finish)
