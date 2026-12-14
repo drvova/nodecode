@@ -1,0 +1,15 @@
+2
+:brackets
+:brackets
+:parens
+true
+true
+true
+nil
+false
+false nil coerced from await to error
+false cannot give to channel inside janet_call
+false cannot take from channel inside janet_call
+7 coerced from yield to error error
+inner
+done

@@ -55,7 +55,7 @@
     $struct/with-proto $struct/getproto $getproto $keyword/slice $symbol/slice $root-env $slice $reverse $reverse!
     $buffer/new $buffer/new-filled $buffer $buffer/push-byte $buffer/push $buffer/clear $buffer/popn $buffer/slice
     $buffer/trim $buffer/format $table/new $table/clone $table/clear $table/rawget $table/to-struct $struct/to-table
-    $table/proto-flatten $hash $propagate $walk $string/check-set $buffer/push-uint16 $buffer/push-uint32
+    $table/proto-flatten $struct/proto-flatten $hash $propagate $walk $string/check-set $buffer/push-uint16 $buffer/push-uint32
     $buffer/push-uint64 $buffer/push-float32 $buffer/push-float64 $buffer/push-word $buffer/bit $buffer/bit-set
     $buffer/bit-clear $buffer/bit-toggle $stdout $stderr $stdin $file/seek $file/tell $file/temp
     $os/lstat $os/rmdir $os/strftime $os/cryptorand $os/perm-int $os/perm-string
@@ -1089,7 +1089,7 @@
     (let* ([items (if newline? (append items (list (lambda () "\n"))) items)]
            [all (lambda () (apply string-append (map (lambda (t) (t)) items)))])
       (cond [(jbuffer? dest) (for-each (lambda (t) ($buffer/push-string dest (t))) items)]
-            [(procedure? dest) (dest (string->jbuffer (all)))]
+            [(procedure? dest) (call-coerced dest (string->jbuffer (all)))]
             [(eq? dest jnil)
              (unless dflt (jfail "cannot print to nil"))
              (dflt (all))]
@@ -1485,9 +1485,28 @@
             (let ([e (current-error-port)])
               (display "error: " e) (display (to-string (jerror-value c)) e) (newline e) (flush-output-port e))
             (exit 1)))))
+  ;; janet_call (vm.c): a function the runtime calls back (a *out* function) runs with
+  ;; coerce_error set, so an await anywhere, or another signal from the calling fiber, is
+  ;; raised as an error instead of suspending.
+  (define coerce-fiber #f)
+  (define (call-coerced f . args)
+    (let ([old coerce-fiber])
+      (dynamic-wind
+        (lambda () (set! coerce-fiber (or current-fiber 'top)))
+        (lambda () (apply f args))
+        (lambda () (set! coerce-fiber old)))))
+  (define (coerce-check sig val)
+    (when (and coerce-fiber (or (fx= sig (sig-user 9)) (eq? current-fiber coerce-fiber)))
+      ($error (string-append ($describe (if (fx= sig (sig-user 9)) jnil val)) " coerced from "
+                             (vector-ref '#("ok" "error" "debug" "yield" "user0" "user1" "user2" "user3"
+                                            "user4" "user5" "user6" "user7" "interrupt" "await") sig)
+                             " to error"))))
+  (define (coerce-fail who)
+    (when coerce-fiber (jfail "cannot ~a inside janet_call" who)))
   ;; Suspends the current fiber with a signal; returns the value it is resumed with.
   (define (emit sig val)
     (let ([fb current-fiber])
+      (unless (fx= sig sig-error) (coerce-check sig val))
       (unless fb
         (jfail "~a: not inside a fiber" (if (fx= sig sig-yield) "yield" "signal")))
       (call/1cc (lambda (k)
@@ -3316,6 +3335,7 @@
   ;; Give: hand the value to a waiting taker, or queue it; a giver blocks while the queue
   ;; holds more than the capacity, and wakes when a taker makes room.
   (define ($ev/give c v)
+    (coerce-fail "give to channel")
     (cond [(jtchan? c) (tchan-give c v)]
           [(not (jchan? c)) (chan-check 'ev/give c)]
           [(jchan-closed? c) (jfail "cannot write to closed channel")]
@@ -3335,6 +3355,7 @@
   ;; ev/take always suspends, as in ev.c: a value that is ready (or nil, from a closed
   ;; channel) is handed back by scheduling the taker behind any writer it woke.
   (define ($ev/take c)
+    (coerce-fail "take from channel")
     (cond [(jtchan? c) (tchan-take c)]
           [(not (jchan? c)) (chan-check 'ev/take c)]
           [(jchan-closed? c) (await (list 'now jnil))]
@@ -3368,6 +3389,7 @@
     (for-each (lambda (cl) (unless (or (jchan? cl) (jtchan? cl) (give-clause? cl))
                              (jfail "ev/select: expected channel or [channel value], got ~a" ($describe cl))))
               clauses)
+    (coerce-fail "select from channel")
     (cond
      [(and (pair? clauses) (for-all threaded? clauses)) (tchan-select clauses)]
      ;; Thread channels beside plain ones: try every clause; else wait in the plain channels'
@@ -4017,6 +4039,10 @@
           (loop (hashtable-ref protos t jnil))
           (vector-for-each (lambda (k) (hashtable-set! out k (hashtable-ref t k jnil))) (hashtable-keys t))))
       out))
+  ;; struct.c cfun_struct_flatten: the pairs of st and all its prototypes, nearer ones winning.
+  (define ($struct/proto-flatten st)
+    (struct-check 'struct/proto-flatten st)
+    (hashtable-copy ($table/proto-flatten st) #f))
   ;; janet_hash: by value for numbers (1 and 1.0, 0 and -0 alike), strings, symbols,
   ;; keywords, tuples (whatever their brackets) and structs (whatever their construction
   ;; order); by identity for everything else. Every byte and the length take part, and the
@@ -4083,7 +4109,14 @@
   ;; (walk f form): f applied to each element, the container kind preserved.
   (define ($walk f form)
     (cond [(pair? form) (map (lambda (e) ($call f e)) form)]
-          [(vector? form) (vector-map (lambda (e) ($call f e)) form)]
+          ;; boot.janet keep-syntax!: a bracket tuple stays one, and keeps its source map.
+          [(vector? form)
+           (let ([v (vector-map (lambda (e) ($call f e)) form)])
+             (if (bracket-tuple? form)
+                 (let ([b (vector->immutable-vector v)] [m (with-mutex protos-lock (hashtable-ref tuple-maps form #f))])
+                   (when m (with-mutex protos-lock (hashtable-set! tuple-maps b m)))
+                   b)
+                 v))]
           [(jarray? form) (list->jarray (map (lambda (e) ($call f e)) ($->list form)))]
           [(hashtable? form)
            (let ([t (new-table)])
