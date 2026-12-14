@@ -119,7 +119,11 @@
   seconds (5 unless said)."
   [model]
   (when-let [s (model :composer-status)]
-    (if (if (s :held) (= (s :draft) (composer-draft model)) (< (- (os/clock :monotonic) (s :born)) (or (s :for) 5)))
+    (if (if (s :held)
+          # Held under its draft; one with a window (the exit guard's) for that long only.
+          (and (= (s :draft) (composer-draft model))
+               (or (nil? (s :for)) (< (- (os/clock :monotonic) (s :born)) (s :for))))
+          (< (- (os/clock :monotonic) (s :born)) (or (s :for) 5)))
       s
       (do (put model :composer-status nil) nil))))
 

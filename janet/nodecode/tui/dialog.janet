@@ -768,7 +768,13 @@
   (def rowless (and (nil? (dialog :input-label)) (empty? (picker-visible-rows dialog))))
   (defn row-key? [unit] (and (indexed? unit) (index-of (unit 0) ["enter" "↑↓" "→" "←" "←→" "space" "f2" "i"])))
   # A step with a way back says so: Esc there returns to the list it came from.
-  (defn esc-back [unit] (if (and (model :return-to) (indexed? unit) (= "esc" (unit 0)) (= "close" (unit 1))) ["esc" "back"] unit))
+  # While a search is typed Esc clears it first, and says so.
+  (def searching (and (dialog :searchable) (pos? (length (or (dialog :search) "")))))
+  (defn esc-back [unit]
+    (cond (not (and (indexed? unit) (= "esc" (unit 0)) (index-of (unit 1) ["close" "back"]))) unit
+          searching ["esc" "clear search"]
+          (model :return-to) ["esc" "back"]
+          unit))
   (def units (seq [unit :in [;(map esc-back (filter |(not (and rowless (row-key? $))) (or hints (hint-key-units hint))))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)

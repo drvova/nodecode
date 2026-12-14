@@ -149,11 +149,15 @@
   "SHEET's keys: (:keys-for SHEET) where the sheet names its keys by what
   is chosen (nil falls back), else its :keys."
   [sheet]
-  (def keys (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys)))
+  (def keys (let [ks (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys))]
+              # While a query is typed Esc clears it first, and says so.
+              (if (and (indexed? ks) (pos? (length (or (sheet :query) ""))))
+                (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "clear search"] $) ks)
+                ks)))
   # With no row to act on, the keys that act on a row are left out, as a
   # docked picker's are.
   (if (and (indexed? (sheet :items)) (empty? (sheet :items)) keys)
-    (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "f2" "i" "↑↓" "→" "del"]))) keys)
+    (filter |(not (and (indexed? $) (index-of ($ 0) ["space" "enter" "x" "r" "ctrl+r" "f2" "i" "↑↓" "→" "del"]))) keys)
     keys))
 
 (defn key-row

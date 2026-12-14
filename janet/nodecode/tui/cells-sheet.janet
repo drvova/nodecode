@@ -153,7 +153,7 @@
   "/cells: every cell, the chosen one laid open; the hub's on its tab."
   [model]
   (def s (sheet/open-list-sheet model "Cells · Home" @[] cell-detail
-                                [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                                [["space" "on/off"] ["enter" "install"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
                                 :empty-label "Reading the cells…"))
   (put s :tab :home)
   # The Home tab's keys follow the chosen row: Enter and r only where they act.
@@ -165,7 +165,7 @@
            (cond (nil? item) nil
                  (item :new) [["enter" "new cell"] ["tab" "hub"] ["esc" "close"]]
                  (item :heading) nil
-                 on [["space" "off"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                 on [["space" "off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
                  [["space" "on"] ["tab" "hub"] ["esc" "close"]]))))
   (put s :home-items @[(new-cell-item)])
   (put s :items (s :home-items))
@@ -175,7 +175,7 @@
     (put s :asked nil)
     (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
     (put s :keys (if (= tab :home)
-                   [["space" "on/off"] ["enter" "install"] ["r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                   [["space" "on/off"] ["enter" "install"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
                    [["space" "install"] ["tab" "home"] ["esc" "close"]]))
     (put s :items (if (= tab :home) (s :home-items) (or (s :hub-items) @[])))
     (when (= tab :hub)
@@ -245,7 +245,8 @@
                      (= :tab (k :code)) (do (show (if (= :home (s :tab)) :hub :home)) true)
                      (and (= :right (k :code)) (not (s :stacked)) (= :home (s :tab))) (do (show :hub) true)
                      (and (= :left (k :code)) (not (s :open)) (= :hub (s :tab))) (do (show :home) true)
-                     (and (= "r" (k :code)) (= :home (s :tab)) (zero? (length (s :query))))
+                     # Ctrl+R, not a bare r: a search may start with one.
+                     (and (= "r" (k :code)) (= :home (s :tab)) (pos? (band (or (k :mod) 0) 4)))
                      (do (when-let [item (sheet/list-sheet-chosen s)]
                            (unless (or (item :heading) (item :new))
                              (switch model s {"name" (item :value)} (string "Restarting " (item :value) "…"))))

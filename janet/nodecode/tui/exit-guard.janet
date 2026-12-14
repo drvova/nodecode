@@ -42,7 +42,8 @@
   (put model :exit-armed-at (clock))
   (put model :exit-hint hint)
   (composer/show-status model hint)
-  (when-let [s (model :composer-status)] (put s :for exit-window))
+  # Shown under a draft too: the second press must never come as a surprise.
+  (when-let [s (model :composer-status)] (put s :for exit-window) (put s :held true))
   nil)
 
 (defn disarm!
