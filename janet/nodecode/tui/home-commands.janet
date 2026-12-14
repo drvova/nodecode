@@ -35,6 +35,7 @@
 (import ./transcript/markdown :as md)
 (import ./format)
 (import ../ui/progress)
+(import ../ui/text)
 (import ./execs :as tui-execs)
 (import ./gc-report)
 
@@ -697,8 +698,15 @@
                                     (fn [model text error-p] (show model text :error-p error-p :title "/import"))))
                       nil)
                     :kind :import :context (string " " named)
-                    :summary-rows (seq [l :in (array/slice (string/split "\n" (string/trimr text)) 0)]
-                                    [(lay/seg :text l :tone :muted)])))))))
+                    # It lands keys, memory and skills: nothing until asked,
+                    # so a stray Enter brings nothing over.
+                    :selection 1
+                    # Each line whole, wrapped to the dialog: a path cut short
+                    # says nothing of what would land.
+                    :summary-rows (seq [l :in (string/split "\n" (string/trimr text))
+                                        part :in (let [w (text/wrap l (max 20 (- (or (model :term-width) 80) 10)))]
+                                                   (if (empty? w) [""] w))]
+                                    [(lay/seg :text part :tone :muted)])))))))
 
 (defn open-import
   "/import: where to read from -- each coding agent's home found here, or a
