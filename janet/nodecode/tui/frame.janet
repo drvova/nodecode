@@ -589,7 +589,12 @@
       (paint/note-turn-activity model verb family))
     "turn.completed"
     (do (when (and (model :turn-in-flight) (not (model :replaying)))
-          (composer/show-status model "Completed")
+          # Done, but not with what it put in the background: say so.
+          (def running (count |(= :running ($ :status)) (or (get-in model [:state :background-rows]) [])))
+          (composer/show-status model (if (pos? running)
+                                        (string "Completed · " running " eval" (if (= 1 running) "" "s")
+                                                " still running in the background")
+                                        "Completed"))
           (when (model :unfocused) (put model :attention "finished"))
           # A turn may have spent the account's requests or credit.
           (account-meter/refresh model))

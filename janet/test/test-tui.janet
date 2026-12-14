@@ -2280,4 +2280,13 @@ print(json.dumps({"seen": seen}))
   (check (= "Read 1 file, edited 1 file" (lay/group-title @{:members @[read edit]})) (lay/group-title @{:members @[read edit]}))
   (check (= "Ran 3 commands" (lay/group-title @{:members @[read edit script]})) "a command no family names: counted as commands"))
 
+(deftest "a turn done with an eval still running in the background says so"
+  (def model (m/make-model :session-id "s-bg"))
+  (frame/update model (msg/window-size 100 30))
+  (put model :turn-in-flight "t1")
+  (put-in model [:state :background-rows] @[@{:status :running}])
+  (frame/fold-event model @{"type" "turn.completed" "payload" @{} "metadata" @{"turn_id" "t1" "occurred_at" "2026-12-11T00:00:00Z"}})
+  (check (= "Completed · 1 eval still running in the background" (get-in model [:composer-status :text]))
+         (get-in model [:composer-status :text])))
+
 (finish)
