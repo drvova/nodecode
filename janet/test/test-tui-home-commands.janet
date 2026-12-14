@@ -1003,4 +1003,12 @@ print(json.dumps(res))
   (check (= "peripheral · loaded" ((rows 0) :detail)) ((rows 0) :detail))
   (check (= :danger ((rows 1) :tone)) "a failed cell stands out"))
 
+(deftest "/backup: a path too long for the row keeps the file's whole name"
+  (def text (home/backup-done-text {"folder" "/srv/data/very/deep/folder/of/many/names/backups"
+                                    "job" {"text" "nodecode-nchome-20261214-221500.tar.gz · 1.2 MB"}} 50))
+  (def path (last (string/split "\n" text)))
+  (check (string/has-suffix? "/backups/nodecode-nchome-20261214-221500.tar.gz" path) path)
+  (check (string/find "…" path) "the folders before give way")
+  (check (<= (length path) 52) path))
+
 (finish)
