@@ -343,17 +343,25 @@
   (get v (min (sheet :sel) (dec (length v)))))
 
 (defn list-sheet-move
-  "Move the selection DELTA items, past headings, clamped."
-  [sheet delta]
+  "Move the selection DELTA items, past headings, clamped; WRAP, a step of
+  one past either end comes round to the other, as in the pickers."
+  [sheet delta &opt wrap]
   (def v (list-sheet-visible sheet))
   (def n (length v))
   (when (pos? n)
+    (def first-row (or (find-index |(not ($ :heading)) v) 0))
+    (def last-row (or (last (seq [[i it] :pairs v :when (not (it :heading))] i)) (dec n)))
     (var at (max 0 (min (dec n) (+ (sheet :sel) delta))))
+    (when (and wrap (= 1 (math/abs delta)))
+      (cond (and (neg? delta) (<= (sheet :sel) first-row)) (set at last-row)
+            (and (pos? delta) (>= (sheet :sel) last-row)) (set at first-row)))
     (def step (if (neg? delta) -1 1))
     (while (and (get v at) ((v at) :heading) (< -1 (+ at step) n)) (+= at step))
     (when (and (get v at) ((v at) :heading))
-      (set at (or (find-index |(not ($ :heading)) v) 0)))
+      (set at first-row))
     (put sheet :sel at)
+    # On the first row the headings over it show too ("General" above it).
+    (when (= at first-row) (put sheet :offset 0))
     (put sheet :detail-offset 0)))
 
 (defn- paint-item [canvas x r w item selected ground]
@@ -543,7 +551,8 @@
     (do (list-sheet-move sheet (case code :up -1 :down 1 :page-up -10 :page-down 10
                                  # Home and End reach the ends, as in the pickers.
                                  :home (- (length (list-sheet-visible sheet)))
-                                 (length (list-sheet-visible sheet))))
+                                 (length (list-sheet-visible sheet)))
+                          (index-of code [:up :down]))
       (put sheet :picked (list-sheet-chosen sheet)))
     (and (= code :right) (sheet :stacked) (not (sheet :open))) (put sheet :open true)
     (and (= code :left) (sheet :open)) (put sheet :open nil)

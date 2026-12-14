@@ -1922,4 +1922,24 @@
     (press model :escape)
     (check (nil? (dialog/current model)) "a second Esc closes it")))
 
+(deftest "sheet: Up and Down wrap at a list sheet's ends, the heading over the first row shown"
+  (def model (frame-model 100 14))
+  (def s (sheet/open-list-sheet model "Things"
+                                @[@{:label "General" :heading true}
+                                  ;(seq [i :range [0 20]] @{:label (string "row " i)})]
+                                (fn [item] @[]) []))
+  (press model :up)
+  (check (= 20 (s :sel)) "Up on the first comes round to the last")
+  (press model :down)
+  (check (= 1 (s :sel)) "Down on the last comes round to the first")
+  (frame/compose-frame model)
+  (press model :page-down) (press model :page-down)
+  (frame/compose-frame model)
+  (check (pos? (s :offset)) "scrolled")
+  (press model :home)
+  (def rows (sheet-rows model))
+  (check (= 0 (s :offset)) "back at the top")
+  (check (rows-carry? rows "General") "its heading shows again")
+  (press model :escape))
+
 (finish)
