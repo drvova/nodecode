@@ -409,4 +409,19 @@
   (check (not= "user_message" (get-in (dialog/picker-highlighted-row d) [:value :kind])) "on the call")
   (check (not (string/find "enter" (keys-row))) (keys-row)))
 
+(deftest "tree: a turn with no calls offers no fold, and neither does a search"
+  (stub-gateway @{base [200 @{"checkpoints" listing}]})
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/tree")
+  (def d (dialog/current model))
+  (defn keys-row [] (find |(string/find "esc  close" $) (frame/compose-frame model)))
+  (check (= "t2" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])) "on the head, a turn with no calls")
+  (check (not (string/find "fold" (keys-row))) (keys-row))
+  (press model :up)
+  (check (= "t1" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])))
+  (check (string/find "←→  fold" (keys-row)) (keys-row))
+  (press model "f")
+  (def row (find |(string/find "esc  clear search" $) (frame/compose-frame model)))
+  (check (and row (not (string/find "fold" row))) (string row)))
+
 (finish)

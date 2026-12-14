@@ -771,10 +771,16 @@
            :footer-hints (fn [d]
                            (def row (dialog/picker-highlighted-row d))
                            (def value (and row (row :value)))
-                           (def stays (and (dictionary? value) (not= "user_message" (value :kind)) (value :turn-id)
-                                           (get-in d [:tree-fold :by-id (value :turn-id) :head-p])))
-                           (def all (get dialog/footer-hint-sets :session-tree))
-                           (if stays (filter |(not= "enter" ($ 0)) all) all))
+                           (def turn (and (dictionary? value) (get-in d [:tree-fold :by-id (value :turn-id)])))
+                           (def on-turn (and (dictionary? value) (= "user_message" (value :kind))))
+                           # A call of the head's turn is where the session is (its
+                           # turn row still offers the moves: a rewind of it).
+                           (def stays (and turn (not on-turn) (turn :head-p)))
+                           # A turn with no calls has nothing to fold; nor has a search's list.
+                           (def no-fold (or (pos? (length (string/trim (or (d :search) ""))))
+                                            (and on-turn (empty? (or (and turn (turn :calls)) [])))))
+                           (filter |(not (or (and stays (= "enter" ($ 0))) (and no-fold (= "←→" ($ 0)))))
+                                   (get dialog/footer-hint-sets :session-tree)))
            :kind :session-tree
            :on-arrow tree-fold-gesture
            # The highlight fetch is a whole staged-diff read on the gateway,
