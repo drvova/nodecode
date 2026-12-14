@@ -217,9 +217,10 @@
   "Write to OUT the shortest motion that takes the cursor from FROM-X,
   FROM-Y to X, Y (zero-based), and answer whether its column is then known
   for certain.  FROM-Y nil is a cursor whose place is not known: only an
-  absolute move brings it home.  SURE false is a column taken on trust: a
-  step along the row may still build on it, but no step to another row
-  does."
+  absolute move brings it home.  SURE false is a column taken on trust
+  (after a glyph the terminal may draw wider or narrower than its table):
+  no step builds on it, a carriage return or an absolute move does, so a
+  width that differs stays the one glyph's."
   [out from-x from-y x y &opt sure]
   (default sure true)
   (def known (and from-x from-y))
@@ -230,7 +231,7 @@
                     (zero? x) :return
                     (< -4 dx 0) :back
                     :step))
-  (def relative (and known (or sure (zero? dy))
+  (def relative (and known (or sure (= column :return))
                      (+ (case column :stay 0 :return 1 :back (- dx) :step (step-length (math/abs dx)))
                         (if (zero? dy) 0 (step-length (math/abs dy))))))
   (def absolute (cond (not= x 0) (+ 4 (digits (inc y)) (digits (inc x)))
@@ -249,6 +250,14 @@
             (not= y 0) (buffer/push out "\e[" (string (inc y)) "H")
             (buffer/push out "\e[H"))
       true)))
+
+(defn unsure-width?
+  "Whether terminals disagree on how wide codepoint CP draws: emoji, their
+  modifiers, joiners and selectors, the symbols that may take an emoji's
+  face.  Box drawing, arrows, CJK and letters every terminal agrees on."
+  [cp]
+  (or (>= cp 0x1F000) (<= 0x2600 cp 0x27BF) (<= 0xFE00 cp 0xFE0F)
+      (= cp 0x200D) (= cp 0x20E3) (<= 0x2B00 cp 0x2BFF)))
 
 (defn render-diff
   "Write to OUT the escape bytes that turn buffer OLD (nil for a full paint)
@@ -295,7 +304,7 @@
         (unless (zero? cw)
           (def ch (in (new :ch) i))
           (buffer/push out ch)
-          (when (>= (first (width/decode ch 0)) 0x7f) (set sure false)))
+          (when (unsure-width? (first (width/decode ch 0))) (set sure false)))
         (+= cur-x step)
         (when (>= cur-x w) (set cur-x nil) (set cur-y nil))
         (set wrote true))

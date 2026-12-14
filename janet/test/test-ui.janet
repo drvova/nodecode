@@ -207,7 +207,9 @@
   (check (nil? ((screen/cell buf 0 0) :fg)) "nothing painted outside the canvas")
   (def out @"")
   (screen/render-diff nil buf out)
-  (check (string/find "╭日🙂╮" out) "the buffer paints the glyphs"))
+  (check (string/find "╭日🙂" out) "the buffer paints the glyphs")
+  # Past the emoji, whose width terminals disagree on, the next cell is placed absolutely.
+  (check (peg/find ~(* "🙂" "\e[" :d+ ";" :d+ "H╮") out) "and the border after it where it belongs"))
 
 (deftest "a wash recolours a screen buffer's cells"
   (def buf (screen/make-buffer 4 3))

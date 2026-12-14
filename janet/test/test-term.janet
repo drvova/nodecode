@@ -202,7 +202,9 @@
   (check (not (string/find "a" written)) "the unchanged cells are not written")
   (check (= "\e[CX\e[B\bY" (painted-diff ["abc" "abc"] ["aXc" "aYc"] 3)) "down a row and back a column")
   (check (= "E\e[Bc" (painted-diff ["abc" "abc"] ["Ebc" "acc"] 3)) "past ASCII the column is certain")
-  (check (= "é\e[2;2Hc" (painted-diff ["abc" "abc"] ["ébc" "acc"] 3)) "past a wider-risk glyph, absolutely")
+  (check (= "é\e[Bc" (painted-diff ["abc" "abc"] ["ébc" "acc"] 3)) "past a letter every terminal agrees on, stepping")
+  (check (= "😀\e[2;2Hc" (painted-diff ["abc" "abc"] ["😀c" "acc"] 3)) "past an emoji, absolutely")
+  (check (= "😀\e[1;4HX" (painted-diff ["abcd"] ["😀cX"] 4)) "along its own row too: a width that differs stays the emoji's")
   (check (= "\e[CX\e[2;2HY" (painted-diff ["ab" "ab"] ["aX" "aY"] 2)) "after a write into the last column"))
 
 (deftest "program coalesces wheel turns"
