@@ -923,8 +923,7 @@
              (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
                                           :hint "enter rename  esc back"))
              (defn refuse [why]
-               (put f :subtitle (string (string/ascii-upper (string/slice why 0 1)) (string/slice why 1)))
-               (put f :summary-tone :danger))
+               (dialog/dialog-input-refuse f (string (string/ascii-upper (string/slice why 0 1)) (string/slice why 1))))
              (put f :on-input (fn [model text]
                                 (def text (and text (string/trim text)))
                                 (cond

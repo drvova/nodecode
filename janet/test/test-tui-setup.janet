@@ -142,6 +142,20 @@
   (check (frame-carries? model "keyed refused the key: HTTP 401: bad key") "the refusal is said")
   (choose model "Back to providers")
   (check (frame-carries? model "Type to search providers…") "and the way back")
+  # An empty Enter says so; the next edit puts the field's own line back;
+  # Esc is back on the list where it was left.
+  (models/open-connect-dialog model (fn [model p] (set connected p)))
+  (def providers (dialog/current model))
+  (choose model "keyed")
+  (press model :enter)
+  (check (frame-carries? model "No secret entered") "an empty key is refused")
+  (type-string model "s")
+  (check (not (frame-carries? model "No secret entered")) "an edit clears the refusal")
+  (check (frame-carries? model "Paste your keyed API key") "and the field's line is back")
+  (press model :escape)
+  (check (= providers (dialog/current model)) "Esc is back on the same list")
+  (check (= "keyed" (dialog/picker-highlighted-value providers)) "on the provider it left")
+  (press model :escape)
   (set models/key-check models/check-key))
 
 # ------------------------------------------------------------ the walk

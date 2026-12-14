@@ -156,7 +156,12 @@
   local provider picked); ON-CANCEL (model) on Esc.  CONTEXT labels the
   header (a walk's step)."
   [model on-success &named on-cancel context hint]
-  (defn back [model] (open-connect-dialog model on-success :on-cancel on-cancel :context context :hint hint))
+  (var top nil)
+  # Back to the provider list as it was left: its row, its search, and
+  # whatever the walk hung on it (setup's arrows).
+  (defn back [model]
+    (if top (dialog/back-to model top)
+      (open-connect-dialog model on-success :on-cancel on-cancel :context context :hint hint)))
   (defn ask-key [model name spec]
     (def d (dialog/picker-dialog :title "Connect" :kind :connect :context "API key" :input-label "API key" :input-secret true
                                  :subtitle (string "Paste your " name " API key." (if-let [p (key-pages name)] (string " " p " makes one.") ""))
@@ -165,7 +170,7 @@
          (fn [model key]
            (cond
              (nil? key) (back model)
-             (empty? (string/trim key)) (put d :subtitle "No secret entered")
+             (empty? (string/trim key)) (dialog/dialog-input-refuse d "No secret entered: paste the key, or Esc to go back")
              (do
                (def checking (checking-dialog model name))
                (dialog/off-loop model (fn [] (key-check name spec (string/trim key)))
@@ -182,7 +187,7 @@
                                       (result-dialog model (string "Could not ask " name ": " (v 1))
                                                      (fn [model] (ask-key model name spec)) back)))))))))
     (dialog/set-dialog model d))
-  (dialog/open-picker-dialog
+  (set top (dialog/open-picker-dialog
     model "Connect" (provider-rows)
     (fn [model name]
       (def spec (get (provider/providers) name {}))
@@ -193,7 +198,7 @@
     :kind :connect :searchable true :search-placeholder "Type to search providers…"
     :context (or context "") :subtitle "Choose a provider."
     :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate  type search"))
-    :on-cancel on-cancel)
+    :on-cancel on-cancel))
   nil)
 
 # ------------------------------------------------------------- the picker

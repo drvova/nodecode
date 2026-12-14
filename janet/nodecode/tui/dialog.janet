@@ -496,12 +496,29 @@
   (def n (length (dialog :input)))
   (min n (or (dialog :input-caret) n)))
 
+(defn dialog-input-refuse
+  "Say WHY under DIALOG's title in the danger tone: the field's text was
+  refused.  The next edit to the field puts its own line back."
+  [dialog why]
+  (unless (dialog :input-refused) (put dialog :input-refused [(dialog :subtitle) (dialog :summary-tone)]))
+  (put dialog :subtitle why)
+  (put dialog :summary-tone :danger)
+  (forget-visible-memo dialog))
+
+(defn- input-edited [dialog]
+  (when-let [[line tone] (dialog :input-refused)]
+    (put dialog :subtitle line)
+    (put dialog :summary-tone tone)
+    (put dialog :input-refused nil)
+    (forget-visible-memo dialog)))
+
 (defn dialog-input-key
   "Key CODE against DIALOG's field at its caret, held to :input-max bytes.
   True when the field took it."
   [dialog code &named ctrl alt]
   (def f @{:text (dialog :input) :caret (dialog-input-caret dialog)})
   (when (field/key f code :ctrl ctrl :alt alt :max (dialog :input-max))
+    (unless (= (f :text) (dialog :input)) (input-edited dialog))
     (put dialog :input (f :text))
     (put dialog :input-caret (f :caret))
     true))
@@ -515,6 +532,7 @@
   (var cut (min room (length text)))
   (while (and (pos? cut) (< cut (length text)) (= 0x80 (band (in text cut) 0xC0))) (-- cut))
   (field/insert f (string/slice text 0 cut))
+  (unless (= (f :text) (dialog :input)) (input-edited dialog))
   (put dialog :input (f :text))
   (put dialog :input-caret (f :caret)))
 
