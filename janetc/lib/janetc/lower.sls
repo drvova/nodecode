@@ -605,7 +605,8 @@
            (if blk `(%%block ,blk ,form) form))])))
 
   ;; (match x pattern body ... default?): symbols bind (_ ignores), (@ x) compares with x,
-  ;; (pattern guard) adds a condition, tuples match indexed values at least as long,
+  ;; (pattern guard ...) adds conditions, 'x is a literal, tuples and arrays match indexed values
+  ;; at least as long (exactly with a trailing $, & r binds the rest),
   ;; structs match dictionaries holding every key; anything else is compared with =.
   (define (lower-match a env)
     (let ([v (temp "m")])
@@ -632,14 +633,26 @@
        `(let ([,(mangle pat) ,v]) ,(k (extend env (list pat))))]
       [(and (pair? pat) (eq? (car pat) '@))
        `(if ($= ,v ,(lower (cadr pat) env)) ,(k env) ,fail-expr)]
-      [(and (pair? pat) (= (length pat) 2))
+      [(and (pair? pat) (eq? (car pat) 'quote) (= (length pat) 2))
+       `(if ($= ,v ,(lower pat env)) ,(k env) ,fail-expr)]
+      [(and (pair? pat) (>= (length pat) 2))
        (match-pat (car pat) v env
-                  (lambda (env2) `(if ,(truthy (lower (cadr pat) env2)) ,(k env2) ,fail-expr))
+                  (lambda (env2)
+                    `(if (and ,@(map (lambda (p) (truthy (lower p env2))) (cdr pat))) ,(k env2) ,fail-expr))
                   fail-expr)]
-      [(vector? pat)
-       (let* ([ps (vector->list pat)] [fixed (let loop ([p ps]) (if (or (null? p) (eq? (car p) '&)) '() (cons (car p) (loop (cdr p)))))]
-              [rest (let ([r (memq '& ps)]) (and r (cadr r)))] [n (length fixed)])
-         `(if (and (or (vector? ,v) (pair? ,v) (null? ,v) (jarray? ,v)) (>= ($length ,v) ,n))
+      [(or (vector? pat) (jarray? pat))
+       ;; As boot.janet: `& r` binds the remaining elements as a tuple, a trailing `$` demands
+       ;; the exact length; otherwise the value must be at least as long as the pattern.
+       (let* ([ps (if (vector? pat) (vector->list pat) ($->list pat))]
+              [fixed (let loop ([p ps]) (if (or (null? p) (memq (car p) '(& $))) '() (cons (car p) (loop (cdr p)))))]
+              [tail (list-tail ps (length fixed))]
+              [rest (and (pair? tail) (eq? (car tail) '&)
+                         (if (and (= (length tail) 2) (symbol? (cadr tail))) (cadr tail)
+                             (fail "match: expected a single symbol following & in pattern")))]
+              [exact (and (pair? tail) (eq? (car tail) '$)
+                          (or (null? (cdr tail)) (fail "match: expected $ to be last symbol in pattern")))]
+              [n (length fixed)])
+         `(if (and (or (vector? ,v) (pair? ,v) (null? ,v) (jarray? ,v)) (,(if exact '= '>=) ($length ,v) ,n))
               ,(let elems ([ps fixed] [i 0] [env env])
                  (if (null? ps)
                      (if rest

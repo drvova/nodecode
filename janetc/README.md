@@ -86,9 +86,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **loop.** `loop`, `seq` and `generate` take the verbs `:in`, `:keys`, `:pairs`, `:range`, `:range-to`,
   `:down`, `:down-to` and `:iterate`, and the modifiers `:while`, `:until`, `:let`, `:before`,
   `:after`, `:repeat`, `:when` and `:unless`. They are rewritten into internal loops.
-- **match.** In a pattern, a symbol binds and `_` ignores. `(@ x)` compares with `x`, and `(pattern guard)`
-  adds a condition. Tuple patterns (with `&` rest) match indexed values at least as long as the
-  pattern. Struct patterns match dictionaries that hold every key. Anything else is compared with `=`.
+- **match.** In a pattern, a symbol binds (a repeated symbol must match an equal value) and `_` ignores.
+  `(@ x)` compares with `x`, `'x` matches the literal `x`, and `(pattern guard ...)` adds conditions.
+  Tuple and array patterns match indexed values at least as long as the pattern; `& r` binds the rest as
+  a tuple and a trailing `$` requires the exact length. Struct patterns match dictionaries that hold every
+  key. Anything else is compared with `=`. Guards run as soon as their pattern binds, not after the whole
+  pattern as in Janet, so a guard cannot name a symbol bound later in the same pattern.
 - **Modules.** `(import ./path)` (with `:as name` or `:prefix "p/"`) and `(use ./path)` splice the module's
   forms in at compile time. The module's top-level names are renamed to `prefix/name`
   throughout the module, including in macro templates. Each module/prefix pair is included once.
