@@ -259,7 +259,14 @@
           (def w (display-width (s :text)))
           (if (<= (+ used w) budget)
             (do (array/push kept s) (+= used w))
-            (do (def head (take-prefix (s :text) (- budget used)))
+            (do (var head (take-prefix (s :text) (- budget used)))
+              # A cut through a word goes back to the word's start when
+              # that keeps most of the room: "Start a fresh…", not "ses…".
+              (when (and mark (pos? (length head)) (< (length head) (length (s :text)))
+                         (not= 32 (last head)) (not= 32 ((s :text) (length head))))
+                (when-let [sp (last (string/find-all " " head))]
+                  (when (>= (+ used (display-width (string/slice head 0 sp))) (* 0.6 budget))
+                    (set head (string/slice head 0 sp)))))
               (when (pos? (length head)) (array/push kept (merge s {:text head})))
               # The mark goes against the last word kept: a cut on a blank
               # left two spaces before it.
