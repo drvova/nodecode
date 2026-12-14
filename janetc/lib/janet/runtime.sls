@@ -1575,16 +1575,17 @@
           [else
            (jchan-items-set! c (queue-push (jchan-items c) v))
            (if (> (length (jchan-items c)) (jchan-capacity c)) (await (list 'give c)) c)]))
-  ;; A closed channel yields nil even while items are still queued (ev.c drops them).
+  ;; ev/take always suspends, as in ev.c: a value that is ready (or nil, from a closed
+  ;; channel) is handed back by scheduling the taker behind any writer it woke.
   (define ($ev/take c)
     (chan-check 'ev/take c)
-    (cond [(jchan-closed? c) jnil]
+    (cond [(jchan-closed? c) (await (list 'now jnil))]
           [(pair? (jchan-items c))
            (let ([v (car (jchan-items c))])
              (jchan-items-set! c (cdr (jchan-items c)))
              (when (pair? (jchan-givers c))
                (let ([g (car (jchan-givers c))]) (jchan-givers-set! c (cdr (jchan-givers c))) (schedule! g c)))
-             v)]
+             (await (list 'now v)))]
           [else (await (list 'take c))]))
   (define ($ev/chan-close c)
     (chan-check 'ev/chan-close c)
@@ -1635,7 +1636,8 @@
                                   (cons (car ts) (ins (cdr ts))))))]
       [(take) (jchan-takers-set! (cadr req) (queue-push (jchan-takers (cadr req)) fb))]
       [(give) (jchan-givers-set! (cadr req) (queue-push (jchan-givers (cadr req)) fb))]
-      [(select) (set! select-waiters (queue-push select-waiters fb))]))
+      [(select) (set! select-waiters (queue-push select-waiters fb))]
+      [(now) (schedule! fb (cadr req))]))
   ;; Runs a task until it waits or ends. Errors in the root task end the program; in other
   ;; tasks they are reported on stderr and the loop goes on, as without a supervisor.
   (define (step! fb v root)

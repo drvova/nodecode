@@ -106,14 +106,15 @@ binary on the same machine; both print the same checksums:
 | `collections` | 0.11 s | 0.09 s | array/table puts and gets |
 | `strings`     | 0.10 s | 0.05 s | buffer building, slicing, split |
 | `peg`         | 0.05 s | 0.01 s | one grammar matched 300 times |
-| `chan`        | 0.06 s | -      | 50,000 values through a channel (Janet not yet timed on this version) |
+| `chan`        | 0.08 s | 0.01 s | 50,000 values through a channel |
 
 About 28 ms of every janetc run is startup: the executable embeds Chez's `petite.boot` (the
 runtime without the compiler) and builds its heap from it. PEG patterns compile once into
 closures (on `peg/compile`, or on first use of a pattern value); the matching loop of the
 `peg` benchmark itself takes about 8 ms.
-The producer/consumer interleaving of channels differs slightly from Janet's: when a channel
-is closed with values still queued, janetc and Janet may drop a different number of them.
+Channels follow `ev.c`'s scheduling order exactly (`ev/take` always suspends, so every take is a
+task switch); `test/evorder.janet` holds a trace whose expected output is Janet's own. A task
+switch costs about a microsecond (a one-shot continuation each way), which is the `chan` gap.
 
 ## Known limitations
 
