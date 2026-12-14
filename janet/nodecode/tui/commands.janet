@@ -460,6 +460,19 @@
         (indexed? input) (string/join (seq [p :in input :when (and (dictionary? p) (bytes? (p "text")))] (p "text")) "\n")
         ""))
 
+(defn- files-moved-text
+  "` · 2 files put back, 1 removed' for what a head move did on disk, or
+  empty when it touched nothing."
+  [resp]
+  (def back (let [n (resp "restored")] (if (number? n) n 0)))
+  (def gone (let [n (resp "removed")] (if (number? n) n 0)))
+  (def files |(string $ " file" (if (= 1 $) "" "s")))
+  (cond
+    (and (pos? back) (pos? gone)) (string " · " (files back) " put back, " gone " removed")
+    (pos? back) (string " · " (files back) " put back")
+    (pos? gone) (string " · " (files gone) " removed")
+    ""))
+
 (defn navigated-text
   "What a head move that answered R did, in words; a rewind's prompt goes
   back into an empty composer of MODEL (as the tree's Rewind promises)."
@@ -477,6 +490,7 @@
                 woken "Rewound the turn a finished command woke"
                 (not (empty? undone)) (if restored "Rewound: the prompt is back in the composer" "Rewound to before that prompt")
                 "Moved to that turn")
+          (files-moved-text resp)
           (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
           (if (or woken (not (empty? undone))) " · /redo returns" "")))
 

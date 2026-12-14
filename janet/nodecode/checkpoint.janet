@@ -729,6 +729,12 @@
   (def response @{"turn_id" (or new-head "") "queue_depth" 0
                   "workspace" (string (or (outcome :status) :skipped))
                   "conflicts" (length (or (outcome :conflicts) []))})
+  # What the restore did to files, so the word of a rewind can say it: a
+  # file written since is deleted, which nobody should learn by looking.
+  (def changed (or (outcome :changes) []))
+  (def removed (count |(= :added ($ :status)) changed))
+  (put response "removed" removed)
+  (put response "restored" (- (length changed) removed))
   (when-let [d (outcome :degradation-reason)]
     (put response "degradation_reason" (string/ascii-lower (string (if (indexed? d) (first d) d)))))
   (when undone-prompt (put response "undone_prompt" undone-prompt))

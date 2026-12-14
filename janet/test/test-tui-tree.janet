@@ -329,7 +329,14 @@
             (commands/navigated-text model undo @{"response" @{"undone_wake" true "conflicts" 0}}))
          "a woken turn says what it was")
   (check (= "" (editor/value (model :editor))) "and gives nothing back to the composer")
-  (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}}))))
+  (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}})))
+  (editor/reset (model :editor))
+  (check (= "Rewound the turn a finished command woke · 2 files put back, 1 removed · /redo returns"
+            (commands/navigated-text model undo @{"response" @{"undone_wake" true "restored" 2 "removed" 1}}))
+         "a rewind says what it did to files")
+  (check (= "Back on the branch the rewind left · 1 file removed"
+            (commands/navigated-text model {"direction" "redo"} @{"response" @{"restored" 0 "removed" 1}}))
+         "one file reads singular"))
 
 (deftest "after a rewind, / over the prompt left as it came back starts a command"
   (def model (frame-model))

@@ -144,6 +144,8 @@
   (check (= t1 ((r :response) "turn_id")) "the head is back on the first turn")
   (check (= "restored" ((r :response) "workspace")))
   (check (= 0 ((r :response) "conflicts")))
+  (check (= 1 ((r :response) "restored")) "a.txt is counted as put back")
+  (check (= 1 ((r :response) "removed")) "b.txt is counted as removed")
   (check (= "change a, add b" ((r :response) "undone_prompt")) "the undone prompt comes back")
   (check (= "one" (file ws "a.txt")) "a.txt is as the first turn left it")
   (check (nil? (file ws "b.txt")) "b.txt, which the undone turn made, is gone")
