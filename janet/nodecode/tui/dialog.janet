@@ -58,8 +58,10 @@
   "One selectable dialog entry: :key :label :detail :suffix :path :mark
   :mark-tone :tone :value :heading, :search (more words a query matches,
   not shown), and live-only :badge [TEXT TONE],
-  :prefix [FIELD OFFSET TEXT] and :label-segs and :detail-segs, segments
-  painting the label or the detail (their text the same) in their tones."
+  :prefix [FIELD OFFSET TEXT], :detail-yields (a detail that only
+  qualifies the label, dropped before the label is cut), and :label-segs and
+  :detail-segs, segments painting the label or the detail (their text the
+  same) in their tones."
   [& kvs]
   (def r @{:key "" :label "" :detail "" :suffix "" :path "" :mark "" :mark-tone :muted
            :tone nil :value nil :heading false})
@@ -404,7 +406,7 @@
   system tone otherwise, trailing fields muted, two spaces between columns."
   [row selected &named marker tabbed room columns]
   (def key (if tabbed "" (row :key)))
-  (def detail (string (row :detail) (if selected (row :suffix) "")))
+  (var detail (string (row :detail) (if selected (row :suffix) "")))
   (def primary (cond (row :heading) :muted
                      (and selected (index-of (row :tone) [nil :own-model])) :dialog-accent
                      (row :tone) (row :tone)
@@ -415,10 +417,19 @@
     (set key-segs (lay/clip-segs key-segs (columns 0) :mark "…"))
     # A row with no detail of its own (a line of text, a heading) has the
     # detail column free: its label runs across it, not cut at the column.
-    (def free (and room (zero? (length detail)) (not (row :detail-segs))
-                   (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
-                      (if (pos? (columns 2)) (inc (columns 2)) 0) (if marker 2 0))))
-    (def room (if (and free (> free (columns 1))) free (columns 1)))
+    (defn room-past-key [] (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
+                              (if (pos? (columns 2)) (inc (columns 2)) 0) (if marker 2 0)))
+    # A headline whose detail only qualifies it (:detail-yields) is never
+    # cut for it: past its column, the detail follows it where both fit
+    # and is dropped where they do not.
+    (def label-width (lay/segs-display-width label-segs))
+    (def yields (and room (row :detail-yields) (> label-width (columns 1))))
+    (def run-on (and yields (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))))
+    (when (and yields (not run-on)) (set detail ""))
+    (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
+    (def room (cond run-on label-width
+                    (and free (> free (columns 1))) free
+                    (columns 1)))
     # A badge (`current', `main') stays whole: the title gives way to it,
     # unless the column is too narrow to hold a title worth reading too.
     (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))

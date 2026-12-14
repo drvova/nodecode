@@ -632,4 +632,12 @@
   (each w [10 14 16 20]
     (check (<= (text/display-width (text/clip-path "/aa/bbbbbb/cccc/dd/work" w)) w) (string "fits " w))))
 
+(deftest "a headline's qualifier gives way before the headline is cut"
+  (def r (dialog/picker-row :key "7 days" :label "This week, $0.25 across 18 sessions and 240 calls"
+                            :detail "since Dec 8 · API-equivalent prices" :mark "■" :detail-yields true))
+  (defn line [room] (string ;(map |($ :text) (dialog/dialog-entry-segs r false :room room :columns [6 34 1]))))
+  (check (= "■ 7 days  This week, $0.25 across 18 sessions and 240 calls" (line 76)) "narrow: the qualifier is dropped, the headline whole")
+  (check (= "■ 7 days  This week, $0.25 across 18 sessions and 240 calls  since Dec 8 · API-equivalent prices" (line 116))
+         "wide: it follows the headline"))
+
 (finish)

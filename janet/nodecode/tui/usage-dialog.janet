@@ -90,8 +90,9 @@
   costliest sessions -- Enter opens one -- and the folders.  A nil USAGE is
   a read still out; a refusal is said in one row."
   [model range usage]
-  (defn r [words detail &named value mark tone]
-    (row :key range :label words :detail detail :value value :mark (or mark "") :mark-tone (or tone :muted)))
+  (defn r [words detail &named value mark tone detail-yields]
+    (row :key range :label words :detail detail :value value :mark (or mark "") :mark-tone (or tone :muted)
+         :detail-yields detail-yields))
   (defn table [title header items name-of detail &opt value]
     (if (empty? items) []
       [(r (pad-label title) header)
@@ -111,7 +112,7 @@
       @[# The nodecode.ai account first, as the footer's meter last read it.
         ;(or (account-slab-rows model range) [])
         (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
-           :mark "■" :tone :accent)
+           :mark "■" :tone :accent :detail-yields true)
         ;(seq [s :in (usage/sentences usage)] (r s ""))
         (r (pad-label "Spend")
            (string (usage/usd-text cost) "  at API prices"
