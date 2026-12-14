@@ -1,0 +1,35 @@
+@[]
+2
+@"-x-"
+:error
+:error
+@["abc123"]
+@[]
+@["b"]
+@["a" "a"]
+@[]
+nil
+@["a" "b"]
+@[255]
+@[255]
+@[42 42]
+@[{:tag "p" :value @[{:tag "em" :value @["foobar"]}]}]
+@["apple" "banana" "cherry"]
+@["apple" "banana" "cherry"]
+nil
+@["a"]
+?? at [c] (index 2)
+stack [3]:
+  [0]: "a"
+  [1]: "b"
+  [2]: "b"
+tag stack [3]:
+  [0] tag=0: "a"
+  [1] tag=1: "b"
+  [2] tag=0: "b"
+?? at [c] (index 2)
+accumulate buffer: @"b"
+stack [1]:
+  [0]: "a"
+"buffer cannot reallocate pinned memory"
+5
