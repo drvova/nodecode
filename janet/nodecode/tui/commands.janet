@@ -576,23 +576,45 @@
   (again model)
   d)
 
+(defn open-call-patch-dialog
+  "The patch CALL (a tool-call row) made to the file at PATH: its hunks,
+  added lines in the added tone, removed in the danger tone; Esc goes BACK."
+  [model path call back]
+  (def f (find |(= path ($ "path")) (lay/row-diff-files call)))
+  (def patch (or (and f (format/text? (f "patch"))) ""))
+  (def body (filter |(not (or (string/has-prefix? "diff --git" $) (string/has-prefix? "index " $)
+                              (string/has-prefix? "--- " $) (string/has-prefix? "+++ " $)))
+                    (string/split "\n" (string/trimr patch))))
+  (def rows (seq [l :in (if (empty? patch) [] body)]
+              (def tone (cond (string/has-prefix? "+" l) :diff-added (string/has-prefix? "-" l) :danger :muted))
+              (row :label l :label-segs @[(seg :text l :tone tone)])))
+  (dialog/open-picker-dialog model path rows nil
+                             :kind :call-patch :empty-label "No patch was kept for this change."
+                             :on-cancel back :footer-hints [["↑↓" "scroll"] ["esc" "back"]])
+  nil)
+
 (defn open-file-changes-dialog
   "The calls that changed the file at PATH, newest first: each one's lines
   added and removed, its turn and its command, live while open; Enter
-  opens the file, Esc goes BACK."
-  [model path back]
-  # With nothing here to open a file, Enter is offered nowhere: the calls
-  # are the place to read what changed.
+  opens the file (where something can) or shows the call's patch, which
+  Right shows too; Esc goes BACK.  CALL, a row, is where it opens."
+  [model path back &opt call]
+  (var d nil)
+  (defn patch [model _]
+    (when-let [c (get (dialog/picker-highlighted-row d) :call)]
+      (open-call-patch-dialog model path c |(open-file-changes-dialog $ path back c)))
+    nil)
+  # With nothing here to open a file, Enter shows the call's patch.
   (def openable (files-openable?))
-  (def d (dialog/open-picker-dialog
-           model path @[] (when openable (fn [model path] (open-changed-file model path)))
-           :kind :file-changes :empty-label "No call changed it." :on-cancel back
-           :footer-hints (if openable [["enter" "open"] ["esc" "back"]] [["esc" "back"]])))
+  (set d (dialog/open-picker-dialog
+           model path @[] (if openable (fn [model path] (open-changed-file model path)) patch)
+           :kind :file-changes :empty-label "No call changed it." :on-cancel back :on-detail patch
+           :footer-hints (if openable [["enter" "open"] ["→" "diff"] ["esc" "back"]] [["enter" "diff"] ["esc" "back"]])))
   (live-ledger
     model d
     (fn [entries _]
       (def e (or (find |(= path ($ :path)) entries) {:calls [] :added 0 :removed 0}))
-      (def keep (when-let [r (dialog/picker-highlighted-row d)] (r :call)))
+      (def keep (or (when-let [r (dialog/picker-highlighted-row d)] (r :call)) call))
       (put d :rows (seq [c :in (e :calls) :let [r (c :row) command (lay/tool-command-string (r :tool-args))]]
                      (row :label (counts-text c) :label-segs (counts-segs c) :value path :call r
                           :detail (string/join [;(if (c :turn) [(string "turn " (c :turn))] [])
