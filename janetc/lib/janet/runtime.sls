@@ -965,10 +965,11 @@
   ;; ---- files and the OS -----------------------------------------------------------
   ;; A core/file wraps binary Chez ports. Contents travel as bytes, so buffers round-trip.
   (define-record-type jfile (fields (mutable in) (mutable out)) (nongenerative janet-file))
+  ;; file/write takes bytes-like values only (io.c): string, symbol, keyword or buffer.
   (define (bytes-out x)
-    (cond [(jbuffer? x) (bytes-of 'file/write x)]
-          [(string? x) (s->bv x)]
-          [else (s->bv (to-string x))]))
+    (if (or (string? x) (jbuffer? x) (symbol? x) (jkw? x))
+        (bytes-of 'file/write x)
+        (jfail "bad slot, expected string, symbol, keyword or buffer, got ~a" ($describe x))))
   (define (bv->jbuffer b) (make-jbuffer b (bytevector-length b)))
   (define (mode-string who m)
     (cond [(eq? m jnil) "r"] [(jkw? m) (jkw-name m)] [(string? m) m]
@@ -1430,7 +1431,8 @@
       (let loop ([i (if (pair? start) (car start) 0)] [acc '()])
         (let ([r (peg-scan pat b i)])
           (if r
-              (loop (if (fx= (cadr r) (car r)) (fx+ (car r) 1) (cadr r)) (cons (car r) acc))
+              ;; Janet resumes one byte after each match start, so overlapping matches count.
+              (loop (fx+ (car r) 1) (cons (car r) acc))
               (list->jarray (reverse acc)))))))
   (define (peg-replace who p sub text all?)
     (let ([b (peg-input who text)] [pat (peg-pattern p)])

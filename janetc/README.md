@@ -148,7 +148,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
   as in Janet.
 - The `poc` and `features` golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
-  source) line for line. `strings` also matches Janet 1.43.1 exactly. `stdlib`, `posix` and `bytes` (fibers, PEG, files,
-  OS, the event loop, byte strings) were written from Janet's C source; a first comparison with
-  Janet found terminal user signals, the `os/execute` path rule and its error text, all fixed
-  since. `posix` is skipped on Windows.
+  source) line for line. `strings`, `posix` and `bytes` also match Janet 1.43.1 exactly. `stdlib` (fibers, PEG,
+  files, OS, the event loop) matched up to two differences, both fixed since: `peg/find-all`
+  counts overlapping matches, and `file/write` rejects numbers; its last lines (after that
+  error stopped Janet) have not been re-run against Janet. `posix` is skipped on Windows.

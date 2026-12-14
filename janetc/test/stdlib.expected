@@ -21,7 +21,7 @@ nil
 @["hey"]
 nil
 3
-@[1 3 6]
+@[1 3 4 6 7 8]
 a#b#c#
 a#b22c333
 @["a_b_c"]
@@ -70,7 +70,8 @@ core/file line one
  two
 line three
 |
-xy3
+file/write rejects numbers
+xyz
 
 @["a.txt" "c.txt"]
 |dflt
