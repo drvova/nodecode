@@ -249,4 +249,14 @@
   (def here (find |(= "h" ($ :value)) rows))
   (check (not (string/find "        /w" (here :detail))) (string "no forks padding: " (here :detail))))
 
+(deftest "sessions: a session with forks costs the others nothing of their folder"
+  (def es [@{"id" "r" "title" "root" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}
+           @{"id" "r1" "title" "fork a" "parent_id" "r" "depth" 1 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}
+           @{"id" "r2" "title" "fork b" "parent_id" "r" "depth" 1 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}
+           @{"id" "o" "title" "other" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"}])
+  (def rows (commands/session-tree-rows es @{} nil NOW-MS 20))
+  (def plain (filter |(and ($ :value) (nil? ($ :forks))) rows))
+  (check (not (empty? plain)) "rows with no forks listed")
+  (each r plain (check (string/find "/" (r :detail)) (string "its folder kept: " (r :detail)))))
+
 (finish)

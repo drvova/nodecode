@@ -272,9 +272,8 @@
   (def kids @{})
   (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
   (defn forks-text [n] (if n (string "  " n (if (= n 1) " fork" " forks")) ""))
-  # The rows listed, their details laid once their forks' widest is known.
+  # The rows listed, each with its entry and forks, for their details.
   (def listed @[])
-  (var root-dir nil)
   (def out @[])
   (var hide-below nil)
   (var day nil)
@@ -295,25 +294,20 @@
       (def r (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
                   :value id :title (e "title") :depth depth :forks n
                   :badge (when (= here id) ["current" :success])))
-      (when (zero? depth) (set root-dir (e "working_directory")))
       (array/push out r)
-      (array/push listed [r e n root-dir])
+      (array/push listed [r e n])
       (when (and n (not (open id))) (set hide-below depth))))
-  # One width for the forks part on the rows of one folder (a tab lists
-  # one): its folders line up, and another folder's forks take no room.
-  (def widths @{})
-  (each [_ _ n dir] listed (put widths dir (max (get widths dir 0) (length (forks-text n)))))
-  (each [r e n dir] listed
-    (def forks-width (get widths dir 0))
-    # The age first: two sessions with one title in one folder differ by
-    # it, and a long folder would cut it off.
+  (each [r e n] listed
+    # The age first, at one width: two sessions with one title in one
+    # folder differ by it, and every folder starts in one column after it.
+    # The forks count follows the folder, which gives it the room.
     (put r :detail (let [age (string/format "%-8s" (format/age-ago (e "updated_at")))
-                         forks (let [f (forks-text n)] (string f (string/repeat " " (- forks-width (length f)))))
+                         forks (forks-text n)
                          room (and detail-width (- detail-width (length age) (length forks) 2))]
                      # Under six columns a folder is a lone "…" that names nothing: none.
                      (if (and room (< room 6))
                        (string/trimr (string age forks))
-                       (string age forks "  " (short-folder (e "working_directory") room))))))
+                       (string age "  " (short-folder (e "working_directory") room) forks)))))
   out)
 
 (defn session-folder
