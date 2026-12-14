@@ -126,11 +126,14 @@
       (jarray-count-set! a (fx+ n 1))))
 
   (define-record-type jbuffer (fields (mutable bytes) (mutable len)) (nongenerative janet-buffer))
+  ;; Buffers being matched by a PEG may not grow (Janet's JANET_BUFFER_FLAG_NO_REALLOC).
+  (define pinned-buffers (make-weak-eq-hashtable))
   (define (string->jbuffer s)
     (let ([b (s->bv s)]) (make-jbuffer b (bytevector-length b))))
   (define (jbuffer-append! buf bv)
     (let* ([n (jbuffer-len buf)] [m (bytevector-length bv)] [need (+ n m)])
       (when (> need (bytevector-length (jbuffer-bytes buf)))
+        (when (hashtable-contains? pinned-buffers buf) (jfail "buffer cannot reallocate pinned memory"))
         (let ([nb (make-bytevector (max need (* 2 n) 8) 0)])
           (bytevector-copy! (jbuffer-bytes buf) 0 nb 0 n)
           (jbuffer-bytes-set! buf nb)))
@@ -530,7 +533,7 @@
                (string? (car args)) (jbuffer? (car args)) (abstract-get-able? (car args)))
            ($get (car args) f)]
           [else (jfail "expected lengthable, got ~a" ($describe (car args)))]))
-  (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x)))
+  (define (abstract-get-able? x) (or (jproc? x) (jstream? x) (jsock? x) (jaddr? x) (jfile? x) (jrng? x) (jpeg? x)))
 
   ;; ---- predicates & types ---------------------------------------------------
   (define ($not x) (not (jtruthy x)))
@@ -2226,6 +2229,10 @@
             [(jfile? x)
              (cond [(string=? name "read") $file/read] [(string=? name "write") $file/write]
                    [(string=? name "flush") $file/flush] [(string=? name "close") $file/close] [else jnil])]
+            [(jpeg? x)
+             (cond [(string=? name "match") $peg/match] [(string=? name "find") $peg/find]
+                   [(string=? name "find-all") $peg/find-all] [(string=? name "replace") $peg/replace]
+                   [(string=? name "replace-all") $peg/replace-all] [else jnil])]
             [else jnil])))
   (define ($os/environ)
     (let ([t (new-table)])
@@ -2291,10 +2298,15 @@
   ;; Compilation turns a pattern into a matcher, (lambda (st i) ...) -> end index or #f, built
   ;; once from closures. Every matcher of one match shares a state: the input, the current end
   ;; of text (sub, til and split narrow it), the capture stack and the tagged captures.
-  (define-record-type pst (fields bytes (mutable n) (mutable caps) (mutable tags) args) (sealed #t))
+;; As in Janet, the tag stack records every capture (untagged ones under nil) but only when
+  ;; the pattern uses backref or backmatch. outer holds the capture stacks that peg-collect set
+  ;; aside, newest first, each with the mode it opened ('acc, 'normal or 'inherit), so that
+  ;; (debug) can show the whole stack and accumulate buffer as Janet does.
+  (define-record-type pst (fields bytes (mutable n) (mutable caps) (mutable tags) args backref? tagnums (mutable outer)) (sealed #t))
+  (define-record-type cpeg (fields matcher backref? tagnums) (sealed #t))
   (define (pst-push! st v tag)
     (pst-caps-set! st (cons v (pst-caps st)))
-    (unless (eq? tag jnil) (pst-tags-set! st (cons (cons tag v) (pst-tags st)))))
+    (when (pst-backref? st) (pst-tags-set! st (cons (cons tag v) (pst-tags st)))))
   (define-syntax with-restore
     ;; Runs body; on #f, puts the capture stack and tags back as they were.
     (syntax-rules ()
@@ -2305,18 +2317,61 @@
     (syntax-rules ()
       [(_ st body) (let ([c (pst-caps st)] [t (pst-tags st)])
                      (let ([r body]) (pst-caps-set! st c) (pst-tags-set! st t) r))]))
-  (define (peg-collect st thunk)
+  (define (peg-collect st thunk . kind)
     ;; Runs thunk with a fresh capture stack; returns the result and the captures it made.
-    (let ([saved (pst-caps st)])
+    (let ([saved (pst-caps st)] [outer (pst-outer st)])
       (pst-caps-set! st '())
+      (pst-outer-set! st (cons (cons saved (if (pair? kind) (car kind) 'normal)) outer))
       (let* ([r (thunk)] [got (reverse (pst-caps st))])
         (pst-caps-set! st saved)
+        (pst-outer-set! st outer)
         (values r got))))
+  (define (peg-err fmt . args)
+    (let ([s (apply $string/format fmt args)] [e ($dyn ($kw "err"))])
+      (cond [(jbuffer? e) (jbuffer-append! e (s->bv s))]
+            [(procedure? e) (e s)]
+            [else (to-stderr s)])))
+  ;; RULE_DEBUG: the text ahead (at most 31 bytes), then the accumulate buffer, the
+  ;; capture stack and the tag stack when not empty.
+  (define (peg-debug st i)
+    (let* ([bytes (pst-bytes st)] [end (bytevector-length bytes)]
+           [m (if (jtruthy ($dyn ($kw "err-color"))) "%M" "%m")])
+      (let loop ([frames (reverse (pst-outer st))] [mode 'normal] [caps '()] [scratch '()])
+        (if (pair? frames)
+            (let ([level (reverse (caar frames))])
+              (loop (cdr frames) (case (cdar frames) [(acc) 'acc] [(normal) 'normal] [else mode])
+                    (if (eq? mode 'normal) (append caps level) caps)
+                    (if (eq? mode 'acc) (append scratch level) scratch)))
+            (let* ([level (reverse (pst-caps st))]
+                   [caps (if (eq? mode 'normal) (append caps level) caps)]
+                   [scratch (if (eq? mode 'acc) (append scratch level) scratch)]
+                   [tags (reverse (pst-tags st))])
+              (peg-err "?? at [%s] (index %d)\n" (bv->s (bv-sub bytes i (min end (fx+ i 31)))) i)
+              (let ([acc (apply string-append (map to-string scratch))])
+                (unless (string=? acc "") (peg-err "accumulate buffer: %v\n" (string->jbuffer acc))))
+              (unless (null? caps)
+                (peg-err "stack [%d]:\n" (length caps))
+                (let each ([cs caps] [k 0])
+                  (unless (null? cs) (peg-err (string-append "  [%d]: " m "\n") k (car cs)) (each (cdr cs) (fx+ k 1)))))
+              (unless (null? tags)
+                (peg-err "tag stack [%d]:\n" (length tags))
+                (let each ([ts tags] [k 0])
+                  (unless (null? ts)
+                    (peg-err (string-append "  [%d] tag=%d: " m "\n") k
+                             (if (eq? (caar ts) jnil) 0 (hashtable-ref (pst-tagnums st) (caar ts) 0)) (cdar ts))
+                    (each (cdr ts) (fx+ k 1)))))
+              i)))))
   (define (sub-string st a b) (bv->s (bv-sub (pst-bytes st) a b)))
-  (define (opt-tag rest) (if (pair? rest) (car rest) jnil))
 
   (define (peg-compile pat)
-    (let ([rules (make-eq-hashtable)])   ; grammar table -> (key -> box of matcher)
+    (let ([rules (make-eq-hashtable)]   ; grammar table -> (key -> box of matcher)
+          [tagnums (make-hashtable equal-hash equal?)] [backref? #f])
+      ;; Tags are numbered from 1 in order of first use, as emit_tag; only (debug) shows them.
+      (define (tag! k) (unless (hashtable-contains? tagnums k) (hashtable-set! tagnums k (fx+ 1 (hashtable-size tagnums)))) k)
+      (define (opt-tag rest) (if (and (pair? rest) (not (eq? (car rest) jnil))) (tag! (car rest)) jnil))
+      (define (nat x) (unless (and (fixnum? x) (fx>= x 0)) (pfail "expected non-negative integer, got ~a" ($describe x))) x)
+      (define (arity h a lo hi)
+        (let ([n (length a)]) (unless (and (fx<= lo n) (fx<= n hi)) (pfail "arity mismatch in ~a, expected ~a to ~a arguments, got ~a" h lo hi n))))
       (define (rule k gs)
         (let loop ([gs gs])
           (cond [(null? gs)
@@ -2337,6 +2392,7 @@
                 (unbox bx)))))
       (define (c p gs)
         (cond
+          [(jbuffer? p) (c (jbuffer->string p) gs)]
           [(string? p)
            (let ([len (string-length p)] [codes (map char->integer (string->list p))])
              (lambda (st i)
@@ -2358,7 +2414,7 @@
              (unless main (pfail "grammar has no :main rule"))
              (rule-in p ($kw "main") main (cons p gs)))]
           [(vector? p) (seq (map (lambda (x) (c x gs)) (vector->list p)))]
-          [(peg-head p) => (lambda (h) (op h (if (eq? h 'repeat-n) p (cdr p)) gs))]
+          [(peg-head p) => (lambda (h) (when (eq? h 'repeat-n) (arity "repeat" p 2 2) (nat (car p))) (op h (if (eq? h 'repeat-n) p (cdr p)) gs))]
           [else (pfail "bad pattern ~a" ($describe p))]))
       (define (seq ms)
         (cond [(null? ms) (lambda (st i) i)]
@@ -2369,20 +2425,23 @@
                           (cond [(null? ms) i]
                                 [((car ms) st i) => (lambda (j) (loop (cdr ms) j))]
                                 [else #f]))))]))
+      ;; RULE_BETWEEN: an unbounded repetition stops at a zero-width match, dropping that
+      ;; iteration and its captures; a bounded one counts it.
       (define (repeat m lo hi)
         (lambda (st i)
           (with-restore st
             (let loop ([i i] [k 0])
-              (let ([j (and (or (not hi) (fx< k hi)) (m st i))])
-                (cond [(and j (not (fx= j i))) (loop j (fx+ k 1))]
-                      [j (if (fx>= (fx+ k 1) lo) j (loop j (fx+ k 1)))]
+              (let ([j (and (or (not hi) (fx< k hi))
+                            (with-restore st (let ([j (m st i)]) (and j (or hi (not (fx= j i))) j))))])
+                (cond [j (loop j (fx+ k 1))]
                       [(fx>= k lo) i]
                       [else #f]))))))
-      (define (capture-op m rest f)
+      (define (capture-op m rest f . kind)
         ;; Runs m with its own capture stack, then pushes (f start end got) unless it is #f.
-        (lambda (st i)
-          (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
-            (and j (let ([v (f i j got)]) (and v (begin (pst-push! st (car v) (opt-tag rest)) j)))))))
+        (let ([tag (opt-tag rest)])
+          (lambda (st i)
+            (let-values ([(j got) (apply peg-collect st (lambda () (m st i)) kind)])
+              (and j (let ([v (f i j got)]) (and v (begin (pst-push! st (car v) tag) j))))))))
       (define (narrow st end thunk)
         (let ([saved (pst-n st)]) (pst-n-set! st end) (let ([r (thunk)]) (pst-n-set! st saved) r)))
       (define (op h a gs)
@@ -2414,11 +2473,11 @@
             [(at-least) (repeat (sub 1) (car a) #f)]
             [(at-most) (repeat (sub 1) 0 (car a))]
             [(repeat repeat-n) (repeat (sub 1) (car a) (car a))]
-            [(if) (let ([m1 (sub 0)] [m2 (sub 1)]) (lambda (st i) (and (probe st (m1 st i)) (m2 st i))))]
+            [(if) (let ([m1 (sub 0)] [m2 (sub 1)]) (lambda (st i) (with-restore st (and (m1 st i) (m2 st i)))))]
             [(if-not) (let ([m1 (sub 0)] [m2 (sub 1)]) (lambda (st i) (and (not (probe st (m1 st i))) (m2 st i))))]
             [(not !) (let ([m (sub 0)]) (lambda (st i) (and (not (probe st (m st i))) i)))]
             [(look >) (let ([off (if (null? (cdr a)) 0 (car a))] [m (c (if (null? (cdr a)) (car a) (cadr a)) gs)])
-                        (lambda (st i) (let ([j (fx+ i off)]) (and (fx<= 0 j (pst-n st)) (probe st (m st j)) i))))]
+                        (lambda (st i) (let ([j (fx+ i off)]) (and (fx<= 0 j (pst-n st)) (with-restore st (m st j)) i))))]
             [(to) (let ([m (sub 0)])
                     (lambda (st i) (let loop ([j i]) (cond [(fx> j (pst-n st)) #f] [(probe st (m st j)) j] [else (loop (fx+ j 1))]))))]
             [(thru) (let ([m (sub 0)])
@@ -2427,7 +2486,7 @@
              (let ([m (sub 0)] [tag (opt-tag (cdr a))])
                (lambda (st i) (let ([j (m st i)]) (and j (begin (pst-push! st (sub-string st i j) tag) j)))))]
             [(group) (capture-op (sub 0) (cdr a) (lambda (i j got) (list (list->jarray got))))]
-            [(accumulate %) (capture-op (sub 0) (cdr a) (lambda (i j got) (list (apply string-append (map to-string got)))))]
+            [(accumulate %) (capture-op (sub 0) (cdr a) (lambda (i j got) (list (apply string-append (map to-string got)))) 'acc)]
             [(replace /)
              (let ([m (sub 0)] [f (cadr a)] [tag (opt-tag (cddr a))])
                (lambda (st i)
@@ -2451,10 +2510,15 @@
                                                   (if (or (jarray? v) (vector? v) (list? v)) ($->list v) (list v)))
                                         j)))))))]
             [(number)
-             (let ([m (sub 0)] [tag (opt-tag (cdr a))])
+             (arity h a 1 3)
+             (let* ([base (and (pair? (cdr a)) (not (eq? (cadr a) jnil))
+                               (let ([b (cadr a)])
+                                 (unless (and (fixnum? b) (fx<= 2 b 36)) (pfail "expected integer between 2 and 36, got ~a" ($describe b)))
+                                 b))]
+                    [tag (if (pair? (cdr a)) (opt-tag (cddr a)) jnil)] [m (sub 0)])
                (lambda (st i) (let ([j (m st i)])
-                                (and j (let ([v (string->number (sub-string st i j))])
-                                         (and v (begin (pst-push! st (jnorm v) tag) j)))))))]
+                                (and j (let ([v (peg-number (sub-string st i j) base)])
+                                         (and v (begin (pst-push! st v tag) j)))))))]
             [(constant) (let ([v (car a)] [tag (opt-tag (cdr a))]) (lambda (st i) (pst-push! st v tag) i))]
             [(position $) (let ([tag (opt-tag a)]) (lambda (st i) (pst-push! st i tag) i))]
             [(line column)
@@ -2464,15 +2528,29 @@
                    (if (fx= k i)
                        (begin (pst-push! st (if (eq? h 'line) line col) tag) i)
                        (if (fx= (bytevector-u8-ref (pst-bytes st) k) 10) (loop (fx+ k 1) (fx+ line 1) 1) (loop (fx+ k 1) line (fx+ col 1)))))))]
-            [(argument) (let ([k (car a)] [tag (opt-tag (cdr a))]) (lambda (st i) (pst-push! st (list-ref (pst-args st) k) tag) i))]
-            [(drop only-tags) (let ([m (sub 0)]) (lambda (st i) (let-values ([(j got) (peg-collect st (lambda () (m st i)))]) j)))]
+            [(argument) (arity h a 1 2) (nat (car a))
+                        (let ([k (car a)] [tag (opt-tag (cdr a))]) (lambda (st i) (pst-push! st (list-ref (pst-args st) k) tag) i))]
+            [(drop) (let ([m (sub 0)])
+                      (lambda (st i) (let ([t (pst-tags st)])
+                                       (let-values ([(j got) (peg-collect st (lambda () (m st i)) 'inherit)])
+                                         (and j (begin (pst-tags-set! st t) j))))))]
+            [(only-tags) (let ([m (sub 0)]) (lambda (st i) (let-values ([(j got) (peg-collect st (lambda () (m st i)) 'inherit)]) j)))]
             [(backref ->)
-             (let ([key (car a)] [tag (opt-tag (cdr a))])
+             (set! backref? #t)
+             (let ([key (tag! (car a))] [tag (opt-tag (cdr a))])
                (lambda (st i) (let ([e (assoc key (pst-tags st))]) (and e (begin (pst-push! st (cdr e) tag) i)))))]
             [(backmatch)
-             (lambda (st i)
-               (let ([e (if (null? a) (and (pair? (pst-caps st)) (cons #f (car (pst-caps st)))) (assoc (car a) (pst-tags st)))])
-                 (and e ((c (to-string (cdr e)) gs) st i))))]
+             (set! backref? #t)
+             (let ([key (opt-tag a)])
+               (lambda (st i)
+                 (let ([e (assoc key (pst-tags st))])
+                   (and e (string? (cdr e))
+                        (let* ([bv (s->bv (cdr e))] [len (bytevector-length bv)] [bytes (pst-bytes st)])
+                          (and (fx<= (fx+ i len) (pst-n st))
+                               (let loop ([k 0])
+                                 (cond [(fx= k len) (fx+ i len)]
+                                       [(fx= (bytevector-u8-ref bv k) (bytevector-u8-ref bytes (fx+ i k))) (loop (fx+ k 1))]
+                                       [else #f]))))))))]
             [(error)
              (let ([m (if (null? a) (lambda (st i) i) (sub 0))])
                (lambda (st i)
@@ -2482,8 +2560,15 @@
             [(lenprefix)
              (let ([m (sub 0)] [body (sub 1)])
                (lambda (st i)
-                 (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
-                   (and j (pair? got) (fixnum? (car got)) ((repeat body (car got) (car got)) st j)))))]
+                 (let* ([t (pst-tags st)]
+                        [j (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
+                             (and j (pair? got) (fixnum? (car got)) (cons j (car got))))])
+                   (pst-tags-set! st t)
+                   (and j (with-restore st
+                            (let loop ([k 0] [p (car j)])
+                              (cond [(fx>= k (cdr j)) p]
+                                    [(body st p) => (lambda (q) (loop (fx+ k 1) q))]
+                                    [else #f])))))))]
             [(sub)
              (let ([w (sub 0)] [m (sub 1)])
                (lambda (st i) (let ([end (w st i)]) (and end (narrow st end (lambda () (m st i))) end))))]
@@ -2515,7 +2600,7 @@
                  (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
                    (and j (fx< k (length got)) (begin (pst-push! st (list-ref got k) tag) j)))))]
             [(unref)
-             (let ([m (sub 0)] [key (and (pair? (cdr a)) (cadr a))])
+             (let ([m (sub 0)] [key (and (pair? (cdr a)) (tag! (cadr a)))])
                (lambda (st i)
                  (let* ([before (pst-tags st)] [j (m st i)])
                    (and j (let keep ([ts (pst-tags st)] [acc '()])
@@ -2532,9 +2617,19 @@
                              [v (if (and signed? (fx> w 0) (>= u (expt 2 (- (* 8 w) 1)))) (- u (expt 2 (* 8 w))) u)])
                         (pst-push! st (jnorm v) tag)
                         (fx+ i w)))))]
-            [(debug ??) (lambda (st i) i)]
+            [(debug ??) (arity h a 0 0) peg-debug]
             [else (pfail "unknown operator ~a" h)])))
-      (c pat '())))
+      (let ([m (c pat '())]) (make-cpeg m backref? tagnums))))
+  ;; RULE_CAPTURE_NUM: base #f reads any Janet number literal, as scan-number.
+  (define (peg-number s base)
+    (if base
+        (let* ([s (list->string (remv #\_ (string->list s)))]
+               [neg? (and (fx> (string-length s) 0) (char=? (string-ref s 0) #\-))]
+               [body (if (or neg? (and (fx> (string-length s) 0) (char=? (string-ref s 0) #\+))) (substring s 1 (string-length s)) s)]
+               [v (and (fx> (string-length body) 0) (char-alphabetic-or-digit? (string-ref body 0)) (string->number body base))])
+          (and v (exact? v) (jnorm (if neg? (- v) v))))
+        (let ([v ($scan-number s)]) (and (not (eq? v jnil)) v))))
+  (define (char-alphabetic-or-digit? ch) (or (char-alphabetic? ch) (char-numeric? ch)))
 
   ;; Plain (uncompiled) patterns are compiled on first use and remembered while they live.
   (define compiled-patterns (make-weak-eq-hashtable))
@@ -2543,15 +2638,22 @@
           [(or (string? p) (fixnum? p) (boolean? p) (jkw? p)) (peg-compile p)]
           [(hashtable-ref compiled-patterns p #f) => values]
           [else (let ([m (peg-compile p)]) (hashtable-set! compiled-patterns p m) m)]))
-  (define (peg-run m bytes start args)
-    (let* ([st (make-pst bytes (bytevector-length bytes) '() '() args)] [r (m st start)])
+  (define (peg-run p bytes start args)
+    (let* ([st (make-pst bytes (bytevector-length bytes) '() '() args (cpeg-backref? p) (cpeg-tagnums p) '())]
+           [r ((cpeg-matcher p) st start)])
       (and r (cons r (reverse (pst-caps st))))))
+  (define (with-pinned x thunk)
+    (if (and (jbuffer? x) (not (hashtable-contains? pinned-buffers x)))
+        (dynamic-wind (lambda () (hashtable-set! pinned-buffers x #t)) thunk (lambda () (hashtable-delete! pinned-buffers x)))
+        (thunk)))
 
 
   (define (peg-input who x)
     (cond [(string? x) (s->bv x)] [(jbuffer? x) (bytes-of who x)]
           [else (jfail "~a: expected string or buffer, got ~a" who ($describe x))]))
   (define ($peg/match p text . opt)
+    (with-pinned text (lambda () (apply peg-match p text opt))))
+  (define (peg-match p text . opt)
     (let* ([start (if (and (pair? opt) (fixnum? (car opt))) (car opt) 0)]
            [r (peg-run (peg-matcher p) (peg-input 'peg/match text) start (if (pair? opt) (cdr opt) '()))])
       (if r (list->jarray (cdr r)) jnil)))
@@ -2585,8 +2687,8 @@
                     (bv->jbuffer (bv-cat (reverse (cons (bv-sub b (min next (bytevector-length b)) (bytevector-length b))
                                                         (if (and (fx= to from) (fx< from (bytevector-length b))) (cons (bv-sub b from (fx+ from 1)) out) out)))))))
               (bv->jbuffer (bv-cat (reverse (cons (bv-sub b i (bytevector-length b)) out)))))))))
-  (define ($peg/replace p sub text) (peg-replace 'peg/replace p sub text #f))
-  (define ($peg/replace-all p sub text) (peg-replace 'peg/replace-all p sub text #t))
+  (define ($peg/replace p sub text) (with-pinned text (lambda () (peg-replace 'peg/replace p sub text #f))))
+  (define ($peg/replace-all p sub text) (with-pinned text (lambda () (peg-replace 'peg/replace-all p sub text #t))))
 
   ;; ---- event loop -------------------------------------------------------------------
   ;; The program runs as the root task. A task that must wait (sleep, a channel) emits the

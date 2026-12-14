@@ -214,7 +214,7 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
   `backref`/`backmatch`, `cmt`, `cms`, `number`, `lenprefix`, `error`, `sub`, `split`, `til`,
-  `nth`, `only-tags`, `unref` and `uint`/`int`/`uint-be`/`int-be` (semantics from `peg.c`). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
+  `nth`, `only-tags`, `unref`, `uint`/`int`/`uint-be`/`int-be` and `debug`/`??` (printing to `(dyn :err)`), buffer literals, the peg methods (`(:match peg text)` and the others), and the input buffer pinned against growth during a match (semantics from `peg.c`; pegs cannot be marshalled). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
   `file/close`. OS: `os/getenv`, `os/setenv`, `os/time`, `os/clock`, `os/exit`, `os/cwd`,
   `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`, `os/environ`, `os/shell` (C `system`
   status, as Janet) and `os/execute` (flags `:e :p :x`; `:in`/`:out`/`:err` may be files, passed
