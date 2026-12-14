@@ -124,7 +124,7 @@
     (show-on-card state row)
     (when (= "exited" (p "status"))
       (put row :status :exited)
-      (put row :exited (tabseq [k :in ["exit_code" "shell_exit" "tail" "tail_cut" "error" "stopped"] :when (p k)] k (p k)))
+      (put row :exited (tabseq [k :in ["exit_code" "shell_exit" "tail" "tail_cut" "result" "error" "stopped"] :when (p k)] k (p k)))
       (put state :background-rows (filter |(not= row $) rows))
       (def ended (filter |(not= id ($ :id)) (ended-rows state)))
       (put state :ended-band-rows @[row ;(array/slice ended 0 (min (length ended) (dec ended-kept)))]))
@@ -182,11 +182,14 @@
   # An eval that printed nothing still answered: its call's result (an
   # (sh ...) returns what the command wrote) is what it ran to.
   (def lines (if (and (empty? streamed) (not live))
+               (if-let [r (get (row :exited) "result")
+                        _ (not (empty? (string/trim r)))]
+                 (string/split "\n" (string/trimr r "\n"))
                (if-let [card (tool-row-of (model :state) (row :tool-call-id))
                         text (card :text)
                         _ (not (empty? (string/trim (string text))))]
                  (string/split "\n" (string/trimr (string text) "\n"))
-                 streamed)
+                 streamed))
                streamed))
   (def new (exec-view-rows (row :id) lines (when-let [e (row :exited)] (e "error"))))
   (def context (exec-view-context row live))

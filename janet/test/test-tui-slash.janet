@@ -1098,4 +1098,22 @@
   (check (= "Opened notes.txt" (commands/open-changed-file model "notes.txt")))
   (set commands/changed-file-opener was))
 
+(deftest "/export never overwrites a file named outright; a chosen name steps past one"
+  (def d (string home "/export-target"))
+  (util/mkdirp d)
+  (spit (string d "/calc.py") "print(1)")
+  (spit (string d "/s.md") "old")
+  (def [p why] (commands/export-target (string d "/calc.py") "s.md"))
+  (check (and (nil? p) (string/find "already exists" why)) "a named file that exists is refused")
+  (check (= (string d "/calc.py") ((commands/export-target (string d "/calc.py!") "s.md") 0)) "! replaces it")
+  (check (= (string d "/s-2.md") ((commands/export-target d "s.md") 0)) "a folder's chosen name steps past the old export")
+  (check (= (string d "/new.md") ((commands/export-target (string d "/new.md") "s.md") 0)) "a new name is written as is"))
+
+(deftest "/themes with a name nobody knows keeps the line and says how to list them"
+  (def model (frame-model))
+  (type-string model "/themes nosuch")
+  (press model :enter)
+  (check (= "/themes nosuch" (string/trim (composer-value model))) (composer-value model))
+  (check (string/has-prefix? "/themes: no theme named" (status-said model)) (status-said model)))
+
 (finish)

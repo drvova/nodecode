@@ -17,6 +17,7 @@
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/theme)
 (import /nodecode/tui/history)
+(import /nodecode/tui/editor)
 (import /nodecode/tui/model :as m)
 (import /nodecode/tui/frame)
 (import /nodecode/tui/dialog)
@@ -245,5 +246,20 @@
   (check (not ((dialog/picker-highlighted-row d) :heading)) "the highlight is past it")
   (check (not (find |(= "/api/gateway/models" ($ 1)) calls)) "nothing is asked of the organism")
   (press model :escape))
+
+(deftest "/model PROVIDER MODEL sets this session's model only when the provider lists it"
+  (array/clear calls)
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 100 40))
+  (each c "/model acme nosuch" (press model (string/from-bytes c)))
+  (press model :enter)
+  (check (not (find |(= "POST" ($ 0)) calls)) "an unlisted model is not set")
+  (check (= "/model acme nosuch" (string/trim (editor/value (model :editor)))) "the line comes back to fix")
+  (check (string/find "No model nosuch under acme" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
+  (editor/reset (model :editor))
+  (each c "/model acme/m1" (press model (string/from-bytes c)))
+  (press model :enter)
+  (check (find |(and (= "POST" ($ 0)) (= "/api/gateway/sessions/s-mb/model" ($ 1)) (= "m1" (get ($ 2) "model"))) calls)
+         (string/format "%j" calls)))
 
 (finish)

@@ -2080,7 +2080,7 @@ print(json.dumps({"seen": seen}))
                                                     "message" "[eval 2 exited: exited]\n"} "t2"))
   (def last-row (last (ig/transcript-rows state)))
   (check (= :system-notice (last-row :kind)) "the wake is no user prompt")
-  (check (= "woke: eval 2 exited: exited" (last-row :text)) (last-row :text)))
+  (check (= "woke: eval 2 finished" (last-row :text)) (last-row :text)))
 
 (deftest "a wake whose input does not name it turns into a notice once its turn starts"
   (def state (ig/make-state))
@@ -2089,6 +2089,16 @@ print(json.dumps({"seen": seen}))
   (ig/apply-event state (ev "turn.started" {"kind" "wake" "input" "[eval 3 exited: exited]\nfinished"} "t9"))
   (def rows (ig/transcript-rows state))
   (check (not (find |(and (= :text ($ :kind)) (= "user" ($ :role))) rows)) "no user prompt left")
-  (check (find |(= "woke: eval 3 exited: exited" ($ :text)) rows) "the notice in its place"))
+  (check (find |(= "woke: eval 3 finished" ($ :text)) rows) "the notice in its place"))
+
+(deftest "a backgrounded eval that printed nothing closes its card with what it ran to"
+  (def state (ig/make-state))
+  (ig/ingest-tool-call-fact state "call-9" "eval" "{}" :turn-id "t1")
+  (ig/ingest-tool-result-fact state "call-9" "eval" "{\"status\":\"running\"}" :turn-id "t1"
+                              :metadata {"background_shell" {"status" "running"}})
+  (ig/ingest-tool-result-fact state "call-9" "eval" "" :turn-id "t1"
+                              :metadata {"background_shell" {"status" "exited" "exit_code" 0 "result" "finished"}})
+  (def card (find |(= :tool-call ($ :kind)) (ig/transcript-rows state)))
+  (check (= "finished" (card :text)) (card :text)))
 
 (finish)

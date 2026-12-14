@@ -100,6 +100,10 @@
   (when-let [c (exit-code ev)] (put out "exit_code" c))
   (unless (empty? tail) (put out "tail" tail))
   (when cut (put out "tail_cut" true))
+  # An eval that printed nothing still answered: what it ran to (an (sh ...)
+  # returns what the command wrote) closes its card.
+  (when (and (empty? tail) (bytes? (ev :result)) (not (empty? (string/trim (ev :result)))))
+    (put out "result" (string/slice (ev :result) 0 (min (length (ev :result)) tail-bytes))))
   (when-let [r (error-report ev)] (put out "error" r))
   (when-let [s (stop-document ev)] (put out "stopped" s))
   out)

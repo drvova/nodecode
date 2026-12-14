@@ -374,9 +374,10 @@
     (not exited)
     (do (put row :text (if (bytes? result) (string result) (if (nil? result) "" (json/encode result))))
       (put row :text-rev (inc (row :text-rev))))
-    # Its last lines close the card, live or replayed alike.
-    (bytes? (shell "tail"))
-    (do (put row :text (string (shell "tail")))
+    # Its last lines close the card, live or replayed alike; what it ran
+    # to when it printed nothing.
+    (or (bytes? (shell "tail")) (bytes? (shell "result")))
+    (do (put row :text (string (or (shell "tail") (shell "result"))))
       (put row :text-rev (inc (row :text-rev)))))
   (def error-p (or error-p (and exited (= 1 (shell "exit_code")))))
   (put row :tool-status (cond (and (dictionary? metadata) (dictionary? (metadata "stopped"))) "stopped"
@@ -653,8 +654,12 @@
   "`woke: eval 2 exited: exited', a wake input's first line as a notice."
   [content]
   (def head (string/trim (or (first (string/split "\n" (or content ""))) "")))
-  (string "woke: " (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head))
-                     (string/slice head 1 -2) head)))
+  (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head)) (string/slice head 1 -2) head))
+  # `eval 2 exited: exited' says its end once: `eval 2 finished'.
+  (def m (peg/match ~(* "eval " (<- :d+) " exited: " (<- (some 1))) bare))
+  (string "woke: " (if m
+                     (string "eval " (m 0) " " (case (m 1) "exited" "finished" (m 1)))
+                     bare)))
 
 (defn ingest-turn-started
   "Stamp the durable start time; retire the previous turn's resting status

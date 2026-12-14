@@ -29,6 +29,8 @@
 (import ../import/worlds)
 (import ./dialog)
 (import ./composer)
+(import ./editor)
+(import ./history)
 (import ./transcript/layout :as lay)
 (import ./transcript/markdown :as md)
 (import ./format)
@@ -238,6 +240,11 @@
                :summary-rows (context-summary-rows model data)
                :selection (or (and back (find-index |(= back ($ :value)) rows)) 0)
                :hint "enter open  esc close  ↑↓ navigate"))
+             # A part by no name: said as a refusal, the line back to fix.
+             (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
+             (do (when (empty? (editor/value (model :editor)))
+                   (history/replace-composer-text model (string "/context " args)))
+               (show model (string "/context: no part named \"" args "\"; /context alone lists them") :error-p true))
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
 
 # ------------------------------------------------------------------- /btw

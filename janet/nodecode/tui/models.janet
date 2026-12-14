@@ -26,6 +26,8 @@
 (import ./dialog)
 (import ./format)
 (import ./composer)
+(import ./editor)
+(import ./history)
 (import ./model :as m)
 (import ./transcript/layout :as lay)
 (import ./paint)
@@ -211,6 +213,30 @@
                   (show model (string "Model: " p "/" mdl
                                       (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") "")))
                   (when then (then model tokens)))))))
+
+(defn land-model-named
+  "/model ARGS: `PROVIDER MODEL' or `provider/model', set as this session's
+  model once the provider's listing names it; refused, said, the line put
+  back to fix, otherwise (a model nobody serves would only fail the next
+  turn)."
+  [model args]
+  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "/" " " (string/trim args)))))
+  (defn refuse [why]
+    (when (empty? (editor/value (model :editor)))
+      (history/replace-composer-text model (string "/model " (string/trim args))))
+    (show model why :error-p true))
+  (if (not= 2 (length words))
+    (refuse "/model takes PROVIDER MODEL (or provider/model); /model alone opens the list")
+    (let [[p mdl] words]
+      (api-call model "GET" "/api/gateway/models" nil
+                (fn [model v]
+                  (def listed (and (not (v :error))
+                                   (find |(and (= p ($ "provider"))
+                                               (= (string/ascii-lower mdl) (string/ascii-lower (or ($ "model") ""))))
+                                         (or (get v "models") []))))
+                  (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
+                        (nil? listed) (refuse (string "No model " mdl " under " p ": /model alone lists them"))
+                        (land-model model [p (listed "model")] :session nil)))))))
 
 (defn- iso-seconds
   "ISO, a fact's UTC time, as epoch seconds, or nil."

@@ -753,7 +753,7 @@
 (def line-shell-commands
   "The names the line shell's own handlers answer (shell/slash-command) and
   this catalog has no dialog for."
-  @["new" "resume" "model" "effort" "state" "answer" "cancel" "add" "remove" "rollback" "channels"])
+  @["new" "resume" "effort" "state" "answer" "cancel" "add" "remove" "rollback" "channels"])
 
 (def handlers
   "Builtin name -> (fn [model args] -> [model cmd] or nil)."
@@ -838,6 +838,31 @@
         (or (string/has-suffix? "/" given) (util/dir? given)) (util/path-join given name)
         given))
 
+(defn export-target
+  "Where /export ARGS writes NAME, or [nil why]: a file named outright that
+  already exists is kept unless ARGS end in `!'; a name the export chose
+  (a folder, or no ARGS) steps to `NAME-2.md', `-3' ... past files there.
+  => [path nil] or [nil refusal]."
+  [args name]
+  (def t (string/trim (or args "")))
+  (def force (string/has-suffix? "!" t))
+  (def t (if force (string/trimr (string/slice t 0 -2)) t))
+  (def path (markdown-export-path t name))
+  # Named outright, the path ends in the name typed; else the export chose it.
+  (def chosen (or (empty? t) (not= (util/basename path) (util/basename t))))
+  (cond
+    (not (os/stat path)) [path nil]
+    force [path nil]
+    chosen
+    (let [base (util/basename path)
+          dot (last (or (string/find-all "." base) []))
+          stem (if (and dot (pos? dot)) (string/slice path 0 (- (length path) (- (length base) dot))) path)
+          ext (if (and dot (pos? dot)) (string/slice base dot) "")]
+      (var n 2)
+      (while (os/stat (string stem "-" n ext)) (++ n))
+      [(string stem "-" n ext) nil])
+    [nil (string path " already exists: /export " t "! replaces it")]))
+
 (defn run-export
   "/export ARGS: this shell's session as Markdown, in a file where this
   shell runs (markdown-export-path).  The gateway writes the text, this
@@ -859,7 +884,8 @@
                                                   (or (headers "content-disposition") ""))]
                           n)
                         "session.md"))
-          (def path (markdown-export-path args name))
+          (def [path refusal] (export-target args name))
+          (when refusal (error refusal))
           (try (do (util/mkdirp (util/dirname path)) (spit path body))
             ([e] (error (string "could not write " path " (" e ")"))))
           (string "exported to " path))
@@ -932,7 +958,12 @@
                            (if (empty? args) (open-themes-dialog model)
                              (try (do (themes/engage-theme :name args) (themes/save-theme-selection args)
                                     (put model :transcript-dirty true) (show model (string "Theme: " args)))
-                               ([e] (show model (string "themes: " e) :error-p true))))
+                               ([e] (when (empty? (editor/value (model :editor)))
+                                      (history/replace-composer-text model (string "/themes " args)))
+                                    (show model (if (string/find "not found" (string e))
+                                                  (string "/themes: no theme named \"" args "\"; /themes alone lists them")
+                                                  (string "/themes: " e))
+                                          :error-p true))))
                            [model nil])
                 "details" (fn [model args]
                             (case (string/ascii-lower args)
@@ -987,7 +1018,11 @@
                                                 (fallback model (string "/snapshots " args))))
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
                 "exit" (fn [model args] [model (msg/quit-cmd)])
-                "models" (bare "models" (fn [model] (models/open-models-picker model)))
+                "models" (fn [model args]
+                           (if (empty? (string/trim args))
+                             (models/open-models-picker model)
+                             (models/land-model-named model args))
+                           [model nil])
                 "setup" (bare "setup" setup/open-setup)
                 "login" (bare "login" (fn [model] (account-login/open-login model)))
                 "logout" (bare "logout" account-login/open-logout)

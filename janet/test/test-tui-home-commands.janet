@@ -735,4 +735,12 @@ print(json.dumps(res))
   (check (index-of "Pull its distribution" (labels-of @{:name "d" :home dist})) "a checkout: offered")
   (check (= :install (last (last home/roster-acts))) "the roster's Install a distribution"))
 
+(deftest "/context with a part by no name keeps the line and says how to list them"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] @{"text" "context: no part by that name; /context alone shows them all"}})
+  (def model (frame-model))
+  (run-line model "/context x")
+  (check (= "/context x" (string/trim (editor/value (model :editor)))) (editor/value (model :editor)))
+  (check (= "/context: no part named \"x\"; /context alone lists them" (status-said model)) (status-said model)))
+
 (finish)
