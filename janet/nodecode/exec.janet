@@ -105,6 +105,8 @@
         (util/kill-tree proc)))
     (def code (os/proc-wait proc))
     (set exited true)
+    # The call reads as failed when its value is a command that failed.
+    (when-let [c (dyn :nc/ctx)] (put c :last-sh-exit code))
     (def text (string (if killed (string (buffer/slice out 0 cap) "\n[output past " cap " characters; the command was killed]") out)))
     (if (zero? code) text (string text (if (string/has-suffix? "\n" text) "" "\n") "[exit " code "]"))))
 
@@ -677,7 +679,12 @@
             [(json/encode {"status" "running" "eval_id" (ev :id)}) false ev])
         (do
           (registry/unwatch-fiber (ev :fiber))
-          [(ev :result) (truthy? (ev :error)) ev])))))
+          # A form whose value is a command that exited non-zero failed, as
+          # its [exit N] says (upstream's exec-end): the transcript marks it.
+          (def code (get-in ev [:ctx :last-sh-exit]))
+          (def sh-failed (and (number? code) (not= 0 code) (string? (ev :result))
+                              (string/has-suffix? (string "[exit " code "]") (string/trimr (ev :result)))))
+          [(ev :result) (or (truthy? (ev :error)) sh-failed) ev])))))
 
 # ---------------------------------------------------------- background API
 

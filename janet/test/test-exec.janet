@@ -32,6 +32,12 @@
 (deftest "sh merges output and reports the exit"
   (def [t] (ev "(sh \"echo out; echo err >&2; exit 3\")"))
   (check (string/find "[text: 3 lines, 16 characters]\nout\nerr\n[exit 3]" t) "multi-line text prints raw, as a file reads")
+  (def [_ e] (ev "(sh \"echo out; echo err >&2; exit 3\")"))
+  (check e "a form whose value is a failed command is a failed call")
+  (def [t1 e1] (ev "(sh \"echo yes\")"))
+  (check (not e1) (string "exit 0 stands: " t1))
+  (def [t3 e3] (ev "(do (sh \"exit 1\") :done)"))
+  (check (not e3) (string "a failed command the form went past is not the call's failure: " t3))
   (def [t2] (ev (string "(sh " pwd-argv ")")))
   (check (string/find home-said t2) "runs in the session's folder"))
 
