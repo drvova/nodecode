@@ -474,6 +474,20 @@
 
 # ------------------------------------------------------- gateway, http
 
+(deftest "a call cut off by a stop is listed under its turn, cancelled"
+  (def w (turn/new-session :cwd (workspace)))
+  (store/append (st) w "turn.started" {"input" "Run sleep 15"} :turn-id "tc")
+  (store/append (st) w "turn.tool_call_started" {"call-id" "c1" "tool-name" "sh" "arguments" "{\"command\":\"sleep 15\"}"} :turn-id "tc")
+  (def running (checkpoint/session-checkpoints (st) w))
+  (check (not (find |(= "c1" ($ :tool-call-id)) running)) "a call still running is not listed yet")
+  (store/append (st) w "turn.cancelled" {"reason" "interrupted"} :turn-id "tc")
+  (def rows (checkpoint/session-checkpoints (st) w))
+  (def cut (find |(= "c1" ($ :tool-call-id)) rows))
+  (check cut "the cut-off call is listed")
+  (check (and cut (= "cancelled" (cut :ending)) (= "sh" (cut :tool-name))) (string/format "%j" cut))
+  (def json (checkpoint/listing-json (st) w))
+  (check (find |(and (= "tool_result" ($ "kind")) (= "cancelled" ($ "ending"))) (json "checkpoints")) "on the wire too"))
+
 (def port (gateway/start))
 (def token (gateway/operator-token))
 

@@ -507,4 +507,15 @@
   (check (and head (string/find "Create a file hello.txt" head)) (string "the ask reads: " head))
   (press model :escape))
 
+(deftest "tree: a call the stop cut off says so under its turn"
+  (def cut (map table/clone listing))
+  (put (cut 1) "ending" "cancelled")
+  (stub-gateway @{base [200 @{"checkpoints" cut}]})
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (press model :up)
+  (press model :right)
+  (check (string/find "ls -la · stopped" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")) "the call says stopped")
+  (press model :escape))
+
 (finish)

@@ -582,6 +582,9 @@
   (def answers @{})
   (def calls @{})
   (def recorders @{})
+  # The calls a result came back for: one started and never answered was
+  # cut off (the turn stopped while it ran), and is listed as such.
+  (def resulted @{})
   (defn ending-of [t] (or (endings t) (do (put endings t @{:inputs 0}) (endings t))))
   (each id (standing-chain st sid)
     (each e (own-events st id)
@@ -591,6 +594,7 @@
         "turn.started" (when-let [o (turn-origin p)] (put origins t o))
         "turn.tool_call_started" (put calls (p "call-id") {:command (tool-command-string (p "arguments"))
                                                            :started-at (e "occurred_at")})
+        "turn.tool_result" (put resulted (p "call-id") true)
         "turn.input_committed" (let [x (ending-of t)] (put x :inputs (inc (x :inputs))))
         "turn.assistant_message_completed"
         (let [text (string/join (seq [b :in (or (p "blocks") []) :when (= "text" (b "type"))] (b "text")) "")]
@@ -604,12 +608,21 @@
   (eachk t recorders (put origins t "reflection"))
   (defn rows-for [id chain]
     (seq [e :in (own-events st id)
-          :when (index-of (e "type") ["turn.started" "turn.tool_result"])
-          :when (or (nil? chain) (chain (e "turn_id")))]
+          :when (index-of (e "type") ["turn.started" "turn.tool_result" "turn.tool_call_started"])
+          :when (or (nil? chain) (chain (e "turn_id")))
+          :when (or (not= "turn.tool_call_started" (e "type"))
+                    (and (not (resulted (get-in e ["payload" "call-id"])))
+                         (get-in endings [(e "turn_id") :ended-at])))]
       (def p (e "payload"))
-      (if (= "turn.started" (e "type"))
+      (case (e "type")
+        "turn.started"
         @{:kind "user_message" :turn-id (e "turn_id") :prompt (or (p "input") "")
           :started-at (e "occurred_at") :log-position (e "seq")}
+        "turn.tool_call_started"
+        @{:kind "tool_result" :turn-id (e "turn_id") :tool-call-id (or (p "call-id") "")
+          :tool-name (or (p "tool-name") "") :tool-command (tool-command-string (p "arguments"))
+          :started-at (e "occurred_at") :ended-at (get-in endings [(e "turn_id") :ended-at])
+          :ending "cancelled" :log-position (e "seq")}
         (let [call-id (or (p "call-id") "")
               call (calls call-id)]
           @{:kind "tool_result" :turn-id (e "turn_id") :tool-call-id call-id

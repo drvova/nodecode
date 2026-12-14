@@ -456,7 +456,9 @@
                (seg :text "    ┆ " :tone :scrollbar-rail)])
     (def name (let [n (str (entry "tool_name"))] (if (and n (pos? (length n))) n "tool")))
     (def call [(seg :text (string name "  ") :tone :tool)
-                (seg :text (or (str (entry "tool_command")) "") :tone (if selected :foreground :muted))])
+                (seg :text (or (str (entry "tool_command")) "") :tone (if selected :foreground :muted))
+                # A call the turn's stop cut off, as the transcript says it.
+                ;(if (= "cancelled" (entry "ending")) [(seg :text " · stopped" :tone :warn)] [])])
     (def columns [(seg :text (string/format "%7s" (if span (format/format-turn-elapsed span) "")) :tone :sheet-undone)
                   (seg :text " " :tone plain)])
     (metro-row left call nil nil columns room selected)))
