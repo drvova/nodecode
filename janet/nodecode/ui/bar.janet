@@ -42,13 +42,19 @@
   "LEFT and the first of the RIGHT alternatives that fits laid in WIDTH
   columns: a table of :segs (the segments in order, spacers included),
   :used (the columns LEAD and they take), :right (the alternative that
-  stood, or nil) and :lead."
-  [left right width &named lead trail min-gap flush align span fill]
+  stood, or nil) and :lead.  FILL, (fn [n]) -> segs or nil, draws the gap;
+  with no alternative fitting MIN-GAP it takes the room alone, and where
+  it draws nothing there the alternatives try FALLBACK-GAP."
+  [left right width &named lead trail min-gap flush align span fill fallback-gap]
   (default lead 0) (default trail 0) (default min-gap 0) (default flush true)
   (def left (text/clip-segs left (max 1 (- width lead)) :mark "…"))
   (def lw (text/segs-width left))
   (var rw 0)
-  (def chosen (find |(<= (+ lead lw min-gap (set rw (text/segs-width $)) trail) width) (or right [])))
+  (defn first-fit [gap] (find |(<= (+ lead lw gap (set rw (text/segs-width $)) trail) width) (or right [])))
+  (def room (- width lead lw trail))
+  (var chosen (first-fit min-gap))
+  (def alone (and (not chosen) fill (pos? room) (fill room)))
+  (when (and (not chosen) (not alone) fallback-gap) (set chosen (first-fit fallback-gap)))
   (def segs @[])
   (var used (+ lead lw))
   (cond
@@ -56,10 +62,13 @@
     (let [gap (if flush (- width lead lw rw trail) min-gap)]
       (array/concat segs left)
       (when (pos? gap)
-        (if fill (array/concat segs (fill gap)) (array/push segs (spacer gap)))
+        (array/concat segs (or (and fill (fill gap)) [(spacer gap)]))
         (+= used gap))
       (array/concat segs chosen)
       (+= used rw))
+    alone
+    (do (array/concat segs left alone)
+      (+= used room))
     (and align (not= align :start))
     (let [room (- width lead trail)
           slack (max 0 (- room (or span lw)))
@@ -109,7 +118,7 @@
   (def opts (fn [w] (fit (or (props :left) []) (props :right) w
                          :lead (props :lead) :trail (props :trail) :min-gap (props :min-gap)
                          :flush (get props :flush true) :align (props :align) :span (props :span)
-                         :fill (props :fill))))
+                         :fill (props :fill) :fallback-gap (props :fallback-gap))))
   (layout/leaf
     @{:id (props :id) :width (or (props :width) :grow) :height 1 :priority (props :priority)
       :min-width (props :min-width) :max-width (props :max-width) :pen (props :pen) :ground (props :ground)

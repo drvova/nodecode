@@ -937,6 +937,15 @@
     (put (wide :state) :context-usage (state :context-usage))
     (def row (lay/plain-frame-row (footer-text wide)))
     (check (string/find "━" row) (string w " columns, a long folder: the gauge stays: " row)))
+  # Where neither the folder nor its room beside the gauge fit, the gauge
+  # stands alone: never a lane of blank columns.
+  (loop [w :range [44 100 2]]
+    (def m (frame-model w 24))
+    (put m :target @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"})
+    (put (m :state) :session-usage (state :session-usage))
+    (put (m :state) :context-usage (state :context-usage))
+    (def row (lay/plain-frame-row (footer-text m)))
+    (check (or (string/find "━" row) (string/find "work" row) (< w 70)) (string w ": " row)))
   (os/cd was-cwd)
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 

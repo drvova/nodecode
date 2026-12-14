@@ -71,7 +71,7 @@
   rail, the first of RIGHTS (alternative seg lists) that fits ending where
   the message boxes end, none when none fits."
   [left rights width &named id fill min-gap]
-  (bar/node {:id id :left left :right rights :lead 3 :min-gap (or min-gap 2) :fill fill
+  (bar/node {:id id :left left :right rights :lead 3 :min-gap (or min-gap 2) :fill fill :fallback-gap (when min-gap 2)
              :trail (- width 2 (m/transcript-text-width width))}))
 
 (defn format-occupancy-percent "Occupancy as a tenth-precision percent, half-up." [used window]
@@ -266,14 +266,17 @@
   # The nodecode.ai meter (tui/account-meter) leads while it fits: it is
   # shed after the profile and the gateway, before the folder.
   (def meter (account-meter/meter-segs model provider))
+  # With no folder that leaves the gauge its room, the gauge stands alone
+  # in what is left (ui/bar's fill): never a lane of blank columns.
+  (def gauge (context-gauge-segs model 14))
   (chrome-bar left (if meter
                      [;(map |[;meter (seg :text " · " :tone :muted) ;$] places) (last places)]
                      places)
               width :id :footer
               # A meter to show keeps its room: the folder is named shorter
               # first (the gauge's columns and a blank each side).
-              :min-gap (if (context-gauge-segs model 14) 16 2)
-              :fill (fn [n] (or (context-gauge-segs model n) [@{:text (text/spaces n)}]))))
+              :min-gap (if gauge 16 2)
+              :fill (fn [n] (context-gauge-segs model n))))
 
 # ------------------------------------------------------------- the live bar
 
