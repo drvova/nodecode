@@ -1347,12 +1347,21 @@
             (begin (foreign-set! 'void* arr (* w i) (car ps)) (loop (cdr ps) (+ i 1)))))
       (cons arr ps)))
   (define (free-c-array! a) (for-each foreign-free (cdr a)) (foreign-free (car a)))
+  ;; fcntl(fd, F_SETFD, FD_CLOEXEC). fcntl is variadic: on Apple arm64 a variadic argument goes
+  ;; on the stack, not in a register, so Chez 10 must be told (__varargs_after 2); Chez 9.5 has
+  ;; no such convention and runs on no platform where it matters.
+  (define-syntax fcntl-proc
+    (lambda (x)
+      (if (call-with-values scheme-version-number (lambda (major . rest) (>= major 10)))
+          #'(foreign-procedure (__varargs_after 2) "fcntl" (int int int) int)
+          #'(foreign-procedure "fcntl" (int int int) int))))
+  (define (set-cloexec! fd) ((fcntl-proc) fd 2 1))
   (define (make-pipe!)
     (let ([fds (make-bytevector 8 0)])
       (unless (fx= 0 ((foreign-procedure "pipe" (u8*) int) fds)) (jfail "os/spawn: cannot create a pipe"))
       (let ([r (bytevector-s32-native-ref fds 0)] [w (bytevector-s32-native-ref fds 4)])
         ;; Close-on-exec, so later children do not hold this pipe open; dup2 in the child clears it.
-        (for-each (lambda (fd) ((foreign-procedure "fcntl" (int int int) int) fd 2 1)) (list r w))
+        (set-cloexec! r) (set-cloexec! w)
         (values r w))))
   (define (posix-spawn who args flags env)
     (load-libc!)
@@ -1596,7 +1605,7 @@
       (let ([fd (sock-new (car (car as)) type)])
         (cond [(not fd) (loop (cdr as))]
               [(fx= 0 (f fd (cdr (car as))))
-               (unless windows? ((foreign-procedure "fcntl" (uptr int int) int) fd 2 1))  ; close-on-exec
+               (unless windows? (set-cloexec! fd))
                fd]
               [else (sock-close! fd) (loop (cdr as))]))))
   (define (sock-connect fd sa) ((foreign-procedure "connect" (uptr u8* int) int) fd sa (bytevector-length sa)))
@@ -1668,7 +1677,7 @@
                      ((foreign-procedure "accept" (uptr uptr uptr) uptr) (jsock-fd l) 0 0)
                      ((foreign-procedure "accept" (uptr uptr uptr) int) (jsock-fd l) 0 0))])
           (when (eqv? c (if windows? #xFFFFFFFFFFFFFFFF -1)) (jfail "net/accept: accept failed"))
-          (unless windows? ((foreign-procedure "fcntl" (uptr int int) int) c 2 1))
+          (unless windows? (set-cloexec! c))
           (make-jsock c 'stream))))
   (define ($net/accept-loop l handler)
     (let loop ()
