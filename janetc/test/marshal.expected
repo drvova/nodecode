@@ -1,0 +1,41 @@
+201|203|202
+1|127|128 199|191 255|160 0|159 255
+205 0 0 32 0|205 0 0 39 16|205 128 0 0 0
+200 0 0 0 0 0 0 248 63|200 0 0 0 0 0 0 112 66
+206 2 97 98|208 1 107|207 3 115 121 109|214 1 120
+209 2 1 2|210 2 1 1 2|210 2 0 1 2|210 0 0
+213 1 208 1 97 1|211 1 208 1 97 1
+209 2 206 2 104 105 218 1|209 2 206 2 104 105 206 2 104 105
+209 1 218 0
+212 1 211 1 208 1 98 2 208 1 97 1
+223 1 213 1 208 1 98 2 208 1 97 1
+210 2 0 200 0 0 0 0 0 0 248 63 218 0
+216 5 112 114 105 110 116
+true
+
+217 207 12 99 111 114 101 47 99 104 97 110 110 101 108 0 0 2 1 7
+truetruetruetrue
+truetruetrue
+true
+truetrue
+truetrue2
+122
+true
+127
+13v
+core/peg true 
+true 
+112 114 101 1
+10000 -8192 brackets true
+3
+
+42
+cannot marshal <function>: janetc compiles functions to machine code, so they have no bytecode to marshal; pass them by name in a reverse-lookup table
+cannot marshal <fiber>: janetc fibers run on native continuations, which cannot be marshalled
+no registry value and cannot marshal <core/file>
+unexpected end of source
+invalid reference 5
+unexpected end of source
+cannot unmarshal a function: janetc has no bytecode interpreter
+unknown abstract type
+cannot unmarshal core/peg: Janet's PEG bytecode is not readable by janetc

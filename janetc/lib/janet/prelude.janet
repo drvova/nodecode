@@ -613,3 +613,12 @@
     ds))
 (defn even? [x] (= 0 (compare 0 (mod x 2))))
 (defn odd? [x] (= 0 (compare 1 (mod x 2))))
+
+# ---- images --------------------------------------------------------------------------
+# Janet fills these from the root environment so that core functions marshal by name.
+# Compiled programs have no runtime root environment of bindings, so here they start
+# empty; a program may add its own entries.
+(def load-image-dict @{})
+(def make-image-dict @{})
+(defn make-image [env] (marshal env make-image-dict))
+(defn load-image [image] (unmarshal image load-image-dict))

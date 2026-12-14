@@ -183,6 +183,22 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   `ev/close` and the stream methods; reads of a regular file are always ready, so they return at
   once. `file/` I/O still blocks the loop. A stream opened with `:N`/`:V` or without `:r`/`:w`
   holds no descriptor.
+- `marshal` (with the reverse-lookup table, output buffer and no-cycles arguments), `unmarshal`
+  (with a lookup table), `env-lookup`, `make-image` and `load-image` follow `marsh.c` and write
+  Janet's byte format: lead bytes, the 1/2/5-byte integer encoding, reals as 8 little-endian
+  bytes on every platform, tuple bracket flags, table and struct prototypes, and back-references
+  numbered as Janet numbers them, so plain data (nil, booleans, numbers, strings, symbols,
+  keywords, buffers, arrays, tuples, tables, structs, cycles and shared values) and channels
+  (`core/channel`, threaded or not) pass between janetc and Janet in both directions. Table and
+  struct entries are written in this runtime's hash order rather than Janet's, so the bytes can
+  differ while the value read back is the same. An empty bracket tuple marshals as an empty
+  paren tuple (there is only one empty tuple here). Functions, closures and fibers are compiled
+  to machine code and cannot be marshalled or unmarshalled: they travel only by name through
+  the lookup tables, and `make-image-dict`/`load-image-dict` start empty since a compiled
+  program has no root environment of bindings. A `core/peg` is written as its source pattern
+  behind a 255 byte, not as Janet's PEG bytecode; Janet rejects it ("invalid 64 bit integer")
+  and janetc rejects Janet's, so each side reads only its own pegs, and a pattern that holds a
+  function cannot be marshalled.
 - Threads (needs a threaded Chez build): `ev/thread` (flags `:n` and `:t`; `:a` and `:c` are
   accepted and ignored), `ev/do-thread`, `ev/spawn-thread`, `ev/thread-chan`. Each thread runs
   its own event loop, whose state lives in Chez virtual registers 0-7, so task switches cost
@@ -214,7 +230,7 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
   `backref`/`backmatch`, `cmt`, `cms`, `number`, `lenprefix`, `error`, `sub`, `split`, `til`,
-  `nth`, `only-tags`, `unref`, `uint`/`int`/`uint-be`/`int-be` and `debug`/`??` (printing to `(dyn :err)`), buffer literals, the peg methods (`(:match peg text)` and the others), and the input buffer pinned against growth during a match (semantics from `peg.c`; pegs cannot be marshalled). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
+  `nth`, `only-tags`, `unref`, `uint`/`int`/`uint-be`/`int-be` and `debug`/`??` (printing to `(dyn :err)`), buffer literals, the peg methods (`(:match peg text)` and the others), and the input buffer pinned against growth during a match (semantics from `peg.c`; as there, a tuple whose head is a symbol or an integer is an operator form whatever its brackets). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
   `file/close`. OS: `os/getenv`, `os/setenv`, `os/time`, `os/clock`, `os/exit`, `os/cwd`,
   `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`, `os/environ`, `os/shell` (C `system`
   `nth`, `only-tags`, `unref` and `uint`/`int`/`uint-be`/`int-be` (semantics from `peg.c`). Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
