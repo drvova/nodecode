@@ -76,7 +76,20 @@
                  (map (lambda (root) (format "~a/csv~a/~a" root (scheme-version-number-string) (machine-type)))
                       '("/usr/lib" "/usr/local/lib" "/opt/homebrew/lib")))])
     (or (find (lambda (d) (file-exists? (string-append d "/scheme.h"))) candidates)
-        (error 'janetc "cannot find scheme.h/kernel.o; set CHEZ_LIB_DIR" candidates))))
+        (error 'janetc "cannot find scheme.h and the kernel library; set CHEZ_LIB_DIR" candidates))))
+
+;; Chez 9.5 installs the runtime kernel as kernel.o, Chez 10 as libkernel.a.
+(define (kernel-file chez)
+  (let ([lib (string-append chez "/libkernel.a")] [obj (string-append chez "/kernel.o")])
+    (cond [(file-exists? lib) lib] [(file-exists? obj) obj]
+          [else (error 'janetc "no libkernel.a or kernel.o in Chez library directory" chez)])))
+
+;; The kernel's own dependencies. zlib and LZ4 are linked from the system (Homebrew on macOS).
+(define (default-ldlibs)
+  (let ([mt (symbol->string (machine-type))])
+    (if (and (>= (string-length mt) 3) (string=? (substring mt (- (string-length mt) 3) (string-length mt)) "osx"))
+        "-L/opt/homebrew/lib -L/usr/local/lib -llz4 -lz -liconv -lncurses"
+        "-lm -ldl -lpthread -luuid -lz -llz4 -ltinfo")))
 
 (define (scheme-version-number-string)
   (let* ([v (scheme-version)] [sp (let loop ([i (- (string-length v) 1)])
@@ -92,11 +105,11 @@
     (call-with-output-file c-file
       (lambda (p) (display (launcher-source boot-file) p))
       'replace)
-    ;; kernel.o's own dependencies (Debian/Ubuntu build); override with JANETC_LDLIBS elsewhere.
+    ;; Override the libraries with JANETC_LDLIBS if your Chez build differs.
     ;; -fno-lto: distro kernel.o files are fat LTO objects that may come from another GCC release.
-    (run-cmd "~a -O2 -fno-lto -o '~a' '~a' -I'~a' '~a/kernel.o' ~a"
-             (or (getenv "CC") "cc") exe-file c-file chez chez
-             (or (getenv "JANETC_LDLIBS") "-lm -ldl -lpthread -luuid -lz -llz4 -ltinfo"))))
+    (run-cmd "~a -O2 -fno-lto -o '~a' '~a' -I'~a' '~a' ~a"
+             (or (getenv "CC") "cc") exe-file c-file chez (kernel-file chez)
+             (or (getenv "JANETC_LDLIBS") (default-ldlibs)))))
 
 ;; The boot image is embedded with .incbin and handed to Chez as a file descriptor: an anonymous
 ;; memfd on Linux, elsewhere a private temporary file that is unlinked as soon as it is open.

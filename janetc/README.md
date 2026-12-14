@@ -22,7 +22,8 @@ janetc/test/run.sh                                                # golden tests
 Requires Chez Scheme 9.5+ with `scheme.h` and `kernel.o` (Debian: `chezscheme chezscheme-dev`), plus
 `liblz4-dev` and `uuid-dev` for `--exe`. Set `CHEZ_LIB_DIR`, `CC` or `JANETC_LDLIBS` if your layout
 differs. The launcher hands Chez the boot image through `memfd_create` on Linux, and through an
-unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, but has only been tested on Linux.
+unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, and links Chez 10's `libkernel.a` as well as 9.5's
+`kernel.o`. The `janetc-macos` GitHub workflow runs the golden tests on a hosted Apple Silicon Mac.
 
 ## Layout
 
@@ -113,8 +114,9 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, but ha
   30 entries), its string escapes, `<cycle N>`, and the `_name` of a table's prototype. A quoted
   `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
   as in Janet.
-- The `0x...` addresses are per-object stand-ins. Chez's garbage collector moves objects, so a real
-  address would change between prints. Janet's addresses differ from run to run anyway, so no
-  program can depend on their values.
+- Reference types print with their real address, as in Janet. Chez's collector moves objects,
+  so an object is pinned (`lock-object`) the first time its address is shown, and keeps it from
+  then on. A pinned object is never reclaimed, so printing very many distinct objects this way
+  retains them.
 - Both golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
   source) line for line.

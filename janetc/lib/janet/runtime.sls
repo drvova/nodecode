@@ -613,16 +613,19 @@
     (cond [(eq? x jnil) ""]
           [(jkw? x) (jkw-name x)]
           [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
-  ;; Chez moves objects, so each one gets a stable stand-in address on first print
-  ;; (12 hex digits, like Janet's NaN-boxed pointers).
-  (define object-ids (make-weak-eq-hashtable))
-  (define next-object-id #x55A000000000)
+  ;; Real addresses, as Janet prints them. Chez's collector moves objects, so an object is
+  ;; pinned with lock-object the first time its address is shown; it then keeps that address
+  ;; for life, like a Janet object. The cost: a pinned object is never reclaimed, so only
+  ;; objects that were actually printed this way are retained.
+  (define (object-address x)
+    (unless (locked-object? x) (lock-object x))
+    (let ([a (#%$object-address x 0)])
+      (- a (logand a 7))))
   (define (opaque-name type x)
-    (let ([id (or (hashtable-ref object-ids x #f)
-                  (begin (set! next-object-id (+ next-object-id #x40))
-                         (hashtable-set! object-ids x next-object-id)
-                         next-object-id))])
-      (string-append "<" type " 0x" (string-upcase (number->string id 16)) ">")))
+    (let ([hex (string-upcase (number->string (object-address x) 16))])
+      (string-append "<" type " 0x"
+                     (if (< (string-length hex) 12) (string-append (make-string (- 12 (string-length hex)) #\0) hex) hex)
+                     ">")))
   (define ($string . xs) (apply string-append (map to-string xs)))
   (define ($prin . xs) (for-each (lambda (x) (display (to-string x))) xs) jnil)
   (define ($print . xs) (apply $prin xs) (newline) jnil)

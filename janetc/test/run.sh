@@ -8,9 +8,9 @@ trap 'rm -rf "$work"' EXIT
 status=0
 for src in "$root"/test/*.janet; do
   name=$(basename "$src" .janet)
-  scheme --script "$root/janetc.ss" build "$src" -o "$work/$name" --exe >/dev/null
+  ${SCHEME:-scheme} --script "$root/janetc.ss" build "$src" -o "$work/$name" --exe >/dev/null
   for mode in so exe; do
-    if [ "$mode" = so ]; then out=$(scheme --program "$work/$name/$name.so"); else out=$("$work/$name/$name"); fi
+    if [ "$mode" = so ]; then out=$(${SCHEME:-scheme} --program "$work/$name/$name.so"); else out=$("$work/$name/$name"); fi
     if diff <(printf '%s\n' "$out") "$root/test/$name.expected" >/dev/null; then
       echo "ok   $name ($mode)"
     else
