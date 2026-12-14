@@ -405,7 +405,7 @@
         (def said (cond
                     # Items there, none matching: the search, not the list, is empty.
                     (and (not (empty? query)) (not (empty? (or (sheet :items) []))))
-                    [(string "Nothing matches \"" query "\"")]
+                    [(dialog/no-match-text query)]
                     (if-let [[_ & more] (and whole (sheet :empty-detail))]
                       [(sheet :empty-label) ;(seq [[t] :in more :when (not (empty? t))] t)]
                       [(sheet :empty-label)])))

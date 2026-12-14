@@ -153,7 +153,7 @@
                                      (dictionary? line) (composer/show-status model (line :key-help)))
                                nil)
                              :searchable true :search-placeholder "Type to search shortcuts…"
-                             :empty-label "No shortcuts found." :footer-hints :help)
+                             :empty-label "No shortcuts" :footer-hints :help)
   nil)
 
 # ------------------------------------------------------- /history, Ctrl+R
@@ -176,7 +176,7 @@
       (when kept (show model "Your draft is kept: ctrl+r lists it first" :held true))
       nil)
     :kind :prompt-history :searchable true :search-placeholder "Type to search prompts…"
-    :empty-label "No prompts submitted yet" :no-match-label "No prompts match this filter"
+    :empty-label "No prompts submitted yet"
     :hint "enter to composer  esc/ctrl+r close  ↑↓ navigate  type search")
   nil)
 
@@ -379,7 +379,6 @@
                                       (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
                                       nil)
                                     :kind :sessions :searchable true :search-placeholder "Type to search sessions…"
-                                    :no-match-label "No sessions match this search"
                                     :empty-label "Reading sessions…"
                                     :footer-hints [["enter" "open"] ["→" "forks"] ["tab" "folder/all"] ["f2" "rename"] ["esc" "close"]]))
   # The picker opens on this folder's sessions, and Tab reaches every one.
@@ -547,7 +546,7 @@
   (set d (dialog/open-picker-dialog
            model "Changes" @[] (fn [model path] (when path (open-changed-file model path)))
            :kind :changes :searchable true :search (or search "") :search-placeholder "Type to search files…"
-           :empty-label "No call has changed a file yet." :no-match-label "No changed file matches"
+           :empty-label "No call has changed a file yet."
            :footer-hints [["enter" "open"] ["→" "calls"] ["esc" "close"]]
            :on-detail (fn [model path]
                         (def search (d :search))

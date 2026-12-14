@@ -2197,4 +2197,12 @@ print(json.dumps({"seen": seen}))
   (composer/show-status model "Saved")
   (check (string/find "Saved" (screen)) "a notice said for it takes the row a while"))
 
+(deftest "a search that matches nothing says so in one wording, naming the words"
+  (def model (m/make-model :session-id "s-1"))
+  (frame/update model (msg/window-size 80 24))
+  (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1)] (fn [m v] nil) :searchable true)
+  (each c "zzq" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (string/find "Nothing matches \"zzq\"" (screen)) (screen)))
+
 (finish)

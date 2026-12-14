@@ -176,10 +176,10 @@
         (on-success model name)
         (ask-key model name spec))
       nil)
-    :kind :connect :searchable true :search-placeholder "Search providers"
+    :kind :connect :searchable true :search-placeholder "Type to search providers…"
     :context (or context "") :subtitle "Choose a provider."
     :hint (or hint (string "enter select  esc " (if on-cancel "back" "close") "  ↑↓ navigate  type search"))
-    :no-match-label "No matching providers" :on-cancel on-cancel)
+    :on-cancel on-cancel)
   nil)
 
 # ------------------------------------------------------------- the picker
@@ -472,8 +472,8 @@
                  (= "aux" (on-tab)) (do (dialog/set-dialog model nil) (land-auxiliary model tokens))
                  (land-model model tokens lands then))
                nil)
-             :kind :models :searchable true :search-placeholder "Search models"
-             :empty-label "Loading the model list…" :no-match-label "No models found"
+             :kind :models :searchable true :search-placeholder "Type to search models…"
+             :empty-label "Loading the model list…"
              :hint (case lands
                      :session "enter select  esc close  ↑↓ navigate  tab more"
                      :backup "enter add as the last backup  esc back  ↑↓ navigate"

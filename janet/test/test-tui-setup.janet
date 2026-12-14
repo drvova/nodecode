@@ -116,7 +116,7 @@
   (def model (frame-model))
   (var connected nil)
   (models/open-connect-dialog model (fn [model p] (set connected p)))
-  (check (frame-carries? model "Search providers") "the providers, searchable")
+  (check (frame-carries? model "Type to search providers…") "the providers, searchable")
   (choose model "keyed")
   (check (= "API key" ((dialog/current model) :input-label)) "a provider without a key asks for one")
   (type-string model "sk-good")
@@ -136,7 +136,7 @@
   (check (nil? connected) "a refused key connects nothing")
   (check (frame-carries? model "keyed refused the key: HTTP 401: bad key") "the refusal is said")
   (choose model "Back to providers")
-  (check (frame-carries? model "Search providers") "and the way back")
+  (check (frame-carries? model "Type to search providers…") "and the way back")
   (set models/key-check models/check-key))
 
 # ------------------------------------------------------------ the walk

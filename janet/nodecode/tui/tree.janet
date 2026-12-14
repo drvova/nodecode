@@ -732,9 +732,8 @@
   (def d (dialog/open-picker-dialog
            model "Session tree" @[] (fn [model value] nil)
            :searchable true
-           :search-placeholder "Search checkpoints"
+           :search-placeholder "Type to search checkpoints…"
            :empty-label "Reading the tree…"
-           :no-match-label "No checkpoints match this filter"
            :footer-hints :session-tree
            :kind :session-tree
            :on-arrow tree-fold-gesture

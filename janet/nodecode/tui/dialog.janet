@@ -136,6 +136,12 @@
         (and (nil? dialog) i) (array/remove stack i))
   dialog)
 
+(defn no-match-text
+  "What a list says when its search QUERY matches none of its rows: one
+  wording for every picker and sheet."
+  [query]
+  (string "Nothing matches \"" query "\""))
+
 (defn picker-dialog
   "A fresh picker dialog table with upstream's defaults, KVS over them."
   [& kvs]
@@ -638,7 +644,8 @@
                                                         (max 14 (math/floor (/ room 2))))))))
             (if (zero? total)
               (let [field-label (or (and (dialog :searchable) (pos? (length (dialog :search)))
-                                   (pos? (length (dialog :rows))) (dialog :no-match-label))
+                                   (pos? (length (dialog :rows)))
+                                   (or (dialog :no-match-label) (no-match-text (dialog :search))))
                               (dialog :empty-label))]
                 @[(docked-panel-row (when (pos? (length field-label)) [(seg :text field-label :tone :muted)]) width surface
                                     :lead (get lead 0) :lead-width lead-width)])

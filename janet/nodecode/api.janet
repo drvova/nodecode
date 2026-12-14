@@ -2330,7 +2330,7 @@
   (cells/list-dialog
     :title "Profiles"
     :summary (string (length records) " home" (if (= 1 (length records)) "" "s") " · this one is " (paths/profile-name))
-    :searchable true :search-placeholder "Search profiles"
+    :searchable true :search-placeholder "Type to search profiles…"
     :rows [;(seq [r :in records]
               (cells/run-row (r :name) (string "/profile " (r :name)) :detail (profile-row-facts r)
                              :mark (if (r :current) "*" " ") :mark-tone :accent))
@@ -2406,7 +2406,7 @@
        (cells/list-dialog
          :title "Index" :context meter
          :tabs [{:label "all" :count (length rows)} ;(map (fn [l] {:label l :value l :count (count |(= l ($ :key)) rows)}) labels)]
-         :searchable true :search-placeholder "Type to filter what is kept…"
+         :searchable true :search-placeholder "Type to search what is kept…"
          :empty-label "Nothing kept yet — (help :layer) says how to keep a memory or a skill"
          :hint (string "enter " (if (empty? rows) "choose" "insert $name") (if (empty? labels) "" "  tab cell")
                        "  esc close  ↑↓ navigate  type search")
@@ -2482,7 +2482,7 @@
     :summary (string "Main " (t "provider") "/" (t "model") " · auxiliary "
                      (if aux-in (string (aux-in 0) "/" (aux-in 1)) "same as main")
                      " · decider " (or decider "none"))
-    :searchable true :search-placeholder "Search models"
+    :searchable true :search-placeholder "Type to search models…"
     :tabs [{:label "Main" :value "main"} {:label "Auxiliary" :value "aux"} {:label "Decider" :value "decider"}]
     :rows [;(room-model-rows "main" "/models" [main-in ;frequent] main-in)
            ;(room-provider-rows "main" "/models")
@@ -2515,7 +2515,7 @@
     :title "Cells"
     :summary (if (empty? recs) (render-cells)
                (string (length recs) " cell" (if (= 1 (length recs)) "" "s") (if (pos? failed) (string " · " failed " failed") "")))
-    :searchable true :search-placeholder "Search cells"
+    :searchable true :search-placeholder "Type to search cells…"
     :rows [;(seq [r :in recs] {:label (r :name) :detail (detail-of r)})
            ;(seq [[_ e] :in (sort (pairs (organism/state :notices))) :when (e :text)] {:label "notice" :detail (e :text)})
            (cells/run-row "+ New cell" "/cells new" :detail "made by talking: the agent asks what it still needs")]))

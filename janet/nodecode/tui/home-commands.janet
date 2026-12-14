@@ -577,8 +577,7 @@
                         (roster-act model value))
                   nil)
                 :kind :profiles :searchable true :context " Homes"
-                :search-placeholder "Search profiles" :empty-label "No profiles"
-                :no-match-label "No matching profiles"
+                :search-placeholder "Type to search profiles…" :empty-label "No profiles"
                 # → and Delete act on a home of its own: the row on it says them.
                 :hint-for (fn [dialog]
                             (if (string? (dialog/picker-highlighted-value dialog))
