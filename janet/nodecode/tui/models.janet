@@ -550,7 +550,9 @@
         (when (and (not seated) (= "main" (on-tab)))
           (def visible (dialog/picker-visible-rows d))
           (put d :selection (or (find-index |(deep= ($ :value) [(get t "provider") (get t "model")]) visible)
-                                (dialog/past-headings visible (if provider 2 0) 1))))
+                                # Past the Connect row and the provider's heading,
+                                # which setup's list has neither of.
+                                (dialog/past-headings visible (if (and provider (not setup)) 2 0) 1))))
         (set seated true)
         (dialog/forget-visible-memo d)))
     # Away from the organism nothing answers: said at once, not after the

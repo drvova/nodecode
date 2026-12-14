@@ -201,6 +201,9 @@
   (check (nil? ((dialog/current model) :tabs)) "the model step has no tabs")
   (check (not (frame-carries? model "Connect a provider")) "nor the Connect row: step 1 chose")
   (check (not (find |($ :heading) ((dialog/current model) :rows))) "nor the provider's heading")
+  (check (= (get (first (dialog/picker-visible-rows (dialog/current model))) :value)
+            (dialog/picker-highlighted-value (dialog/current model)))
+         "it opens on the first model, the newest")
   (choose model "large")
   (check (deep= ["POST" "/api/gateway/model" {"provider" "loop" "model" "large"}]
                 (find |(= "/api/gateway/model" ($ 1)) calls)) "the default model lands")

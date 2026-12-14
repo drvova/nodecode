@@ -368,7 +368,9 @@
                (or right [])
                []))
   (def right-width (lay/segs-display-width right))
-  (def kept (lay/clip-segs (or segs []) (max 0 (- room right-width (if (pos? right-width) docked-panel-lane-gap 0))) :mark mark))
+  # Beside a scrollbar a cell stays clear, as a cut row's … leaves one:
+  # text never touches the bar.
+  (def kept (lay/clip-segs (or segs []) (max 0 (- room right-width (if (pos? right-width) docked-panel-lane-gap 0) (if bar 1 0))) :mark mark))
   (defn fill [n &opt g] (lay/blank-frame-row (max 0 n) (or g surface)))
   (defn paint [lane g] (string/join (map |(lay/seg-render $ g :force-bg (not (dictionary? ($ :tone)))) lane)))
   (def lift (if (deep= ground surface) 0 col))
