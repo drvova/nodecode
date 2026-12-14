@@ -88,9 +88,10 @@
 (define (machine-os? suffix)
   (let ([mt (symbol->string (machine-type))] [n (string-length suffix)])
     (and (>= (string-length mt) n) (string=? (substring mt (- (string-length mt) n) (string-length mt)) suffix))))
-(define (default-ldlibs)
+;; On Windows, Chez's own static libz.a and liblz4.a are expected beside libkernel.a.
+(define (default-ldlibs chez)
   (cond [(machine-os? "osx") "-L/opt/homebrew/lib -L/usr/local/lib -llz4 -lz -liconv -lncurses"]
-        [(machine-os? "nt") "-lshell32 -luser32 -lole32 -lrpcrt4 -luuid -lws2_32"]
+        [(machine-os? "nt") (format "-L~a -lz -llz4 -lshell32 -luser32 -lole32 -lrpcrt4 -luuid -lws2_32" (shell-quote chez))]
         [else "-lm -ldl -lpthread -luuid -lz -llz4 -ltinfo"]))
 ;; Quotes a path for the shell that system runs: cmd.exe on Windows, sh elsewhere.
 (define (shell-quote p)
@@ -115,7 +116,7 @@
     (run-cmd "~a -O2 -fno-lto -o ~a ~a -I~a ~a ~a"
              (or (getenv "CC") (if (machine-os? "nt") "gcc" "cc"))
              (shell-quote exe-file) (shell-quote c-file) (shell-quote chez) (shell-quote (kernel-file chez))
-             (or (getenv "JANETC_LDLIBS") (default-ldlibs)))))
+             (or (getenv "JANETC_LDLIBS") (default-ldlibs chez)))))
 
 ;; The boot image is embedded with .incbin and handed to Chez as a file descriptor: an anonymous
 ;; memfd on Linux, elsewhere a private temporary file that is unlinked as soon as it is open.

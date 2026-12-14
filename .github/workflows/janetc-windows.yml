@@ -33,7 +33,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: D:/chez
-          key: chez-${{ env.CHEZ_VERSION }}-ucrt64-v2
+          key: chez-${{ env.CHEZ_VERSION }}-ucrt64-v3
       - name: Build Chez Scheme
         if: steps.chez-cache.outputs.cache-hit != 'true'
         run: |
@@ -47,6 +47,9 @@ jobs:
           mkdir -p /d/chez/bin "/d/chez/lib/csv$CHEZ_VERSION/$m"
           cp $m/bin/$m/scheme.exe $m/boot/$m/petite.boot $m/boot/$m/scheme.boot /d/chez/bin/
           cp $m/boot/$m/* "/d/chez/lib/csv$CHEZ_VERSION/$m/"
+          # The kernel's zlib and LZ4, built in-tree as static libraries.
+          find $m -name 'libz.a' -o -name 'liblz4.a'
+          cp $(find $m -name libz.a | head -1) $(find $m -name liblz4.a | head -1) "/d/chez/lib/csv$CHEZ_VERSION/$m/"
       - name: Locate the Chez kernel
         run: |
           ls -R /d/chez | head -40
