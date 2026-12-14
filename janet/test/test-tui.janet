@@ -1522,6 +1522,33 @@
   (shell/slash-command ctx "/gateway setup a b")
   (check (string/find "takes one CHANNEL" (string/join said))))
 
+(deftest "a stop takes the queued prompts back to the composer, withdrawn first; Up takes the newest back alone"
+  (def sent @[])
+  (defn lane-model []
+    (def model (m/make-model :session-id "s-1" :client @{:session-id "s-1" :conn @{:send (fn [f] (array/push sent f))}}))
+    (frame/update model (msg/window-size 80 24))
+    (put model :turn-in-flight "t-run")
+    (ig/ingest-pending-input-fact (model :state) "steer me" :prompt-id "c-s" :steer true)
+    (ig/ingest-pending-input-fact (model :state) "first queued" :prompt-id "c-1")
+    (ig/ingest-pending-input-fact (model :state) "second queued" :prompt-id "c-2")
+    model)
+  (def model (lane-model))
+  (def [_ cmd] (frame/update model (msg/key :escape)))
+  (check (= "first queued\n\nsecond queued" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (find |(= "c-s" ($ :prompt-id)) (get-in model [:state :tail-rows])) "the steer stays: it joined the turn")
+  (check (empty? (frame/queued-prompt-rows model)) "no queued row left")
+  (cmd)
+  (def types (map |(get-in $ ["command" "type"]) sent))
+  (check (deep= @["withdraw_prompt" "withdraw_prompt" "cancel_turn"] types) (string/format "%q" types))
+  (check (deep= @["c-1" "c-2"] (map |(get-in $ ["command" "prompt_id"]) (array/slice sent 0 2))) "each by its command id")
+  (array/clear sent)
+  (def up (lane-model))
+  (def [_ cmd2] (frame/update up (msg/key :up)))
+  (check (= "second queued" (editor/value (up :editor))) (editor/value (up :editor)))
+  (check (= 1 (length (frame/queued-prompt-rows up))) "the older one stays queued")
+  (cmd2)
+  (check (= "c-2" (get-in (last sent) ["command" "prompt_id"])) "and the newest is withdrawn"))
+
 (deftest "launch: the first prompt goes once the session stands, kept when edited or refused"
   (def sent @[])
   (defn lane-model []

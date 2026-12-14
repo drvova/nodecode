@@ -395,14 +395,41 @@
 
 # ---------------------------------------------------------------- submitting
 
+(defn queued-prompt-rows
+  "The prompts queued behind the running turn (Tab's), oldest first: a
+  steer joins the running turn and is not among them."
+  [model]
+  (filter |(and (= :pending-input ($ :kind)) (not ($ :steer-p)) ($ :prompt-id))
+          (or (get-in model [:state :tail-rows]) [])))
+
+(defn- take-back-queued
+  "Withdraw ROWS (queued prompts) from the gateway's queue and put their
+  text back into the composer, ahead of any draft there.  The withdraw
+  commands, as a function the cmd runs."
+  [model rows]
+  (def draft (editor/value (model :editor)))
+  (each r rows (ig/clear-pending-input (model :state) (r :prompt-id) nil))
+  (history/replace-composer-text
+    model (string/join [;(map |(string ($ :text)) rows) ;(if (empty? draft) [] [draft])] "\n\n"))
+  (def n (length rows))
+  (composer/show-status model (string n " queued prompt" (if (= 1 n) "" "s") " back in the composer: Enter sends")
+                        :held true)
+  (def lane (model :client))
+  (def ids (map |($ :prompt-id) rows))
+  (fn [] (when lane (each id ids (gw/send-command lane {"type" "withdraw_prompt" "prompt_id" id}))) nil))
+
 (defn interrupt-turn
-  "Ask the gateway to stop the running turn; nil when none runs."
+  "Ask the gateway to stop the running turn; nil when none runs.  The
+  prompts queued behind it come back to the composer, withdrawn first, so
+  a stop stops them too."
   [model]
   (when-let [turn (model :turn-in-flight)]
     (unless (model :stopping)
       (put model :stopping true)
       (def lane (model :client))
-      (fn [] (when lane (gw/cancel-turn lane turn)) nil))))
+      (def queued (queued-prompt-rows model))
+      (def withdraw (when (not (empty? queued)) (take-back-queued model queued)))
+      (fn [] (when withdraw (withdraw)) (when lane (gw/cancel-turn lane turn)) nil))))
 
 (var slash-dispatch
   "(fn [model line] -> [model cmd]): the catalog's dispatch, set by
@@ -940,6 +967,11 @@
     # or its slash line runs as a bound chord's does.
     (and (matches :accept-suggestion)
          (when-let [row (cell-row-action model)] (set cmd (take-cell-row model row)) true)) nil
+    # Up over an empty composer with a prompt queued takes the newest back
+    # to edit, out of the queue: never a copy that could be sent twice.
+    (and (matches :history-previous) empty (nil? (model :history-index))
+         (not (empty? (queued-prompt-rows model))))
+    (set cmd (take-back-queued model [(last (queued-prompt-rows model))]))
     (or (and (matches :history-previous) (history/composer-history-previous model))
         (and (matches :history-next) (history/composer-history-next model))) nil
     # Up over a one-line draft no earlier prompt starts with would do

@@ -997,7 +997,8 @@
 
 (defn withdraw [sid prompt-id]
   (def r (rt sid))
-  (if-let [i (find-index |(= prompt-id ($ :id)) (r :queue))]
+  # The TUI knows a queued prompt by the command that queued it.
+  (if-let [i (find-index |(or (= prompt-id ($ :id)) (= prompt-id ($ :command-id))) (r :queue))]
     (do (array/remove (r :queue) i) (save-queue sid) {:status "accepted"})
     {:status "rejected" :code "no_prompt" :message (string "no queued prompt " prompt-id)}))
 
