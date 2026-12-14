@@ -1979,4 +1979,19 @@
   (check (= "Completed" (status-said model)) "said all the same")
   (press model :escape))
 
+(deftest "a docked list scrolled by a squeeze comes back to its top when the window grows"
+  (def model (frame-model 120 36))
+  (press model "/") (type-string model "help") (press model :enter)
+  (def d (dialog/current model))
+  (repeat 7 (press model :down))
+  (frame/compose-frame model)
+  (check (zero? (d :view-offset)) "tall: the list starts at its top")
+  (frame/update model (msg/window-size 30 10))
+  (frame/compose-frame model)
+  (check (pos? (d :view-offset)) "squeezed, it scrolls to the selection")
+  (frame/update model (msg/window-size 200 60))
+  (frame/compose-frame model)
+  (check (zero? (d :view-offset)) "grown again, the top shows")
+  (press model :escape))
+
 (finish)

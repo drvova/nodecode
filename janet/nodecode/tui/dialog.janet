@@ -401,6 +401,12 @@
   stored window settles to it, a heading coming into view with its rows."
   [dialog height]
   (def rows (picker-visible-rows dialog))
+  # A body grown since (the window back from small): the rows above the
+  # selection that a squeeze scrolled away come back into view.
+  (when (and (dialog :view-height) (> height (dialog :view-height)))
+    (put dialog :view-offset (min (or (dialog :view-offset) 0)
+                                  (max 0 (- (or (dialog :selection) 0) (dec height))))))
+  (put dialog :view-height height)
   (var [selection offset visible] (dialog-list-viewport (length rows) (dialog :selection) (dialog :view-offset) height))
   (when (> (dialog :view-offset) selection)
     (while (and (pos? offset) (get (get rows (dec offset)) :heading) (< (- selection (dec offset)) visible))
