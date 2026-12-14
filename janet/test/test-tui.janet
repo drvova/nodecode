@@ -2569,4 +2569,32 @@ print(json.dumps({"seen": seen}))
   (check (and (nil? (left "s-2")) (left "s-1")) (string "an emptied composer keeps nothing, the stashed one stays: " (string/format "%j" (keys left))))
   (prompt-stash/set-drafts-path! nil))
 
+(deftest "inside a long answer, a switch back and a resize keep the line at the top, not the answer's first"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 80 24))
+  (def long (string/join (seq [n :range [1 61]] (string "line " n)) "\n\n"))
+  (defn replay []
+    (frame/fold-event model {"type" "turn.input_committed" "session_id" (model :session-id)
+                             "payload" {"content" [{"type" "text" "text" "numbers"}] "disposition" "started" "role" "user"}
+                             "metadata" {"turn_id" "t1" "log_position" 10 "occurred_at" "2026-01-01T10:00:00.000Z"}})
+    (frame/fold-event model {"type" "turn.assistant_message_completed" "session_id" (model :session-id)
+                             "payload" {"message" {"content" long}}
+                             "metadata" {"turn_id" "t1" "log_position" 11 "occurred_at" "2026-01-01T10:00:01.000Z"}})
+    (frame/render-state model))
+  (defn top-line []
+    (def band (model :band))
+    (def plains (band :plains))
+    (find |(string/find "line " (string $)) (array/slice plains (min (length plains) (m/band-window-offset band)))))
+  (replay)
+  (frame/scroll-transcript model :page-up)
+  (frame/scroll-transcript model :page-up)
+  (def before (top-line))
+  (check (and before (not (string/find "line 1\b" before))) (string "scrolled inside the answer: " before))
+  (frame/switch-session model "s-b")
+  (frame/switch-session model "s-a")
+  (replay)
+  (check (= before (top-line)) (string "back on the same line: " before " vs " (top-line)))
+  (frame/update model (msg/window-size 60 24))
+  (check (= before (top-line)) (string "a resize keeps it too: " before " vs " (top-line))))
+
 (finish)
