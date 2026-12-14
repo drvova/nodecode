@@ -390,7 +390,14 @@
                                       nil)
                                     :kind :sessions :searchable true :search-placeholder "Type to search sessions…"
                                     :empty-label "Reading sessions…"
-                                    :footer-hints [["enter" "open"] ["→" "forks"] ["tab" "folder/all"] ["f2" "rename"] ["esc" "close"]]))
+                                    # → and ← are offered only where they fold something.
+                                    :footer-hints (fn [d]
+                                                    (def r (dialog/picker-highlighted-row d))
+                                                    (def fold (cond (nil? r) nil
+                                                                    (open (r :value)) ["←" "fold"]
+                                                                    (r :forks) ["→" "forks"]
+                                                                    (pos? (or (r :depth) 0)) ["←" "fold"]))
+                                                    [["enter" "open"] ;(if fold [fold] []) ["tab" "folder/all"] ["f2" "rename"] ["esc" "close"]])))
   # The picker opens on this folder's sessions, and Tab reaches every one.
   (dialog/register-picker-tabs d (sessions-folder-tabs nil by-id here))
   (defn lay-out [model keep]

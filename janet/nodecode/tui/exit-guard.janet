@@ -21,6 +21,8 @@
 
 (def exit-hint "What the composer says while the guard is armed." "Press ctrl+c again to quit")
 
+(def stop-hint "What it says when the press also stopped a running turn." "Stopping the turn · ctrl+c again quits")
+
 (var clock
   "(fn [] seconds): the guard's clock, a monotonic one; tests set their own."
   (fn [] (os/clock :monotonic)))

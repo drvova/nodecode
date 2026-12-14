@@ -689,7 +689,10 @@
               (when (index-of (r "command") ["start_turn" "steer_turn"])
                 (ig/clear-pending-input (model :state) (r "command_id") nil))
               (when (= (r "command") "cancel_turn") (put model :stopping nil))
-              (composer/show-status model (string (r "command") ": " (or (r "message") "rejected")) :error-p true))
+              # An admin call's caller says its own refusal, in its own
+              # place (a sheet's flash): the internal word would only echo it.
+              (unless (= "admin" (r "command"))
+                (composer/show-status model (string (r "command") ": " (or (r "message") "rejected")) :error-p true)))
             (and (= "start_turn" (r "command")) (= "queued" (r "status")))
             (do (ig/drop-submitted-prompt (model :state) (r "command_id"))
               (composer/show-status model "queued behind the running turn"))))
@@ -831,7 +834,10 @@
     (cond (not empty) (do (history/note-cleared-draft model (editor/value ed))
                         (editor/reset ed) (exit-guard/disarm! model))
           (exit-guard/armed? model) (set cmd (msg/quit-cmd))
-          (do (set cmd (interrupt-turn model)) (exit-guard/arm! model)))
+          (do (set cmd (interrupt-turn model))
+            # The press that stops a turn says so: pressed twice "to make
+            # sure", the second must not quit as a surprise.
+            (exit-guard/arm! model (when cmd exit-guard/stop-hint))))
     # Ctrl+F over an open dialog flips it between docked and every row.
     (and dlg (matches :toggle-dialog-fullscreen))
     (put model :dialog-fullscreen (not (model :dialog-fullscreen)))

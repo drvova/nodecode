@@ -155,4 +155,21 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: the footer offers → and ← only where they fold"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) entries))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (defn keys-now [] (map first ((d :footer-hints) d)))
+  (dialog/picker-reseat-selection d "s-b")
+  (check (not (index-of "→" (keys-now))) "no forks, no →")
+  (dialog/picker-reseat-selection d "s-a")
+  (check (index-of "→" (keys-now)) "a session with forks offers →")
+  (frame/update model (msg/key :right))
+  (check (and (index-of "←" (keys-now)) (not (index-of "→" (keys-now)))) "opened, it offers ← to fold")
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)

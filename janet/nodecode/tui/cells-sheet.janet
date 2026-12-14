@@ -165,6 +165,8 @@
            (cond (nil? item) nil
                  (item :new) [["enter" "new cell"] ["tab" "hub"] ["esc" "close"]]
                  (item :heading) nil
+                 # A cell others need stays on: no Space offered (the detail says why).
+                 (and on (get-in item [:row "kept"])) [["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
                  on [["space" "off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
                  [["space" "on"] ["tab" "hub"] ["esc" "close"]]))))
   (put s :home-items @[(new-cell-item)])
@@ -222,6 +224,8 @@
                      (unless (item :heading)
                        (def on (truthy? (get-in item [:row "on"])))
                        (cond
+                         (and on (not (item :hub)) (get-in item [:row "kept"]))
+                         (sheet/sheet-flash s (string (item :value) " stays on: " (get-in item [:row "kept"])) :muted)
                          (and (item :hub) on) (sheet/sheet-flash s (string (item :value) " is installed; the Home tab turns it off") :muted)
                          (and (item :hub) (not= (s :asked) (item :value)))
                          (do (put s :asked (item :value))

@@ -766,7 +766,9 @@
   "The panel's footer: a blank, the key row (:keys) -- the hints that fit,
   or a status said in the last five seconds -- a blank."
   [model dialog width surface]
-  (def hints (if (indexed? (dialog :footer-hints)) (dialog :footer-hints) (get footer-hint-sets (dialog :footer-hints))))
+  # Hints may be a function of the dialog, for keys that depend on the row.
+  (def given (let [h (dialog :footer-hints)] (if (function? h) (h dialog) h)))
+  (def hints (if (indexed? given) given (get footer-hint-sets given)))
   # A status said since the panel opened (under the press that opened it,
   # or later) takes its key row a while; one said under an earlier press
   # belongs to whatever was there, and leaves the keys alone.

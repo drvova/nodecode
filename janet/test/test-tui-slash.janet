@@ -538,6 +538,22 @@
   (check (not (on "alpha")) "no other cell was touched")
   (check (= "gamma" ((sheet/list-sheet-chosen s) :label))))
 
+(deftest "sheet: a cell others need offers no Space, and Space says why"
+  (def calls @[])
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (array/push calls method)
+                              (then model @{"cells" @[@{"name" "kit" "description" "kit" "source" "shipped" "on" true
+                                                         "started" true "kept" "chat needs it: turn that off first"}]})))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (check (= "kit" ((sheet/list-sheet-chosen (dialog/current model)) :value)) "the kept cell is chosen")
+  (check (not (rows-carry? (sheet-rows model) "space  off")) "no space off offered")
+  (check (rows-carry? (sheet-rows model) "ctrl+r  restart") "restart still is")
+  (press model " ")
+  (check (not (index-of "POST" calls)) "Space asks nothing of the gateway")
+  (check (rows-carry? (sheet-rows model) "kit stays on: chat needs it") "and says why it stays on")
+  (press model :escape))
+
 (deftest "sheet: /cells' + New cell row leaves the sentence a cell starts from"
   (set cells-sheet/api-call (fn [model method path body then] (then model cells-answer)))
   (def model (frame-model 120 34))
