@@ -762,8 +762,13 @@
                                (if (pos? (columns 2)) (inc (columns 2)) 0)))]
             (when (some |(pos? (length ($ :detail))) rows)
               (put columns 0 (min (columns 0) (math/floor (/ room 3))))
+              # The details keep half the room, or what the widest of them
+              # takes when that is less: short ones (an age) leave the
+              # rest to the labels rather than to blank columns.
+              (def detail-need (+ 2 (max 0 ;(map |(theme/text-display-width (string (or ($ :detail) "") (or ($ :suffix) "")))
+                                                 (dialog :rows)))))
               (put columns 1 (min (columns 1) (max 1 (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
-                                                        (max 14 (math/floor (/ room 2))))))))
+                                                        (min detail-need (max 14 (math/floor (/ room 2)))))))))
             (if (zero? total)
               (let [field-label (or (and (dialog :searchable) (pos? (length (dialog :search)))
                                    (pos? (length (dialog :rows)))

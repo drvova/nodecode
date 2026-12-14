@@ -1589,4 +1589,13 @@
   (check (= 1 (count |(string/find "kit" (string/slice $ (min (length $) 40))) rows)) "no piece of it on a line of its own")
   (press model :escape))
 
+(deftest "dialog: short details leave their room to the labels"
+  (def model (frame-model 50 24))
+  (dialog/open-picker-dialog model "Pick"
+                             (seq [i :range [0 12]] (dialog/picker-row :label (string "A fairly long title number " i) :detail "1h ago" :value i))
+                             (fn [&] nil))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows "A fairly long title number 1  ") (string/join rows "\n"))
+  (press model :escape))
+
 (finish)
