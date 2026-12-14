@@ -2439,7 +2439,12 @@ print(json.dumps({"seen": seen}))
   # The arguments as the gateway hands them: a JSON text.
   (put wait :tool-args "{\"code\": \"(sh \\\"sleep 20\\\")\"}")
   (def [_ _ _ words] (lay/call-line-parts wait))
-  (check (= "(sh \"sleep 20\")" words) (string "its own line names the command, not the run's words again: " words)))
+  (check (= "Waiting 20s" words) (string "its own line says what it was doing, not the snippet's syntax: " words))
+  # A created file says so, in the call's words and the run's.
+  (def made (call "c5" "(write-file \"new.py\" ($ \"t\"))" ["new.py"]))
+  (put made :metadata @{"workspace_diff" @{"files" @[@{"path" "new.py" "added" 1 "removed" 0
+                                                       "patch" "diff --git a/new.py b/new.py\nnew file mode 100644\n--- /dev/null\n+++ b/new.py\n@@ -0,0 +1 @@\n+print(1)\n"}]}})
+  (check (= "Created new.py" (lay/tool-summary-words made)) (string (lay/tool-summary-words made))))
 
 (deftest "a turn done with an exec still running in the background says so"
   (def model (m/make-model :session-id "s-bg"))
@@ -2596,5 +2601,10 @@ print(json.dumps({"seen": seen}))
   (check (= before (top-line)) (string "back on the same line: " before " vs " (top-line)))
   (frame/update model (msg/window-size 60 24))
   (check (= before (top-line)) (string "a resize keeps it too: " before " vs " (top-line))))
+
+(deftest "a turn's token count takes in what it wrote to the cache"
+  (check (string/find "2.6k tokens" (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 1000
+                                                          :usage @{:input 4 :output 3 :cached 0 :cache-write 2545}}))
+         (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 1000 :usage @{:input 4 :output 3 :cached 0 :cache-write 2545}})))
 
 (finish)

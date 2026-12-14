@@ -829,9 +829,17 @@
   (def files (row-diff-files row))
   (or (tool-note row)
       (unless (empty? files)
+        # A file that was not there before was created, one now gone deleted.
+        (defn verb [f]
+          (def patch (string (or (f "patch") "")))
+          (cond (or (string/find "new file mode" patch) (string/find "--- /dev/null" patch)) "Created"
+                (or (string/find "deleted file mode" patch) (string/find "+++ /dev/null" patch)) "Deleted"
+                "Edited"))
+        (def verbs (distinct (map verb files)))
+        (def lead (if (= 1 (length verbs)) (first verbs) "Changed"))
         (if (= 1 (length files))
-          (when-let [path (format/text? ((first files) "path"))] (string "Edited " path))
-          (string "Edited " (length files) " files")))
+          (when-let [path (format/text? ((first files) "path"))] (string lead " " path))
+          (string lead " " (length files) " files")))
       # A call still running, stopped mid-way, or failed did not do the
       # whole of it: its title says it in the present ("Waiting 8s",
       # "Listing /x · failed"), not "Waited" or "Listed", as its run's does.
@@ -900,10 +908,9 @@
   (def name (or (format/text? (row :tool-name)) "…"))
   (def command (tool-command-string (row :tool-args)))
   (def first-line (and command (format/one-line (first (string/split "\n" (string/trim command))))))
-  # A stopped call's run already says its family words ("Waiting 15s ·
-  # stopped"): its own line names the command that was stopped instead.
-  (def words (or (and (= "stopped" status) first-line)
-                 (tool-summary-words row)
+  # A stopped call says what it was doing in the present ("Waiting 15s"),
+  # as a failed one does: never the snippet's own syntax.
+  (def words (or (tool-summary-words row)
                  first-line
                  (activity/tool-arguments-words name (row :tool-args))))
   (def up (if command (line-count command) 0))

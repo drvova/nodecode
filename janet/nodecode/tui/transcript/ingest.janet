@@ -443,8 +443,10 @@
   a cancelled or steered turn saying so; each fact only when known."
   [worked]
   (def usage (or (worked :usage) {}))
-  (def {:input input :output output :cached cached} usage)
-  (def tokens (+ (or input 0) (or cached 0) (or output 0)))
+  (def {:input input :output output :cached cached :cache-write writes} usage)
+  # A first turn's prompt is mostly written to the cache: counted, or the
+  # costliest turn reads as the cheapest ("7 tokens").
+  (def tokens (+ (or input 0) (or cached 0) (or writes 0) (or output 0)))
   (def elapsed (worked :elapsed-ms))
   (def lead (case (worked :outcome)
               "cancelled" (if elapsed "Stopped after " "Stopped")

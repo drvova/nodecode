@@ -674,9 +674,14 @@
 
 (def tool-command-keys "The keys whose string is a call's executable text." ["command" "cmd" "code" "form"])
 
-(defn- diff-files [metadata]
+(defn- diff-files
+  "[path family] for each file METADATA's workspace diff names: :write for
+  a file the diff creates (its patch from /dev/null), :edit otherwise."
+  [metadata]
   (def files (get-in (if (dictionary? metadata) metadata {}) ["workspace_diff" "files"]))
-  (seq [f :in (if (indexed? files) files []) :when (and (dictionary? f) (string? (f "path")))] (f "path")))
+  (seq [f :in (if (indexed? files) files []) :when (and (dictionary? f) (string? (f "path")))]
+    (def patch (string (or (f "patch") "")))
+    [(f "path") (if (or (string/find "new file mode" patch) (string/find "--- /dev/null" patch)) :write :edit)]))
 
 (defn tool-call-activity
   "The activity of one tool call NAME over COMMAND, its executable text
@@ -687,9 +692,9 @@
   [name command &named metadata error]
   (defn with-diff [entries]
     [;entries
-     ;(seq [path :in (diff-files metadata)
+     ;(seq [[path family] :in (diff-files metadata)
             :when (not (some (fn [[f s]] (and (index-of f [:write :edit]) (activity-same-file? s path))) entries))]
-        [:edit path nil])])
+        [family path nil])])
   (cond
     (nil? command) nil
     (= name "eval")
