@@ -812,6 +812,21 @@
   (check (= s (dialog/current model)) "space leaves the sheet open")
   (check (rows-carry? (sheet-rows model) "Enter starts a new cell") "and says Enter makes one")
   (check (= "" (composer-value model)) "the composer stays empty")
+  (press model :escape)
+  # A Home tab scrolled far down leaves a long Hub's heading in sight.
+  (def many (seq [i :range [0 40]] @{"name" (string "c" i) "description" "d" "source" "own" "on" false}))
+  (def long-hub (seq [i :range [0 40]] @{"name" (string "h" i) "description" "d" "source" "hub" "on" false "index" (if (< i 20) "hub" "community")
+                                        "git" "https://github.com/x/cells" "commit" (string/repeat "a" 40)}))
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (then model (if (string/find "hub" path) @{"cells" long-hub} @{"cells" many}))))
+  (def model (frame-model 100 20))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (press model :tab) (press model :tab)
+  (press model :page-down) (press model :page-down) (press model :page-down)
+  (sheet-rows model)
+  (press model :tab)
+  (check (rows-carry? (sheet-rows model) "Nodecode's hub") "the hub's heading shows past a scrolled Home")
   (press model :escape))
 
 (deftest "sheet: /cells has a Hub tab, and a hub cell asks before it installs"

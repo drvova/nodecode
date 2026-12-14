@@ -173,10 +173,14 @@
   (put s :items (s :home-items))
   (put s :hub-items nil)
   (put s :sel-by-tab @{})
+  (put s :offset-by-tab @{})
   (defn show [tab]
     # Each tab keeps the row it was left on, so Tab and back lands there.
     (when-let [left (s :tab) item (sheet/list-sheet-chosen s)]
       (put-in s [:sel-by-tab left] (item :value)))
+    # And its own scroll: the other tab's would hide this one's heading.
+    (when-let [left (s :tab)] (put-in s [:offset-by-tab left] (s :offset)))
+    (put s :offset (or (get-in s [:offset-by-tab tab]) 0))
     (put s :tab tab)
     (put s :asked nil)
     (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
