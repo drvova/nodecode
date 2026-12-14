@@ -1,0 +1,24 @@
+(true true false false)
+@[1 2 3 4 5]
+@[1 2 4]
+(false "expected non-negative integer for argument n, got -1")
+(false "expected positive integer")
+@"abc\0\0A"
+@"hXYlo"
+@"ab234"
+@"ABC"
+@"aXYdef"
+@"aXYZ"
+@"12cdef"
+(false "cannot convert 1.5 to machine word")
+(1 2 3 4)
+(:brackets :parens :parens (-1 -1))
+(3 4)
+(1 2 {:a 1} {:a 1} nil @{:b 2})
+@{:a 1}
+(:el llo)
+("b1nana" "bxnxnx")
+(false "expected non-negative integer, got -1")
+(false "expected integer key for tuple in range [0, 2), got 5")
+(2 3 97)
+1
