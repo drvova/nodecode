@@ -158,8 +158,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **Tracing.** There is no VM to flag a function, so `trace`/`untrace` (`corelib.c`) record the
   function in a weak table, and every named function (`defn`, `(fn name ...)`) checks on entry
   whether any function is traced; if this one is, it prints `trace (name arg...)` (arguments
-  with `%p`) to `(dyn :err)`. Anonymous functions never report, and untraced programs pay one
-  test per named-function call.
+  with `%p`) to `(dyn :err)`. Anonymous functions never report. Names resolve statically, so a
+  program that never refers to `trace` cannot trace anything, and its functions omit the test.
 - **Binding metadata.** Each top-level `def` and `defn` of the program, its imported modules and
   the prelude also puts Janet's binding table into the root environment, so `(dyn 'name)` gives
   `@{:value v ...}` with the keyword (true), string (`:doc`) and struct attributes merged as in
@@ -200,6 +200,26 @@ switch is a pair of one-shot continuation jumps. Fibers carry no exception handl
 (a handler in a fiber's extent would be unwound and rewound on every switch); they start on a
 continuation captured inside one global handler instead. 500,000 values take 0.11 s, of which
 28 ms is startup, so the `chan` gap is now mostly startup.
+
+The runtime library is compiled once, into `janetc/.cache/<chez version>-<machine>` (or under
+`$JANETC_CACHE`), and recompiled only when `runtime.sls` is newer than the cached object; the
+driver loads it from there too. A build then takes about 1 s instead of 3.8 s. Without a writable
+cache directory every build compiles the runtime into its own `obj` directory.
+
+Regression check against `ca48ad6` (medians of 11 runs, same machine, both checkouts built the
+same way; compile time is a warm-cache `build --exe`):
+
+| measure              | ca48ad6 | now     |
+|----------------------|---------|---------|
+| `fib`                | 0.042 s | 0.043 s |
+| `collections`        | 0.091 s | 0.095 s |
+| `strings`            | 0.104 s | 0.107 s |
+| `peg`                | 0.046 s | 0.048 s |
+| `chan`               | 0.046 s | 0.047 s |
+| chan, 500,000 values | 0.113 s | 0.117 s |
+| startup (`print`)    | 33 ms   | 34 ms   |
+| executable size      | 3.21 MB | 3.33 MB |
+| compile one program  | 3.3 s   | 1.1 s   |
 
 ## Known limitations
 

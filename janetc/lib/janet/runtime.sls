@@ -256,8 +256,18 @@
       (lambda (a b)
         (if (and (exact? a) (exact? b) (not (zero? b))) (jnorm (floor (/ a b)))
             (jnum (flfloor (fl/ (inexact a) (inexact b))))))))
-  (define $% (varop 0 1 rem2))
-  (define $mod (varop 0 1 mod2))
+  ;; Two fixnums with a nonzero divisor stay fixnums in Janet's integer range; they skip the fold
+  ;; and method dispatch.
+  (define $%
+    (let ([f (varop 0 1 rem2)])
+      (case-lambda
+        [(a b) (if (and (fixnum? a) (fixnum? b) (not (fx= b 0))) (fxremainder a b) (rem2 a b))]
+        [args (apply f args)])))
+  (define $mod
+    (let ([f (varop 0 1 mod2)])
+      (case-lambda
+        [(a b) (if (and (fixnum? a) (fixnum? b) (not (fx= b 0))) (fxmodulo a b) (mod2 a b))]
+        [args (apply f args)])))
   (define $div (varop 1 1 div-floor2))
   ;; Bit operations work on 32-bit integers as Janet's VM does (_vm_bitop): the left operand
   ;; must fit the operation's integer type, the right a signed 32-bit integer; results wrap.
@@ -3117,7 +3127,16 @@
                [body (if (or neg? (and (fx> (string-length s) 0) (char=? (string-ref s 0) #\+))) (substring s 1 (string-length s)) s)]
                [v (and (fx> (string-length body) 0) (char-alphabetic-or-digit? (string-ref body 0)) (string->number body base))])
           (and v (exact? v) (jnorm (if neg? (- v) v))))
-        (let ([v ($scan-number s)]) (and (not (eq? v jnil)) v))))
+        (or (decimal-digits s)
+            (let ([v ($scan-number s)]) (and (not (eq? v jnil)) v)))))
+  ;; The common capture, 1 to 15 decimal digits, read directly: exactly what scan-number gives.
+  (define (decimal-digits s)
+    (let ([n (string-length s)])
+      (and (fx<= 1 n 15)
+           (let loop ([i 0] [v 0])
+             (if (fx= i n) v
+                 (let ([d (fx- (char->integer (string-ref s i)) 48)])
+                   (and (fx<= 0 d 9) (loop (fx+ i 1) (fx+ (fx* v 10) d)))))))))
   (define (char-alphabetic-or-digit? ch) (or (char-alphabetic? ch) (char-numeric? ch)))
 
   ;; Plain (uncompiled) patterns are compiled on first use and remembered while they live.
