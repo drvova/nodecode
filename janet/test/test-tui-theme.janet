@@ -67,13 +67,13 @@
      [fg :foreground [231 229 228] "foreground #E7E5E4"]
      [fg :title [250 250 249] "title takes primary"]
      [fg :session-title [252 168 100] "session title takes accent1"]
-     [fg :muted [170 165 162] "muted clears 4.5:1 on the brighter panels"]
+     [fg :muted [189 185 182] "muted clears 4.5:1 on the brighter panels and the lifted row"]
      [fg :assistant [85 191 163] "assistant takes success"]
      [fg :user [251 146 60] "user takes user-input"]
      [fg :tool [252 168 100] "tool takes syntax-string"]
-     [fg :danger [235 139 138] "danger clears 4.5:1 on the brighter panels"]
+     [fg :danger [234 169 169] "danger clears 4.5:1 on the brighter panels and the lifted row"]
      [bg :composer [59 57 55] "composer takes background-input"]
-     [fg :dialog-accent [251 146 60] "the docked list's accent takes user-input"]
+     [fg :dialog-accent [246 168 104] "the docked list's accent takes user-input, lifted to read on the chosen row"]
      [bg :user-block [59 57 55] "user block takes the hover surface"]
      [bg :section [16 14 13] "section takes background-chrome"]
      [fg :approval [253 186 116] "approval takes info"]
@@ -205,5 +205,13 @@
   (check (= [255 0 0] (theme/ansi256-rgb 196)))
   (check (= [8 8 8] (theme/ansi256-rgb 232)))
   (check (nil? (theme/ansi256-rgb 256))))
+
+(deftest "every bundled theme: the chosen row's text reads, and context's free swatch shows"
+  (each name ["Tungstene" "Hello Kitty Lo-Fi" "Komorebi" "Blueprint Daylight"]
+    (def p (themes/palette-from-theme-colors (themes/theme-colors-for-name name)))
+    (defn c [t g] (theme/contrast-ratio ((p t) :fg) ((p g) :bg)))
+    (check (>= (c :muted :panel-lift) 4.5) (string name ": a description on the chosen row"))
+    (check (>= (c :dialog-accent :panel-lift) 4.5) (string name ": the accent on the chosen row"))
+    (check (>= (c :context-free :composer) 3) (string name ": the free swatch on its panel"))))
 
 (finish)

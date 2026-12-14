@@ -439,10 +439,23 @@
               (or (find |(>= (theme/contrast-ratio $ ground) 1.2)
                         (seq [p :in [10 14 18 22]] (theme/blend-rgb (fg :foreground) ground p)))
                   (theme/blend-rgb (fg :foreground) ground 22))))
+  # Context's empty room is a swatch, not a gap: the foreground a third of
+  # the way into the panel's ground, and the rest of the window a shade
+  # further, so each reads as a key of its own (3:1 for a graphic).
+  (let [ground (bg :composer)]
+    (defn swatch [from]
+      (or (find |(>= (theme/contrast-ratio $ ground) 3)
+                (seq [p :range [from 75 5]] (theme/blend-rgb (fg :foreground) ground p)))
+          (theme/blend-rgb (fg :foreground) ground 70)))
+    (put-tone :context-free :fg (swatch 30))
+    (put-tone :context-other :fg (swatch 50)))
   # Quiet text is still text to read: lifted toward the foreground until it
   # clears 4.5:1 on every ground it is painted on.
+  # The lifted (selected) row is a ground too: a picker's chosen row keeps
+  # its description and its accent label readable.
   (each [tones grounds] [[[:muted :steer-preview :danger :syntax-comment
-                           :lane-recognised :lane-unresolved] theme/text-grounds]
+                           :lane-recognised :lane-unresolved] [;theme/text-grounds :panel-lift]]
+                         [[:dialog-accent] [:composer :user-block :sheet-rail :panel-lift]]
                          [[:diagnostic-block] [:diagnostic-block]]
                          [[:toast :toast-hover :toast-danger] [:toast :toast-hover]]]
     (each tone tones
