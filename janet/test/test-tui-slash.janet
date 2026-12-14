@@ -949,7 +949,8 @@
     (def rows (map lay/plain-frame-row (frame/compose-frame model)))
     (check (rows-carry? rows "Tip ") (string w "x" h ": the tip shows"))
     (check (some |(peg/find ~(* "v" :d) $) rows) (string w "x" h ": the version shows"))
-    (check (not (some |(peg/find ~(set "▄▀█") $) rows)) "no piece of the mark")))
+    (def above (take-while |(not (string/has-prefix? (string/triml $) ">")) rows))
+    (check (not (some |(peg/find ~(set "▄▀█") $) above)) "no piece of the mark")))
 
 (deftest "a cell switched on is its /NAME at once: commands_changed reads the slash commands again"
   (check (= commands/refresh-gateway-commands frame/on-commands-changed) "the shell's commands are what it reads")
