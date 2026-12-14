@@ -160,9 +160,9 @@
   [start rows (if (pos? rows) spacer 0) omitted])
 
 (def band-short-rows
-  "A band this short (a short window under a docked panel) ends on its
-  last text: its trailing blank rows would be all it showed."
-  5)
+  "A band this short (a short window, or one under a docked panel) ends on
+  its last text: its trailing blank rows would take rows the reply needs."
+  10)
 
 (defn- band-trailing-blanks
   "The blank rows ending W's content (its tail lanes, then its lines), at

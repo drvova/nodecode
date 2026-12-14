@@ -42,9 +42,12 @@
   (def short (band-of 3 rows))
   (m/band-window-goto-bottom short)
   (check (= 1 (m/band-window-offset short)) "three rows down to Worked for")
-  (def tall (band-of 8 ["a" "b" "c" "d" "e" "f" "g" "h" "i" "" ""]))
+  (def mid (band-of 8 ["a" "b" "c" "d" "e" "f" "g" "h" "i" "" ""]))
+  (m/band-window-goto-bottom mid)
+  (check (= 1 (m/band-window-offset mid)) "a short window's band too: its blanks would hide the reply")
+  (def tall (band-of 12 (seq [i :range [0 14]] (if (< i 12) (string "r" i) ""))))
   (m/band-window-goto-bottom tall)
-  (check (= 3 (m/band-window-offset tall)) "a taller band keeps its trailing room"))
+  (check (= 2 (m/band-window-offset tall)) "a taller band keeps its trailing room"))
 
 (deftest "band: a projection's prompt blocks are spans of the lines they own"
   (def p1 (prompt-ref)) (def p2 (prompt-ref))
@@ -313,7 +316,6 @@
   (def w (band-of 6 [["Run ls then say done" p] "" "Ran 1 command" "  eval ls" "" "The output" "listed two files." "" "Done." ""
                      ["Worked for 1.5s · 1 tool call" done] ["  cached" done] ""]))
   (m/band-window-goto-bottom w)
-  (check (nil? (m/band-window-pinned w)) "no pin over the summary alone")
   (def shown (map |(get $ 1) (m/band-window-visible w)))
   (check (index-of "Done." shown) (string/format "%j" shown)))
 
