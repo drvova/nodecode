@@ -205,22 +205,28 @@
               (seq [it :in (sort-by |(- ($ "tokens")) (array ;(part "items")))]
                 (row :label (or (util/first-line (string/trim (or (it "text") ""))) "(empty)")
                      :detail (context-amount (it "tokens") data)))))
-  (dialog/open-picker-dialog
+  (var self nil)
+  (def evictable (some |($ :value) rows))
+  (set self (dialog/open-picker-dialog
     model (string "Context / " (part "label")) rows
     (when (= key "history")
       (fn [model through]
+        # A kept turn evicts nothing: the list stays, and says why.
+        (unless through
+          (dialog/set-dialog model self)
+          (show model "That turn stays: the newest is never evicted"))
         (when through
           (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" through}
                     (fn [model v] (if (v :error) (show model (v :error) :error-p true)
                                     (do (set back nil)
-                                      (show model (string "Evicted " (v "evicted_turn_count") " turns from the context")))))))
+                                      (show model (let [n (v "evicted_turn_count")] (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))))
         nil))
     :kind :context :context (string " " (context-amount (part "tokens") data))
     :summary-rows @[[(seg :text (part-about key) :tone :muted)]] :empty-label "Nothing here"
-    :hint (if (= key "history") "enter evict through  esc back  ↑↓ navigate" "esc back  ↑↓ navigate")
+    :hint (if (and (= key "history") evictable) "enter evict through  esc back  ↑↓ navigate" "esc back  ↑↓ navigate")
     # Back at once to the list it came from, so a second Esc closes it; an
     # evict changed the figures, so the list is read again.
-    :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))
+    :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model ""))))))
 
 (defn- open-context-time
   "/context's over time, a step of its own: each round's line, Esc back to
