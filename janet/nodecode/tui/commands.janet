@@ -957,7 +957,7 @@
   (def names (snapshot-names))
   (var d nil)
   (set d (dialog/open-picker-dialog
-           model (string "Snapshots (" (length names) ")")
+           model (if (empty? names) "Snapshots" (string "Snapshots (" (length names) ")"))
            [(row :label "Fresh from files" :value "fresh" :detail "the cells as their files say")
             ;(seq [n :in names] (row :label n :value n))]
            (fn [model name]

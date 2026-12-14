@@ -817,7 +817,14 @@
               (def detail-need (+ 3 (max 0 ;(map |(theme/text-display-width (string (or ($ :detail) "") (or ($ :suffix) "")))
                                                  (dialog :rows)))))
               (put columns 1 (min (columns 1) (max 1 (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
-                                                        (min detail-need (max 14 (math/floor (/ room 2)))))))))
+                                                        (min detail-need (max 14 (math/floor (/ room 2))))))))
+              # A badged row (`current') keeps its whole title while the
+              # details still keep 14 columns: the badge is what marks it,
+              # and a cut title beside it reads as two things.
+              (def badged (max 0 ;(seq [[w row] :in (map tuple widths (dialog :rows)) :when (row :badge)] (w 1))))
+              (when (and (> badged (columns 1))
+                         (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) badged 2) 14))
+                (put columns 1 badged)))
             (if (zero? total)
               (let [field-label (or (and (dialog :searchable) (pos? (length (dialog :search)))
                                    (pos? (length (dialog :rows)))

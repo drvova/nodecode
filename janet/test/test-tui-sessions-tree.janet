@@ -8,6 +8,7 @@
 # (session-picker-rows, session-day-heading) as far as this port draws it.
 
 (use /test/harness)
+(import /nodecode/tui/mouse)
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/theme)
 (import /nodecode/tui/history)
@@ -365,5 +366,20 @@
   (check (= "s-a" (first ids)) (string "the tree worked in last comes first: " (string/format "%j" ids)))
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
+
+(deftest "snapshots at 56: the running row's title stays whole beside its badge; none counts no (0)"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (set commands/snapshot-names (fn [] @[]))
+  (set commands/admin-call (fn [model op args then] (case op "images" (then model "" false))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 56 18))
+  (commands/open-snapshots-dialog model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Fresh from files" $) rows) (string/join rows "\n"))
+  (check (= "Snapshots" ((dialog/current model) :title)) ((dialog/current model) :title))
+  (frame/update model (msg/key :escape))
+  (set commands/admin-call was-call)
+  (set commands/snapshot-names was-names))
 
 (finish)
