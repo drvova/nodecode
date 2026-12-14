@@ -178,8 +178,8 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
 - Number printing follows Janet's `pp.c`: zero prints as `0`, integral values within ±2^53 print as integers,
   and everything else prints in C's `%.15g` form, e.g. `3.6028797018964e+16`. This matched glibc's
   `printf` exactly on 199,786 random doubles.
-- On macOS the `janetc-macos` workflow runs the golden tests on hosted Apple Silicon (`macos-15`) and
-  Intel (`macos-15-intel`) Macs with Homebrew Chez Scheme, as `.so` and as a standalone executable.
+- On macOS the `janetc-macos` workflow runs the golden tests on hosted Apple Silicon (`macos-14`) and
+  Intel (`macos-13`) Macs with Homebrew Chez Scheme, as `.so` and as a standalone executable.
 - On Windows the `janetc-windows` workflow builds Chez Scheme 10.3.0 from source with MSYS2 UCRT64
   and runs the same tests; the `.exe` depends only on Windows system DLLs.
 - Printed addresses (`<array 0x...>`) stay fixed for an object's life and are distinct among live

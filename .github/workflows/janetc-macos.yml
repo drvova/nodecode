@@ -11,17 +11,17 @@ on:
       - "janetc/**"
       - ".github/workflows/janetc-macos.yml"
 
-# A newer push supersedes runs still waiting for a runner on the same branch.
+# One run per branch at a time; a newer push replaces a run still waiting to start.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   golden:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, macos-15-intel]   # Apple Silicon and Intel
+        runner: [macos-14, macos-13]   # Apple Silicon and Intel (macos-15 jobs were never picked up)
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4

@@ -11,10 +11,10 @@ on:
       - "janetc/**"
       - ".github/workflows/janetc-windows.yml"
 
-# A newer push supersedes runs still waiting for a runner on the same branch.
+# One run per branch at a time; a newer push replaces a run still waiting to start.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CHEZ_VERSION: "10.3.0"
