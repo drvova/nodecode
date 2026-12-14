@@ -11,6 +11,7 @@
 # SPDX-License-Identifier: MIT
 
 (use /test/harness)
+(import /nodecode/tui/dialog)
 (import /nodecode/util)
 (import /nodecode/term/screen)
 (import /nodecode/ui/text)
@@ -619,5 +620,11 @@
          "clip-segs cuts the blanks without a mark")
   (check (deep= @["continue" " … "] (map |($ :text) (text/clip-segs [{:text "continue  from a turn"}] 13 :mark " … ")))
          "the mark goes against the last word kept, never two spaces before it"))
+
+(deftest "a picker row's badge stays whole when its title is cut"
+  (def r (dialog/picker-row :label "Run ls -la and format output" :badge ["current" :success] :value 1 :detail "2m ago"))
+  (def t (text/segs-text (dialog/dialog-entry-segs r false :columns [0 26 0] :room 60)))
+  (check (string/find "current" t) t)
+  (check (string/find "Run ls -la and…" t) t))
 
 (finish)

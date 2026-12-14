@@ -418,7 +418,16 @@
     (def free (and room (zero? (length detail)) (not (row :detail-segs))
                    (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
                       (if (pos? (columns 2)) (inc (columns 2)) 0) (if marker 2 0))))
-    (set label-segs (lay/clip-segs label-segs (if (and free (> free (columns 1))) free (columns 1)) :mark "…")))
+    (def room (if (and free (> free (columns 1))) free (columns 1)))
+    # A badge (`current', `main') stays whole: the title gives way to it,
+    # unless the column is too narrow to hold a title worth reading too.
+    (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))
+    (def badge-width (if badge (lay/segs-display-width badge) 0))
+    (set label-segs
+         (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 12))
+           (let [text (array/slice label-segs 0 (- (length label-segs) (length badge)))]
+             (array/concat (lay/clip-segs text (- room badge-width) :mark "…") badge))
+           (lay/clip-segs label-segs room :mark "…"))))
   (def key-width (if columns (columns 0) (lay/segs-display-width key-segs)))
   (def label-width (if columns (columns 1) (lay/segs-display-width label-segs)))
   (def mark-width (if columns (columns 2) (theme/text-display-width (row :mark))))
