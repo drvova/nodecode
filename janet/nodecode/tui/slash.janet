@@ -34,7 +34,7 @@
            :help-detail "The band shows a pending exec in a five-line window; /execs opens the exec's retained output at panel height, live while it runs. Ctrl+X there interrupts it (the soft abort), Delete the same; Esc closes, or goes back to the list it was opened from. The last execs that ended here stay listed with how each ended and its last lines. With more than one exec, a picker opens first, running ones on top, and Enter opens one")
     (entry "answer" "Answer the oldest open question"
            :help-detail "A question put away with Esc stays open: /answer puts it back up, as a click on the status line's question count does. Typing a choice's number or words and pressing Enter answers it too")
-    (entry "tree" "Browse the session tree: continue from a turn, or rewind" :aliases ["checkpoints"] :guarded true)
+    (entry "tree" "Browse the session tree: continue from a turn, or rewind" :aliases ["checkpoints" "rewind"] :guarded true)
     (entry "undo" "Rewind the last turn" :guarded true)
     (entry "redo" "Return to the branch the last rewind left" :guarded true)
     (entry "fork" "Fork a new session at the current head")

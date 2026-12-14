@@ -21,6 +21,7 @@
 (import /nodecode/tui/dialog)
 (import /nodecode/tui/commands)
 (import /nodecode/tui/tree)
+(import /nodecode/tui/slash)
 (import /nodecode/tui/mouse)
 (import /nodecode/tui/format)
 (import /nodecode/tui/editor)
@@ -333,28 +334,40 @@
   (commands/execute-slash-command model "/tree")
   (check (= "No checkpoints available" ((dialog/current model) :empty-label))))
 
+(deftest "a redo or undo taken goes to the end of the transcript, where the turn moved; /rewind is the tree"
+  (def was commands/lane-call)
+  (set commands/lane-call (fn [model cmd then & _] (then model @{"status" "accepted" "response" @{}})))
+  (def model (frame-model))
+  (put model :follow-bottom false)
+  (put model :transcript-pin 3)
+  (commands/execute-slash-command model "/redo")
+  (check (model :follow-bottom) "following the end again")
+  (check (string/find "Redone" (string/format "%q" (model :composer-status))) "and says so")
+  (set commands/lane-call was)
+  (check (= "tree" ((slash/find-builtin "rewind") :name)) "/rewind finds the tree"))
+
 (deftest "a rewind says what it did and gives its prompt back to an empty composer"
   (def model (frame-model))
   (def undo {"type" "navigate_checkpoint" "direction" "undo"})
   (def r @{"status" "accepted" "response" @{"undone_prompt" "fix the parser" "conflicts" 0}})
-  (check (= "Rewound: your prompt is back in the composer · /redo brings it back" (commands/navigated-text model undo r)))
+  (check (= "Rewound: your prompt is back in the composer · /redo brings the turn back" (commands/navigated-text model undo r)))
   (check (= "fix the parser" (editor/value (model :editor))) "the words to edit and send again")
-  (check (= "Rewound to before that prompt · /redo brings it back" (commands/navigated-text model undo r))
+  (check (= "Rewound to before that prompt · /redo brings the turn back" (commands/navigated-text model undo r))
          "a draft already there is never overwritten")
   (check (= "fix the parser" (editor/value (model :editor))))
   (editor/reset (model :editor))
-  (check (= "Rewound: your prompt is back in the composer · 2 files left alone: changed outside this session · /redo brings it back"
+  (check (= "Rewound: your prompt is back in the composer · 2 files left alone: changed outside this session · /redo brings the turn back"
             (commands/navigated-text model undo @{"response" @{"undone_prompt" @[@{"type" "text" "text" "x"}] "conflicts" 2}}))
          "a structured prompt's text; files the restore left alone")
   (check (= "Redone: the turn is back" (commands/navigated-text model {"direction" "redo"} @{"response" @{}})))
   (editor/reset (model :editor))
-  (check (= "Rewound: the woken turn is gone · /redo brings it back"
+  (check (= "Rewound: the woken turn is gone · /redo brings the turn back"
             (commands/navigated-text model undo @{"response" @{"undone_wake" true "conflicts" 0}}))
          "a woken turn says what it was")
   (check (= "" (editor/value (model :editor))) "and gives nothing back to the composer")
   (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}})))
   (editor/reset (model :editor))
-  (check (= "Rewound: the woken turn is gone · 2 files put back, 1 removed · /redo brings it back"
+  (check (= "Rewound: the woken turn is gone · 2 files put back, 1 removed · /redo brings the turn back"
             (commands/navigated-text model undo @{"response" @{"undone_wake" true "restored" 2 "removed" 1}}))
          "a rewind says what it did to files")
   (check (= "Redone: the turn is back · 1 file removed"

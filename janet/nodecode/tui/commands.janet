@@ -73,7 +73,7 @@
 
 # ------------------------------------------------------------- the organism
 
-(defn lane-call
+(varfn lane-call
   "Send CMD down MODEL's gateway lane off the loop; THEN gets (model result)."
   [model cmd then &opt seconds]
   (def lane (model :client))
@@ -555,14 +555,17 @@
           # A move that left the files says so: what the dropped turns wrote stays.
           (if (and (= false (cmd "restore_files")) (not= "redo" (cmd "direction"))) " · files left as they are" "")
           (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
-          (if (or woken (not (empty? undone))) " · /redo brings it back" "")))
+          (if (or woken (not (empty? undone))) " · /redo brings the turn back" "")))
 
 (defn- navigate [model cmd]
   (lane-call model cmd (fn [model r]
                          (if (= "accepted" (r "status"))
                            # Held: the rewound prompt fills the composer,
-                           # and the word of what moved stands over it.
-                           (show model (navigated-text model cmd r) :held true)
+                           # and the word of what moved stands over it.  The
+                           # view goes to the end, where the turn went or came
+                           # back: scrolled up, it would look as if nothing moved.
+                           (do (frame/pin-transcript-bottom model)
+                             (show model (navigated-text model cmd r) :held true))
                            # The gateway's words, as a sentence: "Nothing to redo".
                            (show model (let [t (string (or (r "message") (r "status")))]
                                          (if (empty? t) t (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
