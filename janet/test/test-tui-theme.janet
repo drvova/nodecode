@@ -226,4 +226,12 @@
       (check (>= (theme/contrast-ratio-x100 ((p :session-title) :fg) ground) 450)
              (string name ": the session title in the header")))))
 
+(deftest "a key's chip never sits on its sheet's own ground, light themes too"
+  (each name ["Blueprint Daylight" "Tungstene"]
+    (def colors (themes/theme-colors-for-name name))
+    (def p (themes/palette-from-theme-colors colors))
+    (def chip (get (p :key-chip) :bg))
+    (check (not= chip (tuple ;(colors :background-surface))) (string name ": chip " (string/format "%q" chip)))
+    (check (not= chip (get (p :composer) :bg)) (string name ": not the sheet's ground either"))))
+
 (finish)

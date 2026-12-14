@@ -411,6 +411,15 @@
   (eachp [tone [fgc bgc]] tone-chains
     (put-tone tone :fg (c ;fgc))
     (put-tone tone :bg (c ;bgc)))
+  # A key's chip stands on a ground of its own: where the theme's floating
+  # ground is its surface's (a light theme's white on white), the next that
+  # differs, else a step off the surface.
+  (when-let [surface (c :background-surface)]
+    (when (= (tuple ;surface) (bg :key-chip))
+      (put-tone :key-chip :bg
+                (or (find |(not= (tuple ;$) (tuple ;surface))
+                          (filter identity (map colors [:background-elevated :background-active :background-badge])))
+                    (theme/blend-rgb (or (c :foreground) [128 128 128]) surface 12)))))
   # A 180-degree hue rotation: (min + max) - channel.
   (when-let [warm (fg :tool)]
     (def total (+ (min ;warm) (max ;warm)))
