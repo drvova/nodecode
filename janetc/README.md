@@ -215,6 +215,14 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   `when-let`, `assert`, `defer`, `with-syms`, `with-dyns`, `-?>`, ...); the compiler splices in
   only the definitions a program (or a module it imports) mentions, and a program's own
   definition of a name replaces the prelude's.
+- Collection builtins follow `array.c`, `buffer.c`, `tuple.c` and `struct.c`, including `array/join`,
+  `buffer/blit`, `buffer/push-at`, `buffer/format-at`, `buffer/from-bytes`, `tuple/join`, `tuple/type`,
+  `struct/with-proto`, `struct/getproto`, `getproto`, `keyword/slice` and `symbol/slice`. `put` past a
+  buffer's end grows it with zeros, and `in` (unlike `get`) errors on an index out of range. A bracket
+  tuple never equals a paren tuple, and a quoted paren form equals the same tuple built by `tuple`.
+  Tuples carry no reader positions, so `tuple/sourcemap` gives `(-1 -1)` until `tuple/setmap` sets one.
+  `root-env` is a table that can be read and written, but compiled code resolves names at compile
+  time, so storing into it defines nothing.
 - `(:m obj & args)` is a method call, as in Janet's VM: it calls `(get obj :m)` with `obj` and
   `args`, so `(:area rect)` works through table prototypes, and `(:a {:a 1})` is nil (Janet calls
   `1` as a method, which indexes `{:a 1}` by `1`).

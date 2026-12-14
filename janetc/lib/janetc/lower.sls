@@ -36,6 +36,15 @@
                                 (hashtable-set! h (string->symbol (substring str 1 (string-length str))) #t))))
                 (library-exports '(janet runtime)))
       h))
+  ;; Most builtins are procedures and are called directly; a few (root-env, math/pi) are data,
+  ;; which a call must look up through $apply-ds instead.
+  (define builtin-procs (make-eq-hashtable))
+  (define (builtin-procedure? s)
+    (let ([v (hashtable-ref builtin-procs s 'unknown)])
+      (if (eq? v 'unknown)
+          (let ([p (procedure? (eval (mangle s) (environment '(janet runtime))))])
+            (hashtable-set! builtin-procs s p) p)
+          v)))
   (define counter 0)
   (define (temp base) (set! counter (+ counter 1)) (string->symbol (format "%~a~a" base counter)))
   ;; A fresh Janet-level symbol for source-to-source rewrites (loop, seq, ...).
@@ -510,7 +519,7 @@
          (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
            `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
               (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(mangle head) ,a ,b))))]
-        [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f))
+        [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (builtin-procedure? head))
          (ordered (mangle head) largs)]
         [(and (symbol? head) (eq? (kind env head) 'fn))
          (ordered (mangle head) largs)]

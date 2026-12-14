@@ -49,7 +49,9 @@
     $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
     $math/lcm $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
     $math/int32-max $math/random $math/seedrandom $nan? $array/new $array/new-filled $array/clear $array/ensure
-    $array/trim $array/fill $array/insert $array/remove $array/slice $tuple/slice $slice $reverse $reverse!
+    $array/trim $array/fill $array/insert $array/remove $array/join $array/slice $tuple/slice $tuple/join $tuple/type
+    $tuple/sourcemap $tuple/setmap $buffer/from-bytes $buffer/push-at $buffer/format-at $buffer/blit
+    $struct/with-proto $struct/getproto $getproto $keyword/slice $symbol/slice $root-env $slice $reverse $reverse!
     $buffer/new $buffer/new-filled $buffer $buffer/push-byte $buffer/push $buffer/clear $buffer/popn $buffer/slice
     $buffer/trim $buffer/format $table/new $table/clone $table/clear $table/rawget $table/to-struct $struct/to-table
     $table/proto-flatten $hash $propagate $walk $string/check-set $buffer/push-uint16 $buffer/push-uint32
@@ -207,10 +209,15 @@
           [(and (number? a) (number? b)) (= a b)]
           [(and (string? a) (string? b)) (string=? a b)]
           [(and (vector? a) (vector? b))
+           ;; value.c janet_equals: a bracket tuple never equals a paren tuple.
            (and (fx= (vector-length a) (vector-length b))
+                (eq? (bracket-tuple? a) (bracket-tuple? b))
                 (let loop ([i 0]) (or (fx= i (vector-length a))
                                       (and (jequal? (vector-ref a i) (vector-ref b i)) (loop (fx+ i 1))))))]
           [(and (pair? a) (pair? b)) (and (jequal? (car a) (car b)) (jequal? (cdr a) (cdr b)))]
+          ;; A quoted paren form (a list) and a constructed paren tuple (a vector) are one type.
+          [(and (pair? a) (vector? b)) (and (not (bracket-tuple? b)) (jequal? a (vector->list b)))]
+          [(and (vector? a) (pair? b)) (and (not (bracket-tuple? a)) (jequal? (vector->list a) b))]
           [(and (struct? a) (struct? b))
            (and (fx= (hashtable-size a) (hashtable-size b))
                 (let-values ([(ks vs) (hashtable-entries a)])
@@ -280,7 +287,22 @@
              [(or (jproc? ds) (jstream? ds) (jsock? ds) (jaddr? ds) (jfile? ds)) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
              ;; Like janet_get: any other type has no keys, so the lookup misses.
              [else dflt])]))
-  (define $in $get)
+  ;; janet_in: like get, but an integer key outside an indexed value's range is an error.
+  (define $in
+    (case-lambda
+      [(ds k) ($in ds k jnil)]
+      [(ds k dflt)
+       (let ([n (cond [(jarray? ds) (jarray-count ds)] [(vector? ds) (vector-length ds)]
+                      [(list? ds) (length ds)] [(jbuffer? ds) (jbuffer-len ds)]
+                      [(string? ds) (bytevector-length (s->bv ds))]
+                      [(symbol? ds) (bytevector-length (s->bv (symbol->string ds)))]
+                      [(jkw? ds) (bytevector-length (s->bv (jkw-name ds)))]
+                      [else #f])])
+         (cond [(and n (not (index-ok? (jkey k) n)))
+                (jfail "expected integer key for ~a in range [0, ~a), got ~a" (jkw-name ($type ds)) n ($describe k))]
+               [(or (symbol? ds) (jkw? ds)) (bytevector-u8-ref (bytes-of 'in ds) (jkey k))]
+               [(string? ds) (bytevector-u8-ref (s->bv ds) (jkey k))]
+               [else (let ([v ($get ds (if n (jkey k) k) jnil)]) (if (eq? v jnil) dflt v))]))]))
 
   (define ($put ds k v)
     (cond [(jarray? ds)
@@ -292,8 +314,12 @@
                              [(eq? v jnil) (hashtable-delete! ds (jkey k))]
                              [else (hashtable-set! ds (jkey k) v)])]
           [(jbuffer? ds)
-           (unless (index-ok? k (jbuffer-len ds)) (jfail "put: buffer index out of range"))
-           (bytevector-u8-set! (jbuffer-bytes ds) k v)]
+           (unless (and (fixnum? k) (fx>= k 0)) (jfail "put: bad buffer index ~a" ($describe k)))
+           (unless (fixnum? (jkey v)) (jfail "can only put integers in buffers, got ~a" ($describe v)))
+           ;; Writing past the end grows the buffer, zero-filling the gap (value.c janet_put).
+           (let ([n (jbuffer-len ds)])
+             (when (fx>= k n) (jbuffer-append! ds (make-bytevector (fx- (fx+ k 1) n) 0))))
+           (bytevector-u8-set! (jbuffer-bytes ds) k (bitwise-and (jkey v) 255))]
           [else (jfail "put: cannot mutate ~a" ($describe ds))])
     ds)
 
@@ -802,11 +828,15 @@
       (let loop ([from 0] [acc '()])
         (let ([r (bv-find p b from)])
           (if r
-              (let ([sb (bytes-of who (if (procedure? sub) (sub pat) sub))])
+              (let ([sb (let ([x (if (procedure? sub) (sub pat) sub)])
+                          ;; A non-byte replacement is stringified, as janet_to_string does.
+                          (if (or (string? x) (jbuffer? x) (symbol? x) (jkw? x)) (bytes-of who x) (s->bv ($string x))))])
                 (if all?
                     (loop (fx+ r m) (cons* sb (bv-sub b from r) acc))
                     (bv->string (bv-cat (list (bv-sub b 0 r) sb (bv-sub b (fx+ r m) (bytevector-length b)))))))
               (bv->string (bv-cat (reverse (cons (bv-sub b from (bytevector-length b)) acc)))))))))
+  (define ($keyword/slice s . opt) ($kw (apply $string/slice s opt)))
+  (define ($symbol/slice s . opt) (string->symbol (apply $string/slice s opt)))
   (define ($string/replace pat sub s) (replace-bytes 'string/replace pat sub s #f))
   (define ($string/replace-all pat sub s) (replace-bytes 'string/replace-all pat sub s #t))
   (define (map-bytes who s f)
@@ -2861,7 +2891,22 @@
   (define ($array/new-filled n . v)
     (make-jarray (make-vector n (if (pair? v) (car v) jnil)) n))
   (define ($array/clear a) (array-check 'array/clear a) (jarray-count-set! a 0) (jarray-data-set! a (make-vector 0)) a)
-  (define ($array/ensure a cap growth) (array-check 'array/ensure a) (jarray-reserve! a cap) a)
+  (define ($array/ensure a cap growth)
+    (array-check 'array/ensure a)
+    (unless (and (fixnum? (jkey cap)) (fx>= (jkey cap) 1)) (jfail "expected positive integer"))
+    (unless (and (fixnum? (jkey growth)) (fx>= (jkey growth) 1)) (jfail "expected positive integer for growth"))
+    (jarray-reserve! a (jkey cap)) a)
+  (define (indexed-check who i x)
+    (unless (or (jarray? x) (vector? x) (list? x))
+      (jfail "~a: expected indexed type for argument ~a, got ~a" who i ($describe x))))
+  (define ($array/join a . parts)
+    (array-check 'array/join a)
+    (let loop ([ps parts] [i 1])
+      (unless (null? ps)
+        (indexed-check 'array/join i (car ps))
+        (for-each (lambda (x) (jarray-push! a x)) ($->list (car ps)))
+        (loop (cdr ps) (fx+ i 1))))
+    a)
   (define ($array/trim a) (array-check 'array/trim a) (jarray-data-set! a (vector-head (jarray-data a) (jarray-count a))) a)
   (define (vector-head v n) (let ([o (make-vector n)]) (do ([i 0 (fx+ i 1)]) ((fx= i n) o) (vector-set! o i (vector-ref v i)))))
   (define ($array/fill a . v)
@@ -2875,9 +2920,10 @@
         (jarray-data-set! a v) (jarray-count-set! a (vector-length v)) a)))
   (define ($array/remove a i . cnt)
     (array-check 'array/remove a)
-    (let* ([n (jarray-count a)] [at (if (fx< i 0) (fx+ n i 1) i)]
+    (let* ([n (jarray-count a)] [at (if (fx< i 0) (fx+ n i) i)]
            [k (if (pair? cnt) (car cnt) 1)])
-      (when (or (fx< at 0) (fx> at n)) (jfail "array/remove: index ~a out of range" i))
+      (when (or (fx< at 0) (fx> at n)) (jfail "removal index ~a out of range [0,~a]" at n))
+      (when (fx< k 0) (jfail "expected non-negative integer for argument n, got ~a" ($describe k)))
       (let* ([end (min n (fx+ at k))] [l ($->list a)]
              [v (list->vector (append (list-head l at) (list-tail l end)))])
         (jarray-data-set! a v) (jarray-count-set! a (vector-length v)) a)))
@@ -2888,9 +2934,26 @@
       (if (fx< to from) '() (list-head (list-tail l from) (fx- to from)))))
   (define ($array/slice ds . opt) (list->jarray (slice-list 'array/slice ds opt)))
   (define ($tuple/slice ds . opt) (list->vector (slice-list 'tuple/slice ds opt)))
+  (define ($tuple/join . parts)
+    (let loop ([ps parts] [i 0])
+      (unless (null? ps) (indexed-check 'tuple/join i (car ps)) (loop (cdr ps) (fx+ i 1))))
+    (list->vector (apply append (map $->list parts))))
+  (define ($tuple/type t)
+    (unless ($tuple? t) (jfail "tuple/type: expected tuple, got ~a" ($describe t)))
+    ($kw (if (bracket-tuple? t) "brackets" "parens")))
+  ;; Tuples carry no reader positions here, so every tuple starts at Janet's unset (-1 -1).
+  (define tuple-maps (make-weak-eq-hashtable))
+  (define ($tuple/sourcemap t)
+    (unless ($tuple? t) (jfail "tuple/sourcemap: expected tuple, got ~a" ($describe t)))
+    (let ([m (with-mutex protos-lock (hashtable-ref tuple-maps t #f))])
+      (if m (vector (car m) (cdr m)) (vector -1 -1))))
+  (define ($tuple/setmap t line col)
+    (unless ($tuple? t) (jfail "tuple/setmap: expected tuple, got ~a" ($describe t)))
+    (with-mutex protos-lock (hashtable-set! tuple-maps t (cons line col)))
+    t)
   (define ($slice ds . opt)
     (cond [(or (string? ds) (jbuffer? ds)) (apply $string/slice ds opt)]
-          [(jkw? ds) ($kw (apply $string/slice (jkw-name ds) opt))]
+          [(jkw? ds) (apply $keyword/slice ds opt)]
           [(symbol? ds) (string->symbol (apply $string/slice (symbol->string ds) opt))]
           [else (list->vector (slice-list 'slice ds opt))]))
   (define ($reverse ds)
@@ -2923,14 +2986,74 @@
   (define ($buffer/slice b . opt) (string->jbuffer (apply $string/slice b opt)))
   (define ($buffer/trim b) (buffer-check 'buffer/trim b) b)
   (define ($buffer/format b fmt . xs) (apply $buffer/push-string b (list (apply $string/format fmt xs))))
+  (define ($buffer/from-bytes . xs)
+    (let ([out ($buffer/new (length xs))]) (apply $buffer/push-byte out xs)))
+  ;; Writes at `at` in place, as if the buffer ended there, keeping its old length when the
+  ;; new data ends before it (buffer.c buffer/push-at and buffer/format-at).
+  (define (write-at! b at thunk)
+    (let ([old (jbuffer-len b)])
+      (jbuffer-len-set! b at)
+      (thunk)
+      (when (fx< (jbuffer-len b) old) (jbuffer-len-set! b old))
+      b))
+  (define ($buffer/push-at b i . xs)
+    (buffer-check 'buffer/push-at b)
+    (unless (and (fixnum? i) (fx>= i 0) (fx<= i (jbuffer-len b)))
+      (jfail "index out of range [0, ~a)" (jbuffer-len b)))
+    (write-at! b i (lambda () (apply $buffer/push b xs))))
+  (define ($buffer/format-at b i fmt . xs)
+    (buffer-check 'buffer/format-at b)
+    (let* ([n (jbuffer-len b)] [at (if (and (fixnum? i) (fx< i 0)) (fx+ i n 1) i)])
+      (unless (and (fixnum? at) (fx>= at 0) (fx<= at n))
+        (jfail "expected index at to be in range [0, ~a), got ~a" n ($describe i)))
+      (write-at! b at (lambda () (apply $buffer/format b fmt xs)))))
+  ;; janet_gethalfrange: negative indices count from the end, -1 being the length.
+  (define (half-range who i n)
+    (let ([j (if (and (fixnum? i) (fx< i 0)) (fx+ i n 1) i)])
+      (unless (and (fixnum? j) (fx>= j 0) (fx<= j n))
+        (jfail "~a index ~a out of range [~a,~a]" who ($describe i) (fx- -1 n) n))
+      j))
+  (define ($buffer/blit dest src . opt)
+    (buffer-check 'buffer/blit dest)
+    (let* ([sb (bytes-of 'buffer/blit src)] [sn (bytevector-length sb)]
+           [arg (lambda (k) (if (fx> (length opt) k) (list-ref opt k) jnil))]
+           [od (if (eq? (arg 0) jnil) 0 (half-range "dest-start" (arg 0) (jbuffer-len dest)))]
+           [os (if (eq? (arg 1) jnil) 0 (half-range "src-start" (arg 1) sn))]
+           [len (if (fx> (length opt) 2)
+                    (max 0 (fx- (if (eq? (arg 2) jnil) sn (half-range "src-end" (arg 2) sn)) os))
+                    (fx- sn os))]
+           [last (fx+ od len)] [n (jbuffer-len dest)])
+      (when (fx> last n) (jbuffer-append! dest (make-bytevector (fx- last n) 0)))
+      (bytevector-copy! sb os (jbuffer-bytes dest) od len)
+      dest))
 
   ;; Tables and structs.
-  (define ($table/new n) (new-table))
+  (define ($table/new n)
+    (unless (and (fixnum? (jkey n)) (fx>= (jkey n) 0)) (jfail "expected non-negative integer, got ~a" ($describe n)))
+    (new-table))
   (define ($table/clone t) (hashtable-copy t #t))
   (define ($table/clear t) (hashtable-clear! t) t)
   (define ($table/rawget t k) (hashtable-ref t (jkey k) jnil))
   (define ($table/to-struct t) (hashtable-copy t #f))
-  (define ($struct/to-table s) (hashtable-copy s #t))
+  ;; A struct's prototype lives in `protos` like a table's, so lookups follow it the same way.
+  (define (struct-check who s) (unless (struct? s) (jfail "~a: expected struct, got ~a" who ($describe s))))
+  (define ($struct/with-proto proto . kvs)
+    (unless (or (eq? proto jnil) (struct? proto)) (jfail "struct/with-proto: expected struct, got ~a" ($describe proto)))
+    (unless (even? (length kvs)) (jfail "expected odd number of arguments"))
+    (let ([s (apply $make-struct kvs)])
+      (unless (eq? proto jnil) (with-mutex protos-lock (hashtable-set! protos s proto)))
+      s))
+  (define ($struct/getproto s) (struct-check 'struct/getproto s) (hashtable-ref protos s jnil))
+  (define ($getproto d) (if (hashtable? d) (hashtable-ref protos d jnil) jnil))
+  (define ($struct/to-table s . rec)
+    (struct-check 'struct/to-table s)
+    (let ([t (hashtable-copy s #t)])
+      (when (and (pair? rec) (jtruthy (car rec)))
+        (let ([p (hashtable-ref protos s jnil)]) (unless (eq? p jnil) ($table/setproto t ($struct/to-table p #t)))))
+      t))
+  ;; The program's root environment table. Compiled code resolves names statically, so this
+  ;; table is only a store: writing to it does not define anything.
+  (define $root-env (new-table))
   (define ($table/proto-flatten t)
     (let ([out (new-table)])
       (let loop ([t t])
@@ -2983,7 +3106,12 @@
   (define $buffer/push-uint64 (push-binary 'buffer/push-uint64 8 (lambda (bv x e) (bytevector-u64-set! bv 0 (bitwise-and (exact (truncate x)) #xffffffffffffffff) e))))
   (define $buffer/push-float32 (push-binary 'buffer/push-float32 4 (lambda (bv x e) (bytevector-ieee-single-set! bv 0 (inexact x) e))))
   (define $buffer/push-float64 (push-binary 'buffer/push-float64 8 (lambda (bv x e) (bytevector-ieee-double-set! bv 0 (inexact x) e))))
-  (define ($buffer/push-word b . xs) (apply $buffer/push-uint32 b jnil xs))
+  (define ($buffer/push-word b . xs)
+    (for-each (lambda (x)
+                (unless (and (number? x) (integer? x) (<= 0 x 4294967295))
+                  (jfail "cannot convert ~a to machine word" ($describe x))))
+              xs)
+    (apply $buffer/push-uint32 b jnil xs))
   (define (bit-op who f)
     (lambda (b i)
       (buffer-check who b)
