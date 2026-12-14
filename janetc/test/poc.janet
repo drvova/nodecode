@@ -68,5 +68,6 @@
 (print (classify -5) " " (classify 0) " " (classify 9))
 
 (print "caught: " (try (error "boom") ([e] e)))
-(print "struct: " (describe {:a 1 :b [1 2]}) " array: " (describe @[1 "s" :k nil]))
+(printf "struct: %q array: %q" {:a 1 :b [1 2]} @[1 "s" :k nil])
+(print "describe: " (describe "a\nb") " " (describe :k) " " (describe nil) " " (describe @"buf"))
 (print "nil prints empty: [" nil "] max of nothing: [" (max) "]")

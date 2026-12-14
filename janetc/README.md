@@ -105,9 +105,14 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, but ha
   `printf` exactly on 199,786 random doubles.
 - The macOS branch of the launcher has been cross-assembled to Mach-O objects for arm64 and x86_64,
   but never linked or run on a Mac.
-- The golden tests were compared once against Janet 1.43.1 built from source. That run found
-  three mismatches, and all three are fixed. `print`/`string` show reference types as
-  `<array 0x...>` and nil as an empty string. `(max)` gives nil, and `get` on a value with no
-  keys gives nil. Stand-in addresses are stable per object but are not real addresses. The
-  updated tests have not been re-run under Janet; the fixes follow Janet's `pp.c`, `value.c`
-  and `boot.janet`.
+- Value rendering follows Janet's `pp.c`. `print`/`string` show nil as empty and reference types as
+  `<array 0x...>`. `describe` (and `%v`) quotes strings and keywords, but also keeps reference
+  types opaque. `%q`/`%p`/`%m`/`%n` show contents on one line, with Janet's key order, its
+  truncation limits (160 items, 30 entries) and its string escapes. Stand-in addresses are
+  stable per object but are not real addresses. `%p` never wraps lines, and a quoted `'[...]`
+  prints with parentheses where Janet keeps brackets.
+- The golden tests were run under Janet 1.43.1 built from source. Each mismatch found was
+  fixed by following Janet's source (`pp.c`, `value.c`, `table.c`, `compile.c`, `boot.janet`).
+  The last run left only lines that print collections with `print`, which show raw pointer
+  addresses in Janet; the tests now show contents with `%q`. The current tests have not been
+  re-run under Janet.

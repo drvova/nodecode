@@ -185,12 +185,14 @@
   ;; Janet numbers are all doubles, so 1 and 1.0 must name the same key.
   (define (jkey k) (if (and (flonum? k) (flinteger? k) (< (abs k) 1e15)) (exact k) k))
   (define (new-table) (make-hashtable equal-hash equal?))
+  ;; janet_table_put / janet_struct_put: nil and NaN keys are silently dropped.
+  (define (ignored-key? k) (or (eq? k jnil) (and (flonum? k) (flnan? k))))
   (define (fill-table! h kvs)
     (let loop ([xs kvs])
       (cond [(null? xs) h]
             [(null? (cdr xs)) (jfail "odd number of arguments to struct/table")]
             [else (let ([v (cadr xs)])
-                    (unless (eq? v jnil) (hashtable-set! h (jkey (car xs)) v))
+                    (unless (or (eq? v jnil) (ignored-key? (car xs))) (hashtable-set! h (jkey (car xs)) v))
                     (loop (cddr xs)))])))
   (define ($make-table . kvs) (fill-table! (new-table) kvs))
   (define ($make-struct . kvs) (hashtable-copy (fill-table! (new-table) kvs) #f))
@@ -224,7 +226,9 @@
            (jarray-reserve! ds (fx+ k 1))
            (vector-set! (jarray-data ds) k v)
            (when (fx>= k (jarray-count ds)) (jarray-count-set! ds (fx+ k 1)))]
-          [(table? ds) (if (eq? v jnil) (hashtable-delete! ds (jkey k)) (hashtable-set! ds (jkey k) v))]
+          [(table? ds) (cond [(ignored-key? k) (void)]
+                             [(eq? v jnil) (hashtable-delete! ds (jkey k))]
+                             [else (hashtable-set! ds (jkey k) v)])]
           [(jbuffer? ds)
            (unless (index-ok? k (jbuffer-len ds)) (jfail "put: buffer index out of range"))
            (bytevector-u8-set! (jbuffer-bytes ds) k v)]
@@ -406,40 +410,93 @@
                  [int-part (substring padded 0 point)]
                  [frac (strip (substring padded point (string-length padded)))])
             (string-append sign int-part (if (member frac (quote ("" "0"))) "" (string-append "." frac)))))))
-  (define (sorted-entries h)
-    (let-values ([(ks vs) (hashtable-entries h)])
-      (list-sort (lambda (a b) (string<? (car a) (car b)))
-                 (map (lambda (k v) (cons ($describe k) ($describe v))) (vector->list ks) (vector->list vs)))))
-  (define (join-strs strs) (if (null? strs) "" (fold-left (lambda (a s) (string-append a " " s)) (car strs) (cdr strs))))
-  (define ($describe x)
-    (cond [(string? x) (format "~s" x)]
-          [(jbuffer? x) (string-append "@" (format "~s" (jbuffer->string x)))]
-          [else (render x)]))
-  (define (render x)
-    (cond [(eq? x jnil) "nil"]
-          [(eq? x #t) "true"] [(eq? x #f) "false"]
+  ;; ---- Janet's three renderings (pp.c) ----------------------------------------
+  ;; to-string (print, string): nil is empty, no sigils, reference types opaque.
+  ;; describe (janet_description): like to-string, but nil, strings and keywords print as source.
+  ;; pretty (%q/%p): describe, except arrays, tuples, structs and tables show their contents.
+
+  ;; janet_escape_string_impl, over the UTF-8 bytes.
+  (define (escape-bytes bv)
+    (let ([out (open-output-string)])
+      (write-char #\" out)
+      (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bv)))
+        (let ([c (bytevector-u8-ref bv i)])
+          (case c
+            [(34) (display "\\\"" out)] [(10) (display "\\n" out)] [(13) (display "\\r" out)]
+            [(0) (display "\\0" out)] [(12) (display "\\f" out)] [(11) (display "\\v" out)]
+            [(7) (display "\\a" out)] [(8) (display "\\b" out)] [(27) (display "\\e" out)]
+            [(92) (display "\\\\" out)] [(9) (display "\\t" out)]
+            [else (if (or (fx< c 32) (fx> c 126))
+                      (display (string-append "\\x" (string-upcase (number->string (fxsrl c 4) 16))
+                                              (string-upcase (number->string (fxand c 15) 16)))
+                               out)
+                      (write-char (integer->char c) out))])))
+      (write-char #\" out)
+      (get-output-string out)))
+  (define (jbuffer-bytes-copy b)
+    (let ([out (make-bytevector (jbuffer-len b))]) (bytevector-copy! (jbuffer-bytes b) 0 out 0 (jbuffer-len b)) out))
+  (define (ref-type-name x)
+    (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
+          [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
+          [(procedure? x) "function"] [else "abstract"]))
+  (define (scalar-string x)
+    (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
           [(number? x) (num->string x)]
           [(string? x) x]
           [(jbuffer? x) (jbuffer->string x)]
-          [(jkw? x) (string-append ":" (jkw-name x))]
           [(symbol? x) (symbol->string x)]
-          [(jarray? x) (string-append "@[" (join-strs (map $describe ($->list x))) "]")]
-          [(or (vector? x) (list? x)) (string-append "(" (join-strs (map $describe ($->list x))) ")")]
-          [(hashtable? x)
-           (string-append (if (table? x) "@{" "{")
-                          (join-strs (map (lambda (p) (string-append (car p) " " (cdr p))) (sorted-entries x)))
-                          "}")]
-          [(jfiber? x) (opaque-name "fiber" x)]
-          [(procedure? x) (opaque-name "function" x)]
-          [else (opaque-name "abstract" x)]))
+          [else #f]))
+  (define ($describe x)
+    (cond [(eq? x jnil) "nil"]
+          [(string? x) (escape-bytes (string->utf8 x))]
+          [(jbuffer? x) (string-append "@" (escape-bytes (jbuffer-bytes-copy x)))]
+          [(jkw? x) (string-append ":" (jkw-name x))]
+          [(scalar-string x) => (lambda (s) s)]
+          [else (opaque-name (ref-type-name x) x)]))
+
+  ;; janet_compare's total order: by type (JanetType enum order), then by value; reference
+  ;; types by identity, for which the stand-in address serves.
+  (define (type-rank x)
+    (cond [(number? x) 0] [(eq? x jnil) 1] [(boolean? x) 2] [(jfiber? x) 3] [(string? x) 4]
+          [(symbol? x) 5] [(jkw? x) 6] [(jarray? x) 7] [(or (vector? x) (pair? x) (null? x)) 8]
+          [(table? x) 9] [(hashtable? x) 10] [(jbuffer? x) 11] [(procedure? x) 12] [else 14]))
+  (define (key<? a b)
+    (let ([ra (type-rank a)] [rb (type-rank b)])
+      (cond [(not (fx= ra rb)) (fx< ra rb)]
+            [(number? a) (< a b)]
+            [(boolean? a) (and (not a) b)]
+            [(string? a) (string<? a b)]
+            [(symbol? a) (string<? (symbol->string a) (symbol->string b))]
+            [(jkw? a) (string<? (jkw-name a) (jkw-name b))]
+            [(eq? a jnil) #f]
+            [else (string<? (opaque-name "" a) (opaque-name "" b))])))
+  (define array-limit 160)
+  (define dict-limit 30)
+  ;; One-line pretty printing (JANET_PRETTY_ONELINE); `trunc?` applies Janet's display limits.
+  (define (pretty x trunc?)
+    (define (seq-items xs)
+      (let ([n (length xs)])
+        (if (and trunc? (> n array-limit))
+            (append (map (lambda (e) (pretty e trunc?)) (list-head xs 3)) '("...")
+                    (map (lambda (e) (pretty e trunc?)) (list-tail xs (- n 3))))
+            (map (lambda (e) (pretty e trunc?)) xs))))
+    (cond
+      [(jarray? x) (string-append "@[" (join-strs (seq-items ($->list x))) "]")]
+      [(or (vector? x) (pair? x) (null? x)) (string-append "(" (join-strs (seq-items ($->list x))) ")")]
+      [(hashtable? x)
+       (let* ([ks (list-sort key<? (vector->list (hashtable-keys x)))]
+              [cut? (and trunc? (> (length ks) dict-limit))]
+              [ks (if cut? (list-head ks dict-limit) ks)]
+              [items (map (lambda (k) (string-append (pretty k trunc?) " " (pretty (hashtable-ref x k jnil) trunc?))) ks)])
+         (string-append (if (table? x) "@{" "{") (join-strs (if cut? (append items '("...")) items)) "}"))]
+      [else ($describe x)]))
+  (define (join-strs strs) (if (null? strs) "" (fold-left (lambda (a s) (string-append a " " s)) (car strs) (cdr strs))))
   ;; Janet's string/print conversion (pp.c janet_to_string_b): nil is empty, keywords and symbols
   ;; lose their sigil, and reference types print as `<type 0xADDRESS>`; only describe shows contents.
   (define (to-string x)
     (cond [(eq? x jnil) ""]
           [(jkw? x) (jkw-name x)]
-          [(or (jarray? x) (vector? x) (pair? x) (null? x)) (opaque-name (if (jarray? x) "array" "tuple") x)]
-          [(hashtable? x) (opaque-name (if (table? x) "table" "struct") x)]
-          [else (render x)]))
+          [else (or (scalar-string x) (opaque-name (ref-type-name x) x))]))
   ;; Chez moves objects, so each one gets a stable stand-in address on first print
   ;; (12 hex digits, like Janet's NaN-boxed pointers).
   (define object-ids (make-weak-eq-hashtable))
@@ -456,7 +513,7 @@
   (define ($string/join parts . sep)
     (let ([sep (if (null? sep) "" (car sep))] [ps (map to-string ($->list parts))])
       (if (null? ps) "" (fold-left (lambda (a s) (string-append a sep s)) (car ps) (cdr ps)))))
-  ;; Supports %s %d %v %q %f %.Nf %%; enough for diagnostic output.
+  ;; Supports %s %d %v %q %p %m %n (and upper case) %f %.Nf %%.
   (define ($string/format fmt . args)
     (let ([n (string-length fmt)] [out (open-output-string)])
       (let loop ([i 0] [args args])
@@ -471,7 +528,10 @@
                        [(#\%) (write-char #\% out) (loop (fx+ j 1) args)]
                        [(#\s) (display (to-string (car args)) out) (loop (fx+ j 1) (cdr args))]
                        [(#\d) (display (num->string (round (car args))) out) (loop (fx+ j 1) (cdr args))]
-                       [(#\v #\q) (display ($describe (car args)) out) (loop (fx+ j 1) (cdr args))]
+                       [(#\v) (display ($describe (car args)) out) (loop (fx+ j 1) (cdr args))]
+                       ;; Pretty forms, always on one line here; %m/%n lift the truncation limits.
+                       [(#\q #\Q #\p #\P) (display (pretty (car args) #t) out) (loop (fx+ j 1) (cdr args))]
+                       [(#\m #\M #\n #\N) (display (pretty (car args) #f) out) (loop (fx+ j 1) (cdr args))]
                        [(#\f) (let* ([digits (if (and (fx> (string-length spec) 1) (char=? (string-ref spec 0) #\.))
                                                  (string->number (substring spec 1 (string-length spec))) 6)])
                                 (display (format (string-append "~," (number->string digits) "f") (inexact (car args))) out))
