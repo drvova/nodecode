@@ -86,8 +86,8 @@
   i)
 
 (defn key
-  "One key against field F, editing at its caret: Left/Right (by word with
-  Ctrl or Alt), Home/End and Ctrl+A/E, Backspace/Delete (Ctrl+W, Alt or
+  "One key against field F, editing at its caret: Left/Right and Ctrl+B/F
+  (by word with Ctrl or Alt, Alt+B/F; Alt+D deletes one), Home/End and Ctrl+A/E, Backspace/Delete (Ctrl+W, Alt or
   Ctrl+Backspace a word), Ctrl+U to the start, Ctrl+K to the end, a
   printable key typed while the text is under MAX bytes.  True when F took
   the key."
@@ -96,8 +96,11 @@
   (def c (f :caret))
   (defn cut [from to] (put f :text (string (string/slice t 0 from) (string/slice t to))) (put f :caret from) true)
   (cond
-    (= code :left) (put f :caret (if (or ctrl alt) (word-left t c) (width/prev-boundary t c)))
-    (= code :right) (put f :caret (if (or ctrl alt) (word-right t c) (width/next-boundary t c)))
+    (or (and (= code :left) (or ctrl alt)) (and alt (= code "b"))) (put f :caret (word-left t c))
+    (or (and (= code :right) (or ctrl alt)) (and alt (= code "f"))) (put f :caret (word-right t c))
+    (or (= code :left) (and ctrl (= code "b"))) (put f :caret (width/prev-boundary t c))
+    (or (= code :right) (and ctrl (= code "f"))) (put f :caret (width/next-boundary t c))
+    (and alt (= code "d")) (cut c (word-right t c))
     (or (= code :home) (and ctrl (= code "a"))) (put f :caret 0)
     (or (= code :end) (and ctrl (= code "e"))) (put f :caret (length t))
     (and ctrl (= code "u")) (cut 0 c)

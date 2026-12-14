@@ -215,12 +215,13 @@
     (do (while (and (pos? i) (word-byte? (in line (dec i)))) (-- i)) i)))
 
 (defn next-word-boundary
-  "Past the word at POS and the whitespace after it."
+  "The end of the word at or after POS, skipping what is no word first (as
+  readline and the dialogs' fields move)."
   [line pos]
   (def n (length line))
   (var i (min (max 0 pos) n))
-  (while (and (< i n) (word-byte? (in line i))) (++ i))
   (while (and (< i n) (not (word-byte? (in line i)))) (++ i))
+  (while (and (< i n) (word-byte? (in line i))) (++ i))
   i)
 
 (defn word

@@ -643,4 +643,20 @@
   (check (= "■ 7 days  This week, $0.25 across 18 sessions and 240 calls  since Dec 8 · API-equivalent prices" (line 116))
          "wide: it follows the headline"))
 
+(deftest "the caret field: Alt+B and Alt+F by word, Ctrl+B and Ctrl+F by letter, Alt+D a word"
+  (def f (field/make "alpha beta gamma"))
+  (field/key f "b" :alt true)
+  (check (= 11 (f :caret)) "Alt+B to the word's start")
+  (field/key f "b" :alt true)
+  (check (= 6 (f :caret)) "and the one before")
+  (field/key f "f" :alt true)
+  (check (= 10 (f :caret)) "Alt+F to the word's end")
+  (field/key f "b" :ctrl true)
+  (check (= 9 (f :caret)) "Ctrl+B a letter back")
+  (field/key f "f" :ctrl true)
+  (check (= 10 (f :caret)) "Ctrl+F a letter on")
+  (field/key f "d" :alt true)
+  (check (= "alpha beta" (f :text)) "Alt+D the word after")
+  (check (= "alpha beta" (f :text)) "no b or f typed"))
+
 (finish)
