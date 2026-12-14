@@ -1,0 +1,49 @@
+hello user2
+1 pending
+done dead
+up user3 user3
+got inner-done dead dead
+caught stop dead
+bye error
+boom error
+false
+@[]
+nil
+@["hello"]
+@["12" "345"]
+@["1" "22" "333"]
+@[192 168 0 1]
+nil
+@[@["x" "yy" "zzz"]]
+@[:k 0 3]
+@["hey"]
+nil
+3
+@[1 3 6]
+a#b#c#
+a#b22c333
+@["a_b_c"]
+@[2 2]
+core/peg 0
+@[]
+@["y"]
+@[]
+@[4]
+@[true]
+@[:1 :2]
+(31 255 1000 -2.5 nil 1000)
+true false
+line one
+line two
+line three
+core/file line one
+|line|
+ two
+line three
+|
+xy3
+
+@["a.txt" "c.txt"]
+|dflt
+v
+true true

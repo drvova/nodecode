@@ -96,12 +96,22 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 
 ## Known limitations
 
-- `import` works on relative and absolute paths only: there is no search path and no native modules.
+- `import` resolves `./x` and `../x` against the importing file, `/x` as given, and a bare name
+  through `JANET_PATH`, `/usr/local/lib/janet`, then the importing file's directory, as `x.janet`
+  or `x/init.janet`. Native (C) modules are not supported.
   Private definitions (`def-`, `defn-`, ...) are usable inside their module and invisible to importers.
-- Fiber masks are partial. `:e`/`:a` catch errors and yields are always caught; other signals,
-  `cancel` and fiber environments are not modelled.
-- Only a core builtin library exists (see the runtime exports). There is no PEG, no OS/IO library
-  beyond printing. `string/` has `join`, `format`, `slice`, `find`, `find-all`, `has-prefix?`,
+- Fibers follow Janet's signal model: error, debug, yield and user0-9, the masks `:a :d :e :t :u :y
+  :w :r :0-:9`, `signal`, `cancel`, `fiber/current` and `fiber/root`. A signal the fiber does not
+  block propagates through the resumer's fiber, and resuming that fiber resumes the child. Fiber
+  environments (`:i`/`:p`) are accepted but not modelled; there is no event loop (`ev/`).
+- The library is a core subset (see the runtime exports). PEG: `peg/compile`, `peg/match`,
+  `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
+  built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,
+  `backref`/`backmatch`, `cmt`, `number`, `lenprefix` and `error`; `split`, `sub`, `uint` and `int`
+  are not implemented. Files: `slurp`, `spit`, `file/open`, `file/read`, `file/write`, `file/flush`,
+  `file/close`. OS: `os/getenv`, `os/setenv`, `os/time`, `os/clock`, `os/exit`, `os/cwd`,
+  `os/mkdir`, `os/rm`, `os/rename`, `os/dir`, `os/which`; also `eprint`, `eprin`, `eprintf`,
+  `scan-number`, `keyword`, `symbol`. There is no networking, no `os/shell`/`os/spawn`. `string/` has `join`, `format`, `slice`, `find`, `find-all`, `has-prefix?`,
   `has-suffix?`, `split`, `replace`, `replace-all`, `ascii-upper`, `ascii-lower`, `trim`,
   `triml`, `trimr`, `repeat`, `reverse`, `bytes` and `from-bytes`, all on UTF-8 bytes as in Janet.
 - Number printing follows Janet's `pp.c`: zero prints as `0`, integral values within ±2^53 print as integers,
@@ -123,4 +133,5 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
   as in Janet.
 - The `poc` and `features` golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
-  source) line for line. `strings` (the `string/` library and `match`) has not yet been compared with Janet.
+  source) line for line. `strings` and `stdlib` (string/, match, fibers, PEG, files, OS) were written from Janet's
+  documentation and have not yet been compared with a Janet binary.

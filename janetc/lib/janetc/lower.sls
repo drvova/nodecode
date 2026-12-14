@@ -223,10 +223,34 @@
   ;; macro templates included; the renaming is consistent, so local shadowing stays correct.
   (define imported (make-hashtable string-hash string=?))
   (define (path-string p) (if (symbol? p) (symbol->string p) p))
+  ;; ./x and ../x resolve against the importing file's directory, /x is absolute, and a bare
+  ;; name is searched in JANET_PATH (Janet's syspath; ':' or ';' separated), then Janet's
+  ;; default syspath, then the importing file's directory. Each candidate is tried as
+  ;; x.janet and x/init.janet.
+  (define (with-ext p) (if (string=? (path-extension p) "janet") p (string-append p ".janet")))
+  (define (module-candidates base p)
+    (list (string-append base "/" (with-ext p)) (string-append base "/" p "/init.janet")))
+  (define (syspath-dirs)
+    (let ([env (getenv "JANET_PATH")])
+      (append (if env
+                  (let split ([s env])
+                    (let ([i (let loop ([i 0]) (cond [(= i (string-length s)) #f]
+                                                     [(memv (string-ref s i) '(#\: #\;))
+                                                      ;; keep a Windows drive letter such as C:/ together
+                                                      (if (and (= i 1) (char-alphabetic? (string-ref s 0))) (loop (+ i 1)) i)]
+                                                     [else (loop (+ i 1))]))])
+                      (if i (cons (substring s 0 i) (split (substring s (+ i 1) (string-length s)))) (list s))))
+                  '())
+              '("/usr/local/lib/janet"))))
   (define (resolve-module p dir)
     (let* ([p (path-string p)]
-           [p (if (and (> (string-length p) 6) (string=? (path-extension p) "janet")) p (string-append p ".janet"))])
-      (if (path-absolute? p) p (string-append dir "/" p))))
+           [rel? (or (and (>= (string-length p) 2) (string=? (substring p 0 2) "./"))
+                     (and (>= (string-length p) 3) (string=? (substring p 0 3) "../")))]
+           [cands (cond [(path-absolute? p) (list (with-ext p) (string-append p "/init.janet"))]
+                        [rel? (module-candidates dir p)]
+                        [else (apply append (map (lambda (b) (module-candidates b p))
+                                                 (append (syspath-dirs) (list dir))))])])
+      (or (find file-exists? cands) (car cands))))
   (define (definer-names f)
     (if (and (pair? f) (memq (car f) '(def def- var var- defn defn- defmacro defmacro-)) (pair? (cdr f)))
         (let collect ([p (cadr f)])
@@ -252,9 +276,11 @@
            [prefix (cond [use? ""]
                          [(opt "prefix") => path-string]
                          [(opt "as") => (lambda (a) (string-append (path-string a) "/"))]
-                         [else (string-append (path-root (path-last file)) "/")])]
+                         [else (string-append (let ([n (path-last (path-string (cadr f)))])
+                                                (if (string=? (path-extension n) "janet") (path-root n) n))
+                                              "/")])]
            [key (string-append file "|" prefix)])
-      (unless (file-exists? file) (fail "import: cannot find module ~a" file))
+      (unless (file-exists? file) (fail "import: cannot find module ~a (looked for ~a)" (path-string (cadr f)) file))
       (if (hashtable-ref imported key #f)
           '()
           (let* ([dir (path-parent file)]
