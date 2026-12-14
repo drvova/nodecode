@@ -160,15 +160,17 @@
 
 (def- workspace-label-memo @{})
 (defn workspace-footer-label "The cwd home-abbreviated: `~/src/thing'." []
-  (or (workspace-label-memo :v)
-      (let [cwd (os/cwd)
-            home (string/trimr (paths/account-home) "/\\")]
-        (put workspace-label-memo :v
-             (cond (and (pos? (length home)) (util/same-path? cwd home)) "~"
-                   (and (pos? (length home)) (util/path-within? cwd home))
-                   (string "~" (string/slice cwd (length home)))
-                   cwd))
-        (workspace-label-memo :v))))
+  (def cwd (os/cwd))
+  # Kept for the folder it was worked out for: a move gets its own.
+  (unless (= cwd (workspace-label-memo :cwd))
+    (def home (string/trimr (paths/account-home) "/\\"))
+    (put workspace-label-memo :cwd cwd)
+    (put workspace-label-memo :v
+         (cond (and (pos? (length home)) (util/same-path? cwd home)) "~"
+               (and (pos? (length home)) (util/path-within? cwd home))
+               (string "~" (string/slice cwd (length home)))
+               cwd)))
+  (workspace-label-memo :v))
 
 (defn refresh-target
   "Read the target the next turn runs on again, for the footer: after a

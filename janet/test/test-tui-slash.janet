@@ -746,6 +746,10 @@
 
 (deftest "the footer's context gauge: the window between its lanes, a click opens /context"
   (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
+  # The footer names the folder: a short one, so the checkout's own path
+  # never decides whether the gauge has room.
+  (def was-cwd (os/cwd))
+  (os/cd "/")
   (def model (frame-model 120 24))
   (def state (model :state))
   (check (not (string/find "━" (footer-text model))) "no round yet, no gauge")
@@ -764,6 +768,7 @@
   (put (narrow :state) :session-usage (state :session-usage))
   (put (narrow :state) :context-usage (state :context-usage))
   (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
+  (os/cd was-cwd)
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
 (deftest "the landing screen under a dialog: laid out again for the rows left, the mark whole"

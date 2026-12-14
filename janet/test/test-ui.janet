@@ -610,6 +610,8 @@
   (check (= "Spend" (text/clip "Spend      " 6)) "clip trims")
   (check (= "Spend…" (text/clip "Spending money" 6)) "a real cut keeps its mark")
   (check (deep= @["Spend  "] (map |($ :text) (text/clip-segs [{:text "Spend     "} {:text "  "}] 7 :mark "…")))
-         "clip-segs cuts the blanks without a mark"))
+         "clip-segs cuts the blanks without a mark")
+  (check (deep= @["continue" " … "] (map |($ :text) (text/clip-segs [{:text "continue  from a turn"}] 13 :mark " … ")))
+         "the mark goes against the last word kept, never two spaces before it"))
 
 (finish)

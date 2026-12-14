@@ -234,15 +234,17 @@
           (string (day-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month))))))
 
 (defn short-folder
-  "PATH as a session row names it: ~ for the home, and past 32 columns its
-  last folders under …/, the end that tells two folders apart."
-  [path]
+  "PATH as a session row names it: ~ for the home, and past WIDTH columns
+  (32 unless said) its last folders under …/, the end that tells two
+  folders apart."
+  [path &opt width]
+  (def width (max 12 (or width 32)))
   (def p (dialog/home-abbreviated (or path "")))
-  (if (<= (length p) 32) p
+  (if (<= (length p) width) p
     (let [parts (filter |(not (empty? $)) (string/split "/" p))]
       (var tail (last parts))
       (var i (- (length parts) 2))
-      (while (and (>= i 0) (<= (+ (length (parts i)) 1 (length tail)) 30))
+      (while (and (>= i 0) (<= (+ (length (parts i)) 1 (length tail)) (- width 2)))
         (set tail (string (parts i) "/" tail))
         (-- i))
       (string "…/" tail))))
@@ -251,8 +253,10 @@
   "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
   (GET /api/gateway/sessions: id, parent_id, depth, updated_at, ...): a
   session's forks drawn only while its id is in OPEN, under a heading for
-  each day the top-level sessions moved on; HERE badged current."
-  [entries open here &opt now-ms]
+  each day the top-level sessions moved on; HERE badged current.
+  DETAIL-WIDTH, the columns the details get, fits each row's folder in
+  what its age and forks leave."
+  [entries open here &opt now-ms detail-width]
   (def now-ms (or now-ms (* 1000 (os/time))))
   (def kids @{})
   (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
@@ -277,9 +281,11 @@
                            :value id :title (e "title") :depth depth :forks n
                            # The age first: two sessions with one title in one folder
                            # differ by it, and a long folder would cut it off.
-                           :detail (string (string/format "%-8s" (format/age-ago (e "updated_at")))
-                                           (if n (string "  " n (if (= n 1) " fork" " forks")) "")
-                                           "  " (short-folder (e "working_directory")))
+                           :detail (let [age (string/format "%-8s" (format/age-ago (e "updated_at")))
+                                         forks (if n (string "  " n (if (= n 1) " fork" " forks")) "")]
+                                     (string age forks "  "
+                                             (short-folder (e "working_directory")
+                                                           (and detail-width (- detail-width (length age) (length forks) 2)))))
                            :badge (when (= here id) ["current" :success])))
       (when (and n (not (open id))) (set hide-below depth))))
   out)
@@ -313,8 +319,8 @@
   "session-tree-rows over ENTRIES (BY-ID their table by id), each session
   row's :key the folder its tree began in, the bucket the folder tab
   selects, and each day heading's :folders those of the rows under it."
-  [entries by-id open here &opt now-ms]
-  (def rows (session-tree-rows entries open here now-ms))
+  [entries by-id open here &opt now-ms detail-width]
+  (def rows (session-tree-rows entries open here now-ms detail-width))
   (var heading nil)
   (each r rows
     (if (r :heading)
@@ -384,10 +390,21 @@
   # The picker opens on this folder's sessions, and Tab reaches every one.
   (dialog/register-picker-tabs d (sessions-folder-tabs nil by-id here))
   (defn lay-out [model keep]
-    (put d :rows (sessions-fold-rows entries by-id open (session-id model)))
+    (put d :rows (sessions-fold-rows entries by-id open (session-id model) nil (d :detail-width)))
     (dialog/forget-visible-memo d)
     (if keep (dialog/picker-reseat-selection d keep) (dialog/picker-seat-top d))
     true)
+  # The folder fits the detail column the panel leaves it, its end kept:
+  # cut once here rather than twice, there.
+  (put d :on-width (fn [d panel]
+                     (def room (- (dialog/docked-panel-room panel true) 2))
+                     (def label (max 0 ;(map |(lay/segs-display-width (dialog/picker-field-segs $ :label ($ :label) :system))
+                                             (d :rows))))
+                     (def width (- room 2 (min label (max 1 (- room (max 14 (math/floor (/ room 2))))))))
+                     (unless (= width (d :detail-width))
+                       (put d :detail-width width)
+                       (unless (empty? entries)
+                         (lay-out model (dialog/picker-highlighted-value d))))))
   (put d :on-rename (fn [model dialog]
                       (when-let [r (dialog/picker-highlighted-row dialog)]
                         (def sid (r :value))

@@ -261,6 +261,12 @@
             (do (array/push kept s) (+= used w))
             (do (def head (take-prefix (s :text) (- budget used)))
               (when (pos? (length head)) (array/push kept (merge s {:text head})))
+              # The mark goes against the last word kept: a cut on a blank
+              # left two spaces before it.
+              (when mark
+                (while (and (not (empty? kept)) (empty? (string/trimr ((last kept) :text))))
+                  (array/pop kept))
+                (when-let [l (last kept)] (put kept (dec (length kept)) (merge l {:text (string/trimr (l :text))}))))
               (when mark (array/push kept (merge s {:text mark :link nil})))
               (set done true)))))
       kept)))
