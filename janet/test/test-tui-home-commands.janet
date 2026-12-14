@@ -742,6 +742,15 @@ print(json.dumps(res))
   (check (= "GET /api/gateway/sessions/s-home/export?format=markdown HTTP/1.1" (last asked)) (string/format "%j" asked))
   (check (= (string "exported to " out "s-home.md") (status-said model)) (status-said model))
   (check (= "# the session\n" (util/slurp-or (string out "s-home.md"))) "the file the gateway named")
+  # Somewhere else: its field's Esc goes back to the two choices.
+  (run-line model "/export")
+  (def choices (dialog/current model))
+  (press model :down) (press model :enter)
+  (check (= "Path" ((dialog/current model) :input-label)) "the path field")
+  (check (string/find "esc back" ((dialog/current model) :hint)))
+  (press model :escape)
+  (check (= choices (dialog/current model)) "Esc: back on the choices")
+  (press model :escape)
   (:close server))
 
 

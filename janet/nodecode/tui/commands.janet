@@ -202,7 +202,7 @@
   [model sid current &opt after]
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (if (string? current) current "")
                                :input-context "One line, at most 64 characters; empty gives back the name the first prompt makes"
-                               :hint "enter save  esc cancel"))
+                               :hint (if after "enter save  esc back" "enter save  esc cancel")))
   (put d :on-input
        (fn [model text]
          (dialog/set-dialog model nil)
@@ -762,9 +762,10 @@
          (when-let [r (dialog/picker-highlighted-row dialog)]
            (unless (= "fresh" (r :value))
              (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
-                                          :hint "enter rename  esc cancel"))
+                                          :hint "enter rename  esc back"))
              (put f :on-input (fn [model text]
-                                (dialog/set-dialog model nil)
+                                # Esc: back on the list, on the row.
+                                (if (nil? text) (dialog/back-to model dialog) (dialog/set-dialog model nil))
                                 (when (and text (pos? (length text)))
                                   (admin-call model "image-rename" [(r :value) text]
                                               (fn [model out error-p] (show model out :error-p error-p))))))
@@ -944,7 +945,8 @@
   (if (paint/home-screen? model)
     (show model "nothing to export yet: the session has no prompt")
     (let [here (string (os/cwd) "/")]
-      (dialog/open-picker-dialog
+      (var choice nil)
+      (set choice (dialog/open-picker-dialog
         model "Export as Markdown"
         [(row :label "Save it in this folder" :value :here :detail here)
          (row :label "Save it somewhere else" :value :ask :detail "a folder, or the file to write")]
@@ -954,14 +956,15 @@
             (let [d (dialog/picker-dialog :title "Export as Markdown" :kind :export
                                           :input-label "Path" :input ""
                                           :input-context "A folder or a file, from this shell's folder"
-                                          :hint "enter save  esc cancel")]
+                                          :hint "enter save  esc back")]
               (put d :on-input (fn [model text]
-                                 (dialog/set-dialog model nil)
+                                 # Esc: back on the two choices.
+                                 (if (nil? text) (dialog/back-to model choice) (dialog/set-dialog model nil))
                                  (when text (run-export model text))))
               (dialog/set-dialog model d)))
           nil)
         :subtitle "The prompts, the answers, the plans and a line per call, in a file named after the session"
-        :kind :export)))
+        :kind :export))))
   nil)
 
 (defn put-handlers
