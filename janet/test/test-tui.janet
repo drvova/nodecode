@@ -1041,6 +1041,27 @@
   (frame/update model (msg/key :down))
   (check (= "first" (editor/value (model :editor))) "and Down back"))
 
+(deftest "composer: the slash menu shows on a 12- to 14-row window"
+  (each h [12 13 14]
+    (def model (m/make-model :session-id "s-1"))
+    (frame/update model (msg/window-size 80 h))
+    (frame/update model (msg/key "/" :text "/"))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (= h (length rows)) (string h " rows: the frame fits"))
+    (check (>= (length (filter |(string/find "/help" $) rows)) 1) (string h " rows: the menu shows"))
+    (check (>= (length (filter |(string/find "/clear" $) rows)) 1) (string h " rows: more than one entry"))
+    (check (some |(string/find "> /" $) rows) (string h " rows: the composer shows"))))
+
+(deftest "frame: an ended turn's clock moves the live block no more"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (put model :turn-started-at (- (os/clock :monotonic) 5))
+  (put model :turn-in-flight nil)
+  (def k1 (frame/status-chrome-key model))
+  (put model :turn-started-at (- (os/clock :monotonic) 9))
+  (check (deep= k1 (frame/status-chrome-key model)) "no turn running: the key holds"))
+
 (deftest "composer: an empty draft names the viewport key at its right"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

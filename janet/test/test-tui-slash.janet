@@ -197,6 +197,34 @@
   (check (index-of "/think" visible) "effort finds /think")
   (press model :escape))
 
+(deftest "dialog: a short window keeps a docked list in view, and a taller one never shows fewer rows"
+  (var last-count 0)
+  (each h [12 13 14 16 19 20 21 24]
+    (def model (frame-model 80 h))
+    (dialog/open-picker-dialog model "Things" (seq [i :range [0 20]] (dialog/picker-row :label (string "item" i) :value i))
+                               (fn [&] nil) :searchable true :search-placeholder "Type to search…"
+                               :footer-hints [["enter" "open"] ["esc" "close"]])
+    (def rows (frame/compose-frame model))
+    (def n (length (filter |(string/find "item" (mouse/plain-frame-row $)) rows)))
+    (check (= h (length rows)) (string h " rows: the frame fits"))
+    (check (>= n 4) (string h " rows: four list rows at least"))
+    (check (>= n last-count) (string h " rows: no fewer than a shorter window"))
+    (check (rows-carry? rows "esc") (string h " rows: the keys stay"))
+    (set last-count n)
+    (press model :escape)))
+
+(deftest "dialog: Enter over a search that matches nothing keeps the list and the search"
+  (def model (frame-model 100 30))
+  (def picked @[])
+  (dialog/open-picker-dialog model "Things" @[@{:label "alpha" :value "a"}] (fn [model v] (array/push picked v) nil)
+                             :searchable true)
+  (type-string model "zzz")
+  (press model :enter)
+  (check (dialog/current model) "still open")
+  (check (= "zzz" ((dialog/current model) :search)) "the search kept")
+  (check (empty? picked) "nothing taken")
+  (press model :escape) (press model :escape))
+
 (deftest "dialog: an empty list's footer leaves out the keys that act on a row"
   (def model (frame-model 100 30))
   (dialog/open-picker-dialog model "Changes (0)" @[] (fn [model v] nil)
@@ -347,6 +375,17 @@
               @{"name" "broken" "description" "A cell that failed" "source" "own" "on" true
                 "failures" @[@{"text" "boom: no such file"}]}
               @{"name" "voice" "description" "Voice in and out" "source" "shipped" "on" false}]})
+
+(deftest "sheet: Home and End reach a list sheet's ends, past its headings"
+  (def model (frame-model 120 34))
+  (def s (sheet/open-list-sheet model "Things"
+                                @[@{:label "Group" :heading true} @{:label "one"} @{:label "two"} @{:label "three"}]
+                                (fn [item] @[]) []))
+  (press model :end)
+  (check (= 3 (s :sel)) "End: the last")
+  (press model :home)
+  (check (= 1 (s :sel)) "Home: the first that is no heading")
+  (press model :escape))
 
 (deftest "sheet: /cells groups the cells and lays the chosen one open"
   (def calls @[])

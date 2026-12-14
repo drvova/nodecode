@@ -115,9 +115,12 @@
   (def height (renderer :height))
   (terminal/apply-terminal-transitions (renderer :last-view) view out)
   (put renderer :last-view view)
+  # A new size clears the screen inside the synchronized update, so a
+  # terminal that holds the frame shows no blank between.
+  (var cleared false)
   (when-let [old (renderer :last-buffer)]
     (when (or (not= width (old :width)) (not= height (old :height)))
-      (buffer/push out "\e[2J")
+      (set cleared true)
       (put renderer :last-buffer nil)))
   (def new (screen/parse-styled-string (view :rows) width height :buffer (renderer :scratch)))
   (def images (or (view :images) @[]))
@@ -125,6 +128,7 @@
   (when-let [overlay (view :overlay)] (overlay new))
   (forget-departed-sixels (renderer :last-buffer) (renderer :last-images) images)
   (buffer/push out "\e[?2026h\e[?25l")
+  (when cleared (buffer/push out "\e[2J"))
   (def damaged (damaged-sixels (renderer :last-buffer) new (renderer :last-images) images))
   (def [x y] (screen/render-diff (renderer :last-buffer) new out :unknown-start true))
   (def placed (render-placements (renderer :last-images) images out (nil? (renderer :last-buffer)) damaged))

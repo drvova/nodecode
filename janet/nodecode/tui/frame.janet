@@ -111,7 +111,10 @@
 (defn status-chrome-key
   "What the live block reads this frame; a tick recomposes only when it moved."
   [model]
-  (def started (model :turn-started-at))
+  # The clock moves the block only while a turn runs: a turn ended keeps
+  # its start, and counting on from it repainted the idle screen 7 times
+  # a second.
+  (def started (and (model :turn-in-flight) (model :turn-started-at)))
   (def elapsed (if started (math/floor (* 1000 (- (os/clock :monotonic) started))) 0))
   [(model :turn-in-flight) (model :stopping) (model :turn-activity)
    (math/floor (/ elapsed theme/status-running-frame-ms))

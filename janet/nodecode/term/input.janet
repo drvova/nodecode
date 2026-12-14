@@ -26,6 +26,12 @@
   writes a key's sequence or a reply whole, so a longer gap is a person."
   0.04)
 
+(def paste-gap
+  "Seconds a bracketed paste may pause between the chunks the terminal
+  writes it in before the decoder takes it as ended: a paste bigger than
+  one read comes in several."
+  1)
+
 (defn source
   "A decoder source over BYTES.  MORE, when given, is (fn [seconds]) that
   appends bytes to the source's :buf within SECONDS and answers whether any
@@ -237,7 +243,7 @@
         (and (= term (chr "~")) key)
         (msg/key key :mod (if (= (length params) 2) (modifier-mask (get params 1)) 0))
         (and (= term (chr "~")) (= (first params) 200))
-        (msg/paste (first (read-until src ["\e[201~"])))
+        (msg/paste (first (read-until src ["\e[201~"] paste-gap)))
         (and (= term (chr "t")) (= (first params) 6) (= (length params) 3))
         (msg/cell-size (get params 2) (get params 1))
         (msg/key :unknown)))

@@ -402,8 +402,11 @@
     (array/push segs (seg :text (string "  " (paint/clipped-path (home-abbreviated (row :path)) left)) :tone :muted))
     segs))
 
-(defn dialog-header-row-count "Header rows: tab row, blank, summary (or its rows), blank." [dialog]
-  (or (dialog :header-rows) (+ 3 (max 1 (length (dialog :summary-rows))))))
+(defn dialog-header-row-count
+  "Header rows: tab row, blank, summary (or its rows), blank; TIGHT
+  without the blanks."
+  [dialog &opt tight]
+  (or (dialog :header-rows) (+ (if tight 1 3) (max 1 (length (dialog :summary-rows))))))
 
 
 (defn dialog-input-field "[label shown] of a dialog in input mode, or nil." [dialog]
@@ -528,12 +531,25 @@
   (layout/leaf @{:id id :height 1 :segs segs
                  :rows (fn [_ [_ _ w _] _] [(docked-panel-row segs w surface ;opts)])}))
 
+(def docked-tight-list-rows
+  "List rows a tight docked panel shows at most: what the 20-row window,
+  the first not tight, shows."
+  6)
+
+(defn docked-tight?
+  "Whether MODEL's window is short enough that a docked panel drops its
+  blank padding rows: the list gets them."
+  [model]
+  (< (max 4 (model :term-height)) 20))
+
 (defn- docked-header
   "The panel's header: the title (or the tab strip), a blank, the summary's
-  rows or the search row (or the subtitle), a blank; cut to :header-rows."
-  [dialog surface]
+  rows or the search row (or the subtitle), a blank; cut to :header-rows.
+  TIGHT leaves the blanks out."
+  [dialog surface &opt tight]
   (def tabs (dialog :tabs))
   (def context (string/trim (dialog :context)))
+  (def tight (and tight (nil? (dialog :header-rows))))
   (layout/column
     {:height (dialog :header-rows)}
     (line :title
@@ -543,12 +559,12 @@
            ;(dialog-tab-segs dialog)
            ;(if (and (not tabs) (pos? (length (dialog :context)))) [(seg :text (dialog :context) :tone :muted)] [])]
           surface :col 0 :right (when (and tabs (pos? (length context))) [(seg :text context :tone :muted)]))
-    (line nil [] surface)
+    ;(if tight [] [(line nil [] surface)])
     ;(if (pos? (length (dialog :summary-rows)))
        (map |(line nil $ surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
        [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
               :mark (and (not (dialog :searchable)) dialog-row-overflow-mark))])
-    (line nil [] surface)))
+    ;(if tight [] [(line nil [] surface)])))
 
 (defn docked-dialog-list-rows
   "The body's list: the windowed rows with the scrollbar, the input body, or
@@ -600,7 +616,11 @@
                          (when (and surface ground) ((theme/style-for-tone ground) :bg))])
                       [(when entry
                          (dialog-entry-segs entry (= index selection) :tabbed tabbed :columns columns
-                                            :marker (or (nil? surface) (dialog :option-marker)) :room row-room))]))
+                                            :marker (or (nil? surface) (dialog :option-marker)) :room row-room))
+                       # The cursor row lifted, as a sheet's is: a colour
+                       # alone does not say which row it is.
+                       (when (and surface entry (= index selection) (not (entry :heading)))
+                         ((theme/style-for-tone :panel-lift) :bg))]))
                   (docked-panel-row segs width surface :col (and paint 0) :ground ground
                                     :scrollbar (scrollbar-cell thumb-top thumb-height r)
                                     :mark dialog-row-overflow-mark :lead (get lead r) :lead-width lead-width)))))))
@@ -629,13 +649,19 @@
   "[docked reach whole] for DIALOG in MODEL's window."
   [model dialog]
   (def height (max 4 (model :term-height)))
-  (def reach (if (m/shell-footer? height) (- height 5) (- height 3)))
-  (def chrome (+ (dialog-header-row-count dialog) (if (= :none (dialog :footer-hints)) 0 3) 2))
+  # A short window lends the panel the header's rows too (the column
+  # drops its top), and the panel drops its blank padding rows.
+  (def tight (docked-tight? model))
+  (def reach (if (and (m/shell-footer? height) (not tight)) (- height 5) (- height 3)))
+  (def chrome (+ (dialog-header-row-count dialog tight) (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
   (def width (max 8 (model :term-width)))
   (def [picture whole lead] (dialog-picture-rows dialog (- reach chrome) width))
   (def beside (if lead (math/ceil (/ (length (get-in dialog [:picture :rows])) 2)) 0))
   [(min reach (+ chrome picture (max (dialog-body-height dialog width) beside))
-        (if (or whole (index-of (dialog :kind) [:status :privacy])) reach dialog-frame-max-height))
+        (if (or whole (index-of (dialog :kind) [:status :privacy])) reach dialog-frame-max-height)
+        # Tight, the list stops at the rows a window just tall enough not
+        # to be tight shows: a taller window never shows a shorter list.
+        (if tight (+ chrome picture docked-tight-list-rows) reach))
    reach
    (+ chrome picture (max (dialog-content-rows dialog width) beside))])
 
@@ -690,14 +716,15 @@
                    [(seg :text (string " " (unit 0) " ") :tone (theme/style-for-tone :key-chip) :target target)
                     (seg :text (string " " (unit 1)) :tone (tone target) :target target)])
                  [(seg :text unit :tone :muted)])))
+  (def tight (docked-tight? model))
   (layout/column
     {}
-    (line nil [] surface)
+    ;(if tight [] [(line nil [] surface)])
     (line :keys (if said
                   [(seg :text (string/replace-all "\n" " " (said :text)) :tone (if (said :error-p) :danger :muted))]
                   (fitted-hint-segs units (docked-panel-room width)))
           surface :mark dialog-row-overflow-mark)
-    (line nil [] surface)))
+    ;(if tight [] [(line nil [] surface)])))
 
 (defn- docked-panel
   "The open docked DIALOG's panel WIDTH wide, a ui/layout column: a blank,
@@ -708,7 +735,7 @@
   (layout/column
     {}
     (line nil [] surface)
-    (docked-header dialog surface)
+    (docked-header dialog surface (docked-tight? model))
     (layout/leaf @{:id :body :height :grow
                    :rows (fn [_ [_ _ w h] pen] (layout/strings (docked-body dialog surface w h) w h :pen pen))})
     ;(if (= :none (dialog :footer-hints)) [] [(docked-footer model dialog width surface)])))
@@ -841,6 +868,11 @@
         (if (and (dialog :searchable) (pos? (length (dialog :search))))
           (picker-search-mutate dialog "")
           (dismiss-dialog model (dialog :on-cancel)))
+        # Enter over a search that matches nothing keeps the list and the
+        # search: there is no row to take, and closing lost the words typed.
+        (and (= code :enter) (not (dialog :on-toggle)) (empty? rows)
+             (pos? (length (or (dialog :search) ""))))
+        nil
         (= code :enter)
         (do (set-dialog model nil)
           (if (dialog :on-toggle)

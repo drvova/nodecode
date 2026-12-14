@@ -91,6 +91,18 @@
   (def m (key-from-string (string (csi "200~") "hello\nworld" (csi "201~"))))
   (check (and (msg/is? m :paste) (= "hello\nworld" (m :text))) "the paste arrives as one message"))
 
+(deftest "decoder reads a bracketed paste that comes in several reads whole"
+  (def body (string/repeat "line of text\n" 800))
+  (def chunks @[(string/slice body 4096) (csi "201~")])
+  (var src nil)
+  (set src (input/source (string (csi "200~") (string/slice body 0 4096))
+                         (fn [gap] (if-let [c (first chunks)]
+                                     (do (array/remove chunks 0) (buffer/push (src :buf) c) true)
+                                     false))))
+  (def m (input/read-key src true))
+  (check (and (msg/is? m :paste) (= body (m :text))) "one paste, every byte")
+  (check (empty? chunks) "the end marker read"))
+
 (deftest "decoder reads sgr mouse at one-based cells"
   (defn mouse-from [s] (key-from-string (csi (string "<" s))))
   (def m (mouse-from "0;1;1M"))

@@ -433,11 +433,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   [model row]
   (when-let [e (row :entry)
              # Lowercase, as the footer's and the status line's key chips say it.
-             label (or (when-let [action (e :keybind)
-                                  chord (first (get (model :keymap) action []))]
-                         (keys/key-chord-label chord))
-                       (keys/keybind-line-label (model :keymap) (string "/" (e :name))))]
-    (string/ascii-lower label)))
+             chord-text (or (when-let [action (e :keybind)
+                                       chord (first (get (model :keymap) action []))]
+                              (keys/key-chord-label chord))
+                            (keys/keybind-line-label (model :keymap) (string "/" (e :name))))]
+    (string/ascii-lower chord-text)))
 
 (defn dropdown-rows
   "The suggestion panel docked under the composer: the windowed rows (eight
@@ -448,7 +448,11 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (when-let [rows (composer-suggestions model)]
     (def height (model :term-height))
     (def count (length rows))
-    (def room (max 0 (- height (m/shell-overhead height (m/composer-visible-rows model)) 1)))
+    # A short boxed shell leaves the band a row or two: the menu takes 4
+    # rows at least all the same (the column drops its top, the header
+    # first), so it never vanishes while it still drives the draft.
+    (def room (max 0 (- height (m/shell-overhead height (m/composer-visible-rows model)) 1)
+                   (if (m/shell-footer? height) (min 4 (- height 8)) 0)))
     (def panel (min (inc (min count dropdown-max-rows)) room))
     (when (>= panel 2)
       (def visible (dec panel))
@@ -461,9 +465,12 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (def surface (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :user-block) :bg)))
       (defn label-width [r] (+ (theme/text-display-width (r :text))
                                (if (pos? (length (r :alias))) (+ 3 (theme/text-display-width (r :alias))) 0)))
-      (def widest (max 0 ;(map label-width window)))
-      (def hotkeys (map |(suggestion-hotkey model $) window))
-      (def key-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) hotkeys)))
+      # Measured over every row, not the window: the columns hold still
+      # while the menu scrolls.
+      (def widest (max 0 ;(map label-width rows)))
+      (def all-hotkeys (map |(suggestion-hotkey model $) rows))
+      (def hotkeys (array/slice all-hotkeys top (+ top visible)))
+      (def key-width (max 0 ;(map |(if $ (theme/text-display-width $) 0) all-hotkeys)))
       (def scrolls (> count visible))
       (def body
         (seq [[i r] :pairs window]
@@ -472,7 +479,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           (def gap (+ 2 (- widest (label-width r))))
           (def h (get hotkeys i))
           (layout/row {}
-            (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if (and (nil? surface) selected) "> " "  ")) :tone :user-block :target target)
+            (bar/node {:left [(seg :text (string (lay/spaces (max 0 (- indent 2))) (if selected (if surface "› " "> ") "  ")) :tone (if selected :dialog-accent :user-block) :target target)
                               (seg :text (r :text) :tone :syntax-command :target target)
                               ;(if (pos? (length (r :alias))) [(seg :text (string " (" (r :alias) ")") :tone :muted :target target)] [])
                               (seg :text (lay/spaces gap) :tone :user-block :target target)

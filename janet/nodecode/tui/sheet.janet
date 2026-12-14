@@ -456,6 +456,9 @@
     (= code :down) (list-sheet-move sheet 1)
     (= code :page-up) (list-sheet-move sheet -10)
     (= code :page-down) (list-sheet-move sheet 10)
+    # Home and End reach the ends, as in the pickers.
+    (= code :home) (list-sheet-move sheet (- (length (list-sheet-visible sheet))))
+    (= code :end) (list-sheet-move sheet (length (list-sheet-visible sheet)))
     (and (= code :right) (sheet :stacked) (not (sheet :open))) (put sheet :open true)
     (and (= code :left) (sheet :open)) (put sheet :open nil)
     (and (= code :enter) (sheet :on-enter)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-enter) model sheet i))
