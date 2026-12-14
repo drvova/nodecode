@@ -170,7 +170,11 @@
 
 (deftest "select: the keys' caps follow the mark"
   (check (= " v " ((first (select/select-key-segs @{})) :text)))
-  (check (= " o " ((first (select/select-key-segs @{:anchor [0 0]})) :text))))
+  (check (= " o " ((first (select/select-key-segs @{:anchor [0 0]})) :text)))
+  (check (some |(= " move  " ($ :text)) (select/select-key-segs @{})) "the moving keys are named")
+  (check (= "Copied 1 line" (select/copied-text "alpha\n")))
+  (check (= "Nothing copied: the mark holds only blank rows" (select/copied-text "\n  \n")))
+  (check (= "Copied 3 lines" (select/copied-text "alpha beta\ngamma delta\nepsilon"))))
 
 (deftest "timestamps: elapsed reads in whole seconds"
   (check (= "<1s" (ts/format-message-elapsed 250)))

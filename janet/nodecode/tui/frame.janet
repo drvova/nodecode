@@ -753,7 +753,11 @@
     # The keyboard selection owns every key but the quit chord while it runs.
     (and (model :select) (not dlg)
          (let [[took copied] (select/transcript-select-key model matches code ctrl alt (msg/mod-contains md msg/mod-shift))]
-           (when copied (set cmd (copy-command copied)) (put model :selection-text copied))
+           (when copied
+             (if (empty? (string/trim copied))
+               (composer/show-status model (select/copied-text copied))
+               (do (set cmd (copy-command copied)) (put model :selection-text copied)
+                 (composer/show-status model (select/copied-text copied)))))
            took))
     nil
     (and (matches :select-transcript) (not dlg))

@@ -414,13 +414,21 @@
       (def [top bottom left right] (transcript-lane model))
       (when (<= (+ top row) bottom) [(min right (+ left col)) (+ top row)]))))
 
+(defn copied-text
+  "The notice after the keyboard selection copied TEXT."
+  [text]
+  (def n (length (string/split "\n" (string/trim text))))
+  (cond (empty? (string/trim text)) "Nothing copied: the mark holds only blank rows"
+        (= n 1) "Copied 1 line"
+        (string "Copied " n " lines")))
+
 (defn select-key-segs
   "The keys the keyboard selection answers, each a filled cap before its verb."
   [state]
   (mapcat (fn [[cap verb]] [@{:text (string " " cap " ") :tone :key-chip} @{:text (string " " verb "  ") :tone :muted}])
           (if (state :anchor)
-            [["o" "swap ends"] ["y" "copy"] ["esc" "unmark"]]
-            [["v" "mark"] ["V" "lines"] ["esc" "leave"]])))
+            [["o" "swap ends"] ["y" "copy"] ["esc" "unmark"] ["↑↓" "extend"]]
+            [["v" "mark"] ["V" "lines"] ["esc" "leave"] ["↑↓" "move"]])))
 
 (defn transcript-select-key
   "One key while the keyboard selection runs: [took copy-text], TOOK true
