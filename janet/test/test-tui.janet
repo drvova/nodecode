@@ -503,6 +503,36 @@
   (put theme/palette :background ground)
   (theme/set-color-profile! :none))
 
+(deftest "frame: a prompt sent to join the running turn shows until a round takes it"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (defn screen [] (frame/update model (msg/tick)) (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"})}}))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+  (each c "and bye" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (frame/update model (msg/key :enter))
+  (check (string/find "joins the turn: and bye" (screen)) "the band says it joins")
+  (check (string/find "0 queued prompts" (screen)) "it is not counted as queued")
+  (def row (find |(= :pending-input ($ :kind)) ((model :state) :tail-rows)))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame"
+                                 {"event" {"type" "turn.input_committed" "payload" {"content" "and bye" "disposition" "steered" "role" "user"}
+                                           "metadata" {"turn_id" "t1" "command_id" (row :prompt-id) "occurred_at" "2026-01-01T10:00:01.000Z"}}}}))
+  (check (not (string/find "joins the turn" (screen))) "taken: the band goes")
+  (check (string/find "and bye" (screen)) "and the prompt is in the transcript")
+  (each c "late" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (frame/update model (msg/key :enter))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.completed" {"rounds" 1})}}))
+  (check (not (string/find "joins the turn" (screen))) "one the turn never took goes when it ends")
+  (each c "again" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (put model :turn-in-flight "t2")
+  (frame/update model (msg/key :enter))
+  (def again (find |(= :pending-input ($ :kind)) ((model :state) :tail-rows)))
+  (frame/update model (frame-of {"type" "gateway_turn_command_result"
+                                 "result" {"status" "rejected" "command" "steer_turn" "command_id" (again :prompt-id) "message" "no turn is running"}}))
+  (check (not (find |(= :pending-input ($ :kind)) ((model :state) :tail-rows))) "a refused one goes"))
+
 (deftest "frame: gateway frames fold, typing lands in the composer, keys route"
   (def model (m/make-model :session-id "s-1"))
   (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})

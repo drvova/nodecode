@@ -483,6 +483,8 @@
   cancelled turn keeps what it streamed."
   [state kind &named turn-id detail ended-at-ms facts]
   (when (= kind "cancelled") (keep-stopped-rows state turn-id))
+  # A prompt sent to join the turn that the turn did not take goes with it.
+  (remove-transcript-rows state |(and (= :pending-input ($ :kind)) ($ :steer-p)))
   (when-let [tally (state :turn-retries)]
     (when (= turn-id (tally :turn-id))
       (tail-row state {:kind :finish-divider :role "system" :turn-id turn-id :hydrated true
@@ -680,6 +682,9 @@
     (ingest-pending-input-fact state content :prompt-id prompt-id :turn-id turn-id)
     (do
       (when (= disposition "started") (clear-pending-input state prompt-id content))
+      # A prompt sent to join the running turn, now taken at a round's start.
+      (when (= disposition "steered")
+        (clear-pending-input state (or (meta event "command_id") prompt-id) content))
       (ingest-message-fact state (or (p "role") "user") content :turn-id turn-id :prompt-id prompt-id
                            :command-id (meta event "command_id") :recorded (= disposition "recorded")
                            :steer (and (= disposition "started") (p "steer"))

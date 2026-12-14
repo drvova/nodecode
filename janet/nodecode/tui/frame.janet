@@ -116,7 +116,11 @@
   [(model :turn-in-flight) (model :stopping) (model :turn-activity)
    (math/floor (/ elapsed theme/status-running-frame-ms))
    ((model :state) :retry-status) ((model :state) :turn-resting-status)
-   (model :term-width) (model :tool-detail)])
+   (model :term-width) (model :tool-detail)
+   # The prompts waiting under the bar: one taken or sent changes the block.
+   (string/join (seq [r :in (or ((model :state) :tail-rows) []) :when (= :pending-input (r :kind))]
+                  (string (if (r :steer-p) "s" "q") (r :text)))
+                "\0")])
 
 (defn- last-blank? [lines]
   (def l (last lines))
@@ -459,9 +463,13 @@
       (composer/show-status model nil)
       (pin-transcript-bottom model)
       (if (and running (not queue))
+        (do
+          # Seen at once under the live bar until a round takes it.
+          (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id :steer true)
+          (render-state model)
         [model (fn [] (when lane (gw/send-command lane {"type" "steer_turn" "command_id" id
                                                          "request" (merge {"prompt" text-out "expected_turn_id" running}
-                                                                          (if content {"content" content} {}))})) nil)]
+                                                                          (if content {"content" content} {}))})) nil)])
         (do (unless running
               (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
               (put model :pending-command-id id))
@@ -654,6 +662,8 @@
       (cond (= "rejected" (r "status"))
             (do (when (index-of (r "command") ["start_turn" "steer_turn"])
                   (ig/drop-submitted-prompt (model :state) (r "command_id")))
+              (when (= (r "command") "steer_turn")
+                (ig/clear-pending-input (model :state) (r "command_id") nil))
               (when (= (r "command") "cancel_turn") (put model :stopping nil))
               (composer/show-status model (string (r "command") ": " (or (r "message") "rejected")) :error-p true))
             (and (= "start_turn" (r "command")) (= "queued" (r "status")))

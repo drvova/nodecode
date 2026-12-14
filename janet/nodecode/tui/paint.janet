@@ -220,7 +220,7 @@
   (def state (model :state))
   (def evals (count |(= :running ($ :status)) (or (state :background-rows) [])))
   (def questions (length (or (model :questions) [])))
-  (def queued (count |(= :pending-input ($ :kind)) (or (state :tail-rows) [])))
+  (def queued (count |(and (= :pending-input ($ :kind)) (not ($ :steer-p))) (or (state :tail-rows) [])))
   (defn item [mark n word link]
     (def s (seg :text (string mark " " n " " word (if (= 1 n) "" "s")) :tone (if (pos? n) :warn :muted) :dim (zero? n)))
     (when link (put s :link link))
@@ -366,12 +366,13 @@
 
 (defn pending-input-rows
   "Queued follow-up prompts, under the live bar: `⌎ queued: TEXT', its
-  tokens lit as the composer lights them."
+  tokens lit as the composer lights them; one sent to join the running
+  turn `⌎ joins the turn: TEXT' until a round takes it."
   [model width]
   (def rows (filter |(= :pending-input ($ :kind)) ((model :state) :tail-rows)))
   (unless (empty? rows)
     (lay/llines-rows (seq [r :in rows]
-                       (let [lead "queued: "
+                       (let [lead (if (r :steer-p) "joins the turn: " "queued: ")
                              text (format/one-line (string (r :text)) :cap 200)]
                          (lay/lline :text (string lead text) :tone :muted :role :steer-band
                                     :spans (lay/prompt-token-spans text true (length lead)))))
