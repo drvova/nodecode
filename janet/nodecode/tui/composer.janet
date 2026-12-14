@@ -319,6 +319,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 # ---------------------------------------------------------- the @ file lane
 
 (def dropdown-max-rows "Suggestion rows the dropdown shows." 8)
+(def file-suggestions-max
+  "Rows the @ lane ranks: more than the dropdown shows, it scrolls to them." 64)
 
 (defn composer-token
   "[start filter] of the @ token the caret ends, or nil."
@@ -405,7 +407,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                     :when s]
                 [s p]))
   (def ranked (ranked-paths scored))
-  (array/slice ranked 0 (min dropdown-max-rows (length ranked))))
+  (array/slice ranked 0 (min file-suggestions-max (length ranked))))
 
 (defn- editor-at-end? [ed]
   (and (= (ed :row) (dec (length (ed :lines)))) (= (ed :col) (length (last (ed :lines))))))

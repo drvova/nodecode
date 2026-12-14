@@ -228,4 +228,14 @@
   (check (deep= @["@README.md"] (map |($ :text) (composer/composer-suggestions model))) "a bare name still searches the catalog")
   (set composer/path-listing-source (fn [folder] @[])))
 
+(deftest "lanes: the @ menu reaches past its eight rows, scrolling to them"
+  (def model (model-with [["session" "#"]]))
+  (set composer/catalog-source (fn [] (seq [i :range [0 20]] (string "f" (if (< i 10) "0" "") i ".txt"))))
+  (type-string model "@")
+  (check (= 20 (length (composer/composer-suggestions model))) "every file is offered")
+  (repeat 12 (frame/update model (msg/key :down)))
+  (check (= "@f12.txt" ((composer/selected-suggestion model) :text)) "Down walks past the eighth")
+  (frame/compose-frame model)
+  (check (pos? ((model :dropdown-window) 0)) "the menu scrolled to it"))
+
 (finish)
