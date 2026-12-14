@@ -155,6 +155,8 @@
                                nil)
                              :searchable true :search-placeholder "Type to search shortcuts…"
                              :empty-label "No shortcuts"
+                             # A three-key chord does not narrow every description.
+                             :label-column :most
                              # A command's row runs it; a key's row says how to press it.
                              :hint-for (fn [d]
                                          (string "enter " (if (dictionary? (dialog/picker-highlighted-value d)) "how" "run")

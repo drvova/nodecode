@@ -423,9 +423,9 @@
     # cut for it: past its column, the detail follows it where both fit
     # and is dropped where they do not.
     (def label-width (lay/segs-display-width label-segs))
-    (def yields (and room (row :detail-yields) (> label-width (columns 1))))
-    (def run-on (and yields (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))))
-    (when (and yields (not run-on)) (set detail ""))
+    (def over (and room (> label-width (columns 1)) (or (row :detail-yields) (get columns 3))))
+    (def run-on (and over (<= (+ label-width 2 (theme/text-display-width detail)) (room-past-key))))
+    (when (and over (row :detail-yields) (not run-on)) (set detail ""))
     (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
     (def room (cond run-on label-width
                     (and free (> free (columns 1))) free
@@ -697,7 +697,15 @@
                                        (lay/segs-display-width (picker-field-segs row :label (row :label) :system))
                                        (theme/text-display-width (row :mark))])
                             (dialog :rows))
-                columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths))) (max 0 ;(map |($ 1) widths)) (max 0 ;(map |($ 2) widths))]
+                # :label-column :most fits the label column to most labels,
+                # not the longest: a few long ones (a chord of three keys)
+                # run on into the detail column on their own rows instead.
+                most (and (= :most (dialog :label-column)) (>= (length widths) 10))
+                label-widths (map |($ 1) widths)
+                columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths)))
+                          (if most ((sorted label-widths) (math/floor (* 0.9 (dec (length label-widths))))) (max 0 ;label-widths))
+                          (max 0 ;(map |($ 2) widths))
+                          most]
                 room (max 1 (- (docked-panel-room width true) lead-width
                                (if (or (nil? surface) (dialog :option-marker) (= :ansi (theme/effective-color-profile))) 2 0)
                                (if (pos? (columns 2)) (inc (columns 2)) 0)))]

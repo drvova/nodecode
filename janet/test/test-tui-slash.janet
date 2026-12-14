@@ -249,6 +249,18 @@
     (check (<= (length top) 2) (string w "x" h ": " (length top) " rows above the panel"))
     (press model :escape)))
 
+(deftest "dialog: /help's names column fits most names, a long chord runs on"
+  (def model (frame-model 80 24))
+  (commands/open-help-dialog model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows "Browse the session tree: continue from a turn") "a description gets the room at 80 columns")
+  (def d (dialog/current model))
+  (def chord (find |(string/find "Ctrl+Shift+C" (or ($ :label) "")) (d :rows)))
+  (when chord
+    (def t (string ;(map |($ :text) (dialog/dialog-entry-segs chord false :room 70 :columns @[0 10 0 true]))))
+    (check (string/find "Ctrl+Shift+C  Copy" t) t))
+  (press model :escape))
+
 (deftest "dialog: a tab switched back to seats on the row the picker names"
   (def model (frame-model 100 30))
   (def d (dialog/open-picker-dialog model "Models" (seq [i :range [0 6]] (dialog/picker-row :label (string "m" i) :value i))
