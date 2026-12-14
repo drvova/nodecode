@@ -273,6 +273,13 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   30 entries), its string escapes, `<cycle N>`, and the `_name` of a table's prototype. A quoted
   `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
   as in Janet.
+- `string/format` follows `janet_buffer_format`: flags `-+ #0`, width and precision (two digits
+  each) for `%c %d %i %x %X %o %u %e %E %f %g %G %s`, computed exactly with C's rounding; also
+  `%t`, `%V`, `%j` (fails on values that do not read back, such as abstract types) and the
+  pretty directives. `%a`/`%A` are not implemented. `print`, `prin`, `printf`, `prinf`, `eprint`,
+  `eprin`, `eprintf`, `eprinf` and `pp` write to `(dyn :out)`/`(dyn :err)` when it is a buffer,
+  function or file; `xprint`, `xprin`, `xprintf` and `xprinf` take the destination explicitly.
+  `pp` uses `(dyn :pretty-format "%q")`.
 - The `poc` and `features` golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
   source) line for line. `strings`, `posix` and `bytes` also match Janet 1.43.1 exactly. `stdlib` (fibers, PEG,
   files, OS, the event loop) matched up to two differences, both fixed since: `peg/find-all`

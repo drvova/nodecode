@@ -41,7 +41,7 @@
     $net/address $net/address-unpack $net/localname $net/peername $net/recv-from $net/send-to
     $net/shutdown $net/setsockopt $net/flush
     $slurp $spit $file/open $file/read $file/write $file/flush $file/close
-    $eprint $eprin $eprintf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
+    $eprint $eprin $eprintf $eprinf $prinf $xprin $xprint $xprintf $xprinf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
     $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ $flush $eflush
     $scan-number $keyword $symbol
     $cmp $compare $next $math/floor $math/ceil $math/trunc $math/round $math/abs $math/sqrt $math/cbrt
@@ -793,7 +793,7 @@
   (define (bracket-tuple? x) (and (vector? x) (fx> (vector-length x) 0) (not (mutable-vector? x))))
   (define ($tuple/brackets . xs) (vector->immutable-vector (list->vector xs)))
   ;; boot.janet: (printf (dyn *pretty-format* "%q") x)
-  (define ($pp x) (display (pretty x #t #t 80 1024)) (newline) jnil)
+  (define ($pp x) ($printf ($dyn ($kw "pretty-format") "%q") x))
   (define (join-strs strs) (if (null? strs) "" (fold-left (lambda (a s) (string-append a " " s)) (car strs) (cdr strs))))
   ;; Janet's string/print conversion (pp.c janet_to_string_b): nil is empty, keywords and symbols
   ;; lose their sigil, and reference types print as `<type 0xADDRESS>`; only describe shows contents.
@@ -840,8 +840,29 @@
                      (if (< (string-length hex) 12) (string-append (make-string (- 12 (string-length hex)) #\0) hex) hex)
                      ">")))
   (define ($string . xs) (apply string-append (map to-string xs)))
-  (define ($prin . xs) (for-each (lambda (x) (display (to-string x))) xs) jnil)
-  (define ($print . xs) (apply $prin xs) (newline) jnil)
+  ;; cfun_io_print_impl_x (io.c): the destination is a buffer (appended to one item at a
+  ;; time, so printing a buffer into itself sees its growth), a function (called with a fresh
+  ;; buffer), a core/file, or nil for the default port; other abstract values swallow output.
+  ;; items are thunks giving the strings to emit, forced only once the destination is known.
+  (define (print-to dest dflt items newline?)
+    (let* ([items (if newline? (append items (list (lambda () "\n"))) items)]
+           [all (lambda () (apply string-append (map (lambda (t) (t)) items)))])
+      (cond [(jbuffer? dest) (for-each (lambda (t) ($buffer/push-string dest (t))) items)]
+            [(procedure? dest) (dest (string->jbuffer (all)))]
+            [(eq? dest jnil)
+             (unless dflt (jfail "cannot print to nil"))
+             (dflt (all))]
+            [(jfile? dest) ($file/write dest (all))]
+            [(or (jpeg? dest) (jchan? dest) (jtchan? dest) (jproc? dest) (jstream? dest) (jsock? dest) (jaddr? dest)) (void)]
+            [else (jfail "cannot print to ~a" ($describe dest))])
+      jnil))
+  (define (stdout-port s) (display s))
+  (define (stderr-port s) (to-stderr s))
+  (define (lazy-strings xs) (map (lambda (x) (lambda () (to-string x))) xs))
+  (define ($prin . xs) (print-to ($dyn ($kw "out")) stdout-port (lazy-strings xs) #f))
+  (define ($print . xs) (print-to ($dyn ($kw "out")) stdout-port (lazy-strings xs) #t))
+  (define ($xprin to . xs) (print-to to #f (lazy-strings xs) #f))
+  (define ($xprint to . xs) (print-to to #f (lazy-strings xs) #t))
   (define ($string/join parts . sep)
     (let ([sep (if (null? sep) "" (car sep))] [ps (map to-string ($->list parts))])
       (if (null? ps) "" (fold-left (lambda (a s) (string-append a sep s)) (car ps) (cdr ps)))))
@@ -954,42 +975,151 @@
   (define ($string/bytes s) (list->vector (bytevector->u8-list (bytes-of 'string/bytes s))))
   (define ($string/from-bytes . bs)
     (bv->string (u8-list->bytevector (map (lambda (x) (if (and (fixnum? x) (fx<= 0 x 255)) x (jfail "string/from-bytes: bad byte ~a" ($describe x)))) bs))))
-  ;; Supports %s %d %v %q %p %m %n (and upper case) %f %.Nf %%.
+  ;; ---- C printf conversions for string/format (pp.c hands these to snprintf) ------
+  ;; flags is a list of chars from "-+ #0"; width and prec are integers or #f.
+  (define (pad-field flags width sign prefix body numeric?)
+    (let* ([len (fx+ (string-length sign) (string-length prefix) (string-length body))]
+           [gap (if (and width (fx> width len)) (fx- width len) 0)])
+      (cond [(fx= gap 0) (string-append sign prefix body)]
+            [(memv #\- flags) (string-append sign prefix body (make-string gap #\space))]
+            [(and numeric? (memv #\0 flags)) (string-append sign prefix (make-string gap #\0) body)]
+            [else (string-append (make-string gap #\space) sign prefix body)])))
+  (define (sign-of neg? flags)
+    (cond [neg? "-"] [(memv #\+ flags) "+"] [(memv #\space flags) " "] [else ""]))
+  ;; Exact decimal digits, rounding ties to even as glibc printf does on the binary value.
+  (define (fixed-digits r prec)
+    (let* ([s (number->string (round (* r (expt 10 prec))))]
+           [s (if (fx<= (string-length s) prec) (string-append (make-string (fx- (fx+ prec 1) (string-length s)) #\0) s) s)]
+           [k (fx- (string-length s) prec)])
+      (values (substring s 0 k) (substring s k (string-length s)))))
+  (define (fmt-f r prec alt?)
+    (let-values ([(ip fp) (fixed-digits r prec)])
+      (string-append ip (if (or (fx> prec 0) alt?) "." "") fp)))
+  ;; Returns the digit string (prec+1 digits) and the decimal exponent.
+  (define (exp-digits r prec)
+    (if (= r 0) (values (make-string (fx+ prec 1) #\0) 0)
+        (let* ([e0 (let loop ([e (exact (floor (/ (log (inexact r)) (log 10.0))))])
+                     (cond [(< r (expt 10 e)) (loop (- e 1))] [(>= r (expt 10 (+ e 1))) (loop (+ e 1))] [else e]))]
+               [m0 (round (/ r (expt 10 (- e0 prec))))]
+               [carry? (= m0 (expt 10 (+ prec 1)))])
+          (values (number->string (if carry? (/ m0 10) m0)) (if carry? (+ e0 1) e0)))))
+  (define (fmt-e r prec alt? upper?)
+    (let-values ([(ds e) (exp-digits r prec)])
+      (string-append (substring ds 0 1) (if (or (fx> prec 0) alt?) "." "") (substring ds 1 (string-length ds))
+                     (if upper? "E" "e") (if (< e 0) "-" "+")
+                     (let ([d (number->string (abs e))]) (if (fx< (string-length d) 2) (string-append "0" d) d)))))
+  (define (strip-fraction s)
+    ;; %g without #: drop trailing zeros of the fraction, then a bare point.
+    (let* ([epos (let f ([i 0]) (cond [(fx= i (string-length s)) (string-length s)]
+                                      [(memv (string-ref s i) '(#\e #\E)) i] [else (f (fx+ i 1))]))]
+           [mant (substring s 0 epos)] [tail (substring s epos (string-length s))])
+      (if (not (memv #\. (string->list mant))) s
+          (let loop ([k (string-length mant)])
+            (let ([c (string-ref mant (fx- k 1))])
+              (cond [(char=? c #\0) (loop (fx- k 1))]
+                    [(char=? c #\.) (string-append (substring mant 0 (fx- k 1)) tail)]
+                    [else (string-append (substring mant 0 k) tail)]))))))
+  (define (fmt-g r prec alt? upper?)
+    (let ([p (cond [(not prec) 6] [(fx= prec 0) 1] [else prec])])
+      (let-values ([(ds x) (exp-digits r (fx- p 1))])
+        (let ([s (if (and (> p x) (>= x -4)) (fmt-f r (- p 1 x) alt?) (fmt-e r (fx- p 1) alt? upper?))])
+          (if alt? s (strip-fraction s))))))
+  (define (format-real conv flags width prec x)
+    (unless (real? x) (jfail "string/format: expected number, got ~a" ($describe x)))
+    (let* ([x (inexact x)] [upper? (char-upper-case? conv)] [alt? (memv #\# flags)]
+           [neg? (or (fl< x 0.0) (eqv? x -0.0))] [sign (sign-of neg? flags)])
+      (if (or (flnan? x) (flinfinite? x))
+          (pad-field flags width sign "" (let ([s (if (flnan? x) "nan" "inf")]) (if upper? (string-upcase s) s)) #f)
+          (let* ([r (abs (exact x))]
+                 [body (case (char-downcase conv)
+                         [(#\f) (fmt-f r (or prec 6) alt?)]
+                         [(#\e) (fmt-e r (or prec 6) alt? upper?)]
+                         [else (fmt-g r prec alt? upper?)])])
+            (pad-field flags width sign "" body #t)))))
+  (define (format-integer conv flags width prec x)
+    (unless (and (real? x) (integer? x))
+      (jfail "string/format: expected integer, got ~a" ($describe x)))
+    (let* ([n (exact x)] [unsigned? (memv conv '(#\x #\X #\o #\u))])
+      (when (and unsigned? (< n 0)) (jfail "string/format: expected non-negative integer, got ~a" ($describe x)))
+      (let* ([digits (number->string (abs n) (case conv [(#\x #\X) 16] [(#\o) 8] [else 10]))]
+             [digits (if (char=? conv #\X) (string-upcase digits) (string-downcase digits))]
+             [digits (cond [(and (eqv? prec 0) (= n 0)) ""]
+                           [(and prec (fx< (string-length digits) prec))
+                            (string-append (make-string (fx- prec (string-length digits)) #\0) digits)]
+                           [else digits])]
+             [alt? (memv #\# flags)]
+             [prefix (cond [(and alt? (memv conv '(#\x #\X)) (not (= n 0))) (if (char=? conv #\x) "0x" "0X")]
+                           [(and alt? (char=? conv #\o) (not (and (fx> (string-length digits) 0) (char=? (string-ref digits 0) #\0)))) "0"]
+                           [else ""])])
+        (pad-field (if prec (remv #\0 flags) flags) width (if unsigned? "" (sign-of (< n 0) flags)) prefix digits #t))))
+  ;; janet_jdn_: like %q on one line, but fails on anything that would not read back.
+  (define (jdn-check x depth)
+    (when (fx= depth 0) (jfail "could not print to jdn format"))
+    (cond [(or (eq? x jnil) (boolean? x) (string? x) (jbuffer? x) (symbol? x) (jkw? x)) #t]
+          [(number? x) (when (and (flonum? x) (or (flnan? x) (flinfinite? x))) (jfail "could not print to jdn format"))]
+          [(or (jarray? x) (vector? x) (pair? x) (null? x)) (for-each (lambda (e) (jdn-check e (fx- depth 1))) ($->list x))]
+          [(hashtable? x) (vector-for-each (lambda (k) (jdn-check k (fx- depth 1)) (jdn-check (hashtable-ref x k jnil) (fx- depth 1)))
+                                           (hashtable-keys x))]
+          [else (jfail "could not print to jdn format")]))
+  ;; janet_buffer_format (pp.c): %[flags][width][.precision]conv, flags from "-+ #0", width
+  ;; and precision at most two digits. Upper-case pretty directives only add colour in Janet,
+  ;; omitted here. %a/%A are not implemented.
   (define ($string/format fmt . args)
-    (let ([n (string-length fmt)] [out (open-output-string)])
+    (let ([fmt (if (string? fmt) fmt (bv->s (bytes-of 'string/format fmt)))] [out (open-output-string)])
+      (define n (string-length fmt))
+      (define (digits-at j)
+        (let loop ([k j] [c 0])
+          (if (and (fx< k n) (fx< c 2) (char-numeric? (string-ref fmt k))) (loop (fx+ k 1) (fx+ c 1)) k)))
       (let loop ([i 0] [args args])
         (cond
           [(fx>= i n) (get-output-string out)]
-          [(and (char=? (string-ref fmt i) #\%) (fx< (fx+ i 1) n))
-           (let scan ([j (fx+ i 1)])
-             (let ([c (string-ref fmt j)])
-               (if (or (char-numeric? c) (char=? c #\.)) (scan (fx+ j 1))
-                   (let ([spec (substring fmt (fx+ i 1) j)])
-                     (case c
-                       [(#\%) (write-char #\% out) (loop (fx+ j 1) args)]
-                       [(#\s) (display (to-string (car args)) out) (loop (fx+ j 1) (cdr args))]
-                       [(#\d) (display (num->string (round (car args))) out) (loop (fx+ j 1) (cdr args))]
-                       [(#\v) (display ($describe (car args)) out) (loop (fx+ j 1) (cdr args))]
-                       ;; Pretty forms, always on one line here; %m/%n lift the truncation limits.
-                       ;; As pp.c: width = columns (default 80), precision = depth; q/n are one-line,
-                       ;; m/n lift truncation. Upper case only adds colour in Janet, omitted here.
-                       [(#\q #\Q #\p #\P #\m #\M #\n #\N #\j #\J)
-                        (let* ([dot (let f ([k 0]) (cond [(fx= k (string-length spec)) #f]
-                                                         [(char=? (string-ref spec k) #\.) k] [else (f (fx+ k 1))]))]
-                               [w (string->number (substring spec 0 (or dot (string-length spec))))]
-                               [d (and dot (string->number (substring spec (fx+ dot 1) (string-length spec))))]
-                               [lc (char-downcase c)])
-                          (display (pretty (car args) (memv lc '(#\q #\p)) (memv lc '(#\q #\n #\j))
-                                           (if (and w (fx> w 0)) w 80) (if (and d (fx> d 0)) d 1024))
-                                   out))
-                        (loop (fx+ j 1) (cdr args))]
-                       [(#\f) (let* ([digits (if (and (fx> (string-length spec) 1) (char=? (string-ref spec 0) #\.))
-                                                 (string->number (substring spec 1 (string-length spec))) 6)])
-                                (display (format (string-append "~," (number->string digits) "f") (inexact (car args))) out))
-                              (loop (fx+ j 1) (cdr args))]
-                       [else (jfail "string/format: unsupported directive %~a" c)])))))]
-          [else (write-char (string-ref fmt i) out) (loop (fx+ i 1) args)]))))
-  (define ($printf fmt . args) (display (apply $string/format fmt args)) (newline) jnil)
+          [(not (char=? (string-ref fmt i) #\%)) (write-char (string-ref fmt i) out) (loop (fx+ i 1) args)]
+          [(and (fx< (fx+ i 1) n) (char=? (string-ref fmt (fx+ i 1)) #\%)) (write-char #\% out) (loop (fx+ i 2) args)]
+          [else
+           (when (null? args) (jfail "not enough values for format"))
+           (let* ([fe (let f ([k (fx+ i 1)]) (if (and (fx< k n) (memv (string-ref fmt k) '(#\- #\+ #\space #\# #\0))) (f (fx+ k 1)) k))]
+                  [_ (when (fx>= (fx- fe (fx+ i 1)) 6) (jfail "invalid format (repeated flags)"))]
+                  [flags (string->list (substring fmt (fx+ i 1) fe))]
+                  [we (digits-at fe)]
+                  [width (and (fx> we fe) (string->number (substring fmt fe we)))]
+                  [dot? (and (fx< we n) (char=? (string-ref fmt we) #\.))]
+                  [pe (if dot? (digits-at (fx+ we 1)) we)]
+                  [prec (and dot? (if (fx> pe (fx+ we 1)) (string->number (substring fmt (fx+ we 1) pe)) 0))]
+                  [_ (when (and (fx< pe n) (char-numeric? (string-ref fmt pe)))
+                       (jfail "invalid format (width or precision too long)"))]
+                  [c (if (fx< pe n) (string-ref fmt pe) #\nul)]
+                  [x (car args)])
+             (case c
+               [(#\c) (unless (fixnum? x) (jfail "string/format: expected integer, got ~a" ($describe x)))
+                      (display (pad-field flags width "" "" (string (integer->char (fxand x 255))) #f) out)]
+               [(#\d #\i #\D #\I) (display (format-integer #\d flags width prec x) out)]
+               [(#\x #\X #\o #\u) (display (format-integer c flags width prec x) out)]
+               [(#\e #\E #\f #\g #\G) (display (format-real c flags width prec x) out)]
+               [(#\s) (let* ([s (to-string x)]
+                             [s (if (and prec (fx< prec (string-length s))) (substring s 0 prec) s)])
+                        (display (pad-field flags width "" "" s #f) out))]
+               [(#\V) (display (to-string x) out)]
+               [(#\v) (display ($describe x) out)]
+               [(#\t) (display (jkw-name ($type x)) out)]
+               ;; As pp.c: width = columns (default 80), precision = depth; q/n are one-line,
+               ;; m/n lift truncation.
+               [(#\q #\Q #\p #\P #\m #\M #\n #\N)
+                (let ([lc (char-downcase c)])
+                  (display (pretty x (memv lc '(#\q #\p)) (memv lc '(#\q #\n))
+                                   (if (and width (fx> width 0)) width 80) (if (and prec (fx> prec 0)) prec 1024))
+                           out))]
+               [(#\j) (let ([d (if (and prec (fx> prec 0)) prec 1024)])
+                        (jdn-check x d)
+                        (display (pretty x #f #t 80 d) out))]
+               [else (jfail "invalid conversion '%~a' to 'format'" (substring fmt (fx+ i 1) (fxmin n (fx+ pe 1))))])
+             (loop (fx+ pe 1) (cdr args)))]))))
+  (define (lazy-format fmt args) (list (lambda () (apply $string/format fmt args))))
+  (define ($printf fmt . args) (print-to ($dyn ($kw "out")) stdout-port (lazy-format fmt args) #t))
+  (define ($prinf fmt . args) (print-to ($dyn ($kw "out")) stdout-port (lazy-format fmt args) #f))
+  (define ($eprintf fmt . args) (print-to ($dyn ($kw "err")) stderr-port (lazy-format fmt args) #t))
+  (define ($eprinf fmt . args) (print-to ($dyn ($kw "err")) stderr-port (lazy-format fmt args) #f))
+  (define ($xprintf to fmt . args) (print-to to #f (lazy-format fmt args) #t))
+  (define ($xprinf to fmt . args) (print-to to #f (lazy-format fmt args) #f))
 
   ;; ---- fibers -------------------------------------------------------------------
   ;; A fiber runs its function on its own continuation. `resume` records where to return
@@ -1291,9 +1421,8 @@
     (flush-output-port (current-error-port)))
   (define ($flush) (flush-output-port (current-output-port)) jnil)
   (define ($eflush) (flush-output-port (current-error-port)) jnil)
-  (define ($eprin . xs) (apply to-stderr xs) jnil)
-  (define ($eprint . xs) (apply to-stderr xs) (to-stderr "\n") jnil)
-  (define ($eprintf fmt . args) (to-stderr (apply $string/format fmt args) "\n") jnil)
+  (define ($eprin . xs) (print-to ($dyn ($kw "err")) stderr-port (lazy-strings xs) #f))
+  (define ($eprint . xs) (print-to ($dyn ($kw "err")) stderr-port (lazy-strings xs) #t))
   (define ($os/getenv name . dflt)
     (or (native-getenv (to-string name)) (if (pair? dflt) (car dflt) jnil)))
   (define ($os/setenv name val) (putenv (jnative (to-string name)) (jnative (if (eq? val jnil) "" (to-string val)))) jnil)
