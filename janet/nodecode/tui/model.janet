@@ -284,7 +284,11 @@
     (def head (if (pos? omitted) (max 0 (- rows 2)) rows))
     (when (pos? head) (array/push prefix [start head]))
     (when (pos? omitted)
-      (array/push prefix [:omitted omitted (pspan 0)])
+      # One line hidden is that line, in the marker's own row: a marker
+      # would cover what it stands for and save nothing.
+      (array/push prefix (if (= 1 omitted)
+                           [(max (+ start head) (inc (pspan 0))) 1]
+                           [:omitted omitted (pspan 0)]))
       (when (>= rows 2) (array/push prefix [(- (pspan 1) 2) 1])))
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
@@ -340,7 +344,7 @@
 (var omitted-row
   "(fn [n hover width] -> [painted plain]): the pinned prompt's `[+N lines
   omitted]' row in the prompt's fill; set by the frame, which paints."
-  (fn [n hover width] (def t (string "[+" n " lines omitted]")) [t t]))
+  (fn [n hover width] (def t (string "[+" n " line" (if (= 1 n) "" "s") " omitted]")) [t t]))
 
 (var hidden-row
   "(fn [n width] -> [painted plain]): the `↑ N lines above' row under a pin

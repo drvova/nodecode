@@ -91,6 +91,23 @@
   (check (= "line 0" ((vis (dec row)) 1)) "the first body line stands above the marker")
   (check (= "line 9" ((vis (inc row)) 1)) "the final body line follows the marker"))
 
+(deftest "band: a pin that would hide one line shows it, no marker"
+  (def p (prompt-ref))
+  (each lines [2 3 4]
+    (def body [["" p] ;(seq [i :range [0 lines]] [(string "line " i) p]) ["" p]])
+    (each h [8 10 12 14 16]
+      (def w (band-of h [;body "" ;(seq [i :range [0 40]] (string "a" i))]))
+      (m/set-band-window-offset w 30)
+      (def om (find |(and (indexed? $) (= :omitted (first $))) (m/band-window-pieces w)))
+      (when om (check (>= (om 1) 2) (string/format "a marker hides two lines or more: %d lines at %d rows" lines h)))
+      (def vis (map |($ 1) (m/band-window-visible w)))
+      (def shown (filter |(string/has-prefix? "line" $) vis))
+      (check (= (length shown) (length (distinct shown))) (string/format "no line shown twice: %q" vis))))
+  (def w (band-of 6 [["" p] ["line 0" p] ["line 1" p] ["" p] "" ;(seq [i :range [0 40]] (string "a" i))]))
+  (m/set-band-window-offset w 30)
+  (def vis (map |($ 1) (m/band-window-visible w)))
+  (check (deep= ["line 0" "line 1"] (tuple ;(array/slice vis 0 2))) (string/format "both lines, not a marker for one: %q" vis)))
+
 (deftest "band: PgDn and PgUp under a pinned prompt skip no answer row, and keep the last one seen"
   (each [height prompt-rows] [[6 1] [10 3] [16 12] [22 2]]
     (def p (prompt-ref))

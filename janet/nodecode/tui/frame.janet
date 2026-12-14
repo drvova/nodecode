@@ -1096,7 +1096,7 @@
 
 (set m/omitted-row
      (fn [n hover width]
-       (def l (lay/lline :text (string "[+" n " lines omitted]") :tone (if hover :user-block-hover :muted)
+       (def l (lay/lline :text (string "[+" n " line" (if (= 1 n) "" "s") " omitted]") :tone (if hover :user-block-hover :muted)
                          :dim (not hover) :fill (if hover :user-block-hover :user-block)))
        (def [ps pls] (lay/lline-rows l width))
        [(first ps) (first pls)]))
