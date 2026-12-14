@@ -1905,4 +1905,21 @@
   (check (> (length seen) 2) (string "later launches vary: " (length seen) " tips seen"))
   (set paint/generation-count was))
 
+(deftest "slash: Esc in what /gateway opened comes back to /gateway, on that row"
+  (def model (frame-model))
+  (def real commands/open-settings)
+  (varfn commands/open-settings [model &opt at]
+    (dialog/open-picker-dialog model "Settings" [{:label "x" :value 1}] (fn [&] nil)))
+  (defer (varfn commands/open-settings [model &opt at] (real model at))
+    (commands/open-gateway-dialog model)
+    (press model :down) (press model :down)
+    (press model :enter)
+    (check (= "Settings" ((dialog/current model) :title)) "the channels open")
+    (press model :escape)
+    (def d (dialog/current model))
+    (check (and d (= "Gateway" (d :title))) "Esc is back in Gateway")
+    (check (= 2 (d :selection)) "on the row that opened it")
+    (press model :escape)
+    (check (nil? (dialog/current model)) "a second Esc closes it")))
+
 (finish)

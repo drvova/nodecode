@@ -1110,7 +1110,7 @@
 (defn open-gateway-dialog
   "/gateway typed alone: a chat channel to set up, or where the channels
   stand (/settings, which lists each one)."
-  [model]
+  [model &opt select]
   (dialog/open-picker-dialog
     model "Gateway"
     [(row :label "Set up Telegram" :value "telegram" :detail "a bot that answers you in Telegram")
@@ -1120,8 +1120,15 @@
       # The channels' rows of /settings, not its first (the theme's).
       (if (= v :status) (open-settings model :channels)
         (channel-setup/open-channel-setup model v))
+      # Esc in the setup comes back here, on the row that opened it.
+      (when (dialog/current model)
+        (put model :return-to (fn [model] (open-gateway-dialog model v))))
       nil)
     :kind :gateway)
+  (when select
+    (when-let [d (dialog/current model)
+               i (find-index |(= select ($ :value)) (dialog/picker-visible-rows d))]
+      (put d :selection i)))
   nil)
 
 (def settings-actions
