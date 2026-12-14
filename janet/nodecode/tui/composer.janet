@@ -457,7 +457,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
         (put ed :col (inc start))
         (put ed :epoch (inc (ed :epoch)))
         # A folder row keeps the menu open on that folder's entries: no space.
-        (editor/insert ed (if (string/has-suffix? "/" (pick :path)) (pick :path) (string (pick :path) " ")))))
+        (editor/insert ed (if (string/has-suffix? "/" (pick :path)) (pick :path) (string (pick :path) " ")))
+        # Where the space it added ends: a space typed there next is not doubled (frame).
+        (put model :auto-space (unless (string/has-suffix? "/" (pick :path)) [(ed :row) (ed :col) (ed :epoch)]))))
     (put model :suggestion-selection 0)
     true))
 

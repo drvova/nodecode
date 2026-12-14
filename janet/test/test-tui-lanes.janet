@@ -147,6 +147,11 @@
   (type-string model "read @REA")
   (frame/update model (msg/key :enter))
   (check (= "read @README.md " (editor/value (model :editor))) "the name completed, nothing sent")
+  (type-string model " now")
+  (check (= "read @README.md now" (editor/value (model :editor))) "a space typed after it is the space it left")
+  (type-string model "  ")
+  (check (= "read @README.md now  " (editor/value (model :editor))) "other spaces type as ever")
+  (each _ "now  " (frame/update model (msg/key :backspace)))
   (check (empty? (or (composer/composer-suggestions model) [])) "the menu is done"))
 
 (deftest "lanes: a click on an @ menu row takes it; the wheel over the menu moves its highlight"

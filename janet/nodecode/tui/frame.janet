@@ -806,6 +806,9 @@
   (defn matches [action] (keys/keybind-matches? keymap action code md))
   (var cmd nil)
   (var pass false)
+  # The space an @ row taken by the key before left (composer), for this key alone.
+  (def auto-space (model :auto-space))
+  (put model :auto-space nil)
   (unless (or (matches :interrupt) (matches :quit)) (exit-guard/disarm! model))
   (cond
     # The keyboard selection owns every key but the quit chord while it runs.
@@ -939,6 +942,11 @@
   # picker's search does; a narrowing seats the best match on top.
   (def picked (when pass (get (composer/selected-suggestion model) :text)))
   (def was (when pass (editor/value ed)))
+  # A space typed right where a taken @ row left its own is that space:
+  # not a second one.
+  (when (and pass (= code " ") (= 0 md) auto-space
+             (deep= auto-space [(ed :row) (ed :col) (ed :epoch)]))
+    (set pass false))
   (when (and pass (editor/handle-key ed k))
     (history/reset-history-navigation model)
     (put model :suggestion-selection
