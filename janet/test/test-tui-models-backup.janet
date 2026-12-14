@@ -23,6 +23,7 @@
 (import /nodecode/tui/dialog)
 (import /nodecode/tui/models)
 (import /nodecode/tui/commands)
+(import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/provider)
 (import /test/mock)
 
@@ -261,5 +262,18 @@
   (press model :enter)
   (check (find |(and (= "POST" ($ 0)) (= "/api/gateway/sessions/s-mb/model" ($ 1)) (= "m1" (get ($ 2) "model"))) calls)
          (string/format "%j" calls)))
+
+(deftest "/models: a narrow window keeps every tab whole, letting the title go first"
+  (def model (m/make-model :session-id "s-mb"))
+  (defn strip [w]
+    (frame/update model (msg/window-size w 30))
+    (find |(string/find "Auxiliary" $) (map lay/plain-frame-row (frame/compose-frame model))))
+  (frame/update model (msg/window-size 100 30))
+  (models/open-models-picker model)
+  (def wide (strip 100))
+  (check (and wide (string/find "Models" wide) (string/find "Backup" wide)) wide)
+  (each w [50 44]
+    (def narrow (strip w))
+    (check (and narrow (string/find "Backup" narrow) (string/find "Decider" narrow)) (string w ": " narrow))))
 
 (finish)

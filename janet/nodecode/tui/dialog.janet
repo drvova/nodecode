@@ -603,7 +603,7 @@
           ink (if (picture :palette) (map |(string/join (map (fn [b] (if (= b 48) "0" "1")) $) "") rows) rows)]
       (map (fn [line] @[(seg :text line :tone :foreground)]) (picture-lines ink paper-lit)))))
 
-(defn- dialog-tab-segs [dialog]
+(defn- dialog-tab-segs [dialog &opt gap]
   # With 16 colours (NO_COLOR's profile) or none, the chip's fill may not
   # show: brackets say which tab is on.
   (def none (index-of (theme/effective-color-profile) [:none :ansi]))
@@ -611,7 +611,7 @@
   (eachp [i tab] (or (dialog :tabs) [])
     (def on (= i (dialog :tab)))
     (def text (string (tab :label) (if (tab :count) (string "  " (tab :count)) "")))
-    (when (pos? i) (array/push out (seg :text "  " :tone :muted)))
+    (when (pos? i) (array/push out (seg :text (or gap "  ") :tone :muted)))
     (array/push out (seg :text (if (and on none) (string "[" text "]") (string " " text " "))
                          :tone (theme/style-for-tone (if on :sheet-chip-on :sheet-chip))
                          :target [:dialog-tab i])))
@@ -659,17 +659,25 @@
   "The panel's header: the title (or the tab strip), a blank, the summary's
   rows or the search row (or the subtitle), a blank; cut to :header-rows.
   TIGHT leaves the blanks out."
-  [dialog surface &opt tight]
+  [dialog surface &opt tight width]
   (def tabs (dialog :tabs))
   (def context (string/trim (dialog :context)))
   (def tight (and tight (nil? (dialog :header-rows))))
+  (def title (if (or (not tabs) (pos? (length (dialog :title))))
+               [(seg :text (string " " (shown-title dialog) " " (if tabs " " "")) :tone (if tabs :muted (dialog :title-tone))
+                     :bold (and (not tabs) (not= (dialog :title-tone) :dialog-accent)))] []))
+  # A tab strip too wide for the panel lets the title go, then closes up
+  # its gaps, so that each tab still shows whole: a cut strip hides tabs.
+  (def room (if width (- width docked-panel-pad-left docked-panel-pad-right) math/inf))
+  (def strip (if tabs
+               (or (find |(<= (lay/segs-display-width $) room)
+                         [[;title ;(dialog-tab-segs dialog)] (dialog-tab-segs dialog) (dialog-tab-segs dialog " ")])
+                   (dialog-tab-segs dialog " "))
+               title))
   (layout/column
     {:height (dialog :header-rows)}
     (line :title
-          [;(if (or (not tabs) (pos? (length (dialog :title))))
-              [(seg :text (string " " (shown-title dialog) " " (if tabs " " "")) :tone (if tabs :muted (dialog :title-tone))
-                    :bold (and (not tabs) (not= (dialog :title-tone) :dialog-accent)))] [])
-           ;(dialog-tab-segs dialog)
+          [;strip
            ;(if (and (not tabs) (pos? (length (dialog :context)))) [(seg :text (dialog :context) :tone :muted)] [])]
           surface :col 0 :right (when (and tabs (pos? (length context))) [(seg :text context :tone :muted)]))
     ;(if tight [] [(line nil [] surface)])
@@ -883,7 +891,7 @@
   (layout/column
     {}
     (line nil [] surface)
-    (docked-header dialog surface (docked-tight? model))
+    (docked-header dialog surface (docked-tight? model) width)
     (layout/leaf @{:id :body :height :grow
                    :rows (fn [_ [_ _ w h] pen] (layout/strings (docked-body dialog surface w h) w h :pen pen))})
     ;(if (= :none (dialog :footer-hints)) [] [(docked-footer model dialog width surface)])))
