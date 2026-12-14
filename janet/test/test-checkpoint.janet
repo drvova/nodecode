@@ -557,4 +557,14 @@
   (check (not (string/find "second" p)) "the first line only")
   (check (protobuf/utf8? p) "whole characters"))
 
+(deftest "undoing a turn restores the workspace its prompt found, a file made by hand since the turn before kept"
+  (def captures @[@{:checkpoint-id "c1" :boundary-kind "user_message" :turn-id "t1" :tree-sha "A"}
+                  @{:checkpoint-id "c2" :boundary-kind "tool_result" :turn-id "t1" :tree-sha "B"}
+                  @{:checkpoint-id "c3" :boundary-kind "user_message" :turn-id "t2" :tree-sha "C"}
+                  @{:checkpoint-id "c4" :boundary-kind "tool_result" :turn-id "t2" :tree-sha "D"}])
+  (def parents @{"t2" "t1"})
+  (check (= "C" (checkpoint/restore-tree-for-checkpoint captures "c3" parents)) "the prompt's own capture, the hand-made file in it")
+  (check (= "C" (checkpoint/restore-tree-for-checkpoint captures "c4" parents)) "a call's: the capture before its write")
+  (check (= "A" (checkpoint/restore-tree-for-checkpoint captures "c1" parents)) "the first prompt's own"))
+
 (finish)

@@ -430,11 +430,16 @@
   (and (or (nil? t) (chain-set t)) (capture :tree-sha)))
 
 (defn restore-tree-for-checkpoint
-  "The tree to restore for TARGET: the newest capture strictly before it on
-  its own chain with a tree -- a tool_result capture postdates the write it
-  must reverse -- or the checkpoint's own tree when it is the chain's first."
+  "The tree to restore for TARGET: a user_message capture's own tree (the
+  workspace as the prompt found it, edits made by hand since the turn before
+  included); else the newest capture strictly before it on its own chain
+  with a tree -- a tool_result capture postdates the write it must reverse
+  -- or the checkpoint's own tree when it is the chain's first."
   [captures target parents]
   (when-let [index (find-index |(= target ($ :checkpoint-id)) captures)]
+    (def own (captures index))
+    (when (and (= "user_message" (own :boundary-kind)) (own :tree-sha))
+      (break (own :tree-sha)))
     (def chain-set (chain-set-from parents ((captures index) :turn-id)))
     (var out nil)
     (var i (dec index))
