@@ -145,7 +145,7 @@
   nil)
 
 (defn checkpoint-row-excerpt
-  "TEXT's first line cut at 48 characters -- the row's excerpt of a prompt
+  "TEXT's first line cut at 48 characters, `…' marking the cut -- the row's excerpt of a prompt
   or of a tool command -- and \"\" for anything that is not a string."
   [text]
   (if (or (string? text) (buffer? text))
@@ -156,7 +156,8 @@
         (when (not= 0x80 (band (in line i) 0xC0))
           (when (= n 48) (set cut i) (break))
           (++ n)))
-      (string/slice line 0 cut))
+      # A cut excerpt says so: one that stopped mid-sentence read as whole.
+      (if (< cut (length line)) (string (string/slice line 0 cut) "…") line))
     ""))
 
 (defn tree-lane-prefix

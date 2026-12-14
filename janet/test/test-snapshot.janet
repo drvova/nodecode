@@ -160,6 +160,13 @@
   (check (nil? (images/restore-pointer)) "deleting the snapshot takes the pointer")
   (check (not (index-of "serene" (images/saved-image-names)))))
 
+(deftest "a workspace capture's git store under snapshots/ is no snapshot"
+  (def store (util/path-join (images/images-directory) "4294e8bba8853ec69e8acc0b6d692fc0"))
+  (util/mkdirp (util/path-join store "objects"))
+  (spit (util/path-join store "HEAD") "ref: refs/heads/main\n")
+  (check (not (index-of "4294e8bba8853ec69e8acc0b6d692fc0" (images/saved-image-names))) "not listed")
+  (check (index-of "busy" (images/saved-image-names)) "a real snapshot still is"))
+
 (deftest "a dated name is taken when none is given"
   (def said (images/save-image))
   (check (peg/match ~(* "snapshot " :d :d :d :d "-" :d :d "-" :d :d "-" :d :d :d :d) said) said))

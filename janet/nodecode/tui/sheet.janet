@@ -317,7 +317,14 @@
   (if (item :heading)
     (canvas/write canvas (inc x) r (item :label) (sheet-ink :muted :ground ground :bold true) (+ x w))
     (do
-      (def badge (item :badge))
+      # The label stays whole and a long value gives way (`Default model
+      # anthropic · claude-…'); only a value with no room left cuts the label.
+      (def lw (theme/text-display-width (item :label)))
+      (def room (- w 3 lw))
+      (def badge (when-let [b (item :badge)]
+                   (if (and (> (theme/text-display-width (b 0)) room) (>= room 4))
+                     [(text/clip (b 0) room) (b 1)]
+                     b)))
       (def bw (if badge (+ 1 (theme/text-display-width (badge 0))) 0))
       (canvas/write canvas (inc x) r (text/clip (item :label) (max 1 (- w 2 bw)))
                   (sheet-ink (or (item :tone) :foreground) :ground g :bold selected))

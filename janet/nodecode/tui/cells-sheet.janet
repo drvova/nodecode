@@ -258,8 +258,12 @@
   [[(string "Sealed " (g "at")) :muted]
    [(string "nodecode " (g "version")) :muted]
    ["" nil]
-   ["Cell folders at" :foreground]
-   ;(seq [[name sha] :in (sort (pairs (or (g "heads") {})))] [(string "  " name "  " (string/slice sha 0 (min 12 (length sha)))) :muted])])
+   ;(let [heads (sort (pairs (or (g "heads") {})))]
+      # A generation with no cell folder of its own says so, not a heading over nothing.
+      (if (empty? heads)
+        [["No cell folders of your own at this generation" :muted]]
+        [["Cell folders at" :foreground]
+         ;(seq [[name sha] :in heads] [(string "  " name "  " (string/slice sha 0 (min 12 (length sha)))) :muted])]))])
 
 (defn open-generations-sheet
   "/generations: the organism's history, and the way back to a change in it."

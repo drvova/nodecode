@@ -571,5 +571,15 @@
   (check (string/find "another profile is another home and another organism, run with `nodecode -p NAME'" text))
   (check (find |(= :image ($ 0)) (organism/state :help-topics)) "its line rides the help section"))
 
+(deftest "a connection's commands can compile patterns that name :d -- /usage and /status said `unknown rule'"
+  (def conn (client/connect port))
+  (def admin (gateway/state :admin))
+  # A route compiles its pattern where it runs: on the connection's fiber.
+  (put gateway/state :admin (fn [op args] (string ((peg/match ~(<- :d+) (string (args 0))) 0))))
+  (defer (put gateway/state :admin admin)
+    (def r (client/command conn {"type" "admin" "op" "digits" "args" ["2026-12"]}))
+    (check (= "2026" (get-in r ["response" "value"])) (string/format "%j" r)))
+  ((conn :close)))
+
 ((m :close))
 (finish)

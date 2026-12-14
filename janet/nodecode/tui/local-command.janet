@@ -156,8 +156,8 @@
     ;(if (string? exit) [(dialog/picker-row :label (string "error: " exit) :value bang :tone :danger)] [])]
    (string " " (if exit (exit-words bang exit) "running") " · " (plural (+ omitted (length lines)) "line") " ")
    (if exit
-     [["enter" "attach"] ["esc" "close"] ["up/down" "scroll"]]
-     [["ctrl+x" "stop"] ["esc" "close and stop"] ["up/down" "scroll"]])
+     [["enter" "attach"] ["esc" "close"] ["↑↓" "scroll"]]
+     [["ctrl+x" "stop"] ["esc" "close and stop"] ["↑↓" "scroll"]])
    (truthy? exit)])
 
 (defn refresh-view

@@ -358,7 +358,7 @@
   [title path &named port required host redirect-host state]
   (def host (or host "127.0.0.1"))
   (def flow @{:title title :path path :state state})
-  (defn handler [conn] (serve-callback flow conn))
+  (defn handler [conn] (util/with-default-grammar (serve-callback flow conn)))
   (def listener
     (if port
       (try (net/server host port handler)

@@ -270,6 +270,15 @@
   (dialog/open-picker-dialog bare "Look" [(dialog/picker-row :label "x")] nil)
   (check (not (string/find "enter" (footer bare))) "one with nothing to select does not"))
 
+(deftest "dialog: a row with no detail runs across the detail column, not cut at the label's"
+  (def model (frame-model 120 30))
+  (def long "5 model calls. Reusing the prompt from cache saved about $0.02 across every session today")
+  (dialog/open-picker-dialog model "Status" [(dialog/picker-row :label "Default model" :detail "anthropic/claude")
+                                            (dialog/picker-row :label long)] nil)
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find long screen) "the line whole")
+  (check (string/find "anthropic/claude" screen) "the detail still in its column"))
+
 # ------------------------------------------------------------ /cells
 
 (def cells-answer
@@ -388,6 +397,14 @@
 
 # ------------------------------------------------------------ /settings
 
+(deftest "sheet: a generation with no cell folders of its own says so"
+  (def bare (cells-sheet/generation-detail @{:gen @{"n" 1 "at" "2026-12-14T02:28:33Z" "version" "0.9.1" "heads" @{}}}))
+  (check (deep= ["No cell folders of your own at this generation" :muted] (last bare)) "a line, not a heading over nothing")
+  (check (not (find |(= "Cell folders at" ($ 0)) bare)) "no heading")
+  (def some (cells-sheet/generation-detail @{:gen @{"n" 2 "at" "x" "version" "y" "heads" @{"web" "0123456789abcdef"}}}))
+  (check (find |(= "Cell folders at" ($ 0)) some) "with heads, the heading")
+  (check (= "  web  0123456789ab" ((last some) 0)) "and each head under it"))
+
 (deftest "sheet: /settings lists what the port reads, Enter opens its dialog"
   (def model (frame-model 120 34))
   (frame/run-slash model "/settings")
@@ -397,6 +414,16 @@
   (press model :down)
   (press model :enter)
   (check (= "Viewport" ((dialog/current model) :title)) "Transcript view opens /details picker"))
+
+(deftest "sheet: a long value gives way to its label, not the label to it"
+  (def saved (config/get-in ["general" "default_model"]))
+  (config/set-in! ["general" "default_model"] @{"provider" "a-provider-with-a-long-name" "model" "a-model-whose-name-runs-on-and-on-v12"})
+  (defer (config/set-in! ["general" "default_model"] (or saved :remove))
+    (def model (frame-model 100 34))
+    (frame/run-slash model "/settings")
+    (def rows (sheet-rows model))
+    (check (rows-carry? rows "Default model") (string/format "the label whole: %j" (find |(string/find "a-provider" $) rows)))
+    (check (rows-carry? rows "…") "the value cut")))
 
 # ------------------------------------------------- the account: badge, slabs, /usage
 

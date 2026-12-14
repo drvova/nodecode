@@ -7,6 +7,17 @@
 
 (def windows? (= :windows (os/which)))
 
+(def default-grammar
+  "Janet's default PEG grammar (:d :s :w ...), as the root environment binds it."
+  default-peg-grammar)
+
+(defmacro with-default-grammar
+  "Run BODY with the default PEG grammar bound: a fiber net/accept-loop or
+  net/server starts for a connection has no dynamic bindings, and a pattern
+  naming :d or :s compiled there fails with `unknown rule'."
+  [& body]
+  ~(with-dyns [:peg-grammar (quote ,default-grammar)] ,;body))
+
 (var self-argv
   "The argv that starts this program again -- the binary, or janet and
   main.janet -- once main has set it (client/self-argv's twin, for what

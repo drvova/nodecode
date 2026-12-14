@@ -101,9 +101,13 @@
   (when (and (dictionary? m) (= format-version (m "format"))) m))
 
 (defn saved-image-names
-  "Every directory under the snapshots directory a NAME could name, sorted."
+  "Every directory under the snapshots directory a NAME could name that holds
+  a snapshot (its image or its manifest), sorted.  The workspace captures
+  keep their git stores there too (snapshot.janet), named by a hash: those
+  are no snapshot."
   []
-  (sort (filter |(and (nil? (image-name-refusal $)) (util/dir? (image-directory $)))
+  (sort (filter |(and (nil? (image-name-refusal $)) (util/dir? (image-directory $))
+                      (or (util/exists? (image-path $)) (util/exists? (manifest-path $))))
                 (util/list-dir (images-directory)))))
 
 (defn restore-pointer

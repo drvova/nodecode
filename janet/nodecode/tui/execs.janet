@@ -162,7 +162,7 @@
     (string " " (if (row :exited) (exec-end (row :exited)) "exited") " ")))
 
 (defn exec-view-hints "The view's interrupt, close and scroll controls." [live]
-  [;(if live [["ctrl+x" "interrupt"]] []) ["esc" "close"] ["up/down" "scroll"]])
+  [;(if live [["ctrl+x" "interrupt"]] []) ["esc" "close"] ["↑↓" "scroll"]])
 
 (defn interrupt-band-exec
   "Ask the gateway to interrupt exec ID of MODEL's session (the soft

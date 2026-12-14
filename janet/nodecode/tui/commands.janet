@@ -129,7 +129,8 @@
   [model]
   [;(seq [e :in [;slash/slash-catalog ;slash/gateway-commands]]
       (row :label (slash/command-label e)
-           :detail (if (pos? (length (e :help-detail))) (e :help-detail) (e :description))))
+           # The one-line description shows; the longer help words a search still finds.
+           :detail (e :description) :search (e :help-detail)))
    ;(seq [[action words] :in keys/keybind-actions]
       (row :label (or (keys/keybind-chords-label (model :keymap) action) "unbound") :detail words))])
 
@@ -586,7 +587,8 @@
                                 (row :label "Running tasks" :detail (string (or (rep "tasks") 0)))
                                 (row :label "Default model" :detail (string (or (get target "provider") "none") "/" (or (get target "model") "none")))
                                 (row :label "Cells" :heading true)
-                                ;(text-rows (rep "cells"))])
+                                ;(let [cells (text-rows (rep "cells"))]
+                                   (if (empty? cells) [(row :label "none loaded: /cells turns one on" :tone :muted)] cells))])
                  (dialog/forget-visible-memo d)
                  (admin-call model "usage" ["today"]
                              (fn [model text _]

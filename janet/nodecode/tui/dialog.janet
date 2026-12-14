@@ -56,7 +56,8 @@
 
 (defn picker-row
   "One selectable dialog entry: :key :label :detail :suffix :path :mark
-  :mark-tone :tone :value :heading, and live-only :badge [TEXT TONE],
+  :mark-tone :tone :value :heading, :search (more words a query matches,
+  not shown), and live-only :badge [TEXT TONE],
   :prefix [FIELD OFFSET TEXT] and :label-segs and :detail-segs, segments
   painting the label or the detail (their text the same) in their tones."
   [& kvs]
@@ -160,7 +161,7 @@
         (let [tab-match (get (get (dialog :tabs) (dialog :tab)) :match)
               shown (if tab (filter |(if tab-match (tab-match $ tab) (= ($ :key) tab)) rows) rows)
               out (if (empty? search) shown
-                    (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail)])))]
+                    (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))]
           (put dialog :visible-memo [rows search tab (length rows) (array ;out)])
           (array ;out))))))
 
@@ -368,7 +369,12 @@
   (var label-segs (or (row :label-segs) (picker-field-segs row :label (row :label) (if (pos? (length key)) :muted primary))))
   (when columns
     (set key-segs (lay/clip-segs key-segs (columns 0) :mark "…"))
-    (set label-segs (lay/clip-segs label-segs (columns 1) :mark "…")))
+    # A row with no detail of its own (a line of text, a heading) has the
+    # detail column free: its label runs across it, not cut at the column.
+    (def free (and room (zero? (length detail)) (not (row :detail-segs))
+                   (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
+                      (if (pos? (columns 2)) (inc (columns 2)) 0) (if marker 2 0))))
+    (set label-segs (lay/clip-segs label-segs (if (and free (> free (columns 1))) free (columns 1)) :mark "…")))
   (def key-width (if columns (columns 0) (lay/segs-display-width key-segs)))
   (def label-width (if columns (columns 1) (lay/segs-display-width label-segs)))
   (def mark-width (if columns (columns 2) (theme/text-display-width (row :mark))))
@@ -655,9 +661,9 @@
 (def footer-hint-sets
   "The key-hint sets by dialog kind."
   {:sessions [["enter" "open"] ["tab" "this folder/all"] ["→" "forks"] ["f2" "rename"]]
-   :session-tree [["enter" "navigate"] ["esc" "close"] ["up/down" "select"] ["left/right" "fold"]]
-   :checkpoint [["enter" "select"] ["esc" "close"] ["up/down" "navigate"]]
-   :help [["esc" "close"] ["up/down" "navigate"]]})
+   :session-tree [["enter" "navigate"] ["esc" "close"] ["↑↓" "select"] ["←→" "fold"]]
+   :checkpoint [["enter" "select"] ["esc" "close"] ["↑↓" "navigate"]]
+   :help [["esc" "close"] ["↑↓" "navigate"]]})
 
 (defn- docked-footer
   "The panel's footer: a blank, the key row (:keys) -- the hints that fit,

@@ -86,8 +86,9 @@
   (check (= "│ " (tree/tree-lane-prefix false [true])) "down an open lane")
   (check (= "│   ├ " (tree/tree-lane-prefix true [true false true])) "outer lanes, then the fork")
   (check (= "first ask" (tree/checkpoint-row-excerpt "first ask\nmore")) "the first line")
-  (check (= 48 (length (tree/checkpoint-row-excerpt (string/repeat "x" 60)))) "cut at 48")
-  (check (= 96 (length (tree/checkpoint-row-excerpt (string/repeat "é" 60)))) "48 characters, not bytes")
+  (check (= (string (string/repeat "x" 48) "…") (tree/checkpoint-row-excerpt (string/repeat "x" 60))) "cut at 48, the cut marked")
+  (check (= (string (string/repeat "é" 48) "…") (tree/checkpoint-row-excerpt (string/repeat "é" 60))) "48 characters, not bytes")
+  (check (= (string/repeat "x" 48) (tree/checkpoint-row-excerpt (string/repeat "x" 48))) "a line that fits is not marked")
   (check (= "" (tree/checkpoint-row-excerpt :null)) "nothing for a non-string"))
 
 (deftest "tree: a row's slots -- the label, the descriptor, the value"

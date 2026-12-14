@@ -997,7 +997,11 @@
   (put questions/state :publish publish-board)
   (organism/on-live on-live)
   (execs/start-watcher)
-  (tasks/spawn "gateway accept" (fn [] (net/accept-loop server (fn [s] (try (serve-client s) ([e] (tasks/log "client: " e)))))))
+  # A connection's fiber is born without the root's dynamic bindings, the
+  # default PEG grammar among them: without it every pattern compiled while
+  # serving that names :d or :s fails (`unknown rule'), as /status and
+  # /usage did. util/with-default-grammar gives it back.
+  (tasks/spawn "gateway accept" (fn [] (net/accept-loop server (fn [s] (util/with-default-grammar (try (serve-client s) ([e] (tasks/log "client: " e))))))))
   p)
 
 (defn stop []
