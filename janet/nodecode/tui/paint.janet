@@ -134,10 +134,10 @@
   "The session's name (session_titled), else the first prompt's first line,
   else FALLBACK."
   [model fallback]
-  (or (when-let [t (format/text? (model :session-title))] (format/one-line t :cap 48))
+  (or (when-let [t (format/text? (model :session-title))] (format/one-line t :cap 200))
       (when-let [r (ig/find-transcript-row (model :state)
                                            |(and (= :text ($ :kind)) (= "user" ($ :role)) (pos? (length (string ($ :text))))))]
-        (format/one-line (first (string/split "\n" (string (r :text)))) :cap 48))
+        (format/one-line (first (string/split "\n" (string (r :text)))) :cap 200))
       fallback))
 
 (defn home-screen? "Whether the transcript is empty: the landing screen shows." [model]
@@ -155,13 +155,17 @@
     (chrome-bar [] right width)
     (let [dev (= :developer (model :tool-detail))
           sid (string (or (model :session-id) ""))
-          title (session-display-title model (if dev sid ""))
-          left (if (and dev (not= title sid))
+          # The title gives way before the lane's first part (occupancy),
+          # cut with its … to the room left beside it: never at a fixed width.
+          rmin (if right (text/segs-width (last right)) 0)
+          room (- (m/transcript-text-width width) 1)
+          full (session-display-title model (if dev sid ""))
+          title (text/clip full (max 12 (- room (if right (+ 3 rmin) 0) (if (and dev (not= full sid)) (+ 3 (length sid)) 0))))
+          left (if (and dev (not= full sid))
                  [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
                  [(seg :text title :tone :session-title)])
           # Centred over the transcript while the usage lane still fits
           # beside it, else from the left.
-          room (- (m/transcript-text-width width) 1)
           tw (text/segs-width left)
           rw (if right (text/segs-width (first right)) 0)
           lag (math/floor (/ (- room tw) 2))

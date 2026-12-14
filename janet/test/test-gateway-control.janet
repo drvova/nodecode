@@ -264,7 +264,12 @@
   (check (= "renamed: Ledger work" ((slash "/rename Ledger work" sid) "text")))
   (def named ((slash "/rename Ledger" sid) "text"))
   (check (= "renamed: Ledger" named) named)
-  (check (= "Ledger" (get (store/session (st) sid) "title"))))
+  (check (= "Ledger" (get (store/session (st) sid) "title")))
+  # 64 characters, not bytes: a long name in a wide script keeps whole characters.
+  (def long (string/repeat "日本語" 30))
+  (slash (string "/rename " long) sid)
+  (def kept (get (store/session (st) sid) "title"))
+  (check (= (string/slice long 0 (* 3 64)) kept) (string "64 whole characters: " (length kept) " bytes")))
 
 (deftest "evict and think: bare dialogs, a percent, an unoffered word"
   (def sid (turn/new-session :cwd (workspace)))

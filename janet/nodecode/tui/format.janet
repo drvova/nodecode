@@ -12,6 +12,7 @@
 # milliseconds here (upstream counts from the CL epoch).
 
 (import ../json)
+(import ../ui/text)
 
 (defn text?
   "S when it is a non-blank string, else nil (upstream's json-value :text)."
@@ -20,13 +21,15 @@
 
 (defn one-line
   "VALUE as one line: runs of blanks collapsed to one space, trimmed; with
-  CAP a longer line is cut to CAP - 1 bytes and ELLIPSIS."
+  CAP a line wider than CAP columns is cut to fit with an ELLIPSIS (…),
+  never inside a character."
   [value &named cap ellipsis]
   (def text (cond (bytes? value) (string value) (nil? value) "" (string value)))
   (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string/replace-all "\f" " " text)))))))
   (def line (string/join words " "))
-  (if (and cap (> (length line) cap))
-    (string (string/slice line 0 (max 0 (dec cap))) (or ellipsis "..."))
+  (def mark (or ellipsis "…"))
+  (if (and cap (> (text/display-width line) cap))
+    (string (text/take-prefix line (max 0 (- cap (text/display-width mark)))) mark)
     line))
 
 (defn iso-8601-ms

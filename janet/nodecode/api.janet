@@ -103,8 +103,18 @@
   [text]
   (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string text)))))) " "))
 
-(defn- clip [text n]
-  (if (> (length text) n) (string/slice text 0 n) text))
+(defn- clip
+  "TEXT's first N characters (codepoints): never a character cut in two,
+  whose stray byte would reach the store and every screen showing it."
+  [text n]
+  (var seen 0)
+  (var cut nil)
+  (for i 0 (length text)
+    # A continuation byte goes with the character it continues.
+    (unless (= 0x80 (band (text i) 0xC0))
+      (when (= seen n) (set cut i) (break))
+      (++ seen)))
+  (if cut (string/slice text 0 cut) text))
 
 (defn- standby [sid] (get-in gateway/state [:standby sid]))
 

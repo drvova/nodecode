@@ -221,6 +221,22 @@
   (frame/update model (msg/key "c" :mod msg/mod-ctrl))
   (check (= big (string/trim (first (model :prompt-history)))) (string/format "%q" (first (model :prompt-history)))))
 
+(deftest "header: a long title shows whole where there is room, cut with … only to the room left"
+  (def title "Markdown formatting demo with heading, list, code, table")
+  (def model (m/make-model :session-id "s"))
+  (put model :session-title title)
+  (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                  "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}
+                                  "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (defn header [w]
+    (frame/update model (msg/window-size w 30))
+    (string/join (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3) "\n"))
+  (check (string/find title (header 140)) (header 140))
+  (check (string/find title (header 100)) (header 100))
+  (def narrow (header 40))
+  (check (and (string/find "…" narrow) (not (string/find "..." narrow))) narrow)
+  (check (= "日本語…" (format/one-line "日本語のセッション" :cap 7)) "a cap counts columns, never cuts a character"))
+
 (deftest "markdown: headings, emphasis, lists, fences, tables"
   (def ls (md/markdown-llines "# Title\n\nSome **bold** and `code`.\n\n- one\n  - two\n\n```js\nlet x = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" :width 60))
   (def texts (map |($ :text) ls))
