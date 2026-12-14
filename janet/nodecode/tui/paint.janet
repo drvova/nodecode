@@ -238,7 +238,7 @@
   (def questions (length (or (model :questions) [])))
   (def queued (count |(and (= :pending-input ($ :kind)) (not ($ :steer-p))) (or (state :tail-rows) [])))
   (defn item [mark n word link]
-    (def s (seg :text (string mark " " n (if word (string " " word (if (= 1 n) "" "s")) "")) :tone (if (pos? n) :warn :muted) :dim (zero? n)))
+    (def s (seg :text (string mark " " n (if word (string " " word (if (or (= 1 n) (string/has-suffix? "ed" word)) "" "s")) "")) :tone (if (pos? n) :warn :muted) :dim (zero? n)))
     (when link (put s :link link))
     s)
   # Narrower, the gaps close, then "prompts" goes, then the words: never a
