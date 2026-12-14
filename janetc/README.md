@@ -105,4 +105,9 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, but ha
   `printf` exactly on 199,786 random doubles.
 - The macOS branch of the launcher has been cross-assembled to Mach-O objects for arm64 and x86_64,
   but never linked or run on a Mac.
-- These golden outputs have not been compared against a running Janet interpreter.
+- The golden tests were compared once against Janet 1.43.1 built from source. That run found
+  three mismatches, and all three are fixed. `print`/`string` show reference types as
+  `<array 0x...>` and nil as an empty string. `(max)` gives nil, and `get` on a value with no
+  keys gives nil. Stand-in addresses are stable per object but are not real addresses. The
+  updated tests have not been re-run under Janet; the fixes follow Janet's `pp.c`, `value.c`
+  and `boot.janet`.

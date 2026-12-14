@@ -22,18 +22,18 @@
 # loop, seq, generate
 (def pairs @[])
 (loop [i :range [0 3] j :range [i 3] :when (not= i j)] (array/push pairs [i j]))
-(print "loop pairs: " pairs)
-(print "seq: " (seq [x :in [1 2 3 4 5] :when (odd? x)] (* x x)))
-(print "down: " (seq [i :down [5 0 2]] i))
-(print "while mod: " (seq [i :range [0 100] :while (< i 4)] i))
-(print "keys: " (sorted (seq [k :keys {:a 1 :b 2}] k)))
+(print "loop pairs: " (describe pairs))
+(print "seq: " (describe (seq [x :in [1 2 3 4 5] :when (odd? x)] (* x x))))
+(print "down: " (describe (seq [i :down [5 0 2]] i)))
+(print "while mod: " (describe (seq [i :range [0 100] :while (< i 4)] i)))
+(print "keys: " (describe (sorted (seq [k :keys {:a 1 :b 2}] k))))
 (var it 0)
-(print "iterate: " (seq [x :iterate (if (< it 3) (++ it))] x))
+(print "iterate: " (describe (seq [x :iterate (if (< it 3) (++ it))] x)))
 (def gen (generate [i :range [0 3]] (* i 100)))
 (print "generate: " (resume gen) " " (resume gen) " " (resume gen))
 
 # match
-(defn describe [v]
+(defn shape [v]
   (match v
     [:point x y] (string "point " x "," y)
     {:name nm :age (a (> a 17))} (string nm " adult")
@@ -41,8 +41,8 @@
     [h & t] (string "tuple head " h " rest " (length t))
     (@ n) "equals n"
     _ "other"))
-(print (describe [:point 1 2]) " | " (describe {:name "ann" :age 30}) " | "
-       (describe {:name "bo" :age 9}) " | " (describe [7 8 9]) " | " (describe 5) " | " (describe "?"))
+(print (shape [:point 1 2]) " | " (shape {:name "ann" :age 30}) " | "
+       (shape {:name "bo" :age 9}) " | " (shape [7 8 9]) " | " (shape 5) " | " (shape "?"))
 
 # prototypes
 (def base @{:greet "hello" :kind "base"})
@@ -61,7 +61,7 @@
 (print "coro: " (resume (coro (yield :hi))))
 
 # safety: misuse is a catchable error, not a crash
-(print "safe: " (try (array/push 5 1) ([e] "caught")) " " (try (apply max []) ([e] "caught")))
+(print "safe: " (try (array/push 5 1) ([e] "caught")) " " (try (length 5) ([e] "caught")) " " (describe (get 5 0)))
 
 # numbers: integers beyond 2^53 become doubles, as in Janet
 (print "big: " (* 9007199254740992 4) " " (= (+ 9007199254740992 1) 9007199254740992))

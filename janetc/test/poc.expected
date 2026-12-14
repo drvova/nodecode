@@ -16,3 +16,4 @@ macro expanded
 negative zero positive
 caught: boom
 struct: {:a 1 :b (1 2)} array: @[1 "s" :k nil]
+nil prints empty: [] max of nothing: []

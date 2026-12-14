@@ -214,7 +214,8 @@
              [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
              [(list? ds) (if (and (fixnum? k) (fx>= k 0) (fx< k (length ds))) (list-ref ds k) dflt)]
              [(eq? ds jnil) dflt]
-             [else (jfail "get: cannot index ~a" ($describe ds))])]))
+             ;; Like janet_get: any other type has no keys, so the lookup misses.
+             [else dflt])]))
   (define $in $get)
 
   (define ($put ds k v)
@@ -319,8 +320,9 @@
       (jarray-count-set! a (vector-length v))
       a))
   (define ($sum ds) (apply $+ ($->list ds)))
-  (define ($max x . xs) (fold-left (lambda (a b) (if (fx> (jcompare b a) 0) b a)) x xs))
-  (define ($min x . xs) (fold-left (lambda (a b) (if (fx< (jcompare b a) 0) b a)) x xs))
+  ;; As Janet's do-extreme: no arguments gives nil.
+  (define ($max . xs) (if (null? xs) jnil (fold-left (lambda (a b) (if (fx> (jcompare b a) 0) b a)) (car xs) (cdr xs))))
+  (define ($min . xs) (if (null? xs) jnil (fold-left (lambda (a b) (if (fx< (jcompare b a) 0) b a)) (car xs) (cdr xs))))
   (define ($inc x) ($+ x 1))
   (define ($dec x) ($- x 1))
   (define ($identity x) x)
@@ -427,10 +429,27 @@
            (string-append (if (table? x) "@{" "{")
                           (join-strs (map (lambda (p) (string-append (car p) " " (cdr p))) (sorted-entries x)))
                           "}")]
-          [(jfiber? x) "<fiber>"]
-          [(procedure? x) "<function>"]
-          [else (format "<~a>" x)]))
-  (define (to-string x) (if (jkw? x) (jkw-name x) (render x)))
+          [(jfiber? x) (opaque-name "fiber" x)]
+          [(procedure? x) (opaque-name "function" x)]
+          [else (opaque-name "abstract" x)]))
+  ;; Janet's string/print conversion (pp.c janet_to_string_b): nil is empty, keywords and symbols
+  ;; lose their sigil, and reference types print as `<type 0xADDRESS>`; only describe shows contents.
+  (define (to-string x)
+    (cond [(eq? x jnil) ""]
+          [(jkw? x) (jkw-name x)]
+          [(or (jarray? x) (vector? x) (pair? x) (null? x)) (opaque-name (if (jarray? x) "array" "tuple") x)]
+          [(hashtable? x) (opaque-name (if (table? x) "table" "struct") x)]
+          [else (render x)]))
+  ;; Chez moves objects, so each one gets a stable stand-in address on first print
+  ;; (12 hex digits, like Janet's NaN-boxed pointers).
+  (define object-ids (make-weak-eq-hashtable))
+  (define next-object-id #x55A000000000)
+  (define (opaque-name type x)
+    (let ([id (or (hashtable-ref object-ids x #f)
+                  (begin (set! next-object-id (+ next-object-id #x40))
+                         (hashtable-set! object-ids x next-object-id)
+                         next-object-id))])
+      (string-append "<" type " 0x" (string-upcase (number->string id 16)) ">")))
   (define ($string . xs) (apply string-append (map to-string xs)))
   (define ($prin . xs) (for-each (lambda (x) (display (to-string x))) xs) jnil)
   (define ($print . xs) (apply $prin xs) (newline) jnil)
