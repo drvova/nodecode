@@ -103,6 +103,16 @@
   (check (and (msg/is? m :paste) (= body (m :text))) "one paste, every byte")
   (check (empty? chunks) "the end marker read"))
 
+(deftest "program: an immediate command runs at once, not behind a busy worker"
+  (def p (program/make-program @{} :update (fn [model m] [model nil true]) :view (fn [_] nil)))
+  (put p :running true)
+  # No worker takes the queue: a queued command would wait there forever.
+  (program/run-command p (fn [] (ev/sleep 30) nil))
+  (program/run-command p (msg/immediate (fn [] {:type :copied})))
+  (ev/sleep 0.05)
+  (check (find |(= :copied ($ :type)) ((p :mailbox) :items)) "its message reached the loop")
+  (check (= 1 (length ((p :commands) :items))) "the queued one still waits"))
+
 (deftest "decoder reads sgr mouse at one-based cells"
   (defn mouse-from [s] (key-from-string (csi (string "<" s))))
   (def m (mouse-from "0;1;1M"))

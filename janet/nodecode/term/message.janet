@@ -86,6 +86,17 @@
 
 # --- commands --------------------------------------------------------------
 
+(def- immediates (table/weak-keys 8))
+
+(defn immediate
+  "Mark the command F to run at once on its own fiber, not queued behind
+  the worker's commands (a clipboard write the person waits on).  F."
+  [f]
+  (put immediates f true)
+  f)
+
+(defn immediate? "Whether F was marked to run at once." [f] (truthy? (get immediates f)))
+
 (defn quit-cmd "A command that stops the program." [] (fn [] (quit)))
 
 (defn terminal-io-cmd

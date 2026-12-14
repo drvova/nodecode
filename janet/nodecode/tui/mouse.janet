@@ -347,11 +347,14 @@
       (let [text (select/mark-text model)]
         (put model :selection-text text)
         (put model :mark-dragging false) (put model :drag-edge nil)
+        # Said, as the keyboard's copy is.
+        (when (and text (pos? (length text))) (composer/show-status model (select/copied-text text)))
         [model (and text (pos? (length text)) (frame/copy-command text)) false])
       (model :selection-dragged)
       (let [text (selection-text model)]
         (put model :selection-text text)
         (put model :selection nil) (put model :selection-dragged false)
+        (when (and text (pos? (length text))) (composer/show-status model (select/copied-text text)))
         [model (and text (pos? (length text)) (frame/copy-command text)) false])
       (let [link (model :pressed-link)
             item (model :pressed-row)]

@@ -387,6 +387,9 @@
   (sheet-leaf
     (merge {:height :grow} (or props {}))
     (fn [canvas x top w h]
+      # Where the list lies, for the wheel: over it, the wheel moves the
+      # selection; elsewhere it scrolls the detail.
+      (put sheet :list-rect [x top w h])
       (def v (list-sheet-visible sheet))
       (def sel (min (sheet :sel) (dec (length v))))
       (when (empty? v)
@@ -491,6 +494,13 @@
                       (paint-sheet model sheet width height [110 32] list-sheet-wide list-sheet-stacked)))
   (put sheet :key list-sheet-key)
   (put sheet :paste (fn [model sheet text] (put sheet :query (string (sheet :query) text)) (put sheet :sel 0)))
-  (put sheet :wheel (fn [model sheet delta x y] (put sheet :detail-offset (max 0 (+ (sheet :detail-offset) delta)))))
+  (put sheet :wheel (fn [model sheet delta x y]
+                      (def [lx ly lw lh] (or (sheet :list-rect) [-1 -1 0 0]))
+                      # X, Y are the frame's cells; the rect is the sheet's.
+                      (def [_ left top] (or (sheet :layout) [nil 0 0]))
+                      (def [sx sy] [(- x left) (- y top)])
+                      (if (and (not (sheet :open)) (<= lx sx (+ lx lw -1)) (<= ly sy (+ ly lh -1)))
+                        (list-sheet-move sheet delta)
+                        (put sheet :detail-offset (max 0 (+ (sheet :detail-offset) delta))))))
   (list-sheet-move sheet 0)
   sheet)

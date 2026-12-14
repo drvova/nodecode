@@ -146,6 +146,13 @@
   goes straight to the loop so a busy worker cannot hold up exit."
   [program cmd]
   (cond (indexed? cmd) (each c cmd (run-command program c))
+        (and (function? cmd) (msg/immediate? cmd))
+        (ev/go (fn []
+                 (def f (fiber/new cmd :ei))
+                 (def r (resume f))
+                 (if (= :error (fiber/status f))
+                   (report-error program :command r f)
+                   (when (dictionary? r) (send program r)))))
         (function? cmd) (mailbox/post! (program :commands) cmd)))
 
 (defn- worker [program]

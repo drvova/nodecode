@@ -417,6 +417,22 @@
   (check (= "gamma" ((sheet/list-sheet-chosen s) :label)) "and the selection stays on it")
   (press model :escape))
 
+(deftest "sheet: the wheel over the list moves the selection, over the detail scrolls it"
+  (def model (frame-model 120 34))
+  (def s (sheet/open-list-sheet model "Things" (seq [i :range [0 12]] @{:label (string "thing " i)})
+                                (fn [item] (seq [i :range [0 60]] [(string "detail line " i) :foreground])) []))
+  (frame/compose-frame model)
+  (def [_ left top] (s :layout))
+  (def [lx ly lw lh] (s :list-rect))
+  (defn wheel [x y] (frame/update model (msg/mouse :wheel (+ 1 left x) (+ 1 top y) :direction :down)))
+  (wheel (+ lx 1) (+ ly 1))
+  (check (= 1 (s :sel)) "over the list: the next item")
+  (check (= 0 (s :detail-offset)) "the detail holds")
+  (wheel (+ lx lw 10) (+ ly 1))
+  (check (= 1 (s :sel)) "over the detail: the selection holds")
+  (check (pos? (s :detail-offset)) "and the detail scrolls")
+  (press model :escape))
+
 (deftest "sheet: an empty list sheet leaves out the keys that act on a row"
   (def model (frame-model 120 34))
   (sheet/open-list-sheet model "Jobs" @[] (fn [item] @[])

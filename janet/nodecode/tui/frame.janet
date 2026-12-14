@@ -745,9 +745,13 @@
   takes it, and the terminal's OSC 52 write either way, serialized with the
   frame."
   [text]
-  (fn []
-    (try (terminal/copy-text-command text) ([_] nil))
-    (msg/terminal-io (fn [out] (terminal/copy-to-clipboard text out)))))
+  # At once, not behind the worker's queue: a copy waited seconds there
+  # for its OSC 52 write.  The terminal's write goes first; a helper
+  # (xclip and the like) runs on its own fiber.
+  (msg/immediate
+    (fn []
+      (ev/go (fn [] (try (terminal/copy-text-command text) ([_] nil))))
+      (msg/terminal-io (fn [out] (terminal/copy-to-clipboard text out))))))
 
 (var trigger-hook
   "(fn [model key-msg]): after the key K edited the draft, run the cell
