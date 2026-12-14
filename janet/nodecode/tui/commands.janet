@@ -213,6 +213,19 @@
   [title]
   (string "Named: " (text/clip (string (or title "")) 60)))
 
+(defn title-within
+  "TEXT on one line in at most MOST characters, cut at its last word that
+  fits (a title the store would cut mid-word otherwise): [title cut?]."
+  [text most]
+  (def line (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (string/trim text)))) " "))
+  # Byte offsets where each character starts, and one past the end.
+  (def starts (seq [i :range [0 (length line)] :unless (= 0x80 (band (line i) 0xC0))] i))
+  (if (<= (length starts) most)
+    [line false]
+    (let [end (starts most)
+          space (last (string/find-all " " (string/slice line 0 (inc end))))]
+      [(string/trimr (string/slice line 0 (or space end))) true])))
+
 (defn rename-session
   "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
   POST it; AFTER runs with the new name once named, and with nil when the
@@ -1224,9 +1237,12 @@
                            (def sid (session-id model))
                            (if (empty? args)
                              (rename-session model sid (model :session-title))
-                             (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" args}
-                                       (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                                       (do (put model :session-title (v "title")) (show model (named-text (v "title"))))))))
+                             (let [[title cut] (title-within args 64)]
+                               (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
+                                         (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                                         (do (put model :session-title (v "title"))
+                                                             (show model (string (named-text (v "title"))
+                                                                                 (if cut " · cut to 64 characters: F2 in ctrl+s edits it" "")))))))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
