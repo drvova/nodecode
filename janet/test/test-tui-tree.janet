@@ -379,4 +379,17 @@
   (check (= "woke: eval 2 finished" (tree/prompt-words "[eval 2 exited: exited]\nok")))
   (check (= "fix the parser" (tree/prompt-words "fix the parser")) "a prompt is itself"))
 
+(deftest "tree: a narrow header drops the context's last parts whole, never a lone arrow"
+  (stub-gateway @{base [200 @{"checkpoints" listing}]})
+  (def model (frame-model 50 24))
+  (commands/execute-slash-command model "/tree")
+  (frame/update model (msg/tick))
+  (loop [w :range [44 70]]
+    (frame/update model (msg/window-size w 24))
+    (def head (find |(string/find "Session tree" $) (frame/compose-frame model)))
+    # The clock span shows whole -- both ends -- or not at all.
+    (def clock (peg/match ~(any (+ (/ (<- (* :d :d ":" :d :d (? (* " → " :d :d ":" :d :d)))) ,identity) 1)) head))
+    (check (and head (string/find "turns" head)) (string w ": " head))
+    (check (every? (map |(string/find "→" $) clock)) (string w ": " head))))
+
 (finish)

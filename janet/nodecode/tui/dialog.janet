@@ -678,7 +678,15 @@
     {:height (dialog :header-rows)}
     (line :title
           [;strip
-           ;(if (and (not tabs) (pos? (length (dialog :context)))) [(seg :text (dialog :context) :tone :muted)] [])]
+           ;(if (and (not tabs) (pos? (length (dialog :context))))
+              # A context too long for the row loses whole " · " parts from
+              # its end, not a cut that leaves half a clock or a lone arrow.
+              (let [left (- room (lay/segs-display-width title))
+                    parts (string/split " · " (dialog :context))
+                    fits (find |(<= (theme/text-display-width $) left)
+                               (seq [n :down-to [(length parts) 1]] (string/join (array/slice parts 0 n) " · ")))]
+                (if fits [(seg :text fits :tone :muted)] []))
+              [])]
           surface :col 0 :right (when (and tabs (pos? (length context))) [(seg :text context :tone :muted)]))
     ;(if tight [] [(line nil [] surface)])
     ;(cond (and (bare-header? dialog) (nil? (dialog :header-rows))) []
