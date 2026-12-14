@@ -143,7 +143,11 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   (`ev/read`, `ev/chunk`, `:read`) and `os/proc-wait` suspend only the current task: when no task
   is ready, the loop polls the waiting ones every millisecond (or sooner for a due timer). Locks
   (`ev/lock`, `ev/rwlock`) work, but with one thread a held lock cannot be acquired again. Not
-  implemented: threads (`ev/thread`, `ev/spawn-thread`); plain file I/O blocks the loop.
+  implemented: threads (`ev/thread`, `ev/spawn-thread`). `os/open` (flags `:r :w :c :e :t :a`,
+  POSIX `:x :C :N`, Windows `:V`; mode as for `os/chmod`, ignored on Windows) gives a
+  `core/stream` over a file for `ev/read`, `ev/chunk`, `ev/write`, `ev/close` and the stream
+  methods; reads of a regular file are always ready, so they return at once. `file/` I/O still
+  blocks the loop. A stream opened with `:N`/`:V` or without `:r`/`:w` holds no descriptor.
 - Sockets, TCP and UDP, on Linux, macOS and Windows (Winsock): `net/connect`, `net/listen`,
   `net/server` (with a handler, run per connection by `net/accept-loop`), `net/accept`,
   `net/read`, `net/chunk`, `net/write`, `net/close`, `net/address`, `net/address-unpack`,

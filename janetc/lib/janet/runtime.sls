@@ -36,7 +36,7 @@
     $signal $cancel $fiber/current $fiber/root $dyn $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/go-gather $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
-    $os/spawn $os/proc-wait $os/proc-kill $os/proc-close $method
+    $os/spawn $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
     $net/connect $net/listen $net/accept $net/accept-loop $net/server $net/read $net/chunk $net/write $net/close
     $net/address $net/address-unpack $net/localname $net/peername $net/recv-from $net/send-to
     $slurp $spit $file/open $file/read $file/write $file/flush $file/close
@@ -1492,7 +1492,14 @@
   (define (read-when-ready in n)
     (when (and current-fiber (not (input-port-ready? in)))
       (await-poll (lambda () (input-port-ready? in))))
-    (let* ([buf (make-bytevector (max n 1))] [k (get-bytevector-some! in buf 0 (max n 1))])
+    ;; Keep reading while more is ready, so a regular file gives n bytes or the rest of the
+    ;; file, as read(2) does; a pipe gives what is available.
+    (let* ([n (max n 1)] [buf (make-bytevector n)]
+           [k (let loop ([k (get-bytevector-some! in buf 0 n)] [got 0])
+                (cond [(eof-object? k) (if (fx= got 0) k got)]
+                      [(and (fx< (fx+ got k) n) (input-port-ready? in))
+                       (loop (get-bytevector-some! in buf (fx+ got k) (fx- n (fx+ got k))) (fx+ got k))]
+                      [else (fx+ got k)]))])
       (cond [(eof-object? k) k]
             [(fx= k (bytevector-length buf)) buf]
             [else (let ([h (make-bytevector k)]) (bytevector-copy! buf 0 h 0 k) h)])))
@@ -1523,6 +1530,65 @@
     (when (jstream-in s) (close-port (jstream-in s)) (jstream-in-set! s #f))
     (when (jstream-out s) (close-port (jstream-out s)) (jstream-out-set! s #f))
     jnil)
+  ;; (os/open path &opt flags mode), as os.c: a core/stream over a file. Reads of a regular
+  ;; file are always ready, so they never suspend. POSIX opens with open(2) (O_NONBLOCK is
+  ;; left off: readiness is polled instead); Windows maps the flags onto Chez file ports and
+  ;; ignores mode, as Janet does. A stream that is neither readable nor writable (no :r, :w
+  ;; (or :a on Windows), or :N / :V) keeps no descriptor: the file is opened for its side effects and closed.
+  (define ($os/open path . opt)
+    (let* ([p (jnative (to-string path))]
+           [fl (cond [(or (null? opt) (eq? (car opt) jnil)) "r"]
+                     [(jkw? (car opt)) (jkw-name (car opt))]
+                     [else (jfail "bad slot #1, expected keyword, got ~a" ($describe (car opt)))])]
+           [mode (if (or (null? opt) (null? (cdr opt)) (eq? (cadr opt) jnil)) #o666 (open-mode (cadr opt)))]
+           [has (lambda (c) (memv c (string->list fl)))]
+           [rd (and (has #\r) #t)]
+           [wr (and (or (has #\w) (and windows? (has #\a))) #t)]
+           [usable (not (or (has #\N) (has #\V)))])
+      (let ([port (if windows? (open-windows p has rd wr) (open-posix p has mode))])
+        (if (and usable (or rd wr))
+            (make-jstream (and rd port) (and wr port))
+            (begin (close-port port) (make-jstream #f #f))))))
+  (define (open-mode m)
+    (cond [(and (flonum? m) (integer? m)) (open-mode (exact m))]
+          [(and (fixnum? m) (fx<= 0 m #o777)) m]
+          [(and (or (string? m) (symbol? m) (jkw? m) (jbuffer? m)) (fx= 9 (string-length (to-string m))))
+           (let loop ([cs (string->list (to-string m))] [acc 0])
+             (if (null? cs) acc (loop (cdr cs) (+ (* acc 2) (if (char=? (car cs) #\-) 0 1)))))]
+          [(fixnum? m) (jfail "bad slot #2, expected integer in range [0, 8r777], got ~a" ($describe m))]
+          [else (jfail "bad slot #2: expected byte sequence of length 9, got ~a" ($describe m))]))
+  (define (open-posix p has mode)
+    (load-libc!)
+    (let* ([bits (lambda (linux mac) (if macos? mac linux))]
+           [r (has #\r)] [w (has #\w)]
+           [flags (fold-left
+                   (lambda (acc e) (if (has (car e)) (logor acc (cdr e)) acc))
+                   (logor (bits #o2000000 #x1000000) (cond [(and r (not w)) 0] [(and w (not r)) 1] [else 2]))
+                   (list (cons #\c (bits #o100 #x200)) (cons #\e (bits #o200 #x800))
+                         (cons #\t (bits #o1000 #x400)) (cons #\x (bits #o4010000 #x80))
+                         (cons #\C (bits #o400 #x20000)) (cons #\a (bits #o2000 #x8))))]
+           [fd ((foreign-procedure "open" (string int int) int) p flags mode)])
+      (when (fx< fd 0)
+        (jfail "~a" ((foreign-procedure "strerror" (int) string)
+                     (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0))))
+      (cond [(and r (not w)) (open-fd-input-port fd (buffer-mode none))]
+            [(and w (not r)) (open-fd-output-port fd (buffer-mode none))]
+            [else (open-fd-input/output-port fd (buffer-mode none))])))
+  (define (open-windows p has rd wr)
+    (let* ([creat (+ (if (has #\c) 1 0) (if (has #\e) 2 0) (if (has #\t) 4 0))]
+           [opts (case creat
+                   [(0) (file-options no-create no-truncate)]
+                   [(1) (file-options no-fail no-truncate)]
+                   [(3) (file-options)]
+                   [(5) (file-options no-fail)]
+                   [(4) (file-options no-create)]
+                   [else (jfail "invalid creation flags")])]
+           [opts (if (has #\a) (enum-set-union opts (file-options append)) opts)])
+      (guard (c [#t (jfail "~a" (if (message-condition? c) (condition-message c) "cannot open file"))])
+        (cond [(and rd (not wr) (fx= creat 0)) (open-file-input-port p)]
+              [(and rd wr) (open-file-input/output-port p opts (buffer-mode none))]
+              [rd (open-file-input/output-port p opts (buffer-mode none))]
+              [else (open-file-output-port p opts (buffer-mode none))]))))
   ;; Sockets, TCP and UDP, on POSIX and Windows (Winsock). A socket is a jsock: kind is
   ;; stream (a connection), listen (a TCP server) or dgram (UDP). It is driven with recv and
   ;; send directly rather than through Chez ports, since Winsock sockets are not descriptors.

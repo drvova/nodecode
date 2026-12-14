@@ -381,7 +381,7 @@
 (defmacro with [[binding ctor dtor] & body]
   (def e (gensym))
   (def r (gensym))
-  (def close (if dtor dtor 'file/close))
+  (def close (if dtor dtor :close))
   ~(do (def ,binding ,ctor)
      (def ,r (try (do ,;body) ([,e] (,close ,binding) (error ,e))))
      (,close ,binding)
