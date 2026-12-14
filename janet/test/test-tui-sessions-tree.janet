@@ -191,6 +191,12 @@
   (dialog/picker-reseat-selection (dialog/current fork) "s-b")
   (frame/update fork (msg/key :enter))
   (check (= "Left the unsent fork: nothing was kept" (said fork)) "leaving it says nothing was kept")
+  (def other (m/make-model :session-id "s-a"))
+  (frame/update other (msg/window-size 100 30))
+  (commands/open-sessions-dialog other)
+  (dialog/picker-reseat-selection (dialog/current other) "s-b")
+  (frame/update other (msg/key :enter))
+  (check (string/has-prefix? "Opened \"" (said other)) (string "a switch names the session opened: " (said other)))
   (set commands/api-call was))
 
 (deftest "sessions: a folder column too narrow to name anything is left out, not a lone …"

@@ -412,8 +412,13 @@
                                         (show model "Already in this session")
                                         (do (switch-to model sid)
                                             # A fork the gateway lists not yet had no prompt sent.
-                                            (when (and fork (= current (fork "id")) (not (listed current)))
-                                              (show model "Left the unsent fork: nothing was kept"))))
+                                            (if (and fork (= current (fork "id")) (not (listed current)))
+                                              (show model "Left the unsent fork: nothing was kept")
+                                              # Said as every other move is: which session is open now.
+                                              (let [e (or (by-id sid) {})
+                                                    t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]
+                                                (show model (if t (string "Opened \"" (text/clip (util/first-line (string/trim t)) 48) "\"")
+                                                              "Opened the session"))))))
                                       # The folder it works in, for the paths its calls name.
                                       (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
                                       nil)
