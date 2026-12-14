@@ -239,24 +239,36 @@
   opens one, seated on SEAT's row when given.  Answers the notice when
   there is none."
   [model &named seat]
-  (def state (model :state))
-  (def running (running-rows state))
-  (def rows [;running ;(ended-rows state)])
+  (defn list-rows [state]
+    (def running (running-rows state))
+    (seq [r :in [;running ;(ended-rows state)]]
+      (dialog/picker-row :label (command-preview state r)
+                         :detail (string "exec " (r :id) " · "
+                                         (if (find |(= r $) running) "running" (exec-end (r :exited))))
+                         :value (r :id))))
+  (def rows (list-rows (model :state)))
   (cond
     (empty? rows) "No exec has run in this window yet"
-    (= 1 (length rows)) (open-exec-view model ((first rows) :id))
+    (= 1 (length rows)) (open-exec-view model ((first rows) :value))
     (do (dialog/open-picker-dialog
           model (string "Execs (" (length rows) ")")
-          (seq [r :in rows]
-            (dialog/picker-row :label (command-preview (model :state) r)
-                               :detail (string "exec " (r :id) " · "
-                                               (if (find |(= r $) running) "running" (exec-end (r :exited))))
-                               :value (r :id)))
+          rows
           # Esc in the one opened comes back to this list, on its row.
           (fn [model id]
             (open-exec-view model id :back (fn [model] (open-execs model :seat id)))
             nil)
-          :kind :execs :hint "enter expand  esc close  ↑↓ navigate" :empty-label "No execs")
+          :kind :execs :hint "enter expand  esc close  ↑↓ navigate" :empty-label "No execs"
+          # An exec that ends (or starts) while the list is open says so.
+          :on-tick (fn [model d]
+                     (def fresh (list-rows (model :state)))
+                     (unless (deep= (map |[($ :value) ($ :label) ($ :detail)] fresh)
+                                    (map |[($ :value) ($ :label) ($ :detail)] (d :rows)))
+                       (def keep (dialog/picker-highlighted-value d))
+                       (put d :rows fresh)
+                       (put d :title (string "Execs (" (length fresh) ")"))
+                       (dialog/forget-visible-memo d)
+                       (when keep (dialog/picker-reseat-selection d keep))
+                       true)))
       (when seat
         (when-let [d (model :dialog)] (dialog/picker-reseat-selection d seat)))
       nil)))

@@ -615,7 +615,14 @@
   (press model :escape)
   (check (= 1 (dialog/picker-highlighted-value (dialog/current model))) "on the row it opened")
   (press model :escape)
-  (check (nil? (dialog/current model)) "and Esc there closes"))
+  (check (nil? (dialog/current model)) "and Esc there closes")
+  # An exec that ends while the list is open reads so at the next tick.
+  (run-line model "/execs")
+  (def l (dialog/current model))
+  (fold model (frame-of 2 "exited" "" 5 {"exit_code" 0}))
+  ((l :on-tick) model l)
+  (check (not (find |(string/find "running" ($ :detail)) (l :rows))) (string/format "%j" (map |($ :detail) (l :rows))))
+  (press model :escape))
 
 (deftest "the status line counts an eval while it runs"
   (def model (frame-model))
