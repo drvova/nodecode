@@ -49,7 +49,7 @@
     $math/exp $math/exp2 $math/expm1 $math/log $math/log10 $math/log2 $math/log1p $math/sin $math/cos $math/tan
     $math/asin $math/acos $math/atan $math/sinh $math/cosh $math/tanh $math/atan2 $math/pow $math/hypot $math/gcd
     $math/lcm $math/pi $math/e $math/inf $math/-inf $math/nan $math/int-min $math/int-max $math/int32-min
-    $math/int32-max $math/random $math/seedrandom $nan? $array/new $array/new-filled $array/clear $array/ensure
+    $math/int32-max $math/random $math/seedrandom $nan? $array/new $array/weak $array/new-filled $array/clear $array/ensure
     $array/trim $array/fill $array/insert $array/remove $array/join $array/slice $tuple/slice $tuple/join $tuple/type
     $tuple/sourcemap $tuple/setmap $buffer/from-bytes $buffer/push-at $buffer/format-at $buffer/blit
     $struct/with-proto $struct/getproto $getproto $keyword/slice $symbol/slice $root-env $slice $reverse $reverse!
@@ -4355,13 +4355,55 @@
          (jfail "~a: could not execute" ($string/format "%p" (list->vector (map from-native argv)))))]))
 
   ;; ---- weak tables, GC, locks ---------------------------------------------------
-  ;; Weak tables hold their keys weakly (Chez weak eqv tables); keys compare by eqv, which
-  ;; agrees with Janet for keywords, symbols, numbers and reference types. table/weak-values
-  ;; holds its values strongly.
-  (define ($table/weak n) (make-weak-eqv-hashtable))
-  (define ($table/weak-keys n) (make-weak-eqv-hashtable))
-  (define ($table/weak-values n) (new-table))
-  (define ($gccollect) (collect (collect-maximum-generation)) jnil)
+  ;; Weak-key tables are Chez weak eqv tables (the collector drops entries whose key died);
+  ;; keys compare by eqv, which agrees with Janet for keywords, symbols, numbers and reference
+  ;; types. Weak values and weak arrays (array/weak) are weak only across gccollect: it
+  ;; swaps each such slot for a weak pair, collects, and puts back the survivors (a dead
+  ;; array slot becomes nil, a dead table value drops its entry), as Janet's sweep does.
+  ;; weak-kinds records each weak container's kind so marshal can write its weak tag.
+  (define weak-kinds (make-weak-eq-hashtable))
+  (define weak-kinds-lock (make-mutex))
+  (define (weak-register! x kind) (with-mutex weak-kinds-lock (hashtable-set! weak-kinds x kind)) x)
+  (define (weak-kind x) (with-mutex weak-kinds-lock (hashtable-ref weak-kinds x #f)))
+  (define ($table/weak n) (weak-register! (make-weak-eqv-hashtable) 'kv))
+  (define ($table/weak-keys n) (weak-register! (make-weak-eqv-hashtable) 'k))
+  (define ($table/weak-values n) (weak-register! (new-table) 'v))
+  (define ($array/weak n) (weak-register! ($array/new n) 'array))
+  ;; Values that the collector can reclaim; numbers and immediates stay strong.
+  (define (weakable? v) (not (or (number? v) (char? v) (boolean? v) (eq? v jnil) (symbol? v))))
+  (define (weak-box v) (if (weakable? v) (weak-cons v '()) v))
+  (define (weak-unbox b)
+    (if (weak-pair? b) (let ([v (car b)]) (if (bwp-object? v) #f (list v))) (list b)))
+  (define ($gccollect)
+    (let ([containers (with-mutex weak-kinds-lock
+                        (let-values ([(ks vs) (hashtable-entries weak-kinds)])
+                          (filter (lambda (p) (memq (cdr p) '(v kv array)))
+                                  (map cons (vector->list ks) (vector->list vs)))))])
+      (for-each
+        (lambda (p)
+          (let ([x (car p)])
+            (if (eq? (cdr p) 'array)
+                (let ([d (jarray-data x)])
+                  (do ([i 0 (fx+ i 1)]) ((fx= i (jarray-count x)))
+                    (vector-set! d i (weak-box (vector-ref d i)))))
+                (vector-for-each (lambda (k) (hashtable-update! x k weak-box jnil))
+                                 (hashtable-keys x)))))
+        containers)
+      (collect (collect-maximum-generation))
+      (for-each
+        (lambda (p)
+          (let ([x (car p)])
+            (if (eq? (cdr p) 'array)
+                (let ([d (jarray-data x)])
+                  (do ([i 0 (fx+ i 1)]) ((fx= i (jarray-count x)))
+                    (let ([r (weak-unbox (vector-ref d i))]) (vector-set! d i (if r (car r) jnil)))))
+                (vector-for-each
+                  (lambda (k)
+                    (let ([r (weak-unbox (hashtable-ref x k jnil))])
+                      (if r (hashtable-set! x k (car r)) (hashtable-delete! x k))))
+                  (hashtable-keys x)))))
+        containers))
+    jnil)
   (define gc-interval 0)
   (define ($gcinterval) gc-interval)
   (define ($gcsetinterval n) (set! gc-interval n) jnil)
@@ -4722,7 +4764,7 @@
          (mark! x) (byte! LB-BUFFER) (int! (jbuffer-len x))
          (put-bytevector port (jbuffer-bytes x) 0 (jbuffer-len x))]
         [(jarray? x)
-         (mark! x) (byte! LB-ARRAY) (int! (jarray-count x))
+         (mark! x) (byte! (if (weak-kind x) LB-ARRAY-WEAK LB-ARRAY)) (int! (jarray-count x))
          (do ([i 0 (fx+ i 1)]) ((fx= i (jarray-count x))) (one (vector-ref (jarray-data x) i)))]
         [(or (vector? x) (pair? x) (null? x))
          (let ([items ($->list x)])
@@ -4732,7 +4774,11 @@
         [(table? x)
          (let ([p (hashtable-ref protos x #f)])
            (mark! x)
-           (byte! (if p LB-TABLE-PROTO LB-TABLE))
+           (byte! (case (weak-kind x)
+                    [(k) (if p LB-TABLE-WEAKK-PROTO LB-TABLE-WEAKK)]
+                    [(v) (if p LB-TABLE-WEAKV-PROTO LB-TABLE-WEAKV)]
+                    [(kv) (if p LB-TABLE-WEAKKV-PROTO LB-TABLE-WEAKKV)]
+                    [else (if p LB-TABLE-PROTO LB-TABLE)]))
            (int! (hashtable-size x))
            (when p (one p))
            (dict-entries! x))]
@@ -4889,6 +4935,7 @@
                 (hashtable-ref lookup n jnil)]
                [(or (fx= lead LB-ARRAY) (fx= lead LB-ARRAY-WEAK))
                 (let* ([v (make-vector n jnil)] [a (push! (make-jarray v n))])
+                  (when (fx= lead LB-ARRAY-WEAK) (weak-register! a 'array))
                   (do ([i 0 (fx+ i 1)]) ((fx= i n) a) (vector-set! v i (one))))]
                [(fx= lead LB-TUPLE)
                 (let* ([flag (readint)] [v (make-vector n jnil)])
