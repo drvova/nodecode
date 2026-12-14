@@ -235,13 +235,19 @@
 
 (defn visible-events
   "SID's facts a transcript shows: those its head's chain carries, a fork's
-  parent turns ahead of its own, the evidence kinds left out."
+  parent turns ahead of its own, the evidence kinds left out.  A fork still
+  standing by (no prompt yet) shows its parent's up to the turn it forks
+  at, as it will once its first prompt makes it durable."
   [sid]
   (def st (organism/store))
-  (def [visible _] (checkpoint/visible-turn-set st sid))
-  (filter |(and (not (checkpoint/replay-suppressed ($ "type")))
-                (checkpoint/turn-visible? ($ "turn_id") visible))
-          (checkpoint/composed-events st sid)))
+  (def sb (and (nil? (store/session st sid)) (get-in state [:standby sid])))
+  (if (and sb (sb :parent) (sb :anchor))
+    (let [cut (checkpoint/turn-end-log-position st (sb :parent) (sb :anchor))]
+      (filter |(<= ($ "seq") cut) (visible-events (sb :parent))))
+    (let [[visible _] (checkpoint/visible-turn-set st sid)]
+      (filter |(and (not (checkpoint/replay-suppressed ($ "type")))
+                    (checkpoint/turn-visible? ($ "turn_id") visible))
+              (checkpoint/composed-events st sid)))))
 
 (defn- open-rows!
   "Fold SID's log into CLIENT's rows of it and send them whole (reset)."

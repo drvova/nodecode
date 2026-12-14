@@ -156,6 +156,20 @@
   (cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "what did I ask?"})
   (check (not (string/find "SECRET" (string/format "%j" ((last (m :requests)) :json)))) "nor does /btw's call"))
 
+(deftest "a fork standing by shows its parent's turns up to the turn it forks at"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "parent's first prompt")
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (ask sid "parent's later prompt")
+  (defn prompts [id]
+    (seq [e :in (gateway/visible-events id) :when (= "turn.input_committed" (e "type"))]
+      (get-in e ["payload" "message"])))
+  (check (deep= @["parent's first prompt"] (prompts child)) "before its first prompt, the parent's turns to the fork")
+  (gateway/materialize-standby child)
+  (check (deep= @["parent's first prompt"] (prompts child)) "the same once it is durable")
+  (check (deep= @["parent's first prompt" "parent's later prompt"] (prompts sid)) "the parent keeps its own"))
+
 (deftest "btw: bounded -- the context cut on a character, the question and the thread capped"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid (string/repeat "é" 7000))

@@ -110,11 +110,14 @@
                 [(when hit [(string "cache " hit) :muted])
                  (when (and cost-known (number? cost) (pos? cost)) [(string/format "$%.2f" cost) :muted])])])))
 
-(defn header-status-segs "The header's right lane as segs." [parts]
+(defn header-status-segs
+  "The header's right lane as segs; a click on any of it opens /context
+  (tui/mouse)."
+  [parts]
   (def out @[])
   (eachp [i [text tone]] parts
-    (when (pos? i) (array/push out (seg :text " · " :tone :muted)))
-    (array/push out (seg :text text :tone tone)))
+    (when (pos? i) (array/push out (seg :text " · " :tone :muted :link [:command "context"])))
+    (array/push out (seg :text text :tone tone :link [:command "context"])))
   out)
 
 (defn session-display-title

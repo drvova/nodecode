@@ -328,6 +328,9 @@
   (def rows (layout/strings screen width height :pen (lay/pen bg)))
   (def composer-y ((composer-block :rect) 1))
   (put model :footer-links (when footer (bar/spans (footer :bar) :link)))
+  # The header's usage lane opens /context (tui/mouse).
+  (put model :header-links (when (header :bar) (bar/spans (header :bar) :link)))
+  (put model :header-y (when (header :bar) ((header :rect) 1)))
   (put model :status-line-links (when status-line (bar/spans (status-line :bar) :link)))
   (put model :status-line-y (when status-line ((status-line :rect) 1)))
   # The footer's row, for its click targets (tui/mouse).

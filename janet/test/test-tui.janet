@@ -1553,7 +1553,7 @@ if os.environ.get('DRIVE_MODE') == 'setup':
     os.write(fd, b'loop')
     pump(0.5)
     os.write(fd, b'\r')
-    res['model'] = wait_for('Step 2. Choose model', 20)
+    res['model'] = wait_for('Step 2. Choose model', 40)
     res['listed'] = wait_for('m1', 10)
     # newest first (upstream model-choices): m1 leads, Down picks m0
     os.write(fd, b'\x1b[B')

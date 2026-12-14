@@ -513,6 +513,22 @@
   (check (not (string/find "━" (footer-text narrow))) "too narrow: the lanes keep their room")
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "the header's usage lane: a click on it opens /context"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "100000")
+  (def model (frame-model 120 24))
+  (def state (model :state))
+  (ig/ingest-submitted-prompt state "hi")
+  (put state :session-usage @{:input 1 :output 1})
+  (put state :context-usage @{:input 50000 :cached 0 :cache-write 0 :provider "mock" :model "m-gauge"})
+  (def rows (frame/compose-frame model))
+  (def row (lay/plain-frame-row (get rows (model :header-y))))
+  (def at (string/find "50.0%" row))
+  (check at row)
+  (check (deep= [:command "context"] (mouse/footer-link-at model (+ 2 at) (+ 1 (model :header-y))))
+         "a click on the occupancy is /context")
+  (check (nil? (mouse/footer-link-at model 4 (+ 1 (model :header-y)))) "the title is no link")
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (deftest "the header centres the title while the usage lane fits beside it"
   (def model (frame-model 100 24))
   (put model :session-title "A title")

@@ -117,7 +117,7 @@
     nil))
 
 (defn footer-link-at
-  "The footer's (or the status line's) link under frame cell X, Y
+  "The footer's (or the status line's, or the header's) link under frame cell X, Y
   (1-based), or nil: a
   [:command NAME] runs /NAME, a string opens."
   [model x y]
@@ -126,7 +126,8 @@
       (when-let [hit (find |(and (<= ($ 0) (dec x)) (< (dec x) ($ 1))) (or links []))]
         (hit 2))))
   (or (on (model :footer-y) (model :footer-links))
-      (on (model :status-line-y) (model :status-line-links))))
+      (on (model :status-line-y) (model :status-line-links))
+      (on (model :header-y) (model :header-links))))
 
 # ------------------------------------------------------------- selection
 
