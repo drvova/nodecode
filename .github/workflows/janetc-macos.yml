@@ -11,18 +11,22 @@ on:
       - "janetc/**"
       - ".github/workflows/janetc-macos.yml"
 
-# One run per branch at a time; a newer push replaces a run still waiting to start.
+# One run per branch at a time. A newer push cancels the current run: with
+# cancel-in-progress false a run whose job never gets a runner holds the group
+# forever, and every later run sits pending until the next push replaces it.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   golden:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-14, macos-13]   # Apple Silicon and Intel (macos-15 jobs were never picked up)
+        # Apple Silicon and Intel. macos-13 is retired: its jobs stay queued and are never picked up.
+        runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install Chez Scheme
