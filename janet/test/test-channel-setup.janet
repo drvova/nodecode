@@ -111,4 +111,15 @@
   (check (not (on? "channel-slack")) "off again")
   (check (nil? (cs/abandon setup)) "and once only"))
 
+(deftest "a setup left before anything is saved turns off the kit it brought on too"
+  (defn on? [name] (get (find |(= name ($ "name")) ((call "GET" "/api/gateway/cells" nil) "cells")) "on"))
+  (each c ["channel-telegram" "channel-kit"] (call "POST" "/api/gateway/cells" @{"name" c "on" false}))
+  (check (not (on? "channel-kit")) "the kit off to begin")
+  (def setup (cs/new-setup call "slack"))
+  (cs/start setup)
+  (check (and (on? "channel-slack") (on? "channel-kit")) "the channel brings the kit on")
+  (check (= "Nothing saved: channel-slack and channel-kit are off again" (cs/abandon setup)) "both named")
+  (check (not (on? "channel-kit")) "the kit off again")
+  (check (not (on? "channel-slack")) "and the channel"))
+
 (finish)

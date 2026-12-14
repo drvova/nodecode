@@ -151,6 +151,12 @@
 
 (defn- field-label [field] (string/replace-all "_" " " (field "name")))
 
+(defn- on-cells
+  "The cells on now, by name: a set (none known when the read fails)."
+  [setup]
+  (def answer (try (call setup "GET" "/api/gateway/cells") ([_] nil)))
+  (tabseq [row :in (or (and (dictionary? answer) (answer "cells")) []) :when (row "on")] (row "name") true))
+
 (var- read-section nil)
 (var- fields nil)
 (var- check nil)
@@ -191,23 +197,38 @@
     (if (get row "on")
       (read-section setup)
       (do (put setup :step :loading)
+        # The cells on before, so the ones this switch brings on with it
+        # (the kit it requires) are known: leaving turns them off too.
+        (def before (on-cells setup))
         (ask setup (fn [] (call setup "POST" "/api/gateway/cells" @{"name" cell "on" true}))
              (fn [answer]
                # On to read its settings, not yet to keep: leaving before
                # anything is saved turns it off again (abandon).
-               (put setup :turned-on cell)
+               (def brought (filter |(and (not= $ cell) (not (before $))) (keys (on-cells setup))))
+               (put setup :turned-on @[cell ;(sort brought)])
                (fold setup (string cell " is on while you set it up; leaving before you save turns it off"))
                (read-section setup)))))))
 
 (defn abandon
-  "Leave SETUP: a channel cell it switched on, with nothing saved for it,
-  goes off again.  Returns the words to say, or nil."
+  "Leave SETUP: a channel cell it switched on, and the cells that came on
+  with it (the kit), with nothing saved for it, go off again -- the kit
+  stays while another channel still needs it.  Returns the words to say,
+  or nil."
   [setup]
-  (when-let [cell (and (not (setup :kept)) (setup :turned-on))]
+  (when-let [cells (and (not (setup :kept)) (setup :turned-on))]
     (put setup :turned-on nil)
-    (def [ok _] (try [true (call setup "POST" "/api/gateway/cells" @{"name" cell "on" false})] ([e] [false e])))
-    (if ok (string "Nothing saved: " cell " is off again")
-      (string "Nothing saved, yet " cell " stays on: /cells turns it off"))))
+    (def off @[])
+    (def stayed @[])
+    (each cell cells
+      (def needed (and (= cell kit-cell)
+                       (some |(and (string/has-prefix? cell-prefix $) (not= $ kit-cell)) (keys (on-cells setup)))))
+      (def [ok _] (if needed [false nil]
+                    (try [true (call setup "POST" "/api/gateway/cells" @{"name" cell "on" false})] ([e] [false e]))))
+      (array/push (if ok off stayed) cell))
+    (cond
+      (empty? stayed) (string "Nothing saved: " (string/join off " and ") " " (if (= 1 (length off)) "is" "are") " off again")
+      (empty? off) (string "Nothing saved, yet " (string/join stayed " and ") " stays on: /cells turns it off")
+      (string "Nothing saved: " (string/join off " and ") " off again; " (string/join stayed " and ") " stays on for the channels that use it"))))
 
 (defn secret
   "The section's secret pair as [NOUN ENV FILE SET], SET the member that
