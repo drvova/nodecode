@@ -850,7 +850,11 @@
             (exit-guard/arm! model (when cmd exit-guard/stop-hint))))
     # Ctrl+F over an open dialog flips it between docked and every row.
     (and dlg (matches :toggle-dialog-fullscreen))
-    (put model :dialog-fullscreen (not (model :dialog-fullscreen)))
+    # A panel that already shows every row has no more to give: said, not
+    # flipped into a full screen with nothing more and a restore to undo.
+    (if (or (model :dialog-fullscreen) (dialog/sheet? dlg) (dialog/dialog-fullscreen-hint model dlg))
+      (put model :dialog-fullscreen (not (model :dialog-fullscreen)))
+      (composer/show-status model "Every row already shows"))
     # The chord that opened the history or sessions panel takes it away.
     (and dlg (or (and (= :prompt-history (dlg :kind)) (matches :history-dialog))
                  (and (= :sessions (dlg :kind)) (matches :sessions-dialog))))

@@ -1434,4 +1434,22 @@
   (check (find |(string/find "509 ms typical · slow ones 1.2 s" $) rows) "the details whole")
   (press model :escape))
 
+(deftest "ctrl+f over a panel that already shows every row says so, and stays docked"
+  (def model (frame-model 100 30))
+  (dialog/open-picker-dialog model "Few" (seq [i :range [0 3]] (dialog/picker-row :label (string "r" i) :value i)) nil)
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (not (model :dialog-fullscreen)) "not flipped")
+  (check (= "Every row already shows" (get-in model [:composer-status :text])) (string/format "%j" (model :composer-status)))
+  (press model :escape)
+  # Over a transcript a long list is capped: full screen shows more.
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+  (put model :transcript-dirty true)
+  (frame/update model (msg/window-size 100 40))
+  (dialog/open-picker-dialog model "Many" (seq [i :range [0 80]] (dialog/picker-row :label (string "r" i) :value i)) nil)
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (model :dialog-fullscreen) "more to show: full screen")
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (not (model :dialog-fullscreen)) "and back")
+  (press model :escape))
+
 (finish)
