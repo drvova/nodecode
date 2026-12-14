@@ -470,9 +470,11 @@
         [model (fn [] (when lane (gw/send-command lane {"type" "steer_turn" "command_id" id
                                                          "request" (merge {"prompt" text-out "expected_turn_id" running}
                                                                           (if content {"content" content} {}))})) nil)])
-        (do (unless running
-              (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
-              (put model :pending-command-id id))
+        (do (if running
+              # Queued behind the running turn: shown under the bar until it starts.
+              (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id)
+              (do (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
+                (put model :pending-command-id id)))
           (render-state model)
           [model (fn [] (when lane (gw/send-command lane {"type" "start_turn" "command_id" id
                                                            "request" (merge {"prompt" text-out
@@ -662,7 +664,7 @@
       (cond (= "rejected" (r "status"))
             (do (when (index-of (r "command") ["start_turn" "steer_turn"])
                   (ig/drop-submitted-prompt (model :state) (r "command_id")))
-              (when (= (r "command") "steer_turn")
+              (when (index-of (r "command") ["start_turn" "steer_turn"])
                 (ig/clear-pending-input (model :state) (r "command_id") nil))
               (when (= (r "command") "cancel_turn") (put model :stopping nil))
               (composer/show-status model (string (r "command") ": " (or (r "message") "rejected")) :error-p true))

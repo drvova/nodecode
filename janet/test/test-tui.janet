@@ -531,7 +531,16 @@
   (def again (find |(= :pending-input ($ :kind)) ((model :state) :tail-rows)))
   (frame/update model (frame-of {"type" "gateway_turn_command_result"
                                  "result" {"status" "rejected" "command" "steer_turn" "command_id" (again :prompt-id) "message" "no turn is running"}}))
-  (check (not (find |(= :pending-input ($ :kind)) ((model :state) :tail-rows))) "a refused one goes"))
+  (check (not (find |(= :pending-input ($ :kind)) ((model :state) :tail-rows))) "a refused one goes")
+  (each c "next one" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (frame/update model (msg/key :tab))
+  (check (string/find "queued: next one" (screen)) "Tab queues it, shown under the bar")
+  (check (string/find "1 queued prompt" (screen)) "and counted")
+  (def queued (find |(= :pending-input ($ :kind)) ((model :state) :tail-rows)))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame"
+                                 {"event" (ev "turn.input_committed" {"content" "next one" "disposition" "started" "role" "user"
+                                                                      "prompt-id" (queued :prompt-id)} "t3")}}))
+  (check (not (string/find "queued: next one" (screen))) "its turn starting takes it off"))
 
 (deftest "frame: gateway frames fold, typing lands in the composer, keys route"
   (def model (m/make-model :session-id "s-1"))
