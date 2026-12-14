@@ -494,6 +494,36 @@
   (press model :escape)
   (press model :escape))
 
+(deftest "sheet: a narrowing search seats its best match unless the operator picked the row"
+  (def model (frame-model 120 34))
+  (def s (sheet/open-list-sheet model "Cells" @[@{:label "nodecode-0bull"} @{:label "nodecode-account-pool"} @{:label "nodecode-acp"}]
+                                (fn [item] @[]) [["esc" "close"]]))
+  (type-string model "ac")
+  (check (= "nodecode-account-pool" ((sheet/list-sheet-chosen s) :label)) "the first match seated")
+  (type-string model "p")
+  (check (= "nodecode-acp" ((sheet/list-sheet-chosen s) :label)) "the narrower search seats its own best match")
+  (press model :backspace) (press model :backspace) (press model :backspace)
+  (check (= "nodecode-acp" ((sheet/list-sheet-chosen s) :label)) "cleared, it stays on its row")
+  (press model :up)
+  (check (= "nodecode-account-pool" ((sheet/list-sheet-chosen s) :label)) "picked with ↑")
+  (type-string model "acc")
+  (check (= "nodecode-account-pool" ((sheet/list-sheet-chosen s) :label)) "a row picked stays while the search shows it")
+  (press model :escape) (press model :escape))
+
+(deftest "sheet: stacked, Esc in the detail goes back to the list and says so"
+  (def model (frame-model 70 20))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"}]
+                                (fn [item] @[]) [["enter" "pick"] ["esc" "close"]]))
+  (frame/compose-frame model)
+  (check (s :stacked) "70 columns stack the detail over the list")
+  (type-string model "al")
+  (press model :right)
+  (check (s :open) "→ opens the detail")
+  (check (deep= ["esc" "back"] (last (sheet/sheet-keys s))) "its footer says Esc goes back")
+  (press model :escape)
+  (check (and (not (s :open)) (= "al" (s :query))) "Esc goes back to the list, the search kept")
+  (press model :escape) (press model :escape))
+
 (deftest "sheet: the wheel over the list moves the selection, over the detail scrolls it"
   (def model (frame-model 120 34))
   (def s (sheet/open-list-sheet model "Things" (seq [i :range [0 12]] @{:label (string "thing " i)})

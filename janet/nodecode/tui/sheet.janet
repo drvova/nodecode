@@ -152,10 +152,14 @@
   is chosen (nil falls back), else its :keys."
   [sheet]
   (def keys (let [ks (or (when-let [f (sheet :keys-for)] (f sheet)) (sheet :keys))]
-              # While a query is typed Esc clears it first, and says so.
-              (if (and (indexed? ks) (pos? (length (or (sheet :query) ""))))
-                (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "clear search"] $) ks)
-                ks)))
+              # Stacked, the detail open, Esc goes back to the list; while a
+              # query is typed it clears that first; each says so.
+              (cond (not (indexed? ks)) ks
+                    (and (sheet :stacked) (sheet :open))
+                    (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "back"] $) ks)
+                    (pos? (length (or (sheet :query) "")))
+                    (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "clear search"] $) ks)
+                    ks)))
   # With no row to act on, the keys that act on a row are left out, as a
   # docked picker's are.
   (if (and (indexed? (sheet :items)) keys
@@ -432,7 +436,8 @@
                          # ▴/▾ marks, apart from the values.
                          (paint-item canvas x r (if (> (length v) h) (dec w) w) (v at) selected ground)
                          (sheet-hit sheet r x (+ x w)
-                                    (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0) nil)))
+                                    (fn [model sheet] (put sheet :sel at) (put sheet :detail-offset 0)
+                                      (put sheet :picked (list-sheet-chosen sheet)) nil)))
                        :marks-ink (sheet-ink :muted :ground ground))))))
 
 (defn- rail-width
@@ -495,13 +500,14 @@
   (def code (k :code))
   (cond
     (and (sheet :on-key) ((sheet :on-key) model sheet k)) nil
-    (= code :up) (list-sheet-move sheet -1)
-    (= code :down) (list-sheet-move sheet 1)
-    (= code :page-up) (list-sheet-move sheet -10)
-    (= code :page-down) (list-sheet-move sheet 10)
-    # Home and End reach the ends, as in the pickers.
-    (= code :home) (list-sheet-move sheet (- (length (list-sheet-visible sheet))))
-    (= code :end) (list-sheet-move sheet (length (list-sheet-visible sheet)))
+    # A row moved to is the operator's pick: a search that still shows it
+    # keeps it (else the search seats its best match).
+    (index-of code [:up :down :page-up :page-down :home :end])
+    (do (list-sheet-move sheet (case code :up -1 :down 1 :page-up -10 :page-down 10
+                                 # Home and End reach the ends, as in the pickers.
+                                 :home (- (length (list-sheet-visible sheet)))
+                                 (length (list-sheet-visible sheet))))
+      (put sheet :picked (list-sheet-chosen sheet)))
     (and (= code :right) (sheet :stacked) (not (sheet :open))) (put sheet :open true)
     (and (= code :left) (sheet :open)) (put sheet :open nil)
     (and (= code :enter) (sheet :on-enter)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-enter) model sheet i))
@@ -509,14 +515,19 @@
     (sheet-type-query (sheet :query) k
                       (fn [q]
                         # The row it rested on stays while the new words still
-                        # show it (a cleared or widened search); else the best match.
-                        (def chosen (list-sheet-chosen sheet))
+                        # show it, if the operator picked it or the search was
+                        # cleared or widened; else the best match.
+                        (def widened (string/has-prefix? q (sheet :query)))
+                        (def chosen (let [c (list-sheet-chosen sheet)]
+                                      (and c (or widened (= c (sheet :picked))) c)))
                         (put sheet :query q)
                         (put sheet :sel (or (and chosen (find-index |(= $ chosen) (list-sheet-visible sheet))) 0))
                         (list-sheet-move sheet 0))) nil
     (= code :escape)
-    # The search cleared, the selection stays on the item it rested on.
-    (cond (pos? (length (sheet :query)))
+    # Stacked, the detail stands where the list was: Esc goes back to the
+    # list first.  The search cleared, the selection stays on its item.
+    (cond (and (sheet :stacked) (sheet :open)) (put sheet :open nil)
+          (pos? (length (sheet :query)))
           (let [chosen (list-sheet-chosen sheet)]
             (put sheet :query "")
             (put sheet :sel (or (and chosen (find-index |(= $ chosen) (sheet :items))) 0))
