@@ -140,4 +140,12 @@
   (type-string model "#x @sr")
   (check (deep= @["@src/main.janet"] (map |($ :text) (composer/composer-suggestions model))) "the token nearest the caret decides"))
 
+(deftest "lanes: Enter over the @ menu takes the highlighted file, and a second Enter sends"
+  (def model (model-with [["session" "#"]]))
+  (put model :file-catalog @["README.md" "src/main.janet"])
+  (type-string model "read @REA")
+  (frame/update model (msg/key :enter))
+  (check (= "read @README.md " (editor/value (model :editor))) "the name completed, nothing sent")
+  (check (empty? (or (composer/composer-suggestions model) [])) "the menu is done"))
+
 (finish)

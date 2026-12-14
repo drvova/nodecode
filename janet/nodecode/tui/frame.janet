@@ -898,6 +898,12 @@
       (scroll-transcript model action) true) nil
     (when-let [line (keys/keybind-slash-line keymap code md)]
       (def [_ c] (run-slash model line)) (set cmd c) true) nil
+    # Enter over an open @ (or lane) menu takes its highlighted row, as the
+    # slash menu's does: sending the half-typed name was never meant.
+    (and (matches :submit) (composer/composer-suggestions model)
+         (not= :slash (get (composer/selected-suggestion model) :source))
+         (composer/accept-suggestion model))
+    (history/reset-history-navigation model)
     (matches :submit) (let [[_ c] (submit model)] (set cmd c))
     # Tab queues behind a running turn; with none running there is nothing
     # to queue behind, and a Tab that completed nothing sends nothing.
