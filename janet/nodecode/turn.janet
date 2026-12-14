@@ -164,6 +164,22 @@
          (if images {"metadata" @{"images" images}} {})
          (or extra {})))
 
+(def quiet-exit-seconds "How soon after its turn rests a read exit stays quiet." 5)
+
+(defn- quiet-exit?
+  "Whether EV's exit need not wake SID's model: it ended cleanly, its turn
+  (the one that ran it) rested a moment ago with no turn running since,
+  and the model had looked at it and read all it printed.  The exit fact
+  is kept either way; only the second, paid turn that retold it is not."
+  [sid ev]
+  (def r (rt sid))
+  (def [tid at] (or (r :rested) [nil nil]))
+  (and (nil? (r :turn)) (empty? (or (r :queue) []))
+       (= :exited (ev :status)) (not (ev :error))
+       (ev :looked) (= (ev :read-pos) (length (ev :output)))
+       tid (= tid (ev :turn-id))
+       (< (- (os/clock :monotonic) at) quiet-exit-seconds)))
+
 (defn- run-tool
   "Run one tool call. Returns [text is-error]."
   [sid turn call turn-evals]
@@ -196,7 +212,8 @@
                                   :on-exit (fn [ev]
                                              # The durable exit fact first, then the wake that tells the model.
                                              (execs/record-exit ev)
-                                             (wake-hook sid (string "[eval " (ev :id) " exited: " (ev :status) "]\n" (ev :result))))
+                                             (unless (quiet-exit? sid ev)
+                                               (wake-hook sid (string "[eval " (ev :id) " exited: " (ev :status) "]\n" (ev :result)))))
                                   :on-held-failure (fn [n e] (wake-hook sid (string "[held definition " n " failed its first run and was restored: " e "]"))))]
       (when ev
         # Its exit fact and its frames name the call and turn it ran for.
@@ -878,6 +895,9 @@
 (defn- finish-turn [sid turn status err]
   (def r (rt sid))
   (put r :turn nil)
+  # Which turn rested last and when: a background exit it already read
+  # need not wake another (`quiet-exit?').
+  (put r :rested [(turn :id) (os/clock :monotonic)])
   (put r :task nil)
   (put turn :previous-body nil)
   (case status

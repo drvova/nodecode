@@ -700,6 +700,8 @@
     (let [out (ev :output)
           fresh (string (buffer/slice out (ev :read-pos)))]
       (put ev :read-pos (length out))
+      # Looked at by the model: what a wake would tell it may be known.
+      (put ev :looked true)
       (if (= :running (ev :status))
         {:id id :status :running :output fresh}
         {:id id :status (ev :status) :output fresh :result (ev :result)}))))

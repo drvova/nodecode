@@ -135,6 +135,21 @@
   (wait-until |(<= 2 (length (events-of sid "turn.completed"))) 10)
   (check (string/find "exited" (string/format "%j" (events-of sid "turn.input_committed"))) "the wake says it exited"))
 
+(deftest "a background exit its turn already read to the end wakes no second turn"
+  (array/push (m :script) {:tools [{:name "eval" :id "call-quiet"
+                                    :input {"form" "(print \"done\") (ev/sleep 1) :ok" "yield_time_ms" 50}}]})
+  (array/push (m :script) {:tools [{:name "eval" :id "call-look"
+                                    :input {"form" "(ev/sleep 0.1) (eval-status ((find |(and ($ :backgrounded) (= :running ($ :status))) (list-evals)) :id))"}}]})
+  (array/push (m :script) {:text "it printed done"})
+  (def sid (turn/new-session :cwd home))
+  (def r (turn/submit sid (turn/content-of "go")))
+  (check (= "turn.completed" ((turn/await-turn sid (r :turn_id) 10) "type")))
+  (wait-until |(= 3 (length (events-of sid "turn.tool_result"))) 10)
+  (check (= 3 (length (events-of sid "turn.tool_result"))) "the exit fact is kept")
+  (ev/sleep 0.5)
+  (check (= 1 (length (events-of sid "turn.completed"))) "no wake turn retells what was read")
+  (check (not (string/find "exited" (string/format "%j" (events-of sid "turn.input_committed")))) "no wake input"))
+
 (deftest "the exit closes a detached call's workspace window"
   (def dir (util/path-join home "work"))
   (util/mkdirp dir)
