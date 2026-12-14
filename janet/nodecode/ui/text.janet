@@ -150,15 +150,17 @@
   (Markdown's markers); SOFT breaks a word wider than the row after its last
   , - / _ or . instead of where the row runs out.  Greedy and word-aware; a
   word wider than any row is the one hard break; empty text yields one empty
-  fragment."
-  [text first-width cont-width &named hidden soft]
+  fragment.  FROM, a fragment's start an earlier break found, resumes there:
+  the fragments from it on, as the whole text's would be (the wrap is
+  greedy, each fragment starting where the last ended)."
+  [text first-width cont-width &named hidden soft from]
   (def len (length text))
   (defn shown? [i] (not (and hidden (get hidden i))))
   (if (zero? len)
     @[[0 0]]
     (let [out @[]]
-      (var start 0)
-      (var width (max 1 first-width))
+      (var start (or from 0))
+      (var width (max 1 (if (pos? start) cont-width first-width)))
       (while (< start len)
         (var fw 0) (var index start) (var break-end nil) (var stop false)
         (while (and (< index len) (not stop))

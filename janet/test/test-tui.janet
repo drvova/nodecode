@@ -1008,6 +1008,31 @@
   (check (find |(string/find "▸ Th" $) (frame-text)) "a second click folds it back")
   (check (model :expanded-tool-call) "the run stays open"))
 
+(deftest "editor: the wrap kept across edits is the wrap made afresh"
+  (math/seedrandom 7)
+  (def e (editor/make-editor :width 23))
+  (def pieces ["word " "x" " " "é" "日本" "averyveryverylongwordwiderthanarow " "a, b-c/d_e.f " "\n" "  "])
+  # Made afresh on a copy: the editor's own memo carries on to the next edit.
+  (defn fresh []
+    (def c (table/clone e))
+    (put c :fragment-memo nil) (put c :visual-memo nil)
+    (editor/visual-rows c))
+  (var bad nil)
+  (for i 0 1500
+    (def r (math/random))
+    (cond
+      (< r 0.45) (editor/insert e (pieces (math/floor (* (math/random) (length pieces)))))
+      (< r 0.5) (editor/insert e (string/repeat "paste me " 30))
+      (< r 0.65) (editor/handle-key e (msg/key :backspace))
+      (< r 0.7) (editor/handle-key e (msg/key :delete))
+      (< r 0.8) (editor/handle-key e (msg/key (if (< (math/random) 0.5) :left :right)))
+      (< r 0.87) (editor/handle-key e (msg/key (if (< (math/random) 0.5) :up :down)))
+      (< r 0.93) (editor/handle-key e (msg/key (if (< (math/random) 0.5) :home :end)))
+      (put e :width (+ 10 (math/floor (* 30 (math/random))))))
+    (def kept (array/slice (editor/visual-rows e)))
+    (unless (or bad (deep= kept (fresh))) (set bad i)))
+  (check (nil? bad) (string "every step agrees (first disagreement at step " bad ")")))
+
 (deftest "composer: a named key on an empty draft types nothing"
   (def model (m/make-model :session-id "s-1"))
   (frame/update model (msg/window-size 80 24))

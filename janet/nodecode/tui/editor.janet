@@ -239,6 +239,45 @@
 
 # ------------------------------------------------------------------- visual rows
 
+(defn- common-prefix "Bytes A and B share from their start." [a b]
+  (def n (min (length a) (length b)))
+  (var i 0)
+  (while (and (< i n) (= (in a i) (in b i))) (++ i))
+  i)
+
+(defn- line-fragments
+  "LINE's wrap fragments at W, from E's per-row memo: the same line again
+  is its fragments; an edited one keeps the fragments well before the edit
+  and wraps on from there, so a key typed into a long draft does not wrap
+  it all again."
+  [e row line w]
+  (unless (= w (get-in e [:fragment-memo :width])) (put e :fragment-memo @{:width w}))
+  (def memo (e :fragment-memo))
+  (def cached (get memo row))
+  (def frags
+    (cond
+      (and cached (= (cached 0) line)) (cached 1)
+      cached
+      (let [old (cached 1)
+            # The caret's column is where an edit at it began, or past it:
+            # checked whole at C speed, else counted byte by byte.
+            guess (min (if (= row (e :row)) (e :col) 0) (length (cached 0)) (length line))
+            p (if (and (pos? guess) (= (string/slice (cached 0) 0 guess) (string/slice line 0 guess)))
+                guess
+                (common-prefix (cached 0) line))
+            # A fragment's scan reads past its end by less than a row (4
+            # bytes a column at most): one ending two such rows before the
+            # edit stands as it was.
+            safe (- p (* 8 w))
+            kept (take-while |(<= ($ 1) safe) old)
+            from (if (empty? kept) 0 ((last kept) 1))]
+        (if (zero? from)
+          (theme/break-fragments line w w)
+          @[;kept ;(theme/break-fragments line w w :from from)]))
+      (theme/break-fragments line w w)))
+  (put memo row [line frags])
+  frags)
+
 (defn- visuals [e]
   (def w (max 1 (e :width)))
   (def m (e :visual-memo))
@@ -246,9 +285,11 @@
     (m 2)
     (let [v @[]]
       (eachp [row line] (e :lines)
-        (each [s en] (theme/break-fragments line w w) (array/push v [row s en])))
+        (each [s en] (line-fragments e row line w) (array/push v [row s en])))
       (put e :visual-memo [(e :epoch) w v])
       v)))
+
+(defn visual-rows "E's rows as wrapped: [row start end] each." [e] (visuals e))
 
 (defn- cursor-visual [e vs]
   (def row (e :row))
