@@ -131,7 +131,7 @@
                                            "metadata" {"stopped" {"by" "turn"}}} :turn-id "v1")
   (store/append f "s4" "turn.cancelled" {} :turn-id "v1")
   (def md (string (api/session-markdown "s4")))
-  (check (string/find "_Cancelled_" md) md)
+  (check (string/find "_Stopped_" md) md)
   (check (peg/find ~(* "- `eval`" (thru " · stopped")) md) md)
   (put organism/state :store a))
 

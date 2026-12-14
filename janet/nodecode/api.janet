@@ -989,7 +989,7 @@
         # whole otherwise.
         "finish_divider" (when (= "cancelled" (row :outcome))
                            (flush) (set speaker nil)
-                           (array/push blocks "_Cancelled_"))
+                           (array/push blocks "_Stopped_"))
         "notice" (if (= "failed" (row :outcome))
                    (do (flush) (set speaker nil)
                      (array/push blocks (string "_Failed: " (one-line (string/replace "turn failed: " "" (or (row :text) ""))) "_")))

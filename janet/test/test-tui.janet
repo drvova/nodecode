@@ -260,7 +260,7 @@
   (def [_ plains] (lay/transcript-line-table (lay/project-state st :width 60)))
   (check (find |(string/find "A decorator wraps" $) plains) "Standard still shows it")
   (check (find |(= "Stopped." (string/trim $)) plains) "with the line saying it was stopped")
-  (check (find |(string/find "Cancelled after" $) plains) "and the cancelled footer")
+  (check (find |(string/find "Stopped after" $) plains) "and the cancelled footer")
   (def st3 (ig/make-state))
   (ig/apply-event st3 (ev "turn.started" {"model" "m1" "provider" "mock"}))
   (ig/apply-delta st3 {"type" "text" "text" "Half an"} "t1")
@@ -333,7 +333,7 @@
             (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 24800 :tools 2
                                    :usage {:input 3600 :cached 32400 :output 4000}}))
          "elapse, calls, tokens and the cache's share")
-  (check (= "Cancelled after 1m 05s · 0 tool calls" (ig/turn-worked-text @{:outcome "cancelled" :elapsed-ms 65000}))
+  (check (= "Stopped after 1m 05s · 0 tool calls" (ig/turn-worked-text @{:outcome "cancelled" :elapsed-ms 65000}))
          "a cancelled turn says so")
   (check (= "Worked · 1 tool call · ~12 tokens"
             (ig/turn-worked-text @{:outcome "completed" :tools 1 :usage {:input 10 :output 2 :estimated true}}))

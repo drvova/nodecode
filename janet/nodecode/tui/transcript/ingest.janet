@@ -444,7 +444,7 @@
   (def tokens (+ (or input 0) (or cached 0) (or output 0)))
   (def elapsed (worked :elapsed-ms))
   (def lead (case (worked :outcome)
-              "cancelled" (if elapsed "Cancelled after " "Cancelled")
+              "cancelled" (if elapsed "Stopped after " "Stopped")
               "steered" (if elapsed "Steered after " "Steered")
               (if elapsed "Worked for " "Worked")))
   (def n (or (worked :tools) 0))
