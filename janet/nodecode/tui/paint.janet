@@ -135,8 +135,8 @@
   else FALLBACK."
   [model fallback]
   (or (when-let [t (format/text? (model :session-title))] (format/one-line t :cap 200))
-      (when-let [r (ig/find-transcript-row (model :state)
-                                           |(and (= :text ($ :kind)) (= "user" ($ :role)) (pos? (length (string ($ :text))))))]
+      (when-let [r (ig/find-transcript-row |(and (= :text ($ :kind)) (= "user" ($ :role)) (pos? (length (string ($ :text)))))
+                                           (model :state))]
         (format/one-line (first (string/split "\n" (string (r :text)))) :cap 200))
       fallback))
 

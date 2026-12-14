@@ -2502,4 +2502,11 @@ print(json.dumps({"seen": seen}))
   (editor/insert plain "count these lines: see [Paste in ok")
   (check (= "count these lines: see [Paste " (first (editor/visible-lines plain))) "text that is no marker wraps as ever"))
 
+(deftest "an untitled session's header names it by its first prompt, as the sessions list does"
+  (def model (m/make-model :session-id "s-fork"))
+  (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                  "payload" {"content" [{"type" "text" "text" "Now reply with just: fork ok\nmore"}] "disposition" "started" "role" "user"}
+                                  "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (check (= "Now reply with just: fork ok" (paint/session-display-title model "")) (paint/session-display-title model "")))
+
 (finish)
