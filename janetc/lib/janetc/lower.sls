@@ -104,7 +104,8 @@
     (cond
       [(and quasi? (pair? x) (eq? (car x) 'unquote)) (lower (cadr x) env)]
       [(list? x) (seq x)]
-      [(vector? x) `(list->vector ,(seq (vector->list x)))]
+      ;; A quoted [...] keeps its brackets; see bracket-tuple? in the runtime.
+      [(vector? x) (if (fx= (vector-length x) 0) '(vector) `(apply $tuple/brackets ,(seq (vector->list x))))]
       [(jarray? x) `(list->jarray ,(seq ($->list x)))]
       [(hashtable? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (sorted-kvs x)))]
       [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]

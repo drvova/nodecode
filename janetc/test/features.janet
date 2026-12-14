@@ -70,3 +70,17 @@
 # macros see real collection values
 (defmacro count-entries [s] (length s))
 (print "macro struct arg: " (count-entries {:a 1 :b 2 :c 3}))
+
+# pretty printing: multi-line %p, widths, depths, truncation, brackets, cycles, pp
+(def data @{:name "janet" :tags ["fast" "small" "embeddable" "lisp"] :nested {:a [1 2 3] :b @{:deep (range 30)}} :count 42})
+(printf "%p" data)
+(printf "%40p" [1 2 3 {:k "v"}])
+(printf "%p" [1 2 3 {:k "v"}])
+(printf "%.2p" [1 [2 [3]]])
+(printf "%p" (range 200))
+(printf "%m" (range 200))
+(printf "%q %q %q %q" '[a b] '(a b) [1 2] [])
+(def cyc @[1]) (array/push cyc cyc) (printf "%q" cyc)
+(pp {:z 1 :a 2})
+(def obj (table/setproto @{:x 1} @{:_name "Point"}))
+(printf "%q" obj)

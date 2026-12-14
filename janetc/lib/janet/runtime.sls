@@ -20,7 +20,7 @@
   (export
     jnil jtruthy jnorm jmain $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
-    jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted
+    jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
     $< $> $<= $>= $= $not= $/ $% $mod $+ $- $* $call $apply-ds jerror-raise jerror-value
     $make-struct $make-table $make-array $make-buffer $->list $each $eachk $eachp
     $print $prin $string $describe $length $get $in $put $array/push $array/pop $array/peek
@@ -470,26 +470,142 @@
             [(jkw? a) (string<? (jkw-name a) (jkw-name b))]
             [(eq? a jnil) #f]
             [else (string<? (opaque-name "" a) (opaque-name "" b))])))
+  ;; ---- pretty printing: a port of pp.c janet_pretty_one ------------------------
+  ;; Works on UTF-8 bytes like Janet. Every separator is first written as a newline plus
+  ;; indentation; `backtrack!` then folds a just-closed collection back onto one line when it
+  ;; fits in `width` columns. One-line mode writes spaces instead.
   (define array-limit 160)
   (define dict-limit 30)
-  ;; One-line pretty printing (JANET_PRETTY_ONELINE); `trunc?` applies Janet's display limits.
-  (define (pretty x trunc?)
-    (define (seq-items xs)
-      (let ([n (length xs)])
-        (if (and trunc? (> n array-limit))
-            (append (map (lambda (e) (pretty e trunc?)) (list-head xs 3)) '("...")
-                    (map (lambda (e) (pretty e trunc?)) (list-tail xs (- n 3))))
-            (map (lambda (e) (pretty e trunc?)) xs))))
-    (cond
-      [(jarray? x) (string-append "@[" (join-strs (seq-items ($->list x))) "]")]
-      [(or (vector? x) (pair? x) (null? x)) (string-append "(" (join-strs (seq-items ($->list x))) ")")]
-      [(hashtable? x)
-       (let* ([ks (list-sort key<? (vector->list (hashtable-keys x)))]
-              [cut? (and trunc? (> (length ks) dict-limit))]
-              [ks (if cut? (list-head ks dict-limit) ks)]
-              [items (map (lambda (k) (string-append (pretty k trunc?) " " (pretty (hashtable-ref x k jnil) trunc?))) ks)])
-         (string-append (if (table? x) "@{" "{") (join-strs (if cut? (append items '("...")) items)) "}"))]
-      [else ($describe x)]))
+  (define dict-keysort-limit 2000)
+  (define (pretty x trunc? oneline? width depth)
+    (let ([buf (make-bytevector 64)] [count 0] [align 0] [leaf-align 0] [depth depth]
+          [seen (make-eq-hashtable)])
+      (define (push-byte! b)
+        (when (fx= count (bytevector-length buf))
+          (let ([nb (make-bytevector (fx* 2 count))]) (bytevector-copy! buf 0 nb 0 count) (set! buf nb)))
+        (bytevector-u8-set! buf count b)
+        (set! count (fx+ count 1)))
+      (define (push-string! str)
+        (let ([bv (string->utf8 str)])
+          (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length bv))) (push-byte! (bytevector-u8-ref bv i)))
+          (bytevector-length bv)))
+      (define (backtrack!)
+        (when (and (not oneline?) (fx> count 0) (memv (bytevector-u8-ref buf (fx- count 1)) '(41 125 93)))
+          (let loop ([offset (fx- count 1)] [columns width] [removed 0] [al 0])
+            (let ([continue
+                   (lambda (columns removed al)
+                     (let ([columns (fx- columns 1)])
+                       (and (fx> columns 0) (loop (fx- offset 1) columns removed al))))])
+              (cond
+                [(fx< offset 0) (collapse! 0 removed)]
+                [(fx= (bytevector-u8-ref buf offset) 10)
+                 (if (fx< al leaf-align)
+                     (collapse! (fx+ offset 1) removed)
+                     (continue (fx+ columns al) (fx+ removed al) 0))]
+                [(fx= (bytevector-u8-ref buf offset) 32) (continue columns removed (fx+ al 1))]
+                [else (continue columns removed 0)])))))
+      ;; Rewrite buf[from..] with each newline and the indentation after it replaced by one space.
+      (define (collapse! from removed)
+        (let ([old-count count])
+          (set! count (fx- count removed))
+          (let loop ([i from] [offset from])
+            (when (fx< i count)
+              (if (fx= (bytevector-u8-ref buf offset) 10)
+                  (begin (bytevector-u8-set! buf i 32)
+                         (let skip ([o (fx+ offset 1)])
+                           (if (and (fx< o old-count) (fx= (bytevector-u8-ref buf o) 32)) (skip (fx+ o 1))
+                               (loop (fx+ i 1) o))))
+                  (begin (bytevector-u8-set! buf i (bytevector-u8-ref buf offset))
+                         (loop (fx+ i 1) (fx+ offset 1))))))))
+      (define (newline-to! a)
+        (if oneline?
+            (push-byte! 32)
+            (begin (backtrack!)
+                   (push-byte! 10)
+                   (set! align a) (set! leaf-align a)
+                   (do ([i 0 (fx+ i 1)]) ((fx= i a)) (push-byte! 32)))))
+      (define (items! xs a)
+        (let loop ([xs xs] [first? #t])
+          (unless (null? xs)
+            (unless first? (newline-to! a))
+            (if (eq? (car xs) 'ellipsis)
+                (begin (push-string! "...") (set! align (fx+ align 3)))
+                (one (car xs)))
+            (loop (cdr xs) #f))))
+      (define (one x)
+        (cond
+          [(and (not (or (eq? x jnil) (number? x) (symbol? x) (boolean? x))) (hashtable-ref seen x #f))
+           => (lambda (id)
+                (push-string! "<cycle ")
+                (set! align (fx+ align 8 (push-string! (number->string id))))
+                (push-byte! 62))]
+          [else
+           (let ([track? (not (or (eq? x jnil) (number? x) (symbol? x) (boolean? x)))])
+             (when track? (hashtable-set! seen x (hashtable-size seen)))
+             (cond
+               [(or (jarray? x) (vector? x) (pair? x) (null? x))
+                (let* ([xs ($->list x)] [n (length xs)]
+                       [start (cond [(jarray? x) "@["] [(bracket-tuple? x) "["] [else "("])])
+                  (push-string! start)
+                  (set! align (fx+ align (string-length start)))
+                  (let ([a align])
+                    (set! leaf-align a)
+                    (set! depth (fx- depth 1))
+                    (if (fx= depth 0)
+                        (begin (push-string! "...") (set! align (fx+ align 3)))
+                        (items! (if (and trunc? (> n array-limit))
+                                    (append (list-head xs 3) '(ellipsis) (list-tail xs (- n 3)))
+                                    xs)
+                                a))
+                    (set! depth (fx+ depth 1)))
+                  (push-byte! (if (string=? start "(") 41 93))
+                  (set! align (fx+ align 1)))]
+               [(hashtable? x)
+                (when (table? x)
+                  (set! align (fx+ align 1))
+                  (push-byte! 64)
+                  (let* ([p (hashtable-ref protos x #f)]
+                         [name (and (hashtable? p) (hashtable-ref p ($kw "_name") #f))]
+                         [name (cond [(string? name) name] [(jkw? name) (jkw-name name)]
+                                     [(symbol? name) (symbol->string name)] [(jbuffer? name) (jbuffer->string name)]
+                                     [else #f])])
+                    (when name (set! align (fx+ align (push-string! name))))))
+                (push-byte! 123)
+                (set! align (fx+ align 1))
+                (let ([a align] [ks (vector->list (hashtable-keys x))])
+                  (set! leaf-align a)
+                  (set! depth (fx- depth 1))
+                  (if (fx= depth 0)
+                      (begin (push-string! "...") (set! align (fx+ align 3)))
+                      (let* ([ks (if (> (length ks) dict-keysort-limit) ks (list-sort key<? ks))]
+                             [cut? (and trunc? (> (length ks) dict-limit))]
+                             [ks (if cut? (list-head ks dict-limit) ks)])
+                        (let loop ([ks ks] [first? #t])
+                          (unless (null? ks)
+                            (unless first? (newline-to! a))
+                            (one (car ks))
+                            (push-byte! 32)
+                            (set! align (fx+ align 1))
+                            (one (hashtable-ref x (car ks) jnil))
+                            (loop (cdr ks) #f)))
+                        (when cut?
+                          (newline-to! a)
+                          (push-string! "...")
+                          (set! align (fx+ align 3)))))
+                  (set! depth (fx+ depth 1)))
+                (push-byte! 125)
+                (set! align (fx+ align 1))]
+               [else (set! align (fx+ align (push-string! ($describe x))))])
+             (when track? (hashtable-delete! seen x)))]))
+      (one x)
+      (backtrack!)
+      (let ([out (make-bytevector count)]) (bytevector-copy! buf 0 out 0 count) (utf8->string out))))
+  ;; A tuple built by `[...]` at run time is an ordinary tuple, as in Janet; only a quoted or
+  ;; `tuple/brackets` tuple keeps its brackets. Those are the immutable vectors.
+  (define (bracket-tuple? x) (and (vector? x) (fx> (vector-length x) 0) (not (mutable-vector? x))))
+  (define ($tuple/brackets . xs) (vector->immutable-vector (list->vector xs)))
+  ;; boot.janet: (printf (dyn *pretty-format* "%q") x)
+  (define ($pp x) (display (pretty x #t #t 80 1024)) (newline) jnil)
   (define (join-strs strs) (if (null? strs) "" (fold-left (lambda (a s) (string-append a " " s)) (car strs) (cdr strs))))
   ;; Janet's string/print conversion (pp.c janet_to_string_b): nil is empty, keywords and symbols
   ;; lose their sigil, and reference types print as `<type 0xADDRESS>`; only describe shows contents.
@@ -530,8 +646,18 @@
                        [(#\d) (display (num->string (round (car args))) out) (loop (fx+ j 1) (cdr args))]
                        [(#\v) (display ($describe (car args)) out) (loop (fx+ j 1) (cdr args))]
                        ;; Pretty forms, always on one line here; %m/%n lift the truncation limits.
-                       [(#\q #\Q #\p #\P) (display (pretty (car args) #t) out) (loop (fx+ j 1) (cdr args))]
-                       [(#\m #\M #\n #\N) (display (pretty (car args) #f) out) (loop (fx+ j 1) (cdr args))]
+                       ;; As pp.c: width = columns (default 80), precision = depth; q/n are one-line,
+                       ;; m/n lift truncation. Upper case only adds colour in Janet, omitted here.
+                       [(#\q #\Q #\p #\P #\m #\M #\n #\N)
+                        (let* ([dot (let f ([k 0]) (cond [(fx= k (string-length spec)) #f]
+                                                         [(char=? (string-ref spec k) #\.) k] [else (f (fx+ k 1))]))]
+                               [w (string->number (substring spec 0 (or dot (string-length spec))))]
+                               [d (and dot (string->number (substring spec (fx+ dot 1) (string-length spec))))]
+                               [lc (char-downcase c)])
+                          (display (pretty (car args) (memv lc '(#\q #\p)) (memv lc '(#\q #\n))
+                                           (if (and w (fx> w 0)) w 80) (if (and d (fx> d 0)) d 1024))
+                                   out))
+                        (loop (fx+ j 1) (cdr args))]
                        [(#\f) (let* ([digits (if (and (fx> (string-length spec) 1) (char=? (string-ref spec 0) #\.))
                                                  (string->number (substring spec 1 (string-length spec))) 6)])
                                 (display (format (string-append "~," (number->string digits) "f") (inexact (car args))) out))

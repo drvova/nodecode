@@ -107,12 +107,15 @@ unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, but ha
   but never linked or run on a Mac.
 - Value rendering follows Janet's `pp.c`. `print`/`string` show nil as empty and reference types as
   `<array 0x...>`. `describe` (and `%v`) quotes strings and keywords, but also keeps reference
-  types opaque. `%q`/`%p`/`%m`/`%n` show contents on one line, with Janet's key order, its
-  truncation limits (160 items, 30 entries) and its string escapes. Stand-in addresses are
-  stable per object but are not real addresses. `%p` never wraps lines, and a quoted `'[...]`
-  prints with parentheses where Janet keeps brackets.
-- The golden tests were run under Janet 1.43.1 built from source. Each mismatch found was
-  fixed by following Janet's source (`pp.c`, `value.c`, `table.c`, `compile.c`, `boot.janet`).
-  The last run left only lines that print collections with `print`, which show raw pointer
-  addresses in Janet; the tests now show contents with `%q`. The current tests have not been
-  re-run under Janet.
+  types opaque. `%p`/`%m` are a port of `janet_pretty_one`: they print over several lines and fold
+  a collection back onto one line when it fits (width = columns, precision = depth). `%q`/`%n` and
+  `pp` print on one line. All of them use Janet's key order, its truncation limits (160 items,
+  30 entries), its string escapes, `<cycle N>`, and the `_name` of a table's prototype. A quoted
+  `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
+  as in Janet.
+- The `0x...` addresses are per-object stand-ins. Chez's garbage collector moves objects, so a real
+  address would change between prints. Janet's addresses differ from run to run anyway, so no
+  program can depend on their values.
+- The golden tests matched Janet 1.43.1 line for line before the pretty-printer section was added
+  to `features.janet`. That section, and `%p`'s multi-line layout, have not yet been compared
+  with Janet.
