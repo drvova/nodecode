@@ -65,6 +65,7 @@
 (import ./paint)
 (import ./cell-control)
 (import ./tree)
+(import ./questions)
 
 (def seg lay/seg)
 (def row dialog/picker-row)
@@ -956,6 +957,10 @@
                             (show model (home/unoffered "evict") :error-p true))
                           [model nil])
                 "execs" (bare "execs" home/run-execs)
+                "answer" (bare "answer" (fn [model]
+                                          (if-let [q (first (or (model :questions) []))]
+                                            (questions/open-question model q)
+                                            (show model "No question is waiting for an answer"))))
                 "fork" (bare "fork" home/fork-session)
                 "context" (fn [model args] (home/open-context model (string/trim args)) [model nil])
                 "btw" (fn [model args]

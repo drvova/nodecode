@@ -11,7 +11,7 @@
 # page does: the question's title over its detail, each choice a row,
 # Enter answering with the choice, the time left on the subtitle.  Esc
 # puts the board away; the question stays open (a typed line naming a
-# choice, or /answer N, still answers it) and the next change to the board
+# choice, or /answer putting it back up, still answers it) and the next change to the board
 # puts it up again.
 
 (import ../util)

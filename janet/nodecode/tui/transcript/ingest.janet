@@ -649,10 +649,26 @@
     (put row :reasoning-tokens reasoning))
   state)
 
+(defn wake-notice-text
+  "`woke: eval 2 exited: exited', a wake input's first line as a notice."
+  [content]
+  (def head (string/trim (or (first (string/split "\n" (or content ""))) "")))
+  (string "woke: " (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head))
+                     (string/slice head 1 -2) head)))
+
 (defn ingest-turn-started
   "Stamp the durable start time; retire the previous turn's resting status
-  and usage; a turn an exit woke opens on its notice."
-  [state occurred-at &named turn-id wake]
+  and usage; a turn an exit woke opens on its notice.  KIND \"wake\" turns
+  the turn's input, drawn as a prompt by a store whose input did not name
+  it, into that notice."
+  [state occurred-at &named turn-id wake kind]
+  (when (= "wake" kind)
+    (when-let [row (find-last |(and (= :text ($ :kind)) (= "user" ($ :role)) (= turn-id ($ :turn-id)))
+                              (state :tail-rows))]
+      (put row :kind :system-notice)
+      (put row :role "system")
+      (put row :text (wake-notice-text (row :text)))
+      (put row :text-rev (inc (or (row :text-rev) 0)))))
   (put state :turn-resting-status nil)
   (put state :usage nil)
   (put state :turn-started-at-ms (format/iso-8601-ms occurred-at))
@@ -697,10 +713,7 @@
     (unless (find |(and (= :system-notice ($ :kind)) (= turn-id ($ :turn-id))
                         (string/has-prefix? "woke: " (or ($ :text) "")))
                   (state :tail-rows))
-      (def head (string/trim (or (first (string/split "\n" content)) "")))
-      (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head))
-                  (string/slice head 1 -2) head))
-      (ingest-system-notice state (string "woke: " bare) :turn-id turn-id))
+      (ingest-system-notice state (wake-notice-text content) :turn-id turn-id))
     (do
       (when (= disposition "started") (clear-pending-input state prompt-id content))
       # A prompt sent to join the running turn, now taken at a round's start.
@@ -732,7 +745,7 @@
     "turn.started"
     (fn [state event]
       (ingest-turn-started state (meta event "occurred_at") :turn-id (meta event "turn_id")
-                           :wake (get-in event ["payload" "wake"])))
+                           :wake (get-in event ["payload" "wake"]) :kind (get-in event ["payload" "kind"])))
     "turn.tool_call_started"
     (fn [state event]
       (def p (event "payload"))

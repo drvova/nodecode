@@ -24,6 +24,7 @@
 (import /nodecode/tui/dialog)
 (import /nodecode/tui/slash)
 (import /nodecode/tui/commands)
+(import /nodecode/tui/composer)
 (import /nodecode/tui/cell-control :as cc)
 (import /nodecode/tui/open-effect :as oe)
 
@@ -320,5 +321,29 @@
   (cc/open-answer-dialog model (dialog-answer "Viewport" @[@{"label" "Developer" "run" @{"enter" "/details developer"}}]) :here true)
   (press model :enter)
   (check (= :developer (model :tool-detail))))
+
+(deftest "a question put away comes back with /answer; a draft naming a choice says answer"
+  (def model (frame-model))
+  (put model :questions @[@{"question_id" "q1" "session_id" "s-ans" "title" "Go on?" "choices" @["yes" "no"]
+                            "expires_at" (+ (os/time) 60)}])
+  (type-string model "/answer")
+  (press model :enter)
+  (def d (dialog/current model))
+  (check (and d (= :question (d :kind))) "/answer puts the oldest question up")
+  (check (deep= @["1. yes" "2. no"] (labels d)) "its choices the rows")
+  (press model :escape)
+  (check (nil? (dialog/current model)) "Esc puts it away again")
+  (frame/compose-frame model)
+  (check (find |(deep= [:command "answer"] ($ 2)) (or (model :status-line-links) [])) "the status line's count opens it")
+  (put model :turn-in-flight "t-1")
+  (type-string model "2")
+  (def hint (string/join (map |($ :text) (composer/steer-key-segs model))))
+  (check (string/find "answer" hint) hint)
+  (check (not (string/find "steer" hint)) "no steer offered over an answer")
+  (put model :questions @[])
+  (editor/reset (model :editor))
+  (type-string model "/answer")
+  (press model :enter)
+  (check (= "No question is waiting for an answer" (status-said model)) (status-said model)))
 
 (finish)

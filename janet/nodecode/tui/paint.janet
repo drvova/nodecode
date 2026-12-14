@@ -229,7 +229,7 @@
     s)
   (def dot (seg :text "  ·  " :tone :muted :dim true))
   (chrome-bar [(item "▸" evals "eval" [:command "execs"]) dot
-               (item "?" questions "question" nil) dot
+               (item "?" questions "question" (when (pos? questions) [:command "answer"])) dot
                (item "⧗" queued "queued prompt" nil)]
               nil width :id :status-line))
 

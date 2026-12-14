@@ -571,13 +571,29 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 
 # ------------------------------------------------------------- the box
 
-(defn steer-key-segs "Enter steers, the queue key queues: filled caps before their verbs." [model]
+(defn- draft-answers-question?
+  "Whether DRAFT names a choice of MODEL's oldest open question, by number
+  or words (frame's submit answers it then)."
+  [model draft]
+  (when-let [q (first (or (model :questions) []))]
+    (def t (string/trim draft))
+    (def n (scan-number t))
+    (def choices (or (q "choices") []))
+    (truthy? (or (and (int? n) (get choices (dec n)))
+                 (find |(= (string/ascii-lower $) (string/ascii-lower t)) choices)))))
+
+(defn steer-key-segs
+  "Enter steers, the queue key queues: filled caps before their verbs; a
+  draft naming an open question's choice answers it."
+  [model]
   (mapcat (fn [[action verb]]
             (if-let [chord (first (get (model :keymap) action []))]
               [(seg :text (string " " (string/ascii-lower (keys/key-chord-label chord)) " ") :tone :key-chip)
                (seg :text (string " " verb "  ") :tone :muted)]
               []))
-          [[:submit "steer"] [:submit-turn-queue "queue"]]))
+          (if (draft-answers-question? model (editor/value (model :editor)))
+            [[:submit "answer"]]
+            [[:submit "steer"] [:submit-turn-queue "queue"]])))
 
 (defn view-key-segs
   "An empty draft's reminder of the viewport key: `ctrl+o developer view'

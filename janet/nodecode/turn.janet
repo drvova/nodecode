@@ -520,7 +520,9 @@
   (when (side/auto-effort? (t "effort"))
     (put t "effort" ((side/route-turn-effort input ((provider/target) "effort")) 0)))
   (unless resumed
-    (append sid "turn.input_committed" (committed turn input content "started") tid (turn :command-id))
+    # A wake's input says so: it is no one's prompt (the shell draws it as a notice).
+    (append sid "turn.input_committed" (committed turn input content "started" (when (= "wake" (turn :kind)) {"kind" "wake"}))
+            tid (turn :command-id))
     (store/append st sid "turn.started"
                   (merge @{"input" input "kind" (or (turn :kind) "prompt") "parent-turn-id" parent
                            "provider" (t "provider") "model" (t "model") "effort" (t "effort")}

@@ -2082,4 +2082,13 @@ print(json.dumps({"seen": seen}))
   (check (= :system-notice (last-row :kind)) "the wake is no user prompt")
   (check (= "woke: eval 2 exited: exited" (last-row :text)) (last-row :text)))
 
+(deftest "a wake whose input does not name it turns into a notice once its turn starts"
+  (def state (ig/make-state))
+  (ig/apply-event state (ev "turn.input_committed" {"disposition" "started" "role" "user" "prompt-id" "t9"
+                                                    "message" "[eval 3 exited: exited]\nfinished"} "t9"))
+  (ig/apply-event state (ev "turn.started" {"kind" "wake" "input" "[eval 3 exited: exited]\nfinished"} "t9"))
+  (def rows (ig/transcript-rows state))
+  (check (not (find |(and (= :text ($ :kind)) (= "user" ($ :role))) rows)) "no user prompt left")
+  (check (find |(= "woke: eval 3 exited: exited" ($ :text)) rows) "the notice in its place"))
+
 (finish)
