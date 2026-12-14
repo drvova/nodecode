@@ -666,9 +666,9 @@
   (def hints (if (indexed? (dialog :footer-hints)) (dialog :footer-hints) (get footer-hint-sets (dialog :footer-hints))))
   (def said (let [s (composer/active-status model)] (and s (< (- (os/clock :monotonic) (s :born)) 5) s)))
   (def hint (or (dialog :hint)
-                (cond (dialog :searchable) "esc close  up/down navigate  type search"
-                      (dialog :on-detail) "enter select  i details  esc close"
-                      "esc close  up/down navigate")))
+                (cond (dialog :on-detail) "enter select  i details  esc close"
+                      (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ navigate"
+                              (if (dialog :searchable) "  type search" "")))))
   (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
   (def units (seq [unit :in [;(or hints (hint-key-units hint))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
