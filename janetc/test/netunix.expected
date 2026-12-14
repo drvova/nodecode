@@ -1,7 +1,7 @@
 :core/stream
 true
-"unix:hello"
 true
+"unix:hello"
 "bindhost not supported for unix domain sockets"
 "dgram"
 "timeout"

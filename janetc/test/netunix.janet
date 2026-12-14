@@ -2,6 +2,8 @@
 (def dir (or (os/getenv "JANETC_TEST_TMP") "."))
 (def path (string dir "/netunix.sock"))
 (def dpath (string dir "/netunix-d.sock"))
+# A run that failed midway leaves the socket files behind; bind would then fail.
+(each f [path dpath] (when (os/stat f) (os/rm f)))
 (def server
   (net/server :unix path
     (fn [conn]
@@ -10,9 +12,9 @@
 (pp (type server))
 (pp (= path (in (net/localname server) 0)))
 (def c (net/connect :unix path))
+(pp (= [path] (net/peername c)))
 (:write c "hello")
 (pp (string (:read c 64)))
-(pp (= [path] (net/peername c)))
 (pp (try (net/connect :unix path :stream "127.0.0.1") ([e] e)))
 (:close c)
 (:close server)

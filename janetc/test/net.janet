@@ -59,7 +59,8 @@
 (pp (= ta (net/shutdown ta :w)))
 (pp (net/read tc 10))
 (pp (try (net/shutdown tc :x) ([e] e)))
-(:shutdown tc)
+# shutdown after the peer's FIN fails on macOS (ENOTCONN), in Janet too.
+(try (:shutdown tc) ([e] nil))
 (:close ta)
 (:close tc)
 (:close ts)

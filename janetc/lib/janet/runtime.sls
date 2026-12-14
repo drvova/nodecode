@@ -1373,6 +1373,12 @@
           #'(foreign-procedure (__varargs_after 2) "fcntl" (int int int) int)
           #'(foreign-procedure "fcntl" (int int int) int))))
   (define (set-cloexec! fd) ((fcntl-proc) fd 2 1))
+  ;; open(path, flags, mode) is variadic in mode, as fcntl is in its third argument.
+  (define-syntax open-proc
+    (lambda (x)
+      (if (call-with-values scheme-version-number (lambda (major . rest) (>= major 10)))
+          #'(foreign-procedure (__varargs_after 2) "open" (string int int) int)
+          #'(foreign-procedure "open" (string int int) int))))
   (define (make-pipe!)
     (let ([fds (make-bytevector 8 0)])
       (unless (fx= 0 ((foreign-procedure "pipe" (u8*) int) fds)) (jfail "os/spawn: cannot create a pipe"))
@@ -1615,7 +1621,7 @@
                    (list (cons #\c (bits #o100 #x200)) (cons #\e (bits #o200 #x800))
                          (cons #\t (bits #o1000 #x400)) (cons #\x (bits #o4010000 #x80))
                          (cons #\C (bits #o400 #x20000)) (cons #\a (bits #o2000 #x8))))]
-           [fd ((foreign-procedure "open" (string int int) int) p flags mode)])
+           [fd ((open-proc) p flags mode)])
       (when (fx< fd 0)
         (jfail "~a" ((foreign-procedure "strerror" (int) string)
                      (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0))))
@@ -1632,7 +1638,11 @@
                    [(4) (file-options no-create)]
                    [else (jfail "invalid creation flags")])]
            [opts (if (has #\a) (enum-set-union opts (file-options append)) opts)])
-      (guard (c [#t (jfail "~a" (if (message-condition? c) (condition-message c) "cannot open file"))])
+      ;; Chez's messages differ from the C library's, which Janet reports: check the two
+      ;; common cases first so the errors read the same on every platform.
+      (when (and (fx= creat 3) (file-exists? p)) (jfail "File exists"))
+      (when (and (not (has #\c)) (not (file-exists? p))) (jfail "No such file or directory"))
+      (guard (c [#t (jfail "~a" (jerror-value c))])
         (cond [(and rd (not wr) (fx= creat 0)) (open-file-input-port p)]
               [(and rd wr) (open-file-input/output-port p opts (buffer-mode none))]
               [rd (open-file-input/output-port p opts (buffer-mode none))]
