@@ -7,6 +7,21 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 status=0
 export JANETC_TEST_TMP="$work"
+limit=${JANETC_TEST_TIMEOUT:-120}
+# Runs "$@" with stdout to $work/out, killing it after $limit seconds; returns 124 on expiry.
+# Plain background jobs and kill, since GNU timeout is missing on macOS. The watchdog's output
+# goes to /dev/null so a leftover sleep cannot hold the CI step's output open.
+run_limited() {
+  rm -f "$work/expired"
+  "$@" >"$work/out" & local pid=$!
+  ( sleep "$limit"; if kill -0 "$pid" 2>/dev/null; then : >"$work/expired"; kill -9 "$pid"; fi ) >/dev/null 2>&1 &
+  local dog=$!
+  wait "$pid" 2>/dev/null || true
+  kill "$dog" 2>/dev/null || true
+  wait "$dog" 2>/dev/null || true
+  if [ -e "$work/expired" ]; then return 124; fi
+  return 0
+}
 for src in "$root"/test/*.janet; do
   name=$(basename "$src" .janet)
   # posix.janet drives a POSIX shell through os/shell and os/execute.
@@ -15,7 +30,9 @@ for src in "$root"/test/*.janet; do
   if [ "$name" = spawnwin ] && [ "${OS:-}" != Windows_NT ]; then echo "skip $name (not Windows)"; continue; fi
   ${SCHEME:-scheme} --script "$root/janetc.ss" build "$src" -o "$work/$name" --exe >/dev/null
   for mode in so exe; do
-    if [ "$mode" = so ]; then out=$(${SCHEME:-scheme} --program "$work/$name/$name.so"); else out=$("$work/$name/$name"); fi
+    if [ "$mode" = so ]; then set -- ${SCHEME:-scheme} --program "$work/$name/$name.so"; else set -- "$work/$name/$name"; fi
+    if ! run_limited "$@"; then echo "FAIL $name ($mode) timed out"; status=1; continue; fi
+    out=$(cat "$work/out")
     if diff <(printf '%s\n' "$out") "$root/test/$name.expected" >/dev/null; then
       echo "ok   $name ($mode)"
     else

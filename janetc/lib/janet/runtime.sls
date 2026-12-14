@@ -1203,9 +1203,18 @@
                 [(char=? (car cs) #\") (loop (cdr cs) 0 (append (list #\" #\\) (make-list bs #\\) acc))]
                 [else (loop (cdr cs) 0 (cons (car cs) acc))]))))
   (define (quote-arg a) (if windows? (windows-quote a) (posix-quote a)))
+  ;; On Windows the path is also used by cmd.exe (redirection, move), so it must be a native
+  ;; path with backslashes: an MSYS2 TMPDIR such as /tmp is skipped, and a leading / would
+  ;; read as a switch to move, leaving the status file unwritten and os/proc-wait polling.
   (define (temp-path tag)
-    (let ([dir (or (getenv "TMPDIR") (getenv "TEMP") (if windows? "." "/tmp"))])
-      (format "~a/janetc-~a-~a-~a" dir tag (time-second (current-time)) (random 1000000000))))
+    (if windows?
+        (let* ([native? (lambda (d) (and d (> (string-length d) 0) (not (char=? (string-ref d 0) #\/))))]
+               [dir (cond [(find native? (list (getenv "TEMP") (getenv "TMP"))) => values] [else "."])])
+          (list->string
+            (map (lambda (c) (if (char=? c #\/) #\\ c))
+                 (string->list (format "~a/janetc-~a-~a-~a" dir tag (time-second (current-time)) (random 1000000000))))))
+        (let ([dir (or (getenv "TMPDIR") "/tmp")])
+          (format "~a/janetc-~a-~a-~a" dir tag (time-second (current-time)) (random 1000000000)))))
   ;; The shell command for (os/execute args flags env) and os/spawn, with every argument
   ;; quoted. :in, :out and :err in env may be core/file values, whose data goes through
   ;; temporary files, or (for os/spawn) :pipe. Returns the command, the keys that are pipes,

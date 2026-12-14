@@ -7,7 +7,7 @@ R6RS top-level program, and compiles that program at `optimize-level 3` into nat
 scheme --script janetc/janetc.ss run       prog.janet             # compile natively, then run
 scheme --script janetc/janetc.ss build     prog.janet [-o DIR] [--exe]
 scheme --script janetc/janetc.ss --emit-ss prog.janet             # print the generated Scheme
-janetc/test/run.sh                                                # golden tests, .so and executable
+janetc/test/run.sh                                                # golden tests, .so and executable (each run killed after JANETC_TEST_TIMEOUT s, default 120)
 ```
 
 `build` writes `DIR` (default `./prog.build`):
@@ -164,7 +164,7 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   the program directly with `posix_spawn` (`posix_spawnp` with `:p`) through Chez's foreign
   interface; streams not piped are inherited, files and streams are passed by descriptor, and
   exit codes come from `waitpid` (128 + the signal when killed). On Windows the command runs
-  under `cmd.exe`. `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
+  under `cmd.exe`, with its exit-status file in `%TEMP%` (a native path; an MSYS2 `TMPDIR` is ignored). `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
   `:chunk`, `:write` and `:close` (also `ev/read`, `ev/chunk`, `ev/write`, `ev/close`), and
   `os/proc-wait`, `os/proc-kill`, `os/proc-close` and the fields `:pid` and `:return-code`
   follow `os.c`. On Windows a standard stream that is not piped is copied to the program's own

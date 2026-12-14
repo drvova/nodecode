@@ -23,6 +23,7 @@ jobs:
       matrix:
         runner: [macos-14, macos-13]   # Apple Silicon and Intel (macos-15 jobs were never picked up)
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install Chez Scheme
