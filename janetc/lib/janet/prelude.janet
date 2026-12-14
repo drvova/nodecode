@@ -361,7 +361,7 @@
     :array (map thaw ds)
     :tuple (map thaw ds)
     :table (do (def t @{}) (eachp [k v] (table/proto-flatten ds) (put t (thaw k) (thaw v))) t)
-    :struct (do (def t @{}) (eachk k ds (put t (thaw k) (thaw (in ds k)))) t)
+    :struct (do (def t @{}) (eachp [k v] (struct/proto-flatten ds) (put t (thaw k) (thaw v))) t)
     :string (buffer ds)
     ds))
 
@@ -610,7 +610,7 @@
     :array (map thaw-keep-keys ds)
     :tuple (map thaw-keep-keys ds)
     :table (do (def t @{}) (eachp [k v] (table/proto-flatten ds) (put t k (thaw-keep-keys v))) t)
-    :struct (do (def t @{}) (eachk k ds (put t k (thaw-keep-keys (in ds k)))) t)
+    :struct (do (def t @{}) (eachp [k v] (struct/proto-flatten ds) (put t k (thaw-keep-keys v))) t)
     :string (buffer ds)
     ds))
 (defn even? [x] (= 0 (compare 0 (mod x 2))))

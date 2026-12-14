@@ -59,7 +59,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **Names.** Janet `x` becomes `$x`, and compiler temporaries start with `%`. A Janet name can never
   capture a Chez primitive or a temporary.
 - **Blocks** are lowered in order. `def`/`var` become nested `let*`, and runs of neighbouring
-  `defn` become one `letrec*`, so the functions in a run can call each other. `set` becomes `set!`,
+  `defn` become one `letrec*`, so the functions in a run can call each other; a name defined again
+  starts a new run, so the redefinition shadows the first from there on. `set` becomes `set!`,
   and `(set (ds k) v)` becomes `put`. The whole file is one block, run by `jmain`. `jmain` prints an
   uncaught error and exits 1.
 - **Argument order.** Arguments are evaluated left to right, as in Janet. Chez leaves the order open,
@@ -296,7 +297,9 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
 - The standard library has two layers. The runtime holds what Janet writes in C (including
   `math/`, `array/`, `buffer/`, `table/`, `slice`, `cmp`, `next`, `hash`). `lib/janet/prelude.janet`
   ports about 110 functions and macros of `boot.janet` (`take`/`drop`, `find`, `some`, `mapcat`,
-  `frequencies`, `group-by`, `get-in`/`put-in`/`update-in`, `merge`, `deep=`, `freeze`, `thaw`,
+  `frequencies`, `group-by`, `get-in`/`put-in`/`update-in`, `merge`, `deep=`, `freeze`, `thaw` (which flattens table and
+  struct prototypes, as `struct/proto-flatten` does; `walk` keeps a non-empty bracket tuple's
+  brackets and source map),
   `if-let`, `when-let`, `assert`, `assertf`, `protect`, `defer`, `with-syms`, `with-dyns`,
   `with-vars`, `with-env`, `when-with`/`if-with`, `delay`, `chr`, `any?`, polymorphic `compare`
   and `compare<` and friends, `ev/with-deadline`, `-?>`, ...). `comptime` and `compwhen`
@@ -345,6 +348,10 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
   pretty directives. `%a`/`%A` are not implemented. `print`, `prin`, `printf`, `prinf`, `eprint`,
   `eprin`, `eprintf`, `eprinf` and `pp` write to `(dyn :out)`/`(dyn :err)` when it is a buffer,
   function or file; `xprint`, `xprin`, `xprintf` and `xprinf` take the destination explicitly.
+  A destination function is called as Janet's `janet_call` calls it: an await in it (such as
+  `ev/sleep`) fails with "nil coerced from await to error", `ev/give`, `ev/take` and `ev/select`
+  fail with "cannot give to channel inside janet_call" and so on, and a yield from the calling
+  fiber fails with "<value> coerced from yield to error"; fibers it resumes may still yield to it.
   `pp` uses `(dyn :pretty-format "%q")`.
 - The `poc` and `features` golden tests, including the pretty-printer section, match Janet 1.43.1 (built from
   source) line for line. `strings`, `posix` and `bytes` also match Janet 1.43.1 exactly. `stdlib` (fibers, PEG,

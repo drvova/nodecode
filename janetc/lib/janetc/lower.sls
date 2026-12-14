@@ -498,7 +498,8 @@
             [(defn-form? f)
              (let loop ([fs (list f)] [more more])
                (let ([nxt (and (pair? more) (expand-macros (car more) env))])
-                 (if (and nxt (defn-form? nxt))
+                 ;; A name defined again ends the run: the redefinition shadows from there on.
+                 (if (and nxt (defn-form? nxt) (not (memq (cadr nxt) (map cadr fs))))
                      (loop (cons nxt fs) (cdr more))
                      (let* ([fs (reverse fs)] [names (map cadr fs)] [env2 (extend env names 'fn)]
                             [lams (map (lambda (d) (fluid-let ([defn-self (cadr d)]) (lower-fn (defn->fn d) env2))) fs)]
