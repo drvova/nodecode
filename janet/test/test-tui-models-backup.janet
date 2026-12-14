@@ -98,6 +98,26 @@
   (put d :selection (find-index |(= wanted ($ :label)) (dialog/picker-visible-rows d))))
 (defn status [model] (string (get-in model [:composer :status :text] (get model :status ""))))
 
+(deftest "/models: the model this session runs on says so"
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 100 40))
+  (put model :target @{"provider" "acme" "model" "m1"})
+  (models/open-models-picker model)
+  (def rows (dialog/picker-visible-rows (dialog/current model)))
+  (def m1 (find |(deep= ["acme" "m1"] ($ :value)) rows))
+  (check (and m1 (= "this session" (get-in m1 [:badge 0]))) (string/format "%j" (map |[($ :label) ($ :badge)] rows)))
+  (check (not (find |(and (not= m1 $) ($ :badge) (= "this session" (get-in $ [:badge 0]))) rows)) "no other row"))
+
+(deftest "/models: Backup with no chain says so, and offers nothing to test"
+  (def rows (models/backup-rows @{"chain" @[] "triggers" @[]}))
+  (def labels (map |($ :label) rows))
+  (check (= "No backups yet · a failing model ends the turn" (first labels)) (string/format "%j" labels))
+  (check (index-of "Add a backup…" labels))
+  (check (not (index-of "Test backups" labels)) "nothing to test")
+  (def some (map |($ :label) (models/backup-rows @{"chain" @[@{"provider" "acme" "model" "m2"}] "triggers" @[]})))
+  (check (= "Tried in order · enter takes one out" (first some)))
+  (check (index-of "Test backups" some)))
+
 (deftest "/models: four tabs; Backup: Enter takes a backup out, Add puts one last, triggers switch"
   (cells/api "POST" "/api/gateway/failover" {"chain" [{"provider" "acme" "model" "m2"}]})
   (def model (m/make-model :session-id "s-mb"))

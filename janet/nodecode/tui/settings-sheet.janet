@@ -24,11 +24,17 @@
 (import ../config)
 (import ../channel-setup :as cs)
 (import ./sheet)
+(import ./dialog)
 (import ./themes)
+(import ./account-meter)
 
 (defn- target-text []
   (def t (try (provider/target) ([_] nil)))
   (if (and t (t "model")) (string (t "provider") " · " (t "model")) "Not set"))
+
+(defn- model-text []
+  (def t (try (provider/target) ([_] nil)))
+  (or (and t (t "model")) "Not set"))
 
 (defn- effort-text []
   (def t (try (provider/target) ([_] nil)))
@@ -79,7 +85,8 @@
     @{:label "Transcript view" :badge [view :muted] :act :details
       :doc "Standard shows each call as its name and comment; Developer groups routine calls and previews what they wrote. Ctrl+O switches it too."}
     @{:label "Models" :heading true}
-    @{:label "Default model" :badge [(target-text) :muted] :act :models
+    # The rail has room for the model; the pane names its provider too.
+    @{:label "Default model" :badge [(model-text) :muted] :now (target-text) :act :models
       :doc "The model a new session starts on (general.default_model). Enter opens the models picker."}
     @{:label "Reasoning effort" :badge [(effort-text) :muted] :act :effort
       :doc "How hard the model thinks before it answers, on the target's own ladder."}
@@ -98,20 +105,31 @@
     @{:label "Turn end" :badge [(turn-end-text) :muted] :act :turn-end :search "tui notify_on_turn_end bell"
       :doc "How a turn that ends while the terminal is in the background calls you back: the terminal bell, a desktop notification (OSC 9), or nothing. Enter steps through them."}
     @{:label "Account" :heading true}
-    @{:label "Sign in" :act :login :doc "Sign in to your nodecode account in the browser."}
-    @{:label "Sign out" :act :logout :doc "Sign this organism out of your nodecode account."}])
+    # The footer's meter knows whether this home is signed in: the one
+    # action that applies, with the state beside it; both while unknown.
+    ;(let [m (account-meter/meter model)
+           known (and m (not (nil? (m :signed-in))))
+           in (and known (m :signed-in))]
+       [;(if (and known in) []
+           [@{:label "Sign in" :act :login :badge (when known ["Signed out" :muted])
+              :doc "Sign in to your nodecode account in the browser."}])
+        ;(if (and known (not in)) []
+           [@{:label "Sign out" :act :logout :badge (when known ["Signed in" :success])
+              :doc "Sign this organism out of your nodecode account."}])])])
 
 (defn- detail [item]
   [[(or (item :doc) "") :foreground]
    ["" nil]
-   ;(if-let [b (item :badge)] [[(string "Now: " (b 0)) :muted]] [])])
+   ;(if-let [b (item :badge)] [[(string "Now: " (or (item :now) (b 0))) :muted]] [])])
 
 (defn open-settings-sheet
   "/settings: every setting the Janet port reads.  ACTIONS maps each row's
   :act (:theme :details :models :effort :connect :login :logout, and
-  :channel with the channel's name) to (fn [model &opt arg])."
-  [model actions]
-  (sheet/open-list-sheet
+  :channel with the channel's name) to (fn [model &opt arg]).  AT, a row's
+  label, is where the selection opens (the row a picker came back from)."
+  [model actions &opt at]
+  (var s nil)
+  (set s (sheet/open-list-sheet
     model "Settings" (settings-items model) detail
     [["enter" "change"] ["esc" "close"]]
     :on-enter (fn [model s item]
@@ -120,7 +138,20 @@
                   (cond
                     (= act :popups) (switch-popups item)
                     (= act :turn-end) (switch-turn-end item)
-                    (indexed? act)
-                    ((actions (act 0)) model (act 1))
-                    ((actions act) model)))))
+                    (do
+                      (if (indexed? act) ((actions (act 0)) model (act 1)) ((actions act) model))
+                      # Esc in the picker that opened comes back here, on
+                      # this row, after the picker's own cancel (a theme's
+                      # preview put back).
+                      (def opened (dialog/current model))
+                      (when (and opened (not= opened s))
+                        (def own (opened :on-cancel))
+                        (put opened :on-cancel
+                             (fn [model]
+                               (when own (own model))
+                               (unless (dialog/current model)
+                                 (open-settings-sheet model actions (item :label))))))))))))
+  (when at
+    (when-let [i (find-index |(= at ($ :label)) (s :items))]
+      (put s :sel i)))
   nil)

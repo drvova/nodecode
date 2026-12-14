@@ -242,7 +242,8 @@
   as rows Enter switches."
   [state]
   (defn own [& kv] (row :tab "backup" ;kv))
-  [(own :label "Tried in order · enter takes one out" :heading true)
+  (def none (and state (not (state :error)) (empty? (or (state "chain") []))))
+  [(own :label (if none "No backups yet · a failing model ends the turn" "Tried in order · enter takes one out") :heading true)
    ;(cond
       (nil? state) [(own :label "Reading backups…" :detail "")]
       (state :error) [(own :label "Could not read backups" :detail (state :error))]
@@ -251,7 +252,7 @@
                :detail (string (b "provider") " · " (backup-record-words b))
                :value [:backup :remove i]))
        (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add])
-       (own :label "Test backups" :detail "asks each backup once" :value [:backup :test])
+       ;(if none [] [(own :label "Test backups" :detail "asks each backup once" :value [:backup :test])])
        (own :heading true)
        (own :label "Switch when the model hits" :heading true)
        ;(seq [t :in (or (state "triggers") [])]
@@ -473,6 +474,11 @@
       (when (= d (dialog/current model))
         (def rows (if (v :error) @[] (models-rows v)))
         (set model-rows (if provider (filter |(or (= provider ($ :key)) (and ($ :heading) (= provider ($ :label)))) rows) rows))
+        # The model this session runs on says so, on whichever tab shows it.
+        (let [t (or (model :target) {})]
+          (each r model-rows
+            (when (deep= (r :value) [(get t "provider") (get t "model")])
+              (put r :badge ["this session" :success]))))
         # A second reading (the refreshed listings) keeps the reader's row.
         (restock (not seated))
         (when provider (put d :title (string "Models · " provider)))
