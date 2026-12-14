@@ -246,7 +246,10 @@
   (32 unless said) its last folders under …/, the end that tells two
   folders apart."
   [path &opt width]
-  (def width (max 12 (or width 32)))
+  # The room it is given, down to the six columns a folder's name needs
+  # (session-tree-rows leaves out a folder with less): a wider floor ran
+  # past the column, which cut it to a lone `…'.
+  (def width (max 6 (or width 32)))
   (def p (dialog/home-abbreviated (or path "")))
   (if (<= (length p) width) p
     (let [parts (filter |(not (empty? $)) (string/split "/" p))]

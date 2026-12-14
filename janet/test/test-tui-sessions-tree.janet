@@ -15,6 +15,7 @@
 (import /nodecode/tui/frame)
 (import /nodecode/tui/dialog)
 (import /nodecode/tui/commands)
+(import /nodecode/tui/transcript/layout :as lay)
 
 (def home (scratch-home "tui-sessions-tree"))
 (os/setenv "HOME" home)
@@ -196,6 +197,7 @@
   (def narrow (commands/session-tree-rows entries @{} "s-b" NOW-MS 14))
   (def row (find |(= "s-b" ($ :value)) narrow))
   (check (not (string/find "/" (row :detail))) (row :detail))
+  (check (<= (length (commands/short-folder "/tmp/a/b/c/scratchpad/tui/home/work" 9)) 9) "a folder kept to the room it is given")
   (def wide (commands/session-tree-rows entries @{} "s-b" NOW-MS 30))
   (check (string/find "/v" ((find |(= "s-b" ($ :value)) wide) :detail)) "with room, the folder shows"))
 
@@ -209,5 +211,17 @@
   (check (not (index-of "f2" ks)) "no f2 rename")
   (check (not (index-of "del" ks)) "no del delete")
   (frame/update model (msg/key :escape)))
+
+(deftest "sessions at 50 columns: no row ends on a lone …"
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
+  (each w [50 56 62 70]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size w 16))
+    (commands/open-sessions-dialog model)
+    (frame/compose-frame model)
+    (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+    (def lone (find |(peg/match ~(* (thru " …") (any " ") -1) $) rows))
+    (check (nil? lone) (string w ": " lone))
+    (frame/update model (msg/key :escape))))
 
 (finish)
