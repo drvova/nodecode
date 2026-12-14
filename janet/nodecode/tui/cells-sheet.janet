@@ -172,7 +172,11 @@
   (put s :home-items @[(new-cell-item)])
   (put s :items (s :home-items))
   (put s :hub-items nil)
+  (put s :sel-by-tab @{})
   (defn show [tab]
+    # Each tab keeps the row it was left on, so Tab and back lands there.
+    (when-let [left (s :tab) item (sheet/list-sheet-chosen s)]
+      (put-in s [:sel-by-tab left] (item :value)))
     (put s :tab tab)
     (put s :asked nil)
     (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
@@ -184,7 +188,8 @@
       (put s :empty-label (cond (s :hub-failed) (string "The hub could not be read: " (s :hub-failed))
                                 (nil? (s :hub-items)) "Reading the hub…"
                                 "The hub lists nothing this machine runs")))
-    (put s :sel 0)
+    (def kept (get-in s [:sel-by-tab tab]))
+    (put s :sel (or (and kept (find-index |(= kept ($ :value)) (sheet/list-sheet-visible s))) 0))
     (sheet/list-sheet-move s 0)
     (when (and (= tab :hub) (s :hub-stale))
       (sheet/sheet-flash s (string "This is the copy last read: " (s :hub-stale)) :muted)))
@@ -220,7 +225,8 @@
                                     (if (v :error) (sheet/sheet-flash s (v :error) :danger) (load model v)))))
                       saying))
   (put s :on-space (fn [model s item]
-                     (if (item :new) (cells-new model)
+                     # Space turns cells on and off; a new cell is Enter's.
+                     (if (item :new) (sheet/sheet-flash s "Enter starts a new cell" :muted)
                      (unless (item :heading)
                        (def on (truthy? (get-in item [:row "on"])))
                        (cond

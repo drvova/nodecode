@@ -778,6 +778,25 @@
               @{"name" "theirs" "description" "Someone's cell" "source" "hub" "on" false "index" "community"
                 "git" "https://github.com/y/z" "commit" (string/repeat "b" 40)}]})
 
+(deftest "sheet: /cells' Tab and back lands on the row left; Space on + New cell only says Enter"
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (if (string/find "hub" path) (then model hub-answer) (then model cells-answer))))
+  (def model (frame-model 120 34))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (press model :down)
+  (def left ((sheet/list-sheet-chosen s) :value))
+  (press model :tab)
+  (press model :tab)
+  (check (= left ((sheet/list-sheet-chosen s) :value)) (string "back on " left ", not " ((sheet/list-sheet-chosen s) :value)))
+  (press model :home)
+  (while (not ((sheet/list-sheet-chosen s) :new)) (press model :up))
+  (press model " ")
+  (check (= s (dialog/current model)) "space leaves the sheet open")
+  (check (rows-carry? (sheet-rows model) "Enter starts a new cell") "and says Enter makes one")
+  (check (= "" (composer-value model)) "the composer stays empty")
+  (press model :escape))
+
 (deftest "sheet: /cells has a Hub tab, and a hub cell asks before it installs"
   (def calls @[])
   (set cells-sheet/api-call (fn [model method path body then]
