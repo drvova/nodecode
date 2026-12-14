@@ -520,12 +520,29 @@
     [(dialog :input-label)
      (if (dialog :input-secret) (string/repeat "*" (length (dialog :input))) (dialog :input))]))
 
+(defn dialog-input-window
+  "[shown before-caret] of DIALOG's field value in a WIDTH-column panel: the
+  value whole while the caret's column fits, else from where the caret
+  stays in view, a leading `…' marking what went."
+  [dialog width]
+  (def [field-label value] (dialog-input-field dialog))
+  (def caret (min (length value) (dialog-input-caret dialog)))
+  (def room (- (docked-panel-room width) (theme/text-display-width field-label) dialog-input-field-gap 1))
+  (def before (string/slice value 0 caret))
+  (if (or (< room 4) (< (theme/text-display-width before) room)) [value before]
+    (do (var start 0)
+      (while (>= (+ 1 (theme/text-display-width (string/slice value start caret))) room)
+        (++ start)
+        (while (and (< start caret) (= 0x80 (band (in value start) 0xC0))) (++ start)))
+      [(string "…" (string/slice value start)) (string "…" (string/slice value start caret))])))
+
 (defn dialog-field-rows
   "The rows DIALOG's body shows in place of a list in the input mode: the
   field, else nil."
   [dialog width surface]
   (when (dialog :input-label)
-    (let [[field-label value] (dialog-input-field dialog)]
+    (let [[field-label _] (dialog-input-field dialog)
+          [value] (dialog-input-window dialog width)]
       (array/concat
         @[(docked-panel-row [(seg :text field-label :tone :system) (seg :text (lay/spaces dialog-input-field-gap) :tone :system)
                              (if (pos? (length value)) (seg :text value :tone :composer) (seg :text "(empty)" :tone :muted))]
@@ -984,9 +1001,9 @@
         [(min (dec (model :term-width)) (+ col0 ;(map theme/text-display-width texts))) y]))
     (cond
       (dialog :input-label)
-      (let [[field-label value] (dialog-input-field dialog)]
-        (past :body field-label (lay/spaces dialog-input-field-gap)
-              (string/slice value 0 (min (length value) (dialog-input-caret dialog)))))
+      (let [[field-label] (dialog-input-field dialog)
+            [_ before] (dialog-input-window dialog (model :term-width))]
+        (past :body field-label (lay/spaces dialog-input-field-gap) before))
       (layout/find el :search) (past :search (dialog :search)))))
 
 # ------------------------------------------------------------- the keys

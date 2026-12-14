@@ -1452,4 +1452,32 @@
   (check (not (model :dialog-fullscreen)) "and back")
   (press model :escape))
 
+(deftest "the landing screen under a panel that shrinks: laid out again, the mark back"
+  (def model (frame-model 80 24))
+  (frame/compose-frame model)
+  # One panel whose rows change in place (a tab switched), as /models' do.
+  (def d (dialog/open-picker-dialog model "Tabs" (seq [i :range [0 60]] (dialog/picker-row :label (string "r" i) :value i)) nil))
+  (each n [60 13 3]
+    (put d :rows (seq [i :range [0 n]] (dialog/picker-row :label (string "r" i) :value i)))
+    (dialog/forget-visible-memo d)
+    (frame/compose-frame model))
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (some |(string/find "▄  ▄" $) rows) (string/join rows "\n"))
+  (press model :escape))
+
+(deftest "dialog: a narrow panel shows its field's value around the caret"
+  (def model (frame-model 60 20))
+  (def value (string (string/repeat "abcdefghij" 6) "WXYZ"))
+  (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input value :input-max 64))
+  (dialog/set-dialog model d)
+  (def row (find |(string/find "Name" $) (map lay/plain-frame-row (frame/compose-frame model))))
+  (check (and row (string/find "WXYZ" row) (string/find "…" row)) (string row))
+  (def [cx] (dialog/dialog-cursor model))
+  (def want (theme/text-display-width (string/slice row 0 (+ 4 (string/find "WXYZ" row)))))
+  (check (= cx want) (string "the caret just past the value: " cx " " want))
+  (press model :home)
+  (def row (find |(string/find "Name" $) (map lay/plain-frame-row (frame/compose-frame model))))
+  (check (and row (string/find "Name  abcdefghij" row)) (string "the start again at Home: " row))
+  (press model :escape))
+
 (finish)
