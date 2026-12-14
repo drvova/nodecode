@@ -11,6 +11,8 @@ for src in "$root"/test/*.janet; do
   name=$(basename "$src" .janet)
   # posix.janet drives a POSIX shell through os/shell and os/execute.
   if [ "$name" = posix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
+  # net.janet uses POSIX sockets.
+  if [ "$name" = net ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
   # spawnwin.janet drives cmd.exe.
   if [ "$name" = spawnwin ] && [ "${OS:-}" != Windows_NT ]; then echo "skip $name (not Windows)"; continue; fi
   ${SCHEME:-scheme} --script "$root/janetc.ss" build "$src" -o "$work/$name" --exe >/dev/null
@@ -23,6 +25,16 @@ for src in "$root"/test/*.janet; do
     fi
   done
 done
+# A task left waiting on a channel keeps the program running, as in ev.c.
+printf '(ev/spawn (ev/take (ev/chan)))\n(print "waiting")\n' >"$work/keepalive.janet"
+${SCHEME:-scheme} --script "$root/janetc.ss" build "$work/keepalive.janet" -o "$work/keepalive" --exe >/dev/null
+"$work/keepalive/keepalive" >"$work/keepalive.out" & pid=$!
+sleep 1
+if kill -0 "$pid" 2>/dev/null; then
+  echo "ok   keepalive"; kill "$pid"; wait "$pid" 2>/dev/null || true
+else
+  echo "FAIL keepalive (program exited)"; status=1
+fi
 if ${SCHEME:-scheme} --script "$root/test/address-check.ss" >"$work/addr.out"; then
   echo "ok   addresses ($(head -1 "$work/addr.out"))"
 else

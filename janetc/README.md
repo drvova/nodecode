@@ -134,17 +134,21 @@ continuation captured inside one global handler instead. 500,000 values take 0.1
 - The program runs as the root task of an event loop (single-threaded, as in Janet): `ev/go`,
   `ev/call`, `ev/spawn`, `ev/sleep`, `ev/chan`, `ev/give`, `ev/take`, `ev/chan-close`, `ev/count`,
   `ev/capacity`, `ev/full`, `ev/select`, `ev/cancel`, `ev/gather`, `ev/go-gather`. A waiting task
-  emits the await signal (user9), which passes through nested fibers to the scheduler. As in `ev.c`, a task left waiting on a channel keeps the program running
-  forever. Tasks get
-  Janet's `:t` mask and a child environment; an uncaught task error is printed and the loop goes
+  emits the await signal (user9), which passes through nested fibers to the scheduler. As in
+  `ev.c`, a task left waiting on a channel keeps the program running forever. Tasks get Janet's
+  `:t` mask and a child environment; an uncaught task error is printed and the loop goes
   on unless the task has a supervisor channel (`ev/go`'s third argument, inherited by child
   tasks), which receives `[status fiber task-id]` as in `ev.c`. Also `ev/deadline` and
   `ev/rselect`; a waiting `ev/select` sits on every channel it names. Reading a process pipe
   (`ev/read`, `ev/chunk`, `:read`) and `os/proc-wait` suspend only the current task: when no task
   is ready, the loop polls the waiting ones every millisecond (or sooner for a due timer). Locks
   (`ev/lock`, `ev/rwlock`) work, but with one thread a held lock cannot be acquired again. Not
-  implemented: threads (`ev/thread`, `ev/spawn-thread`) and network streams; plain file I/O
-  blocks the loop.
+  implemented: threads (`ev/thread`, `ev/spawn-thread`); plain file I/O blocks the loop.
+- TCP sockets on Linux and macOS: `net/connect`, `net/listen`, `net/server` (with a handler,
+  run per connection by `net/accept-loop`), `net/accept`, `net/read`, `net/chunk`,
+  `net/write`, `net/close`, and the stream methods. Reads and accepts suspend only the current
+  task; writes block. Not implemented: UDP, `net/address`, `net/peername`/`localname`,
+  read timeouts, and sockets on Windows.
 - The library is a core subset (see the runtime exports). PEG: `peg/compile`, `peg/match`,
   `peg/find`, `peg/find-all`, `peg/replace`, `peg/replace-all` with Janet's operators, grammars,
   built-in classes (`:d :a :w :s :h`, their complements, `+` and `*` forms), captures, tags,

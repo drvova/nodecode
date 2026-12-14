@@ -37,6 +37,7 @@
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/go-gather $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/proc-wait $os/proc-kill $os/proc-close $method
+    $net/connect $net/listen $net/accept $net/accept-loop $net/server $net/read $net/chunk $net/write $net/close
     $slurp $spit $file/open $file/read $file/write $file/flush $file/close
     $eprint $eprin $eprintf $os/getenv $os/setenv $os/time $os/clock $os/exit $os/cwd $os/mkdir
     $os/rm $os/rename $os/dir $os/which $os/shell $os/execute $os/environ $flush $eflush
@@ -258,7 +259,7 @@
              [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
              [(list? ds) (if (and (fixnum? k) (fx>= k 0) (fx< k (length ds))) (list-ref ds k) dflt)]
              [(eq? ds jnil) dflt]
-             [(or (jproc? ds) (jstream? ds) (jfile? ds)) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
+             [(or (jproc? ds) (jstream? ds) (jlistener? ds) (jfile? ds)) (let ([v (abstract-get ds k)]) (if (eq? v jnil) dflt v))]
              ;; Like janet_get: any other type has no keys, so the lookup misses.
              [else dflt])]))
   (define $in $get)
@@ -393,7 +394,7 @@
     (cond [(jkw? f) (apply $method f args)]
           [(not (and (pair? args) (null? (cdr args))))
            (jfail "~a called with ~a arguments, possibly expected 1" ($describe f) (length args))]
-          [(or (hashtable? f) (jarray? f) (vector? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jfile? f)) ($get f (car args))]
+          [(or (hashtable? f) (jarray? f) (vector? f) (string? f) (jbuffer? f) (symbol? f) (jproc? f) (jstream? f) (jlistener? f) (jfile? f)) ($get f (car args))]
           [else ($get (car args) f)]))
 
   ;; ---- predicates & types ---------------------------------------------------
@@ -419,7 +420,7 @@
     ($kw (cond [(eq? x jnil) "nil"] [(boolean? x) "boolean"] [(number? x) "number"] [(string? x) "string"]
                [(jkw? x) "keyword"] [(symbol? x) "symbol"] [(jarray? x) "array"] [($tuple? x) "tuple"]
                [(table? x) "table"] [(struct? x) "struct"] [(jbuffer? x) "buffer"] [(jfiber? x) "fiber"]
-               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [(jproc? x) "core/process"] [(jstream? x) "core/stream"] [else "abstract"])))
+               [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jlistener? x)) "core/stream"] [else "abstract"])))
   (define gensym-counter 0)
   (define ($gensym)
     (set! gensym-counter (+ gensym-counter 1))
@@ -491,7 +492,7 @@
   (define (ref-type-name x)
     (cond [(jarray? x) "array"] [(or (vector? x) (pair? x) (null? x)) "tuple"]
           [(table? x) "table"] [(hashtable? x) "struct"] [(jfiber? x) "fiber"]
-          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [(jproc? x) "core/process"] [(jstream? x) "core/stream"] [else "abstract"]))
+          [(procedure? x) "function"] [(jfile? x) "core/file"] [(jpeg? x) "core/peg"] [(jchan? x) "core/channel"] [(jproc? x) "core/process"] [(or (jstream? x) (jlistener? x)) "core/stream"] [else "abstract"]))
   (define (scalar-string x)
     (cond [(eq? x #t) "true"] [(eq? x #f) "false"]
           [(number? x) (num->string x)]
@@ -1505,9 +1506,107 @@
       (flush-output-port out)
       jnil))
   (define ($ev/close s)
+    (if (jlistener? s) (listener-close s) ($ev/close-stream s)))
+  (define ($ev/close-stream s)
     (stream-check 'ev/close s)
     (when (jstream-in s) (close-port (jstream-in s)) (jstream-in-set! s #f))
     (when (jstream-out s) (close-port (jstream-out s)) (jstream-out-set! s #f))
+    jnil)
+  ;; TCP sockets (POSIX). A connected socket is a jstream whose two ports share the socket
+  ;; through dup'd descriptors; a listener is a jlistener. Reads and accepts wait through the
+  ;; poller, as pipe reads do; writes block.
+  (define-record-type jlistener (fields (mutable fd)) (nongenerative janet-listener))
+  (define net-ready #f)
+  (define (net-init! who)
+    (when windows? (jfail "~a: sockets are not supported on Windows" who))
+    (load-libc!)
+    (unless net-ready
+      ;; A write to a closed peer must raise, not kill the program: ignore SIGPIPE (13).
+      ((foreign-procedure "signal" (int uptr) uptr) 13 1)
+      (set! net-ready #t)))
+  (define macos? (let ([mt (symbol->string (machine-type))]) (and (>= (string-length mt) 3) (string=? "osx" (substring mt (- (string-length mt) 3) (string-length mt))))))
+  ;; Calls (f fd sockaddr addrlen) on each TCP address of host:port until it returns >= 0;
+  ;; returns that result or fails.
+  (define (with-addresses who host port passive f)
+    (let* ([hints (foreign-alloc 64)] [res (make-bytevector 8 0)]
+           [h (if (eq? host jnil) #f (c-string! (to-string host)))]
+           [pt (c-string! (to-string port))]
+           [w (foreign-sizeof 'void*)])
+      (do ([i 0 (fx+ i 1)]) ((fx= i 64)) (foreign-set! 'unsigned-8 hints i 0))
+      (foreign-set! 'int hints 0 (if passive 1 0))  ; ai_flags = AI_PASSIVE
+      (foreign-set! 'int hints 8 1)                 ; ai_socktype = SOCK_STREAM
+      (let ([rc ((foreign-procedure "getaddrinfo" (uptr uptr uptr u8*) int) (or h 0) pt hints res)])
+        (foreign-free hints) (when h (foreign-free h)) (foreign-free pt)
+        (unless (fx= rc 0) (jfail "could not get address info: ~a" ((foreign-procedure "gai_strerror" (int) string) rc)))
+        (let ([head (bytevector-u64-native-ref res 0)]
+              ;; struct addrinfo: four ints, socklen_t (padded), then two pointers whose
+              ;; order differs: Linux has ai_addr first, the BSDs ai_canonname.
+              [addr-off (if macos? (+ 16 w w) (+ 16 w))]
+              [next-off (+ 16 w w w)])
+          (let loop ([ai head])
+            (if (= ai 0)
+                (begin ((foreign-procedure "freeaddrinfo" (uptr) void) head)
+                       (jfail "~a: could not connect to ~a:~a" who (to-string host) (to-string port)))
+                (let* ([fam (foreign-ref 'int ai 4)]
+                       [fd ((foreign-procedure "socket" (int int int) int) fam 1 0)]
+                       [r (and (fx>= fd 0)
+                               (f fd (foreign-ref 'uptr ai addr-off) (foreign-ref 'unsigned-32 ai 16)))])
+                  (cond [(and r (>= r 0)) ((foreign-procedure "freeaddrinfo" (uptr) void) head) fd]
+                        [else (when (fx>= fd 0) ((foreign-procedure "close" (int) int) fd))
+                              (loop (foreign-ref 'uptr ai next-off))]))))))))
+  (define (fd-cloexec! fd) ((foreign-procedure "fcntl" (int int int) int) fd 2 1))
+  (define (socket-stream fd)
+    (fd-cloexec! fd)
+    (let ([fd2 ((foreign-procedure "dup" (int) int) fd)])
+      (fd-cloexec! fd2)
+      (make-jstream (open-fd-input-port fd (buffer-mode block)) (open-fd-output-port fd2 (buffer-mode block)))))
+  (define ($net/connect host port . opt)
+    (net-init! 'net/connect)
+    (socket-stream (with-addresses 'net/connect host port #f
+                     (lambda (fd addr len) ((foreign-procedure "connect" (int uptr unsigned-32) int) fd addr len)))))
+  (define ($net/listen host port . opt)
+    (net-init! 'net/listen)
+    (let ([no-reuse (and (fx>= (length opt) 2) (jtruthy (cadr opt)))]
+          [sol (if macos? #xffff 1)] [reuse (if macos? 4 2)])
+      (let ([fd (with-addresses 'net/listen host port #t
+                  (lambda (fd addr len)
+                    (unless no-reuse
+                      (let ([one (make-bytevector 4 0)])
+                        (bytevector-s32-native-set! one 0 1)
+                        ((foreign-procedure "setsockopt" (int int int u8* unsigned-32) int) fd sol reuse one 4)))
+                    (if (and (fx= 0 ((foreign-procedure "bind" (int uptr unsigned-32) int) fd addr len))
+                             (fx= 0 ((foreign-procedure "listen" (int int) int) fd 1024)))
+                        0 -1)))])
+        (fd-cloexec! fd)
+        (make-jlistener fd))))
+  (define (fd-readable? fd)
+    (let ([p (make-bytevector 8 0)])
+      (bytevector-s32-native-set! p 0 fd)
+      (bytevector-u16-native-set! p 4 1)  ; POLLIN
+      (fx> ((foreign-procedure "poll" (u8* unsigned-long int) int) p 1 0) 0)))
+  ;; (net/accept listener): the next connection, or nil once the listener is closed.
+  (define ($net/accept l . opt)
+    (unless (jlistener? l) (jfail "net/accept: expected a server stream, got ~a" ($describe l)))
+    (when current-fiber
+      (await-poll (lambda () (or (not (jlistener-fd l)) (fd-readable? (jlistener-fd l))))))
+    (let ([fd (jlistener-fd l)])
+      (if (not fd) jnil
+          (let ([c ((foreign-procedure "accept" (int uptr uptr) int) fd 0 0)])
+            (if (fx< c 0) (jfail "net/accept: accept failed") (socket-stream c))))))
+  (define ($net/accept-loop l handler)
+    (let loop ()
+      (let ([c ($net/accept l)])
+        (unless (eq? c jnil) ($ev/go (lambda () (handler c))) (loop)))))
+  (define ($net/server host port . opt)
+    (let ([l ($net/listen host port)] [handler (if (pair? opt) (car opt) jnil)])
+      (unless (eq? handler jnil) ($ev/go (lambda () ($net/accept-loop l handler))))
+      l))
+  (define ($net/read s n . opt) (apply $ev/read s n (if (pair? opt) (list (car opt)) '())))
+  (define ($net/chunk s n . opt) (apply $ev/chunk s n (if (pair? opt) (list (car opt)) '())))
+  (define ($net/write s data . opt) ($ev/write s data))
+  (define ($net/close s) ($ev/close s))
+  (define (listener-close l)
+    (when (jlistener-fd l) ((foreign-procedure "close" (int) int) (jlistener-fd l)) (jlistener-fd-set! l #f))
     jnil)
   ;; Methods and fields of the abstract types, as janet_proc_get and the stream methods.
   (define (abstract-get x k)
@@ -1522,6 +1621,8 @@
             [(jstream? x)
              (cond [(string=? name "read") $ev/read] [(string=? name "chunk") $ev/chunk]
                    [(string=? name "write") $ev/write] [(string=? name "close") $ev/close] [else jnil])]
+            [(jlistener? x)
+             (cond [(string=? name "accept") $net/accept] [(string=? name "close") $ev/close] [else jnil])]
             [(jfile? x)
              (cond [(string=? name "read") $file/read] [(string=? name "write") $file/write]
                    [(string=? name "flush") $file/flush] [(string=? name "close") $file/close] [else jnil])]

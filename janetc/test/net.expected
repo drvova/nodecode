@@ -1,0 +1,6 @@
+:core/stream
+"echo:hello"
+nil
+"echo:two"
+:refused
+end of net
