@@ -373,6 +373,18 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (seq [[name folder?] :in (array/slice ordered 0 (min 64 (length ordered)))]
       (string folder-text name (if folder? "/" "")))))
 
+(defn- path-depth [p] (length (string/find-all "/" p)))
+
+(defn- ranked-paths
+  "SCORED [score path] pairs best first; ties shallow first, then by name:
+  Janet's sort is not stable, so a tie left alone comes out scrambled."
+  [scored]
+  (map |($ 1) (sort (array ;scored)
+                    (fn [[sa a] [sb b]]
+                      (cond (not= sa sb) (> sa sb)
+                            (not= (path-depth a) (path-depth b)) (< (path-depth a) (path-depth b))
+                            (< (string/ascii-lower a) (string/ascii-lower b)))))))
+
 (defn file-suggestions
   "The @ lane's rows for FILTER: [path ...] ranked by the search score,
   the catalog walked afresh for each token and when it is seconds old.  A
@@ -391,7 +403,8 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                     :let [s (if (empty? filter) 0 (keys/search-score filter [p]))]
                     :when s]
                 [s p]))
-  (map |($ 1) (array/slice (sort-by |(- ($ 0)) scored) 0 (min dropdown-max-rows (length scored)))))
+  (def ranked (ranked-paths scored))
+  (array/slice ranked 0 (min dropdown-max-rows (length ranked))))
 
 (defn- editor-at-end? [ed]
   (and (= (ed :row) (dec (length (ed :lines)))) (= (ed :col) (length (last (ed :lines))))))

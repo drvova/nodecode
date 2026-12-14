@@ -141,6 +141,14 @@
   (type-string model "#x @sr")
   (check (deep= @["@src/main.janet"] (map |($ :text) (composer/composer-suggestions model))) "the token nearest the caret decides"))
 
+(deftest "lanes: the @ menu lists ties shallow first, then by name"
+  (def model (model-with [["session" "#"]]))
+  (set composer/catalog-source (fn [] @["src/sub/deep.txt" "src/util.c" "README.md" "src/main.c" "notes.txt"]))
+  (type-string model "@")
+  (check (deep= @["@notes.txt" "@README.md" "@src/main.c" "@src/util.c" "@src/sub/deep.txt"]
+                (map |($ :text) (composer/composer-suggestions model)))
+         (string/format "%q" (map |($ :text) (composer/composer-suggestions model)))))
+
 (deftest "lanes: Enter over the @ menu takes the highlighted file, and a second Enter sends"
   (def model (model-with [["session" "#"]]))
   (set composer/catalog-source (fn [] @["README.md" "src/main.janet"]))
