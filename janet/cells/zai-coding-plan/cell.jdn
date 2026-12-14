@@ -1,0 +1,6 @@
+{:name "zai-coding-plan"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Z.AI's GLM Coding Plan as a provider: ZCode's browser sign-in mints a key; GLM on the Messages and chat endpoints."
+ :nodecode ">=0.9.0"
+ :entry "cell.janet"}
