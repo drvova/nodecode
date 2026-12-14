@@ -99,6 +99,8 @@
       s
       (do (put model :composer-status nil) nil))))
 
+(def status-lead "The gap between the cursor and a status over an empty composer." "  ")
+
 (defn composer-status-lines
   "[lines under status] of the status at WIDTH, or nil: every status over an
   empty composer, under a draft only a held one."
@@ -106,7 +108,11 @@
   (def s (active-status model))
   (def empty (= "" (composer-draft model)))
   (when (and s (or empty (s :held)))
-    [(status-text-lines (s :text) width) (not empty) s]))
+    # Over an empty composer it stands two cells past the cursor, so it
+    # reads as a placeholder and not as text typed there.
+    [(if empty (map |(string status-lead $) (status-text-lines (s :text) (max 1 (- width (length status-lead)))))
+       (status-text-lines (s :text) width))
+     (not empty) s]))
 
 (defn note-status-rows
   "Record on MODEL the composer rows its status asks for this frame (read
@@ -594,7 +600,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
       (for i 0 (max 1 visible-count)
         (def line (get ta-lines i ""))
         (array/push rows
-                    (cond (and status (not under)) [(run line hint-tone)]
+                    (cond (and status (not under)) [(merge (run line hint-tone) {:dim (not (status :error-p))})]
                           (and ghost (= i (dec visible-count))) [;(text-run i line) (seg :text ghost :tone :muted :dim true)]
                           (text-run i line))))
       (each l under-lines (array/push rows [(run l hint-tone)]))
@@ -625,5 +631,5 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                  (bar/node {:left segs})))))
         width (length rows) :pen (lay/pen bg)))
     (layout/strings (panel/panel {:ground surface}
-                      (bar/node {:left (if (and status (not under)) [(run (first ta-lines) hint-tone)] (text-run 0 (first ta-lines)))}))
+                      (bar/node {:left (if (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})] (text-run 0 (first ta-lines)))}))
                     width 1 :pen (lay/pen bg))))

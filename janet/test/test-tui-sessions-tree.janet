@@ -47,6 +47,17 @@
   (def deep (commands/session-tree-rows entries @{"s-a" true "s-a1" true} nil NOW-MS))
   (check (= "    deeper" ((deep 3) :label)) "two levels in"))
 
+(deftest "sessions: a session nothing was said in is not listed, but the open one is"
+  (def es [@{"id" "used" "message_count" 4 "title" :null "parent_id" :null}
+           @{"id" "blank" "message_count" 0 "title" :null "parent_id" :null}
+           @{"id" "here" "message_count" 0 "title" :null "parent_id" :null}
+           @{"id" "named" "message_count" 0 "title" "kept" "parent_id" :null}
+           @{"id" "root" "message_count" 0 "title" :null "parent_id" :null}
+           @{"id" "fork" "message_count" 2 "title" :null "parent_id" "root"}
+           @{"id" "old" "title" :null "parent_id" :null}])
+  (check (deep= @["used" "here" "named" "root" "fork" "old"] (map |($ "id") (commands/listable-sessions es "here")))
+         "the blank one goes; the open one, a named one, a fork's root and one with no count stay"))
+
 (deftest "sessions: the day headings"
   (check (= "Today" (commands/session-day-heading NOW-MS NOW-MS)))
   (check (= "Yesterday" (commands/session-day-heading (- NOW-MS 86400000) NOW-MS)))

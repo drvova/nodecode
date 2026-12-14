@@ -286,6 +286,17 @@
           (array/push (heading :folders) folder)))))
   rows)
 
+(defn listable-sessions
+  "ENTRIES less the sessions nothing was said in -- no message, no title,
+  no fork -- each shell start leaves one behind; HERE, the session open
+  now, stays."
+  [entries here]
+  (def parents @{})
+  (each e entries (when (string? (e "parent_id")) (put parents (e "parent_id") true)))
+  (filter |(or (= here ($ "id")) (parents ($ "id")) (string? ($ "title"))
+               (pos? (or ($ "message_count") 1)))
+          entries))
+
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
   (the sessions begun in this shell's folder) and All: Enter switches to
@@ -331,7 +342,7 @@
               (when (= d (dialog/current model))
                 (if (and (dictionary? v) (v :error))
                   (put d :empty-label (v :error))
-                  (do (set entries (if (indexed? v) v @[]))
+                  (do (set entries (listable-sessions (if (indexed? v) v @[]) (session-id model)))
                     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
                     # The counts arrive with the rows, on the tab the
                     # operator may already have moved to.
