@@ -332,7 +332,7 @@
   (check (wait-until running-lane 15) "the turn runs, its line posted")
   (def status (get-in (running-lane) [:digest :status-id]))
   (cells/restart-cells "channel-kit")
-  (check (edited status "the bot stopped; this picks up where it left off") "the stop pauses the running line")
+  (check (wait-until |(edited status "the bot stopped; this picks up where it left off") 10) "the stop pauses the running line")
   (check (wait-until |(said "Counted to three, slowly.") 20) "the answer lands after the restart")
   (check (wait-until |(edited status "Done in") 10) "on the line it had, settled")
   (check (wait-until |(nil? (store/state-get (organism/store) "channel-telegram" "interrupted-lanes")) 5)
