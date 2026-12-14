@@ -859,6 +859,12 @@
     (and dlg (dlg :type-through) (string? code) (not ctrl) (not alt))
     (do (dialog/dismiss-dialog model (dlg :on-cancel))
       (unless (model :dialog) (set pass true)))
+    # Esc Esc in one read decodes as Alt+Esc (term/input): over a dialog
+    # it is the two presses it was, so a nested step closes, not one level.
+    (and dlg (= code :escape) alt (not ctrl))
+    (let [plain (merge k {:code :escape :mod 0})]
+      (dialog/picker-dialog-key model plain)
+      (when (model :dialog) (dialog/picker-dialog-key model plain)))
     # An open dialog owns every remaining key.
     dlg (dialog/picker-dialog-key model k)
     (when-let [f (and (index-of true (map matches [:history-dialog :sessions-dialog]))

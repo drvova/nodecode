@@ -1378,4 +1378,13 @@
   (def many (keys-row 60))
   (check (and many (string/find "↑↓  scroll" many)) many))
 
+(deftest "Esc Esc in one read (Alt+Esc) closes a nested step whole, as two presses would"
+  (def model (frame-model 100 30))
+  (def outer (dialog/open-picker-dialog model "Outer" [(dialog/picker-row :label "one" :value 1)] nil))
+  (dialog/open-picker-dialog model "Inner" [(dialog/picker-row :label "two" :value 2)] nil
+                             :on-cancel (fn [model] (dialog/set-dialog model outer)))
+  (check (= "Inner" ((dialog/current model) :title)))
+  (frame/update model (msg/key :escape :mod msg/mod-alt))
+  (check (nil? (dialog/current model)) (string/format "%j" (get (dialog/current model) :title))))
+
 (finish)
