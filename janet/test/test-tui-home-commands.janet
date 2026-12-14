@@ -134,6 +134,7 @@
   (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})})
   (def model (frame-model))
   (run-line model "/context")
+  (def list (dialog/current model))
   (press model :down) (press model :enter)
   (def d (dialog/current model))
   (check (= "Context / tools" (d :title)))
@@ -142,6 +143,7 @@
   (press model :escape)
   (def back (dialog/current model))
   (check (= "Context" (back :title)) "Esc goes back")
+  (check (= list back) "to the list itself, at once: no second read a quick Esc would beat")
   (check (= "tools" ((dialog/picker-highlighted-row back) :value)) "on the row it opened from")
   (press model :escape)
   (run-line model "/context")
@@ -163,7 +165,13 @@
   (def back (dialog/current model))
   (check (= "Context" (back :title)) "Esc goes back")
   (check (= :time ((dialog/picker-highlighted-row back) :value)) "on the over time row")
-  (press model :escape))
+  (press model :escape)
+  # Esc Esc in one read from a step closes /context, as two presses would.
+  (run-line model "/context")
+  (press model :down) (press model :enter)
+  (check (= "Context / tools" ((dialog/current model) :title)))
+  (frame/update model (msg/key :escape :mod msg/mod-alt))
+  (check (nil? (dialog/current model)) "closed, not back on the list"))
 
 (deftest "/context: the parts as rows, history opens to its turns, Enter evicts through one"
   (stub)

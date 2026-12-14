@@ -193,10 +193,12 @@
 
 (defn open-context-part
   "/context KEY: the part's items, largest first -- history's turns oldest
-  first, where Enter evicts through one; Esc goes back."
-  [model data key]
+  first, where Enter evicts through one; Esc goes back (to BACK, the
+  /context list it was opened from, at once; else /context read again)."
+  [model data key &opt back]
   (def part (find |(= key ($ "key")) (data "parts")))
   (def sid (session-id model))
+  (var back back)
   # Esc comes back to /context on this part's row.
   (put model :context-part key)
   (def rows (if (= key "history") (history-rows data)
@@ -210,17 +212,20 @@
         (when through
           (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" through}
                     (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                    (show model (string "Evicted " (v "evicted_turn_count") " turns from the context"))))))
+                                    (do (set back nil)
+                                      (show model (string "Evicted " (v "evicted_turn_count") " turns from the context")))))))
         nil))
     :kind :context :context (string " " (context-amount (part "tokens") data))
     :summary-rows @[[(seg :text (part-about key) :tone :muted)]] :empty-label "Nothing here"
     :hint (if (= key "history") "enter evict through  esc back  ↑↓ navigate" "esc back  ↑↓ navigate")
-    :on-cancel (fn [model] (open-context model ""))))
+    # Back at once to the list it came from, so a second Esc closes it; an
+    # evict changed the figures, so the list is read again.
+    :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))
 
 (defn- open-context-time
   "/context's over time, a step of its own: each round's line, Esc back to
   /context on its row (rather than a line left in the composer)."
-  [model v]
+  [model v &opt back]
   (if (v :error) (show model (v :error) :error-p true)
     (do (put model :context-part :time)
       (dialog/open-picker-dialog
@@ -230,7 +235,7 @@
         nil
         :kind :context :empty-label "No rounds yet"
         :hint "esc back  ↑↓ navigate"
-        :on-cancel (fn [model] (open-context model ""))))))
+        :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))))
 
 (defn- context-call [model args then]
   (api-call model "POST" "/api/gateway/slash" {"line" (string "/context" (if (empty? args) "" (string " " args)))
@@ -250,12 +255,13 @@
              (let [rows (context-rows data)
                    back (model :context-part)]
                (put model :context-part nil)
-             (dialog/open-picker-dialog
+             (var ctx nil)
+             (set ctx (dialog/open-picker-dialog
                model "Context" rows
                (fn [model key]
-                 (cond (= key :time) (context-call model "time" (fn [model v] (open-context-time model v)))
+                 (cond (= key :time) (context-call model "time" (fn [model v] (open-context-time model v ctx)))
                        (= key :free) nil
-                       (open-context-part model data key))
+                       (open-context-part model data key ctx))
                  nil)
                :kind :context
                :summary (data "summary") :summary-tone (keyword (data "summary_tone"))
@@ -266,7 +272,7 @@
                :enter-keeps true
                :hint "enter open  esc close  ↑↓ navigate"
                :hint-for (fn [d] (if (= :free (get (dialog/picker-highlighted-row d) :value))
-                                   "esc close  ↑↓ navigate" "enter open  esc close  ↑↓ navigate"))))
+                                   "esc close  ↑↓ navigate" "enter open  esc close  ↑↓ navigate")))))
              # A part by no name: said as a refusal, the line back to fix.
              (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
              (do (when (empty? (editor/value (model :editor)))
