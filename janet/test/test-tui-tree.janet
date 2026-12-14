@@ -424,4 +424,17 @@
   (def row (find |(string/find "esc  clear search" $) (frame/compose-frame model)))
   (check (and row (not (string/find "fold" row))) (string row)))
 
+(deftest "tree: a long prompt shows as far as the row has room, and a cut says so"
+  (def ask "Run sleep 2 then echo hello > a.txt, then say done and list the folder")
+  (def entries
+    @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "is_head" true
+        "turn_number" 1 "prompt" ask "parent_turn_id" :null "depth" 0 "lanes" @[] "fork" false}])
+  (stub-gateway @{base [200 @{"checkpoints" entries}]})
+  (def model (frame-model 200 40))
+  (commands/execute-slash-command model "/tree")
+  (check (find |(string/find ask $) (frame/compose-frame model)) "wide: whole")
+  (frame/update model (msg/window-size 70 30))
+  (def row (find |(string/find "Run sleep 2" $) (frame/compose-frame model)))
+  (check (and row (string/find "…" row)) (string row)))
+
 (finish)

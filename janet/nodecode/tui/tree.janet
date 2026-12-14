@@ -155,16 +155,17 @@
     text))
 
 (defn checkpoint-row-excerpt
-  "TEXT's first line cut at 48 characters, `…' marking the cut -- the row's excerpt of a prompt
+  "TEXT's first line cut at CAP (48) characters, `…' marking the cut -- the row's excerpt of a prompt
   or of a tool command -- and \"\" for anything that is not a string."
-  [text]
+  [text &opt cap]
+  (default cap 48)
   (if (or (string? text) (buffer? text))
     (let [line (string/slice text 0 (or (string/find "\n" text) (length text)))]
       (var n 0)
       (var cut (length line))
       (for i 0 (length line)
         (when (not= 0x80 (band (in line i) 0xC0))
-          (when (= n 48) (set cut i) (break))
+          (when (= n cap) (set cut i) (break))
           (++ n)))
       # A cut excerpt says so: one that stopped mid-sentence read as whole.
       (if (< cut (length line)) (string (string/slice line 0 cut) "…") line))
@@ -413,7 +414,7 @@
                ;(if head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)
                           (seg :text " " :tone plain)] [])
                (seg :text arrow :tone quiet)])
-    (def ask [(seg :text (checkpoint-row-excerpt (prompt-words ((node :entry) "prompt")))
+    (def ask [(seg :text (checkpoint-row-excerpt (prompt-words ((node :entry) "prompt")) 400)
                      :tone (cond head :title
                                  (= ending "cancelled") quiet
                                  (node :on-chain) :foreground
@@ -543,8 +544,9 @@
   (def on-chain (yes (entry "on_head_chain")))
   (def lanes (let [l (entry "lanes")] (if (indexed? l) (map yes l) [])))
   (def indent (tree-lane-prefix (yes (entry "fork")) lanes))
-  (def ask (checkpoint-row-excerpt (prompt-words (entry "prompt"))))
-  (def command (checkpoint-row-excerpt (entry "tool_command")))
+  # The row's clip cuts at the room it has: a fixed cap left 80 columns blank.
+  (def ask (checkpoint-row-excerpt (prompt-words (entry "prompt")) 400))
+  (def command (checkpoint-row-excerpt (entry "tool_command") 400))
   (def caret (if (and (not child) children) (if open "▾ " "▸ ") ""))
   (def origin (str (entry "origin")))
   (def text (if user
