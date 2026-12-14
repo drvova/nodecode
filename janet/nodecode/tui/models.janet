@@ -437,7 +437,7 @@
 
 (set open-models-picker
   (fn open-models-picker
-    [model &named lands then provider tab]
+    [model &named lands then provider tab setup]
     (def lands (or lands :session))
     (var state nil)
     (var aux nil)
@@ -447,7 +447,8 @@
     # stays, so the list is never empty and the empty label never shows).
     (var load-error (when (model :disconnected) "the organism is not connected"))
     (var d nil)
-    (defn on-tab [] (get-in d [:tabs (or (d :tab) 0) :value]))
+    # Setup's model step has no tabs: it picks the main model alone.
+    (defn on-tab [] (if setup "main" (get-in d [:tabs (or (d :tab) 0) :value])))
     (set d (dialog/open-picker-dialog
              model "Models" @[]
              (fn [model tokens]
@@ -495,7 +496,11 @@
              :on-cancel (and then (fn [model] (then model nil)))))
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))
-      (put d :rows (if (= lands :backup) (array ;model-rows)
+      (put d :rows (cond
+                     (= lands :backup) (array ;model-rows)
+                     # Setup chose the provider a step back: its models alone.
+                     setup @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
+                             ;(if provider (filter |(not ($ :heading)) model-rows) model-rows)]
                      @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
                        ;(auxiliary-rows aux model-rows) ;(decider-rows decider)
                        (row :label "Connect a provider…" :value :connect :detail "save a provider's key")
@@ -509,7 +514,7 @@
                     (setter v)
                     # The tab that shows these rows opens on its first: the one in use.
                     (restock (= own-tab (on-tab)))))))
-    (unless (= lands :backup)
+    (unless (or setup (= lands :backup))
       (dialog/register-picker-tabs d models-tabs (tab-index tab))
       (read-into "/api/gateway/failover" "backup" (fn [v] (set state v)))
       (read-into "/api/gateway/auxiliary-model" "aux" (fn [v] (set aux v)))

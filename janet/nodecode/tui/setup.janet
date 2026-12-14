@@ -322,7 +322,7 @@
 (set stage-model
      (fn [model run chosen]
        (models/open-models-picker
-         model :lands :default :provider chosen
+         model :lands :default :provider chosen :setup true
          :then (fn [model picked]
                  (if picked
                    (do (put run :model picked) (stage-effort model run))

@@ -179,6 +179,9 @@
   (choose model "loop")
   (check (string/find "Step 2. Choose model" (context model)) "a local provider goes straight on")
   (check (frame-carries? model "small"))
+  (check (nil? ((dialog/current model) :tabs)) "the model step has no tabs")
+  (check (not (frame-carries? model "Connect a provider")) "nor the Connect row: step 1 chose")
+  (check (not (find |($ :heading) ((dialog/current model) :rows))) "nor the provider's heading")
   (choose model "large")
   (check (deep= ["POST" "/api/gateway/model" {"provider" "loop" "model" "large"}]
                 (find |(= "/api/gateway/model" ($ 1)) calls)) "the default model lands")
