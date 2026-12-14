@@ -204,7 +204,7 @@
     (let [lines (seq [id :in (sort (keys hosts)) :let [host (hosts id) home (home-target host)]]
                   (string id ": " (if home (string "home is " (home-words home))
                                     "no home channel; /sethome in the one you want sets it")))]
-      (if (empty? lines) "no channel adapters running" (string/join lines "\n")))
+      (if (empty? lines) "no channel adapter is running: /channels sets one up" (string/join lines "\n")))
     (let [[host target] held]
       (cond
         (empty? words)

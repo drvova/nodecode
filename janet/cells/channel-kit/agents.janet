@@ -174,12 +174,10 @@
                           :detail "the agent a route picks, else the channel itself"
                           :mark (if (= why :room) "" "●"))]))
 
-(defn agent-command
-  "/agent ARGS typed in ROOM for the person SOURCE describes: which agent
-  answers there and why; NAME hands ROOM to that agent, default gives it
-  back to the routes."
-  [args room &opt source]
-  (def [host target] (or (room-host room) (errorf "%s is no room of a running channel" room)))
+(defn- agent-in-room
+  "agent-command in the room HELD names ([host target])."
+  [held args room source]
+  (def [host target] held)
   (def here (if (target :thread-id) "thread" "channel"))
   (def names (map first (host :agents)))
   (def words (string/trim (or args "")))
@@ -203,3 +201,12 @@
     (errorf "no agent %s; %s" words (if (empty? names) (string "channels." (host :id) ".agents defines none")
                                      (string "the agents are " (string/join names ", "))))
     (do (hand words) (string "this " here " is answered by " (who words) " from its next ask"))))
+
+(defn agent-command
+  "/agent ARGS typed in ROOM for the person SOURCE describes: which agent
+  answers there and why; NAME hands ROOM to that agent, default gives it
+  back to the routes. From a shell, where it is asked."
+  [args room &opt source]
+  (if-let [held (room-host room)]
+    (agent-in-room held args room source)
+    "agent: who answers is a channel room's -- ask there, in /agent"))

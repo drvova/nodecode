@@ -216,6 +216,7 @@
   (check (= agent-folder ((store/session (organism/store) lane) "cwd")) "the lane works in the agent's folder")
   (check (string/find "answered by" ((k 'agent-command) "default" room)))
   (check-error "no agent ghost" ((k 'agent-command) "ghost" room))
+  (check (string/find "a channel room's" ((k 'agent-command) "" "s-not-a-room")) "from a shell it says where it is asked")
   (check-error "a provider needs its model" ((k 'agent-entry) "telegram" "x" @{"provider" "mock"}))
   (check-error "matches nothing" ((k 'route-entry) "telegram" 0 @{"agent" "scout"} (host :agents))))
 
