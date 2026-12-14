@@ -1199,7 +1199,7 @@
   ;; a struct (a grammar whose :main is the entry), a bracket tuple (a sequence) or an
   ;; operator form. Captures go on a stack that is cut back whenever a branch fails, and
   ;; tagged captures are remembered for backref and backmatch.
-  (define-record-type jpeg (fields pattern) (sealed #t) (nongenerative janet-peg))
+  (define-record-type jpeg (fields pattern (mutable matcher)) (sealed #t) (nongenerative janet-peg))
   (define peg-builtins
     (let* ([g (make-hashtable equal-hash equal?)]
           [r (lambda (k v) (hashtable-set! g ($kw k) v))])
@@ -1214,219 +1214,276 @@
                 '("d" "a" "w" "s" "h"))
       g))
   (define (peg-pattern x) (if (jpeg? x) (jpeg-pattern x) x))
-  (define ($peg/compile p) (if (jpeg? p) p (make-jpeg p)))
+  (define ($peg/compile p) (if (jpeg? p) p (make-jpeg p (peg-compile p))))
   (define (peg-head x)
     (and (pair? x) (or (and (symbol? (car x)) (car x)) (and (fixnum? (car x)) 'repeat-n))))
   (define (pfail fmt . args) (apply jfail (string-append "peg: " fmt) args))
-  (define (byte-set spec) (map char->integer (string->list spec)))
+  ;; Compilation turns a pattern into a matcher, (lambda (st i) ...) -> end index or #f, built
+  ;; once from closures. Every matcher of one match shares a state: the input, the current end
+  ;; of text (sub, til and split narrow it), the capture stack and the tagged captures.
+  (define-record-type pst (fields bytes (mutable n) (mutable caps) (mutable tags) args) (sealed #t))
+  (define (pst-push! st v tag)
+    (pst-caps-set! st (cons v (pst-caps st)))
+    (unless (eq? tag jnil) (pst-tags-set! st (cons (cons tag v) (pst-tags st)))))
+  (define-syntax with-restore
+    ;; Runs body; on #f, puts the capture stack and tags back as they were.
+    (syntax-rules ()
+      [(_ st body) (let ([c (pst-caps st)] [t (pst-tags st)])
+                     (or body (begin (pst-caps-set! st c) (pst-tags-set! st t) #f)))]))
+  (define-syntax probe
+    ;; Runs body for its result only: captures and tags are put back either way.
+    (syntax-rules ()
+      [(_ st body) (let ([c (pst-caps st)] [t (pst-tags st)])
+                     (let ([r body]) (pst-caps-set! st c) (pst-tags-set! st t) r))]))
+  (define (peg-collect st thunk)
+    ;; Runs thunk with a fresh capture stack; returns the result and the captures it made.
+    (let ([saved (pst-caps st)])
+      (pst-caps-set! st '())
+      (let* ([r (thunk)] [got (reverse (pst-caps st))])
+        (pst-caps-set! st saved)
+        (values r got))))
+  (define (sub-string st a b) (bv->s (bv-sub (pst-bytes st) a b)))
+  (define (opt-tag rest) (if (pair? rest) (car rest) jnil))
 
-  (define (peg-run pat bytes start args)
-    (let ([n (bytevector-length bytes)]
-          [caps '()]      ; capture stack, newest first
-          [tags '()]      ; (tag . value) for tagged captures, newest first
-          [mode #t])      ; #f while inside drop/look-style non-capturing contexts
-      (define (push! v tag)
-        (when mode
-          (set! caps (cons v caps))
-          (unless (eq? tag jnil) (set! tags (cons (cons tag v) tags)))))
-      (define (sub-string a b) (bv->s (bv-sub bytes a b)))
-      (define (snapshot) (cons caps tags))
-      (define (restore! s) (set! caps (car s)) (set! tags (cdr s)))
-      (define (opt-tag rest) (if (pair? rest) (car rest) jnil))
-      (define (lookup-rule k grammars)
-        (let loop ([gs grammars])
-          (cond [(null? gs) (cons (or (hashtable-ref peg-builtins k #f) (pfail "unknown rule ~a" ($describe k))) '())]
-                [(table-lookup (car gs) k #f) => (lambda (p) (cons p gs))]
+  (define (peg-compile pat)
+    (let ([rules (make-eq-hashtable)])   ; grammar table -> (key -> box of matcher)
+      (define (rule k gs)
+        (let loop ([gs gs])
+          (cond [(null? gs)
+                 (let ([b (hashtable-ref peg-builtins k #f)])
+                   (unless b (pfail "unknown rule ~a" ($describe k)))
+                   (rule-in peg-builtins k b '()))]
+                [(table-lookup (car gs) k #f) => (lambda (p) (rule-in (car gs) k p gs))]
                 [else (loop (cdr gs))])))
-      ;; Runs body with captures collected separately; returns (values result-index captures).
-      (define (collect thunk)
-        (let ([saved caps])
-          (set! caps '())
-          (let ([r (thunk)])
-            (let ([got (reverse caps)])
-              (set! caps saved)
-              (values r got)))))
-      (define (m p i gs)
+      ;; One matcher per rule of a grammar; a box breaks the cycle of recursive rules.
+      (define (rule-in g k p gs)
+        (let* ([per (or (hashtable-ref rules g #f) (let ([h (make-hashtable equal-hash equal?)]) (hashtable-set! rules g h) h))]
+               [bx (hashtable-ref per k #f)])
+          (if bx
+              (lambda (st i) ((unbox bx) st i))
+              (let ([bx (box #f)])
+                (hashtable-set! per k bx)
+                (set-box! bx (c p gs))
+                (unbox bx)))))
+      (define (c p gs)
         (cond
-          ;; Pattern strings hold one character per byte, so they compare without conversion.
           [(string? p)
-           (let ([len (string-length p)])
-             (and (fx<= (fx+ i len) n)
-                  (let loop ([j 0]) (or (and (fx= j len) (fx+ i j))
-                                        (and (fx= (char->integer (string-ref p j)) (bytevector-u8-ref bytes (fx+ i j))) (loop (fx+ j 1)))))))]
-          [(fixnum? p) (if (fx>= p 0) (and (fx<= (fx+ i p) n) (fx+ i p)) (and (fx< (fx- n i) (fx- p)) i))]
-          [(eq? p #t) i]
-          [(eq? p #f) #f]
-          [(jkw? p) (let ([e (lookup-rule p gs)]) (m (car e) i (cdr e)))]
+           (let ([len (string-length p)] [codes (map char->integer (string->list p))])
+             (lambda (st i)
+               (let ([bytes (pst-bytes st)])
+                 (and (fx<= (fx+ i len) (pst-n st))
+                      (let loop ([j i] [cs codes])
+                        (cond [(null? cs) j]
+                              [(fx= (car cs) (bytevector-u8-ref bytes j)) (loop (fx+ j 1) (cdr cs))]
+                              [else #f]))))))]
+          [(fixnum? p)
+           (if (fx>= p 0)
+               (lambda (st i) (and (fx<= (fx+ i p) (pst-n st)) (fx+ i p)))
+               (lambda (st i) (and (fx< (fx- (pst-n st) i) (fx- p)) i)))]
+          [(eq? p #t) (lambda (st i) i)]
+          [(eq? p #f) (lambda (st i) #f)]
+          [(jkw? p) (rule p gs)]
           [(hashtable? p)
            (let ([main (table-lookup p ($kw "main") #f)])
              (unless main (pfail "grammar has no :main rule"))
-             (m main i (cons p gs)))]
-          [(vector? p) (seq (vector->list p) i gs)]
-          [(peg-head p) => (lambda (h) (op h (if (eq? h 'repeat-n) p (cdr p)) i gs))]
-          [(and (pair? p) (string? (car p))) (seq p i gs)]
+             (rule-in p ($kw "main") main (cons p gs)))]
+          [(vector? p) (seq (map (lambda (x) (c x gs)) (vector->list p)))]
+          [(peg-head p) => (lambda (h) (op h (if (eq? h 'repeat-n) p (cdr p)) gs))]
           [else (pfail "bad pattern ~a" ($describe p))]))
-      (define (seq ps i gs)
-        (let ([s (snapshot)])
-          (let loop ([ps ps] [i i])
-            (cond [(null? ps) i]
-                  [(m (car ps) i gs) => (lambda (j) (loop (cdr ps) j))]
-                  [else (restore! s) #f]))))
-      (define (repeat p i gs lo hi)
-        (let ([s (snapshot)])
-          (let loop ([i i] [k 0])
-            (let ([j (and (or (not hi) (fx< k hi)) (m p i gs))])
-              (cond [(and j (not (fx= j i))) (loop j (fx+ k 1))]
-                    [j (if (fx>= (fx+ k 1) lo) j (loop j (fx+ k 1)))]
-                    [(fx>= k lo) i]
-                    [else (restore! s) #f])))))
-      (define (op h a i gs)
-        (case h
-          [(range) (and (fx< i n)
-                        (let ([c (bytevector-u8-ref bytes i)])
-                          (and (exists (lambda (r) (fx<= (char->integer (string-ref r 0)) c (char->integer (string-ref r 1)))) a)
-                               (fx+ i 1))))]
-          [(set) (and (fx< i n)
-                      (let ([c (integer->char (bytevector-u8-ref bytes i))] [chars (car a)])
-                        (let scan ([k 0]) (and (fx< k (string-length chars))
-                                               (or (char=? c (string-ref chars k)) (scan (fx+ k 1))))))
-                      (fx+ i 1))]
-          [(sequence *) (seq a i gs)]
-          [(choice +) (let ([s (snapshot)])
-                        (let loop ([ps a]) (cond [(null? ps) #f]
-                                                 [(m (car ps) i gs) => values]
-                                                 [else (restore! s) (loop (cdr ps))])))]
-          [(any) (repeat (car a) i gs 0 #f)]
-          [(some) (repeat (car a) i gs 1 #f)]
-          [(opt ?) (or (m (car a) i gs) i)]
-          [(between) (repeat (caddr a) i gs (car a) (cadr a))]
-          [(at-least) (repeat (cadr a) i gs (car a) #f)]
-          [(at-most) (repeat (cadr a) i gs 0 (car a))]
-          [(repeat) (repeat (cadr a) i gs (car a) (car a))]
-          [(repeat-n) (repeat (cadr a) i gs (car a) (car a))]
-          [(if) (let ([s (snapshot)]) (if (m (car a) i gs) (begin (restore! s) (m (cadr a) i gs)) #f))]
-          [(if-not) (let ([s (snapshot)]) (if (m (car a) i gs) (begin (restore! s) #f) (m (cadr a) i gs)))]
-          [(not !) (let ([s (snapshot)]) (if (m (car a) i gs) (begin (restore! s) #f) i))]
-          [(look >) (let* ([off (if (null? (cdr a)) 0 (car a))] [p (if (null? (cdr a)) (car a) (cadr a))]
-                           [j (fx+ i off)] [s (snapshot)])
-                      (and (fx<= 0 j n) (if (m p j gs) (begin (restore! s) i) #f)))]
-          [(to) (let loop ([j i]) (cond [(fx> j n) #f]
-                                        [(let ([s (snapshot)]) (or (and (m (car a) j gs) (begin (restore! s) #t)) (begin (restore! s) #f))) j]
-                                        [else (loop (fx+ j 1))]))]
-          [(thru) (let loop ([j i]) (cond [(fx> j n) #f] [(m (car a) j gs) => values] [else (loop (fx+ j 1))]))]
-          [(capture <- quote)
-           (let ([j (m (car a) i gs)]) (and j (begin (push! (sub-string i j) (opt-tag (cdr a))) j)))]
-          [(group)
-           (let-values ([(j got) (collect (lambda () (m (car a) i gs)))])
-             (and j (begin (push! (list->jarray got) (opt-tag (cdr a))) j)))]
-          [(accumulate %)
-           (let-values ([(j got) (collect (lambda () (m (car a) i gs)))])
-             (and j (begin (push! (apply string-append (map to-string got)) (opt-tag (cdr a))) j)))]
-          [(replace /)
-           (let-values ([(j got) (collect (lambda () (m (car a) i gs)))])
-             (and j (let* ([sub (cadr a)]
-                           [v (cond [(procedure? sub) (apply sub (if (null? got) (list (sub-string i j)) got))]
-                                    [(hashtable? sub) ($get sub (if (null? got) (sub-string i j) (car got)))]
-                                    [else sub])])
-                      (push! v (opt-tag (cddr a))) j)))]
-          [(cmt)
-           (let-values ([(j got) (collect (lambda () (m (car a) i gs)))])
-             (and j (let ([v (apply (cadr a) got)])
-                      (and (jtruthy v) (begin (push! v (opt-tag (cddr a))) j)))))]
-          [(number)
-           (let ([j (m (car a) i gs)])
-             (and j (let ([v (string->number (sub-string i j))])
-                      (and v (begin (push! (jnorm v) (opt-tag (cdr a))) j)))))]
-          [(constant) (push! (car a) (opt-tag (cdr a))) i]
-          [(position $) (push! i (opt-tag a)) i]
-          [(line column)
-           (let loop ([k 0] [line 1] [col 1])
-             (if (fx= k i)
-                 (begin (push! (if (eq? h 'line) line col) (opt-tag a)) i)
-                 (if (fx= (bytevector-u8-ref bytes k) 10) (loop (fx+ k 1) (fx+ line 1) 1) (loop (fx+ k 1) line (fx+ col 1)))))]
-          [(argument) (push! (list-ref args (car a)) (opt-tag (cdr a))) i]
-          [(drop) (let-values ([(j got) (collect (lambda () (m (car a) i gs)))]) j)]
-          [(backref ->)
-           (let ([e (assoc (car a) tags)])
-             (and e (begin (push! (cdr e) (opt-tag (cdr a))) i)))]
-          [(backmatch)
-           (let ([e (if (null? a) (and (pair? caps) (cons #f (car caps))) (assoc (car a) tags))])
-             (and e (m (to-string (cdr e)) i gs)))]
-          [(error)
-           (let ([j (if (null? a) i (m (car a) i gs))])
-             (and j (pfail "match error at line ~a" (let loop ([k 0] [l 1]) (if (fx= k i) l (loop (fx+ k 1) (if (fx= (bytevector-u8-ref bytes k) 10) (fx+ l 1) l)))))))]
-          ;; (sub window p): p must match inside the text window matched; consumes the window.
-          [(sub) (let ([w (m (car a) i gs)])
-                   (and w (let ([saved n])
-                            (set! n w)
-                            (let ([r (m (cadr a) i gs)]) (set! n saved) (and r w)))))]
-          ;; (til terminus p): p must match the text before the terminus; consumes through it.
-          [(til) (let loop ([t i])
-                   (cond [(fx> t n) #f]
-                         [(let ([s (snapshot)]) (let ([e (m (car a) t gs)]) (restore! s) e))
-                          => (lambda (e) (let ([saved n])
-                                           (set! n t)
-                                           (let ([r (m (cadr a) i gs)]) (set! n saved) (and r e))))]
-                         [else (loop (fx+ t 1))]))]
-          ;; (split sep p): p must match every chunk between separators; consumes all input.
-          [(split)
-           (let ([saved n])
-             (let outer ([text i] [chunk-start i])
-               (if (fx> text saved)
-                   saved
-                   (let find ([text text])
-                     (let* ([chunk-end text]
-                            [check (and (fx<= text saved) (let ([s (snapshot)]) (let ([c (m (car a) text gs)]) (restore! s) c)))])
-                       (cond [(and (not check) (fx< text saved)) (find (fx+ text 1))]
-                             [else
-                              (let ([next (or check (fx+ saved 1))])
-                                (set! n chunk-end)
-                                (let ([r (m (cadr a) chunk-start gs)])
-                                  (set! n saved)
-                                  (cond [(not r) #f]
-                                        [(fx= next chunk-start) #f]
-                                        [else (outer next next)])))]))))))]
-          [(nth)
-           (let-values ([(j got) (collect (lambda () (m (cadr a) i gs)))])
-             (and j (fx< (car a) (length got)) (begin (push! (list-ref got (car a)) (opt-tag (cddr a))) j)))]
-          [(only-tags) (let-values ([(j got) (collect (lambda () (m (car a) i gs)))]) j)]
-          [(unref)
-           (let* ([before tags] [j (m (car a) i gs)])
-             (and j (let keep ([ts tags] [acc '()])
-                      (if (eq? ts before)
-                          (begin (set! tags (append (reverse acc) before)) j)
-                          (keep (cdr ts) (if (and (pair? (cdr a)) (not (equal? (caar ts) (cadr a)))) (cons (car ts) acc) acc))))))]
-          [(uint int uint-be int-be)
-           (let ([w (car a)])
-             (and (fx<= (fx+ i w) n)
-                  (let* ([be? (memq h '(uint-be int-be))]
-                         [u (let loop ([k 0] [acc 0])
-                              (if (fx= k w) acc
-                                  (loop (fx+ k 1) (+ (* acc 256) (bytevector-u8-ref bytes (fx+ i (if be? k (fx- w k 1))))))))]
-                         [v (if (and (memq h '(int int-be)) (fx> w 0) (>= u (expt 2 (- (* 8 w) 1)))) (- u (expt 2 (* 8 w))) u)])
-                    (push! (jnorm v) (opt-tag (cdr a)))
-                    (fx+ i w))))]
-          ;; (cms p f): like cmt, but splices the indexed value f returns into the captures.
-          [(cms)
-           (let-values ([(j got) (collect (lambda () (m (car a) i gs)))])
-             (and j (let ([v (apply (cadr a) got)])
-                      (and (jtruthy v)
-                           (begin (for-each (lambda (x) (push! x jnil)) (if (or (jarray? v) (vector? v) (list? v)) ($->list v) (list v)))
-                                  j)))))]
-          [(debug ??) i]
-          [(lenprefix)
-           (let-values ([(j got) (collect (lambda () (m (car a) i gs)))])
-             (and j (pair? got) (fixnum? (car got)) (repeat (cadr a) j gs (car got) (car got))))]
-          [else (pfail "unknown operator ~a" h)]))
-      (let ([r (m pat start '())])
-        (and r (cons r (reverse caps))))))
+      (define (seq ms)
+        (cond [(null? ms) (lambda (st i) i)]
+              [(null? (cdr ms)) (car ms)]
+              [else (lambda (st i)
+                      (with-restore st
+                        (let loop ([ms ms] [i i])
+                          (cond [(null? ms) i]
+                                [((car ms) st i) => (lambda (j) (loop (cdr ms) j))]
+                                [else #f]))))]))
+      (define (repeat m lo hi)
+        (lambda (st i)
+          (with-restore st
+            (let loop ([i i] [k 0])
+              (let ([j (and (or (not hi) (fx< k hi)) (m st i))])
+                (cond [(and j (not (fx= j i))) (loop j (fx+ k 1))]
+                      [j (if (fx>= (fx+ k 1) lo) j (loop j (fx+ k 1)))]
+                      [(fx>= k lo) i]
+                      [else #f]))))))
+      (define (capture-op m rest f)
+        ;; Runs m with its own capture stack, then pushes (f start end got) unless it is #f.
+        (lambda (st i)
+          (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
+            (and j (let ([v (f i j got)]) (and v (begin (pst-push! st (car v) (opt-tag rest)) j)))))))
+      (define (narrow st end thunk)
+        (let ([saved (pst-n st)]) (pst-n-set! st end) (let ([r (thunk)]) (pst-n-set! st saved) r)))
+      (define (op h a gs)
+        (let ([sub (lambda (k) (c (list-ref a k) gs))])
+          (case h
+            [(range)
+             (let ([rs (map (lambda (r) (cons (char->integer (string-ref r 0)) (char->integer (string-ref r 1)))) a)])
+               (lambda (st i)
+                 (and (fx< i (pst-n st))
+                      (let ([ch (bytevector-u8-ref (pst-bytes st) i)])
+                        (and (exists (lambda (r) (fx<= (car r) ch (cdr r))) rs) (fx+ i 1))))))]
+            [(set)
+             (let ([v (make-vector 256 #f)])
+               (for-each (lambda (ch) (vector-set! v (char->integer ch) #t)) (string->list (car a)))
+               (lambda (st i)
+                 (and (fx< i (pst-n st)) (vector-ref v (bytevector-u8-ref (pst-bytes st) i)) (fx+ i 1))))]
+            [(sequence *) (seq (map (lambda (x) (c x gs)) a))]
+            [(choice +)
+             (let ([ms (map (lambda (x) (c x gs)) a)])
+               (lambda (st i)
+                 (let loop ([ms ms])
+                   (cond [(null? ms) #f]
+                         [(with-restore st ((car ms) st i)) => values]
+                         [else (loop (cdr ms))]))))]
+            [(any) (repeat (sub 0) 0 #f)]
+            [(some) (repeat (sub 0) 1 #f)]
+            [(opt ?) (let ([m (sub 0)]) (lambda (st i) (or (with-restore st (m st i)) i)))]
+            [(between) (repeat (sub 2) (car a) (cadr a))]
+            [(at-least) (repeat (sub 1) (car a) #f)]
+            [(at-most) (repeat (sub 1) 0 (car a))]
+            [(repeat repeat-n) (repeat (sub 1) (car a) (car a))]
+            [(if) (let ([m1 (sub 0)] [m2 (sub 1)]) (lambda (st i) (and (probe st (m1 st i)) (m2 st i))))]
+            [(if-not) (let ([m1 (sub 0)] [m2 (sub 1)]) (lambda (st i) (and (not (probe st (m1 st i))) (m2 st i))))]
+            [(not !) (let ([m (sub 0)]) (lambda (st i) (and (not (probe st (m st i))) i)))]
+            [(look >) (let ([off (if (null? (cdr a)) 0 (car a))] [m (c (if (null? (cdr a)) (car a) (cadr a)) gs)])
+                        (lambda (st i) (let ([j (fx+ i off)]) (and (fx<= 0 j (pst-n st)) (probe st (m st j)) i))))]
+            [(to) (let ([m (sub 0)])
+                    (lambda (st i) (let loop ([j i]) (cond [(fx> j (pst-n st)) #f] [(probe st (m st j)) j] [else (loop (fx+ j 1))]))))]
+            [(thru) (let ([m (sub 0)])
+                      (lambda (st i) (let loop ([j i]) (cond [(fx> j (pst-n st)) #f] [(with-restore st (m st j)) => values] [else (loop (fx+ j 1))]))))]
+            [(capture <- quote)
+             (let ([m (sub 0)] [tag (opt-tag (cdr a))])
+               (lambda (st i) (let ([j (m st i)]) (and j (begin (pst-push! st (sub-string st i j) tag) j)))))]
+            [(group) (capture-op (sub 0) (cdr a) (lambda (i j got) (list (list->jarray got))))]
+            [(accumulate %) (capture-op (sub 0) (cdr a) (lambda (i j got) (list (apply string-append (map to-string got)))))]
+            [(replace /)
+             (let ([m (sub 0)] [f (cadr a)] [tag (opt-tag (cddr a))])
+               (lambda (st i)
+                 (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
+                   (and j (let ([v (cond [(procedure? f) (apply f (if (null? got) (list (sub-string st i j)) got))]
+                                         [(hashtable? f) ($get f (if (null? got) (sub-string st i j) (car got)))]
+                                         [else f])])
+                            (pst-push! st v tag) j)))))]
+            [(cmt)
+             (let ([m (sub 0)] [f (cadr a)] [tag (opt-tag (cddr a))])
+               (lambda (st i)
+                 (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
+                   (and j (let ([v (apply f got)]) (and (jtruthy v) (begin (pst-push! st v tag) j)))))))]
+            [(cms)
+             (let ([m (sub 0)] [f (cadr a)])
+               (lambda (st i)
+                 (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
+                   (and j (let ([v (apply f got)])
+                            (and (jtruthy v)
+                                 (begin (for-each (lambda (x) (pst-push! st x jnil))
+                                                  (if (or (jarray? v) (vector? v) (list? v)) ($->list v) (list v)))
+                                        j)))))))]
+            [(number)
+             (let ([m (sub 0)] [tag (opt-tag (cdr a))])
+               (lambda (st i) (let ([j (m st i)])
+                                (and j (let ([v (string->number (sub-string st i j))])
+                                         (and v (begin (pst-push! st (jnorm v) tag) j)))))))]
+            [(constant) (let ([v (car a)] [tag (opt-tag (cdr a))]) (lambda (st i) (pst-push! st v tag) i))]
+            [(position $) (let ([tag (opt-tag a)]) (lambda (st i) (pst-push! st i tag) i))]
+            [(line column)
+             (let ([tag (opt-tag a)])
+               (lambda (st i)
+                 (let loop ([k 0] [line 1] [col 1])
+                   (if (fx= k i)
+                       (begin (pst-push! st (if (eq? h 'line) line col) tag) i)
+                       (if (fx= (bytevector-u8-ref (pst-bytes st) k) 10) (loop (fx+ k 1) (fx+ line 1) 1) (loop (fx+ k 1) line (fx+ col 1)))))))]
+            [(argument) (let ([k (car a)] [tag (opt-tag (cdr a))]) (lambda (st i) (pst-push! st (list-ref (pst-args st) k) tag) i))]
+            [(drop only-tags) (let ([m (sub 0)]) (lambda (st i) (let-values ([(j got) (peg-collect st (lambda () (m st i)))]) j)))]
+            [(backref ->)
+             (let ([key (car a)] [tag (opt-tag (cdr a))])
+               (lambda (st i) (let ([e (assoc key (pst-tags st))]) (and e (begin (pst-push! st (cdr e) tag) i)))))]
+            [(backmatch)
+             (lambda (st i)
+               (let ([e (if (null? a) (and (pair? (pst-caps st)) (cons #f (car (pst-caps st)))) (assoc (car a) (pst-tags st)))])
+                 (and e ((c (to-string (cdr e)) gs) st i))))]
+            [(error)
+             (let ([m (if (null? a) (lambda (st i) i) (sub 0))])
+               (lambda (st i)
+                 (let ([j (m st i)])
+                   (and j (pfail "match error at line ~a"
+                                 (let loop ([k 0] [l 1]) (if (fx= k i) l (loop (fx+ k 1) (if (fx= (bytevector-u8-ref (pst-bytes st) k) 10) (fx+ l 1) l)))))))))]
+            [(lenprefix)
+             (let ([m (sub 0)] [body (sub 1)])
+               (lambda (st i)
+                 (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
+                   (and j (pair? got) (fixnum? (car got)) ((repeat body (car got) (car got)) st j)))))]
+            [(sub)
+             (let ([w (sub 0)] [m (sub 1)])
+               (lambda (st i) (let ([end (w st i)]) (and end (narrow st end (lambda () (m st i))) end))))]
+            [(til)
+             (let ([term (sub 0)] [m (sub 1)])
+               (lambda (st i)
+                 (let loop ([t i])
+                   (cond [(fx> t (pst-n st)) #f]
+                         [(probe st (term st t)) => (lambda (e) (and (narrow st t (lambda () (m st i))) e))]
+                         [else (loop (fx+ t 1))]))))]
+            [(split)
+             (let ([sep (sub 0)] [m (sub 1)])
+               (lambda (st i)
+                 (let ([saved (pst-n st)])
+                   (let outer ([text i] [chunk-start i])
+                     (if (fx> text saved)
+                         saved
+                         (let find ([text text])
+                           (let ([check (and (fx<= text saved) (probe st (sep st text)))])
+                             (if (and (not check) (fx< text saved))
+                                 (find (fx+ text 1))
+                                 (let ([next (or check (fx+ saved 1))])
+                                   (and (narrow st text (lambda () (m st chunk-start)))
+                                        (not (fx= next chunk-start))
+                                        (outer next next)))))))))))]
+            [(nth)
+             (let ([k (car a)] [m (sub 1)] [tag (opt-tag (cddr a))])
+               (lambda (st i)
+                 (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
+                   (and j (fx< k (length got)) (begin (pst-push! st (list-ref got k) tag) j)))))]
+            [(unref)
+             (let ([m (sub 0)] [key (and (pair? (cdr a)) (cadr a))])
+               (lambda (st i)
+                 (let* ([before (pst-tags st)] [j (m st i)])
+                   (and j (let keep ([ts (pst-tags st)] [acc '()])
+                            (if (eq? ts before)
+                                (begin (pst-tags-set! st (append (reverse acc) before)) j)
+                                (keep (cdr ts) (if (and key (not (equal? (caar ts) key))) (cons (car ts) acc) acc))))))))]
+            [(uint int uint-be int-be)
+             (let ([w (car a)] [be? (memq h '(uint-be int-be))] [signed? (memq h '(int int-be))] [tag (opt-tag (cdr a))])
+               (lambda (st i)
+                 (and (fx<= (fx+ i w) (pst-n st))
+                      (let* ([u (let loop ([k 0] [acc 0])
+                                  (if (fx= k w) acc
+                                      (loop (fx+ k 1) (+ (* acc 256) (bytevector-u8-ref (pst-bytes st) (fx+ i (if be? k (fx- w k 1))))))))]
+                             [v (if (and signed? (fx> w 0) (>= u (expt 2 (- (* 8 w) 1)))) (- u (expt 2 (* 8 w))) u)])
+                        (pst-push! st (jnorm v) tag)
+                        (fx+ i w)))))]
+            [(debug ??) (lambda (st i) i)]
+            [else (pfail "unknown operator ~a" h)])))
+      (c pat '())))
+
+  ;; Plain (uncompiled) patterns are compiled on first use and remembered while they live.
+  (define compiled-patterns (make-weak-eq-hashtable))
+  (define (peg-matcher p)
+    (cond [(jpeg? p) (jpeg-matcher p)]
+          [(or (string? p) (fixnum? p) (boolean? p) (jkw? p)) (peg-compile p)]
+          [(hashtable-ref compiled-patterns p #f) => values]
+          [else (let ([m (peg-compile p)]) (hashtable-set! compiled-patterns p m) m)]))
+  (define (peg-run m bytes start args)
+    (let* ([st (make-pst bytes (bytevector-length bytes) '() '() args)] [r (m st start)])
+      (and r (cons r (reverse (pst-caps st))))))
+
 
   (define (peg-input who x)
     (cond [(string? x) (s->bv x)] [(jbuffer? x) (bytes-of who x)]
           [else (jfail "~a: expected string or buffer, got ~a" who ($describe x))]))
   (define ($peg/match p text . opt)
     (let* ([start (if (and (pair? opt) (fixnum? (car opt))) (car opt) 0)]
-           [r (peg-run (peg-pattern p) (peg-input 'peg/match text) start (if (pair? opt) (cdr opt) '()))])
+           [r (peg-run (peg-matcher p) (peg-input 'peg/match text) start (if (pair? opt) (cdr opt) '()))])
       (if r (list->jarray (cdr r)) jnil)))
   (define (peg-scan p bytes from)
     (let loop ([i from])
@@ -1434,10 +1491,10 @@
             [(peg-run p bytes i '()) => (lambda (r) (list i (car r) (cdr r)))]
             [else (loop (fx+ i 1))])))
   (define ($peg/find p text . start)
-    (let ([r (peg-scan (peg-pattern p) (peg-input 'peg/find text) (if (pair? start) (car start) 0))])
+    (let ([r (peg-scan (peg-matcher p) (peg-input 'peg/find text) (if (pair? start) (car start) 0))])
       (if r (car r) jnil)))
   (define ($peg/find-all p text . start)
-    (let ([b (peg-input 'peg/find-all text)] [pat (peg-pattern p)])
+    (let ([b (peg-input 'peg/find-all text)] [pat (peg-matcher p)])
       (let loop ([i (if (pair? start) (car start) 0)] [acc '()])
         (let ([r (peg-scan pat b i)])
           (if r
@@ -1445,7 +1502,7 @@
               (loop (fx+ (car r) 1) (cons (car r) acc))
               (list->jarray (reverse acc)))))))
   (define (peg-replace who p sub text all?)
-    (let ([b (peg-input who text)] [pat (peg-pattern p)])
+    (let ([b (peg-input who text)] [pat (peg-matcher p)])
       (let loop ([i 0] [out '()])
         (let ([r (peg-scan pat b i)])
           (if r
