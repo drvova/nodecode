@@ -1,0 +1,6 @@
+{:name "google-gemini-cli"
+ :version "0.1.0"
+ :kind :peripheral
+ :description "Google Cloud Code Assist (the Gemini CLI's backend) as a provider: sign in with Google, Gemini on its own wire."
+ :nodecode ">=0.9.0"
+ :entry ["wire.janet" "cell.janet"]}
