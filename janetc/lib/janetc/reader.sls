@@ -2,9 +2,10 @@
 ;; (janetc reader): Janet source text -> forms in the runtime value model.
 ;;
 ;; Form encoding: (...) -> list, [...] -> vector (tuple), symbols -> symbols, :kw -> jkw,
-;; true/false/nil -> #t/#f/(void), {..} @{..} @[..] @(..) @".." -> rd-coll records whose
-;; items stay unevaluated; 'x ~x ,x ;x -> (quote x) (quasiquote x) (unquote x) (splice x);
-;; |body -> (short-fn body).
+;; true/false/nil -> #t/#f/(void). As in Janet, {..} @{..} @[..] @".." read as real structs,
+;; tables, arrays and buffers whose contents are still unevaluated forms, so macros see
+;; ordinary values. 'x ~x ,x ;x -> (quote x) (quasiquote x) (unquote x) (splice x);
+;; |body -> (short-fn body). Integer literals beyond +/-2^53 read as flonums, as Janet's doubles.
 (library (janetc reader)
   (export read-janet-file read-janet-string)
   (import (chezscheme) (janet runtime))
@@ -96,8 +97,11 @@
                            [radix (string->number (substring digits 0 idx))]
                            [v (and radix (string->number (substring digits (+ idx 1) (string-length digits)) radix))])
                       (and v (* sign v)))]
-                   [else (let ([v (string->number clean 10)]) (and v (real? v) v))])))))
+                   [else (let ([v (string->number clean 10)]) (and v (real? v) (jnorm v)))])))))
       (define (prefixed tag) (list tag (read-form)))
+      (define (dict make items)
+        (when (odd? (length items)) (fail "struct/table literal needs an even number of forms"))
+        (apply make items))
       (define (read-form)
         (skip-ws!)
         (let ([c (peek)])
@@ -105,7 +109,7 @@
             [(not c) (fail "unexpected end of input")]
             [(char=? c #\() (next!) (read-seq #\))]
             [(char=? c #\[) (next!) (list->vector (read-seq #\]))]
-            [(char=? c #\{) (next!) (make-rd-coll 'struct (read-seq #\}))]
+            [(char=? c #\{) (next!) (dict $make-struct (read-seq #\}))]
             [(char=? c #\") (next!) (read-string-lit)]
             [(char=? c #\`) (read-long-string)]
             [(char=? c #\') (next!) (prefixed 'quote)]
@@ -117,11 +121,11 @@
              (next!)
              (let ([d (peek)])
                (case d
-                 [(#\[) (next!) (make-rd-coll 'array (read-seq #\]))]
-                 [(#\() (next!) (make-rd-coll 'array (read-seq #\)))]
-                 [(#\{) (next!) (make-rd-coll 'table (read-seq #\}))]
-                 [(#\") (next!) (make-rd-coll 'buffer (list (read-string-lit)))]
-                 [(#\`) (make-rd-coll 'buffer (list (read-long-string)))]
+                 [(#\[) (next!) (list->jarray (read-seq #\]))]
+                 [(#\() (next!) (list->jarray (read-seq #\)))]
+                 [(#\{) (next!) (dict $make-table (read-seq #\}))]
+                 [(#\") (next!) (string->jbuffer (read-string-lit))]
+                 [(#\`) (string->jbuffer (read-long-string))]
                  [else (set! pos (- pos 1)) (parse-atom (read-token))]))]
             [(memv c '(#\) #\] #\})) (fail (format "unexpected ~a" c))]
             [(symbol-char? c) (parse-atom (read-token))]

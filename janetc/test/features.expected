@@ -1,0 +1,21 @@
+import: 12 60
+xx
+while break: 5
+each break: 11
+loop break in fn: -2 none, fn break: neg non-neg
+loop pairs: @[(0 1) (0 2) (1 2)]
+seq: @[1 9 25]
+down: @[5 3 1]
+while mod: @[0 1 2 3]
+keys: @[:a :b]
+iterate: @[1 2 3]
+generate: 0 100 200
+point 1,2 | ann adult | bo minor | tuple head 7 rest 2 | equals n | other
+proto: hello child true
+&keys: 2 21
+&named: 1-2
+fiber :e -> oops status error
+coro: hi
+safe: caught caught
+big: 3.602879701896397e16 true
+macro struct arg: 3

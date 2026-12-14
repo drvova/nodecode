@@ -16,17 +16,20 @@ janetc/test/run.sh                                                # golden tests
 |--------------|---------------------------------------------------------------------------------------------|
 | `prog.ss`    | generated R6RS program, `(import (chezscheme) (janet runtime))`                             |
 | `prog.so`    | `compile-whole-program` output with the runtime folded in; `scheme --program prog.so`       |
-| `prog.boot`  | `--exe`: `make-boot-file` of petite.boot + scheme.boot + the program                        |
-| `prog`       | `--exe`: standalone executable. A C launcher embeds the boot file and links `kernel.o`     |
+| `prog.boot`  | `--exe`: `make-boot-file` of petite.boot + scheme.boot + `prog-exe.so`, a variant of the program that registers itself as `scheme-start` |
+| `prog`       | `--exe`: standalone executable. A C launcher embeds the boot file, links `kernel.o`, and runs the program through `Sscheme_start`. Its exit status is the program's |
 
 Requires Chez Scheme 9.5+ with `scheme.h` and `kernel.o` (Debian: `chezscheme chezscheme-dev`), plus
 `liblz4-dev` and `uuid-dev` for `--exe`. Set `CHEZ_LIB_DIR`, `CC` or `JANETC_LDLIBS` if your layout
-differs. The launcher uses `memfd_create`, so `--exe` is Linux-only for now.
+differs. The launcher hands Chez the boot image through `memfd_create` on Linux, and through an
+unlinked `mkstemp` file elsewhere. It emits Mach-O symbol names on macOS, but has only been tested on Linux.
 
 ## Layout
 
 - `lib/janetc/reader.sls`: the Janet reader. Handles `()`, `[]`, `{}`, `@[]`, `@()`, `@{}`, `"..."`, `` `...` ``,
   `@"..."`, `:keywords`, numbers (`0x`, `16r`, `_`), `true/false/nil`, `#` comments, `' ~ , ;` and `|`.
+  As in Janet, collection literals read as real structs, tables, arrays and buffers, so macros
+  receive ordinary values.
 - `lib/janetc/lower.sls`: lowering from Janet to Scheme, plus compile-time macro expansion.
 - `lib/janet/runtime.sls`: the value model and builtins that every compiled program links against.
 - `janetc.ss`: the CLI driver and the native build pipeline.
@@ -36,12 +39,12 @@ differs. The launcher uses `memfd_create`, so `--exe` is Linux-only for now.
 | Janet           | Chez                                                                                       |
 |-----------------|--------------------------------------------------------------------------------------------|
 | `nil`           | `(void)`. `nil` and `false` are the only falsy values                                      |
-| number          | Chez number. Integer literals are exact, and `/` gives a flonum when the result is not an integer |
+| number          | Chez number. Integers stay exact within ±2^53, where doubles are exact, and become flonums beyond that. `/` gives a flonum when the result is not an integer |
 | string / symbol | string / symbol                                                                            |
 | `:kw`           | interned `jkw` record                                                                      |
 | `[..]` tuple    | vector. A quoted paren form is a list, and the runtime accepts both                        |
 | `@[..]`         | `jarray`, a growable vector                                                                |
-| `{..}` / `@{..}`| immutable / mutable `equal?` hashtable                                                     |
+| `{..}` / `@{..}`| immutable / mutable `equal?` hashtable. Table prototypes live in a weak side table       |
 | `@".."`         | `jbuffer`, a growable bytevector                                                           |
 | fiber           | `jfiber`, driven by one-shot `call/1cc` continuations                                      |
 
@@ -55,27 +58,47 @@ differs. The launcher uses `memfd_create`, so `--exe` is Linux-only for now.
   uncaught error and exits 1.
 - **Argument order.** Arguments are evaluated left to right, as in Janet. Chez leaves the order open,
   so the lowerer binds temporaries to enforce it.
+- **Safety.** The program is compiled at `optimize-level 3`, but the runtime library is compiled at
+  level 2, and whole-program compilation keeps each library's own level. Generated code only uses
+  raw primitives it has guarded (fixnum fast paths, `pair?` before `car`). Everything else goes
+  through the checked runtime, so a misuse is a Janet error that `try` can catch, not a crash.
 - **Arithmetic and comparison.** Binary `+ - * < > <= >= =` get an inline fixnum fast path that falls
-  back to the checked generic op.
+  back to the checked generic op. Integer results are normalized to the ±2^53 range.
 - **Calls.** A call to a known `defn` or builtin is emitted directly. Any other callee is tested with
   `procedure?`; if it is not a procedure, a table, struct, array, tuple or keyword in call position
   is treated as a lookup.
-- **Special forms.** `fn` (with patterns, `&opt`, and `&` rest), `defn`, `def`, `var`, `let`, `do`,
-  `if`, `when`, `unless`, `cond`, `case`, `and`, `or`, `while`, `for`, `repeat`, `each`, `eachk`,
-  `eachp` (including `each` over a fiber), `try`, `quote`, `quasiquote`, `->`, `->>`, `++`, `--`,
+- **Special forms.** `fn` (with patterns, `&opt`, `&` rest, `&keys` and `&named`), `defn`, `def`,
+  `var` (and the private `-` variants), `let`, `do`, `if`, `when`, `unless`, `cond`, `case`, `match`,
+  `and`, `or`, `while`, `for`, `repeat`, `each`, `eachk`, `eachp` (including `each` over a fiber),
+  `loop`, `seq`, `generate`, `coro`, `break`, `try`, `quote`, `quasiquote`, `->`, `->>`, `++`, `--`,
   `+=` and the other compound assignments, `|` short fns, and `;` splice in calls.
+- **break.** `break` leaves the innermost loop, or returns from the function when used outside a loop.
+  A construct that contains a `break` is wrapped in a one-shot escape continuation; constructs
+  without one cost nothing extra.
+- **loop.** `loop`, `seq` and `generate` take the verbs `:in`, `:keys`, `:pairs`, `:range`, `:range-to`,
+  `:down`, `:down-to` and `:iterate`, and the modifiers `:while`, `:until`, `:let`, `:before`,
+  `:after`, `:repeat`, `:when` and `:unless`. They are rewritten into internal loops.
+- **match.** In a pattern, a symbol binds and `_` ignores. `(@ x)` compares with `x`, and `(pattern guard)`
+  adds a condition. Tuple patterns (with `&` rest) match indexed values at least as long as the
+  pattern. Struct patterns match dictionaries that hold every key. Anything else is compared with `=`.
+- **Modules.** `(import ./path)` (with `:as name` or `:prefix "p/"`) and `(use ./path)` splice the module's
+  forms in at compile time. The module's top-level names are renamed to `prefix/name`
+  throughout the module, including in macro templates. Each module/prefix pair is included once.
 - **Macros.** `defmacro` bodies are lowered and `eval`ed at compile time, in an environment holding the
   same runtime library. Top-level `defn`s are evaluated there too, so macros can call them.
 - **Fibers.** `resume` saves its continuation as the fiber's caller and jumps in. `yield` saves the
-  fiber's continuation and jumps back. An error inside a fiber marks it `:error` and is re-raised
-  from `resume`.
+  fiber's continuation and jumps back. An error inside a fiber marks it `:error`. `resume` returns
+  that error if the fiber was created with `:e` or `:a`, and re-raises it otherwise. Also provided:
+  `fiber/last-value` and `fiber/can-resume?`.
 
-## Known gaps (next steps)
+## Known limitations
 
-- No `break`, `loop`/`seq` comprehensions, `match`, prototypes, or `&keys`/`&named`.
-- No module system (`import`). The builtin library is a small core: see the runtime exports.
-- Fiber signal masks and `fiber/new` flags are ignored. Errors always propagate through `resume`.
-- At `optimize-level 3`, the generated code is unchecked. Runtime helpers validate their own
-  arguments, but a misuse that reaches a raw Chez primitive is undefined behaviour.
-- Exact integers differ from Janet's doubles above 2^53.
-- Reader forms for `{}`, `@[]` and similar are `rd-coll` records. Macros receive them unevaluated.
+- `import` works on relative and absolute paths only: there is no search path and no native modules.
+  Private definitions (`defn-`) are prefixed like public ones, not hidden.
+- Fiber masks are partial. `:e`/`:a` catch errors and yields are always caught; other signals,
+  `cancel` and fiber environments are not modelled.
+- `match` does not compare a symbol bound twice in one pattern for equality.
+- Only a core builtin library exists (see the runtime exports). There is no PEG, no OS/IO library
+  beyond printing, and no `string/` functions beyond `join` and `format`.
+- Flonums print with Chez's shortest round-trip form, for example `3.602879701896397e16`. Janet's exact
+  `%g`-style output may differ.

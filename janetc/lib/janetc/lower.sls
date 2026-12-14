@@ -7,13 +7,17 @@
 ;;   * a block is lowered sequentially: def/var -> nested let*, runs of defn -> letrec*
 ;;     (so neighbouring functions may call each other), set -> set!;
 ;;   * call arguments are evaluated left to right, as in Janet (Chez leaves the order open);
-;;   * keywords appear as ($kw "name"); the driver hoists them so each is interned once.
+;;   * keywords appear as ($kw "name"); `lower-program` hoists them so each is interned once;
+;;   * the program is compiled at optimize-level 3, so every raw Chez primitive emitted here
+;;     must be guarded (fixnum fast paths, pair? before car); everything else goes through
+;;     the checked runtime library.
 ;;
 ;; Macros run at compile time: `defmacro` bodies, and top-level `defn`s they may call, are
 ;; lowered and evaluated in a compile-time environment holding the same runtime library.
+;; `import`/`use` splice a module's forms in place, with its top-level names prefixed.
 (library (janetc lower)
   (export lower-program)
-  (import (chezscheme) (janet runtime))
+  (import (chezscheme) (janet runtime) (janetc reader))
 
   ;; ---- names ------------------------------------------------------------------
   (define (mangle s) (string->symbol (string-append "$" (symbol->string s))))
@@ -26,13 +30,20 @@
       h))
   (define counter 0)
   (define (temp base) (set! counter (+ counter 1)) (string->symbol (format "%~a~a" base counter)))
+  ;; A fresh Janet-level symbol for source-to-source rewrites (loop, seq, ...).
+  (define (jgensym) (set! counter (+ counter 1)) (string->symbol (format "%%g~a" counter)))
   (define (bound? env s) (and (assq s env) #t))
-  ;; env: alist Janet name -> kind; kind 'fn marks a defn binding, safe to call directly.
+  (define (kind env s) (let ([e (assq s env)]) (and e (cdr e))))
+  ;; env: alist Janet name -> kind: 'var, 'fn (a defn, safe to call directly) or 'block (an escape).
   (define extend
     (case-lambda [(env names) (extend env names 'var)]
                  [(env names kind) (append (map (lambda (n) (cons n kind)) names) env)]))
   ;; Nesting depth of fn bodies; top-level defns (depth 0) are also made visible to macros.
   (define fn-depth 0)
+  ;; Scheme variable holding the escape continuation `break` jumps to, or #f.
+  (define break-target #f)
+  ;; Directory that relative `import` paths resolve against.
+  (define current-dir ".")
 
   (define (fail fmt . args) (error 'janetc (apply format fmt args)))
 
@@ -47,21 +58,34 @@
     (guard (c [#t (void)]) (ct-eval `(define ,(mangle name) ,expr))))
   (define (macro-form? x env)
     (and (pair? x) (symbol? (car x)) (not (bound? env (car x))) (hashtable-ref macros (car x) #f)))
+  ;; Expands macros at the head, and maps private definers (defn- ...) to their public forms.
   (define (expand-macros x env)
     (let ([m (macro-form? x env)])
-      (if m (expand-macros (apply m (cdr x)) env) x)))
+      (cond [m (expand-macros (apply m (cdr x)) env)]
+            [(and (pair? x) (assq (car x) '((def- . def) (var- . var) (defn- . defn) (defmacro- . defmacro))))
+             => (lambda (p) (cons (cdr p) (cdr x)))]
+            [else x])))
 
   ;; ---- literals & quotation -----------------------------------------------------
   (define (kw-ref k) `($kw ,(jkw-name k)))
   (define (simple? e)
     (or (not (pair? e)) (memq (car e) '(quote $kw void lambda))))
+  (define (bind-temps args)
+    (let ([ts (map (lambda (a) (if (simple? a) a (temp "a"))) args)])
+      (values ts (filter (lambda (b) b) (map (lambda (t a) (and (not (eq? t a)) (list t a))) ts args)))))
   ;; Evaluate `args` left to right, then build the call.
   (define (ordered head args)
     (if (<= (length (remp simple? args)) 1)
         `(,head ,@args)
-        (let ([ts (map (lambda (a) (if (simple? a) a (temp "a"))) args)])
-          `(let* ,(filter (lambda (b) b) (map (lambda (t a) (and (not (eq? t a)) (list t a))) ts args))
-             (,head ,@ts)))))
+        (let-values ([(ts binds) (bind-temps args)])
+          `(let* ,binds (,head ,@ts)))))
+  ;; Struct/table entries in a stable order, so generated code does not depend on hashing.
+  (define (sorted-kvs h)
+    (let-values ([(ks vs) (hashtable-entries h)])
+      (apply append
+             (map (lambda (p) (list (car p) (cdr p)))
+                  (list-sort (lambda (a b) (string<? ($describe (car a)) ($describe (car b))))
+                             (map cons (vector->list ks) (vector->list vs)))))))
 
   (define (quote-data x env quasi?)
     (define (q x) (quote-data x env quasi?))
@@ -81,7 +105,9 @@
       [(and quasi? (pair? x) (eq? (car x) 'unquote)) (lower (cadr x) env)]
       [(list? x) (seq x)]
       [(vector? x) `(list->vector ,(seq (vector->list x)))]
-      [(rd-coll? x) `(make-rd-coll ',(rd-coll-kind x) ,(seq (rd-coll-items x)))]
+      [(jarray? x) `(list->jarray ,(seq ($->list x)))]
+      [(hashtable? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (sorted-kvs x)))]
+      [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
       [(symbol? x) `',x]
       [(jkw? x) (kw-ref x)]
       [(eq? x jnil) '(void)]
@@ -98,39 +124,59 @@
            (cond
              [(null? ps) (values (reverse binds) names)]
              [(eq? (car ps) '&)
-              (let-values ([(bs ns) (destructure (cadr ps) `(list->vector (list-tail ($->list ,t) ,i)) env)])
+              (let-values ([(bs ns) (destructure (cadr ps) `($slice-from ,t ,i) env)])
                 (values (append (reverse binds) bs) (append ns names)))]
              [else
               (let-values ([(bs ns) (destructure (car ps) `($get ,t ,i) env)])
                 (loop (cdr ps) (+ i 1) (append (reverse bs) binds) (append ns names)))])))]
-      [(and (rd-coll? pat) (eq? (rd-coll-kind pat) 'struct))
+      [(jstruct? pat)
        (let ([t (temp "d")])
-         (let loop ([kv (rd-coll-items pat)] [binds (list (list t expr))] [names '()])
+         (let loop ([kv (sorted-kvs pat)] [binds (list (list t expr))] [names '()])
            (if (null? kv)
                (values (reverse binds) names)
                (let-values ([(bs ns) (destructure (cadr kv) `($get ,t ,(lower (car kv) env)) env)])
                  (loop (cddr kv) (append (reverse bs) binds) (append ns names))))))]
-      [else (fail "invalid binding pattern ~s" pat)]))
+      [else (fail "invalid binding pattern ~a" ($describe pat))]))
+
+  ;; ---- break ----------------------------------------------------------------------------
+  (define loop-heads '(while for each eachk eachp repeat loop seq generate))
+  ;; Does `forms` break out of the construct being lowered? Nested functions and loops own their breaks.
+  (define (contains-break? forms)
+    (let scan ([x forms])
+      (cond [(and (pair? x) (eq? (car x) 'break)) #t]
+            [(and (pair? x) (memq (car x) `(fn short-fn defn defn- defmacro quote quasiquote ,@loop-heads))) #f]
+            [(pair? x) (or (scan (car x)) (scan (cdr x)))]
+            [(vector? x) (exists scan (vector->list x))]
+            [else #f])))
+  ;; Lower via `thunk`, wrapped in an escape continuation if `forms` use break.
+  (define (with-break forms thunk)
+    (if (contains-break? forms)
+        (let ([b (temp "break")])
+          `(call/1cc (lambda (,b) ,(fluid-let ([break-target b]) (thunk)))))
+        (thunk)))
 
   ;; ---- functions -------------------------------------------------------------------
-  ;; (fn name? [params] body...) with patterns, &opt and & rest.
+  ;; (fn name? [params] body...) with patterns, &opt, & rest, &keys pattern and &named names.
   (define (lower-fn form env)
     (let* ([named (and (symbol? (cadr form)) (cadr form))]
            [params (if named (caddr form) (cadr form))]
            [body (if named (cdddr form) (cddr form))])
-      (unless (vector? params) (fail "fn: expected parameter tuple, got ~s" params))
+      (unless (vector? params) (fail "fn: expected parameter tuple, got ~a" ($describe params)))
       (let loop ([ps (vector->list params)] [req '()] [opt '()] [mode 'req])
+        (define (done rest) (build-lambda named (reverse req) (reverse opt) rest body env))
         (cond
-          [(null? ps) (build-lambda named (reverse req) (reverse opt) #f body env)]
+          [(null? ps) (done #f)]
           [(eq? (car ps) '&opt) (loop (cdr ps) req opt 'opt)]
-          [(eq? (car ps) '&) (build-lambda named (reverse req) (reverse opt) (cadr ps) body env)]
+          [(eq? (car ps) '&) (done (cons 'tuple (cadr ps)))]
+          [(eq? (car ps) '&keys) (done (cons 'keys (cadr ps)))]
+          [(eq? (car ps) '&named) (done (cons 'named (cdr ps)))]
           [(eq? mode 'opt) (loop (cdr ps) req (cons (car ps) opt) mode)]
           [else (loop (cdr ps) (cons (car ps) req) opt mode)]))))
 
   (define (build-lambda named req opt rest body env)
     (let* ([req-vars (map (lambda (p) (if (symbol? p) (mangle p) (temp "p"))) req)]
            [more (and (or (pair? opt) rest) (temp "rest"))]
-           [binds '()] [names (if named (list named) '())])
+           [binds '()] [names '()])
       (define (bind! pat expr)
         (let-values ([(bs ns) (destructure pat expr env)])
           (set! binds (append binds bs))
@@ -140,9 +186,16 @@
                   (bind! p `(if (pair? ,more) (car ,more) (void)))
                   (set! binds (append binds `((,more (if (pair? ,more) (cdr ,more) ,more))))))
                 opt)
-      (when rest (bind! rest `(list->vector ,more)))
-      (let* ([env (extend (extend env (remq named names)) (if named (list named) '()) 'fn)]
-             [code (fluid-let ([fn-depth (+ fn-depth 1)]) (lower-body body env))]
+      (when rest
+        (case (car rest)
+          [(tuple) (bind! (cdr rest) `(list->vector ,more))]
+          [(keys) (bind! (cdr rest) `(apply $make-struct ,more))]
+          [(named) (let ([s (temp "named")])
+                     (set! binds (append binds `((,s (apply $make-struct ,more)))))
+                     (for-each (lambda (n) (bind! n `($get ,s ($kw ,(symbol->string n))))) (cdr rest)))]))
+      (let* ([env (extend (extend env names) (if named (list named) '()) 'fn)]
+             [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f])
+                     (with-break body (lambda () (lower-body body env))))]
              [inner `(lambda ,(if more (append req-vars more) req-vars)
                        ,(if (null? binds) code `(let* ,binds ,code)))])
         (if named `(letrec ([,(mangle named) ,inner]) ,(mangle named)) inner))))
@@ -163,13 +216,69 @@
              [alias (if (> max-idx -1) `((def $ $0)) '())])
         (lower-fn `(fn ,params ,@alias ,body) env))))
 
+  ;; ---- modules -------------------------------------------------------------------------
+  ;; (import ./path :as name | :prefix "p/") and (use ./path) splice the module's forms in place.
+  ;; Its top-level names are renamed to prefix+name throughout the module, references and
+  ;; macro templates included; the renaming is consistent, so local shadowing stays correct.
+  (define imported (make-hashtable string-hash string=?))
+  (define (path-string p) (if (symbol? p) (symbol->string p) p))
+  (define (resolve-module p dir)
+    (let* ([p (path-string p)]
+           [p (if (and (> (string-length p) 6) (string=? (path-extension p) "janet")) p (string-append p ".janet"))])
+      (if (path-absolute? p) p (string-append dir "/" p))))
+  (define (definer-names f)
+    (if (and (pair? f) (memq (car f) '(def def- var var- defn defn- defmacro defmacro-)) (pair? (cdr f)))
+        (let collect ([p (cadr f)])
+          (cond [(symbol? p) (list p)]
+                [(vector? p) (apply append (map collect (remq '& (vector->list p))))]
+                [(hashtable? p) (apply append (map collect (vector->list (hashtable-values p))))]
+                [else '()]))
+        '()))
+  (define (rename-syms x m)
+    (cond [(symbol? x) (let ([r (hashtable-ref m x #f)]) (or r x))]
+          [(pair? x) (cons (rename-syms (car x) m) (rename-syms (cdr x) m))]
+          [(vector? x) (vector-map (lambda (e) (rename-syms e m)) x)]
+          [(jarray? x) (list->jarray (map (lambda (e) (rename-syms e m)) ($->list x)))]
+          [(hashtable? x) (apply (if (jtable? x) $make-table $make-struct) (rename-syms (sorted-kvs x) m))]
+          [else x]))
+  (define (load-module f)
+    (let* ([use? (eq? (car f) 'use)]
+           [file (resolve-module (cadr f) current-dir)]
+           [opts (cddr f)]
+           [opt (lambda (k) (let loop ([o opts]) (cond [(or (null? o) (null? (cdr o))) #f]
+                                                        [(and (jkw? (car o)) (string=? (jkw-name (car o)) k)) (cadr o)]
+                                                        [else (loop (cddr o))])))]
+           [prefix (cond [use? ""]
+                         [(opt "prefix") => path-string]
+                         [(opt "as") => (lambda (a) (string-append (path-string a) "/"))]
+                         [else (string-append (path-root (path-last file)) "/")])]
+           [key (string-append file "|" prefix)])
+      (unless (file-exists? file) (fail "import: cannot find module ~a" file))
+      (if (hashtable-ref imported key #f)
+          '()
+          (let* ([dir (path-parent file)]
+                 [forms (map (lambda (g)
+                               ;; Nested imports resolve against the module's own directory.
+                               (if (and (pair? g) (memq (car g) '(import use)))
+                                   (cons* (car g) (resolve-module (cadr g) dir) (cddr g))
+                                   g))
+                             (read-janet-file file))]
+                 [m (make-eq-hashtable)])
+            (hashtable-set! imported key #t)
+            (unless (string=? prefix "")
+              (for-each (lambda (n) (hashtable-set! m n (string->symbol (string-append prefix (symbol->string n)))))
+                        (apply append (map definer-names forms))))
+            (rename-syms forms m)))))
+
   ;; ---- blocks ------------------------------------------------------------------------
   (define (def-form? x) (and (pair? x) (memq (car x) '(def var))))
   (define (defn-form? x) (and (pair? x) (eq? (car x) 'defn)))
   ;; (defn name doc? meta? [params] body...) -> (fn [params] body...); the caller binds name.
   (define (defn->fn x)
     (let loop ([rest (cddr x)])
-      (if (vector? (car rest)) `(fn ,@rest) (loop (cdr rest)))))
+      (cond [(null? rest) (fail "~a ~a: missing parameter tuple" (car x) (cadr x))]
+            [(vector? (car rest)) `(fn ,@rest)]
+            [else (loop (cdr rest))])))
 
   (define (lower-body forms env)
     (if (null? forms)
@@ -196,6 +305,8 @@
             [(and (pair? f) (eq? (car f) 'defmacro))
              (define-macro! (cadr f) (defn->fn f) env)
              (lower-body more env)]
+            [(and (pair? f) (memq (car f) '(import use)))
+             (lower-body (append (load-module f) more) env)]
             [(null? more) (lower f env)]
             [else (let ([rest (lower-body more env)] [e (lower f env)])
                     (if (and (pair? rest) (eq? (car rest) 'begin))
@@ -204,8 +315,9 @@
 
   ;; ---- expressions -----------------------------------------------------------------------
   (define (truthy e) `(jtruthy ,e))
-  ;; Binary arithmetic/comparison: fixnum fast path, generic runtime op otherwise.
-  (define fast-ops '((+ . +) (- . -) (* . *) (< . fx<) (> . fx>) (<= . fx<=) (>= . fx>=) (= . fx=)))
+  ;; Binary arithmetic/comparison: fixnum fast path, checked runtime op otherwise.
+  ;; Integer results are normalized to the +/-2^53 range Janet's doubles represent exactly.
+  (define fast-ops '((+ + . #t) (- - . #t) (* * . #t) (< fx< . #f) (> fx> . #f) (<= fx<= . #f) (>= fx>= . #f) (= fx= . #f)))
 
   (define (lower x env)
     (cond
@@ -215,11 +327,10 @@
       [(jkw? x) (kw-ref x)]
       [(eq? x jnil) '(void)]
       [(vector? x) (ordered 'vector (map (lambda (e) (lower e env)) (vector->list x)))]
-      [(rd-coll? x)
-       (case (rd-coll-kind x)
-         [(buffer) `($make-buffer ,(car (rd-coll-items x)))]
-         [else (ordered (case (rd-coll-kind x) [(struct) '$make-struct] [(table) '$make-table] [(array) '$make-array])
-                        (map (lambda (e) (lower e env)) (rd-coll-items x)))])]
+      [(jarray? x) (ordered '$make-array (map (lambda (e) (lower e env)) ($->list x)))]
+      [(hashtable? x) (ordered (if (jtable? x) '$make-table '$make-struct)
+                               (map (lambda (e) (lower e env)) (sorted-kvs x)))]
+      [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
       [(pair? x) (lower-list x env)]
       [(null? x) (fail "empty call form ()")]
       [else x]))
@@ -243,19 +354,19 @@
                                  args largs)
                           '()))]
         [(and (symbol? head) (not (bound? env head)) (assq head fast-ops) (= (length args) 2))
-         (let ([a (temp "x")] [b (temp "y")] [op (cdr (assq head fast-ops))])
+         (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
            `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
-              (if (and (fixnum? ,a) (fixnum? ,b)) (,op ,a ,b) (,(mangle head) ,a ,b))))]
+              (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(mangle head) ,a ,b))))]
         [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f))
          (ordered (mangle head) largs)]
-        [(and (symbol? head) (assq head env) (eq? (cdr (assq head env)) 'fn))
+        [(and (symbol? head) (eq? (kind env head) 'fn))
          (ordered (mangle head) largs)]
         [else
          ;; Unknown callee: a procedure, or a data structure/keyword used as a lookup.
-         (let* ([f (temp "f")] [ts (map (lambda (a) (if (simple? a) a (temp "a"))) largs)])
-           `(let* ([,f ,(lower head env)]
-                   ,@(filter (lambda (b) b) (map (lambda (t a) (and (not (eq? t a)) (list t a))) ts largs)))
-              (if (procedure? ,f) (,f ,@ts) ($apply-ds ,f (list ,@ts)))))])))
+         (let ([f (temp "f")])
+           (let-values ([(ts binds) (bind-temps largs)])
+             `(let* ([,f ,(lower head env)] ,@binds)
+                (if (procedure? ,f) (,f ,@ts) ($apply-ds ,f (list ,@ts))))))])))
 
   ;; ---- special forms -----------------------------------------------------------------------
   (define (lower-set target val env)
@@ -266,7 +377,7 @@
       [(and (pair? target) (= (length target) 2))
        (let ([t (temp "v")])
          `(let ([,t ,(lower val env)]) ($put ,(lower (car target) env) ,(lower (cadr target) env) ,t) ,t))]
-      [else (fail "set: invalid target ~s" target)]))
+      [else (fail "set: invalid target ~a" ($describe target))]))
 
   (define (lower-loop-body pat body env)
     (let ([v (temp "it")])
@@ -286,6 +397,117 @@
                       (car args) (cdr args))
            env))
 
+  ;; (loop [bindings & modifiers] body): rewritten into the internal loops below. Each binding
+  ;; level that a :while/:until/:iterate may cut short is wrapped in an escape (%%block).
+  (define (loop-forms specs body)
+    (define (modifier? x name) (and (jkw? x) (string=? (jkw-name x) name)))
+    (define (needs-exit? verb rest)
+      (or (modifier? verb "iterate")
+          (let scan ([r rest])
+            (and (pair? r) (jkw? (car r)) (pair? (cdr r))
+                 (or (modifier? (car r) "while") (modifier? (car r) "until") (scan (cddr r)))))))
+    (define (range-loop pat arg cmp op inner)
+      (let* ([bounds (if (vector? arg) (vector->list arg) (list arg))]
+             [bounds (if (= (length bounds) 1) (cons 0 bounds) bounds)]
+             [end (jgensym)] [step (jgensym)])
+        `(do (var ,pat ,(car bounds)) (def ,end ,(cadr bounds))
+             (def ,step ,(if (pair? (cddr bounds)) (caddr bounds) 1))
+             (%%while (,cmp ,pat ,end) ,inner (set ,pat (,op ,pat ,step))))))
+    (let lvl ([specs specs] [block #f])
+      (cond
+        [(null? specs) `(do ,@body)]
+        [(jkw? (car specs))
+         (when (null? (cdr specs)) (fail "loop: modifier ~a needs an argument" ($describe (car specs))))
+         (let* ([arg (cadr specs)] [rest (lvl (cddr specs) block)] [name (jkw-name (car specs))]
+                [exit (lambda () (unless block (fail "loop: :~a before any binding" name)) `(%%exit ,block))])
+           (case (string->symbol name)
+             [(while) `(if ,arg ,rest ,(exit))]
+             [(until) `(if ,arg ,(exit) ,rest)]
+             [(let) `(let ,arg ,rest)]
+             [(before) `(do ,arg ,rest)]
+             [(after) `(do ,rest ,arg)]
+             [(repeat) `(%%repeat ,arg ,rest)]
+             [(when) `(when ,arg ,rest)]
+             [(unless) `(unless ,arg ,rest)]
+             [else (fail "loop: unknown modifier :~a" name)]))]
+        [else
+         (unless (and (pair? (cdr specs)) (pair? (cddr specs)) (jkw? (cadr specs)))
+           (fail "loop: expected `binding :verb object`"))
+         (let* ([pat (car specs)] [verb (cadr specs)] [arg (caddr specs)] [rest (cdddr specs)]
+                [blk (and (needs-exit? verb rest) (jgensym))]
+                [inner (lvl rest (or blk block))]
+                [form (case (string->symbol (jkw-name verb))
+                        [(in) `(%%each ,pat ,arg ,inner)]
+                        [(keys) `(%%eachk ,pat ,arg ,inner)]
+                        [(pairs) `(%%eachp ,pat ,arg ,inner)]
+                        [(range) (range-loop pat arg '< '+ inner)]
+                        [(range-to) (range-loop pat arg '<= '+ inner)]
+                        [(down) (range-loop pat arg '> '- inner)]
+                        [(down-to) (range-loop pat arg '>= '- inner)]
+                        [(iterate) `(%%while #t (def ,pat ,arg) (if (nil? ,pat) (%%exit ,blk) ,inner))]
+                        [else (fail "loop: unknown verb ~a" ($describe verb))])])
+           (if blk `(%%block ,blk ,form) form))])))
+
+  ;; (match x pattern body ... default?): symbols bind (_ ignores), (@ x) compares with x,
+  ;; (pattern guard) adds a condition, tuples match indexed values at least as long,
+  ;; structs match dictionaries holding every key; anything else is compared with =.
+  (define (lower-match a env)
+    (let ([v (temp "m")])
+      `(let ([,v ,(lower (car a) env)])
+         ,(let clauses ([cs (cdr a)])
+            (cond
+              [(null? cs) '(void)]
+              [(null? (cdr cs)) (lower (car cs) env)]
+              [else
+               (let ([nxt (temp "next")])
+                 `(let ([,nxt (lambda () ,(clauses (cddr cs)))])
+                    ,(match-pat (car cs) v env (lambda (env2) (lower (cadr cs) env2)) `(,nxt))))])))))
+
+  (define (match-pat pat v env k fail-expr)
+    (cond
+      [(eq? pat '_) (k env)]
+      [(symbol? pat) `(let ([,(mangle pat) ,v]) ,(k (extend env (list pat))))]
+      [(and (pair? pat) (eq? (car pat) '@))
+       `(if ($= ,v ,(lower (cadr pat) env)) ,(k env) ,fail-expr)]
+      [(and (pair? pat) (= (length pat) 2))
+       (match-pat (car pat) v env
+                  (lambda (env2) `(if ,(truthy (lower (cadr pat) env2)) ,(k env2) ,fail-expr))
+                  fail-expr)]
+      [(vector? pat)
+       (let* ([ps (vector->list pat)] [fixed (let loop ([p ps]) (if (or (null? p) (eq? (car p) '&)) '() (cons (car p) (loop (cdr p)))))]
+              [rest (let ([r (memq '& ps)]) (and r (cadr r)))] [n (length fixed)])
+         `(if (and (or (vector? ,v) (pair? ,v) (null? ,v) (jarray? ,v)) (>= ($length ,v) ,n))
+              ,(let elems ([ps fixed] [i 0] [env env])
+                 (if (null? ps)
+                     (if rest
+                         (let ([t (temp "m")]) `(let ([,t ($slice-from ,v ,n)]) ,(match-pat rest t env k fail-expr)))
+                         (k env))
+                     (let ([t (temp "m")])
+                       `(let ([,t ($get ,v ,i)])
+                          ,(match-pat (car ps) t env (lambda (env2) (elems (cdr ps) (+ i 1) env2)) fail-expr)))))
+              ,fail-expr))]
+      [(jstruct? pat)
+       `(if (hashtable? ,v)
+            ,(let entries ([kv (sorted-kvs pat)] [env env])
+               (if (null? kv)
+                   (k env)
+                   (let ([t (temp "m")])
+                     `(let ([,t ($get ,v ,(lower (car kv) env))])
+                        (if (eq? ,t (void)) ,fail-expr
+                            ,(match-pat (cadr kv) t env (lambda (env2) (entries (cddr kv) env2)) fail-expr))))))
+            ,fail-expr)]
+      [else `(if ($= ,v ,(lower pat env)) ,(k env) ,fail-expr)]))
+
+  (define (lower-while a env)
+    (let ([lp (temp "loop")])
+      `(let ,lp () (if ,(truthy (lower (car a) env)) (begin ,(lower-body (cdr a) env) (,lp)) (void)))))
+  (define (lower-repeat a env)
+    (let ([lp (temp "loop")] [i (temp "i")] [n (temp "n")])
+      `(let ([,n ,(lower (car a) env)])
+         (let ,lp ([,i 0]) (if ($< ,i ,n) (begin ,(lower-body (cdr a) env) (,lp (+ ,i 1))) (void))))))
+  (define (lower-each name a env)
+    `(,name ,(lower (cadr a) env) ,(lower-loop-body (car a) (cddr a) env)))
+
   (define (special name)
     (case name
       [(quote) (lambda (a env) (quote-data (car a) env #f))]
@@ -293,7 +515,8 @@
       [(short-fn) (lambda (a env) (lower-short-fn (car a) env))]
       [(fn) (lambda (a env) (lower-fn (cons 'fn a) env))]
       [(do) (lambda (a env) (lower-body a env))]
-      [(def var defn defmacro) (lambda (a env) (lower-body (list (cons name a)) env))]
+      [(def var defn defmacro def- var- defn- defmacro- import use)
+       (lambda (a env) (lower-body (list (cons name a)) env))]
       [(if) (lambda (a env) `(if ,(truthy (lower (car a) env)) ,(lower (cadr a) env)
                                  ,(if (pair? (cddr a)) (lower (caddr a) env) '(void))))]
       [(when) (lambda (a env) `(if ,(truthy (lower (car a) env)) ,(lower-body (cdr a) env) (void)))]
@@ -306,6 +529,7 @@
                         (cond [(null? cs) '(void)]
                               [(null? (cdr cs)) (lower (car cs) env)]
                               [else `(if ($= ,t ,(lower (car cs) env)) ,(lower (cadr cs) env) ,(loop (cddr cs)))])))))]
+      [(match) lower-match]
       [(and) (lambda (a env)
                (let loop ([a a])
                  (cond [(null? a) #t] [(null? (cdr a)) (lower (car a) env)]
@@ -322,37 +546,57 @@
       [(++ --) (lambda (a env) (lower-set (car a) (list (if (eq? name '++) '+ '-) (car a) 1) env))]
       [(+= -= *= /=) (lambda (a env)
                        (lower-set (car a) (list (string->symbol (substring (symbol->string name) 0 1)) (car a) (cadr a)) env))]
-      [(while) (lambda (a env)
-                 (let ([lp (temp "loop")])
-                   `(let ,lp () (if ,(truthy (lower (car a) env)) (begin ,(lower-body (cdr a) env) (,lp)) (void)))))]
+      ;; User-facing loops own `break`; the %% variants are the targets of `loop` rewriting and do not.
+      [(while) (lambda (a env) (with-break (cdr a) (lambda () (lower-while a env))))]
+      [(%%while) lower-while]
+      [(repeat) (lambda (a env) (with-break (cdr a) (lambda () (lower-repeat a env))))]
+      [(%%repeat) lower-repeat]
       [(for) (lambda (a env)
-               (let* ([i (car a)] [lp (temp "loop")] [end (temp "end")] [env2 (extend env (list i))])
-                 `(let ([,end ,(lower (caddr a) env)])
-                    (let ,lp ([,(mangle i) ,(lower (cadr a) env)])
-                      (if ,(truthy `($< ,(mangle i) ,end))
-                          (begin ,(lower-body (cdddr a) env2) (,lp (+ ,(mangle i) 1)))
-                          (void))))))]
-      [(repeat) (lambda (a env)
-                  (let ([lp (temp "loop")] [i (temp "i")])
-                    `(let ,lp ([,i 0]) (if (< ,i ,(lower (car a) env)) (begin ,(lower-body (cdr a) env) (,lp (+ ,i 1))) (void)))))]
+               (with-break (cdddr a)
+                 (lambda ()
+                   (let* ([i (car a)] [lp (temp "loop")] [end (temp "end")] [env2 (extend env (list i))])
+                     `(let ([,end ,(lower (caddr a) env)])
+                        (let ,lp ([,(mangle i) ,(lower (cadr a) env)])
+                          (if ($< ,(mangle i) ,end)
+                              (begin ,(lower-body (cdddr a) env2) (,lp (+ ,(mangle i) 1)))
+                              (void))))))))]
       [(each eachk eachp)
-       (lambda (a env)
-         `(,(mangle name) ,(lower (cadr a) env) ,(lower-loop-body (car a) (cddr a) env)))]
+       (lambda (a env) (with-break (cddr a) (lambda () (lower-each (mangle name) a env))))]
+      [(%%each) (lambda (a env) (lower-each '$each a env))]
+      [(%%eachk) (lambda (a env) (lower-each '$eachk a env))]
+      [(%%eachp) (lambda (a env) (lower-each '$eachp a env))]
+      [(%%block) (lambda (a env)
+                   `(call/1cc (lambda (,(mangle (car a))) ,(lower-body (cdr a) (extend env (list (car a)) 'block)))))]
+      [(%%exit) (lambda (a env) `(,(mangle (car a)) (void)))]
+      [(break) (lambda (a env)
+                 (unless break-target (fail "break outside of a loop or function"))
+                 `(,break-target ,(if (pair? a) (lower (car a) env) '(void))))]
+      [(loop) (lambda (a env)
+                (with-break (cdr a)
+                  (lambda () `(begin ,(lower (loop-forms (vector->list (car a)) (cdr a)) env) (void)))))]
+      [(seq) (lambda (a env)
+               (let ([acc (jgensym)])
+                 (lower `(do (def ,acc (array)) (loop ,(car a) (array/push ,acc (do ,@(cdr a)))) ,acc) env)))]
+      [(generate) (lambda (a env) (lower `(fiber/new (fn #() (loop ,(car a) (yield (do ,@(cdr a)))))) env))]
+      [(coro) (lambda (a env) (lower `(fiber/new (fn #() ,@a)) env))]
       [(try) (lambda (a env)
                (let* ([handler (cadr a)] [bind (vector->list (car handler))] [c (temp "c")])
-                 (let-values ([(binds names) (destructure (car bind) `(jerror-value ,c) env)])
-                   `(guard (,c [#t (let* ,binds ,(lower-body (cdr handler) (extend env names)))])
+                 (let*-values ([(binds names) (destructure (car bind) `(jerror-value ,c) env)]
+                               ;; The optional fiber binding has no fiber to name: errors are caught in place.
+                               [(fbinds fnames) (if (pair? (cdr bind)) (destructure (cadr bind) '(void) env) (values '() '()))])
+                   `(guard (,c [#t (let* ,(append binds fbinds)
+                                     ,(lower-body (cdr handler) (extend env (append names fnames))))])
                       ,(lower (car a) env)))))]
       [(-> ->>) (lambda (a env) (thread name a env (eq? name '->>)))]
       [(comment) (lambda (a env) '(void))]
-      [(break) (lambda (a env) (fail "break is not supported yet"))]
       [else #f]))
 
   ;; ---- program -----------------------------------------------------------------------------------
-  ;; Lowers a whole file to the body of `(jmain (lambda () ...))`, with keywords hoisted.
-  (define (lower-program forms)
+  ;; Lowers a whole file to `(jmain (lambda () ...))`, with keywords hoisted. `dir` is where
+  ;; relative imports resolve.
+  (define (lower-program forms dir)
     (set! ct-env (copy-environment (environment '(chezscheme) '(janet runtime)) #t))
-    (let* ([body (lower-body forms '())]
+    (let* ([body (fluid-let ([current-dir (if (string=? dir "") "." dir)]) (lower-body forms '()))]
            [kws (make-hashtable string-hash string=?)]
            [body (let walk ([e body])
                    (cond [(and (pair? e) (eq? (car e) '$kw) (pair? (cdr e)) (string? (cadr e)) (null? (cddr e)))

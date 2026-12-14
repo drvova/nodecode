@@ -8,7 +8,8 @@
 ;;   <stem>.ss        the generated R6RS top-level program
 ;;   <stem>.so        whole-program native object (runtime library folded in), run with
 ;;                    `scheme --program <stem>.so`
-;;   <stem>.boot      with --exe: petite+scheme boot files and the program as one boot file
+;;   <stem>.boot      with --exe: petite+scheme boot files and the program (<stem>-exe.ss, which
+;;                    registers itself as scheme-start) as one boot file
 ;;   <stem>           with --exe: standalone executable embedding that boot file
 (import (chezscheme))
 
@@ -32,7 +33,7 @@
 
 (define (generate input)
   `((import (chezscheme) (janet runtime))
-    ,(lower-program (read-janet-file input))))
+    ,(lower-program (read-janet-file input) (path-parent input))))
 
 (define (write-program forms out)
   (call-with-output-file out
@@ -61,7 +62,8 @@
             [partial (string-append obj-dir "/" (path-last (path-root so-file)) ".partial.so")])
         ;; The driver already loaded the runtime from source, so compile it explicitly for its wpo data.
         (unless (file-exists? (string-append obj-dir "/janet")) (mkdir (string-append obj-dir "/janet")))
-        (compile-library (string-append lib-dir "/janet/runtime.sls") (string-append obj-dir "/janet/runtime.so"))
+        (parameterize ([optimize-level 2])
+          (compile-library (string-append lib-dir "/janet/runtime.sls") (string-append obj-dir "/janet/runtime.so")))
         (compile-program ss-file partial)
         (rename-file (string-append (path-root partial) ".wpo") wpo)
         (let ([missing (compile-whole-program wpo so-file)])
@@ -96,20 +98,42 @@
              (or (getenv "CC") "cc") exe-file c-file chez chez
              (or (getenv "JANETC_LDLIBS") "-lm -ldl -lpthread -luuid -lz -llz4 -ltinfo"))))
 
-;; The boot image is embedded with .incbin and handed to Chez through an anonymous in-memory file.
+;; The boot image is embedded with .incbin and handed to Chez as a file descriptor: an anonymous
+;; memfd on Linux, elsewhere a private temporary file that is unlinked as soon as it is open.
 (define (launcher-source boot-file)
   (format "#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <sys/mman.h>
 #include \"scheme.h\"
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
 
-__asm__(\".section .rodata\\n.global janet_boot\\njanet_boot:\\n.incbin \\\"~a\\\"\\n.global janet_boot_end\\njanet_boot_end:\\n.previous\\n\");
+#ifdef __APPLE__
+#define SYM(s) \"_\" #s
+#define RODATA \".const_data\"
+#else
+#define SYM(s) #s
+#define RODATA \".section .rodata\"
+#endif
+__asm__(RODATA \"\\n.globl \" SYM(janet_boot) \"\\n\" SYM(janet_boot) \":\\n.incbin \\\"~a\\\"\\n.globl \" SYM(janet_boot_end) \"\\n\" SYM(janet_boot_end) \":\\n.text\\n\");
 extern const char janet_boot[], janet_boot_end[];
 
-int main(int argc, char **argv) {
+static int boot_fd(void) {
+#ifdef __linux__
   int fd = memfd_create(\"janet.boot\", 0);
+  if (fd >= 0) return fd;
+#endif
+  char path[] = \"/tmp/janet-boot-XXXXXX\";
+  int tfd = mkstemp(path);
+  if (tfd >= 0) unlink(path);
+  return tfd;
+}
+
+int main(int argc, char **argv) {
+  int fd = boot_fd();
+  if (fd < 0) { perror(\"janetc launcher\"); return 1; }
   size_t len = (size_t)(janet_boot_end - janet_boot), off = 0;
   while (off < len) {
     ssize_t n = write(fd, janet_boot + off, len - off);
@@ -120,8 +144,9 @@ int main(int argc, char **argv) {
   Sscheme_init(NULL);
   Sregister_boot_file_fd(\"janet.boot\", fd);
   Sbuild_heap(argv[0], NULL);
+  int status = Sscheme_start(argc, (const char **)argv);
   Sscheme_deinit();
-  return 0;
+  return status;
 }
 " (path-absolute boot-file)))
 
@@ -133,10 +158,18 @@ int main(int argc, char **argv) {
          [ss (string-append dir "/" stem ".ss")]
          [so (string-append dir "/" stem ".so")])
     (unless (file-exists? dir) (mkdir dir))
-    (write-program (generate input) ss)
-    (compile-native ss so)
-    (when exe?
-      (build-exe so (string-append dir "/" stem ".boot") (string-append dir "/" stem)))
+    (let ([program (generate input)])
+      (write-program program ss)
+      (compile-native ss so)
+      (when exe?
+        ;; Code in a boot file runs while the heap is still being built, before Chez's error
+        ;; handling is in place; the executable's variant only registers itself as scheme-start.
+        (let ([exe-ss (string-append dir "/" stem "-exe.ss")] [exe-so (string-append dir "/" stem "-exe.so")])
+          (write-program (list (car program) (quote (suppress-greeting #t))
+                                `(scheme-start (lambda args ,(cadr program) 0)))
+                          exe-ss)
+          (compile-native exe-ss exe-so)
+          (build-exe exe-so (string-append dir "/" stem ".boot") (string-append dir "/" stem)))))
     so))
 
 (define (main args)

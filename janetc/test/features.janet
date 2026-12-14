@@ -1,0 +1,71 @@
+# Language features beyond the proof of concept: break, loop/seq/generate, match,
+# import/use, prototypes, &keys/&named, fiber flags, safety and number semantics.
+
+(import ./modules/geom)
+(import ./modules/geom :as g)
+(print "import: " (geom/area 3 4) " " (g/scaled-area 2 3))
+(geom/twice (prin "x"))
+(print)
+
+# break out of while, each and a function body
+(var n 0)
+(while true (++ n) (if (= n 5) (break)))
+(print "while break: " n)
+(var found nil)
+(each x [3 8 11 14] (when (> x 10) (set found x) (break)))
+(print "each break: " found)
+# break in a loop leaves only the loop; break at function level returns from the function
+(defn first-neg [xs] (var r :none) (each x xs (when (neg? x) (set r x) (break))) r)
+(defn sign [x] (when (neg? x) (break :neg)) :non-neg)
+(print "loop break in fn: " (first-neg [1 -2 3]) " " (first-neg [1 2]) ", fn break: " (sign -1) " " (sign 1))
+
+# loop, seq, generate
+(def pairs @[])
+(loop [i :range [0 3] j :range [i 3] :when (not= i j)] (array/push pairs [i j]))
+(print "loop pairs: " pairs)
+(print "seq: " (seq [x :in [1 2 3 4 5] :when (odd? x)] (* x x)))
+(print "down: " (seq [i :down [5 0 2]] i))
+(print "while mod: " (seq [i :range [0 100] :while (< i 4)] i))
+(print "keys: " (sorted (seq [k :keys {:a 1 :b 2}] k)))
+(var it 0)
+(print "iterate: " (seq [x :iterate (if (< it 3) (++ it))] x))
+(def gen (generate [i :range [0 3]] (* i 100)))
+(print "generate: " (resume gen) " " (resume gen) " " (resume gen))
+
+# match
+(defn describe [v]
+  (match v
+    [:point x y] (string "point " x "," y)
+    {:name nm :age (a (> a 17))} (string nm " adult")
+    {:name nm} (string nm " minor")
+    [h & t] (string "tuple head " h " rest " (length t))
+    (@ n) "equals n"
+    _ "other"))
+(print (describe [:point 1 2]) " | " (describe {:name "ann" :age 30}) " | "
+       (describe {:name "bo" :age 9}) " | " (describe [7 8 9]) " | " (describe 5) " | " (describe "?"))
+
+# prototypes
+(def base @{:greet "hello" :kind "base"})
+(def child (table/setproto @{:kind "child"} base))
+(print "proto: " (child :greet) " " (child :kind) " " (= (table/getproto child) base))
+
+# &keys and &named
+(defn opts [x &keys {:scale s :offset o}] (+ (* x (or s 1)) (or o 0)))
+(print "&keys: " (opts 2) " " (opts 2 :scale 10 :offset 1))
+(defn named [&named a b] (string a "-" b))
+(print "&named: " (named :b 2 :a 1))
+
+# fiber error mask
+(def f (fiber/new (fn [] (error "oops")) :e))
+(print "fiber :e -> " (resume f) " status " (fiber/status f))
+(print "coro: " (resume (coro (yield :hi))))
+
+# safety: misuse is a catchable error, not a crash
+(print "safe: " (try (array/push 5 1) ([e] "caught")) " " (try (apply max []) ([e] "caught")))
+
+# numbers: integers beyond 2^53 become doubles, as in Janet
+(print "big: " (* 9007199254740992 4) " " (= (+ 9007199254740992 1) 9007199254740992))
+
+# macros see real collection values
+(defmacro count-entries [s] (length s))
+(print "macro struct arg: " (count-entries {:a 1 :b 2 :c 3}))

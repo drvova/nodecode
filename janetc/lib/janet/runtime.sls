@@ -10,11 +10,17 @@
 ;;   {...}    -> immutable equal? hashtable   @{...} -> mutable equal? hashtable
 ;;   fiber    -> `jfiber` record driven by one-shot continuations
 ;;
+;; Janet numbers are doubles. Exact integers stand in for them only within +/-2^53, where
+;; doubles are exact; `jnorm` turns anything larger into a flonum so results agree with Janet.
+;;
 ;; Every Janet-visible binding carries a `$` prefix so user names never collide with Chez.
+;; The driver compiles this library at optimize-level 2 so its own checks stay on while
+;; generated code runs at level 3; generated code only uses primitives it has guarded.
 (library (janet runtime)
   (export
-    jnil jtruthy jmain $kw jkw? jkw-name rd-coll make-rd-coll rd-coll? rd-coll-kind rd-coll-items
-    jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer
+    jnil jtruthy jnorm jmain $kw jkw? jkw-name
+    jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
+    jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted
     $< $> $<= $>= $= $not= $/ $% $mod $+ $- $* $call $apply-ds jerror-raise jerror-value
     $make-struct $make-table $make-array $make-buffer $->list $each $eachk $eachp
     $print $prin $string $describe $length $get $in $put $array/push $array/pop $array/peek
@@ -38,8 +44,6 @@
           (hashtable-set! kw-table name k)
           k)))
 
-  ;; Unevaluated collection literal produced by the reader ({} @{} @[] @"").
-  (define-record-type rd-coll (fields kind items) (nongenerative janet-rd-coll))
 
   ;; ---- arrays & buffers ---------------------------------------------------
   (define-record-type jarray (fields (mutable data) (mutable count)) (nongenerative janet-array))
@@ -81,15 +85,21 @@
   (define (jerror-value c)
     (cond [(jerror? c) (jerror-payload c)]
           [(and (condition? c) (message-condition? c))
-           (let ([irr (if (irritants-condition? c) (condition-irritants c) '())])
-             (if (null? irr)
-                 (condition-message c)
-                 (apply format (string-append "~a" (apply string-append (map (lambda (_) " ~s") irr)))
-                        (condition-message c) irr)))]
+           (let ([msg (condition-message c)] [irr (if (irritants-condition? c) (condition-irritants c) '())])
+             (string-append
+               (if (and (who-condition? c) (condition-who c)) (format "~a: " (condition-who c)) "")
+               ;; Chez messages are format strings over their irritants; fall back if they are not.
+               (guard (_ [#t (format "~a ~s" msg irr)]) (apply format msg irr))))]
           [else c]))
   (define (jfail fmt . args) (jerror-raise (apply format fmt args)))
 
   ;; ---- numbers --------------------------------------------------------------
+  (define-syntax jnorm
+    (syntax-rules ()
+      [(_ e) (let ([r e])
+               (if (and (fixnum? r) (fx<= -9007199254740992 r 9007199254740992)) r (norm-slow r)))]))
+  (define (norm-slow r)
+    (if (and (exact? r) (integer? r) (> (abs r) 9007199254740992)) (inexact r) r))
   (define (num-check who x) (unless (number? x) (jfail "~a: expected number, got ~a" who ($describe x))))
   (define (fold-num who op id)
     (case-lambda
@@ -98,10 +108,11 @@
       [(a b) (num-check who a) (num-check who b) (op a b)]
       [(a . rest) (let loop ([acc a] [xs rest])
                     (if (null? xs) acc (begin (num-check who (car xs)) (loop (op acc (car xs)) (cdr xs)))))]))
-  (define $+ (fold-num '+ + 0))
-  (define $* (fold-num '* * 1))
+  (define $+ (fold-num '+ (lambda (a b) (jnorm (+ a b))) 0))
+  (define $* (fold-num '* (lambda (a b) (jnorm (* a b))) 1))
   (define $-
-    (case-lambda [(a) (num-check '- a) (- a)] [(a . rest) (apply (fold-num '- - 0) a rest)]))
+    (case-lambda [(a) (num-check '- a) (- a)]
+                 [(a . rest) (apply (fold-num '- (lambda (a b) (jnorm (- a b))) 0) a rest)]))
   (define (div2 a b)
     (num-check '/ a) (num-check '/ b)
     (cond [(and (exact? b) (zero? b)) (/ (inexact a) 0.0)]
@@ -155,6 +166,22 @@
   ;; ---- collections ----------------------------------------------------------
   (define (struct? x) (and (hashtable? x) (not (hashtable-mutable? x))))
   (define (table? x) (and (hashtable? x) (hashtable-mutable? x)))
+  (define jstruct? struct?)
+  (define jtable? table?)
+  ;; Table prototypes live beside the tables, so tables stay plain Chez hashtables.
+  (define protos (make-weak-eq-hashtable))
+  (define ($table/setproto t p)
+    (unless (table? t) (jfail "table/setproto: expected table"))
+    (if (eq? p jnil) (hashtable-delete! protos t) (hashtable-set! protos t p))
+    t)
+  (define ($table/getproto t) (hashtable-ref protos t jnil))
+  (define missing (list 'missing))
+  (define (table-lookup t k dflt)
+    (let loop ([t t])
+      (let ([v (hashtable-ref t k missing)])
+        (if (eq? v missing)
+            (let ([p (hashtable-ref protos t #f)]) (if (and p (hashtable? p)) (loop p) dflt))
+            v))))
   ;; Janet numbers are all doubles, so 1 and 1.0 must name the same key.
   (define (jkey k) (if (and (flonum? k) (flinteger? k) (< (abs k) 1e15)) (exact k) k))
   (define (new-table) (make-hashtable equal-hash equal?))
@@ -181,7 +208,7 @@
       [(ds k dflt)
        (cond [(jarray? ds) (if (index-ok? k (jarray-count ds)) (vector-ref (jarray-data ds) k) dflt)]
              [(vector? ds) (if (index-ok? k (vector-length ds)) (vector-ref ds k) dflt)]
-             [(hashtable? ds) (hashtable-ref ds (jkey k) dflt)]
+             [(hashtable? ds) (table-lookup ds (jkey k) dflt)]
              [(string? ds) (let ([b (string->utf8 ds)])
                              (if (index-ok? k (bytevector-length b)) (bytevector-u8-ref b k) dflt))]
              [(jbuffer? ds) (if (index-ok? k (jbuffer-len ds)) (bytevector-u8-ref (jbuffer-bytes ds) k) dflt)]
@@ -236,6 +263,8 @@
                (unless (memq (jfiber-status ds) '(dead error)) (f v) (loop))))]
           [else (for-each f ($->list ds))])
     jnil)
+  (define ($slice-from ds i)
+    (let ([l ($->list ds)]) (list->vector (if (> (length l) i) (list-tail l i) '()))))
   (define (keys-of ds)
     (cond [(hashtable? ds) (vector->list (hashtable-keys ds))]
           [else (iota ($length ds))]))
@@ -280,9 +309,18 @@
       [(a b) ($range a b 1)]
       [(a b s) (let loop ([i a] [acc '()])
                  (if (if (> s 0) (>= i b) (<= i b)) (list->jarray (reverse acc)) (loop (+ i s) (cons i acc))))]))
+  (define (sort-list xs less)
+    (list-sort (if less (lambda (a b) (jtruthy (less a b))) (lambda (a b) (fx< (jcompare a b) 0))) xs))
+  (define ($sorted ds . less) (list->jarray (sort-list ($->list ds) (and (pair? less) (car less)))))
+  (define ($sort a . less)
+    (unless (jarray? a) (jfail "sort: expected array, got ~a" ($describe a)))
+    (let ([v (list->vector (sort-list ($->list a) (and (pair? less) (car less))))])
+      (jarray-data-set! a v)
+      (jarray-count-set! a (vector-length v))
+      a))
   (define ($sum ds) (apply $+ ($->list ds)))
-  (define ($max . xs) (fold-left (lambda (a b) (if (fx> (jcompare b a) 0) b a)) (car xs) (cdr xs)))
-  (define ($min . xs) (fold-left (lambda (a b) (if (fx< (jcompare b a) 0) b a)) (car xs) (cdr xs)))
+  (define ($max x . xs) (fold-left (lambda (a b) (if (fx> (jcompare b a) 0) b a)) x xs))
+  (define ($min x . xs) (fold-left (lambda (a b) (if (fx< (jcompare b a) 0) b a)) x xs))
   (define ($inc x) ($+ x 1))
   (define ($dec x) ($- x 1))
   (define ($identity x) x)
@@ -398,12 +436,20 @@
   ;; (caller) and jumps in; `yield` records where to continue (k) and jumps back to the caller.
   ;; Each continuation is entered at most once, so one-shot call/1cc suffices.
   (define-record-type jfiber
-    (fields fn (mutable k) (mutable caller) (mutable status) (mutable error))
+    (fields fn catch-errors? (mutable k) (mutable caller) (mutable status) (mutable error) (mutable last))
     (nongenerative janet-fiber))
   (define current-fiber #f)
-  (define ($fiber/new f . _)
-    (unless (procedure? f) (jfail "fiber/new: expected function"))
-    (make-jfiber f #f #f 'new #f))
+  ;; Signal mask: :e (or :a) makes `resume` return an error instead of re-raising it.
+  ;; Yields are always caught by the resumer, which is Janet's default mask (:y).
+  (define $fiber/new
+    (case-lambda
+      [(f) ($fiber/new f ($kw "y"))]
+      [(f flags)
+       (unless (procedure? f) (jfail "fiber/new: expected function"))
+       (let ([fl (if (jkw? flags) (jkw-name flags) (if (string? flags) flags ""))])
+         (make-jfiber f (exists (lambda (c) (memv c '(#\e #\a))) (string->list fl)) #f #f 'new #f jnil))]))
+  (define ($fiber/last-value f) (jfiber-last f))
+  (define ($fiber/can-resume? f) (and (memq (jfiber-status f) '(new pending)) #t))
   (define ($fiber/status f) ($kw (symbol->string (jfiber-status f))))
   (define (fiber-start fb val)
     (let* ([f (jfiber-fn fb)]
@@ -426,7 +472,9 @@
                       (jfiber-status-set! fb 'alive)
                       (if (eq? st 'new) (fiber-start fb val) ((jfiber-k fb) val))))])
            (set! current-fiber prev)
-           (if (eq? (jfiber-status fb) 'error) (raise (jfiber-error fb)) r)))]))
+           (cond [(not (eq? (jfiber-status fb) 'error)) (jfiber-last-set! fb r) r]
+                 [(jfiber-catch-errors? fb) (let ([v (jerror-value (jfiber-error fb))]) (jfiber-last-set! fb v) v)]
+                 [else (raise (jfiber-error fb))])))]))
   (define $yield
     (case-lambda
       [() ($yield jnil)]
