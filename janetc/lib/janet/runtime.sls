@@ -28,6 +28,10 @@
     $inc $dec $not $nil? $number? $string? $keyword? $symbol? $array? $tuple? $table? $struct?
     $function? $fiber? $buffer? $even? $odd? $zero? $pos? $neg? $type $error $tuple $array
     $struct $table $identity $apply $max $min $string/join $string/format $printf $gensym
+    $string/slice $string/find $string/find-all $string/has-prefix? $string/has-suffix?
+    $string/split $string/replace $string/replace-all $string/ascii-upper $string/ascii-lower
+    $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
+    $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?)
   (import (chezscheme))
 
@@ -657,6 +661,110 @@
   (define ($string/join parts . sep)
     (let ([sep (if (null? sep) "" (car sep))] [ps (map to-string ($->list parts))])
       (if (null? ps) "" (fold-left (lambda (a s) (string-append a sep s)) (car ps) (cdr ps)))))
+;; ---- string/ (byte semantics, as in Janet: indices count UTF-8 bytes) ----------
+  (define (bytes-of who x)
+    (cond [(string? x) (string->utf8 x)]
+          [(jbuffer? x) (let ([out (make-bytevector (jbuffer-len x))])
+                          (bytevector-copy! (jbuffer-bytes x) 0 out 0 (jbuffer-len x)) out)]
+          [(symbol? x) (string->utf8 (symbol->string x))]
+          [(jkw? x) (string->utf8 (jkw-name x))]
+          [else (jfail "~a: expected string, got ~a" who ($describe x))]))
+  (define (bv-sub b from to)
+    (let ([out (make-bytevector (fx- to from))]) (bytevector-copy! b from out 0 (fx- to from)) out))
+  (define (bv-cat bs)
+    (let* ([n (fold-left (lambda (a b) (fx+ a (bytevector-length b))) 0 bs)] [out (make-bytevector n)])
+      (let loop ([bs bs] [i 0])
+        (if (null? bs) out
+            (begin (bytevector-copy! (car bs) 0 out i (bytevector-length (car bs)))
+                   (loop (cdr bs) (fx+ i (bytevector-length (car bs)))))))))
+  (define (bv->string b) (utf8->string b))
+  ;; Janet's slice index rule: negative indices count from the end, -1 being the length.
+  (define (slice-index who i n dflt)
+    (cond [(eq? i jnil) dflt]
+          [(not (fixnum? i)) (jfail "~a: expected integer index, got ~a" who ($describe i))]
+          [(fx< i 0) (let ([j (fx+ n i 1)]) (if (fx< j 0) (jfail "~a: index ~a out of range" who i) j))]
+          [(fx> i n) (jfail "~a: index ~a out of range" who i)]
+          [else i]))
+  (define ($string/slice s . opt)
+    (let* ([b (bytes-of 'string/slice s)] [n (bytevector-length b)]
+           [from (slice-index 'string/slice (if (pair? opt) (car opt) jnil) n 0)]
+           [to (slice-index 'string/slice (if (and (pair? opt) (pair? (cdr opt))) (cadr opt) jnil) n n)])
+      (bv->string (if (fx< to from) (make-bytevector 0) (bv-sub b from to)))))
+  (define (bv-find pat b start)
+    (let ([m (bytevector-length pat)] [n (bytevector-length b)])
+      (let loop ([i start])
+        (cond [(fx> (fx+ i m) n) #f]
+              [(let cmp ([j 0]) (or (fx= j m) (and (fx= (bytevector-u8-ref pat j) (bytevector-u8-ref b (fx+ i j))) (cmp (fx+ j 1)))))
+               i]
+              [else (loop (fx+ i 1))]))))
+  (define (nonempty-pattern who p)
+    (let ([b (bytes-of who p)])
+      (when (fx= (bytevector-length b) 0) (jfail "~a: expected non-empty pattern" who))
+      b))
+  (define ($string/find pat s . start)
+    (let ([r (bv-find (nonempty-pattern 'string/find pat) (bytes-of 'string/find s)
+                      (if (and (pair? start) (fixnum? (car start))) (car start) 0))])
+      (or r jnil)))
+  (define ($string/find-all pat s)
+    (let ([p (nonempty-pattern 'string/find-all pat)] [b (bytes-of 'string/find-all s)])
+      (let loop ([i 0] [acc '()])
+        (let ([r (bv-find p b i)])
+          (if r (loop (fx+ r 1) (cons r acc)) (list->jarray (reverse acc)))))))
+  (define ($string/has-prefix? pfx s)
+    (let ([p (bytes-of 'string/has-prefix? pfx)] [b (bytes-of 'string/has-prefix? s)])
+      (and (fx<= (bytevector-length p) (bytevector-length b))
+           (equal? p (bv-sub b 0 (bytevector-length p))))))
+  (define ($string/has-suffix? sfx s)
+    (let* ([p (bytes-of 'string/has-suffix? sfx)] [b (bytes-of 'string/has-suffix? s)]
+           [n (bytevector-length b)] [m (bytevector-length p)])
+      (and (fx<= m n) (equal? p (bv-sub b (fx- n m) n)))))
+  ;; (string/split delim s &opt start limit): limit caps the number of pieces.
+  (define ($string/split delim s . opt)
+    (let* ([d (nonempty-pattern 'string/split delim)] [b (bytes-of 'string/split s)] [m (bytevector-length d)]
+           [start (if (and (pair? opt) (fixnum? (car opt))) (car opt) 0)]
+           [limit (if (and (pair? opt) (pair? (cdr opt)) (fixnum? (cadr opt))) (cadr opt) -1)])
+      (let loop ([from start] [count 1] [acc '()])
+        (let ([r (and (not (fx= count limit)) (bv-find d b from))])
+          (if r
+              (loop (fx+ r m) (fx+ count 1) (cons (bv->string (bv-sub b from r)) acc))
+              (list->jarray (reverse (cons (bv->string (bv-sub b from (bytevector-length b))) acc))))))))
+  (define (replace-bytes who pat sub s all?)
+    (let* ([p (nonempty-pattern who pat)] [b (bytes-of who s)] [m (bytevector-length p)])
+      (let loop ([from 0] [acc '()])
+        (let ([r (bv-find p b from)])
+          (if r
+              (let ([sb (bytes-of who (if (procedure? sub) (sub pat) sub))])
+                (if all?
+                    (loop (fx+ r m) (cons* sb (bv-sub b from r) acc))
+                    (bv->string (bv-cat (list (bv-sub b 0 r) sb (bv-sub b (fx+ r m) (bytevector-length b)))))))
+              (bv->string (bv-cat (reverse (cons (bv-sub b from (bytevector-length b)) acc)))))))))
+  (define ($string/replace pat sub s) (replace-bytes 'string/replace pat sub s #f))
+  (define ($string/replace-all pat sub s) (replace-bytes 'string/replace-all pat sub s #t))
+  (define (map-bytes who s f)
+    (let* ([b (bytes-of who s)] [out (make-bytevector (bytevector-length b))])
+      (do ([i 0 (fx+ i 1)]) ((fx= i (bytevector-length b)) (bv->string out))
+        (bytevector-u8-set! out i (f (bytevector-u8-ref b i))))))
+  (define ($string/ascii-upper s) (map-bytes 'string/ascii-upper s (lambda (c) (if (and (fx>= c 97) (fx<= c 122)) (fx- c 32) c))))
+  (define ($string/ascii-lower s) (map-bytes 'string/ascii-lower s (lambda (c) (if (and (fx>= c 65) (fx<= c 90)) (fx+ c 32) c))))
+  ;; Default trim set as in Janet: space, \t, \r, \n, \0, \f, \v.
+  (define (trim who s set left? right?)
+    (let* ([b (bytes-of who s)] [n (bytevector-length b)]
+           [cs (if (pair? set) (bytevector->u8-list (bytes-of who (car set))) '(32 9 13 10 0 12 11))]
+           [in? (lambda (i) (memv (bytevector-u8-ref b i) cs))]
+           [from (if left? (let loop ([i 0]) (if (and (fx< i n) (in? i)) (loop (fx+ i 1)) i)) 0)]
+           [to (if right? (let loop ([i n]) (if (and (fx> i from) (in? (fx- i 1))) (loop (fx- i 1)) i)) n)])
+      (bv->string (bv-sub b from to))))
+  (define ($string/trim s . set) (trim 'string/trim s set #t #t))
+  (define ($string/triml s . set) (trim 'string/triml s set #t #f))
+  (define ($string/trimr s . set) (trim 'string/trimr s set #f #t))
+  (define ($string/repeat s n)
+    (unless (and (fixnum? n) (fx>= n 0)) (jfail "string/repeat: expected non-negative integer, got ~a" ($describe n)))
+    (let ([b (bytes-of 'string/repeat s)]) (bv->string (bv-cat (make-list n b)))))
+  (define ($string/reverse s)
+    (bv->string (u8-list->bytevector (reverse (bytevector->u8-list (bytes-of 'string/reverse s))))))
+  (define ($string/bytes s) (list->vector (bytevector->u8-list (bytes-of 'string/bytes s))))
+  (define ($string/from-bytes . bs)
+    (bv->string (u8-list->bytevector (map (lambda (x) (if (and (fixnum? x) (fx<= 0 x 255)) x (jfail "string/from-bytes: bad byte ~a" ($describe x)))) bs))))
   ;; Supports %s %d %v %q %p %m %n (and upper case) %f %.Nf %%.
   (define ($string/format fmt . args)
     (let ([n (string-length fmt)] [out (open-output-string)])

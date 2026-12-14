@@ -266,9 +266,15 @@
                              (read-janet-file file))]
                  [m (make-eq-hashtable)])
             (hashtable-set! imported key #t)
-            (unless (string=? prefix "")
-              (for-each (lambda (n) (hashtable-set! m n (string->symbol (string-append prefix (symbol->string n)))))
-                        (apply append (map definer-names forms))))
+            (for-each (lambda (g)
+                        ;; Private definitions get a name with a space, which no Janet source can
+                        ;; spell, so they stay reachable inside the module but not from the importer.
+                        (let ([private? (and (pair? g) (memq (car g) '(def- var- defn- defmacro-)))])
+                          (for-each (lambda (n)
+                                      (cond [private? (hashtable-set! m n (string->symbol (format "~a private ~a" file n)))]
+                                            [(not (string=? prefix "")) (hashtable-set! m n (string->symbol (string-append prefix (symbol->string n))))]))
+                                    (definer-names g))))
+                      forms)
             (rename-syms forms m)))))
 
   ;; ---- blocks ------------------------------------------------------------------------
@@ -462,12 +468,19 @@
               [else
                (let ([nxt (temp "next")])
                  `(let ([,nxt (lambda () ,(clauses (cddr cs)))])
-                    ,(match-pat (car cs) v env (lambda (env2) (lower (cadr cs) env2)) `(,nxt))))])))))
+                    ,(parameterize ([match-bound '()])
+                       (match-pat (car cs) v env (lambda (env2) (lower (cadr cs) env2)) `(,nxt)))))])))))
+  ;; Symbols bound so far in the pattern being lowered: a repeated one must equal its first binding.
+  (define match-bound (make-parameter '()))
 
   (define (match-pat pat v env k fail-expr)
     (cond
       [(eq? pat '_) (k env)]
-      [(symbol? pat) `(let ([,(mangle pat) ,v]) ,(k (extend env (list pat))))]
+      [(and (symbol? pat) (memq pat (match-bound)))
+       `(if ($= ,v ,(mangle pat)) ,(k env) ,fail-expr)]
+      [(symbol? pat)
+       (match-bound (cons pat (match-bound)))
+       `(let ([,(mangle pat) ,v]) ,(k (extend env (list pat))))]
       [(and (pair? pat) (eq? (car pat) '@))
        `(if ($= ,v ,(lower (cadr pat) env)) ,(k env) ,fail-expr)]
       [(and (pair? pat) (= (length pat) 2))

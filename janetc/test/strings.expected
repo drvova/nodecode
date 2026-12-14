@@ -1,0 +1,14 @@
+world|hello|world|llo, wor
+4 8 
+@[2 3 10]
+true true false
+@["a" "b" "" "c"]
+@["a" "b,,c"]
+hell0, world|hell0, w0rld
+HELLO, WORLD|mixed
+[pad][pad ][  pad][pad]
+ababab|cba
+(65 66)
+hi
+same diff same
+eq
