@@ -656,3 +656,174 @@
 (def make-image-dict @{})
 (defn make-image [env] (marshal env make-image-dict))
 (defn load-image [image] (unmarshal image load-image-dict))
+# ---- runtime macro expansion ---------------------------------------------------------
+# A compiled program has no compile-time environment, so `macex1` finds macros in two places:
+# `dyn`, which reports the program's own and prelude `defmacro`s as @{:macro true :value f}
+# (the compiler registers them only when the program mentions macex or macex1), and the
+# table below of core macros that janetc otherwise expands inside the compiler. These are
+# ports of the boot.janet definitions.
+(defn- macex-cond [& clauses]
+  (defn aux [i]
+    (def restlen (- (length clauses) i))
+    (if (= restlen 0) nil
+      (if (= restlen 1) (in clauses i)
+        (tuple 'if (in clauses i) (in clauses (+ i 1)) (aux (+ i 2))))))
+  (aux 0))
+(defn- macex-and [& forms]
+  (var ret true)
+  (def len (length forms))
+  (var i len)
+  (while (> i 0)
+    (-- i)
+    (def v (in forms i))
+    (set ret (if (= i (- len 1))
+               v
+               (if (idempotent? v)
+                 ['if v ret v]
+                 (do (def s (gensym)) ['if ['def s v] ret s])))))
+  ret)
+(defn- macex-or [& forms]
+  (def len (length forms))
+  (var i (- len 1))
+  (var ret (get forms i))
+  (while (> i 0)
+    (-- i)
+    (def fi (in forms i))
+    (set ret (if (idempotent? fi)
+               (tuple 'if fi fi ret)
+               (do (def $fi (gensym))
+                 (tuple 'do (tuple 'def $fi fi) (tuple 'if $fi $fi ret))))))
+  ret)
+(defn- macex-let [bindings & body]
+  (if (odd? (length bindings)) (error "expected even number of bindings to let"))
+  (def len (length bindings))
+  (var i 0)
+  (var accum @['do])
+  (while (< i len)
+    (array/push accum (tuple 'def (in bindings i) (in bindings (+ i 1))))
+    (+= i 2))
+  (array/concat accum body)
+  (tuple/slice accum 0))
+(defn- macex-thread [last?]
+  (fn [x & forms]
+    (defn fop [prev n]
+      (def [h t] (if (= :tuple (type n)) [(in n 0) (array/slice n 1)] [n @[]]))
+      (keep-syntax! n (if last? (array/concat @[h] t @[prev]) (array/concat @[h prev] t))))
+    (reduce fop x forms)))
+# Defined with macex1 and macex in one group of defns, as they call each other.
+(defn- macex-core-macro [h]
+  (case h
+    'short-fn macex-short-fn
+    'when (fn [condition & body] ~(if ,condition (do ,;body)))
+    'unless (fn [condition & body] ~(if ,condition nil (do ,;body)))
+    'cond macex-cond
+    'and macex-and
+    'or macex-or
+    'let macex-let
+    'comment (fn [&] nil)
+    '-> (macex-thread false)
+    '->> (macex-thread true)))
+(defn- macex-short-fn [arg &opt name]
+  (var max-param-seen -1)
+  (var vararg false)
+  (defn saw-special-arg [num] (set max-param-seen (max max-param-seen num)))
+  (def prefix (gensym))
+  (defn on-binding [x]
+    (if (string/has-prefix? '$ x)
+      (cond
+        (= '$ x) (do (saw-special-arg 0) (symbol prefix '$0))
+        (= '$& x) (do (set vararg true) (symbol prefix x))
+        (do
+          (def num (scan-number (string/slice x 1)))
+          (if num
+            (do
+              (assertf (nat? num) "expected indexed parameter, got %s" x)
+              (assertf (<= num 9999) "too many short-fn parameters (%s)" x)
+              (saw-special-arg num)
+              (symbol prefix x))
+            x)))
+      x))
+  (def expanded (macex arg on-binding))
+  (def name-splice (if name [name] [:short-fn]))
+  (def fn-args (seq [i :range [0 (+ 1 max-param-seen)]] (symbol prefix '$ i)))
+  ~(fn ,;name-splice [,;fn-args ,;(if vararg ['& (symbol prefix '$&)] [])] ,expanded))
+(defn macex1 [x &opt on-binding]
+  (when on-binding
+    (when (symbol? x)
+      (break (on-binding x))))
+  (defn recur [y] (macex1 y on-binding))
+  (defn dotable [t on-value]
+    (def newt @{})
+    (eachp [k v] t (put newt (recur k) (on-value v)))
+    newt)
+  (defn expand-bindings [x]
+    (case (type x)
+      :array (map expand-bindings x)
+      :tuple (keep-syntax! x (map expand-bindings x))
+      :table (dotable x expand-bindings)
+      :struct (table/to-struct (dotable x expand-bindings))
+      (recur x)))
+  (defn expanddef [t]
+    (def last (in t (- (length t) 1)))
+    (def bound (in t 1))
+    (keep-syntax! t (array/concat @[(in t 0) (expand-bindings bound)]
+                                  (tuple/slice t 2 -2)
+                                  @[(recur last)])))
+  (defn expandall [t]
+    (def args (map recur (tuple/slice t 1)))
+    (tuple (in t 0) ;args))
+  (defn expandfn [t]
+    (def t1 (in t 1))
+    (if (symbol? t1)
+      (keep-syntax t (tuple 'fn t1 (in t 2) ;(map recur (tuple/slice t 3))))
+      (keep-syntax t (tuple 'fn t1 ;(map recur (tuple/slice t 2))))))
+  (defn expandqq [t]
+    (defn qq [x]
+      (case (type x)
+        :tuple (if (= :brackets (tuple/type x))
+                 ~[,;(map qq x)]
+                 (do
+                   (def x0 (get x 0))
+                   (if (= 'unquote x0)
+                     (tuple x0 (recur (get x 1)))
+                     (tuple/slice (map qq x)))))
+        :array (map qq x)
+        :table (table ;(map qq (kvs x)))
+        :struct (struct ;(map qq (kvs x)))
+        x))
+    (tuple (in t 0) (qq (in t 1))))
+  (def specs
+    {'set expanddef 'def expanddef 'do expandall 'fn expandfn 'if expandall
+     'quote identity 'quasiquote expandqq 'var expanddef 'while expandall
+     'break expandall 'upscope expandall})
+  (defn dotup [t]
+    (if (= 0 (length t)) (break ()))
+    (def h (in t 0))
+    (def s (in specs h))
+    (def entry (or (dyn h) {}))
+    (def m (do (def r (get entry :ref)) (if r (in r 0) (get entry :value))))
+    (def m? (in entry :macro))
+    (def core (macex-core-macro h))
+    (cond
+      s (keep-syntax t (s t))
+      m? (do (setdyn :macro-form t) (m ;(tuple/slice t 1)))
+      core (do (setdyn :macro-form t) (core ;(tuple/slice t 1)))
+      (keep-syntax! t (map recur t))))
+  (case (type x)
+    :tuple (if (= (tuple/type x) :brackets)
+             (tuple/brackets ;(map recur x))
+             (dotup x))
+    :array (map recur x)
+    :struct (table/to-struct (dotable x recur))
+    :table (dotable x recur)
+    x))
+(defn macex [x &opt on-binding]
+  (var previous x)
+  (var current (macex1 x on-binding))
+  (var counter 0)
+  (while (deep-not= current previous)
+    (if (> (++ counter) 200)
+      (error "macro expansion too nested"))
+    (set previous current)
+    (set current (macex1 current on-binding)))
+  current)

@@ -61,6 +61,9 @@
   (define break-target #f)
   ;; Directory that relative `import` paths resolve against.
   (define current-dir ".")
+  ;; True when the program uses macex/macex1: every defmacro it (or the prelude part it uses)
+  ;; defines is then also compiled into the program and registered for `dyn` and macex1.
+  (define runtime-macros? #f)
 
   (define (fail fmt . args) (error 'janetc (apply format fmt args)))
 
@@ -510,7 +513,12 @@
                              (if (null? more) (mangle (car (last-pair names))) (lower-body* more env2 top?))))))))]
             [(and (pair? f) (eq? (car f) 'defmacro))
              (define-macro! (cadr f) (defn->fn f) env)
-             (lower-body* more env top?)]
+             ;; With macex in the program, the macro also exists at run time (see runtime-macros?).
+             ;; A macro body that only works at compile time is left out.
+             (let ([reg (and runtime-macros?
+                             (guard (c [#t #f]) `(jmacro-register! ',(cadr f) ,(lower (defn->fn f) env))))]
+                   [rest (lower-body* more env top?)])
+               (if reg `(begin ,reg ,rest) rest))]
             [(and (pair? f) (memq (car f) '(import use)))
              (lower-body* (append (load-module f) more) env top?)]
             [(null? more) (with-scope-defs f env (lambda (env) (lower f env)))]
@@ -921,8 +929,11 @@
   (define (lower-program forms dir prelude . file)
     (init-ct-env!)
     (let* ([dir (if (string=? dir "") "." dir)]
-           [forms (if prelude (append (prelude-forms prelude forms dir) forms) forms)]
-           [body (fluid-let ([current-dir dir]) (lower-body* forms '() #t))]
+           [pforms (if prelude (prelude-forms prelude forms dir) '())]
+           [forms (append pforms forms)]
+           [body (fluid-let ([current-dir dir]
+                             [runtime-macros? (exists (lambda (f) (memq 'macex1 (definer-names f))) pforms)])
+                   (lower-body* forms '() #t))]
            [kws (make-hashtable string-hash string=?)]
            [body (let walk ([e body])
                    (cond [(and (pair? e) (eq? (car e) '$kw) (pair? (cdr e)) (string? (cadr e)) (null? (cddr e)))

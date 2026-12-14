@@ -122,10 +122,17 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   Macros expand in source order. A function or macro value unquoted into an expansion
   (`(,assert-no-tail x)`, `(as-macro ,assert x)`) becomes a reference to a builtin, top-level
   `defn` or top-level `def` bound to it; any other closure cannot be embedded and is an error.
+- **Runtime macro expansion.** `macex` and `macex1` are boot.janet's, in the prelude. When a
+  program uses them, the compiler also compiles every `defmacro` of the program (and of the
+  prelude part it uses) into it and registers it by name, so `(dyn 'name)` gives
+  `@{:macro true :value f}` and `macex1` expands it; programs that do not mention them carry no
+  macro code. Core macros that janetc expands inside the compiler (`short-fn`, `when`, `unless`,
+  `cond`, `and`, `or`, `let`, `comment`, `->`, `->>`) have boot.janet ports used only by `macex1`;
+  other compiler-internal forms (`loop`, `seq`, `each`, `case`, `defn`, ...) are left unexpanded.
+  An empty bracket tuple cannot be told from `()`, so it prints as `()`.
 - **No VM introspection.** `debug/stack` returns a single placeholder frame without a source
   position, `debug/stacktrace` prints only the error line, and `compile` always raises. They exist
-  so that code mentioning them (such as Janet's `test/helper.janet`) compiles. `eval`, `macex`,
-  `macex1`, `curenv`, `dofile`, `import*` and image functions need a runtime compiler and are absent.
+  so that code mentioning them (such as Janet's `test/helper.janet`) compiles. `eval`, `curenv`, `dofile`, `import*` and image functions need a runtime compiler and are absent.
 - **Tracing.** There is no VM to flag a function, so `trace`/`untrace` (`corelib.c`) record the
   function in a weak table, and every named function (`defn`, `(fn name ...)`) checks on entry
   whether any function is traced; if this one is, it prints `trace (name arg...)` (arguments
@@ -136,7 +143,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `@{:value v ...}` with the keyword (true), string (`:doc`) and struct attributes merged as in
   `specials.c`; `defn` adds boot.janet's `:doc` of `"(name args...)\n\ndocstring"`. Janet's
   `:source-map` is not recorded, vars (Janet's `:ref` entries) and private names are not
-  registered, and macros live only at compile time.
+  registered, and macros are registered only as described under runtime macro expansion.
 - **Program dynamics.** `(dyn :current-file)` is the source path as given to janetc, and
   `(dyn :executable)` is argv[0] (the executable, or Chez's own name under `scheme --program`).
   `module/expand-path` follows `corelib.c`, with its platform constants: on Windows `\` also
