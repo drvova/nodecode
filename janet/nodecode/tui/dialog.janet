@@ -680,7 +680,10 @@
                       (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ navigate"
                               (if (dialog :searchable) "  type search" "")))))
   (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
-  (def units (seq [unit :in [;(or hints (hint-key-units hint))
+  # With no row to act on, the keys that act on a row are left out.
+  (def rowless (and (nil? (dialog :input-label)) (empty? (picker-visible-rows dialog))))
+  (defn row-key? [unit] (and (indexed? unit) (index-of (unit 0) ["enter" "↑↓" "→" "←" "←→" "space" "f2" "i"])))
+  (def units (seq [unit :in [;(filter |(not (and rowless (row-key? $))) (or hints (hint-key-units hint)))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]

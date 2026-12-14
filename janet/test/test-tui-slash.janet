@@ -175,6 +175,18 @@
   (check (= "History (2)" (d :title)))
   (press model :escape))
 
+(deftest "dialog: an empty list's footer leaves out the keys that act on a row"
+  (def model (frame-model 100 30))
+  (dialog/open-picker-dialog model "Changes (0)" @[] (fn [model v] nil)
+                             :empty-label "No call has changed a file yet."
+                             :footer-hints [["enter" "open"] ["→" "calls"] ["esc" "close"] ["n" "new"]])
+  (def rows (frame/compose-frame model))
+  (check (rows-carry? rows "esc") "esc still closes")
+  (check (rows-carry? rows "new") "a key that needs no row stays")
+  (check (not (rows-carry? rows "calls")) "→ calls is left out")
+  (check (not (rows-carry? rows " open")) "enter open too")
+  (press model :escape))
+
 (deftest "dialog: /help covers the catalog and searches"
   (def model (frame-model 100 30))
   (def labels (map |($ :label) (commands/help-dialog-rows model)))
