@@ -288,7 +288,13 @@
             unset (filter |(not ($ "set")) (asked-fields (setup :section)))]
         (cond
           ok (let [text (or (get answer "text") "")]
+               (def noun (get (secret setup) 0 "token"))
                (put setup :check (string/split "\n" text))
+               # A probe that names the secret without "ok" refused it (a 401):
+               # the step then offers only another paste.
+               (put setup :check-failed (truthy? (find |(and (string/has-prefix? (string noun ": ") $)
+                                                             (not (string/has-prefix? (string noun ": ok") $)))
+                                                          (setup :check))))
                (put setup :summary (or (get answer "summary") (first (util/lines text))))
                (put setup :step :check))
           # The check needs what is still to be asked (Slack's app token):
@@ -298,16 +304,19 @@
             (fields setup))
           (say setup (if (string? answer) answer (string answer))))))))
 
-(defn check-accepted
-  "Go on with the token the check read."
-  [setup]
-  (fold setup (or (setup :summary) "token kept"))
-  (fields setup))
-
 (defn another-token
   "Back to the token step, to paste another."
   [setup]
   (put setup :step :token))
+
+(defn check-accepted
+  "Go on with the token the check read."
+  [setup]
+  (if (setup :check-failed) (another-token setup)
+    (do (fold setup (or (setup :summary) "token kept"))
+      (fields setup))))
+
+
 
 (var- next-field nil)
 

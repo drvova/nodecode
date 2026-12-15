@@ -20,6 +20,7 @@
 (import ./gateway :as gw)
 (import ./dialog)
 (import ./composer)
+(import ../ui/text)
 (import ./transcript/layout :as lay)
 
 (def seg lay/seg)
@@ -104,12 +105,19 @@
                            (act model setup |(cs/reply $ text)))))
       d)
     (= :check (setup :step))
-    (dialog/picker-dialog :title title :context "What the token sees"
-                          :summary-rows @[;summary ;(seq [l :in (setup :check)] [(seg :text (string "  " l) :tone :muted)])]
-                          :header-rows (+ 3 (length summary) (length (setup :check)))
-                          :rows @[(row :label "Go on" :value "") (row :label "Paste another token" :value "e")]
+    (let [failed (setup :check-failed)
+          # A refusal is read whole, wrapped to the panel's row; a check
+          # that read the token is a list of short lines, kept as they are.
+          room (max 20 (- (dialog/docked-panel-room (max 8 (model :term-width))) 2))
+          lines (if failed (mapcat |(text/wrap $ room) (setup :check)) (setup :check))
+          tone (if failed :danger :muted)]
+      (dialog/picker-dialog :title title :context (if failed "The check refused the token" "What the token sees")
+                          :summary-rows @[;summary ;(seq [l :in lines] [(seg :text (string "  " l) :tone tone)])]
+                          :header-rows (+ 3 (length summary) (length lines))
+                          :rows (if failed @[(row :label "Paste another token" :value "e")]
+                                  @[(row :label "Go on" :value "") (row :label "Paste another token" :value "e")])
                           :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) :kind :channel-setup
-                          :on-cancel (fn [model] (leave model setup)))
+                          :on-cancel (fn [model] (leave model setup))))
     (= :wait (setup :step))
     (let [since (os/clock :monotonic)
           d (dialog/picker-dialog :title title :context "Waiting" :rows @[]

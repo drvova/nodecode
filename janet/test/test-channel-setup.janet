@@ -99,6 +99,19 @@
   (check-mode (section "token_file") 8r600 "mode 0600")
   (check (wait-until |(string/find "telegram: running, connected" (cells/run-command "channels" "" "s")) 5)))
 
+(deftest "a token the check refuses: only another paste is offered, and no refusal is ticked"
+  (def script @["1:bad" "" token])
+  (def said @[])
+  (def setup (cs/new-setup call "telegram"))
+  (cs/run setup (fn [text] (array/push said text))
+          (fn [&opt seconds] (if (empty? script) :eof (let [l (script 0)] (array/remove script 0) l))))
+  (def text (string/join said "\n"))
+  (check (string/find "unauthorized (401)" text) text)
+  (check (not (find |(string/find "unauthorized" ($ 0)) (setup :done))) "the refusal is never folded as done")
+  (check (string/find "token: ok — bot @nodecode_bot" text) "Enter went back to the paste, and the good token was read")
+  (check (not (setup :check-failed)))
+  (check (= token (string/trim (slurp ((config/get-in ["channels" "telegram"]) "token_file")))) "the good token is kept"))
+
 ((tg :close))
 ((provider :close))
 (deftest "a setup left before anything is saved turns its cell off again"
