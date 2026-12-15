@@ -1,0 +1,11 @@
+"\x03\0\x0F\0\x01"
+"\r\0\v\x01\xBF\xFF\x04\x06\x02\b\v\0\x02\xCD\0\0ba\x03\xCD\09\00"
+@[12 "X" 34]
+@["a" -1]
+@[:hi [1 2]]
+invalid peg bytecode
+1 1 0
+42
+invalid function environment count
+204 8 0
+fiber has no stack frame but a resumable status

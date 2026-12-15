@@ -1,0 +1,27 @@
+# marshal writes Janet's layouts for pegs, closures and fibers.
+(def b (marshal (peg/compile ~(argument 0 :t))))
+(print (string/format "%j" (string/slice b 11)))
+(print (string/format "%j" (string/slice (marshal (peg/compile ~(some (+ "ab" (range "09"))))) 11)))
+# pegs read back from their bytecode
+(def g ~{:main (some (+ :num :ws (/ (<- "x") ,string/ascii-upper))) :num (number :d+) :ws (set " ,")})
+(pp (peg/match (unmarshal (marshal (peg/compile g))) "12 x,34"))
+(pp (peg/match (unmarshal (marshal (peg/compile ~(* (<- :a :t) (backmatch :t) (int 1))))) "aa\xff"))
+(pp (peg/match (unmarshal (marshal (peg/compile ~(* (argument 0) (constant [1 2]) (between 1 2 "y") -1)))) "yy" 0 :hi))
+(def bad (buffer b))
+(put bad 13 0x40)
+(print (get (protect (unmarshal bad)) 1))
+# env counts: enclosing functions whose locals a closure uses
+(defn outer [a] (fn [] (fn [] a)))
+(print ((marshal (outer 1)) 1) " " ((marshal ((outer 1))) 1) " " ((marshal (fn [] 1)) 1))
+(def clo ((fn [x] (fn [] x)) 42))
+(print ((unmarshal (marshal clo))))
+(def tampered (buffer (marshal clo)))
+(put tampered 1 0)
+(print (get (protect (unmarshal tampered)) 1))
+# fibers: flags (mask | status << 16) and frame
+(def dead (fiber/new (fn [] 1)))
+(resume dead)
+(def fb (marshal dead))
+(print (fb 0) " " (fb 1) " " (fb 2))
+(def tf (buffer/push (buffer (buffer/slice fb 0 1)) "\xCD\x00\x03\x00\x08" (buffer/slice fb 2)))
+(print (get (protect (unmarshal tf)) 1))

@@ -38,4 +38,5 @@ invalid reference 5
 unexpected end of source
 cannot unmarshal a function: janetc has no bytecode interpreter
 unknown abstract type
-cannot unmarshal core/peg: Janet's PEG bytecode is not readable by janetc
+unexpected end of source
+@[]
