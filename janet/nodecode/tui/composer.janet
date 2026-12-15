@@ -764,9 +764,17 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (def hint-tone (if (and status (status :error-p)) :danger :muted))
   (def ta-lines (editor/visible-lines ed))
   (def ta-lines (if (and status (not under)) status-lines ta-lines))
-  (def under-lines (if under (array/slice status-lines 0 (min (length status-lines)
-                                                              (max 1 (- (m/composer-max-rows height) (max 1 (editor/height ed))))))
-                     @[]))
+  # Under the line put back to fix, the status has the rows that line
+  # leaves: cut short there, its last row says how much more there is.
+  (def under-room (max 1 (- (m/composer-max-rows height) (max 1 (editor/height ed)))))
+  (def under-lines
+    (cond (not under) @[]
+          (or (<= (length status-lines) under-room) (= 1 under-room)) (array/slice status-lines 0 (min (length status-lines) under-room))
+          (let [kept (array/slice status-lines 0 (dec under-room))
+                tail (last status-lines)
+                already (when-let [[n] (peg/match ~(* "… " (number :d+) " more line") tail)] (dec n))
+                more (+ (- (length status-lines) (length kept)) (or already 0))]
+            @[;kept (string "… " more " more line" (if (= 1 more) "" "s"))])))
   (def ghost (composer-ghost-remainder model))
   (def indent (m/composer-text-indent height))
   (defn run [line &opt run-tone] (seg :text (string (lay/spaces indent) line) :tone (or run-tone tone)))

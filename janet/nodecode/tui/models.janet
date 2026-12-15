@@ -323,7 +323,11 @@
                 # (`sonnet 5' is claude-sonnet-5, not claude-sonnet-5-5).
                 (def least (min ;(map last found) math/inf))
                 (def closest (filter |(= least (last $)) found))
+                # Words with no version (`opus') name the family: its first in
+                # the listing's order, the newest, never the shortest id.
+                (def versioned (some |(peg/match ~(some :d) $) wanted))
                 (def hits (cond exact [exact]
+                                (and (not versioned) (pos? (length found))) [(first (first found))]
                                 (= 1 (length closest)) [(first (first closest))]
                                 (map first found)))
                 (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))

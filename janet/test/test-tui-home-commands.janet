@@ -1227,4 +1227,12 @@ print(json.dumps(res))
   (frame/switch-session model "s-new")
   (check (= "s-home" (model :last-said)) "the session with turns is"))
 
+(deftest "a long refusal under the line put back ends in its count of more lines, at 40x16"
+  (def model (frame-model 40 16))
+  (history/replace-composer-text model "/models haiku")
+  (composer/show-status model (string/join (map |(string "reason part " $ " of a refusal that runs long") (range 8)) " ") :error-p true)
+  (def rows (map string (frame/compose-frame model)))
+  (check (find |(string/find "more line" $) rows) (string/join rows "\n"))
+  (history/replace-composer-text model ""))
+
 (finish)

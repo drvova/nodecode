@@ -963,6 +963,13 @@
         (unless i (refuse 400 "invalid_request"
                           (if (empty? kept) "the context holds no turn to drop"
                             (string "No turn " through " here: the context holds t1 to t" (length kept)))))
+        # The newest turn stays, as the percent's count keeps it: the
+        # numbers count the turns held now, so a repeated line would
+        # otherwise reach it.
+        (when (= i (dec (length kept)))
+          (refuse 409 "nothing_to_evict"
+                  (if (= 1 (length kept)) "t1 is the only turn the context holds: /evict keeps the newest"
+                    (string "t" (length kept) " is the newest turn: /evict keeps it; through t" (dec (length kept)) " drops every one before it"))))
         (array/slice kept 0 (inc i)))
       # By default half the turns the context holds, never the newest.
       (let [n (math/floor (/ (* (length kept) (or percent 50)) 100))]

@@ -319,8 +319,12 @@
   (check (and short (string/find "1% of 3 turns is less than one turn" short)) (string "1% says why: " short))
   (def far (why |(api/evict! sid nil "t9")))
   (check (and far (string/find "No turn t9 here: the context holds t1 to t3" far)) (string "t9: " far))
+  (def newest (why |(api/evict! sid nil "t3")))
+  (check (and newest (string/find "t3 is the newest turn: /evict keeps it; through t2" newest)) (string "the newest stays: " newest))
   (def r (api/evict! sid nil "t2"))
-  (check (= 2 (length (r :ids))) (string/format "t2 drops the first two: %q" r)))
+  (check (= 2 (length (r :ids))) (string/format "t2 drops the first two: %q" r))
+  (def again (why |(api/evict! sid nil "t1")))
+  (check (and again (string/find "only turn" again)) (string "a repeated line never reaches the newest: " again)))
 
 (deftest "status, cells, generations: upstream's words"
   (def lines (api/status-lines nil nil))

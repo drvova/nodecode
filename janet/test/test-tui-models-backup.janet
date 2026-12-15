@@ -290,17 +290,19 @@
     (each [typed want] [["sonnet 5.5" "claude-sonnet-5-5"] ["sonnet 5" "claude-sonnet-5"]
                         ["haiku 5.5" "claude-haiku-5-5"] ["claude-haiku-5-5" "claude-haiku-5-5"]
                         ["Claude Haiku 5.5" "claude-haiku-5-5"] ["anthropic/claude-haiku-4-5" "claude-haiku-4-5"]
-                        ["haiku 4.5" "claude-haiku-4-5"] ["son 5.5" "claude-sonnet-5-5"]]
+                        ["haiku 4.5" "claude-haiku-4-5"] ["son 5.5" "claude-sonnet-5-5"]
+                        # A family named alone: its newest, first in the listing.
+                        ["sonnet" "claude-sonnet-5-5"] ["haiku" "claude-haiku-5-5"]]
       (array/clear posted)
       (editor/reset (model :editor))
       (commands/execute-slash-command model (string "/models " typed))
       (check (= want (last posted)) (string/format "%s lands %s: %j %j" typed want posted (get-in model [:composer-status :text]))))
     (array/clear posted)
     (editor/reset (model :editor))
-    (commands/execute-slash-command model "/models haiku")
-    (check (empty? posted) "words that name several land none")
-    (check (string/find "matches 3 models" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
-    (check (= "/models haiku" (string/trim (editor/value (model :editor)))) "the line comes back as typed")))
+    (commands/execute-slash-command model "/models 5 5")
+    (check (empty? posted) "versions that name several alike land none")
+    (check (string/find "matches 2 models" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
+    (check (= "/models 5 5" (string/trim (editor/value (model :editor)))) "the line comes back as typed")))
 
 (deftest "/models: a narrow window keeps every tab whole, letting the title go first"
   (def model (m/make-model :session-id "s-mb"))
