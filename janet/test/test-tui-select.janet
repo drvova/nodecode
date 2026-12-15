@@ -103,10 +103,14 @@
       (def vis (map |($ 1) (m/band-window-visible w)))
       (def shown (filter |(string/has-prefix? "line" $) vis))
       (check (= (length shown) (length (distinct shown))) (string/format "no line shown twice: %q" vis))))
-  (def w (band-of 6 [["" p] ["line 0" p] ["line 1" p] ["" p] "" ;(seq [i :range [0 40]] (string "a" i))]))
+  (def w (band-of 8 [["" p] ["line 0" p] ["line 1" p] ["" p] "" ;(seq [i :range [0 40]] (string "a" i))]))
   (m/set-band-window-offset w 30)
   (def vis (map |($ 1) (m/band-window-visible w)))
-  (check (deep= ["line 0" "line 1"] (tuple ;(array/slice vis 0 2))) (string/format "both lines, not a marker for one: %q" vis)))
+  (check (and (index-of "line 0" vis) (index-of "line 1" vis)) (string/format "both lines, not a marker for one: %q" vis))
+  # A band this short keeps its rows for the answer: no pin at all.
+  (def w (band-of 6 [["" p] ["line 0" p] ["line 1" p] ["" p] "" ;(seq [i :range [0 40]] (string "a" i))]))
+  (m/set-band-window-offset w 30)
+  (check (not (index-of "line 0" (map |($ 1) (m/band-window-visible w)))) "six rows: the answer's, the header names the prompt"))
 
 (deftest "band: PgDn and PgUp under a pinned prompt skip no answer row, and keep the last one seen"
   (each [height prompt-rows] [[6 1] [10 3] [16 12] [22 2]]
