@@ -29,7 +29,12 @@
           (if (exists null? ls) (reverse acc) (loop (map cdr ls) (cons (apply f (map car ls)) acc))))))
 
   ;; ---- names ------------------------------------------------------------------
-  (define (mangle s) (string->symbol (string-append "$" (symbol->string s))))
+  ;; Janet names live in two Chez namespaces that must not meet: a runtime builtin foo is the
+  ;; import $foo (rt-name), and a binding the program makes is $:foo (mangle). Generated code
+  ;; calls runtime helpers such as $kw and $get by name, so a program binding kw or get must
+  ;; not shadow them, either in the output or in the compile-time environment macros run in.
+  (define (rt-name s) (string->symbol (string-append "$" (symbol->string s))))
+  (define (mangle s) (string->symbol (string-append "$:" (symbol->string s))))
   (define builtins
     (let ([h (make-eq-hashtable)])
       (for-each (lambda (s) (let ([str (symbol->string s)])
@@ -43,7 +48,7 @@
   (define (builtin-procedure? s)
     (let ([v (hashtable-ref builtin-procs s 'unknown)])
       (if (eq? v 'unknown)
-          (let ([p (procedure? (eval (mangle s) (environment '(janet runtime))))])
+          (let ([p (procedure? (eval (rt-name s) (environment '(janet runtime))))])
             (hashtable-set! builtin-procs s p) p)
           v)))
   (define counter 0)
@@ -141,7 +146,7 @@
                                (let* (b ...) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name (list t ...))) (f t ...))]))
           ct-env)
     (vector-for-each
-      (lambda (name) (guard (c [#t (void)]) (register-value! (ct-eval (mangle name)) name)))
+      (lambda (name) (guard (c [#t (void)]) (register-value! (ct-eval (rt-name name)) name)))
       (hashtable-keys builtins)))
   (define (ct-eval expr) (eval expr ct-env))
   (define (define-macro! name fn-form env)
@@ -205,7 +210,7 @@
   (define (value-ref v env)
     (let ([n (find (lambda (n) (or (bound? env n) (hashtable-ref builtins n #f)))
                    (hashtable-ref value-names v '()))])
-      (cond [n (mangle n)]
+      (cond [n (if (bound? env n) (mangle n) (rt-name n))]
             [(hashtable-ref macro-values v #f)
              => (lambda (m) (fail "macro ~a used as a value outside as-macro" m))]
             [else (fail "cannot embed ~a in compiled code: it is bound to no name in scope" ($describe v))])))
@@ -714,9 +719,9 @@
     (cond
       [(symbol? x)
        (cond [(bound? env x) (note-ref! env x) (mangle x)]
-             [(and (hashtable-ref builtins x #f) (not eval-isolated?)) (mangle x)]
+             [(and (hashtable-ref builtins x #f) (not eval-isolated?)) (rt-name x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
-             [(memq x eval-names) (mangle x)]
+             [(memq x eval-names) (rt-name x)]
              [(and free-symbol-hook (free-symbol-hook x))]
              ;; A macro used as a value (as in ~(,defn ...)) is its expander function, as in Janet.
              [(or (hashtable-ref macros x #f) (special-macro? x))
@@ -790,12 +795,12 @@
         [(and (symbol? head) (not (bound? env head)) (not eval-isolated?) (assq head fast-ops) (= (length args) 2))
          (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
            `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
-              (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(mangle head) ,a ,b))))]
+              (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(rt-name head) ,a ,b))))]
         [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (not eval-isolated?) (builtin-procedure? head))
          ;; %bcall gives calls of runtime builtins the trace/debug/fbreak entry hook that
          ;; compiled named functions have (see lower-program).
          (let-values ([(ts binds) (bind-temps largs)])
-           `(%bcall ,(mangle head) ,(symbol->string head) ,binds ,ts))]
+           `(%bcall ,(rt-name head) ,(symbol->string head) ,binds ,ts))]
         [(and (symbol? head) (eq? (kind env head) 'fn))
          (note-ref! env head)
          (ordered (mangle head) largs)]
@@ -1132,7 +1137,7 @@
                               (begin ,(lower-body (cdddr a) env2) (,lp (+ ,(mangle i) 1)))
                               (void))))))))]
       [(each eachk eachp)
-       (lambda (a env) (with-break (cddr a) (lambda () (lower-each (mangle name) a env))))]
+       (lambda (a env) (with-break (cddr a) (lambda () (lower-each (rt-name name) a env))))]
       [(%%each) (lambda (a env) (lower-each '$each a env))]
       [(%%eachk) (lambda (a env) (lower-each '$eachk a env))]
       [(%%eachp) (lambda (a env) (lower-each '$eachp a env))]
@@ -1247,7 +1252,7 @@
       (init-ct-env!)
       (set! eval-loaded (make-eq-hashtable))
       (set! eval-prelude (if eval-prelude-src (read-janet-string eval-prelude-src "boot.janet") '()))
-      (for-each (lambda (p) (define-top-level-value (mangle (car p)) (cdr p) ct-env)) (eval-procs))))
+      (for-each (lambda (p) (define-top-level-value (rt-name (car p)) (cdr p) ct-env)) (eval-procs))))
   (define (env-lookup env x)
     (entry-ref (if (jtable? env) ($get env x) jnil)))
   ;; A binding entry (@{:value v} or @{:ref @[v]}) -> code reading it, or #f.
