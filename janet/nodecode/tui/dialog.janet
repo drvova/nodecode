@@ -1168,10 +1168,10 @@
         (if (and (dialog :searchable) (pos? (length (dialog :search))))
           (picker-search-mutate dialog "")
           (dismiss-dialog model (dialog :on-cancel)))
-        # Enter over a search that matches nothing keeps the list and the
-        # search: there is no row to take, and closing lost the words typed.
-        (and (= code :enter) (not (dialog :on-toggle)) (empty? rows)
-             (pos? (length (or (dialog :search) ""))))
+        # Enter over no rows (a search that matches nothing, a provider with
+        # no models) keeps the dialog: there is no row to take, and closing
+        # lost the words typed, or a walk's step, with nothing said.
+        (and (= code :enter) (not (dialog :on-toggle)) (empty? rows))
         nil
         # Rows that only inform: Enter has nothing to take, and keeps them.
         (and (= code :enter) (not (dialog :on-toggle)) (nil? (dialog :on-select)))

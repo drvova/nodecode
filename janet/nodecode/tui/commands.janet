@@ -1395,7 +1395,7 @@
                           (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
                                 (or (= words "new") (string/has-prefix? "new " words))
                                 (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
-                                (fallback model (string "/cells " args))))
+                                (do (show model "/cells takes new NAME; /cells alone opens the sheet" :error-p true) [model nil])))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (open-settings model)))
                 "gateway" (fn [model args]

@@ -576,7 +576,10 @@
         # A second reading (the refreshed listings) keeps the reader's row.
         (restock (not seated))
         (when provider (put d :title (string "Models · " provider)))
-        (put d :empty-label (if (v :error) (v :error) "No models found"))
+        # A provider that lists none (a local one not running) says where to go.
+        (put d :empty-label (cond (v :error) (v :error)
+                                  (and provider setup) (string "No models found under " provider ": ← back to the providers")
+                                  "No models found"))
         (def t (or (model :target) {}))
         (when (and (not seated) (not select) (= "main" (on-tab)))
           (def visible (dialog/picker-visible-rows d))

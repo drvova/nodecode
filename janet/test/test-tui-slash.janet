@@ -2012,4 +2012,15 @@
   (check (and row (string/find "…" row)) (string/format "%q" row))
   (press model :escape))
 
+(deftest "Enter over a list with no rows keeps the dialog; /cells with an unknown word says what it takes"
+  (def model (frame-model))
+  (def picked @[])
+  (dialog/open-picker-dialog model "Models" @[] (fn [model v] (array/push picked v) nil) :empty-label "No models found")
+  (press model :enter)
+  (check (dialog/current model) "the dialog stays: there was no row to take")
+  (check (empty? picked) "nothing taken")
+  (press model :escape)
+  (press model "/") (type-string model "cells foo") (press model :enter)
+  (check (string/find "/cells takes new NAME" (status-said model)) (status-said model)))
+
 (finish)
