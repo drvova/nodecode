@@ -284,7 +284,10 @@
                 (while (and (not (empty? kept)) (empty? (string/trimr ((last kept) :text))))
                   (array/pop kept))
                 (when-let [l (last kept)] (put kept (dec (length kept)) (merge l {:text (string/trimr (l :text))}))))
-              (when mark (array/push kept (merge s {:text mark :link nil})))
+              # A kept part already cut with its own mark (a name's
+              # `…') says it once: `A very long…', not `A very long… …'.
+              (when (and mark (not (when-let [l (last kept)] (string/has-suffix? "…" (l :text)))))
+                (array/push kept (merge s {:text mark :link nil})))
               (set done true)))))
       kept)))
 

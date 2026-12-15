@@ -84,6 +84,8 @@
          "but not past most of the room")
   (check (= "Name this session…" (text/segs-text (text/clip-segs [{:text "Name this session, or show its name"}] 18 :mark "…")))
          "a whole word before its comma stays")
+  (check (= "A very long…" (text/segs-text (text/clip-segs [{:text "A very long…"} {:text "  the details"}] 16 :mark " … ")))
+         "a part already cut wears one mark, not a second after it")
   (check (= segs (text/clip-segs segs 40)) "segments that fit are the same segments")
   (def rows (text/wrap-segs segs 10))
   (check (= 2 (length rows)))
