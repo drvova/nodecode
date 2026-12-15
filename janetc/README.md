@@ -136,6 +136,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **No VM introspection.** `debug/stack` returns a single placeholder frame without a source
   position and `debug/stacktrace` prints only the error line. They exist so that code mentioning
   them (such as Janet's `test/helper.janet`) compiles. Image functions are absent.
+  `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
+  signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
+  entry hook, so only named functions compiled from Janet (`defn`, `(fn name ...)`) can break,
+  not builtins such as `map`. `debug/break`/`debug/unbreak` need source positions and fail.
+  `disasm` has no bytecode to show: it returns `:min-arity` (and, for a fixed-arity function,
+  `:arity`, `:max-arity` and `:vararg false`); `asm` always fails.
 - **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `dofile`, `make-env` and
   `import*` work in every program: each output is linked with janetc's
   own reader and lowering (`(janetc lower)`, compiled with the runtime and folded in with

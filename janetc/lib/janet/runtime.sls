@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace jtrace-on jtrace-call $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm jtrace-on jtrace-call $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -1614,7 +1614,51 @@
       (hashtable-delete! traced f) (set-box! jtrace-on (fx- (unbox jtrace-on) 1)))
     f)
   ;; vm.c vm_do_trace: the function's name, then each argument printed with %p.
+  ;; debug/fbreak and debug/unfbreak (debug.c) set a breakpoint at a bytecode pc of a
+  ;; function. Native code has no pcs, so any pc breaks on entry to the function: the call
+  ;; raises a debug signal (status :debug, resumable) before the body runs. The breakpoint
+  ;; shares trace's entry hook, so only named functions (defn, (fn name ...)) can break.
+  (define fbreaks (make-weak-eq-hashtable))
+  (define (fbreak-check who f pc)
+    (trace-check who f)
+    (unless (or (eq? pc jnil) (and (fixnum? pc) (fx>= pc 0)))
+      (jfail "~a: expected non-negative integer, got ~a" who ($describe pc))))
+  (define $debug/fbreak
+    (case-lambda
+      [(f) ($debug/fbreak f jnil)]
+      [(f pc) (fbreak-check "debug/fbreak" f pc)
+              (unless (hashtable-contains? fbreaks f)
+                (hashtable-set! fbreaks f #t) (set-box! jtrace-on (fx+ (unbox jtrace-on) 1)))
+              jnil]))
+  (define $debug/unfbreak
+    (case-lambda
+      [(f) ($debug/unfbreak f jnil)]
+      [(f pc) (fbreak-check "debug/unfbreak" f pc)
+              (when (hashtable-contains? fbreaks f)
+                (hashtable-delete! fbreaks f) (set-box! jtrace-on (fx- (unbox jtrace-on) 1)))
+              jnil]))
+  ;; debug/break and debug/unbreak take a source position, which janetc does not keep.
+  (define ($debug/break . _) (jfail "debug/break: janetc keeps no source positions; use debug/fbreak"))
+  (define ($debug/unbreak . _) (jfail "debug/unbreak: janetc keeps no source positions; use debug/unfbreak"))
+  ;; disasm and asm (asm.c) convert between functions and bytecode descriptions. janetc
+  ;; compiles to native code and has no bytecode, so disasm reports only the arity a native
+  ;; closure's arity mask shows, without :bytecode, :constants, :symbolmap or :sourcemap.
+  ;; &opt and & parameters both compile to a rest argument, so for such a function only
+  ;; :min-arity is known; a fixed-arity one also gets :arity, :max-arity and :vararg false.
+  ;; asm always fails.
+  (define $disasm
+    (case-lambda
+      [(f) (unless (procedure? f) (jfail "disasm: expected function, got ~a" ($describe f)))
+           (let* ([m (procedure-arity-mask f)]
+                  [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
+                  [hi (fx- (integer-length m) 1)])
+             (if (< m 0)
+                 ($table ($kw "min-arity") lo)
+                 ($table ($kw "arity") hi ($kw "min-arity") lo ($kw "max-arity") hi ($kw "vararg") #f)))]
+      [(f field) ($get ($disasm f) field)]))
+  (define ($asm . _) (jfail "asm: janetc compiles to native code and has no bytecode assembler"))
   (define (jtrace-call f name args)
+    (when (hashtable-contains? fbreaks f) (emit-checked sig-debug jnil))
     (when (hashtable-contains? traced f)
       ($eprinf "%s" (apply string-append "trace (" name
                            (append (map (lambda (a) (string-append " " ($string/format "%p" a))) args)

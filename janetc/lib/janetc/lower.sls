@@ -742,13 +742,14 @@
              [bounds (if (= (length bounds) 1)
                          (if (memq cmp '(> >=)) (list (car bounds) 0) (cons 0 bounds))
                          bounds)]
-             [end (jgensym)] [step (jgensym)]
-             [test (cond [(number? (cadr bounds)) `(,cmp ,pat ,end)]
-                         [(memq cmp '(< <=)) `(if (nil? ,end) #t (,cmp ,pat ,end))]
-                         [else `(if (nil? ,end) #f (,cmp ,pat ,end))])])
-        `(do (var ,pat ,(car bounds)) (def ,end ,(cadr bounds))
+             [i (jgensym)] [end (jgensym)] [step (jgensym)]
+             [test (cond [(number? (cadr bounds)) `(,cmp ,i ,end)]
+                         [(memq cmp '(< <=)) `(if (nil? ,end) #t (,cmp ,i ,end))]
+                         [else `(if (nil? ,end) #f (,cmp ,i ,end))])])
+        ;; As for-template, each iteration binds pat afresh, so closures capture its value.
+        `(do (var ,i ,(car bounds)) (def ,end ,(cadr bounds))
              (def ,step ,(if (pair? (cddr bounds)) (caddr bounds) 1))
-             (%%while ,test ,inner (set ,pat (,op ,pat ,step))))))
+             (%%while ,test (do (def ,pat ,i) ,inner) (set ,i (,op ,i ,step))))))
     (let lvl ([specs specs] [block #f])
       (cond
         [(null? specs) `(do ,@body)]
@@ -1094,8 +1095,23 @@
         (condition-message c)
         (let ([v (jerror-value c)]) (if (string? v) v ($describe v)))))
   ;; form -> (values thunk #f), or (values #f message) when it does not compile.
+  ;; A paren tuple built at run time (`tuple`, `[...]` evaluated) is a mutable vector, which
+  ;; is also how the reader and `parse` give a bracket tuple. Such a vector whose head is a
+  ;; function value or names a special form or macro is taken as a call form; bracket tuples
+  ;; with such heads are rare in code, and other heads keep the reader's meaning.
+  (define (runtime-form x)
+    (cond [(and (vector? x) (mutable-vector? x) (fx> (vector-length x) 0)
+                (let ([h (vector-ref x 0)])
+                  (or (procedure? h) (and (symbol? h) (or (special h) (hashtable-ref macros h #f))))))
+           (map runtime-form (vector->list x))]
+          [(vector? x) (let ([v (vector-map runtime-form x)])
+                         (if (for-all eq? (vector->list v) (vector->list x)) x (vector->immutable-vector v)))]
+          [(pair? x) (let ([a (runtime-form (car x))] [d (runtime-form (cdr x))])
+                       (if (and (eq? a (car x)) (eq? d (cdr x))) x (cons a d)))]
+          [else x]))
   (define (eval-compile form env)
     (eval-init!)
+    (set! form (runtime-form form))
     (guard (c [#t (values #f (condition-text c))])
       (let ([expr (fluid-let ([free-symbol-hook (eval-hook env)] [eval-env env] [fn-depth 0] [break-target #f]
                               [ct-lowering? #f] [current-dir "."]
@@ -1179,7 +1195,7 @@
            ;; Names resolve statically, so a function can only become traced if the program
            ;; refers to trace. Without it, the entry test on every named function is dropped.
            [traced? (let scan ([e body])
-                      (cond [(eq? e '$trace) #t]
+                      (cond [(memq e '($trace $debug/fbreak)) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))]
            [body (let walk ([e body])

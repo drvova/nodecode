@@ -1,0 +1,11 @@
+nil
+:debug
+42
+:dead
+2
+(false "debug/fbreak: expected function, got 1")
+(2 2 false nil)
+@{:min-arity 1}
+(false "asm: janetc compiles to native code and has no bytecode assembler")
+4
+@[0 1 2]
