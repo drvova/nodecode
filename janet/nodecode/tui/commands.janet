@@ -212,7 +212,7 @@
   to the status row's room (the header and the sessions list show it whole)."
   [model title &opt suffix]
   (def suffix (or suffix ""))
-  (def room (- (m/composer-text-width (or (model :term-width) 80)) (length "Named: ") (text/display-width suffix)))
+  (def room (- (composer/status-width model) (length "Named: ") (text/display-width suffix)))
   (string "Named: " (text/clip (string (or title "")) (max 8 room)) suffix))
 
 (defn title-within
@@ -943,7 +943,7 @@
                                                         ;(map |(row :label (string/trim $) :tone :danger) failed)])
                                 (row :label "Runtime" :heading true)
                                 (row :label (string "nodecode " (or (rep "version") "?")) :detail (string "pid " (rep "pid")))
-                                (row :label "Background tasks" :detail (string (or (rep "tasks") 0)))
+                                (row :label "Background tasks" :detail (let [n (or (rep "tasks") 0)] (if (and (number? n) (pos? n)) (string n " · /execs lists them") (string n))))
                                 (row :label "Default model" :detail (string (or (get target "provider") "none") "/" (or (get target "model") "none")))
                                 (row :label "Cells" :heading true)
                                 ;(let [cells (cell-status-rows (rep "cells"))]

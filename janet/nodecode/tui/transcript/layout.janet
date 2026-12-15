@@ -1397,7 +1397,12 @@
     (seq [family :in (distinct (map first entries))
           :let [es (filter |(= family ($ 0)) entries)
                 props (activity/family-props family)
-                verb (string/ascii-lower (props (if running :present :past)))
+                # Edits that only made new files say so, as each row does.
+                made (and (= family :edit) (not running)
+                          (let [cs (seq [[c e] :in (map tuple commands per) :when (some |(= :edit ($ 0)) e)] c)]
+                            (and (not (empty? cs))
+                                 (all |(string/has-prefix? "Created " (or (tool-summary-words $) "")) cs))))
+                verb (if made "created" (string/ascii-lower (props (if running :present :past))))
                 n (length (distinct (map |(or ($ 1) $) es)))]]
       (if (= family :wait)
         (let [t (activity/waits-text (map |($ 1) es))] (if (empty? t) verb (string verb " " t)))
