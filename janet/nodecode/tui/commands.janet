@@ -1482,13 +1482,24 @@
                                     (put model :transcript-dirty true) (show model (string "Theme: " name)))
                                ([e] (when (empty? (editor/value (model :editor)))
                                       (history/replace-composer-text model (string "/themes " args)))
+                                    (def begun (themes/theme-names-begun args))
                                     (show model (if (string/find "not found" (string e))
-                                                  (string "No theme named “" args "”: /themes alone lists them")
+                                                  (if (> (length begun) 1)
+                                                    (string "“" args "” begins " (length begun) " themes: "
+                                                            (string/join (array/slice begun 0 (min 3 (length begun))) ", ")
+                                                            (if (> (length begun) 3) ", …" ""))
+                                                    (string "No theme named “" args "”: /themes alone lists them"))
                                                   (string "/themes: " e))
                                           :error-p true))))
                            [model nil])
                 "details" (fn [model args]
-                            (case (string/ascii-lower args)
+                            (def word (string/ascii-lower args))
+                            # A view's name typed short: dev, std.
+                            (def view (cond (empty? word) ""
+                                            (string/has-prefix? word "developer") "developer"
+                                            (string/has-prefix? word "standard") "standard"
+                                            word))
+                            (case view
                               "" (open-details-dialog model)
                               "developer" (do (frame/toggle-tool-detail model :developer) (frame/render-state model))
                               "standard" (do (frame/toggle-tool-detail model :standard) (frame/render-state model))

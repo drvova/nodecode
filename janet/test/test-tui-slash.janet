@@ -1675,6 +1675,28 @@
   (check (= "/themes nosuch" (string/trim (composer-value model))) (composer-value model))
   (check (string/has-prefix? "No theme named “nosuch”" (status-said model)) (status-said model)))
 
+(deftest "/themes and /details take a name typed short when it names one"
+  (def was (themes/saved-theme-selection))
+  (def model (frame-model))
+  (type-string model "/themes komo")
+  (press model :enter)
+  (check (= "Theme: Komorebi" (status-said model)) (status-said model))
+  (type-string model "/themes hello")
+  (press model :enter)
+  (check (= "Theme: Hello Kitty Lo-Fi" (status-said model)) (status-said model))
+  (type-string model "/details dev")
+  (press model :enter)
+  (check (= :developer (model :tool-detail)) (string/format "dev is developer: %q" (model :tool-detail)))
+  (type-string model "/details std")
+  (press model :enter)
+  (check (= "/details std" (string/trim (composer-value model))) "std begins neither, and keeps the line")
+  (history/replace-composer-text model "")
+  (type-string model "/details stand")
+  (press model :enter)
+  (check (= :standard (model :tool-detail)) (string/format "stand is standard: %q" (model :tool-detail)))
+  (themes/save-theme-selection was)
+  (themes/engage-theme))
+
 (deftest "the slash menu takes its rows from the band, never the header"
   (def model (frame-model 80 24))
   (frame/compose-frame model)

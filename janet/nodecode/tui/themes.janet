@@ -227,7 +227,18 @@
   (defn fold [n] (string/join (filter |(pos? (length $)) (string/split " " (string/replace-all "-" " " (string/ascii-lower (string/trim n))))) " "))
   (def want (fold name))
   (def names (theme-catalog :user user))
-  (or (find |(= $ name) names) (find |(= (fold $) want) names) name))
+  # Else the one theme the words begin, as a command's name is typed short.
+  (def begun (if (empty? want) @[] (filter |(string/has-prefix? want (fold $)) names)))
+  (or (find |(= $ name) names) (find |(= (fold $) want) names)
+      (when (= 1 (length begun)) (first begun)) name))
+
+(defn theme-names-begun
+  "The catalog's themes whose names NAME begins, folded as
+  canonical-theme-name folds them."
+  [name &named user]
+  (defn fold [n] (string/join (filter |(pos? (length $)) (string/split " " (string/replace-all "-" " " (string/ascii-lower (string/trim n))))) " "))
+  (def want (fold name))
+  (if (empty? want) @[] (filter |(string/has-prefix? want (fold $)) (theme-catalog :user user))))
 
 # ------------------------------------------------------ an answer's two hues
 # Every colour an answer adds is solved rather than picked: a hue, a
