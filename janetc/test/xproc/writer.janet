@@ -1,0 +1,25 @@
+# Marshals closures to a file; reader.janet, a separately built program, calls them.
+(defn helper [x] (* x 10))
+(defn make [a]
+  (var count 0)
+  (fn [b] (++ count) (+ (helper a) b count)))
+(defn counter [start]
+  (var n start)
+  [(fn [] (++ n)) (fn [] n)])
+(defn fact [n] (if (< n 2) 1 (* n (fact (dec n)))))
+(defn outer [a] (fn [b] (fn [c] (+ a b c))))
+(defn greet [who &opt punct] (string "hello " who (or punct "!")))
+(defn sum [& xs] (reduce + 0 xs))
+(defn tbl [t] (fn [k] (get t k)))
+(defn with-defn [a]
+  (defn inner [] (++ (a 0)))
+  inner)
+(def f (make 3))
+(f 1)
+(def [inc get] (counter 5))
+(inc)
+(def path (string (os/getenv "JANETC_TEST_TMP" ".") "/closures.jimage"))
+(spit path (make-image @{:f f :inc inc :get get :fact fact :outer outer :middle (outer 1)
+                         :innermost ((outer 1) 2) :greet greet :sum sum :tbl (tbl @{:x 1})
+                         :with-defn (with-defn @[10]) :anon (fn [x] (* x x))}))
+(print "wrote")

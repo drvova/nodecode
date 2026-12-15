@@ -142,7 +142,8 @@
     (eval '(define-syntax %trace-entry
              (syntax-rules () [(_ f name args) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name args))]))
           ct-env)
-    (eval '(define-syntax %fn-source (syntax-rules () [(_ f thunk) f])) ct-env)
+    (eval '(define-syntax %fn-source (syntax-rules () [(_ f thunk) f] [(_ f thunk c) f])) ct-env)
+    (eval '(define-syntax %activation (syntax-rules () [(_ v c) c])) ct-env)
     (eval '(define-syntax %fn-source-outer (syntax-rules () [(_ v thunk f) f])) ct-env)
     (eval '(define-syntax %bcall
              (syntax-rules () [(_ f name (b ...) (t ...))
@@ -347,6 +348,8 @@
       (cond [(and (pair? r) (eq? (cdr r) (cdr x))) '()]   ; (fn ...) is re-consed onto its arguments
             [(pair? r) (let loop ([l r] [i 0])
                          (cond [(not (pair? l)) #f]
+                               ;; a defn's (fn ...) is made from the tail after its name (defn->fn)
+                               [(and (fx> i 0) (eq? (cdr l) (cdr x))) (list (list 'tail i))]
                                [(search (car l)) => (lambda (p) (cons i p))]
                                [else (loop (cdr l) (+ i 1))]))]
             [(vector? r) (let loop ([i 0])
@@ -384,9 +387,29 @@
              code))]
       [(and fn-source-outer (> fn-depth 0) (not ct-lowering?) (form-path fn-source-outer form))
        => (lambda (path)
-            `(%fn-source ,(lower-fn/pos form env)
-                         (lambda () (let ([s (%fn-src)]) (cons (car s) (vector (cdr s) ',path))))))]
+            (let ([code (lower-fn/pos form env)])
+              `(%fn-source ,code
+                           (lambda () (let ([s (%fn-src)]) (cons (car s) (vector (cdr s) ',path))))
+                           ,(captures-getter env code))))]
       [else (lower-fn/pos form env)]))
+;; marshal of a nested closure: the enclosing Janet locals its code refers to, each as
+  ;; #(name value token), token being the activation of the function that owns the binding
+  ;; (see build-lambda), so marshal can fill the closure's funcenvs by name.
+  (define (captures-getter env code)
+    (let ([used (make-eq-hashtable)])
+      (let scan ([x code])
+        (cond [(symbol? x) (hashtable-set! used x #t)]
+              [(pair? x) (unless (eq? (car x) 'quote) (scan (car x)) (scan (cdr x)))]))
+      (let loop ([e env] [seen '()] [acc '()])
+        (cond [(null? e) `(lambda () (list ,@(reverse acc)))]
+              [(eq? (caar e) fn-frame-key) (loop (cdr e) seen acc)]
+              [(memq (caar e) seen) (loop (cdr e) seen acc)]
+              [else
+               (let* ([n (caar e)] [owner (assq fn-frame-key (cdr e))])
+                 (loop (cdr e) (cons n seen)
+                       (if (and owner (memq (cdar e) '(var fn)) (hashtable-ref used (mangle n) #f))
+                           (cons `(vector ',n ,(mangle n) ,(cadr (cdr owner))) acc)
+                           acc)))]))))
   (define (lower-fn* form env)
     (let* ([named (and (symbol? (cadr form)) (cadr form))]
            [params (if named (caddr form) (cadr form))]
@@ -449,7 +472,10 @@
                      (for-each (lambda (n) (bind! n `($get ,s ($kw ,(symbol->string n))))) (cdr rest)))]))
       ;; The function's own name is never linted as shadowing (specials.c, NO_SHADOWCHECK).
       (let* ([pos fn-pos]
-             [frame (list '())]
+             ;; Named by depth (no temp, so other programs' code is unchanged); the enclosing
+             ;; functions of a closure are at distinct depths, so none shadows another's.
+             [act (string->symbol (format "%act~a" fn-depth))]
+             [frame (list '() act)]
              [env (cons (cons fn-frame-key frame) env)]
              [env (let ([env (extend env names)]) (fluid-let ([eval-env #f]) (extend env (if named (list named) '()) 'fn)))]
              [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f] [defn-self #f])
@@ -469,7 +495,8 @@
                                              ,(if more `(cons* ,@req-vars ,more) `(list ,@req-vars)))
                                ,code)
                        code)]
-             [inner `(lambda ,(if more (append req-vars more) req-vars) ,code)]
+             ;; marshal: a fresh token per call, so closures made by one call share one funcenv.
+             [inner `(lambda ,(if more (append req-vars more) req-vars) (%activation ,act ,code))]
              [envs (length (car frame))]
              [inner (if (fx> envs 0)
                         (let ([nm (string->symbol (format "%janet-envs-~a" envs))]) `(let ([,nm ,inner]) ,nm))
@@ -1550,6 +1577,13 @@
                       (cond [(eq? e '$disasm) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))]
+           ;; marshal (and make-image, which calls it) writes closures as Janet bytecode compiled
+           ;; from their source forms, with their captured values; other programs keep neither.
+           [marshal? (let scan ([e body])
+                       (cond [(eq? e '$marshal) #t]
+                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                             [else #f]))]
+           [sources? (or disasm? marshal?)]
            ;; A call's position is set once its arguments are evaluated, just before the call.
            [at-call (lambda (l c e)
                       (let ([set `(jframe-pos! ,l ,c)])
@@ -1581,9 +1615,13 @@
                               `(if (eq? (unbox jtrace-on) 0) (void) (jtrace-call ,@(walk (cdr e))))
                               '(void))]
                          [(and (pair? e) (eq? (car e) '%fn-source))
-                          (if disasm? `(jfn-source! ,(walk (cadr e)) ,(walk (caddr e))) (walk (cadr e)))]
+                          (cond [marshal? `(jfn-source! ,(walk (cadr e)) ,(walk (caddr e)) ,@(walk (cdddr e)))]
+                                [disasm? `(jfn-source! ,(walk (cadr e)) ,(walk (caddr e)))]
+                                [else (walk (cadr e))])]
+                         [(and (pair? e) (eq? (car e) '%activation))
+                          (if marshal? `(let ([,(cadr e) (jactivation)]) ,(walk (caddr e))) (walk (caddr e)))]
                          [(and (pair? e) (eq? (car e) '%fn-source-outer))
-                          (if disasm?
+                          (if sources?
                               `(let ([,(cadr e) ,(walk (caddr e))]) (jfn-source! ,(walk (cadddr e)) ,(cadr e)))
                               (walk (cadddr e)))]
                          [(and (pair? e) (eq? (car e) '%bcall))

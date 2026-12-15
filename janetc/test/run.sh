@@ -57,6 +57,17 @@ if kill -0 "$pid" 2>/dev/null; then
 else
   echo "FAIL keepalive (program exited)"; status=1
 fi
+# Closures marshalled as Janet bytecode by one program load and run in another, separately
+# built program (test/xproc: writer.janet makes the image, reader.janet calls its closures).
+for p in writer reader; do
+  ${SCHEME:-scheme} --script "$root/janetc.ss" build "$root/test/xproc/$p.janet" -o "$work/xproc-$p" --exe >/dev/null
+done
+if "$work/xproc-writer/writer" >/dev/null && "$work/xproc-reader/reader" >"$work/xproc.out" \
+   && diff "$work/xproc.out" "$root/test/xproc/reader.expected" >/dev/null; then
+  echo "ok   marshal-xproc"
+else
+  echo "FAIL marshal-xproc"; diff "$work/xproc.out" "$root/test/xproc/reader.expected" || true; status=1
+fi
 if ${SCHEME:-scheme} --script "$root/test/address-check.ss" >"$work/addr.out"; then
   echo "ok   addresses ($(head -1 "$work/addr.out"))"
 else

@@ -36,7 +36,7 @@ no registry value and cannot marshal <core/file>
 unexpected end of source
 invalid reference 5
 unexpected end of source
-cannot unmarshal a function: janetc has no bytecode interpreter
+unexpected end of source
 unknown abstract type
 unexpected end of source
 @[]

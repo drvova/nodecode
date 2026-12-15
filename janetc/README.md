@@ -196,8 +196,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   module once (unless `:fresh`) and merges its public bindings with a prefix. Limits: compiled
   code still binds names statically, so a top-level name a later `eval` redefines is not seen by
   compiled code; top-level `var`s are not registered in the environment; the program's own
-  macros exist only at build time; functions marshal only within the running program (see
-  `marshal` below).
+  macros exist only at build time; functions from `eval` marshal only within the running
+  program (see `marshal` below).
   `compile`'s lints argument also receives the compiler's own lints from `compile.c`: shadowing
   (`binding x is shadowing a binding`, `... a top-level binding`, `top-level binding x is
   shadowing another top-level binding`, all `:strict`) and, for calls to an environment-bound
@@ -393,16 +393,32 @@ same way; compile time is a warm-cache `build --exe`):
   the name) and `make-image`/`load-image` carry core functions. Without a registry, a function
   in the core registry is written as a janetc record (the function lead byte, a 255 byte that
   Janet's reader rejects, then the name) that janetc's `unmarshal` resolves by name, so a peg
-  holding `identity` or `=` marshals and unmarshals here. User closures and fibers (compiled or from
-  `eval`) have no bytecode, so they marshal by identity within the running program: the value
-  is kept in a table under a fresh id. A function is written as the function lead byte, its
-  Janet env count (how many enclosing functions' locals it refers to, fixed at lowering time
-  since Chez may optimise captured variables away), a 254 byte, a per-process token, the id and
-  the count again; a fiber as the fiber lead byte, Janet's flags word (signal mask and status)
-  and frame (0 once finished), then the 254 byte, token and id. `unmarshal` returns the same
-  object, so closures sharing state keep sharing it (Janet copies the environment, keeping
-  sharing among the copies). Bytes written by another process (an image saved to disk) fail to
-  unmarshal. A `core/peg` is written as Janet writes it: the bytecode length, constant count,
+  holding `identity` or `=` marshals and unmarshals here. Closures marshal as Janet bytecode
+  (`LB_FUNCTION`: env count, then the funcdef with flags, slotcount, arities, constants, symbol
+  map, bytecode, environments, nested funcdefs, source map and closure bitset, then each
+  `LB_FUNCENV` with its values; `LB_FUNCDEF_REF`/`LB_FUNCENV_REF` for repeats), so they load in
+  another janetc program or in Janet and run there. A program that calls `marshal` (or
+  `make-image`) records each function's source form (as for `disasm`, and only in such
+  programs: others generate the same code as before); marshal compiles it with the port of
+  Janet's compiler (`lib/janetc/bytecode.sls`). A nested closure also records the enclosing
+  locals it refers to, with a token for the call of the function that owns them: its funcdef's
+  upvalue symbol map names the slot of each environment to fill, and closures from one call
+  share one funcenv within a marshal, as Janet's env dedup does (two closures that need
+  different slots of one environment get separate copies). A bytecode function (from `asm` or
+  `unmarshal`) writes its own funcdef and environments. `unmarshal` reads `LB_FUNCTION`,
+  `LB_FUNCDEF` and `LB_FUNCENV` as `marsh.c` does (env count check, references to an unfinished
+  funcdef rejected, `janet_verify`'s checks) and returns a function run by the bytecode
+  interpreter. Unmarshalled closures copy the captured values, as in Janet. Closures without a
+  recorded source form (from `eval`, or over locals of a top-level `do`/`let` that Janet would
+  keep in the top-level thunk's frame) and fibers still marshal by identity within the running
+  program: the value is kept in a weak table under a fresh id. A function is written as the
+  function lead byte, its Janet env count (fixed at lowering time), a 254 byte, a per-process
+  token, the id and the count again; a fiber as the fiber lead byte, Janet's flags word (signal
+  mask and status) and frame (0 once finished), then the 254 byte, token and id. `unmarshal`
+  returns the same object while it is alive; bytes written by another process fail to
+  unmarshal with a message saying why. `JANETC_MARSHAL_TRACE=1` reports each closure that falls
+  back to identity and the reason.
+  A `core/peg` is written as Janet writes it: the bytecode length, constant count,
   Janet PEG bytecode (from a port of `peg.c`'s compiler) and constants. `unmarshal` checks the
   bytecode as `peg_unmarshal` does and rebuilds a pattern from it (one grammar rule per
   instruction, tags as `:tagN`), so pegs pass between janetc and Janet in both directions.

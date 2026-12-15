@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef jfn-source! set-bc-native-compiler! jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -1714,7 +1714,7 @@
     (fields (mutable name) (mutable source) (mutable arity) (mutable min-arity) (mutable max-arity)
             (mutable vararg) (mutable structarg) (mutable namedargs) (mutable slotcount)
             (mutable bytecode) (mutable constants) (mutable defs) (mutable environments)
-            (mutable sourcemap) (mutable symbolmap))
+            (mutable sourcemap) (mutable symbolmap) (mutable closure-bitset) (mutable envsizes))
     (sealed #t))
   (define bc-op-names
     '#("noop" "err" "tchck" "ret" "retn" "addim" "add" "subim" "sub" "mulim" "mul" "divim" "div"
@@ -1859,7 +1859,7 @@
           [(SC) (need 2 "expected 2 arguments: (op, slot, constant)")
                 (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'constant 2 2 #f (arg 2)))]))))
   (define (bc-asm1 parent s flags)
-    (let* ([def (make-bcdef jnil jnil 0 0 0 #f #f #f 0 '#() '#() '#() '#() #f #f)]
+    (let* ([def (make-bcdef jnil jnil 0 0 0 #f #f #f 0 '#() '#() '#() '#() #f #f #f #f)]
            [a (make-bcasm parent def 0 0 (bc-get s "name") (make-hashtable equal-hash equal?)
                           (make-hashtable equal-hash equal?) (make-hashtable equal-hash equal?)
                           (make-hashtable equal-hash equal?))])
@@ -2195,6 +2195,13 @@
     (letrec ([f (lambda args (bc-enter def envs f args))])
       (with-mutex bc-functions-lock (hashtable-set! bc-functions f (cons def envs)))
       f))
+  ;; A function whose funcdef and environments are filled in later (unmarshal makes the
+  ;; function before reading its funcdef, which may refer back to it): (values f cell).
+  (define (bc-make-function/pending)
+    (let ([cell (cons #f '#())])
+      (letrec ([f (lambda args (bc-enter (car cell) (cdr cell) f args))])
+        (with-mutex bc-functions-lock (hashtable-set! bc-functions f cell))
+        (values f cell))))
   (define (bc-enter def envs self args)
     (let* ([n (length args)] [arity (bcdef-arity def)] [sc (bcdef-slotcount def)]
            [slots (make-vector sc jnil)])
@@ -2404,9 +2411,21 @@
   (define bc-native-sources (make-weak-eq-hashtable))
   (define bc-native-compiler #f)
   (define (set-bc-native-compiler! p) (set! bc-native-compiler p))
-  (define (jfn-source! f thunk)
-    (with-mutex bc-functions-lock (hashtable-set! bc-native-sources f thunk))
-    f)
+  ;; In a program that marshals, a nested closure also records `captures`, a thunk giving
+  ;; the enclosing locals it refers to as #(name value token) (see marshal-closure-envs).
+  (define bc-native-captures (make-weak-eq-hashtable))
+  (define jfn-source!
+    (case-lambda
+      [(f thunk)
+       (with-mutex bc-functions-lock (hashtable-set! bc-native-sources f thunk))
+       f]
+      [(f thunk captures)
+       (with-mutex bc-functions-lock
+         (hashtable-set! bc-native-sources f thunk)
+         (hashtable-set! bc-native-captures f captures))
+       f]))
+  ;; A function activation's identity, for closures' captures in programs that marshal.
+  (define (jactivation) (list 'activation))
   (define (bc-native-def f)
     (let ([e (with-mutex bc-functions-lock (hashtable-ref bc-native-sources f #f))])
       (cond [(bcdef? e) e]
@@ -6337,9 +6356,10 @@
   ;; reference numbering (strings, reals, buffers, arrays and tables when first seen; tuples
   ;; and structs after their contents), so bytes written here unmarshal in Janet and back.
   ;; Two differences: table and struct entries come out in this runtime's hash order, not
-  ;; Janet's (the decoded value is the same), and functions, closures and fibers cannot be
-  ;; marshalled as bytecode, since janetc compiles them to machine code; they travel by name
-  ;; through a reverse-lookup table, or by identity within one program image (see live-objects). Abstract types: core/channel uses
+  ;; Janet's (the decoded value is the same); core functions travel by name through a
+  ;; reverse-lookup table, closures as Janet bytecode compiled from their recorded source
+  ;; forms (see closure-parts), and fibers (and closures with no compilable source) by
+  ;; identity within one program image (see live-objects). Abstract types: core/channel uses
   ;; Janet's layout; core/peg holds the source pattern rather than Janet's PEG bytecode,
   ;; behind a 255 byte that Janet's reader rejects ("invalid 64 bit integer"), so neither side
   ;; mistakes the other's pegs.
@@ -6661,18 +6681,96 @@
   (define live-marker 254)
   (define live-token
     (let ([t (current-time)]) (mod (+ (* 1000003 (time-second t)) (time-nanosecond t)) 1000000000)))
-  (define live-objects (make-eqv-hashtable))
-  (define live-ids (make-eq-hashtable))
+  ;; Both tables hold the objects weakly: bytes written by identity unmarshal only while the
+  ;; object is still alive somewhere else in the program.
+  (define live-objects (make-eqv-hashtable))   ; id -> weak pair
+  (define live-ids (make-weak-eq-hashtable))
+  (define live-next 0)
   (define live-lock (make-mutex))
   (define (live-id! x)
     (with-mutex live-lock
       (or (hashtable-ref live-ids x #f)
-          (let ([id (hashtable-size live-objects)])
+          (let ([id live-next])
+            (set! live-next (fx+ id 1))
             (hashtable-set! live-ids x id)
-            (hashtable-set! live-objects id x)
+            (hashtable-set! live-objects id (weak-cons x '()))
             id))))
   (define (live-ref id)
-    (with-mutex live-lock (hashtable-ref live-objects id #f)))
+    (with-mutex live-lock
+      (let ([p (hashtable-ref live-objects id #f)])
+        (and p (let ([x (car p)])
+                 (if (bwp-object? x) (begin (hashtable-delete! live-objects id) #f) x))))))
+  ;; ---- closures as Janet bytecode (marsh.c LB_FUNCTION, marshal_one_def/env) ----
+  ;; A bytecode function (from asm or unmarshal) marshals its funcdef and environments. A
+  ;; native closure whose source form the program recorded (programs that marshal record them)
+  ;; is compiled to a funcdef by Janet's compiler (janetc bytecode), and its environments are
+  ;; filled from the values it captured: each environment the funcdef uses belongs to an
+  ;; enclosing function, and the upvalue entries of the funcdef's symbol map (and its nested
+  ;; funcdefs') name the slots it reads there; the closure's captures thunk gives the values
+  ;; by name. Closures captured from one call of their enclosing function carry the same
+  ;; activation token and share a funcenv within one marshal, as Janet's env dedup shares the
+  ;; one environment. Values of slots no captured name covers are nil. Otherwise (no source
+  ;; form, a form Janet's compiler rejects, a closure over top-level `let` locals) the closure
+  ;; marshals by identity, as described above; JANETC_MARSHAL_TRACE=1 reports why.
+  (define LB-FUNCENV-REF 219) (define LB-FUNCDEF-REF 220)
+  (define FD-VARARG #x10000) (define FD-NEEDSENV #x20000) (define FD-HASSYMBOLMAP #x40000)
+  (define FD-HASNAME #x80000) (define FD-HASSOURCE #x100000) (define FD-HASDEFS #x200000)
+  (define FD-HASENVS #x400000) (define FD-HASSOURCEMAP #x800000) (define FD-STRUCTARG #x1000000)
+  (define FD-HASCLOBITSET #x2000000) (define FD-NAMEDARGS #x4000000)
+  (define (marshal-trace f why)
+    (when (getenv "JANETC_MARSHAL_TRACE")
+      (let ([p (current-error-port)])
+        (display "janetc marshal: " p) (display ($describe f) p)
+        (display " marshals by identity (same process only): " p) (display why p) (newline p))))
+  ;; (k slot name) for each upvalue of env k of def that def or a funcdef nested in it reads.
+  (define (bc-upvalues def)
+    (let walk ([d def] [mapk (lambda (j) j)] [acc '()])
+      (let* ([sm (or (bcdef-symbolmap d) '#())]
+             [acc (fold-left (lambda (acc e)
+                               (let ([k (and (eq? (vector-ref e 0) 'upvalue) (mapk (vector-ref e 1)))])
+                                 (if k (cons (list k (vector-ref e 2) (vector-ref e 3)) acc) acc)))
+                             acc (vector->list sm))])
+        (fold-left (lambda (acc sd)
+                     (let ([envs (bcdef-environments sd)])
+                       (walk sd (lambda (j) (and (fx< j (vector-length envs))
+                                                 (let ([e (vector-ref envs j)]) (and (>= e 0) (mapk e)))))
+                             acc)))
+                   acc (vector->list (bcdef-defs d))))))
+  ;; (values def env-specs) for a closure that can be written as bytecode, else (values #f why).
+  ;; An env spec is a vector (frame-vector) for a bytecode function, or (token size . ((slot . value) ...)).
+  (define (closure-parts f)
+    (let ([info (bc-function-info f)])
+      (if info
+          (values (car info) (cdr info))
+          (let ([def (guard (c [#t #f]) (bc-native-def f))])
+            (cond
+              [(not def)
+               (values #f (if (with-mutex bc-functions-lock (hashtable-ref bc-native-sources f #f))
+                              "Janet's compiler could not compile its source form"
+                              "no recorded source form"))]
+              [(fx= 0 (vector-length (bcdef-environments def))) (values def '#())]
+              [else
+               (let ([cap (with-mutex bc-functions-lock (hashtable-ref bc-native-captures f #f))])
+                 (if (not cap)
+                     (values #f "its captured values are not recorded")
+                     (let* ([caps (cap)] [n (vector-length (bcdef-environments def))]
+                            [ups (bc-upvalues def)] [sizes (bcdef-envsizes def)]
+                            [specs (make-vector n #f)])
+                       (do ([k 0 (fx+ k 1)]) ((fx= k n))
+                         (let* ([mine (filter (lambda (u) (eqv? (car u) k)) ups)]
+                                [token #f]
+                                [slots (fold-left
+                                         (lambda (acc u)
+                                           (let ([c (find (lambda (c) (eq? (vector-ref c 0) (caddr u))) caps)])
+                                             (if (and c (not (assv (cadr u) acc)))
+                                                 (begin (unless token (set! token (vector-ref c 2)))
+                                                        (cons (cons (cadr u) (vector-ref c 1)) acc))
+                                                 acc)))
+                                         '() mine)]
+                                [size (max 1 (if (and sizes (fx< k (vector-length sizes))) (vector-ref sizes k) 0)
+                                           (fold-left (lambda (m u) (max m (fx+ (cadr u) 1))) 0 mine))])
+                           (vector-set! specs k (cons* token size slots))))
+                       (values def specs))))])))))
   ;; Janet's env count for a closure: lowering names a lambda %janet-envs-N when it refers to
   ;; the locals of N enclosing functions (Chez may drop the captured variables themselves).
   (define (free-count x)
@@ -6726,6 +6824,82 @@
       (let-values ([(ks vs) (hashtable-entries h)])
         (vector-for-each (lambda (k v) (one k) (one v)) ks vs)))
     (define (cannot x) (jfail "no registry value and cannot marshal ~a" ($describe x)))
+    (define seen-defs (make-eq-hashtable))
+    (define seen-envs (make-eq-hashtable))
+    (define token-envs (make-eq-hashtable))
+    (define (u32s! v)
+      (vector-for-each
+        (lambda (w) (byte! (fxand w #xff)) (byte! (fxand (fxsrl w 8) #xff))
+                    (byte! (fxand (fxsrl w 16) #xff)) (byte! (fxand (fxsrl w 24) #xff)))
+        v))
+    (define (def! d)
+      (let ([i (hashtable-ref seen-defs d #f)])
+        (if i
+            (begin (byte! LB-FUNCDEF-REF) (int! i))
+            (let* ([consts (bcdef-constants d)] [code (bcdef-bytecode d)] [envs (bcdef-environments d)]
+                   [defs (bcdef-defs d)] [sm (bcdef-symbolmap d)] [smap (bcdef-sourcemap d)]
+                   [clo (bcdef-closure-bitset d)] [na (bcdef-namedargs d)]
+                   [name (bcdef-name d)] [src (bcdef-source d)]
+                   [na? (and na (not (eqv? na 0)))]
+                   [sm? (and sm (fx> (vector-length sm) 0))]
+                   [smap? (and smap (fx= (vector-length smap) (vector-length code))
+                               (for-all pair? (vector->list smap)))]
+                   [flags (fxior (if (bcdef-vararg d) FD-VARARG 0)
+                                 (if (exists (lambda (sd) (exists negative? (vector->list (bcdef-environments sd))))
+                                             (vector->list defs))
+                                     FD-NEEDSENV 0)
+                                 (if sm? FD-HASSYMBOLMAP 0) (if (string? name) FD-HASNAME 0)
+                                 (if (string? src) FD-HASSOURCE 0) (if (fx> (vector-length defs) 0) FD-HASDEFS 0)
+                                 (if (fx> (vector-length envs) 0) FD-HASENVS 0) (if smap? FD-HASSOURCEMAP 0)
+                                 (if (bcdef-structarg d) FD-STRUCTARG 0) (if clo FD-HASCLOBITSET 0)
+                                 (if na? FD-NAMEDARGS 0))])
+              (hashtable-set! seen-defs d (hashtable-size seen-defs))
+              (int! flags) (int! (bcdef-slotcount d)) (int! (bcdef-arity d))
+              (int! (bcdef-min-arity d)) (int! (bcdef-max-arity d))
+              (int! (vector-length consts)) (int! (vector-length code))
+              (when na? (int! na))
+              (when (fx> (vector-length envs) 0) (int! (vector-length envs)))
+              (when (fx> (vector-length defs) 0) (int! (vector-length defs)))
+              (when sm? (int! (vector-length sm)))
+              (when (string? name) (one name))
+              (when (string? src) (one src))
+              (vector-for-each one consts)
+              (when sm?
+                (vector-for-each
+                  (lambda (e)
+                    (int! (if (eq? (vector-ref e 0) 'upvalue) -1 (vector-ref e 0)))
+                    (int! (vector-ref e 1)) (int! (vector-ref e 2)) (one (vector-ref e 3)))
+                  sm))
+              (u32s! code)
+              (vector-for-each int! envs)
+              (vector-for-each def! defs)
+              (when smap?
+                (let loop ([i 0] [cur 0])
+                  (when (fx< i (vector-length smap))
+                    (let ([m (vector-ref smap i)])
+                      (int! (- (car m) cur)) (int! (cdr m))
+                      (loop (fx+ i 1) (car m))))))
+              (when clo (u32s! clo))))))
+    (define (env-vector! spec)
+      (if (vector? spec)
+          spec
+          (let* ([token (car spec)] [size (cadr spec)] [slots (cddr spec)]
+                 [old (and token (hashtable-ref token-envs token #f))])
+            (if (and old (fx= (vector-length old) size)
+                     (for-all (lambda (s) (eq? (vector-ref old (car s)) (cdr s))) slots))
+                old
+                (let ([v (make-vector size jnil)])
+                  (for-each (lambda (s) (vector-set! v (car s) (cdr s))) slots)
+                  (when (and token (not old)) (hashtable-set! token-envs token v))
+                  v)))))
+    (define (env! spec)
+      (let* ([v (env-vector! spec)] [i (hashtable-ref seen-envs v #f)])
+        (if i
+            (begin (byte! LB-FUNCENV-REF) (int! i))
+            (begin
+              (hashtable-set! seen-envs v (hashtable-size seen-envs))
+              (int! 0) (int! (vector-length v))
+              (vector-for-each one v)))))
     (define (one x)
       (cond
         [(eq? x jnil) (byte! LB-NIL)]
@@ -6776,10 +6950,18 @@
         [(and (procedure? x) (begin (fill-core-registry!) (table-lookup $make-image-dict (jkey x) #f)))
          => (lambda (name) (mark! x) (byte! LB-FUNCTION) (byte! fn-marker) (str! (symbol->string name)))]
         [(procedure? x)
-         (let ([n (free-count x)])
-           (mark! x)
-           (byte! LB-FUNCTION) (int! n) (byte! live-marker)
-           (int! live-token) (int! (live-id! x)) (int! n))]
+         (let-values ([(def specs) (closure-parts x)])
+           (if def
+               (begin
+                 (byte! LB-FUNCTION) (int! (vector-length specs))
+                 (mark! x)
+                 (def! def)
+                 (vector-for-each env! specs))
+               (let ([n (free-count x)])
+                 (marshal-trace x specs)
+                 (mark! x)
+                 (byte! LB-FUNCTION) (int! n) (byte! live-marker)
+                 (int! live-token) (int! (live-id! x)) (int! n))))]
         [(jfiber? x)   ; marsh.c: flags (signal mask | status << 16) and frame (0 once finished)
          (let* ([st (jfiber-status x)]
                 [code (let loop ([l fiber-status-codes] [i 0]) (cond [(null? l) 0] [(eq? (car l) st) i] [else (loop (cdr l) (fx+ i 1))]))])
@@ -6860,6 +7042,72 @@
       (let ([o (make-bytevector n)]) (bytevector-copy! bv pos o 0 n) (set! pos (fx+ pos n)) o))
     (define (put-key! h k v)
       (unless (or (eq? v jnil) (ignored-key? k)) (hashtable-set! h (jkey k) v)))
+    (define lookup-defs (make-eqv-hashtable))
+    (define lookup-envs (make-eqv-hashtable))
+    (define (read-u32s n)
+      (let ([v (make-vector n 0)])
+        (when (fx> n 0) (eos! (fx+ pos (fx- (fx* 4 n) 1))))
+        (do ([i 0 (fx+ i 1)]) ((fx= i n) v)
+          (vector-set! v i (bytevector-u32-ref bv pos (endianness little)))
+          (set! pos (fx+ pos 4)))))
+    (define (read-env!)
+      (eos! pos)
+      (if (fx= (bytevector-u8-ref bv pos) LB-FUNCENV-REF)
+          (begin
+            (set! pos (fx+ pos 1))
+            (let ([i (readint)])
+              (unless (and (>= i 0) (< i (hashtable-size lookup-envs))) (jfail "invalid funcenv reference ~a" i))
+              (hashtable-ref lookup-envs i #f)))
+          (let* ([idx (hashtable-size lookup-envs)] [_ (hashtable-set! lookup-envs idx #f)]
+                 [offset (readnat)] [len (readnat)])
+            (when (> offset 0)
+              (jfail "cannot unmarshal an on-stack function environment: janetc marshals fibers by identity"))
+            (when (= len 0) (jfail "invalid funcenv length"))
+            (let ([v (make-vector len jnil)])
+              (hashtable-set! lookup-envs idx v)
+              (do ([i 0 (fx+ i 1)]) ((fx= i len) v) (vector-set! v i (one)))))))
+    (define (read-def!)
+      (eos! pos)
+      (if (fx= (bytevector-u8-ref bv pos) LB-FUNCDEF-REF)
+          (begin
+            (set! pos (fx+ pos 1))
+            (let* ([i (readint)] [d (and (>= i 0) (hashtable-ref lookup-defs i #f))])
+              (unless d (jfail "invalid funcdef reference ~a" i))
+              d))
+          (let* ([idx (hashtable-size lookup-defs)] [_ (hashtable-set! lookup-defs idx #f)]
+                 [flags (readint)] [slotcount (readnat)] [arity (readnat)] [min-arity (readnat)] [max-arity (readnat)]
+                 [nconst (readnat)] [ncode (readnat)]
+                 [flag? (lambda (b) (not (fx= 0 (fxand flags b))))]
+                 [na (if (flag? FD-NAMEDARGS) (readnat) #f)]
+                 [nenvs (if (flag? FD-HASENVS) (readnat) 0)]
+                 [ndefs (if (flag? FD-HASDEFS) (readnat) 0)]
+                 [nsm (if (flag? FD-HASSYMBOLMAP) (readnat) 0)]
+                 [name (if (flag? FD-HASNAME) (let ([x (one)]) (unless (string? x) (jfail "expected string, got ~a" ($describe x))) x) jnil)]
+                 [src (if (flag? FD-HASSOURCE) (let ([x (one)]) (unless (string? x) (jfail "expected string, got ~a" ($describe x))) x) jnil)]
+                 [consts (let ([v (make-vector nconst jnil)]) (do ([i 0 (fx+ i 1)]) ((fx= i nconst) v) (vector-set! v i (one))))]
+                 [sm (and (flag? FD-HASSYMBOLMAP)
+                          (let ([v (make-vector nsm #f)])
+                            (do ([i 0 (fx+ i 1)]) ((fx= i nsm) v)
+                              (let* ([birth (readint)] [death (readint)] [slot (readint)] [sym (one)])
+                                (unless (symbol? sym) (jfail "corrupted symbolmap when unmarshalling debug info, got ~a" ($describe sym)))
+                                (vector-set! v i (vector (if (eqv? birth -1) 'upvalue (bitwise-and birth #xffffffff)) death slot sym))))))]
+                 [code (read-u32s ncode)]
+                 [envs (let ([v (make-vector nenvs 0)]) (do ([i 0 (fx+ i 1)]) ((fx= i nenvs) v) (vector-set! v i (readint))))]
+                 [defs (let ([v (make-vector ndefs #f)]) (do ([i 0 (fx+ i 1)]) ((fx= i ndefs) v) (vector-set! v i (read-def!))))]
+                 [smap (and (flag? FD-HASSOURCEMAP)
+                            (let ([v (make-vector ncode #f)])
+                              (let loop ([i 0] [cur 0])
+                                (if (fx= i ncode) v
+                                    (let* ([line (+ cur (readint))] [col (readint)])
+                                      (vector-set! v i (cons line col))
+                                      (loop (fx+ i 1) line))))))]
+                 [clo (and (flag? FD-HASCLOBITSET) (read-u32s (fx+ 1 (fxsra (fx- (fxmax 1 slotcount) 1) 5))))]
+                 [def (make-bcdef name src arity min-arity max-arity (flag? FD-VARARG) (flag? FD-STRUCTARG) na
+                                  slotcount code consts defs envs smap (and sm (fx> nsm 0) sm) clo #f)])
+            (let ([st (bc-verify def)])
+              (unless (eqv? st 0) (jfail "funcdef has invalid bytecode: ~a" st)))
+            (hashtable-set! lookup-defs idx def)
+            def)))
     (define (expect-dict v ok? name)
       (unless (ok? v) (jfail "expected type ~a, got ~a" name ($describe v))) v)
     (define (abstract!)
@@ -6946,7 +7194,7 @@
                (jfail "cannot unmarshal a fiber: janetc has no bytecode interpreter"))
              (set! pos (fx+ pos 1))
              (let* ([token (readint)] [id (readint)] [v (and (eqv? token live-token) (live-ref id))])
-               (unless v (jfail "cannot unmarshal a fiber from another program image: janetc has no bytecode interpreter"))
+               (unless v (jfail "cannot unmarshal a fiber outside the program image that wrote it, or after it was collected: janetc marshals fibers by identity"))
                (unless (jfiber? v) (jfail "invalid live object"))
                (push! v)))]
           [(and (fx= lead LB-FUNCTION)
@@ -6954,12 +7202,23 @@
            (set! pos (fx+ pos 1))
            (let* ([n (readint)] [_ (set! pos (fx+ pos 1))] [token (readint)] [id (readint)] [n2 (readint)]
                   [v (and (eqv? token live-token) (live-ref id))])
-             (unless v (jfail "cannot unmarshal a function from another program image: janetc has no bytecode interpreter"))
+             (unless v (jfail "cannot unmarshal a function marshalled by identity (no bytecode: it had no compilable source form) outside the program image that wrote it, or after it was collected"))
              (unless (and (eqv? n n2) (eqv? n (free-count v))) (jfail "invalid function environment count"))
              (unless (procedure? v) (jfail "invalid live object"))
              (push! v))]
           [(fx= lead LB-FUNCTION)
-           (jfail "cannot unmarshal a function: janetc has no bytecode interpreter")]
+           (set! pos (fx+ pos 1))
+           (let ([len (readnat)])
+             (when (fx> len 255) (jfail "invalid function - too many environments (~a)" len))
+             (let-values ([(f cell) (bc-make-function/pending)])
+               (push! f)
+               (let ([def (read-def!)])
+                 (unless (fx= (vector-length (bcdef-environments def)) len)
+                   (jfail "invalid function - env count ~a does not match funcdef (~a)" len (vector-length (bcdef-environments def))))
+                 (let ([envs (make-vector len)])
+                   (do ([i 0 (fx+ i 1)]) ((fx= i len)) (vector-set! envs i (read-env!)))
+                   (set-car! cell def) (set-cdr! cell envs)
+                   f))))]
           [(fx= lead LB-ABSTRACT) (set! pos (fx+ pos 1)) (abstract!)]
           [(or (fx= lead LB-REFERENCE) (fx= lead LB-ARRAY) (fx= lead LB-ARRAY-WEAK) (fx= lead LB-TUPLE)
                (fx= lead LB-STRUCT) (fx= lead LB-STRUCT-PROTO) (fx<= LB-TABLE lead LB-TABLE-PROTO)

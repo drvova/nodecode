@@ -991,7 +991,9 @@
                       (value (make-fopts (if (null? (cdr b)) FOPTS-TAIL FOPTS-DROP) (nil-slot)) (car b))
                       (loop (cdr b))))))
             (let ([def (pop-funcdef! (and hasname (if (jkw? head) (string->symbol (jkw-name head)) head)))])
-              (when (and target-fn (eq? argv (cdr target-fn))) (set! target-def def))
+              ;; a defn's target is the tail of its form after the name (see follow-path)
+              (when (and target-fn (or (eq? argv (cdr target-fn)) (and (pair? argv) (eq? (cdr argv) (cdr target-fn)))))
+                (set! target-def def))
               (fdef-arity-set! def arity)
               (fdef-min-arity-set! def min-arity)
               (fdef-max-arity-set! def max-arity)
@@ -1800,7 +1802,34 @@
                 (fdef-vararg d) (fdef-structarg d) (and (fdef-namedargs d) (fdef-named-count d))
                 (fdef-slotcount d) (fdef-bytecode d) (fdef-constants d)
                 (vector-map ->bcdef (fdef-defs d)) (fdef-envs d) (fdef-sourcemap d)
-                (and (> (vector-length (fdef-symbolmap d)) 0) (fdef-symbolmap d))))
+                (and (> (vector-length (fdef-symbolmap d)) 0) (fdef-symbolmap d))
+                (let ([b (fdef-closure-bitset d)])
+                  (and b (let ([n (+ 1 (bitwise-arithmetic-shift-right (- (max 1 (fdef-slotcount d)) 1) 5))])
+                           (let ([v (make-vector n 0)])
+                             (do ([i 0 (+ i 1)]) ((= i n) v)
+                               (vector-set! v i (bitwise-bit-field b (* 32 i) (* 32 (+ i 1)))))))))
+                #f))
+  ;; The funcdef of `target` with, for marshal, the frame size of the function each of its
+  ;; environments belongs to (Janet sizes a closure's funcenv by that function's slotcount).
+  (define (->bcdef/envsizes root target)
+    (let ([chain (let find ([d root])
+                   (if (eq? d target)
+                       (list d)
+                       (let loop ([i 0])
+                         (and (< i (vector-length (fdef-defs d)))
+                              (let ([c (find (vector-ref (fdef-defs d) i))])
+                                (if c (cons d c) (loop (+ i 1))))))))]
+          [b (->bcdef target)])
+      (when chain
+        (let ([up (reverse chain)])   ; target first, then its enclosing functions
+          (bcdef-envsizes-set! b
+            (vector-map (lambda (k)
+                          (let resolve ([ds up] [k k])
+                            (cond [(or (null? (cdr ds)) (>= k (vector-length (fdef-envs (car ds))))) 0]
+                                  [else (let ([e (vector-ref (fdef-envs (car ds)) k)])
+                                          (if (< e 0) (fdef-slotcount (cadr ds)) (resolve (cdr ds) e)))])))
+                        (list->vector (iota (vector-length (fdef-envs target))))))))
+      b))
   ;; Compiles the function form `form` (a (fn ...) form) as janet_compile would compile it at
   ;; the top level of `source`, and returns the funcdef of the function, or #f.
   ;; A nested function's source is #(source-path path): path leads from `form` (the enclosing
@@ -1809,7 +1838,9 @@
   (define target-def #f)
   (define (follow-path form path)
     (fold-left (lambda (x i)
-                 (cond [(and (pair? x) (< i (length x))) (list-ref x i)]
+                 (cond [(and (pair? i) (pair? x) (< (cadr i) (length x))) (list-tail x (cadr i))]
+                       [(pair? i) (bc-error "nested function form not found")]
+                       [(and (pair? x) (< i (length x))) (list-ref x i)]
                        [(and (vector? x) (< i (vector-length x))) (vector-ref x i)]
                        [else (bc-error "nested function form not found")]))
                form path))
@@ -1827,7 +1858,9 @@
           (push-scope! (fxior SCOPE-FUNCTION SCOPE-TOP) "root")
           (value (make-fopts (fxior FOPTS-TAIL SLOTTYPE-ANY) (nil-slot)) form)
           (if nested
-              (and target-def (->bcdef target-def))
+              (and target-def
+                   (let ([defs (scope-defs cur-scope)])
+                     (if (pair? defs) (->bcdef/envsizes (car (last-pair defs)) target-def) (->bcdef target-def))))
               (let ([defs (scope-defs cur-scope)])
                 (and (pair? defs) (->bcdef (car (last-pair defs))))))))))
 )

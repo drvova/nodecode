@@ -25,3 +25,13 @@
 (print (fb 0) " " (fb 1) " " (fb 2))
 (def tf (buffer/push (buffer (buffer/slice fb 0 1)) "\xCD\x00\x03\x00\x08" (buffer/slice fb 2)))
 (print (get (protect (unmarshal tf)) 1))
+# closures marshal as Janet funcdefs: flags, slotcount, arity, constants, bytecode, ...
+(def bl (marshal clo))
+(print (string/format "%j" (string/slice bl 0 13)) " "
+       (string/format "%j" (string/slice bl (+ (string/find ".janet" bl) 6))))
+(def mk (fn [a] [(fn [] (++ (a 0))) (fn [] (++ (a 0)))]))
+(def [p q] (unmarshal (marshal (mk @[0]))))
+(print (p) " " (q) " " (p))
+(defn rec [n] (if (= n 0) :done (rec (- n 1))))
+(print ((unmarshal (marshal rec)) 5))
+(print (get (protect (unmarshal (buffer/from-bytes 215 1 205 0 0x40 0 0 1 0 0 0 1 2 1 215 0 220 0))) 1))
