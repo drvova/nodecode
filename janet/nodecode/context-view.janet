@@ -6,8 +6,9 @@
 # the window split into its parts -- the standing prompt, the tools, the
 # history -- each estimated from what the next request would carry and
 # scaled to the newest round's measured prompt when one stands (a round
-# measured before the newest eviction counts turns the window no longer
-# holds, so the estimate stands in until the next round reports).
+# measured before the newest eviction counted turns the window no longer
+# holds, so its calibration carries over to what remains and the total is
+# marked estimated until the next round reports).
 # Narrowed: this organism's prompt has no skills-and-memories index part
 # and no [[note]] part of its own (both are inside the standing prompt or
 # the history here).  A slot (slot.janet): context.janet resolves it the
@@ -106,10 +107,24 @@
     (def events (checkpoint/composed-events st sid))
     (def newest (last (filter |(and (= "turn.usage" ($ "type")) (not (get-in $ ["payload" "voided"]))
                                  (pos? (usage-occupancy ($ "payload")))) events)))
+    (def occupancy (and newest (usage-occupancy (newest "payload"))))
+    # Turns an eviction took since the newest round: that round measured
+    # them, so its calibration holds against the estimate as it stood then
+    # -- the estimate now plus their raw size -- and the total is that
+    # calibration applied to what the window still holds.
+    (def evicted-since @{})
+    (when newest
+      (each e events
+        (when (and (context/eviction-fact? e) (> (e "seq") (newest "seq")))
+          (each t (or (get-in e ["payload" "turns"]) []) (put evicted-since t true)))))
     (def evicted-after (and newest (find |(and (context/eviction-fact? $) (> ($ "seq") (newest "seq"))) events)))
-    (def measured (and newest (not evicted-after) (usage-occupancy (newest "payload"))))
-    (def total (if measured measured estimate))
-    (def factor (/ total estimate))
+    (def [visible _] (checkpoint/visible-turn-set st sid))
+    (def evicted-raw
+      (sum (seq [e :in events :let [t (e "turn_id")] :when (and t (evicted-since t) (visible t))]
+             (context/estimate-tokens (e "payload")))))
+    (def measured (and occupancy (not evicted-after) occupancy))
+    (def factor (if occupancy (/ occupancy (+ estimate evicted-raw)) 1))
+    (def total (if measured measured (math/round (* factor estimate))))
     (defn scaled [n] (math/round (* factor n)))
     (def scaled-units (seq [u :in units] (merge u {:tokens (scaled (u :tokens))})))
     (def prompt-s (scaled standing))

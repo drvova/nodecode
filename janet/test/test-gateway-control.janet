@@ -311,6 +311,24 @@
   (def fact (last (filter |(= "session.context.evicted" ($ "type")) (store/session-events (organism/store) sid))))
   (check (= promised (get-in fact ["payload" "evicted-tokens"])) (string/format "%q vs %q" promised (get-in fact ["payload" "evicted-tokens"]))))
 
+(deftest "context after an eviction: the standing rows keep the newest round's scale, the total drops"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "one") (ask sid "two") (ask sid "three")
+  (defn view [] ((api/context-slash-answer sid "") "context"))
+  (defn part [c k] ((find |(= k ($ "key")) (c "parts")) "tokens"))
+  (def before (view))
+  (check (not (before "estimated")) "measured before the eviction")
+  (api/evict! sid nil ((get-in (view) ["units" 0]) "turn_id"))
+  (def after (view))
+  (check (= 2 (length (after "units"))) "two turns kept")
+  (check (after "estimated") "the total is marked estimated until a round reports")
+  (check (= (part before "prompt") (part after "prompt"))
+         (string/format "standing prompt kept: %q -> %q" (part before "prompt") (part after "prompt")))
+  (check (= (part before "tools") (part after "tools"))
+         (string/format "tools kept: %q -> %q" (part before "tools") (part after "tools")))
+  (check (< (after "total") (before "total"))
+         (string/format "total drops: %q -> %q" (before "total") (after "total"))))
+
 (deftest "evict through tN: a turn by its place; a percent short of a turn says so"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "one") (ask sid "two") (ask sid "three")
