@@ -720,11 +720,13 @@
 (defn fit-summary-segs
   "SEGS, a summary row, within ROOM columns: whole trailing ` · ' parts
   dropped (a segment's tail, or segments wholly) until it fits, a part's
-  `, ' clauses first; the row as it was when no part is left to drop."
+  `, ' clauses first, and a muted ` …' after them to say some went; the
+  row as it was when no part is left to drop."
   [segs room]
   (var out (array ;segs))
+  (var dropped false)
   (defn cut-at [text] (max ;(string/find-all " · " text) ;(string/find-all ", " text)))
-  (while (> (lay/segs-display-width out) room)
+  (while (> (+ (lay/segs-display-width out) (if dropped 2 0)) room)
     (def at (find-index |(or (string/find " · " ($ :text)) (string/find ", " ($ :text))) (reverse out)))
     (if (nil? at) (break)
       (let [i (- (length out) 1 at)
@@ -732,9 +734,12 @@
             text (part :text)
             cut (cut-at text)
             kept (string/slice text 0 cut)]
+        (set dropped true)
         (set out (array/slice out 0 i))
         (unless (empty? kept) (array/push out (merge part {:text kept}))))))
-  out)
+  (if (and dropped (<= (+ (lay/segs-display-width out) 2) room))
+    (array/push out (seg :text " …" :tone :muted))
+    out))
 
 (defn- docked-header
   "The panel's header: the title (or the tab strip), a blank, the summary's

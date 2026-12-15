@@ -159,7 +159,7 @@
   (check (= "╔══╗━━━┓" ((plain-rows c) 0)) "a box drawn over another")
   (def s (canvas/make 8 3))
   (canvas/box s 0 0 8 3 :kind :square :title "a very long title")
-  (check (= "┌─ a …─┐" ((plain-rows s) 0)) "a title too long for the edge is cut")
+  (check (= "┌─ a…──┐" ((plain-rows s) 0)) "a title too long for the edge is cut")
   (def a (canvas/make 3 2))
   (canvas/box a 0 0 3 2 :kind :ascii)
   (check (deep= @["+-+" "+-+"] (plain-rows a)))

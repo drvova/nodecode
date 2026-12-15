@@ -106,7 +106,8 @@
     (<= (display-width (string/trimr text)) (max 0 max-width))
     (string/trimr text)
     (let [budget (dec max-width)]
-      (if (pos? budget) (string (take-prefix text budget) "…") ""))))
+      # No blank before the mark: "claude-sonnet…", not "claude-sonnet …".
+      (if (pos? budget) (string (string/trimr (take-prefix text budget)) "…") ""))))
 
 (defn clip-tail "The last WIDTH columns of TEXT, an … leading when it was cut." [text w]
   (if (<= (display-width text) w) text

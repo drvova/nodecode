@@ -166,10 +166,18 @@
           (seg :text t :tone (if (= part :used) tone :muted) :dim (= part :rest)))]
        [])
     # The window's line: the model is named on the line above it.
-    [(seg :text (or (data "window_line") (data "summary")) :tone (keyword (data "summary_tone")))
-     ;(if (and window (< total (* window ratio)))
-        [(seg :text (string " · " (tokens-text (math/floor (- (* window ratio) total))) " to go") :tone :muted)]
-        [])]
+    # The facts by worth, as a narrow panel drops them from the end: where
+    # eviction starts and how far off it is, then the window's grade
+    # ("learned window"), which the server says first.
+    (let [line (or (data "window_line") (data "summary") "")
+          parts (string/split " · " line)
+          [grade facts] (if (and (> (length parts) 1) (not (peg/match '(to :d) (first parts))))
+                          [(first parts) (array/slice parts 1)] [nil parts])
+          to-go (when (and window (< total (* window ratio)))
+                  (string (tokens-text (math/floor (- (* window ratio) total))) " to go"))]
+      [(seg :text (string/join facts " · ") :tone (keyword (data "summary_tone")))
+       ;(if to-go [(seg :text (string " · " to-go) :tone :muted)] [])
+       ;(if grade [(seg :text (string " · " grade) :tone :muted)] [])])
     ;(if (empty? bill) [] [[(seg :text (string/join bill " · ") :tone :muted)]])
     ;(if (pos? evictions)
        [[(seg :text (string evictions " eviction" (if (= 1 evictions) "" "s") " over " rounds " round" (if (= 1 rounds) "" "s")

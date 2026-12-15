@@ -141,7 +141,8 @@
   (run-line model "/context")
   (def lines (map |(string/join (map (fn [sg] (sg :text)) $)) ((dialog/current model) :summary-rows)))
   (check (= 1 (count |(string/find "mock/m1" $) lines)) (string/join lines "\n"))
-  (check (find |(string/has-prefix? "default window · evicts at 80%" $) lines) "the window's line leads with the window"))
+  (check (find |(and (string/has-prefix? "evicts at 80% (160k)" $) (string/has-suffix? " · default window" $)) lines)
+         (string "the window's line leads with where eviction starts, its grade last: " (string/join lines "\n"))))
 
 (deftest "/context: a summary row too wide drops whole parts, never half a sentence"
   (stub)
@@ -153,11 +154,15 @@
   (def rows (map string (frame/compose-frame model)))
   (def text (string/join rows "\n"))
   (def summary (take-while |(not (string/find "██" $)) (drop-while |(not (string/find "Model" $)) rows)))
-  (check (and (pos? (length summary)) (not (find |(string/find "…" $) summary))) text)
-  (check (string/find "default window" text) "the window's first part stays")
-  (check (deep= @["a" " · b"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b · c"}] 5))) "a part cut off a segment's tail")
+  # A row that lost parts says so at its end, and no part is cut through.
+  (check (and (pos? (length summary))
+              (all |(or (not (string/find "…" $)) (string/has-suffix? " …" (string/trimr $))) summary)
+              (find |(string/has-suffix? " …" (string/trimr $)) summary)) text)
+  (check (string/find "evicts at 80% (160k)" text) "where eviction starts stays")
+  (check (deep= @["a" " · b" " …"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b · c"}] 7))) "a part cut off a segment's tail, marked")
   (check (deep= @["a"] (map |($ :text) (dialog/fit-summary-segs [{:text "a"} {:text " · b"}] 2))) "a segment of one part goes whole")
-  (check (deep= @["learned window · evicts at 85% (850k)"] (map |($ :text) (dialog/fit-summary-segs [{:text "learned window · evicts at 85% (850k), down to 50%"}] 40))) "a part's , clause goes before the part")
+  (check (deep= @["learned window · evicts at 85% (850k)" " …"] (map |($ :text) (dialog/fit-summary-segs [{:text "learned window · evicts at 85% (850k), down to 50%"}] 40))) "a part's , clause goes before the part")
+  (check (deep= @["abc · de"] (map |($ :text) (dialog/fit-summary-segs [{:text "abc · de"}] 8))) "a row that fits is untouched")
   (press model :escape))
 
 (deftest "/context: a part says what it is, and Esc comes back to its row"
