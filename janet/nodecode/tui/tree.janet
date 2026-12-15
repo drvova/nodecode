@@ -767,7 +767,11 @@
   (put d :on-select (fn [model value] (tree-select model state value d)))
   # The graph's measure: ` 18 turns · 2 lines · 13:22 → 14:31'.
   (put d :context (tree-fold-context state))
-  (put d :empty-label "No checkpoints available")
+  # A fork /fork just made holds nothing till its first prompt keeps it.
+  (def standby (model :standby-fork))
+  (put d :empty-label (if (and (empty? entries) standby (= (session-id model) (standby "id")))
+                        "This fork keeps its turns once you send a prompt; /tree lists them then"
+                        "No checkpoints available"))
   (dialog/forget-visible-memo d)
   (put d :view-offset 0)
   (put d :selection (or (find-index |(get-in $ [:value :head-p]) rows) 0))
