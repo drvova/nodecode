@@ -546,6 +546,9 @@
 (def *lint-levels* :lint-levels)
 (def *defdyn-prefix* :defdyn-prefix)
 (def *syspath* :syspath)
+(def *module-cache* :module-cache)
+(def *module-loading* :module-loading)
+(def *module-make-env* :module-make-env)
 # Lints are collected by compile's lints argument (eval mode); elsewhere this does nothing.
 (defn maclintf [level fmt & args]
   (def lints (dyn *macro-lints*))
@@ -885,3 +888,474 @@
   (def name* (symbol name))
   (setdyn name* @{:ref @[init]})
   nil)
+
+# boot.janet module/value.
+(defn module/value
+  [module sym &opt private]
+  (def entry (get module sym))
+  (if entry
+    (let [v (in entry :value)
+          r (in entry :ref)
+          p (in entry :private)]
+      (if p (if private nil (break)))
+      (if (and r (array? r))
+        (get r 0)
+        v))))
+
+# boot.janet bundle tools. Bundle scripts and installed modules are loaded at run time by
+# `require`, which runs their source through runtime eval.
+(defn- fexists [path] (= :file (os/stat path :mode)))
+(def- seps {:windows "\\" :mingw "\\" :cygwin "\\"})
+(defn- sep [] (get seps (os/which) "/"))
+
+(defn- bundle-dir
+  [&opt bundle-name]
+  (def s (sep))
+  (string (os/realpath (dyn *syspath*)) s "bundle" (if bundle-name s) bundle-name))
+
+(defn- bundle-file
+  [bundle-name filename]
+  (def s (sep))
+  (string (os/realpath (dyn *syspath*)) s "bundle" s bundle-name s filename))
+
+(defn- get-manifest-filename
+  [bundle-name]
+  (bundle-file bundle-name "manifest.jdn"))
+
+(defn- prime-bundle-paths
+  []
+  (def s (sep))
+  (def path (bundle-dir))
+  (os/mkdir path)
+  (assertf (os/stat path :mode) "%v" path))
+
+(defn- get-files [manifest]
+  (def files (get manifest :files @[]))
+  (put manifest :files files)
+  files)
+
+(defn- rmrf
+  "rm -rf in janet"
+  [x]
+  (case (os/lstat x :mode)
+    nil nil
+    :directory (do
+                 (def s (sep))
+                 (each y (os/dir x)
+                   (rmrf (string x s y)))
+                 (os/rmdir x))
+    (os/rm x))
+  nil)
+
+(defn- copyfile
+  [from to]
+  (if-with [ffrom (file/open from :rb)]
+    (if-with [fto (file/open to :wb)]
+      (do
+        (def perm (os/stat from :permissions))
+        (def b (buffer/new 0x10000))
+        (forever
+          (file/read ffrom 0x10000 b)
+          (when (empty? b) (buffer/trim b) (os/chmod to perm) (break))
+          (file/write fto b)
+          (buffer/clear b)))
+      (errorf "destination file %s cannot be opened for writing" to))
+    (errorf "source file %s cannot be opened for reading" from)))
+
+(defn- copyrf
+  [from to]
+  (case (os/stat from :mode)
+    :file (copyfile from to)
+    :directory (do
+                 (def s (sep))
+                 (os/mkdir to)
+                 (each y (os/dir from)
+                   (copyrf (string from s y) (string to s y)))))
+  nil)
+
+(defn- sync-manifest
+  [manifest]
+  (def bn (get manifest :name))
+  (def manifest-name (get-manifest-filename bn))
+  (def b @"")
+  (buffer/format b "%j" manifest) # make sure it is valid jdn
+  (buffer/clear b)
+  (buffer/format b "%.99m\n" manifest)
+  (spit manifest-name b))
+
+(defn bundle/manifest
+  "Get the manifest for a given installed bundle."
+  [bundle-name]
+  (def name (get-manifest-filename bundle-name))
+  (assertf (fexists name) "no bundle %v found" bundle-name)
+  (parse (slurp name)))
+
+(defn- get-bundle-module
+  [bundle-name]
+  (def manifest (bundle/manifest bundle-name))
+  (def dir (os/cwd))
+  (def workdir (get manifest :local-source "."))
+  (def fixed-syspath (os/realpath (dyn *syspath*)))
+  (try
+    (os/cd workdir)
+    ([_] (print "cannot enter source directory " workdir " for bundle " bundle-name)))
+  (defer (os/cd dir)
+    (def new-env (make-env))
+    (put new-env *module-cache* @{})
+    (put new-env *module-loading* @{})
+    (put new-env *module-make-env* (fn make-bundle-env [&] (make-env new-env)))
+    (put new-env :workdir workdir)
+    (put new-env :name bundle-name)
+    (put new-env *syspath* fixed-syspath)
+    (with-env new-env
+      (put new-env :bundle-dir (bundle-dir bundle-name)) # get the syspath right
+      (try
+        (require (string "@syspath/bundle/" bundle-name))
+        ([e f]
+          (def pfx "could not find module @syspath/bundle/")
+          (def msg (if (and (string? e)
+                            (string/has-prefix? pfx e))
+                     "bundle must contain bundle.janet or bundle/init.janet"
+                     e))
+          (propagate msg f))))))
+
+(defn- do-hook
+  [module bundle-name hook & args]
+  (def hookf (module/value module (symbol hook)))
+  (unless hookf (break))
+  (def dir (os/cwd))
+  (os/cd (get module :workdir "."))
+  (defer (os/cd dir)
+    (print "running hook " hook " for bundle " bundle-name)
+    (hookf ;args)))
+
+(defn bundle/list
+  "Get a list of all installed bundles in lexical order."
+  []
+  (def d (bundle-dir))
+  (if (os/stat d :mode)
+    (sort (os/dir d))
+    @[]))
+
+(defn- bundle-uninstall-unchecked
+  [bundle-name]
+  (def man (bundle/manifest bundle-name))
+  (def all-hooks (get man :hooks @[]))
+  (when (index-of :uninstall all-hooks)
+    (def module (get-bundle-module bundle-name))
+    (do-hook module bundle-name :uninstall man))
+  (def files (get man :files []))
+  (each file (reverse files)
+    (print "remove " file)
+    (case (os/stat file :mode)
+      :file (os/rm file)
+      :directory (try (os/rmdir file) ([e] (print "  referenced by other bundles, " e))))) # directory may not be empty
+  (rmrf (bundle-dir bundle-name))
+  nil)
+
+(defn bundle/uninstall
+  ``Remove a bundle from the current syspath. There is 1 hook called during
+  uninstallation (uninstall). A user can register a hook by defining a
+  function with the same name in the bundle script.``
+  [bundle-name]
+  (def breakage @{})
+  (each b (bundle/list)
+    (unless (= b bundle-name)
+      (def m (bundle/manifest b))
+      (def deps (get m :dependencies []))
+      (each d deps
+        (if (= d bundle-name) (put breakage b true)))))
+  (when (next breakage)
+    (def breakage-list (sorted (keys breakage)))
+    (errorf "cannot uninstall %s, breaks dependent bundles %n" bundle-name breakage-list))
+  (bundle-uninstall-unchecked bundle-name))
+
+(defn bundle/topolist
+  "Get topological order of all bundles, such that each bundle is listed after its dependencies."
+  []
+  (def visited @{})
+  (def cycle-detect @{})
+  (def order @[])
+  (def stack @[])
+  (defn visit
+    [b]
+    (array/push stack b)
+    (if (get visited b) (break))
+    (if (get cycle-detect b) (errorf "cycle detected in bundle dependencies: %s" (string/join stack " -> ")))
+    (put cycle-detect b true)
+    (each d (get (bundle/manifest b) :dependencies []) (visit d))
+    (put cycle-detect b nil)
+    (put visited b true)
+    (array/pop stack)
+    (array/push order b))
+  (each b (bundle/list) (visit b))
+  order)
+
+(defn bundle/prune
+  ``Remove all orphaned bundles from the current syspath. An orphaned bundle is a
+  bundle that is marked for :auto-remove and is not depended on by any other bundle.``
+  []
+  (def topo (bundle/topolist))
+  (def rtopo (reverse topo))
+  # Check which auto-remove packages can be dropped
+  # Iterate in (reverse) topological order, and if we see an auto-remove package and have not already seen
+  # something that depends on it, then it is a root package and can be pruned.
+  (def exempt @{})
+  (def to-drop @[])
+  (each b rtopo
+    (def m (bundle/manifest b))
+    (if (or (get exempt b) (not (get m :auto-remove)))
+      (do
+        (put exempt b true)
+        (each d (get m :dependencies []) (put exempt d true)))
+      (array/push to-drop b)))
+  (print "pruning " (length to-drop) " bundles")
+  (each b to-drop
+    (print "uninstall " b))
+  (each b to-drop
+    (print "uninstalling " b)
+    (bundle-uninstall-unchecked b)))
+
+(defn bundle/installed?
+  "Check if a bundle is installed."
+  [bundle-name]
+  (not (not (os/stat (bundle-dir bundle-name) :mode))))
+
+(defn bundle/install
+  ``Install a bundle from the local filesystem. The name of the bundle is
+  the value mapped to :name in either `config` or the info file. There are
+  5 hooks called during installation (postdeps, clean, build, install and
+  check). A user can register a hook by defining a function with the same name
+  in the bundle script.``
+  [path &keys config]
+  (def path (os/realpath path))
+  (def s (sep))
+  # Detect bundle name
+  (def infofile-src1 (string path s "bundle" s "info.jdn"))
+  (def infofile-src2 (string path s "info.jdn"))
+  (def infofile-src (cond
+                      (fexists infofile-src1) infofile-src1
+                      (fexists infofile-src2) infofile-src2))
+  (def info (-?> infofile-src slurp parse))
+  (def bundle-name (get config :name (get info :name)))
+  (assertf bundle-name
+           "unable to infer bundle name for %v, use :name argument or add :name to info file" path)
+  (assertf (not (string/check-set "\\/" bundle-name))
+           "bundle name %v cannot contain path separators" bundle-name)
+  (assertf (next bundle-name) "cannot use empty bundle-name")
+  (assertf (not (fexists (get-manifest-filename bundle-name)))
+           "bundle %v is already installed" bundle-name)
+  # Check bscript
+  (def bscript-src1 (string path s "bundle" s "init.janet"))
+  (def bscript-src2 (string path s "bundle.janet"))
+  (def bscript-src (cond
+                     (fexists bscript-src1) bscript-src1
+                     (fexists bscript-src2) bscript-src2))
+  # Setup installed paths
+  (prime-bundle-paths)
+  (os/mkdir (bundle-dir bundle-name))
+  # Copy aliased infofile
+  (when (fexists infofile-src2)
+    (copyfile infofile-src2 (bundle-file bundle-name "info.jdn")))
+  # Copy aliased bscript
+  (when (fexists bscript-src2)
+    (copyfile bscript-src2 (bundle-file bundle-name "init.janet")))
+  # Copy some files into the new location unconditionally
+  (def implicit-sources (string path s "bundle"))
+  (when (= :directory (os/stat implicit-sources :mode))
+    (copyrf implicit-sources (bundle-dir bundle-name)))
+  (def man @{:name bundle-name :local-source path :files @[]})
+  (merge-into man config)
+  (sync-manifest man)
+  (edefer (do (print "installation error, uninstalling") (bundle/uninstall bundle-name))
+    (when info
+      (def deps (seq [d :in (get info :dependencies @[])]
+                  (string (if (dictionary? d) (get d :name) d))))
+      (def missing (filter (complement bundle/installed?) deps))
+      (when (next missing)
+        (error (string "missing dependencies " (string/join missing ", "))))
+      (put man :dependencies deps)
+      (put man :info info))
+    (def module (get-bundle-module bundle-name))
+    (def clean (get config :clean))
+    (def check (get config :check))
+    (def all-hooks (seq [[k v] :pairs module :when (symbol? k) :unless (get v :private)] (keyword k)))
+    (put man :hooks all-hooks)
+    (do-hook module bundle-name :dependencies man) # deprecated, use :postdeps
+    (do-hook module bundle-name :postdeps man)
+    (when clean
+      (do-hook module bundle-name :clean man))
+    (do-hook module bundle-name :build man)
+    (do-hook module bundle-name :install man)
+    (if (empty? (get man :files)) (print "no files installed, is this a valid bundle?"))
+    (sync-manifest man)
+    (when check
+      (do-hook module bundle-name :check man)))
+  (print "installed " bundle-name)
+  (when (or (get man :has-exe)
+            # remove eventually
+            (get man :has-bin-script))
+    (def binpath (string (dyn *syspath*) s "bin"))
+    (eprintf "executable files have been installed to %s" binpath))
+  (when (get man :has-man)
+    (def manpath (string (dyn *syspath*) s "man"))
+    (eprintf "man pages have been installed to %s" manpath))
+  bundle-name)
+
+(defn- bundle/pack
+  ``Take an installed bundle and create a bundle source directory that can be
+  used to reinstall the bundle on a compatible system. This is used to create
+  backups for installed bundles without rebuilding, or make a prebuilt bundle
+  for other systems.``
+  [bundle-name dest-dir &opt is-backup]
+  (var i 0)
+  (def man (bundle/manifest bundle-name))
+  (def files (get man :files @[]))
+  (assertf (os/mkdir dest-dir) "could not create directory %v (or it already exists)" dest-dir)
+  (def s (sep))
+  (os/mkdir (string dest-dir s "bundle"))
+  (def install-hook (string dest-dir s "bundle" s "init.janet"))
+  (edefer (rmrf dest-dir) # don't leave garbage on failure
+    (def install-source @[])
+    (def syspath (os/realpath (dyn *syspath*)))
+    (when is-backup (copyrf (bundle-dir bundle-name) (string dest-dir s "old-bundle")))
+    (each file files
+      (def {:mode mode :permissions perm} (os/stat file))
+      (def relpath (string/triml (slice file (length syspath) -1) s))
+      (case mode
+        :directory (array/push install-source ~(bundle/add-directory manifest ,relpath ,perm))
+        :file (do
+                (def filename (string/format "file_%06d" (++ i)))
+                (copyfile file (string dest-dir s filename))
+                (array/push install-source ~(bundle/add-file manifest ,filename ,relpath ,perm)))
+        (errorf "unexpected file %v" file)))
+    (def b @"(defn install [manifest]")
+    (each form install-source (buffer/format b "\n  %j" form))
+    (buffer/push b ")\n")
+    (spit install-hook b))
+  dest-dir)
+
+(defn bundle/replace
+  ``Reinstall an existing bundle from a new directory. Similar to
+  bundle/reinstall, but installs the replacement bundle from any directory.
+  This is necessary to replace a package without breaking any dependencies.``
+  [bundle-name path &keys new-config]
+  (def manifest (bundle/manifest bundle-name))
+  (def config (get manifest :config @{}))
+  (def s (sep))
+  (assertf (= :directory (os/stat path :mode)) "local source %v not available" path)
+  (def backup-dir (string (dyn *syspath*) s bundle-name ".backup"))
+  (rmrf backup-dir)
+  (def backup-bundle-source (bundle/pack bundle-name backup-dir true))
+  (edefer (do
+            (bundle/install backup-bundle-source :name bundle-name)
+            (copyrf (string backup-bundle-source s "old-bundle") (bundle-dir bundle-name))
+            (rmrf backup-bundle-source))
+    (bundle-uninstall-unchecked bundle-name)
+    (bundle/install path :name bundle-name ;(kvs config) ;(kvs new-config)))
+  (rmrf backup-bundle-source)
+  bundle-name)
+
+(defn bundle/reinstall
+  "Reinstall an existing bundle from the local source code."
+  [bundle-name &keys new-config]
+  (def manifest (bundle/manifest bundle-name))
+  (def path (get manifest :local-source))
+  (bundle/replace bundle-name path ;(kvs new-config))
+  bundle-name)
+
+(defn bundle/add-directory
+  "Add a directory during an install relative to `(dyn *syspath*)`."
+  [manifest dest &opt chmod-mode]
+  (def files (get-files manifest))
+  (def s (sep))
+  (def absdest (string (dyn *syspath*) s dest))
+  (unless (os/mkdir absdest)
+    (if (and chmod-mode (not= (os/stat absdest :mode) chmod-mode))
+      (errorf "collision at %s, directory already exists with different permissions" absdest)))
+  (def absdest (os/realpath absdest))
+  (array/push files absdest)
+  (when chmod-mode
+    (os/chmod absdest chmod-mode))
+  (print "add " absdest)
+  (def refcount-file (string absdest (sep) ".keep-" (get manifest :name))) # allow multiple bundles to share a package
+  (spit refcount-file "")
+  (array/push files refcount-file)
+  absdest)
+
+(defn bundle/whois
+  "Given a file path, figure out which bundle installed it."
+  [path]
+  (var ret nil)
+  (def rpath (os/realpath path))
+  (each bundle-name (bundle/list)
+    (def files (get (bundle/manifest bundle-name) :files []))
+    (def has-file (index-of rpath files))
+    (when has-file
+      (set ret bundle-name)
+      (break)))
+  ret)
+
+(defn bundle/add-file
+  "Add a file during an install relative to `(dyn *syspath*)`."
+  [manifest src &opt dest chmod-mode]
+  (default dest src)
+  (def files (get-files manifest))
+  (def s (sep))
+  (def absdest (string (dyn *syspath*) s dest))
+  (when (os/stat absdest :mode)
+    (errorf "collision at %s, file already exists" absdest))
+  (copyfile src absdest)
+  (def absdest (os/realpath absdest))
+  (array/push files absdest)
+  (when chmod-mode
+    (os/chmod absdest chmod-mode))
+  (print "add " absdest)
+  absdest)
+
+(defn bundle/add
+  ``Add a file or directory during an install relative to `(dyn *syspath*)`.
+  Added files and directories will be recorded in the bundle manifest such
+  that they are properly tracked and removed during an upgrade or uninstall.``
+  [manifest src &opt dest chmod-mode]
+  (default dest src)
+  (def s (sep))
+  (def mode (os/stat src :mode))
+  (if-not mode (errorf "file %s does not exist" src))
+  (case mode
+    :directory
+    (let [absdest (bundle/add-directory manifest dest chmod-mode)]
+      (each d (os/dir src) (bundle/add manifest (string src s d) (string dest s d) chmod-mode))
+      absdest)
+    :file (bundle/add-file manifest src dest chmod-mode)
+    (errorf "bad path %s - file is a %s" src mode)))
+
+(defn bundle/add-bin
+  ``Add a file to the "bin" subdirectory of the current syspath. By default,
+  files will be set to be executable.``
+  [manifest src &opt filename chmod-mode]
+  (def s (sep))
+  (default filename (last (string/split s src)))
+  (default chmod-mode 8r755)
+  (os/mkdir (string (dyn *syspath*) s "bin"))
+  (put manifest :has-exe true)
+  (put manifest :has-bin-script true) # remove eventually
+  (bundle/add-file manifest src (string "bin" s filename) chmod-mode))
+
+(defn bundle/add-manpage
+  ``Add a file to the man subdirectory of the current syspath. Files are
+  copied inside a directory `mansec`. By default, `mansec` is "man1".``
+  [manifest src &opt mansec]
+  (def s (sep))
+  (default mansec "man1")
+  (def filename (last (string/split s src)))
+  (os/mkdir (string (dyn *syspath*) s "man"))
+  (os/mkdir (string (dyn *syspath*) s "man" s mansec))
+  (put manifest :has-man true)
+  (bundle/add-file manifest src (string "man" s mansec s filename)))
+
+(defn bundle/update-all
+  "Reinstall all bundles."
+  [&keys configs]
+  (each bundle (bundle/topolist)
+    (bundle/reinstall bundle ;(kvs configs))))

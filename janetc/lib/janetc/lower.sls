@@ -17,7 +17,7 @@
 ;; `import`/`use` splice a module's forms in place, with its top-level names prefixed.
 (library (janetc lower)
   (export lower-program eval-names set-eval-prelude!
-          $eval $eval-string $compile $curenv $dofile $make-env $import* jmacro-value)
+          $eval $eval-string $compile $curenv $dofile $make-env $import* $require jmacro-value jmodule-ref)
   (import (except (chezscheme) map) (janet runtime) (janetc reader))
 
   ;; Left to right, unlike Chez's map: lowering expands macros, and macros may have
@@ -367,8 +367,9 @@
   (define (module-candidates base p)
     (list (string-append base "/" (with-ext p)) (string-append base "/" p "/init.janet")))
   (define (syspath-dirs)
-    (let ([env (getenv "JANET_PATH")])
-      (append (if env
+    (let ([env (getenv "JANET_PATH")] [dyn ($dyn ($kw "syspath"))])
+      (append (if (and (string? dyn) (not (string=? dyn ""))) (list (jnative dyn)) '())
+              (if env
                   (let split ([s env])
                     (let ([i (let loop ([i 0]) (cond [(= i (string-length s)) #f]
                                                      [(memv (string-ref s i) '(#\: #\;))
@@ -417,9 +418,18 @@
                                                 (if (string=? (path-extension n) "janet") (path-root n) n))
                                               "/")])]
            [key (string-append file "|" prefix)])
-      (unless (file-exists? file) (fail "import: cannot find module ~a (looked for ~a)" (path-string (cadr f)) file))
-      (if (hashtable-ref imported key #f)
-          '()
+      (cond
+        ;; A module not found now (say one bundle/install puts on the syspath) is required at
+        ;; run time; at build time, names under its prefix are then looked up dynamically.
+        [(not (file-exists? file))
+         (unless free-symbol-hook (set! runtime-prefixes (cons prefix runtime-prefixes)))
+         `((import* ,(path-string (cadr f)) ,($kw "prefix") ,prefix
+                    ,@(let loop ([o opts])
+                        (cond [(or (null? o) (null? (cdr o))) '()]
+                              [(and (jkw? (car o)) (member (jkw-name (car o)) '("as" "prefix" "only"))) (loop (cddr o))]
+                              [else (cons* (car o) (cadr o) (loop (cddr o)))]))))]
+        [(hashtable-ref imported key #f) '()]
+        [else
           (let* ([dir (path-parent file)]
                  [forms (map (lambda (g)
                                ;; Nested imports resolve against the module's own directory.
@@ -438,7 +448,18 @@
                                             [(not (string=? prefix "")) (hashtable-set! m n (string->symbol (string-append prefix (symbol->string n))))]))
                                     (definer-names g))))
                       forms)
-            (rename-syms forms m)))))
+            (rename-syms forms m))])))
+  ;; Prefixes of imports deferred to run time, and the run-time lookup of a name under one.
+  (define runtime-prefixes '())
+  (define (runtime-prefixed? x)
+    (let ([s (symbol->string x)])
+      (exists (lambda (p) (and (< (string-length p) (string-length s)) (string=? p (substring s 0 (string-length p)))))
+              runtime-prefixes)))
+  (define (jmodule-ref x)
+    (let ([e (let ([env ($curenv)]) (if (jtable? env) ($get env x) jnil))])
+      (cond [(not (jtable? e)) ($error ($string "unknown symbol " (symbol->string x)))]
+            [(jarray? ($get e ($kw "ref"))) ($get ($get e ($kw "ref")) 0)]
+            [else ($get e ($kw "value"))])))
 
   ;; ---- blocks ------------------------------------------------------------------------
   (define (def-form? x) (and (pair? x) (memq (car x) '(def var))))
@@ -591,6 +612,7 @@
              ;; A macro used as a value (as in ~(,defn ...)) is its expander function, as in Janet.
              [(or (hashtable-ref macros x #f) (special-macro? x))
               (if (and free-symbol-hook (hashtable-ref macros x #f)) `(%%macro-ref ',x) `(jmacro-value ',x))]
+             [(and (not free-symbol-hook) (runtime-prefixed? x)) `(jmodule-ref ',x)]
              [else (fail "unknown symbol ~a" x)])]
       [(jkw? x) (kw-ref x)]
       [(eq? x jnil) '(void)]
@@ -733,9 +755,7 @@
     (let* ([opt (lambda (k) (let loop ([a args]) (cond [(or (null? a) (null? (cdr a))) jnil]
                                                         [(and (jkw? (car a)) (string=? (jkw-name (car a)) k)) (cadr a)]
                                                         [else (loop (cddr a))])))]
-           [file (resolve-module path ".")]
-           [menv (or (and (not (jtruthy (opt "fresh"))) (hashtable-ref module-cache file #f))
-                     (let ([e ($dofile file)]) (hashtable-set! module-cache file e) e))]
+           [menv (require-1 path (jtruthy (opt "fresh")))]
            [prefix (cond [(jtruthy (opt "as")) (string-append ($string (opt "as")) "/")]
                          [(jtruthy (opt "prefix")) ($string (opt "prefix"))]
                          [else (let* ([base (path-root (path-last (path-string path)))]) (string-append base "/"))])]
@@ -750,6 +770,38 @@
                 ($put env (string->symbol (string-append prefix (symbol->string k))) t)))))
         (hashtable-keys menv))
       env))
+  ;; boot.janet module/find over its default module/paths: @dyn/x, ./x relative to the
+  ;; current file, /abs, and bare names under (dyn *syspath*), each as x.janet or x/init.janet;
+  ;; then janetc's build-time search (JANET_PATH, cwd).
+  (define (find-module path)
+    (let* ([p (path-string path)]
+           [has? (lambda (pre) (and (>= (string-length p) (string-length pre)) (string=? pre (substring p 0 (string-length pre)))))]
+           [templates (cond [(has? "@") '(":@all:.janet" ":@all:/init.janet")]
+                            [(has? ".") '(":cur:/:all:.janet" ":cur:/:all:/init.janet" ":all:")]
+                            [(has? "/") '(":all:.janet" ":all:/init.janet" ":all:")]
+                            [else '(":sys:/:all:.janet" ":sys:/:all:/init.janet")])]
+           [cands (map (lambda (t) ($string ($module/expand-path p t))) templates)])
+      (or (find (lambda (f) (and (file-exists? (jnative f)) (not (file-directory? (jnative f))))) cands)
+          (let ([f (resolve-module p ".")]) (and (file-exists? f) f))
+          ($error ($string "could not find module " p ":\n    "
+                           (apply string-append (let loop ([c cands]) (cond [(null? c) '()] [(null? (cdr c)) (list (car c))]
+                                                                            [else (cons* (car c) "\n    " (loop (cdr c)))]))))))))
+  ;; boot.janet require-1: the module's environment, from (dyn *module-cache*) unless fresh.
+  (define module-loading (make-hashtable string-hash string=?))
+  (define (require-1 path fresh?)
+    (let* ([file (find-module path)]
+           [mc ($dyn ($kw "module-cache"))])
+      (cond [(and (not fresh?) (if (jtable? mc) (let ([e ($get mc file)]) (and (jtable? e) e)) (hashtable-ref module-cache file #f)))]
+            [(hashtable-ref module-loading file #f) ($error ($string "circular dependency " file " detected"))]
+            [else (let ([e (dynamic-wind (lambda () (hashtable-set! module-loading file #t))
+                                         (lambda () ($dofile file))
+                                         (lambda () (hashtable-delete! module-loading file)))])
+                    (if (jtable? mc) ($put mc file e) (hashtable-set! module-cache file e))
+                    e)])))
+  (define ($require path . args)
+    (require-1 path (let loop ([a args]) (cond [(or (null? a) (null? (cdr a))) #f]
+                                               [(and (jkw? (car a)) (string=? (jkw-name (car a)) "fresh")) (jtruthy (cadr a))]
+                                               [else (loop (cddr a))]))))
 
   ;; (loop [bindings & modifiers] body): rewritten into the internal loops below. Each binding
   ;; level that a :while/:until/:iterate may cut short is wrapped in an escape (%%block).
@@ -1063,7 +1115,7 @@
   ;; janetc does at build time and runs them with Chez's interpreter in the macro environment.
   ;; Free symbols resolve through the environment table (the program's top-level defs and defns
   ;; are registered there by binding-entries), then through prelude definitions loaded on demand.
-  (define eval-names '(eval eval-string compile curenv dofile make-env import*))
+  (define eval-names '(eval eval-string compile curenv dofile make-env import* require))
   (define free-symbol-hook #f)
   ;; True while eval lowers for an environment that does not inherit from root-env: as in
   ;; Janet, no core or prelude names are visible there.
@@ -1075,7 +1127,7 @@
   (define eval-procs
     (lambda () (list (cons 'eval $eval) (cons 'eval-string $eval-string) (cons 'compile $compile)
                      (cons 'curenv $curenv) (cons 'dofile $dofile) (cons 'make-env $make-env)
-                     (cons 'import* $import*))))
+                     (cons 'import* $import*) (cons 'require $require))))
   (define (eval-init!)
     (unless eval-loaded
       (init-ct-env!)
@@ -1206,7 +1258,8 @@
     (let* ([given (let loop ([a opts]) (cond [(or (null? a) (null? (cdr a))) #f]
                                             [(and (jkw? (car a)) (string=? (jkw-name (car a)) "env")) (cadr a)]
                                             [else (loop (cddr a))]))]
-           [env (if (jtable? given) given ($make-env))]
+           [mk ($dyn ($kw "module-make-env"))]
+           [env (cond [(jtable? given) given] [(procedure? mk) (mk)] [else ($make-env)])]
            [src (if (string? f) ($slurp f) ($ev/read f ($kw "all")))])
       (when (string? f) ($put env ($kw "current-file") f))
       (eval-forms (read-janet-string (if (string? src) src ($string src)) (if (string? f) f "<stream>")) env)

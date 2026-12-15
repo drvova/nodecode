@@ -1,0 +1,7 @@
+installed: rtbundle
+installed? true
+files: 1
+add: 42
+value: 40
+install twice: bundle "rtbundle" is already installed
+after uninstall: 0 
