@@ -1812,6 +1812,14 @@
         (def start (last (string/find-all "  " (string/slice r 0 cut))))
         (check (>= (- cut start 2) 8) (string w ": no description cut to a word or two: " r))))))
 
+(deftest "slash menu at 70: an alias does not cut the descriptions to a fragment"
+  (def model (frame-model 70 40))
+  (press model "/")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def r (find |(string/find "/sessions" $) rows))
+  (check (and r (string/find "Pick a session and switch to it" r)) (string "a description whole: " r))
+  (press model :escape))
+
 (deftest "history: while a search is typed the footer says Esc clears it"
   (def model (frame-model 100 24))
   (put model :history-loaded true)
