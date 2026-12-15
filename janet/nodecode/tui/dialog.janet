@@ -910,7 +910,10 @@
   # session named; under that, or on the landing screen (no session to
   # name), the list takes it too.
   (def tight (docked-tight? model))
-  (def reach (if (m/shell-footer? height) (- height (if tight (if (and (>= height 16) (not (paint/home-screen? model))) 4 3) 5)) (- height 3)))
+  # A turn running keeps that row too, for its live bar (tui/frame).
+  (def reach (if (m/shell-footer? height)
+               (- height (if tight (if (and (or (>= height 16) (model :turn-in-flight)) (not (paint/home-screen? model))) 4 3) 5))
+               (- height 3)))
   (def chrome (+ (dialog-header-row-count dialog tight) (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
   (def width (max 8 (model :term-width)))
   (def [picture whole lead] (dialog-picture-rows dialog (- reach chrome) width))

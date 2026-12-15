@@ -2028,6 +2028,17 @@
   (check (= "Completed" (status-said model)) "said all the same")
   (press model :escape))
 
+(deftest "a tall dialog opened mid-turn on a short window keeps the turn's live bar"
+  (each [w h] [[80 24] [60 20] [60 16] [60 14] [50 12] [80 30]]
+    (def model (frame-model w h))
+    (ig/ingest-submitted-prompt (model :state) "write a story")
+    (put model :turn-in-flight "t1")
+    (press model "/") (type-string model "help") (press model :enter)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find "waiting on the model" $) rows) (string w "x" h " the live bar shows: " (string/join rows "\n")))
+    (put model :turn-in-flight nil)
+    (press model :escape)))
+
 (deftest "a docked list scrolled by a squeeze comes back to its top when the window grows"
   (def model (frame-model 120 36))
   (press model "/") (type-string model "help") (press model :enter)

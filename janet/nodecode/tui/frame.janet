@@ -389,9 +389,15 @@
   # top would otherwise go, header and all, and its blanks stay.
   (def spare (- height 1 (length (or panel [])) (length tray) (length dropdown) (if footed 3 2)))
   (def squeezed (and panel (< spare 3) (not (paint/home-screen? model))))
+  # Squeezed, the band is gone: a turn running keeps its live bar on the
+  # last spare row, the one sign it runs (and that Esc stops it).
+  (def live (when (and squeezed (pos? spare) (model :turn-in-flight)) (paint/live-status-line model text-width)))
+  (def live-row (when live (layout/row {:height 1 :pad [0 0 0 2]}
+                             (layout/leaf @{:width text-width :rows (fn [_ _ _] [(live 0)])}))))
   (def screen
     (layout/column {:keep :end}
-      ;(if squeezed [header ;(seq [_ :range [0 (max 0 spare)]] (blank))] [(blank) header (blank) band (blank)])
+      ;(if squeezed [header ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
+         [(blank) header (blank) band (blank)])
       tray-block
       composer-block
       dropdown-block
