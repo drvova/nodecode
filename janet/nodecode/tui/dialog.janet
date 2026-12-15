@@ -518,6 +518,13 @@
     (array/push segs (seg :text (string "  " (paint/clipped-path (home-abbreviated (row :path)) left)) :tone :muted))
     segs))
 
+(defn summary-shown
+  "DIALOG's summary rows the panel has room for (:summary-cap, set where the
+  panel is measured): the first ones, so the list keeps rows of its own."
+  [dialog]
+  (def rows (or (dialog :summary-rows) []))
+  (if-let [cap (dialog :summary-cap)] (array/slice rows 0 (min (length rows) (max 1 cap))) rows))
+
 (defn bare-header?
   "Whether DIALOG's header has nothing under its title row: no search, no
   subtitle, no summary -- no third row, and one blank, not three."
@@ -531,7 +538,7 @@
   [dialog &opt tight]
   (or (dialog :header-rows)
       (if (bare-header? dialog) (if tight 1 2)
-        (+ (if tight 1 3) (max 1 (length (dialog :summary-rows)))))))
+        (+ (if tight 1 3) (max 1 (length (summary-shown dialog)))))))
 
 
 (defn dialog-input-caret
@@ -825,7 +832,7 @@
     ;(cond (and (bare-header? dialog) (nil? (dialog :header-rows))) []
            (pos? (length (dialog :summary-rows)))
            # A row too wide loses whole " · " parts, a column kept clear of the rail.
-           (map |(line nil (fit-summary-segs $ (dec room)) surface :mark dialog-row-overflow-mark) (dialog :summary-rows))
+           (map |(line nil (fit-summary-segs $ (dec room)) surface :mark dialog-row-overflow-mark) (summary-shown dialog))
            [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
                   # Typed words are not cut with a mark; a subtitle or the placeholder is.
                   :mark (and (or (not (dialog :searchable)) (empty? (dialog :search))) dialog-row-overflow-mark))])
@@ -971,7 +978,16 @@
   (def reach (if (m/shell-footer? height)
                (- height (if tight (if (and (or (>= height 16) (model :turn-in-flight)) (not (paint/home-screen? model))) 4 3) 5))
                (- height 3)))
-  (def chrome (+ (dialog-header-row-count dialog tight) (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
+  (def footer-rows (+ (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
+  # A summary taller than the reach leaves the list (two rows of it, or
+  # all it has) gives up its last rows: the list stays reachable.
+  (put dialog :summary-cap nil)
+  (let [summary (length (or (dialog :summary-rows) []))
+        body (min 2 (dialog-body-height dialog (max 8 (model :term-width))))
+        over (- (+ (dialog-header-row-count dialog tight) footer-rows body) reach)]
+    (when (and (> summary 1) (pos? over) (nil? (dialog :header-rows)))
+      (put dialog :summary-cap (max 1 (- summary over)))))
+  (def chrome (+ (dialog-header-row-count dialog tight) footer-rows))
   (def width (max 8 (model :term-width)))
   (def [picture whole lead] (dialog-picture-rows dialog (- reach chrome) width))
   (def beside (if lead (math/ceil (/ (length (get-in dialog [:picture :rows])) 2)) 0))

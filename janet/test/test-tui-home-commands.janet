@@ -1074,4 +1074,16 @@ print(json.dumps(res))
   (check (= "100k / 200k tokens · 50.0% used" (string/join (map |($ :text) (first (d :summary-rows))))) "with the figures the turn left")
   (check (= 1 (d :selection)) "on the row it was on"))
 
+(deftest "/context on a 40x12 window keeps rows of its list under the figures"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})})
+  (def model (frame-model))
+  (frame/update model (msg/window-size 40 12))
+  (put model :target @{"provider" "anthropic" "model" "claude-sonnet" "effort" "medium"})
+  (put-in model [:state :session-usage] @{:input 50 :cached 2000 :cost-known true :cost 0.01})
+  (run-line model "/context")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "standing" $) rows) (string "a part shows: " (string/join rows "\n")))
+  (check (find |(string/find "50k / 200k" $) rows) "the occupancy still leads"))
+
 (finish)
