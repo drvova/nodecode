@@ -534,4 +534,27 @@
   (check (string/find "ls -la · stopped" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")) "the call says stopped")
   (press model :escape))
 
+(deftest "tree: the head's prompt starts in the column every other row's does"
+  (defn turn [id n ask parent head]
+    @{"kind" "user_message" "turn_id" id "log_position" n "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "started_at" (string/format "2026-08-03T12:0%d:00.000Z" n) "ended_at" (string/format "2026-08-03T12:0%d:04.000Z" n)
+      "ending" "completed"})
+  (def entries @[(turn "a" 1 "Reply with just the word hi." nil false)
+                 (turn "b" 2 "Say just: two" "a" false)
+                 (turn "c" 3 "Say just: three" "b" true)])
+  (each w [100 60 40]
+    (stub-gateway @{base [200 @{"checkpoints" entries}]})
+    (def model (frame-model w 24))
+    (commands/execute-slash-command model "/tree")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (defn col [needle]
+      (when-let [row (find |(string/find needle $) rows)]
+        (uitext/display-width (string/slice row 0 (string/find needle row)))))
+    (def at [(col "Reply with") (col "Say just: two") (col "Say just: three")])
+    (check (and (all identity at) (= ;at)) (string/format "%d columns, one prompt column %q:\n%s" w at (string/join rows "\n")))
+    (check (find |(string/find "Say just: three" $) rows) (string w " columns: the head's prompt whole"))
+    (when (= w 100) (check (find |(and (string/find "Say just: three" $) (string/find "HEAD" $)) rows) "the head keeps its tag"))
+    (press model :escape)))
+
 (finish)

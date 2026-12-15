@@ -364,14 +364,21 @@
   selected row's files chrome -- in the room the right lane leaves, then the
   right lane flush right: WORDS (cells of segments, two columns apart) ahead
   of the fixed COLUMNS.  The WORDS give way first, then the COLUMNS, before
-  the label goes under twelve columns.  => [segs ground]."
-  [left words-label suffix words columns room selected]
+  the label goes under twelve columns.  A CHIP (a cell) stands after the
+  WORDS while the label fits whole beside it, and gives way before any of
+  it is cut.  => [segs ground]."
+  [left words-label suffix words columns room selected &named chip]
   (def plain (if selected :system :muted))
   (def lead (lay/segs-display-width left))
   (var words (if words (array ;words) nil))
   (var columns columns)
   (defn right-width []
     (+ (if (and words (not (empty? words))) (+ (lane-width words) 2) 0) (lay/segs-display-width columns)))
+  (when chip
+    (def with-chip (array ;(or words []) chip))
+    (def width (+ (lane-width with-chip) 2 (lay/segs-display-width columns)))
+    (when (>= (- room lead 1 width) (lay/segs-display-width words-label))
+      (set words with-chip)))
   (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) 12))
     (array/pop words))
   (when (< (- room lead 1 (right-width)) 12) (set columns []))
@@ -399,8 +406,8 @@
 (defn metro-node-paint
   "The painter (a row's :paint) of NODE's /tree row ROW: the edge, its CLOCK
   time (blank under a row of the same minute, REPEAT, unless selected), its
-  graph CELLS, the HEAD tag on the head's row, the fold's ARROW, its ask
-  and, flush right, how it ended, its calls and how long it ran.  The
+  graph CELLS, the fold's ARROW, its ask and, flush right, how it ended,
+  the HEAD tag on the head's row, its calls and how long it ran.  The
   selected row carries ROW's files chrome after the ask."
   [row node cells &named clock repeated arrow head]
   (default arrow "  ")
@@ -416,10 +423,6 @@
                (seg :text "  " :tone plain)
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
-               # A chip stands on its own ground, so its tone is the
-               # resolved style (a keyword tone takes the row's).
-               ;(if head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)
-                          (seg :text " " :tone plain)] [])
                (seg :text arrow :tone quiet)])
     (def ask [(seg :text (checkpoint-row-excerpt (prompt-words ((node :entry) "prompt")) 400)
                      :tone (cond head :title
@@ -439,7 +442,12 @@
                      [(seg :text (string/format "%8s" (if (pos? calls) (string calls " call" (if (= 1 calls) "" "s")) "")) :tone quiet)]
                      [])
                   ;(if span [(seg :text (string/format "  %7s " (format/format-turn-elapsed span)) :tone plain)] [])])
-    (metro-row left ask suffix (and word [[word]]) columns room selected)))
+    # The HEAD chip stands in the right lane, beside the time, so every
+    # ask starts in one column, and it gives way before the ask is cut.
+    # A chip stands on its own ground, so its tone is the resolved style
+    # (a keyword tone takes the row's).
+    (def chip (when head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)]))
+    (metro-row left ask suffix (and word [[word]]) columns room selected :chip chip)))
 
 (defn metro-call-paint
   "The painter of a call's /tree row, listing ENTRY, hung under its turn:
