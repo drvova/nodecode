@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm jtrace-on jtrace-call jframes-get jframes-set! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef jfn-source! set-bc-native-compiler! jtrace-on jtrace-call jframes-get jframes-set! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -1669,8 +1669,10 @@
   ;; janetc compiles Janet to native code, so its own functions have no bytecode. asm
   ;; assembles Janet's assembly format into a funcdef (32-bit instruction words, as asm.c
   ;; encodes them) and wraps it in a closure that runs those words with a port of vm.c's
-  ;; interpreter. disasm gives the full description of such a function; for a native
-  ;; closure it reports only the arity its arity mask shows (see bc-native-disasm).
+  ;; interpreter. disasm gives the full description of such a function. A native closure
+  ;; registered with jfn-source! is compiled from its source form on first disasm by the
+  ;; compiler (janetc bytecode) installs; otherwise disasm reports only the arity its arity
+  ;; mask shows (see bc-native-disasm).
   (define-record-type bcdef
     (fields (mutable name) (mutable source) (mutable arity) (mutable min-arity) (mutable max-arity)
             (mutable vararg) (mutable structarg) (mutable namedargs) (mutable slotcount)
@@ -2358,19 +2360,39 @@
       (if (< m 0)
           ($table ($kw "min-arity") lo)
           ($table ($kw "arity") hi ($kw "min-arity") lo ($kw "max-arity") hi ($kw "vararg") #f))))
+  ;; A native closure whose source form the program recorded (janetc lowers `(jfn-source! f
+  ;; thunk)` around top-level functions only when it uses disasm) is compiled to bytecode on
+  ;; first disasm by Janet's compiler (janetc bytecode, installed in such programs); the thunk
+  ;; gives (form . source-path) and is replaced by the funcdef, or 'none if it did not compile.
+  (define bc-native-sources (make-weak-eq-hashtable))
+  (define bc-native-compiler #f)
+  (define (set-bc-native-compiler! p) (set! bc-native-compiler p))
+  (define (jfn-source! f thunk)
+    (with-mutex bc-functions-lock (hashtable-set! bc-native-sources f thunk))
+    f)
+  (define (bc-native-def f)
+    (let ([e (with-mutex bc-functions-lock (hashtable-ref bc-native-sources f #f))])
+      (cond [(bcdef? e) e]
+            [(and (procedure? e) bc-native-compiler)
+             (let ([d (let ([src (e)]) (bc-native-compiler (car src) (cdr src)))])
+               (with-mutex bc-functions-lock (hashtable-set! bc-native-sources f (or d 'none)))
+               d)]
+            [else #f])))
+  (define (bc-info-def f)
+    (let ([info (bc-function-info f)]) (if info (car info) (bc-native-def f))))
   (define $disasm
     (case-lambda
       [(f) (sandbox-assert sb-asm)
            (unless (procedure? f) (jfail "disasm: expected function, got ~a" ($describe f)))
-           (let ([info (bc-function-info f)])
-             (if info (bc-disasm (car info)) (bc-native-disasm f)))]
+           (let ([def (bc-info-def f)])
+             (if def (bc-disasm def) (bc-native-disasm f)))]
       [(f field)
        (sandbox-assert sb-asm)
        (unless (procedure? f) (jfail "disasm: expected function, got ~a" ($describe f)))
        (unless (jkw? field) (jfail "disasm: expected keyword, got ~a" ($describe field)))
-       (let ([info (bc-function-info f)])
-         (if info
-             (let ([v (bc-disasm-field (car info) (jkw-name field))])
+       (let ([def (bc-info-def f)])
+         (if def
+             (let ([v (bc-disasm-field def (jkw-name field))])
                (unless v (jfail "unknown disasm key ~a" ($describe field)))
                v)
              ($get (bc-native-disasm f) field)))]))
