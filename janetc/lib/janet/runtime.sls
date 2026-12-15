@@ -5049,6 +5049,9 @@
             (hashtable-set! t ($kw "modified") (secs (file-modification-time path follow?)))
             (hashtable-set! t ($kw "accessed") (secs (file-access-time path follow?)))
             (hashtable-set! t ($kw "changed") (secs (file-change-time path follow?)))
+            (let ([perm (logand (get-mode path follow?) #o777)])
+              (hashtable-set! t ($kw "int-permissions") perm)
+              (hashtable-set! t ($kw "permissions") ($os/perm-string perm)))
             (if (and (pair? opt) (jkw? (car opt))) (hashtable-ref t (car opt) jnil) t)))))
   ;; (os/date &opt time local): a struct of the broken-down time, 0-indexed as os.c.
   (define ($os/date . opt)

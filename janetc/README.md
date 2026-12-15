@@ -293,6 +293,14 @@ same way; compile time is a warm-cache `build --exe`):
   through `JANET_PATH`, `/usr/local/lib/janet`, then the importing file's directory, as `x.janet`
   or `x/init.janet`. Native (C) modules are not supported.
   Private definitions (`def-`, `defn-`, ...) are usable inside their module and invisible to importers.
+  A module that cannot be found at build time (one `bundle/install` adds later, say) becomes a
+  run-time `require`: it is looked up under `(dyn *syspath*)` (and `@dyn/`, `./` paths) when the
+  import runs, loaded through runtime eval, and names under its prefix are resolved through the
+  current environment then. `require`, `module/value` and the boot.janet bundle tools
+  (`bundle/install`, `uninstall`, `reinstall`, `replace`, `list`, `topolist`, `prune`, `manifest`,
+  `installed?`, `whois`, `add`, `add-file`, `add-directory`, `add-bin`, `add-manpage`,
+  `update-all`) are available. Top-level `var`s of a module loaded at run time are not yet
+  exported to importers.
 - Fibers follow Janet's signal model: error, debug (`(debug x)` leaves the fiber `:debug` and resumable), yield and user0-9, the masks `:a :d :e :t :u :y
   :w :r :0-:9`, `signal`, `cancel`, `fiber/current` and `fiber/root`. A signal the fiber does not
   block propagates through the resumer's fiber, and resuming that fiber resumes the child.
