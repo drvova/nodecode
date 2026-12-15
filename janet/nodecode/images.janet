@@ -125,7 +125,7 @@
   (or (image-name-refusal name)
       (cond
         (not (util/file? (image-path name)))
-        (string "no snapshot named " name " is kept here (nodecode snapshots lists them)")
+        (string "no snapshot named " name " is kept here: /snapshots lists them")
         (not (freeze/image-complete? (image-path name)))
         (string "snapshot " name " is incomplete: taking it never finished")
         (nil? manifest)
@@ -149,7 +149,7 @@
   (def pending (restore-pointer))
   (def out @"")
   (if (empty? names)
-    (buffer/push out "no snapshot in this home yet: /snapshot in a shell, or nodecode snapshot\n")
+    (buffer/push out "no snapshot in this home yet: /snapshot takes one (nodecode snapshot, from a shell)\n")
     (each name names
       (def m (saved-image-manifest name))
       (def refusal (saved-image-refusal name))
@@ -394,7 +394,7 @@
     (and (= verb "restore") (= 2 (length words))) (restore-image a)
     (and (= verb "rename") (= 3 (length words))) (rename-saved-image a b)
     (and (= verb "delete") (= 2 (length words))) (delete-saved-image a)
-    (error "snapshots takes switch NAME|fresh, restore NAME, delete NAME or rename NAME NEW; bare, the list")))
+    (error "/snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them")))
 
 (defn admin-op
   "The gateway's snapshot operations, named as upstream's routes are."

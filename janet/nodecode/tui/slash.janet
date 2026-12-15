@@ -150,15 +150,25 @@
     (def end (or (find-index |(index-of $ [32 9 10 13]) rest) (length rest)))
     [(string/ascii-lower (string/slice rest 0 end)) (string/trim (string/slice rest end))]))
 
+(def- action-verbs
+  "What a command that acts rather than opens a dialog does alone, for the
+  no-arguments gate's line."
+  {"clear" "starts a fresh session" "undo" "rewinds the last turn"
+   "redo" "returns to the branch the last rewind left" "fork" "forks here"
+   "snapshot" "takes one" "backup" "makes one" "web" "opens a browser tab"})
+
 (defn no-args-guard
   "nil when ARGS is empty; the usage line for a help argument; the
   rejection line otherwise (VERB what NAME alone does, `opens it' unless
   given)."
   [name args &opt verb]
   (when (pos? (length (or args "")))
+    (def e (find-command name))
     (if (or (= "help" (string/ascii-lower args)) (index-of args ["--help" "-h"]))
-      (string "Usage: /" name)
-      (string "/" name " takes no argument; /" name " alone " (or verb "opens it")))))
+      # The usage, and what it does: the /help line, so a bare `Usage: /x' never stands alone.
+      (string "Usage: /" name (if-let [d (and e (e :description))] (string " · " d) ""))
+      (string "/" name " takes no argument; /" name " alone "
+              (or verb (get action-verbs (and e (e :name))) "opens it")))))
 
 (defn- prefix? [prefix name]
   (and (<= (length prefix) (length name))

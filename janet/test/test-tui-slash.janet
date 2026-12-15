@@ -89,13 +89,17 @@
 
 (deftest "slash: the no-arguments gate"
   (check (nil? (slash/no-args-guard "think" "")))
-  (check (= "Usage: /think" (slash/no-args-guard "think" "help")))
-  (check (= "Usage: /think" (slash/no-args-guard "think" "HELP")) "help is case-insensitive")
-  (check (= "Usage: /setup" (slash/no-args-guard "setup" "--help")))
+  (def setup-usage (string "Usage: /setup · " ((slash/find-command "setup") :description)))
+  (check (string/has-prefix? "Usage: /think · " (slash/no-args-guard "think" "help")) "the usage says what it does")
+  (check (= (slash/no-args-guard "think" "help") (slash/no-args-guard "think" "HELP")) "help is case-insensitive")
+  (check (= setup-usage (slash/no-args-guard "setup" "--help")))
   (check (= "/setup takes no argument; /setup alone opens it" (slash/no-args-guard "setup" "now")))
+  (check (= "/fork takes no argument; /fork alone forks here" (slash/no-args-guard "fork" "now")) "an action says what it does")
+  (check (= "/undo takes no argument; /undo alone rewinds the last turn" (slash/no-args-guard "undo" "2")))
+  (check (= "/new takes no argument; /new alone starts a fresh session" (slash/no-args-guard "new" "x")) "an alias, its command's verb")
   (def model (frame-model))
   (frame/run-slash model "/setup help")
-  (check (= "Usage: /setup" (status-said model)) "the dispatch applies the gate")
+  (check (= setup-usage (status-said model)) "the dispatch applies the gate")
   (check (nil? (dialog/current model)) "and opens nothing"))
 
 (deftest "slash: a gateway's cell commands join the catalog"
