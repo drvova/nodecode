@@ -16,3 +16,6 @@
 (twice (print :ok))
 (def {:a a} {:a 5})
 (print a)
+# Runtime eval resolves names through the environment, so it sees the program's kw.
+(print (eval '(kw :k 9)))
+(print (eval '(+ 1 2)))

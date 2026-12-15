@@ -768,6 +768,7 @@
     (cond
       [(symbol? x)
        (cond [(bound? env x) (note-ref! env x) (mangle x)]
+             [(shadowed-builtin env x)]
              [(and (hashtable-ref builtins x #f) (not eval-isolated?)) (rt-name x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
              [(memq x eval-names) (rt-name x)]
@@ -841,11 +842,13 @@
                   (append ,@(map (lambda (a la) (if (splice? a) `($->list ,(lower (cadr a) env)) `(list ,la)))
                                  args largs)
                           '()))]
-        [(and (symbol? head) (not (bound? env head)) (not eval-isolated?) (assq head fast-ops) (= (length args) 2))
+        [(and (symbol? head) (not (bound? env head)) (not eval-isolated?) (assq head fast-ops) (= (length args) 2)
+              (not (shadowed-builtin env head)))
          (let* ([a (temp "x")] [b (temp "y")] [spec (cdr (assq head fast-ops))] [fast `(,(car spec) ,a ,b)])
            `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
               (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(rt-name head) ,a ,b))))]
-        [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (not eval-isolated?) (builtin-procedure? head))
+        [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (not eval-isolated?) (builtin-procedure? head)
+              (not (shadowed-builtin env head)))
          ;; %bcall gives calls of runtime builtins the trace/debug/fbreak entry hook that
          ;; compiled named functions have (see lower-program).
          (let-values ([(ts binds) (bind-temps largs)])
@@ -1313,6 +1316,18 @@
       (cond [(not (jtable? e)) #f]
             [(jarray? ($get e ($kw "ref"))) `($get ',($get e ($kw "ref")) 0)]
             [else `',($get e ($kw "value"))]))
+;; Under runtime eval, Janet resolves a name through the eval environment, so a program
+  ;; binding that replaces a builtin (a top-level (defn kw ...)) wins over janetc's builtin.
+  ;; Names the environment binds to the builtin's own value keep the direct builtin call.
+  ;; Returns code reading the binding, or #f.
+  (define (shadowed-builtin env x)
+    (and (jtable? eval-env) (not (bound? env x)) (hashtable-ref builtins x #f)
+         (let ([e ($get eval-env x)])
+           (and (jtable? e)
+                (not (jtruthy ($get e ($kw "macro"))))
+                (or (jarray? ($get e ($kw "ref")))
+                    (not (eq? ($get e ($kw "value")) (guard (c [#t (void)]) (ct-eval (rt-name x))))))
+                (entry-ref e)))))
   (define (eval-hook env)
     (lambda (x)
       (cond [(env-lookup env x)]
