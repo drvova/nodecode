@@ -104,6 +104,12 @@
 (defn context-amount "A row's detail: TOKENS and their share, aligned." [tokens data]
   (string/format "%6s  %6s" (tokens-text tokens) (share tokens data)))
 
+(defn context-cols
+  "A row's detail as its columns: TOKENS, then their share (the first to go
+  where the panel is narrow)."
+  [tokens data]
+  [(tokens-text tokens) (share tokens data)])
+
 (defn- part-label [part data]
   (case (part "key")
     "tools" (string (part "label") " · " (length (part "items")))
@@ -116,9 +122,11 @@
   [data]
   [;(seq [p :in (data "parts") :when (or (= "history" (p "key")) (pos? (p "tokens")))]
       (row :label (part-label p data) :detail (context-amount (p "tokens") data)
+           :detail-cols (context-cols (p "tokens") data)
            :mark "██" :mark-tone (keyword (p "tone")) :value (p "key")))
    ;(if (data "window")
       [(row :label "free" :detail (context-amount (max 0 (- (data "window") (data "total"))) data)
+            :detail-cols (context-cols (max 0 (- (data "window") (data "total"))) data)
             :mark "██" :mark-tone :context-free :value :free)]
       [])
    ;(if (pos? (or (data "rounds") 0))
@@ -227,7 +235,8 @@
   (def rows (if (= key "history") (history-rows data)
               (seq [it :in (sort-by |(- ($ "tokens")) (array ;(part "items")))]
                 (row :label (or (util/first-line (string/trim (or (it "text") ""))) "(empty)")
-                     :detail (context-amount (it "tokens") data)))))
+                     :detail (context-amount (it "tokens") data)
+                     :detail-cols (context-cols (it "tokens") data)))))
   (var self nil)
   (def evictable (some |($ :value) rows))
   (set self (dialog/open-picker-dialog

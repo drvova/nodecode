@@ -1186,4 +1186,26 @@ print(json.dumps(res))
   (check (get-in model [:composer-status :error-p]) "the refusal keeps its tone")
   (check (string/find "more lines" (status-said model)) (status-said model)))
 
+(deftest "/context on a narrow window closes its gaps, drops the share, then cuts a label"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})})
+  (each [w h] [[40 12] [30 10]]
+    (def model (frame-model))
+    (frame/update model (msg/window-size w h))
+    (put model :target @{"provider" "anthropic" "model" "claude-sonnet" "effort" "medium"})
+    (run-line model "/context")
+    (def rows (map string (frame/compose-frame model)))
+    (def text (string/join rows "\n"))
+    (def parts (filter |(string/find "██" $) rows))
+    (check (>= (length parts) 2) (string w "x" h ": the parts show: " text))
+    # A count stays on every part row, and no column is a lone "…".
+    (defn last-word [row] (last (string/split " " (string/trimr (string/trimr row) " █"))))
+    (check (all |(peg/match ~(* (some (+ :d ".")) (opt (set "kM")) -1) (last-word $)) parts)
+           (string w "x" h ": each part keeps its count: " text))
+    (check (not (find |(string/find " …" $) parts)) (string w "x" h ": no lone … for a column: " text))
+    (when (= w 40)
+      (check (find |(string/find "standing prompt " $) parts) (string "the label whole at 40: " text))
+      (check (not (find |(string/find "…" $) parts)) (string "nothing cut at 40: " text)))
+    (press model :escape)))
+
 (finish)

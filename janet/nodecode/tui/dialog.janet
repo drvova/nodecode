@@ -61,7 +61,10 @@
   not shown), and live-only :badge [TEXT TONE],
   :prefix [FIELD OFFSET TEXT], :detail-yields (a detail that only
   qualifies the label, dropped before the label is cut), :no-size (a label
-  that does not widen the label column: cut at it instead), and :label-segs and
+  that does not widen the label column: cut at it instead), :detail-cols
+  (the detail as columns, most wanted first, each right-aligned: a narrow
+  panel closes their gaps, then drops the last whole, then cuts the label;
+  :detail is what shows where no columns are laid), and :label-segs and
   :detail-segs, segments painting the label or the detail (their text the
   same) in their tones."
   [& kvs]
@@ -466,6 +469,11 @@
   (var key-segs (picker-field-segs row :key key primary))
   (var label-segs (or (row :label-segs) (picker-field-segs row :label (row :label) (if (pos? (length key)) :muted primary))))
   (when columns
+    (when-let [cs (get columns 4) cols (row :detail-cols)]
+      (set detail (string/join (seq [[i w] :pairs cs]
+                                 (let [t (string (get cols i ""))]
+                                   (string (lay/spaces (max 0 (- w (theme/text-display-width t)))) t)))
+                               "  ")))
     (set key-segs (lay/clip-segs key-segs (columns 0) :mark "…"))
     # A row with no detail of its own (a line of text, a heading) has the
     # detail column free: its label runs across it, not cut at the column.
@@ -906,7 +914,30 @@
               (def badge-room (if (some |($ :badge) (dialog :rows)) 10 0))
               (def floor (min (max 0 ;(map |($ 1) widths)) (+ 12 badge-room)
                               (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) 8)))
-              (when (< (columns 1) floor) (put columns 1 floor)))
+              (when (< (columns 1) floor) (put columns 1 floor))
+              # Rows whose detail is columns (/context's tokens and share)
+              # lay them out of their own: the gaps close first (each column
+              # six wide down to its widest), then the last column goes
+              # whole, then the label is cut -- never a column cut to "…".
+              (when-let [laid (seq [[w r] :in (map tuple widths (dialog :rows)) :when (r :detail-cols)] [(w 1) (r :detail-cols)])
+                         _ (pos? (length laid))]
+                (def n (max 0 ;(map |(length ($ 1)) laid)))
+                (def col-widths (seq [i :range [0 n]]
+                                  (max 0 ;(map |(theme/text-display-width (string (get ($ 1) i ""))) laid))))
+                (def label-need (max 0 ;(map |($ 0) laid)))
+                # (A cell is kept clear beside the scrollbar.)
+                (def avail (- room 1 (if (pos? (columns 0)) (+ 2 (columns 0)) 0)))
+                (defn cells [k loose] (seq [i :range [0 k]] (if loose (max 6 (col-widths i)) (col-widths i))))
+                (defn need [cs] (+ ;(map |(+ 2 $) cs)))
+                (def fit (or (some (fn [[k loose]] (def cs (cells k loose))
+                                     (when (<= (+ label-need (need cs)) avail) [cs label-need]))
+                                   (seq [k :down-to [n 1] loose :in [true false]] [k loose]))
+                             # Cut the label beside the first column, while a
+                             # few letters of it are left to read.
+                             (let [cs (cells (min 1 n) false)]
+                               (if (>= (- avail (need cs)) 6) [cs (- avail (need cs))] [@[] avail]))))
+                (put columns 1 (fit 1))
+                (put columns 4 (fit 0))))
             (if (zero? total)
               (let [field-label (or (and (dialog :searchable) (pos? (length (dialog :search)))
                                    (pos? (length (dialog :rows)))
