@@ -140,6 +140,10 @@
              (syntax-rules () [(_ f name (b ...) (t ...))
                                (let* (b ...) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name (list t ...))) (f t ...))]))
           ct-env)
+    ;; Compile-time code records no debug/stack frames.
+    (eval '(define-syntax %frame-entry (syntax-rules () [(_ f n t c) c])) ct-env)
+    (eval '(define-syntax %frames-get (syntax-rules () [(_) #f])) ct-env)
+    (eval '(define-syntax %frames-set! (syntax-rules () [(_ v) (void)])) ct-env)
     (vector-for-each
       (lambda (name) (guard (c [#t (void)]) (register-value! (ct-eval (mangle name)) name)))
       (hashtable-keys builtins)))
@@ -339,6 +343,23 @@
   ;; &keys/&named arguments: an odd trailing key is dropped (fiber.c make_struct_n).
   (define (key-struct more)
     `(apply $make-struct (let ([m ,more]) (if (fxodd? (length m)) (list-head m (fx- (length m) 1)) m))))
+  ;; Janet locals (not top-level bindings) visible in env whose Scheme variable code mentions.
+  (define (frame-locals env code)
+    (let ([used (make-eq-hashtable)])
+      (let scan ([x code])
+        (cond [(symbol? x) (hashtable-set! used x #t)]
+              [(pair? x) (unless (eq? (car x) 'quote) (scan (car x)) (scan (cdr x)))]))
+      (let loop ([e env] [seen '()] [acc '()])
+        (cond [(null? e) (reverse acc)]
+              [(eq? (caar e) fn-frame-key) (loop (cdr e) seen acc)]
+              [(memq (caar e) seen) (loop (cdr e) seen acc)]
+              [else
+               (let ([n (caar e)])
+                 (loop (cdr e) (cons n seen)
+                       (if (and (eq? (cdar e) 'var) (assq fn-frame-key (cdr e))
+                                (hashtable-ref used (mangle n) #f))
+                           (cons n acc)
+                           acc)))]))))
   (define (build-lambda named req opt rest body env)
     (let* ([self (or named defn-self)]
 [req-vars (map (lambda (p) (if (symbol? p) (mangle p) (temp "p"))) req)]
@@ -368,6 +389,12 @@
                      (with-break body (lambda () (lower-body body env))))]
              ;; trace (corelib.c): a named function reports its calls while it is traced. The
              ;; name must still mean the function itself, not a parameter that shadows it.
+             ;; debug/stack: the frame records the parameters and the enclosing locals the body
+             ;; refers to (lower-program drops %frame-entry unless the program uses debug/stack).
+             [code `(%frame-entry ,(and self (not (memq self names)) (mangle self))
+                                  ,(and self (symbol->string self))
+                                  (lambda () (list ,@(map (lambda (n) `(cons ',n ,(mangle n))) (frame-locals env code))))
+                                  ,code)]
              [code (if (null? binds) code `(let* ,binds ,code))]
              [code (if (and self (not (memq self names)))
                        `(begin (%trace-entry ,(mangle self) ,(symbol->string self)
@@ -1171,10 +1198,12 @@
                                    (do (def ,(car bind) ,r) (def ,(cadr bind) ,f) ,@(cdr handler))
                                    ,r))
                               env))
-                     (let ([c (temp "c")])
+                     (let ([c (temp "c")] [fs (temp "fs")])
                        (let-values ([(binds names) (if (pair? bind) (destructure (car bind) `(jerror-value ,c) env) (values '() '()))])
-                         `(guard (,c [#t (let* ,binds ,(lower-body (cdr handler) (extend env names)))])
-                            ,(lower (car a) env)))))))]
+                         ;; A caught error unwinds the frames debug/stack records.
+                         `(let ([,fs (%frames-get)])
+                            (guard (,c [#t (%frames-set! ,fs) (let* ,binds ,(lower-body (cdr handler) (extend env names)))])
+                              ,(lower (car a) env))))))))]
       [(-> ->>) (lambda (a env) (thread name a env (eq? name '->>)))]
       [(comment) (lambda (a env) '(void))]
       [else #f]))
@@ -1396,8 +1425,23 @@
                       (cond [(memq e '($trace $debug/fbreak $debug/unfbreak)) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))]
+           ;; Likewise frames are only recorded for debug/stack (the prelude's uses debug-frames).
+           [framed? (let scan ([e body])
+                      (cond [(eq? e '$debug-frames) #t]
+                            [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                            [else #f]))]
            [body (let walk ([e body])
-                   (cond [(and (pair? e) (eq? (car e) '%trace-entry))
+                   (cond [(and (pair? e) (eq? (car e) '%frame-entry))
+                          (let ([code (walk (list-ref e 4))])
+                            (if framed?
+                                (let ([s (temp "fs")] [r (temp "r")])
+                                  `(let ([,s (jframes-get)])
+                                     (jframes-set! (cons (vector ,(cadr e) ,(caddr e) ,(walk (cadddr e))) ,s))
+                                     (let ([,r ,code]) (jframes-set! ,s) ,r)))
+                                code))]
+                         [(equal? e '(%frames-get)) (if framed? '(jframes-get) #f)]
+                         [(and (pair? e) (eq? (car e) '%frames-set!)) (if framed? `(jframes-set! ,(cadr e)) '(void))]
+                         [(and (pair? e) (eq? (car e) '%trace-entry))
                           (if traced?
                               `(if (eq? (unbox jtrace-on) 0) (void) (jtrace-call ,@(walk (cdr e))))
                               '(void))]
