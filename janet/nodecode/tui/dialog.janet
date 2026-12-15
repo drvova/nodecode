@@ -146,7 +146,7 @@
   "What a list says when its search QUERY matches none of its rows: one
   wording for every picker and sheet."
   [query]
-  (string "Nothing matches \"" query "\""))
+  (string "Nothing matches “" query "”"))
 
 (defn picker-dialog
   "A fresh picker dialog table with upstream's defaults, KVS over them."

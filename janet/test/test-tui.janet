@@ -2365,7 +2365,7 @@ print(json.dumps({"seen": seen}))
   (defn screen [] (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "One" :value 1)] (fn [m v] nil) :searchable true)
   (each c "zzq" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
-  (check (string/find "Nothing matches \"zzq\"" (screen)) (screen)))
+  (check (string/find "Nothing matches “zzq”" (screen)) (screen)))
 
 (deftest "the composer's view hint is a link to the view it names; a backgrounded run reads running"
   (def model (m/make-model :session-id "s-1"))

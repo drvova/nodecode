@@ -903,7 +903,7 @@ print(json.dumps(res))
   (def model (frame-model))
   (run-line model "/context x")
   (check (= "/context x" (string/trim (editor/value (model :editor)))) (editor/value (model :editor)))
-  (check (= "/context: no part named \"x\"; /context alone lists them" (status-said model)) (status-said model)))
+  (check (= "No part named “x”: /context alone lists them" (status-said model)) (status-said model)))
 
 (deftest "/context's meter fills a cell at any use, as the footer's does"
   (def model (frame-model))

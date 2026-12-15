@@ -1229,7 +1229,7 @@
       (var n 2)
       (while (os/stat (string stem "-" n ext)) (++ n))
       [(string stem "-" n ext) nil])
-    [nil (string path " already exists: /export " t "! replaces it")]))
+    [nil (string path " is already there: /export " t "! replaces it")]))
 
 (defn export-notice
   "Where an export went, on one row of MODEL's status: PATH from this
@@ -1273,7 +1273,7 @@
             # The line goes back to fix, as a refused command's does.
             (do (when (empty? (editor/value (model :editor)))
                   (history/replace-composer-text model (string/trimr (string "/export " (or args "")))))
-              (show model (string "export failed: " why) :error-p true))
+              (show model (string "Could not export: " why) :error-p true))
             (show model (export-notice model v)))))))
   nil)
 
@@ -1353,7 +1353,7 @@
                                ([e] (when (empty? (editor/value (model :editor)))
                                       (history/replace-composer-text model (string "/themes " args)))
                                     (show model (if (string/find "not found" (string e))
-                                                  (string "/themes: no theme named \"" args "\"; /themes alone lists them")
+                                                  (string "No theme named “" args "”: /themes alone lists them")
                                                   (string "/themes: " e))
                                           :error-p true))))
                            [model nil])

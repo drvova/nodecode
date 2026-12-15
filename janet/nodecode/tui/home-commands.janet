@@ -309,7 +309,7 @@
              (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
              (do (when (empty? (editor/value (model :editor)))
                    (history/replace-composer-text model (string "/context " args)))
-               (show model (string "/context: no part named \"" args "\"; /context alone lists them") :error-p true))
+               (show model (string "No part named “" args "”: /context alone lists them") :error-p true))
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
 
 # ------------------------------------------------------------------- /btw

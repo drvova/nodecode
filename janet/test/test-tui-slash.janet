@@ -1522,7 +1522,7 @@
                          :empty-label "Nothing here")
   (type-string model "zzz")
   (def rows (map text/strip-escapes (sheet-rows model)))
-  (check (rows-carry? rows "Nothing matches \"zzz\"") "the search is named")
+  (check (rows-carry? rows "Nothing matches “zzz”") "the search is named")
   (check (not (rows-carry? rows "Nothing here")) "the empty label is not shown")
   (press model :escape)
   (press model :escape))
@@ -1559,7 +1559,7 @@
   (spit (string d "/calc.py") "print(1)")
   (spit (string d "/s.md") "old")
   (def [p why] (commands/export-target (string d "/calc.py") "s.md"))
-  (check (and (nil? p) (string/find "already exists" why)) "a named file that exists is refused")
+  (check (and (nil? p) (string/find "is already there" why)) "a named file that exists is refused")
   (check (= (string d "/calc.py") ((commands/export-target (string d "/calc.py!") "s.md") 0)) "! replaces it")
   (check (= (string d "/s-2.md") ((commands/export-target d "s.md") 0)) "a folder's chosen name steps past the old export")
   (check (= (string d "/new.md") ((commands/export-target (string d "/new.md") "s.md") 0)) "a new name is written as is")
@@ -1584,7 +1584,7 @@
   (type-string model "/themes nosuch")
   (press model :enter)
   (check (= "/themes nosuch" (string/trim (composer-value model))) (composer-value model))
-  (check (string/has-prefix? "/themes: no theme named" (status-said model)) (status-said model)))
+  (check (string/has-prefix? "No theme named “nosuch”" (status-said model)) (status-said model)))
 
 (deftest "the slash menu takes its rows from the band, never the header"
   (def model (frame-model 80 24))

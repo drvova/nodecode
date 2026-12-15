@@ -2495,7 +2495,7 @@
          :title "Index" :context meter
          :tabs [{:label "all" :count (length rows)} ;(map (fn [l] {:label l :value l :count (count |(= l ($ :key)) rows)}) labels)]
          :searchable true :search-placeholder "Type to search what is kept…"
-         :empty-label "Nothing kept yet — (help :layer) says how to keep a memory or a skill"
+         :empty-label "Nothing kept yet: ask the model to remember something, and it keeps it here"
          :hint (string "enter " (if (empty? rows) "choose" "insert $name") (if (empty? labels) "" "  tab cell")
                        "  esc close  ↑↓ navigate  type search")
          :rows [;rows
@@ -2513,7 +2513,7 @@
           hits [;(filter |($ :project) hits) ;(filter |(not ($ :project)) hits)]
           cold? (tabseq [e :in cold] e true)]
       (if (empty? hits)
-        (string "nothing kept mentions " (string/format "%j" args) "; (help :layer) says how to keep it")
+        (string "Nothing kept mentions “" args "”: ask the model to remember it")
         (string (string/join (seq [e :in (array/slice hits 0 (min 20 (length hits)))]
                                (string (e :name) " [" (cell-of e) (if (cold? e) ", cold" "") "] — " (or (e :summary) "")))
                              "\n")
