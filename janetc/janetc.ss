@@ -41,8 +41,9 @@
 ;; when the cache cannot be written; builds then compile the libraries into their obj directory.
 (define runtime-src (string-append lib-dir "/janet/runtime.sls"))
 ;; The libraries every program links, in dependency order: the runtime, and janetc's own
-;; reader and lowering for runtime eval.
-(define linked-libs '("janet/runtime" "janetc/reader" "janetc/lower"))
+;; reader and lowering for runtime eval, and Janet's bytecode compiler, which only programs
+;; that use disasm import (see generate).
+(define linked-libs '("janet/runtime" "janetc/reader" "janetc/lower" "janetc/bytecode"))
 (define (runtime-compile-params thunk)
   (parameterize ([optimize-level 2]
                  [debug-level 0]
@@ -102,9 +103,17 @@
 (define (generate input . janet-exe)
   (let* ([prelude-file (string-append lib-dir "/janet/prelude.janet")]
          [body (lower-program (read-janet-file input) (path-parent input)
-                              (read-janet-file prelude-file) input)])
-    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value jmodule-ref ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)))
+                              (read-janet-file prelude-file) input)]
+         ;; disasm of a native function compiles its recorded source form to bytecode, so a
+         ;; program that keeps such records (jfn-source!) links Janet's compiler.
+         [bytecode? (let scan ([e body])
+                      (cond [(eq? e 'jfn-source!) #t]
+                            [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                            [else #f]))])
+    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value jmodule-ref ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names))
+              ,@(if bytecode? '((only (janetc bytecode) janetc-bytecode-install!)) '()))
       (begin (set-eval-prelude! ,(slurp-text prelude-file))
+             ,@(if bytecode? '((janetc-bytecode-install!)) '())
              ,@(if (and (pair? janet-exe) (car janet-exe)) `((set-janet-executable! ,(car janet-exe))) '())
              ,body))))
 

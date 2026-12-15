@@ -17,7 +17,8 @@
 ;; `import`/`use` splice a module's forms in place, with its top-level names prefixed.
 (library (janetc lower)
   (export lower-program eval-names set-eval-prelude!
-          $eval $eval-string $compile $curenv $dofile $make-env $import* $require jmacro-value jmodule-ref)
+          $eval $eval-string $compile $curenv $dofile $make-env $import* $require jmacro-value jmodule-ref
+          janetc-global jgensym)
   (import (except (chezscheme) map) (janet runtime) (janetc reader))
 
   ;; Left to right, unlike Chez's map: lowering expands macros, and macros may have
@@ -136,6 +137,7 @@
     (eval '(define-syntax %trace-entry
              (syntax-rules () [(_ f name args) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name args))]))
           ct-env)
+    (eval '(define-syntax %fn-source (syntax-rules () [(_ f thunk) f])) ct-env)
     (eval '(define-syntax %bcall
              (syntax-rules () [(_ f name (b ...) (t ...))
                                (let* (b ...) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name (list t ...))) (f t ...))]))
@@ -317,7 +319,27 @@
 
   ;; ---- functions -------------------------------------------------------------------
   ;; (fn name? [params] body...) with patterns, &opt, & rest, &keys pattern and &named names.
+  ;; True while the program's own forms (not the prelude) are lowered by lower-program.
+  (define fn-source-marks? #f)
+  ;; A top-level function of the program is lowered as (%fn-source f thunk), the thunk giving
+  ;; its source form and file; lower-program keeps that as (jfn-source! f thunk) when the
+  ;; program uses disasm, so disasm can compile it with Janet's compiler, and drops it otherwise.
+  (define fn-source-file jnil)
+  ;; The form whose special is being lowered: (fn ...) keeps its source position through it.
+  (define last-special-form #f)
   (define (lower-fn form env)
+    (let ([code (lower-fn* form env)])
+      (if (and fn-source-marks? (= fn-depth 0) (not ct-lowering?) (not free-symbol-hook))
+          (let ([src (guard (c [#t #f])
+                       (quote-data (cond [(and defn-self (not (symbol? (cadr form))))
+                                          `(fn ,defn-self ,@(cdr form))]
+                                         [(and (pair? last-special-form) (eq? (cdr last-special-form) (cdr form)))
+                                          last-special-form]
+                                         [else form])
+                                   env #f))])
+            (if src `(%fn-source ,code (lambda () (cons ,src ,fn-source-file))) code))
+          code)))
+  (define (lower-fn* form env)
     (let* ([named (and (symbol? (cadr form)) (cadr form))]
            [params (if named (caddr form) (cadr form))]
            [body (if named (cdddr form) (cddr form))])
@@ -740,7 +762,7 @@
     (let ([head (car x)] [args (cdr x)])
       (cond
         [(macro-form? x env) (lower (expand-macros x env) env)]
-        [(and (symbol? head) (or (memq head core-specials) (not (bound? env head))) (special head)) => (lambda (h) (h args env))]
+        [(and (symbol? head) (or (memq head core-specials) (not (bound? env head))) (special head)) => (lambda (h) (set! last-special-form x) (h args env))]
         [(jkw? head) (ordered '$method (cons (kw-ref head) (map (lambda (a) (lower a env)) args)))]
         [else (lower-call head args env)])))
 
@@ -1071,6 +1093,8 @@
       [(defn defmacro defn- defmacro- import use)
        (lambda (a env) (lower-body (list (cons name a)) env))]
       [(upscope) (lambda (a env) (lower-body a env))]
+      ;; Placed by lower-program between the prelude and the program's forms.
+      [(|janetc user code|) (lambda (a env) (set! fn-source-marks? #t) '(void))]
       ;; Emitted after the prelude definitions a program uses: (janetc register-core name)
       ;; puts the prelude function in the core registry under its Janet name (see
       ;; jregister-core! in the runtime). The space keeps the form unspellable in Janet source.
@@ -1339,6 +1363,28 @@
       (fluid-let ([free-symbol-hook (eval-hook $root-env)] [fn-depth 0] [ct-lowering? #f] [current-dir "."])
         (eval-load-prelude! (list name))))
     (or (hashtable-ref macros name #f) (hashtable-ref definer-expanders name #f) ($error ($string "unknown symbol " ($describe name)))))
+  ;; How Janet's compiler would see the global `name` in `env`, for (janetc bytecode):
+  ;; (values kind value), kind 'def, 'var (value: the ref array), 'macro (value: the
+  ;; expander), 'special (a macro of Janet's that janetc lowers itself), or #f (unknown).
+  (define (janetc-global name env)
+    (eval-init!)
+    (let ([e (if (jtable? env) ($get env name) jnil)])
+      (cond
+        [(jtable? e)
+         (cond [(jtruthy ($get e ($kw "macro"))) (values 'macro ($get e ($kw "value")))]
+               [(jarray? ($get e ($kw "ref"))) (values 'var ($get e ($kw "ref")))]
+               [else (values 'def ($get e ($kw "value")))])]
+        [(memq name core-specials) (values #f #f)]
+        [(special name) (values 'special #f)]
+        [else
+         (unless (or (hashtable-ref macros name #f) (hashtable-ref builtins name #f))
+           (guard (c [#t (void)])
+             (fluid-let ([free-symbol-hook (eval-hook env)] [fn-depth 0] [ct-lowering? #f] [current-dir "."] [eval-env #f])
+               (eval-load-prelude! (list name)))))
+         (cond [(hashtable-ref macros name #f) => (lambda (m) (values 'macro m))]
+               [(or (hashtable-ref builtins name #f) (memq name eval-names) (hashtable-ref eval-loaded name #f))
+                (guard (c [#t (values #f #f)]) (values 'def (ct-eval (mangle name))))]
+               [else (values #f #f)])])))
   (define (env-arg rest)
     (if (and (pair? rest) (jtable? (car rest))) (car rest) ($curenv)))
   (define ($curenv . n)
@@ -1385,8 +1431,9 @@
     (set! ct-dirty '())
     (let* ([dir (if (string=? dir "") "." dir)]
            [pforms (if prelude (prelude-forms prelude forms dir) '())]
-           [forms (append pforms (core-registrations pforms) forms)]
-           [body (fluid-let ([current-dir dir]
+           [forms (append pforms (core-registrations pforms) (list (list '|janetc user code|)) forms)]
+           [body (fluid-let ([current-dir dir] [fn-source-marks? #f]
+                             [fn-source-file (if (pair? file) (car file) jnil)]
                              [runtime-macros? (exists (lambda (f) (memq 'macex1 (definer-names f))) pforms)])
                    (lower-body* forms '() #t))]
            [kws (make-hashtable string-hash string=?)]
@@ -1396,11 +1443,17 @@
                       (cond [(memq e '($trace $debug/fbreak $debug/unfbreak)) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))]
+           [disasm? (let scan ([e body])
+                      (cond [(eq? e '$disasm) #t]
+                            [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                            [else #f]))]
            [body (let walk ([e body])
                    (cond [(and (pair? e) (eq? (car e) '%trace-entry))
                           (if traced?
                               `(if (eq? (unbox jtrace-on) 0) (void) (jtrace-call ,@(walk (cdr e))))
                               '(void))]
+                         [(and (pair? e) (eq? (car e) '%fn-source))
+                          (if disasm? `(jfn-source! ,(walk (cadr e)) ,(walk (caddr e))) (walk (cadr e)))]
                          [(and (pair? e) (eq? (car e) '%bcall))
                           (let ([f (cadr e)] [binds (walk (cadddr e))] [ts (walk (car (cddddr e)))])
                             (if traced?

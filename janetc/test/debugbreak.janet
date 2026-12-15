@@ -9,12 +9,13 @@
 (debug/unfbreak add1)
 (pp (add1 1))
 (pp (protect (debug/fbreak 1)))
-# disasm reports only the arity of a native function, which has no bytecode to assemble.
+# disasm of a native function compiles its source form to bytecode (see disasm-native.janet).
 (defn g [a b] a)
 (def d (disasm g))
 (pp [(d :min-arity) (d :max-arity) (d :vararg) (disasm g :bytecode)])
-(pp (disasm (fn [a & r] a)))
-(pp (protect (asm d)))
+(def h (fn [a & r] a))
+(pp (map |(disasm h $) [:max-arity :vararg :bytecode :symbolmap]))
+(pp ((asm d) 1 2))
 # A paren tuple built at run time is a call form for compile and eval.
 (pp ((compile ['do ['def 'q 3] (tuple + 'q 1)])))
 # Each :range iteration binds its variable afresh.

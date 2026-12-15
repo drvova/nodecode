@@ -147,16 +147,20 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,
   and direct calls of runtime builtins such as `map` test it at the call site when the program
   mentions `trace` or `debug/fbreak` (a builtin passed as a value and called elsewhere does not). `debug/break`/`debug/unbreak` need source positions and fail.
-  `disasm` has no bytecode to show: it returns `:min-arity` (and, for a fixed-arity function,
-  `:arity`, `:max-arity` and `:vararg false`); `asm` always fails.
   entry hook, so only named functions compiled from Janet (`defn`, `(fn name ...)`) can break,
   not builtins such as `map`. `debug/break`/`debug/unbreak` need source positions and fail.
   `asm` assembles Janet's assembly format (asm.c) into 32-bit instruction words, run by a port
   of vm.c's bytecode interpreter; `disasm` gives the full description of such a function.
   `:o` runs a smaller optimizer than bytecode.c's (block-local constant folding into `ldi`,
-  dead-load removal, slot compaction). Functions janetc compiles have no bytecode: `disasm`
-  returns only `:min-arity` (and, for a fixed-arity function, `:arity`, `:max-arity` and
-  `:vararg false`), so `(asm (disasm f))` fails for them.
+  dead-load removal, slot compaction). Functions janetc compiles natively have no bytecode
+  of their own. When a program mentions `disasm`, each top-level function keeps its source
+  form, and the first `disasm` of it compiles that form with a port of compile.c, specials.c
+  and bytecode.c's optimizer (library `(janetc bytecode)`, linked only into such programs), so
+  `:bytecode`, `:constants`, `:sourcemap`, `:symbolmap`, `:slotcount`, `:environments` and
+  `:defs` match Janet's and `(asm (disasm f))` works. Nested closures are disassembled through
+  their enclosing top-level function. Forms the port does not expand (`short-fn`, `try`,
+  `loop`, `seq`, `match`, ...) make `disasm` fall back to only `:min-arity` (and, for a
+  fixed-arity function, `:arity`, `:max-arity` and `:vararg false`).
 - **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `dofile`, `make-env` and
   `import*` work in every program: each output is linked with janetc's
   own reader and lowering (`(janetc lower)`, compiled with the runtime and folded in with

@@ -4,8 +4,8 @@ nil
 :dead
 2
 (false "debug/fbreak: expected function, got 1")
-(2 2 false nil)
-@{:min-arity 1}
-(false "bytecode expected, instruction 0")
+(2 2 false @[(ret 0)])
+@[2147483647 true @[(ret 0)] @[(0 1 0 a) (0 1 1 r)]]
+1
 4
 @[0 1 2]
