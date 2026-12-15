@@ -402,4 +402,21 @@
   (check (= "draft in new session" (editor/value (model :editor))) "Enter brings the draft back")
   (set commands/api-call was))
 
+(deftest "sessions: a search finds a folded fork by its title and keeps it under its session"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) entries))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (not (find |(= "s-a1x" ($ :value)) (dialog/picker-visible-rows d))) "folded before the search")
+  (each c "deep" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (= "s-a1x" ((dialog/picker-highlighted-row d) :value)) "a fork two levels down found by its title")
+  (for _ 0 4 (frame/update model (msg/key :backspace)))
+  (each c "try" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (deep= @["s-a1" "s-a2"] (map |($ :value) (dialog/picker-visible-rows d))) "matches in tree order")
+  (for _ 0 3 (frame/update model (msg/key :backspace)))
+  (check (not (find |(= "s-a1x" ($ :value)) (dialog/picker-visible-rows d))) "the search cleared folds them again")
+  (set commands/api-call was))
+
 (finish)

@@ -494,9 +494,22 @@
                                                     [["enter" "open"] ;(if fold [fold] []) ["esc" "close"] ["tab" "folder/all"] ["f2" "rename"]])))
   # The picker opens on this folder's sessions, and Tab reaches every one.
   (dialog/register-picker-tabs d (sessions-folder-tabs nil by-id here))
+  (put d :search-match (fn [r q]
+                         (def q (string/ascii-lower (string/trim q)))
+                         (and (not (r :heading))
+                              (truthy? (find |(and (bytes? $) (string/find q (string/ascii-lower $)))
+                                             [(r :label) (r :title) (r :detail)])))))
+  # While a search is typed every fork is drawn, so a fork is found by its
+  # title, and the match keeps tree order: a fork stays under its session.
+  (defn searching? [] (not (empty? (string/trim (or (d :search) "")))))
+  (var drawn-searching false)
+  (defn rebuild [model]
+    (set drawn-searching (searching?))
+    (def fold (if (searching?) (tabseq [e :in entries :when (string? (e "id"))] (e "id") true) open))
+    (put d :rows (sessions-fold-rows entries by-id fold (session-id model) nil (d :detail-width)))
+    (dialog/forget-visible-memo d))
   (defn lay-out [model keep]
-    (put d :rows (sessions-fold-rows entries by-id open (session-id model) nil (d :detail-width)))
-    (dialog/forget-visible-memo d)
+    (rebuild model)
     (if keep (dialog/picker-reseat-selection d keep) (dialog/picker-seat-top d))
     true)
   # The folder fits the detail column the panel leaves it, its end kept:
@@ -521,6 +534,10 @@
                                           (lay-out model sid))))))
   # The arrows only fold: Tab walks the tabs, so → on a row with no forks
   # does nothing rather than jump to another list.
+  # The rows change only as the search starts or ends.
+  (put d :on-search (fn [dialog text]
+                      (unless (or (= drawn-searching (searching?)) (empty? entries))
+                        (rebuild model))))
   (put d :on-arrow (fn [model dialog code]
                      (when-let [r (dialog/picker-highlighted-row dialog)]
                        (def id (r :value))
