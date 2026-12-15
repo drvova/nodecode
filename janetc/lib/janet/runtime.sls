@@ -5489,8 +5489,8 @@
   ;; and structs after their contents), so bytes written here unmarshal in Janet and back.
   ;; Two differences: table and struct entries come out in this runtime's hash order, not
   ;; Janet's (the decoded value is the same), and functions, closures and fibers cannot be
-  ;; marshalled, since janetc compiles them to machine code and has no bytecode to write; they
-  ;; travel only by name through a reverse-lookup table. Abstract types: core/channel uses
+  ;; marshalled as bytecode, since janetc compiles them to machine code; they travel by name
+  ;; through a reverse-lookup table, or by identity within one program image (see live-objects). Abstract types: core/channel uses
   ;; Janet's layout; core/peg holds the source pattern rather than Janet's PEG bytecode,
   ;; behind a 255 byte that Janet's reader rejects ("invalid 64 bit integer"), so neither side
   ;; mistakes the other's pegs.
@@ -5542,6 +5542,31 @@
   ;; Janet never mistakes it for bytecode), then its name. janetc's unmarshal resolves the
   ;; name through load-image-dict. Other functions cannot be marshalled (see below).
   (define fn-marker 255)
+  ;; User closures and fibers have no bytecode either, so they marshal by identity within
+  ;; this program image: the value is kept in live-objects under a fresh id and written as
+  ;; LB_FUNCTION (or LB_FIBER), its free-variable count (a closure's; 0 for a fiber), the 254
+  ;; byte, the image token, the id and the count again. Unmarshal hands back the same object,
+  ;; so state shared between closures stays shared (Janet copies the environment instead).
+  ;; Bytes from another process carry another token and fail to unmarshal.
+  (define live-marker 254)
+  (define live-token
+    (let ([t (current-time)]) (mod (+ (* 1000003 (time-second t)) (time-nanosecond t)) 1000000000)))
+  (define live-objects (make-eqv-hashtable))
+  (define live-ids (make-eq-hashtable))
+  (define live-lock (make-mutex))
+  (define (live-id! x)
+    (with-mutex live-lock
+      (or (hashtable-ref live-ids x #f)
+          (let ([id (hashtable-size live-objects)])
+            (hashtable-set! live-ids x id)
+            (hashtable-set! live-objects id x)
+            id))))
+  (define (live-ref id)
+    (with-mutex live-lock (hashtable-ref live-objects id #f)))
+  (define (free-count x)
+    (if (procedure? x)
+        (let ([o (inspect/object x)]) (if (eq? (o 'type) 'procedure) (fxmin 127 (o 'length)) 0))
+        0))
   (define ($marshal x . opt)
     (let* ([rreg (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) #f)]
            [opt (if (pair? opt) (cdr opt) '())]
@@ -5629,10 +5654,11 @@
                (mark! x)))]
         [(and (procedure? x) (begin (fill-core-registry!) (table-lookup $make-image-dict (jkey x) #f)))
          => (lambda (name) (mark! x) (byte! LB-FUNCTION) (byte! fn-marker) (str! (symbol->string name)))]
-        [(procedure? x)
-         (jfail "cannot marshal ~a: janetc compiles functions to machine code, so they have no bytecode to marshal; pass them by name in a reverse-lookup table" ($describe x))]
-        [(jfiber? x)
-         (jfail "cannot marshal ~a: janetc fibers run on native continuations, which cannot be marshalled" ($describe x))]
+        [(or (procedure? x) (jfiber? x))
+         (let ([n (free-count x)])
+           (mark! x)
+           (byte! (if (procedure? x) LB-FUNCTION LB-FIBER)) (int! n) (byte! live-marker)
+           (int! live-token) (int! (live-id! x)) (int! n))]
         [(or (jchan? x) (jtchan? x))
          (byte! LB-ABSTRACT) (one 'core/channel)
          (byte! (if (jtchan? x) 1 0))
@@ -5763,6 +5789,16 @@
              (let ([v (table-lookup $load-image-dict (jkey name) jnil)])
                (when (eq? v jnil) (jfail "cannot unmarshal function ~a: not in janetc's core registry" name))
                (push! v)))]
+          [(and (or (fx= lead LB-FUNCTION) (fx= lead LB-FIBER))
+                (fx< (fx+ pos 2) end) (fx= (bytevector-u8-ref bv (fx+ pos 2)) live-marker))
+           (set! pos (fx+ pos 1))
+           (let* ([n (readint)] [_ (set! pos (fx+ pos 1))] [token (readint)] [id (readint)] [n2 (readint)]
+                  [v (and (eqv? token live-token) (live-ref id))])
+             (unless v (jfail "cannot unmarshal a ~a from another program image: janetc has no bytecode interpreter"
+                              (if (fx= lead LB-FUNCTION) "function" "fiber")))
+             (unless (and (eqv? n n2) (eqv? n (free-count v))) (jfail "invalid function environment count"))
+             (unless (if (fx= lead LB-FUNCTION) (procedure? v) (jfiber? v)) (jfail "invalid live object"))
+             (push! v))]
           [(fx= lead LB-FUNCTION)
            (jfail "cannot unmarshal a function: janetc has no bytecode interpreter")]
           [(fx= lead LB-FIBER)

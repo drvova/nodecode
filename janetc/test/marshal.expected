@@ -30,8 +30,8 @@ true
 3
 
 42
-cannot marshal <function>: janetc compiles functions to machine code, so they have no bytecode to marshal; pass them by name in a reverse-lookup table
-cannot marshal <fiber>: janetc fibers run on native continuations, which cannot be marshalled
+true
+true
 no registry value and cannot marshal <core/file>
 unexpected end of source
 invalid reference 5

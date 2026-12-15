@@ -65,8 +65,8 @@
 (defn err [f] (try (f) ([e] e)))
 # Drops the address from a "<type 0x...>" description.
 (defn noaddr [e] (def i (string/find " 0x" e)) (if i (string (string/slice e 0 i) (string/slice e (string/find ">" e i))) e))
-(print (noaddr (err |(marshal (fn [] 1)))))
-(print (noaddr (err |(marshal (fiber/new (fn [] 1))))))
+(print (= 0xD7 (first (marshal (fn [] 1)))))
+(print (= 0xCC (first (marshal (fiber/new (fn [] 1))))))
 (print (noaddr (err |(marshal stdout))))
 (print (err |(unmarshal "")))
 (print (err |(unmarshal "\xDA\x05")))
