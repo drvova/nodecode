@@ -98,8 +98,9 @@
     (not lines)
     (put model :composer-status nil)
     # Taller than the composer may grow, while no dialog is open: a list
-    # titled TITLE, the Answer picker.
-    (and answer-list-hook (nil? (model :dialog))
+    # titled TITLE, the Answer picker.  A refusal stays here, red, under
+    # the line put back to fix (capped below): a sheet would hide that line.
+    (and answer-list-hook (nil? (model :dialog)) (not error-p)
          (> (length lines) (m/composer-max-rows (model :term-height))))
     (do (put model :composer-status nil)
       (answer-list-hook model text (or title "Answer")))

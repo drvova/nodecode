@@ -1179,4 +1179,11 @@ print(json.dumps(res))
   (check (= "Switched to Developer view" (status-said model)) (status-said model))
   (frame/toggle-tool-detail model :standard))
 
+(deftest "a long refusal on a narrow window stays red under the line, not an Answer sheet"
+  (def model (frame-model 40 14))
+  (composer/show-status model (string/join (map |(string "reason part " $ " of a refusal that runs long") (range 6)) " ") :error-p true)
+  (check (nil? (dialog/current model)) "no sheet opens")
+  (check (get-in model [:composer-status :error-p]) "the refusal keeps its tone")
+  (check (string/find "more lines" (status-said model)) (status-said model)))
+
 (finish)
