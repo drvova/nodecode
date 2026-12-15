@@ -952,7 +952,17 @@
       (let [n (math/floor (/ (* (length kept) (or percent 50)) 100))]
         (array/slice kept 0 (min n (max 0 (dec (length kept))))))))
   (when (empty? chosen) (refuse 409 "nothing_to_evict" "the context holds no turn to drop"))
-  (context/record-eviction (st) sid chosen "operator_requested")
+  # The tokens noted are those /context's turns list promised for them
+  # (scaled to the newest round's measure), not a second estimate.
+  (def promised
+    (try (let [s (turn/session sid)
+               a (context/context-answer (st) sid "history" :system (context/system-message (st) s)
+                                         :tools (turn/tool-specs s) :target (turn/session-target sid))
+               wanted (tabseq [t :in chosen] t true)
+               units (filter |(wanted ($ "turn_id")) (or (get-in a ["context" "units"]) []))]
+           (when (= (length units) (length chosen)) (sum (map |($ "tokens") units))))
+      ([_] nil)))
+  (context/record-eviction (st) sid chosen "operator_requested" nil promised)
   {:count (length chosen) :ids chosen :kept (- (length kept) (length chosen))})
 
 (route "evict"

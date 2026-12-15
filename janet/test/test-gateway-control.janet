@@ -284,6 +284,17 @@
   (check (or (get-in think ["dialog" "rows"]) (string/find "offers no reasoning control" (think "text"))))
   (check (string? ((slash "/effort" sid) "text"))))
 
+(deftest "evict through a turn: the notice's tokens are the ones /context's turns list promised"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "one") (ask sid "two") (ask sid "three")
+  (def units (get-in (api/context-slash-answer sid "history") ["context" "units"]))
+  (check (= 3 (length units)) "three turns listed")
+  (def through ((units 1) "turn_id"))
+  (def promised (+ ((units 0) "tokens") ((units 1) "tokens")))
+  (api/evict! sid nil through)
+  (def fact (last (filter |(= "session.context.evicted" ($ "type")) (store/session-events (organism/store) sid))))
+  (check (= promised (get-in fact ["payload" "evicted-tokens"])) (string/format "%q vs %q" promised (get-in fact ["payload" "evicted-tokens"]))))
+
 (deftest "status, cells, generations: upstream's words"
   (def lines (api/status-lines nil nil))
   (check (= ["Runtime" "Reading the gateway…"] (tuple/slice (lines 1) 0 2)) "no snapshot yet")

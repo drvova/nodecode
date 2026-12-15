@@ -1073,8 +1073,9 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   saying which, the span of the log they cover, the tokens they held
   (chars/4, as evict-for-budget counts them) and who asked (REASON:
   budget_fill, provider_rejected, operator_requested).  TID is the turn
-  that evicted, when one did.  Returns TURNS, or nil when empty."
-  [st sid turns reason &opt tid]
+  that evicted, when one did; NOTED, when given, the token figure the operator
+  was shown for them.  Returns TURNS, or nil when empty."
+  [st sid turns reason &opt tid noted]
   (unless (empty? turns)
     (def wanted (tabseq [t :in turns] t true))
     (var start nil)
@@ -1088,7 +1089,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
             (and t end (nil? after) (not (wanted t))) (set after (e "seq"))))
     (store/append st sid eviction-kind
                   @{"turns" turns "reason" reason "evicted-turn-count" (length turns)
-                    "evicted-tokens" tokens
+                    "evicted-tokens" (if (number? noted) noted tokens)
                     "evicted-start-sequence" start "evicted-end-sequence" end
                     "retained-from-sequence" (or after (inc (or end 0)))}
                   :turn-id tid)
