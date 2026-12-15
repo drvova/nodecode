@@ -140,8 +140,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
   entry hook, so only named functions compiled from Janet (`defn`, `(fn name ...)`) can break,
   not builtins such as `map`. `debug/break`/`debug/unbreak` need source positions and fail.
-  `disasm` has no bytecode to show: it returns `:min-arity` (and, for a fixed-arity function,
-  `:arity`, `:max-arity` and `:vararg false`); `asm` always fails.
+  `asm` assembles Janet's assembly format (asm.c) into 32-bit instruction words, run by a port
+  of vm.c's bytecode interpreter; `disasm` gives the full description of such a function.
+  `:o` runs a smaller optimizer than bytecode.c's (block-local constant folding into `ldi`,
+  dead-load removal, slot compaction). Functions janetc compiles have no bytecode: `disasm`
+  returns only `:min-arity` (and, for a fixed-arity function, `:arity`, `:max-arity` and
+  `:vararg false`), so `(asm (disasm f))` fails for them.
 - **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `dofile`, `make-env` and
   `import*` work in every program: each output is linked with janetc's
   own reader and lowering (`(janetc lower)`, compiled with the runtime and folded in with
@@ -368,8 +372,8 @@ same way; compile time is a warm-cache `build --exe`):
   `os/mkdir`, `os/rm`, `os/rmdir`, `os/rename`, `os/touch`, `os/chmod`, `os/cd`, `os/dir`,
   `os/stat`, `os/lstat`, `os/realpath` (the :fs flags), `net/address`, `net/connect`,
   `net/socket`, `net/listen` and `net/server` (:net-connect, :net-listen), `ev/thread`
-  (:threads) and `unmarshal` (:unmarshal). Capabilities whose functions janetc lacks (:asm,
-  :compile, :ffi, :modules, :signal, :chroot, :locale) are accepted and have nothing to guard.
+  (:threads) and `unmarshal` (:unmarshal). `asm`/`disasm` check :asm. Capabilities whose functions janetc lacks
+  (:compile, :ffi, :modules, :signal, :chroot, :locale) are accepted and have nothing to guard.
 - Threads (needs a threaded Chez build): `ev/thread` (flags `:n` and `:t`; `:a` and `:c` are
   accepted and ignored), `ev/do-thread`, `ev/spawn-thread`, `ev/thread-chan`. Each thread runs
   its own event loop, whose state lives in Chez virtual registers 0-9, so task switches cost
