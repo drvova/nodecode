@@ -151,6 +151,22 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   code still binds names statically, so a top-level name a later `eval` redefines is not seen by
   compiled code; top-level `var`s are not registered in the environment; the program's own
   macros exist only at build time; functions still cannot be marshalled.
+  `compile`'s lints argument also receives the compiler's own lints from `compile.c`: shadowing
+  (`binding x is shadowing a binding`, `... a top-level binding`, `top-level binding x is
+  shadowing another top-level binding`, all `:strict`) and, for calls to an environment-bound
+  `&keys`/`&named` function, an odd number of key arguments or an unknown `&named` key
+  (`:normal`). Lints carry no line or column. The dead-code lint for a constant `if` condition,
+  the macro-shadowing lint and the unused-binding lint are not produced, and `*optimize*` is
+  accepted but has no effect. An environment's `:missing-symbol` function supplies a binding
+  entry for an unknown symbol, as in `compile.c`; `defglobal` and `varglobal` are boot.janet's.
+- **Special forms and macro values.** As in Janet, `def var fn do if quote quasiquote unquote
+  splice set break while upscope` keep their meaning in head position even where a local of
+  that name is bound. A macro name used as a value (`~(,defn 1 2)`) is its expander function;
+  for a macro janetc lowers as a special form (`defn`, `when`, `and`, ...) that function returns
+  the form unchanged, which janetc lowers as the macro, rather than Janet's expansion. `()`, `[]`
+  and `'()` evaluate to one shared empty tuple, as Janet's constant pool makes them one constant;
+  an empty bracket tuple cannot be told from an empty paren tuple. An odd trailing `&keys` or
+  `&named` key is dropped (`fiber.c`).
   Cost, measured for `(print "hi")` with Chez 9.5.8 on x86-64 Linux: linking eval into every
   program grows the executable from about 3.32 MB to 3.80 MB and startup from about 35 ms to
   40-45 ms; a first `eval` (which reads the prelude source) brings a run to about 54-60 ms.

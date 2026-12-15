@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace jtrace-on jtrace-call $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace jtrace-on jtrace-call $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -1446,6 +1446,11 @@
       (hashtable-set! t ($kw "macro") #t)
       (hashtable-set! t ($kw "value") f)
       (hashtable-set! macro-table name t)))
+  ;; Functions with &keys or &named parameters -> #(arity named-keys), named-keys a list of
+  ;; keywords (&named) or #f (&keys), for the compiler's call lints (compile.c janetc_call).
+  (define keys-fns (make-weak-eq-hashtable))
+  (define (jkeys-fn! f arity named) (hashtable-set! keys-fns f (vector arity named)) f)
+  (define (jkeys-fn-info f) (hashtable-ref keys-fns f #f))
   (define $dyn
     (case-lambda
       [(k) ($dyn k jnil)]

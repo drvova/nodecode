@@ -527,6 +527,15 @@
 (def *debug* :debug)
 (def *macro-lints* :macro-lints)
 (def *macro-form* :macro-form)
+(def *redef* :redef)
+(def *exit* :exit)
+(def *exit-value* :exit-value)
+(def *task-id* :task-id)
+(def *optimize* :optimize)
+(def *lint-error* :lint-error)
+(def *lint-levels* :lint-levels)
+(def *defdyn-prefix* :defdyn-prefix)
+(def *syspath* :syspath)
 # Lints are collected by compile's lints argument (eval mode); elsewhere this does nothing.
 (defn maclintf [level fmt & args]
   (def lints (dyn *macro-lints*))
@@ -844,4 +853,19 @@
 (defn quit [&opt value]
   (setdyn :exit true)
   (setdyn :exit-value value)
+  nil)
+
+# boot.janet: dynamically created global bindings, visible to eval and dyn.
+(defn defglobal
+  "Dynamically create a global def."
+  [name value]
+  (def name* (symbol name))
+  (setdyn name* @{:value value})
+  nil)
+
+(defn varglobal
+  "Dynamically create a global var."
+  [name init]
+  (def name* (symbol name))
+  (setdyn name* @{:ref @[init]})
   nil)
