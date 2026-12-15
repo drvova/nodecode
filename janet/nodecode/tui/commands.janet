@@ -667,7 +667,12 @@
   (put model :rewound-draft (when restored (editor/value ed)))
   (def conflicts (or (resp "conflicts") 0))
   (def woken (= true (resp "undone_wake")))
-  (string (cond (= "redo" (cmd "direction")) "Redone: the turn is back"
+  # A rewind picked from /tree moves off a branch: /redo goes back to it,
+  # rather than bringing one turn back as after /undo.
+  (def picked (nil? (cmd "direction")))
+  (def from-tree (model :rewound-from-tree))
+  (put model :rewound-from-tree (and picked (or woken (not (empty? undone)))))
+  (string (cond (= "redo" (cmd "direction")) (if from-tree "Redone: back on the branch you left" "Redone: the turn is back")
                 woken "Rewound: the woken turn is gone"
                 (not (empty? undone)) (if restored "Rewound: your prompt is back in the composer" "Rewound to before that prompt")
                 "Moved to that turn")
@@ -675,7 +680,7 @@
           # A move that left the files says so: what the dropped turns wrote stays.
           (if (and (= false (cmd "restore_files")) (not= "redo" (cmd "direction"))) " · files left as they are" "")
           (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
-          (if (or woken (not (empty? undone))) " · /redo brings the turn back" "")))
+          (if (or woken (not (empty? undone))) (if picked " · /redo returns to where you were" " · /redo brings the turn back") "")))
 
 (defn- navigate [model cmd]
   (lane-call model cmd (fn [model r]

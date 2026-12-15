@@ -371,6 +371,14 @@
   (check (= "" (editor/value (model :editor))) "and gives nothing back to the composer")
   (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}})))
   (editor/reset (model :editor))
+  (check (= "Rewound: your prompt is back in the composer · /redo returns to where you were"
+            (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{"undone_prompt" "three"}}))
+         "a rewind picked in /tree: /redo goes back to the branch it left")
+  (check (= "Redone: back on the branch you left" (commands/navigated-text model {"direction" "redo"} @{"response" @{}}))
+         "and /redo says it is back there")
+  (check (= "Redone: the turn is back" (commands/navigated-text model {"direction" "redo"} @{"response" @{}}))
+         "a later /redo is a plain one again")
+  (editor/reset (model :editor))
   (check (= "Rewound: the woken turn is gone · 2 files put back, 1 removed · /redo brings the turn back"
             (commands/navigated-text model undo @{"response" @{"undone_wake" true "restored" 2 "removed" 1}}))
          "a rewind says what it did to files")

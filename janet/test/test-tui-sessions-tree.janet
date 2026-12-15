@@ -289,6 +289,25 @@
     (check (nil? lone) (string w ": " lone))
     (frame/update model (msg/key :escape))))
 
+(deftest "sessions at 100 columns: a long current title keeps its row's count whole"
+  (def was commands/api-call)
+  (def long-title "Seventy char title ABCDEFGHIJ abcdefghij 0123456789 KLMNOPQRST k")
+  (def es [@{"id" "cur" "title" long-title "parent_id" :null "depth" 0 "message_count" 16
+             "updated_at" (iso (- (* 1000 (os/time)) 120000)) "working_directory" "/w"}
+           @{"id" "oth" "title" "short one" "parent_id" :null "depth" 0 "message_count" 3
+             "updated_at" (iso (- NOW-MS 300000)) "working_directory" "/w"}])
+  (def es [(first es) ;(seq [i :range [0 8]] @{"id" (string "o" i) "title" (string "short " i) "parent_id" :null "depth" 0
+                                               "message_count" 3 "updated_at" (iso (- (* 1000 (os/time)) 300000)) "working_directory" "/w"})])
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) es)))))
+  (def model (m/make-model :session-id "cur"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (def cur (find |(string/find "Seventy" $) rows))
+  (check (string/find "16 msgs" cur) (string "the count whole: " cur))
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (deftest "sessions: a fork's folder lines up with its parent's"
   (def opened (commands/session-tree-rows entries @{"s-a" true} nil NOW-MS 60))
   (def details (map |($ :detail) (filter |($ :value) opened)))
