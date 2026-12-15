@@ -262,44 +262,75 @@
                                         (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
                   (when then (then model tokens)))))))
 
-(defn- all-words?
-  "Whether every word of WANTED is in HAY."
+(defn- in-order?
+  "Whether every token of WANTED stands in HAY's tokens in order, each
+  taken once: `sonnet 5 5' is in `claude sonnet 5 5', not in `claude sonnet
+  5' or `claude haiku 4 5'.  A word of three letters or more may be the
+  start of one (`son')."
   [hay wanted]
-  (all |(string/find $ hay) wanted))
+  (var at 0)
+  (var ok true)
+  (each w wanted
+    (when ok
+      (def i (do (var i at)
+                 (while (and (< i (length hay))
+                             (not (or (= w (hay i))
+                                      (and (>= (length w) 3) (peg/match '(some (range "az")) w)
+                                           (string/has-prefix? w (hay i))))))
+                   (++ i))
+                 i))
+      (if (< i (length hay)) (set at (inc i)) (set ok false))))
+  ok)
 
 (defn land-model-named
-  "/model ARGS: `PROVIDER MODEL' or `provider/model', set as this session's
-  model once the provider's listing names it; refused, said, the line put
-  back to fix, otherwise (a model nobody serves would only fail the next
-  turn)."
-  [model args]
+  "/model ARGS: `PROVIDER MODEL', `provider/model', a model's id or name,
+  or words of it (`sonnet 5.5'), set as this session's model once the
+  provider's listing names it; refused, said, the line put back to fix,
+  otherwise (a model nobody serves would only fail the next turn).  WORD
+  is the command as typed (model, models), put back as it was."
+  [model args &opt word]
+  (def word (or word "model"))
   (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "/" " " (string/trim args)))))
   (defn refuse [why]
     (when (empty? (editor/value (model :editor)))
-      (history/replace-composer-text model (string "/model " (string/trim args))))
+      (history/replace-composer-text model (string "/" word " " (string/trim args))))
     (show model why :error-p true))
-  # Loose words (`sonnet 5.5'): each a piece of one listed model's
-  # provider and name, punctuation aside.
+  # Loose words (`sonnet 5.5'): tokens of one listed model's provider and
+  # name, punctuation aside.
   (defn loose [x] (string/ascii-lower (string/join (peg/match ~(any (+ (/ (set "-._/") " ") (<- 1))) x))))
-  (def wanted (filter |(not (empty? $)) (string/split " " (loose (string/trim args)))))
+  (defn tokens [x] (filter |(not (empty? $)) (string/split " " (loose x))))
+  (def wanted (tokens (string/trim args)))
+  (def typed (string/ascii-lower (string/trim args)))
   (if (empty? words)
-    (refuse "/model takes PROVIDER MODEL, or words of its name; /model alone opens the list")
+    (refuse (string "/" word " takes PROVIDER MODEL, or words of its name; /" word " alone opens the list"))
     (api-call model "GET" "/api/gateway/models" nil
               (fn [model v]
                 (def all (if (v :error) [] (or (get v "models") [])))
                 (def [p mdl] (if (= 2 (length words)) words [nil nil]))
-                (def exact (and p (find |(and (= p ($ "provider"))
-                                              (= (string/ascii-lower mdl) (string/ascii-lower (or ($ "model") ""))))
-                                        all)))
-                (def hits (if exact [exact]
-                            (filter (fn [m] (def hay (loose (string (m "provider") " " (m "model"))))
-                                      (all-words? hay wanted))
-                                    all)))
+                (defn lower [x] (string/ascii-lower (if (string? x) x "")))
+                # Its id, with or without the provider, or the name the list shows.
+                (def exact (or (and p (find |(and (= p ($ "provider")) (= (lower mdl) (lower ($ "model")))) all))
+                               (let [named (filter |(or (= typed (lower ($ "model")))
+                                                        (= typed (string (lower ($ "provider")) "/" (lower ($ "model"))))
+                                                        (= typed (lower ($ "name"))))
+                                                   all)]
+                                 (when (= 1 (length named)) (first named)))))
+                (def found (seq [m :in all
+                                 :let [hay (tokens (string (m "provider") " " (m "model")))]
+                                 :when (in-order? hay wanted)]
+                             [m (- (length hay) (length wanted))]))
+                # Of several, the one the words name with least left over
+                # (`sonnet 5' is claude-sonnet-5, not claude-sonnet-5-5).
+                (def least (min ;(map last found) math/inf))
+                (def closest (filter |(= least (last $)) found))
+                (def hits (cond exact [exact]
+                                (= 1 (length closest)) [(first (first closest))]
+                                (map first found)))
                 (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)
                       (and (empty? hits) p (find |(= p ($ "provider")) all))
-                      (refuse (string "No model " mdl " under " p ": /model alone lists them"))
-                      (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /model alone lists them"))
+                      (refuse (string "No model " mdl " under " p ": /" word " alone lists them"))
+                      (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /" word " alone lists them"))
                       (refuse (string "“" (string/trim args) "” matches " (length hits) " models ("
                                       (string/join (map |(string ($ "provider") "/" ($ "model")) (array/slice hits 0 (min 3 (length hits)))) ", ")
                                       (if (> (length hits) 3) ", …" "") "): name one")))))))

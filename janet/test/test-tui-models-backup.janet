@@ -272,6 +272,35 @@
   (press model :enter)
   (check (find |(and (= "POST" ($ 0)) (= "m1" (get ($ 2) "model"))) calls) "loose words land the one model they name"))
 
+(deftest "/model words: a model's own words, id and name land it; a refusal keeps the word typed"
+  (def real models/api-call)
+  (def posted @[])
+  (def listing @{"models" @[@{"provider" "anthropic" "model" "claude-sonnet-5-5" "name" "Claude Sonnet 5.5"}
+                            @{"provider" "anthropic" "model" "claude-sonnet-5" "name" "Claude Sonnet 5"}
+                            @{"provider" "anthropic" "model" "claude-haiku-5-5" "name" "Claude Haiku 5.5"}
+                            @{"provider" "anthropic" "model" "claude-haiku-4-5-20251001" "name" "Claude Haiku 4.5 (2025-10-01)"}
+                            @{"provider" "anthropic" "model" "claude-haiku-4-5" "name" "Claude Haiku 4.5"}]})
+  (set models/api-call (fn [model method path body then]
+                         (if (= method "GET") (then model listing)
+                           (do (array/push posted (body "model")) (then model @{})))))
+  (defer (set models/api-call real)
+    (def model (m/make-model :session-id "s-mb"))
+    (frame/update model (msg/window-size 100 40))
+    (each [typed want] [["sonnet 5.5" "claude-sonnet-5-5"] ["sonnet 5" "claude-sonnet-5"]
+                        ["haiku 5.5" "claude-haiku-5-5"] ["claude-haiku-5-5" "claude-haiku-5-5"]
+                        ["Claude Haiku 5.5" "claude-haiku-5-5"] ["anthropic/claude-haiku-4-5" "claude-haiku-4-5"]
+                        ["haiku 4.5" "claude-haiku-4-5"] ["son 5.5" "claude-sonnet-5-5"]]
+      (array/clear posted)
+      (editor/reset (model :editor))
+      (commands/execute-slash-command model (string "/models " typed))
+      (check (= want (last posted)) (string/format "%s lands %s: %j %j" typed want posted (get-in model [:composer-status :text]))))
+    (array/clear posted)
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model "/models haiku")
+    (check (empty? posted) "words that name several land none")
+    (check (string/find "matches 3 models" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
+    (check (= "/models haiku" (string/trim (editor/value (model :editor)))) "the line comes back as typed")))
+
 (deftest "/models: a narrow window keeps every tab whole, letting the title go first"
   (def model (m/make-model :session-id "s-mb"))
   (defn strip [w]

@@ -1521,7 +1521,7 @@
                 "models" (fn [model args]
                            (if (empty? (string/trim args))
                              (models/open-models-picker model)
-                             (models/land-model-named model args))
+                             (models/land-model-named model args typed-name))
                            [model nil])
                 "setup" (bare "setup" setup/open-setup)
                 "login" (bare "login" (fn [model] (account-login/open-login model)))
