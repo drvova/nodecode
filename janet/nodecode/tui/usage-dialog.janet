@@ -121,7 +121,11 @@
                       ["Model calls" (account/grouped (or (field totals "calls") 0)) "requests to a model"]
                       ["Sessions" (account/grouped (or (field totals "sessions") 0))
                        (usage/counted (or (field totals "turns") 0) "turn")]
-                      ["Cache hit" (usage/share-text (field totals "cached_share")) "of the prompt reads"]
+                      ["Cache hit" (usage/share-text (field totals "cached_share"))
+                       # The header's share is the turns' alone: say this one
+                       # counts the side work too, when there was any.
+                       (if (pos? (or (field (field usage "side_calls") "calls") 0))
+                         "of prompt reads, side work included" "of the prompt reads")]
                       ["First word, typical" (usage/ms-text (field usage "wait_p50_ms"))
                        (string "slow ones " (usage/ms-text (field usage "wait_p90_ms")))]
                       ["Failed turns" (account/grouped (or (field totals "failed_turns") 0)) "ended in an error"]]
