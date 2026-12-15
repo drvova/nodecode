@@ -73,6 +73,9 @@
 (pp (disasm useglobal :constants))
 (pp (rt useglobal 1))
 
-# A function whose form is not reproduced (try is not ported) keeps the arity-only view.
+# try is expanded as boot.janet's macro (see disasm-macros.janet for the other forms).
 (defn uses-try [x] (try (error x) ([e] e)))
-(pp (disasm uses-try))
+(pp (rt uses-try :x))
+# A function whose form is not reproduced (a closure from a native short-fn) keeps the arity-only view.
+(defn make-short [] |(+ $ 1))
+(pp (disasm (make-short)))

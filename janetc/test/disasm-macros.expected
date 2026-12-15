@@ -1,0 +1,42 @@
+try (:caught "boom") same
+try-ok 2 same
+try-fiber (:caught true) same
+short-fn @[2 3 4] same
+short-fn-args @[(1 1 0) (2 2 0)] same
+short-fn-index "ba" same
+loop @[(1 1) (3 3) (3 2) (3 1) (5 5) (5 4) (5 3) (5 2) (5 1)] same
+loop-while-let 12 same
+seq-pairs @["a1" "b2"] same
+seq-repeat @[1 1 2 2 3 3] same
+seq-down-to @[8 6 2 0] same
+seq-iterate @[1 2 3] same
+seq-keys @[:x :y] same
+generate @[0 1 4 9 16] same
+coro (1 2 3) same
+tabseq @{1 1 2 4} same
+catseq @[1 1 2 2] same
+match 3 same
+match -3 same
+match (:dict 9) same
+match (:num 5) same
+match :other same
+match (:rest 1 (2 3)) same
+match :quoted same
+match :other same
+match-unify :same same
+match-unify 7 same
+match-exact (:exact 1 2) same
+match-exact nil same
+match-literal :seven same
+true
+true
+true
+true
+true
+true
+true
+@[(ldu 1 0 0) (add 2 1 0) (ret 2)]
+@[-1]
+@[(:upvalue 0 0 x) (0 3 0 y)]
+true
+@[@[(ldu 0 0 1) (mulim 1 0 10) (ret 1)] @[(ldu 0 0 1) (mulim 1 0 10) (ret 1)]]

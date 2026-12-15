@@ -1511,10 +1511,16 @@
   (define (fiber-body fb val)
     (let ([f (jfiber-fn fb)])
       (when (cancel-token? val) ($error (cancel-token-error val)))
-      (let ([r (if (logbit? 1 (procedure-arity-mask f)) (f val) (f))])
+      (let ([r (if (and (logbit? 1 (procedure-arity-mask f)) (not (bc-arity0-nil? f val))) (f val) (f))])
         (jfiber-sig-set! fb 0)
         (jfiber-status-set! fb 'dead)
         r)))
+  ;; vm.c: a new fiber resumed with nil passes no argument to a bytecode function of arity 0
+  ;; (asm closures accept any argument count and check it themselves).
+  (define (bc-arity0-nil? f val)
+    (and (eq? val jnil) (fx> (hashtable-size bc-functions) 0)
+         (let ([info (bc-function-info f)])
+           (and info (let ([d (car info)]) (and (eqv? (bcdef-arity d) 0) (not (bcdef-vararg d))))))))
   (define (fiber-failed! fb c)
     (jfiber-error-set! fb c) (jfiber-sig-set! fb sig-error) (jfiber-status-set! fb 'error)
     (jerror-value c))
