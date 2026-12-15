@@ -130,6 +130,11 @@
   (check (string/find "write-file" ((last tools) :tool-command)) "a tool row reads its command")
   (check (all |($ :checkpoint-id) tools) "each row names its checkpoint"))
 
+(deftest "a call's resolved string keeps its quotes"
+  (def args (json/encode {"code" `(write-file ($ "s1") ($ "s2"))` "strings" {"s1" "a.txt" "s2" "hel\"lo"}}))
+  (check (= `(write-file "a.txt" "hel\"lo")` (checkpoint/tool-command-string args))
+         "the tree row reads the string as the call wrote it, as /changes does"))
+
 # ------------------------------------------------------------ undo / redo
 
 (deftest "a turn a background exit woke is known as one"

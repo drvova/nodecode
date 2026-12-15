@@ -523,7 +523,8 @@
     (def sentence (theme/wrapped-lines (tree-move-sentence node option value leaving joining) (max 20 (dec room))))
     (seq [k :range [0 2]]
       (if-let [line (get sentence k)]
-        (lay/clip-segs [(seg :text (string " " line) :tone :tool)] room :mark dialog/dialog-row-overflow-mark)
+        # Flush with the title and the rows, as the call's checkpoint note is.
+        (lay/clip-segs [(seg :text line :tone :tool)] room :mark dialog/dialog-row-overflow-mark)
         @[]))))
 
 (defn tree-fold-context

@@ -549,7 +549,7 @@
 (defn tool-command-string
   "The executable text a tool call's ARGUMENTS JSON carries: the first of
   command, cmd, code, form that is a string, each ($ \"name\") resolved from
-  the call's strings and flattened to one line. Nil when none."
+  the call's strings, flattened to one line and quoted. Nil when none."
   [arguments]
   (when (and (string? arguments) (not (empty? arguments)))
     (def root (try (json/decode arguments) ([_] nil)))
@@ -563,7 +563,9 @@
           (def m (peg/match ref text i))
           (def v (and m (dictionary? strings) (strings (m 0))))
           (if (string? v)
-            (do (buffer/push out (string/join (filter |(not (empty? $)) (map string/trim (util/lines v))) " "))
+            (let [joined (string/join (filter |(not (empty? $)) (map string/trim (util/lines v))) " ")]
+              # Quoted as the call wrote it: a bare value reads as a symbol.
+              (buffer/push out "\"" (string/replace-all "\"" "\\\"" (string/replace-all "\\" "\\\\" joined)) "\"")
               (set i (m 1)))
             (do (buffer/push-byte out (get text i)) (++ i))))
         (string out)))))

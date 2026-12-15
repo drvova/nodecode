@@ -1067,7 +1067,7 @@
                (show model (if (= name "fresh") "Already running fresh from files" (string "Already running from snapshot " name)))
                (admin-call model "image-switch" [name] (fn [model text error-p] (show model (sentence text) :error-p error-p))))
              nil)
-           :searchable true :empty-label "No snapshots yet: /snapshot takes one"
+           :searchable true :search-placeholder "Type to search snapshots…" :empty-label "No snapshots yet: /snapshot takes one"
            # Fresh from files is no snapshot: nothing to rename or delete.
            :footer-hints (fn [d]
                            (if (= "fresh" (get (dialog/picker-highlighted-row d) :value))
