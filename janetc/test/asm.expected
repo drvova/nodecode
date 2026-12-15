@@ -1,0 +1,15 @@
+@[0 1 55 6765]
+@[(ltim 1 0 2) (jmpif 1 9) (lds 1) (addim 0 0 -1) (push 0) (call 2 1) (addim 0 0 -1) (push 0) (call 0 1) (add 0 0 2) (ret 0)]
+3
+610
+(15 20)
+3
+("abc" :a)
+true
+(false "boom")
+(7 :back :dead)
+(false "expected number|nil, got \"s\"")
+@[(ldi 0 40) (ret 0)]
+(false "invalid assembly (9)")
+(false "symbolmap entry must have 4 elements")
+(false "unknown instruction foo")

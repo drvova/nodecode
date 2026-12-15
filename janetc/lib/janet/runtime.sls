@@ -1644,23 +1644,732 @@
   ;; debug/break and debug/unbreak take a source position, which janetc does not keep.
   (define ($debug/break . _) (jfail "debug/break: janetc keeps no source positions; use debug/fbreak"))
   (define ($debug/unbreak . _) (jfail "debug/unbreak: janetc keeps no source positions; use debug/unfbreak"))
-  ;; disasm and asm (asm.c) convert between functions and bytecode descriptions. janetc
-  ;; compiles to native code and has no bytecode, so disasm reports only the arity a native
-  ;; closure's arity mask shows, without :bytecode, :constants, :symbolmap or :sourcemap.
+  ;; ---- Janet bytecode (asm.c, bytecode.c, vm.c) --------------------------------
+  ;; janetc compiles Janet to native code, so its own functions have no bytecode. asm
+  ;; assembles Janet's assembly format into a funcdef (32-bit instruction words, as asm.c
+  ;; encodes them) and wraps it in a closure that runs those words with a port of vm.c's
+  ;; interpreter. disasm gives the full description of such a function; for a native
+  ;; closure it reports only the arity its arity mask shows (see bc-native-disasm).
+  (define-record-type bcdef
+    (fields (mutable name) (mutable source) (mutable arity) (mutable min-arity) (mutable max-arity)
+            (mutable vararg) (mutable structarg) (mutable namedargs) (mutable slotcount)
+            (mutable bytecode) (mutable constants) (mutable defs) (mutable environments)
+            (mutable sourcemap) (mutable symbolmap))
+    (sealed #t))
+  (define bc-op-names
+    '#("noop" "err" "tchck" "ret" "retn" "addim" "add" "subim" "sub" "mulim" "mul" "divim" "div"
+       "divf" "mod" "rem" "band" "bor" "bxor" "bnot" "sl" "slim" "sr" "srim" "sru" "sruim" "movf"
+       "movn" "jmp" "jmpif" "jmpno" "jmpni" "jmpnn" "gt" "gtim" "lt" "ltim" "eq" "eqim" "cmp" "ldn"
+       "ldt" "ldf" "ldi" "ldc" "ldu" "lds" "setu" "clo" "push" "push2" "push3" "pusha" "call"
+       "tcall" "res" "sig" "prop" "in" "get" "put" "geti" "puti" "len" "mkarr" "mkbuf" "mkstr"
+       "mkstu" "mktab" "mktup" "mkbtp" "gte" "lte" "next" "neq" "neqim" "cncl"))
+  ;; janet_instructions: the operand layout of each opcode.
+  (define bc-op-types
+    '#(0 S ST S 0 SSI SSS SSI SSS SSI SSS SSI SSS SSS SSS SSS SSS SSS SSS SS SSS SSI SSS SSI SSS
+       SSU SS SS L SL SL SL SL SSS SSI SSS SSI SSS SSI SSS S S S SI SC SES S SES SD S SS SSS S SS
+       S SSS SSU SSS SSS SSS SSS SSU SSU SS S S S S S S S SSS SSS SSS SSS SSI SSS))
+  (define bc-op-count (vector-length bc-op-names))
+  (define bc-op-table
+    (let ([h (make-hashtable string-hash string=?)])
+      (do ([i 0 (fx+ i 1)]) ((fx= i bc-op-count) h) (hashtable-set! h (vector-ref bc-op-names i) i))))
+  ;; Type flags (1 << JanetType) for tchck.
+  (define bc-type-aliases
+    (let* ([b (lambda (i) (fxsll 1 i))]
+           [bytes (fxior (b 4) (b 5) (b 6) (b 11))] [indexed (fxior (b 7) (b 8))] [dict (fxior (b 9) (b 10))])
+      `(("abstract" . ,(b 14)) ("array" . ,(b 7)) ("boolean" . ,(b 2)) ("buffer" . ,(b 11))
+        ("callable" . ,(fxior (b 12) (b 13) bytes indexed dict (b 14))) ("cfunction" . ,(b 13))
+        ("dictionary" . ,dict) ("fiber" . ,(b 3)) ("function" . ,(b 12)) ("indexed" . ,indexed)
+        ("keyword" . ,(b 6)) ("nil" . ,(b 1)) ("number" . ,(b 0)) ("pointer" . ,(b 15))
+        ("string" . ,(b 4)) ("struct" . ,(b 10)) ("symbol" . ,(b 5)) ("table" . ,(b 9)) ("tuple" . ,(b 8)))))
+  (define (bc-type-index x)
+    (cond [(number? x) 0] [(eq? x jnil) 1] [(boolean? x) 2] [(jfiber? x) 3] [(string? x) 4]
+          [(symbol? x) 5] [(jkw? x) 6] [(jarray? x) 7] [($tuple? x) 8] [(table? x) 9] [(struct? x) 10]
+          [(jbuffer? x) 11] [(procedure? x) 12] [else 14]))
+  (define (bc-int? x)
+    (or (and (fixnum? x) (<= -2147483648 x 2147483647))
+        (and (flonum? x) (flinteger? x) (fl<= -2147483648.0 x 2147483647.0))))
+  (define (bc-indexed x)
+    (cond [(vector? x) (vector->list x)] [(jarray? x) ($->list x)] [(list? x) x] [else #f]))
+  (define (bc-get ds k) (if (hashtable? ds) ($get ds ($kw k)) jnil))
+  (define (bc-signed w) (if (fx>= w #x80000000) (fx- w #x100000000) w))
+  (define (bc-op w) (fxand w #x7f))
+  (define (bc-a w) (fxand (fxsrl w 8) #xff))
+  (define (bc-b w) (fxand (fxsrl w 16) #xff))
+  (define (bc-c w) (fxsrl w 24))
+  (define (bc-d w) (fxsrl w 8))
+  (define (bc-e w) (fxsrl w 16))
+  (define (bc-ds w) (fxsra (bc-signed w) 8))
+  (define (bc-es w) (fxsra (bc-signed w) 16))
+  (define (bc-cs w) (fxsra (bc-signed w) 24))
+
+  ;; -- assembler (asm.c janet_asm1) --
+  (define-record-type bcasm
+    (fields parent def (mutable errindex) (mutable count) name labels slots envs defs)
+    (sealed #t))
+  (define (bc-asm-error a msg)
+    (if (fx< (bcasm-errindex a) 0)
+        (jfail "~a" msg)
+        (jfail "~a, instruction ~a" msg (bcasm-errindex a))))
+  (define (bc-addenv a envname)
+    (cond [(jequal? (bcasm-name a) envname) -1]
+          [(hashtable-ref (bcasm-envs a) envname #f) => values]
+          [(not (bcasm-parent a)) -2]
+          [else
+           (let ([res (bc-addenv (bcasm-parent a) envname)])
+             (if (< res -1)
+                 res
+                 (let* ([def (bcasm-def a)] [envs (bcdef-environments def)] [idx (vector-length envs)])
+                   (hashtable-set! (bcasm-envs a) envname idx)
+                   (bcdef-environments-set! def (list->vector (append (vector->list envs) (list res))))
+                   idx)))]))
+  (define (bc-doarg1 a argtype x)
+    (define (bad) (jfail "error parsing instruction argument ~a" ($describe x)))
+    (let ([ret
+           (cond
+             [(number? x) (if (bc-int? x) (exact x) (bad))]
+             [($tuple? x)
+              (if (eq? argtype 'type)
+                  (fold-left (lambda (acc t) (fxior acc (bc-doarg1 a 'simpletype t))) 0 (bc-indexed x))
+                  (bad))]
+             [(jkw? x)
+              (cond [(eq? argtype 'label)
+                     (let ([r (hashtable-ref (bcasm-labels a) x #f)])
+                       (if r (- r (bcasm-count a)) (bad)))]
+                    [(memq argtype '(type simpletype))
+                     (let ([p (assoc (jkw-name x) bc-type-aliases)])
+                       (if p (cdr p) (jfail "unknown type ~a" ($describe x))))]
+                    [else (bad)])]
+             [(symbol? x)
+              (let ([tbl (case argtype
+                           [(slot) (bcasm-slots a)] [(env) (bcasm-envs a)]
+                           [(label) (bcasm-labels a)] [(funcdef) (bcasm-defs a)] [else #f])])
+                (unless tbl (bad))
+                (let ([r (hashtable-ref tbl x #f)])
+                  (unless r (jfail "unknown name ~a" ($describe x)))
+                  (if (and (eq? argtype 'env) (eqv? r -1))
+                      (let ([e (bc-addenv a x)])
+                        (when (< e -1) (jfail "unknown environment ~a" ($describe x)))
+                        e)
+                      r)))]
+             [else (bad)])])
+      (when (and (eq? argtype 'slot) (>= ret (bcdef-slotcount (bcasm-def a))))
+        (bcdef-slotcount-set! (bcasm-def a) (+ ret 1)))
+      ret))
+  (define (bc-doarg a argtype nth nbytes signed? x)
+    (let* ([arg (bc-doarg1 a argtype x)]
+           [mx (- (expt 2 (- (* nbytes 8) (if signed? 1 0))) 1)]
+           [mn (if signed? (- (- mx) 1) 0)]
+           [s (if (> nbytes 1) "s" "")])
+      (when (< arg mn) (jfail "instruction argument ~a is too small, must be ~a byte~a" ($describe x) nbytes s))
+      (when (> arg mx) (jfail "instruction argument ~a is too large, must be ~a byte~a" ($describe x) nbytes s))
+      (bitwise-and (bitwise-arithmetic-shift-left (bitwise-and arg #xffffffff) (* 8 nth)) #xffffffff)))
+  (define (bc-read-instruction a op args)
+    (let ([n (length args)] [type (vector-ref bc-op-types op)])
+      (define (need k msg) (unless (= n (+ k 1)) (bc-asm-error a msg)))
+      (define (arg i) (list-ref args i))
+      (fxior op
+        (case type
+          [(0) (need 0 "expected 0 arguments: (op)") 0]
+          [(S) (need 1 "expected 1 argument: (op, slot)") (bc-doarg a 'slot 1 2 #f (arg 1))]
+          [(L) (need 1 "expected 1 argument: (op, label)") (bc-doarg a 'label 1 3 #t (arg 1))]
+          [(SS) (need 2 "expected 2 arguments: (op, slot, slot)")
+                (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'slot 2 2 #f (arg 2)))]
+          [(SL) (need 2 "expected 2 arguments: (op, slot, label)")
+                (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'label 2 2 #t (arg 2)))]
+          [(ST) (need 2 "expected 2 arguments: (op, slot, type)")
+                (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'type 2 2 #f (arg 2)))]
+          [(SI SU) (need 2 "expected 2 arguments: (op, slot, integer)")
+                   (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'integer 2 2 (eq? type 'SI) (arg 2)))]
+          [(SD) (need 2 "expected 2 arguments: (op, slot, funcdef)")
+                (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'funcdef 2 2 #f (arg 2)))]
+          [(SSS) (need 3 "expected 3 arguments: (op, slot, slot, slot)")
+                 (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'slot 2 1 #f (arg 2)) (bc-doarg a 'slot 3 1 #f (arg 3)))]
+          [(SSI SSU) (need 3 "expected 3 arguments: (op, slot, slot, integer)")
+                     (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'slot 2 1 #f (arg 2))
+                            (bc-doarg a 'integer 3 1 (eq? type 'SSI) (arg 3)))]
+          [(SES) (need 3 "expected 3 arguments: (op, slot, environment, envslot)")
+                 (let* ([s (bc-doarg a 'slot 1 1 #f (arg 1))]
+                        [env (bc-doarg a 'env 0 1 #f (arg 2))]
+                        [b (let loop ([b a] [k (+ env 1)])
+                             (if (= k 0) b
+                                 (let ([p (bcasm-parent b)])
+                                   (unless p (bc-asm-error a "invalid environment index"))
+                                   (loop p (- k 1)))))])
+                   (fxior s (fxsll env 16) (bc-doarg b 'slot 3 1 #f (arg 3))))]
+          [(SC) (need 2 "expected 2 arguments: (op, slot, constant)")
+                (fxior (bc-doarg a 'slot 1 1 #f (arg 1)) (bc-doarg a 'constant 2 2 #f (arg 2)))]))))
+  (define (bc-asm1 parent s flags)
+    (let* ([def (make-bcdef jnil jnil 0 0 0 #f #f #f 0 '#() '#() '#() '#() #f #f)]
+           [a (make-bcasm parent def 0 0 (bc-get s "name") (make-hashtable equal-hash equal?)
+                          (make-hashtable equal-hash equal?) (make-hashtable equal-hash equal?)
+                          (make-hashtable equal-hash equal?))])
+      (define (assert! c msg) (unless c (bc-asm-error a msg)))
+      (define (int-or k d) (let ([x (bc-get s k)]) (if (bc-int? x) (exact x) d)))
+      (assert! (hashtable? s) "expected struct or table for assembly source")
+      (unless (eq? (bcasm-name a) jnil) (bcdef-name-set! def (to-string (bcasm-name a))))
+      (bcdef-arity-set! def (int-or "arity" 0))
+      (assert! (>= (bcdef-arity def) 0) "arity must be non-negative")
+      (bcdef-max-arity-set! def (int-or "max-arity" (bcdef-arity def)))
+      (assert! (>= (bcdef-max-arity def) (bcdef-arity def)) "max-arity must be greater than or equal to arity")
+      (bcdef-min-arity-set! def (int-or "min-arity" (bcdef-arity def)))
+      (assert! (<= (bcdef-min-arity def) (bcdef-arity def)) "min-arity must be less than or equal to arity")
+      (bcdef-vararg-set! def (jtruthy (bc-get s "vararg")))
+      (bcdef-slotcount-set! def (+ (if (bcdef-vararg def) 1 0) (bcdef-arity def)))
+      (bcdef-structarg-set! def (jtruthy (bc-get s "structarg")))
+      (let ([x (bc-get s "namedargs")]) (when (bc-int? x) (bcdef-namedargs-set! def (exact x))))
+      (let ([x (bc-get s "source")]) (when (string? x) (bcdef-source-set! def x)))
+      (let ([xs (bc-indexed (bc-get s "slots"))])
+        (when xs
+          (let loop ([xs xs] [i 0])
+            (unless (null? xs)
+              (let ([v (car xs)])
+                (cond [($tuple? v)
+                       (for-each (lambda (t)
+                                   (unless (symbol? t) (bc-asm-error a "slot names must be symbols"))
+                                   (hashtable-set! (bcasm-slots a) t i))
+                                 (bc-indexed v))]
+                      [(symbol? v) (hashtable-set! (bcasm-slots a) v i)]
+                      [else (bc-asm-error a "slot names must be symbols or tuple of symbols")]))
+              (loop (cdr xs) (+ i 1))))))
+      (let ([xs (bc-indexed (bc-get s "constants"))])
+        (when xs (bcdef-constants-set! def (list->vector xs))))
+      (let ([xs (bc-indexed (let ([c (bc-get s "closures")]) (if (eq? c jnil) (bc-get s "defs") c)))])
+        (when xs
+          (for-each (lambda (src)
+                      (let ([sub (bc-asm1 a src flags)] [subname (bc-get src "name")])
+                        (unless (eq? subname jnil)
+                          (hashtable-set! (bcasm-defs a) subname (vector-length (bcdef-defs def))))
+                        (bcdef-defs-set! def (list->vector (append (vector->list (bcdef-defs def)) (list sub))))))
+                    xs)))
+      (let ([xs (bc-indexed (bc-get s "bytecode"))])
+        (unless xs (bc-asm-error a "bytecode expected"))
+        (let loop ([xs xs] [i 0] [n 0])
+          (unless (null? xs)
+            (let ([x (car xs)])
+              (cond [(jkw? x) (hashtable-set! (bcasm-labels a) x n) (loop (cdr xs) (+ i 1) n)]
+                    [($tuple? x) (loop (cdr xs) (+ i 1) (+ n 1))]
+                    [else (bcasm-errindex-set! a i) (bc-asm-error a "expected assembly instruction")]))))
+        (let loop ([xs xs] [i 0] [acc '()])
+          (if (null? xs)
+              (bcdef-bytecode-set! def (list->vector (reverse acc)))
+              (let ([x (car xs)])
+                (if (jkw? x)
+                    (loop (cdr xs) (+ i 1) acc)
+                    (let ([t (bc-indexed x)])
+                      (bcasm-errindex-set! a i)
+                      (let ([w (if (null? t)
+                                   0
+                                   (begin
+                                     (assert! (symbol? (car t)) "expected symbol in assembly instruction")
+                                     (let ([op (hashtable-ref bc-op-table (symbol->string (car t)) #f)])
+                                       (unless op (jfail "unknown instruction ~a" ($describe (car t))))
+                                       (bc-read-instruction a op t))))])
+                        (bcasm-count-set! a (+ (bcasm-count a) 1))
+                        (loop (cdr xs) (+ i 1) (cons w acc)))))))))
+      (bcasm-errindex-set! a -1)
+      (let ([xs (bc-indexed (bc-get s "sourcemap"))])
+        (when xs
+          (assert! (= (length xs) (vector-length (bcdef-bytecode def))) "sourcemap must have the same length as the bytecode")
+          (bcdef-sourcemap-set! def
+            (list->vector
+              (map (lambda (e)
+                     (unless ($tuple? e) (bc-asm-error a "expected tuple"))
+                     (let ([t (bc-indexed e)])
+                       (when (< (length t) 2) (bc-asm-error a "sourcemap entry must have 2 elements"))
+                       (unless (bc-int? (car t)) (bc-asm-error a "expected integer"))
+                       (unless (bc-int? (cadr t)) (bc-asm-error a "expected integer"))
+                       (cons (exact (car t)) (exact (cadr t)))))
+                   xs)))))
+      (let ([xs (bc-indexed (bc-get s "symbolmap"))])
+        (when xs
+          (bcdef-symbolmap-set! def
+            (list->vector
+              (map (lambda (e)
+                     (unless ($tuple? e) (bc-asm-error a "expected tuple"))
+                     (let ([t (bc-indexed e)])
+                       (when (< (length t) 4) (bc-asm-error a "symbolmap entry must have 4 elements"))
+                       (let ([birth (cond [(eq? (car t) ($kw "upvalue")) 'upvalue]
+                                          [(bc-int? (car t)) (exact (car t))]
+                                          [else (bc-asm-error a "expected integer")])])
+                         (unless (bc-int? (list-ref t 1)) (bc-asm-error a "expected integer"))
+                         (unless (bc-int? (list-ref t 2)) (bc-asm-error a "expected integer"))
+                         (unless (symbol? (list-ref t 3)) (bc-asm-error a "expected symbol"))
+                         (vector birth (exact (list-ref t 1)) (exact (list-ref t 2)) (list-ref t 3)))))
+                   xs)))
+          (when (null? xs) (bcdef-symbolmap-set! def #f))))
+      (let ([xs (bc-indexed (bc-get s "environments"))])
+        (when xs
+          (for-each (lambda (e) (unless (bc-int? e) (bc-asm-error a "expected integer"))) xs)
+          (bcdef-environments-set! def (list->vector (map exact xs)))))
+      (let ([st (bc-verify def)])
+        (unless (= st 0) (jfail "invalid assembly (~a)" st)))
+      (when flags
+        (bc-optimize! def)
+        (let ([st (bc-verify def)])
+          (unless (= st 0) (jfail "invalid assembly after optimization (~a)" st))))
+      def))
+
+  ;; bytecode.c janet_verify: 0 when the funcdef is safe to run, else an error code.
+  (define (bc-verify def)
+    (let* ([sc (bcdef-slotcount def)] [code (bcdef-bytecode def)] [n (vector-length code)]
+           [envs (bcdef-environments def)] [na (bcdef-namedargs def)]
+           [vargs (if (or (bcdef-vararg def) (bcdef-structarg def) na) 1 0)])
+      (call/cc
+        (lambda (k)
+          (when (> (vector-length envs) 256) (k 15))
+          (when (= n 0) (k 1))
+          (when (and na (or (< na 0) (> na (vector-length (bcdef-constants def))))) (k 17))
+          (vector-for-each (lambda (e) (when (< e -1) (k 16))) envs)
+          (when (> (+ (bcdef-arity def) vargs) sc) (k 2))
+          (do ([i 0 (+ i 1)]) ((= i n))
+            (let* ([w (vector-ref code i)] [op (bc-op w)])
+              (when (>= op bc-op-count) (k 3))
+              (let ([slot (lambda (s) (when (>= s sc) (k 4)))]
+                    [jump (lambda (d) (let ([t (+ i d)]) (when (or (< t 0) (>= t n)) (k 5))))])
+                (case (vector-ref bc-op-types op)
+                  [(0) (void)]
+                  [(S) (slot (bc-d w))]
+                  [(SI SU ST) (slot (bc-a w))]
+                  [(L) (jump (bc-ds w))]
+                  [(SS) (slot (bc-a w)) (slot (bc-e w))]
+                  [(SSI SSU) (slot (bc-a w)) (slot (bc-b w))]
+                  [(SL) (slot (bc-a w)) (jump (bc-es w))]
+                  [(SSS) (slot (bc-a w)) (slot (bc-b w)) (slot (bc-c w))]
+                  [(SD) (slot (bc-a w)) (when (>= (bc-e w) (vector-length (bcdef-defs def))) (k 6))]
+                  [(SC) (slot (bc-a w)) (when (>= (bc-e w) (vector-length (bcdef-constants def))) (k 7))]
+                  [(SES) (slot (bc-a w)) (when (>= (bc-b w) (vector-length envs)) (k 8))]))))
+          (unless (memv (fxand (vector-ref code (- n 1)) #xff) '(3 4 28 1 54)) (k 9))
+          (let ([sm (bcdef-symbolmap def)])
+            (when sm
+              (vector-for-each
+                (lambda (e)
+                  (if (eq? (vector-ref e 0) 'upvalue)
+                      (when (>= (vector-ref e 1) (vector-length envs)) (k 10))
+                      (begin
+                        (when (>= (vector-ref e 2) sc) (k 11))
+                        (when (>= (vector-ref e 0) n) (k 12))
+                        (when (> (vector-ref e 1) n) (k 13)))))
+                sm)))
+          0))))
+
+  ;; -- optimizer for (asm src :o) --
+  ;; A smaller pass set than bytecode.c's janet_bytecode_optimize, with the same aim: per
+  ;; basic block, integer constants are propagated through movn and folded through
+  ;; add/sub/mul (and their immediate forms) into ldi; loads whose result is never read are
+  ;; removed; then the non-argument slots are renumbered densely. Functions that create
+  ;; closures keep their slots as they are (a closure captures the whole frame).
+  (define (bc-word op . args) (fold-left fxior op args))
+  (define (bc-writes w)            ; the slot an instruction writes, or #f
+    (let ([op (bc-op w)])
+      (case (vector-ref bc-op-types op)
+        [(S) (and (memv op '(40 41 42 46 64 65 66 67 68 69 70)) (bc-d w))]
+        [(SI SC SD SSI) (bc-a w)]
+        [(SES) (and (= op 45) (bc-a w))]
+        [(SSU) (and (not (= op 62)) (bc-a w))]
+        [(SS) (and (memv op '(27 19 63 53)) (bc-a w))]
+        [(SSS) (and (not (memv op '(60 51))) (bc-a w))]
+        [else #f])))
+  (define (bc-slot-operands w)     ; every slot operand of an instruction
+    (case (vector-ref bc-op-types (bc-op w))
+      [(S) (list (bc-d w))]
+      [(SI SU ST SC SD SL SES) (list (bc-a w))]
+      [(SS) (list (bc-a w) (bc-e w))]
+      [(SSI SSU) (list (bc-a w) (bc-b w))]
+      [(SSS) (list (bc-a w) (bc-b w) (bc-c w))]
+      [else '()]))
+  (define (bc-reads w)
+    (let ([d (bc-writes w)] [ops (bc-slot-operands w)])
+      (if d
+          (case (vector-ref bc-op-types (bc-op w))
+            [(S SI SC SD SES) '()]
+            [(SS) (list (bc-e w))]
+            [(SSI SSU) (list (bc-b w))]
+            [(SSS) (list (bc-b w) (bc-c w))]
+            [else ops])
+          ops)))
+  (define (bc-rename-slots w f)
+    (let ([op (bc-op w)] [hi (fxand w #x80)])
+      (fxior hi
+        (case (vector-ref bc-op-types op)
+          [(S) (bc-word op (fxsll (f (bc-d w)) 8))]
+          [(SI SU ST SC SD SL SES) (bc-word op (fxsll (f (bc-a w)) 8) (fxsll (bc-e w) 16))]
+          [(SS) (bc-word op (fxsll (f (bc-a w)) 8) (fxsll (f (bc-e w)) 16))]
+          [(SSI SSU) (bc-word op (fxsll (f (bc-a w)) 8) (fxsll (f (bc-b w)) 16) (fxsll (bc-c w) 24))]
+          [(SSS) (bc-word op (fxsll (f (bc-a w)) 8) (fxsll (f (bc-b w)) 16) (fxsll (f (bc-c w)) 24))]
+          [else (fxand w (fxnot #x80))]))))
+  (define (bc-jump-offset w)
+    (case (vector-ref bc-op-types (bc-op w)) [(L) (bc-ds w)] [(SL) (bc-es w)] [else #f]))
+  (define (bc-ldi a v) (bc-word 43 (fxsll a 8) (fxsll (fxand v #xffff) 16)))
+  (define (bc-optimize! def)
+    (let loop ()
+      (let ([before (vector-length (bcdef-bytecode def))])
+        (bc-fold-constants! def)
+        (bc-remove-dead! def)
+        (when (< (vector-length (bcdef-bytecode def)) before) (loop))))
+    (bc-compact-slots! def))
+  (define (bc-leaders code)
+    (let* ([n (vector-length code)] [v (make-vector (+ n 1) #f)])
+      (vector-set! v 0 #t)
+      (do ([i 0 (+ i 1)]) ((= i n) v)
+        (let* ([w (vector-ref code i)] [off (bc-jump-offset w)])
+          (when off (vector-set! v (+ i off) #t))
+          (when (or off (memv (bc-op w) '(1 3 4 54))) (vector-set! v (+ i 1) #t))))))
+  (define (bc-fold-constants! def)
+    (let* ([code (vector-copy (bcdef-bytecode def))] [n (vector-length code)] [lead (bc-leaders code)]
+           [known (make-eqv-hashtable)])
+      (define (fits? r) (and (integer? r) (exact? r) (<= -32768 r 32767)))
+      (define (kn s) (hashtable-ref known s #f))
+      (do ([i 0 (+ i 1)]) ((= i n))
+        (when (vector-ref lead i) (hashtable-clear! known))
+        (let* ([w (vector-ref code i)] [op (bc-op w)] [a (bc-a w)]
+               [fold (lambda (r)
+                       (if (and r (fits? r))
+                           (begin (vector-set! code i (bc-ldi a r)) (hashtable-set! known a r))
+                           (hashtable-delete! known a)))])
+          (cond [(= op 43) (hashtable-set! known a (bc-es w))]
+                [(= op 27) (fold (kn (bc-e w)))]
+                [(memv op '(6 8 10))
+                 (let ([x (kn (bc-b w))] [y (kn (bc-c w))])
+                   (fold (and x y (case op [(6) (+ x y)] [(8) (- x y)] [else (* x y)]))))]
+                [(memv op '(5 7 9))
+                 (let ([x (kn (bc-b w))] [y (bc-cs w)])
+                   (fold (and x (case op [(5) (+ x y)] [(7) (- x y)] [else (* x y)]))))]
+                [(= op 26) (hashtable-delete! known (bc-e w))]
+                [(bc-writes w) => (lambda (d) (hashtable-delete! known d))])))
+      (bcdef-bytecode-set! def code)))
+  (define (bc-has-closure? def)
+    (exists (lambda (w) (= (bc-op w) 48)) (vector->list (bcdef-bytecode def))))
+  (define (bc-remove-dead! def)
+    (unless (bc-has-closure? def)
+      (let* ([code (bcdef-bytecode def)] [n (vector-length code)]
+             [live-in (make-vector (+ n 1) '())])
+        ;; Backward liveness to a fixpoint over the control flow graph.
+        (define (succs i)
+          (let* ([w (vector-ref code i)] [op (bc-op w)] [off (bc-jump-offset w)])
+            (cond [(memv op '(1 3 4 54)) '()]
+                  [(= op 28) (list (+ i off))]
+                  [off (list (+ i 1) (+ i off))]
+                  [else (list (+ i 1))])))
+        (define (union a b) (fold-left (lambda (acc x) (if (memv x acc) acc (cons x acc))) a b))
+        (let fix ()
+          (let ([changed #f])
+            (do ([i (- n 1) (- i 1)]) ((< i 0))
+              (let* ([w (vector-ref code i)]
+                     [out (fold-left (lambda (acc s) (union acc (vector-ref live-in s))) '() (succs i))]
+                     [d (bc-writes w)]
+                     [in (union (bc-reads w) (if d (remv d out) out))])
+                (unless (= (length in) (length (vector-ref live-in i)))
+                  (vector-set! live-in i in) (set! changed #t))))
+            (when changed (fix))))
+        (let ([keep (make-vector n #t)])
+          (do ([i 0 (+ i 1)]) ((= i n))
+            (let* ([w (vector-ref code i)] [d (bc-writes w)])
+              (when (and d (memv (bc-op w) '(27 40 41 42 43 44 46))
+                         (not (exists (lambda (s) (memv d (vector-ref live-in s))) (succs i))))
+                (vector-set! keep i #f))))
+          (bc-drop-instructions! def keep)))))
+  (define (bc-drop-instructions! def keep)
+    (let* ([code (bcdef-bytecode def)] [n (vector-length code)] [newidx (make-vector (+ n 1) 0)])
+      ;; A removed instruction's position maps to the next kept one.
+      (let loop ([i 0] [k 0])
+        (when (<= i n)
+          (vector-set! newidx i k)
+          (loop (+ i 1) (if (and (< i n) (vector-ref keep i)) (+ k 1) k))))
+      (let ([out '()])
+        (do ([i 0 (+ i 1)]) ((= i n))
+          (when (vector-ref keep i)
+            (let* ([w (vector-ref code i)] [off (bc-jump-offset w)] [ni (vector-ref newidx i)])
+              (set! out
+                (cons (if off
+                          (let ([d (- (vector-ref newidx (+ i off)) ni)])
+                            (if (eq? (vector-ref bc-op-types (bc-op w)) 'L)
+                                (fxior (fxand w #xff) (fxand (fxsll (fxand d #xffffff) 8) #xffffffff))
+                                (fxior (fxand w #xffff) (fxsll (fxand d #xffff) 16))))
+                          w)
+                      out)))))
+        (bcdef-bytecode-set! def (list->vector (reverse out))))
+      (let ([sm (bcdef-sourcemap def)])
+        (when sm
+          (bcdef-sourcemap-set! def
+            (list->vector (let loop ([i 0]) (cond [(= i n) '()] [(vector-ref keep i) (cons (vector-ref sm i) (loop (+ i 1)))] [else (loop (+ i 1))]))))))
+      (let ([sym (bcdef-symbolmap def)])
+        (when sym
+          (bcdef-symbolmap-set! def
+            (vector-map (lambda (e)
+                          (if (eq? (vector-ref e 0) 'upvalue) e
+                              (vector (vector-ref newidx (min n (vector-ref e 0)))
+                                      (vector-ref newidx (min n (max 0 (vector-ref e 1))))
+                                      (vector-ref e 2) (vector-ref e 3))))
+                        sym))))))
+  (define (bc-compact-slots! def)
+    (unless (bc-has-closure? def)
+      (let* ([pinned (+ (bcdef-arity def) (if (or (bcdef-vararg def) (bcdef-structarg def) (bcdef-namedargs def)) 1 0))]
+             [map (make-eqv-hashtable)] [next pinned])
+        (vector-for-each
+          (lambda (w)
+            (for-each (lambda (s)
+                        (unless (or (< s pinned) (hashtable-ref map s #f))
+                          (hashtable-set! map s next) (set! next (+ next 1))))
+                      (bc-slot-operands w)))
+          (bcdef-bytecode def))
+        ;; Upvalue references from nested functions name slots of this frame; with no
+        ;; closures created here there are none to keep.
+        (let ([f (lambda (s) (if (< s pinned) s (hashtable-ref map s s)))])
+          (bcdef-bytecode-set! def (vector-map (lambda (w) (bc-rename-slots w f)) (bcdef-bytecode def)))
+          (let ([sym (bcdef-symbolmap def)])
+            (when sym
+              (bcdef-symbolmap-set! def
+                (vector-map (lambda (e) (if (eq? (vector-ref e 0) 'upvalue) e
+                                            (vector (vector-ref e 0) (vector-ref e 1) (f (vector-ref e 2)) (vector-ref e 3))))
+                            sym))))
+          (bcdef-slotcount-set! def (max pinned next))))))
+
+  ;; -- interpreter (vm.c run_vm) --
+  ;; A frame is a vector of slotcount values; a closure environment is the frame vector of
+  ;; the function that created it, shared by reference as Janet's on-stack environments are.
+  (define bc-functions (make-weak-eq-hashtable))
+  (define bc-functions-lock (make-mutex))
+  (define (bc-function-info f)
+    (and (procedure? f) (with-mutex bc-functions-lock (hashtable-ref bc-functions f #f))))
+  (define (bc-make-function def envs)
+    (letrec ([f (lambda args (bc-enter def envs f args))])
+      (with-mutex bc-functions-lock (hashtable-set! bc-functions f (cons def envs)))
+      f))
+  (define (bc-enter def envs self args)
+    (let* ([n (length args)] [arity (bcdef-arity def)] [sc (bcdef-slotcount def)]
+           [slots (make-vector sc jnil)])
+      (when (or (< n (bcdef-min-arity def)) (> n (bcdef-max-arity def)))
+        (jfail "~a called with ~a argument~a, expected ~a" ($describe self) n (if (= n 1) "" "s") arity))
+      (let loop ([xs args] [i 0])
+        (when (and (pair? xs) (< i sc))
+          (vector-set! slots i (car xs))
+          (loop (cdr xs) (+ i 1))))
+      (when (bcdef-vararg def)
+        (let ([rest (if (> n arity) (list-tail args arity) '())])
+          (vector-set! slots arity
+            (if (bcdef-structarg def)
+                (if (odd? (length rest))
+                    (jfail "expected even number of arguments to struct constructor, got ~a" (length rest))
+                    (apply $struct rest))
+                (list->vector rest)))))
+      (bc-run def envs self slots)))
+  (define (bc-type-names mask)
+    (let loop ([ps '("number" "nil" "boolean" "fiber" "string" "symbol" "keyword" "array" "tuple" "table"
+                     "struct" "buffer" "function" "cfunction" "abstract" "pointer")] [i 0] [acc '()])
+      (cond [(null? ps) (if (null? acc) "" (fold-left (lambda (s x) (string-append x "|" s)) (car acc) (cdr acc)))]
+            [(logbit? i mask) (loop (cdr ps) (+ i 1) (cons (car ps) acc))]
+            [else (loop (cdr ps) (+ i 1) acc)])))
+  (define (bc-even-pairs who args)
+    (when (odd? (length args))
+      (jfail "expected even number of arguments to ~a constructor, got ~a" who (length args)))
+    args)
+  (define (bc-run def envs self slots)
+    (let ([code (bcdef-bytecode def)] [consts (bcdef-constants def)])
+      (define-syntax S (syntax-rules () [(_ i) (vector-ref slots i)]))
+      (let loop ([pc 0] [stk '()])
+        (let* ([w (vector-ref code pc)] [op (bc-op w)])
+          (define-syntax set-a!
+            (syntax-rules () [(_ v) (begin (vector-set! slots (bc-a w) v) (loop (fx+ pc 1) stk))]))
+          (define-syntax set-d!
+            (syntax-rules () [(_ v) (begin (vector-set! slots (bc-d w) v) (loop (fx+ pc 1) stk))]))
+          (define-syntax consume!
+            (syntax-rules () [(_ f) (begin (vector-set! slots (bc-d w) (apply f (reverse stk))) (loop (fx+ pc 1) '()))]))
+          (define (num-cmp f x y) (if (and (number? x) (number? y)) (f x y) (f (jcompare x y) 0)))
+          (case op
+            [(0) (loop (fx+ pc 1) stk)]
+            [(1) ($error (S (bc-d w)))]
+            [(2) (let ([x (S (bc-a w))] [mask (bc-e w)])
+                   (unless (logbit? (bc-type-index x) mask)
+                     (jfail "expected ~a, got ~a" (bc-type-names mask) ($describe x)))
+                   (loop (fx+ pc 1) stk))]
+            [(3) (S (bc-d w))]
+            [(4) jnil]
+            [(5) (set-a! ($+ (S (bc-b w)) (bc-cs w)))]
+            [(6) (set-a! ($+ (S (bc-b w)) (S (bc-c w))))]
+            [(7) (set-a! ($- (S (bc-b w)) (bc-cs w)))]
+            [(8) (set-a! ($- (S (bc-b w)) (S (bc-c w))))]
+            [(9) (set-a! ($* (S (bc-b w)) (bc-cs w)))]
+            [(10) (set-a! ($* (S (bc-b w)) (S (bc-c w))))]
+            [(11) (set-a! ($/ (S (bc-b w)) (bc-cs w)))]
+            [(12) (set-a! ($/ (S (bc-b w)) (S (bc-c w))))]
+            [(13) (set-a! ($div (S (bc-b w)) (S (bc-c w))))]
+            [(14) (set-a! ($mod (S (bc-b w)) (S (bc-c w))))]
+            [(15) (set-a! ($% (S (bc-b w)) (S (bc-c w))))]
+            [(16) (set-a! ($band (S (bc-b w)) (S (bc-c w))))]
+            [(17) (set-a! ($bor (S (bc-b w)) (S (bc-c w))))]
+            [(18) (set-a! ($bxor (S (bc-b w)) (S (bc-c w))))]
+            [(19) (set-a! ($bnot (S (bc-e w))))]
+            [(20) (set-a! ($blshift (S (bc-b w)) (S (bc-c w))))]
+            [(21) (set-a! ($blshift (S (bc-b w)) (bc-cs w)))]
+            [(22) (set-a! ($brshift (S (bc-b w)) (S (bc-c w))))]
+            [(23) (set-a! ($brshift (S (bc-b w)) (bc-cs w)))]
+            [(24) (set-a! ($brushift (S (bc-b w)) (S (bc-c w))))]
+            [(25) (set-a! ($brushift (S (bc-b w)) (bc-c w)))]
+            [(26) (vector-set! slots (bc-e w) (S (bc-a w))) (loop (fx+ pc 1) stk)]
+            [(27) (set-a! (S (bc-e w)))]
+            [(28) (loop (fx+ pc (bc-ds w)) stk)]
+            [(29) (loop (if (jtruthy (S (bc-a w))) (fx+ pc (bc-es w)) (fx+ pc 1)) stk)]
+            [(30) (loop (if (jtruthy (S (bc-a w))) (fx+ pc 1) (fx+ pc (bc-es w))) stk)]
+            [(31) (loop (if (eq? (S (bc-a w)) jnil) (fx+ pc (bc-es w)) (fx+ pc 1)) stk)]
+            [(32) (loop (if (eq? (S (bc-a w)) jnil) (fx+ pc 1) (fx+ pc (bc-es w))) stk)]
+            [(33) (set-a! (num-cmp > (S (bc-b w)) (S (bc-c w))))]
+            [(34) (set-a! (num-cmp > (S (bc-b w)) (bc-cs w)))]
+            [(35) (set-a! (num-cmp < (S (bc-b w)) (S (bc-c w))))]
+            [(36) (set-a! (num-cmp < (S (bc-b w)) (bc-cs w)))]
+            [(37) (set-a! (jequal? (S (bc-b w)) (S (bc-c w))))]
+            [(38) (set-a! (let ([x (S (bc-b w))]) (and (number? x) (= x (bc-cs w)))))]
+            [(39) (set-a! (jcompare (S (bc-b w)) (S (bc-c w))))]
+            [(40) (set-d! jnil)]
+            [(41) (set-d! #t)]
+            [(42) (set-d! #f)]
+            [(43) (set-a! (bc-es w))]
+            [(44) (let ([i (bc-e w)])
+                    (unless (< i (vector-length consts)) (jfail "invalid constant"))
+                    (set-a! (vector-ref consts i)))]
+            [(45 47) (let ([e (bc-b w)] [i (bc-c w)])
+                       (unless (< e (vector-length envs)) (jfail "invalid upvalue environment"))
+                       (let ([env (vector-ref envs e)])
+                         (unless (< i (vector-length env)) (jfail "invalid upvalue index"))
+                         (if (= op 45)
+                             (set-a! (vector-ref env i))
+                             (begin (vector-set! env i (S (bc-a w))) (loop (fx+ pc 1) stk)))))]
+            [(46) (set-d! self)]
+            [(48) (let ([i (bc-e w)] [defs (bcdef-defs def)])
+                    (unless (< i (vector-length defs)) (jfail "invalid funcdef"))
+                    (let* ([fd (vector-ref defs i)] [n (vector-length envs)])
+                      (set-a! (bc-make-function fd
+                                (vector-map (lambda (inherit) (if (or (< inherit 0) (>= inherit n)) slots (vector-ref envs inherit)))
+                                            (bcdef-environments fd))))))]
+            [(49) (loop (fx+ pc 1) (cons (S (bc-d w)) stk))]
+            [(50) (loop (fx+ pc 1) (cons* (S (bc-e w)) (S (bc-a w)) stk))]
+            [(51) (loop (fx+ pc 1) (cons* (S (bc-c w)) (S (bc-b w)) (S (bc-a w)) stk))]
+            [(52) (let* ([x (S (bc-d w))] [xs (bc-indexed x)])
+                    (unless (or (vector? x) (jarray? x) (list? x))
+                      (jfail "expected array|tuple, got ~a" ($describe x)))
+                    (loop (fx+ pc 1) (append (reverse xs) stk)))]
+            [(53) (let ([r (apply $call (S (bc-e w)) (reverse stk))])
+                    (vector-set! slots (bc-a w) r)
+                    (loop (fx+ pc 1) '()))]
+            [(54) (apply $call (S (bc-d w)) (reverse stk))]
+            [(55) (let ([fb (S (bc-b w))])
+                    (unless (jfiber? fb) (jfail "expected fiber, got ~a" ($describe fb)))
+                    (set-a! ($resume fb (S (bc-c w)))))]
+            [(56) (let ([s (max 0 (min 13 (bc-c w)))] [x (S (bc-b w))])
+                    (set-a! (cond [(= s 0) x] [(= s sig-error) ($error x)] [else (emit-checked s x)])))]
+            [(57) (set-a! ($propagate (S (bc-b w)) (S (bc-c w))))]
+            [(58) (set-a! ($in (S (bc-b w)) (S (bc-c w))))]
+            [(59) (set-a! ($get (S (bc-b w)) (S (bc-c w))))]
+            [(60) ($put (S (bc-a w)) (S (bc-b w)) (S (bc-c w))) (loop (fx+ pc 1) stk)]
+            [(61) (set-a! ($get (S (bc-b w)) (bc-c w)))]
+            [(62) ($put (S (bc-a w)) (bc-c w) (S (bc-b w))) (loop (fx+ pc 1) stk)]
+            [(63) (set-a! ($length (S (bc-e w))))]
+            [(64) (consume! $array)]
+            [(65) (consume! $buffer)]
+            [(66) (consume! $string)]
+            [(67) (consume! (lambda xs (apply $struct (bc-even-pairs "struct" xs))))]
+            [(68) (consume! (lambda xs (apply $table (bc-even-pairs "table" xs))))]
+            [(69) (consume! $tuple)]
+            [(70) (consume! $tuple/brackets)]
+            [(71) (set-a! (num-cmp >= (S (bc-b w)) (S (bc-c w))))]
+            [(72) (set-a! (num-cmp <= (S (bc-b w)) (S (bc-c w))))]
+            [(73) (set-a! ($next (S (bc-b w)) (S (bc-c w))))]
+            [(74) (set-a! (not (jequal? (S (bc-b w)) (S (bc-c w)))))]
+            [(75) (set-a! (let ([x (S (bc-b w))]) (not (and (number? x) (= x (bc-cs w))))))]
+            [(76) (set-a! ($cancel (S (bc-b w)) (S (bc-c w))))]
+            [else (jfail "unknown opcode ~a" op)])))))
+
+  ;; -- disasm (asm.c janet_asm_decode_instruction, janet_disasm) --
+  (define (bc-decode w)
+    (let ([op (bc-op w)])
+      (if (>= op bc-op-count)
+          (if (>= w #x80000000) (- w #x100000000) w)
+          (let* ([name (string->symbol (vector-ref bc-op-names op))]
+                 [args (case (vector-ref bc-op-types op)
+                         [(0) '()]
+                         [(S) (list (bc-d w))]
+                         [(L) (list (bc-ds w))]
+                         [(SS ST SC SU SD) (list (bc-a w) (bc-e w))]
+                         [(SI SL) (list (bc-a w) (bc-es w))]
+                         [(SSS SES SSU) (list (bc-a w) (bc-b w) (bc-c w))]
+                         [(SSI) (list (bc-a w) (bc-b w) (bc-cs w))])])
+            (if (fx= 0 (fxand w #x80))
+                (apply $tuple name args)
+                (apply $tuple/brackets name args))))))
+  (define (bc-disasm-field def key)
+    (let ([->arr (lambda (v) (list->jarray (vector->list v)))])
+      (cond
+        [(string=? key "arity") (bcdef-arity def)]
+        [(string=? key "min-arity") (bcdef-min-arity def)]
+        [(string=? key "max-arity") (bcdef-max-arity def)]
+        [(string=? key "bytecode") (->arr (vector-map bc-decode (bcdef-bytecode def)))]
+        [(string=? key "source") (bcdef-source def)]
+        [(string=? key "name") (bcdef-name def)]
+        [(string=? key "vararg") (bcdef-vararg def)]
+        [(string=? key "structarg") (bcdef-structarg def)]
+        [(string=? key "namedargs") (or (bcdef-namedargs def) jnil)]
+        [(string=? key "slotcount") (bcdef-slotcount def)]
+        [(string=? key "symbolmap")
+         (let ([sm (bcdef-symbolmap def)])
+           (if sm
+               (->arr (vector-map (lambda (e) ($tuple (if (eq? (vector-ref e 0) 'upvalue) ($kw "upvalue") (vector-ref e 0))
+                                                      (vector-ref e 1) (vector-ref e 2) (vector-ref e 3)))
+                                  sm))
+               jnil))]
+        [(string=? key "constants") (->arr (bcdef-constants def))]
+        [(string=? key "sourcemap")
+         (let ([sm (bcdef-sourcemap def)])
+           (if sm (->arr (vector-map (lambda (p) ($tuple (car p) (cdr p))) sm)) jnil))]
+        [(string=? key "environments") (->arr (bcdef-environments def))]
+        [(string=? key "defs") (->arr (vector-map bc-disasm (bcdef-defs def)))]
+        [else #f])))
+  (define bc-disasm-keys
+    '("arity" "min-arity" "max-arity" "bytecode" "source" "vararg" "structarg" "namedargs" "name"
+      "slotcount" "symbolmap" "constants" "sourcemap" "environments" "defs"))
+  (define (bc-disasm def)
+    (apply $struct (apply append (map (lambda (k) (list ($kw k) (bc-disasm-field def k))) bc-disasm-keys))))
+  ;; A native closure has no bytecode: only the arity its arity mask shows is reported.
   ;; &opt and & parameters both compile to a rest argument, so for such a function only
   ;; :min-arity is known; a fixed-arity one also gets :arity, :max-arity and :vararg false.
-  ;; asm always fails.
+  (define (bc-native-disasm f)
+    (let* ([m (procedure-arity-mask f)]
+           [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
+           [hi (fx- (integer-length m) 1)])
+      (if (< m 0)
+          ($table ($kw "min-arity") lo)
+          ($table ($kw "arity") hi ($kw "min-arity") lo ($kw "max-arity") hi ($kw "vararg") #f))))
   (define $disasm
     (case-lambda
-      [(f) (unless (procedure? f) (jfail "disasm: expected function, got ~a" ($describe f)))
-           (let* ([m (procedure-arity-mask f)]
-                  [lo (let loop ([i 0]) (if (or (logbit? i m) (fx> i 64)) i (loop (fx+ i 1))))]
-                  [hi (fx- (integer-length m) 1)])
-             (if (< m 0)
-                 ($table ($kw "min-arity") lo)
-                 ($table ($kw "arity") hi ($kw "min-arity") lo ($kw "max-arity") hi ($kw "vararg") #f)))]
-      [(f field) ($get ($disasm f) field)]))
-  (define ($asm . _) (jfail "asm: janetc compiles to native code and has no bytecode assembler"))
+      [(f) (sandbox-assert sb-asm)
+           (unless (procedure? f) (jfail "disasm: expected function, got ~a" ($describe f)))
+           (let ([info (bc-function-info f)])
+             (if info (bc-disasm (car info)) (bc-native-disasm f)))]
+      [(f field)
+       (sandbox-assert sb-asm)
+       (unless (procedure? f) (jfail "disasm: expected function, got ~a" ($describe f)))
+       (unless (jkw? field) (jfail "disasm: expected keyword, got ~a" ($describe field)))
+       (let ([info (bc-function-info f)])
+         (if info
+             (let ([v (bc-disasm-field (car info) (jkw-name field))])
+               (unless v (jfail "unknown disasm key ~a" ($describe field)))
+               v)
+             ($get (bc-native-disasm f) field)))]))
+  (define $asm
+    (case-lambda
+      [(src) ($asm src #f)]
+      [(src flags)
+       (sandbox-assert sb-asm)
+       (let ([opt (and flags
+                       (begin
+                         (unless (jkw? flags) (jfail "asm: expected keyword, got ~a" ($describe flags)))
+                         (string-for-each
+                           (lambda (c) (unless (memv c '(#\o #\1 #\2 #\3))
+                                         (jfail "unexpected flag ~a, expected one of \"o123\"" c)))
+                           (jkw-name flags))
+                         (fx> (string-length (jkw-name flags)) 0)))])
+         (let ([def (bc-asm1 #f src opt)])
+           (unless (= 0 (vector-length (bcdef-environments def)))
+             (jfail "tried to create thunk that needs upvalues"))
+           (bc-make-function def '#())))]))
   (define (jtrace-call f name args)
     (when (hashtable-contains? fbreaks f) (emit-checked sig-debug jnil))
     (when (hashtable-contains? traced f)

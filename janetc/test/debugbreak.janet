@@ -9,7 +9,7 @@
 (debug/unfbreak add1)
 (pp (add1 1))
 (pp (protect (debug/fbreak 1)))
-# disasm reports the arity of a native function; asm is unavailable.
+# disasm reports only the arity of a native function, which has no bytecode to assemble.
 (defn g [a b] a)
 (def d (disasm g))
 (pp [(d :min-arity) (d :max-arity) (d :vararg) (disasm g :bytecode)])
