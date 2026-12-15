@@ -1347,8 +1347,9 @@
                 "redo" (bare "redo" (fn [model] (navigate model {"type" "navigate_checkpoint" "direction" "redo"})))
                 "themes" (fn [model args]
                            (if (empty? args) (open-themes-dialog model)
-                             (try (do (themes/engage-theme :name args) (themes/save-theme-selection args)
-                                    (put model :transcript-dirty true) (show model (string "Theme: " args)))
+                             (try (let [name (themes/canonical-theme-name args)]
+                                    (themes/engage-theme :name name) (themes/save-theme-selection name)
+                                    (put model :transcript-dirty true) (show model (string "Theme: " name)))
                                ([e] (when (empty? (editor/value (model :editor)))
                                       (history/replace-composer-text model (string "/themes " args)))
                                     (show model (if (string/find "not found" (string e))

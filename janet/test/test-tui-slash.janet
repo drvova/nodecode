@@ -1522,6 +1522,19 @@
   (spit (string d "/plain.md") "x")
   (check (nil? ((commands/export-target (string d "/plain") "s.md") 0)) "a bare name's .md file is not replaced unasked"))
 
+(deftest "/themes NAME matches the name ignoring case and hyphens, and says it as the list does"
+  (def was (themes/saved-theme-selection))
+  (def model (frame-model))
+  (type-string model "/themes komorebi")
+  (press model :enter)
+  (check (= "Theme: Komorebi" (status-said model)) (status-said model))
+  (check (= "Komorebi" (themes/saved-theme-selection)) "saved under its own name")
+  (type-string model "/themes hello kitty lo fi")
+  (press model :enter)
+  (check (= "Theme: Hello Kitty Lo-Fi" (status-said model)) (status-said model))
+  (themes/save-theme-selection was)
+  (themes/engage-theme))
+
 (deftest "/themes with a name nobody knows keeps the line and says how to list them"
   (def model (frame-model))
   (type-string model "/themes nosuch")

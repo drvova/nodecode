@@ -219,6 +219,16 @@
       (when (and (string? n) (pos? (length n)) (not (index-of n names))) (array/push names n))))
   names)
 
+(defn canonical-theme-name
+  "The catalog's spelling of NAME, matched ignoring case and taking runs of
+  blanks or hyphens as one (\"hello kitty lo fi\" names \"Hello Kitty
+  Lo-Fi\"); NAME itself when no theme matches."
+  [name &named user]
+  (defn fold [n] (string/join (filter |(pos? (length $)) (string/split " " (string/replace-all "-" " " (string/ascii-lower (string/trim n))))) " "))
+  (def want (fold name))
+  (def names (theme-catalog :user user))
+  (or (find |(= $ name) names) (find |(= (fold $) want) names) name))
+
 # ------------------------------------------------------ an answer's two hues
 # Every colour an answer adds is solved rather than picked: a hue, a
 # saturation, and the lightness at which the two stand a set contrast off
