@@ -2172,4 +2172,27 @@
   (check (not= before ((composer/selected-suggestion model) :text)) "the highlight moved up")
   (press model :escape))
 
+(deftest "sheet: the search edits at a caret that moves, and the field paints it there"
+  (def model (frame-model 120 34))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "beta"} @{:label "gamma"}]
+                                (fn [item] @[]) []))
+  (type-string model "gmma")
+  (frame/compose-frame model)
+  (def end-x ((s :caret) 0))
+  (press model :left) (press model :left) (press model :left)
+  (check (= 1 (sheet/query-caret s)) "Left walks the caret back")
+  (frame/compose-frame model)
+  (check (= (- end-x 3) ((s :caret) 0)) "the field paints the caret where it stands")
+  (type-string model "a")
+  (check (= "gamma" (s :query)) "a typo mended mid-word, not backspaced through")
+  (check (= "gamma" ((sheet/list-sheet-chosen s) :label)) "and the search finds it")
+  (frame/update model (msg/key "a" :mod msg/mod-ctrl))
+  (press model :delete)
+  (check (= "amma" (s :query)) "Ctrl+A then Delete edits at the start")
+  (press model :escape)
+  (check (= "" (s :query)) "Esc still clears it")
+  (press model :left)
+  (check (= "" (s :query)) "with no query the arrows leave it alone")
+  (press model :escape))
+
 (finish)

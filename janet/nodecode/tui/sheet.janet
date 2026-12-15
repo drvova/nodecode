@@ -25,6 +25,7 @@
 (import ./dialog)
 (import ./transcript/layout :as lay)
 (import ../ui/text)
+(import ../ui/field)
 (import ../ui/style)
 (import ../ui/canvas)
 (import ../ui/layout)
@@ -126,31 +127,53 @@
   (def caret (sheet :caret))
   [(canvas-rows canvas) x y (and caret [(+ x (caret 0)) (+ y (caret 1))])])
 
+(defn query-caret
+  "Where the caret stands in SHEET's query: where a key last left it while
+  the query is still the text it left there, else at the end (a query set
+  any other way: a paste, Esc's clear)."
+  [sheet]
+  (def query (or (sheet :query) ""))
+  (def [text caret] (or (sheet :query-caret) [nil nil]))
+  (if (= text query) (min caret (length query)) (length query)))
+
 (defn search-field
   "SHEET's search field on GROUND: its query a column in, else PLACEHOLDER
-  quiet; the caret past the query, in SHEET's :caret."
+  quiet; the caret where the query's keys left it, in SHEET's :caret."
   [sheet placeholder ground]
   (def query (sheet :query))
   (sheet-leaf {}
               (fn [c x y w _]
                 (canvas/fill c x y w 1 (sheet-ink nil :ground ground))
                 (if (pos? (length query))
-                  (put sheet :caret [(canvas/write c (inc x) y (text/clip-tail query (- w 3)) (sheet-ink :composer :ground ground)) y])
+                  (let [room (- w 3)
+                        end (canvas/write c (inc x) y (text/clip-tail query room) (sheet-ink :composer :ground ground))
+                        after (text/display-width (string/slice query (query-caret sheet)))]
+                    # A query wider than the field shows its tail: the caret
+                    # counts back from the end, not past the field's start.
+                    (put sheet :caret [(max (inc x) (- end after)) y]))
                   (canvas/write c (inc x) y (text/clip placeholder (- w 3)) (sheet-ink :muted :ground ground))))))
 
 (defn sheet-type-query
-  "Whether key K edits the search QUERY (a printable character, Space only
-  with SPACE; Backspace, Ctrl+U, Ctrl+W while one is going); SEARCH gets
-  the edited query."
-  [query k search &named space]
+  "Whether key K edits SHEET's search query at its caret (ui/field): a
+  printable character (Space only with SPACE); while a query is going,
+  Backspace, Delete, Ctrl+U/W/K, Ctrl+A/E/B/F, Alt+B/F/D and, but on a
+  stacked sheet (where they open and close the item), Left and Right.
+  SEARCH gets the edited query."
+  [sheet k search &named space]
   (def code (k :code))
   (def ctrl (msg/mod-contains (k :mod) msg/mod-ctrl))
   (def alt (msg/mod-contains (k :mod) msg/mod-alt))
-  (when (or (and (string? code) (not ctrl) (not alt) (>= (in code 0) 32) (or space (not= code " ")))
+  (def query (or (sheet :query) ""))
+  (when (or (and (field/printable? code :ctrl ctrl :alt alt) (or space (not= code " ")))
             (and (pos? (length query))
-                 (or (= code :backspace) (and ctrl (index-of code ["u" "w"])))))
-    (when-let [edited (dialog/edit-text-field query code :ctrl ctrl :alt alt :max keys/max-dialog-search-chars)]
-      (search edited))
+                 (or (index-of code [:backspace :delete])
+                     (and ctrl (index-of code ["u" "w" "k" "a" "e" "b" "f"]))
+                     (and alt (index-of code ["b" "f" "d"]))
+                     (and (not (sheet :stacked)) (index-of code [:left :right])))))
+    (def f @{:text query :caret (query-caret sheet)})
+    (field/key f code :ctrl ctrl :alt alt :max keys/max-dialog-search-chars)
+    (unless (= (f :text) query) (search (f :text)))
+    (put sheet :query-caret [(sheet :query) (f :caret)])
     true))
 
 (var- visible-of "list-sheet-visible, set where it is defined." nil)
@@ -561,12 +584,13 @@
     (and (= code :left) (sheet :open)) (put sheet :open nil)
     (and (= code :enter) (sheet :on-enter)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-enter) model sheet i))
     (and (= code " ") (sheet :on-space)) (when-let [i (list-sheet-chosen sheet)] ((sheet :on-space) model sheet i))
-    (sheet-type-query (sheet :query) k
+    (sheet-type-query sheet k
                       (fn [q]
                         # The row it rested on stays while the new words still
                         # show it, if the operator picked it or the search was
                         # cleared or widened; else the best match.
-                        (def widened (string/has-prefix? q (sheet :query)))
+                        # Fewer characters anywhere (the caret moves) widen it.
+                        (def widened (< (length q) (length (sheet :query))))
                         # Out of a search nothing matched, the pick comes back.
                         (def chosen (let [c (list-sheet-chosen sheet)]
                                       (if c
