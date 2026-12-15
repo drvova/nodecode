@@ -139,9 +139,15 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   `cond`, `and`, `or`, `let`, `comment`, `->`, `->>`, `import`) have boot.janet ports used only by `macex1`;
   other compiler-internal forms (`loop`, `seq`, `each`, `case`, `defn`, ...) are left unexpanded.
   A quoted `'[]` is an empty bracket tuple, kept apart from `()` (as `walk` and the parser keep it).
-- **No VM introspection.** `debug/stack` returns a single placeholder frame without a source
-  position and `debug/stacktrace` prints only the error line. They exist so that code mentioning
-  them (such as Janet's `test/helper.janet`) compiles. Image functions are absent.
+- **Limited VM introspection.** `debug/stack` returns a frame per active natively compiled
+  function, innermost first, with `:name`, `:function` (named functions) and `:locals` (the
+  parameters and the enclosing locals the function refers to, at their current values; locals
+  defined later in its own body are not included), then one placeholder frame without a source
+  position for the top level. There are no `:pc`, `:slots` or source positions, and builtins get
+  no frames. Frames are only recorded when the program (or a module it imports) refers to
+  `debug/stack`; each function then pushes a frame on entry and pops it on return, which costs
+  an allocation per call and turns tail calls into ordinary calls. `debug/stacktrace` prints only
+  the error line. Image functions are absent.
   `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
   signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
   entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,

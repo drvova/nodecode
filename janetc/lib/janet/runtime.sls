@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm jtrace-on jtrace-call $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm jtrace-on jtrace-call jframes-get jframes-set! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -1399,12 +1399,33 @@
             ;; As ev.c sched_id and JANET_FIBER_EV_GCFLAG_CANCELED: each schedule numbers the
             ;; fiber's newest ready entry, so older entries are skipped, and a cancel already
             ;; scheduled makes later schedules (before it runs) do nothing.
-            (mutable sched) (mutable canceled?))
+            (mutable sched) (mutable canceled?)
+            ;; Frames of natively compiled functions running on this fiber, innermost first,
+            ;; recorded only by programs that use debug/stack (see jframes-get).
+            (mutable frames))
     (protocol (lambda (new) (lambda (fn mask k caller status error last sig env wait sup)
-                              (new fn mask k caller status error last sig env wait sup 0 #f))))
+                              (new fn mask k caller status error last sig env wait sup 0 #f '()))))
     (nongenerative janet-fiber))
   (define-thread-local current-fiber 0 #f)
   (define-thread-local root-fiber 1 #f)
+  ;; debug/stack frames: a program that refers to debug/stack has each function push
+  ;; #(function name locals-thunk) here on entry and restore the list on return (lower.sls,
+  ;; %frame-entry); other programs never touch it. Outside any fiber the list lives in root-frames.
+  (define-thread-local root-frames 10 '())
+  (define (jframes-get) (let ([f current-fiber]) (if f (jfiber-frames f) root-frames)))
+  (define (jframes-set! v) (let ([f current-fiber]) (if f (jfiber-frames-set! f v) (set! root-frames v))))
+  ;; (debug/stack fiber) frames for the recorded functions, innermost first, shaped as
+  ;; debug.c doframe: :function, :name and :locals (the parameters and the enclosing locals the
+  ;; function refers to, with their current values). janetc keeps no pc, slots or sources.
+  (define ($debug-frames fb)
+    (list->vector (map (lambda (fr)
+           (let ([t (new-table)] [loc (new-table)])
+             (when (vector-ref fr 0) ($put t ($kw "function") (vector-ref fr 0)))
+             (when (vector-ref fr 1) ($put t ($kw "name") (vector-ref fr 1)))
+             (for-each (lambda (b) ($put loc (car b) (cdr b))) (reverse ((vector-ref fr 2))))
+             ($put t ($kw "locals") loc)
+             t))
+         (cond [(jfiber? fb) (jfiber-frames fb)] [(eq? fb jnil) root-frames] [else '()]))))
   (define sig-error 1) (define sig-debug 2) (define sig-yield 3)
   (define (sig-user n) (fx+ 4 n))
   (define sig-statuses '#(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9))
