@@ -353,14 +353,17 @@ same way; compile time is a warm-cache `build --exe`):
   Janet's reader rejects, then the name) that janetc's `unmarshal` resolves by name, so a peg
   holding `identity` or `=` marshals and unmarshals here. User closures and fibers (compiled or from
   `eval`) have no bytecode, so they marshal by identity within the running program: the value
-  is kept in a table under a fresh id and written as the function (or fiber) lead byte, its
-  free-variable count, a 254 byte, a per-process token, the id and the count again;
-  `unmarshal` returns the same object, so closures sharing state keep sharing it (Janet copies
-  the environment, keeping sharing among the copies). Bytes written by another process (an
-  image saved to disk) fail to unmarshal, and assertions on Janet's exact function, fiber and
-  PEG bytecode layout do not hold. A `core/peg` is written as its source pattern
-  behind a 255 byte, not as Janet's PEG bytecode; Janet rejects it ("invalid 64 bit integer")
-  and janetc rejects Janet's, so each side reads only its own pegs.
+  is kept in a table under a fresh id. A function is written as the function lead byte, its
+  Janet env count (how many enclosing functions' locals it refers to, fixed at lowering time
+  since Chez may optimise captured variables away), a 254 byte, a per-process token, the id and
+  the count again; a fiber as the fiber lead byte, Janet's flags word (signal mask and status)
+  and frame (0 once finished), then the 254 byte, token and id. `unmarshal` returns the same
+  object, so closures sharing state keep sharing it (Janet copies the environment, keeping
+  sharing among the copies). Bytes written by another process (an image saved to disk) fail to
+  unmarshal. A `core/peg` is written as Janet writes it: the bytecode length, constant count,
+  Janet PEG bytecode (from a port of `peg.c`'s compiler) and constants. `unmarshal` checks the
+  bytecode as `peg_unmarshal` does and rebuilds a pattern from it (one grammar rule per
+  instruction, tags as `:tagN`), so pegs pass between janetc and Janet in both directions.
 - `sandbox` takes every capability of `corelib.c` (`:all :asm :chroot :compile :env :exit :ffi
   :ffi-define :ffi-jit :ffi-use :fs :fs-read :fs-temp :fs-write :hrtime :locale :modules :net
   :net-connect :net-listen :sandbox :signal :subprocess :threads :unmarshal`); flags only

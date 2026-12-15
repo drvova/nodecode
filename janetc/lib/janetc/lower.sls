@@ -52,6 +52,22 @@
   (define (jgensym) (set! counter (+ counter 1)) (string->symbol (format "%%g~a" counter)))
   (define (bound? env s) (and (assq s env) #t))
   (define (kind env s) (let ([e (assq s env)]) (and e (cdr e))))
+  ;; Janet's env count for a closure (marsh.c LB_FUNCTION): how many enclosing functions' locals
+  ;; it, or a function nested in it, refers to. build-lambda puts a frame marker under each fn's
+  ;; bindings; a reference that passes markers before reaching a binding that has another marker
+  ;; below it (so not a top-level binding) adds that function to every frame it passed. Chez may
+  ;; optimise captured variables away, so the count is fixed here and carried in the lambda's name.
+  (define fn-frame-key (gensym "fn-frame"))
+  (define (note-ref! env s)
+    (let loop ([e env] [passed '()])
+      (cond [(null? e) (void)]
+            [(eq? (caar e) fn-frame-key) (loop (cdr e) (cons (cdar e) passed))]
+            [(eq? (caar e) s)
+             (let ([owner (assq fn-frame-key (cdr e))])
+               (when owner
+                 (for-each (lambda (fr) (unless (memq (cdr owner) (car fr)) (set-car! fr (cons (cdr owner) (car fr)))))
+                           passed)))]
+            [else (loop (cdr e) passed)])))
   ;; env: alist Janet name -> kind: 'var, 'fn (a defn, safe to call directly) or 'block (an escape).
   (define extend
     (case-lambda [(env names) (extend env names 'var)]
@@ -339,7 +355,9 @@
                      (set! binds (append binds `((,s ,(key-struct more)))))
                      (for-each (lambda (n) (bind! n `($get ,s ($kw ,(symbol->string n))))) (cdr rest)))]))
       ;; The function's own name is never linted as shadowing (specials.c, NO_SHADOWCHECK).
-      (let* ([env (let ([env (extend env names)]) (fluid-let ([eval-env #f]) (extend env (if named (list named) '()) 'fn)))]
+      (let* ([frame (list '())]
+             [env (cons (cons fn-frame-key frame) env)]
+             [env (let ([env (extend env names)]) (fluid-let ([eval-env #f]) (extend env (if named (list named) '()) 'fn)))]
              [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f] [defn-self #f])
                      (with-break body (lambda () (lower-body body env))))]
              ;; trace (corelib.c): a named function reports its calls while it is traced. The
@@ -350,7 +368,11 @@
                                              ,(if more `(cons* ,@req-vars ,more) `(list ,@req-vars)))
                                ,code)
                        code)]
-             [inner `(lambda ,(if more (append req-vars more) req-vars) ,code)])
+             [inner `(lambda ,(if more (append req-vars more) req-vars) ,code)]
+             [envs (length (car frame))]
+             [inner (if (fx> envs 0)
+                        (let ([nm (string->symbol (format "%janet-envs-~a" envs))]) `(let ([,nm ,inner]) ,nm))
+                        inner)])
         (let ([f (if named `(letrec ([,(mangle named) ,inner]) ,(mangle named)) inner)])
           (if (and rest (memq (car rest) '(keys named)))
               `(jkeys-fn! ,f ,(+ (length req) (length opt))
@@ -638,7 +660,8 @@
   (define (lower x env)
     (cond
       [(symbol? x)
-       (cond [(or (bound? env x) (and (hashtable-ref builtins x #f) (not eval-isolated?))) (mangle x)]
+       (cond [(bound? env x) (note-ref! env x) (mangle x)]
+             [(and (hashtable-ref builtins x #f) (not eval-isolated?)) (mangle x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
              [(memq x eval-names) (mangle x)]
              [(and free-symbol-hook (free-symbol-hook x))]
@@ -717,6 +740,7 @@
         [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (not eval-isolated?) (builtin-procedure? head))
          (ordered (mangle head) largs)]
         [(and (symbol? head) (eq? (kind env head) 'fn))
+         (note-ref! env head)
          (ordered (mangle head) largs)]
         [else
          ;; Unknown callee: a procedure, or a data structure/keyword used as a lookup.
@@ -752,6 +776,7 @@
     (cond
       [(symbol? target)
        (unless (bound? env target) (fail "set: unknown variable ~a" target))
+       (note-ref! env target)
        (let ([t (temp "v")]) `(let ([,t ,(lower val env)]) (set! ,(mangle target) ,t) ,t))]
       [(and short-fn-body? (pair? target) (memq (car target) '(++ -- += -= *= /=)) (not (bound? env (car target))))
        (fail "expected 2 element tuple for l-value to set")]

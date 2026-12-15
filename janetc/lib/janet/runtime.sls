@@ -5555,7 +5555,268 @@
   (define LB-STRUCT-PROTO 223) (define LB-TABLE-WEAKK 226) (define LB-TABLE-WEAKV 227)
   (define LB-TABLE-WEAKKV 228) (define LB-TABLE-WEAKK-PROTO 229) (define LB-TABLE-WEAKV-PROTO 230)
   (define LB-TABLE-WEAKKV-PROTO 231) (define LB-ARRAY-WEAK 232)
-  (define peg-marker 255)
+  ;; Janet PEG bytecode (peg.c). marshal writes a core/peg as Janet does: the bytecode length,
+  ;; the constant count, the bytecode words and the constants, with the bytecode produced by
+  ;; this port of peg_compile1. unmarshal checks the bytecode (as peg_unmarshal verifies it)
+  ;; and turns it back into a pattern: a grammar with one rule per instruction it reaches,
+  ;; and keywords :tagN for the capture tags.
+  (define peg-op-names
+    '#(literal nchar notnchar range set look choice sequence if if-not not between gettag
+       capture position argument constant accumulate group replace matchtime error drop
+       backmatch to thru lenprefix readint line column unref capture-num sub til split nth
+       only-tags matchsplice debug))
+  (define (peg-op x) (let loop ([i 0]) (if (eq? (vector-ref peg-op-names i) x) i (loop (fx+ i 1)))))
+  (define (peg->bytecode pat)
+    (let ([bc (make-vector 16 0)] [n 0] [consts '()] [nconst 0]
+          [tags (make-hashtable equal-hash equal?)] [nexttag 1] [depth 1024]
+          [root (cons (make-hashtable equal-hash equal?) #f)])
+      (define (push! w)
+        (when (fx= n (vector-length bc))
+          (let ([v (make-vector (fx* 2 n) 0)]) (do ([i 0 (fx+ i 1)]) ((fx= i n)) (vector-set! v i (vector-ref bc i))) (set! bc v)))
+        (vector-set! bc n (bitwise-and w #xffffffff)) (set! n (fx+ n 1)))
+      (define (reserve k) (let ([i n]) (do ([j 0 (fx+ j 1)]) ((fx= j k) i) (push! 0))))
+      (define (emit! i op . args)
+        (vector-set! bc i (peg-op op))
+        (let loop ([j (fx+ i 1)] [as args])
+          (unless (null? as) (vector-set! bc j (bitwise-and (car as) #xffffffff)) (loop (fx+ j 1) (cdr as)))))
+      (define (const! c) (let ([i nconst]) (set! consts (cons c consts)) (set! nconst (fx+ i 1)) i))
+      (define (tag! t)
+        (unless (jkw? t) (pfail "expected keyword for capture tag, got ~a" ($describe t)))
+        (or (hashtable-ref tags t #f)
+            (let ([k nexttag])
+              (when (fx> k 255) (pfail "too many tags - up to 255 tags are supported per peg"))
+              (set! nexttag (fx+ k 1)) (hashtable-set! tags t k) k)))
+      (define (int x)
+        (cond [(fixnum? x) x]
+              [(and (flonum? x) (flinteger? x) (fl<= -2147483648.0 x 2147483647.0)) (exact x)]
+              [else (pfail "expected integer, got ~a" ($describe x))]))
+      (define (nat x) (let ([i (int x)]) (when (< i 0) (pfail "expected non-negative integer, got ~a" ($describe x))) i))
+      (define (arity a lo hi)
+        (let ([k (length a)])
+          (unless (and (fx<= lo k) (or (fx< hi 0) (fx<= k hi)))
+            (pfail "arity mismatch, expected ~a to ~a arguments, got ~a" lo hi k))))
+      (define (opt-tag a k) (if (fx> (length a) k) (tag! (list-ref a k)) 0))
+      (define (range-of s)
+        (unless (and (string? s) (fx= (string-length s) 2)) (pfail "expected string of length 2 for range"))
+        (values (char->integer (string-ref s 0)) (char->integer (string-ref s 1))))
+      (define (bitmap! i chars)
+        (let ([bm (make-vector 8 0)])
+          (for-each (lambda (c) (let ([w (fxsra c 5)]) (vector-set! bm w (bitwise-ior (vector-ref bm w) (bitwise-arithmetic-shift-left 1 (fxand c 31)))))) chars)
+          (apply emit! i 'set (vector->list bm))))
+      (define (bytes! bv)
+        (let ([len (bytevector-length bv)])
+          (push! (peg-op 'literal)) (push! len)
+          (do ([k 0 (fx+ k 4)]) ((fx>= k len))
+            (push! (let loop ([j 3] [w 0])
+                     (if (fx< j 0) w
+                         (loop (fx- j 1) (bitwise-ior (bitwise-arithmetic-shift-left w 8)
+                                                      (if (fx< (fx+ k j) len) (bytevector-u8-ref bv (fx+ k j)) 0)))))))))
+      (define (lookup-chain g k)
+        (let loop ([g g]) (cond [(not g) #f] [(hashtable-ref (car g) k #f) => (lambda (v) (cons v g))] [else (loop (cdr g))])))
+      (define (grammar-of tab g)
+        (let ([h (make-hashtable equal-hash equal?)])
+          (let-values ([(ks vs) (hashtable-entries tab)])
+            (vector-for-each (lambda (k v) (when (jkw? k) (hashtable-set! h k v))) ks vs))
+          (cons h g)))
+      (define (spec h a g)
+        (define (sub x) (c1 x g))
+        (define (variadic op)
+          (let ([i n] [k (length a)])
+            (push! (peg-op op)) (push! k) (reserve k)
+            (let loop ([j 0] [a a]) (unless (null? a) (let ([r (sub (car a))]) (vector-set! bc (fx+ i 2 j) r)) (loop (fx+ j 1) (cdr a))))))
+        (define (onerule op) (arity a 1 1) (let ([r (reserve 2)]) (emit! r op (sub (car a)))))
+        (define (cap1 op) (arity a 1 2) (let* ([r (reserve 3)] [t (opt-tag a 1)]) (emit! r op (sub (car a)) t)))
+        (define (branch op) (arity a 2 2) (let* ([r (reserve 3)] [x (sub (car a))] [y (sub (cadr a))]) (emit! r op x y)))
+        (define (between lo hi x) (let* ([r (reserve 4)] [lo (lo)] [hi (hi)] [s (sub x)]) (emit! r 'between lo hi s)))
+        (define (tag1 op) (arity a 0 1) (let ([r (reserve 2)]) (emit! r op (opt-tag a 0))))
+        (define (matchtime op)
+          (arity a 2 3)
+          (let* ([r (reserve 4)] [s (sub (car a))] [t (opt-tag a 2)] [ci (const! (cadr a))]) (emit! r op s ci t)))
+        (define (readint mask)
+          (arity a 1 2)
+          (let* ([r (reserve 3)] [t (opt-tag a 1)] [w (nat (car a))])
+            (when (fx> w 8) (pfail "width must be between 0 and 8, got ~a" w))
+            (emit! r 'readint (fxior mask w) t)))
+        (case h
+          [(range)
+           (arity a 1 -1)
+           (if (fx= (length a) 1)
+               (let ([r (reserve 2)]) (let-values ([(lo hi) (range-of (car a))]) (emit! r 'range (fxior lo (fxsll hi 16)))))
+               (let ([r (reserve 9)])
+                 (bitmap! r (apply append (map (lambda (s) (let-values ([(lo hi) (range-of s)]) (iota* lo hi))) a)))))]
+          [(set) (arity a 1 1) (let ([r (reserve 9)]) (bitmap! r (map char->integer (string->list (car a)))))]
+          [(look >)
+           (arity a 1 2)
+           (let* ([r (reserve 3)] [two? (fx= (length a) 2)] [off (if two? (int (car a)) 0)] [s (sub (if two? (cadr a) (car a)))])
+             (emit! r 'look off s))]
+          [(choice +) (variadic 'choice)]
+          [(sequence *) (variadic 'sequence)]
+          [(if) (branch 'if)] [(if-not) (branch 'if-not)] [(lenprefix) (branch 'lenprefix)]
+          [(between) (arity a 3 3) (between (lambda () (nat (car a))) (lambda () (nat (cadr a))) (caddr a))]
+          [(some any) (arity a 1 1) (between (lambda () (if (eq? h 'some) 1 0)) (lambda () #xffffffff) (car a))]
+          [(at-least) (arity a 2 2) (between (lambda () (nat (car a))) (lambda () #xffffffff) (cadr a))]
+          [(at-most) (arity a 2 2) (between (lambda () 0) (lambda () (nat (car a))) (cadr a))]
+          [(opt ?) (arity a 1 1) (between (lambda () 0) (lambda () 1) (car a))]
+          [(repeat) (arity a 2 2) (between (lambda () (nat (car a))) (lambda () (nat (car a))) (cadr a))]
+          [(not !) (onerule 'not)]
+          [(error)
+           (if (null? a) (let ([r (reserve 2)]) (emit! r 'error (sub 0))) (onerule 'error))]
+          [(to) (onerule 'to)] [(thru) (onerule 'thru)] [(drop) (onerule 'drop)] [(only-tags) (onerule 'only-tags)]
+          [(capture <- quote) (cap1 'capture)] [(accumulate %) (cap1 'accumulate)]
+          [(group) (cap1 'group)] [(unref) (cap1 'unref)]
+          [(nth)
+           (arity a 2 3)
+           (let* ([r (reserve 4)] [k (nat (car a))] [s (sub (cadr a))] [t (opt-tag a 2)]) (emit! r 'nth k s t))]
+          [(number)
+           (arity a 1 3)
+           (let* ([r (reserve 4)]
+                  [base (if (and (fx>= (length a) 2) (not (eq? (cadr a) jnil))) (int (cadr a)) 0)]
+                  [t (opt-tag a 2)] [s (sub (car a))])
+             (emit! r 'capture-num s base t))]
+          [(backref ->)
+           (arity a 1 2)
+           (let* ([r (reserve 3)] [s (tag! (car a))] [t (opt-tag a 1)]) (emit! r 'gettag s t))]
+          [(position $) (tag1 'position)] [(line) (tag1 'line)] [(column) (tag1 'column)]
+          [(backmatch) (tag1 'backmatch)]
+          [(argument)
+           (arity a 1 2)
+           (let* ([r (reserve 3)] [t (opt-tag a 1)] [k (nat (car a))]) (emit! r 'argument k t))]
+          [(constant)
+           (arity a 1 2)
+           (let* ([r (reserve 3)] [t (opt-tag a 1)] [ci (const! (car a))]) (emit! r 'constant ci t))]
+          [(debug ??) (arity a 0 0) (emit! (reserve 1) 'debug)]
+          [(replace /)
+           (arity a 2 3)
+           (let* ([r (reserve 4)] [s (sub (car a))] [ci (const! (cadr a))] [t (opt-tag a 2)]) (emit! r 'replace s ci t))]
+          [(cmt) (matchtime 'matchtime)] [(cms) (matchtime 'matchsplice)]
+          [(sub) (branch 'sub)] [(til) (branch 'til)] [(split) (branch 'split)]
+          [(uint) (readint 0)] [(int) (readint #x10)] [(uint-be) (readint #x20)] [(int-be) (readint #x30)]
+          [else (pfail "unknown special ~a" h)]))
+      (define (c1 peg g)
+        (let resolve ([peg peg] [g g] [k 1024])
+          (cond
+            [(fx= k 0) (pfail "reference chain too deep")]
+            [(jkw? peg)
+             (let ([found (lookup-chain g peg)])
+               (if found
+                   (resolve (car found) (cdr found) (fx- k 1))
+                   (let ([d (hashtable-ref peg-builtins peg #f)])
+                     (unless d (pfail "unknown rule ~a" ($describe peg)))
+                     (resolve d g (fx- k 1)))))]
+            [else
+             (let* ([key (jkey peg)]
+                    [tuple? (or (pair? peg) (vector? peg) (null? peg))]
+                    [cached (if tuple? (hashtable-ref (car g) key #f) (let ([f (lookup-chain g key)]) (and f (car f))))])
+               (if (fixnum? cached)
+                   cached
+                   (begin
+                     (when (fx= depth 0) (pfail "peg grammar recursed too deeply"))
+                     (set! depth (fx- depth 1))
+                     (let ([rule n])
+                       (unless (struct? peg)
+                         (hashtable-set! (car (if tuple? g (let up ([g g]) (if (cdr g) (up (cdr g)) g)))) key rule))
+                       (let ([rule
+                              (cond
+                                [(eq? peg #t) (emit! (reserve 2) 'nchar 0) rule]
+                                [(eq? peg #f) (emit! (reserve 2) 'notnchar 0) rule]
+                                [(number? peg)
+                                 (let ([i (int peg)] [r (reserve 2)])
+                                   (cond [(fx>= i 0) (emit! r 'nchar i)]
+                                         [(= i -2147483648) (emit! r 'nchar 0)]
+                                         [else (emit! r 'notnchar (- i))])
+                                   rule)]
+                                [(string? peg) (bytes! (s->bv peg)) rule]
+                                [(jbuffer? peg)
+                                 (let ([bv (make-bytevector (jbuffer-len peg))])
+                                   (bytevector-copy! (jbuffer-bytes peg) 0 bv 0 (jbuffer-len peg)) (bytes! bv) rule)]
+                                [(hashtable? peg)
+                                 (let* ([g2 (grammar-of peg g)] [main (hashtable-ref (car g2) ($kw "main") #f)])
+                                   (unless main (pfail "grammar requires :main rule"))
+                                   (c1 main g2))]
+                                [tuple?
+                                 (let ([t (if (vector? peg) (vector->list peg) peg)])
+                                   (when (null? t) (pfail "tuple in grammar must have non-zero length"))
+                                   (cond [(or (fixnum? (car t)) (and (flonum? (car t)) (flinteger? (car t))))
+                                          (spec 'repeat t g)]
+                                         [(symbol? (car t)) (spec (car t) (cdr t) g)]
+                                         [else (pfail "expected grammar command, found ~a" ($describe (car t)))])
+                                   rule)]
+                                [else (pfail "unexpected peg source")])])
+                         (set! depth (fx+ depth 1))
+                         rule)))))])))
+      (c1 pat root)
+      (values (let ([v (make-vector n)]) (do ([i 0 (fx+ i 1)]) ((fx= i n) v) (vector-set! v i (vector-ref bc i))))
+              (reverse consts))))
+  (define (iota* lo hi) (if (fx> lo hi) '() (cons lo (iota* (fx+ lo 1) hi))))
+  ;; peg_unmarshal's checks, then the pattern the bytecode stands for.
+  (define (bytecode->peg bc consts)
+    (let* ([blen (vector-length bc)] [clen (length consts)] [g (new-table)] [memo (make-eqv-hashtable)])
+      (define (bad) (jfail "invalid peg bytecode"))
+      (define (ref i)
+        (unless (and (>= i 0) (< i blen)) (bad))
+        (or (hashtable-ref memo i #f)
+            (let ([kw ($kw (string-append "r" (number->string i)))])
+              (hashtable-set! memo i kw)
+              (hashtable-set! g kw (decode i))
+              kw)))
+      (define (decode i)
+        (define (w j) (unless (< (+ i j) blen) (bad)) (bitwise-and (vector-ref bc (+ i j)) #xffffffff))
+        (define (nat j) (let ([x (w j)]) (when (> x #x7fffffff) (bad)) x))
+        (define (tag j) (let ([t (w j)]) (if (eqv? t 0) '() (list ($kw (string-append "tag" (number->string t)))))))
+        (define (const j) (let ([k (w j)]) (unless (< k clen) (bad)) (list-ref consts k)))
+        (let ([op (w 0)])
+          (unless (< op (vector-length peg-op-names)) (bad))
+          (case (vector-ref peg-op-names op)
+            [(literal)
+             (let ([len (w 1)])
+               (unless (<= (+ i 2 (fxsra (+ len 3) 2)) blen) (bad))
+               (let ([s (make-string len)])
+                 (do ([k 0 (fx+ k 1)]) ((fx= k len) s)
+                   (string-set! s k (integer->char (fxand (bitwise-arithmetic-shift-right (w (fx+ 2 (fxsra k 2))) (fx* 8 (fxand k 3))) #xff))))))]
+            [(nchar) (nat 1)]
+            [(notnchar) (let ([k (nat 1)]) (if (eqv? k 0) #f (- k)))]
+            [(range)
+             (let* ([x (w 1)] [lo (fxand x #xffff)] [hi (bitwise-arithmetic-shift-right x 16)])
+               (unless (and (<= hi 255) (<= lo hi)) (bad))
+               (list 'range (string (integer->char lo) (integer->char hi))))]
+            [(set)
+             (list 'set (list->string
+                          (let loop ([c 255] [acc '()])
+                            (if (fx< c 0) acc
+                                (loop (fx- c 1) (if (bitwise-bit-set? (w (fx+ 1 (fxsra c 5))) (fxand c 31)) (cons (integer->char c) acc) acc))))))]
+            [(look) (list 'look (let ([x (w 1)]) (if (> x #x7fffffff) (- x #x100000000) x)) (ref (w 2)))]
+            [(choice sequence)
+             (let ([k (w 1)])
+               (unless (<= (+ i 2 k) blen) (bad))
+               (cons (if (fx= op (peg-op 'choice)) '+ '*) (let loop ([j 0]) (if (= j k) '() (cons (ref (w (+ 2 j))) (loop (+ j 1)))))))]
+            [(if if-not lenprefix sub til split) (list (vector-ref peg-op-names op) (ref (w 1)) (ref (w 2)))]
+            [(not error drop to thru only-tags) (list (vector-ref peg-op-names op) (ref (w 1)))]
+            [(between)
+             (let ([lo (nat 1)] [hi (w 2)] [r (ref (w 3))])
+               (cond [(= hi #xffffffff) (list 'at-least lo r)]
+                     [(> hi #x7fffffff) (bad)]
+                     [else (list 'between lo hi r)]))]
+            [(gettag) (cons* 'backref (car (tag 1)) (tag 2))]
+            [(capture accumulate group unref) (cons* (vector-ref peg-op-names op) (ref (w 1)) (tag 2))]
+            [(position line column backmatch) (cons (vector-ref peg-op-names op) (tag 1))]
+            [(argument) (cons* 'argument (nat 1) (tag 2))]
+            [(constant) (cons* 'constant (const 1) (tag 2))]
+            [(replace) (cons* 'replace (ref (w 1)) (const 2) (tag 3))]
+            [(matchtime matchsplice) (cons* (if (fx= op (peg-op 'matchtime)) 'cmt 'cms) (ref (w 1)) (const 2) (tag 3))]
+            [(capture-num)
+             (let ([base (w 2)])
+               (unless (or (eqv? base 0) (<= 2 base 36)) (bad))
+               (cons* 'number (ref (w 1)) (if (eqv? base 0) jnil base) (tag 3)))]
+            [(nth) (cons* 'nth (nat 1) (ref (w 2)) (tag 3))]
+            [(readint)
+             (let ([x (w 1)])
+               (unless (<= (fxand x #xf) 8) (bad))
+               (cons* (vector-ref '#(uint int uint-be int-be) (fxsra (fxand x #x30) 4)) (fxand x #xf) (tag 2)))]
+            [(debug) (list 'debug)]
+            [else (bad)])))
+      (when (fx= blen 0) (bad))
+      (hashtable-set! g ($kw "main") (ref 0))
+      g))
   ;; Values Janet compares by value (janet_equals) share one reference; the rest by identity.
   (define (by-value? x)
     (or (number? x) (string? x) (symbol? x) (jkw? x) (vector? x) (pair? x) (null? x) (struct? x) (jint? x)))
@@ -5616,10 +5877,21 @@
             id))))
   (define (live-ref id)
     (with-mutex live-lock (hashtable-ref live-objects id #f)))
+  ;; Janet's env count for a closure: lowering names a lambda %janet-envs-N when it refers to
+  ;; the locals of N enclosing functions (Chez may drop the captured variables themselves).
   (define (free-count x)
-    (if (procedure? x)
-        (let ([o (inspect/object x)]) (if (eq? (o 'type) 'procedure) (fxmin 127 (o 'length)) 0))
-        0))
+    (let* ([o (and (procedure? x) (inspect/object x))]
+           [c (and o (eq? (o 'type) 'procedure) (o 'code))]
+           [name (and c (c 'name))]
+           [pre "%janet-envs-"])
+      (or (and (string? name) (fx> (string-length name) (string-length pre))
+               (string=? (substring name 0 (string-length pre)) pre)
+               (let ([n (string->number (substring name (string-length pre) (string-length name)))])
+                 (and (fixnum? n) (fxmin 127 n))))
+          0)))
+  ;; Janet's fiber status codes (JANET_STATUS_*), for the flags word of a marshalled fiber.
+  (define fiber-status-codes
+    '(dead error debug pending user0 user1 user2 user3 user4 user5 user6 user7 user8 user9 alive new))
   (define ($marshal x . opt)
     (let* ([rreg (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) #f)]
            [opt (if (pair? opt) (cdr opt) '())]
@@ -5707,11 +5979,19 @@
                (mark! x)))]
         [(and (procedure? x) (begin (fill-core-registry!) (table-lookup $make-image-dict (jkey x) #f)))
          => (lambda (name) (mark! x) (byte! LB-FUNCTION) (byte! fn-marker) (str! (symbol->string name)))]
-        [(or (procedure? x) (jfiber? x))
+        [(procedure? x)
          (let ([n (free-count x)])
            (mark! x)
-           (byte! (if (procedure? x) LB-FUNCTION LB-FIBER)) (int! n) (byte! live-marker)
+           (byte! LB-FUNCTION) (int! n) (byte! live-marker)
            (int! live-token) (int! (live-id! x)) (int! n))]
+        [(jfiber? x)   ; marsh.c: flags (signal mask | status << 16) and frame (0 once finished)
+         (let* ([st (jfiber-status x)]
+                [code (let loop ([l fiber-status-codes] [i 0]) (cond [(null? l) 0] [(eq? (car l) st) i] [else (loop (cdr l) (fx+ i 1))]))])
+           (mark! x)
+           (byte! LB-FIBER)
+           (int! (bitwise-ior (bitwise-and (jfiber-mask x) #xffff) (bitwise-arithmetic-shift-left code 16)))
+           (int! (if (memq st '(dead error)) 0 1))
+           (byte! live-marker) (int! live-token) (int! (live-id! x)))]
         [(or (jchan? x) (jtchan? x))
          (byte! LB-ABSTRACT) (one 'core/channel)
          (byte! (if (jtchan? x) 1 0))
@@ -5732,11 +6012,20 @@
                  (if (zero? u)
                      (begin (byte! (fx+ #xf0 (length acc))) (for-each byte! (reverse acc)))
                      (loop (bitwise-arithmetic-shift-right u 8) (cons (bitwise-and u #xff) acc))))))]
-        [(jpeg? x)
+        [(jpeg? x)   ; peg.c peg_marshal
          (byte! LB-ABSTRACT) (one 'core/peg)
-         (byte! peg-marker)
-         (mark! x)
-         (one (jpeg-pattern x))]
+         (let-values ([(bc consts) (peg->bytecode (jpeg-pattern x))])
+           (let ([len (vector-length bc)])   ; janet_marshal_size: push64
+             (if (<= len #xf0)
+                 (byte! len)
+                 (let loop ([u len] [acc '()])
+                   (if (zero? u)
+                       (begin (byte! (fx+ #xf0 (length acc))) (for-each byte! (reverse acc)))
+                       (loop (bitwise-arithmetic-shift-right u 8) (cons (bitwise-and u #xff) acc))))))
+           (int! (length consts))
+           (mark! x)
+           (vector-for-each (lambda (w) (int! (if (> w #x7fffffff) (- w #x100000000) w))) bc)
+           (for-each one consts))]
         [else (cannot x)]))
     (one x))
   (define ($unmarshal b . opt) (sandbox-assert sb-unmarshal)
@@ -5788,12 +6077,22 @@
                     [c (push! (if threaded? (make-jtchan (make-mutex) cap q closed?) (make-jchan cap q (q-new) (q-new) closed?)))])
                (do ([i 0 (fx+ i 1)]) ((fx= i count) c) (q-push! q (one)))))]
           [(core/peg)
-           (unless (and (fx< pos end) (fx= (bytevector-u8-ref bv pos) peg-marker))
-             (jfail "cannot unmarshal core/peg: Janet's PEG bytecode is not readable by janetc"))
-           (set! pos (fx+ pos 1))
-           (let ([slot nlookup])
+           (let* ([b (u8)]
+                  [len (if (fx<= b #xf0)
+                           b
+                           (let ([n (fx- b #xf0)])
+                             (when (fx> n 8) (jfail "invalid 64 bit integer"))
+                             (eos! (fx+ pos (fx- n 1)))
+                             (do ([i (fx- n 1) (fx- i 1)] [acc 0 (+ (* acc 256) (bytevector-u8-ref bv (fx+ pos i)))])
+                                 ((fx< i 0) (set! pos (fx+ pos n)) acc))))]
+                  [_ (unless (<= 1 len #x7fffffff) (jfail "invalid peg bytecode length"))]
+                  [nconst (readint)]
+                  [_ (when (< nconst 0) (jfail "invalid peg constant count"))]
+                  [slot nlookup])
              (push! jnil)
-             (let ([p ($peg/compile (one))])
+             (let* ([bc (let loop ([i 0] [acc '()]) (if (= i len) (list->vector (reverse acc)) (loop (+ i 1) (cons (readint) acc))))]
+                    [consts (let loop ([k 0]) (if (= k nconst) '() (let ([c (one)]) (cons c (loop (+ k 1))))))]
+                    [p ($peg/compile (bytecode->peg bc consts))])
                (hashtable-set! lookup slot p)
                p))]
           [(core/s64 core/u64)   ; int64_unmarshal: read64
@@ -5842,20 +6141,29 @@
              (let ([v (table-lookup $load-image-dict (jkey name) jnil)])
                (when (eq? v jnil) (jfail "cannot unmarshal function ~a: not in janetc's core registry" name))
                (push! v)))]
-          [(and (or (fx= lead LB-FUNCTION) (fx= lead LB-FIBER))
+          [(fx= lead LB-FIBER)
+           (set! pos (fx+ pos 1))
+           (let* ([flags (readint)] [frame (readint)] [status (fxand (bitwise-arithmetic-shift-right flags 16) #xff)])
+             (when (and (eqv? frame 0) (not (memv status '(0 1))))
+               (jfail "fiber has no stack frame but a resumable status"))
+             (unless (and (fx< pos end) (fx= (bytevector-u8-ref bv pos) live-marker))
+               (jfail "cannot unmarshal a fiber: janetc has no bytecode interpreter"))
+             (set! pos (fx+ pos 1))
+             (let* ([token (readint)] [id (readint)] [v (and (eqv? token live-token) (live-ref id))])
+               (unless v (jfail "cannot unmarshal a fiber from another program image: janetc has no bytecode interpreter"))
+               (unless (jfiber? v) (jfail "invalid live object"))
+               (push! v)))]
+          [(and (fx= lead LB-FUNCTION)
                 (fx< (fx+ pos 2) end) (fx= (bytevector-u8-ref bv (fx+ pos 2)) live-marker))
            (set! pos (fx+ pos 1))
            (let* ([n (readint)] [_ (set! pos (fx+ pos 1))] [token (readint)] [id (readint)] [n2 (readint)]
                   [v (and (eqv? token live-token) (live-ref id))])
-             (unless v (jfail "cannot unmarshal a ~a from another program image: janetc has no bytecode interpreter"
-                              (if (fx= lead LB-FUNCTION) "function" "fiber")))
+             (unless v (jfail "cannot unmarshal a function from another program image: janetc has no bytecode interpreter"))
              (unless (and (eqv? n n2) (eqv? n (free-count v))) (jfail "invalid function environment count"))
-             (unless (if (fx= lead LB-FUNCTION) (procedure? v) (jfiber? v)) (jfail "invalid live object"))
+             (unless (procedure? v) (jfail "invalid live object"))
              (push! v))]
           [(fx= lead LB-FUNCTION)
            (jfail "cannot unmarshal a function: janetc has no bytecode interpreter")]
-          [(fx= lead LB-FIBER)
-           (jfail "cannot unmarshal a fiber: janetc has no bytecode interpreter")]
           [(fx= lead LB-ABSTRACT) (set! pos (fx+ pos 1)) (abstract!)]
           [(or (fx= lead LB-REFERENCE) (fx= lead LB-ARRAY) (fx= lead LB-ARRAY-WEAK) (fx= lead LB-TUPLE)
                (fx= lead LB-STRUCT) (fx= lead LB-STRUCT-PROTO) (fx<= LB-TABLE lead LB-TABLE-PROTO)

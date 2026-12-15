@@ -74,3 +74,4 @@
 (print (err |(unmarshal "\xD7\x00")))
 (print (err |(unmarshal "\xD9\xCF\x01q")))
 (print (err |(unmarshal (string/from-bytes 217 207 8 ;(string/bytes "core/peg") 3))))
+(pp (peg/match (unmarshal (string/from-bytes 217 207 8 ;(string/bytes "core/peg") 2 0 1 1)) "a"))
