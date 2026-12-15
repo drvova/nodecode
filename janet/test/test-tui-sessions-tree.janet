@@ -453,6 +453,20 @@
            @{"id" "f" "title" :null "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 0}])
   (def rows (commands/session-tree-rows es @{"p" true} nil NOW-MS))
   (def fork (find |(= "f" ($ :value)) rows))
-  (check (string/find "Fork of List numbers 1 to 60" (fork :label)) (fork :label)))
+  (check (string/find "Fork of List numbers 1 to 60" (fork :label)) (fork :label))
+  (check (= "Fork of List numbers 1 to 60" (fork :shown)) "F2 starts from the name shown")
+  (check (nil? ((find |(= "p" ($ :value)) rows) :shown)) "a titled row starts from its title"))
+
+(deftest "rename: a fork not yet named starts from the name its header shows"
+  (def model (m/make-model :session-id "f"))
+  (frame/update model (msg/window-size 100 30))
+  (put model :session-label "Fork of List numbers 1 to 60")
+  (commands/put-handlers)
+  ((commands/handlers "rename") model "")
+  (check (= "Fork of List numbers 1 to 60" ((dialog/current model) :input)) "prefilled")
+  (dialog/set-dialog model nil)
+  (put model :session-label "fix the build")
+  ((commands/handlers "rename") model "")
+  (check (= "" ((dialog/current model) :input)) "an unforked session's prompt is not a name"))
 
 (finish)

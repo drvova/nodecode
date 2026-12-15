@@ -326,6 +326,8 @@
                                                                 (or (fork-name e) "(untitled)"))))))
       (def r (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
                   :value id :title (e "title") :depth depth :forks n
+                  :shown (when-let [f (and (not (string? (e "title"))) (not (string? (e "prompt"))) (fork-name e))]
+                           (first (title-within f 64)))
                   :badge (when (= here id) ["current" :success])))
       (array/push out r)
       (array/push listed [r e n])
@@ -534,7 +536,8 @@
                       (when-let [r (dialog/picker-highlighted-row dialog)]
                         (def sid (r :value))
                         # Back to this list as it stood: its tab, its search, the row renamed.
-                        (rename-session model sid (r :title)
+                        # Pre-filled with the name the row shows, a fork's `Fork of …' included.
+                        (rename-session model sid (or (let [t (r :title)] (when (string? t) t)) (r :shown))
                                         (fn [model title]
                                           (when-let [e (by-id sid)] (when (and title (table? e)) (put e "title" title)))
                                           (dialog/set-dialog model d)
@@ -1338,7 +1341,11 @@
                 "rename" (fn [model args]
                            (def sid (session-id model))
                            (if (empty? args)
-                             (rename-session model sid (model :session-title))
+                             (rename-session model sid (or (model :session-title)
+                                                           # A fork not yet named starts from the `Fork of …' its header shows.
+                                                           (when-let [t (format/text? (model :session-label))]
+                                                             (when (string/has-prefix? "Fork of " t)
+                                                               (first (title-within (util/first-line (string/trim t)) 64))))))
                              (let [[title cut] (title-within args 64)]
                                (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
                                          (fn [model v] (if (v :error) (show model (v :error) :error-p true)
