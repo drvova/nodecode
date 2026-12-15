@@ -1278,10 +1278,10 @@
   (def rows [;(frame/compose-frame model)
              ;(map |(string ($ :label) "  " ($ :detail)) (dialog/picker-visible-rows d))])
   (each what ["Today, $1.25 across 2 sessions." "since Dec 1 · API-equivalent prices" "Spend" "$1.25  at API prices"
-              "Model calls" "12  requests to a model" "5 turns" "50%  of the prompt read from cache" "820ms  slow ones 2.4s"
+              "Model calls" "12  requests to a model" "5 turns" "50%  of the prompt reads" "820ms  slow ones 2.4s"
               "Models" "cyber-v1" "Costliest sessions" "Costly today" "src/app" "Folders" "nodecode.ai account" "Base plan"]
     (check (rows-carry? rows what) (string "today says " what)))
-  (check (rows-carry? (frame/compose-frame model) "calls · from cache · spend") "a table's column header still shows")
+  (check (rows-carry? (frame/compose-frame model) "calls · cache hit · spend") "a table's column header still shows")
   (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
   (def starts (seq [words :in ["at API prices" "requests to a model" "of the prompt read" "slow ones" "ended in an error"]
                     :let [line (find |(string/find words $) frame)]]
@@ -1289,7 +1289,7 @@
   (check (and (all identity starts) (= 1 (length (distinct starts)))) (string "the stats' words start at one column: " (string/format "%j" starts)))
   (frame/update model (msg/window-size 80 30))
   (def narrow (map mouse/plain-frame-row (frame/compose-frame model)))
-  (check (rows-carry? narrow "of the prompt read from cache") (string "at 80 a stat's words are whole: " (string/join narrow "\n")))
+  (check (rows-carry? narrow "of the prompt reads") (string "at 80 a stat's words are whole: " (string/join narrow "\n")))
   (frame/update model (msg/window-size 140 44))
   (check (all |(or ($ :heading) (not (string/has-prefix? "Models" (string/trim ($ :label)))))
               (dialog/picker-visible-rows d)) "a table's title is a heading the arrows pass")

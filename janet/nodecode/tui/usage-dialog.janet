@@ -121,7 +121,7 @@
                       ["Model calls" (account/grouped (or (field totals "calls") 0)) "requests to a model"]
                       ["Sessions" (account/grouped (or (field totals "sessions") 0))
                        (usage/counted (or (field totals "turns") 0) "turn")]
-                      ["From cache" (usage/share-text (field totals "cached_share")) "of the prompt read from cache"]
+                      ["Cache hit" (usage/share-text (field totals "cached_share")) "of the prompt reads"]
                       ["First word, typical" (usage/ms-text (field usage "wait_p50_ms"))
                        (string "slow ones " (usage/ms-text (field usage "wait_p90_ms")))]
                       ["Failed turns" (account/grouped (or (field totals "failed_turns") 0)) "ended in an error"]]
@@ -129,7 +129,7 @@
            (seq [[name value words] :in stats]
              (def value (string value))
              (r name (string (lay/spaces (- most (theme/text-display-width value))) value "  " words))))
-        ;(table "Models" "calls · from cache · spend" (array/slice models 0 (min 8 (length models)))
+        ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
                 |(string (account/grouped (or (field $ "calls") 0)) " · " (usage/share-text (field $ "cached_share"))
                          " · " (usage/usd-text (field $ "cost_usd"))))

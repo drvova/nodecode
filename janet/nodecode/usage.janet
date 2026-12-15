@@ -330,7 +330,9 @@
 (defn sum-json
   "SUM's numbers as the usage read sends them, then MORE's keys and values."
   [sum & more]
-  (def sent (+ (sum :input) (sum :cached) (sum :write)))
+  # The cache hit as the header and /context count it: reads over fresh
+  # input and reads (a write is a miss the next round reads back).
+  (def sent (+ (sum :input) (sum :cached)))
   (def o @{"calls" (sum :calls) "unpriced" (- (sum :calls) (sum :priced)) "sessions" (sum :sessions)
            "input" (sum :input) "cached" (sum :cached) "cache_write" (sum :write) "output" (sum :output)})
   (when (pos? (sum :priced)) (put o "cost_usd" (or (sum :cost) 0)))
@@ -673,7 +675,7 @@
             (cond (and (number? saved) (> saved 0.005)) (string "Reusing the prompt from cache saved about " (usd-text saved) ".")
                   (and (number? saved) (< saved -0.005))
                   (string "Writing the prompt to cache cost about " (usd-text (- saved)) " more than reading it back saved.")
-                  (field totals "cached_share") (string (share-text (field totals "cached_share")) " of the prompt came from cache."))
+                  (field totals "cached_share") (string "The cache answered " (share-text (field totals "cached_share")) " of prompt reads."))
             (when (pos? acct)
               (string (if (= acct 1) "1 call ran" (string (grouped acct) " calls ran"))
                       " on your nodecode.ai account, paid in its plan's requests or its credit."))
