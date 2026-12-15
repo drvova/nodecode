@@ -348,7 +348,10 @@
       (let* ([ps (map (lambda (i) (string->symbol (format "$~a" i))) (iota (+ max-idx 1)))]
              [params (list->vector (append ps (if rest? '(& $&) '())))]
              [alias (if (> max-idx -1) `((def $ $0)) '())])
-        (lower-fn `(fn ,params ,@alias ,body) env))))
+        (fluid-let ([short-fn-body? #t]) (lower-fn `(fn ,params ,@alias ,body) env)))))
+  ;; short-fn macro-expands its whole body first (boot.janet macex), set targets included, so
+  ;; there a target like (-- x) becomes (set x ...), a 3-element l-value that set rejects.
+  (define short-fn-body? #f)
 
   ;; ---- modules -------------------------------------------------------------------------
   ;; (import ./path :as name | :prefix "p/") and (use ./path) splice the module's forms in place.
@@ -669,11 +672,35 @@
                 (if (procedure? ,f) (,f ,@ts) ($apply-ds ,f (list ,@ts))))))])))
 
   ;; ---- special forms -----------------------------------------------------------------------
+  ;; Under compile with a lints array, an if whose condition is a constant reports the branch it
+  ;; never takes, as specials.c janetc_if/janetc_throwaway do (strict level). Constants are
+  ;; literals, quoted forms and, inside a function, (def name constant).
+  (define (constant-cond x env)
+    (cond [(or (eq? x jnil) (eq? x #f)) 'false]
+          [(or (boolean? x) (number? x) (string? x) (jkw? x)) 'true]
+          [(and (pair? x) (eq? (car x) 'quote) (pair? (cdr x)) (not (bound? env 'quote)))
+           (if (or (eq? (cadr x) jnil) (eq? (cadr x) #f)) 'false 'true)]
+          [(and (pair? x) (eq? (car x) 'def) (> fn-depth 0) (not (bound? env 'def))
+                (= (length x) 3) (symbol? (cadr x)))
+           (constant-cond (caddr x) env)]
+          [else #f]))
+  (define (dead-code-lint! c branches env)
+    (when eval-env
+      (let ([lints ($dyn ($kw "macro-lints"))] [k (constant-cond c env)])
+        (when (and k (jarray? lints))
+          (let ([dead (if (eq? k 'true)
+                          (if (pair? (cdr branches)) (cadr branches) jnil)
+                          (car branches))])
+            (unless (eq? dead jnil)
+              ($array/push lints (vector ($kw "strict") jnil jnil
+                                         (format "dead code, consider removing ~a" ($describe dead))))))))))
   (define (lower-set target val env)
     (cond
       [(symbol? target)
        (unless (bound? env target) (fail "set: unknown variable ~a" target))
        (let ([t (temp "v")]) `(let ([,t ,(lower val env)]) (set! ,(mangle target) ,t) ,t))]
+      [(and short-fn-body? (pair? target) (memq (car target) '(++ -- += -= *= /=)) (not (bound? env (car target))))
+       (fail "expected 2 element tuple for l-value to set")]
       [(and (pair? target) (= (length target) 2))
        (let ([t (temp "v")])
          `(let ([,t ,(lower val env)]) ($put ,(lower (car target) env) ,(lower (cadr target) env) ,t) ,t))]
@@ -891,6 +918,7 @@
            (lower (apply f (cdr a)) env)))]
       ;; A def in the condition is visible in both branches (specials.c janetc_if condscope).
       [(if) (lambda (a env)
+              (dead-code-lint! (car a) (cdr a) env)
               (with-scope-defs (car a) env
                 (lambda (env)
                   `(if ,(truthy (lower (car a) env)) ,(lower (cadr a) env)
@@ -1080,7 +1108,8 @@
     (let ([need (filter (lambda (f) (not (for-all (lambda (n) (hashtable-ref eval-loaded n #f)) (definer-names f))))
                         (prelude-forms eval-prelude forms "."))])
       (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! eval-loaded n #t)) (definer-names f))) need)
-      (unless (null? need) (lower-body* (append need (core-registrations need)) '() #f))))
+      ;; Prelude code is not the user's: it reports no lints.
+      (unless (null? need) (fluid-let ([eval-env #f]) (lower-body* (append need (core-registrations need)) '() #f)))))
   ;; The registration forms for the public prelude functions among forms (private helpers
   ;; carry a space in their renamed names).
   (define (core-registrations forms)

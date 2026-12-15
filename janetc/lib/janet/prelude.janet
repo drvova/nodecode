@@ -367,16 +367,22 @@
 
 # ---- macros --------------------------------------------------------------------------
 (defmacro if-let [bindings tru &opt fal]
-  (if (zero? (length bindings))
-    tru
-    (do
-      (def pat (in bindings 0))
-      (def s (gensym))
-      (def more (tuple/slice bindings 2))
-      ~(do (def ,s ,(in bindings 1))
-         (if ,s
-           (do (def ,pat ,s) ,(if (zero? (length more)) tru ~(if-let ,more ,tru ,fal)))
-           ,fal)))))
+  (def len (length bindings))
+  (if (= 0 len) (error "expected at least 1 binding"))
+  (if (odd? len) (error "expected an even number of bindings"))
+  (defn aux [i]
+    (if (>= i len)
+      tru
+      (do
+        (def bl (in bindings i))
+        (def br (in bindings (+ 1 i)))
+        (if (symbol? bl)
+          ~(if (def ,bl ,br) ,(aux (+ 2 i)) ,fal)
+          (let [sym (gensym)]
+            ~(if (def ,sym ,br)
+               (do (def ,bl ,sym) ,(aux (+ 2 i)))
+               ,fal))))))
+  (aux 0))
 (defmacro when-let [bindings & body] ~(if-let ,bindings (do ,;body)))
 (defmacro if-not [condition then &opt else] ~(if ,condition ,else ,then))
 (defmacro assert [x &opt err]

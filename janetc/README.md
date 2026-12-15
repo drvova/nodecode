@@ -157,8 +157,10 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   (`binding x is shadowing a binding`, `... a top-level binding`, `top-level binding x is
   shadowing another top-level binding`, all `:strict`) and, for calls to an environment-bound
   `&keys`/`&named` function, an odd number of key arguments or an unknown `&named` key
-  (`:normal`). Lints carry no line or column. The dead-code lint for a constant `if` condition,
-  the macro-shadowing lint and the unused-binding lint are not produced, and `*optimize*` is
+  (`:normal`). An `if` whose condition is a literal, a quoted form or (inside a function) a
+  `def` of one reports its untaken branch as `dead code, consider removing ...` (`:strict`);
+  `if-let` is boot.janet's, so `(if-let [_ nil] ...)` does too. Lints carry no line or column.
+  The macro-shadowing lint and the unused-binding lint are not produced, and `*optimize*` is
   accepted but has no effect. An environment's `:missing-symbol` function supplies a binding
   entry for an unknown symbol, as in `compile.c`; `defglobal` and `varglobal` are boot.janet's.
 - **Special forms and macro values.** As in Janet, `def var fn do if quote quasiquote unquote
