@@ -109,6 +109,8 @@
   (define (init-ct-env!)
     (set! ct-env (copy-environment (environment '(chezscheme) '(janet runtime)) #t))
     (set! macros (make-eq-hashtable))
+    (set! redef? #f)
+    (set! redef-names '())
     (set! macro-values (make-eq-hashtable))
     (set! value-names (make-eq-hashtable))
     (define-top-level-value '%%macro-ref (lambda (name) (hashtable-ref macros name #f)) ct-env)
@@ -116,6 +118,10 @@
     ;; Code run at compile time keeps the trace test (see lower-program).
     (eval '(define-syntax %trace-entry
              (syntax-rules () [(_ f name args) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name args))]))
+          ct-env)
+    (eval '(define-syntax %bcall
+             (syntax-rules () [(_ f name (b ...) (t ...))
+                               (let* (b ...) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name (list t ...))) (f t ...))]))
           ct-env)
     (vector-for-each
       (lambda (name) (guard (c [#t (void)]) (register-value! (ct-eval (mangle name)) name)))
@@ -517,6 +523,17 @@
               (loop (cdr rest) (cons (car rest) mods) doc)))))
   (define (with-entries entries body)
     (if (null? entries) body `(begin ,@entries ,body)))
+  ;; (setdyn :redef x) at top level (boot.janet *redef*) changes how later top-level defs
+  ;; compile, as Janet compiles each top-level form after running the previous ones.
+  (define redef? #f)
+  (define redef-names '())
+  (define (redef-setting f env)
+    (and (list? f) (= (length f) 3) (eq? (car f) 'setdyn) (not (bound? env 'setdyn))
+         (let ([k (cadr f)] [v (caddr f)])
+           (and (or (and (jkw? k) (string=? ($string k) "redef")) (and (eq? k '*redef*) (not (bound? env k))))
+                (cond [(or (eq? v #t) (and (number? v))) 'on]
+                      [(or (eq? v #f) (eq? v 'nil) (eq? v jnil)) 'off]
+                      [else #f])))))
   (define (lower-body forms env) (lower-body* forms env #f))
   ;; top? is true for the forms of the program's top-level scope (Janet's JANET_SCOPE_TOP).
   (define (lower-body* forms env top?)
@@ -524,6 +541,15 @@
         '(void)
         (let ([f (expand-macros (car forms) env)] [more (cdr forms)])
           (cond
+            [(and (def-form? f) top? (= fn-depth 0) (symbol? (cadr f)) (memq (cadr f) redef-names)
+                  (eq? (kind env (cadr f)) 'var))
+             ;; Under (dyn :redef), a top-level name defined again is assigned instead of
+             ;; shadowed, so code compiled against the earlier definition sees the new value.
+             (let* ([n (cadr f)]
+                    [entries (if (eq? (car f) 'def) (binding-entries (list n) (reverse (cdr (reverse (cddr f)))) env) '())])
+               `(begin (set! ,(mangle n) ,(lower (car (last-pair f)) env))
+                       ,@entries
+                       ,(if (null? more) (mangle n) (lower-body* more env top?))))]
             [(def-form? f)
              ;; (def pattern doc/meta... value): the value is always the last element.
              (let ([pat (cadr f)] [val (car (last-pair f))])
@@ -532,6 +558,8 @@
                    (let-values ([(binds names) (destructure pat (lower val env) env)])
                      (when (and (= fn-depth 0) (symbol? pat))
                        (ct-define-lazy! pat (cadar binds)))
+                     (when (and redef? top? (= fn-depth 0) (symbol? pat))
+                       (set! redef-names (cons pat redef-names)))
                      (let* ([env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names))]
                             [entries (if (and top? (eq? (car f) 'def))
                                          (binding-entries names (reverse (cdr (reverse (cddr f)))) env2)
@@ -568,6 +596,10 @@
             [(and (pair? f) (memq (car f) '(import use)))
              (lower-body* (append (load-module f) more) env top?)]
             [(null? more) (with-scope-defs f env (lambda (env) (lower f env)))]
+            [(and top? (redef-setting f env))
+             => (lambda (v) (let ([e (lower f env)])
+                              (set! redef? (eq? v 'on))
+                              `(begin ,e ,(lower-body* more env top?))))]
             [else (with-scope-defs f env
                     (lambda (env)
                       (let ([rest (lower-body* more env top?)] [e (lower f env)])
@@ -661,7 +693,10 @@
            `(let* ([,a ,(car largs)] [,b ,(cadr largs)])
               (if (and (fixnum? ,a) (fixnum? ,b)) ,(if (cdr spec) `(jnorm ,fast) fast) (,(mangle head) ,a ,b))))]
         [(and (symbol? head) (not (bound? env head)) (hashtable-ref builtins head #f) (not eval-isolated?) (builtin-procedure? head))
-         (ordered (mangle head) largs)]
+         ;; %bcall gives calls of runtime builtins the trace/debug/fbreak entry hook that
+         ;; compiled named functions have (see lower-program).
+         (let-values ([(ts binds) (bind-temps largs)])
+           `(%bcall ,(mangle head) ,(symbol->string head) ,binds ,ts))]
         [(and (symbol? head) (eq? (kind env head) 'fn))
          (ordered (mangle head) largs)]
         [else
@@ -1224,7 +1259,7 @@
            ;; Names resolve statically, so a function can only become traced if the program
            ;; refers to trace. Without it, the entry test on every named function is dropped.
            [traced? (let scan ([e body])
-                      (cond [(memq e '($trace $debug/fbreak)) #t]
+                      (cond [(memq e '($trace $debug/fbreak $debug/unfbreak)) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))]
            [body (let walk ([e body])
@@ -1232,6 +1267,11 @@
                           (if traced?
                               `(if (eq? (unbox jtrace-on) 0) (void) (jtrace-call ,@(walk (cdr e))))
                               '(void))]
+                         [(and (pair? e) (eq? (car e) '%bcall))
+                          (let ([f (cadr e)] [binds (walk (cadddr e))] [ts (walk (car (cddddr e)))])
+                            (if traced?
+                                `(let* ,binds (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call ,f ,(caddr e) (list ,@ts))) (,f ,@ts))
+                                `(let* ,binds (,f ,@ts))))]
                          [(and (pair? e) (eq? (car e) '$kw) (pair? (cdr e)) (string? (cadr e)) (null? (cddr e)))
                           (or (hashtable-ref kws (cadr e) #f)
                               (let ([t (temp "kw")]) (hashtable-set! kws (cadr e) t) t))]

@@ -62,7 +62,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   capture a Chez primitive or a temporary.
 - **Blocks** are lowered in order. `def`/`var` become nested `let*`, and runs of neighbouring
   `defn` become one `letrec*`, so the functions in a run can call each other; a name defined again
-  starts a new run, so the redefinition shadows the first from there on. `set` becomes `set!`,
+  starts a new run, so the redefinition shadows the first from there on. After a top-level
+  `(setdyn :redef true)` (a literal value), a top-level `def` of a name first defined under it
+  assigns instead, so earlier code sees the new value, until `(setdyn :redef nil)`. `set` becomes `set!`,
   and `(set (ds k) v)` becomes `put`. The whole file is one block, run by `jmain`. `jmain` prints an
   uncaught error and exits 1.
 - **Argument order.** Arguments are evaluated left to right, as in Janet. Chez leaves the order open,
@@ -138,8 +140,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   them (such as Janet's `test/helper.janet`) compiles. Image functions are absent.
   `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
   signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
-  entry hook, so only named functions compiled from Janet (`defn`, `(fn name ...)`) can break,
-  not builtins such as `map`. `debug/break`/`debug/unbreak` need source positions and fail.
+  entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,
+  and direct calls of runtime builtins such as `map` test it at the call site when the program
+  mentions `trace` or `debug/fbreak` (a builtin passed as a value and called elsewhere does not). `debug/break`/`debug/unbreak` need source positions and fail.
   `disasm` has no bytecode to show: it returns `:min-arity` (and, for a fixed-arity function,
   `:arity`, `:max-arity` and `:vararg false`); `asm` always fails.
 - **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `dofile`, `make-env` and
