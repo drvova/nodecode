@@ -598,6 +598,10 @@
               (ig/ingest-pending-input-fact (model :state) text-out :prompt-id id)
               (do (ig/ingest-submitted-prompt (model :state) text-out :prompt-id id)
                 # A fork is named by its own first prompt, as the sessions list names it.
+                # The fork standing by is kept by this prompt: /fork, /export
+                # and the lists treat it as any session from here on.
+                (when (= (or (get-in model [:client :session-id]) (model :session-id)) (get (model :standby-fork) "id"))
+                  (put model :standby-fork nil))
                 (when (model :fork-label)
                   (put model :fork-label nil)
                   (put model :session-label (util/first-line (string/trim text-out))))
@@ -871,6 +875,8 @@
   (when-let [left (model :session-id)]
     (put (model :scroll-by-session) left (unless (model :follow-bottom) (transcript-top-anchor model))))
   (def position (or position (get (model :scroll-by-session) session-id)))
+  # A fork left before its first prompt is gone: no flag of it stays.
+  (when (and (model :standby-fork) (not= session-id (get (model :standby-fork) "id"))) (put model :standby-fork nil))
   # The session left, for Ctrl+S to offer first: back is one Enter away.
   (when (and (model :session-id) (not= session-id (model :session-id)))
     (put model :previous-session (model :session-id)))

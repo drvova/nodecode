@@ -1043,7 +1043,11 @@
   "SID as a Markdown document: its settled turns as the page shows them, a
   fork's parent turns above its own."
   [sid]
-  (def s (store/session (st) sid))
+  # A fork standing by has no stored record yet: its standby one says
+  # where it works and what it came off, the turns it carries its parent's.
+  (def s (or (store/session (st) sid)
+             (when-let [sb (standby sid)] @{"parent" (sb :parent) "cwd" (sb :cwd) "anchor-turn-id" (sb :anchor)})
+             @{}))
   (def running (turn/running-turn sid))
   (def view (rows/fold-all sid (gateway/visible-events sid) running))
   (def blocks @[])
