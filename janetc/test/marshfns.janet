@@ -15,6 +15,6 @@
 (def img (load-image (make-image @{:f map :g [identity 1]})))
 (print (= (img :f) map))
 (print (= (get-in img [:g 0]) identity))
-# User closures cannot be marshalled.
+# User closures marshal by identity within the program.
 (print (first (protect (marshal (fn [x] x)))))
 (print (first (protect (unmarshal @"\xD7\xFF\x03zzz"))))

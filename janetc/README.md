@@ -152,7 +152,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   module once (unless `:fresh`) and merges its public bindings with a prefix. Limits: compiled
   code still binds names statically, so a top-level name a later `eval` redefines is not seen by
   compiled code; top-level `var`s are not registered in the environment; the program's own
-  macros exist only at build time; functions still cannot be marshalled.
+  macros exist only at build time; functions marshal only within the running program (see
+  `marshal` below).
   `compile`'s lints argument also receives the compiler's own lints from `compile.c`: shadowing
   (`binding x is shadowing a binding`, `... a top-level binding`, `top-level binding x is
   shadowing another top-level binding`, all `:strict`) and, for calls to an environment-bound
@@ -339,17 +340,16 @@ same way; compile time is a warm-cache `build --exe`):
   the name) and `make-image`/`load-image` carry core functions. Without a registry, a function
   in the core registry is written as a janetc record (the function lead byte, a 255 byte that
   Janet's reader rejects, then the name) that janetc's `unmarshal` resolves by name, so a peg
-  holding `identity` or `=` marshals and unmarshals here. User closures and fibers are compiled
-  to machine code and cannot be marshalled: they travel only by name through the lookup tables.
-  Marshalling a closure as its source form plus captured values, re-evaluated through runtime
-  `eval`, is not done because it is not correct for captured mutable state: closures that share
-  a `var` share one Scheme variable, and Janet's marshal keeps that sharing (`marsh.c` writes
-  the function environment once and references it), while re-evaluated source would give each
-  closure its own copy of the value; it would also need the source and captures recorded at
-  every closure creation. A `core/peg` is written as its source pattern
+  holding `identity` or `=` marshals and unmarshals here. User closures and fibers (compiled or from
+  `eval`) have no bytecode, so they marshal by identity within the running program: the value
+  is kept in a table under a fresh id and written as the function (or fiber) lead byte, its
+  free-variable count, a 254 byte, a per-process token, the id and the count again;
+  `unmarshal` returns the same object, so closures sharing state keep sharing it (Janet copies
+  the environment, keeping sharing among the copies). Bytes written by another process (an
+  image saved to disk) fail to unmarshal, and assertions on Janet's exact function, fiber and
+  PEG bytecode layout do not hold. A `core/peg` is written as its source pattern
   behind a 255 byte, not as Janet's PEG bytecode; Janet rejects it ("invalid 64 bit integer")
-  and janetc rejects Janet's, so each side reads only its own pegs, and a pattern that holds a
-  user closure cannot be marshalled.
+  and janetc rejects Janet's, so each side reads only its own pegs.
 - `sandbox` takes every capability of `corelib.c` (`:all :asm :chroot :compile :env :exit :ffi
   :ffi-define :ffi-jit :ffi-use :fs :fs-read :fs-temp :fs-write :hrtime :locale :modules :net
   :net-connect :net-listen :sandbox :signal :subprocess :threads :unmarshal`); flags only
