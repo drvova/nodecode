@@ -213,7 +213,10 @@
   [model title &opt suffix]
   (def suffix (or suffix ""))
   (def room (- (composer/status-width model) (length "Named: ") (text/display-width suffix)))
-  (string "Named: " (text/clip (string (or title "")) (max 8 room)) suffix))
+  # Saved empty, the name is cleared: say what names it now.
+  (if (and (string? title) (pos? (length (string/trim title))))
+    (string "Named: " (text/clip title (max 8 room)) suffix)
+    "Name cleared: the first prompt's line names the session"))
 
 (defn title-within
   "TEXT on one line in at most MOST characters, cut at its last word that

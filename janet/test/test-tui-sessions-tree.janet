@@ -469,4 +469,15 @@
   ((commands/handlers "rename") model "")
   (check (= "" ((dialog/current model) :input)) "an unforked session's prompt is not a name"))
 
+(deftest "rename: a name saved empty says it was cleared, not a bare `Named:'"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model @{"title" :null})))
+  (def model (m/make-model :session-id "s1"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/put-handlers)
+  ((commands/handlers "rename") model "")
+  (frame/update model (msg/key :enter))
+  (check (= "Name cleared: the first prompt's line names the session" (get-in model [:composer-status :text])) (get-in model [:composer-status :text]))
+  (set commands/api-call was))
+
 (finish)
