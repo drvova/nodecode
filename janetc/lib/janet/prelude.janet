@@ -744,7 +744,16 @@
     'let macex-let
     'comment (fn [&] nil)
     '-> (macex-thread false)
-    '->> (macex-thread true)))
+    '->> (macex-thread true)
+    'import macex-import))
+(defn- macex-import [path & args]
+  (assertf (even? (length args)) "args should have even length: %n" args)
+  (def argm
+    (mapcat (fn [[k v]]
+              (assertf (keyword? k) "expected keyword, got %s: %n" (type k) k)
+              [k (case k :as (string v) :only ~(quote ,v) v)])
+            (partition 2 args)))
+  (tuple import* (string path) ;argm))
 (defn- macex-short-fn [arg &opt name]
   (var max-param-seen -1)
   (var vararg false)

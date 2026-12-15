@@ -130,9 +130,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   prelude part it uses) into it and registers it by name, so `(dyn 'name)` gives
   `@{:macro true :value f}` and `macex1` expands it; programs that do not mention them carry no
   macro code. Core macros that janetc expands inside the compiler (`short-fn`, `when`, `unless`,
-  `cond`, `and`, `or`, `let`, `comment`, `->`, `->>`) have boot.janet ports used only by `macex1`;
+  `cond`, `and`, `or`, `let`, `comment`, `->`, `->>`, `import`) have boot.janet ports used only by `macex1`;
   other compiler-internal forms (`loop`, `seq`, `each`, `case`, `defn`, ...) are left unexpanded.
-  An empty bracket tuple cannot be told from `()`, so it prints as `()`.
+  A quoted `'[]` is an empty bracket tuple, kept apart from `()` (as `walk` and the parser keep it).
 - **No VM introspection.** `debug/stack` returns a single placeholder frame without a source
   position and `debug/stacktrace` prints only the error line. They exist so that code mentioning
   them (such as Janet's `test/helper.janet`) compiles. Image functions are absent.
@@ -167,7 +167,7 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   for a macro janetc lowers as a special form (`defn`, `when`, `and`, ...) that function returns
   the form unchanged, which janetc lowers as the macro, rather than Janet's expansion. `()`, `[]`
   and `'()` evaluate to one shared empty tuple, as Janet's constant pool makes them one constant;
-  an empty bracket tuple cannot be told from an empty paren tuple. An odd trailing `&keys` or
+  `'[]` is a distinct empty bracket tuple. An odd trailing `&keys` or
   `&named` key is dropped (`fiber.c`).
   Cost, measured for `(print "hi")` with Chez 9.5.8 on x86-64 Linux: linking eval into every
   program grows the executable from about 3.32 MB to 3.80 MB and startup from about 35 ms to
@@ -331,8 +331,7 @@ same way; compile time is a warm-cache `build --exe`):
   keywords, buffers, arrays, tuples, tables, structs, cycles and shared values) and channels
   (`core/channel`, threaded or not), weak arrays and tables (with their weak lead bytes) and `int/s64`/`int/u64` boxes pass between janetc and Janet in both directions. Table and
   struct entries are written in this runtime's hash order rather than Janet's, so the bytes can
-  differ while the value read back is the same. An empty bracket tuple marshals as an empty
-  paren tuple (there is only one empty tuple here). `make-image-dict` and `load-image-dict`
+  differ while the value read back is the same. `make-image-dict` and `load-image-dict`
   are the core registry, as Janet builds them from its root environment: every function the
   runtime provides and every public prelude (boot.janet) function the program uses, under its
   Janet name, so `(marshal identity make-image-dict)` writes Janet's bytes (`LB_REGISTRY` and

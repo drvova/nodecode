@@ -1047,7 +1047,11 @@
       (let ([out (make-bytevector count)]) (bytevector-copy! buf 0 out 0 count) (bv->s out))))
   ;; A tuple built by `[...]` at run time is an ordinary tuple, as in Janet; only a quoted or
   ;; `tuple/brackets` tuple keeps its brackets. Those are the immutable vectors.
-  (define (bracket-tuple? x) (and (vector? x) (fx> (vector-length x) 0) (not (mutable-vector? x))))
+  ;; An empty bracket tuple is the canonical empty immutable vector, where Chez keeps it apart
+  ;; from the empty vector a paren tuple uses.
+  (define empty-brackets-distinct? (not (eq? (vector) (vector->immutable-vector (vector)))))
+  (define (bracket-tuple? x)
+    (and (vector? x) (not (mutable-vector? x)) (or (fx> (vector-length x) 0) empty-brackets-distinct?)))
   (define ($tuple/brackets . xs) (vector->immutable-vector (list->vector xs)))
   ;; boot.janet: (printf (dyn *pretty-format* "%q") x)
   (define ($pp x) ($printf ($dyn ($kw "pretty-format") "%q") x))
@@ -5782,7 +5786,7 @@
                 (let* ([flag (readint)] [v (make-vector n jnil)])
                   (do ([i 0 (fx+ i 1)]) ((fx= i n)) (vector-set! v i (one)))
                   ;; JANET_TUPLE_FLAG_BRACKETCTOR is bit 16 of the flags, bit 0 on the wire.
-                  (push! (if (and (fx= 1 (fxand flag 1)) (fx> n 0)) (vector->immutable-vector v) v)))]
+                  (push! (if (fx= 1 (fxand flag 1)) (vector->immutable-vector v) v)))]
                [(or (fx= lead LB-STRUCT) (fx= lead LB-STRUCT-PROTO))
                 (let ([p (and (fx= lead LB-STRUCT-PROTO) (expect-dict (one) struct? "struct"))] [h (new-table)])
                   (do ([i 0 (fx+ i 1)]) ((fx= i n)) (let* ([k (one)] [v (one)]) (put-key! h k v)))
