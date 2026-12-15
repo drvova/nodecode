@@ -1,0 +1,10 @@
+# Empty bracket tuples keep their type; macex expands import.
+(print (tuple/type '[]))
+(print (tuple/type '()))
+(print (tuple/type (walk identity '[])))
+(print (tuple/type (postwalk identity '[])))
+(print (= '[] '()))
+(print (deep= ~(,import* "a" :as "b" :fresh maybe) (macex '(import a :as b :fresh maybe))))
+(print (deep= ~(,import* "a" :fresh nil) (macex '(import a :fresh nil))))
+(print (get (protect (macex (quote (import a :fresh)))) 0))
+(print (get (protect (macex '(import b "notakeyword" value))) 0))

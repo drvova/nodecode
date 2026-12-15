@@ -212,7 +212,7 @@
         [(null? x) ''#()]
         [(list? x) (seq x)]
         ;; A quoted [...] keeps its brackets; see bracket-tuple? in the runtime.
-        [(vector? x) (if (fx= (vector-length x) 0) ''#() `(apply $tuple/brackets ,(seq (vector->list x))))]
+        [(vector? x) `(apply $tuple/brackets ,(seq (vector->list x)))]
         [(jarray? x) `(list->jarray ,(seq ($->list x)))]
         [(hashtable? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (sorted-kvs x)))]
         [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
