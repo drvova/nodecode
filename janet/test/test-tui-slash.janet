@@ -92,7 +92,7 @@
   (check (= "Usage: /think" (slash/no-args-guard "think" "help")))
   (check (= "Usage: /think" (slash/no-args-guard "think" "HELP")) "help is case-insensitive")
   (check (= "Usage: /setup" (slash/no-args-guard "setup" "--help")))
-  (check (= "`/setup` does not take arguments." (slash/no-args-guard "setup" "now")))
+  (check (= "/setup takes no argument; /setup alone opens it" (slash/no-args-guard "setup" "now")))
   (def model (frame-model))
   (frame/run-slash model "/setup help")
   (check (= "Usage: /setup" (status-said model)) "the dispatch applies the gate")
@@ -144,7 +144,7 @@
   (def model (frame-model))
   (type-string model "/frobnicate now")
   (press model :enter)
-  (check (string/find "unknown command /frobnicate" (status-said model)))
+  (check (string/find "Unknown command /frobnicate" (status-said model)))
   (check (= "/frobnicate now" (composer-value model)) "the text stays to fix"))
 
 # ------------------------------------------------------------ dialogs
@@ -223,7 +223,7 @@
   (type-string model "/redo now")
   (press model :enter)
   (check (= "/redo now" (editor/value (model :editor))) "the line stays")
-  (check (string/find "does not take arguments" ((composer/active-status model) :text)) "and the refusal shows"))
+  (check (string/find "takes no argument" ((composer/active-status model) :text)) "and the refusal shows"))
 
 (deftest "dialog: /help finds a command by its alias"
   (def model (frame-model 100 30))

@@ -93,7 +93,7 @@
   (def help ((slash "/help") "text"))
   (check (string/has-prefix? "/help — Show commands and key bindings\n/clear — " help) help)
   (check (string/find "\n/index — What you keep" help))
-  (check (= "unknown command /nope; /help lists them" ((slash "/nope") "text")))
+  (check (= "Unknown command /nope: /help lists them" ((slash "/nope") "text")))
   (check (= "/fork needs an interactive shell" ((slash "/fork") "text")))
   (def status ((slash "/status") "text"))
   (check (string/has-prefix? "Nodecode status\nNeeds attention  known runtime facts · no diagnostic probes\n" status) status)

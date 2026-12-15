@@ -2723,7 +2723,7 @@
       (and (nil? builtin) (nil? command))
       (if (tslash/find-builtin name)
         @{"text" (string "/" ((tslash/find-builtin name) :name) " needs an interactive shell")}
-        @{"text" (string "unknown command /" name "; /help lists them")})
+        @{"text" (tslash/unknown-text name)})
       builtin
       (let [[n _ _ arm] builtin
             bare (when (empty? args) (when-let [f (bare-dialogs n)] (f sid)))]

@@ -284,7 +284,7 @@
   (check (indexed? (slash "commands")))
   # An unknown name is answered, as upstream's SLASH answers it.
   (def [code unknown] (api "POST" "/api/gateway/slash" {"line" "/no-such-command"}))
-  (check (and (= 200 code) (= "unknown command /no-such-command; /help lists them" (unknown "text"))))
+  (check (and (= 200 code) (= "Unknown command /no-such-command: /help lists them" (unknown "text"))))
   (check (find |(= "help" ($ "name")) (slash "commands")) "the builtins are listed")
   (def [_ id] (api "GET" "/api/gateway/identity"))
   (check (and (= "nodecode-gateway" (id "service")) (number? (id "pid"))))

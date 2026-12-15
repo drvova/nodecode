@@ -183,7 +183,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
     "usage" ((ctx :show-result) (send {"type" "admin" "op" "usage" "args" args}))
     "gateway" (cond (and (= "setup" (get args 0)) (<= (length args) 2)) ((ctx :gateway-setup) (get args 1))
                     (= "setup" (get args 0)) (out "gateway setup takes one CHANNEL: /gateway setup slack\n")
-                    (out "/gateway setup [CHANNEL] sets a chat channel up; /channels shows them\n"))
+                    (out "/gateway setup [CHANNEL] sets a chat channel up; /gateway alone shows the channels\n"))
     (let [r ((ctx :command) {"type" "run_command" "name" cmd "args" (string/join args " ")})]
       (out (r "message") "\n"))))
 

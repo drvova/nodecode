@@ -113,7 +113,7 @@
   (frame/submit model)
   (check (= "Now reply with just: fork ok" (paint/session-display-title model nil)) (string "its first prompt names it: " (paint/session-display-title model nil)))
   (run-line model "/fork now")
-  (check (string/find "does not take arguments" (status-said model))))
+  (check (string/find "takes no argument" (status-said model))))
 
 # ------------------------------------------------------------ /context
 

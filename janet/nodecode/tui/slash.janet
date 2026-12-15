@@ -157,7 +157,7 @@
   (when (pos? (length (or args "")))
     (if (or (= "help" (string/ascii-lower args)) (index-of args ["--help" "-h"]))
       (string "Usage: /" name)
-      (string "`/" name "` does not take arguments."))))
+      (string "/" name " takes no argument; /" name " alone opens it"))))
 
 (defn- prefix? [prefix name]
   (and (<= (length prefix) (length name))
@@ -182,4 +182,4 @@
                (index-of (string/ascii-lower (or name "")) fallback-names))))
 
 (defn unknown-text "The words for a command nobody answers to." [name]
-  (string "unknown command /" name " — /help lists commands"))
+  (string "Unknown command /" name ": /help lists them"))
