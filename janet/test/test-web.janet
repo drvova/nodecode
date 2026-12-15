@@ -171,7 +171,10 @@
   (check (and (= 400 s2) (= "no_folder" (code-of v2))))
   (check (string/find "there is no folder at" (get-in v2 ["error" "message"] "")))
   (check (not (find |(= sid ($ "id")) (last (api "GET" "/api/gateway/sessions")))) "no directory lists it yet")
-  (check (= 409 (first (api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "x"}))) "nothing to name yet"))
+  # A name given now is kept for the first prompt; given empty, none is.
+  (def [s3 v3] (api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "x"}))
+  (check (and (= 200 s3) (v3 "pending") (= "x" (v3 "title"))) (string/format "%j" v3))
+  (check (= 200 (first (api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" ""}))) "and cleared again"))
 
 (var rows-seen @[])
 
