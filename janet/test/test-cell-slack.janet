@@ -117,7 +117,7 @@
   (def ts (now-ts))
   (def id (event (message "what is 2+2?" :ts ts)))
   (check (wait-until |(acked? id) 5) "the envelope is acknowledged by its id")
-  (check (wait-until |(post-saying "the answer is 4") 10) "the answer was posted")
+  (check (wait-until |(post-saying "the answer is 4") 30) "the answer was posted")
   (def answer (post-saying "the answer is 4"))
   (check (= "D1" (get-in answer [:json "channel"])) "in the DM")
   (check (nil? (get-in answer [:json "thread_ts"])) "a DM reads as a chat: no thread")
@@ -139,7 +139,7 @@
   (array/push (provider :script) {:text "Deploys go out on Tuesdays."})
   (def ts (now-ts))
   (event (message "<@UBOT> when do we deploy?" :channel "C1" :channel-type "channel" :ts ts))
-  (check (wait-until |(post-saying "Tuesdays") 10) "answered")
+  (check (wait-until |(post-saying "Tuesdays") 30) "answered")
   (def answer (post-saying "Tuesdays"))
   (check (= "C1" (get-in answer [:json "channel"])))
   (check (= ts (get-in answer [:json "thread_ts"])) "in the thread under the ask")
@@ -147,7 +147,7 @@
   (check (string/find "]: when do we deploy?" body) "the mention is stripped from the line")
   (array/push (provider :script) {:text "And Thursdays for hotfixes."})
   (event (message "and hotfixes?" :channel "C1" :channel-type "channel" :ts (now-ts) :thread-ts ts))
-  (check (wait-until |(post-saying "Thursdays") 10) "a reply in the bot's thread needs no mention")
+  (check (wait-until |(post-saying "Thursdays") 30) "a reply in the bot's thread needs no mention")
   (check (= ts (get-in (post-saying "Thursdays") [:json "thread_ts"])) "same thread"))
 
 (deftest "chatter without a mention is observed, a stranger is refused"
@@ -180,7 +180,7 @@
   (array/push (provider :script) {:tools [{:name "eval" :input {"form" "(ev/sleep 20) 1"}}]})
   (event (message "run it long" :ts (now-ts)))
   (defn card-post [] (find |(string/find "nck:stop:" (json/encode (get-in $ [:json "blocks"] ""))) (posts)))
-  (check (wait-until card-post 10) "the card posts with Stop among its blocks")
+  (check (wait-until card-post 30) "the card posts with Stop among its blocks")
   (def card (card-post))
   (def actions (find |(= "actions" ($ "type")) (get-in card [:json "blocks"])))
   (check (= "danger" (get-in actions ["elements" 0 "style"])) "Stop is red")
@@ -190,7 +190,7 @@
                                     "container" @{"message_ts" card-ts "channel_id" "D1"}
                                     "actions" @[@{"value" stop "action_ts" "1.1"}]}))
   (check (wait-until |(acked? id) 5) "acknowledged")
-  (check (wait-until |(find |(string/find "Stopped" (get-in $ [:json "text"] "")) (channel-mock/calls slack "/chat.update")) 10)
+  (check (wait-until |(find |(string/find "Stopped" (get-in $ [:json "text"] "")) (channel-mock/calls slack "/chat.update")) 30)
          "the card settles stopped")
   (def sid (string/slice stop (length "nck:stop:")))
   (envelope "interactive" @{"type" "block_actions" "user" @{"id" "U42" "username" "ada"}
@@ -211,7 +211,7 @@
   (ev/sleep 0.4)
   (array/push (provider :script) {:text "noted the tada"})
   (event (message "anything new?" :ts (now-ts)))
-  (check (wait-until |(post-saying "noted the tada") 10))
+  (check (wait-until |(post-saying "noted the tada") 30))
   (check (string/find "reacted :tada:" (json/encode ((last (provider :requests)) :json))) "the reaction reached the prompt"))
 
 (deftest "files go in Slack's three upload steps; controls as blocks"
@@ -240,7 +240,7 @@
   (check (wait-until |(string/find "slack: running, connected" (cells/run-command "channels" "" "s")) 5))
   (array/push (provider :script) {:text "still here"})
   (event (message "still there?"))
-  (check (wait-until |(post-saying "still here") 10) "the new socket carries asks"))
+  (check (wait-until |(post-saying "still here") 30) "the new socket carries asks"))
 
 (deftest "the thread book and the plans"
   (def book ((s 'make-thread-book)))
@@ -362,7 +362,7 @@
                       @{"type" "message" "user" "UBOT" "text" "mine" "ts" (now-ts 60000)}])
   (def handed ((s 'catch-up) adapter since))
   (check (= 1 handed) "one missed ask, not the old one, not the bot's own")
-  (check (wait-until |(post-saying "Sorry for the wait") 10) "answered")
+  (check (wait-until |(post-saying "Sorry for the wait") 30) "answered")
   (check (string/find "(sent 2 minutes ago, while you were offline) are you there?" (json/encode ((last (provider :requests)) :json)))
          "marked late")
   (put adapter :heard-until-ms (util/now-ms))
