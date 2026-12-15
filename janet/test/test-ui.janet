@@ -622,8 +622,8 @@
   (check (= "Spend…" (text/clip "Spending money" 6)) "a real cut keeps its mark")
   (check (deep= @["Spend  "] (map |($ :text) (text/clip-segs [{:text "Spend     "} {:text "  "}] 7 :mark "…")))
          "clip-segs cuts the blanks without a mark")
-  (check (deep= @["continue" " … "] (map |($ :text) (text/clip-segs [{:text "continue  from a turn"}] 13 :mark " … ")))
-         "the mark goes against the last word kept, never two spaces before it"))
+  (check (deep= @["continue" "… "] (map |($ :text) (text/clip-segs [{:text "continue  from a turn"}] 13 :mark " … ")))
+         "the mark goes against the last word kept, no blank before it"))
 
 (deftest "a picker row's badge stays whole when its title is cut"
   (def r (dialog/picker-row :label "Run ls -la and format output" :badge ["current" :success] :value 1 :detail "2m ago"))

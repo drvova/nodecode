@@ -287,7 +287,9 @@
               # A kept part already cut with its own mark (a name's
               # `…') says it once: `A very long…', not `A very long… …'.
               (when (and mark (not (when-let [l (last kept)] (string/has-suffix? "…" (l :text)))))
-                (array/push kept (merge s {:text mark :link nil})))
+                # Against a word, a mark's leading blank goes: `or…', not `or …'
+                # (its trailing blank still parts it from the next column).
+                (array/push kept (merge s {:text (if (empty? kept) mark (string/triml mark)) :link nil})))
               (set done true)))))
       kept)))
 
