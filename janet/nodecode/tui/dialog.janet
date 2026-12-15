@@ -326,6 +326,15 @@
     (when close (set-dialog model nil))
     (when-let [notice (handler model (row :value))] (composer/show-status model notice))))
 
+(defn picker-search-caret
+  "Where the caret stands in DIALOG's search: where a key last left it while
+  the search is still the text it left there, else at the end (a search
+  set any other way, a paste, a cleared tab)."
+  [dialog]
+  (def search (or (dialog :search) ""))
+  (def [text caret] (or (dialog :search-caret) [nil nil]))
+  (if (= text search) (min caret (length search)) (length search)))
+
 (defn picker-search-mutate [dialog text]
   # Cleared or widened (Backspace), the search leaves the highlight on the
   # row it found; narrowed, it seats the best match on top.
@@ -341,6 +350,25 @@
   (if kept
     (do (forget-visible-memo dialog) (picker-reseat-selection dialog (kept 0)))
     (picker-seat-top dialog)))
+
+(defn picker-search-key
+  "One key against DIALOG's search at its caret (ui/field): Left/Right
+  (only while there is a query: an empty one leaves them to the tabs),
+  Ctrl+A/E/B/K, Alt+B/F/D, Backspace, Ctrl+U/W and typing.  True when
+  the search took the key."
+  [dialog code &named ctrl alt]
+  (def search (or (dialog :search) ""))
+  (def f @{:text search :caret (picker-search-caret dialog)})
+  (when (field/key f code :ctrl ctrl :alt alt :max keys/max-dialog-search-chars)
+    (unless (= (f :text) search) (picker-search-mutate dialog (f :text)))
+    (put dialog :search-caret [(dialog :search) (f :caret)])
+    true))
+
+(defn- search-caret-key? [dialog code ctrl alt]
+  (and (dialog :searchable)
+       (or (and (index-of code [:left :right]) (not ctrl) (not alt) (pos? (length (or (dialog :search) ""))))
+           (and ctrl (not alt) (index-of code ["a" "e" "b" "k"]))
+           (and alt (not ctrl) (index-of code ["b" "f" "d" :left :right])))))
 
 # ------------------------------------------------------------- the panel
 
@@ -1114,7 +1142,7 @@
       (let [[field-label] (dialog-input-field dialog)
             [_ before] (dialog-input-window dialog (model :term-width))]
         (past :body field-label (lay/spaces dialog-input-field-gap) before))
-      (layout/find el :search) (past :search (dialog :search)))))
+      (layout/find el :search) (past :search (string/slice (dialog :search) 0 (picker-search-caret dialog))))))
 
 # ------------------------------------------------------------- the keys
 
@@ -1209,12 +1237,14 @@
         (and (dialog :on-rename) (key-matches model :rename k))
         ((dialog :on-rename) model dialog)
         (and (= code :tab) (dialog :tabs)) (picker-tab-mutate dialog (if shift -1 1))
+        # The query is edited where the caret stands, as every other field is.
+        (search-caret-key? dialog code ctrl alt)
+        (picker-search-key dialog code :ctrl ctrl :alt alt)
         (and (index-of code [:left :right]) (not ctrl) (not alt) (dialog :tabs))
         (let [d (if (= code :left) -1 1)]
           (when (< -1 (+ (dialog :tab) d) (length (dialog :tabs))) (picker-tab-mutate dialog d)))
-        (dialog :searchable)
-        (when-let [new (text-field-edit (dialog :search) code :ctrl ctrl :alt alt :max keys/max-dialog-search-chars)]
-          (picker-search-mutate dialog new)))
+        (and (dialog :searchable) (or (= code :backspace) (and ctrl (index-of code ["u" "w"])) (field/printable? code :ctrl ctrl :alt alt)))
+        (picker-search-key dialog code :ctrl ctrl :alt alt))
       (when (= dialog (current model)) (picker-notify-highlight model dialog))
       true)))
 

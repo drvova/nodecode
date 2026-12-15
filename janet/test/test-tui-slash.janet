@@ -1337,6 +1337,37 @@
     (def band ((model :band) :height))
     (check (>= band 4) (string h " rows: the band " band))))
 
+(deftest "a picker's search edits at its caret; an empty search leaves Left/Right to the tabs"
+  (def model (frame-model 100 30))
+  (def d (dialog/open-picker-dialog model "Things" @[(dialog/picker-row :label "say just" :value 1 :key "a")
+                                                     (dialog/picker-row :label "other" :value 2 :key "b")]
+                                    (fn [&] nil) :searchable true
+                                    :tabs @[@{:label "A" :value "a"} @{:label "B" :value "b"}]))
+  (press model :right)
+  (check (= 1 (d :tab)) "empty search: Right moves to the next tab")
+  (press model :left)
+  (check (= 0 (d :tab)) "and Left back")
+  (type-string model "say jsut")
+  (frame/update model (msg/key "b" :mod msg/mod-alt))
+  (check (= 4 (dialog/picker-search-caret d)) "Alt+B: back a word")
+  (press model :right) (press model :right)
+  (check (= 0 (d :tab)) "Right with a query moves the caret, not the tab")
+  (press model :backspace)
+  (check (= "say jut" (d :search)) (string "Backspace at the caret: " (d :search)))
+  (press model :right)
+  (type-string model "s")
+  (check (= "say just" (d :search)) (string "typed at the caret: " (d :search)))
+  (check (= 1 ((dialog/picker-highlighted-row d) :value)) "the fixed query finds the row")
+  (frame/update model (msg/key "a" :mod msg/mod-ctrl))
+  (check (= 0 (dialog/picker-search-caret d)) "Ctrl+A: to the start")
+  (frame/compose-frame model)
+  (def [x _] (dialog/dialog-cursor model))
+  (frame/update model (msg/key "e" :mod msg/mod-ctrl))
+  (frame/compose-frame model)
+  (def [x2 _] (dialog/dialog-cursor model))
+  (check (= 8 (- x2 x)) (string "the caret drawn where it stands: " x " → " x2))
+  (press model :escape) (press model :escape))
+
 (deftest "organism.note: a notice row once a chat has begun, once per text, never on the landing screen"
   (defn note [model text] (frame/fold-frame model @{"payload" @{"type" "organism.note" "text" text}}))
   (defn notes [model] (filter |(= :system-notice ($ :kind)) (ig/transcript-rows (model :state))))
