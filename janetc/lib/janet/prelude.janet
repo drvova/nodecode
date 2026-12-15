@@ -348,12 +348,22 @@
     (= tx :buffer) (= (string x) (string y))
     (= x y)))
 (defn deep-not= [x y] (not (deep= x y)))
+(defn- freeze-dict [x]
+  (def temp-tab @{})
+  (eachp [k v] x
+    (def kk (freeze k))
+    (def vv (freeze v))
+    (def old (get temp-tab kk))
+    (put temp-tab kk (if (= nil old) vv (max vv old))))
+  (table/to-struct temp-tab (freeze (getproto x))))
 (defn freeze [x]
   (case (type x)
     :array (tuple ;(map freeze x))
     :tuple (tuple ;(map freeze x))
-    :table (do (def kv @[]) (eachk k x (array/push kv (freeze k) (freeze (in x k)))) (struct ;kv))
-    :struct (do (def kv @[]) (eachk k x (array/push kv (freeze k) (freeze (in x k)))) (struct ;kv))
+    # boot.janet: keys that freeze to the same value keep the largest value, so the result
+    # does not depend on iteration order (issue #1535); the prototype is frozen and kept.
+    :table (freeze-dict x)
+    :struct (freeze-dict x)
     :buffer (string x)
     x))
 (defn thaw [ds]

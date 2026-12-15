@@ -648,7 +648,7 @@
                           (if (fx< i 0) acc (loop (fx- i 1) (cons (vector-ref (jarray-data ds) i) acc))))]
           [(vector? ds) (vector->list ds)]
           [(list? ds) ds]
-          [(hashtable? ds) (vector->list (hashtable-values ds))]
+          [(hashtable? ds) (map (lambda (k) (hashtable-ref ds k jnil)) (vector->list (dict-keys ds)))]
           [(string? ds) (bytevector->u8-list (s->bv ds))]
           [(jbuffer? ds) (let loop ([i (fx- (jbuffer-len ds) 1)] [acc '()])
                            (if (fx< i 0) acc (loop (fx- i 1) (cons (bytevector-u8-ref (jbuffer-bytes ds) i) acc))))]
@@ -672,8 +672,101 @@
   (define (fiber-step! fb)
     (and (memq (jfiber-status fb) '(new pending))
          (begin ($resume fb) (eq? (jfiber-status fb) 'pending))))
+;; A Janet dictionary's keys in Janet's iteration order, which is bucket order. Chez does
+  ;; not promise any iteration order for its hashtables, and Chez 9.5 and 10 differ, so the
+  ;; order is rebuilt from the contents here. Chez keeps no insertion history.
+  ;; - A struct is laid out exactly as janet_struct_put_ext lays it out: capacity
+  ;;   janet_tablen(2n), Robin Hood probing, ties broken by hash and then janet_compare.
+  ;;   That layout depends only on the keys.
+  ;; - A table gets the capacity janet_table_put's growth rule gives n insertions into
+  ;;   (table ...), and its keys are linear-probed in janet_compare order. Janet's real
+  ;;   layout also depends on insertion and deletion history.
+  ;; Either way the order is a function of the contents, so marshal output is stable.
+;; janet_hash (value.c, default build without JANET_PRF) for dictionary ordering, as a
+  ;; signed 32-bit integer. Structs and reference types use janetc's own hash, since Janet
+  ;; hashes those by struct contents layout or by address.
+  (define u64-mask #xFFFFFFFFFFFFFFFF)
+  (define (u64* a b) (logand (* a b) u64-mask))
+  (define (janet-hash-u64 h)
+    (let* ([h (logxor h (ash h -33))] [h (u64* h #xff51afd7ed558ccd)]
+           [h (logxor h (ash h -33))] [h (u64* h #xc4ceb9fe1a85ec53)]
+           [h (logxor h (ash h -33))] [r (ash h -32)])
+      (if (>= r #x80000000) (- r #x100000000) r)))
+  (define (janet-string-hash bv)
+    (let* ([len (bytevector-length bv)]
+           [h (let loop ([i 0] [h (u64* #x9e3779b97f4a7c15 (+ len 1))])
+                (if (>= (- len i) 8)
+                    (let* ([h (logand (+ h (u64* (bytevector-u64-ref bv i (endianness little)) #xc2b2ae3d27d4eb4f)) u64-mask)]
+                           [h (logand (logior (ash h 31) (ash h -33)) u64-mask)])
+                      (loop (+ i 8) (u64* h #x9e3779b185ebca87)))
+                    (cons i h)))]
+           [i (car h)] [h (cdr h)] [r (- len i)]
+           [tail (cond [(>= r 4) (logior (ash (bytevector-u32-ref bv (+ i r -4) (endianness little)) 32)
+                                         (bytevector-u32-ref bv i (endianness little)))]
+                       [(> r 0) (logior (ash (bytevector-u8-ref bv i) 16) (ash (bytevector-u8-ref bv (+ i (quotient r 2))) 24)
+                                        (bytevector-u8-ref bv (+ i r -1)) (ash r 8))]
+                       [else 0])])
+      (janet-hash-u64 (logxor h tail))))
+  (define (janet-hash x)
+    (cond [(number? x)
+           (let ([bv (make-bytevector 8)])
+             (bytevector-ieee-double-set! bv 0 (fl+ (inexact x) 0.0) (endianness little))
+             (janet-hash-u64 (bytevector-u64-ref bv 0 (endianness little))))]
+          [(eq? x jnil) 0]
+          [(eq? x #t) 1]
+          [(eq? x #f) 0]
+          [(string? x) (janet-string-hash (s->bv x))]
+          [(symbol? x) (janet-string-hash (s->bv (symbol->string x)))]
+          [(jkw? x) (janet-string-hash (s->bv (jkw-name x)))]
+          [(or (vector? x) (pair? x) (null? x))
+           (let* ([es ($->list x)] [len (length es)]
+                  [h (fold-left (lambda (h e)
+                                  (let* ([h (logand (+ h (u64* (logand (janet-hash e) #xFFFFFFFF) #xc2b2ae3d27d4eb4f)) u64-mask)]
+                                         [h (logand (logior (ash h 31) (ash h -33)) u64-mask)])
+                                    (u64* h #x9e3779b185ebca87)))
+                                (u64* #xc2b2ae3d27d4eb4f (+ len 1)) es)]
+                  [r (janet-hash-u64 h)]
+                  [r (if (and (vector? x) (bracket-tuple? x)) (+ r 1) r)])
+             (if (> r #x7FFFFFFF) (- r #x100000000) r))]
+          [else ($hash x)]))
+  (define (janet-tablen n)
+    (let loop ([p 1]) (if (fx> p n) p (loop (fx* p 2)))))
+  (define (dict-keys d)
+    (let* ([ks (hashtable-keys d)] [n (vector-length ks)])
+      (if (fx< n 2)
+          ks
+          (let* ([cap (if (struct? d)
+                          (janet-tablen (fx* 2 n))
+                          (let grow ([c 0] [cap (janet-tablen n)])
+                            (cond [(fx= c n) cap]
+                                  [(fx> (fx* 2 (fx+ c 1)) cap) (grow (fx+ c 1) (janet-tablen (fx+ (fx* 2 c) 2)))]
+                                  [else (grow (fx+ c 1) cap)])))]
+                 [empty (string #\e)] [slots (make-vector cap empty)]
+                 [mask (fx- cap 1)]
+                 [sorted (vector-sort (lambda (a b) (fx< (jcompare a b) 0)) ks)])
+            (if (struct? d)
+                (vector-for-each
+                  (lambda (k0)
+                    (let place ([k k0] [h (janet-hash k0)] [i (logand (janet-hash k0) mask)] [dist 0])
+                      (let ([o (vector-ref slots i)])
+                        (if (eq? o empty)
+                            (vector-set! slots i k)
+                            (let* ([oh (janet-hash o)] [odist (logand (fx+ (fx- i (logand (janet-hash o) mask)) cap) mask)]
+                                   [status (cond [(fx< dist odist) -1] [(fx< odist dist) 1]
+                                                 [(< h oh) -1] [(< oh h) 1] [else (jcompare k o)])])
+                              (if (fx= status 1)
+                                  (begin (vector-set! slots i k)
+                                         (place o oh (logand (fx+ i 1) mask) (fx+ odist 1)))
+                                  (place k h (logand (fx+ i 1) mask) (fx+ dist 1))))))))
+                  sorted)
+                (vector-for-each
+                  (lambda (k)
+                    (let probe ([i (logand (janet-hash k) mask)])
+                      (if (not (eq? (vector-ref slots i) empty)) (probe (logand (fx+ i 1) mask)) (vector-set! slots i k))))
+                  sorted))
+            (list->vector (filter (lambda (x) (not (eq? x empty))) (vector->list slots)))))))
   (define (keys-of ds)
-    (cond [(hashtable? ds) (vector->list (hashtable-keys ds))]
+    (cond [(hashtable? ds) (vector->list (dict-keys ds))]
           [(jfiber? ds) (map (lambda (v) 0) ($->list ds))]
           [else (iota ($length ds))]))
   (define ($eachk ds f) (for-each f (keys-of ds)) jnil)
@@ -1017,7 +1110,7 @@
                     (when name (set! align (fx+ align (push-string! name))))))
                 (push-byte! 123)
                 (set! align (fx+ align 1))
-                (let ([a align] [ks (vector->list (hashtable-keys x))])
+                (let ([a align] [ks (vector->list (dict-keys x))])
                   (set! leaf-align a)
                   (set! depth (fx- depth 1))
                   (if (fx= depth 0)
@@ -4635,7 +4728,7 @@
       [(ds k)
        (cond [(jfiber? ds) (if (fiber-step! ds) 0 jnil)]
              [(hashtable? ds)
-              (let* ([ks (hashtable-keys ds)] [n (vector-length ks)])
+              (let* ([ks (dict-keys ds)] [n (vector-length ks)])
                 (if (eq? k jnil)
                     (if (fx= n 0) jnil (vector-ref ks 0))
                     (let loop ([i 0])
@@ -4923,7 +5016,13 @@
   (define ($table/clone t) (hashtable-copy t #t))
   (define ($table/clear t) (hashtable-clear! t) t)
   (define ($table/rawget t k) (hashtable-ref t (jkey k) jnil))
-  (define ($table/to-struct t) (hashtable-copy t #f))
+  ;; (table/to-struct tab &opt proto): the struct gets proto, a struct, as its prototype.
+  (define ($table/to-struct t . opt)
+    (let ([proto (if (pair? opt) (car opt) jnil)] [s (hashtable-copy t #f)])
+      (unless (or (eq? proto jnil) (struct? proto))
+        (jfail "bad slot #1, expected struct, got ~a" ($describe proto)))
+      (unless (eq? proto jnil) (with-mutex protos-lock (hashtable-set! protos s proto)))
+      s))
   ;; A struct's prototype lives in `protos` like a table's, so lookups follow it the same way.
   (define (struct-check who s) (unless (struct? s) (jfail "~a: expected struct, got ~a" who ($describe s))))
   (define ($struct/with-proto proto . kvs)
@@ -6821,8 +6920,7 @@
                        (and (not (and (flonum? x) (flnan? x))) (hashtable-ref seen-val x #f))
                        (hashtable-ref seen-ref x #f))))
     (define (dict-entries! h)
-      (let-values ([(ks vs) (hashtable-entries h)])
-        (vector-for-each (lambda (k v) (one k) (one v)) ks vs)))
+      (vector-for-each (lambda (k) (one k) (one (hashtable-ref h k jnil))) (dict-keys h)))
     (define (cannot x) (jfail "no registry value and cannot marshal ~a" ($describe x)))
     (define seen-defs (make-eq-hashtable))
     (define seen-envs (make-eq-hashtable))
