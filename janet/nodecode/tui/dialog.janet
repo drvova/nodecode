@@ -181,6 +181,7 @@
               shown (if tab (filter |(if tab-match (tab-match $ tab) (= ($ :key) tab)) rows) rows)
               out (cond (empty? search) shown
                         # A dialog that matches its own way keeps its order.
+                        (dialog :search-filter) ((dialog :search-filter) shown search)
                         (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
                     (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))]
           (put dialog :visible-memo [rows search tab (length rows) (array ;out)])
@@ -201,8 +202,13 @@
 (defn picker-highlighted-row "The visible row the selection points at." [dialog]
   (selected-of (picker-visible-rows dialog) (dialog :selection)))
 
-(defn picker-seat-top "The highlight on the first row that is no heading, the window at the top." [dialog]
-  (put dialog :selection (past-headings (picker-visible-rows dialog) 0 1))
+(defn picker-seat-top
+  "The highlight on the first row that is no heading (nor a row a search
+  shows only as context, :search-context), the window at the top." [dialog]
+  (def rows (picker-visible-rows dialog))
+  (def context (or (dialog :search-context) {}))
+  (def first-match (find-index |(and (not ($ :heading)) (not (context $))) rows))
+  (put dialog :selection (or first-match (past-headings rows 0 1)))
   (put dialog :view-offset 0))
 
 (defn picker-reseat-selection
@@ -1217,6 +1223,16 @@
                 (= code :escape) (if on-input (on-input model nil) (put dialog :input-label nil))
                 (dialog-input-key dialog code :ctrl ctrl :alt alt)))
         delta (when (pos? count) (put dialog :selection (past-headings rows (wrap-selection (dialog :selection) count delta) delta)))
+        # While a query is typed the arrows, Home and End edit it, ahead of
+        # a list's own use of them (Sessions folds, the page jumps).
+        (and (pos? (length (or (dialog :search) "")))
+             # Right at the query's end has nothing to move over: a list
+             # that opens a row's detail with it still does.
+             (not (and (= code :right) (dialog :on-detail)
+                       (>= (picker-search-caret dialog) (length (dialog :search)))))
+             (or (search-caret-key? dialog code ctrl alt)
+                 (and (dialog :searchable) (not ctrl) (not alt) (index-of code [:home :end :delete]))))
+        (picker-search-key dialog code :ctrl ctrl :alt alt)
         (when-let [edge (find |(key-matches model $ k) [:page-up :page-down :scroll-home :scroll-end])]
           (picker-page-move model dialog edge) true) nil
         (and (dialog :on-arrow) (index-of code [:left :right]) ((dialog :on-arrow) model dialog code)) nil

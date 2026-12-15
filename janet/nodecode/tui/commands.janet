@@ -506,7 +506,9 @@
                                     # → and ← are offered only where they fold something.
                                     :footer-hints (fn [d]
                                                     (def r (dialog/picker-highlighted-row d))
+                                                    # While a search is typed the arrows move its caret.
                                                     (def fold (cond (nil? r) nil
+                                                                    (pos? (length (or (d :search) ""))) nil
                                                                     (open (r :value)) ["←" "fold"]
                                                                     (r :forks) ["→" "forks"]
                                                                     (pos? (or (r :depth) 0)) ["←" "fold"]))
@@ -519,6 +521,24 @@
                          (and (not (r :heading))
                               (truthy? (find |(and (bytes? $) (string/find q (string/ascii-lower $)))
                                              [(r :label) (r :title) (r :detail)])))))
+  # A fork that matches brings the sessions it hangs from, so it never
+  # stands alone under a search.
+  (put d :search-filter (fn [shown q]
+                          (def out @[])
+                          (def kept @{})
+                          (def context @{})
+                          (def above @[])
+                          (each r shown
+                            (unless (r :heading)
+                              (def depth (or (r :depth) 0))
+                              (while (and (not (empty? above)) (>= (or ((last above) :depth) 0) depth)) (array/pop above))
+                              (when ((d :search-match) r q)
+                                (each a above (unless (kept a) (put kept a true) (put context a true) (array/push out a)))
+                                (put context r nil)
+                                (unless (kept r) (put kept r true) (array/push out r)))
+                              (array/push above r)))
+                          (put d :search-context context)
+                          out))
   # While a search is typed every fork is drawn, so a fork is found by its
   # title, and the match keeps tree order: a fork stays under its session.
   (defn searching? [] (not (empty? (string/trim (or (d :search) "")))))
@@ -551,6 +571,11 @@
                         (rename-session model sid (or (let [t (r :title)] (when (string? t) t)) (r :shown))
                                         (fn [model title]
                                           (when-let [e (by-id sid)] (when (and title (table? e)) (put e "title" title)))
+                                          # Renamed, the row may no longer answer the search:
+                                          # the list comes back whole, on it.
+                                          (when title
+                                            (dialog/picker-search-mutate d "")
+                                            (open-ancestors open by-id sid))
                                           (dialog/set-dialog model d)
                                           (lay-out model sid))))))
   # The arrows only fold: Tab walks the tabs, so → on a row with no forks
