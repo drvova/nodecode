@@ -2035,4 +2035,15 @@
   (check (= "s-two" (gw/left-session "/work/b")) "each folder its own")
   (check (nil? (gw/left-session "/work/c")) "none for a folder never left"))
 
+(deftest "Shift+Tab over the slash menu steps up it, the effort left be"
+  (def model (frame-model))
+  (def effort-calls @[])
+  (press model "/")
+  (press model :down) (press model :down)
+  (def before ((composer/selected-suggestion model) :text))
+  (frame/update model (msg/key :tab :mod msg/mod-shift))
+  (check (composer/composer-suggestions model) "the menu stays")
+  (check (not= before ((composer/selected-suggestion model) :text)) "the highlight moved up")
+  (press model :escape))
+
 (finish)

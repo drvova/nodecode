@@ -85,11 +85,16 @@
   (set answers @{["POST" "/api/gateway/sessions"] (fn [body] @{"session_id" (body "session_id")})})
   (def model (frame-model))
   (run-line model "/fork")
+  (check (= "Nothing to fork yet: the session has no prompt" (status-said model)) "an empty session forks nothing")
+  (check (empty? calls) "and asks nothing")
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-1")
+  (run-line model "/fork")
   (def [method path body] (last calls))
   (check (= "s-home" (body "parent")) "the fork names this session its parent")
   (check (nil? (body "cwd")) "and no folder: it works where its parent does")
   (check (= switched (body "session_id")) "the shell switches to it")
-  (check (= "Forked from s-home: send a prompt to keep it" (status-said model)) "an untitled parent by its id")
+  (check (string/has-prefix? "Forked from " (status-said model)) (status-said model))
+  (check (not (string/find "s-home" (status-said model))) "never by its id")
   # Till a prompt is sent the gateway lists it not; the sessions list
   # shows it from here, under its parent, while it is the one open.
   (put-in model [:client :session-id] switched)

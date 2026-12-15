@@ -993,6 +993,9 @@
                       (chord-handlers (if (matches :history-dialog) :history-dialog :sessions-dialog)))]
       (f model) true) nil
     (and (matches :help) empty (chord-handlers :help)) ((chord-handlers :help) model)
+    # Over the slash or @ menu, Shift+Tab steps up it (Tab's reverse), not
+    # a silent change of effort under a menu that hides the status.
+    (and (matches :cycle-effort) (composer/composer-suggestions model)) (composer/composer-dropdown-key model :up)
     (and (matches :cycle-effort) (chord-handlers :cycle-effort)) ((chord-handlers :cycle-effort) model)
     (matches :open-command-palette)
     (cond empty (editor/insert ed "/")

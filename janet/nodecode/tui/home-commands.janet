@@ -65,19 +65,23 @@
   [model]
   (def parent (session-id model))
   (def title (paint/session-display-title model nil))
+  # A session with no prompt has nothing to fork: /export says the same.
+  (when (paint/home-screen? model)
+    (show model "Nothing to fork yet: the session has no prompt")
+    (break))
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]
               (if (v :error) (show model (string "fork: " (v :error)) :error-p true)
                 (do (switch-to model (v "session_id"))
                   # Named for what it came off until its first prompt names it.
-                  (put model :session-label (string "Fork of " (or title parent)))
+                  (put model :session-label (string "Fork of " (or title "(untitled)")))
                   (put model :fork-label true)
                   # Kept by the gateway once a prompt is sent; till then the
                   # sessions list shows it from here, under its parent.
                   (put model :standby-fork {"id" (v "session_id") "parent_id" parent "title" nil "message_count" 0
                                             "working_directory" (string/trimr (os/cwd) "/\\")
                                             "updated_at" (util/iso-time)})
-                  (show model (string "Forked from " (if title (string "“" title "”") parent)
+                  (show model (string "Forked from " (if title (string "“" title "”") "an untitled session")
                                       ": send a prompt to keep it")))))))
 
 # --------------------------------------------------------------- /context
