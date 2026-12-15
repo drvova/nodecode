@@ -160,11 +160,28 @@
     (not (or part (empty? asked) (= asked "time")))
     @{"text" "context: no part by that name; /context alone shows them all"}
     (= asked "time")
-    @{"text" (if (empty? rounds) "no provider round in the log yet"
-               (string (length rounds) " round" (if (= 1 (length rounds)) "" "s")
-                       " · peak " (tokens-text (max ;(map first rounds)))
-                       " · now " (tokens-text (if b (b :total) ((last rounds) 0)))
-                       " · " evictions " eviction" (if (= 1 evictions) "" "s")))}
+    @{"text" (if (empty? rounds) "No provider round in the log yet"
+               (let [head (string (length rounds) " round" (if (= 1 (length rounds)) "" "s")
+                                  " · peak " (tokens-text (max ;(map first rounds)))
+                                  " · now " (tokens-text (if b (b :total) ((last rounds) 0)))
+                                  " · " evictions " eviction" (if (= 1 evictions) "" "s"))
+                     # Then each round (the last 60): what it placed in the
+                     # window, a bar against the window (or the peak), and
+                     # ◆ where an eviction came before it.
+                     scale (or window (max 1 ;(map first rounds)))
+                     shown (array/slice rounds (max 0 (- (length rounds) 60)))
+                     first-n (- (length rounds) (length shown))
+                     wide (length (string (length rounds)))
+                     bar-width 20]
+                 (string/join
+                   [head ""
+                    ;(seq [[i [tokens evicted]] :pairs shown]
+                       (def cells (max 1 (min bar-width (math/round (* bar-width (/ tokens scale))))))
+                       (string (string/format (string "%" wide "d") (+ first-n i 1)) "  "
+                               (string/format "%7s" (tokens-text tokens)) "  "
+                               (string/repeat "▇" cells) (string/repeat "·" (- bar-width cells))
+                               (if evicted "  ◆ after an eviction" "")))]
+                   "\n")))}
     (nil? b) @{"text" "nothing in the window yet"}
     (let [parts-json (seq [p :in (b :parts)]
                        @{"key" (string (p :key)) "label" ((find |(= (p :key) ($ 0)) context-parts) 1)

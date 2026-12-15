@@ -307,6 +307,11 @@
   (check (= 1 (length (c "units"))) "the evicted turn is out")
   (check (= "history" ((context/context-answer st sid "history" :system "s" :tools []) "part")))
   (check (string/find "1 round" ((context/context-answer st sid "time") "text")))
+  (store/append st sid "turn.usage" @{"input-tokens" 4000 "cached-input-tokens" 0 "voided" false} :turn-id "t-b")
+  (def lines (string/split "\n" ((context/context-answer st sid "time") "text")))
+  (check (= 4 (length lines)) (string "a summary, a blank, then a row per round: " (string/join lines " | ")))
+  (check (and (string/find "10k" (lines 2)) (string/find "▇" (lines 2))) (lines 2))
+  (check (string/find "◆" (lines 3)) (string "the round after the eviction marked: " (lines 3)))
   (check (string/find "no part by that name" ((context/context-answer st sid "nonsense") "text")))
   (store/close st))
 
