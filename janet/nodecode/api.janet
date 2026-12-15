@@ -364,10 +364,16 @@
 
 (defn shown-name
   "The name SID goes by: its title, else its first prompt's first line
-  (at most 64 characters), else \"\"."
+  (at most 64 characters); standing by, the name kept for its first prompt,
+  else `Fork of' its parent's name, as its header says; else \"\"."
   [sid]
   (or (get (store/session (st) sid) "title")
       (when-let [p (prompt-line (events-of sid))] (clip (one-line p) 64))
+      (when-let [sb (standby sid)]
+        (or (sb :title)
+            (when-let [parent (sb :parent)]
+              (def p (shown-name parent))
+              (unless (empty? p) (clip (string "Fork of " p) 64)))))
       ""))
 
 (defn set-title!
@@ -386,8 +392,12 @@
          (unless (= "POST" (method req)) (refuse 405 "method_not_allowed" "title is a POST"))
          (def title ((request-json req) "title"))
          (unless (string? title) (refuse 400 "invalid_request" "title must be a string"))
-         (if (standby sid)
-           (error-response 409 "nothing_to_name" "the session has no prompt yet: it is named once it has one")
+         # A session standing by keeps the name for its first prompt, as
+         # it keeps a pin (gateway/materialize-standby).
+         (if-let [sb (standby sid)]
+           (let [t (clip (one-line title) 64)]
+             (put sb :title (if (empty? (string/trim t)) nil t))
+             @{"session_id" sid "title" t "pending" true})
            @{"session_id" sid "title" (set-title! sid title)})))
 
 # ------------------------------------------------------------- the target

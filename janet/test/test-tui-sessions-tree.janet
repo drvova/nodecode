@@ -67,8 +67,8 @@
            @{"id" "root" "message_count" 0 "title" :null "parent_id" :null}
            @{"id" "fork" "message_count" 2 "title" :null "parent_id" "root"}
            @{"id" "old" "title" :null "parent_id" :null}])
-  (check (deep= @["used" "here" "named" "root" "fork" "old"] (map |($ "id") (commands/listable-sessions es "here")))
-         "the blank one goes; the open one, a named one, a fork's root and one with no count stay"))
+  (check (deep= @["used" "here" "root" "fork" "old"] (map |($ "id") (commands/listable-sessions es "here")))
+         "the blank one and one with a name alone go; the open one, a fork's root and one with no count stay"))
 
 (deftest "sessions: the day headings"
   (check (= "Today" (commands/session-day-heading NOW-MS NOW-MS)))

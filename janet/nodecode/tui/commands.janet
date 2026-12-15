@@ -258,7 +258,7 @@
                      (fn [model v]
                        (if (v :error) (show model (v :error) :error-p true)
                          (do (when (= sid (session-id model)) (put model :session-title (v "title")))
-                           (show model (named-text model (v "title")))
+                           (show model (named-text model (v "title") (if (v "pending") " · kept once you send a prompt" "")))
                            (when after (after model (v "title"))))))))))
   (dialog/set-dialog model d)
   nil)
@@ -403,14 +403,15 @@
   rows)
 
 (defn listable-sessions
-  "ENTRIES less the sessions nothing was said in -- no message, no title,
-  no fork -- each shell start leaves one behind; HERE, the session open
+  "ENTRIES less the sessions nothing was said in -- no message, no fork --
+  each shell start leaves one behind, and a name alone keeps none (a
+  session named before its first prompt is listed once it has one); HERE, the session open
   now, stays, and so does one holding a draft (DRAFTED, by id): left
   for another, it is where the draft waits."
   [entries here &opt drafted]
   (def parents @{})
   (each e entries (when (string? (e "parent_id")) (put parents (e "parent_id") true)))
-  (filter |(or (= here ($ "id")) (parents ($ "id")) (string? ($ "title"))
+  (filter |(or (= here ($ "id")) (parents ($ "id")) (and (string? ($ "title")) (string? ($ "parent_id")))
                (and drafted (get drafted ($ "id")))
                (pos? (or ($ "message_count") 1)))
           # A session with no prompt yet is named by its draft.
@@ -1430,10 +1431,11 @@
                              (let [[title cut] (title-within args 64)]
                                (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
                                          # A refusal keeps the line to fix, as the usage's does.
-                                      (fn [model v] (if (v :error) (refuse-args model "evict" args (v :error))
+                                      (fn [model v] (if (v :error) (refuse-args model "rename" args (v :error))
                                                          (do (put model :session-title (v "title"))
                                                              (show model (named-text model (v "title")
-                                                                                     (if cut " · cut to 64 characters" "")))))))))
+                                                                                     (string (if cut " · cut to 64 characters" "")
+                                                                                             (if (v "pending") " · kept once you send a prompt" ""))))))))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))

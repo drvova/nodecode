@@ -159,6 +159,19 @@
   (cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "what did I ask?"})
   (check (not (string/find "SECRET" (string/format "%j" ((last (m :requests)) :json)))) "nor does /btw's call"))
 
+(deftest "a fork standing by keeps a name for its first prompt, and is named Fork of its parent till then"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "parent prompt")
+  (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Parent"})
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (check (= "Fork of Parent" (api/shown-name child)) "an export names it as its header does")
+  (def v (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" "forky"}))
+  (check (and (= "forky" (v "title")) (v "pending")) (string/format "%j" v))
+  (check (nil? (store/session (st) child)) "nothing stored while it stands by")
+  (gateway/materialize-standby child)
+  (check (= "forky" (api/shown-name child)) "the name kept is its name once it is durable"))
+
 (deftest "a fork standing by shows its parent's turns up to the turn it forks at"
   (def sid (turn/new-session :cwd (workspace)))
   (ask sid "parent's first prompt")

@@ -1116,4 +1116,18 @@ print(json.dumps(res))
   (check (string/find "free" text) text)
   (press model :escape))
 
+(deftest "/rename before the first prompt: the name is kept for it, and a named empty session is not listed"
+  (stub)
+  (def was commands/api-call)
+  (set commands/api-call home/api-call)
+  (set answers @{["POST" "/api/gateway/sessions/s-home/title"] (fn [body] @{"title" (body "title") "pending" true})})
+  (def model (frame-model 100 30))
+  (run-line model "/rename forky")
+  (check (= "Named: forky · kept once you send a prompt" (status-said model)) (status-said model))
+  (set commands/api-call was)
+  (def entries [@{"id" "a" "title" "x" "message_count" 0}
+                @{"id" "b" "title" "Fork of y" "message_count" 0 "parent_id" "c"}
+                @{"id" "c" "title" "y" "message_count" 2}])
+  (check (deep= @["b" "c"] (map |($ "id") (commands/listable-sessions entries "z"))) "a name alone keeps no empty session"))
+
 (finish)
