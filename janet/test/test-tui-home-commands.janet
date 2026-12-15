@@ -373,7 +373,9 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "Esc closes")
   (run-line model "/btw")
-  (check (string/find "Usage: /btw" (status-said model)) "a question is needed")
+  (check (= "/btw takes a QUESTION: /btw what did we decide?" (status-said model)) (status-said model))
+  (check (= "/btw " (editor/value (model :editor))) "the line stays, to type the question")
+  (history/replace-composer-text model "")
   (check (nil? (dialog/current model))))
 
 (deftest "/btw: a follow-up after an answer taller than the pane shows its own answer"
@@ -606,7 +608,7 @@
   (press model :enter)
   (check (string/find "ui spans" (string/format "%j" (model :composer-status))))
   (run-line model "/gc bogus")
-  (check (string/find "offers no such choice" (status-said model))))
+  (check (string/find "No choice named" (status-said model)) (status-said model)))
 
 (deftest "an api call sends its body as JSON text too, its nulls kept"
   (array/clear sent)
@@ -1129,5 +1131,30 @@ print(json.dumps(res))
                 @{"id" "b" "title" "Fork of y" "message_count" 0 "parent_id" "c"}
                 @{"id" "c" "title" "y" "message_count" 2}])
   (check (deep= @["b" "c"] (map |($ "id") (commands/listable-sessions entries "z"))) "a name alone keeps no empty session"))
+
+(deftest "refusals of /gc, /profile, /import and /snapshots keep the line, in the TUI's words"
+  (def model (frame-model 100 30))
+  (run-line model "/gc foo")
+  (check (= "No choice named “foo”: /gc takes show or reset; alone, it shows what it does" (status-said model)) (status-said model))
+  (check (= "/gc foo" (editor/value (model :editor))))
+  (history/replace-composer-text model "")
+  (check (= "No verb named “zzz”: /profile help lists them" (home/profile-line-refusal "no profile verb \"zzz\". Run \"/profile help\" to see the verbs.")))
+  (check (= "No verb named “lst”: did you mean \"list\"? /profile help lists them"
+            (home/profile-line-refusal "no profile verb \"lst\". Did you mean \"list\"? Run \"/profile help\" to see the verbs.")))
+  (check (= "No profile x" (home/profile-line-refusal "no profile x")) "any other refusal reads as a sentence")
+  (def was commands/snapshot-names)
+  (set commands/snapshot-names (fn [] @["before-tests"]))
+  (run-line model "/snapshots delete nope")
+  (check (= "No snapshot named “nope” is kept here: /snapshots lists them" (status-said model)) (status-said model))
+  (check (= "/snapshots delete nope" (editor/value (model :editor))))
+  (history/replace-composer-text model "")
+  (run-line model "/snapshots delete before-tests")
+  (check (= "Delete before-tests?" ((dialog/current model) :title)) "a delete typed asks first, as the picker does")
+  (check (= "Keep it" (get (dialog/picker-highlighted-row (dialog/current model)) :label)) "and a stray Enter keeps it")
+  (press model :escape)
+  (set commands/snapshot-names was)
+  (frame/update model @{:type :slash-output :text "No snapshot named x is kept here" :error-p true :line "/snapshots switch x"})
+  (check (= "/snapshots switch x" (editor/value (model :editor))) "a line shell's refusal puts the line back")
+  (history/replace-composer-text model ""))
 
 (finish)

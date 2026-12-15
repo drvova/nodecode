@@ -1167,6 +1167,19 @@
     (history/replace-composer-text model (string "/" (or typed-name name) " " args)))
   (show model refusal :error-p true))
 
+(defn- delete-snapshot-asked
+  "/snapshots delete NAME: Delete NAME? asked as the picker asks it; a name
+  no snapshot has is refused, the line kept to fix."
+  [model name args]
+  (if (not (index-of name (snapshot-names)))
+    (refuse-args model "snapshots" args (string "No snapshot named “" name "” is kept here: /snapshots lists them"))
+    (dialog/open-picker-dialog
+      model (string "Delete " name "?")
+      [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
+      (fn [model yes]
+        (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model (sentence text) :error-p error-p))))
+        nil))))
+
 (defn- bare
   "A handler running F (fn [model]) when the command took no arguments, the
   no-arguments gate's line otherwise (VERB what the command alone does)."
@@ -1315,7 +1328,9 @@
       (var n 2)
       (while (os/stat (string stem "-" n ext)) (++ n))
       [(string stem "-" n ext) nil])
-    [nil (string path " is already there: /export " t "! replaces it")]))
+    # The file as it was typed: the folder it resolves in is the one typed in.
+    (let [shown (if (= (util/basename path) (util/basename t)) t (string t ".md"))]
+      [nil (string shown " is already there: /export " t "! replaces it")])))
 
 (defn export-notice
   "Where an export went, on one row of MODEL's status: PATH from this
@@ -1491,7 +1506,7 @@
                 "fork" (bare "fork" home/fork-session)
                 "context" (fn [model args] (home/open-context model (string/trim args)) [model nil])
                 "btw" (fn [model args]
-                        (if (empty? (string/trim args)) (show model "Usage: /btw QUESTION" :error-p true)
+                        (if (empty? (string/trim args)) (refuse-args model "btw" "" "/btw takes a QUESTION: /btw what did we decide?")
                           (home/open-btw model (string/trim args)))
                         [model nil])
                 "doctor" (bare "doctor" home/run-doctor)
@@ -1501,10 +1516,12 @@
                 "web" (bare "web" home/run-web)
                 "import" (fn [model args]
                            (if (empty? (string/trim args)) (home/open-import model)
-                             (home/import-preview model (string/trim args) (string/trim args)))
+                             (home/import-preview model (string/trim args) (string/trim args) true))
                            [model nil])
-                "gc" (fn [model args] (if (empty? (string/trim args)) (home/open-gc model)
-                                        (show model (gc-report/gc-text args) :title (string "/gc " args)))
+                "gc" (fn [model args] (cond (empty? (string/trim args)) (home/open-gc model)
+                                            (index-of (string/ascii-lower (string/trim args)) ["show" "reset"])
+                                            (show model (gc-report/gc-text args) :title (string "/gc " args))
+                                            (refuse-args model "gc" args (string "No choice named “" (string/trim args) "”: /gc takes show or reset; alone, it shows what it does")))
                        [model nil])
                 "privacy" (bare "privacy" open-privacy-dialog)
                 "status" (bare "status" open-status-dialog)
@@ -1514,8 +1531,13 @@
                             (open-usage-dialog model args))
                           [model nil])
                 "account" (bare "account" open-account-dialog)
-                "snapshots" (fn [model args] (if (empty? args) (do (open-snapshots-dialog model) [model nil])
-                                                (fallback model (string "/snapshots " args))))
+                "snapshots" (fn [model args]
+                              (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                              (cond (empty? words) (do (open-snapshots-dialog model) [model nil])
+                                    # A delete typed asks first, as the picker's Delete does.
+                                    (and (= "delete" (words 0)) (= 2 (length words)))
+                                    (do (delete-snapshot-asked model (words 1) args) [model nil])
+                                    (fallback model (string "/snapshots " args))))
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
                 # Words after /exit are a slip, not a reason to lose the session.
                 "exit" (fn [model args]

@@ -118,11 +118,18 @@
                     (when lane (gw/send-command lane (shell/answer-command q choice)))
                     (buffer/push buf (string "answered: " choice))
                     true)))
+           (var failed false)
            (def r (try (do (set shell/plain-output true) (shell/slash-command ctx line))
-                    ([e] (buffer/push buf (string e)) nil)))
+                    # A refusal reads as a sentence, and the line goes back
+                    # to fix (frame), as a refusal of the TUI's own does.
+                    ([e] (set failed true)
+                         (def t (string e))
+                         (buffer/push buf (if (empty? t) t (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
+                         nil)))
            (if (= r :quit)
              (program/send prog @{:type :quit-request})
-             (program/send prog @{:type :slash-output :text (string buf) :title line}))))
+             (program/send prog @{:type :slash-output :text (string buf) :title line
+                                  :error-p failed :line (when failed line)}))))
        nil)]))
 
 (defn run

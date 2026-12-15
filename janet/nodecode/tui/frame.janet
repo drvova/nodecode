@@ -1220,7 +1220,9 @@
       (account-meter/refresh model)
       (composer/show-status model "Reconnected"))
     :status (composer/show-status model (m :text) :error-p (m :error-p))
-    :slash-output (do (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))
+    :slash-output (do (when (and (m :line) (empty? (editor/value (model :editor))))
+                       (history/replace-composer-text model (m :line)))
+                     (show-answer model (m :text) (m :error-p) (m :title)) (render-state model))
     :off-loop (let [r ((m :then) model (m :value))]
                 (when (and (indexed? r) (function? (get r 1))) (set cmd (r 1))))
     :session-switched (set cmd ((switch-session model (m :session-id) (m :position)) 1))

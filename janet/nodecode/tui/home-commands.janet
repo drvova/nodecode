@@ -522,6 +522,24 @@
 
 (defn- refusal-text [e] (string "profile: " (or (profiles/usage-refusal e) e)))
 
+(defn refuse-line
+  "Say REFUSAL and put LINE back in an empty composer, to fix: a refused
+  command line is never lost (tui/commands refuse-args)."
+  [model line refusal]
+  (when (empty? (editor/value (model :editor)))
+    (history/replace-composer-text model (string/trimr line)))
+  (show model refusal :error-p true))
+
+(defn profile-line-refusal
+  "A refusal of /profile's words in the TUI's own form: the verb named and
+  where the verbs are listed, not the command line's `Run \"…\"'."
+  [e]
+  (def t (string (or (profiles/usage-refusal e) e)))
+  (def t (string/trim (peg/replace ~(* " Run \"/profile help" (any 1) -1) "" t)))
+  (if-let [[word near] (peg/match ~(* "no profile verb \"" (<- (to "\"")) "\"." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
+    (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") "/profile help lists them")
+    (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
+
 (defn- with-refusal
   "F's answer, or its refusal as the one line it is."
   [f]
@@ -691,7 +709,7 @@
     (let [[ok v] (try [true (profiles/profile-command words :command "/profile")] ([e] [false e]))]
       (cond ok (show model v)
             (profiles/needs-yes? v) (profile-delete model (v :name))
-            (show model (refusal-text v) :error-p true)))))
+            (refuse-line model (string "/profile " args) (profile-line-refusal v))))))
 
 # ------------------------------------------------------------------- /web
 
@@ -727,13 +745,17 @@
 # ---------------------------------------------------------------- /import
 
 (defn import-preview
-  "Read SOURCE's plan (NAMED as the operator knows it) off the loop, show it, and land it on Import."
-  [model source named]
+  "Read SOURCE's plan (NAMED as the operator knows it) off the loop, show it,
+  and land it on Import; TYPED, a refusal puts the /import line back."
+  [model source named &opt typed]
   (def request {"source" source})
   (show model (string "import: reading " named "…"))
   (admin-call model "import" [request false]
               (fn [model text error-p]
-                (if error-p (show model (string "import: " text) :error-p true)
+                (if error-p (let [why (if (string/has-prefix? "no home at " text)
+                                        (string "No agent home at " named)
+                                        (string "Could not import " named ": " text))]
+                              (if typed (refuse-line model (string "/import " named) why) (show model why :error-p true)))
                   (do
                   # The preview answers the reading: its status goes (show
                   # skips an empty text, so it is cleared here).
