@@ -1702,6 +1702,18 @@
   (check (not (model :dialog-fullscreen)) "and back")
   (press model :escape))
 
+(deftest "ctrl+f on a short window gives the panel every row between header and footer"
+  (def model (frame-model 70 22))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (press model "/") (type-string model "help") (press model :enter)
+  (defn listed [] (length (filter |(peg/match '(* (any " ") (opt (+ "›" ">")) (any " ") "/" (range "az")) $)
+                                  (map mouse/plain-frame-row (frame/compose-frame model)))))
+  (def docked (listed))
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (model :dialog-fullscreen) (string "full screen engages: " (status-said model)))
+  (check (> (listed) docked) (string "and lists more: " docked " → " (listed)))
+  (press model :escape))
+
 (deftest "the landing screen under a panel that shrinks: laid out again, the mark back"
   (def model (frame-model 80 24))
   (frame/compose-frame model)
