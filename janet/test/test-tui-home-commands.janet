@@ -1217,4 +1217,14 @@ print(json.dumps(res))
       (check (not (find |(string/find "…" $) parts)) (string "nothing cut at 40: " text)))
     (press model :escape)))
 
+(deftest "a session left with turns is the exit's way back when the one open has none"
+  (def model (frame-model 100 30))
+  (put model :session-id "s-home")
+  (frame/switch-session model "s-empty")
+  (check (nil? (model :last-said)) "an empty session left is no way back")
+  (put model :session-id "s-home")
+  (ig/ingest-submitted-prompt (model :state) "hi" :prompt-id "c-9")
+  (frame/switch-session model "s-new")
+  (check (= "s-home" (model :last-said)) "the session with turns is"))
+
 (finish)

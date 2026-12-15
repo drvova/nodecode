@@ -875,6 +875,10 @@
   (when-let [left (model :session-id)]
     (put (model :scroll-by-session) left (unless (model :follow-bottom) (transcript-top-anchor model))))
   (def position (or position (get (model :scroll-by-session) session-id)))
+  # A session left with turns in it is the way back the exit offers when
+  # the one open then has none (/new by habit before quitting).
+  (when (and (model :session-id) (not= session-id (model :session-id)) (not (paint/home-screen? model)))
+    (put model :last-said (model :session-id)))
   # A fork left before its first prompt is gone: no flag of it stays.
   (when (and (model :standby-fork) (not= session-id (get (model :standby-fork) "id"))) (put model :standby-fork nil))
   # The session left, for Ctrl+S to offer first: back is one Enter away.

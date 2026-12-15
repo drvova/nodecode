@@ -26,6 +26,7 @@
 (import ../json)
 (import ./images)
 (import ./paint)
+(import ./open-effect)
 (import ./model :as m)
 (import ./frame)
 (import ./view)
@@ -217,10 +218,15 @@
   # A session nothing was said in is not listed (/sessions hides it):
   # no way back is offered to it, unless a draft waits there.
   (def said (let [model (or (prog :model) model)] (try (not (paint/home-screen? model)) ([_] true))))
-  (when (or said kept)
-    (print "resume with: nodecode resume " (lane :session-id))
+  # Left on an empty session, the last one with turns this run visited is
+  # the way back (a /new before quitting loses nothing).
+  (def back (if (or said kept) (lane :session-id) (get (or (prog :model) model) :last-said)))
+  (when back
+    # In the words that open it from any shell: -p or NODECODE_HOME when
+    # this is not the default home.
+    (print "resume with: " (string/join (map open-effect/shell-word (open-effect/shell-resume-argv back)) " "))
     # -c in this folder opens this session next.
-    (try (gw/note-left-session! (os/cwd) (lane :session-id)) ([_] nil)))
+    (try (gw/note-left-session! (os/cwd) back) ([_] nil)))
   (when kept (print "your draft is kept: it is back when the session opens again"))
   (when-let [name home-commands/relaunch-profile]
     (util/run-in-place [;(client/self) "-p" name]))
