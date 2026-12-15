@@ -572,8 +572,11 @@
   characters (not bytes: a name in Japanese gets the 64 the hint promises).
   True when the field took it."
   [dialog code &named ctrl alt]
-  (def f @{:text (dialog :input) :caret (dialog-input-caret dialog)})
+  # A masked field keeps its caret at the end, where the mask cannot hide
+  # it: ctrl+u then clears the whole secret, as its hint says.
+  (def f @{:text (dialog :input) :caret (if (dialog :input-secret) (length (dialog :input)) (dialog-input-caret dialog))})
   (when (field/key f code :ctrl ctrl :alt alt)
+    (when (dialog :input-secret) (put f :caret (length (f :text))))
     # A character past the limit is not typed.
     (when-let [m (dialog :input-max)]
       (when (and (> (chars-in (f :text)) m) (> (length (f :text)) (length (dialog :input))))

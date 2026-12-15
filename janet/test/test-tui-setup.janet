@@ -401,6 +401,12 @@
   (check (frame-carries? model "save it") "the remedy wraps, never cut off")
   (press model :enter)
   (check ((dialog/current model) :input-secret) "Enter goes back to the paste")
+  # The mask hides the caret: it stays at the end, and ctrl+u clears it all.
+  (type-string model "abc")
+  (press model :left)
+  (press model :left)
+  (frame/update model (msg/key "u" :mod msg/mod-ctrl))
+  (check (= "" ((dialog/current model) :input)) (string/format "%j" ((dialog/current model) :input)))
   (type-string model token)
   (press model :enter)
   (check (= "What the token sees" (context model)) "the check")
