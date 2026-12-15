@@ -1211,6 +1211,7 @@
     model "Gateway"
     [(row :label "Set up Telegram" :value "telegram" :detail "a bot that answers you in Telegram")
      (row :label "Set up Slack" :value "slack" :detail "an app that answers you in Slack")
+     (row :label "Set up Discord" :value "discord" :detail "a bot that answers you in Discord")
      (row :label "The channels" :value :status :detail "each chat channel and whether it runs, in /settings")]
     (fn [model v]
       # The channels' rows of /settings, not its first (the theme's).

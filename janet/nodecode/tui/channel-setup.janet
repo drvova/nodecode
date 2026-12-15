@@ -86,7 +86,7 @@
     (= :channel (setup :step))
     (dialog/picker-dialog :title title :context "Which channel?" :hint "enter choose  esc close  ↑↓ navigate"
                           :rows (seq [[i [id r]] :pairs (setup :cells)]
-                                  (row :label (cs/display-label id) :value (string (inc i)) :badge (if (r "on") ["on" :success] ["not installed" :muted])))
+                                  (row :label (cs/display-label id) :value (string (inc i)) :badge (if (r "on") ["on" :success] ["off" :muted])))
                           :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) ;common)
     (index-of (setup :step) [:token :input])
     (let [[noun _ _ set] (or (cs/secret setup) ["token"])

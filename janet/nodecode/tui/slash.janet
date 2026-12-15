@@ -79,7 +79,7 @@
            :help-detail "One archive under ~/.nodecode/backups/, readable by you alone: a copy of the store taken while it runs, config.jsonc, auth.json and secrets/, memory, skills, SOUL.md and the cell folders. It holds your keys; the web page's Settings pane lists, downloads and restores them")
     (entry "profile" "Profiles: walk your homes and switch to one, or run a verb on them" :aliases ["profiles"]
            :help-detail "A profile is a home of its own -- config, secrets, store, layer -- under ~/.nodecode/profiles/<name>/. /profile opens the roster: Enter relaunches this shell in the home you picked; Right on a home offers the rest -- run it here, boot it by default, delete it -- and the row under the homes makes another")
-    (entry "gateway" "The gateway: this organism kept running in the background, and at login"
+    (entry "gateway" "Set up a chat channel (Telegram, Slack, Discord) or see which run"
            :help-detail "Where it stands, and a chat channel -- Telegram, Slack -- set up step by step: the bot's token, the people it answers, a test message")
     (entry "web" "Open this organism in a browser tab"
            :help-detail "What `nodecode web' does: the page's link, opened where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")

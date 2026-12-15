@@ -687,7 +687,7 @@
     (not= 200 status)
     [(if (util/dir? (util/path-join (paths/cells-dir) "web"))
        "the web cell is installed, and the nodecode running for this home has not loaded it: restart it (`nodecode gateway stop', then `nodecode'), then run this again"
-       "the web cell is not installed: turn web on in /cells, then run this again")
+       "the web cell is off: turn it on in /cells, then run this again")
      true]
     (nil? token) ["this home has no operator token" true]
     (let [link (string "http://127.0.0.1:" port "/web/#t=" token)
