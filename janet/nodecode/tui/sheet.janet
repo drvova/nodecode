@@ -199,6 +199,10 @@
                     (pos? (length (or (sheet :query) "")))
                     (map |(if (and (indexed? $) (= "esc" ($ 0))) ["esc" "clear search"] $) ks)
                     ks)))
+  # Opened from a list Esc returns to, Esc's close says back, as a docked step's does.
+  (def keys (if (and (sheet :returns) (indexed? keys))
+              (map |(if (and (indexed? $) (= "esc" ($ 0)) (= "close" ($ 1))) ["esc" "back"] $) keys)
+              keys))
   # With no row to act on, the keys that act on a row are left out, as a
   # docked picker's are.
   (if (and (indexed? (sheet :items)) keys
@@ -271,6 +275,7 @@
   [model width height]
   (def sheet (dialog/current model))
   (when (dialog/sheet? sheet)
+    (put sheet :returns (truthy? (model :return-to)))
     (def [rows x y cursor] ((sheet :paint) model sheet width height))
     (put sheet :layout [rows x y (max 0 ;(map |(theme/text-display-width (text/strip-escapes $)) rows))])
     (put model :parked-cursor cursor)
@@ -404,7 +409,8 @@
       # The label stays whole and a long value gives way (`Default model
       # anthropic · claude-…'); only a value with no room left cuts the label.
       (def lw (theme/text-display-width (item :label)))
-      (def room (- w 3 lw))
+      # Two columns between the label and its value, so the two never read as one phrase.
+      (def room (- w 4 lw))
       (def badge (when-let [b (item :badge)]
                    (if (and (> (theme/text-display-width (b 0)) room) (>= room 4))
                      [(text/clip (b 0) room) (b 1)]
@@ -508,7 +514,7 @@
   (def base (min 36 (math/floor (/ width 3))))
   (def asks (max 0 ;(seq [item :in (or (sheet :items) [])]
                       (+ (theme/text-display-width (or (item :label) ""))
-                         (if (item :heading) 1 3)
+                         (if (item :heading) 1 4)
                          (if-let [b (item :badge)] (+ 1 (theme/text-display-width (b 0))) 0)))))
   # The lane's own padding, a column each side.
   (max base (min (+ asks 2) (math/floor (/ width 2)))))

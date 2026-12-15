@@ -958,7 +958,18 @@
     (frame/run-slash model "/settings")
     (def rows (sheet-rows model))
     (check (rows-carry? rows "Default model") (string/format "the label whole: %j" (find |(string/find "a-provider" $) rows)))
-    (check (rows-carry? rows "…") "the value cut")))
+    (check (rows-carry? rows "…") "the value cut")
+    (def row (text/strip-escapes (find |(string/find "Default model" (text/strip-escapes $)) rows)))
+    (check (string/find "Default model  " row) (string/format "two columns before the value: %j" row))))
+
+(deftest "sheet: a value that fits whole keeps two columns from its label"
+  (def saved (config/get-in ["general" "default_model"]))
+  (config/set-in! ["general" "default_model"] @{"provider" "anthropic" "model" "claude-sonnet-5-5"})
+  (defer (config/set-in! ["general" "default_model"] (or saved :remove))
+    (def model (frame-model 100 34))
+    (frame/run-slash model "/settings")
+    (def row (text/strip-escapes (find |(string/find "Default model" (text/strip-escapes $)) (sheet-rows model))))
+    (check (string/find "Default model  " row) (string/format "not one phrase: %j" row))))
 
 # ------------------------------------------------- the account: badge, slabs, /usage
 
@@ -2025,6 +2036,23 @@
     (check (= 3 (d :selection)) "on the row that opened it")
     (press model :escape)
     (check (nil? (dialog/current model)) "a second Esc closes it")))
+
+(deftest "sheet: a sheet /gateway opened says esc back, as Esc goes back"
+  (def model (frame-model))
+  (def real commands/open-settings)
+  (varfn commands/open-settings [model &opt at]
+    (sheet/open-list-sheet model "Settings" @[@{:label "Theme"}] (fn [item] @[]) [["enter" "change"] ["esc" "close"]]))
+  (defer (varfn commands/open-settings [model &opt at] (real model at))
+    (commands/open-gateway-dialog model)
+    (press model :down) (press model :down) (press model :down)
+    (press model :enter)
+    (def frame (string/join (map text/strip-escapes (sheet-rows model)) "\n"))
+    (check (string/find "esc  back" frame) "the key row names the way back")
+    (check (not (string/find "esc  close" frame)) "not a close"))
+  (def model (frame-model))
+  (sheet/open-list-sheet model "Settings" @[@{:label "Theme"}] (fn [item] @[]) [["enter" "change"] ["esc" "close"]])
+  (check (string/find "esc  close" (string/join (map text/strip-escapes (sheet-rows model)) "\n"))
+         "opened on its own, Esc closes it"))
 
 (deftest "sheet: Up and Down wrap at a list sheet's ends, the heading over the first row shown"
   (def model (frame-model 100 14))
