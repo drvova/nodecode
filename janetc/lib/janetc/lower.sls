@@ -143,6 +143,7 @@
              (syntax-rules () [(_ f name args) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name args))]))
           ct-env)
     (eval '(define-syntax %fn-source (syntax-rules () [(_ f thunk) f])) ct-env)
+    (eval '(define-syntax %fn-source-outer (syntax-rules () [(_ v thunk f) f])) ct-env)
     (eval '(define-syntax %bcall
              (syntax-rules () [(_ f name (b ...) (t ...))
                                (let* (b ...) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name (list t ...))) (f t ...))]))
@@ -336,18 +337,40 @@
   (define fn-source-file jnil)
   ;; The form whose special is being lowered: (fn ...) keeps its source position through it.
   (define last-special-form #f)
+  ;; The source form of the top-level function being lowered, while its nested functions are:
+  ;; a nested (fn ...) found in it records the path to itself, so disasm compiles the
+  ;; top-level form and takes the nested function's funcdef from it.
+  (define fn-source-outer #f)
+  (define (form-path root x)
+    (let search ([r root])
+      (cond [(and (pair? r) (eq? (cdr r) (cdr x))) '()]   ; (fn ...) is re-consed onto its arguments
+            [(pair? r) (let loop ([l r] [i 0])
+                         (cond [(not (pair? l)) #f]
+                               [(search (car l)) => (lambda (p) (cons i p))]
+                               [else (loop (cdr l) (+ i 1))]))]
+            [(vector? r) (let loop ([i 0])
+                           (cond [(= i (vector-length r)) #f]
+                                 [(search (vector-ref r i)) => (lambda (p) (cons i p))]
+                                 [else (loop (+ i 1))]))]
+            [else #f])))
   (define (lower-fn form env)
-    (let ([code (lower-fn* form env)])
-      (if (and fn-source-marks? (= fn-depth 0) (not ct-lowering?) (not free-symbol-hook))
-          (let ([src (guard (c [#t #f])
-                       (quote-data (cond [(and defn-self (not (symbol? (cadr form))))
-                                          `(fn ,defn-self ,@(cdr form))]
-                                         [(and (pair? last-special-form) (eq? (cdr last-special-form) (cdr form)))
-                                          last-special-form]
-                                         [else form])
-                                   env #f))])
-            (if src `(%fn-source ,code (lambda () (cons ,src ,fn-source-file))) code))
-          code)))
+    (cond
+      [(and fn-source-marks? (= fn-depth 0) (not ct-lowering?) (not free-symbol-hook))
+       (let* ([sform (cond [(and defn-self (not (symbol? (cadr form))))
+                            `(fn ,defn-self ,@(cdr form))]
+                           [(and (pair? last-special-form) (eq? (cdr last-special-form) (cdr form)))
+                            last-special-form]
+                           [else form])]
+              [src (guard (c [#t #f]) (quote-data sform env #f))]
+              [code (fluid-let ([fn-source-outer (and src sform)]) (lower-fn* form env))])
+         (if src
+             `(%fn-source-outer %fn-src (lambda () (cons ,src ,fn-source-file)) ,code)
+             code))]
+      [(and fn-source-outer (> fn-depth 0) (not ct-lowering?) (form-path fn-source-outer form))
+       => (lambda (path)
+            `(%fn-source ,(lower-fn* form env)
+                         (lambda () (let ([s (%fn-src)]) (cons (car s) (vector (cdr s) ',path))))))]
+      [else (lower-fn* form env)]))
   (define (lower-fn* form env)
     (let* ([named (and (symbol? (cadr form)) (cadr form))]
            [params (if named (caddr form) (cadr form))]
@@ -1505,6 +1528,10 @@
                               '(void))]
                          [(and (pair? e) (eq? (car e) '%fn-source))
                           (if disasm? `(jfn-source! ,(walk (cadr e)) ,(walk (caddr e))) (walk (cadr e)))]
+                         [(and (pair? e) (eq? (car e) '%fn-source-outer))
+                          (if disasm?
+                              `(let ([,(cadr e) ,(walk (caddr e))]) (jfn-source! ,(walk (cadddr e)) ,(cadr e)))
+                              (walk (cadddr e)))]
                          [(and (pair? e) (eq? (car e) '%bcall))
                           (let ([f (cadr e)] [binds (walk (cadddr e))] [ts (walk (car (cddddr e)))])
                             (if traced?

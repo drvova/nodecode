@@ -163,10 +163,18 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   form, and the first `disasm` of it compiles that form with a port of compile.c, specials.c
   and bytecode.c's optimizer (library `(janetc bytecode)`, linked only into such programs), so
   `:bytecode`, `:constants`, `:sourcemap`, `:symbolmap`, `:slotcount`, `:environments` and
-  `:defs` match Janet's and `(asm (disasm f))` works. Nested closures are disassembled through
-  their enclosing top-level function. Forms the port does not expand (`short-fn`, `try`,
-  `loop`, `seq`, `match`, ...) make `disasm` fall back to only `:min-arity` (and, for a
-  fixed-arity function, `:arity`, `:max-arity` and `:vararg false`).
+  `:defs` match Janet's and `(asm (disasm f))` works. The boot.janet macros janetc lowers
+  itself (`try`, `loop`, `seq`, `catseq`, `tabseq`, `generate`, `coro`, `ev/spawn`,
+  `ev/do-thread`, `ev/spawn-thread`, `short-fn`, `match`, besides `defn`, `cond`, `each`, ...)
+  are expanded there by ports of their boot.janet definitions (`short-fn` renames through the
+  prelude's `macex`). A nested `(fn ...)` written in a top-level function's source records the
+  path to its form, so `disasm` of such a closure gives the funcdef Janet's compiler makes for
+  it inside that function (as in Janet, its upvalues refer to the enclosing frame, so `asm`
+  of it alone does not run); this costs a thunk and a weak-table entry per closure created,
+  in programs that mention `disasm` only. Functions whose form is not reproduced (closures
+  janetc builds from macro output, such as a native `short-fn`, or forms the port rejects)
+  fall back to only `:min-arity` (and, for a fixed-arity function, `:arity`, `:max-arity`
+  and `:vararg false`).
 - **Runtime eval.** `eval`, `eval-string`, `compile`, `curenv`, `dofile`, `make-env` and
   `import*` work in every program: each output is linked with janetc's
   own reader and lowering (`(janetc lower)`, compiled with the runtime and folded in with
