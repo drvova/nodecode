@@ -521,12 +521,18 @@
 
 (varfn generation-count "How many generations this home holds." [] (try (length (generations/all)) ([_] 0)))
 
+(varfn ever-prompted?
+  "Whether a prompt was ever sent from this home (its prompt history holds one)."
+  []
+  (def st (os/stat (paths/home "composer-history")))
+  (truthy? (and st (pos? (st :size)))))
+
 (defn home-tip "MODEL's tip, picked at its first landing screen." [model]
   (or (model :home-tip)
-      # The first run (the boot's sealed generation alone) has the first
+      # The first run (no prompt sent from this home yet) has the first
       # tip; later ones any, picked anew each launch (math/random is not
       # seeded per process, so it picked the same one every time).
-      (let [tip (if (<= (generation-count) 1) (first home-tips)
+      (let [tip (if (not (ever-prompted?)) (first home-tips)
                   (home-tips (% (get (os/cryptorand 1) 0) (length home-tips))))]
         (put model :home-tip tip)
         tip)))

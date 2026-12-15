@@ -78,6 +78,19 @@
     "google" {:url (string base "/models?key=" key)}
     {:url (string base "/models") :headers {"authorization" (string "Bearer " key)}}))
 
+(defn refusal-words
+  "A key check's refusal: `(HTTP 400): API key not valid', the provider's
+  own words from a JSON answer, never its raw body."
+  [status body]
+  (def decoded (try (json/decode (string (or body ""))) ([_] nil)))
+  (def said (and (dictionary? decoded)
+                 (or (and (dictionary? (decoded "error")) (get-in decoded ["error" "message"]))
+                     (and (string? (decoded "error")) (decoded "error"))
+                     (decoded "message"))))
+  (string "(HTTP " status ")"
+          (if (and (string? said) (pos? (length (string/trim said))))
+            (string ": " (first (string/split "\n" (string/trim said)))) "")))
+
 (defn check-key
   "Ask provider NAME whether it takes KEY: [:ok], [:refused words] or
   [:unreachable words]."
@@ -88,7 +101,8 @@
         (= 200 (r :status)) [:ok]
         # Google answers a bad key 400; the others 401 or 403.
         (index-of (r :status) [400 401 403])
-        [:refused (string "HTTP " (r :status) ": " (string/slice (string (r :body)) 0 (min 160 (length (string (r :body))))))]
+        # The provider's own words when its answer carries them, never its raw body.
+        [:refused (refusal-words (r :status) (r :body))]
         [:unreachable (string "HTTP " (r :status))]))
 
 (var key-check
@@ -183,7 +197,7 @@
                                             (dialog/set-dialog model nil)
                                             (show model (string name ": key saved"))
                                             (on-success model name))
-                                      :refused (result-dialog model (string name " refused the key: " (v 1)
+                                      :refused (result-dialog model (string name " refused the key " (v 1)
                                                                             (if-let [p (key-pages name)] (string " · check it at " p) ""))
                                                               (fn [model] (ask-key model name spec)) back)
                                       (result-dialog model (string "Could not ask " name ": " (v 1))

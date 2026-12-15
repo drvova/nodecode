@@ -116,7 +116,7 @@
   (check (= :refused ((models/check-key "keyed" spec "sk-bad") 0)) "a 401 refuses it")
   ((srv :close))
   (def checked @[])
-  (set models/key-check (fn [name spec key] (array/push checked key) (if (= key "sk-good") [:ok] [:refused "HTTP 401: bad key"])))
+  (set models/key-check (fn [name spec key] (array/push checked key) (if (= key "sk-good") [:ok] [:refused "(HTTP 401): bad key"])))
   (configure {"providers" {"keyed" {"sdk" "openai" "base_url" "https://keyed.invalid/v1"}}})
   (def model (frame-model))
   (var connected nil)
@@ -143,7 +143,7 @@
   (type-string model "sk-bad")
   (press model :enter)
   (check (nil? connected) "a refused key connects nothing")
-  (check (frame-carries? model "keyed refused the key: HTTP 401: bad key") "the refusal is said")
+  (check (frame-carries? model "keyed refused the key (HTTP 401): bad key") "the refusal is said")
   (choose model "Back to providers")
   (check (frame-carries? model "Type to search providers…") "and the way back")
   # An empty Enter says so; the next edit puts the field's own line back;
@@ -456,5 +456,11 @@
   (def d (dialog/current model))
   (check (= "Setup" (d :title)) "the last page")
   (check (not (frame-carries? model "provider  loop")) "no tick for a provider no model came from"))
+
+(deftest "a refused key says the provider's words, never its raw answer"
+  (check (= "(HTTP 400): API key not valid. Please pass a valid API key."
+            (models/refusal-words 400 "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"API key not valid. Please pass a valid API key.\"\n  }\n}")))
+  (check (= "(HTTP 401): invalid x-api-key" (models/refusal-words 401 "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}")))
+  (check (= "(HTTP 403)" (models/refusal-words 403 "<html>Forbidden</html>")) "no words, the status alone"))
 
 (finish)

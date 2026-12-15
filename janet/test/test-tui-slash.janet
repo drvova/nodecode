@@ -12,6 +12,7 @@
 
 (use /test/harness)
 (import /nodecode/util)
+(import /nodecode/paths)
 (import /nodecode/config)
 (import /nodecode/generations)
 (import /nodecode/term/message :as msg)
@@ -1897,14 +1898,16 @@
   (check (string/find "Reply with" (rows 0)) (string "the session's title in it: " (rows 0))))
 
 (deftest "the landing tip: the first run's first, later ones vary from launch to launch"
-  (def was paint/generation-count)
-  (set paint/generation-count (fn [] 1))
+  (def hist (paths/home "composer-history"))
+  (def kept (try (slurp hist) ([_] nil)))
+  (try (os/rm hist) ([_] nil))
   (check (= (first paint/home-tips) (paint/home-tip (frame-model 100 30))) "the first run's tip says what to try")
-  (set paint/generation-count (fn [] 5))
+  (util/mkdirp (paths/home))
+  (spit hist "\"hello\"\n")
   (def seen @{})
   (for _ 0 40 (put seen (paint/home-tip (frame-model 100 30)) true))
-  (check (> (length seen) 2) (string "later launches vary: " (length seen) " tips seen"))
-  (set paint/generation-count was))
+  (check (> (length seen) 2) (string "once a prompt was sent, launches vary: " (length seen) " tips seen"))
+  (if kept (spit hist kept) (os/rm hist)))
 
 (deftest "slash: Esc in what /gateway opened comes back to /gateway, on that row"
   (def model (frame-model))
