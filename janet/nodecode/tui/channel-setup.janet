@@ -97,12 +97,18 @@
                                   :input-label (if secret (cs/display-label noun) (string/replace-all "_" " " (field "name")))
                                   :input-secret secret
                                   :input-context (if secret
-                                                   (if set "set: Enter keeps it, or paste a new one"
+                                                   (cond (and set (setup :check-failed)) "the one kept was refused: paste another"
+                                                         set "set: Enter keeps it, or paste a new one"
                                                      (string (if hint (string hint "…, ") "") "kept in a 0600 file, never shown"))
                                                    (or (field "doc") ""))
                                   :hint "enter save  esc close  ctrl+u clear" ;common)]
       (put d :on-input (fn [model text]
-                         (if (nil? text) (do (dialog/set-dialog model nil) (leave model setup))
+                         (cond
+                           (nil? text) (do (dialog/set-dialog model nil) (leave model setup))
+                           # Nothing pasted and nothing to keep: said under the
+                           # title, where the next keystroke takes it back.
+                           (and secret (empty? text) (or (not set) (setup :check-failed)))
+                           (dialog/dialog-input-refuse d (string "Paste the " noun " first"))
                            (act model setup |(cs/reply $ text)))))
       d)
     (= :check (setup :step))
