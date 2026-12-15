@@ -71,6 +71,21 @@
   (config/invalidate)
   (put item :badge [(turn-end-text) :muted]))
 
+(def- channel-secrets
+  "The secrets each channel needs, by the base its _env / _file pair names."
+  {"telegram" ["token"] "slack" ["bot_token" "app_token"] "discord" ["bot_token"]})
+
+(defn channel-badge
+  "CH's row in Channels: Not set, Incomplete (a secret it needs unnamed),
+  or Set."
+  [ch]
+  (def section (config/get-in ["channels" ch]))
+  (cond (not (dictionary? section)) ["Not set" :muted]
+        (all (fn [base] (some |(let [v (section (string base $))] (and (string? v) (pos? (length v)))) ["_env" "_file"]))
+             (get channel-secrets ch []))
+        ["Set" :muted]
+        ["Incomplete" :warn]))
+
 (defn settings-items
   "The sheet's rows over MODEL: headings, then each setting with its value
   as the badge and :act naming the action ACTIONS keeps for it."
@@ -94,9 +109,9 @@
       :doc (string "Providers ready: " (if (empty? providers) "none yet" (string/join providers ", "))
                    ". Enter connects another, its key checked before it is saved.")}
     @{:label "Channels" :heading true}
-    ;(seq [ch :in ["telegram" "slack"]]
+    ;(seq [ch :in ["telegram" "slack" "discord"]]
        @{:label (cs/display-label ch) :act [:channel ch]
-         :badge [(if (config/get-in ["channels" ch]) "Set" "Not set") :muted]
+         :badge (channel-badge ch)
          :doc (string "Talk to this organism from " (cs/display-label ch) ". Enter walks its setup: the token, the check, who may write.")})
     @{:label "Notifications" :heading true}
     @{:label "Popups" :badge [(popups-text) :muted] :act :popups :search "tui notification_popups"

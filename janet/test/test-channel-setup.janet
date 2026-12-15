@@ -122,4 +122,18 @@
   (check (not (on? "channel-kit")) "the kit off again")
   (check (not (on? "channel-slack")) "and the channel"))
 
+(deftest "Slack: a bot token alone goes on to the app token, and leaving then turns the cells off"
+  (defn on? [name] (get (find |(= name ($ "name")) ((call "GET" "/api/gateway/cells" nil) "cells")) "on"))
+  (def setup (cs/new-setup call "slack"))
+  (cs/start setup)
+  (check (= :token (setup :step)) "the bot token asked first")
+  (cs/token setup "xoxb-not-real")
+  (check (not= :token (setup :step)) (string/format "past the token step, not looping on it: %q %q" (setup :step) (setup :said)))
+  (check (find |(string/find "checked once the rest is in" ($ 0)) (setup :done)) "the check waits, and says so")
+  (check (find |(string/find "app_token" (or ($ "name") "")) (array/concat @[] (or (setup :fields) @[]) (if (setup :field) @[(setup :field)] @[])))
+         (string/format "the app token is asked: %q" (get (setup :field) "name")))
+  (def left (cs/abandon setup))
+  (check (and left (string/has-prefix? "Not finished (what you entered is kept)" left)) (string "leaving says what is kept: " left))
+  (check (not (on? "channel-slack")) "and the channel is off again"))
+
 (finish)

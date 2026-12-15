@@ -211,7 +211,7 @@
 
 (defn abandon
   "Leave SETUP: a channel cell it switched on, and the cells that came on
-  with it (the kit), with nothing saved for it, go off again -- the kit
+  with it (the kit), with the channel not yet complete, go off again -- the kit
   stays while another channel still needs it.  Returns the words to say,
   or nil."
   [setup]
@@ -225,10 +225,13 @@
       (def [ok _] (if needed [false nil]
                     (try [true (call setup "POST" "/api/gateway/cells" @{"name" cell "on" false})] ([e] [false e]))))
       (array/push (if ok off stayed) cell))
+    # Something written but the channel not complete: what was typed is
+    # kept for the next setup, and the channel goes off till then.
+    (def lead (if (setup :wrote) "Not finished (what you entered is kept)" "Nothing saved"))
     (cond
-      (empty? stayed) (string "Nothing saved: " (string/join off " and ") " " (if (= 1 (length off)) "is" "are") " off again")
-      (empty? off) (string "Nothing saved, yet " (string/join stayed " and ") " stays on: /cells turns it off")
-      (string "Nothing saved: " (string/join off " and ") " off again; " (string/join stayed " and ") " stays on for the channels that use it"))))
+      (empty? stayed) (string lead ": " (string/join off " and ") " " (if (= 1 (length off)) "is" "are") " off again")
+      (empty? off) (string lead ", yet " (string/join stayed " and ") " stays on: /cells turns it off")
+      (string lead ": " (string/join off " and ") " off again; " (string/join stayed " and ") " stays on for the channels that use it"))))
 
 (defn secret
   "The section's secret pair as [NOUN ENV FILE SET], SET the member that
@@ -263,21 +266,37 @@
   (cond
     (not (empty? text))
     (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" (setup :path) "secret" text}))
-         (fn [_] (put setup :kept true) (read-section setup check)))
+         (fn [_] (put setup :wrote true) (read-section setup check)))
     (get (secret setup) 3) (check setup)
     (say setup (string "Paste the " (get (secret setup) 0) " first.") :system)))
+
+(defn asked-fields
+  "The fields of SECTION the setup asks for, in its order: the essential
+  ones and the owner, the secret's own pair aside."
+  [section]
+  (def s (get section "secret"))
+  (def pair (if s [(s "env") (s "file")] []))
+  (filter |(and (not (index-of ($ "name") pair)) (or ($ "essential") (= "owner" ($ "name"))))
+          (or (get section "fields") [])))
 
 (set check
   (fn [setup]
     (if (not (get (setup :section) "check"))
       (do (fold setup (string (get (secret setup) 0) " kept"))
         (fields setup))
-      (ask setup (fn [] (call setup "POST" "/api/gateway/config/probe" @{"path" (setup :path)}))
-           (fn [answer]
-             (def text (or (get answer "text") ""))
-             (put setup :check (string/split "\n" text))
-             (put setup :summary (or (get answer "summary") (first (util/lines text))))
-             (put setup :step :check))))))
+      (let [[ok answer] (try [true (call setup "POST" "/api/gateway/config/probe" @{"path" (setup :path)})] ([e] [false e]))
+            unset (filter |(not ($ "set")) (asked-fields (setup :section)))]
+        (cond
+          ok (let [text (or (get answer "text") "")]
+               (put setup :check (string/split "\n" text))
+               (put setup :summary (or (get answer "summary") (first (util/lines text))))
+               (put setup :step :check))
+          # The check needs what is still to be asked (Slack's app token):
+          # on to those fields, the check left for when they are in.
+          (not (empty? unset))
+          (do (fold setup (string (get (secret setup) 0) " kept; checked once the rest is in") false)
+            (fields setup))
+          (say setup (if (string? answer) answer (string answer))))))))
 
 (defn check-accepted
   "Go on with the token the check read."
@@ -289,15 +308,6 @@
   "Back to the token step, to paste another."
   [setup]
   (put setup :step :token))
-
-(defn asked-fields
-  "The fields of SECTION the setup asks for, in its order: the essential
-  ones and the owner, the secret's own pair aside."
-  [section]
-  (def s (get section "secret"))
-  (def pair (if s [(s "env") (s "file")] []))
-  (filter |(and (not (index-of ($ "name") pair)) (or ($ "essential") (= "owner" ($ "name"))))
-          (or (get section "fields") [])))
 
 (var- next-field nil)
 
@@ -349,7 +359,7 @@
 (defn- write [setup value summary]
   (def name ((setup :field) "name"))
   (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" [;(setup :path) name] "value" value}))
-       (fn [_] (put setup :kept true) (fold setup summary) (next-field setup))))
+       (fn [_] (put setup :wrote true) (fold setup summary) (next-field setup))))
 
 (defn keep-field
   "Leave the open field as it stands, folded into what it says."
@@ -390,7 +400,7 @@
     (read-section setup
                   (fn [setup]
                     (def needs ((setup :section) "needs"))
-                    (cond (= needs "complete") (switch-on setup)
+                    (cond (= needs "complete") (do (put setup :kept true) (switch-on setup))
                           (< (setup :round) 3)
                           (do (fold setup (string (channel-label setup) " still needs " needs) false)
                             (fields setup))

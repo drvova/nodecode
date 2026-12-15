@@ -967,6 +967,22 @@
   (check (= (if (zero? ready) "None" (string ready " connected")) (get-in pv [:badge 0]))
          "Providers counts what Connect marks connected, local ones too"))
 
+(deftest "settings: Channels lists Discord, and a channel missing a secret reads Incomplete"
+  (def model (frame-model))
+  (def labels (map |($ :label) (settings-sheet/settings-items model)))
+  (check (index-of "Discord" labels) (string/format "%j" labels))
+  (def saved (config/get-in ["channels" "slack"]))
+  (config/set-in! ["channels" "slack"] @{"bot_token_file" "/x/bot"})
+  (config/invalidate)
+  (def half (settings-sheet/channel-badge "slack"))
+  (config/set-in! ["channels" "slack"] @{"bot_token_file" "/x/bot" "app_token_env" "SLACK_APP"})
+  (config/invalidate)
+  (def whole (settings-sheet/channel-badge "slack"))
+  (config/set-in! ["channels" "slack"] (or saved :remove))
+  (config/invalidate)
+  (check (= "Incomplete" (half 0)) (string/format "the app token unnamed: %j" half))
+  (check (= "Set" (whole 0)) "both named"))
+
 (deftest "sheet: a long value gives way to its label, not the label to it"
   (def saved (config/get-in ["general" "default_model"]))
   (config/set-in! ["general" "default_model"] @{"provider" "a-provider-with-a-long-name" "model" "a-model-whose-name-runs-on-and-on-v12"})
