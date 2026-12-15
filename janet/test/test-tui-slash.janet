@@ -1760,6 +1760,9 @@
   (frame/update model (msg/key "f" :mod msg/mod-ctrl))
   (check (model :dialog-fullscreen) (string "full screen engages: " (status-said model)))
   (check (> (listed) docked) (string "and lists more: " docked " → " (listed)))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def title-at (find-index |(string/find "Shortcuts" $) rows))
+  (check (= 2 title-at) (string "one blank row between the header and the panel: " title-at))
   (press model :escape))
 
 (deftest "the landing screen under a panel that shrinks: laid out again, the mark back"

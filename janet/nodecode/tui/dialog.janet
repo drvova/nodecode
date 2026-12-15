@@ -1018,7 +1018,8 @@
    # Full screen reaches every row between the header and the footer: no
    # transcript margin kept, no composer rows (a running turn keeps its
    # live bar's).
-   (max reach (if (m/shell-footer? height) (- height 4 (if (model :turn-in-flight) 1 0)) (- height 3)))
+   # The panel's own top row is blank: the header's spare one goes to it too.
+   (max reach (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) (- height 3)))
    (+ chrome picture (max (dialog-content-rows dialog width) beside))])
 
 (defn dialog-fullscreen-hint "[chord verb] of the fullscreen toggle when it would show more." [model dialog]
