@@ -1,0 +1,5 @@
+filewatch/watcher
+false true true
+(false "expected keyword, got 1")
+(false "already watching")
+true true true

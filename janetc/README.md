@@ -309,11 +309,18 @@ same way; compile time is a warm-cache `build --exe`):
   the matching methods (`(:consume p s)`). Produced tuples carry no source map (see
   `tuple/sourcemap`). `parse` and `parse-all` still use the one-shot reader.
 - `filewatch/new`, `filewatch/add`, `filewatch/remove`, `filewatch/listen` and
-  `filewatch/unlisten` follow `filewatch.c`'s Linux backend: inotify flags by name, events as
-  structs (`:type :file-name :dir-name :wd :wd-path :cookie`) given to the channel by a task
-  that polls the non-blocking inotify descriptor. The kqueue (macOS, BSD) and
-  ReadDirectoryChangesW (Windows) backends are not ported; there every `filewatch/*` raises
-  `filewatch.c`'s "filewatch not supported on this platform". `quit` is boot.janet's, but a
+  `filewatch/unlisten` follow `filewatch.c`'s three backends, each with its own flag names and
+  event types; events are structs given to the channel by a task on janetc's poller. Linux
+  (inotify): `:type :file-name :dir-name :wd :wd-path :cookie`, polling the non-blocking
+  inotify descriptor. macOS, FreeBSD, OpenBSD (kqueue): each path is opened and registered
+  as `EVFILT_VNODE`, one event per `NOTE_*` bit with the same keys; the optional flags follow
+  the host's `<sys/event.h>` (`:funlock` on macOS; `:open :close :close-write :read` on
+  FreeBSD; `:truncate` on OpenBSD). Windows (ReadDirectoryChangesW, overlapped, polled with
+  `GetOverlappedResult`): `FILE_NOTIFY_CHANGE_*` flags plus `:recursive`, events
+  `:type :file-name :dir-name` with `:added :removed :modified :renamed-old :renamed-new`.
+  The kqueue and Windows backends are written from the C headers' layouts but not yet run, so
+  test/run.sh still runs the filewatch tests on Linux only. NetBSD (whose `struct kevent`
+  differs) raises "filewatch not supported on this platform". `quit` is boot.janet's, but a
   compiled program has no run-context between top-level forms, so it only sets `:exit` and
   `:exit-value`.
 - `marshal` (with the reverse-lookup table, output buffer and no-cycles arguments), `unmarshal`
