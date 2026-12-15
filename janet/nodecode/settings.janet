@@ -148,18 +148,22 @@
                     (string name " must be one of " (string/join (field :options) ", ")))
       (unless (or (string? v) (number? v)) (string name " must be a string")))))
 
-(defn secret-pair
-  "[ENV-FIELD PATH-FIELD] of a one-of group made of an :env and a :path
-  field -- a secret taken by reference -- or nil."
+(defn secret-pairs
+  "Every [ENV-FIELD PATH-FIELD] of DECL, in its order: each one-of group
+  made of an :env and a :path field -- a secret taken by reference.
+  Slack's bot token and app token are two."
   [decl]
-  (var out nil)
-  (each group (decl :one-of)
-    (def fields (map |(find-field decl $) group))
-    (def env (find |(and $ (= :env ($ :type))) fields))
-    (def path (find |(and $ (= :path ($ :type))) fields))
-    (when (and (nil? out) env path (= 2 (length fields)))
-      (set out [env path])))
-  out)
+  (seq [group :in (or (decl :one-of) [])
+        :let [fields (map |(find-field decl $) group)
+              env (find |(and $ (= :env ($ :type))) fields)
+              path (find |(and $ (= :path ($ :type))) fields)]
+        :when (and env path (= 2 (length fields)))]
+    [env path]))
+
+(defn secret-pair
+  "The first [ENV-FIELD PATH-FIELD] of DECL (secret-pairs), or nil."
+  [decl]
+  (first (secret-pairs decl)))
 
 (defn secret-pair-noun
   "What a secret pair holds, from its two names' common stem: bot_token_env
@@ -173,9 +177,10 @@
   (if (empty? stem) "secret" (string/replace-all "_" " " stem)))
 
 (defn secret-file
-  "Where a pasted secret of DECL is kept: <home>/secrets/<key>.<file-field>."
-  [decl]
-  (def pair (secret-pair decl))
+  "Where a pasted secret of DECL is kept: <home>/secrets/<key>.<file-field>,
+  of PAIR (the first pair when nil)."
+  [decl &opt pair]
+  (def pair (or pair (secret-pair decl)))
   (paths/home "secrets" (string (decl :key) "." ((pair 1) :name))))
 
 (defn section-gaps
@@ -183,7 +188,7 @@
   declaration order, NEED nil for a problem that is no missing member."
   [decl table]
   (def table (or table {}))
-  (def pair (secret-pair decl))
+  (def pairs (secret-pairs decl))
   (def gaps @[])
   (defn present? [name] (when-let [f (find-field decl name)] (field-present? table f)))
   (each field (decl :fields)
@@ -195,8 +200,8 @@
     (def set (filter present? group))
     (cond (empty? set)
           (array/push gaps [(string "one of " (string/join group " / ") " is required")
-                            (if (and pair (= 2 (length group)) (index-of ((pair 0) :name) group)
-                                     (index-of ((pair 1) :name) group))
+                            (if-let [pair (and (= 2 (length group))
+                                               (find |(and (index-of (($ 0) :name) group) (index-of (($ 1) :name) group)) pairs))]
                               (secret-pair-noun pair)
                               (string/join group " or "))])
           (> (length set) 1)
@@ -216,9 +221,8 @@
         (string/join (map first gaps) "; ")))
 
 (defn- essential? [decl field table]
-  (def pair (secret-pair decl))
   (cond (field :required) true
-        (and pair (or (= field (pair 0)) (= field (pair 1)))) (field-present? table field)
+        (find |(or (= field ($ 0)) (= field ($ 1))) (secret-pairs decl)) (field-present? table field)
         (truthy? (some |(index-of (field :name) $) [;(decl :one-of) ;(decl :any-of)]))))
 
 (defn- secret-field? [field]
@@ -273,7 +277,13 @@
     (when-let [why (cell-refusal owner)] (put out "start_refusal" (string why))))
   (when pair
     (put out "secret" @{"noun" (secret-pair-noun pair) "env" ((pair 0) :name) "file" ((pair 1) :name)
-                        "to" (secret-file decl)}))
+                        "to" (secret-file decl)})
+    # Every pair, the first among them: a setup asks each as a pasted
+    # secret, never its _env / _file members as typed fields.
+    (put out "secrets" (seq [p :in (secret-pairs decl)]
+                         @{"noun" (secret-pair-noun p) "env" ((p 0) :name) "file" ((p 1) :name)
+                           "to" (secret-file decl p)
+                           "set" (truthy? (some |(field-present? t $) p))})))
   out)
 
 (defn settings-json
@@ -347,11 +357,16 @@
 
 (defn keep-section-secret
   "TEXT, the secret DECL takes by reference, kept in its 0600 file and named
-  by the pair's path member; the env member, which would also name it, goes."
-  [decl text]
-  (def pair (or (secret-pair decl) (refuse 400 "invalid_request" (string (decl :key) " takes no secret by reference"))))
+  by the pair's path member; the env member, which would also name it, goes.
+  FIELD, a member of one of its pairs, names which secret (the first pair
+  when nil)."
+  [decl text &opt field]
+  (def pair (if field
+              (or (find |(index-of field [(($ 0) :name) (($ 1) :name)]) (secret-pairs decl))
+                  (refuse 400 "invalid_request" (string (decl :key) "." field " is no secret taken by reference")))
+              (or (secret-pair decl) (refuse 400 "invalid_request" (string (decl :key) " takes no secret by reference")))))
   (when (or (not (string? text)) (util/blank? text)) (refuse 400 "invalid_request" "the secret is empty"))
-  (def file (secret-file decl))
+  (def file (secret-file decl pair))
   (secrets/write-secret-file file (string/trim text))
   (config/set-in! [;(decl :path) ((pair 1) :name)] file)
   (when (config/get-in [;(decl :path) ((pair 0) :name)])
@@ -359,12 +374,14 @@
   (string "set " (decl :key) "." ((pair 1) :name) "; the " (secret-pair-noun pair) " is in " file ", mode 0600"))
 
 (defn write!
-  "A POST to the config route: BODY {path, value | remove: true | secret}.
-  => what it did, in words."
+  "A POST to the config route: BODY {path, value | remove: true | secret
+  [field]}, FIELD naming which of the section's secrets. => what it did, in
+  words."
   [body]
   (def path (request-path body))
   (cond
-    (string? (get body "secret")) (keep-section-secret (request-section body) (body "secret"))
+    (string? (get body "secret"))
+    (keep-section-secret (request-section body) (body "secret") (let [f (get body "field")] (when (string? f) f)))
     (= true (get body "remove"))
     (do (refuse-section-write path nil)
       (config/set-in! path nil)

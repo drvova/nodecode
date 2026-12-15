@@ -506,4 +506,71 @@
   (check (and top (> ((model :band) :height) 2)) "the band has room to paint")
   (check (some (fn [r] (string/find "Tip" r)) (array/slice rows 0 (or top 0))) "the tip sits above the panel"))
 
+# A Slack section whose two tokens are pasted and checked, and a lane that
+# refuses: the walk's end is a channel that did not connect.
+(defn slack-organism []
+  (def kept @{})
+  (defn field [name words] @{"name" name "type" (if (string/has-suffix? "_env" name) "env" "path") "doc" words
+                             "set" (truthy? (kept name)) "essential" (truthy? (kept name))})
+  (fn [method path body]
+    (cond
+      (= path "/api/gateway/cells") @{"cells" @[@{"name" "channel-slack" "on" true}]}
+      (and (= method "GET") (= path "/api/gateway/config"))
+      @{"sections" @[@{"key" "channels.slack" "path" @["channels" "slack"] "guide" "" "check" true "enabled" true
+                       "needs" (if (and (kept "bot_token_file") (kept "app_token_file")) "complete" "still needed: bot token · app token")
+                       "secret" @{"noun" "bot token" "env" "bot_token_env" "file" "bot_token_file"}
+                       "secrets" @[@{"noun" "bot token" "env" "bot_token_env" "file" "bot_token_file"}
+                                   @{"noun" "app token" "env" "app_token_env" "file" "app_token_file"}]
+                       "fields" @[(field "bot_token_env" "environment variable holding the bot token (xoxb-)")
+                                  (field "bot_token_file" "file holding the bot token (xoxb-)")
+                                  (field "app_token_env" "environment variable holding the app-level token (xapp-)")
+                                  (field "app_token_file" "file holding the app-level token (xapp-)")]}]}
+      (and (= method "POST") (= path "/api/gateway/config") (body "secret"))
+      (do (put kept (or (body "field") "bot_token_file") true) "kept")
+      (= path "/api/gateway/config/probe") @{"text" "bot token: ok -- <@UBOT>\napp token: ok -- Socket Mode answers"}
+      (string/has-prefix? "/api/channels?op=restart" path) @{}
+      (= path "/api/channels")
+      @{"channels" @[@{"id" "slack" "state" "refused" "detail" "app_token_env names SLACK_APP_TOKEN, which is unset or empty"}]}
+      (error (string "no stub for " method " " path)))))
+
+(defn settle [model ok?]
+  (var guard 0)
+  (while (and (not (ok? (dialog/current model))) (< (++ guard) 60)) (ev/sleep 0.05)))
+
+(deftest "gateway setup: Slack's app token is a masked secret, and a launch that does not connect offers Fix it"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (slack-organism)))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 100 30))
+    (channel-setup/open-channel-setup model "slack")
+    (settle model |(and $ ($ :input-label)))
+    (check (= "Bot token" ((dialog/current model) :input-label)))
+    (check (= "xoxb-…, kept in a 0600 file, never shown" ((dialog/current model) :input-context)) ((dialog/current model) :input-context))
+    (type-string model "xoxb-1")
+    (press model :enter)
+    (settle model |(and $ (= "App token" ($ :input-label))))
+    (def d (dialog/current model))
+    (check (= "App token" (d :input-label)) (string/format "the app token asked by its name: %j" (d :input-label)))
+    (check (d :input-secret) "masked")
+    (check (= "xapp-…, kept in a 0600 file, never shown" (d :input-context)) (d :input-context))
+    (type-string model "xapp-1")
+    (check (not (frame-carries? model "xapp-1")) "never shown")
+    (press model :enter)
+    (settle model |(and $ (= "What the token sees" ($ :context))))
+    (choose model "Go on")
+    (settle model |(and $ (string/find "did not connect" ($ :title))))
+    (def f (dialog/current model))
+    (check (= "Slack did not connect" (f :title)) (string/format "no Done: %j %j" (f :title) (f :context)))
+    (check (not= "Done" (f :context)))
+    (check (deep= @["Fix it" "Close"] (map |($ :label) (f :rows))) "Fix it, then Close")
+    (check (find |(and (= :danger (get-in $ [1 :tone] (get-in $ [0 :tone]))) (string/find "refused" (string (get-in $ [0 :text]))))
+                 (f :summary-rows))
+           "the reason in red")
+    (check (frame-carries? model "SLACK_APP_TOKEN") "the reason shown")
+    (choose model "Fix it")
+    (settle model |(and $ ($ :input-label)))
+    (check (= "Bot token" ((dialog/current model) :input-label)) "Fix it goes back to the tokens")
+    (check (= "set: Enter keeps it, or paste a new one" ((dialog/current model) :input-context)) "each as it stands")
+    (press model :escape)))
+
 (finish)

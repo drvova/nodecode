@@ -22,6 +22,7 @@
 
 (import ../provider)
 (import ../config)
+(import ../util)
 (import ../channel-setup :as cs)
 (import ./sheet)
 (import ./dialog)
@@ -75,14 +76,23 @@
   "The secrets each channel needs, by the base its _env / _file pair names."
   {"telegram" ["token"] "slack" ["bot_token" "app_token"] "discord" ["bot_token"]})
 
+(defn- secret-names?
+  "Whether SECTION's BASE secret resolves the way the channel reads it: its
+  _env names a variable set to something, or its _file a file that is there."
+  [section base]
+  (def env (section (string base "_env")))
+  (def file (section (string base "_file")))
+  (defn named? [v] (and (string? v) (pos? (length (string/trim v)))))
+  (or (and (named? env) (named? (os/getenv env)))
+      (and (named? file) (truthy? (os/stat (util/expand-home file))))))
+
 (defn channel-badge
-  "CH's row in Channels: Not set, Incomplete (a secret it needs unnamed),
-  or Set."
+  "CH's row in Channels: Not set, Incomplete (a secret it needs unnamed, or
+  named but not there: a variable unset, a file missing), or Set."
   [ch]
   (def section (config/get-in ["channels" ch]))
   (cond (not (dictionary? section)) ["Not set" :muted]
-        (all (fn [base] (some |(let [v (section (string base $))] (and (string? v) (pos? (length v)))) ["_env" "_file"]))
-             (get channel-secrets ch []))
+        (all |(secret-names? section $) (get channel-secrets ch []))
         ["Set" :muted]
         ["Incomplete" :warn]))
 

@@ -19,10 +19,11 @@
 # file itself; every refusal is the organism's, in its words.
 #
 # A setup is a table: :step (:loading :channel :token :check :wait :pick
-# :input :start :done), :channel, :cells [[id row] ...], :done [[text ok]
+# :input :start :done :launch-failed), :channel, :cells [[id row] ...], :done [[text ok]
 # ...], :section, :path, :fields, :field, :choices [[id label] ...],
 # :defaults, :picked, :check (lines), :summary, :wait, :round, :said
-# [text tone]. CALL, (fn [method path body]) => the decoded answer, raises
+# [text tone], :secret-at (which of the section's secrets the :token step
+# asks), :failure (why the channel did not connect). CALL, (fn [method path body]) => the decoded answer, raises
 # a refusal's text.
 
 (import ./util)
@@ -233,15 +234,24 @@
       (empty? off) (string lead ", yet " (string/join stayed " and ") " stays on: /cells turns it off")
       (string lead ": " (string/join off " and ") " off again; " (string/join stayed " and ") " stays on for the channels that use it"))))
 
+(defn secrets
+  "The secrets SECTION takes by reference, in its order, each {noun env
+  file}: Slack's bot token and app token, Telegram's one token."
+  [section]
+  (or (get section "secrets") (if-let [s (get section "secret")] [s] [])))
+
 (defn secret
-  "The section's secret pair as [NOUN ENV FILE SET], SET the member that
-  names the secret now, or nil."
+  "The secret the :token step asks, as [NOUN ENV FILE SET HINT], SET the
+  member that names it now, HINT the prefix its doc names (xapp-), or nil."
   [setup]
-  (when-let [s (get (setup :section) "secret")]
+  (when-let [s (get (secrets (setup :section)) (or (setup :secret-at) 0))]
     (def env (s "env"))
     (def file (s "file"))
+    (def fs (or (get (setup :section) "fields") []))
+    (def words (get (find |(= file ($ "name")) fs) "doc" ""))
     [(or (s "noun") "secret") env file
-     (get (find |(and (index-of ($ "name") [env file]) ($ "set")) (or (get (setup :section) "fields") [])) "name")]))
+     (get (find |(and (index-of ($ "name") [env file]) ($ "set")) fs) "name")
+     (get (peg/match '(any (+ (* "(" (<- (* (some (range "az" "AZ" "09")) "-")) ")") 1)) words) 0)]))
 
 (set read-section
   (fn [setup &opt then]
@@ -255,27 +265,34 @@
              (do (put setup :section section)
                (put setup :path (section "path"))
                (cond then (then setup)
-                     (section "secret") (put setup :step :token)
+                     (not (empty? (secrets section))) (do (put setup :secret-at 0) (put setup :step :token))
                      (fields setup))))))))
+
+(var- after-secret nil)
 
 (defn token
   "Keep TEXT, pasted, as the section's secret, then check it; nothing
   pasted keeps the one set."
   [setup text]
   (def text (string/trim (or text "")))
+  (def [_ _ file has] (secret setup))
+  (def body @{"path" (setup :path) "secret" text})
+  # The first secret is the section's own; a later one (Slack's app token)
+  # is named by its file member.
+  (when (pos? (or (setup :secret-at) 0)) (put body "field" file))
   (cond
     (not (empty? text))
-    (ask setup (fn [] (call setup "POST" "/api/gateway/config" @{"path" (setup :path) "secret" text}))
-         (fn [_] (put setup :wrote true) (read-section setup check)))
-    (get (secret setup) 3) (check setup)
+    (ask setup (fn [] (call setup "POST" "/api/gateway/config" body))
+         (fn [_] (put setup :wrote true) (read-section setup after-secret)))
+    has (after-secret setup)
     (say setup (string "Paste the " (get (secret setup) 0) " first.") :system)))
 
 (defn asked-fields
   "The fields of SECTION the setup asks for, in its order: the essential
-  ones and the owner, the secret's own pair aside."
+  ones and the owner, every secret's own pair aside (each is pasted at the
+  :token step)."
   [section]
-  (def s (get section "secret"))
-  (def pair (if s [(s "env") (s "file")] []))
+  (def pair (mapcat |[($ "env") ($ "file")] (secrets section)))
   (filter |(and (not (index-of ($ "name") pair)) (or ($ "essential") (= "owner" ($ "name"))))
           (or (get section "fields") [])))
 
@@ -288,13 +305,16 @@
             unset (filter |(not ($ "set")) (asked-fields (setup :section)))]
         (cond
           ok (let [text (or (get answer "text") "")]
-               (def noun (get (secret setup) 0 "token"))
+               (def nouns (map |(get $ "noun" "token") (secrets (setup :section))))
                (put setup :check (string/split "\n" text))
-               # A probe that names the secret without "ok" refused it (a 401):
-               # the step then offers only another paste.
-               (put setup :check-failed (truthy? (find |(and (string/has-prefix? (string noun ": ") $)
-                                                             (not (string/has-prefix? (string noun ": ok") $)))
-                                                          (setup :check))))
+               # A probe that names a secret without "ok" refused it (a 401):
+               # the step then offers only another paste, of that secret.
+               (def refused (find-index (fn [noun] (find |(and (string/has-prefix? (string noun ": ") $)
+                                                               (not (string/has-prefix? (string noun ": ok") $)))
+                                                            (setup :check)))
+                                        nouns))
+               (put setup :check-failed (truthy? refused))
+               (when refused (put setup :secret-at refused))
                (put setup :summary (or (get answer "summary") (first (util/lines text))))
                (put setup :step :check))
           # The check needs what is still to be asked (Slack's app token):
@@ -303,6 +323,18 @@
           (do (fold setup (string (get (secret setup) 0) " kept; checked once the rest is in") false)
             (fields setup))
           (say setup (if (string? answer) answer (string answer))))))))
+
+(set after-secret
+  (fn [setup]
+    # Every secret the section takes is pasted in turn, each masked and kept
+    # in its 0600 file; the check reads them once the last is in.
+    (def at (or (setup :secret-at) 0))
+    (if (< (inc at) (length (secrets (setup :section))))
+      (do (fold setup (string (get (secret setup) 0) " kept"
+                              (if (get (setup :section) "check") "; checked once the rest is in" "")))
+        (put setup :secret-at (inc at))
+        (put setup :step :token))
+      (check setup))))
 
 (defn another-token
   "Back to the token step, to paste another."
@@ -439,9 +471,20 @@
          (def state (and row (row "state")))
          (def detail (and row (or (row "detail") (row "last_rejection"))))
          (if (and (= state "running") (row "connected"))
-           (fold setup (string (setup :channel) " is connected" (if detail (string ": " detail) "")))
-           (fold setup (string (setup :channel) " did not connect: " (or state "no lane") (if detail (string " - " detail) "")) false))
-         (put setup :step :done))))
+           (do (fold setup (string (setup :channel) " is connected" (if detail (string ": " detail) "")))
+             (put setup :step :done))
+           # Not connected is no end: the step says why, and offers to go
+           # back to the token and the fields.
+           (do (put setup :failure (string (or state "no lane") (if detail (string " - " detail) "")))
+             (put setup :step :launch-failed))))))
+
+(defn fix-it
+  "Back from a launch that did not connect to the secrets and the fields,
+  each as it stands, to put right what the channel refused."
+  [setup]
+  (put setup :failure nil)
+  (put setup :round 0)
+  (read-section setup))
 
 (set switch-on
   (fn [setup]
@@ -468,12 +511,13 @@
                (eachp [i [id row]] (setup :cells)
                  (line "  " (inc i) ". " (display-label id) "  " (if (row "on") "on" "not installed")))
                (line "(a number or a name; q closes)"))
-    :token (let [[noun _ _ set] (secret setup)
+    :token (let [[noun _ _ set hint] (secret setup)
                  steps (filter |(not (empty? $)) (map string/trim (string/split ";" (or ((setup :section) "guide") ""))))]
-             (unless (empty? steps)
+             (unless (or (empty? steps) (pos? (or (setup :secret-at) 0)))
                (line "On " (channel-label setup) "'s side first:")
                (eachp [i s] steps (line "  " (inc i) ". " s)))
-             (line (display-label noun) ": " (if set "set -- Enter keeps it, or paste a new one" "paste it here; it is kept in a 0600 file, never shown"))
+             (line (display-label noun) ": " (if set "set -- Enter keeps it, or paste a new one"
+                                                (string "paste it here" (if hint (string " (" hint "…)") "") "; it is kept in a 0600 file, never shown")))
              (line "(q closes)"))
     :check (do (line "What the token sees:")
              (each l (setup :check) (line "  " l))
@@ -493,6 +537,8 @@
              (line (field-label field) ": " (or (field "doc") ""))
              (line (if (= "list" (field "type")) "(ids, comma-separated; Enter keeps it; q closes)" "(Enter keeps it; q closes)")))
     :start (line "Starting the channels…")
+    :launch-failed (do (line (channel-label setup) " did not connect: " (setup :failure))
+                     (line "(f goes back to fix it; Enter or q closes)"))
     :done (when (setup :channel)
             (line "Change it any time: /gateway setup " (setup :channel) ", or /channels.")))
   (when-let [[text _] (setup :said)] (line text))
@@ -523,6 +569,7 @@
                   (= text "-") (keep-field setup)
                   (pick setup (picks text (setup :choices))))
       :input (if (= text "-") (keep-field setup) (typed setup text))
+      :launch-failed (if (= text "f") (fix-it setup) :closed)
       :done :closed
       nil)))
 

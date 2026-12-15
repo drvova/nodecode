@@ -90,14 +90,15 @@
                                   (row :label (cs/display-label id) :value (string (inc i)) :badge (if (r "on") ["on" :success] ["off" :muted])))
                           :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) ;common)
     (index-of (setup :step) [:token :input])
-    (let [[noun _ _ set] (or (cs/secret setup) ["token"])
+    (let [[noun _ _ set hint] (or (cs/secret setup) ["token"])
           field (setup :field)
           secret (= :token (setup :step))
           d (dialog/picker-dialog :title title :input ""
                                   :input-label (if secret (cs/display-label noun) (string/replace-all "_" " " (field "name")))
                                   :input-secret secret
                                   :input-context (if secret
-                                                   (if set "set: Enter keeps it, or paste a new one" "kept in a 0600 file, never shown")
+                                                   (if set "set: Enter keeps it, or paste a new one"
+                                                     (string (if hint (string hint "…, ") "") "kept in a 0600 file, never shown"))
                                                    (or (field "doc") ""))
                                   :hint "enter save  esc close  ctrl+u clear" ;common)]
       (put d :on-input (fn [model text]
@@ -150,6 +151,20 @@
       d)
     (= :start (setup :step))
     (dialog/picker-dialog :title title :rows @[] :empty-label "Starting the channels…" ;common)
+    (= :launch-failed (setup :step))
+    # The channel was set up but did not connect: no Done; why, in red,
+    # and a way back to the token and the fields before Close.
+    (let [room (max 20 (- (dialog/docked-panel-room (max 8 (model :term-width))) 2))
+          lines (text/wrap (or (setup :failure) "") room)]
+      (dialog/picker-dialog :title (string (cs/channel-label setup) " did not connect")
+                            :summary-rows @[;summary ;(seq [l :in lines] [(seg :text (string "  " l) :tone :danger)])]
+                            :header-rows (+ 3 (length summary) (length lines))
+                            :hint "enter choose  esc close  ↑↓ navigate"
+                            :rows @[(row :label "Fix it" :value "f" :detail "the tokens and the fields again, each as it stands")
+                                    (row :label "Close" :value :close)]
+                            :on-select (fn [model v] (if (= v :close) nil (do (act model setup |(cs/reply $ v)) nil)))
+                            :kind :channel-setup
+                            :on-cancel (fn [model] (leave model setup))))
     (dialog/picker-dialog :title title :context "Done" :hint "enter close"
                           :rows @[(row :label "Close" :value :close
                                        :detail (if (setup :channel) (string "change it any time: /gateway setup " (setup :channel)) ""))]
