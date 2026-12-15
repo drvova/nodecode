@@ -184,8 +184,13 @@
                 (when (string/has-prefix? "8;" body)
                   (def p2 (string/find ";" body 2))
                   (set link (when (and p2 (< (inc p2) (length body))) (string/slice body (inc p2)))))))))
-        (let [[cp n] (width/decode s i)
-              cw (width/codepoint-width cp)]
+        (let [[cp n0] (width/decode s i)
+              # Two regional indicators are one flag: one glyph two columns
+              # wide, written in one go (each alone a column of its own).
+              pair (and (<= 0x1F1E6 cp 0x1F1FF) (< (+ i n0) len)
+                        (let [[cp2 n2] (width/decode s (+ i n0))] (and (<= 0x1F1E6 cp2 0x1F1FF) n2)))
+              n (if pair (+ n0 pair) n0)
+              cw (if pair 2 (width/codepoint-width cp))]
           (def ch (if (= cp 9) " " (string/slice s i (+ i n))))
           (+= i n)
           (unless (zero? cw)

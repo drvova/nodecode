@@ -169,6 +169,14 @@
   (check (= "ef  " (painted-row w 1)) "the overflow wraps to the next screen row")
   (check (= "xy  " (painted-row w 2))))
 
+(deftest "a flag (two regional indicators) is one glyph two columns wide"
+  (def flag "\xF0\x9F\x87\xAA\xF0\x9F\x87\xAC")
+  (def b (screen/parse-styled-string [(string "a" flag "b")] 6 1))
+  (check (= flag ((screen/cell b 1 0) :char)) (string/format "both letters in its first cell: %q" ((screen/cell b 1 0) :char)))
+  (check (= 2 ((screen/cell b 1 0) :width)) "two columns")
+  (check (= 0 ((screen/cell b 2 0) :width)) "its trailing cell is width 0")
+  (check (= "b" ((screen/cell b 3 0) :char)) "what follows stands after it"))
+
 (deftest "paint-rows lays rows at a position, cuts and wraps when asked"
   (def b (screen/parse-styled-string ["abcdef" "ghijkl"] 6 3))
   (screen/paint-rows b ["XY" "Z"] :x 2 :y 1)
