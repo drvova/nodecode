@@ -545,22 +545,18 @@
 
 (defn eviction-summary-text
   "The eviction's collapsed summary, prime's `◆ Context compacted` row
-  adapted: `◆ Context evicted · 3 turns · ~12.4k tokens · auto · recall:
-  log #12–#40', each part the fact P carries (an older fact has only the
-  turns)."
+  adapted: `◆ Context evicted · 3 turns · ~12.4k tokens · auto', each part
+  the fact P carries (an older fact has only the turns)."
   [p]
   (def p (or p {}))
   (def n (length (or (p "turns") [])))
   (def tokens (p "evicted-tokens"))
   (def why (eviction-reason-text (p "reason")))
-  (def [start end] [(p "evicted-start-sequence") (p "evicted-end-sequence")])
+  # The log's sequence numbers are no help to the operator: the model
+  # finds evicted turns by itself.
   (string "◆ Context evicted · " n " turn" (if (= n 1) "" "s")
           (if (and (number? tokens) (pos? tokens)) (string " · ~" (format/format-token-count tokens) " tokens") "")
-          (if why (string " · " why) "")
-          " · recall: "
-          (cond (and (int? start) (int? end) (not= start end)) (string "log #" start "–#" end)
-                (int? start) (string "log #" start)
-                "see log")))
+          (if why (string " · " why) "")))
 
 (defn ingest-context-eviction
   "Dim every row of the evicted TURNS, rest the seam divider just past the

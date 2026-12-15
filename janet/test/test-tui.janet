@@ -533,15 +533,15 @@
   (ig/apply-event st {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"} "payload" {"turns" ["t1"]}})
   (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 80)))
   (check (find |(string/find "◆ Context retained from here" $) plains) "the seam divider")
-  (check (find |(string/find "◆ Context evicted · 1 turn · recall: see log" $) plains) "an older fact's counts line")
+  (check (find |(string/find "◆ Context evicted · 1 turn" $) plains) "an older fact's counts line")
   (check (= (length lines) (length plains))))
 
 (deftest "layout: an eviction's summary says what went, how much and why"
-  (check (= "◆ Context evicted · 3 turns · ~12.4k tokens · auto · recall: log #12–#40"
+  (check (= "◆ Context evicted · 3 turns · ~12.4k tokens · auto"
             (ig/eviction-summary-text {"turns" ["a" "b" "c"] "evicted-tokens" 12400 "reason" "budget_fill"
                                        "evicted-start-sequence" 12 "evicted-end-sequence" 40}))
          "prime's collapsed summary: count, tokens, reason, the span recall reads")
-  (check (= "◆ Context evicted · 1 turn · /evict · recall: log #7"
+  (check (= "◆ Context evicted · 1 turn · /evict"
             (ig/eviction-summary-text {"turns" ["a"] "reason" "operator_requested"
                                        "evicted-start-sequence" 7 "evicted-end-sequence" 7}))
          "a one-fact span, no token count")
@@ -554,7 +554,7 @@
                                  "evicted-start-sequence" 1 "evicted-end-sequence" 4}})
   (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 100)))
   (def i (find-index |(string/find "◆ Context evicted" $) plains))
-  (check (string/find "◆ Context evicted · 1 turn · ~900 tokens · provider rejected · recall: log #1–#4" (plains i))
+  (check (string/find "◆ Context evicted · 1 turn · ~900 tokens · provider rejected" (plains i))
          "the fact's own summary paints")
   (check (= (length lines) (length plains))))
 
