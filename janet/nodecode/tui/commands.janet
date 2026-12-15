@@ -337,7 +337,7 @@
                                         (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p
                                                                 (or (fork-name e) "(untitled)"))))))
       (def r (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
-                  :value id :title (e "title") :depth depth :forks n
+                  :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
                   :shown (when-let [f (and (not (string? (e "title"))) (not (string? (e "prompt"))) (fork-name e))]
                            (first (title-within f 64)))
                   :badge (when (= here id) ["current" :success])))
@@ -354,11 +354,17 @@
     # The forks count follows the folder, which gives it the room.
     (put r :detail (let [age (string/format "%-8s" (format/age-ago (e "updated_at")))
                          forks (forks-text n)
-                         room (and detail-width (- detail-width (length age) (length forks) 2))]
-                     # Under six columns a folder is a lone "…" that names nothing: none.
-                     (cond one-folder (string/trimr (string age "  " (string/format "%-8s" (msgs e)) forks))
-                           (and room (< room 6)) (string/trimr (string age forks))
-                           (string age "  " (short-folder (e "working_directory") room) forks)))))
+                         room (and detail-width (- detail-width (length age) (length forks) 2))
+                         full (cond one-folder (string/trimr (string age "  " (string/format "%-8s" (msgs e)) forks))
+                                    # Under six columns a folder is a lone "…" that names nothing: none.
+                                    (and room (< room 6)) (string/trimr (string age forks))
+                                    (string age "  " (short-folder (e "working_directory") room) forks))]
+                     # Short of room, whole columns go, never part of one: the
+                     # forks, then the messages or folder, then the age.
+                     (if (or (nil? detail-width) (<= (text/display-width full) detail-width)) full
+                       (or (find |(<= (text/display-width $) detail-width)
+                                 [(string/trimr (if one-folder (string age "  " (msgs e)) age)) (string/trimr age)])
+                           "")))))
   out)
 
 (defn session-folder
@@ -521,8 +527,10 @@
   (put d :search-match (fn [r q]
                          (def q (string/ascii-lower (string/trim q)))
                          (and (not (r :heading))
+                              # The title and the folder: a `1 fork' count is no
+                              # match for "fork" (the fork itself is).
                               (truthy? (find |(and (bytes? $) (string/find q (string/ascii-lower $)))
-                                             [(r :label) (r :title) (r :detail)])))))
+                                             [(r :label) (r :title) (r :where)])))))
   # A fork that matches brings the sessions it hangs from, so it never
   # stands alone under a search.
   (put d :search-filter (fn [shown q]
@@ -540,6 +548,8 @@
                                 (unless (kept r) (put kept r true) (array/push out r)))
                               (array/push above r)))
                           (put d :search-context context)
+                          # A session shown only for the fork under it reads muted.
+                          (each r out (put r :tone (when (context r) :muted)))
                           out))
   # While a search is typed every fork is drawn, so a fork is found by its
   # title, and the match keeps tree order: a fork stays under its session.
@@ -560,7 +570,11 @@
                      (def room (- (dialog/docked-panel-room panel true) 2))
                      (def label (max 0 ;(map |(lay/segs-display-width (dialog/picker-field-segs $ :label ($ :label) :system))
                                              (d :rows))))
-                     (def width (- room 2 (min label (max 1 (- room (max 14 (math/floor (/ room 2))))))))
+                     # The title keeps two dozen columns (all of a shorter one)
+                     # before the details do: they drop whole columns to fit.
+                     (def title (max (min label 24 (max 0 (- room 2)))
+                                     (min label (max 1 (- room (max 14 (math/floor (/ room 2))))))))
+                     (def width (max 0 (- room 2 title)))
                      (unless (= width (d :detail-width))
                        (put d :detail-width width)
                        (unless (empty? entries)

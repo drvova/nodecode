@@ -527,4 +527,35 @@
   (check (= "s-a2" ((dialog/picker-highlighted-row d) :value)) "on the row renamed")
   (set commands/api-call was))
 
+(deftest "sessions: a search for fork lands on the fork, not on its parent's fork count; the parent shown for it reads muted"
+  (def was commands/api-call)
+  (def es [@{"id" "p" "title" "Second renamed" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 2}
+           @{"id" "p1" "title" "fork ok" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 3}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (def model (m/make-model :session-id "p"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (each c "fork" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
+  (check (= "p1" ((dialog/picker-highlighted-row d) :value)) ((dialog/picker-highlighted-row d) :value))
+  (check (= :muted ((find |(= "p" ($ :value)) (dialog/picker-visible-rows d)) :tone)) "the parent is context")
+  (set commands/api-call was))
+
+(deftest "sessions at 60 and 30 columns: whole columns drop, never a '1 …'; a title keeps its room"
+  (def was commands/api-call)
+  (def es [@{"id" "cur" "title" "Numbered list of the first sixty primes" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 5}
+           @{"id" "n" "title" "Create notes.txt with three lines in it" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 6}
+           @{"id" "n1" "title" "fork of notes" "parent_id" "n" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 7}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (each [w h] [[60 20] [30 10]]
+    (def model (m/make-model :session-id "cur"))
+    (frame/update model (msg/window-size w h))
+    (commands/open-sessions-dialog model)
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def row (find |(string/find "Create" $) frame))
+    (check row (string/join frame "\n"))
+    (check (not (string/find "1 …" (string/join frame "\n"))) (string w ": " (string/join frame "\n")))
+    (check (string/find (if (= w 60) "Create notes.txt with" "Create notes") row) (string w ": the title keeps its room: " row)))
+  (set commands/api-call was))
+
 (finish)
