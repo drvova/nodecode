@@ -36,6 +36,8 @@
 (import ../generations)
 (import ../cells)
 (import ./account-meter)
+(import ./connection)
+(import ../term/program)
 
 (def seg lay/seg)
 
@@ -197,7 +199,12 @@
   model or effort lands, here or in any shell (model_changed). A read that
   fails keeps the one held."
   [model]
-  (put model :target (try (provider/target) ([_] (model :target)))))
+  (put model :target (try (provider/target) ([_] (model :target))))
+  # The new pick's connection measured as the boot's was, so the footer's
+  # colour (private or not) never depends on whether the shell restarted.
+  (connection/check-connection (model :target)
+                               (fn [] (when-let [prog (model :program)]
+                                        (program/send prog @{:type :connection-checked})))))
 
 (defn footer-identity
   "[provider model effort state] of the target the next turn runs on, state
