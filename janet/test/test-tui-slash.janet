@@ -598,6 +598,20 @@
   (press model :escape)
   (check (nil? (dialog/current model)) "wide: one Esc closes"))
 
+(deftest "sheet: a click on a heading chooses nothing"
+  (def model (frame-model 100 30))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "General" :heading true} @{:label "alpha"} @{:label "beta"}]
+                                (fn [item] @[]) [["enter" "pick"] ["esc" "close"]]))
+  (frame/compose-frame model)
+  (def [rows left top] (s :layout))
+  (def plain (map text/strip-escapes rows))
+  (def y (find-index |(string/find "General" $) plain))
+  (def x (theme/text-display-width (string/slice (plain y) 0 (string/find "General" (plain y)))))
+  (def before ((sheet/list-sheet-chosen s) :label))
+  (each kind [:click :release] (frame/update model (msg/mouse kind (+ left x 1) (+ top y 1) :button :left)))
+  (check (= before ((sheet/list-sheet-chosen s) :label)) (string "the chosen row stays: " ((sheet/list-sheet-chosen s) :label)))
+  (press model :escape))
+
 (deftest "sheet: stacked, the list names → and the search; a click on the chosen row acts"
   (def model (frame-model 70 20))
   (def picked @[])

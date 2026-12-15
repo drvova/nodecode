@@ -69,6 +69,10 @@
   (when (paint/home-screen? model)
     (show model "Nothing to fork yet: the session has no prompt")
     (break))
+  # A fork not yet sent is not stored: there is nothing to fork from.
+  (when (= parent (get (model :standby-fork) "id"))
+    (show model "Nothing to fork yet: this fork keeps its turns once you send a prompt")
+    (break))
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]
               (if (v :error) (show model (string "Could not fork: " (v :error)) :error-p true)

@@ -492,6 +492,9 @@
                          # A list that scrolls keeps its last column for the
                          # ▴/▾ marks, apart from the values.
                          (paint-item canvas x r (if (> (length v) h) (dec w) w) (v at) selected ground)
+                         # A heading is no row to choose: a click on it does nothing,
+                         # as the arrows pass it by.
+                         (unless ((v at) :heading)
                          (sheet-hit sheet r x (+ x w)
                                     (fn [model sheet]
                                       # A click on the row already chosen acts as Enter does,
@@ -504,7 +507,7 @@
                                       (when again
                                         (if (find |(and (indexed? $) (= "enter" ($ 0))) (or (sheet-keys sheet) []))
                                           @{:type :key :code :enter :mod 0 :text ""}
-                                          (when (sheet :stacked) (put sheet :open true) nil))))))
+                                          (when (sheet :stacked) (put sheet :open true) nil)))))))
                        :marks-ink (sheet-ink :muted :ground ground))))))
 
 (defn- rail-width
