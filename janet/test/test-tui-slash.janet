@@ -1305,6 +1305,29 @@
   (frame/run-slash model "/usage")
   (check (= 1 ((dialog/current model) :tab)) "alone, seven days"))
 
+(deftest "usage: a long session title is cut at the stats' column, not widening it"
+  (def long-title "A session title long enough to push every stat value far to the right of its name")
+  (stub-account @{"/api/gateway/usage?range=7d"
+                  (let [u (usage-answer "7d")] (put-in u ["sessions" 0 "title"] long-title) u)})
+  (def model (frame-model 80 30))
+  (put model :client @{})
+  (frame/run-slash model "/usage")
+  (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def spend (find |(string/find "at API prices" $) frame))
+  (def name-at (string/find "Spend" spend))
+  (def value-at (string/find "$1.25" spend))
+  (check (< (- value-at name-at) 28) (string "the value sits by the stats' names: " spend))
+  (check (rows-carry? frame "…") "the long title cut with a mark"))
+
+(deftest "snapshots-like footer: del is a row key, gone when nothing matches"
+  (def model (frame-model 100 30))
+  (def d (dialog/open-picker-dialog model "Snapshots" @[(dialog/picker-row :label "alpha" :value 1 :detail "x")] (fn [&] nil)
+                                    :searchable true
+                                    :footer-hints (fn [d] [["del" "delete"] ["esc" "close"]])))
+  (check (rows-carry? (frame/compose-frame model) "delete") "with a row, del offered")
+  (type-string model "zq")
+  (check (not (rows-carry? (frame/compose-frame model) "delete")) "no row matches: del not offered"))
+
 (deftest "organism.note: a notice row once a chat has begun, once per text, never on the landing screen"
   (defn note [model text] (frame/fold-frame model @{"payload" @{"type" "organism.note" "text" text}}))
   (defn notes [model] (filter |(= :system-notice ($ :kind)) (ig/transcript-rows (model :state))))

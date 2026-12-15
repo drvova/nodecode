@@ -60,7 +60,8 @@
   :mark-tone :tone :value :heading, :search (more words a query matches,
   not shown), and live-only :badge [TEXT TONE],
   :prefix [FIELD OFFSET TEXT], :detail-yields (a detail that only
-  qualifies the label, dropped before the label is cut), and :label-segs and
+  qualifies the label, dropped before the label is cut), :no-size (a label
+  that does not widen the label column: cut at it instead), and :label-segs and
   :detail-segs, segments painting the label or the detail (their text the
   same) in their tones."
   [& kvs]
@@ -803,7 +804,7 @@
                 # headline's detail yields: neither sizes the label column.
                 sizing (seq [[w row] :in (map tuple widths (dialog :rows))
                              :when (and (or (pos? (length (or (row :detail) ""))) (row :detail-segs))
-                                        (not (row :detail-yields)))]
+                                        (not (row :detail-yields)) (not (row :no-size)))]
                          (w 1))
                 label-widths (if (empty? sizing) (map |($ 1) widths) sizing)
                 columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths)))
@@ -828,11 +829,15 @@
               (put columns 1 (min (columns 1) (max 1 (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
                                                         (min detail-need (max 14 (math/floor (/ room 2))))))))
               # A badged row (`current') keeps its whole title while the
-              # details still keep 14 columns: the badge is what marks it,
+              # details still keep what they need (14 columns at least): the badge is what marks it,
               # and a cut title beside it reads as two things.
               (def badged (max 0 ;(seq [[w row] :in (map tuple widths (dialog :rows)) :when (row :badge)] (w 1))))
               (when (and (> badged (columns 1))
-                         (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) badged 2) 14))
+                         # Not at the cost of the other rows' details: their
+                         # counts cut to "2 …" read as nothing.
+                         (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) badged 2)
+                             (max 14 (min 32 (+ 3 (max 0 ;(seq [r :in (dialog :rows) :when (not (r :badge))]
+                                                            (theme/text-display-width (string (or (r :detail) "") (or (r :suffix) ""))))))))))
                 (put columns 1 badged)))
             (if (zero? total)
               (let [field-label (or (and (dialog :searchable) (pos? (length (dialog :search)))
@@ -991,7 +996,7 @@
   (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
   # With no row to act on, the keys that act on a row are left out.
   (def rowless (and (nil? (dialog :input-label)) (empty? (picker-visible-rows dialog))))
-  (defn row-key? [unit] (and (indexed? unit) (index-of (unit 0) ["enter" "↑↓" "→" "←" "←→" "space" "f2" "i"])))
+  (defn row-key? [unit] (and (indexed? unit) (index-of (unit 0) ["enter" "↑↓" "→" "←" "←→" "space" "f2" "i" "del" "ctrl+r"])))
   # A step with a way back says so: Esc there returns to the list it came from.
   # While a search is typed Esc clears it first, and says so.
   (def searching (and (dialog :searchable) (pos? (length (or (dialog :search) "")))))

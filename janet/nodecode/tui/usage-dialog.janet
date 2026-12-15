@@ -86,14 +86,16 @@
   costliest sessions -- Enter opens one -- and the folders.  A nil USAGE is
   a read still out; a refusal is said in one row."
   [model range usage]
-  (defn r [words detail &named value mark tone detail-yields heading]
+  (defn r [words detail &named value mark tone detail-yields heading no-size]
     (row :key range :label words :detail detail :value value :mark (or mark "") :mark-tone (or tone :muted)
-         :detail-yields detail-yields :heading heading))
-  (defn table [title header items name-of detail &opt value]
+         :detail-yields detail-yields :heading heading :no-size no-size))
+  # NO-SIZE: names of any length (a session's title) are cut at the column
+  # the others set, not widen it past the stats' names.
+  (defn table [title header items name-of detail &opt value no-size]
     (if (empty? items) []
       # A table's title row is its column header: the arrows pass it.
       [(r title header :heading true)
-       ;(seq [item :in items] (r (string "  " (name-of item)) (detail item) :value (when value (value item))))]))
+       ;(seq [item :in items] (r (string "  " (name-of item)) (detail item) :value (when value (value item)) :no-size no-size))]))
   (def failure (cond (dialog/off-loop-failure usage) (dialog/off-loop-failure usage)
                      (and (dictionary? usage) (usage :error)) (usage :error)))
   (cond
@@ -136,7 +138,7 @@
                 |(string (usage/folder-tail (field $ "folder")) " · " (usage/ms-text (field $ "ms")) " · "
                          (if (field $ "cost_usd") (usage/usd-text (field $ "cost_usd"))
                            (usage/counted (or (field $ "calls") 0) "call")))
-                |[:session (field $ "id")])
+                |[:session (field $ "id")] true)
         ;(table "Folders" "sessions · time · spend" folders
                 (let [tails (zipcoll folders (usage/folder-tails (map |(field $ "folder") folders)))]
                   |(tails $))

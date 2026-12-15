@@ -419,4 +419,20 @@
   (check (not (find |(= "s-a1x" ($ :value)) (dialog/picker-visible-rows d))) "the search cleared folds them again")
   (set commands/api-call was))
 
+(deftest "sessions: a long current title is cut beside its badge, not the other rows' counts"
+  (def was commands/api-call)
+  (def es [@{"id" "long" "title" "A very long session title that keeps going past the sixty-four c" "parent_id" :null "depth" 0
+             "updated_at" today "working_directory" "/w" "message_count" 8}
+           @{"id" "p" "title" "List numbers 1 to 60" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 2}
+           @{"id" "p1" "title" "fork" "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 1}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (def model (m/make-model :session-id "long"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def other (find |(string/find "List numbers" $) frame))
+  (check (and other (string/find "2 msgs" other) (string/find "1 fork" other)) (string "the other row's counts whole: " other))
+  (check (find |(and (string/find "current" $) (string/find "…" $)) frame) "the long title cut, its badge kept")
+  (set commands/api-call was))
+
 (finish)
