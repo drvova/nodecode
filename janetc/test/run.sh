@@ -28,8 +28,11 @@ for src in "$root"/test/*.janet; do
   if [ "$name" = posix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
   # Janet has no Unix domain sockets on Windows.
   if [ "$name" = netunix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
-  # filewatch has only its Linux (inotify) backend here.
-  if [ "$name" = filewatch ] && [ "$(uname -s)" != Linux ]; then echo "skip $name (not Linux)"; continue; fi
+  # filewatch.janet expects inotify's flags and event types. filewatch-portable.janet holds
+  # across backends, but the kqueue and Windows backends have not yet been run anywhere:
+  # enable it there once CI has shown it passing.
+  case "$name" in filewatch|filewatch-portable)
+    if [ "$(uname -s)" != Linux ]; then echo "skip $name (not Linux)"; continue; fi;; esac
   # spawnwin.janet drives cmd.exe.
   if [ "$name" = spawnwin ] && [ "${OS:-}" != Windows_NT ]; then echo "skip $name (not Windows)"; continue; fi
   ${SCHEME:-scheme} --script "$root/janetc.ss" build "$src" -o "$work/$name" --exe >/dev/null

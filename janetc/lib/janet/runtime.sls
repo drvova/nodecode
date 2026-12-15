@@ -4975,64 +4975,289 @@
           [else jnil]))
 
 
-  ;; ---- filewatch: filewatch.c's Linux (inotify) backend --------------------------------
-  ;; The inotify descriptor is non-blocking; filewatch/listen starts a task that polls it with
-  ;; read(2) and gives one struct per event to the channel, as watcher_callback_read. The
-  ;; kqueue (macOS, BSD) and ReadDirectoryChangesW (Windows) backends are not ported: there
-  ;; every filewatch/* raises filewatch.c's own "filewatch not supported on this platform".
+  ;; ---- filewatch: filewatch.c's three backends ------------------------------------------
+  ;; Linux (inotify): the descriptor is non-blocking; filewatch/listen starts a task that polls
+  ;; it with read(2) and gives one struct per event to the channel, as watcher_callback_read.
+  ;; macOS, FreeBSD, OpenBSD (kqueue): each path is open(2)ed and registered as EVFILT_VNODE on
+  ;; one kqueue; the listening task polls it with a zero-timeout kevent(2), one struct per
+  ;; NOTE_* bit set. Windows (ReadDirectoryChangesW): each path is a directory handle opened
+  ;; for overlapped I/O; one task per path keeps a read in flight and polls it with
+  ;; GetOverlappedResult (no wait), one struct per FILE_NOTIFY_INFORMATION record.
+  ;; NetBSD (whose struct kevent differs and is versioned) raises filewatch.c's own "filewatch
+  ;; not supported on this platform", as every other platform without a backend.
   (define-record-type jwatcher
-    (fields (mutable fd) wds chan default-flags (mutable watching?))
+    (fields (mutable fd) wds chan default-flags (mutable watching?) (mutable cookie))
     (nongenerative janet-filewatch))
+  (define (watch-backend)
+    (let ([os (jkw-name (os-name))])
+      (cond [(string=? os "linux") 'inotify]
+            [(member os '("macos" "freebsd" "openbsd")) 'kqueue]
+            [(string=? os "windows") 'windows]
+            [else #f])))
   (define linux-watch-flags
     '(("access" . #x1) ("all" . #xfff) ("attrib" . #x4) ("close-nowrite" . #x10) ("close-write" . #x8)
       ("create" . #x100) ("delete" . #x200) ("delete-self" . #x400) ("ignored" . #x8000) ("modify" . #x2)
       ("move-self" . #x800) ("moved-from" . #x40) ("moved-to" . #x80) ("open" . #x20)
       ("q-overflow" . #x4000) ("unmount" . #x2000)))
-  (define (filewatch-supported?) (eq? (os-name) ($kw "linux")))
+  ;; <sys/event.h> NOTE_* values: the common ones are the same on every BSD; filewatch.c adds
+  ;; each optional one under #ifdef, so the table follows the host. Sorted by name, "all" first
+  ;; (event decoding skips it, as watcher_callback_read starts at index 1).
+  (define kqueue-watch-flags
+    (let* ([os (jkw-name (os-name))]
+           [extra (cond [(string=? os "macos") '(("funlock" . #x100))]
+                        [(string=? os "freebsd") '(("close" . #x100) ("close-write" . #x200) ("open" . #x80) ("read" . #x400))]
+                        [(string=? os "openbsd") '(("truncate" . #x80))]
+                        [else '()])]
+           [common '(("attrib" . #x8) ("delete" . #x1) ("extend" . #x4) ("link" . #x10)
+                     ("rename" . #x20) ("revoke" . #x40) ("write" . #x2))]
+           [named (list-sort (lambda (a b) (string<? (car a) (car b))) (append common extra))])
+      (cons (cons "all" (fold-left (lambda (acc e) (logor acc (cdr e))) 0 named)) named)))
+  ;; <winnt.h> FILE_NOTIFY_CHANGE_*, plus filewatch.c's own WATCHFLAG_RECURSIVE bit.
+  (define windows-watch-recursive #x100000)
+  (define windows-watch-flags
+    `(("all" . ,(logor #x4 #x40 #x2 #x1 #x20 #x10 #x100 #x8 #x100000))
+      ("attributes" . #x4) ("creation" . #x40) ("dir-name" . #x2) ("file-name" . #x1)
+      ("last-access" . #x20) ("last-write" . #x10) ("recursive" . #x100000) ("security" . #x100)
+      ("size" . #x8)))
+  (define windows-watch-actions '#("unknown" "added" "removed" "modified" "renamed-old" "renamed-new"))
   (define (filewatch-check-platform)
-    (unless (filewatch-supported?) (jfail "filewatch not supported on this platform")))
-  (define (last-errno-string)
-    ((foreign-procedure "strerror" (int) string)
-     (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0)))
-  (define (last-errno) (foreign-ref 'int ((foreign-procedure (if macos? "__error" "__errno_location") () void*)) 0))
+    (unless (watch-backend) (jfail "filewatch not supported on this platform")))
+  (define (errno-location)
+    ((foreign-procedure (cond [(member (jkw-name (os-name)) '("macos" "freebsd")) "__error"]
+                              [(string=? (jkw-name (os-name)) "openbsd") "__errno"]
+                              [windows? "_errno"]
+                              [else "__errno_location"]) () void*)))
+  (define (last-errno) (foreign-ref 'int (errno-location) 0))
+  (define (last-errno-string) ((foreign-procedure "strerror" (int) string) (last-errno)))
+  ;; janet_ev_lasterr on Windows: FormatMessage's text for GetLastError().
+  (define (win-last-error-string)
+    (load-kernel32!)
+    (let* ([code ((foreign-procedure "GetLastError" () unsigned-32))]
+           [buf (make-bytevector 256 0)]
+           [n ((foreign-procedure "FormatMessageA" (unsigned-32 uptr unsigned-32 unsigned-32 u8* unsigned-32 uptr) unsigned-32)
+               (logor #x1000 #x200) 0 code 0 buf 256 0)])
+      (let trim ([n n])
+        (if (and (fx> n 0) (memv (bytevector-u8-ref buf (fx- n 1)) '(10 13 32 46)))
+            (trim (fx- n 1))
+            (let ([b (make-bytevector n)]) (bytevector-copy! buf 0 b 0 n) (bv->s b))))))
   (define (decode-watch-flags opts)
-    (fold-left (lambda (acc o)
-                 (unless (jkw? o) (jfail "expected keyword, got ~a" ($describe o)))
-                 (let ([e (assoc (jkw-name o) linux-watch-flags)])
-                   (unless e (jfail "unknown linux flag ~a" ($describe o)))
-                   (logor acc (cdr e))))
-               0 opts))
+    (let-values ([(table what) (case (watch-backend)
+                                 [(kqueue) (values kqueue-watch-flags "unknown bsd flag")]
+                                 [(windows) (values windows-watch-flags "unknown windows filewatch flag")]
+                                 [else (values linux-watch-flags "unknown linux flag")])])
+      (fold-left (lambda (acc o)
+                   (unless (jkw? o) (jfail "expected keyword, got ~a" ($describe o)))
+                   (let ([e (assoc (jkw-name o) table)])
+                     (unless e (jfail "~a ~a" what ($describe o)))
+                     (logor acc (cdr e))))
+                 0 opts)))
   (define (watcher-arg w) (unless (jwatcher? w) (jfail "bad slot #0, expected filewatch/watcher, got ~a" ($describe w))) w)
+  (define (event-struct pairs)
+    (let ([t (new-table)])
+      (for-each (lambda (p) (unless (eq? (cdr p) jnil) (hashtable-set! t ($kw (car p)) (cdr p)))) pairs)
+      (hashtable-copy t #f)))
+
+  ;; kqueue. struct kevent (64-bit): uintptr_t ident @0; int16 filter @8; uint16 flags @10;
+  ;; uint32 fflags @12; intptr_t data @16; void *udata @24 -- 32 bytes on macOS and OpenBSD,
+  ;; FreeBSD 12+ appends uint64_t ext[4] (64 bytes). struct timespec: two 8-byte fields.
+  (define kevent-size (if (string=? (jkw-name (os-name)) "freebsd") 64 32))
+  (define evfilt-vnode -4)
+  (define ev-add+enable+clear (logor #x1 #x4 #x20))
+  (define (kevent-proc) (foreign-procedure "kevent" (int u8* int u8* int u8*) int))
+  (define (kqueue-add w path fl)
+    (let ([fd (let retry () (let ([fd ((foreign-procedure "open" (string int) int) (jnative path) 0)])
+                              (if (and (fx< fd 0) (eqv? (last-errno) 4)) (retry) fd)))])
+      (when (fx< fd 0) (jfail "failed to open: ~a" (last-errno-string)))
+      (let ([kev (make-bytevector kevent-size 0)])
+        (bytevector-u64-native-set! kev 0 fd)
+        (bytevector-s16-native-set! kev 8 evfilt-vnode)
+        (bytevector-u16-native-set! kev 10 ev-add+enable+clear)
+        (bytevector-u32-native-set! kev 12 fl)
+        (let ([st (let retry () (let ([st ((kevent-proc) (jwatcher-fd w) kev 1 (make-bytevector 0) 0 (make-bytevector 0))])
+                                  (if (and (fx< st 0) (eqv? (last-errno) 4)) (retry) st)))])
+          (when (fx< st 0)
+            (let ([msg (last-errno-string)])
+              ((foreign-procedure "close" (int) int) fd)
+              (jfail "failed to listen: ~a" msg)))))
+      (hashtable-set! (jwatcher-wds w) path fd)
+      (hashtable-set! (jwatcher-wds w) fd path)))
+  (define (kqueue-remove w path)
+    (let ([wd (hashtable-ref (jwatcher-wds w) path #f)])
+      (unless (number? wd) (jfail "bad watch descriptor"))
+      (when (fx< ((foreign-procedure "close" (int) int) wd) 0) (jfail "~a" (last-errno-string)))
+      (hashtable-delete! (jwatcher-wds w) path)
+      (hashtable-delete! (jwatcher-wds w) wd)))
+  ;; The events of n kevents in bv, as the READ case of filewatch.c's kqueue callback. A
+  ;; directory is told by the watched path (filewatch.c fstats the descriptor).
+  (define (kqueue-events w bv n)
+    (let loop ([i 0] [acc '()])
+      (if (fx= i n) (reverse acc)
+          (let* ([off (fx* i kevent-size)]
+                 [ident (bytevector-u64-native-ref bv off)]
+                 [fflags (bytevector-u32-native-ref bv (fx+ off 12))]
+                 [path (hashtable-ref (jwatcher-wds w) ident #f)])
+            (jwatcher-cookie-set! w (logand (+ (jwatcher-cookie w) 6700417) #xffffffff))
+            (if (not (string? path)) (loop (fx+ i 1) acc)
+                (let* ([dir? (file-directory? (jnative path))]
+                       [slash (let s ([k (fx- (string-length path) 1)]) (cond [(fx< k 1) #f] [(char=? (string-ref path k) #\/) k] [else (s (fx- k 1))]))]
+                       [names (cond [dir? (list (cons "file-name" "") (cons "dir-name" path))]
+                                    [slash (list (cons "dir-name" (substring path 0 slash))
+                                                 (cons "file-name" (substring path (fx+ slash 1) (string-length path))))]
+                                    [else (list (cons "dir-name" ".") (cons "file-name" path))])]
+                       [evs (fold-left (lambda (acc e)
+                                         (if (fx= 0 (logand fflags (cdr e))) acc
+                                             (cons (event-struct (append (list (cons "wd" ident) (cons "wd-path" path)
+                                                                               (cons "cookie" (jwatcher-cookie w)) (cons "type" ($kw (car e))))
+                                                                         names))
+                                                   acc)))
+                                       acc (cdr kqueue-watch-flags))])
+                  (loop (fx+ i 1) evs)))))))
+  (define (kqueue-listen w)
+    (let ([buf (make-bytevector (* 64 kevent-size))] [zero (make-bytevector 16 0)] [kev (kevent-proc)])
+      ($ev/go
+        (lambda ()
+          (let loop ()
+            (let ([n (await-poll (lambda ()
+                                   (cond [(not (jwatcher-watching? w)) 'closed]
+                                         [else (let ([n (kev (jwatcher-fd w) (make-bytevector 0) 0 buf 64 zero)])
+                                                 (cond [(fx> n 0) n]
+                                                       [(fx= n 0) #f]
+                                                       [(eqv? (last-errno) 4) #f]
+                                                       [else 'closed]))])))])
+              (unless (eq? n 'closed)
+                (for-each (lambda (ev) ($ev/give (jwatcher-chan w) ev)) (kqueue-events w buf n))
+                (loop))))
+          jnil))))
+
+  ;; Windows. One record per watched directory. OVERLAPPED (x64): ULONG_PTR Internal @0,
+  ;; InternalHigh @8; DWORD Offset @16, OffsetHigh @20; HANDLE hEvent @24 -- 32 bytes.
+  ;; FILE_NOTIFY_INFORMATION: DWORD NextEntryOffset @0, Action @4, FileNameLength @8 (bytes);
+  ;; WCHAR FileName[] @12. The buffer is malloc'd, so DWORD aligned and fixed in place while
+  ;; the kernel writes to it.
+  (define-record-type wwatch
+    (fields path (mutable handle) ov buf flags (mutable pending?))
+    (nongenerative janet-filewatch-windows))
+  (define win-info-size (* 4096 4))
+  (define win-invalid-handle #xFFFFFFFFFFFFFFFF)
+  (define (win-read-changes! ww)
+    (unless (fx= 0 ((foreign-procedure "ReadDirectoryChangesW" (uptr uptr unsigned-32 int unsigned-32 uptr uptr uptr) int)
+                    (wwatch-handle ww) (wwatch-buf ww) win-info-size
+                    (if (fx= 0 (logand (wwatch-flags ww) windows-watch-recursive)) 0 1)
+                    (logand (wwatch-flags ww) (lognot windows-watch-recursive)) 0 (wwatch-ov ww) 0))
+      (wwatch-pending?-set! ww #t))
+    (unless (wwatch-pending? ww) (jfail "~a" (win-last-error-string))))
+  (define (win-close-watch! ww)
+    (let ([h (wwatch-handle ww)])
+      (when h
+        (wwatch-handle-set! ww #f)
+        (when (wwatch-pending? ww)
+          ;; Wait for the cancelled read, so the kernel is done with ov and buf before free.
+          ((foreign-procedure "CancelIoEx" (uptr uptr) int) h (wwatch-ov ww))
+          (let ([n (make-bytevector 4 0)])
+            ((foreign-procedure "GetOverlappedResult" (uptr uptr u8* int) int) h (wwatch-ov ww) n 1))
+          (wwatch-pending?-set! ww #f))
+        ((foreign-procedure "CloseHandle" (uptr) int) (foreign-ref 'uptr (wwatch-ov ww) 24))
+        ((foreign-procedure "CloseHandle" (uptr) int) h)
+        (foreign-free (wwatch-ov ww))
+        (foreign-free (wwatch-buf ww)))))
+  (define (win-events ww n)
+    (let loop ([off 0] [acc '()])
+      (let* ([p (+ (wwatch-buf ww) off)]
+             [next (foreign-ref 'unsigned-32 p 0)]
+             [action (foreign-ref 'unsigned-32 p 4)]
+             [len (foreign-ref 'unsigned-32 p 8)]
+             [name (let ([b (make-bytevector len)])
+                     (do ([i 0 (fx+ i 1)]) ((fx= i len)) (bytevector-u8-set! b i (foreign-ref 'unsigned-8 p (fx+ 12 i))))
+                     (from-native (utf16->string b 'little)))]
+             [ev (event-struct (list (cons "type" ($kw (vector-ref windows-watch-actions (if (< action 6) action 0))))
+                                     (cons "file-name" name) (cons "dir-name" (wwatch-path ww))))])
+        (if (or (fx= next 0) (> (+ off next) n)) (reverse (cons ev acc)) (loop (+ off next) (cons ev acc))))))
+  (define (win-start-listening! w ww)
+    (win-read-changes! ww)
+    ($ev/go
+      (lambda ()
+        (let loop ()
+          (let ([n (await-poll (lambda ()
+                                 (cond [(not (wwatch-handle ww)) 'closed]
+                                       [else (let ([nb (make-bytevector 4 0)])
+                                               (if (fx= 0 ((foreign-procedure "GetOverlappedResult" (uptr uptr u8* int) int)
+                                                           (wwatch-handle ww) (wwatch-ov ww) nb 0))
+                                                   (if (eqv? ((foreign-procedure "GetLastError" () unsigned-32)) 996) #f 'failed)
+                                                   (bytevector-u32-native-ref nb 0)))])))])
+            (cond [(eq? n 'closed) (void)]
+                  [(eq? n 'failed) (wwatch-pending?-set! ww #f) (win-close-watch! ww)
+                                   (hashtable-delete! (jwatcher-wds w) (wwatch-path ww))]
+                  [(not (jwatcher-watching? w)) (wwatch-pending?-set! ww #f) (win-close-watch! ww)]
+                  [else (wwatch-pending?-set! ww #f)
+                        ;; 0 bytes: the buffer overflowed and the changes are lost.
+                        (unless (eqv? n 0)
+                          (for-each (lambda (ev) ($ev/give (jwatcher-chan w) ev)) (win-events ww n)))
+                        (win-read-changes! ww)
+                        (loop)])))
+        jnil)))
+  (define (win-add w path fl)
+    (load-kernel32!)
+    (let* ([wp (string->utf16 (string-append (jnative path) (string #\nul)) 'little)]
+           [h ((foreign-procedure "CreateFileW" (u8* unsigned-32 unsigned-32 uptr unsigned-32 unsigned-32 uptr) uptr)
+               wp (logor #x1 #x80000000) 7 0 3 (logor #x40000000 #x02000000) 0)])
+      (when (eqv? h win-invalid-handle) (jfail "~a" (win-last-error-string)))
+      (let ([ov (foreign-alloc 32)] [buf (foreign-alloc win-info-size)])
+        (do ([i 0 (fx+ i 8)]) ((fx= i 32)) (foreign-set! 'uptr ov i 0))
+        (foreign-set! 'uptr ov 24 ((foreign-procedure "CreateEventA" (uptr int int uptr) uptr) 0 0 0 0))
+        (let ([ww (make-wwatch path h ov buf fl #f)])
+          (hashtable-set! (jwatcher-wds w) path ww)
+          (when (jwatcher-watching? w) (win-start-listening! w ww))))))
+  (define (win-remove w path)
+    (let ([ww (hashtable-ref (jwatcher-wds w) path #f)])
+      (unless ww (jfail "path ~a is not being watched" ($describe path)))
+      (hashtable-delete! (jwatcher-wds w) path)
+      (win-close-watch! ww)))
+
   (define ($filewatch/new chan . flags)
     (sandbox-assert sb-fs-read)
-    (filewatch-check-platform)
     (chan-check 'filewatch/new chan)
     (let ([dflags (decode-watch-flags flags)])
+      (filewatch-check-platform)
       (load-libc!)
-      (let ([fd ((foreign-procedure "inotify_init1" (int) int) (logor #x800 #x80000))])
-        (when (fx< fd 0) (jfail "~a" (last-errno-string)))
-        (make-jwatcher fd (new-table) chan dflags #f))))
+      (case (watch-backend)
+        [(inotify)
+         (let ([fd ((foreign-procedure "inotify_init1" (int) int) (logor #x800 #x80000))])
+           (when (fx< fd 0) (jfail "~a" (last-errno-string)))
+           (make-jwatcher fd (new-table) chan dflags #f 0))]
+        [(kqueue)
+         (let ([fd ((foreign-procedure "kqueue" () int))])
+           (when (fx< fd 0) (jfail "~a" (last-errno-string)))
+           (make-jwatcher fd (new-table) chan dflags #f 0))]
+        [else (make-jwatcher #f (new-table) chan dflags #f 0)])))
   (define ($filewatch/add w path . flags)
     (sandbox-assert sb-fs-read)
     (filewatch-check-platform)
     (watcher-arg w)
     (unless (string? path) (jfail "bad slot #1, expected string, got ~a" ($describe path)))
-    (let* ([fl (logor (jwatcher-default-flags w) (decode-watch-flags flags))]
-           [cp (c-string! (jnative path))]
-           [wd ((foreign-procedure "inotify_add_watch" (int uptr unsigned-32) int) (jwatcher-fd w) cp fl)])
-      (foreign-free cp)
-      (when (fx< wd 0) (jfail "~a" (last-errno-string)))
-      (hashtable-set! (jwatcher-wds w) path wd)
-      (hashtable-set! (jwatcher-wds w) wd path)
+    (let ([fl (logor (jwatcher-default-flags w) (decode-watch-flags flags))])
+      (case (watch-backend)
+        [(inotify)
+         (let* ([cp (c-string! (jnative path))]
+                [wd ((foreign-procedure "inotify_add_watch" (int uptr unsigned-32) int) (jwatcher-fd w) cp fl)])
+           (foreign-free cp)
+           (when (fx< wd 0) (jfail "~a" (last-errno-string)))
+           (hashtable-set! (jwatcher-wds w) path wd)
+           (hashtable-set! (jwatcher-wds w) wd path))]
+        [(kqueue) (kqueue-add w path fl)]
+        [else (win-add w path fl)])
       w))
   (define ($filewatch/remove w path)
     (filewatch-check-platform)
     (watcher-arg w)
-    (let ([wd (hashtable-ref (jwatcher-wds w) path #f)])
-      (unless (number? wd) (jfail "bad watch descriptor"))
-      (when (fx< ((foreign-procedure "inotify_rm_watch" (int int) int) (jwatcher-fd w) wd) 0)
-        (jfail "~a" (last-errno-string)))
-      w))
+    (case (watch-backend)
+      [(inotify)
+       (let ([wd (hashtable-ref (jwatcher-wds w) path #f)])
+         (unless (number? wd) (jfail "bad watch descriptor"))
+         (when (fx< ((foreign-procedure "inotify_rm_watch" (int int) int) (jwatcher-fd w) wd) 0)
+           (jfail "~a" (last-errno-string))))]
+      [(kqueue) (kqueue-remove w path)]
+      [else (win-remove w path)])
+    w)
   ;; One struct per inotify_event (int wd; uint32 mask, cookie, len; char name[len]).
   (define (watcher-events w bv n)
     (let loop ([i 0] [acc '()])
@@ -5058,11 +5283,7 @@
             (put! "cookie" cookie)
             (for-each (lambda (e) (when (= (logand mask (cdr e)) (cdr e)) (put! "type" ($kw (car e))))) linux-watch-flags)
             (loop (fx+ i 16 len) (cons (hashtable-copy t #f) acc))))))
-  (define ($filewatch/listen w)
-    (filewatch-check-platform)
-    (watcher-arg w)
-    (when (jwatcher-watching? w) (jfail "already watching"))
-    (jwatcher-watching?-set! w #t)
+  (define (inotify-listen w)
     (let ([buf (make-bytevector 4096)] [rd (foreign-procedure "read" (int u8* size_t) ssize_t)])
       ($ev/go
         (lambda ()
@@ -5076,16 +5297,31 @@
               (unless (eq? n 'closed)
                 (for-each (lambda (ev) ($ev/give (jwatcher-chan w) ev)) (watcher-events w buf n))
                 (loop))))
-          jnil)))
+          jnil))))
+  (define ($filewatch/listen w)
+    (filewatch-check-platform)
+    (watcher-arg w)
+    (when (jwatcher-watching? w) (jfail "already watching"))
+    (jwatcher-watching?-set! w #t)
+    (case (watch-backend)
+      [(inotify) (inotify-listen w)]
+      [(kqueue) (kqueue-listen w)]
+      [else (for-each (lambda (ww) (win-start-listening! w ww))
+                      (filter wwatch? (vector->list (hashtable-values (jwatcher-wds w)))))])
     jnil)
   (define ($filewatch/unlisten w)
     (filewatch-check-platform)
     (watcher-arg w)
     (when (jwatcher-watching? w)
       (jwatcher-watching?-set! w #f)
-      ((foreign-procedure "close" (int) int) (jwatcher-fd w))
-      ;; As janet_stream_close: the handle becomes -1, so later calls fail with EBADF.
-      (jwatcher-fd-set! w -1))
+      (case (watch-backend)
+        [(windows)
+         (vector-for-each (lambda (ww) (when (wwatch? ww) (win-close-watch! ww))) (hashtable-values (jwatcher-wds w)))
+         (hashtable-clear! (jwatcher-wds w))]
+        [else
+         ((foreign-procedure "close" (int) int) (jwatcher-fd w))
+         ;; As janet_stream_close: the handle becomes -1, so later calls fail with EBADF.
+         (jwatcher-fd-set! w -1)]))
     jnil)
 
   (define (symbol-char? c)

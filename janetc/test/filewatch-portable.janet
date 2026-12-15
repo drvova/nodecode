@@ -1,0 +1,22 @@
+# filewatch/* behaviour shared by filewatch.c's inotify, kqueue and ReadDirectoryChangesW
+# backends: each has its own flag names and event types, but every event carries :type,
+# :file-name and :dir-name, and a watched directory's events name it as :dir-name.
+(def dir (string (os/getenv "JANETC_TEST_TMP") "/fwpdir"))
+(os/mkdir dir)
+(def flag (case (os/which) :linux :create :windows :file-name :write))
+(def chan (ev/chan 100))
+(def fw (filewatch/new chan))
+(print (type fw))
+(def [ok msg] (protect (filewatch/new chan :bogus)))
+(print ok " " (string/has-prefix? "unknown " msg) " " (string/has-suffix? "flag :bogus" msg))
+(pp (protect (filewatch/new chan 1)))
+(filewatch/add fw dir flag)
+(filewatch/listen fw)
+(pp (protect (filewatch/listen fw)))
+(spit (string dir "/b.txt") "x")
+(def e (ev/with-deadline 2 (ev/take chan)))
+(print (keyword? (e :type)) " " (string? (e :file-name)) " " (= (e :dir-name) dir))
+(filewatch/unlisten fw)
+(filewatch/unlisten fw)
+(os/rm (string dir "/b.txt"))
+(os/rmdir dir)
