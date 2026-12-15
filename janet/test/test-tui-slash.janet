@@ -2038,6 +2038,21 @@
   (check (empty? (dialog/picker-visible-rows d)) "letters in order are no match")
   (press model :escape) (press model :escape))
 
+(deftest "a long answer's wrapped fact is one row to the arrows, lifted whole"
+  (def model (frame-model 60 24))
+  (def long-fact (string "Store: " (string/repeat "the history file holds every session and turn " 3)))
+  (dialog/show-answer-list model (string/join ["Gateway: running" long-fact "Model: none chosen"] "\n") "Doctor")
+  (def d (dialog/current model))
+  (defn at [] ((dialog/picker-highlighted-row d) :label))
+  (check (string/has-prefix? "Gateway" (at)) (at))
+  (press model :down)
+  (check (string/has-prefix? "Store:" (at)) (at))
+  (press model :down)
+  (check (string/has-prefix? "Model:" (at)) (string "one press passes the whole fact: " (at)))
+  (press model :up)
+  (check (string/has-prefix? "Store:" (at)) (string "and Up comes back to its first row: " (at)))
+  (press model :escape))
+
 (deftest "sheet: a narrow stacked sheet keeps → details over its other keys"
   (def model (frame-model 60 24))
   (def s (sheet/open-list-sheet model "Cells" @[@{:label "one"} @{:label "two"}] (fn [item] @[["words" nil]])

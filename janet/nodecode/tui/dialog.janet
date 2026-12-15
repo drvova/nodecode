@@ -881,9 +881,13 @@
                                     :lead (get lead 0) :lead-width lead-width)])
               (let [[selection offset visible] (dialog-body-viewport dialog count)
                     [thumb-top thumb-height] (theme/scrollbar-thumb count visible total offset :round-fn math/ceil :fits-nil true)]
+                # A fact wrapped onto continuation rows is one row to the
+                # arrows (ui/list), and its whole group is lifted.
+                (defn lead-of [i] (var i i) (while (and (pos? i) (get (get rows i) :continuation)) (-- i)) i)
                 (seq [r :range [0 count]]
                   (def index (+ offset r))
                   (def entry (and (< index (+ offset visible)) (get rows index)))
+                  (def index (if (and entry (entry :continuation)) (lead-of index) index))
                   (def row-room (- (docked-panel-room width thumb-height) lead-width))
                   (def paint (and entry (entry :paint)))
                   (def [segs ground]
@@ -1120,7 +1124,10 @@
 (defn dialog-apply-hover "Pull the selection onto the row under Y.  True on a body row." [model y]
   (def dialog (current model))
   (when-let [i (dialog-hover-index model y)]
-    (unless (get (get (picker-visible-rows dialog) i) :heading)
+    (def rows (picker-visible-rows dialog))
+    # A wrapped row's continuation stands for the row it continues.
+    (def i (do (var i i) (while (and (pos? i) (get (get rows i) :continuation)) (-- i)) i))
+    (unless (get (get rows i) :heading)
       (unless (= i (dialog :selection))
         (put dialog :selection i)
         (picker-notify-highlight model dialog :instant true))
@@ -1388,8 +1395,8 @@
   # A row per wrapped line, each carrying its whole line: a search finds
   # the words inside a fact and shows all of its rows, in order.
   (def rows (seq [line :in (string/split "\n" text)
-                  piece :in (composer/status-text-lines line width)]
-              (picker-row :label piece :search (string/ascii-lower line))))
+                  [i piece] :pairs (composer/status-text-lines line width)]
+              (picker-row :label piece :search (string/ascii-lower line) :continuation (pos? i))))
   (open-picker-dialog model (or title "Answer") rows nil
                       :searchable true :search-placeholder "Type to search the answer…"
                       :search-match (fn [row q] (truthy? (string/find (string/ascii-lower (string/trim q)) (row :search))))

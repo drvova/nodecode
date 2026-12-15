@@ -34,11 +34,14 @@
 (defn selected-of "The row SELECTION points at, clamped, or nil." [rows selection]
   (when (pos? (length rows)) (rows (min (max 0 selection) (dec (length rows))))))
 
-(defn past-headings "AT, or the first index from it that is no heading, stepping DELTA." [rows at delta]
+(defn past-headings
+  "AT, or the first index from it that is no heading (nor a :continuation,
+  the wrapped rest of the row above), stepping DELTA."
+  [rows at delta]
   (var at at)
   (def n (length rows))
   (var i 0)
-  (while (and (< i n) (get (get rows at) :heading))
+  (while (and (< i n) (let [r (get rows at)] (or (get r :heading) (get r :continuation))))
     (set at (wrap-selection at n delta))
     (++ i))
   at)
