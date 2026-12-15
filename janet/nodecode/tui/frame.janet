@@ -281,8 +281,10 @@
     (layout/space :width 1)
     # Under a docked panel the panel's own bar is the one that scrolls:
     # the band's goes, so two bars never stand side by side.
+    # So does it under a sheet, whose own frame scrolls what it shows.
     (panel/rail {:visible (w :height)
-                 :total (if (pos? (or (model :panel-height) 0)) (w :height) (+ (w :height) (m/band-window-max-offset w)))
+                 :total (if (or (pos? (or (model :panel-height) 0)) (dialog/sheet? (dialog/current model)))
+                          (w :height) (+ (w :height) (m/band-window-max-offset w)))
                  :offset (m/band-window-offset w) :thumb (seg :text "▐" :tone (if hot :foreground :muted))})))
 
 # ---------------------------------------------------------------- the frame
