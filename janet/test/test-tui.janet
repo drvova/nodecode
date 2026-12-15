@@ -255,6 +255,13 @@
   (check (find |(= :code ($ :role)) ls) "a fence's lines are code")
   (check (find |(string/find "1" ($ :text)) ls) "the table's cells"))
 
+(deftest "markdown: a number with nothing after it yet is the list's next item, not prose"
+  (def ls (md/markdown-llines "9. Humble wombat\n10. Sunny canary\n11." :width 60))
+  (def last-line (last ls))
+  (check (and (indexed? (last-line :role)) (= :ordinal ((last-line :role) 0))) (string/format "an item while it streams: %q" (last-line :role)))
+  (check (= ((ls 1) :role) (last-line :role)) "right-aligned as its neighbour of the same width")
+  (check (= :list-mark ((first (last-line :spans)) :tone)) "its number in the list's tone"))
+
 (defn fold-file [state path]
   (each line (string/split "\n" (slurp path))
     (def f (try (json/decode line) ([_] nil)))

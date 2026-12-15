@@ -153,16 +153,28 @@
   the right."
   [model width]
   (def parts (header-status-parts model))
-  # The lane gives way part by part from its end, occupancy kept longest.
-  (def right (and parts (seq [n :down-to [(length parts) 1]] (header-status-segs (array/slice parts 0 n)))))
+  # The lane gives way part by part from its end, occupancy kept longest;
+  # the cache share goes before the session's spend, which says more.
+  (def cache-at (and parts (find-index |(string/has-prefix? "cache " ($ 0)) parts)))
+  (def by-worth (if (and cache-at (< cache-at (dec (length parts))))
+                  [;(array/slice parts 0 cache-at) ;(array/slice parts (inc cache-at)) (parts cache-at)]
+                  parts))
+  (def right (and parts (seq [n :down-to [(length parts) 1]]
+                          (let [kept (array/slice by-worth 0 n)]
+                            (header-status-segs (filter |(index-of $ kept) parts))))))
   (if (home-screen? model)
     (chrome-bar [] right width)
     (let [dev (= :developer (model :tool-detail))
           sid (string (or (model :session-id) ""))
           # The title gives way before the lane's first part (occupancy),
           # cut with its … to the room left beside it: never at a fixed width.
-          rmin (if right (text/segs-width (last right)) 0)
           room (- (m/transcript-text-width width) 1)
+          # The title leaves the lane its first two parts (occupancy and
+          # spend) while that takes no more than half the row.
+          rmin (if right (let [two (get right (max 0 (- (length right) 2)))]
+                           (max (text/segs-width (last right))
+                                (if (<= (text/segs-width two) (/ room 2)) (text/segs-width two) 0)))
+                 0)
           full (session-display-title model (if dev sid ""))
           title (text/clip full (max 12 (- room (if right (+ 3 rmin) 0) (if (and dev (not= full sid)) (+ 3 (length sid)) 0))))
           left (if (and dev (not= full sid))

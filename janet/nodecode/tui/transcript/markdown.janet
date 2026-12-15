@@ -195,7 +195,11 @@
 (defn list-marker-end
   "[end task] of a list-marker prefix (task :done / :open / nil), else nil."
   [line]
-  (when-let [m (peg/match ~(* (between 0 8 " ") (+ (set "-*+") (* (between 1 9 :d) (set ".)"))) " "
+  # A number with nothing after it yet (`60.' while its item streams in)
+  # is an item already, so it does not draw as prose and then jump.
+  (when-let [m (peg/match ~(* (between 0 8 " ")
+                             (+ (* (set "-*+") " ")
+                                (* (between 1 9 :d) (set ".)") (+ " " (> 0 (* (any " ") -1)))))
                              (? (* "[" (<- (set " xX")) "] ")) ($)) line)]
     (if (= 2 (length m))
       [(m 1) (if (= (m 0) " ") :open :done)]
@@ -607,7 +611,7 @@
                              ;(prose t (length head))]))
             (<= 48 (in line indent) 57)
             (emit :text line :role [:ordinal 0] :hang (min end theme/max-markdown-hang)
-                  :spans @[(mspan indent (string/find " " line indent) :tone :list-mark) ;(prose line end)])
+                  :spans @[(mspan indent (or (string/find " " line indent) (length line)) :tone :list-mark) ;(prose line end)])
             (let [bullet (if (< indent 2) "•" "◦")
                   t (string (string/slice line 0 indent) bullet (string/slice line (inc indent)))
                   shift (- (length bullet) 1)]

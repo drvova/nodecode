@@ -1479,6 +1479,26 @@
   (put state :session-usage @{:input 1 :output 1 :cost-known true :cost 0.4213})
   (check (find |(= "$0.42" $) (map first (paint/header-status-parts model))) "the session's cost, once billed"))
 
+(deftest "the header keeps the session's spend over the cache share beside a long title"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def model (frame-model 100 30))
+  (def state (model :state))
+  (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1"}})
+  (ig/apply-event state (ev "turn.input_committed" {"content" "hello" "disposition" "started" "role" "user"}))
+  (ig/apply-event state (ev "turn.started" {}))
+  (ig/apply-event state (ev "turn.completed" {"text" "ok"}))
+  (put model :session-title "Seventy char title ABCDEFGHIJ abcdefghij 0123456789 KLMNOPQRST k")
+  (put state :session-usage @{:input 1000 :output 10 :cached 620000 :cost-known true :cost 0.0612})
+  (put state :context-usage @{:input 3000 :cached 0 :cache-write 0 :provider "mock" :model "m-wide"})
+  (frame/render-state model)
+  (defn header-row [] (find |(string/find "Seventy" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (def header (header-row))
+  (check (string/find "$0.06" header) (string "the spend shows: " header))
+  (frame/update model (msg/window-size 140 30))
+  (def wide (header-row))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
+  (check (and (string/find "$0.06" wide) (string/find "cache" wide)) (string "wide, both: " wide)))
+
 (deftest "/themes previews the highlighted theme and Esc restores the engaged one"
   # upstream dispatch.lisp: every highlight move engages the row's theme
   # (picker-row-value row) without persisting; cancel puts the palette back.
