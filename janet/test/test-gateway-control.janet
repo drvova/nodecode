@@ -327,7 +327,10 @@
   (check (= (part before "tools") (part after "tools"))
          (string/format "tools kept: %q -> %q" (part before "tools") (part after "tools")))
   (check (< (after "total") (before "total"))
-         (string/format "total drops: %q -> %q" (before "total") (after "total"))))
+         (string/format "total drops: %q -> %q" (before "total") (after "total")))
+  (def text ((api/context-slash-answer sid "") "text"))
+  (check (and (string/find "an eviction since the last round" text) (not (string/find "no provider round yet" text)))
+         (string "the note names the eviction, not a missing round: " text)))
 
 (deftest "evict through tN: a turn by its place; a percent short of a turn says so"
   (def sid (turn/new-session :cwd (workspace)))

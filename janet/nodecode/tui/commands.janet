@@ -636,11 +636,14 @@
                     # On the session left last, else the newest other than
                     # the one open now: Enter there switches (back), where
                     # the open one would do nothing. Alone, the open one
-                    # keeps the seat.
-                    (def other (or (and previous (not= previous (session-id model))
+                    # keeps the seat -- and so does a fork not sent yet,
+                    # which leaving would drop.
+                    (def unsent (and (model :standby-fork) (= (session-id model) ((model :standby-fork) "id"))))
+                    (def other (and (not unsent)
+                                (or (and previous (not= previous (session-id model))
                                         (find |(= previous ($ :value)) (dialog/picker-visible-rows d)))
                                    (find |(and (string? ($ :value)) (not= (session-id model) ($ :value)))
-                                         (dialog/picker-visible-rows d))))
+                                         (dialog/picker-visible-rows d)))))
                     (cond
                       other (dialog/picker-reseat-selection d (other :value))
                       (find |(= (session-id model) ($ :value)) (dialog/picker-visible-rows d))

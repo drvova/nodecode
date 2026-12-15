@@ -129,7 +129,7 @@
     (def scaled-units (seq [u :in units] (merge u {:tokens (scaled (u :tokens))})))
     (def prompt-s (scaled standing))
     (def tools-s (scaled tools-total))
-    @{:total total :estimated (not measured) :units scaled-units
+    @{:total total :estimated (not measured) :evicted (truthy? evicted-after) :units scaled-units
       :parts @[@{:key :prompt :tokens prompt-s :items (prompt-items sections prompt-s)}
                @{:key :tools :tokens tools-s :items (seq [[n k] :in tool-sizes] [n (scaled k)])}
                @{:key :history :tokens (max 0 (- total prompt-s tools-s))
@@ -234,7 +234,8 @@
                                      " (" (percent-text (b :total) window) ") · free " (tokens-text (max 0 (- window (b :total))))
                                      " (" grade ")")
                              " · window unknown")
-                           (if (b :estimated) " · no provider round yet, estimated from the record" "") "\n"
+                           (cond (b :evicted) " · an eviction since the last round, estimated until the next"
+                                 (b :estimated) " · no provider round yet, estimated from the record" "") "\n"
                            "parts: " (tokens-text (+ ((get (b :parts) 0) :tokens) ((get (b :parts) 1) :tokens))) " standing (prompt "
                            (tokens-text ((get (b :parts) 0) :tokens)) " · tools " (tokens-text ((get (b :parts) 1) :tokens)) ") · "
                            (tokens-text (history "tokens")) " history (" (length units) " turn" (if (= 1 (length units)) "" "s")

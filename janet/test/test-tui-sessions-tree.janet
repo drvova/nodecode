@@ -387,6 +387,22 @@
   (set commands/api-call was)
   (frame/update model (msg/key :escape)))
 
+(deftest "sessions: Ctrl+S from a fork not sent yet seats on the fork, not the parent it would drop"
+  (def was commands/api-call)
+  (def mine (map |(table/clone $) entries))
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) mine)))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (frame/switch-session model "s-fork")
+  (put model :standby-fork @{"id" "s-fork" "parent_id" "s-b" "message_count" 0 "title" "Fork of two"})
+  (check (= "s-b" (model :previous-session)) "the parent is the session left")
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (check (= "s-fork" ((dialog/picker-highlighted-row d) :value))
+         (string "the seat stays on the fork: " ((dialog/picker-highlighted-row d) :value)))
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (deftest "snapshots at 56: the running row's title stays whole beside its badge; none counts no (0)"
   (def was-call commands/admin-call)
   (def was-names commands/snapshot-names)
