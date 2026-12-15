@@ -295,6 +295,17 @@
   (def fact (last (filter |(= "session.context.evicted" ($ "type")) (store/session-events (organism/store) sid))))
   (check (= promised (get-in fact ["payload" "evicted-tokens"])) (string/format "%q vs %q" promised (get-in fact ["payload" "evicted-tokens"]))))
 
+(deftest "evict through tN: a turn by its place; a percent short of a turn says so"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "one") (ask sid "two") (ask sid "three")
+  (def why (fn [f] (try (do (f) nil) ([e] (string (if (dictionary? e) (or (e :message) (e "message") (string/format "%j" e)) e))))))
+  (def short (why |(api/evict! sid 1 nil)))
+  (check (and short (string/find "1% of 3 turns is less than one turn" short)) (string "1% says why: " short))
+  (def far (why |(api/evict! sid nil "t9")))
+  (check (and far (string/find "No turn t9 here: the context holds t1 to t3" far)) (string "t9: " far))
+  (def r (api/evict! sid nil "t2"))
+  (check (= 2 (length (r :ids))) (string/format "t2 drops the first two: %q" r)))
+
 (deftest "status, cells, generations: upstream's words"
   (def lines (api/status-lines nil nil))
   (check (= ["Runtime" "Reading the gateway…"] (tuple/slice (lines 1) 0 2)) "no snapshot yet")

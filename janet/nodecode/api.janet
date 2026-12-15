@@ -945,11 +945,20 @@
   (def kept (filter |(not (gone $)) (context/turn-order events)))
   (def chosen
     (if through
-      (let [i (index-of through kept)]
-        (unless i (refuse 400 "invalid_request" (string through " is not a turn this context holds")))
+      # A turn's id, or its place in the context as /context's history
+      # list numbers it: `t3' or `3'.
+      (let [i (or (index-of through kept)
+                  (when-let [m (peg/match ~(* (? "t") (<- :d+) -1) (string/ascii-lower (string through)))]
+                    (let [n (scan-number (m 0))] (when (<= 1 n (length kept)) (dec n)))))]
+        (unless i (refuse 400 "invalid_request"
+                          (if (empty? kept) "the context holds no turn to drop"
+                            (string "No turn " through " here: the context holds t1 to t" (length kept)))))
         (array/slice kept 0 (inc i)))
       # By default half the turns the context holds, never the newest.
       (let [n (math/floor (/ (* (length kept) (or percent 50)) 100))]
+        (when (and percent (zero? n) (> (length kept) 1))
+          (refuse 409 "nothing_to_evict"
+                  (string percent "% of " (length kept) " turns is less than one turn: name more, or through tN")))
         (array/slice kept 0 (min n (max 0 (dec (length kept))))))))
   (when (empty? chosen) (refuse 409 "nothing_to_evict" "the context holds no turn to drop"))
   # The tokens noted are those /context's turns list promised for them

@@ -289,7 +289,12 @@
   (check (deep= ["POST" "/api/gateway/sessions/s-home/evict" {"percent" 100}] (last calls)) "the dialog's own word")
   (run-line model "/evict")
   (check (index-of "Through a turn you pick" (labels model)) "the dialog offers a turn picked from /context")
-  (press model :escape))
+  (press model :escape)
+  (editor/reset (model :editor))
+  (put answers ["POST" "/api/gateway/sessions/s-home/evict"] @{:error "No turn t9 here: the context holds t1 to t3"})
+  (run-line model "/evict through t9")
+  (check (= "/evict through t9" (string/trim (editor/value (model :editor)))) "a refusal keeps the line to fix")
+  (check (string/find "No turn t9 here" (status-said model)) (status-said model)))
 
 (deftest "organism: /context's answer over a real store"
   (def st (store/open (util/path-join home-dir "ctx.jsonl")))

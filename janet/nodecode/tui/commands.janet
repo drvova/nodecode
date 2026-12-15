@@ -1429,7 +1429,8 @@
                                                                (first (title-within (util/first-line (string/trim t)) 64))))))
                              (let [[title cut] (title-within args 64)]
                                (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
-                                         (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                         # A refusal keeps the line to fix, as the usage's does.
+                                      (fn [model v] (if (v :error) (refuse-args model "evict" args (v :error))
                                                          (do (put model :session-title (v "title"))
                                                              (show model (named-text model (v "title")
                                                                                      (if cut " · cut to 64 characters" "")))))))))
@@ -1474,10 +1475,11 @@
                             (or (and through (not (empty? through))) (and (int? percent) (< 0 percent 101)))
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
-                                      (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                      # A refusal keeps the line to fix, as the usage's does.
+                                      (fn [model v] (if (v :error) (refuse-args model "evict" args (v :error))
                                                       (let [n (v "evicted_turn_count")]
                                                         (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
-                            (refuse-args model "evict" args (string "No amount named “" t "”: /evict takes all, half, a quarter, a percent or through TURN")))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: /evict takes all, half, a quarter, a percent or through tN")))
                           [model nil])
                 "execs" (bare "execs" home/run-execs)
                 "answer" (bare "answer" (fn [model]
