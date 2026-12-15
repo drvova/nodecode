@@ -152,12 +152,13 @@
 
 (defn no-args-guard
   "nil when ARGS is empty; the usage line for a help argument; the
-  rejection line otherwise."
-  [name args]
+  rejection line otherwise (VERB what NAME alone does, `opens it' unless
+  given)."
+  [name args &opt verb]
   (when (pos? (length (or args "")))
     (if (or (= "help" (string/ascii-lower args)) (index-of args ["--help" "-h"]))
       (string "Usage: /" name)
-      (string "/" name " takes no argument; /" name " alone opens it"))))
+      (string "/" name " takes no argument; /" name " alone " (or verb "opens it")))))
 
 (defn- prefix? [prefix name]
   (and (<= (length prefix) (length name))

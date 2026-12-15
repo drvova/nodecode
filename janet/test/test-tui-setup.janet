@@ -306,6 +306,9 @@
   (check (string/find "step 1/" (context model)))
   (press model :right)
   (check (string/find "step 2/" (context model)) "Right goes a step on")
+  (press model :right)
+  (check (string/find "step 2/" (context model)) "but not past the models with none picked")
+  (check (string/has-prefix? "Pick a model first" (get-in model [:composer-status :text] "")) "and says why")
   (press model :left)
   (check (string/find "step 1/" (context model)) "Left a step back")
   (press model :escape)
@@ -456,7 +459,9 @@
   (press model :escape)
   (def d (dialog/current model))
   (check (= "Setup" (d :title)) "the last page")
-  (check (not (frame-carries? model "provider  loop")) "no tick for a provider no model came from"))
+  (check (not (frame-carries? model "provider  loop")) "no tick for a provider no model came from")
+  (choose model "Choose a model")
+  (check (string/find "step 1/" (context model)) "Choose a model starts at the providers, not the one that gave none"))
 
 (deftest "a refused key says the provider's words, never its raw answer"
   (check (= "(HTTP 400): API key not valid. Please pass a valid API key."

@@ -265,7 +265,12 @@
   (each c "/model acme/m1" (press model (string/from-bytes c)))
   (press model :enter)
   (check (find |(and (= "POST" ($ 0)) (= "/api/gateway/sessions/s-mb/model" ($ 1)) (= "m1" (get ($ 2) "model"))) calls)
-         (string/format "%j" calls)))
+         (string/format "%j" calls))
+  (array/clear calls)
+  (editor/reset (model :editor))
+  (each c "/model m1" (press model (string/from-bytes c)))
+  (press model :enter)
+  (check (find |(and (= "POST" ($ 0)) (= "m1" (get ($ 2) "model"))) calls) "loose words land the one model they name"))
 
 (deftest "/models: a narrow window keeps every tab whole, letting the title go first"
   (def model (m/make-model :session-id "s-mb"))

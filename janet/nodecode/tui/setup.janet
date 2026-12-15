@@ -337,12 +337,18 @@
                    (do (put run :model picked)
                      (unless (index-of (picked 0) (run :providers)) (array/push (run :providers) (picked 0)))
                      (stage-effort model run))
-                   (stage-provider model run))))
+                   # Back from a provider without a model: step 1 opens
+                   # on its own suggestion, and the last page's `Choose a
+                   # model' starts there rather than at that provider.
+                   (do (put run :provider nil) (stage-provider model run)))))
        (when-let [d (dialog/current model)]
          (put d :context (setup-context run :model "Choose model"))
          (put d :hint "enter select  esc back  ←→ steps  ↑↓ navigate  type search")
          (put d :on-arrow (arrows run :model :before (fn [model] (stage-provider model run))
-                                  :after (fn [model] (stage-effort model run)))))))
+                                  # Effort is a model's: Right needs one picked.
+                                  :after (fn [model]
+                                           (if (run :model) (stage-effort model run)
+                                             (composer/show-status model "Pick a model first: enter selects it"))))))))
 
 (set stage-effort
      (fn [model run]
@@ -394,7 +400,7 @@
     (fn [model choice]
       (case choice
         :provider (stage-provider model run)
-        :model (stage-model model run (run :provider))
+        :model (if (run :provider) (stage-model model run (run :provider)) (stage-provider model run))
         :details (dialog/open-picker-dialog model "Details" (seq [l :in (string/split "\n" (run :report))] (row :label l)) nil
                                             :searchable true :on-cancel (fn [model] (ready-page model run)))
         nil)

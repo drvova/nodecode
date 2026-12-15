@@ -254,6 +254,11 @@
                                         (if (= "failed" (v "shared_config")) (string " (not saved: " (v "shared_config_error") ")") ""))))
                   (when then (then model tokens)))))))
 
+(defn- all-words?
+  "Whether every word of WANTED is in HAY."
+  [hay wanted]
+  (all |(string/find $ hay) wanted))
+
 (defn land-model-named
   "/model ARGS: `PROVIDER MODEL' or `provider/model', set as this session's
   model once the provider's listing names it; refused, said, the line put
@@ -265,18 +270,31 @@
     (when (empty? (editor/value (model :editor)))
       (history/replace-composer-text model (string "/model " (string/trim args))))
     (show model why :error-p true))
-  (if (not= 2 (length words))
-    (refuse "/model takes PROVIDER MODEL (or provider/model); /model alone opens the list")
-    (let [[p mdl] words]
-      (api-call model "GET" "/api/gateway/models" nil
-                (fn [model v]
-                  (def listed (and (not (v :error))
-                                   (find |(and (= p ($ "provider"))
-                                               (= (string/ascii-lower mdl) (string/ascii-lower (or ($ "model") ""))))
-                                         (or (get v "models") []))))
-                  (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
-                        (nil? listed) (refuse (string "No model " mdl " under " p ": /model alone lists them"))
-                        (land-model model [p (listed "model")] :session nil)))))))
+  # Loose words (`sonnet 5.5'): each a piece of one listed model's
+  # provider and name, punctuation aside.
+  (defn loose [x] (string/ascii-lower (string/join (peg/match ~(any (+ (/ (set "-._/") " ") (<- 1))) x))))
+  (def wanted (filter |(not (empty? $)) (string/split " " (loose (string/trim args)))))
+  (if (empty? words)
+    (refuse "/model takes PROVIDER MODEL, or words of its name; /model alone opens the list")
+    (api-call model "GET" "/api/gateway/models" nil
+              (fn [model v]
+                (def all (if (v :error) [] (or (get v "models") [])))
+                (def [p mdl] (if (= 2 (length words)) words [nil nil]))
+                (def exact (and p (find |(and (= p ($ "provider"))
+                                              (= (string/ascii-lower mdl) (string/ascii-lower (or ($ "model") ""))))
+                                        all)))
+                (def hits (if exact [exact]
+                            (filter (fn [m] (def hay (loose (string (m "provider") " " (m "model"))))
+                                      (all-words? hay wanted))
+                                    all)))
+                (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
+                      (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)
+                      (and (empty? hits) p (find |(= p ($ "provider")) all))
+                      (refuse (string "No model " mdl " under " p ": /model alone lists them"))
+                      (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /model alone lists them"))
+                      (refuse (string "“" (string/trim args) "” matches " (length hits) " models ("
+                                      (string/join (map |(string ($ "provider") "/" ($ "model")) (array/slice hits 0 (min 3 (length hits)))) ", ")
+                                      (if (> (length hits) 3) ", …" "") "): name one")))))))
 
 (defn- iso-seconds
   "ISO, a fact's UTC time, as epoch seconds, or nil."

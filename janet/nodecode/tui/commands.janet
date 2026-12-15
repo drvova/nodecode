@@ -71,6 +71,12 @@
 (def seg lay/seg)
 (def row dialog/picker-row)
 
+(var- typed-name
+  "The command word as the operator typed it (an alias, say), while its
+  handler runs: a refusal names it and puts it back, not the catalog's."
+  nil)
+
+
 # ------------------------------------------------------------- the organism
 
 (varfn lane-call
@@ -166,6 +172,8 @@
                                nil)
                              :searchable true :search-placeholder "Type to search shortcuts…"
                              :empty-label "No shortcuts"
+                             # A click picks a row; a command runs on Enter or a second click.
+                             :click-runs-twice true
                              # A three-key chord does not narrow every description.
                              :label-column :most
                              # A command's row runs it; a key's row says how to press it.
@@ -859,6 +867,29 @@
                 (dialog/forget-visible-memo d))))
   nil)
 
+(defn set-effort-named
+  "/think WORD: the rung WORD names (Default too), set as the dialog would
+  set it; a word the target offers no rung for is refused, the line kept."
+  [model word]
+  (def sid (session-id model))
+  (def word (string/ascii-lower (string/trim word)))
+  (defn refuse [why]
+    (when (empty? (editor/value (model :editor)))
+      (history/replace-composer-text model (string "/" (or typed-name "think") " " word)))
+    (show model why :error-p true))
+  (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
+            (fn [model v]
+              (def efforts (or (and (not (v :error)) (v "efforts")) []))
+              (cond (v :error) (refuse (string "Couldn't read the target: " (v :error)))
+                    (empty? efforts) (refuse "This model offers no reasoning control")
+                    (not (or (= word "default") (index-of word efforts)))
+                    (refuse (string "No effort “" word "”: " (string/join ["default" ;efforts] ", ")))
+                    (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
+                              (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                                              (do (paint/refresh-target model)
+                                                (show model (string "Reasoning effort: " (if (= word "default") "Default" word))))))))))
+  nil)
+
 # ------------------------------------------------------------------ /evict
 
 (defn open-evict-dialog "How much of the retained history to drop from the provider context." [model]
@@ -1094,16 +1125,21 @@
   "Builtin name -> (fn [model args] -> [model cmd] or nil)."
   @{})
 
+(defn- refuse-args
+  "Say NAME's no-arguments REFUSAL and put the line back as typed."
+  [model name args refusal]
+  # The line goes back to fix, as an unknown command's stays.
+  (when (empty? (editor/value (model :editor)))
+    (history/replace-composer-text model (string "/" (or typed-name name) " " args)))
+  (show model refusal :error-p true))
+
 (defn- bare
   "A handler running F (fn [model]) when the command took no arguments, the
-  no-arguments gate's line otherwise."
-  [name f]
+  no-arguments gate's line otherwise (VERB what the command alone does)."
+  [name f &opt verb]
   (fn [model args]
-    (if-let [refusal (slash/no-args-guard name args)]
-      # The line goes back to fix, as an unknown command's stays.
-      (do (when (empty? (editor/value (model :editor)))
-            (history/replace-composer-text model (string "/" name " " args)))
-        (show model refusal :error-p true))
+    (if-let [refusal (slash/no-args-guard (or typed-name name) args verb)]
+      (refuse-args model name args refusal)
       (f model))
     [model nil]))
 
@@ -1119,7 +1155,9 @@
   (cond
     (or (nil? name) (empty? name)) [model nil]
     (let [e (slash/find-builtin name)] (and e (handlers (e :name))))
-    ((handlers ((slash/find-builtin name) :name)) model args)
+    (do (set typed-name name)
+      (defer (set typed-name nil)
+        ((handlers ((slash/find-builtin name) :name)) model args)))
     (slash/find-builtin name) (fallback model line)
     # A cell command typed alone whose cell the TUI draws a panel for.
     (and (empty? args) (slash/find-gateway-command name)
@@ -1329,7 +1367,13 @@
   frame its dispatch."
   []
   (merge-into handlers
-              @{"help" (bare "help" open-help-dialog)
+              @{"help" (fn [model args]
+                         # /help WORDS: the list, searched for them.
+                         (if (or (empty? args) (= "help" (string/ascii-lower args)))
+                           (open-help-dialog model)
+                           (do (open-help-dialog model)
+                             (when-let [d (dialog/current model)] (dialog/picker-search-mutate d args))))
+                         [model nil])
                 "history" (bare "history" open-prompt-history-dialog)
                 "changes" (bare "changes" open-changes-dialog)
                 "sessions" (bare "sessions" open-sessions-dialog)
@@ -1381,7 +1425,9 @@
                               "standard" (do (frame/toggle-tool-detail model :standard) (frame/render-state model))
                               (show model "Usage: /details [developer|standard]" :error-p true))
                             [model nil])
-                "think" (bare "think" open-effort-dialog)
+                "think" (fn [model args]
+                          (if (empty? args) (open-effort-dialog model) (set-effort-named model args))
+                          [model nil])
                 "evict" (fn [model args]
                           # `40', `40%' or `through TURN' (the line /context's history list runs).
                           (def t (string/trim args))
@@ -1427,7 +1473,11 @@
                 "snapshots" (fn [model args] (if (empty? args) (do (open-snapshots-dialog model) [model nil])
                                                 (fallback model (string "/snapshots " args))))
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
-                "exit" (fn [model args] [model (msg/quit-cmd)])
+                # Words after /exit are a slip, not a reason to lose the session.
+                "exit" (fn [model args]
+                         (if-let [refusal (slash/no-args-guard (or typed-name "exit") args "quits")]
+                           (do (refuse-args model "exit" args refusal) [model nil])
+                           [model (msg/quit-cmd)]))
                 "models" (fn [model args]
                            (if (empty? (string/trim args))
                              (models/open-models-picker model)
