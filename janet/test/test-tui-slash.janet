@@ -2271,4 +2271,25 @@
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (check (find |(string/find "streaming" $) rows) (string n " rows: the live bar shows: " (string/join rows "\n")))))
 
+(deftest "a resize while scrolled up in a long answer keeps the place in its text"
+  (def model (frame-model 100 30))
+  (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.input_committed" {"content" "long" "disposition" "started" "role" "user"})}}))
+  (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+  (def text (string/join (seq [i :range [0 120]] (string "item" i " " (string/repeat "word " 14))) "\n\n"))
+  (frame/update model (frame-of {"type" "item_delta" "turn_id" "t1" "delta" {"type" "text" "text" text}}))
+  (frame/update model (msg/tick))
+  (frame/compose-frame model)
+  (repeat 3 (press model :page-up))
+  (defn top-item []
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (some |(when-let [m (peg/match ~(* (any (if-not "item" 1)) "item" (<- :d+)) $)] (scan-number (m 0))) rows))
+  (def before (top-item))
+  (frame/update model (msg/window-size 60 20))
+  (def narrow (top-item))
+  (check (and before narrow (<= (math/abs (- before narrow)) 3)) (string "item " before " at 100, item " narrow " at 60"))
+  (frame/update model (msg/window-size 100 30))
+  (check (<= (math/abs (- before (top-item))) 3) "and back"))
+
 (finish)

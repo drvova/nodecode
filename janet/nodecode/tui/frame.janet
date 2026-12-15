@@ -145,7 +145,7 @@
   window's top, once the projection holds it (fact-block.lisp's
   APPLY-TRANSCRIPT-PIN).  A scroll, a submit or a switch spends the pin."
   [model]
-  (when-let [[sid position into] (model :transcript-pin)]
+  (when-let [[sid position into was-rows] (model :transcript-pin)]
     (when (= sid (model :session-id))
       (def band (model :band))
       (def refs (band :refs))
@@ -153,9 +153,17 @@
                                       (>= ($ :log-position) position))
                                refs)]
         # INTO rows down the block, as far as the block reaches: the line
-        # that was at the top, not the block's first.
+        # that was at the top, not the block's first.  A block rewrapped
+        # (WAS-ROWS rows before a resize) scales INTO to its rows now, so a
+        # long answer keeps its place in the text, not its row count.
         (var at i)
         (def pos ((refs i) :log-position))
+        (def rows-now (do (var n 0)
+                        (while (and (< (+ i n) (length refs)) (dictionary? (refs (+ i n))) (= pos ((refs (+ i n)) :log-position))) (++ n))
+                        n))
+        (def into (if (and into was-rows (pos? was-rows) (not= was-rows rows-now))
+                    (math/round (* into (/ rows-now was-rows)))
+                    into))
         (repeat (or into 0)
           (when (and (< (inc at) (length refs)) (dictionary? (refs (inc at))) (= pos ((refs (inc at)) :log-position)))
             (++ at)))
@@ -177,9 +185,10 @@
   found)
 
 (defn transcript-top-anchor
-  "[position rows-into] for the band's top row: the found block at or under
-  it and how many of its rows are above the top -- where a pin opens the
-  transcript on again to the line; nil when no block is there."
+  "[position rows-into block-rows] for the band's top row: the found block
+  at or under it, how many of its rows are above the top and how many it
+  has -- where a pin opens the transcript on again to the line; nil when
+  no block is there."
   [model]
   (def band (model :band))
   (def refs (band :refs))
@@ -189,7 +198,9 @@
     (if (and (dictionary? r) (= position (r :log-position)))
       (do (var i offset)
         (while (and (pos? i) (dictionary? (refs (dec i))) (= position ((refs (dec i)) :log-position))) (-- i))
-        [position (- offset i)])
+        (var j offset)
+        (while (and (< (inc j) (length refs)) (dictionary? (refs (inc j))) (= position ((refs (inc j)) :log-position))) (++ j))
+        [position (- offset i) (- (inc j) i)])
       [position 0])))
 
 (defn pin-transcript-position
@@ -1161,10 +1172,18 @@
     (do
       # Scrolled up, the line at the top stays there through the rewrap.
       (def anchor (and (not (model :follow-bottom)) (not (model :landing)) (transcript-top-anchor model)))
+      # Rows no block holds yet (a turn's live text): the same share of
+      # the rows down, as near as the rewrap allows.
+      (def share (and (not anchor) (not (model :follow-bottom)) (not (model :landing))
+                      (let [band (model :band) total (length (or (band :refs) []))]
+                        (when (pos? total) (/ (m/band-window-offset band) total)))))
       (put model :term-width (m :width))
       (put model :term-height (m :height))
       (when anchor (put model :transcript-pin [(model :session-id) ;anchor]))
-      (render-state model))
+      (render-state model)
+      (when share
+        (def band (model :band))
+        (m/set-band-window-offset band (math/round (* share (length (or (band :refs) [])))))))
     :mouse
     (let [r (and overlay (overlay :mouse) ((overlay :mouse) model m))]
       (cond r (set cmd (get r 1))
