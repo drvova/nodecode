@@ -2236,4 +2236,16 @@
   (click)
   (check (not= d (dialog/current model)) "a second click on it runs it"))
 
+(deftest "dialog: a field's limit counts characters, not bytes"
+  (def model (frame-model 100 30))
+  (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input "" :input-max 4))
+  (dialog/set-dialog model d)
+  (each c ["日" "本" "語" "名" "前"] (frame/update model (msg/key c :text c)))
+  (check (= "日本語名" (d :input)) (d :input))
+  (dialog/dialog-input-insert d "xyz")
+  (check (= "日本語名" (d :input)) "a paste past the limit adds nothing")
+  (frame/update model (msg/key :backspace))
+  (dialog/dialog-input-insert d "éèê")
+  (check (= "日本語é" (d :input)) "a paste fills what room is left, cut on a character"))
+
 (finish)

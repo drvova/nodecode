@@ -82,18 +82,43 @@
     (+= i len))
   out)
 
-(defn next-boundary
-  "The byte offset of the character after the one at I in S (S's length at
-  its end)."
-  [s i]
-  (if (>= i (length s)) (length s) (+ i (get (decode s i) 1))))
-
-(defn prev-boundary
-  "The byte offset of the character before offset I in S (0 at its start)."
-  [s i]
+(defn- step-back [s i]
   (var j (dec i))
   (while (and (> j 0) (= 0x80 (band (in s j) 0xC0))) (-- j))
   (max 0 j))
+
+(defn- indicator-at?
+  "Whether a regional indicator (half a flag) starts at byte I of S."
+  [s i]
+  (and (< i (length s)) (<= 0x1F1E6 (get (decode s i) 0) 0x1F1FF)))
+
+(defn- indicators-before
+  "How many regional indicators run back from byte I of S."
+  [s i]
+  (var n 0)
+  (var j i)
+  (while (and (pos? j) (indicator-at? s (step-back s j))) (++ n) (set j (step-back s j)))
+  n)
+
+(defn next-boundary
+  "The byte offset of the character after the one at I in S (S's length at
+  its end): a flag's two regional indicators are one character, paired
+  from the start of their run as the screen pairs them."
+  [s i]
+  (if (>= i (length s)) (length s)
+    (let [j (+ i (get (decode s i) 1))]
+      (if (and (indicator-at? s i) (indicator-at? s j) (even? (indicators-before s i)))
+        (+ j (get (decode s j) 1))
+        j))))
+
+(defn prev-boundary
+  "The byte offset of the character before offset I in S (0 at its start),
+  a flag's pair stepped over whole."
+  [s i]
+  (def j (step-back s i))
+  (if (and (pos? j) (indicator-at? s j) (indicator-at? s (step-back s j)) (odd? (indicators-before s j)))
+    (step-back s j)
+    j))
 
 (defn char-count
   "How many codepoints S holds."

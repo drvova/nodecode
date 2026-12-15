@@ -557,25 +557,38 @@
     (put dialog :input-refused nil)
     (forget-visible-memo dialog)))
 
+(defn- chars-in "How many characters (codepoints) TEXT holds." [text]
+  (count |(not= 0x80 (band $ 0xC0)) text))
+
 (defn dialog-input-key
-  "Key CODE against DIALOG's field at its caret, held to :input-max bytes.
+  "Key CODE against DIALOG's field at its caret, held to :input-max
+  characters (not bytes: a name in Japanese gets the 64 the hint promises).
   True when the field took it."
   [dialog code &named ctrl alt]
   (def f @{:text (dialog :input) :caret (dialog-input-caret dialog)})
-  (when (field/key f code :ctrl ctrl :alt alt :max (dialog :input-max))
+  (when (field/key f code :ctrl ctrl :alt alt)
+    # A character past the limit is not typed.
+    (when-let [m (dialog :input-max)]
+      (when (and (> (chars-in (f :text)) m) (> (length (f :text)) (length (dialog :input))))
+        (put f :text (dialog :input))
+        (put f :caret (dialog-input-caret dialog))))
     (unless (= (f :text) (dialog :input)) (input-edited dialog))
     (put dialog :input (f :text))
     (put dialog :input-caret (f :caret))
     true))
 
 (defn dialog-input-insert
-  "TEXT put in DIALOG's field at its caret, held to :input-max bytes."
+  "TEXT put in DIALOG's field at its caret, held to :input-max characters."
   [dialog text]
   (def f @{:text (dialog :input) :caret (dialog-input-caret dialog)})
-  (def room (if-let [m (dialog :input-max)] (max 0 (- m (length (f :text)))) (length text)))
-  # Cut on a character's start, never inside one.
-  (var cut (min room (length text)))
-  (while (and (pos? cut) (< cut (length text)) (= 0x80 (band (in text cut) 0xC0))) (-- cut))
+  (def room (if-let [m (dialog :input-max)] (max 0 (- m (chars-in (f :text)))) (length text)))
+  # The first ROOM characters of TEXT: cut on a character's start, never inside one.
+  (var cut 0)
+  (var seen 0)
+  (while (and (< cut (length text)) (< seen room))
+    (++ cut)
+    (while (and (< cut (length text)) (= 0x80 (band (in text cut) 0xC0))) (++ cut))
+    (++ seen))
   (field/insert f (string/slice text 0 cut))
   (unless (= (f :text) (dialog :input)) (input-edited dialog))
   (put dialog :input (f :text))
@@ -1371,8 +1384,8 @@
             # one click as a pick and a second on the same row as Enter.
             (and (= pressed :row) (dialog :click-runs-twice) (dialog-apply-hover model y))
             (let [now (os/clock :monotonic)
-                  [at when] (or (dialog :last-click) [nil 0])]
-              (if (and (= at (dialog :selection)) (< (- now when) 0.6))
+                  [at clicked] (or (dialog :last-click) [nil 0])]
+              (if (and (= at (dialog :selection)) (< (- now clicked) 0.6))
                 (do (put dialog :last-click nil) (picker-dialog-key model (msg/key :enter)))
                 (put dialog :last-click [(dialog :selection) now]))
               [model nil])

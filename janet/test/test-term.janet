@@ -141,7 +141,16 @@
   (check (= 1 (width/codepoint-width (chr "a"))))
   (check (= 3 (width/char-count "aé日")) "codepoints, not bytes")
   (check (= 3 (width/next-boundary "aé" 1)) "é is two bytes")
-  (check (= 1 (width/prev-boundary "aé" 3))))
+  (check (= 1 (width/prev-boundary "aé" 3)))
+  # A flag is two regional indicators (4 bytes each), one character.
+  (def fr "a🇫🇷b")
+  (check (= 9 (width/next-boundary fr 1)) "Right steps over the whole flag")
+  (check (= 1 (width/prev-boundary fr 9)) "Left and Backspace too")
+  (def two "🇫🇷🇪🇬")
+  (check (= 8 (width/next-boundary two 0)))
+  (check (= 16 (width/next-boundary two 8)) "the second flag pairs from the run's start")
+  (check (= 8 (width/prev-boundary two 16)))
+  (check (= 0 (width/prev-boundary two 8))))
 
 (defn painted-row [buf y] (screen/row-text buf y))
 

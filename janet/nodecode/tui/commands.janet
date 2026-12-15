@@ -1012,7 +1012,9 @@
                                                         ;(map |(row :label (string/trim $) :tone :danger) failed)])
                                 (row :label "Runtime" :heading true)
                                 (row :label (string "nodecode " (or (rep "version") "?")) :detail (string "pid " (rep "pid")))
-                                (row :label "Background tasks" :detail (let [n (or (rep "tasks") 0)] (if (and (number? n) (pos? n)) (string n " · /execs lists them") (string n))))
+                                # The runtime's own fibers (pollers and the like), not the model's
+                                # execs: /execs and the footer count those.
+                                (row :label "Runtime tasks" :detail (string (or (rep "tasks") 0)))
                                 (row :label "Default model" :detail (string (or (get target "provider") "none") "/" (or (get target "model") "none")))
                                 (row :label "Cells" :heading true)
                                 ;(let [cells (cell-status-rows (rep "cells"))]
