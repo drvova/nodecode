@@ -99,12 +99,14 @@
 
 ;; Runtime eval is always available: the lowering library and the prelude source are linked
 ;; into every output.
-(define (generate input)
+(define (generate input . janet-exe)
   (let* ([prelude-file (string-append lib-dir "/janet/prelude.janet")]
          [body (lower-program (read-janet-file input) (path-parent input)
                               (read-janet-file prelude-file) input)])
     `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)))
-      (begin (set-eval-prelude! ,(slurp-text prelude-file)) ,body))))
+      (begin (set-eval-prelude! ,(slurp-text prelude-file))
+             ,@(if (and (pair? janet-exe) (car janet-exe)) `((set-janet-executable! ,(car janet-exe))) '())
+             ,body))))
 
 (define (write-program forms out)
   (call-with-output-file out
@@ -249,7 +251,13 @@ int main(int argc, char **argv) {
   Sscheme_init(NULL);
   Sregister_boot_file_fd(\"janet.boot\", fd);
   Sbuild_heap(argv[0], NULL);
-  int status = Sscheme_start(argc, (const char **)argv);
+  /* scheme-start receives the arguments after the program name, so argv[0] is passed again
+     as the first of them; the program puts the whole list in (command-line). */
+  const char **args = (const char **)malloc(sizeof(char *) * (size_t)(argc + 1));
+  if (!args) { perror(\"janetc launcher\"); return 1; }
+  args[0] = argv[0];
+  for (int i = 0; i < argc; i++) args[i + 1] = argv[i];
+  int status = Sscheme_start(argc + 1, args);
   Sscheme_deinit();
   return status;
 }
@@ -261,13 +269,46 @@ int main(int argc, char **argv) {
 
 (define (path-absolute p) (if (path-absolute? p) p (string-append (current-directory) "/" p)))
 
-(define (build input out-dir exe?)
+;; The janet-compatible CLI (cli/janet.janet) is built once into the cache as cli/janet, and
+;; rebuilt when it, the prelude or a linked library is newer. Every other build bakes its absolute
+;; path into the program as (dyn :executable), so programs that spawn janet run it.
+;; Returns that path, or #f without a writable cache or when the CLI does not build.
+(define cli-src (string-append here "/cli/janet.janet"))
+(define (ensure-cli!)
+  (and runtime-cache
+       (let* ([dir (string-append runtime-cache "/cli")]
+              [exe (string-append dir "/janet" (if (machine-os? "nt") ".exe" ""))]
+              [sources (cons* cli-src (string-append lib-dir "/janet/prelude.janet")
+                              (map (lambda (l) (string-append runtime-cache "/" l ".so")) linked-libs))])
+         (if (and (file-exists? exe)
+                  (for-all (lambda (f) (time<=? (file-modification-time f) (file-modification-time exe))) sources))
+             (path-absolute exe)
+             (guard (e [#t (display "janetc: could not build the janet CLI; (dyn :executable) stays argv[0]\n"
+                                    (current-error-port))
+                           #f])
+               ;; Built under a private directory and renamed, so a concurrent build never runs
+               ;; half an executable.
+               (let ([tmp (format "~a/cli-~a" runtime-cache (time-nanosecond (current-time)))])
+                 (mkdir-p tmp)
+                 (build cli-src tmp #t #f)
+                 (mkdir-p dir)
+                 (when (file-exists? exe) (delete-file exe))
+                 (rename-file (string-append tmp "/janet" (if (machine-os? "nt") ".exe" "")) exe)
+                 (delete-tree tmp)
+                 (path-absolute exe)))))))
+(define (delete-tree p)
+  (if (file-directory? p)
+      (begin (for-each (lambda (f) (delete-tree (string-append p "/" f))) (directory-list p))
+             (delete-directory p))
+      (delete-file p)))
+
+(define (build input out-dir exe? . janet-exe)
   (let* ([stem (path-stem input)]
          [dir (or out-dir (string-append stem ".build"))]
          [ss (string-append dir "/" stem ".ss")]
          [so (string-append dir "/" stem ".so")])
     (unless (file-exists? dir) (mkdir dir))
-    (let ([program (generate input)])
+    (let ([program (generate input (if (pair? janet-exe) (car janet-exe) (ensure-cli!)))])
       (write-program program ss)
       (compile-native ss so)
       (when exe?
@@ -275,7 +316,7 @@ int main(int argc, char **argv) {
         ;; handling is in place; the executable's variant only registers itself as scheme-start.
         (let ([exe-ss (string-append dir "/" stem "-exe.ss")] [exe-so (string-append dir "/" stem "-exe.so")])
           (write-program (list (car program) (quote (suppress-greeting #t))
-                                `(scheme-start (lambda args ,(cadr program) 0)))
+                                `(scheme-start (lambda args (command-line args) ,(cadr program) 0)))
                           exe-ss)
           (compile-native exe-ss exe-so)
           (build-exe exe-so (string-append dir "/" stem ".boot") (string-append dir "/" stem)))))

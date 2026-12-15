@@ -18,7 +18,7 @@
 ;; generated code runs at level 3; generated code only uses primitives it has guarded.
 (library (janet runtime)
   (export
-    jnil jtruthy jnorm jmain jnative from-native s->bv bv->s $kw jkw? jkw-name
+    jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
     $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
@@ -2002,7 +2002,7 @@
       (unless (or (has #\p) (file-exists? (car argv)))
         (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
       (when (and (has #\e) (hashtable? env)) (jfail "~a: :e is not supported on Windows" who))
-      (let ([std (map (lambda (key n)
+      (let* ([std (map (lambda (key n)
                         (let ([v (envget key)] [in? (string=? key "in")])
                           (cond [(pipe? v)
                                  (let-values ([(r w) (win-pipe! (not in?))])
@@ -2020,6 +2020,9 @@
                                    (port-handle who port))]
                                 [else ((foreign-procedure "GetStdHandle" (int) uptr) n)])))
                       '("in" "out" "err") '(-10 -11 -12))]
+            ;; :err :out sends the child's stderr wherever its stdout went (os.c stderr_is_stdout).
+            [std (let ([v (envget "err")])
+                   (if (and (jkw? v) (string=? (jkw-name v) "out")) (list (car std) (cadr std) (cadr std)) std))]
             [si (make-bytevector 104 0)] [pi (make-bytevector 24 0)]
             [cmdline (string->utf8 (string-append (apply string-append
                                                          (map (lambda (a) (string-append (windows-quote a) " ")) argv))
@@ -2158,7 +2161,10 @@
                      (let ([port (if (fx= target 0) (jstream-in v) (jstream-out v))])
                        (unless port (jfail "~a: stream for :~a has no ~a end" who key (if (fx= target 0) "read" "write")))
                        (adddup2 fa (port-file-descriptor port) target))])))
-          '("in" "out" "err") '(0 1 2)))
+          '("in" "out" "err") '(0 1 2))
+        ;; :err :out sends the child's stderr wherever its stdout went (os.c stderr_is_stdout).
+        (let ([v (envget "err")])
+          (when (and (jkw? v) (string=? (jkw-name v) "out")) (adddup2 fa 1 2))))
       (flush-output-port (current-output-port))
       (flush-output-port (current-error-port))
       (let* ([cargv (c-string-array! argv)]
@@ -3724,13 +3730,25 @@
               (run-loop (start!)))))))
   ;; `file` is the source path given to janetc, which Janet's runner puts in :current-file
   ;; (boot.janet dofile); :executable is argv[0], as shell.c sets it.
+  ;; The janet-compatible CLI janetc builds (janetc/cli/janet.janet) stands in for janet in
+  ;; (dyn :executable): $JANETC_JANET when set, else the path the driver baked into the program
+  ;; (set-janet-executable!) when that file exists, else argv[0].
+  (define baked-janet #f)
+  (define (set-janet-executable! p) (set! baked-janet p))
+  (define (janet-executable)
+    (let ([env (getenv "JANETC_JANET")])
+      (cond [(and env (not (string=? env ""))) env]
+            [(and baked-janet (file-exists? baked-janet)) baked-janet]
+            [else #f])))
   (define (jmain thunk . file)
     (open-std-ports!)
     (fill-core-registry!)
     (when (pair? file) (hashtable-set! top-env (jkey ($kw "current-file")) (car file)))
     (let ([cl (command-line)])
       (when (and (pair? cl) (string? (car cl)))
-        (hashtable-set! top-env (jkey ($kw "executable")) (car cl))))
+        (hashtable-set! top-env (jkey ($kw "executable")) (or (janet-executable) (car cl)))
+        ;; :args holds the program path and its arguments, as for a script run by janet.
+        (hashtable-set! top-env (jkey ($kw "args")) (list->jarray (filter string? cl)))))
     (run-event-loop
       (lambda ()
         (let ([root (make-jfiber thunk 0 #f #f 'new #f jnil #f top-env #f #f)])

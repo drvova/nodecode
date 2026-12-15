@@ -517,6 +517,10 @@
   fiber)
 
 # ---- more boot.janet macros and functions -------------------------------------------
+# janet/version is the Janet release whose semantics janetc follows (src/conf/janetconf.h);
+# janet/build names the implementation in place of a git commit.
+(def janet/version "1.43.1")
+(def janet/build "janetc")
 # Dynamic binding names, as defdyn makes them.
 (def *lint-warn* :lint-warn)
 (def *out* :out)
