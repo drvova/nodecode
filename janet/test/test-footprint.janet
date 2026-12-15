@@ -173,8 +173,13 @@
     # calls -- took it to 5,383,931 bytes, the eager part to 2,101,751,
     # 2,734 tables, inside their own limits: the image's moved to
     # 5,440,000, its room kept.
+    # The r14 rounds -- /evict through a turn, the cache's share of the
+    # prompt reads, flags kept whole by the caret, a call's strings quoted
+    # in the tree, the refusals' verbs -- took the eager part to 2,111,729
+    # bytes on Windows, no module landed eager: its limit moved to
+    # 2,150,000, its room kept.
     (check (< (x :image) 5440000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
-    (check (< (x :eager) 2111000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
+    (check (< (x :eager) 2150000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2760) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
