@@ -370,6 +370,13 @@
   (def len (length bindings))
   (if (= 0 len) (error "expected at least 1 binding"))
   (if (odd? len) (error "expected an even number of bindings"))
+  # Janet expands fal once (macexvar) before copying it into each failure branch, so its
+  # macros run once (issue #1191). Here a compound fal is instead written once, after the
+  # chain, selected by a flag the failure branches clear.
+  (def once (and (> len 2) (indexed? fal)))
+  (def ok (if once (gensym)))
+  (def res (if once (gensym)))
+  (def fal1 (if once ~(do (set ,ok false) nil) fal))
   (defn aux [i]
     (if (>= i len)
       tru
@@ -377,12 +384,14 @@
         (def bl (in bindings i))
         (def br (in bindings (+ 1 i)))
         (if (symbol? bl)
-          ~(if (def ,bl ,br) ,(aux (+ 2 i)) ,fal)
+          ~(if (def ,bl ,br) ,(aux (+ 2 i)) ,fal1)
           (let [sym (gensym)]
             ~(if (def ,sym ,br)
                (do (def ,bl ,sym) ,(aux (+ 2 i)))
-               ,fal))))))
-  (aux 0))
+               ,fal1))))))
+  (if once
+    ~(do (var ,ok true) (def ,res ,(aux 0)) (if ,ok ,res ,fal))
+    (aux 0)))
 (defmacro when-let [bindings & body] ~(if-let ,bindings (do ,;body)))
 (defmacro if-not [condition then &opt else] ~(if ,condition ,else ,then))
 (defmacro assert [x &opt err]

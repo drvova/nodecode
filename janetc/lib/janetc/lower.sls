@@ -113,6 +113,7 @@
     (set! value-names (make-eq-hashtable))
     (define-top-level-value '%%macro-ref (lambda (name) (hashtable-ref macros name #f)) ct-env)
     (define-top-level-value '%%register-value! register-value! ct-env)
+    (define-top-level-value '%%ct-dirty! (lambda (n x) (ct-dirty! n x)) ct-env)
     ;; Code run at compile time keeps the trace test (see lower-program).
     (eval '(define-syntax %trace-entry
              (syntax-rules () [(_ f name args) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name args))]))
@@ -139,7 +140,28 @@
         (ct-eval `(begin
                     (define ,v (lambda () (let ([x ,expr]) (%%register-value! x ',name) (set! ,v (lambda () x)) x)))
                     (define-syntax ,n
-                      (identifier-syntax [id (,v)] [(set! id e) (let ([x e]) (set! ,v (lambda () x)))])))))))
+                      (identifier-syntax [id (,v)] [(set! id e) (let ([x e]) (set! ,v (lambda () x)) (%%ct-dirty! ',name x))])))))))
+  ;; Top-level vars a macro assigned while the current form was expanded, as (name . value).
+  ;; In Janet that assignment happens before the form runs, so the program replays it there.
+  (define ct-dirty '())
+  (define (ct-dirty! name x)
+    (set! ct-dirty (cons (cons name x) (remp (lambda (p) (eq? (car p) name)) ct-dirty))))
+  (define (ct-sync top? env thunk)
+    (if (not (and top? (= fn-depth 0)))
+        (thunk)
+        (ct-sync* env thunk)))
+  ;; Assignments made since the last top-level form (its head expansion included) are replayed.
+  (define (ct-sync* env thunk)
+    (let* ([e (thunk)] [d (reverse ct-dirty)])
+      (set! ct-dirty '())
+      (let ([sets (filter (lambda (x) x)
+                          (map (lambda (p)
+                                 (let ([x (cdr p)])
+                                   (and (eq? (kind env (car p)) 'var)
+                                        (or (number? x) (string? x) (jkw? x) (boolean? x) (eq? x jnil))
+                                        `(set! ,(mangle (car p)) ',x))))
+                               d))])
+        (if (null? sets) e `(begin ,@sets ,e)))))
   ;; Under runtime eval a macro sees its form as (dyn :macro-form), for maclintf.
   (define (call-macro m x)
     (if free-symbol-hook
@@ -204,15 +226,19 @@
                                           (if e `($->list ,(lower e env)) `(list ,(q i)))))
                             items))
             `(list ,@(map q items))))
+      ;; A quoted tuple keeps the reader's source position (tuple/sourcemap), as in Janet.
+      (define (keep-map x e)
+        (let ([m (if quasi? '#(-1 -1) ($tuple/sourcemap x))])
+          (if (eqv? (vector-ref m 0) -1) e `($tuple/setmap ,e ,(vector-ref m 0) ,(vector-ref m 1)))))
       (cond
         [(and quasi? (pair? x) (eq? (car x) 'unquote) (pair? (cdr x)))
          (if (= level 0) (lower (cadr x) env) `(list 'unquote ,(qd (cadr x) (- level 1)) ,@(map q (cddr x))))]
         [(and quasi? (pair? x) (eq? (car x) 'quasiquote) (pair? (cdr x)))
          `(list 'quasiquote ,@(map (lambda (i) (qd i (+ level 1))) (cdr x)))]
         [(null? x) ''#()]
-        [(list? x) (seq x)]
+        [(list? x) (keep-map x (seq x))]
         ;; A quoted [...] keeps its brackets; see bracket-tuple? in the runtime.
-        [(vector? x) `(apply $tuple/brackets ,(seq (vector->list x)))]
+        [(vector? x) (keep-map x `(apply $tuple/brackets ,(seq (vector->list x))))]
         [(jarray? x) `(list->jarray ,(seq ($->list x)))]
         [(hashtable? x) `(apply ,(if (jtable? x) '$make-table '$make-struct) ,(seq (sorted-kvs x)))]
         [(jbuffer? x) `($make-buffer ,(jbuffer->string x))]
@@ -518,15 +544,43 @@
   (define (with-entries entries body)
     (if (null? entries) body `(begin ,@entries ,body)))
   (define (lower-body forms env) (lower-body* forms env #f))
+  ;; Top-level defs whose value is a quoted constant: name -> the quoted datum.
+  (define top-quoted (make-eq-hashtable))
+  ;; A top-level (eval 'form) or (eval name), name a top-level def of a quoted constant, runs
+  ;; before later forms are compiled in Janet, so what it defines is visible to them. Its form
+  ;; is known at compile time, so janetc compiles a definition (def, var, defn) in place as a
+  ;; top-level form; other forms (defmacro included) stay runtime evals. A defn so
+  ;; evaluated records :source-form under (dyn :debug), as boot.janet's defn does.
+  (define (top-eval-form f env top?)
+    (and top? (= fn-depth 0) (not free-symbol-hook)
+         (pair? f) (eq? (car f) 'eval) (not (bound? env 'eval))
+         (pair? (cdr f)) (null? (cddr f))
+         (let* ([a (cadr f)]
+                [d (cond [(and (pair? a) (eq? (car a) 'quote) (pair? (cdr a)) (null? (cddr a))) (cadr a)]
+                         [(and (symbol? a) (bound? env a)) (hashtable-ref top-quoted a #f)]
+                         [else #f])])
+           (and (pair? d) (memq (car d) '(def def- var var- defn defn-)) d))))
   ;; top? is true for the forms of the program's top-level scope (Janet's JANET_SCOPE_TOP).
   (define (lower-body* forms env top?)
     (if (null? forms)
         '(void)
         (let ([f (expand-macros (car forms) env)] [more (cdr forms)])
           (cond
+            [(top-eval-form f env top?)
+             => (lambda (d)
+                  (lower-body* (append (list d)
+                                       (if (and (defn-form? d) (symbol? (cadr d)))
+                                           `((if (dyn ,($kw "debug")) (put (dyn ',(cadr d)) ,($kw "source-form") ',d)))
+                                           '())
+                                       more)
+                               env top?))]
             [(def-form? f)
              ;; (def pattern doc/meta... value): the value is always the last element.
              (let ([pat (cadr f)] [val (car (last-pair f))])
+               (when (and top? (= fn-depth 0) (symbol? pat))
+                 (if (and (eq? (car f) 'def) (pair? val) (eq? (car val) 'quote) (pair? (cdr val)) (null? (cddr val)))
+                     (hashtable-set! top-quoted pat (cadr val))
+                     (hashtable-delete! top-quoted pat)))
                (with-scope-defs val env
                  (lambda (env)
                    (let-values ([(binds names) (destructure pat (lower val env) env)])
@@ -567,10 +621,10 @@
                (if reg `(begin ,reg ,rest) rest))]
             [(and (pair? f) (memq (car f) '(import use)))
              (lower-body* (append (load-module f) more) env top?)]
-            [(null? more) (with-scope-defs f env (lambda (env) (lower f env)))]
+            [(null? more) (with-scope-defs f env (lambda (env) (ct-sync top? env (lambda () (lower f env)))))]
             [else (with-scope-defs f env
                     (lambda (env)
-                      (let ([rest (lower-body* more env top?)] [e (lower f env)])
+                      (let* ([e (ct-sync top? env (lambda () (lower f env)))] [rest (lower-body* more env top?)])
                         (if (and (pair? rest) (eq? (car rest) 'begin))
                             `(begin ,e ,@(cdr rest))
                             `(begin ,e ,rest)))))]))))
@@ -1214,6 +1268,8 @@
 
   (define (lower-program forms dir prelude . file)
     (init-ct-env!)
+    (set! top-quoted (make-eq-hashtable))
+    (set! ct-dirty '())
     (let* ([dir (if (string=? dir "") "." dir)]
            [pforms (if prelude (prelude-forms prelude forms dir) '())]
            [forms (append pforms (core-registrations pforms) forms)]

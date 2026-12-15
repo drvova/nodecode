@@ -4018,7 +4018,7 @@
   (define ($tuple/type t)
     (unless ($tuple? t) (jfail "tuple/type: expected tuple, got ~a" ($describe t)))
     ($kw (if (bracket-tuple? t) "brackets" "parens")))
-  ;; Tuples carry no reader positions here, so every tuple starts at Janet's unset (-1 -1).
+  ;; Tuples the reader builds carry its positions; others start at Janet's unset (-1 -1).
   (define tuple-maps (make-weak-eq-hashtable))
   (define ($tuple/sourcemap t)
     (unless ($tuple? t) (jfail "tuple/sourcemap: expected tuple, got ~a" ($describe t)))
@@ -5410,10 +5410,19 @@
         (char>? c #\x7f)))
 
   (define (janet-read src name fail-with)
-    (let ([n (string-length src)] [pos 0] [line 1])
+    (let ([n (string-length src)] [pos 0] [line 1] [col 0])
       (define (fail msg) (fail-with (format "~a:~a: ~a" name line msg)))
       (define (peek) (if (< pos n) (string-ref src pos) #f))
-      (define (next!) (let ([c (string-ref src pos)]) (set! pos (+ pos 1)) (when (char=? c #\newline) (set! line (+ line 1))) c))
+      (define (next!)
+        (let ([c (string-ref src pos)])
+          (set! pos (+ pos 1))
+          (if (char=? c #\newline) (begin (set! line (+ line 1)) (set! col 0)) (set! col (+ col 1)))
+          c))
+      ;; A tuple records where its opening bracket is (parse.c: line, and column counted
+      ;; from 1), for tuple/sourcemap.
+      (define (mapped l c t)
+        (unless (null? t) (with-mutex protos-lock (hashtable-set! tuple-maps t (cons l c))))
+        t)
       (define (skip-ws!)
         (let ([c (peek)])
           (cond [(not c) (void)]
@@ -5497,8 +5506,8 @@
         (let ([c (peek)])
           (cond
             [(not c) (fail "unexpected end of input")]
-            [(char=? c #\() (next!) (read-seq #\))]
-            [(char=? c #\[) (next!) (list->vector (read-seq #\]))]
+            [(char=? c #\() (next!) (let* ([l line] [c col]) (mapped l c (read-seq #\))))]
+            [(char=? c #\[) (next!) (let* ([l line] [c col]) (mapped l c (list->vector (read-seq #\]))))]
             [(char=? c #\{) (next!) (dict $make-struct (read-seq #\}))]
             [(char=? c #\") (next!) (read-string-lit)]
             [(char=? c #\`) (read-long-string)]

@@ -120,8 +120,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **Macros.** `defmacro` bodies are lowered and `eval`ed at compile time, in an environment holding the
   same runtime library. Top-level `defn`s are evaluated there too, so macros can call them, and
   top-level `def`/`var` values are computed there the first time a macro reads them (so top-level
-  side effects do not run at compile time unless a macro needs the value). Updates a macro makes
-  to a top-level `var` stay at compile time: the compiled program starts from the source value.
+  side effects do not run at compile time unless a macro needs the value). When a macro assigns a
+  top-level `var` (a number, string, keyword, boolean or nil), the program replays the assignment
+  before the top-level form whose expansion made it, as Janet observes it (issue #1191). A
+  top-level `(eval 'form)` or `(eval name)` (name a top-level `def` of a quoted form) whose form
+  is a `def`, `var` or `defn` is compiled in place, so later code sees the binding; under
+  `(dyn :debug)` such a `defn` records `:source-form`.
   Macros expand in source order. A function or macro value unquoted into an expansion
   (`(,assert-no-tail x)`, `(as-macro ,assert x)`) becomes a reference to a builtin, top-level
   `defn` or top-level `def` bound to it; any other closure cannot be embedded and is an error.
@@ -460,7 +464,9 @@ same way; compile time is a warm-cache `build --exe`):
   `struct/with-proto`, `struct/getproto`, `getproto`, `keyword/slice` and `symbol/slice`. `put` past a
   buffer's end grows it with zeros, and `in` (unlike `get`) errors on an index out of range. A bracket
   tuple never equals a paren tuple, and a quoted paren form equals the same tuple built by `tuple`.
-  Tuples carry no reader positions, so `tuple/sourcemap` gives `(-1 -1)` until `tuple/setmap` sets one.
+  Tuples the reader (and `parse`) builds carry their line and column, and a quoted tuple keeps
+  them, so `tuple/sourcemap` (and `->`/`->>` expansions via `keep-syntax`) report them; other
+  tuples give `(-1 -1)` until `tuple/setmap` sets one.
   `root-env` is a table that can be read and written, but compiled code resolves names at compile
   time, so storing into it defines nothing.
 - `(:m obj & args)` is a method call, as in Janet's VM: it calls `(get obj :m)` with `obj` and
