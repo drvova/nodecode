@@ -71,7 +71,7 @@
     (break))
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]
-              (if (v :error) (show model (string "fork: " (v :error)) :error-p true)
+              (if (v :error) (show model (string "Could not fork: " (v :error)) :error-p true)
                 (do (switch-to model (v "session_id"))
                   # Named for what it came off until its first prompt names it.
                   (put model :session-label (string "Fork of " (or title "(untitled)")))

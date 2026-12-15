@@ -297,6 +297,12 @@
   (def now-ms (or now-ms (* 1000 (os/time))))
   (def kids @{})
   (each e entries (when-let [p (e "parent_id")] (when (string? p) (put kids p (inc (or (kids p) 0))))))
+  # A fork with no prompt of its own yet is named as the header names it.
+  (def by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
+  (defn fork-name [e]
+    (when-let [p (by-id (e "parent_id"))]
+      (def named (find |(and (string? $) (pos? (length (string/trim $)))) [(p "title") (p "prompt")]))
+      (when named (string "Fork of " (util/first-line (string/trim named))))))
   (defn forks-text [n] (if n (string "  " n (if (= n 1) " fork" " forks")) ""))
   # The rows listed, each with its entry and forks, for their details.
   (def listed @[])
@@ -316,7 +322,8 @@
             (set day heading)
             (array/push out (row :label heading :heading true)))))
       (def title (let [t (e "title")] (if (and (string? t) (pos? (length t))) t
-                                        (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p "(untitled)")))))
+                                        (let [p (e "prompt")] (if (and (string? p) (pos? (length p))) p
+                                                                (or (fork-name e) "(untitled)"))))))
       (def r (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
                   :value id :title (e "title") :depth depth :forks n
                   :badge (when (= here id) ["current" :success])))

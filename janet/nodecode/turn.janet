@@ -555,7 +555,15 @@
   (put turn :live live)
   # The name is written beside the turn: a short prompt is its own, a
   # longer one waits on a side call the turn does not.
-  (when (and first-turn (not resumed) (not (s "title")))
+  # A fork's first own prompt hangs from the turn it was forked at, yet it
+  # names the fork as a first turn names a session: nothing in the fork's
+  # own log started a turn before it.
+  (def first-own (or first-turn
+                     # (a worker fork, kind fork, is the organism's own: no title call)
+                     (and (string? (s "parent")) (not= "fork" (s "kind"))
+                          (not (find |(and (= "turn.started" ($ "type")) (not= tid ($ "turn_id")))
+                                     (store/session-events st sid))))))
+  (when (and first-own (not resumed) (not (s "title")))
     (if (<= (length (split-words input)) 5)
       (name-session sid input)
       (tasks/spawn (string "title " sid)

@@ -448,4 +448,11 @@
   (check (find |(string/find "List numbers" $) frame) "the other's too")
   (set commands/api-call was))
 
+(deftest "sessions: a fork with no prompt yet is named after the session it came off"
+  (def es [@{"id" "p" "title" "List numbers 1 to 60" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w"}
+           @{"id" "f" "title" :null "parent_id" "p" "depth" 1 "updated_at" today "working_directory" "/w" "message_count" 0}])
+  (def rows (commands/session-tree-rows es @{"p" true} nil NOW-MS))
+  (def fork (find |(= "f" ($ :value)) rows))
+  (check (string/find "Fork of List numbers 1 to 60" (fork :label)) (fork :label)))
+
 (finish)

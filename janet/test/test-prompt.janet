@@ -472,6 +472,19 @@
   (check (nil? ((store/session (st) sid3) "title")) "markup names nothing")
   (put (m :title-state) :title nil))
 
+(deftest "a fork's first own prompt names the fork, as a first turn names a session"
+  (use-mock)
+  (def sid (turn/new-session :cwd proj))
+  (array/push (m :script) {:text "ok"})
+  (def [t0 _] (ask sid "list numbers one to sixty"))
+  (def fork (turn/new-session :cwd proj :parent sid :anchor-turn-id t0))
+  (put (m :title-state) :title "Title: \"Reply in French.\"")
+  (array/push (m :script) {:text "ok"})
+  (ask fork "now please reply to every one of those numbers in french instead of english")
+  (check (wait-until |((store/session (st) fork) "title")) "the fork is named beside its first own turn")
+  (check (= "Reply in French" ((store/session (st) fork) "title")) ((store/session (st) fork) "title"))
+  (put (m :title-state) :title nil))
+
 (deftest "a title's own quotes stay paired when its wrapping ones go"
   (check (= "Reply with just \"ok\"" (turn/written-title "Reply with just \"ok\"")) "a closing quote the trim took comes back")
   (check (= "\"ok\" as the whole answer" (turn/written-title "\"ok\" as the whole answer.")) "an opening one too")
