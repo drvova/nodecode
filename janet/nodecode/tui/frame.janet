@@ -398,8 +398,10 @@
                              (layout/leaf @{:width text-width :rows (fn [_ _ _] [(live 0)])}))))
   (def screen
     (layout/column {:keep :end}
-      ;(if squeezed [header ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
-         [(blank) header (blank) band (blank)])
+      ;(cond squeezed [header ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
+             # The landing under a panel: the band has the header's rows (tui/model).
+             (and panel footed (model :landing)) [band (blank)]
+             [(blank) header (blank) band (blank)])
       tray-block
       composer-block
       dropdown-block

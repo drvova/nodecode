@@ -26,6 +26,7 @@
 (import /nodecode/tui/commands)
 (import /nodecode/tui/models)
 (import /nodecode/tui/setup)
+(import /nodecode/tui/mouse)
 (import /nodecode/tui/account-login)
 (import /nodecode/tui/channel-setup)
 (import /nodecode/tui/sheet)
@@ -462,5 +463,15 @@
             (models/refusal-words 400 "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"API key not valid. Please pass a valid API key.\"\n  }\n}")))
   (check (= "(HTTP 401): invalid x-api-key" (models/refusal-words 401 "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}")))
   (check (= "(HTTP 403)" (models/refusal-words 403 "<html>Forbidden</html>")) "no words, the status alone"))
+
+(deftest "setup: at 80x24 the landing keeps its version and tip above the Connect panel"
+  (commands/put-handlers)
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 80 24))
+  (setup/open-setup model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def top (find-index (fn [r] (string/find "Connect" r)) rows))
+  (check (and top (> ((model :band) :height) 2)) "the band has room to paint")
+  (check (some (fn [r] (string/find "Tip" r)) (array/slice rows 0 (or top 0))) "the tip sits above the panel"))
 
 (finish)

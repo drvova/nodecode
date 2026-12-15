@@ -464,7 +464,10 @@
   (def band (model :band))
   (def panel-rows (+ (or (model :panel-height) 0) (or (model :tray-height) 0)))
   # Under a docked panel the band may go to nothing: the header stays.
+  # The landing screen under a docked panel has no session to head: the
+  # header's row and its padding go to the band, so the mark keeps room.
+  (def lent (if (and (model :landing) (pos? (or (model :panel-height) 0)) (shell-footer? h)) 3 0))
   (put band :height (max (if (pos? (or (model :panel-height) 0)) 0 1)
-                         (- h (shell-overhead h (composer-visible-rows model)) panel-rows)))
+                         (- (+ h lent) (shell-overhead h (composer-visible-rows model)) panel-rows)))
   (set-band-window-offset band (if (model :follow-bottom) (band-window-max-offset band) (band :top)))
   model)
