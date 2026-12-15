@@ -871,7 +871,13 @@
                          (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) badged 2)
                              (max 14 (min 32 (+ 3 (max 0 ;(seq [r :in (dialog :rows) :when (not (r :badge))]
                                                             (theme/text-display-width (string (or (r :detail) "") (or (r :suffix) ""))))))))))
-                (put columns 1 badged)))
+                (put columns 1 badged))
+              # A narrow panel keeps a name its first 12 columns (and a
+              # badge's beside it): the details give way, cut with their mark.
+              (def badge-room (if (some |($ :badge) (dialog :rows)) 10 0))
+              (def floor (min (max 0 ;(map |($ 1) widths)) (+ 12 badge-room)
+                              (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) 8)))
+              (when (< (columns 1) floor) (put columns 1 floor)))
             (if (zero? total)
               (let [field-label (or (and (dialog :searchable) (pos? (length (dialog :search)))
                                    (pos? (length (dialog :rows)))

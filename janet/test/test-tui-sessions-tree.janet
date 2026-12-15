@@ -435,4 +435,17 @@
   (check (find |(and (string/find "current" $) (string/find "…" $)) frame) "the long title cut, its badge kept")
   (set commands/api-call was))
 
+(deftest "sessions at 40 columns: a session's name keeps a dozen columns beside its badge"
+  (def was commands/api-call)
+  (def es [@{"id" "cur" "title" "plain name for the session" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 8}
+           @{"id" "o" "title" "List numbers 1 to 60" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/w" "message_count" 2}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (def model (m/make-model :session-id "cur"))
+  (frame/update model (msg/window-size 40 24))
+  (commands/open-sessions-dialog model)
+  (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "plain name" $) frame) (string "the name readable: " (string/join frame "\n")))
+  (check (find |(string/find "List numbers" $) frame) "the other's too")
+  (set commands/api-call was))
+
 (finish)
