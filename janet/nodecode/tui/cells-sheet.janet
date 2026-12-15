@@ -166,8 +166,10 @@
                  (item :new) [["enter" "new cell"] ["tab" "hub"] ["esc" "close"]]
                  (item :heading) nil
                  # A cell others need stays on: no Space offered (the detail says why).
-                 (and on (get-in item [:row "kept"])) [["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
-                 on [["space" "off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                 # Short of room the keys shed from the end: Restart before
+                 # the Hub tab, as the detail pane offers it too.
+                 (and on (get-in item [:row "kept"])) [["tab" "hub"] ["ctrl+r" "restart"] ["esc" "close"]]
+                 on [["space" "off"] ["tab" "hub"] ["ctrl+r" "restart"] ["esc" "close"]]
                  [["space" "on"] ["tab" "hub"] ["esc" "close"]]))))
   (put s :home-items @[(new-cell-item)])
   (put s :items (s :home-items))

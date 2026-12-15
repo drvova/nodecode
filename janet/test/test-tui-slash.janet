@@ -742,6 +742,19 @@
   (press model :enter)
   (check (not (on "gamma")) "and off again"))
 
+(deftest "sheet: an on cell's note leaves the Hub tab's key; restart is the one that gives way"
+  (set cells-sheet/api-call (fn [model method path body then]
+                              (then model @{"cells" @[@{"name" "websearch" "description" "web search" "source" "shipped"
+                                                         "on" true "started" true}]})))
+  (def model (frame-model 80 24))
+  (press model "/") (type-string model "cells") (press model :enter)
+  (def s (dialog/current model))
+  (put s :query "web")
+  (put s :flash ["websearch is on" :success])
+  (def keyrow (find |(string/find "space  off" $) (map text/strip-escapes (sheet-rows model))))
+  (check (and keyrow (string/find "tab  hub" keyrow)) (string/format "Tab still offered: %j" keyrow))
+  (press model :escape) (press model :escape))
+
 (deftest "sheet: a cell others need offers no Space, and Space says why"
   (def calls @[])
   (set cells-sheet/api-call (fn [model method path body then]
