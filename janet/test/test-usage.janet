@@ -67,8 +67,8 @@
 
 (deftest "the usage read as text"
   (def text (usage/headless-usage ""))
-  (check (string/has-prefix? "Usage · this week (since " text) text)
-  (check (string/find "\nThis week, $0.25 across 1 session.\n" text))
+  (check (string/has-prefix? "Usage · these 7 days (since " text) text)
+  (check (string/find "\nThese 7 days, $0.25 across 1 session.\n" text))
   (check (string/find "1 call was side work" text))
   (check (string/find "1 call has no price, so the spend is a floor." text))
   (check (string/find "1 of 2 turns failed." text))

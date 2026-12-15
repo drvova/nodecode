@@ -736,7 +736,11 @@
   (press model " ")
   (check (not (on "gamma")) "a second Space turns that same cell back off")
   (check (not (on "alpha")) "no other cell was touched")
-  (check (= "gamma" ((sheet/list-sheet-chosen s) :label))))
+  (check (= "gamma" ((sheet/list-sheet-chosen s) :label)))
+  (press model :enter)
+  (check (on "gamma") "Enter turns it on, as Space does")
+  (press model :enter)
+  (check (not (on "gamma")) "and off again"))
 
 (deftest "sheet: a cell others need offers no Space, and Space says why"
   (def calls @[])

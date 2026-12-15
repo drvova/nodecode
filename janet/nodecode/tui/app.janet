@@ -207,9 +207,13 @@
   # /profile's Enter: this shell again, in the home it picked.
   # The way back to the session left is said first: run-in-place does
   # not return.
-  (print "resume with: nodecode resume " (lane :session-id))
-  # -c in this folder opens this session next.
-  (try (gw/note-left-session! (os/cwd) (lane :session-id)) ([_] nil))
+  # A session nothing was said in is not listed (/sessions hides it):
+  # no way back is offered to it, unless a draft waits there.
+  (def said (let [model (or (prog :model) model)] (try (not (paint/home-screen? model)) ([_] true))))
+  (when (or said kept)
+    (print "resume with: nodecode resume " (lane :session-id))
+    # -c in this folder opens this session next.
+    (try (gw/note-left-session! (os/cwd) (lane :session-id)) ([_] nil)))
   (when kept (print "your draft is kept: it is back when the session opens again"))
   (when-let [name home-commands/relaunch-profile]
     (util/run-in-place [;(client/self) "-p" name]))

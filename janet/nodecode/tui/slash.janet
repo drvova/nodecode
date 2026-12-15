@@ -54,7 +54,7 @@
            :help-detail "The auxiliary model answers from the session's recent turns in a pane over the composer; nothing joins the conversation. Type a line there and Enter to follow up; Esc closes")
     (entry "status" "Nodecode right now: attention, runtime, services and today's usage" :guarded true
            :help-detail "A read-only overview of the serving organism: warnings first, version/profile/uptime, default model, active turns and today's API-equivalent usage across this store. Enter refreshes; Esc closes")
-    (entry "usage" "What every session spent: today, this week, 30 days or all"
+    (entry "usage" "What every session spent: today, 7 days, 30 days or all"
            :help-detail "Spend at catalog prices, model calls, the cache share and what it saved across every session. Tab moves between today, 7 days, 30 days and all")
     (entry "account" "Your nodecode.ai account: the plan's requests left and the API credit" :guarded true
            :help-detail "The plan's slab and the API credit's side by side, read again from nodecode.ai when it opens. Not signed in, it says so: /login signs in")

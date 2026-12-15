@@ -629,7 +629,7 @@
 (defn counted [n word] (string (grouped n) " " word (if (= n 1) "" "s")))
 
 (defn range-phrase [range]
-  (case range "today" "today" "30d" "these 30 days" "all" "all told" "this week"))
+  (case range "today" "today" "30d" "these 30 days" "all" "all told" "these 7 days"))
 
 (defn headline
   "The sentence the usage read leads with: the range, the spend or the

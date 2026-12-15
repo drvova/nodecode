@@ -153,7 +153,7 @@
   "/cells: every cell, the chosen one laid open; the hub's on its tab."
   [model]
   (def s (sheet/open-list-sheet model "Cells · Home" @[] cell-detail
-                                [["space" "on/off"] ["enter" "install"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                                [["space" "on/off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
                                 :empty-label "Reading the cells…"))
   (put s :tab :home)
   # The Home tab's keys follow the chosen row: Enter and r only where they act.
@@ -185,7 +185,7 @@
     (put s :asked nil)
     (put s :title (if (= tab :home) "Cells · Home" "Cells · Hub"))
     (put s :keys (if (= tab :home)
-                   [["space" "on/off"] ["enter" "install"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
+                   [["space" "on/off"] ["ctrl+r" "restart"] ["tab" "hub"] ["esc" "close"]]
                    [["space" "install"] ["tab" "home"] ["esc" "close"]]))
     (put s :items (if (= tab :home) (s :home-items) (or (s :hub-items) @[])))
     (when (= tab :hub)
@@ -246,11 +246,12 @@
                            ((s :hub-install) model s item))
                          (switch model s {"name" (item :value) "on" (not on)}
                                  (string "Turning " (item :value) (if on " off…" " on…"))))))))
+  # Enter does what Space does on a cell (on, off, install from the hub),
+  # so the key a list is opened with is never a dead one.
   (put s :on-enter (fn [model s item]
-                     (if (item :new) (cells-new model)
-                     (when (and (not (item :heading)) (not (get-in item [:row "on"]))
-                                (= "shipped" (get-in item [:row "source"])))
-                       (switch model s {"name" (item :value) "on" true} (string "Installing " (item :value) "…"))))))
+                     (cond (item :new) (cells-new model)
+                           (item :heading) nil
+                           ((s :on-space) model s item))))
   (put s :on-key (fn [model s k]
                    (unless (= " " (k :code))
                      (put s :asked nil)
