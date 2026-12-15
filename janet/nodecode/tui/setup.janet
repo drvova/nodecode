@@ -51,7 +51,13 @@
   []
   @{:providers @[] :model nil :notes @[] :caveats @[] :steps [:provider :model :effort] :ledger @[] :report nil})
 
-(defn note [run text] (array/push (run :notes) text))
+(defn note
+  "Note TEXT on RUN's last page; a later word on the same thing (`reasoning
+  effort: …', chosen again on the way back) takes the earlier one's place."
+  [run text]
+  (def topic (when-let [i (string/find ": " text)] (string/slice text 0 (+ i 2))))
+  (def at (and topic (find-index |(string/has-prefix? topic $) (run :notes))))
+  (if at (put (run :notes) at text) (array/push (run :notes) text)))
 (defn caveat [run text] (array/push (run :caveats) text))
 
 (defn setup-context
@@ -405,7 +411,8 @@
                                             :searchable true :on-cancel (fn [model] (ready-page model run)))
         nil)
       nil)
-    :kind :setup-ready :option-marker true :hint "enter select  esc start  ↑↓ navigate"
+    :kind :setup-ready :option-marker true
+    :hint (string "enter select  ← back  esc start" (if (or (not (empty? caveats)) (run :report)) "  ↑↓ navigate" ""))
     :context (if (empty? caveats) "Ready" (string (length caveats) " issue" (if (= 1 (length caveats)) "" "s")))
     # The labels a column, the texts lined up after them.
     :summary-rows (let [w (max 0 ;(map |(length ($ 1)) lines))]
@@ -415,6 +422,11 @@
                        (seg :text text :tone :foreground)])))
   (def d (dialog/current model))
   (put d :setup-run run)
+  # Left goes back a step, to fix what the page shows: the effort, or the
+  # model or provider when there is no effort to choose.
+  (put d :on-arrow (arrows run :ready :before (fn [model] (cond (run :model) (stage-effort model run)
+                                                                (run :provider) (stage-model model run (run :provider))
+                                                                (stage-provider model run)))))
   (when selection (put d :selection selection))
   (when (empty? caveats) (put d :type-through true))))
 
