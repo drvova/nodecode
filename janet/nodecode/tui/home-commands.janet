@@ -443,7 +443,7 @@
                   (= "running" (and job (job "state")))
                   (dialog/off-loop model (fn [] (ev/sleep backup-poll-seconds)) (fn [model _] (watch model)))
                   (= "failed" (and job (job "state"))) (show model (string "backup: " (job "error")) :error-p true)
-                  job (show model (backup-done-text v (m/composer-text-width (or (model :term-width) 80))))
+                  job (show model (backup-done-text v (composer/status-width model)))
                   (show model "backup: the organism answered no job" :error-p true)))))
   (api-call model "POST" "/api/gateway/backups" {}
             (fn [model v]

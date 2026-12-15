@@ -132,6 +132,11 @@
 
 (def status-lead "The gap between the cursor and a status over an empty composer." "  ")
 
+(defn status-width
+  "The columns a status over MODEL's empty composer has for one of its lines."
+  [model]
+  (max 1 (- (m/composer-text-width (or (model :term-width) 80)) (length status-lead))))
+
 (defn composer-status-lines
   "[lines under status] of the status at WIDTH, or nil: every status over an
   empty composer, under a draft only a held one."

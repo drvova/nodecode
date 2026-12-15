@@ -1214,6 +1214,17 @@
       [(string stem "-" n ext) nil])
     [nil (string path " already exists: /export " t "! replaces it")]))
 
+(defn export-notice
+  "Where an export went, on one row of MODEL's status: PATH from this
+  folder (./x.md) or ~ when under either, its folders giving way, never
+  its file's name."
+  [model path]
+  (def here (string (os/cwd) "/"))
+  (def shown (if (string/has-prefix? here path) (string "./" (string/slice path (length here)))
+               (dialog/home-abbreviated path)))
+  (def lead "Exported to ")
+  (string lead (text/clip-path shown (max 20 (- (composer/status-width model) (length lead))))))
+
 (defn run-export
   "/export ARGS: this shell's session as Markdown, in a file where this
   shell runs (markdown-export-path).  The gateway writes the text, this
@@ -1239,14 +1250,14 @@
           (when refusal (error refusal))
           (try (do (util/mkdirp (util/dirname path)) (spit path body))
             ([e] (error (string "could not write " path " (" e ")"))))
-          (string "Exported to " path))
+          path)
         (fn [model v]
           (if-let [why (dialog/off-loop-failure v)]
             # The line goes back to fix, as a refused command's does.
             (do (when (empty? (editor/value (model :editor)))
                   (history/replace-composer-text model (string/trimr (string "/export " (or args "")))))
               (show model (string "export failed: " why) :error-p true))
-            (show model v))))))
+            (show model (export-notice model v)))))))
   nil)
 
 (defn open-export-dialog
