@@ -894,7 +894,11 @@
   (define (type-rank x)
     (cond [(number? x) 0] [(eq? x jnil) 1] [(boolean? x) 2] [(jfiber? x) 3] [(string? x) 4]
           [(symbol? x) 5] [(jkw? x) 6] [(jarray? x) 7] [(or (vector? x) (pair? x) (null? x)) 8]
-          [(table? x) 9] [(hashtable? x) 10] [(jbuffer? x) 11] [(procedure? x) 12] [else 14]))
+          [(table? x) 9] [(hashtable? x) 10] [(jbuffer? x) 11] [(procedure? x) (if (core-function? x) 13 12)] [else 14]))
+  ;; Janet orders functions before cfunctions; the core registry names the builtins.
+  (define (core-function? f)
+    (fill-core-registry!)
+    (and (table-lookup $make-image-dict (jkey f) #f) #t))
   (define (key<? a b)
     (let ([ra (type-rank a)] [rb (type-rank b)])
       (cond [(not (fx= ra rb)) (fx< ra rb)]
@@ -5196,6 +5200,11 @@
              [ev (event-struct (list (cons "type" ($kw (vector-ref windows-watch-actions (if (< action 6) action 0))))
                                      (cons "file-name" name) (cons "dir-name" (wwatch-path ww))))])
         (if (or (fx= next 0) (> (+ off next) n)) (reverse (cons ev acc)) (loop (+ off next) (cons ev acc))))))
+  ;; Named wrappers: Chez 10.3 at optimize-level 2 fails to fasl-write the library ("invalid
+  ;; fasl object #<procedure>") when these foreign-procedure forms sit inline in the poll thunk.
+  (define (win-overlapped-result h ov nb)
+    ((foreign-procedure "GetOverlappedResult" (uptr uptr u8* int) int) h ov nb 0))
+  (define (win-last-error) ((foreign-procedure "GetLastError" () unsigned-32)))
   (define (win-start-listening! w ww)
     (win-read-changes! ww)
     ($ev/go
@@ -5204,9 +5213,8 @@
           (let ([n (await-poll (lambda ()
                                  (cond [(not (wwatch-handle ww)) 'closed]
                                        [else (let ([nb (make-bytevector 4 0)])
-                                               (if (fx= 0 ((foreign-procedure "GetOverlappedResult" (uptr uptr u8* int) int)
-                                                           (wwatch-handle ww) (wwatch-ov ww) nb 0))
-                                                   (if (eqv? ((foreign-procedure "GetLastError" () unsigned-32)) 996) #f 'failed)
+                                               (if (fx= 0 (win-overlapped-result (wwatch-handle ww) (wwatch-ov ww) nb))
+                                                   (if (eqv? (win-last-error) 996) #f 'failed)
                                                    (bytevector-u32-native-ref nb 0)))])))])
             (cond [(eq? n 'closed) (void)]
                   [(eq? n 'failed) (wwatch-pending?-set! ww #f) (win-close-watch! ww)
