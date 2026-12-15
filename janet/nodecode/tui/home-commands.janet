@@ -282,6 +282,7 @@
                    back (model :context-part)]
                (put model :context-part nil)
              (var ctx nil)
+             (var cur data)
              (set ctx (dialog/open-picker-dialog
                model "Context" rows
                (fn [model key]
@@ -297,14 +298,30 @@
                            (def room (dialog/docked-panel-room panel))
                            (unless (= room (d :gauge-room))
                              (put d :gauge-room room)
-                             (put d :summary-rows (context-summary-rows model data room))))
+                             (put d :summary-rows (context-summary-rows model cur room))))
                :selection (or (and back (find-index |(= back ($ :value)) rows)) 0)
                # The free row opens nothing: Enter keeps the list there, and
                # is offered only on a row it opens.
                :enter-keeps true
                :hint "enter open  esc close  ↑↓ navigate"
                :hint-for (fn [d] (if (= :free (get (dialog/picker-highlighted-row d) :value))
-                                   "esc close  ↑↓ navigate" "enter open  esc close  ↑↓ navigate")))))
+                                   "esc close  ↑↓ navigate" "enter open  esc close  ↑↓ navigate"))))
+             # A turn that ends while it is open reads the figures again, in
+             # place: the header and the footer move on, and so does it.
+             (put ctx :refresh
+                  (fn [model]
+                    (context-call model ""
+                                  (fn [model v]
+                                    (when-let [fresh (and (= ctx (dialog/current model)) (dictionary? v) (v "context"))]
+                                      (set cur fresh)
+                                      (def keep (get (dialog/picker-highlighted-row ctx) :value))
+                                      (def rows (context-rows fresh))
+                                      (put ctx :rows rows)
+                                      (put ctx :summary (fresh "summary"))
+                                      (put ctx :summary-tone (keyword (fresh "summary_tone")))
+                                      (put ctx :summary-rows (context-summary-rows model fresh (ctx :gauge-room)))
+                                      (put ctx :selection (or (find-index |(= keep ($ :value)) rows) (ctx :selection)))
+                                      (dialog/forget-visible-memo ctx)))))))
              # A part by no name: said as a refusal, the line back to fix.
              (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
              (do (when (empty? (editor/value (model :editor)))

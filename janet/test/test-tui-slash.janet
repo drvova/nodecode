@@ -2256,4 +2256,19 @@
     (check (= line (editor/value (model :editor))) line)
     (check (get-in model [:composer-status :error-p]) (string line " is refused"))))
 
+(deftest "a turn running keeps its live bar under a panel of any height at 80x24"
+  (each n [6 8 9 10 11 12 13 14]
+    (def model (frame-model 80 24))
+    (defn ev [type payload] {"type" type "payload" payload "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+    (defn frame-of [payload] @{:type :gateway-frame :frame {"payload" payload}})
+    (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.input_committed" {"content" "long" "disposition" "started" "role" "user"})}}))
+    (frame/update model (frame-of {"type" "session_stream_event" "frame" {"event" (ev "turn.started" {"model" "m1" "provider" "mock"})}}))
+    (frame/update model (frame-of {"type" "item_delta" "turn_id" "t1"
+                                   "delta" {"type" "text" "text" (string/join (seq [i :range [0 80]] (string "line " i)) "\n\n")}}))
+    (frame/update model (msg/tick))
+    (dialog/open-picker-dialog model "Context" (seq [i :range [0 n]] (dialog/picker-row :label (string "row " i))) nil)
+    (frame/compose-frame model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find "streaming" $) rows) (string n " rows: the live bar shows: " (string/join rows "\n")))))
+
 (finish)

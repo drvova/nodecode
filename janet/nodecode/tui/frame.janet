@@ -400,7 +400,9 @@
     (layout/column {:keep :end}
       ;(cond squeezed [header ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
              # The landing under a panel: the band has the header's rows (tui/model).
-             (and panel footed (model :landing)) [band (blank)]
+             (and panel footed (= :landing (model :band-lent))) [band (blank)]
+             # A turn running under a panel: the header's blanks are the band's (tui/model).
+             (and panel footed (= :live (model :band-lent))) [header band]
              [(blank) header (blank) band (blank)])
       tray-block
       composer-block
@@ -696,7 +698,9 @@
                                 :ambient true)
           (when (model :unfocused) (put model :attention "finished"))
           # A turn may have spent the account's requests or credit.
-          (account-meter/refresh model))
+          (account-meter/refresh model)
+          # A panel of figures left open reads them again (/context's).
+          (when-let [d (dialog/current model)] (when (d :refresh) ((d :refresh) model))))
       (put model :turn-in-flight nil) (put model :stopping nil))
     "turn.failed" (do (when (and (model :turn-in-flight) (not (model :replaying)))
                         (when (model :unfocused) (put model :attention "failed"))
