@@ -89,7 +89,10 @@
                      (decoded "message"))))
   (string "(HTTP " status ")"
           (if (and (string? said) (pos? (length (string/trim said))))
-            (string ": " (first (string/split "\n" (string/trim said)))) "")))
+            # The first sentence: the rest is the provider repeating itself.
+            (let [line (first (string/split "\n" (string/trim said)))
+                  stop (string/find ". " line)]
+              (string ": " (if stop (string/slice line 0 stop) (string/trimr line ".")))) "")))
 
 (defn check-key
   "Ask provider NAME whether it takes KEY: [:ok], [:refused words] or
@@ -144,14 +147,17 @@
                          ;(seq [[n s] :in off] (row :label n :value n :detail (or (key-pages n) "")))])])
 
 (defn- result-dialog
-  "The connect step's :result: WORDS, Enter retrying, Esc back."
-  [model words retry back]
+  "The connect step's :result: WORDS (and REMEDY, a muted row of its own,
+  so a long refusal never cuts it), CONTEXT the step's name, Enter on a
+  row, Esc back."
+  [model words retry back &named remedy context]
   (dialog/open-picker-dialog model "Connect"
                              [(row :label "Try another key" :value :retry) (row :label "Back to providers" :value :back)]
                              (fn [model v] (if (= v :retry) (retry model) (back model)) nil)
-                             :kind :connect :context "Errors" :subtitle "Credential setup needs attention."
-                             :summary-rows @[[(seg :text words :tone :danger)]]
-                             :hint "enter retry  esc back" :on-cancel back))
+                             :kind :connect :context (or context "Key not checked") :subtitle "Credential setup needs attention."
+                             :summary-rows @[[(seg :text words :tone :danger)]
+                                             ;(if remedy [[(seg :text remedy :tone :muted)]] [])]
+                             :hint "enter select  esc back" :on-cancel back))
 
 (defn- checking-dialog
   "The connect step's :checking: a clock counting up to the wait."
@@ -197,11 +203,13 @@
                                             (dialog/set-dialog model nil)
                                             (show model (string name ": key saved"))
                                             (on-success model name))
-                                      :refused (result-dialog model (string name " refused the key " (v 1)
-                                                                            (if-let [p (key-pages name)] (string " · check it at " p) ""))
-                                                              (fn [model] (ask-key model name spec)) back)
+                                      :refused (result-dialog model (string name " refused the key " (v 1))
+                                                              (fn [model] (ask-key model name spec)) back
+                                                              :context "Key refused"
+                                                              :remedy (when-let [p (key-pages name)] (string "Check it at " p)))
                                       (result-dialog model (string "Could not ask " name ": " (v 1))
-                                                     (fn [model] (ask-key model name spec)) back)))))))))
+                                                     (fn [model] (ask-key model name spec)) back
+                                                     :context "Not reached")))))))))
     (dialog/set-dialog model d))
   (set top (dialog/open-picker-dialog
     model "Connect" (provider-rows)

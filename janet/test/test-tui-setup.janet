@@ -145,6 +145,7 @@
   (press model :enter)
   (check (nil? connected) "a refused key connects nothing")
   (check (frame-carries? model "keyed refused the key (HTTP 401): bad key") "the refusal is said")
+  (check (= "Key refused" ((dialog/current model) :context)) "the step named for what happened")
   (choose model "Back to providers")
   (check (frame-carries? model "Type to search providers…") "and the way back")
   # An empty Enter says so; the next edit puts the field's own line back;
@@ -464,7 +465,7 @@
   (check (string/find "step 1/" (context model)) "Choose a model starts at the providers, not the one that gave none"))
 
 (deftest "a refused key says the provider's words, never its raw answer"
-  (check (= "(HTTP 400): API key not valid. Please pass a valid API key."
+  (check (= "(HTTP 400): API key not valid"
             (models/refusal-words 400 "{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"API key not valid. Please pass a valid API key.\"\n  }\n}")))
   (check (= "(HTTP 401): invalid x-api-key" (models/refusal-words 401 "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}")))
   (check (= "(HTTP 403)" (models/refusal-words 403 "<html>Forbidden</html>")) "no words, the status alone"))
