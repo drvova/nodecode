@@ -103,8 +103,12 @@
   (def history (sum (map |($ :tokens) units)))
   (def estimate (+ standing tools-total history))
   (when (pos? estimate)
-    # A fork's carried rounds measured the window it inherits.
-    (def events (checkpoint/composed-events st sid))
+    # A fork's carried rounds measured the window it inherits.  Only the
+    # head's chain measures it: a round on a branch an undo or a /tree
+    # rewind left behind is not what the next request sends (the header
+    # reads the head's newest round too).
+    (def [visible _] (checkpoint/visible-turn-set st sid))
+    (def events (filter |(checkpoint/turn-visible? ($ "turn_id") visible) (checkpoint/composed-events st sid)))
     (def newest (last (filter |(and (= "turn.usage" ($ "type")) (not (get-in $ ["payload" "voided"]))
                                  (pos? (usage-occupancy ($ "payload")))) events)))
     (def occupancy (and newest (usage-occupancy (newest "payload"))))

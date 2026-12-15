@@ -625,9 +625,11 @@
 
 (defn ingest-turn-usage
   "Fold one provider round's usage into the turn's (:usage), the session's
-  (:session-usage) and the context window's (:context-usage) slots."
+  (:session-usage) and the context window's (:context-usage) slots.  A
+  round SESSION-SEEN says the session's spend already holds (a replay after
+  the head moved) leaves :session-usage as it is."
   [state &named input output cached total model provider effort reasoning cache-write
-   response-model finish-reason cost-known cost-usd estimated]
+   response-model finish-reason cost-known cost-usd estimated session-seen]
   (defn plus-round [totals]
     (def totals (or totals {}))
     (merge (usage-plus totals {:input input :output output :cached cached :total total
@@ -643,7 +645,7 @@
                [:finish-reason finish-reason] [:effort effort]]
     (put u k (or (format/text? v) (turn k))))
   (put state :usage u)
-  (put state :session-usage (plus-round (state :session-usage)))
+  (unless session-seen (put state :session-usage (plus-round (state :session-usage))))
   (put state :context-usage @{:input input :cached cached :cache-write cache-write
                               :model (or (format/text? model) (get-in state [:context-usage :model]))
                               :provider (or (format/text? provider) (get-in state [:context-usage :provider]))})
@@ -776,7 +778,14 @@
     "turn.usage"
     (fn [state event]
       (def p (event "payload"))
-      (ingest-turn-usage state :input (p "input-tokens") :output (p "output-tokens")
+      # The session's spend is append-only: a round is billed once, however
+      # often a replay (an undo, a /tree rewind) folds it again.
+      (def key (or (meta event "event_id") (meta event "log_position")))
+      (unless (state :session-usage-rounds) (put state :session-usage-rounds @{}))
+      (def billed (state :session-usage-rounds))
+      (def seen (and key (truthy? (billed key))))
+      (when key (put billed key true))
+      (ingest-turn-usage state :session-seen seen :input (p "input-tokens") :output (p "output-tokens")
                          :cached (p "cached-input-tokens") :total (p "total-tokens")
                          :reasoning (p "reasoning-tokens") :cache-write (p "cache-write-tokens")
                          :model (p "model") :provider (p "provider") :response-model (p "response-model")

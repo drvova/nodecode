@@ -790,7 +790,12 @@
         # left behind stay on the screen.
         (when (model :resync-pending)
           (put model :resync-pending nil)
+          # The session's spend stays: the rounds the move left behind
+          # were billed all the same (only another session starts it over).
+          (def old (model :state))
           (put model :state (ig/make-state))
+          (each k [:session-usage :session-usage-rounds]
+            (put (model :state) k (get old k)))
           (put model :expanded-tool-call nil)
           (put model :folds (table/weak-keys 64))
           (put model :mark nil) (put model :select nil)))

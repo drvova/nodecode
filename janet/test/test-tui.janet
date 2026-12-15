@@ -2622,4 +2622,45 @@ print(json.dumps({"seen": seen}))
                                                           :usage @{:input 4 :output 3 :cached 0 :cache-write 2545}}))
          (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 1000 :usage @{:input 4 :output 3 :cached 0 :cache-write 2545}})))
 
+(deftest "frame: a head move's replay keeps the session's spend; another session starts it over"
+  (def model (m/make-model :session-id "s-1"))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "off"})
+  (frame/update model (msg/window-size 80 24))
+  (defn payload [p] (frame/update model @{:type :gateway-frame :frame {"payload" p}}) (frame/update model (msg/tick)))
+  (var pos 0)
+  (defn usage-ev [id input cost]
+    (++ pos)
+    {"type" "turn.usage"
+     "payload" {"input-tokens" input "output-tokens" 10 "cost_known" true "cost_usd" cost
+                "model" "m1" "provider" "mock"}
+     "metadata" {"turn_id" id "occurred_at" "2026-01-01T10:00:00.000Z"
+                 "event_id" (string "e" pos) "log_position" pos}})
+  (defn turn-evs [id text input cost]
+    [{"event" (ev "turn.started" {"model" "m1" "provider" "mock"} id)}
+     {"event" (ev "turn.input_committed" {"content" [{"type" "text" "text" text}] "disposition" "started" "role" "user"} id)}
+     {"event" (usage-ev id input cost)}
+     {"event" (ev "turn.completed" {"rounds" 1} id)}])
+  (def t1 (turn-evs "t1" "first prompt" 1000 0.05))
+  (def t2 (turn-evs "t2" "second prompt" 3000 0.04))
+  (defn cost [] (get-in model [:state :session-usage :cost]))
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" [;t1 ;t2]})
+  (check (< (math/abs (- (cost) 0.09)) 1e-9) (string "both rounds billed: " (cost)))
+  # /tree 'Continue from this turn': the head moves back to t1 and the
+  # chain replays without t2.
+  (payload {"type" "session_resync_required"})
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" t1})
+  (check (< (math/abs (- (cost) 0.09)) 1e-9) (string "the spend does not go down: " (cost)))
+  (check (= 1000 (get-in model [:state :context-usage :input])) "the occupancy is the head's round")
+  # A plain replay of the same chain bills nothing twice.
+  (payload {"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+            "accumulated_frames" t1})
+  (check (< (math/abs (- (cost) 0.09)) 1e-9) (string "a replay bills nothing twice: " (cost)))
+  # A new round after the move adds to it.
+  (payload {"type" "session_stream_event" "frame" {"event" (usage-ev "t3" 1500 0.02)}})
+  (check (< (math/abs (- (cost) 0.11)) 1e-9) (string "a new round adds: " (cost)))
+  (frame/switch-session model "s-2")
+  (check (nil? (cost)) "another session starts the spend over"))
+
 (finish)
