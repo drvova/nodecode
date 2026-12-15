@@ -600,11 +600,14 @@
              :on-cancel (and then (fn [model] (then model nil)))))
     (defn restock [&opt seat]
       (def keep (unless seat (dialog/picker-highlighted-row d)))
+      # A list the headings sort by provider (Add a backup, setup's) names it
+      # once, there: no provider column on every row, still found by search.
+      (defn by-heading [rows] (map |(if ($ :heading) $ (merge $ {:key "" :search ($ :key)})) rows))
       (put d :rows (cond
-                     (= lands :backup) (array ;model-rows)
+                     (= lands :backup) (by-heading model-rows)
                      # Setup chose the provider a step back: its models alone.
                      setup @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
-                             ;(if provider (filter |(not ($ :heading)) model-rows) model-rows)]
+                             ;(by-heading (if provider (filter |(not ($ :heading)) model-rows) model-rows))]
                      @[;(if load-error [(row :label (string "Couldn't load models: " load-error) :heading true :tone :danger)] [])
                        ;(auxiliary-rows aux model-rows) ;(decider-rows decider)
                        (row :label "Connect a provider…" :value :connect :detail "save a provider's key")

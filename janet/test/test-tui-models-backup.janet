@@ -139,6 +139,7 @@
   (def picker (dialog/current model))
   (check (= "Add a backup" (picker :title)))
   (check (nil? (picker :tabs)) "the add picker is the models alone")
+  (check (all |(= "" ($ :key)) (picker :rows)) "the heading names the provider once: no column of it on each row")
   (highlight model "m1")
   (press model :enter)
   (check (deep= @["m2" "m1"] (map |($ "model") (config/get-in ["failover" "chain"]))) "it goes last")

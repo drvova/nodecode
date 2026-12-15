@@ -332,7 +332,10 @@
          :select (run :provider)
          :on-cancel (fn [model] (stage-finish model run)))
        (when-let [d (dialog/current model)]
-         (put d :on-arrow (arrows run :provider :after (fn [model] (stage-model model run (run :provider))))))))
+         # The models are a provider's: Right needs one picked, as step 2's does.
+         (put d :on-arrow (arrows run :provider :after (fn [model]
+                                                         (if (run :provider) (stage-model model run (run :provider))
+                                                           (composer/show-status model "Pick a provider first: enter selects it"))))))))
 
 (set stage-model
      (fn [model run chosen]
