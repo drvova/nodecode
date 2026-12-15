@@ -976,7 +976,7 @@
   (def tight (docked-tight? model))
   # A turn running keeps that row too, for its live bar (tui/frame).
   (def reach (if (m/shell-footer? height)
-               (- height (if tight (if (and (or (>= height 16) (model :turn-in-flight)) (not (paint/home-screen? model))) 4 3) 5))
+               (- height (if tight (if (and (or (>= height 16) (model :turn-in-flight)) (not (paint/home-screen? model))) 4 3) (if (model :turn-in-flight) 5 4)))
                (- height 3)))
   (def footer-rows (+ (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
   # A summary taller than the reach leaves the list (two rows of it, or
