@@ -208,6 +208,8 @@
   # The way back to the session left is said first: run-in-place does
   # not return.
   (print "resume with: nodecode resume " (lane :session-id))
+  # -c in this folder opens this session next.
+  (try (gw/note-left-session! (os/cwd) (lane :session-id)) ([_] nil))
   (when kept (print "your draft is kept: it is back when the session opens again"))
   (when-let [name home-commands/relaunch-profile]
     (util/run-in-place [;(client/self) "-p" name]))

@@ -38,6 +38,7 @@
 (import /nodecode/tui/transcript/layout :as lay)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /nodecode/tui/paint)
+(import /nodecode/tui/gateway :as gw)
 
 (def home (scratch-home "tui-slash"))
 (os/setenv "HOME" home)
@@ -2022,5 +2023,13 @@
   (press model :escape)
   (press model "/") (type-string model "cells foo") (press model :enter)
   (check (string/find "/cells takes new NAME" (status-said model)) (status-said model)))
+
+(deftest "the session a folder's shell was left on is kept for -c, per folder"
+  (gw/note-left-session! "/work/a" "s-one")
+  (gw/note-left-session! "/work/b" "s-two")
+  (gw/note-left-session! "/work/a" "s-three")
+  (check (= "s-three" (gw/left-session "/work/a")) "the last one left in that folder")
+  (check (= "s-two" (gw/left-session "/work/b")) "each folder its own")
+  (check (nil? (gw/left-session "/work/c")) "none for a folder never left"))
 
 (finish)

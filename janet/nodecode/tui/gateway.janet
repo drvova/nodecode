@@ -17,6 +17,8 @@
 # ends with {:type :gateway-closed}.
 
 (import ../util)
+(import ../paths)
+(import ../json)
 (import ../client)
 (import ../launch-args)
 
@@ -113,6 +115,28 @@
         (ev/give ch r)))
     (when f (post @{:type :gateway-frame :frame f}))))
 
+
+(defn- left-path [] (paths/home "left-sessions.json"))
+
+(defn left-sessions
+  "Folder -> the session its shell was last left on (what -c opens)."
+  []
+  (def text (try (slurp (left-path)) ([_] nil)))
+  (def m (and text (try (json/decode text) ([_] nil))))
+  (if (dictionary? m) m @{}))
+
+(defn left-session "The session the shell in folder CWD was last left on, or nil." [cwd]
+  (def sid (get (left-sessions) cwd))
+  (when (and (string? sid) (pos? (length sid))) sid))
+
+(defn note-left-session!
+  "Record SID as the session the shell in folder CWD was left on."
+  [cwd sid]
+  (when (and (string? sid) (string? cwd))
+    (def m (merge @{} (left-sessions)))
+    (put m cwd sid)
+    (try (do (util/mkdirp (paths/home)) (spit (left-path) (json/encode m))) ([_] nil))))
+
 (defn attach
   "Find or start the organism serving STORE-PATH, connect, and settle the
   session: SESSION when given, else this folder's newest shell session when
@@ -137,11 +161,13 @@
     (set sid nil))
   (when (and (nil? sid) continue)
     (def r (client/command conn {"type" "list_sessions"}))
-    # The newest this folder's shell worked in: a session a prompt was
-    # sent in, never the empty one the last plain launch left.
-    (def ours (filter |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"]))
-                      (get-in r ["response" "sessions"] [])))
-    (def mine (or (find |($ "prompted") ours) (first ours)))
+    (def all (get-in r ["response" "sessions"] []))
+    # The session this folder's shell was last left on, while it stands and
+    # a prompt was sent in it; else the newest this folder's shell worked
+    # in, never the empty one the last plain launch left.
+    (def left (when-let [id (left-session (os/cwd))] (find |(and (= id ($ "session_id")) ($ "prompted")) all)))
+    (def ours (filter |(and (= (os/cwd) ($ "cwd")) (index-of ($ "kind") ["client" "shell"])) all))
+    (def mine (or left (find |($ "prompted") ours) (first ours)))
     (if mine (set sid (mine "session_id"))
       (set notice "no session was begun in this folder; a fresh one")))
   (when (and (nil? sid) target)
