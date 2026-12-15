@@ -178,7 +178,13 @@
     # in the tree, the refusals' verbs -- took the eager part to 2,111,729
     # bytes on Windows, no module landed eager: its limit moved to
     # 2,150,000, its room kept.
-    (check (< (x :image) 5440000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    # The r15 round of TUI fixes (refusals that keep the line, a name kept
+    # for the first prompt, the channel check's refusal, whole-column
+    # session rows, /context's columns) took the image to 5,450,445 bytes
+    # on Windows (5,442,287 on Linux), the eager part to 2,112,269: no
+    # module landed eager, the TUI's pack grew.  Its limit moved to
+    # 5,500,000, its room kept.
+    (check (< (x :image) 5500000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2150000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2760) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
