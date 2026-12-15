@@ -880,7 +880,7 @@
   (def rows (sheet-rows model))
   (check (rows-carry? rows "Cells · Hub") "the tab is named")
   (check (rows-carry? rows "Nodecode's hub") "entries stand under the index that lists them")
-  (check (rows-carry? rows "The community's"))
+  (check (rows-carry? rows "The community's hub"))
   (check (rows-carry? rows "Source: https://github.com/x/cells (notes)") "the chosen entry says where it comes from")
   (press model " ")
   (check (= "GET" ((last calls) 0)) "the first Space only asks")

@@ -915,7 +915,7 @@
               (cond (v :error) (refuse (string "Couldn't read the target: " (v :error)))
                     (empty? efforts) (refuse "This model offers no reasoning control")
                     (not (or (= word "default") (index-of word efforts)))
-                    (refuse (string "No effort “" word "”: " (string/join ["default" ;efforts] ", ")))
+                    (refuse (string "/think takes " (string/join ["default" ;efforts] ", ")))
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
                               (fn [model v] (if (v :error) (show model (v :error) :error-p true)
                                               (do (paint/refresh-target model)
@@ -961,7 +961,7 @@
           "Could not be measured"))
   (var seen (connection/connection-checks key))
   (dialog/open-picker-dialog
-    model "Connection" (rows-now)
+    model "Privacy" (rows-now)
     nil :kind :privacy :header-rows 2 :hint "esc close"
     :empty-label (empty-now)
     :on-tick (fn [model d]
@@ -1533,11 +1533,15 @@
                 "account" (bare "account" open-account-dialog)
                 "snapshots" (fn [model args]
                               (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
-                              (cond (empty? words) (do (open-snapshots-dialog model) [model nil])
+                              (cond (or (empty? words) (deep= words @["list"])) (do (open-snapshots-dialog model) [model nil])
                                     # A delete typed asks first, as the picker's Delete does.
                                     (and (= "delete" (words 0)) (= 2 (length words)))
                                     (do (delete-snapshot-asked model (words 1) args) [model nil])
-                                    (fallback model (string "/snapshots " args))))
+                                    (index-of (words 0) ["switch" "fresh" "restore" "delete" "rename"])
+                                    (fallback model (string "/snapshots " args))
+                                    (do (refuse-args model "snapshots" args
+                                                     (string "No action named “" (words 0) "”: /snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"))
+                                      [model nil])))
                 "snapshot" (bare "snapshot" (fn [model] (admin-call model "image-save" [] (fn [model text error-p] (show model text :error-p error-p)))))
                 # Words after /exit are a slip, not a reason to lose the session.
                 "exit" (fn [model args]
@@ -1557,7 +1561,7 @@
                           (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
                                 (or (= words "new") (string/has-prefix? "new " words))
                                 (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
-                                (do (refuse-args model "cells" args "/cells takes new NAME; /cells alone opens the sheet") [model nil])))
+                                (do (refuse-args model "cells" args "/cells takes new NAME, or new and what it should do; /cells alone opens the sheet") [model nil])))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (open-settings model)))
                 "gateway" (fn [model args]
@@ -1566,7 +1570,10 @@
                               (empty? words) (do (open-gateway-dialog model) [model nil])
                               (and (= "setup" (words 0)) (<= (length words) 2))
                               (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
-                              (fallback model (string "/gateway " args))))})
+                              (= "setup" (words 0))
+                              (do (refuse-args model "gateway" args "/gateway setup takes one CHANNEL: /gateway setup slack") [model nil])
+                              (do (refuse-args model "gateway" args (string "No part named “" (words 0) "”: /gateway setup [CHANNEL] sets a channel up; /gateway alone shows the channels"))
+                                [model nil])))})
   (set home/api-call api-call)
   (set home/admin-call admin-call)
   (set home/switch-to switch-to)

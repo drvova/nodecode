@@ -69,7 +69,7 @@
   [answer]
   (def rows (or (get answer "cells") []))
   (def out @[])
-  (each [heading index] [["Nodecode's hub" "hub"] ["The community's" "community"]]
+  (each [heading index] [["Nodecode's hub" "hub"] ["The community's hub" "community"]]
     (def members (filter |(= index (or ($ "index") "hub")) rows))
     (unless (empty? members)
       (array/push out @{:label heading :heading true})
