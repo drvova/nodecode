@@ -103,7 +103,7 @@
   (let* ([prelude-file (string-append lib-dir "/janet/prelude.janet")]
          [body (lower-program (read-janet-file input) (path-parent input)
                               (read-janet-file prelude-file) input)])
-    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)))
+    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names)))
       (begin (set-eval-prelude! ,(slurp-text prelude-file))
              ,@(if (and (pair? janet-exe) (car janet-exe)) `((set-janet-executable! ,(car janet-exe))) '())
              ,body))))

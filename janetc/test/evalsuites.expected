@@ -1,0 +1,19 @@
+(3 1 2 3)
+2
+true
+true
+true
+(1 {:a 2})
+@["top-level binding outer1 is shadowing another top-level binding"]
+@["binding outer1 is shadowing a top-level binding"]
+@["binding x is shadowing a binding"]
+@["top-level binding xxx is shadowing another top-level binding"]
+@["odd number of named arguments to `&named`"]
+@["unused named argument :w to"]
+@["odd number of named arguments to `&keys`"]
+@[]
+7
+8
+15
+(false "unknown symbol zz")
+:optimize
