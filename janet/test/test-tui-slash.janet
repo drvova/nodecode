@@ -1301,7 +1301,7 @@
   (check (nil? (dialog/current model)) "and closes the dialog")
   (frame/run-slash model "/usage fortnight")
   (check (nil? (dialog/current model)) "a range by no name opens nothing")
-  (check (string/find "no range by that name" (status-said model)) "and says so")
+  (check (string/find "No such range" (status-said model)) "and says so")
   (frame/run-slash model "/usage")
   (check (= 1 ((dialog/current model) :tab)) "alone, seven days"))
 

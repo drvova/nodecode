@@ -73,8 +73,10 @@
   (check (string/find "1 call has no price, so the spend is a floor." text))
   (check (string/find "1 of 2 turns failed." text))
   (check (string/find "m1" text))
-  (check (= "usage: no range by that name; /usage alone offers today, 7 days, 30 days and all"
-            (usage/headless-usage "fortnight")))
+  (check (= usage/range-refusal (usage/headless-usage "fortnight")))
+  (check (string/find "/usage takes today, 7 days" usage/range-refusal) "it names what it takes")
+  (each w ["7 days" "7  Days" "7" "week" "7d"] (check (= "7d" (usage/range-word w)) w))
+  (each w ["30 days" "30" "month"] (check (= "30d" (usage/range-word w)) w))
   (check (string/find "\nAll told, $0.25 across 1 session." (usage/headless-usage "all"))))
 
 (deftest "the frequent models rank by operator turns"

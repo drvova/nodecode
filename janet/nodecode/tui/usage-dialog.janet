@@ -199,7 +199,7 @@
   [model &opt args]
   (def range (usage/range-word args))
   (if (nil? range)
-    (do (composer/show-status model "usage: no range by that name; /usage alone offers today, 7 days, 30 days and all"
+    (do (composer/show-status model usage/range-refusal
                               :error-p true)
       nil)
     (let [d (dialog/open-picker-dialog
