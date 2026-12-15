@@ -58,6 +58,7 @@
 (import ./account-login)
 (import ./account-meter)
 (import ./usage-dialog)
+(import ../usage)
 (import ./cells-sheet)
 (import ./cell-panels)
 (import ./settings-sheet)
@@ -1450,7 +1451,7 @@
                               "" (open-details-dialog model)
                               "developer" (do (frame/toggle-tool-detail model :developer) (frame/render-state model))
                               "standard" (do (frame/toggle-tool-detail model :standard) (frame/render-state model))
-                              (show model "Usage: /details [developer|standard]" :error-p true))
+                              (refuse-args model "details" args (string "No view named “" args "”: /details takes developer or standard")))
                             [model nil])
                 "think" (fn [model args]
                           (if (empty? args) (open-effort-dialog model) (set-effort-named model args))
@@ -1459,7 +1460,9 @@
                           # `40', `40%' or `through TURN' (the line /context's history list runs).
                           (def t (string/trim args))
                           (def through (when (string/has-prefix? "through " t) (string/trim (string/slice t 8))))
-                          (def percent (unless through (scan-number (string/trimr t "%"))))
+                          # The dialog's own words too: all, half, a quarter, three quarters.
+                          (def named {"all" 100 "half" 50 "quarter" 25 "a quarter" 25 "three quarters" 75})
+                          (def percent (unless through (or (named (string/ascii-lower t)) (scan-number (string/trimr t "%")))))
                           (cond
                             (empty? t) (open-evict-dialog model)
                             (or (and through (not (empty? through))) (and (int? percent) (< 0 percent 101)))
@@ -1468,7 +1471,7 @@
                                       (fn [model v] (if (v :error) (show model (v :error) :error-p true)
                                                       (let [n (v "evicted_turn_count")]
                                                         (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
-                            (show model (home/unoffered "evict") :error-p true))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: /evict takes all, half, a quarter, a percent or through TURN")))
                           [model nil])
                 "execs" (bare "execs" home/run-execs)
                 "answer" (bare "answer" (fn [model]
@@ -1495,7 +1498,11 @@
                        [model nil])
                 "privacy" (bare "privacy" open-privacy-dialog)
                 "status" (bare "status" open-status-dialog)
-                "usage" (fn [model args] (open-usage-dialog model args) [model nil])
+                "usage" (fn [model args]
+                          (if (and (not (empty? (string/trim args))) (nil? (usage/range-word args)))
+                            (refuse-args model "usage" args (string "No range named “" (string/trim args) "”: /usage takes today, 7 days, 30 days or all"))
+                            (open-usage-dialog model args))
+                          [model nil])
                 "account" (bare "account" open-account-dialog)
                 "snapshots" (fn [model args] (if (empty? args) (do (open-snapshots-dialog model) [model nil])
                                                 (fallback model (string "/snapshots " args))))
@@ -1518,7 +1525,7 @@
                           (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
                                 (or (= words "new") (string/has-prefix? "new " words))
                                 (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
-                                (do (show model "/cells takes new NAME; /cells alone opens the sheet" :error-p true) [model nil])))
+                                (do (refuse-args model "cells" args "/cells takes new NAME; /cells alone opens the sheet") [model nil])))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (open-settings model)))
                 "gateway" (fn [model args]

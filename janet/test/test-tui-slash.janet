@@ -1305,7 +1305,7 @@
   (check (nil? (dialog/current model)) "and closes the dialog")
   (frame/run-slash model "/usage fortnight")
   (check (nil? (dialog/current model)) "a range by no name opens nothing")
-  (check (string/find "No such range" (status-said model)) "and says so")
+  (check (string/find "No range named “fortnight”" (status-said model)) "and says so")
   (frame/run-slash model "/usage")
   (check (= 1 ((dialog/current model) :tab)) "alone, seven days"))
 
@@ -2247,5 +2247,13 @@
   (frame/update model (msg/key :backspace))
   (dialog/dialog-input-insert d "éèê")
   (check (= "日本語é" (d :input)) "a paste fills what room is left, cut on a character"))
+
+(deftest "slash: every refused argument keeps the line to fix"
+  (def model (frame-model 100 30))
+  (each line ["/usage bogus" "/details bogus" "/cells board" "/evict lots"]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    (check (= line (editor/value (model :editor))) line)
+    (check (get-in model [:composer-status :error-p]) (string line " is refused"))))
 
 (finish)
