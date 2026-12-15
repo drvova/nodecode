@@ -524,14 +524,20 @@
      ,s))
 # janetc has no VM frames and no runtime compiler. debug/stack returns the frames that
 # natively compiled functions record when a program refers to debug/stack (with :function,
-# :name and :locals, innermost first), then one placeholder frame with no source position for
-# the top level; debug/stacktrace prints only the error line.
+# :name, :locals and, for the program's own functions, :source, :source-line and
+# :source-column), innermost first, then one placeholder frame with no source position for the
+# top level; debug/stacktrace prints the error line and then those frames as debug.c does.
 # compile, eval and friends belong to janetc's opt-in eval mode (lib/janetc/lower.sls).
 (defn debug/stack [fiber]
   (array/push (array ;(debug-frames fiber))
               @{:name "<unknown>" :source "<unknown>" :source-line 0 :source-column 0}))
 (defn debug/stacktrace [fiber &opt err prefix]
   (eprint (or prefix "") "error: " (if (bytes? err) err (describe err)))
+  (each fr (debug-frames fiber)
+    (eprin "  in " (or (fr :name) "<anonymous>"))
+    (if (fr :source) (eprin " [" (fr :source) "]"))
+    (if (fr :source-line) (eprin " on line " (fr :source-line) ", column " (fr :source-column)))
+    (eprint))
   fiber)
 
 # ---- more boot.janet macros and functions -------------------------------------------

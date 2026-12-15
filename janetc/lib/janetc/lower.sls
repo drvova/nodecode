@@ -148,7 +148,8 @@
                                (let* (b ...) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name (list t ...))) (f t ...))]))
           ct-env)
     ;; Compile-time code records no debug/stack frames.
-    (eval '(define-syntax %frame-entry (syntax-rules () [(_ f n t c) c])) ct-env)
+    (eval '(define-syntax %frame-entry (syntax-rules () [(_ f n t p c) c])) ct-env)
+    (eval '(define-syntax %at (syntax-rules () [(_ l c e) e])) ct-env)
     (eval '(define-syntax %frames-get (syntax-rules () [(_) #f])) ct-env)
     (eval '(define-syntax %frames-set! (syntax-rules () [(_ v) (void)])) ct-env)
     (vector-for-each
@@ -336,8 +337,20 @@
   (define fn-source-file jnil)
   ;; The form whose special is being lowered: (fn ...) keeps its source position through it.
   (define last-special-form #f)
+  ;; debug/stack positions: the latest source position (line . column) of a program form seen
+  ;; by lower-list, and the position of the function form being lowered, used by %frame-entry.
+  (define last-pos #f)
+  (define fn-pos #f)
+  (define (form-pos x)
+    (and fn-source-marks? (not ct-lowering?) (pair? x)
+         (let ([m (guard (c [#t '#(-1 -1)]) ($tuple/sourcemap x))])
+           (and (fx> (vector-ref m 0) 0) (cons (vector-ref m 0) (vector-ref m 1))))))
   (define (lower-fn form env)
-    (let ([code (lower-fn* form env)])
+    (let ([code (fluid-let ([fn-pos (or (form-pos form)
+                                        (and (pair? last-special-form) (eq? (cdr last-special-form) (cdr form))
+                                             (form-pos last-special-form))
+                                        (and fn-source-marks? (not ct-lowering?) last-pos))])
+                  (lower-fn* form env))])
       (if (and fn-source-marks? (= fn-depth 0) (not ct-lowering?) (not free-symbol-hook))
           (let ([src (guard (c [#t #f])
                        (quote-data (cond [(and defn-self (not (symbol? (cadr form))))
@@ -409,7 +422,8 @@
                      (set! binds (append binds `((,s ,(key-struct more)))))
                      (for-each (lambda (n) (bind! n `($get ,s ($kw ,(symbol->string n))))) (cdr rest)))]))
       ;; The function's own name is never linted as shadowing (specials.c, NO_SHADOWCHECK).
-      (let* ([frame (list '())]
+      (let* ([pos fn-pos]
+             [frame (list '())]
              [env (cons (cons fn-frame-key frame) env)]
              [env (let ([env (extend env names)]) (fluid-let ([eval-env #f]) (extend env (if named (list named) '()) 'fn)))]
              [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f] [defn-self #f])
@@ -421,6 +435,7 @@
              [code `(%frame-entry ,(and self (not (memq self names)) (mangle self))
                                   ,(and self (symbol->string self))
                                   (lambda () (list ,@(map (lambda (n) `(cons ',n ,(mangle n))) (frame-locals env code))))
+                                  ,(and pos (list (car pos) (cdr pos) (and (string? fn-source-file) fn-source-file)))
                                   ,code)]
              [code (if (null? binds) code `(let* ,binds ,code))]
              [code (if (and self (not (memq self names)))
@@ -796,7 +811,13 @@
         [(macro-form? x env) (lower (expand-macros x env) env)]
         [(and (symbol? head) (or (memq head core-specials) (not (bound? env head))) (special head)) => (lambda (h) (set! last-special-form x) (h args env))]
         [(jkw? head) (ordered '$method (cons (kw-ref head) (map (lambda (a) (lower a env)) args)))]
-        [else (lower-call head args env)])))
+        [else
+         ;; A call in a program form records its position for debug/stack (%at, kept by
+         ;; lower-program only when the program uses debug/stack).
+         (let ([p (form-pos x)])
+           (when p (set! last-pos p))
+           (let ([c (lower-call head args env)])
+             (if (and p (> fn-depth 0)) `(%at ,(car p) ,(cdr p) ,c) c)))])))
 
   ;; [a ;b] and @[;b c]: elements, with ;x spliced in, left to right.
   ;; An empty [] is the same constant as '(), as Janet's constant pool makes them one value.
@@ -1488,15 +1509,30 @@
                       (cond [(eq? e '$disasm) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))]
+           ;; A call's position is set once its arguments are evaluated, just before the call.
+           [at-call (lambda (l c e)
+                      (let ([set `(jframe-pos! ,l ,c)])
+                        (cond [(and (pair? e) (eq? (car e) 'let*) (pair? (cddr e)))
+                               (let ([r (reverse (cddr e))])
+                                 `(let* ,(cadr e) ,@(reverse (cdr r)) (begin ,set ,(car r))))]
+                              [(and (pair? e) (symbol? (car e)) (not (memq (car e) '(if let begin lambda quote set!))))
+                               (let* ([ts (map (lambda (a) (if (and (pair? a) (not (eq? (car a) 'quote))) (temp "a") a)) (cdr e))]
+                                      [bs (filter values (map (lambda (t a) (and (not (eq? t a)) `(,t ,a))) ts (cdr e)))])
+                                 `(let* ,bs (begin ,set (,(car e) ,@ts))))]
+                              [else `(begin ,set ,e)])))]
            [body (let walk ([e body])
                    (cond [(and (pair? e) (eq? (car e) '%frame-entry))
-                          (let ([code (walk (list-ref e 4))])
+                          (let ([code (walk (list-ref e 5))])
                             (if framed?
-                                (let ([s (temp "fs")] [r (temp "r")])
+                                (let ([s (temp "fs")] [r (temp "r")] [p (list-ref e 4)])
                                   `(let ([,s (jframes-get)])
-                                     (jframes-set! (cons (vector ,(cadr e) ,(caddr e) ,(walk (cadddr e))) ,s))
+                                     (jframes-set! (cons (vector ,(cadr e) ,(caddr e) ,(walk (cadddr e))
+                                                                 ,(if p (car p) 0) ,(if p (cadr p) 0) ,(and p (caddr p)))
+                                                         ,s))
                                      (let ([,r ,code]) (jframes-set! ,s) ,r)))
                                 code))]
+                         [(and (pair? e) (eq? (car e) '%at))
+                          (if framed? (at-call (cadr e) (caddr e) (walk (cadddr e))) (walk (cadddr e)))]
                          [(equal? e '(%frames-get)) (if framed? '(jframes-get) #f)]
                          [(and (pair? e) (eq? (car e) '%frames-set!)) (if framed? `(jframes-set! ,(cadr e)) '(void))]
                          [(and (pair? e) (eq? (car e) '%trace-entry))

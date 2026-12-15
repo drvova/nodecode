@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef jfn-source! set-bc-native-compiler! jtrace-on jtrace-call jframes-get jframes-set! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef jfn-source! set-bc-native-compiler! jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -1409,19 +1409,41 @@
   (define-thread-local current-fiber 0 #f)
   (define-thread-local root-fiber 1 #f)
   ;; debug/stack frames: a program that refers to debug/stack has each function push
-  ;; #(function name locals-thunk) here on entry and restore the list on return (lower.sls,
+  ;; #(function name locals-thunk line column source) here on entry and restore the list on return (lower.sls,
   ;; %frame-entry); other programs never touch it. Outside any fiber the list lives in root-frames.
   (define-thread-local root-frames 10 '())
   (define (jframes-get) (let ([f current-fiber]) (if f (jfiber-frames f) root-frames)))
   (define (jframes-set! v) (let ([f current-fiber]) (if f (jfiber-frames-set! f v) (set! root-frames v))))
+  ;; Before each call in a recorded function, the frame's current position becomes the call's
+  ;; (as the VM's pc selects a sourcemap entry); %at in lower.sls.
+  (define (jframe-pos! line col)
+    (let ([fs (jframes-get)])
+      (when (pair? fs) (let ([fr (car fs)]) (vector-set! fr 3 line) (vector-set! fr 4 col)))))
+  ;; Stack trace lines as debug.c janet_stacktrace_ext prints them, for the recorded frames.
+  (define (display-frames frames e)
+    (for-each (lambda (fr)
+                (display "  in " e)
+                (display (or (vector-ref fr 1) "<anonymous>") e)
+                (when (vector-ref fr 5) (display " [" e) (display (vector-ref fr 5) e) (display "]" e))
+                (when (fx> (vector-ref fr 3) 0)
+                  (display " on line " e) (display (vector-ref fr 3) e)
+                  (display ", column " e) (display (vector-ref fr 4) e))
+                (newline e))
+              frames))
   ;; (debug/stack fiber) frames for the recorded functions, innermost first, shaped as
   ;; debug.c doframe: :function, :name and :locals (the parameters and the enclosing locals the
-  ;; function refers to, with their current values). janetc keeps no pc, slots or sources.
+  ;; function refers to, with their current values), and :source, :source-line and
+  ;; :source-column (the function form's position, then that of the latest call it made) when
+  ;; the function comes from the program's source. janetc keeps no pc or slots.
   (define ($debug-frames fb)
     (list->vector (map (lambda (fr)
            (let ([t (new-table)] [loc (new-table)])
              (when (vector-ref fr 0) ($put t ($kw "function") (vector-ref fr 0)))
              (when (vector-ref fr 1) ($put t ($kw "name") (vector-ref fr 1)))
+             (when (vector-ref fr 5) ($put t ($kw "source") (vector-ref fr 5)))
+             (when (fx> (vector-ref fr 3) 0)
+               ($put t ($kw "source-line") (vector-ref fr 3))
+               ($put t ($kw "source-column") (vector-ref fr 4)))
              (for-each (lambda (b) ($put loc (car b) (cdr b))) (reverse ((vector-ref fr 2))))
              ($put t ($kw "locals") loc)
              t))
@@ -1515,7 +1537,11 @@
         (jfiber-sig-set! fb 0)
         (jfiber-status-set! fb 'dead)
         r)))
+  ;; The error a fiber with recorded frames (debug/stack programs) last failed with, and those
+  ;; frames, for the uncaught error report once the root task's error leaves it.
+  (define failed-frames #f)
   (define (fiber-failed! fb c)
+    (when (pair? (jfiber-frames fb)) (set! failed-frames (cons c (jfiber-frames fb))))
     (jfiber-error-set! fb c) (jfiber-sig-set! fb sig-error) (jfiber-status-set! fb 'error)
     (jerror-value c))
   (define (fiber-start fb val)
@@ -1530,7 +1556,12 @@
           (begin
             (flush-output-port (current-output-port))
             (let ([e (current-error-port)])
-              (display "error: " e) (display (to-string (jerror-value c)) e) (newline e) (flush-output-port e))
+              (display "error: " e) (display (to-string (jerror-value c)) e) (newline e)
+              (display-frames (cond [(pair? root-frames) root-frames]
+                                    [(and failed-frames (eq? (car failed-frames) c)) (cdr failed-frames)]
+                                    [else '()])
+                              e)
+              (flush-output-port e))
             (exit 1)))))
   ;; janet_call (vm.c): a function the runtime calls back (a *out* function) runs with
   ;; coerce_error set, so an await anywhere, or another signal from the calling fiber, is
@@ -4318,10 +4349,14 @@
       [(now) (schedule! fb (cadr req))]))
   ;; Runs a task until it waits or ends. Errors in the root task end the program; in other
   ;; tasks they are reported on stderr and the loop goes on, as without a supervisor.
-  (define (report-task-error v)
-    (flush-output-port (current-output-port))
-    (let ([e (current-error-port)])
-      (display "error: " e) (display (to-string v) e) (newline e) (flush-output-port e)))
+  (define report-task-error
+    (case-lambda
+      [(v) (report-task-error v '())]
+      [(v frames)
+       (flush-output-port (current-output-port))
+       (let ([e (current-error-port)])
+         (display "error: " e) (display (to-string v) e) (newline e)
+         (display-frames frames e) (flush-output-port e))]))
   (define (step! fb v root)
     (if (and (not (eq? fb root)) (memq (jfiber-status fb) terminal-statuses))
         ;; janet_loop1 resuming a finished task (one cancelled after it ended): the resume
@@ -4345,7 +4380,7 @@
                      (unless (or (fx= sig sig-await) (fx= sig sig-yield))
                        (cond [(and sup (or (fx= sig 0) (logbit? sig (jfiber-mask fb))))
                               (chan-push-nowait! sup (supervisor-event fb sup))]
-                             [(eq? (jfiber-status fb) 'error) (report-task-error r)])))
+                             [(eq? (jfiber-status fb) 'error) (report-task-error r (jfiber-frames fb))])))
                    r))])
       (cond [(fx= (or (jfiber-sig fb) 0) sig-await) (park! fb r)]
             [(eq? (jfiber-status fb) 'pending) (schedule! fb jnil)])

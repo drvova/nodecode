@@ -143,11 +143,16 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   function, innermost first, with `:name`, `:function` (named functions) and `:locals` (the
   parameters and the enclosing locals the function refers to, at their current values; locals
   defined later in its own body are not included), then one placeholder frame without a source
-  position for the top level. There are no `:pc`, `:slots` or source positions, and builtins get
-  no frames. Frames are only recorded when the program (or a module it imports) refers to
-  `debug/stack`; each function then pushes a frame on entry and pops it on return, which costs
-  an allocation per call and turns tail calls into ordinary calls. `debug/stacktrace` prints only
-  the error line. Image functions are absent.
+  position for the top level. Functions from the program's source also get `:source` (the file)
+  and `:source-line`/`:source-column`: the function form's position, then that of each call the
+  function makes, set just before the call (so a failed fiber's frames point at the failing
+  call). There are no `:pc` or `:slots`, and builtins get no frames. Frames are only recorded
+  when the program (or a module it imports) refers to `debug/stack` or `debug/stacktrace`; each
+  function then pushes a frame on entry and pops it on return, which costs an allocation per
+  call and turns tail calls into ordinary calls, and each call stores its position in the frame.
+  `debug/stacktrace` and the uncaught-error report print the recorded frames as
+  `  in name [file] on line L, column C` (no top-level `_thunk` or builtin lines); other
+  programs print only the error line. Image functions are absent.
   `debug/fbreak`/`debug/unfbreak` accept any pc and break on entry: the call raises a debug
   signal (the fiber is left `:debug` and resumable) before the body runs. They share `trace`'s
   entry hook: named functions compiled from Janet (`defn`, `(fn name ...)`) test it on entry,

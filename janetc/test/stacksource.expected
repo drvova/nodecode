@@ -1,0 +1,9 @@
+inner true 7:11
+outer true 13:6
+3
+named-fn true 17:35
+bad true 22:14
+mid true 23:14
+error: oops
+  in bad [src] on line 22, column 14
+  in mid [src] on line 23, column 14
