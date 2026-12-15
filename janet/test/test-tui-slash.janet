@@ -1328,6 +1328,15 @@
   (type-string model "zq")
   (check (not (rows-carry? (frame/compose-frame model) "delete")) "no row matches: del not offered"))
 
+(deftest "from 11 rows up a turn's answer keeps rows past its status and blank (12 and 13 rows included)"
+  (def model (frame-model 40 30))
+  (ig/ingest-submitted-prompt (model :state) "hello")
+  (each h [11 12 13 14 15 16 18 20]
+    (frame/update model (msg/window-size 40 h))
+    (frame/compose-frame model)
+    (def band ((model :band) :height))
+    (check (>= band 4) (string h " rows: the band " band))))
+
 (deftest "organism.note: a notice row once a chat has begun, once per text, never on the landing screen"
   (defn note [model text] (frame/fold-frame model @{"payload" @{"type" "organism.note" "text" text}}))
   (defn notes [model] (filter |(= :system-notice ($ :kind)) (ig/transcript-rows (model :state))))

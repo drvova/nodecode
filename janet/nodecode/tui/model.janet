@@ -50,9 +50,10 @@
   ((theme/body-gutter :prose) 2))
 
 (defn shell-footer?
-  "Whether the shell carries the footer and the boxed composer (12+ rows)."
+  "Whether the shell carries the footer and the boxed composer (14+ rows):
+  below, their three rows more would leave a turn's answer none."
   [height]
-  (>= height 12))
+  (>= height 14))
 
 (defn composer-left-margin "Canvas columns left of the composer." [height]
   (if (shell-footer? height) 2 0))
