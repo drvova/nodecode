@@ -138,7 +138,12 @@
   (array/push (m :script) {:status 400 :body "{\"error\":{\"message\":\"the model is down\"}}"})
   (def failed (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "still there?"})) ""))
   (check (and (string/find "the model is down" failed) (not (string/find "<struct" failed))) failed)
-  (check (string/find "question must be" (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" sid})) ""))))
+  (check (string/find "question must be" (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" sid})) "")))
+  (def empty-sid (turn/new-session :cwd (workspace)))
+  (def asked (length (m :requests)))
+  (def none (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" empty-sid "question" "what now?"})) ""))
+  (check (string/find "Nothing to ask about yet" none) (string "a session with no turns: " none))
+  (check (= asked (length (m :requests))) "and no model call is spent on it"))
 
 (deftest "btw: only the turns the conversation still holds, a fork's inherited ones among them"
   (def sid (turn/new-session :cwd (workspace)))
@@ -155,9 +160,10 @@
   (check (string/find "Person: child prompt" (api/btw-context child)) "then its own")
   (slash "/clear" sid)
   (check (not (string/find "SECRET" (api/btw-context sid))) "a cleared session shows nothing of before")
-  (array/push (m :script) {:text "Nothing yet."})
-  (cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "what did I ask?"})
-  (check (not (string/find "SECRET" (string/format "%j" ((last (m :requests)) :json)))) "nor does /btw's call"))
+  (def asked (length (m :requests)))
+  (def none (or (refused |(cells/api "POST" "/api/gateway/btw" {"session_id" sid "question" "what did I ask?"})) ""))
+  (check (string/find "Nothing to ask about yet" none) (string "/btw has nothing to read, and says so: " none))
+  (check (= asked (length (m :requests))) "nor does /btw make a call over it"))
 
 (deftest "a fork standing by keeps a name for its first prompt, and is named Fork of its parent till then"
   (def sid (turn/new-session :cwd (workspace)))

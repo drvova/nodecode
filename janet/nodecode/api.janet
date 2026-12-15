@@ -1819,6 +1819,8 @@
   [text cap]
   (if (> (length text) cap) (string "…" (util/clip-utf8 text cap true)) text))
 
+(def- btw-nothing-text "Nothing to ask about yet: /btw answers over this session's turns, and it has none")
+
 (defn btw-context
   "SID's recent turns as plain text: each prompt's and answer's words the
   conversation still holds -- its head's chain, a fork's inherited turns
@@ -1850,8 +1852,12 @@
     (error (string "a /btw question holds at most " btw-question-cap " bytes")))
   (def thread (seq [h :in (or history []) :when (dictionary? h)]
                 (string "Side question: " (h "question") "\nYour answer: " (h "answer") "\n\n")))
+  (def context (btw-context sid))
+  # Nothing to ask about: no turns and no thread -- say so, spending no call.
+  (when (and (util/blank? context) (empty? thread))
+    (error btw-nothing-text))
   (side/complete btw-instruction
-                 (string "<session>\n" (btw-context sid) "\n</session>\n\n"
+                 (string "<session>\n" context "\n</session>\n\n"
                          (clip-front (string ;thread) btw-thread-cap) "Side question: " question)
                  :session-id sid :purpose "btw" :max-tokens btw-max-tokens))
 
@@ -2813,6 +2819,8 @@
          (when (> (length (body "question")) btw-question-cap)
            (refuse 400 "invalid_request" (string "question holds at most " btw-question-cap " bytes")))
          (def history (if (indexed? (body "history")) (body "history") []))
+         (when (and (empty? history) (util/blank? (btw-context sid)))
+           (refuse 409 "nothing_to_ask" btw-nothing-text))
          (def [ok v] (try [true (btw-answer sid (body "question") history)] ([e] [false e])))
          (unless ok (refuse 502 "btw_failed" (account/error-text v)))
          @{"text" v}))
