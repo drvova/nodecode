@@ -925,9 +925,9 @@
                 most (and (= :most (dialog :label-column)) (>= (length widths) 10))
                 # A row with no detail runs across the detail column, and a
                 # headline's detail yields: neither sizes the label column.
+                detailed? (fn [row] (or (pos? (length (or (row :detail) ""))) (row :detail-segs)))
                 sizing (seq [[w row] :in (map tuple widths (dialog :rows))
-                             :when (and (or (pos? (length (or (row :detail) ""))) (row :detail-segs))
-                                        (not (row :detail-yields)) (not (row :no-size)))]
+                             :when (and (detailed? row) (not (row :detail-yields)) (not (row :no-size)))]
                          (w 1))
                 label-widths (if (empty? sizing) (map |($ 1) widths) sizing)
                 columns @[(if tabbed 0 (max 0 ;(map |($ 0) widths)))
@@ -954,7 +954,11 @@
               # A badged row (`current') keeps its whole title while the
               # details still keep what they need (14 columns at least): the badge is what marks it,
               # and a cut title beside it reads as two things.
-              (def badged (max 0 ;(seq [[w row] :in (map tuple widths (dialog :rows)) :when (row :badge)] (w 1))))
+              # (A badged row with no detail runs across the detail
+              # column: it needs no room in the label column.)
+              (def badged (max 0 ;(seq [[w row] :in (map tuple widths (dialog :rows))
+                                        :when (and (row :badge) (detailed? row))]
+                                    (w 1))))
               (when (and (> badged (columns 1))
                          # Not at the cost of the other rows' details: their
                          # counts cut to "2 …" read as nothing.
@@ -962,10 +966,23 @@
                              (max 14 (min 32 (+ 3 (max 0 ;(seq [r :in (dialog :rows) :when (not (r :badge))]
                                                             (theme/text-display-width (string (or (r :detail) "") (or (r :suffix) ""))))))))))
                 (put columns 1 badged))
+              # Where most rows' details yield (the models, the
+              # snapshots), they are the list itself, not a headline over
+              # it: where their names and every detail fit, they line up.
+              (def yielding (seq [[w row] :in (map tuple widths (dialog :rows))
+                                  :when (and (row :detail-yields) (detailed? row) (not (row :no-size)))]
+                              (w 1)))
+              (def yields-width (max 0 ;yielding))
+              (when (and (>= (length yielding) 2)
+                         (> (* 2 (length yielding)) (length (filter |(and (detailed? $) (not ($ :no-size))) (dialog :rows))))
+                         (> yields-width (columns 1))
+                         (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) yields-width) detail-need))
+                (put columns 1 yields-width))
               # A narrow panel keeps a name its first 12 columns (and a
               # badge's beside it): the details give way, cut with their mark.
-              (def badge-room (if (some |($ :badge) (dialog :rows)) 10 0))
-              (def floor (min (max 0 ;(map |($ 1) widths)) (+ 12 badge-room)
+              (def badge-room (if (some |(and ($ :badge) (detailed? $)) (dialog :rows)) 10 0))
+              (def floor (min (max 0 ;(seq [[w row] :in (map tuple widths (dialog :rows)) :when (detailed? row)] (w 1)))
+                              (+ 12 badge-room)
                               (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) 8)))
               (when (< (columns 1) floor) (put columns 1 floor))
               # :no-size names (cut at the column the others set) take

@@ -1398,15 +1398,18 @@
   (def long-title "A session title long enough to push every stat value far to the right of its name")
   (stub-account @{"/api/gateway/usage?range=7d"
                   (let [u (usage-answer "7d")] (put-in u ["sessions" 0 "title"] long-title) u)})
-  (def model (frame-model 80 30))
-  (put model :client @{})
-  (frame/run-slash model "/usage")
-  (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
-  (def spend (find |(string/find "at API prices" $) frame))
-  (def name-at (string/find "Spend" spend))
-  (def value-at (string/find "$1.25" spend))
-  (check (< (- value-at name-at) 28) (string "the value sits by the stats' names: " spend))
-  (check (rows-carry? frame "…") "the long title cut with a mark"))
+  # (At 140 too: the other tabs' headlines, whose details yield, widen
+  # nothing either.)
+  (each w [80 140]
+    (def model (frame-model w 30))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def spend (find |(string/find "at API prices" $) frame))
+    (def name-at (string/find "Spend" spend))
+    (def value-at (string/find "$1.25" spend))
+    (check (< (- value-at name-at) 28) (string w ": the value sits by the stats' names: " spend))
+    (when (= w 80) (check (rows-carry? frame "…") "the long title cut with a mark"))))
 
 (deftest "snapshots-like footer: del is a row key, gone when nothing matches"
   (def model (frame-model 100 30))

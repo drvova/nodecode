@@ -388,4 +388,24 @@
   (def main (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (find |(string/find "Type to search models…" $) main) "Main still searches models"))
 
+(deftest "model picker at 120: every model's detail starts at one column; a Connect list's badges widen no column"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 120 20))
+  (def rows (models/models-rows {"models" [{"provider" "anthropic" "model" "a" "name" "Claude Sonnet 5.5" "context" 1000000}
+                                           {"provider" "anthropic" "model" "b" "name" "Claude Opus 4.5" "context" 200000}
+                                           {"provider" "anthropic" "model" "c" "name" "Claude Haiku 4.5 (latest)" "context" 200000}]}))
+  (put (rows 1) :badge ["main" :success])
+  (dialog/open-picker-dialog model "Models" [(dialog/picker-row :label "Connect a provider…" :value :connect :detail "save a provider's key") ;rows] nil)
+  (def shown (map lay/plain-frame-row (frame/compose-frame model)))
+  (def at (seq [r :in shown :when (string/find " context" r)] (or (string/find "1M context" r) (string/find "200k context" r))))
+  (check (and (= 3 (length at)) (all |(= $ (first at)) at)) (string/format "detail columns %j\n%s" at (string/join shown "\n")))
+  (frame/update model (msg/key :escape))
+  (dialog/open-picker-dialog model "Connect"
+                             [(dialog/picker-row :label "anthropic" :value 1 :badge ["connected (env)" :success])
+                              (dialog/picker-row :label "google" :value 2 :detail "aistudio.google.com")
+                              (dialog/picker-row :label "openrouter" :value 3 :detail "openrouter.ai/keys")] nil)
+  (def shown (map lay/plain-frame-row (frame/compose-frame model)))
+  (def g (find |(string/find "aistudio" $) shown))
+  (check (and g (string/find "google      aistudio.google.com" g)) (string/join shown "\n")))
+
 (finish)
