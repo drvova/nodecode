@@ -389,6 +389,18 @@
     (dialog/picker-tab-mutate d (- tab (d :tab)))
     (check (= at (strip-row)) (string/format "tab %d: the strip on row %j, not %j" tab at (strip-row)))))
 
+(deftest "/models: the panel opens at its tallest tab's height, so a first visit to a longer tab keeps the strip put"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 120 36))
+  (def rows (models/models-rows {"models" (seq [i :range [0 3]] {"provider" "acme" "model" (string i) "name" (string "Acme " i) "context" 200000})}))
+  (each i (range 8) (array/push rows (dialog/picker-row :label (string "Side " i) :tab "aux" :detail "side work")))
+  (def d (dialog/register-picker-tabs (dialog/open-picker-dialog model "Models" rows nil) models/models-tabs 0))
+  (defn strip-row [] (find-index |(string/find "Auxiliary" $) (map lay/plain-frame-row (frame/compose-frame model))))
+  (def at (strip-row))
+  (each tab [1 0 2 3]
+    (dialog/picker-tab-mutate d (- tab (d :tab)))
+    (check (= at (strip-row)) (string/format "tab %d: the strip on row %j, not %j" tab at (strip-row)))))
+
 (deftest "model picker at 40 columns: the window's size gives way before a name loses its version"
   (def model (m/make-model :session-id "s-a"))
   (frame/update model (msg/window-size 40 12))

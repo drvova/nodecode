@@ -757,11 +757,34 @@
     (length field)
     (max 1 (length (picker-visible-rows dialog)))))
 
-(defn dialog-body-height
-  "Body rows the panel holds; a live query never shrinks it, nor a step to a
-  shorter tab (the strip stays where it was clicked)."
+(defn- tallest-tab-rows
+  "Body rows the tallest of DIALOG's tabs fills at WIDTH, so a tabbed panel
+  opens at the height every tab fits and no first visit moves the strip.  A
+  dialog that lays its rows out anew for each tab (:on-tab) holds only the
+  current tab's rows, so it is measured at that tab."
   [dialog width]
-  (def rows (dialog-content-rows dialog width))
+  (def tabs (dialog :tabs))
+  (if (or (nil? tabs) (dialog :on-tab)) (dialog-content-rows dialog width)
+    (let [key [(dialog :rows) (length (dialog :rows)) (dialog :search) width]
+          memo (dialog :tallest-tab-memo)]
+      (if (and memo (= (memo 0) key)) (memo 1)
+        (let [here (dialog :tab)
+              visible (dialog :visible-memo)
+              tallest (max ;(seq [i :range [0 (length tabs)]]
+                              (put dialog :tab i)
+                              (put dialog :visible-memo nil)
+                              (dialog-content-rows dialog width)))]
+          (put dialog :tab here)
+          (put dialog :visible-memo visible)
+          (put dialog :tallest-tab-memo [key tallest])
+          tallest)))))
+
+(defn dialog-body-height
+  "Body rows the panel holds: a tabbed panel its tallest tab's; a live query
+  never shrinks it, nor a step to a shorter tab (the strip stays where it
+  was clicked)."
+  [dialog width]
+  (def rows (tallest-tab-rows dialog width))
   (def held (and (or (pos? (length (dialog :search))) (dialog :tabs)) (dialog :body-floor)))
   (def floor (max rows (or held 0)))
   (put dialog :body-floor floor)
