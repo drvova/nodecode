@@ -252,8 +252,10 @@
 # --------------------------------------------------------------- the footer
 
 (def- workspace-label-memo @{})
-(defn workspace-footer-label "The cwd home-abbreviated: `~/src/thing'." []
-  (def cwd (os/cwd))
+(defn workspace-footer-label
+  "The folder MODEL's session works in, home-abbreviated: `~/src/thing'."
+  [model]
+  (def cwd (m/session-directory model))
   # Kept for the folder it was worked out for: a move gets its own.
   (unless (= cwd (workspace-label-memo :cwd))
     (put workspace-label-memo :cwd cwd)
@@ -374,11 +376,11 @@
                              (chrome-left-room width))))
   (def profile (paths/profile-name))
   (def places
-    [[(seg :text (string profile " · " (workspace-footer-label) " · gateway") :tone :muted)]
-     [(seg :text (string (workspace-footer-label) " · gateway") :tone :muted)]
-     [(seg :text (workspace-footer-label) :tone :muted)]
+    [[(seg :text (string profile " · " (workspace-footer-label model) " · gateway") :tone :muted)]
+     [(seg :text (string (workspace-footer-label model) " · gateway") :tone :muted)]
+     [(seg :text (workspace-footer-label model) :tone :muted)]
      # A long folder is named by its end rather than dropped.
-     ;(seq [w :in [28 16]] [(seg :text (text/clip-path (workspace-footer-label) w) :tone :muted)])])
+     ;(seq [w :in [28 16]] [(seg :text (text/clip-path (workspace-footer-label model) w) :tone :muted)])])
   # The nodecode.ai meter (tui/account-meter) leads while it fits: it is
   # shed after the profile and the gateway, before the folder.
   (def meter (account-meter/meter-segs model provider))

@@ -405,6 +405,12 @@
   "The session MODEL works in: its gateway lane's, once it has one."
   [model] (or (get-in model [:client :session-id]) (model :session-id)))
 
+(defn session-directory
+  "The folder MODEL's session works in, where its tools run: the one the
+  session says (:session-cwd), else this shell's."
+  [model]
+  (or (model :session-cwd) (os/cwd)))
+
 (defn make-model
   "A fresh TUI model for SESSION-ID; CLIENT is the gateway lane
   (tui/gateway.janet) or nil in tests."

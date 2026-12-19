@@ -890,14 +890,11 @@
   display to show it on, or Windows): /changes offers Enter open only then."
   (fn [] (or (= :windows (os/which)) (sys/open-argv "file:///"))))
 
-(defn session-directory "The folder MODEL's session works in." [model]
-  (or (model :session-cwd) (os/cwd)))
-
 (defn open-changed-file
   "Open PATH, a ledger path, resolved against the session's folder, with
   the desktop's opener; the notice."
   [model path]
-  (def abs (if (md/absolute-path? path) path (util/path-join (session-directory model) path)))
+  (def abs (if (md/absolute-path? path) path (util/path-join (m/session-directory model) path)))
   (def taken (when-let [uri (md/file-uri abs) cmd (changed-file-opener uri)] (cmd)))
   (if taken (string "Opened " path) (string "Nothing here opens files: " path)))
 
@@ -1666,11 +1663,12 @@
   nil)
 
 (defn open-export-dialog
-  "/export typed alone: this folder, or a folder or file it asks for."
+  "/export typed alone: this folder, the session's (where its tools run
+  and the footer names), or a folder or file it asks for."
   [model]
   (if (paint/home-screen? model)
     (show model "Nothing to export yet: the session has no prompt")
-    (let [here (string (os/cwd) "/")]
+    (let [here (string (string/trimr (m/session-directory model) "/\\") "/")]
       (var choice nil)
       (set choice (dialog/open-picker-dialog
         model "Export as Markdown"
