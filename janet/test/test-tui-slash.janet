@@ -1562,7 +1562,7 @@
   (put state :session-usage @{:input 1000 :output 10 :cached 620000 :cost-known true :cost 0.0112})
   (put state :context-usage @{:input 3000 :cached 0 :cache-write 0})
   (frame/render-state model)
-  (def top (mouse/plain-frame-row (first (frame/compose-frame model))))
+  (def top (string/join (take 3 (map mouse/plain-frame-row (frame/compose-frame model))) "\n"))
   (check (not (string/find "$0.01" top)) (string "no spend on the landing: " top))
   (check (not (string/find "cache" top)) (string "no cache share on the landing: " top)))
 
