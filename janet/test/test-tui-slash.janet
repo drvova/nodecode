@@ -1363,7 +1363,7 @@
   (def rows [;(frame/compose-frame model)
              ;(map |(string ($ :label) "  " ($ :detail)) (dialog/picker-visible-rows d))])
   (each what ["Today, $1.25 across 2 sessions." "since Dec 1 · API-equivalent prices" "Spend" "$1.25  at API prices"
-              "Model calls" "12  requests to a model" "5 turns" "50%  of the prompt reads" "820ms  slow ones 2.4s"
+              "Model calls" "12  requests to a model" "5 turns" "50.0%  of the prompt reads" "820ms  slow ones 2.4s"
               "Models" "cyber-v1" "Costliest sessions" "Costly today" "src/app" "Folders" "nodecode.ai account" "Base plan"]
     (check (rows-carry? rows what) (string "today says " what)))
   (check (rows-carry? (frame/compose-frame model) "calls · cache hit · spend") "a table's column header still shows")

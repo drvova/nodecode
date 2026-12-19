@@ -110,17 +110,32 @@
         (< v 999950) (tenths-of 1000 "k")
         (tenths-of 1000000 "M")))
 
-(defn format-cache-hit-percent
-  "Cache reads over input plus cache reads, half-up: one decimal below 99%,
-  two at or above."
-  [input cached]
-  (def cached (or cached 0))
-  (def whole (+ (or input 0) cached))
-  (def centi (if (zero? whole) 0 (min 10000 (math/floor (/ (+ (* cached 10000) (math/floor (/ whole 2))) whole)))))
+(defn- centi-percent-text
+  "CENTI hundredths of a percent as a share reads: one decimal below 99%,
+  two at or above. SHORT, a share short of the whole, never reads 100%."
+  [centi short]
+  (def centi (if (and short (>= centi 10000)) 9999 (min 10000 (max 0 centi))))
   (def tenths (math/floor (/ (+ centi 5) 10)))
   (if (>= tenths 990)
     (string/format "%d.%02d%%" (math/floor (/ centi 100)) (% centi 100))
     (string/format "%d.%d%%" (math/floor (/ tenths 10)) (% tenths 10))))
+
+(defn share-percent
+  "SHARE, a fraction of one, as a percent (half-up, as centi-percent-text
+  reads it); a dash for no number."
+  [share]
+  (if (number? share)
+    (centi-percent-text (math/floor (+ 0.5 (* share 10000))) (< share 1))
+    "-"))
+
+(defn format-cache-hit-percent
+  "Cache reads over input plus cache reads, half-up: one decimal below 99%,
+  two at or above, never 100% while any input was fresh."
+  [input cached]
+  (def cached (or cached 0))
+  (def whole (+ (or input 0) cached))
+  (centi-percent-text (if (zero? whole) 0 (math/floor (/ (+ (* cached 10000) (math/floor (/ whole 2))) whole)))
+                      (< cached whole)))
 
 (defn- model-names-provider? [provider model-id]
   (def end (length provider))

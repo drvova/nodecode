@@ -2152,7 +2152,7 @@
       (today "Calls / turns / failed"
              (string/join (seq [k :in ["calls" "turns" "failed_turns"]] (string (or (field totals k) "unavailable"))) " / "))
       (today "Cache / TTFT p50 / p90"
-             (string (usage/share-text (field totals "cached_share")) " / " (usage/ms-text (field usage "wait_p50_ms"))
+             (string (tfmt/share-percent (field totals "cached_share")) " / " (usage/ms-text (field usage "wait_p50_ms"))
                      " / " (usage/ms-text (field usage "wait_p90_ms"))))))
   (row "Refresh snapshots" "Enter · activity and notices update from the runtime stream" :muted :refresh)
   rows)

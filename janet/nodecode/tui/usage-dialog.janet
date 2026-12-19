@@ -18,6 +18,7 @@
 (import ../util)
 (import ../usage)
 (import ./theme)
+(import ./format)
 (import ./composer)
 (import ./dialog)
 (import ./paint)
@@ -122,7 +123,7 @@
                       ["Model calls" (util/grouped (or (field totals "calls") 0)) "requests to a model"]
                       ["Sessions" (util/grouped (or (field totals "sessions") 0))
                        (usage/counted (or (field totals "turns") 0) "turn")]
-                      ["Cache hit" (usage/share-text (field totals "cached_share"))
+                      ["Cache hit" (format/share-percent (field totals "cached_share"))
                        # The header's share is the turns' alone: say this one
                        # counts the side work too, when there was any.
                        (if (pos? (or (field (field usage "side_calls") "calls") 0))
@@ -136,7 +137,7 @@
              (r name (string (lay/spaces (- most (theme/text-display-width value))) value "  " words))))
         ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
-                |(string (util/grouped (or (field $ "calls") 0)) " · " (usage/share-text (field $ "cached_share"))
+                |(string (util/grouped (or (field $ "calls") 0)) " · " (format/share-percent (field $ "cached_share"))
                          " · " (usage/usd-text (field $ "cost_usd"))))
         ;(table (if cost "Costliest sessions" "Busiest sessions") "enter opens one" sessions
                 |(let [title (field $ "title")] (if (and (string? title) (pos? (length title))) title (string (field $ "id"))))

@@ -37,6 +37,7 @@
 (import ./catalog)
 (import ./registry)
 (import ./term/width)
+(import ./tui/format)
 
 (def schema-version "The journal's shape; another one is derived again." 1)
 
@@ -563,6 +564,8 @@
   "VALUE in dollars as a reader counts them, a dash for no price."
   [v]
   (cond (not (number? v)) "-"
+        # Spent, though under a tenth of a cent: never "$0.000", which reads as free.
+        (and (pos? v) (< v 0.001)) "<$0.001"
         (< v 0.01) (string/format "$%.3f" v)
         (string/format "$%.2f" v)))
 
@@ -575,7 +578,6 @@
         (< ms 10000) (string/format "%.1fs" (/ ms 1000))
         (util/duration-text (/ ms 1000))))
 
-(defn share-text [share] (if (number? share) (string (math/round (* 100 share)) "%") "-"))
 
 (defn folder-tail
   "DIR's last N (two unless said) segments: what tells one project from another."
@@ -649,7 +651,7 @@
             (cond (and (number? saved) (> saved 0.005)) (string "Reusing the prompt from cache saved about " (usd-text saved) ".")
                   (and (number? saved) (< saved -0.005))
                   (string "Writing the prompt to cache cost about " (usd-text (- saved)) " more than reading it back saved.")
-                  (field totals "cached_share") (string "The cache answered " (share-text (field totals "cached_share")) " of prompt reads."))
+                  (field totals "cached_share") (string "The cache answered " (format/share-percent (field totals "cached_share")) " of prompt reads."))
             (when (pos? acct)
               (string (if (= acct 1) "1 call ran" (string (util/grouped acct) " calls ran"))
                       " on your nodecode.ai account, paid in its plan's requests or its credit."))
@@ -704,7 +706,7 @@
     (buffer/push out "\n" (pad "model" 32) " " (pad "calls" 8 true) " " (pad "cache" 6 true) " " (pad "spend" 9 true) "\n")
     (each m (slice models 0 (min 6 (length models)))
       (buffer/push out (pad (clip (field m "model") 32) 32) " " (pad (util/grouped (or (field m "calls") 0)) 8 true) " "
-                   (pad (share-text (field m "cached_share")) 6 true) " " (pad (usd-text (field m "cost_usd")) 9 true) "\n")))
+                   (pad (format/share-percent (field m "cached_share")) 6 true) " " (pad (usd-text (field m "cost_usd")) 9 true) "\n")))
   (def rows (or (field usage "sessions") []))
   (unless (empty? rows)
     (buffer/push out "\n" (if cost "costliest sessions" "busiest sessions") "\n")

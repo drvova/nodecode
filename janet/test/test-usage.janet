@@ -156,4 +156,17 @@
   (def at (map |(text/display-width (string/slice $ 0 (string/find "h1/work" $))) rows))
   (check (= (at 0) (at 1)) (string "the folder column lines up: " (string/format "%q" at))))
 
+(import /nodecode/tui/format)
+(deftest "a share never reads 100% short of the whole, nor a spend $0.000"
+  (check (= "74.1%" (format/share-percent (/ 3000 4050))) (format/share-percent (/ 3000 4050)))
+  (check (= "99.99%" (format/share-percent 0.99999)) "short of the whole: never 100%")
+  (check (= "100.00%" (format/share-percent 1)) "the whole")
+  (check (= "99.85%" (format/share-percent 0.9985)) "two decimals at 99% and over, as the header reads")
+  (check (= "-" (format/share-percent nil)))
+  (check (= (format/format-cache-hit-percent 1 9999999) "99.99%") "the header's share: one fresh token keeps it under 100%")
+  (check (= "<$0.001" (usage/usd-text 0.0004)) "spent, under a tenth of a cent")
+  (check (= "$0.000" (usage/usd-text 0)) "nothing spent")
+  (check (= "$0.004" (usage/usd-text 0.004)))
+  (check (= "$0.42" (usage/usd-text 0.4213))))
+
 (finish)
