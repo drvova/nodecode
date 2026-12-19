@@ -82,7 +82,7 @@
                   (put model :fork-label true)
                   # Kept by the gateway once a prompt is sent; till then the
                   # sessions list shows it from here, under its parent.
-                  (put model :standby-fork {"id" (v "session_id") "parent_id" parent "title" nil "message_count" 0
+                  (put model :standby-fork {"id" (v "session_id") "parent_id" parent "title" nil "message_count" 0 "unsent" true
                                             "working_directory" (string/trimr (os/cwd) "/\\")
                                             "updated_at" (util/iso-time)})
                   (show model (string "Forked from " (if title (string "“" title "”") "an untitled session")

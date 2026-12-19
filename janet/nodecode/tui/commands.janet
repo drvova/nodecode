@@ -396,9 +396,11 @@
   # a row does not share; its length in messages says more.
   (def one-folder (>= 1 (length (distinct (map |(string/trimr (or (get-in $ [1 "working_directory"]) "") "/\\") listed)))))
   # Turns, the unit /tree and /export count in; a gateway that sends no
-  # turn count yet has its messages counted.
+  # turn count yet has its messages counted. A fork not yet sent says so:
+  # it carries its parent's turns but holds none of its own.
   (defn msgs [e] (let [t (e "turn_count") c (e "message_count")]
-                   (cond (number? t) (string t (if (= 1 t) " turn" " turns"))
+                   (cond (e "unsent") "unsent"
+                         (number? t) (string t (if (= 1 t) " turn" " turns"))
                          (number? c) (string c (if (= 1 c) " msg" " msgs"))
                          "")))
   (each [r e n] listed

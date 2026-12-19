@@ -371,7 +371,13 @@
   (def rows (filter |($ :value) (commands/session-tree-rows es @{} nil NOW-MS 60)))
   (check (string/find "2 turns" ((first rows) :detail)) ((first rows) :detail))
   (check (string/find "1 turn" ((last rows) :detail)) ((last rows) :detail))
-  (check (not (find |(string/find "msg" ($ :detail)) rows)) "no message count beside it"))
+  (check (not (find |(string/find "msg" ($ :detail)) rows)) "no message count beside it")
+  # A fork not yet sent (the shell's own row) says so, never "0 msgs".
+  (def forked [;es @{"id" "f" "parent_id" "a" "depth" 1 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w"
+                     "message_count" 0 "unsent" true}])
+  (def unsent (find |(= "f" ($ :value)) (commands/session-tree-rows forked @{"a" true} nil NOW-MS 60)))
+  (check (and unsent (string/find "unsent" (unsent :detail)) (not (string/find "msg" (unsent :detail))))
+         (string "the unsent fork: " (and unsent (unsent :detail)))))
 
 (deftest "sessions: Ctrl+S seats on the session left last, its fork opened; a tree moves by its newest member"
   (def was commands/api-call)
