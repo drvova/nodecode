@@ -18,7 +18,7 @@
 (library (janetc lower)
   (export lower-program eval-names set-eval-prelude!
           $eval $eval-string $compile $curenv $dofile $make-env $import* $require jmacro-value jmodule-ref jmodule-set!
-          janetc-global jgensym)
+          janetc-global jgensym set-native-loader!)
   (import (except (chezscheme) map) (janet runtime) (janetc reader))
 
   ;; Left to right, unlike Chez's map: lowering expands macros, and macros may have
@@ -627,6 +627,13 @@
                                               "/")])]
            [key (string-append file "|" prefix)])
       (cond
+        ;; A native module, x.so beside where x.janet would be, is loaded when the import runs
+        ;; (lib/janet/cmod.sls); the marker links that library into the program.
+        [(native-file file)
+         => (lambda (so)
+              (unless free-symbol-hook (set! runtime-prefixes (cons prefix runtime-prefixes)))
+              `(,@(if free-symbol-hook '() '((|janetc native module|)))
+                (import* ,so ,($kw "prefix") ,prefix)))]
         ;; A module not found now (say one bundle/install puts on the syspath) is required at
         ;; run time; at build time, names under its prefix are then looked up dynamically.
         [(not (file-exists? file))
@@ -657,6 +664,18 @@
                                     (definer-names g))))
                       forms)
             (rename-syms forms m))])))
+  ;; The native module for an import resolved to file: x.so (x.dll on Windows) in place of
+  ;; x.janet, when only it exists. A path that already names the library is taken as given.
+  (define native-ext (if (memq (machine-type) '(i3nt ti3nt a6nt ta6nt arm64nt tarm64nt)) "dll" "so"))
+  (define (native-file file)
+    (and (not (file-exists? file))
+         (let* ([root (if (string=? (path-extension file) "janet") (path-root file) file)]
+                [so (if (string=? (path-extension root) native-ext) root (string-append root "." native-ext))])
+           (and (file-exists? so) (not (file-directory? so))
+                (if (path-absolute? so) so (string-append (current-directory) "/" so))))))
+  ;; Set by (janet cmod) when a program links it: loads a native module's environment.
+  (define native-loader #f)
+  (define (set-native-loader! f) (set! native-loader f))
   ;; Prefixes of imports deferred to run time, and the run-time lookup of a name under one.
   (define runtime-prefixes '())
   (define (runtime-prefixed? x)
@@ -1125,7 +1144,9 @@
       (cond [(and (not fresh?) (if (jtable? mc) (let ([e ($get mc file)]) (and (jtable? e) e)) (hashtable-ref module-cache file #f)))]
             [(hashtable-ref module-loading file #f) ($error ($string "circular dependency " file " detected"))]
             [else (let ([e (dynamic-wind (lambda () (hashtable-set! module-loading file #t))
-                                         (lambda () ($dofile file))
+                                         (lambda () (if (and native-loader (string=? (path-extension file) native-ext))
+                                                        (native-loader file)
+                                                        ($dofile file)))
                                          (lambda () (hashtable-delete! module-loading file)))])
                     (if (jtable? mc) ($put mc file e) (hashtable-set! module-cache file e))
                     e)])))
@@ -1290,6 +1311,8 @@
       [(upscope) (lambda (a env) (lower-body a env))]
       ;; Placed by lower-program between the prelude and the program's forms.
       [(|janetc user code|) (lambda (a env) (set! fn-source-marks? #t) '(void))]
+      ;; Placed before the import* of a native module; the driver links (janet cmod) for it.
+      [(|janetc native module|) (lambda (a env) '(jcmod-install!))]
       ;; Emitted after the prelude definitions a program uses: (janetc register-core name)
       ;; puts the prelude function in the core registry under its Janet name (see
       ;; jregister-core! in the runtime). The space keeps the form unspellable in Janet source.

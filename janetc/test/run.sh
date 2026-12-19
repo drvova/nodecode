@@ -68,6 +68,27 @@ if "$work/xproc-writer/writer" >/dev/null && "$work/xproc-reader/reader" >"$work
 else
   echo "FAIL marshal-xproc"; diff "$work/xproc.out" "$root/test/xproc/reader.expected" || true; status=1
 fi
+# A native C module (test/cmod/mymod.c, built against lib/cmod/janet.h) imported by
+# test/cmod/main.janet; needs a C compiler for the module and janetc's C shim.
+cc_cmd=${CC:-cc}
+if [ "${OS:-}" = Windows_NT ] || ! command -v "$cc_cmd" >/dev/null 2>&1; then
+  echo "skip cmod (no C compiler, or Windows)"
+else
+  mkdir -p "$work/cmod"
+  cp "$root/test/cmod/main.janet" "$work/cmod/"
+  extra=""; [ "$(uname -s)" = Darwin ] && extra="-undefined dynamic_lookup"
+  "$cc_cmd" -shared -fPIC $extra -I"$root/lib/cmod" -o "$work/cmod/mymod.so" "$root/test/cmod/mymod.c"
+  ${SCHEME:-scheme} --script "$root/janetc.ss" build "$work/cmod/main.janet" -o "$work/cmod/out" --exe >/dev/null
+  for mode in so exe; do
+    if [ "$mode" = so ]; then set -- ${SCHEME:-scheme} --program "$work/cmod/out/main.so"; else set -- "$work/cmod/out/main"; fi
+    if ! run_limited "$@"; then echo "FAIL cmod ($mode) timed out"; status=1; continue; fi
+    if diff "$work/out" "$root/test/cmod/main.expected" >/dev/null; then
+      echo "ok   cmod ($mode)"
+    else
+      echo "FAIL cmod ($mode)"; diff "$work/out" "$root/test/cmod/main.expected" || true; status=1
+    fi
+  done
+fi
 if ${SCHEME:-scheme} --script "$root/test/address-check.ss" >"$work/addr.out"; then
   echo "ok   addresses ($(head -1 "$work/addr.out"))"
 else

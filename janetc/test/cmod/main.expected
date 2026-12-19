@@ -1,0 +1,22 @@
+3
+3.5
+60
+42
+hello, world
+:abc
+(3 6.5 :ok)
+42 1.0
+"nil!"
+true
+sym
+true
+arity mismatch, expected 2, got 1
+bad slot #0, expected 32 bit signed integer, got 1.5
+bad slot #0, expected string, got 3
+item 1 is "x", not a number
+failed on purpose
+@[11 22]
+42
+hello, again
+true
+(0 0 :ok)

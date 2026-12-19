@@ -42,8 +42,9 @@
 (define runtime-src (string-append lib-dir "/janet/runtime.sls"))
 ;; The libraries every program links, in dependency order: the runtime, and janetc's own
 ;; reader and lowering for runtime eval, and Janet's bytecode compiler, which only programs
-;; that use disasm import (see generate).
-(define linked-libs '("janet/runtime" "janetc/reader" "janetc/lower" "janetc/bytecode"))
+;; that use disasm import, and the native-module bridge, which only programs that import a
+;; native module do (see generate).
+(define linked-libs '("janet/runtime" "janetc/reader" "janetc/lower" "janetc/bytecode" "janet/cmod"))
 (define (runtime-compile-params thunk)
   (parameterize ([optimize-level 2]
                  [debug-level 0]
@@ -98,6 +99,26 @@
   (let ([b (call-with-port (open-file-input-port path) get-bytevector-all)])
     (if (eof-object? b) "" (list->string (map integer->char (bytevector->u8-list b))))))
 
+;; The C shim native modules link against (lib/cmod/janetc-cmod.c, which implements part of
+;; Janet's C API), built with cc into the cache when a program first imports a native module and
+;; rebuilt when its source is newer. Programs load it from this absolute path at run time
+;; (or from $JANETC_CMOD_SHIM).
+(define (build-cmod-shim!)
+  (let* ([src-dir (string-append lib-dir "/cmod")]
+         [src (string-append src-dir "/janetc-cmod.c")]
+         [dir (string-append (or runtime-cache (error 'janetc "native modules need a writable JANETC_CACHE")) "/cmod")]
+         [so (string-append dir "/janetc-cmod." (if (machine-os? "nt") "dll" "so"))])
+    (unless (and (file-exists? so)
+                 (for-all (lambda (f) (time<=? (file-modification-time (string-append src-dir "/" f)) (file-modification-time so)))
+                          '("janetc-cmod.c" "janet.h" "janetconf.h")))
+      (mkdir-p dir)
+      (let ([tmp (format "~a-~a" so (time-nanosecond (current-time)))])
+        (run-cmd "~a -O2 -fPIC -shared -I~a -o ~a ~a~a"
+                 (or (getenv "CC") "cc") (shell-quote src-dir) (shell-quote tmp) (shell-quote src)
+                 (if (or (machine-os? "osx") (machine-os? "nt")) "" " -ldl"))
+        (rename-file tmp so)))
+    so))
+
 ;; Runtime eval is always available: the lowering library and the prelude source are linked
 ;; into every output.
 (define (generate input . janet-exe)
@@ -110,15 +131,22 @@
                       (cond [(memq e '(jfn-source! $marshal)) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))]
+         ;; Only a program that imports a native (C) module links (janet cmod) and its C shim.
+         [cmod? (let scan ([e body])
+                  (cond [(eq? e 'jcmod-install!) #t]
+                        [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                        [else #f]))]
          ;; Only a program that sets a var of a module required at run time imports the setter.
          [mset? (let scan ([e body])
                   (cond [(eq? e 'jmodule-set!) #t]
                         [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                         [else #f]))])
     `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value jmodule-ref ,@(if mset? '(jmodule-set!) '()) ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names))
-              ,@(if bytecode? '((only (janetc bytecode) janetc-bytecode-install!)) '()))
+              ,@(if bytecode? '((only (janetc bytecode) janetc-bytecode-install!)) '())
+              ,@(if cmod? '((only (janet cmod) jcmod-install!)) '()))
       (begin (set-eval-prelude! ,(slurp-text prelude-file))
              ,@(if bytecode? '((janetc-bytecode-install!)) '())
+             ,@(if cmod? `((jcmod-install! ,(build-cmod-shim!))) '())
              ,@(if (and (pair? janet-exe) (car janet-exe)) `((set-janet-executable! ,(car janet-exe))) '())
              ,body))))
 
