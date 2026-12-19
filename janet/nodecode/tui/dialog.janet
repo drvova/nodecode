@@ -1210,12 +1210,32 @@
                   (and (< docked (min reach whole)) "full screen"))))
     (and verb [(string/ascii-lower (keys/key-chord-label chord)) verb])))
 
-(defn docked-dialog-panel-height "The rows the open docked panel spans, or nil (no panel, or under 5)." [model]
+(defn- docked-panel-chrome
+  "[header footer]: the rows DIALOG's docked panel gives its header and its
+  footer in MODEL's window; the footer 0 when it has none."
+  [model dialog]
+  (def tight (docked-tight? model))
+  [(dialog-header-row-count dialog tight)
+   (if (= :none (dialog :footer-hints)) 0 (if tight 1 3))])
+
+(defn- docked-panel-footer?
+  "Whether a docked panel of ROWS rows keeps its footer: only while a row
+  of the body still shows under it.  A row Enter acts on is worth more
+  than the keys."
+  [model dialog rows]
+  (def [header footer] (docked-panel-chrome model dialog))
+  (and (pos? footer) (>= (- rows 1 header footer) 1)))
+
+(defn docked-dialog-panel-height
+  "The rows the open docked panel spans, or nil: no panel, or too short
+  for its top row, its header and one row of its body."
+  [model]
   (def dialog (current model))
   (when (and dialog (not (sheet? dialog)))
     (def [docked reach] (docked-dialog-heights model dialog))
     (def panel (if (model :dialog-fullscreen) reach docked))
-    (when (>= panel 5) panel)))
+    (def [header] (docked-panel-chrome model dialog))
+    (when (and (>= panel 5) (>= (dec panel) (+ 2 header))) panel)))
 
 (defn hint-key-units
   "HINT's two-space runs as units: [KEY WORDS] for a run led by a cap, the
@@ -1298,10 +1318,11 @@
     ;(if tight [] [(line nil [] surface)])))
 
 (defn- docked-panel
-  "The open docked DIALOG's panel WIDTH wide, a ui/layout column: a blank,
-  the header, the body (:body, the rest), the footer.  A short panel cuts
-  the footer, then the header."
-  [model dialog width]
+  "The open docked DIALOG's panel WIDTH wide and ROWS tall, a ui/layout
+  column: a blank, the header, the body (:body, the rest), the footer.  A
+  panel too short for a row of the body under the footer leaves the
+  footer out."
+  [model dialog width rows]
   (def surface (docked-panel-surface-bg))
   (layout/column
     {}
@@ -1309,7 +1330,7 @@
     (docked-header dialog surface (docked-tight? model) width)
     (layout/leaf @{:id :body :height :grow
                    :rows (fn [_ [_ _ w h] pen] (layout/strings (docked-body dialog surface w h) w h :pen pen))})
-    ;(if (= :none (dialog :footer-hints)) [] [(docked-footer model dialog width surface)])))
+    ;(if (docked-panel-footer? model dialog rows) [(docked-footer model dialog width surface)] [])))
 
 (defn- docked-stub-row
   "DIALOG in one WIDTH-column row, for a window too short for its panel:
@@ -1333,7 +1354,7 @@
   [model width bg]
   (def dialog (current model))
   (if-let [panel (docked-dialog-panel-height model)]
-    (layout/strings (docked-panel model dialog width) width (dec panel) :pen (lay/pen (docked-panel-surface-bg)))
+    (layout/strings (docked-panel model dialog width (dec panel)) width (dec panel) :pen (lay/pen (docked-panel-surface-bg)))
     (when (and dialog (not (sheet? dialog)))
       @[(docked-stub-row dialog width)])))
 
@@ -1343,7 +1364,7 @@
   (when-let [panel (docked-dialog-panel-height model)
              top (model :panel-top)]
     (def width (max 8 (model :term-width)))
-    (layout/arrange (docked-panel model (current model) width) [0 top width (dec panel)])))
+    (layout/arrange (docked-panel model (current model) width (dec panel)) [0 top width (dec panel)])))
 
 # ---------------------------------------------------- where things stand
 

@@ -2781,4 +2781,21 @@ print(json.dumps({"seen": seen}))
     (check (not (find |(string/find ">" $) rows)) (string w "x" h ": no composer prompt: " (string/format "%q" rows))))
   (check (= "zz" ((dialog/current model) :search)) "the keys went to the dialog"))
 
+(deftest "an 8-row window's dialog shows the row Enter takes, the keys giving way first"
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 100 30))
+  (dialog/open-picker-dialog model "Sessions" @[(dialog/picker-row :label "first session" :value 1)
+                                                (dialog/picker-row :label "second session" :value 2)]
+                             nil :searchable true)
+  (each [w h] [[50 8] [30 8]]
+    (frame/update model (msg/window-size w h))
+    (frame/update model (msg/key :home))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find "first session" $) rows)
+           (string w "x" h ": the highlighted row shows: " (string/format "%q" rows)))
+    (frame/update model (msg/key :down))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find "second session" $) rows)
+           (string w "x" h ": Down shows the row it lands on: " (string/format "%q" rows)))))
+
 (finish)
