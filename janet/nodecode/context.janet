@@ -473,17 +473,6 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   executed call and never the operator's."
   "[context note]")
 
-(defn token-count
-  "Compact token count: plain below 1000, tenth-precision k to a million,
-  tenth-precision M past it, a trailing .0 dropped (upstream's format-token-count)."
-  [value]
-  (defn tenths [unit suffix]
-    (def t (math/floor (/ (+ (* value 10) (math/floor (/ unit 2))) unit)))
-    (string (math/floor (/ t 10)) (if (pos? (% t 10)) (string "." (% t 10)) "") suffix))
-  (cond (< value 1000) (string value)
-        (< value 999950) (tenths 1000 "k")
-        (tenths 1000000 "M")))
-
 (defn- without-old-preamble
   "CONTENT, a first input's blocks, without the preamble this port's builds
   before the pinned prompt wrote into it: a leading text block of the

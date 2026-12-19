@@ -12,6 +12,7 @@
 (import ./organism)
 (import ./checkpoint)
 (import ./context)
+(import ./tui/format)
 
 # # Port of working-context.lisp's file: (context) writes the session's
 # context.txt, a block per message of the retained history under a
@@ -332,7 +333,7 @@
   (string "context edit accepted: " (counts "kept") " kept · " (counts "edited") " edited · "
           (counts "removed") " removed · " (counts "notes") " note" (if (= 1 (counts "notes")) "" "s")
           (if (pos? (counts "restored")) (string " · " (counts "restored") " restored") "")
-          "; editable text ~" (context/token-count (math/ceil (/ before 4))) " → ~" (context/token-count (math/ceil (/ after 4)))
+          "; editable text ~" (format/format-token-count (math/ceil (/ before 4))) " → ~" (format/format-token-count (math/ceil (/ after 4)))
           " tokens; "
           (if (zero? first-change)
             "it changes from the first message, so the history after the system prompt is sent uncached once"

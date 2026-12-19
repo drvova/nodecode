@@ -90,25 +90,18 @@
 
 # --------------------------------------------------------------- /context
 
-(defn- tokens-text [v]
-  (def v (or v 0))
-  (defn tenths-of [unit suffix]
-    (def tenths (math/floor (/ (+ (* v 10) (math/floor (/ unit 2))) unit)))
-    (string (math/floor (/ tenths 10)) (if (pos? (% tenths 10)) (string "." (% tenths 10)) "") suffix))
-  (cond (< v 1000) (string/format "%d" v) (< v 999950) (tenths-of 1000 "k") (tenths-of 1000000 "M")))
-
 (defn- share [n data]
   (def whole (or (data "window") (max 1 (data "total"))))
   (string/format "%.1f%%" (* 100 (/ n whole))))
 
 (defn context-amount "A row's detail: TOKENS and their share, aligned." [tokens data]
-  (string/format "%6s  %6s" (tokens-text tokens) (share tokens data)))
+  (string/format "%6s  %6s" (format/format-token-count tokens) (share tokens data)))
 
 (defn context-cols
   "A row's detail as its columns: TOKENS, then their share (the first to go
   where the panel is narrow)."
   [tokens data]
-  [(tokens-text tokens) (share tokens data)])
+  [(format/format-token-count tokens) (share tokens data)])
 
 (defn- part-label [part data]
   (case (part "key")
@@ -155,7 +148,7 @@
   (def bill (filter identity
                     [(when (and cached (pos? cached))
                        (string "cache hit " (format/format-cache-hit-percent input cached)
-                               " · read " (tokens-text cached) " · fresh " (tokens-text input)))
+                               " · read " (format/format-token-count cached) " · fresh " (format/format-token-count input)))
                      (when (and session (session :cost-known))
                        (string/format "$%.2f this session" (or (session :cost) 0)))]))
   (def rounds (or (data "rounds") 0))
@@ -163,14 +156,14 @@
   (def gauge-width (min 56 (max 8 (dec (or room (- (or (model :term-width) 80) 15))))))
   (def t (or (model :target) {}))
   (def about (filter |(and $ (not= "" $)) [(and (t "effort") (not= "off" (t "effort")) (string "thinking " (t "effort")))
-                                          (and window (string (tokens-text window) " window"))]))
+                                          (and window (string (format/format-token-count window) " window"))]))
   @[;(if (or (t "provider") (t "model"))
        [[(seg :text "Model " :tone :muted)
          (seg :text (string/join (filter identity [(t "provider") (t "model")]) "/") :bold true)
          (seg :text (string/join ["" ;about] " · ") :tone :muted)]]
        [])
-    [(seg :text (string (if (data "estimated") "~" "") (tokens-text total)
-                        (if window (string " / " (tokens-text window)) "") " tokens") :bold true)
+    [(seg :text (string (if (data "estimated") "~" "") (format/format-token-count total)
+                        (if window (string " / " (format/format-token-count window)) "") " tokens") :bold true)
      (seg :text (if window (string " · " (share total data) " used") " · window unknown") :tone :muted)]
     ;(if window
        # Any use at all fills a cell, as the footer's gauge does.
@@ -186,7 +179,7 @@
           [grade facts] (if (and (> (length parts) 1) (not (peg/match '(to :d) (first parts))))
                           [(first parts) (array/slice parts 1)] [nil parts])
           to-go (when (and window (< total (* window ratio)))
-                  (string (tokens-text (math/floor (- (* window ratio) total))) " to go"))]
+                  (string (format/format-token-count (math/floor (- (* window ratio) total))) " to go"))]
       [(seg :text (string/join facts " · ") :tone (keyword (data "summary_tone")))
        ;(if to-go [(seg :text (string " · " to-go) :tone :muted)] [])
        ;(if grade [(seg :text (string " · " grade) :tone :muted)] [])])
@@ -212,9 +205,9 @@
     (def evictable (< i limit))
     (row :key (string "t" (u "number"))
          :label (or (util/first-line (string/trim (or (u "prompt") ""))) "(no prompt in the window)")
-         :detail (string/format "%6s" (tokens-text (u "tokens")))
+         :detail (string/format "%6s" (format/format-token-count (u "tokens")))
          :suffix (cond (not evictable) (if (u "terminal") "  · kept: newest" "  · kept: running")
-                       (string "  −" (tokens-text freed) " → " (share (max 0 (- (data "total") freed)) data)))
+                       (string "  −" (format/format-token-count freed) " → " (share (max 0 (- (data "total") freed)) data)))
          :value (when evictable (u "turn_id")))))
 
 (def- part-about

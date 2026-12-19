@@ -17,6 +17,7 @@
 (import ./store)
 (import ./context)
 (import ./provider)
+(import ./tui/format)
 
 (def live-whole-rounds context/live-whole-rounds)
 (def turn-eviction-kind context/turn-eviction-kind)
@@ -149,13 +150,6 @@
                               reason)))))
 
 
-(defn- tokens-text [v]
-  (def v (or v 0))
-  (defn tenths-of [unit suffix]
-    (def tenths (math/floor (/ (+ (* v 10) (math/floor (/ unit 2))) unit)))
-    (string (math/floor (/ tenths 10)) (if (pos? (% tenths 10)) (string "." (% tenths 10)) "") suffix))
-  (cond (< v 1000) (string/format "%d" v) (< v 999950) (tenths-of 1000 "k") (tenths-of 1000000 "M")))
-
 (def context-warning
   "What the model reads once its window crosses the eviction line: the
   size, the line, and the one call that moves first."
@@ -175,7 +169,7 @@
     (cond
       (and (> est trigger) live tid (not (live :context-warned)) (<= est window))
       (do (store/append st sid context/prompt-kind
-                        @{"text" (string/format context-warning (tokens-text (math/round est)) (tokens-text window)
+                        @{"text" (string/format context-warning (format/format-token-count (math/round est)) (format/format-token-count window)
                                                 (math/round (* 100 context/eviction-trigger-ratio)))}
                         :turn-id tid)
           (put live :context-warned true)

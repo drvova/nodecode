@@ -33,6 +33,7 @@
 (import ./image/facts)
 (import ./replay)
 (import ./slot)
+(import ./tui/format)
 
 (def runtime @{})          # sid -> @{:queue :turn :steer :task}
 (def tools @{})            # name -> {:spec :run}
@@ -381,8 +382,8 @@
   window left out when nothing knows it, or nil before a round reported."
   [live]
   (when-let [tokens (live :context-tokens)]
-    (string "context " (context/token-count tokens)
-            (if-let [w (live :context-window)] (string " of " (context/token-count w)) ""))))
+    (string "context " (format/format-token-count tokens)
+            (if-let [w (live :context-window)] (string " of " (format/format-token-count w)) ""))))
 
 (defn- context-line-due?
   "Whether LIVE's results say how full the window is: past the smaller of

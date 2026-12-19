@@ -18,13 +18,7 @@
 (import ./store)
 (import ./checkpoint)
 (import ./context)
-
-(defn- tokens-text [v]
-  (def v (or v 0))
-  (defn tenths-of [unit suffix]
-    (def tenths (math/floor (/ (+ (* v 10) (math/floor (/ unit 2))) unit)))
-    (string (math/floor (/ tenths 10)) (if (pos? (% tenths 10)) (string "." (% tenths 10)) "") suffix))
-  (cond (< v 1000) (string/format "%d" v) (< v 999950) (tenths-of 1000 "k") (tenths-of 1000000 "M")))
+(import ./tui/format)
 
 (def context-parts
   "The parts /context splits the window into, as [key label tone]."
@@ -160,7 +154,7 @@
     (>= total (* window context/eviction-trigger-ratio))
     [(string "past the " trigger "% line: the next request evicts the oldest turns") :danger]
     [(string (if about (string about " · ") "") grade " window · evicts at " trigger "% ("
-             (tokens-text (math/floor (* window context/eviction-trigger-ratio))) "), down to "
+             (format/format-token-count (math/floor (* window context/eviction-trigger-ratio))) "), down to "
              (math/round (* 100 context/eviction-floor-ratio)) "%") :muted]))
 
 (defn context-answer
@@ -181,8 +175,8 @@
     (= asked "time")
     @{"text" (if (empty? rounds) "No provider round in the log yet"
                (let [head (string (length rounds) " round" (if (= 1 (length rounds)) "" "s")
-                                  " · peak " (tokens-text (max ;(map first rounds)))
-                                  " · now " (tokens-text (if b (b :total) ((last rounds) 0)))
+                                  " · peak " (format/format-token-count (max ;(map first rounds)))
+                                  " · now " (format/format-token-count (if b (b :total) ((last rounds) 0)))
                                   " · " evictions " eviction" (if (= 1 evictions) "" "s"))
                      # Then each round (the last 60): what it placed in the
                      # window, a bar against the window (or the peak), and
@@ -197,7 +191,7 @@
                     ;(seq [[i [tokens evicted]] :pairs shown]
                        (def cells (max 1 (min bar-width (math/round (* bar-width (/ tokens scale))))))
                        (string (string/format (string "%" wide "d") (+ first-n i 1)) "  "
-                               (string/format "%7s" (tokens-text tokens)) "  "
+                               (string/format "%7s" (format/format-token-count tokens)) "  "
                                (string/repeat "▇" cells) (string/repeat "·" (- bar-width cells))
                                (if evicted "  ◆ after an eviction" "")))]
                    "\n")))}
@@ -222,9 +216,9 @@
                  "parts" parts-json "units" units-json}]
       (if part
         (let [p (find |(= (string (part 0)) ($ "key")) parts-json)]
-          @{"text" (string/join [(string (part 1) " · " (tokens-text (p "tokens")) "  " (percent-text (p "tokens") window))
+          @{"text" (string/join [(string (part 1) " · " (format/format-token-count (p "tokens")) "  " (percent-text (p "tokens") window))
                                  ;(seq [it :in (p "items")]
-                                    (string "  " (or (util/first-line (it "text")) "(empty)") "  " (tokens-text (it "tokens"))))]
+                                    (string "  " (or (util/first-line (it "text")) "(empty)") "  " (format/format-token-count (it "tokens"))))]
                                 "\n")
             "context" data "part" (p "key")})
         (let [history (find |(= "history" ($ "key")) parts-json)
@@ -232,16 +226,16 @@
               cap (let [i (find-index |($ :terminal) (reverse units))] (if i (- (length units) i) 0))
               evictable (max 0 (min (dec (length units)) cap))]
           @{"text" (string "context" (if about (string " · " about) "") " · " sid "\n"
-                           "occupancy: " mark (tokens-text (b :total))
+                           "occupancy: " mark (format/format-token-count (b :total))
                            (if window
-                             (string " / " (tokens-text window)
-                                     " (" (percent-text (b :total) window) ") · free " (tokens-text (max 0 (- window (b :total))))
+                             (string " / " (format/format-token-count window)
+                                     " (" (percent-text (b :total) window) ") · free " (format/format-token-count (max 0 (- window (b :total))))
                                      " (" grade ")")
                              " · window unknown")
                            (cond (b :evicted) " · an eviction since the last round, estimated until the next"
                                  (b :estimated) " · no provider round yet, estimated from the record" "") "\n"
-                           "parts: " (tokens-text (+ ((get (b :parts) 0) :tokens) ((get (b :parts) 1) :tokens))) " standing (prompt "
-                           (tokens-text ((get (b :parts) 0) :tokens)) " · tools " (tokens-text ((get (b :parts) 1) :tokens)) ") · "
-                           (tokens-text (history "tokens")) " history (" (length units) " turn" (if (= 1 (length units)) "" "s")
+                           "parts: " (format/format-token-count (+ ((get (b :parts) 0) :tokens) ((get (b :parts) 1) :tokens))) " standing (prompt "
+                           (format/format-token-count ((get (b :parts) 0) :tokens)) " · tools " (format/format-token-count ((get (b :parts) 1) :tokens)) ") · "
+                           (format/format-token-count (history "tokens")) " history (" (length units) " turn" (if (= 1 (length units)) "" "s")
                            " kept) · evictable: " (if (pos? evictable) (string evictable " turns") "none"))
             "context" data})))))
