@@ -1678,4 +1678,19 @@ print(json.dumps(res))
   (check (nil? (dialog/current model)) "Esc cancels")
   (set home/admin-call was))
 
+(deftest "/profile: the gestures' details start at one column, and narrow they stay or go together"
+  (with-home (fn [] (each w [100 56]
+    (def model (frame-model w 20))
+    (run-line model "/profile")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def starts
+      (seq [[label detail] :in [["New profile" "make a home"] ["New empty profile" "nothing carried"]
+                                ["New fork" "your own cells"] ["Bring a profile in" "from an archive"]
+                                ["Install a distribution" "a home from"]]]
+        (def line (find |(string/find (string "+ " label " ") $) rows))
+        (and line (string/find detail line))))
+    (check (= 1 (length (distinct starts))) (string w ": " (string/format "%j" starts) "\n" (string/join rows "\n")))
+    (check (number? (first starts)) (string w ": the details stay"))
+    (press model :escape)))))
+
 (finish)

@@ -507,6 +507,11 @@
   # a lone … after the name, as if the name were cut: it is left out.
   (defn detail-fits [left]
     (>= left (min (+ 6 (theme/text-display-width dialog-row-overflow-mark)) (theme/text-display-width detail))))
+
+  # A yielding row in a section of its own (columns 6): its column, or no detail.
+  (def section (and columns (row :detail-yields) (not (row :no-size)) (get columns 6)))
+  (def columns (if (number? section) (let [c (array ;columns)] (put c 1 section) c) columns))
+  (when (= :drop section) (set detail ""))
   (when columns
     (when-let [cs (get columns 4) cols (row :detail-cols)]
       (set detail (string/join (seq [[i w] :pairs cs]
@@ -1037,7 +1042,8 @@
               (def yielders (seq [[w row] :in (map tuple widths (dialog :rows))
                                   :when (and (row :detail-yields) (detailed? row) (not (row :no-size)))]
                               [(w 1) row]))
-              (def yields-width (max 0 ;(map first yielders)))
+              (def yielding (map first yielders))
+              (def yields-width (max 0 ;yielding))
               (def yields-need (+ 3 (max 0 ;(map |(theme/text-display-width (string (or (($ 1) :detail) "") (or (($ 1) :suffix) ""))) yielders))))
               (when (and (>= (length yielders) 2)
                          (> (* 2 (length yielders)) (length (filter |(and (detailed? $) (not ($ :no-size))) (dialog :rows))))
@@ -1083,7 +1089,17 @@
                              (let [cs (cells (min 1 n) false)]
                                (if (>= (- avail (need cs)) 6) [cs (- avail (need cs))] [@[] avail]))))
                 (put columns 1 (fit 1))
-                (put columns 4 (fit 0))))
+                (put columns 4 (fit 0)))
+              # Rows whose detail yields beside rows that size the column
+              # (the roster's gestures beside its homes) are a section of
+              # their own: their details line up past the widest of their
+              # labels where each keeps 14 columns there, and give way
+              # together where not (columns 6, a width or :drop).
+              (when (and (not (empty? sizing)) (not (empty? yielding)))
+                (def col (max (columns 1) ;yielding))
+                (def want (min 14 (max 0 ;(seq [r :in (dialog :rows) :when (and (r :detail-yields) (detailed? r) (not (r :no-size)))]
+                                             (theme/text-display-width (r :detail))))))
+                (put columns 6 (if (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) col 2) want) col :drop))))
             (if (zero? total)
               (let [field-label (or (and (dialog :searchable) (pos? (length (dialog :search)))
                                    (pos? (length (dialog :rows)))

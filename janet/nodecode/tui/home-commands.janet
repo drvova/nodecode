@@ -549,8 +549,8 @@
   "One row per home, then the rows that make one; a home this shell runs in
   from outside the roster (NODECODE_HOME elsewhere) leads, marked current.
   A home's folder comes last, shortened from its middle where the row is
-  narrow; the gestures' details give way first, so the homes' names, not
-  the gestures', set the label column."
+  narrow.  The gestures' details yield: the homes' names set the label
+  column, and the gestures line up at their own (dialog's yielding section)."
   []
   (def homes (profiles/profiles))
   [;(if (find |($ :current) homes) []
