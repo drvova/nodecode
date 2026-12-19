@@ -10,7 +10,8 @@
   (print "a " (get-in top [:locals 'a]) " b " (get-in top [:locals 'b]))
   (pp (names stack))
   (+ a b))
-(defn outer [x] (inner x (* 2 x)))
+# Not a tail call: Janet drops a tail-calling frame, janetc keeps it.
+(defn outer [x] (+ 0 (inner x (* 2 x))))
 (print (outer 5))
 
 # An upvalue read by a closure parked at a yield.

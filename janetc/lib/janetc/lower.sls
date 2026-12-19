@@ -69,6 +69,7 @@
       (cond [(null? e) (void)]
             [(eq? (caar e) fn-frame-key) (loop (cdr e) (cons (cdar e) passed))]
             [(eq? (caar e) s)
+             (when unused-cands (hashtable-set! used-cells (car e) #t))
              (let ([owner (assq fn-frame-key (cdr e))])
                (when owner
                  (for-each (lambda (fr) (unless (memq (cdr owner) (car fr)) (set-car! fr (cons (cdr owner) (car fr)))))
@@ -80,13 +81,35 @@
                  [(env names kind)
                   (when (and eval-env (memq kind '(var fn))) (shadow-lints! env names))
                   (let ([new (map (lambda (n) (cons n kind)) names)])
+                    (when (and unused-cands eval-env (not top-binding?) (memq kind '(var fn)))
+                      (for-each (lambda (b) (unless (or (memv (string-ref (symbol->string (car b)) 0) '(#\_ #\%))
+                                                  ;; short-fn's $ parameters, gensyms in Janet
+                                                  (char=? (string-ref (symbol->string (car b)) 0) #\$))
+                                              (set! unused-cands (cons b unused-cands))))
+                                new))
                     (when (and top-form (= fn-depth 0) (not top-binding?) (memq kind '(var fn)))
                       (for-each (lambda (b) (hashtable-set! top-locals b top-token)) new))
                     (append new env))]))
+  ;; Bindings Janet makes without JANET_SLOT_MUTABLE (def, parameters, defn names): their env
+  ;; cells, so (set name v) is rejected with "cannot set constant" as specials.c does.
+  (define const-cells (make-weak-eq-hashtable))
+  (define (const! env n)
+    (let loop ([e env] [n n]) (when (fx> n 0) (hashtable-set! const-cells (car e) #t) (loop (cdr e) (fx- n 1))))
+    env)
   ;; Under compile with a lints array, new bindings that hide others are reported as Janet's
   ;; compiler does (compile.c janetc_nameslot), all at the strict level.
   (define eval-env #f)
   (define top-binding? #f)
+  ;; Under compile with a lints array: the local bindings made (newest first) and those
+  ;; referenced, for compile.c's "binding x is unused" strict lint.
+  (define unused-cands #f)
+  (define used-cells (make-weak-eq-hashtable))
+  (define (unused-lints!)
+    (let ([lints ($dyn ($kw "macro-lints"))])
+      (when (jarray? lints)
+        (for-each (lambda (b) (unless (hashtable-ref used-cells b #f)
+                                ($array/push lints (vector ($kw "strict") jnil jnil (format "binding ~a is unused" (car b))))))
+                  (reverse unused-cands)))))
   (define (shadow-lints! env names)
     (let ([lints ($dyn ($kw "macro-lints"))])
       (when (jarray? lints)
@@ -531,7 +554,7 @@
              [act (string->symbol (format "%act~a" fn-depth))]
              [frame (list '() act)]
              [env (cons (cons fn-frame-key frame) env)]
-             [env (let ([env (extend env names)]) (fluid-let ([eval-env #f]) (extend env (if named (list named) '()) 'fn)))]
+             [env (let ([env (const! (extend env names) (length names))]) (fluid-let ([eval-env #f]) (const! (extend env (if named (list named) '()) 'fn) (if named 1 0))))]
              [code (fluid-let ([fn-depth (+ fn-depth 1)] [break-target #f] [defn-self #f])
                      (with-break body (lambda () (lower-body body env))))]
              ;; trace (corelib.c): a named function reports its calls while it is traced. The
@@ -922,6 +945,7 @@
                               (let* ,(map (lambda (n) `(,(mangle n) (jvar-entry! ',n ,(mangle n) ,@(var-attr-kvs names (reverse (cdr (reverse (cddr f)))) env) ,@(eval-source-map (reverse (cdr (reverse (cddr f)))))))) names)
                                 ,(if (null? more) t (lower-body* more env2 top?)))))
                      (let* ([env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names))]
+                            [env2 (if (eq? (car f) 'def) (const! env2 (length names)) env2)]
                             [entries (if (and top? (eq? (car f) 'def))
                                          (binding-entries names (reverse (cdr (reverse (cddr f)))) env2)
                                          '())]
@@ -938,7 +962,7 @@
                  ;; A name defined again ends the run: the redefinition shadows from there on.
                  (if (and nxt (defn-form? nxt) (not (memq (cadr nxt) (map cadr fs))))
                      (loop (cons nxt fs) (cdr more))
-                     (let* ([fs (reverse fs)] [names (map cadr fs)] [env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names 'fn))]
+                     (let* ([fs (reverse fs)] [names (map cadr fs)] [env2 (const! (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names 'fn)) (length names))]
                             [lams (map (lambda (d) (fluid-let ([defn-self (cadr d)]) (lower-fn (defn->fn d) env2))) fs)]
                             [entries (if top? (apply append (map (lambda (d) (binding-entries (list (cadr d)) (defn-attrs d) env2)) fs)) '())])
                        (when (= fn-depth 0)
@@ -1115,6 +1139,7 @@
       [(symbol? target)
        (if (bound? env target)
            (begin
+             (when (hashtable-ref const-cells (assq target env) #f) (fail "cannot set constant"))
              (note-ref! env target)
              (let ([t (temp "v")])
                `(let ([,t ,(lower val env)])
@@ -1654,7 +1679,8 @@
                     (unless eval-isolated? (eval-load-prelude! (list form)))
                     (let ([rec? (bc-native-compiler-installed?)])
                       (fluid-let ([eval-sources? rec?] [fn-source-marks? rec?] [fn-source-file `(quote ,env)])
-                        (let ([x (lower-body* (list form) '() #t)])
+                        (let ([x (fluid-let ([unused-cands (and (jarray? ($dyn ($kw "macro-lints"))) '())])
+                                   (let ([x (lower-body* (list form) '() #t)]) (unused-lints!) x))])
                           (if rec? (eval-source-marks x) x)))))])
         (let ([thunk (ct-eval `(lambda () ,expr))])
           ;; Top-level defs register themselves in the current fiber's environment.

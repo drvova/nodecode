@@ -27,5 +27,5 @@
 (def buf @"")
 (with-dyns [*err* buf] (debug/stacktrace g (fiber/last-value g) ""))
 (each line (string/split "\n" buf)
-  (print (peg/replace-all '(* "[" (thru "]")) "[src]" line)))
+  (unless (empty? line) (print (peg/replace-all '(* "[" (thru "]")) "[src]" line))))
 

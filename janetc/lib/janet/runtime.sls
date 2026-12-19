@@ -1798,7 +1798,7 @@
   (define traced (make-weak-eq-hashtable))
   (define jtrace-on (box 0))
   (define (trace-check who f)
-    (unless (procedure? f) (jfail "~a: expected function, got ~a" who ($describe f))))
+    (unless (procedure? f) (jfail "bad slot #0, expected function, got ~a" ($describe f))))
   (define ($trace f)
     (trace-check "trace" f)
     (unless (hashtable-contains? traced f)
