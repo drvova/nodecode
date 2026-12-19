@@ -586,10 +586,16 @@
 
 (defn summary-shown
   "DIALOG's summary rows the panel has room for (:summary-cap, set where the
-  panel is measured): the first ones, so the list keeps rows of its own."
+  panel is measured): the first ones, so the list keeps rows of its own,
+  the last of them a muted line saying how many went and what shows them
+  (:summary-more), never a cut nothing marks."
   [dialog]
   (def rows (or (dialog :summary-rows) []))
-  (if-let [cap (dialog :summary-cap)] (array/slice rows 0 (min (length rows) (max 1 cap))) rows))
+  (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
+  (if (= cap (length rows)) rows
+    (let [hidden (- (length rows) (dec cap))]
+      @[;(array/slice rows 0 (dec cap))
+        [(seg :text (string "… " hidden " more lines" (or (dialog :summary-more) "")) :tone :muted)]])))
 
 (defn bare-header?
   "Whether DIALOG's header has nothing under its title row: no search, no
@@ -1135,14 +1141,30 @@
                (- height 3)))
   (def footer-rows (+ (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
   # A summary taller than the reach leaves the list (two rows of it, or
-  # all it has) gives up its last rows: the list stays reachable.
+  # all it has; a field every row of its own, the line under it being
+  # where a refusal is said) gives up its last rows: the list stays
+  # reachable.  Full screen holds the rows up to the header.  The body is
+  # measured first: a pane that wraps its summary to the panel's width
+  # (:on-width) has it wrapped before it is counted.
   (put dialog :summary-cap nil)
-  (let [summary (length (or (dialog :summary-rows) []))
-        body (min 2 (dialog-body-height dialog (max 8 (model :term-width))))
-        over (- (+ (dialog-header-row-count dialog tight) footer-rows body) reach)]
-    (when (and (> summary 1) (pos? over) (nil? (dialog :header-rows)))
-      (put dialog :summary-cap (max 1 (- summary over)))))
+  (def full (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) (- height 3)))
+  (let [body (let [rows (dialog-body-height dialog (max 8 (model :term-width)))]
+               (if (dialog :input-label) rows (min 2 rows)))
+        summary (length (or (dialog :summary-rows) []))
+        over (fn [room] (- (+ (dialog-header-row-count dialog tight) footer-rows body) room))
+        fullscreen (model :dialog-fullscreen)
+        # The landing screen's panel reaches the rows up to the top (below).
+        room (cond fullscreen (max reach full) (and (not tight) (paint/home-screen? model)) (- height 3) reach)
+        chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]
+    (def [over-here over-full] [(over room) (over full)])
+    (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
+      (put dialog :summary-cap (max 1 (- summary over-here)))
+      # The way to the rest named only where it shows them all.
+      (put dialog :summary-more (if (and chord (not fullscreen) (not (pos? over-full)))
+                                  (string ": " (string/ascii-lower (keys/key-chord-label chord)) " shows them")
+                                  ": a taller window shows them"))))
   (def chrome (+ (dialog-header-row-count dialog tight) footer-rows))
+  (def hidden (- (length (or (dialog :summary-rows) [])) (length (summary-shown dialog))))
   (def width (max 8 (model :term-width)))
   (def [picture whole lead] (dialog-picture-rows dialog (- reach chrome) width))
   (def beside (if lead (math/ceil (/ (length (get-in dialog [:picture :rows])) 2)) 0))
@@ -1174,8 +1196,8 @@
    # transcript margin kept, no composer rows (a running turn keeps its
    # live bar's).
    # The panel's own top row is blank: the header's spare one goes to it too.
-   (max reach (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) (- height 3)))
-   (+ chrome picture (max (dialog-content-rows dialog width) beside))])
+   (max reach full)
+   (+ chrome hidden picture (max (dialog-content-rows dialog width) beside))])
 
 (defn dialog-fullscreen-hint "[chord verb] of the fullscreen toggle when it would show more." [model dialog]
   (when-let [chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]

@@ -1014,7 +1014,9 @@
       (put model :dialog-fullscreen (not (model :dialog-fullscreen)))
       # At the window's full height with more below, the rows scroll.
       (let [[docked _ whole] (dialog/docked-dialog-heights model dlg)]
-        (composer/show-status model (if (> whole docked) "The panel is at full height: ↑↓ scrolls" "Every row already shows"))))
+        (composer/show-status model (cond (dlg :summary-cap) "The panel is at full height: a taller window shows the rest"
+                                          (> whole docked) "The panel is at full height: ↑↓ scrolls"
+                                          "Every row already shows"))))
     # The chord that opened the history or sessions panel takes it away.
     (and dlg (or (and (= :prompt-history (dlg :kind)) (matches :history-dialog))
                  (and (= :sessions (dlg :kind)) (matches :sessions-dialog))))

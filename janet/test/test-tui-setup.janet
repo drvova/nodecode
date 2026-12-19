@@ -584,7 +584,8 @@
 
 # A Discord section behind a cell that is off: the walk switches it on
 # (a summary line), then asks the token, the guide's steps over it.
-(defn discord-organism []
+(defn discord-organism [&opt guide]
+  (default guide "the developer portal: New Application, and give it a name; on its Bot page: Reset Token, then Copy")
   (def on @{})
   (fn [method path body]
     (cond
@@ -593,7 +594,7 @@
       (and (= method "POST") (= path "/api/gateway/cells")) (do (put on (body "name") (body "on")) @{})
       (and (= method "GET") (= path "/api/gateway/config"))
       @{"sections" @[@{"key" "channels.discord" "path" @["channels" "discord"] "check" true "enabled" true
-                       "guide" "the developer portal: New Application, and give it a name; on its Bot page: Reset Token, then Copy"
+                       "guide" guide
                        "secret" @{"noun" "bot token" "env" "token_env" "file" "token_file"} "fields" @[]}]}
       (error (string "no stub for " method " " path)))))
 
@@ -619,9 +620,87 @@
     (def model (frame-model 30 10))
     (channel-setup/open-channel-setup model "discord")
     (settle model |(and $ ($ :input-label)))
-    (check (frame-carries? model "channel-discord") "the cell switched on is said")
     (type-string model "abc")
     (check (frame-carries? model "Bot token  ***") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    # The summary gives way, saying so.
+    (check (frame-carries? model "… 9 more lines") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     (press model :escape)))
+
+(def long-guide
+  (string "api.slack.com/apps: Create New App, From a manifest, pick the workspace and paste manifest.json from the cell's folder -- it turns on Socket Mode, the bot user and its scopes;"
+          "Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions;"
+          "Basic Information, App-Level Tokens: Generate one with connections:write (xapp-);"
+          "both are kept in files or environment variables, never in the config file itself;"
+          "/invite the bot into a channel you want it to answer in;"
+          "send it a message there once the channel is running"))
+
+(defn guide-text [model]
+  (string/join (map |(string/join (map (fn [s] (s :text)) $)) ((dialog/current model) :summary-rows)) "\n"))
+
+(deftest "gateway setup: a guide too tall for the panel says how many lines went, and what shows them"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 80 24))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? rows "4 more lines: a taller window shows them") (string/join rows "\n"))
+    (check (not (rows-carry? rows "6. send it a message")) "the last step is one of them")
+    (check (rows-carry? rows "Bot token") "the field keeps its row")
+    # Full screen has no more rows to give here: said, and not that every
+    # row already shows.
+    (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+    (check (= "The panel is at full height: a taller window shows the rest" (get-in model [:composer-status :text]))
+           (string/format "%j" (model :composer-status)))
+    (press model :escape)
+    (def tall (frame-model 80 40))
+    (channel-setup/open-channel-setup tall "discord")
+    (settle tall |(and $ ($ :input-label)))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame tall)))
+    (check (rows-carry? rows "6. send it a message") (string/join rows "\n"))
+    (check (not (rows-carry? rows "more lines")) "nothing left out")
+    (press tall :escape)))
+
+(deftest "a summary cut short names ctrl+f when full screen shows it all, and full screen does"
+  (def model (frame-model 80 24))
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+  (put model :transcript-dirty true)
+  (frame/update model (msg/window-size 80 24))
+  (var found nil)
+  (loop [n :range [2 30] :until found]
+    (def d (dialog/picker-dialog :title "T" :input "" :input-label "Name" :input-context "what it is"
+                                 :summary-rows (seq [i :range [0 n]] [(lay/seg :text (string "line " i) :tone :muted)])))
+    (dialog/set-dialog model d)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (when (rows-carry? rows "more lines: ctrl+f shows them") (set found n)))
+  (check found "some summary is cut short with ctrl+f named")
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (check (model :dialog-fullscreen) (string/format "%j" (model :composer-status)))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? rows (string "line " (dec found))) (string/join rows "\n"))
+  (check (not (rows-carry? rows "more lines")) (string/join rows "\n"))
+  (check (rows-carry? rows "Name") "the field still shows")
+  (dialog/set-dialog model nil))
+
+(deftest "gateway setup: a resize wraps the guide again at the new width"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (def fresh (frame-model 56 40))
+    (channel-setup/open-channel-setup fresh "discord")
+    (settle fresh |(and $ ($ :input-label)))
+    (frame/compose-frame fresh)
+    (def model (frame-model 120 40))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (frame/compose-frame model)
+    (check (not= (guide-text fresh) (guide-text model)) "wrapped wider at 120")
+    (frame/update model (msg/window-size 56 40))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (= (guide-text fresh) (guide-text model)) (guide-text model))
+    (check (not (rows-carry? rows "Create New App …")) (string/join rows "\n"))
+    (press model :escape)
+    (press fresh :escape)))
 
 (finish)
