@@ -968,11 +968,17 @@
     (array/push out (seg :text " …" :tone :muted))
     out))
 
+(defn- compact-title
+  "The compact panel's title: DIALOG's own, or a tabbed list's tab it shows."
+  [dialog]
+  (if (pos? (length (dialog :title))) (shown-title dialog)
+    (or (get (get (dialog :tabs) (dialog :tab)) :label) "")))
+
 (defn- compact-search-room
   "The columns the compact panel's title row leaves its search: ROOM, the
   row's, less the title and the blank after it."
   [dialog room]
-  (- room (theme/text-display-width (string " " (shown-title dialog) "  "))))
+  (- room (theme/text-display-width (string " " (compact-title dialog) "  "))))
 
 (defn- docked-header
   "The panel's header: the title (or the tab strip), a blank, the summary's
@@ -996,7 +1002,12 @@
                    (dialog-tab-window dialog room))
                title))
   (if compact
-    (line :title [;title ;(if (pos? (length (dialog :search)))
+    # A tabbed list's title is its own (or the tab it shows), as untabbed.
+    (line :title [;(let [t (compact-title dialog)]
+                     (if (empty? t) []
+                       [(seg :text (string " " t " ") :tone (dialog :title-tone)
+                             :bold (not= (dialog :title-tone) :dialog-accent))]))
+                  ;(if (pos? (length (dialog :search)))
                             [(seg :text (string " " ((search-window dialog (compact-search-room dialog room)) 0)) :tone :composer)] [])]
           surface :col 0)
   (layout/column
@@ -1356,12 +1367,12 @@
 (defn- docked-panel-compact?
   "Whether a docked panel of ROWS rows is the compact one: three rows, the
   title (a typed search after it), one row of the list and the keys, for
-  a list whose header is its title and its search row (or subtitle)
-  alone.  A window that short shows that rather than the one-row stub."
+  a list (its tab strip and its summary left out: the row Enter takes
+  says more).  A window that short shows that rather than the one-row
+  stub."
   [model dialog rows]
   (and (= rows 3) (zero? (docked-panel-top-rows model)) (docked-tight? model)
-       (nil? (dialog :tabs)) (nil? (dialog :input-label)) (nil? (dialog :picture))
-       (nil? (dialog :header-rows)) (empty? (or (dialog :summary-rows) []))
+       (nil? (dialog :input-label)) (nil? (dialog :picture)) (nil? (dialog :header-rows))
        (not= :none (dialog :footer-hints))))
 
 (defn- docked-panel-footer?
@@ -1611,7 +1622,7 @@
       (let [[_ y] ((layout/find el :title) :rect)
             room (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right)]
         [(min (dec (model :term-width))
-              (+ docked-panel-pad-left (theme/text-display-width (string " " (shown-title dialog) "  "))
+              (+ docked-panel-pad-left (theme/text-display-width (string " " (compact-title dialog) "  "))
                  (theme/text-display-width ((search-window dialog (compact-search-room dialog room)) 1))))
          y]))))
 
