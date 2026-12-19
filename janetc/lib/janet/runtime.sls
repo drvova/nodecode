@@ -902,6 +902,10 @@
   ;; Janet's pp.c: zero prints as 0, integral values within +/-2^53 as "%.0f", anything else
   ;; as C "%.15g" (15 significant digits, trailing zeros dropped, exponent of at least two digits).
   ;; The IEEE sign bit, which C's printf shows on a NaN ("-nan"), as on x86 for 0/0.
+  ;; macOS's libc prints every NaN as "nan", ignoring the sign bit.
+  (define nan-shows-sign? (let ([mt (symbol->string (machine-type))])
+                            (not (and (>= (string-length mt) 3)
+                                      (string=? "osx" (substring mt (- (string-length mt) 3) (string-length mt)))))))
   (define (flsign-bit? x)
     (let ([bv (make-bytevector 8)])
       (bytevector-ieee-double-native-set! bv 0 x)
@@ -910,7 +914,7 @@
     (cond [(and (exact? x) (integer? x)) (number->string x)]
           [(and (exact? x) (rational? x)) (num->string (inexact x))]
           [(not (flonum? x)) (number->string x)]
-          [(flnan? x) (if (flsign-bit? x) "-nan" "nan")]
+          [(flnan? x) (if (and nan-shows-sign? (flsign-bit? x)) "-nan" "nan")]
           [(fl= x +inf.0) "inf"]
           [(fl= x -inf.0) "-inf"]
           [(fl= x 0.0) "0"]
@@ -1387,7 +1391,7 @@
   (define (format-real conv flags width prec x)
     (unless (real? x) (jfail "string/format: expected number, got ~a" ($describe x)))
     (let* ([x (inexact x)] [upper? (char-upper-case? conv)] [alt? (memv #\# flags)]
-           [neg? (flsign-bit? x)] [sign (sign-of neg? flags)])
+           [neg? (and (flsign-bit? x) (or nan-shows-sign? (not (flnan? x))))] [sign (sign-of neg? flags)])
       (if (or (flnan? x) (flinfinite? x))
           (pad-field flags width sign "" (let ([s (if (flnan? x) "nan" "inf")]) (if upper? (string-upcase s) s)) #f)
           (let* ([r (abs (exact x))]

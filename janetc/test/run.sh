@@ -38,14 +38,17 @@ for src in "$root"/test/*.janet; do
   # spawnwin.janet drives cmd.exe.
   if [ "$name" = spawnwin ] && [ "${OS:-}" != Windows_NT ]; then echo "skip $name (not Windows)"; continue; fi
   ${SCHEME:-scheme} --script "$root/janetc.ss" build "$src" -o "$work/$name" --exe >/dev/null
+  # A NAME.expected.darwin holds macOS's output where its libc prints differently (NaN signs).
+  exp="$root/test/$name.expected"
+  if [ "$(uname -s)" = Darwin ] && [ -f "$exp.darwin" ]; then exp="$exp.darwin"; fi
   for mode in so exe; do
     if [ "$mode" = so ]; then set -- ${SCHEME:-scheme} --program "$work/$name/$name.so"; else set -- "$work/$name/$name"; fi
     if ! run_limited "$@"; then echo "FAIL $name ($mode) timed out"; status=1; continue; fi
     out=$(cat "$work/out")
-    if diff <(printf '%s\n' "$out") "$root/test/$name.expected" >/dev/null; then
+    if diff <(printf '%s\n' "$out") "$exp" >/dev/null; then
       echo "ok   $name ($mode)"
     else
-      echo "FAIL $name ($mode)"; diff <(printf '%s\n' "$out") "$root/test/$name.expected" || true; status=1
+      echo "FAIL $name ($mode)"; diff <(printf '%s\n' "$out") "$exp" || true; status=1
     fi
   done
 done

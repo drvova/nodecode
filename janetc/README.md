@@ -586,7 +586,7 @@ same way; compile time is a warm-cache `build --exe`):
   and everything else prints in C's `%.15g` form, e.g. `3.6028797018964e+16`. This matched glibc's
   `printf` exactly on 199,786 random doubles. A NaN prints with its sign bit as glibc's `printf`
   does, in `print` and in `string/format`'s `%f`/`%g`/`%e`: `math/nan` (C's `NAN`) is `nan`, and
-  x86's default NaN from `(/ 0 0)` is `-nan`. Literals `-0`, `-0.0` and `-0x0` read as negative
+  x86's default NaN from `(/ 0 0)` is `-nan`; on macOS, whose libc ignores the sign, every NaN is `nan`. Literals `-0`, `-0.0` and `-0x0` read as negative
   zero (`(/ 1 -0.0)` is `-inf`, `%f` gives `-0.000000`), though zero still prints as `0`. Still
   open: `(- 0)` on an integer-valued zero gives positive zero (Janet gives `-0`), and `%j` prints
   numbers as `print` does rather than with `%.17g`.

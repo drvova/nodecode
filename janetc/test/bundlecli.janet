@@ -13,7 +13,8 @@
   (def code (os/proc-wait p))
   (os/proc-close p)
   # Janet joins bundle paths with its platform separator (boot.janet's sep): \ on Windows.
-  (def show |(string/replace-all "\\" "/" (string/replace-all tmp "TMP" $)))
+  (def show |(string/replace-all "\\" "/" (string/replace-all tmp "TMP" (string/replace-all (string "/private" tmp) "TMP" $))))
+  # macOS: the child resolves /var/... to /private/var/...
   (printf "%j -> %d" (map show args) code)
   (prin (show (string (or out "")))))
 (rmrf tmp)
