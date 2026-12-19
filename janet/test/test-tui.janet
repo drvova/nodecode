@@ -2921,4 +2921,11 @@ print(json.dumps({"seen": seen}))
       (check (not (find |(string/has-suffix? cut $) texts)) (string w ": no " cut "|:\n" shown)))
     (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
 
+(deftest "a fold's markers say less on a narrow window, never a cut bracket or a lone 'lines'"
+  (each [w omitted above] [[60 "[+72 lines omitted]" "↑ 80 lines above"] [16 "[+72 lines]" "↑ 80 lines"] [9 "[+72]" "↑ 80"]]
+    (def o (string/trim (mouse/plain-frame-row ((m/omitted-row 72 false w) 0))))
+    (check (= omitted o) (string/format "%d: %q" w o))
+    (def h (string/trim (mouse/plain-frame-row ((m/hidden-row 80 w) 0))))
+    (check (= above h) (string/format "%d: %q" w h))))
+
 (finish)

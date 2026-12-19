@@ -1166,18 +1166,27 @@
   "(fn [model msg] -> [model cmd quiet]) set by tui/mouse."
   nil)
 
+(defn- marker-row
+  "[painted plain] of the first of TEXTS whose lline (MAKE text) is one row
+  at WIDTH, else the last: a fold's marker says less on a narrow window,
+  never a cut bracket."
+  [texts make width]
+  (def rows (fn [t] (lay/lline-rows (make t) width)))
+  (def [ps pls] (or (some |(let [r (rows $)] (when (= 1 (length (r 0))) r)) texts) (rows (last texts))))
+  [(first ps) (first pls)])
+
 (set m/omitted-row
      (fn [n hover width]
-       (def l (lay/lline :text (string "[+" n " line" (if (= 1 n) "" "s") " omitted]") :tone (if hover :user-block-hover :muted)
-                         :dim (not hover) :fill (if hover :user-block-hover :user-block)))
-       (def [ps pls] (lay/lline-rows l width))
-       [(first ps) (first pls)]))
+       (marker-row [(string "[+" n " line" (if (= 1 n) "" "s") " omitted]") (string "[+" n " line" (if (= 1 n) "" "s") "]") (string "[+" n "]")]
+                   |(lay/lline :text $ :tone (if hover :user-block-hover :muted)
+                               :dim (not hover) :fill (if hover :user-block-hover :user-block))
+                   width)))
 
 (set m/hidden-row
      (fn [n width]
-       (def l (lay/lline :text (string "↑ " n " line" (if (= n 1) "" "s") " above") :tone :muted :dim true :role :prose))
-       (def [ps pls] (lay/lline-rows l width))
-       [(first ps) (first pls)]))
+       (marker-row [(string "↑ " n " line" (if (= n 1) "" "s") " above") (string "↑ " n " line" (if (= n 1) "" "s")) (string "↑ " n)]
+                   |(lay/lline :text $ :tone :muted :dim true :role :prose)
+                   width)))
 
 (def tick-hooks
   "(fn [model]) -> whether the frame moved: run on every tick (the drag's
