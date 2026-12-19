@@ -205,6 +205,11 @@
   (if (nil? s) @[]
     (seq [q :in (s :seqs) :when (> q after)] (read-at store q))))
 
+(def terminal-kinds
+  "The facts a turn ends on: one of these closes it, and nothing follows it
+  for that turn."
+  ["turn.completed" "turn.failed" "turn.cancelled"])
+
 (defn events-of-type
   "Every event of TYPES (a type or a list of them), in any session, past
   AFTER (a log position), in log order: the cross-session read upstream's

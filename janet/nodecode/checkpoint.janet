@@ -52,7 +52,6 @@
   "The session.head_moved reason a retraction writes: a cancelled turn that
   produced nothing, taken off the visible chain at the operator's request."
   "retract")
-(def terminal-kinds ["turn.completed" "turn.failed" "turn.cancelled"])
 (def replay-suppressed
   "Evidence kinds: durable, never a transcript row, so never replayed or streamed."
   {kind-head-moved true kind-captured true "turn.suspended" true "turn.resume_claimed" true
@@ -602,7 +601,7 @@
         (let [text (string/join (seq [b :in (or (p "blocks") []) :when (= "text" (b "type"))] (b "text")) "")]
           (put answers t text))
         nil)
-      (when (index-of (e "type") terminal-kinds)
+      (when (index-of (e "type") store/terminal-kinds)
         (def x (ending-of t))
         (put x :ended-at (e "occurred_at"))
         (put x :ending (string/slice (e "type") (inc (string/find "." (e "type")))))

@@ -147,7 +147,7 @@
 
 (defn- newest-ending [events]
   (var out nil)
-  (each e events (when (index-of (e "type") ["turn.completed" "turn.failed" "turn.cancelled"]) (set out (e "type"))))
+  (each e events (when (index-of (e "type") store/terminal-kinds) (set out (e "type"))))
   out)
 
 (defn- relation

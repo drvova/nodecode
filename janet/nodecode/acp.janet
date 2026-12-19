@@ -471,7 +471,7 @@
       (put session :thought ""))
     "turn.tool_call_started" (send-update agent session (tool-call payload))
     "turn.tool_result" (send-update agent session (tool-result payload))
-    (when (index-of kind ["turn.completed" "turn.failed" "turn.cancelled"])
+    (when (index-of kind store/terminal-kinds)
       (put session :said "")
       (put session :thought "")
       (unless history (turn-ended agent session turn kind payload)))))

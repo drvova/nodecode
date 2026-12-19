@@ -695,7 +695,7 @@
         (array/push lines @{"t" "fallback" "b" b "from" (or (p "from-model") fm) "to" to "reason" (p "reason")})
         (when turn (put-in act [:targets turn] [(or (p "to-provider") (p "provider")) to])))
       nil)
-    (when (and turn (index-of kind ["turn.completed" "turn.failed" "turn.cancelled"]))
+    (when (and turn (index-of kind store/terminal-kinds))
       (close-round turn lines)
       # A call whose result never came still counts, with no time.
       (eachp [k s] (act :pending)

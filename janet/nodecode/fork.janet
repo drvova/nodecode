@@ -107,7 +107,7 @@
 (defn- own-events [sid] (store/session-events (st) sid))
 
 (defn- terminal-event [sid turn-id]
-  (find |(and (= turn-id ($ "turn_id")) (index-of ($ "type") turn/terminal-kinds)) (own-events sid)))
+  (find |(and (= turn-id ($ "turn_id")) (index-of ($ "type") store/terminal-kinds)) (own-events sid)))
 
 (defn- turn-events [sid turn-id] (filter |(= turn-id ($ "turn_id")) (own-events sid)))
 
@@ -148,7 +148,7 @@
   "The log position a fork anchored at TURN-ID of SID composes up to: the
   turn's end when it ended, else now."
   [sid turn-id]
-  (def ended (find |(and (= turn-id ($ "turn_id")) (index-of ($ "type") turn/terminal-kinds))
+  (def ended (find |(and (= turn-id ($ "turn_id")) (index-of ($ "type") store/terminal-kinds))
                    (checkpoint/composed-events (st) sid)))
   (if ended (ended "seq") (store/cursor (st))))
 

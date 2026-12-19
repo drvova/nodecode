@@ -41,7 +41,6 @@
 (def schema-version "The journal's shape; another one is derived again." 1)
 
 (def usage-kinds "The facts a call's spend is recorded in." ["turn.usage" "side_call.usage"])
-(def turn-end-kinds "The facts a turn ends on." ["turn.completed" "turn.failed" "turn.cancelled"])
 (def note-source "The session source a note session carries: its spend is its parent's." "experience")
 
 (def state
@@ -149,7 +148,7 @@
                           "ttft" (num-or-nil (p "ttft-ms")) "streamed" (num-or-nil (p "stream-duration-ms"))}))
     (and (= kind "turn.started") turn)
     (array/push lines @{"t" "span" "turn_id" turn "session_id" (ev "session_id") "started_at" (ev "occurred_at")})
-    (and (index-of kind turn-end-kinds) turn)
+    (and (index-of kind store/terminal-kinds) turn)
     (array/push lines @{"t" "span" "turn_id" turn "session_id" (ev "session_id") "ended_at" (ev "occurred_at")
                         "kind" kind "reflection" (if (and (= kind "turn.completed") (= "reflection" (p "recorder"))) 1 0)}))
   # A failed attempt: retried, moved off (the fallback's from-model), or a

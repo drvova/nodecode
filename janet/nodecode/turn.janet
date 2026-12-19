@@ -1032,14 +1032,12 @@
   "Boots that may claim one suspended turn before it is failed as unrecoverable."
   3)
 
-(def terminal-kinds ["turn.completed" "turn.failed" "turn.cancelled"])
-
 (defn- open-turn-starts
   "The turn.started facts of ST no terminal fact answers, in log order, of
   sessions still in the store."
   [st]
   (def ended @{})
-  (each e (store/events-of-type st terminal-kinds) (put ended (e "turn_id") true))
+  (each e (store/events-of-type st store/terminal-kinds) (put ended (e "turn_id") true))
   (seq [e :in (store/events-of-type st "turn.started")
         :when (and (e "turn_id") (not (ended (e "turn_id"))) (store/session st (e "session_id")))]
     e))
@@ -1099,7 +1097,7 @@
   (def facts (turn-facts st sid tid))
   (def claims (reverse (filter |(= "turn.resume_claimed" ($ "type")) facts)))
   (cond
-    (find |(index-of ($ "type") terminal-kinds) facts) nil
+    (find |(index-of ($ "type") store/terminal-kinds) facts) nil
     (and (not (empty? claims)) (= recovery-boot-id (get-in claims [0 "payload" "boot_id"]))) nil
     (>= (length claims) max-turn-resume-attempts)
     (let [detail (string "turn was not resumed after " (length claims) " boots")]
@@ -1243,7 +1241,7 @@
   "Wait for TURN-ID on SID to end. Returns its final event."
   [sid turn-id &opt seconds]
   (def st (organism/store))
-  (def ended? |(and (= turn-id ($ "turn_id")) (index-of ($ "type") ["turn.completed" "turn.failed" "turn.cancelled"])))
+  (def ended? |(and (= turn-id ($ "turn_id")) (index-of ($ "type") store/terminal-kinds)))
   # Only a wake-up crosses the channel; the event is read back from the store.
   (def wake (ev/chan 1))
   (def unlisten (store/listen st (fn [e] (when (and (ended? e) (zero? (ev/count wake))) (ev/give wake true)))))
