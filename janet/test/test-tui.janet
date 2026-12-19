@@ -292,28 +292,28 @@
   (each w [200 100]
     (def ls (md/markdown-llines src :width w))
     (def texts (map |($ :text) (filter |(not ($ :rule)) ls)))
-    (check (all |($ :grid) (filter |(not ($ :rule)) ls)) (string w ": a grid, not records\n" (string/join texts "\n")))
+    (check (all |(string/find "│" $) texts) (string w ": a grid, not records\n" (string/join texts "\n")))
     (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))
     (check (< (length ls) 30) (string w ": far fewer rows than records: " (length ls)))
     (def bars (map |(seq [i :range [0 (length $)] :when (string/has-prefix? "│" (string/slice $ i))] i) texts))
     (check (all |(deep= (first bars) $) bars) (string w ": the columns line up\n" (string/join texts "\n")))
     (check (find |(= :inline-strong ($ :tone)) (mapcat |($ :spans) ls)) (string w ": a cell's bold kept where it wraps")))
   (def narrow (md/markdown-llines src :width 60))
-  (check (not ((first narrow) :grid)) "at 60 the columns would be under 12: records"))
+  (check (string/has-prefix? " A  cell 0" ((first narrow) :text)) "at 60 the columns would be under 12: records"))
 
-(deftest "markdown: a record's first value row, cut short by the time beside it, goes on under the value column"
+(deftest "markdown: a record's first value row is never cut short by the time: the time stands above the records"
   (def head "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron")
   (def value "Morning sunlight spilled across quiet hills while farmers gathered tools and walked toward waiting fields together")
   (def more (string/repeat " | some longer words here" 7))
   (def src (string "| " head " | River mountain" (string/repeat " | Copper" 7) " |\n|---|---" (string/repeat "|---" 7) "|\n| " value " | Evening winds" more " |"))
   (def rows ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines src :width 100) "7:14 PM" 100) 100) 1))
-  (def at (string/find "Morning" (rows 0)))
-  (check (string/find "7:14 PM" (rows 0)) (rows 0))
-  (def labels (string/split " " (string head " River mountain Copper")))
-  (each r rows
-    (def lead (- (length r) (length (string/triml r))))
-    (check (or (index-of (first (string/split " " (string/triml r))) labels) (>= lead at))
-           (string/format "every value word stays in the value column (from %d):\n%s" at (string/join rows "\n")))))
+  (check (= "7:14 PM" (string/trim (rows 0))) (string "the time on a row of its own:\n" (string/join rows "\n")))
+  (def at (string/find "Morning" (rows 1)))
+  (def value-rows (filter |(and (> (length $) at) (not (all |(= 32 $) (string/slice $ at))))
+                          (take-while |(not (string/find "River" $)) (array/slice rows 1))))
+  (check (= 2 (length value-rows)) (string/format "the value wraps once, no ragged third row:\n%s" (string/join rows "\n")))
+  (check (all |(= at (- (length $) (length (string/triml (string/slice $ at))))) value-rows)
+         (string/format "every value row in the value column (from %d):\n%s" at (string/join rows "\n"))))
 
 (deftest "markdown: a number with nothing after it yet is the list's next item, not prose"
   (def ls (md/markdown-llines "9. Humble wombat\n10. Sunny canary\n11." :width 60))
