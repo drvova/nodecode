@@ -324,12 +324,16 @@
                 # (`sonnet 5' is claude-sonnet-5, not claude-sonnet-5-5).
                 (def least (min ;(map last found) math/inf))
                 (def closest (filter |(= least (last $)) found))
-                # Words with no version (`opus') name the family: its first in
-                # the listing's order, the newest, never the shortest id.
+                # Words with no version (`opus') name a family when every
+                # model they match is one family, its words the same once the
+                # versions are set aside: its first in the listing's order,
+                # the newest.  A word every family shares (`claude') names none.
                 (def versioned (some |(peg/match ~(some :d) $) wanted))
+                (defn family [m] (string/join (filter |(not (peg/match ~(some :d) $)) (tokens (string (m "provider") " " (m "model")))) " "))
+                (def one-family (= 1 (length (distinct (map |(family (first $)) found)))))
                 (def hits (cond exact [exact]
-                                (and (not versioned) (pos? (length found))) [(first (first found))]
-                                (= 1 (length closest)) [(first (first closest))]
+                                (and (not versioned) one-family) [(first (first found))]
+                                (and versioned (= 1 (length closest))) [(first (first closest))]
                                 (map first found)))
                 (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)

@@ -302,7 +302,13 @@
     (commands/execute-slash-command model "/models 5 5")
     (check (empty? posted) "versions that name several alike land none")
     (check (string/find "matches 2 models" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))
-    (check (= "/models 5 5" (string/trim (editor/value (model :editor)))) "the line comes back as typed")))
+    (check (= "/models 5 5" (string/trim (editor/value (model :editor)))) "the line comes back as typed")
+    # A word every family shares names none of them.
+    (array/clear posted)
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model "/models claude")
+    (check (empty? posted) (string/format "claude lands nothing: %j" posted))
+    (check (string/find "“claude” matches" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))))
 
 (deftest "/models: a narrow window keeps every tab whole, letting the title go first"
   (def model (m/make-model :session-id "s-mb"))
