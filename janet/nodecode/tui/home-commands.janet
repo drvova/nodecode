@@ -852,7 +852,9 @@
   (admin-call model "import" [request false]
               (fn [model text error-p]
                 (if error-p (let [why (if (string/has-prefix? "no home at " text)
-                                        (string "No agent home at " named)
+                                        # The reason after the path, when the import gives one.
+                                        (string "No agent home at " named
+                                                (if-let [at (string/find ": " text)] (string/slice text at) ""))
                                         (string "Could not import " named ": " text))]
                               (cond
                                 typed (composer/refuse-line model (string "/import " named) why)

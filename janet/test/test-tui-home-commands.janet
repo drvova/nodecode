@@ -1914,4 +1914,16 @@ print(json.dumps(res))
     (check (not (string/find "shar" (d :input-context))) "and what it carries is said once")
     (press model :escape) (press model :escape))))
 
+(deftest "/import of a folder that is no agent's home keeps the line and says why"
+  (def was home/admin-call)
+  (set home/admin-call (fn [model op args then]
+                         (then model "no home at /tmp/: nothing at its top is a coding agent's settings, instructions, memory or skills" true)))
+  (def model (frame-model 100 30))
+  (run-line model "/import /tmp")
+  (check (= "No agent home at /tmp: nothing at its top is a coding agent's settings, instructions, memory or skills" (status-said model))
+         (status-said model))
+  (check (= "/import /tmp" (editor/value (model :editor))) "the line stays to fix")
+  (history/replace-composer-text model "")
+  (set home/admin-call was))
+
 (finish)

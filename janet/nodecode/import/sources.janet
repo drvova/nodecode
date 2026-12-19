@@ -65,7 +65,9 @@
   "The MCP servers FOLDER declares that are configured here as it declares
   them: a server of the same name configured otherwise is not the source's."
   [folder settings]
-  (def h (home/open-home folder settings))
+  # The folder whole, whatever its top holds: a source may keep its skills
+  # and servers in a folder below it.
+  (def h (home/make-home nil folder @[(string (string/trimr folder "/") "/")]))
   (home/read-homes [h] :read-text false)
   (seq [f :in (h :facts)
         :when (= :mcp (f :kind))

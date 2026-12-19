@@ -75,36 +75,6 @@
 
 (defn- dir-path [p] (if (string/has-suffix? "/" p) p (string p "/")))
 
-(defn open-home
-  "SOURCE -- a world name, a path or a repository -- as a home with its
-  roots resolved and nothing read yet; a repository is fetched first."
-  [src settings]
-  (def world (worlds/find-world src))
-  (def repository (when (nil? world) (source/parse-source src)))
-  (cond
-    world
-    (let [roots (seq [r :in (world :roots) :when (util/exists? (worlds/agent-home-path r))]
-                  (worlds/agent-home-path r))]
-      (when (empty? roots)
-        (text/fail "no " (world :label) " home on this box: looked for "
-                   (string/join (world :roots) ", ") " under " (worlds/agent-home)))
-      (make-home world (world :label) roots))
-    repository
-    (let [[name root] (source/source-home repository settings)]
-      (make-home nil name @[root]))
-    (string? src)
-    (let [path (util/expand-home src)
-          path (if (util/absolute? path) path (util/path-join (os/cwd) path))
-          real (or (and (util/exists? path) (os/realpath path)) (text/fail "no home at " path))
-          file (if (util/dir? real) (dir-path real) real)
-          named (find (fn [w] (some |(let [r (worlds/agent-home-path $)]
-                                       (and (util/exists? r)
-                                            (= (string/trimr (os/realpath r) "/") (string/trimr file "/"))))
-                                     (w :roots)))
-                      worlds/agent-worlds)]
-      (make-home named (if named (named :label) file) @[file]))
-    (text/fail "an import source is a world name (" (string/join (worlds/world-names) ", ") ") or a path")))
-
 # --- the walk ---------------------------------------------------------------
 
 (defn hidden-name? [name] (and (string? name) (string/has-prefix? "." name)))
@@ -442,9 +412,12 @@
                   "jsconfig.json" "composer.lock" "pnpm-lock.yaml"])
 
 (defn walk-home
-  "Read HOME's files into its facts, in walk order; TEXT false leaves its
-  prose (instructions, memory, skills) unread."
-  [home read-text roots-box]
+  "Read HOME's files into its facts, in walk order, at most DEPTH below a
+  root (walk-file-depth); TEXT false leaves its prose (instructions,
+  memory, skills) unread."
+  [home read-text roots-box &opt depth]
+  (default depth walk-file-depth)
+  (def max-depth depth)
   (var budget 6000)
   (def first-root (let [r (first (home :roots))] (if (string/has-suffix? "/" r) r (util/dirname r))))
   (def first-root (dir-path first-root))
@@ -467,7 +440,7 @@
                                            (when (index-of "projects" trail)
                                              (or (roots-box 0) (get (put roots-box 0 (project-roots)) 0)))))))
   (defn walk [directory trail depth crossing]
-    (when (and (> budget 0) (<= depth walk-file-depth))
+    (when (and (> budget 0) (<= depth max-depth))
       (def [files subs] (directory-entries directory))
       (unless crossing
         (each name files
@@ -487,6 +460,50 @@
       (let [name (string/ascii-lower (util/basename (string/trimr root "/")))]
         (walk root (if (index-of name ["skills" ;memory-directories]) [name] []) 0 false))
       (visit root (util/basename root) [] (util/basename root)))))
+
+(defn home-at-top?
+  "Whether DIRECTORY's own top holds what a coding agent keeps: a file the
+  walk reads something from, or a skills or memory folder."
+  [directory]
+  (def probe (make-home nil directory @[directory]))
+  (walk-home probe true @[nil] 0)
+  (truthy? (or (not (empty? (probe :facts)))
+               (some |(let [l (string/ascii-lower $)] (or (string/has-prefix? "skills" l) (index-of l memory-directories)))
+                     ((directory-entries directory) 1)))))
+
+(defn open-home
+  "SOURCE -- a world name, a path or a repository -- as a home with its
+  roots resolved and nothing read yet; a repository is fetched first."
+  [src settings]
+  (def world (worlds/find-world src))
+  (def repository (when (nil? world) (source/parse-source src)))
+  (cond
+    world
+    (let [roots (seq [r :in (world :roots) :when (util/exists? (worlds/agent-home-path r))]
+                  (worlds/agent-home-path r))]
+      (when (empty? roots)
+        (text/fail "no " (world :label) " home on this box: looked for "
+                   (string/join (world :roots) ", ") " under " (worlds/agent-home)))
+      (make-home world (world :label) roots))
+    repository
+    (let [[name root] (source/source-home repository settings)]
+      (make-home nil name @[root]))
+    (string? src)
+    (let [path (util/expand-home src)
+          path (if (util/absolute? path) path (util/path-join (os/cwd) path))
+          real (or (and (util/exists? path) (os/realpath path)) (text/fail "no home at " path))
+          file (if (util/dir? real) (dir-path real) real)
+          named (find (fn [w] (some |(let [r (worlds/agent-home-path $)]
+                                       (and (util/exists? r)
+                                            (= (string/trimr (os/realpath r) "/") (string/trimr file "/"))))
+                                     (w :roots)))
+                      worlds/agent-worlds)]
+      # A folder that is no agent's home (/tmp, a work folder) is refused
+      # before the walk goes five levels into whatever sits below it.
+      (unless (or named (not (util/dir? real)) (home-at-top? file))
+        (text/fail "no home at " file ": nothing at its top is a coding agent's settings, instructions, memory or skills"))
+      (make-home named (if named (named :label) file) @[file]))
+    (text/fail "an import source is a world name (" (string/join (worlds/world-names) ", ") ") or a path")))
 
 (defn read-homes
   "Every one of HOMES read into facts: its files (TEXT false leaves the prose

@@ -1032,4 +1032,21 @@ mcp_servers:
   (check (= "head [redacted] tail" (import-route/redact-secrets "head sk-abcdef12 tail" ["sk-abcdef123456"])) "a piece of a key goes too")
   (check (string/find "no method" (try (gateway/api "POST" "/api/import" {"method" "x"}) ([e] e)))))
 
+(deftest "a folder that is no agent's home is refused, not walked into"
+  (def [home box] (fresh))
+  # Like /tmp: other homes sit below it, nothing at its own top.
+  (def plain (util/path-join box "plain"))
+  (write-file plain "tests/run-1/config.toml"
+              "[model_providers.acme]\nname = \"Acme\"\nbase_url = \"https://acme.example.test/v1\"\n")
+  (write-file plain "notes.txt" "a scratch file\n")
+  (def why (try (do (home/open-home plain (api/settings)) "opened") ([e] (string e))))
+  (check (string/has-prefix? (string "no home at " plain "/: nothing at its top") why) why)
+  (check (has? (try (plan/make-plan (api/settings) :src plain) ([e] (string e))) "no home at ") "the plan is refused too")
+  # The same folder with what an agent keeps at its top reads.
+  (write-file plain "AGENTS.md" "# Rules\n\nSmall diffs.\n")
+  (check (deep= @["AGENTS"] (fact-ids (home-facts plain) :instructions)) "a top that holds an agent's rules reads")
+  (def skills-only (util/path-join box "skills-only"))
+  (write-file skills-only "skills/lint/SKILL.md" "---\nname: lint\ndescription: lint it\n---\nRun it.\n")
+  (check (deep= @["lint"] (fact-ids (home-facts skills-only) :skill)) "and so does a skills folder"))
+
 (finish)
