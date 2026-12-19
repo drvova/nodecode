@@ -150,7 +150,7 @@
                        (string "cache hit " (format/format-cache-hit-percent input cached)
                                " · read " (format/format-token-count cached) " · fresh " (format/format-token-count input)))
                      (when (and session (session :cost-known))
-                       (string/format "$%.2f this session" (or (session :cost) 0)))]))
+                       (string (format/usd-text (or (session :cost) 0)) " this session"))]))
   (def rounds (or (data "rounds") 0))
   (def evictions (or (data "evictions") 0))
   (def gauge-width (min 56 (max 8 (dec (or room (- (or (model :term-width) 80) 15))))))

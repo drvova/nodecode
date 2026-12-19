@@ -2147,7 +2147,7 @@
           unpriced (let [n (field totals "unpriced")] (when (and (number? n) (pos? n)) n))
           today (fn [lbl detail] (row lbl detail :muted [:command "usage" "today"]))]
       (today "Estimated spend"
-             (string (if (number? cost) (string (if unpriced "at least " "") (usage/usd-text cost)) "unavailable")
+             (string (if (number? cost) (string (if unpriced "at least " "") (tfmt/usd-text cost)) "unavailable")
                      (if unpriced (string " · " unpriced " unpriced calls") "")))
       (today "Calls / turns / failed"
              (string/join (seq [k :in ["calls" "turns" "failed_turns"]] (string (or (field totals k) "unavailable"))) " / "))

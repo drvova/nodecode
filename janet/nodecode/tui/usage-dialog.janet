@@ -117,7 +117,7 @@
         ;(seq [s :in (usage/sentences usage)] (r s ""))
         # The stats: each value in a column of its own, right-aligned, so
         # the descriptions after them start at one column.
-        ;(let [stats [["Spend" (usage/usd-text cost)
+        ;(let [stats [["Spend" (format/usd-text cost)
                        (string "at API prices"
                                (if (and (number? unpriced) (pos? unpriced)) (string " · " (util/grouped unpriced) " unpriced") ""))]
                       ["Model calls" (util/grouped (or (field totals "calls") 0)) "requests to a model"]
@@ -138,18 +138,18 @@
         ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
                 |(string (util/grouped (or (field $ "calls") 0)) " · " (format/share-percent (field $ "cached_share"))
-                         " · " (usage/usd-text (field $ "cost_usd"))))
+                         " · " (format/usd-text (field $ "cost_usd"))))
         ;(table (if cost "Costliest sessions" "Busiest sessions") "enter opens one" sessions
                 |(let [title (field $ "title")] (if (and (string? title) (pos? (length title))) title (string (field $ "id"))))
                 |(string (usage/folder-tail (field $ "folder")) " · " (usage/ms-text (field $ "ms")) " · "
-                         (if (field $ "cost_usd") (usage/usd-text (field $ "cost_usd"))
+                         (if (field $ "cost_usd") (format/usd-text (field $ "cost_usd"))
                            (usage/counted (or (field $ "calls") 0) "call")))
                 |[:session (field $ "id")] true)
         ;(table "Folders" "sessions · time · spend" folders
                 (let [tails (zipcoll folders (usage/folder-tails (map |(field $ "folder") folders)))]
                   |(tails $))
                 |(string (util/grouped (or (field $ "sessions") 0)) " · " (usage/ms-text (field $ "ms"))
-                         " · " (usage/usd-text (field $ "cost_usd"))))])))
+                         " · " (format/usd-text (field $ "cost_usd"))))])))
 
 (defn- replace-rows
   "Swap DIALOG's rows for ROWS, the highlight kept on the row it was on."

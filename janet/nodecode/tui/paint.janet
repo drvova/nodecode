@@ -120,7 +120,7 @@
                           (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted]
                  (when cost-known [(string/format "$%.3f" (or cost 0)) :muted])]
                 [(when hit [(string "cache " hit) :muted])
-                 (when (and cost-known (number? cost) (pos? cost)) [(string/format "$%.2f" cost) :muted])])])))
+                 (when (and cost-known (number? cost) (pos? cost)) [(format/usd-text cost) :muted])])])))
 
 (defn header-status-segs
   "The header's right lane as segs; a click on any of it opens /context

@@ -560,15 +560,6 @@
 
 (defn- field [o k] (let [v (when (dictionary? o) (get o k))] (if (or (= v :null) (= v false)) nil v)))
 
-(defn usd-text
-  "VALUE in dollars as a reader counts them, a dash for no price."
-  [v]
-  (cond (not (number? v)) "-"
-        # Spent, though under a tenth of a cent: never "$0.000", which reads as free.
-        (and (pos? v) (< v 0.001)) "<$0.001"
-        (< v 0.01) (string/format "$%.3f" v)
-        (string/format "$%.2f" v)))
-
 (defn ms-text
   "MS as a wait reads: milliseconds, seconds to a tenth, then util/duration-text
   (its units against the number, as `12s' is)."
@@ -617,7 +608,7 @@
   (def cost (field totals "cost_usd"))
   (def phrase (range-phrase (field usage "range")))
   (string (util/capitalized phrase) ", "
-          (if cost (usd-text cost) (counted (or (field totals "calls") 0) "model call"))
+          (if cost (format/usd-text cost) (counted (or (field totals "calls") 0) "model call"))
           " across " (counted (or (field totals "sessions") 0) "session") "."))
 
 (def- months ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
@@ -647,10 +638,10 @@
             (when (and (number? side-count) (pos? side-count))
               (string (if (= side-count 1) "1 call was" (string (util/grouped side-count) " calls were"))
                       " side work, a session's title or a note"
-                      (if (number? (field side "cost_usd")) (string ", " (usd-text (field side "cost_usd"))) "") "."))
-            (cond (and (number? saved) (> saved 0.005)) (string "Reusing the prompt from cache saved about " (usd-text saved) ".")
+                      (if (number? (field side "cost_usd")) (string ", " (format/usd-text (field side "cost_usd"))) "") "."))
+            (cond (and (number? saved) (> saved 0.005)) (string "Reusing the prompt from cache saved about " (format/usd-text saved) ".")
                   (and (number? saved) (< saved -0.005))
-                  (string "Writing the prompt to cache cost about " (usd-text (- saved)) " more than reading it back saved.")
+                  (string "Writing the prompt to cache cost about " (format/usd-text (- saved)) " more than reading it back saved.")
                   (field totals "cached_share") (string "The cache answered " (format/share-percent (field totals "cached_share")) " of prompt reads."))
             (when (pos? acct)
               (string (if (= acct 1) "1 call ran" (string (util/grouped acct) " calls ran"))
@@ -706,7 +697,7 @@
     (buffer/push out "\n" (pad "model" 32) " " (pad "calls" 8 true) " " (pad "cache" 6 true) " " (pad "spend" 9 true) "\n")
     (each m (slice models 0 (min 6 (length models)))
       (buffer/push out (pad (clip (field m "model") 32) 32) " " (pad (util/grouped (or (field m "calls") 0)) 8 true) " "
-                   (pad (format/share-percent (field m "cached_share")) 6 true) " " (pad (usd-text (field m "cost_usd")) 9 true) "\n")))
+                   (pad (format/share-percent (field m "cached_share")) 6 true) " " (pad (format/usd-text (field m "cost_usd")) 9 true) "\n")))
   (def rows (or (field usage "sessions") []))
   (unless (empty? rows)
     (buffer/push out "\n" (if cost "costliest sessions" "busiest sessions") "\n")
@@ -714,14 +705,14 @@
       (def title (field r "title"))
       (buffer/push out (pad (clip (if (and title (not (empty? title))) title (field r "id")) 32) 32) " "
                    (pad (clip (folder-tail (field r "folder")) 16) 16) " " (pad (took (field r "ms")) 8 true) " "
-                   (pad (if (field r "cost_usd") (usd-text (field r "cost_usd")) (string (util/grouped (or (field r "calls") 0)) " calls")) 9 true)
+                   (pad (if (field r "cost_usd") (format/usd-text (field r "cost_usd")) (string (util/grouped (or (field r "calls") 0)) " calls")) 9 true)
                    "\n")))
   (def folders (or (field usage "folders") []))
   (unless (empty? folders)
     (buffer/push out "\n" (pad "folder" 32) " " (pad "sessions" 16 true) " " (pad "time" 8 true) " " (pad "spend" 9 true) "\n")
     (each f (slice folders 0 (min 5 (length folders)))
       (buffer/push out (pad (clip (folder-tail (field f "folder")) 32) 32) " " (pad (util/grouped (or (field f "sessions") 0)) 16 true) " "
-                   (pad (took (field f "ms")) 8 true) " " (pad (usd-text (field f "cost_usd")) 9 true) "\n")))
+                   (pad (took (field f "ms")) 8 true) " " (pad (format/usd-text (field f "cost_usd")) 9 true) "\n")))
   (string out))
 
 (defn headless-usage

@@ -110,6 +110,16 @@
         (< v 999950) (tenths-of 1000 "k")
         (tenths-of 1000000 "M")))
 
+(defn usd-text
+  "VALUE in dollars as a reader counts them: cents, a tenth of one under a
+  cent, '<$0.001' for less that was spent; a dash for no price."
+  [v]
+  (cond (not (number? v)) "-"
+        # Spent, though under a tenth of a cent: never "$0.000", which reads as free.
+        (and (pos? v) (< v 0.001)) "<$0.001"
+        (< v 0.01) (string/format "$%.3f" v)
+        (string/format "$%.2f" v)))
+
 (defn- centi-percent-text
   "CENTI hundredths of a percent as a share reads: one decimal below 99%,
   two at or above. SHORT, a share short of the whole, never reads 100%."

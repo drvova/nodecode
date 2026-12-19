@@ -164,9 +164,9 @@
   (check (= "99.85%" (format/share-percent 0.9985)) "two decimals at 99% and over, as the header reads")
   (check (= "-" (format/share-percent nil)))
   (check (= (format/format-cache-hit-percent 1 9999999) "99.99%") "the header's share: one fresh token keeps it under 100%")
-  (check (= "<$0.001" (usage/usd-text 0.0004)) "spent, under a tenth of a cent")
-  (check (= "$0.000" (usage/usd-text 0)) "nothing spent")
-  (check (= "$0.004" (usage/usd-text 0.004)))
-  (check (= "$0.42" (usage/usd-text 0.4213))))
+  (check (= "<$0.001" (format/usd-text 0.0004)) "spent, under a tenth of a cent")
+  (check (= "$0.000" (format/usd-text 0)) "nothing spent")
+  (check (= "$0.004" (format/usd-text 0.004)))
+  (check (= "$0.42" (format/usd-text 0.4213))))
 
 (finish)
