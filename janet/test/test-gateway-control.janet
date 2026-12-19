@@ -370,7 +370,7 @@
   (def far (why |(api/evict! sid nil "t9")))
   (check (and far (string/find "No turn t9 here: the context holds t1 to t3" far)) (string "t9: " far))
   (def newest (why |(api/evict! sid nil "t3")))
-  (check (and newest (string/find "t3 is the newest turn: /evict keeps it; through t2" newest)) (string "the newest stays: " newest))
+  (check (and newest (string/find "t3 is the newest turn, which is never evicted; through t2" newest)) (string "the newest stays: " newest))
   (def r (api/evict! sid nil "t2"))
   (check (= 2 (length (r :ids))) (string/format "t2 drops the first two: %q" r))
   # Each turn keeps the number /context's history shows: a repeated line
@@ -379,6 +379,7 @@
   (check (and again (string/find "No turn t2 here: the context holds t3" again)) (string "a repeated line: " again))
   (def last-one (why |(api/evict! sid nil "t3")))
   (check (and last-one (string/find "t3 is the only turn the context holds" last-one)) last-one)
+  (check (not (string/find "/evict" last-one)) (string "names no command (/compact may be the one typed): " last-one))
   (def half (why |(api/evict! sid nil nil)))
   (check (and half (string/find "t3 is the only turn" half)) (string "half of one turn keeps the newest, said so: " half)))
 

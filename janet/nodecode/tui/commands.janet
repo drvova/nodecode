@@ -987,6 +987,8 @@
   (def sid (session-id model))
   (def word (string/ascii-lower (string/trim word)))
   (def line (typed-line "think" word))
+  # The command word as typed (/effort), read now: the answer comes later.
+  (def typed (string "/" (or typed-name "think")))
   (defn refuse [why] (composer/refuse-line model line why))
   (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
             (fn [model v]
@@ -994,9 +996,9 @@
               (cond (v :error) (refuse (string "Couldn't read the target: " (v :error)))
                     (empty? efforts) (refuse "This model offers no reasoning control")
                     (not (or (= word "default") (index-of word efforts)))
-                    (refuse (string "No effort named “" word "”: /think takes "
+                    (refuse (string "No effort named “" word "”: " typed " takes "
                                     (string/join (array/slice ["default" ;efforts] 0 -2) ", ") " or " (last efforts)
-                                    "; /think alone opens the list"))
+                                    "; " typed " alone opens the list"))
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
                               (fn [model v] (if (v :error) (refuse (v :error))
                                               (do (paint/refresh-target model)
@@ -1660,7 +1662,7 @@
                                       # A refusal keeps the line to fix, as the usage's does.
                                       (fn [model v] (if (v :error) (composer/refuse-line model line (v :error))
                                                       (home/evicted model v))))
-                            (refuse-args model "evict" args (string "No amount named “" t "”: /evict takes all, half, a quarter, a percent or through tN")))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (or typed-name "evict") " takes all, half, a quarter, a percent or through tN")))
                           [model nil])
                 "execs" (bare "execs" home/run-execs)
                 "answer" (bare "answer" (fn [model]

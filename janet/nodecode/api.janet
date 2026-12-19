@@ -929,8 +929,8 @@
                   (string (named (first units)) " to " (named (last units)))))
   (defn newest-kept []
     (if (= 1 (length units))
-      (string (named (first units)) " is the only turn the context holds: /evict keeps the newest")
-      (string (named (last units)) " is the newest turn: /evict keeps it; through "
+      (string (named (first units)) " is the only turn the context holds, and the newest is never evicted")
+      (string (named (last units)) " is the newest turn, which is never evicted; through "
               (named (get units (- (length units) 2))) " drops every one before it")))
   (when (empty? units) (refuse 409 "nothing_to_evict" "the context holds no turn to drop"))
   (def chosen

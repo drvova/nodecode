@@ -2599,4 +2599,16 @@
     (check (string/has-prefix? "Unknown command /" (status-said model)) (string line ": " (status-said model)))
     (check (= line (composer-value model)) (string line ": kept"))))
 
+(deftest "slash: a refusal after an alias names the alias typed"
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/compact nope")
+  (check (= "No amount named “nope”: /compact takes all, half, a quarter, a percent or through tN" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model @{"efforts" ["low" "high"]})))
+  (commands/execute-slash-command model "/effort foo")
+  (check (= "No effort named “foo”: /effort takes default, low or high; /effort alone opens the list" (status-said model)) (status-said model))
+  (check (= "/effort foo" (editor/value (model :editor))) "the alias comes back")
+  (set commands/api-call was))
+
 (finish)

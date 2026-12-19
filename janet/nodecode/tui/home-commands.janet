@@ -548,12 +548,14 @@
 
 (defn profile-line-refusal
   "A refusal of /profile's words in the TUI's own form: the verb named and
-  where the verbs are listed, not the command line's `Run \"…\"'."
-  [e]
+  where the verbs are listed, not the command line's `Run \"…\"'.  COMMAND
+  is the command as typed (/profiles), /profile unless given."
+  [e &opt command]
+  (def command (or command "/profile"))
   (def t (string (or (profiles/usage-refusal e) e)))
-  (def t (string/trim (peg/replace ~(* " Run \"/profile help" (any 1) -1) "" t)))
+  (def t (string/trim (peg/replace ~(* " Run \"" ,command " help" (any 1) -1) "" t)))
   (if-let [[word near] (peg/match ~(* "no profile verb \"" (<- (to "\"")) "\"." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
-    (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") "/profile help lists them")
+    (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") command " help lists them")
     (util/capitalized t)))
 
 (defn- with-refusal
@@ -720,13 +722,15 @@
   the command as typed, put back on a refusal."
   [model args &opt line]
   (def words (filter |(not (empty? $)) (string/split " " args)))
+  # The command word as typed (/profiles), so what it says names that.
+  (def command (string "/" (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile")))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
     (and (= "switch" (get words 0)) (= 2 (length words))) (switch-here model (words 1))
-    (let [[ok v] (try [true (profiles/profile-command words :command "/profile")] ([e] [false e]))]
+    (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
       (cond ok (show model v)
             (profiles/needs-yes? v) (profile-delete model (v :name))
-            (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v))))))
+            (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v command))))))
 
 # ------------------------------------------------------------------- /web
 
