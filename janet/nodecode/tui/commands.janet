@@ -478,19 +478,26 @@
                entries)))
 
 (defn with-standby-fork
-  "ENTRIES and, while it is the session open and the gateway lists it not
-  yet (no prompt sent), the fork /fork just made."
+  "ENTRIES and, while it is the session open and no prompt was sent in it,
+  the fork /fork just made, marked \"unsent\": added when the gateway lists
+  it not yet, and marked where it lists it empty (/context or /export
+  touched it)."
   [model entries]
   (def f (model :standby-fork))
   (def sid (session-id model))
-  (if (and f (= sid (f "id")) (not (find |(= sid ($ "id")) entries)))
+  (def at (and f (= sid (f "id")) (find-index |(= sid ($ "id")) entries)))
+  (def f (and f (merge f {"unsent" true})))
+  (cond
+    (not (and f (= sid (f "id")))) entries
+    at (let [e (entries at) c (or (e "message_count") (e "turn_count"))]
+         (if (and (number? c) (pos? c)) entries
+           (let [out (array ;entries)] (put out at (merge e {"unsent" true})) out)))
     # In the tree's order: right under its parent, a level deeper.
     (if-let [i (find-index |(= (f "parent_id") ($ "id")) entries)]
       (let [out (array ;entries)]
         (array/insert out (inc i) (merge f {"depth" (inc (or ((entries i) "depth") 0))}))
         out)
-      @[f ;entries])
-    entries))
+      @[f ;entries])))
 
 (defn newest-trees-first
   "ENTRIES, the directory in fork-tree order, each top-level session's tree
@@ -559,19 +566,16 @@
   (def open @{})
   (var entries @[])
   (var by-id @{})
-  # The ids the gateway lists: an unsent fork is not among them.
-  (def listed @{})
   (def here (string/trimr (os/cwd) "/\\"))
   (def d (dialog/open-picker-dialog model "Sessions" @[]
                                     (fn [model sid]
                                       (def current (session-id model))
-                                      (def fork (model :standby-fork))
                                       # Say what Enter did when nothing on screen shows it.
                                       (if (= sid current)
                                         (show model "Already in this session")
                                         (do (switch-to model sid)
-                                            # A fork the gateway lists not yet had no prompt sent.
-                                            (if (and fork (= current (fork "id")) (not (listed current)))
+                                            # A fork no prompt was sent in is dropped by leaving it.
+                                            (if (get-in by-id [current "unsent"])
                                               (show model "Left the unsent fork: nothing was kept")
                                               # Said as every other move is: which session is open now.
                                               (let [e (or (by-id sid) {})]
@@ -690,8 +694,7 @@
               (when (= d (dialog/current model))
                 (if (and (dictionary? v) (v :error))
                   (put d :empty-label (v :error))
-                  (do (each e (if (indexed? v) v []) (when (dictionary? e) (put listed (e "id") true)))
-                    (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model) (model :prompt-stashes))))
+                  (do (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model) (model :prompt-stashes))))
                     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
                     # A fork open now shows where it is: the sessions above it opened.
                     (open-ancestors open by-id (session-id model))

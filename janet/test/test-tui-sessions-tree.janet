@@ -775,4 +775,22 @@
   (frame/update model (msg/key :escape))
   (set commands/api-call was))
 
+(deftest "sessions: leaving a fork /context touched, still with no prompt, says nothing was kept"
+  (def was commands/api-call)
+  # /context made the gateway list the fork, with no message of its own.
+  (def mine [;(map |(table/clone $) entries)
+             @{"id" "s-f" "parent_id" "s-a" "depth" 1 "title" :null "message_count" 0 "updated_at" today "working_directory" "/w"}])
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) mine)))))
+  (def fork (m/make-model :session-id "s-f"))
+  (put fork :standby-fork @{"id" "s-f" "parent_id" "s-a" "title" nil "message_count" 0 "unsent" true})
+  (frame/update fork (msg/window-size 100 30))
+  (commands/open-sessions-dialog fork)
+  (def d (dialog/current fork))
+  (check ((find |(= "s-f" ($ "id")) (commands/with-standby-fork fork mine)) "unsent") "listed empty, it is still unsent")
+  (dialog/picker-tab-pick fork 1)
+  (dialog/picker-reseat-selection d "s-b")
+  (frame/update fork (msg/key :enter))
+  (check (= "Left the unsent fork: nothing was kept" (get-in fork [:composer-status :text] "")) (get-in fork [:composer-status :text] ""))
+  (set commands/api-call was))
+
 (finish)
