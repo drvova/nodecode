@@ -124,7 +124,7 @@
   [auth id]
   (present-text (get-in auth ["api_keys" id "key"])))
 
-(defn- write-auth-file [path auth]
+(defn write-auth-file [path auth]
   (def dir (util/dirname path))
   (unless (util/dir? dir) (util/mkdirp dir) (util/owner-only! dir 8r700))
   (def tmp (string path ".tmp-" (os/getpid) "-" (util/token 4)))

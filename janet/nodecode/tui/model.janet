@@ -401,6 +401,10 @@
 
 # ------------------------------------------------------------- the model
 
+(defn session-id
+  "The session MODEL works in: its gateway lane's, once it has one."
+  [model] (or (get-in model [:client :session-id]) (model :session-id)))
+
 (defn make-model
   "A fresh TUI model for SESSION-ID; CLIENT is the gateway lane
   (tui/gateway.janet) or nil in tests."

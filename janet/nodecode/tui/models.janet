@@ -49,7 +49,6 @@
    "google" "aistudio.google.com"
    "openrouter" "openrouter.ai/keys"})
 
-(defn session-id [model] (or (get-in model [:client :session-id]) (model :session-id)))
 
 (defn- show [model text &named error-p]
   (composer/show-status model text :error-p error-p))
@@ -255,7 +254,7 @@
   walk's next step names the model, and a status there would take its hints."
   [model tokens lands then &named quiet]
   (def [p mdl] tokens)
-  (def path (if (= lands :session) (string "/api/gateway/sessions/" (session-id model) "/model") "/api/gateway/model"))
+  (def path (if (= lands :session) (string "/api/gateway/sessions/" (m/session-id model) "/model") "/api/gateway/model"))
   (api-call model "POST" path {"provider" p "model" mdl}
             (fn [model v]
               (if (v :error)
@@ -696,7 +695,7 @@
   "Land EFFORT (nil: the model's own) on this session from its next turn,
   and as the default; THEN gets (model ok)."
   [model effort then]
-  (api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/effort") {"effort" (or effort :null)}
+  (api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/effort") {"effort" (or effort :null)}
             (fn [model v]
               (if (v :error) (do (show model (v :error) :error-p true) (then model false))
                 (do (paint/refresh-target model) (then model true))))))
@@ -706,7 +705,7 @@
   on (round to the first past the last), landed as /think lands it, and
   said."
   [model]
-  (api-call model "GET" (string "/api/gateway/target?session_id=" (session-id model)) nil
+  (api-call model "GET" (string "/api/gateway/target?session_id=" (m/session-id model)) nil
             (fn [model v]
               (def efforts (or (and (not (v :error)) (v "efforts")) []))
               (if (empty? efforts)
@@ -726,7 +725,7 @@
            model "Reasoning effort" @[] (fn [model effort] (on-effort model (if (= effort :default) nil effort)) nil)
            :kind :think :empty-label "Reading the target…" :context (or context "")
            :hint (or hint "enter choose  esc close  ↑↓ navigate") :on-cancel on-cancel))
-  (api-call model "GET" (string "/api/gateway/target?session_id=" (session-id model)) nil
+  (api-call model "GET" (string "/api/gateway/target?session_id=" (m/session-id model)) nil
             (fn [model v]
               (when (= d (dialog/current model))
                 (if (v :error) (put d :empty-label (v :error))

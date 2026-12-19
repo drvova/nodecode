@@ -420,7 +420,7 @@
       (array/push weights (/ (- (min hi (* (+ j 1) to)) (max lo (* j to))) from))))
   [starts counts weights])
 
-(defn- round-even
+(defn round-even
   "V rounded to the nearest integer, a half to the even one (Lisp's ROUND)."
   [v]
   (def r (math/floor (+ v 0.5)))

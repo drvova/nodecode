@@ -334,16 +334,6 @@
 
 # ----------------------------------------------------- the keys, saved here
 
-(defn- write-auth [path auth]
-  (def dir (util/dirname path))
-  (unless (util/dir? dir) (util/mkdirp dir) (util/owner-only! dir 8r700))
-  (def tmp (string path ".tmp-" (os/getpid) "-" (util/token 4)))
-  (def f (file/open tmp :wb))
-  (util/owner-only! tmp 8r600)
-  (file/write f (json/encode auth 2) "\n")
-  (file/close f)
-  (util/rename-over tmp path))
-
 (defn update-auth-file
   "Call CHANGE on the auth.json object -- a fresh one when the file is
   absent -- and write it back atomically (0700/0600), every field CHANGE
@@ -352,7 +342,7 @@
   (def path (paths/auth-path))
   (def auth (or (secrets/read-auth-file path) @{}))
   (change auth)
-  (write-auth path auth)
+  (secrets/write-auth-file path auth)
   auth)
 
 (defn save-provider-api-key

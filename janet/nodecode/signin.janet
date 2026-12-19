@@ -288,12 +288,8 @@
       (try (do (os/spawn argv :p {:in :pipe :out :pipe :err :pipe}) true) ([_] nil))
       (when (= :windows (os/which)) (try (sys/open-target url) ([_] nil))))))
 
-(defn- html-escape [text]
-  (->> (string text) (string/replace-all "&" "&amp;") (string/replace-all "<" "&lt;")
-       (string/replace-all ">" "&gt;") (string/replace-all "\"" "&quot;")))
-
 (defn- respond-page [conn status text &opt location]
-  (def body (string "<!doctype html><meta charset=utf-8><title>Nodecode</title><p>" (html-escape text)))
+  (def body (string "<!doctype html><meta charset=utf-8><title>Nodecode</title><p>" (util/xml-escaped text)))
   (:write conn (string "HTTP/1.1 " status " " (case status 200 "OK" 302 "Found" 400 "Bad Request" "Not Found")
                        (if location (string "\r\nLocation: " location) "")
                        "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " (length body)

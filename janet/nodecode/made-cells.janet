@@ -313,11 +313,6 @@
     (nil? dir) (error (string "no cell " cell " was made here"))
     dir))
 
-(defn- layer-body [text]
-  (def ls (string/split "\n" text))
-  (def start (or (find-index |(not (string/has-prefix? "# " $)) ls) (length ls)))
-  (string/trim (string/join (slice ls start) "\n")))
-
 (defn fold-cell
   "(fold-cell \"name\" :drop ['dead-fn] :main \"todo\") -- fold the made cell
   NAME into one code file, MAIN.janet (default: the folder's name less the
@@ -354,7 +349,7 @@
             (if (index-of (string (f 1)) drop) (array/push dropped (string (f 1)))
               (do (array/push texts (string/format "%j" f)) (array/push kept (string (f 1))))))
           (do (array/push texts (string/trim body)) (array/concat kept (map string (defined-names body))))))
-      (let [body (layer-body (string raw))]
+      (let [body (exec/kept-body (string raw))]
         (if (not (definitions-only? body))
           (array/push kept-files e)
           (do

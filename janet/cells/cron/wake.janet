@@ -139,7 +139,7 @@ spoke.``)
   (def hours (math/floor (/ seconds 3600)))
   (if (pos? hours) (string hours "h") (string (math/floor (/ (% seconds 3600) 60)) "m")))
 
-(defn event-epoch "The unix second an event's occurred_at names." [e] (usage/iso-epoch (e "occurred_at")))
+(defn event-epoch "The unix second an event's occurred_at names." [e] (util/iso-epoch (e "occurred_at")))
 
 (defn wake-source-cron-outcomes
   "The other jobs whose newest outcome since SINCE failed, was cancelled,
@@ -158,7 +158,7 @@ spoke.``)
   that finished in (SINCE, NOW]."
   [repo runs since now]
   (seq [run :in runs
-        :let [finished (usage/iso-epoch (run "updated_at"))
+        :let [finished (util/iso-epoch (run "updated_at"))
               pulls (or (run "pull_requests") [])]
         :when (and (= "failure" (run "conclusion")) (in-window? finished since now))]
     (string "CI red: " repo " " (run "name") " on " (run "head_branch")
@@ -209,7 +209,7 @@ spoke.``)
                                                       (index-of (ev "type") ["session.waits" "turn.started"]))
                                                   (s :seqs)))))]
     {:id sid :title (s "title") :waits (or (get-in e ["payload" "question"]) "")
-     :updated-at (usage/iso-epoch (s :updated-at))}))
+     :updated-at (util/iso-epoch (s :updated-at))}))
 
 (defn wake-source-waits "Answers that started waiting too long on their person since SINCE." [since]
   (when (store-open?) (cap-lines (wait-lines (waiting-sessions) since (now)))))

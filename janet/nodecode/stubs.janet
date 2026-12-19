@@ -17,9 +17,6 @@
 (import ./activity)
 (import ./context)
 
-(defn stub-clip "TEXT cut to WIDTH characters with an ellipsis, or whole." [text width]
-  (if (> (length text) width) (string (string/slice text 0 (dec width)) "…") text))
-
 (defn recall-example
   "The recall a stub spells for the seqs strictly between AFTER and BEFORE."
   [after before]
@@ -74,7 +71,7 @@
   "One stub line for the eval whose result is at POSITION and whose form is FORM."
   [position form]
   (def note (activity/snippet-note form))
-  (stub-clip (string "seq " position (if note (string " · " note) "")) context/eviction-stub-line-width))
+  (activity/stub-clip (string "seq " position (if note (string " · " note) "")) context/eviction-stub-line-width))
 
 (defn evicted-runs
   "The runs of evicted turns among ORDER, the visible turns in their order,

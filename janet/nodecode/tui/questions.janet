@@ -19,15 +19,9 @@
 (import ./composer)
 (import ./gateway :as gw)
 (import ./transcript/layout :as lay)
+(import ../questions :as qs)
 
 (def seg lay/seg)
-
-(defn answer-command
-  "The client command that answers question Q with CHOICE."
-  [q choice]
-  {"type" "answer_question" "session_id" (q "session_id")
-   "question_id" (q "question_id") "answer" choice
-   "command_id" (util/random-id "c-" 10)})
 
 (defn seconds-left "Whole seconds until Q expires, never negative." [q]
   (max 0 (- (or (q "expires_at") 0) (os/time))))
@@ -48,7 +42,7 @@
            model "Question"
            (seq [[i c] :pairs (or (q "choices") [])] (dialog/picker-row :label (string (inc i) ". " c) :value c))
            (fn [model choice]
-             (when lane (ev/go (fn [] (gw/send-command lane (answer-command q choice)))))
+             (when lane (ev/go (fn [] (gw/send-command lane (qs/answer-command q choice)))))
              (string "answered: " choice))
            :kind :question :hint "enter answer  esc later  ↑↓ choose"
            :summary-rows (question-summary-rows q (model :session-id))

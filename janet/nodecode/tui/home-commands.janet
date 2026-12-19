@@ -50,7 +50,6 @@
 (var admin-call "(fn [model op args then]): an admin op, set by commands.janet." nil)
 (var switch-to "(fn [model sid]): switch the shell to a session, set by commands.janet." nil)
 
-(defn- session-id [model] (or (get-in model [:client :session-id]) (model :session-id)))
 
 (defn- show [model text &named error-p title]
   (def t (string/trimr (string (or text ""))))
@@ -65,7 +64,7 @@
 (defn fork-session
   "/fork: a new session at the current head of this one, switched to."
   [model]
-  (def parent (session-id model))
+  (def parent (m/session-id model))
   (def title (paint/session-display-title model nil))
   # A session with no prompt has nothing to fork: /export says the same.
   (when (paint/home-screen? model)
@@ -206,7 +205,7 @@
 
 (defn- context-call [model args then]
   (api-call model "POST" "/api/gateway/slash" {"line" (string "/context" (if (empty? args) "" (string " " args)))
-                                               "session_id" (session-id model)}
+                                               "session_id" (m/session-id model)}
             then))
 
 (defn note-context-estimate
@@ -267,7 +266,7 @@
   /context list it was opened from, at once; else /context read again)."
   [model data key &opt back]
   (def part (find |(= key ($ "key")) (data "parts")))
-  (def sid (session-id model))
+  (def sid (m/session-id model))
   (var back back)
   # Esc comes back to /context on this part's row.
   (put model :context-part key)
@@ -448,7 +447,7 @@
   (btw-show-newest d thread width)
   (def earlier (array/slice thread 0 -2))
   (api-call model "POST" "/api/gateway/btw"
-            {"session_id" (session-id model) "question" question
+            {"session_id" (m/session-id model) "question" question
              "history" (seq [x :in (array/slice earlier (max 0 (- (length earlier) btw-history-count)))]
                          {"question" (x "question") "answer" (x "answer")})}
             (fn [model v]
@@ -461,16 +460,6 @@
 
 # ---------------------------------------------------------------- /doctor
 
-(defn doctor-text
-  "FACTS (the doctor's) as the block a report prints: each label padded,
-  its detail, and the remedy where a fact is a problem."
-  [facts]
-  (def width (max 0 ;(map |(length ($ "label")) facts)))
-  (string/join (seq [f :in facts]
-                 (string (f "label") (string/repeat " " (- width (length (f "label")))) "  " (f "detail")
-                         (if (and (f "remedy") (not= "ok" (f "tone"))) (string " — " (f "remedy")) "")))
-               "\n"))
-
 (defn run-doctor
   "/doctor: the gateway's look, asked for off the loop; `doctor: looking…'
   meanwhile."
@@ -479,7 +468,7 @@
   (api-call model "POST" "/api/gateway/doctor" {}
             (fn [model v]
               (if (v :error) (show model (string "doctor: " (v :error)) :error-p true)
-                (show model (doctor-text (or (v "facts") [])) :title "Doctor")))))
+                (show model (format/report-text (or (v "facts") [])) :title "Doctor")))))
 
 # ---------------------------------------------------------------- /backup
 

@@ -493,16 +493,13 @@
 (defn mark-glow-elapsed "Seconds GLOW has played; negative while it waits." [glow]
   (- (os/clock :monotonic) (glow 1)))
 
-(defn- home-screen-shown? [model]
-  (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state)))))
-
 (defn mark-glowing?
   "Whether the mark's glow owes this tick a paint: it plays on a home
   screen that stands, or has just ended and the still mark is owed."
   [model]
   (def glow (model :mark-glow))
   (when (indexed? glow)
-    (unless (and (home-screen-shown? model) (< (mark-glow-elapsed glow) (mark-glow-seconds (glow 0))))
+    (unless (and (home-screen? model) (< (mark-glow-elapsed glow) (mark-glow-seconds (glow 0))))
       (put model :mark-glow :done))
     true))
 

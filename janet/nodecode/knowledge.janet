@@ -70,16 +70,10 @@
   (def s (line "session"))
   (or (truthy? (line "imported")) (and (string? s) (string/has-suffix? " import" s))))
 
-(defn- iso-epoch [iso]
-  (when-let [m (and (string? iso) (peg/match ~(* (<- (4 :d)) "-" (<- (2 :d)) "-" (<- (2 :d))
-                                                 "T" (<- (2 :d)) ":" (<- (2 :d)) (? (* ":" (<- (2 :d))))) iso))]
-    (def [y mo d h mi s] (map scan-number m))
-    (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds (or s 0)} false)))
-
 (defn- fold-line [tbl line]
   (def name (line "name"))
   (def kind (line "kind"))
-  (def at (iso-epoch (line "at")))
+  (def at (util/iso-epoch (line "at")))
   (when (and (string? name) (string? kind) at)
     (def k (string/ascii-lower name))
     (def total (or (tbl k) (let [t @[0 false @{}]] (put tbl k t) t)))

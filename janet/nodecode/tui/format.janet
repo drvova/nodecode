@@ -251,3 +251,14 @@
   [bare]
   (def m (peg/match ~(* "eval " (<- :d+) " exited: " (<- (some 1))) bare))
   (if m (string "exec " (m 0) " " (case (m 1) "exited" "finished" (m 1))) bare))
+
+(defn report-text
+  "FACTS (a health report's: label, detail, tone, remedy) as the block a
+  report prints: each label padded to the widest, its detail, and a
+  problem's remedy."
+  [facts]
+  (def width (max 0 ;(map |(length ($ "label")) facts)))
+  (string/join (seq [f :in facts]
+                 (string (f "label") (string/repeat " " (- width (length (f "label")))) "  " (f "detail")
+                         (if (and (f "remedy") (not= "ok" (f "tone"))) (string " — " (f "remedy")) "")))
+               "\n"))

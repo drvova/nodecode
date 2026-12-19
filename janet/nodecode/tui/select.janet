@@ -229,8 +229,6 @@
   (when-let [f (find-index |(not= $ 32) text)]
     [f (- (length text) 1 (find-index |(not= $ 32) (reverse text)))]))
 
-(defn- select-word-byte? [c] (or (<= 48 c 57) (<= 65 c 90) (<= 97 c 122) (= c 95) (>= c 128)))
-
 (defn- line-count [model] ((model :band) :count))
 
 (defn- continues? [model line]
@@ -261,9 +259,9 @@
       r)))
 
 (defn- word-edge? [text i edge]
-  (and (< -1 i (length text)) (select-word-byte? (text i))
+  (and (< -1 i (length text)) (word-byte? (text i))
        (let [beside (if (= edge :start) (dec i) (inc i))]
-         (not (and (< -1 beside (length text)) (select-word-byte? (text beside)))))))
+         (not (and (< -1 beside (length text)) (word-byte? (text beside)))))))
 
 (defn- step-word [model line index delta edge]
   (var r nil) (var at line)

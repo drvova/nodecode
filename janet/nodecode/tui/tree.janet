@@ -29,6 +29,7 @@
 (import ./transcript/layout :as lay)
 (import ./transcript/ingest :as ig)
 (import ./paint)
+(import ./model :as m)
 
 (def seg lay/seg)
 
@@ -47,7 +48,6 @@
                      (fn [model answer]
                        (then model (if (dialog/off-loop-failure answer) [0 @{}] answer))))))
 
-(defn- session-id [model] (or (get-in model [:client :session-id]) (model :session-id)))
 (defn- str [v] (when (or (string? v) (buffer? v)) (string v)))
 (defn- yes [v] (= true v))
 
@@ -855,7 +855,7 @@
   (put d :context (tree-fold-context state))
   # A fork /fork just made holds nothing till its first prompt keeps it.
   (def standby (model :standby-fork))
-  (put d :empty-label (if (and (empty? entries) standby (= (session-id model) (standby "id")))
+  (put d :empty-label (if (and (empty? entries) standby (= (m/session-id model) (standby "id")))
                         "This fork keeps its turns once you send a prompt; /tree lists them then"
                         "Nothing in the tree yet: the session has no prompt"))
   (dialog/forget-visible-memo d)
@@ -869,7 +869,7 @@
   "/tree: the session's checkpoints as the metro, folded by turn: Enter on a
   turn opens its moves, on a call navigates there; Right and Left fold."
   [model]
-  (def sid (session-id model))
+  (def sid (m/session-id model))
   (def d (dialog/open-picker-dialog
            model "Session tree" @[] (fn [model value] nil)
            :searchable true

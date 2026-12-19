@@ -244,7 +244,7 @@
     (++ i))
   found)
 
-(defn- kept-body
+(defn kept-body
   "A layer file's text without the header lines it opens with."
   [text]
   (def ls (string/split "\n" text))

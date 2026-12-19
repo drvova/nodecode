@@ -36,10 +36,6 @@
   (each x xs (buffer/push buf (if (number? x) (string/format "%d" x) x)))
   buf)
 
-(defn- round-even [v]
-  (def r (math/floor (+ v 0.5)))
-  (if (and (= (- r v) 0.5) (odd? r)) (- r 1) r))
-
 (defn utf8
   "The code point CP as UTF-8."
   [cp]
@@ -220,7 +216,7 @@
   (def [cr cg cb] (or canvas [0 0 0]))
   (def n (* width height))
   (def out (array/new-filled n 0))
-  (defn over [v c a] (round-even (/ (+ (* v a) (* c (- 255 a))) 255)))
+  (defn over [v c a] (fit/round-even (/ (+ (* v a) (* c (- 255 a))) 255)))
   (for i 0 n
     (def at (* i channels))
     (def gray (< channels 3))
@@ -302,7 +298,7 @@
         (+= n (counts bin))
         (+= r (sums (* 3 bin))) (+= g (sums (+ 1 (* 3 bin)))) (+= b (sums (+ 2 (* 3 bin))))
         (put map-of bin index))
-      (array/push palette [(round-even (/ r n)) (round-even (/ g n)) (round-even (/ b n))])))
+      (array/push palette [(fit/round-even (/ r n)) (fit/round-even (/ g n)) (fit/round-even (/ b n))])))
   [(map |(if (neg? $) -1 (map-of (bin-of $))) colors) palette])
 
 # ------------------------------------------------------------- sixel
@@ -321,8 +317,8 @@
   (def out @"")
   (push out esc "P0;1;0q\"1;1;" width ";" height)
   (eachp [reg [r g b]] palette
-    (push out "#" reg ";2;" (round-even (/ (* r 100) 255)) ";" (round-even (/ (* g 100) 255))
-                 ";" (round-even (/ (* b 100) 255))))
+    (push out "#" reg ";2;" (fit/round-even (/ (* r 100) 255)) ";" (fit/round-even (/ (* g 100) 255))
+                 ";" (fit/round-even (/ (* b 100) 255))))
   (defn run [ch count]
     (if (> count 3)
       (push out "!" count (string/from-bytes ch))
@@ -463,7 +459,7 @@
     (when (= want (band (brshift mask i) 1))
       (def c (pixels i))
       (+= r (band (brshift c 16) 255)) (+= g (band (brshift c 8) 255)) (+= b (band c 255)) (++ n)))
-  (+ (* 65536 (round-even (/ r n))) (* 256 (round-even (/ g n))) (round-even (/ b n))))
+  (+ (* 65536 (fit/round-even (/ r n))) (* 256 (fit/round-even (/ g n))) (fit/round-even (/ b n))))
 
 (defn- two-colors
   "PIXELS, opaque packed RGBs, split in two by two-means seeded with the pair
@@ -572,9 +568,9 @@
   [width height rows columns cell]
   (if (and cell width height (pos? width) (pos? height))
     (let [[cwid chei] cell
-          wide (max 1 (round-even (/ (* rows chei width) (* height cwid))))]
+          wide (max 1 (fit/round-even (/ (* rows chei width) (* height cwid))))]
       (if (<= wide columns) [wide rows]
-        [columns (max 1 (min rows (round-even (/ (* columns cwid height) (* width chei)))))]))
+        [columns (max 1 (min rows (fit/round-even (/ (* columns cwid height) (* width chei)))))]))
     [nil rows]))
 
 (def sixel-cell-pixels
@@ -591,14 +587,14 @@
   (def aspect (or aspect 1))
   (def [cw ch] cell)
   (var th (min h (* rows ch)))
-  (var tw (round-even (/ (* w th aspect) h)))
+  (var tw (fit/round-even (/ (* w th aspect) h)))
   (when (> tw w)
     (set tw w)
-    (set th (max 1 (min th (round-even (/ h aspect))))))
+    (set th (max 1 (min th (fit/round-even (/ h aspect))))))
   (set tw (max 1 tw))
   (when (> tw (* columns cw))
     (set tw (* columns cw))
-    (set th (max 1 (min h (round-even (/ (* h tw) (* w aspect)))))))
+    (set th (max 1 (min h (fit/round-even (/ (* h tw) (* w aspect)))))))
   [tw th])
 
 # ------------------------------------------------------------- line mode

@@ -30,6 +30,7 @@
 (import ./image/facts)
 (import ./channel-setup)
 (import ./launch-args)
+(import ./questions)
 
 (def- tty (os/isatty stdout))
 
@@ -197,13 +198,6 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
   (def n (scan-number t))
   (or (and (int? n) (get (q "choices") (dec n)))
       (find |(= (string/ascii-lower $) (string/ascii-lower t)) (q "choices"))))
-
-(defn answer-command
-  "The client command that answers question Q with CHOICE."
-  [q choice]
-  {"type" "answer_question" "session_id" (q "session_id")
-   "question_id" (q "question_id") "answer" choice
-   "command_id" (util/random-id "c-" 10)})
 
 (defn question-text
   "Question Q as plain lines: its title (and session when not SID), its
@@ -377,7 +371,7 @@ Any other /name runs a cell's command. A line typed while a turn runs steers it.
     [text]
     (when-let [q (first questions)]
       (when-let [choice (question-choice q text)]
-        ((conn :send) {"type" "client_command" "command" (answer-command q choice)})
+        ((conn :send) {"type" "client_command" "command" (questions/answer-command q choice)})
         (out (dim (string "answered: " choice "\n")))
         true)))
   (defn render-event [frame]

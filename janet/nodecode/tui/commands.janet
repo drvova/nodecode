@@ -136,7 +136,6 @@
                  (then model (string (or (get-in r ["response" "value"]) (r "message") "")) (= "rejected" (r "status")))))
              300))
 
-(defn session-id [model] (or (get-in model [:client :session-id]) (model :session-id)))
 
 (defn show
   "A command's answer TEXT: the composer status, the Answer picker titled
@@ -253,7 +252,7 @@
   to wait in: it goes to the composer's history (Up), as a cleared one does."
   [model sid &opt say]
   (def standby (model :standby-fork))
-  (def dropped (and standby (= (session-id model) (standby "id")) (not= sid (standby "id"))))
+  (def dropped (and standby (= (m/session-id model) (standby "id")) (not= sid (standby "id"))))
   (def ed (model :editor))
   (def drafted (and dropped (not (util/blank? (editor/value ed)))))
   (when drafted
@@ -290,7 +289,7 @@
   (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
             (fn [model v]
               (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
-                (do (when (= sid (session-id model)) (put model :session-title (v "title")))
+                (do (when (= sid (m/session-id model)) (put model :session-title (v "title")))
                   (show model (named-text model (v "title")
                                           [;(if cut [" · cut at a word (64-character limit)"] [])
                                            ;(if (v "pending") [" · kept once you send a prompt"] [])]))
@@ -518,7 +517,7 @@
   touched it)."
   [model entries]
   (def f (model :standby-fork))
-  (def sid (session-id model))
+  (def sid (m/session-id model))
   (def at (and f (= sid (f "id")) (find-index |(= sid ($ "id")) entries)))
   (def f (and f (merge f {"unsent" true})))
   (cond
@@ -590,7 +589,7 @@
   [model typed line]
   (def usual (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower typed)) (string/slice typed 2) typed))))
   (defn open-id [sid then-not-found]
-    (if (= sid (session-id model))
+    (if (= sid (m/session-id model))
       (show model "Already in this session")
       (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
                 (fn [model v]
@@ -622,7 +621,7 @@
   (def here (string/trimr (os/cwd) "/\\"))
   (def d (dialog/open-picker-dialog model "Sessions" @[]
                                     (fn [model sid]
-                                      (def current (session-id model))
+                                      (def current (m/session-id model))
                                       # Say what Enter did when nothing on screen shows it.
                                       (if (= sid current)
                                         (show model "Already in this session")
@@ -684,7 +683,7 @@
   (defn rebuild [model]
     (set drawn-searching (searching?))
     (def fold (if (searching?) (tabseq [e :in entries :when (string? (e "id"))] (e "id") true) open))
-    (put d :rows (sessions-fold-rows entries by-id fold (session-id model) nil (d :detail-width)
+    (put d :rows (sessions-fold-rows entries by-id fold (m/session-id model) nil (d :detail-width)
                                      (get-in d [:tabs (d :tab) :value])))
     (dialog/forget-visible-memo d))
   # Each tab's rows carry their own details: in one folder a row names its
@@ -746,10 +745,10 @@
               (when (= d (dialog/current model))
                 (if (and (dictionary? v) (v :error))
                   (put d :empty-label (v :error))
-                  (do (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (session-id model) (model :prompt-stashes))))
+                  (do (set entries (newest-trees-first (listable-sessions (with-standby-fork model (if (indexed? v) v @[])) (m/session-id model) (model :prompt-stashes))))
                     (set by-id (tabseq [e :in entries :when (string? (e "id"))] (e "id") e))
                     # A fork open now shows where it is: the sessions above it opened.
-                    (open-ancestors open by-id (session-id model))
+                    (open-ancestors open by-id (m/session-id model))
                     # And the one left last, for the seat below.
                     (def previous (model :previous-session))
                     (when (and previous (by-id previous)) (open-ancestors open by-id previous))
@@ -757,8 +756,8 @@
                     # operator may already have moved to.
                     # The session open now begun in another folder: the
                     # list opens on All, where it is, unless a tab was picked.
-                    (def elsewhere (and (= 0 (d :tab)) (by-id (session-id model))
-                                        (not= here (session-folder by-id (session-id model)))))
+                    (def elsewhere (and (= 0 (d :tab)) (by-id (m/session-id model))
+                                        (not= here (session-folder by-id (m/session-id model)))))
                     (dialog/register-picker-tabs d (sessions-folder-tabs entries by-id here) (if elsewhere 1 (d :tab)))
                     (put d :empty-label "No sessions yet")
                     (lay-out model nil)
@@ -767,16 +766,16 @@
                     # the open one would do nothing. Alone, the open one
                     # keeps the seat -- and so does a fork not sent yet,
                     # which leaving would drop.
-                    (def unsent (and (model :standby-fork) (= (session-id model) ((model :standby-fork) "id"))))
+                    (def unsent (and (model :standby-fork) (= (m/session-id model) ((model :standby-fork) "id"))))
                     (def other (and (not unsent)
-                                (or (and previous (not= previous (session-id model))
+                                (or (and previous (not= previous (m/session-id model))
                                         (find |(= previous ($ :value)) (dialog/picker-visible-rows d)))
-                                   (find |(and (string? ($ :value)) (not= (session-id model) ($ :value)))
+                                   (find |(and (string? ($ :value)) (not= (m/session-id model) ($ :value)))
                                          (dialog/picker-visible-rows d)))))
                     (cond
                       other (dialog/picker-reseat-selection d (other :value))
-                      (find |(= (session-id model) ($ :value)) (dialog/picker-visible-rows d))
-                      (dialog/picker-reseat-selection d (session-id model))))))))
+                      (find |(= (m/session-id model) ($ :value)) (dialog/picker-visible-rows d))
+                      (dialog/picker-reseat-selection d (m/session-id model))))))))
   nil)
 
 # ---------------------------------------------------------------- /tree
@@ -1027,7 +1026,7 @@
 # ------------------------------------------------------------ /think, /effort
 
 (defn open-effort-dialog "The target's reasoning rungs, Default first: the pick applies from the next turn." [model]
-  (def sid (session-id model))
+  (def sid (m/session-id model))
   (def d (dialog/open-picker-dialog
            model "Reasoning effort" @[]
            (fn [model effort]
@@ -1055,7 +1054,7 @@
   "/think WORD: the rung WORD names (Default too), set as the dialog would
   set it; a word the target offers no rung for is refused, the line kept."
   [model word]
-  (def sid (session-id model))
+  (def sid (m/session-id model))
   (def word (string/ascii-lower (string/trim word)))
   (def line (typed-line "think" word))
   # The command word as typed (/effort), read now: the answer comes later.
@@ -1079,7 +1078,7 @@
 # ------------------------------------------------------------------ /evict
 
 (defn open-evict-dialog "How much of the retained history to drop from the provider context." [model]
-  (def sid (session-id model))
+  (def sid (m/session-id model))
   (var self nil)
   (set self (dialog/open-picker-dialog
     model "Evict context"
@@ -1610,7 +1609,7 @@
         model
         (fn []
           (def [status headers body]
-            (client/http-raw (lane :port) "GET" (string "/api/gateway/sessions/" (session-id model) "/export?format=markdown")))
+            (client/http-raw (lane :port) "GET" (string "/api/gateway/sessions/" (m/session-id model) "/export?format=markdown")))
           (unless (= 200 status)
             (error (or (get-in (try (json/decode body) ([_] nil)) ["error" "message"]) (string "the gateway answered " status))))
           (def name (or (when-let [[n] (peg/match ~(* (thru "filename=\"") (<- (some (if-not (set "\"/\\") 1))) "\"")
@@ -1690,7 +1689,7 @@
                                                (switch-to model sid |(show $ "New session: ctrl+s lists the one before"))
                                                (show model (or (r "message") "could not start a session") :error-p true))))))
                 "rename" (fn [model args]
-                           (def sid (session-id model))
+                           (def sid (m/session-id model))
                            (if (empty? args)
                              (rename-session model sid (or (model :session-title)
                                                            # A fork not yet named starts from the `Fork of …' its header shows.
@@ -1761,7 +1760,7 @@
                             (paint/home-screen? model) (if (empty? t) (show model "Nothing to evict yet: the session has no prompt")
                                                          (composer/refuse-line model line "Nothing to evict yet: the session has no prompt"))
                             (empty? t) (open-evict-dialog model)
-                            (home/api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/evict")
+                            (home/api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
                                       # A refusal keeps the line to fix, as the usage's does.
                                       (fn [model v] (if (v :error) (composer/refuse-line model line (v :error))

@@ -122,7 +122,7 @@
              text)
       (check (string/find "<!-- nodecode gateway: /a- - -b -->" (bg/gateway-unit-text :home "/a---b" :program ["/n"] :carried []))
              "no two dashes in the comment")
-      (check (= "x&amp;y&lt;z" (bg/xml-escaped "x&y<z")) "escaped")))
+      (check (= "x&amp;y&lt;z" (util/xml-escaped "x&y<z")) "escaped")))
   (set bg/account-home nil))
 
 (deftest "background: each home's name, the account's and a borrowed $HOME's"

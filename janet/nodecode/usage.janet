@@ -363,18 +363,10 @@
   (def d (os/date epoch true))
   (string/format "%04d-%02d-%02d" (d :year) (inc (d :month)) (inc (d :month-day))))
 
-(defn iso-epoch
-  "The epoch second an ISO-8601 UTC stamp names, or nil."
-  [iso]
-  (when-let [m (and (string? iso) (peg/match ~(* (<- (4 :d)) "-" (<- (2 :d)) "-" (<- (2 :d))
-                                                 "T" (<- (2 :d)) ":" (<- (2 :d)) (? (* ":" (<- (2 :d))))) iso))]
-    (def [y mo d h mi s] (map scan-number m))
-    (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds (or s 0)} false)))
-
 (defn iso-epoch-ms
   "The epoch millisecond an ISO-8601 UTC stamp with milliseconds names."
   [iso]
-  (when-let [e (iso-epoch iso)]
+  (when-let [e (util/iso-epoch iso)]
     (+ (* 1000 e) (or (when (> (length iso) 23) (scan-number (string/slice iso 20 23))) 0))))
 
 (defn- turn-ms [s]
@@ -448,7 +440,7 @@
           (when (or (pos? (r :cached)) (pos? (r :write)))
             (def b (ensure bands [model prov band] |@[0 0 0]))
             (put b 0 (+ (b 0) (r :input))) (put b 1 (+ (b 1) (r :cached))) (put b 2 (+ (b 2) (r :write))))
-          (when-let [e (iso-epoch bucket)] (add-round! (sum-of days (local-day e)) r))
+          (when-let [e (util/iso-epoch bucket)] (add-round! (sum-of days (local-day e)) r))
           (add-round! (sum-of roots root) r)))))
   (put total :sessions (count |(not= "" $) (keys roots)))
   (put side :sessions (count |(not= "" $) (distinct (seq [[_ r] :pairs (state :rollup)
@@ -624,7 +616,7 @@
 (defn since-text
   "The first local day USAGE counts, as Sep 20, or nil for everything."
   [usage]
-  (when-let [e (iso-epoch (field usage "from"))]
+  (when-let [e (util/iso-epoch (field usage "from"))]
     (def d (os/date e true))
     (string (months (d :month)) " " (inc (d :month-day)))))
 

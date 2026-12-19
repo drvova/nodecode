@@ -2238,7 +2238,7 @@
   (def [yesterday] (tfmt/local-date (- now 86400)))
   @{:now (unless (= :null (g "now")) (g "now"))
     :changes (seq [c :in (g "changes")]
-               (def at (or (usage/iso-epoch (or (c "at") "")) 0))
+               (def at (or (util/iso-epoch (or (c "at") "")) 0))
                (def [key words] (tfmt/local-date at))
                (def near (cond (deep= key today) "Today" (deep= key yesterday) "Yesterday"))
                @{:n (c "n") :title (or (c "reason") "") :at at :clock (tfmt/format-clock-minute (* 1000 at))
@@ -2374,17 +2374,7 @@
   (try (if (empty? w) (images/saved-images-text) (images/snapshots-command w))
     ([e] (string "snapshots: " (if (and (dictionary? e) (e :refusal)) (get-in e [:refusal :body "error" "message"] e) e)))))
 
-(defn health-report-text
-  "FACTS as the block a report prints (upstream's health-report-text): each
-  label padded to the widest, its detail, and a problem's remedy."
-  [facts]
-  (def width (max 0 ;(map |(length ($ "label")) facts)))
-  (string/join (seq [f :in facts]
-                 (string (f "label") (string/repeat " " (- width (length (f "label")))) "  " (f "detail")
-                         (if (and (f "remedy") (not= "ok" (f "tone"))) (string " — " (f "remedy")) "")))
-               "\n"))
-
-(defn- headless-doctor [args sid] (health-report-text (doctor-facts)))
+(defn- headless-doctor [args sid] (tfmt/report-text (doctor-facts)))
 
 (defn- headless-backup [args sid]
   (or (tslash/no-args-guard "backup" args)

@@ -815,7 +815,7 @@
 (defn- hour-of-week
   "The local [weekday hour] the quarter hour B (UTC) falls in."
   [b]
-  (when-let [e (usage/iso-epoch (string b ":00Z"))]
+  (when-let [e (util/iso-epoch (string b ":00Z"))]
     (def d (os/date e true))
     # os/date's week-day counts from Sunday; upstream's from Monday.
     [(% (+ 6 (d :week-day)) 7) (d :hours)]))

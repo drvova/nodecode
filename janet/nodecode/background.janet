@@ -314,12 +314,7 @@
     (def lines (util/lines (or (util/slurp-or path) "")))
     (if (some |(string/find unit-marker $) (array/slice lines 0 (min 2 (length lines)))) :ours :foreign)))
 
-(defn xml-escaped "TEXT as XML character data." [text]
-  (->> (string text)
-       (string/replace-all "&" "&amp;") (string/replace-all "<" "&lt;")
-       (string/replace-all ">" "&gt;") (string/replace-all "\"" "&quot;")))
-
-(defn xml-unescaped "TEXT with xml-escaped's references read back." [text]
+(defn xml-unescaped "TEXT with util/xml-escaped's references read back." [text]
   (->> (string text)
        (string/replace-all "&lt;" "<") (string/replace-all "&gt;" ">")
        (string/replace-all "&quot;" "\"") (string/replace-all "&amp;" "&")))
@@ -547,22 +542,22 @@
       (buffer/push out "<!-- " unit-marker (string/replace-all "--" "- -" (string/replace-all "--" "- -" home)) " -->\n")
       (buffer/push out "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
       (buffer/push out "<plist version=\"1.0\">\n<dict>\n")
-      (buffer/push out "  <key>Label</key><string>" (xml-escaped (gateway-label home)) "</string>\n")
+      (buffer/push out "  <key>Label</key><string>" (util/xml-escaped (gateway-label home)) "</string>\n")
       (buffer/push out "  <key>ProgramArguments</key>\n  <array>\n")
       (each word [;program "gateway" "run"]
-        (buffer/push out "    <string>" (xml-escaped word) "</string>\n"))
+        (buffer/push out "    <string>" (util/xml-escaped word) "</string>\n"))
       (buffer/push out "  </array>\n")
       (buffer/push out "  <key>EnvironmentVariables</key>\n  <dict>\n")
       (each [name value] variables
-        (buffer/push out "    <key>" (xml-escaped name) "</key><string>" (xml-escaped value) "</string>\n"))
+        (buffer/push out "    <key>" (util/xml-escaped name) "</key><string>" (util/xml-escaped value) "</string>\n"))
       (buffer/push out "  </dict>\n")
-      (buffer/push out "  <key>WorkingDirectory</key><string>" (xml-escaped working) "</string>\n")
+      (buffer/push out "  <key>WorkingDirectory</key><string>" (util/xml-escaped working) "</string>\n")
       (buffer/push out "  <key>RunAtLoad</key><true/>\n")
       (buffer/push out "  <key>KeepAlive</key><true/>\n")
       (buffer/push out "  <key>ThrottleInterval</key><integer>5</integer>\n")
       (buffer/push out "  <key>ExitTimeOut</key><integer>60</integer>\n")
-      (buffer/push out "  <key>StandardOutPath</key><string>" (xml-escaped log) "</string>\n")
-      (buffer/push out "  <key>StandardErrorPath</key><string>" (xml-escaped log) "</string>\n")
+      (buffer/push out "  <key>StandardOutPath</key><string>" (util/xml-escaped log) "</string>\n")
+      (buffer/push out "  <key>StandardErrorPath</key><string>" (util/xml-escaped log) "</string>\n")
       (buffer/push out "</dict>\n</plist>\n"))
     # A Task Scheduler task (schema 1.2): at this user's logon, under the
     # user's own interactive token at least privilege -- no admin, no
@@ -577,9 +572,9 @@
       (buffer/push out "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n")
       (buffer/push out "<!-- " unit-marker (string/replace-all "--" "- -" (string/replace-all "--" "- -" home)) " -->\n")
       (buffer/push out "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n")
-      (buffer/push out "  <RegistrationInfo>\n    <Description>" (xml-escaped (string "nodecode gateway (" (paths/profile-name home) ")")) "</Description>\n  </RegistrationInfo>\n")
+      (buffer/push out "  <RegistrationInfo>\n    <Description>" (util/xml-escaped (string "nodecode gateway (" (paths/profile-name home) ")")) "</Description>\n  </RegistrationInfo>\n")
       (buffer/push out "  <Triggers>\n    <LogonTrigger>\n      <Enabled>true</Enabled>\n")
-      (unless (util/blank? user) (buffer/push out "      <UserId>" (xml-escaped user) "</UserId>\n"))
+      (unless (util/blank? user) (buffer/push out "      <UserId>" (util/xml-escaped user) "</UserId>\n"))
       (buffer/push out "    </LogonTrigger>\n")
       # RestartOnFailure covers only a start that fails: a gateway that
       # dies is never started again by it.  A tick every minute is the
@@ -589,7 +584,7 @@
       (buffer/push out "      <Repetition>\n        <Interval>PT1M</Interval>\n        <StopAtDurationEnd>false</StopAtDurationEnd>\n      </Repetition>\n")
       (buffer/push out "    </TimeTrigger>\n  </Triggers>\n")
       (buffer/push out "  <Principals>\n    <Principal id=\"Author\">\n")
-      (unless (util/blank? user) (buffer/push out "      <UserId>" (xml-escaped user) "</UserId>\n"))
+      (unless (util/blank? user) (buffer/push out "      <UserId>" (util/xml-escaped user) "</UserId>\n"))
       (buffer/push out "      <LogonType>InteractiveToken</LogonType>\n      <RunLevel>LeastPrivilege</RunLevel>\n")
       (buffer/push out "    </Principal>\n  </Principals>\n")
       (buffer/push out "  <Settings>\n")
@@ -605,9 +600,9 @@
       (buffer/push out "    <RestartOnFailure>\n      <Interval>PT1M</Interval>\n      <Count>999</Count>\n    </RestartOnFailure>\n")
       (buffer/push out "  </Settings>\n")
       (buffer/push out "  <Actions Context=\"Author\">\n    <Exec>\n")
-      (buffer/push out "      <Command>" (xml-escaped (first program)) "</Command>\n")
-      (buffer/push out "      <Arguments>" (xml-escaped (string/join [;(map windows-quoted (array/slice program 1)) args] " ")) "</Arguments>\n")
-      (buffer/push out "      <WorkingDirectory>" (xml-escaped (string/trimr working-directory "/\\")) "</WorkingDirectory>\n")
+      (buffer/push out "      <Command>" (util/xml-escaped (first program)) "</Command>\n")
+      (buffer/push out "      <Arguments>" (util/xml-escaped (string/join [;(map windows-quoted (array/slice program 1)) args] " ")) "</Arguments>\n")
+      (buffer/push out "      <WorkingDirectory>" (util/xml-escaped (string/trimr working-directory "/\\")) "</WorkingDirectory>\n")
       (buffer/push out "    </Exec>\n  </Actions>\n</Task>\n"))
     (error (string "no unit for the service manager " manager)))
   (string out))

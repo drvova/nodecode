@@ -46,6 +46,7 @@
 (import ./gc-report)
 (import ./home-commands)
 (import ../client)
+(import ../questions :as qs)
 
 (def line-shell
   "The line-mode shell's entry (shell.janet's main): it rides this pack, so
@@ -116,7 +117,7 @@
                 (fn [text]
                   (when-let [q (first (or ((prog :model) :questions) []))
                              choice (shell/question-choice q text)]
-                    (when lane (gw/send-command lane (shell/answer-command q choice)))
+                    (when lane (gw/send-command lane (qs/answer-command q choice)))
                     (buffer/push buf (string "answered: " choice))
                     true)))
            (var failed false)

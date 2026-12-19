@@ -61,6 +61,7 @@
 (import ./external-editor)
 (import ./prompt-stash)
 (import ./exit-guard)
+(import ../questions :as qs)
 
 (def seg lay/seg)
 
@@ -550,7 +551,7 @@
           lane (model :client)]
       (editor/reset ed)
       (composer/show-status model (string "answered: " choice))
-      [model (fn [] (when lane (gw/send-command lane (shell/answer-command q choice))) nil)])
+      [model (fn [] (when lane (gw/send-command lane (qs/answer-command q choice))) nil)])
     # `!' runs the rest here, on this shell's machine, and nothing goes to
     # the session (tui/local-command.janet).
     (local-command/draft-local-command text)

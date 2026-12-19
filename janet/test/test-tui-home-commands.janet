@@ -34,6 +34,7 @@
 (import /nodecode/tui/home-commands :as home)
 (import /nodecode/tui/execs :as tui-execs)
 (import /nodecode/tui/gc-report)
+(import /nodecode/tui/format)
 (import /nodecode/tui/transcript/ingest :as ig)
 (import /test/mock)
 (import /nodecode/gateway)
@@ -470,7 +471,7 @@
                              @{"label" "git" "detail" "missing" "tone" "warn" "remedy" "install git"}]}})
   (def model (frame-model))
   (run-line model "/doctor")
-  (def text (string (home/doctor-text ((answers ["POST" "/api/gateway/doctor"]) "facts"))))
+  (def text (string (format/report-text ((answers ["POST" "/api/gateway/doctor"]) "facts"))))
   (check (= "default model  mock/m1\ngit            missing — install git" text) text)
   (check (string/find "install git" (string/format "%j" (model :composer-status))) "the answer lands"))
 
@@ -1366,12 +1367,12 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   (set commands/api-call was)
   (stub)
-  (put answers ["POST" (string "/api/gateway/sessions/" (commands/session-id model) "/evict")] @{:error "the context holds no turn to drop"})
+  (put answers ["POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")] @{:error "the context holds no turn to drop"})
   (run-line model "/evict half")
   (check (= "The context holds no turn to drop" (status-said model)) (status-said model))
   (check (= "/evict half" (editor/value (model :editor))))
   (history/replace-composer-text model "")
-  (put answers ["POST" (string "/api/gateway/sessions/" (commands/session-id model) "/evict")] nil))
+  (put answers ["POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")] nil))
 
 (deftest "an alias refused in a later callback goes back as typed: /effort, /compact"
   # The answers come after the handler returned, as the gateway's do.

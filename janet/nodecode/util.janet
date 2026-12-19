@@ -839,3 +839,16 @@
   copy-tree, which says how).  => TO."
   [from to]
   ((archive 'copy-tree) from to))
+
+(defn xml-escaped "TEXT as XML or HTML character data." [text]
+  (->> (string text)
+       (string/replace-all "&" "&amp;") (string/replace-all "<" "&lt;")
+       (string/replace-all ">" "&gt;") (string/replace-all "\"" "&quot;")))
+
+(defn iso-epoch
+  "The epoch second an ISO-8601 UTC stamp names, or nil."
+  [iso]
+  (when-let [m (and (string? iso) (peg/match ~(* (<- (4 :d)) "-" (<- (2 :d)) "-" (<- (2 :d))
+                                                 "T" (<- (2 :d)) ":" (<- (2 :d)) (? (* ":" (<- (2 :d))))) iso))]
+    (def [y mo d h mi s] (map scan-number m))
+    (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds (or s 0)} false)))

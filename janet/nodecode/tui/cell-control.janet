@@ -31,6 +31,7 @@
 (import ./slash)
 (import ./frame)
 (import ./open-effect)
+(import ./model :as m)
 
 (var api-call
   "(fn [model method path body then]): the control surface off the loop,
@@ -38,7 +39,6 @@
   sets it)."
   nil)
 
-(defn- session-id [model] (or (get-in model [:client :session-id]) (model :session-id)))
 
 # ------------------------------------------------------------ JSON reads
 
@@ -70,7 +70,7 @@
   words its text by what will happen here."
   [model line then &named draft]
   (def body @{"line" line "effects" (open-effect/shell-effect-names)})
-  (when-let [sid (session-id model)] (put body "session_id" sid))
+  (when-let [sid (m/session-id model)] (put body "session_id" sid))
   (when draft (put body "draft" draft))
   (api-call model "POST" "/api/gateway/slash" body
             (fn [model v]

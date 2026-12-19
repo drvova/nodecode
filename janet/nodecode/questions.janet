@@ -85,6 +85,13 @@
                    ([e] (if (= e "deadline expired") false (error e)))))
         (if got [(q :answer) :answered] [nil :timeout])))))
 
+(defn answer-command
+  "The client command that answers question Q with CHOICE."
+  [q choice]
+  {"type" "answer_question" "session_id" (q "session_id")
+   "question_id" (q "question_id") "answer" choice
+   "command_id" (util/random-id "c-" 10)})
+
 (defn answer
   "Settle QUESTION-ID of SESSION-ID with ANSWER.  => :ok, or the code the
   refusal goes out as: :unknown-question, :question-session-mismatch,
