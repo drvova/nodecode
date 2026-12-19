@@ -137,6 +137,14 @@
               (= "turn.assistant_message_completed" ($ "type")))
          events))
 
+(defn- turn-count
+  "The prompts EVENTS hold, each one turn (/tree's and /export's unit): an
+  attached or over-the-limit one is no turn of its own."
+  [events]
+  (count |(and (= "turn.input_committed" ($ "type"))
+               (not (index-of (get-in $ ["payload" "disposition"]) ["attached" "limit"])))
+         events))
+
 (defn- newest-ending [events]
   (var out nil)
   (each e events (when (index-of (e "type") ["turn.completed" "turn.failed" "turn.cancelled"]) (set out (e "type"))))
@@ -165,6 +173,7 @@
     "working_directory" (or (s "cwd") "")
     "parent_id" (or (s "parent") :null)
     "message_count" (message-count events)
+    "turn_count" (turn-count events)
     "depth" depth
     "lanes" lanes
     "fork" fork

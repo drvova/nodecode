@@ -375,7 +375,12 @@
   # Every row in one folder (the This folder tab): the folder names nothing
   # a row does not share; its length in messages says more.
   (def one-folder (>= 1 (length (distinct (map |(string/trimr (or (get-in $ [1 "working_directory"]) "") "/\\") listed)))))
-  (defn msgs [e] (let [c (e "message_count")] (if (number? c) (string c (if (= 1 c) " msg" " msgs")) "")))
+  # Turns, the unit /tree and /export count in; a gateway that sends no
+  # turn count yet has its messages counted.
+  (defn msgs [e] (let [t (e "turn_count") c (e "message_count")]
+                   (cond (number? t) (string t (if (= 1 t) " turn" " turns"))
+                         (number? c) (string c (if (= 1 c) " msg" " msgs"))
+                         "")))
   (each [r e n] listed
     # The age first, at one width: two sessions with one title in one
     # folder differ by it, and every folder starts in one column after it.

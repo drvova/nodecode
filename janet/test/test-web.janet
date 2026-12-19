@@ -228,6 +228,7 @@
   (check (= "say hello" (get row "prompt")) "with its first prompt's line")
   (check (= work (get row "working_directory")))
   (check (= 2 (get row "message_count")))
+  (check (= 1 (get row "turn_count")) "one prompt, one turn")
   (check (= 0 (get row "depth"))))
 
 (deftest "naming, the target and its pin"

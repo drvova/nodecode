@@ -364,6 +364,14 @@
   (check (string/find "1 msg" ((last rows) :detail)) ((last rows) :detail))
   (check (not (find |(string/find "/w" ($ :detail)) rows)) "the shared folder is not repeated"))
 
+(deftest "sessions: a row counts its turns, as /tree and /export do, when the gateway sends them"
+  (def es [@{"id" "a" "title" "one" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w" "message_count" 6 "turn_count" 2}
+           @{"id" "b" "title" "two" "parent_id" :null "depth" 0 "updated_at" "2026-12-14T08:00:00Z" "working_directory" "/w" "message_count" 1 "turn_count" 1}])
+  (def rows (filter |($ :value) (commands/session-tree-rows es @{} nil NOW-MS 60)))
+  (check (string/find "2 turns" ((first rows) :detail)) ((first rows) :detail))
+  (check (string/find "1 turn" ((last rows) :detail)) ((last rows) :detail))
+  (check (not (find |(string/find "msg" ($ :detail)) rows)) "no message count beside it"))
+
 (deftest "sessions: Ctrl+S seats on the session left last, its fork opened; a tree moves by its newest member"
   (def was commands/api-call)
   (def later (iso (- NOW-MS 1000)))
