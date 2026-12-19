@@ -263,8 +263,10 @@ functions defined by the script are written as Janet bytecode (runtime eval reco
 forms and environment for marshal), so the image loads in a later janetc process. Without a
 script or `-e`/`-E`/`-t` it enters the REPL. `-e` code, `-l` libraries and scripts share one
 environment; the dynamic bindings cli-main sets (`:args`, `:debug`, `:lint-warn`, ...) go into
-the root environment. Not supported: the bundle flags (`-b`, `-B`, `-u`, `-U`, `-P`, `-L`,
-`-z`) and the REPL's line editing.
+the root environment. The bundle flags (`-b`/`--install`, `-B`/`--reinstall`, `-u`/`--uninstall`,
+`-U`/`--update-all`, `-P`/`--prune`, `-L`/`--list`, `-z`/`--bundle-hook`) call the bundle/*
+functions as cli-main does (`-m` before them picks the syspath). Not supported: the REPL's line
+editing.
 
 Every `build` first makes sure the CLI is built in the cache (`.cache/<chez>-<machine>/cli/janet`,
 `janet.exe` on Windows), rebuilding it when `cli/janet.janet`, the prelude or a linked library is
