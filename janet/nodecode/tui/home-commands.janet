@@ -185,7 +185,9 @@
        ;(if grade [(seg :text (string " · " grade) :tone :muted)] [])])
     ;(if (empty? bill) [] [[(seg :text (string/join bill " · ") :tone :muted)]])
     ;(if (pos? evictions)
-       [[(seg :text (string evictions " eviction" (if (= 1 evictions) "" "s") " over " rounds " round" (if (= 1 rounds) "" "s")
+       [[(seg :text (string evictions " eviction" (if (= 1 evictions) "" "s")
+                            # A fork not yet sent has no round of its own to count.
+                            (if (pos? rounds) (string " over " rounds " round" (if (= 1 rounds) "" "s")) "")
                             " · /context time traces them") :tone :muted)]]
        [])])
 
