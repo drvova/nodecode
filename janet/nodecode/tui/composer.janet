@@ -870,16 +870,19 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                      ghost [;(text-run 0 (first ta-lines)) (seg :text ghost :tone :muted :dim true)]
                      (text-run 0 (first ta-lines)))
           s (first segs)
-          [above] (editor/hidden-lines ed)
+          [above below] (editor/hidden-lines ed)
           # The one row still says it is the prompt: a `>' in its indent, on
           # the draft's first line, as the box draws it; on a later line,
           # `↑N' there says N lines of the draft are above it, as the box's
           # "+N lines above" row does.
           mark (if (zero? above) ">" (string "↑" above))
+          # And `↓N' at its right end the lines below it, as the box's
+          # "+N lines below" row does: Enter sends those too.
+          right (when (pos? below) [[(seg :text (string "↓" below) :tone :muted)]])
           segs (if (and s (>= indent (inc (theme/text-display-width mark))) (string/has-prefix? (lay/spaces indent) (s :text)))
                  [(seg :text (string (lay/spaces (- indent 1 (theme/text-display-width mark))) mark " ") :tone (if steering :tool :muted))
                   (merge s {:text (string/slice (s :text) indent)})
                   ;(array/slice segs 1)]
                  segs)]
-      (layout/strings (panel/panel {:ground surface} (bar/node {:left segs}))
+      (layout/strings (panel/panel {:ground surface} (bar/node {:left segs :right right :min-gap 1 :fallback-gap 0 :trail 1}))
                       width 1 :pen (lay/pen bg)))))

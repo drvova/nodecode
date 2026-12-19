@@ -2892,4 +2892,20 @@ print(json.dumps({"seen": seen}))
   (check (not (bold? (painted prompt))) (string "with colour its ground marks it, no bold: " (string/format "%q" (painted prompt))))
   (theme/set-color-profile! :none))
 
+(deftest "a short window's one-row composer counts the draft lines below the one it shows at its right end"
+  (each [w h] [[40 8] [30 8] [30 10] [60 13]]
+    (def model (m/make-model :session-id "s"))
+    (frame/update model (msg/window-size w h))
+    (editor/insert (model :editor) "first line\nsecond line\nthird line rm -rf build")
+    (put (model :editor) :row 0) (put (model :editor) :col 0)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def row (find |(string/has-prefix? "   > first line" $) rows))
+    (check (and row (string/has-suffix? "↓2" (string/trimr row))) (string/format "%dx%d: the two lines below counted: %q" w h rows))
+    (put (model :editor) :row 1)
+    (def mid (find |(string/find "second line" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (check (and mid (string/find "↑1" mid) (string/has-suffix? "↓1" (string/trimr mid))) (string/format "%dx%d: one above, one below: %q" w h mid))
+    (put (model :editor) :row 2)
+    (def end (find |(string/find "third line" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (check (and end (not (string/find "↓" end))) (string/format "%dx%d: none below the last line: %q" w h end))))
+
 (finish)
