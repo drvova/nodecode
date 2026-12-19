@@ -1669,8 +1669,9 @@
   []
   (merge-into handlers
               @{"help" (fn [model args]
-                         # /help WORDS: the list, searched for them.
-                         (if (or (empty? args) (= "help" (string/ascii-lower args)))
+                         # /help WORDS: the list, searched for them; a help word (help,
+                         # -h, --help) asks for the list itself.
+                         (if (or (empty? args) (slash/help-word? args))
                            (open-help-dialog model)
                            (do (open-help-dialog model)
                              (when-let [d (dialog/current model)] (dialog/picker-search-mutate d args))))

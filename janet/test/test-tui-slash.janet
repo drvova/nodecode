@@ -2900,4 +2900,11 @@
     (check (>= (title-bytes row) least) (string w " columns: no less of the title than at 30: " row)))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "slash: /help -h and --HELP open the plain list, as /help help does, never a search for them"
+  (def model (frame-model 100 30))
+  (each line ["/help -h" "/help --HELP" "/help help"]
+    (commands/execute-slash-command model line)
+    (check (= "" ((dialog/current model) :search)) (string line ": searched for " ((dialog/current model) :search)))
+    (dialog/set-dialog model nil)))
+
 (finish)
