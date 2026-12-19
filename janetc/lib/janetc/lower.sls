@@ -1450,7 +1450,8 @@
   (define eval-names '(eval eval-string compile curenv dofile make-env import* require))
   (define free-symbol-hook #f)
   ;; True while runtime eval lowers in a program that links Janet's compiler (marshal or
-  ;; disasm): functions it makes record their source forms as the program's own do.
+  ;; disasm): functions it makes record their source forms as the program's own do. In place of
+  ;; a file they record the eval environment, which Janet's compiler resolves free names in.
   (define eval-sources? #f)
   ;; The source-record marks of lowered eval code as calls (lower-program does this for the
   ;; program; ct-env drops the marks otherwise).
@@ -1563,7 +1564,7 @@
                                                                         [else #t]))])
                     (unless eval-isolated? (eval-load-prelude! (list form)))
                     (let ([rec? (bc-native-compiler-installed?)])
-                      (fluid-let ([eval-sources? rec?] [fn-source-marks? rec?] [fn-source-file '(void)])
+                      (fluid-let ([eval-sources? rec?] [fn-source-marks? rec?] [fn-source-file `(quote ,env)])
                         (let ([x (lower-body* (list form) '() #t)])
                           (if rec? (eval-source-marks x) x)))))])
         (let ([thunk (ct-eval `(lambda () ,expr))])

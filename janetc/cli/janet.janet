@@ -17,6 +17,18 @@
 (var handleopts true)
 (var exit-on-error true)
 (var compile-only false)
+(var expect-image false)
+
+# JANET_PATH and JANET_PROFILE as cli-main reads them: an empty value counts as unset. The
+# first JANET_PATH entry becomes (dyn :syspath); janetc has no module/paths to add the others
+# to, but its run-time module search already looks in every JANET_PATH entry after the syspath.
+(defn- getenv-alias [name]
+  (def x (os/getenv name))
+  (if (= x "") nil x))
+(when-let [jp (getenv-alias "JANET_PATH")]
+  (def path-sep (if (index-of (os/which) [:windows :mingw]) ";" ":"))
+  (setroot :syspath (first (string/split path-sep jp))))
+(var profile (getenv-alias "JANET_PROFILE"))
 
 # Every -e, -l and script shares one environment, as they share cli-main's in janet.
 (def env (make-env))
@@ -44,12 +56,17 @@
       --expression (-E) code arguments... : Evaluate an expression as a short-fn with arguments
       --debug (-d)            : Set the debug flag in the REPL
       --repl (-r)             : Enter the REPL after running all scripts
+      --noprofile (-R)        : Disables loading profile.janet when JANET_PROFILE is present
       --persistent (-p)       : Keep on executing if there is a top-level error (persistent)
       --quiet (-q)            : Hide logo (quiet)
       --flycheck (-k)         : Compile scripts but do not execute (flycheck)
+      --syspath (-m) syspath  : Set system path for loading global modules
+      --compile (-c) source output : Compile janet source code into an image
+      --image (-i)            : Load the script argument as an image file instead of source code
       --nocolor (-n)          : Disable ANSI color output in the REPL
       --color (-N)            : Enable ANSI color output in the REPL
       --library (-l) lib      : Use a module before processing more arguments
+      --tool (-t) lib args... : Use a module before processing more arguments, and then call it's `main` function
       --lint-warn (-w) level  : Set the lint warning level - default is "normal"
       --lint-error (-x) level : Set the lint error level - default is "none"
       --                      : Stop handling options
@@ -62,7 +79,7 @@
   [e subargs]
   (when-let [entry (get e 'main)
              main (get entry :value)]
-    (when (function? main) (main ;subargs))))
+    (when (function? main) (main ;subargs) true)))
 
 (def- defining '{defn true defn- true defmacro true defmacro- true import true use true})
 
@@ -79,6 +96,13 @@
     (cond
       (not (function? f)) (eprint where ": compile error: " (get f :error))
       (and (tuple? form) (get defining (first form))) (guarded f))))
+
+(defn- run-image [path subargs]
+  (set no-file false)
+  (guarded (fn []
+             (def e (load-image (slurp path)))
+             (put e :args subargs)
+             (run-main e subargs))))
 
 (defn- run-source [src where subargs]
   (set no-file false)
@@ -98,6 +122,10 @@
   (unless quiet
     (print "Janet " janet/version "-" janet/build " " (os/which) " - janetc"))
   (flush)
+  (when profile
+    (put env :current-file profile)
+    (eval-string (slurp profile) env)
+    (put env :current-file nil))
   (def p (parser/new))
   (var line-no 1)
   (var done false)
@@ -122,16 +150,40 @@
   (or (scan-number x) (keyword x)))
 
 (def- long-to-short
-  {"help" "h" "version" "v" "stdin" "s" "eval" "e" "expression" "E" "debug" "d"
-   "repl" "r" "persistent" "p" "quiet" "q" "flycheck" "k" "nocolor" "n" "color" "N"
-   "library" "l" "lint-warn" "w" "lint-error" "x"})
+  {"-help" "h" "-version" "v" "-stdin" "s" "-eval" "e" "-expression" "E" "-debug" "d"
+   "-repl" "r" "-persistent" "p" "-quiet" "q" "-flycheck" "k" "-nocolor" "n" "-color" "N"
+   "-library" "l" "-lint-warn" "w" "-lint-error" "x" "-noprofile" "R" "-syspath" "m"
+   "-compile" "c" "-image" "i" "-tool" "t"})
 
 (def- handlers
   {"h" (fn [i] (usage) 1)
    "v" (fn [i] (print janet/version "-" janet/build) (os/exit 0) 1)
    "s" (fn [i] (set raw-stdin true) (set should-repl true) 1)
    "r" (fn [i] (set should-repl true) 1)
-   "i" (fn [i] (set should-repl true) 1)
+   "i" (fn [i] (set expect-image true) 1)
+   "R" (fn [i] (set profile nil) 1)
+   "m" (fn [i] (setroot :syspath (in args (+ i 1))) 2)
+   "c" (fn [i]
+         (def path (in args (+ i 1)))
+         (def e (dofile path))
+         (def output-path
+           (if (< (+ i 2) (length args))
+             (in args (+ i 2))
+             (string (if (string/has-suffix? ".janet" path) (string/slice path 0 -7) path)
+                     ".jimage")))
+         (spit output-path (make-image e))
+         (set no-file false)
+         3)
+   "t" (fn [i]
+         (set should-repl false)
+         (set no-file false)
+         (def lib (in args (+ i 1)))
+         (guarded (fn []
+                    (def tool-env (require lib))
+                    (def subargs (tuple/slice args (+ i 2)))
+                    (put tool-env :args subargs)
+                    (assertf (run-main tool-env subargs) "no main found for module %s" lib)))
+         math/inf)
    "p" (fn [i] (set exit-on-error false) 1)
    "q" (fn [i] (set quiet true) 1)
    "k" (fn [i] (set compile-only true) (set exit-on-error false) 1)
@@ -177,7 +229,7 @@
     (+= i (dohandler (string/slice arg 1) i))
     (do
       (def subargs (array/slice args i))
-      (run-source (slurp arg) arg subargs)
+      (if expect-image (run-image arg subargs) (run-source (slurp arg) arg subargs))
       (set i lenargs))))
 
 (when (or should-repl no-file)

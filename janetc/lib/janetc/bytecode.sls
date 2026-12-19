@@ -1850,7 +1850,8 @@
                   #f])
       (let* ([nested (vector? source)] [path (and nested (vector-ref source 1))] [source (if nested (vector-ref source 0) source)])
         (fluid-let ([cur-scope #f] [buf (make-vector 64 0)] [mapbuf (make-vector 64 #f)] [nbuf 0]
-                    [cur-env (let ([e ($curenv)]) (if (jtable? e) e $root-env))]
+                    [cur-env (cond [(jtable? source) source] ; recorded by runtime eval: its environment
+                                   [else (let ([e ($curenv)]) (if (jtable? e) e $root-env))])]
                     [cur-source (if (string? source) source jnil)] [cur-line -1] [cur-col -1]
                     [guard-depth 1024]
                     [target-fn (and nested (follow-path form path))] [target-def #f])

@@ -249,14 +249,22 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 script (through runtime eval, so it is interpreted by Chez, not compiled ahead of time) and then
 its `main` with the script arguments; `-` reads the script from stdin (an addition: janet itself
 rejects `-` as an unknown flag). Options: `-e code`, `-E code args...`, `-l lib`, `-q`, `-n`,
-`-N`, `-s`, `-r` and `-i` (a line REPL over `parser/consume`; `-i` enters it instead of loading
-an image, as janetc has no images), `-p`, `-k` (compiles every form without running it, running
-only `defn`, `defmacro`, `import` and `use` forms so later forms can refer to them), `-d`,
-`-w level`, `-x level`, `-v`, `-h`, `--` and the long names. Without a script or `-e`/`-E` it
-enters the REPL. `-e` code, `-l` libraries and scripts share one environment; the dynamic
-bindings cli-main sets (`:args`, `:debug`, `:lint-warn`, ...) go into the root environment.
-Not supported: `-c` and images, `-m`/`JANET_PATH`, `-t`, `-R`/`JANET_PROFILE`, the bundle flags,
-and the REPL's line editing.
+`-N`, `-s`, `-r` (a line REPL over `parser/consume`), `-p`, `-k` (compiles every form without
+running it, running only `defn`, `defmacro`, `import` and `use` forms so later forms can refer
+to them), `-d`, `-w level`, `-x level`, `-v`, `-h`, `--` and the long names. `-m syspath` sets
+`(dyn :syspath)`; `JANET_PATH`'s first entry does the same at startup, and since janetc has no
+`module/paths` for `module/add-syspath` to extend, its other entries are reached through
+janetc's own module search, which tries every `JANET_PATH` entry after the syspath.
+`-t lib args...` requires `lib` and calls its `main` with the arguments. `JANET_PROFILE` names a
+file run in the REPL's environment before the REPL starts; `-R` turns it off. `-c source
+[output]` runs `source` and writes its environment with `make-image` (to `source.jimage` when no
+output is given), and `-i` loads the script argument with `load-image` and calls its `main`;
+functions defined by the script are written as Janet bytecode (runtime eval records their source
+forms and environment for marshal), so the image loads in a later janetc process. Without a
+script or `-e`/`-E`/`-t` it enters the REPL. `-e` code, `-l` libraries and scripts share one
+environment; the dynamic bindings cli-main sets (`:args`, `:debug`, `:lint-warn`, ...) go into
+the root environment. Not supported: the bundle flags (`-b`, `-B`, `-u`, `-U`, `-P`, `-L`,
+`-z`) and the REPL's line editing.
 
 Every `build` first makes sure the CLI is built in the cache (`.cache/<chez>-<machine>/cli/janet`,
 `janet.exe` on Windows), rebuilding it when `cli/janet.janet`, the prelude or a linked library is
