@@ -262,6 +262,9 @@
   (check (= "Context / history" ((dialog/current model) :title)) "history opens to its turns")
   (check (deep= @["first ask" "second ask"] (labels model)))
   (check (string/find "−10k" ((first ((dialog/current model) :rows)) :suffix)) "the first turn says what it frees")
+  # The history the title counts, after: never a share of the whole window
+  # beside the title's share of the history, which read as growth.
+  (check (string/has-suffix? "→ 30k" ((first ((dialog/current model) :rows)) :suffix)) ((first ((dialog/current model) :rows)) :suffix))
   (check (string/find "kept: newest" ((last ((dialog/current model) :rows)) :suffix)) "the newest stays")
   (press model :enter)
   (check (find |(deep= ["POST" "/api/gateway/sessions/s-home/evict" {"through" "t-1"}] $) calls) "Enter evicts through it")

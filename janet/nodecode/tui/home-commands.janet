@@ -224,11 +224,15 @@
 (defn history-rows
   "The history view's rows: each retained turn by its prompt and size, in
   the order the turns end; the selected row says what evicting through it
-  frees (Enter does it), the newest and a running turn why they stay."
+  frees and the history it leaves (Enter does it), the newest and a
+  running turn why they stay."
   [data]
   (def units (data "units"))
   (def cap (let [i (find-index |($ "terminal") (reverse units))] (if i (- (length units) i) 0)))
   (def limit (min (dec (length units)) cap))
+  # What evicting leaves of the history, the figure the view's title shows.
+  (def history (or (get (find |(= "history" ($ "key")) (or (data "parts") [])) "tokens")
+                   (sum (map |($ "tokens") units))))
   (var freed 0)
   (seq [[i u] :pairs units]
     (+= freed (u "tokens"))
@@ -237,7 +241,7 @@
          :label (or (util/first-line (string/trim (or (u "prompt") ""))) "(no prompt in the window)")
          :detail (string/format "%6s" (format/format-token-count (u "tokens")))
          :suffix (cond (not evictable) (if (u "terminal") "  · kept: newest" "  · kept: running")
-                       (string "  −" (format/format-token-count freed) " → " (share (max 0 (- (data "total") freed)) data)))
+                       (string "  −" (format/format-token-count freed) " → " (format/format-token-count (max 0 (- history freed)))))
          :value (when evictable (u "turn_id")))))
 
 (def- part-about
