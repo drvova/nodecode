@@ -7299,6 +7299,14 @@
                                    (fx+ pc 1)))])
             (bc-stack-set! (bc-stack-key) (cdr frs))
             (loop (cdr frs) (bc-run-at def (vector-ref fr 1) (vector-ref fr 2) slots start) #f)))))
+  ;; ev.c janet_chan_pack / janet_chan_unpack, applied where a thread channel is marshalled:
+  ;; janetc keeps thread-channel items unpacked, so marshal writes them in their packed form
+  ;; and unmarshal unpacks them again, as the receiving thread's ev/take would.
+  (define (tchan-pack v)
+    (if (or (eq? v jnil) (boolean? v) (number? v)) v
+        (guard (e [#t v]) ($marshal v))))
+  (define (tchan-unpack v)
+    (if (jbuffer? v) ($unmarshal v) v))
   (define ($marshal x . opt)
     ;; marsh.c takes rev-lookup and buf only when given: an explicit nil is a type error.
     (let* ([rreg (if (pair? opt) (car opt) #f)]
@@ -7560,7 +7568,11 @@
                            (with-tchan x (values (jtchan-closed? x) (jtchan-capacity x) (list-copy (jq-head (jtchan-items x)))))
                            (values (jchan-closed? x) (jchan-capacity x) (jq-head (jchan-items x))))])
            (byte! (if closed? 1 0)) (int! cap) (int! (length items))
-           (for-each one items))]
+           ;; ev.c janet_chan_pack: a thread channel holds each item other than nil, a number,
+           ;; a boolean or a cfunction as a buffer of the item's own marshalling.
+           (if (jtchan? x)
+               (for-each (lambda (v) (one (tchan-pack v))) items)
+               (for-each one items)))]
         [(jint? x)   ; inttypes.c int64_marshal: the value as push64 writes it
          (byte! LB-ABSTRACT) (one (if (eq? (jint-kind x) 's64) 'core/s64 'core/u64))
          (mark! x)
@@ -7763,7 +7775,8 @@
              (when (> count cap) (jfail "invalid channel count"))
              (let* ([q (q-new)]
                     [c (push! (if threaded? (make-jtchan (make-mutex) cap q closed?) (make-jchan cap q (q-new) (q-new) closed?)))])
-               (do ([i 0 (fx+ i 1)]) ((fx= i count) c) (q-push! q (one)))))]
+               (do ([i 0 (fx+ i 1)]) ((fx= i count) c)
+                 (q-push! q (if threaded? (tchan-unpack (one)) (one))))))]
           [(core/peg)
            (let* ([b (u8)]
                   [len (if (fx<= b #xf0)
@@ -7828,7 +7841,9 @@
              (fill-core-registry!)
              (let ([v (table-lookup $load-image-dict (jkey name) jnil)])
                (when (eq? v jnil) (jfail "cannot unmarshal function ~a: not in janetc's core registry" name))
-               (push! v)))]
+               ;; Janet writes a boot.janet function's bytecode, so the value read back is a new
+               ;; closure: it behaves as the original but is not = to it.
+               (push! (lambda args (apply v args)))))]
           [(and (fx= lead LB-FIBER)   ; janetc's identity record: flags, frame, then the 254 byte
                 (let ([p (fx+ pos 1)])
                   (guard (c [#t #f])
