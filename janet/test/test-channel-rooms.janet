@@ -368,8 +368,11 @@
 
 ((provider :close))
 ((tg :close))
-(deftest "/voice and /channels name the words they take"
-  (check (= "[setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "/channels' usage words")
+(deftest "/channels: a verb in any case runs; one it does not know is refused with its choices"
+  (check (string/find "pair takes the code" ((k 'channels-command) "PAIR" room)) "PAIR is pair")
+  (def [ok why] (try [true ((k 'channels-command) "foo" room)] ([e] [false (string e)])))
+  (check (and (not ok) (= "foo is not one of its choices: setup, pair, unpair, paired" why)) (string "refused, the choices named: " why))
+  (check (= "[setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "its usage words")
   (check (= "[on|tts|off|replies]" (get-in cells/state [:commands "voice" :args])) "/voice names its choices"))
 
 (finish)

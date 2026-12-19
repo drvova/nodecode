@@ -171,13 +171,15 @@
   -- pair CODE, unpair USER, paired."
   [args &opt session-id]
   (def words (filter |(not (empty? $)) (string/split " " (string/trim (or args "")))))
-  (case (first words)
+  (def verb (when-let [w (first words)] (string/ascii-lower w)))
+  (case verb
     nil [(channels-report) (channels-panel session-id)]
     "setup" (setup-command (array/slice words 1) session-id)
     "pair" (if (= 2 (length words)) (pair (words 1)) "channels: pair takes the code: /channels pair CODE")
     "unpair" (if (= 2 (length words)) (unpair (words 1)) "channels: unpair takes the user id: /channels unpair USER")
     "paired" (pairing-report)
-    [(string "channels: " (string/join words " ") " is not one of its choices") (channels-panel session-id)]))
+    # Refused, not answered: a room says `/channels: …' and a shell keeps the line.
+    (error (string (first words) " is not one of its choices: setup, pair, unpair, paired"))))
 
 (defn room-commands
   "What a room may run, [[name description] ...]: the kit's own commands,
