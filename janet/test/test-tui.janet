@@ -2848,4 +2848,15 @@ print(json.dumps({"seen": seen}))
   (def stub (find |(string/find "Rename session" $) rows))
   (check (and stub (string/find "esc back" stub)) (string/format "%q" rows)))
 
+(deftest "under NO_COLOR the prompt card's words are bold: the answer under it is not"
+  (def prompt (ig/make-row {:kind :text :role "user" :text "Reply about tea."}))
+  (def answer (ig/make-row {:kind :text :role "assistant" :text "Tea is a warm drink."}))
+  (defn painted [row] (string/join ((lay/llines-rows (lay/row-llines row 60) 60) 0) "\n"))
+  (defn bold? [s] (peg/find ~(* "\e[" (any (* (some :d) ";")) "1" (+ "m" ";")) s))
+  (check (bold? (painted prompt)) (string/format "%q" (painted prompt)))
+  (check (not (bold? (painted answer))) (string/format "%q" (painted answer)))
+  (theme/set-color-profile! :truecolor)
+  (check (not (bold? (painted prompt))) (string "with colour its ground marks it, no bold: " (string/format "%q" (painted prompt))))
+  (theme/set-color-profile! :none))
+
 (finish)

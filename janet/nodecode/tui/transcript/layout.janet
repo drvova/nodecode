@@ -1127,9 +1127,12 @@
               (let [text (if (or (row :hydrated) (row :voided)) text (string/slice text 0 (text/settled-length text)))]
                 (pictures/answer-llines row (row-markdown-llines row text :width width) width (scope :image-protocol)))
               (= (row :role) "user")
+              # Under :none the card has no ground to tell it from the
+              # answer: its words are bold instead.
               (pictures/prompt-llines row
                                       (seq [[i t] :pairs (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t)))]
                                         (lline :text t :tone :user-block :fill :user-block
+                                               :bold (= :none (theme/effective-color-profile))
                                                :spans (prompt-token-spans t (zero? i))))
                                       width (scope :image-protocol))
               (system-notice-llines (string/trim text) nil))
