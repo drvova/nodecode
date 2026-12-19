@@ -1466,17 +1466,17 @@
               target (panel-target-at model x y)]
           (put dialog :pressed nil)
           (cond
-            # A picker whose Enter runs a command (:click-runs-twice) takes
-            # one click as a pick and a second on the same row as Enter.
-            (and (= pressed :row) (dialog :click-runs-twice) (dialog-apply-hover model y))
+            # A row's Enter changes something (a model, a turn evicted, a
+            # theme kept), and a stray click (one that only focuses the
+            # window) must not: one click picks the row, a second on the
+            # same row is Enter.
+            (and (= pressed :row) (dialog-apply-hover model y))
             (let [now (os/clock :monotonic)
                   [at clicked] (or (dialog :last-click) [nil 0])]
               (if (and (= at (dialog :selection)) (< (- now clicked) 0.6))
                 (do (put dialog :last-click nil) (picker-dialog-key model (msg/key :enter)))
                 (put dialog :last-click [(dialog :selection) now]))
               [model nil])
-            (and (= pressed :row) (dialog-apply-hover model y))
-            [model (do (picker-dialog-key model (msg/key :enter)) nil)]
             (and target (deep= target pressed) (= :dialog-tab (target 0))) (do (picker-tab-pick model (target 1)) [model nil])
             (and target (deep= target pressed) (= :key (target 0)) key-handler)
             (key-handler model (keys/hint-key-press (target 1)))

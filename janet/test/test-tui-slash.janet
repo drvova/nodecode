@@ -2379,6 +2379,22 @@
   (click)
   (check (not= d (dialog/current model)) "a second click on it runs it"))
 
+(deftest "dialog: any picker's row runs on a second click, never a stray first one"
+  (def model (frame-model 100 30))
+  (def picked @[])
+  (dialog/open-picker-dialog model "Pick" [(dialog/picker-row :label "Alpha" :value :a) (dialog/picker-row :label "Beta" :value :b)]
+                             (fn [model v] (array/push picked v) nil))
+  (def d (dialog/current model))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def y (find-index |(string/find "Beta" $) rows))
+  (def x (string/find "Beta" (rows y)))
+  (def click |(each kind [:click :release] (frame/update model (msg/mouse kind (+ x 2) (+ y 1) :button :left))))
+  (click)
+  (check (and (= d (dialog/current model)) (empty? picked)) "one click (a window's focus, say) runs nothing")
+  (check (= :b ((dialog/picker-highlighted-row d) :value)) "it picks the row")
+  (click)
+  (check (deep= @[:b] picked) "a second on it runs it"))
+
 (deftest "dialog: a field's limit counts characters, not bytes"
   (def model (frame-model 100 30))
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input "" :input-max 4))

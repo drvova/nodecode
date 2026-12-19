@@ -202,7 +202,6 @@
                              :searchable true :search-placeholder "Type to search shortcuts…"
                              :empty-label "No shortcuts"
                              # A click picks a row; a command runs on Enter or a second click.
-                             :click-runs-twice true
                              # A three-key chord does not narrow every description.
                              :label-column :most
                              # A command's row runs it; a key's row says how to press it.
