@@ -1,3 +1,4 @@
+# janetc-specific in part: uncaught CLI errors print no boot.janet stack trace (janet prints its frames).
 # The janet CLI's -m, JANET_PATH, -t, JANET_PROFILE, -R, -c and -i, as cli-main in boot.janet.
 # -c writes an image in one process and -i loads it in another, so the closures in it must
 # have been written as bytecode, not by identity.

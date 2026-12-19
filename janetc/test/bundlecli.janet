@@ -1,3 +1,4 @@
+# janetc-specific in part: uncaught CLI errors print no boot.janet stack trace (janet prints its frames).
 # The janet CLI's bundle flags (-b -B -u -U -P -L -z), as cli-main in boot.janet: a tiny bundle
 # is installed into a temporary syspath given with -m, listed, reinstalled and uninstalled.
 (def janet (dyn :executable))

@@ -96,10 +96,10 @@
   (array/remove (st :history) 0))
 
 (defn- escape
-  "Feeds one byte of an escape sequence (after ESC); seq holds the bytes read so far."
-  [st seq c]
+  "Feeds one byte of an escape sequence (after ESC); esc holds the bytes read so far."
+  [st esc c]
   (put st :esc nil)
-  (def n (length seq))
+  (def n (length esc))
   (cond
     (= n 0)
     (case c
@@ -111,13 +111,13 @@
       (chr ",") (historymove st history-max)
       (chr ".") (historymove st (- history-max))
       127 (kbackspacew st))
-    (= (seq 0) (chr "O"))
+    (= (esc 0) (chr "O"))
     (case c
       (chr "H") (put st :pos 0)
       (chr "F") (put st :pos (length (st :buf))))
     (= n 1)
     (if (and (>= c (chr "0")) (<= c (chr "9")))
-      (put st :esc @[;seq c])
+      (put st :esc @[;esc c])
       (case c
         (chr "A") (historymove st 1)
         (chr "B") (historymove st -1)
@@ -128,22 +128,22 @@
     (= n 2)
     (cond
       (= c (chr "~"))
-      (case (seq 1)
+      (case (esc 1)
         (chr "1") (put st :pos 0)
         (chr "3") (kdelete st)
         (chr "4") (put st :pos (length (st :buf))))
-      (= c (chr ";")) (put st :esc @[;seq c]))
-    (= n 3) (put st :esc @[;seq c])
+      (= c (chr ";")) (put st :esc @[;esc c]))
+    (= n 3) (put st :esc @[;esc c])
     (= n 4)
-    (when (= (seq 3) (chr "5"))
+    (when (= (esc 3) (chr "5"))
       (case c
         (chr "C") (krightw st)
         (chr "D") (kleftw st))))
   nil)
 
 (defn- dispatch [st c]
-  (if-let [seq (st :esc)]
-    (escape st seq c)
+  (if-let [esc (st :esc)]
+    (escape st esc c)
     (case c
       1 (do (put st :pos 0) nil)
       2 (kleft st)
