@@ -427,11 +427,18 @@
 
 (def min-table-key-value-width 8)
 
+(def min-table-grid-column-width
+  "Narrowest a table's column wraps its cells in before the table becomes
+  records." 12)
+
 (defn table-column-widths
   "Each column's width over ALL-ROWS, the widest of its cells (ui/table's
-  fitted columns): COLUMNS of them, as many as the longest row by default."
-  [all-rows &opt columns]
-  (table/widths (seq [_ :range [0 (or columns (max 0 ;(map length all-rows)))]] {}) all-rows math/inf :gap 0))
+  fitted columns): COLUMNS of them, as many as the longest row by default.
+  ROOM, the columns the cells have, shares itself fairly when they do not
+  all fit."
+  [all-rows &opt columns room]
+  (table/widths (seq [_ :range [0 (or columns (max 0 ;(map length all-rows)))]] {}) all-rows (or room math/inf)
+                :gap 0 :fair true))
 
 (defn table-separator? "Whether LINE is a table's separator row." [line]
   (and (string/find "|" line) (string/find "-" line)
@@ -458,16 +465,29 @@
               :left)
        (table-row-cells separator-line)))
 
+(defn- table-cell-rows
+  "CELL ([text spans]) wrapped at WIDTH: one [text spans] per row, a word
+  wider than the column broken inside it."
+  [[text spans] width]
+  (seq [[a b] :in (text/break-fragments text width width :soft true)
+        :let [t (string/trimr (string/slice text a b) " ") e (+ a (length t))]]
+    [t (seq [sp :in spans :when (and (< (sp :start) e) (> (sp :end) a))]
+         (merge sp {:start (- (max a (sp :start)) a) :end (- (min e (sp :end)) a)}))]))
+
 (defn markdown-table-llines
-  "An aligned table behind │ separators, the header bold on a band; a table
-  too wide for CONTENT-WIDTH becomes one key/value record per row."
+  "An aligned table behind │ separators, the header bold on a band, its
+  cells wrapped in their columns when the widest do not fit CONTENT-WIDTH; a
+  table whose columns would wrap narrower than min-table-grid-column-width
+  becomes one key/value record per row."
   [header-line separator-line row-lines &named content-width]
   (def header (map table-cell (table-row-cells header-line)))
   (def rows (map |(map table-cell (table-row-cells $)) row-lines))
   (def grid (map |(map first $) [header ;rows]))
-  (if (and content-width
-           (not (and (all |(<= (length $) 12) grid)
-                     (let [w (table-column-widths grid)] (<= (+ 1 (sum w) (* 3 (length w))) content-width)))))
+  (def natural (table-column-widths grid (length header)))
+  # The room the cells have: the width less a │ and its blanks per column.
+  (def room (and content-width (- content-width 1 (* 3 (length natural)))))
+  (def widths (if room (table-column-widths grid (length header) room) natural))
+  (if (and room (some (fn [[w n]] (< w (min n min-table-grid-column-width))) (map tuple widths natural)))
     # The labels' column is held to a third of the width: a longer label
     # wraps in it, bold on each of its rows, and the values keep the rest.
     (let [label-width (min (max 0 ;(map theme/text-display-width (grid 0)))
@@ -493,8 +513,9 @@
                                    :hang value-indent
                                    :spans (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[]))))))
       out)
-    (let [widths (table-column-widths grid (length header))
-          alignments (table-alignments separator-line)]
+    (let [alignments (table-alignments separator-line)
+          wraps (not (deep= widths natural))
+          out @[]]
       (def columns (map |{:align $} alignments))
       (defn grid-lline [cells & style]
         # The row as ui/table lays it, its segments back into the line's
@@ -507,9 +528,20 @@
           (each sp (or (s :spans) []) (array/push spans (shifted-span sp (length out))))
           (buffer/push out (s :text)))
         (lline :text (string out) :spans spans :grid true ;style))
-      (def head (grid-lline header :tone :heading :bold true))
-      (put head :ground [:heading-band 3 (+ 3 (theme/text-display-width (head :text))) nil])
-      @[head ;(map grid-lline rows)])))
+      # A table row as its llines: each cell wrapped in its column, the row
+      # as tall as its tallest cell.
+      (defn grid-llines [cells & style]
+        (def wrapped (seq [[i w] :pairs widths] (table-cell-rows (get cells i ["" @[]]) w)))
+        (seq [k :range [0 (max 1 ;(map length wrapped))]]
+          (grid-lline (map |(get $ k ["" @[]]) wrapped) ;style)))
+      (each head (grid-llines header :tone :heading :bold true)
+        (put head :ground [:heading-band 3 (+ 3 (theme/text-display-width (head :text))) nil])
+        (array/push out head))
+      # Rows that wrap are told apart by a rule between them.
+      (eachp [ri cells] rows
+        (when (and wraps (pos? ri)) (array/push out (lline :tone :markdown-line :rule true)))
+        (array/concat out (grid-llines cells)))
+      out)))
 
 # ------------------------------------------------------------------- the parse
 

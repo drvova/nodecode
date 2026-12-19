@@ -274,7 +274,9 @@
   (def head "Alpha cells hold fifteen plain words so that the table stays easy to count here")
   (def cell "Delta cells hold fifteen plain words so that the table stays easy to count here too")
   (def url "https://example.com/resources/a-very-long-path-segment/and-another-one-final-version.html")
-  (def ls (md/markdown-llines (string "| " head " | Beta | Gamma |\n|---|---|---|\n| " cell " | " url " | x |") :width 100))
+  # Nine columns of long cells cannot wrap in a grid at 100: records.
+  (def more (string/repeat " | some longer words here" 7))
+  (def ls (md/markdown-llines (string "| " head " | Beta" (string/repeat " | Gamma" 7) " |\n|---|---" (string/repeat "|---" 7) "|\n| " cell " | " url more " |") :width 100))
   (def texts (map |($ :text) ls))
   (def at (string/find "Delta" (find |(string/find "Delta" $) texts)))
   (check (<= at 40) (string/format "the values start within the first 40 columns: %d\n%s" at (string/join texts "\n")))
@@ -284,10 +286,26 @@
   (check (find |(string/has-prefix? " Alpha" $) texts) "the long label wraps in its column")
   (check (all |(<= (uitext/display-width $) 100) texts) "no line past the width"))
 
+(deftest "markdown: a table too wide for its widest cells wraps them in a grid, falling back to records only when a column would be narrower than 12"
+  (def row (string/join (seq [c :range [0 5]] (string "cell " c " holds **six** plain words here")) " | "))
+  (def src (string "| A | B | C | D | E |\n|---|---|---|---|---|\n" (string/join (seq [_ :range [0 6]] (string "| " row " |")) "\n")))
+  (each w [200 100]
+    (def ls (md/markdown-llines src :width w))
+    (def texts (map |($ :text) (filter |(not ($ :rule)) ls)))
+    (check (all |($ :grid) (filter |(not ($ :rule)) ls)) (string w ": a grid, not records\n" (string/join texts "\n")))
+    (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))
+    (check (< (length ls) 30) (string w ": far fewer rows than records: " (length ls)))
+    (def bars (map |(seq [i :range [0 (length $)] :when (string/has-prefix? "│" (string/slice $ i))] i) texts))
+    (check (all |(deep= (first bars) $) bars) (string w ": the columns line up\n" (string/join texts "\n")))
+    (check (find |(= :inline-strong ($ :tone)) (mapcat |($ :spans) ls)) (string w ": a cell's bold kept where it wraps")))
+  (def narrow (md/markdown-llines src :width 60))
+  (check (not ((first narrow) :grid)) "at 60 the columns would be under 12: records"))
+
 (deftest "markdown: a record's first value row, cut short by the time beside it, goes on under the value column"
   (def head "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron")
   (def value "Morning sunlight spilled across quiet hills while farmers gathered tools and walked toward waiting fields together")
-  (def src (string "| " head " | River mountain | Copper |\n|---|---|---|\n| " value " | Evening winds | Midnight rain |"))
+  (def more (string/repeat " | some longer words here" 7))
+  (def src (string "| " head " | River mountain" (string/repeat " | Copper" 7) " |\n|---|---" (string/repeat "|---" 7) "|\n| " value " | Evening winds" more " |"))
   (def rows ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines src :width 100) "7:14 PM" 100) 100) 1))
   (def at (string/find "Morning" (rows 0)))
   (check (string/find "7:14 PM" (rows 0)) (rows 0))

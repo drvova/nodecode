@@ -9,7 +9,8 @@
 # fixed and fitted columns leave); :align :left, :right or :center.  A row
 # is an indexed collection of cell strings.
 #
-#   (widths columns rows width &named gap)   each column's width
+#   (widths columns rows width &named gap fair)
+#                                            each column's width
 #   (place used width align)                 [before after]: the blank
 #                                            columns around a cell USED
 #                                            wide in a column WIDTH wide
@@ -34,8 +35,9 @@
   "The width of each of COLUMNS over ROWS in WIDTH columns, GAP (2) between
   them: fixed and fitted columns as asked, :grow columns sharing what is
   left (the first taking the odd column); a fitted column narrows, last
-  first, when they do not all fit."
-  [columns rows width &named gap]
+  first, when they do not all fit, or under FAIR the fitted columns share
+  the room evenly, one narrower than its share keeping its own width."
+  [columns rows width &named gap fair]
   (default gap 2)
   (def n (length columns))
   (def room (- width (* gap (max 0 (dec n)))))
@@ -47,6 +49,16 @@
                         ;(map |(text/display-width (string (get $ i ""))) rows)))))
   (def grow (seq [[i col] :pairs columns :when (= :grow (col :width))] i))
   (var left (- room (sum out)))
+  (def fitted (seq [[i col] :pairs columns :unless (number? (get col :width)) :unless (= :grow (col :width))] i))
+  (when (and fair (neg? left) (not (empty? fitted)))
+    # Even shares, the narrowest first, so what one leaves goes to the rest.
+    (var spare (+ left (sum (map out fitted))))
+    (var k (length fitted))
+    (each i (sort-by out (array ;fitted))
+      (put out i (min (out i) (max 0 (div spare k))))
+      (-= spare (out i))
+      (-- k))
+    (set left (- room (sum out))))
   # Too wide: fitted columns give way from the last.
   (var i (dec n))
   (while (and (neg? left) (>= i 0))
