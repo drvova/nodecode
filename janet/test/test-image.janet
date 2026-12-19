@@ -375,7 +375,7 @@
   (check (= :screen (term/multiplexer {"TERM" "screen-256color"})))
   (check (= :truecolor (term/color-profile :getenv {"TERM" "xterm-kitty"})))
   (check (= :ansi256 (term/color-profile :getenv {"TERM" "xterm-256color"})))
-  (check (= :ansi (term/color-profile :getenv {"TERM" "xterm" "NO_COLOR" "1"})))
+  (check (= :none (term/color-profile :getenv {"TERM" "xterm" "NO_COLOR" "1"})))
   (check (= :none (term/color-profile :is-tty false :getenv {})))
   (check (= "38;2;255;0;0" (term/color-sgr 0xff0000 true :truecolor)))
   (check (= "48;5;196" (term/color-sgr 0xff0000 false :ansi256)))

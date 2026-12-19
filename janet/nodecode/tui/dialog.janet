@@ -763,7 +763,7 @@
       (map (fn [line] @[(seg :text line :tone :foreground)]) (picture-lines ink paper-lit)))))
 
 (defn- dialog-tab-segs [dialog &opt gap]
-  # With 16 colours (NO_COLOR's profile) or none, the chip's fill may not
+  # With 16 colours or none (NO_COLOR's profile), the chip's fill may not
   # show: brackets say which tab is on.
   (def none (index-of (theme/effective-color-profile) [:none :ansi]))
   (def out @[])

@@ -110,8 +110,9 @@
 
 (defn color-profile
   "The colour profile the environment says: :truecolor, :ansi256, :ansi or
-  :none.  IS-TTY false is :none; NO_COLOR is :ansi; GETENV reads the
-  environment (os/getenv by default)."
+  :none.  IS-TTY false is :none, and so is NO_COLOR set to any text
+  (no-color.org: set empty, it is unset); GETENV reads the environment
+  (os/getenv by default)."
   [&named is-tty getenv]
   (def env (or getenv os/getenv))
   (def term (env "TERM"))
@@ -119,7 +120,7 @@
     (and hay (some |(string/find $ (string/ascii-lower hay)) needles)))
   (cond
     (or (false? is-tty) (= term "dumb")) :none
-    (env "NO_COLOR") :ansi
+    (not (empty? (or (env "NO_COLOR") ""))) :none
     (or (env "WT_SESSION") (env "TERM_PROGRAM")
         (has (env "COLORTERM") "truecolor" "24bit" "direct")
         (has term "truecolor" "24bit" "direct" "kitty" "ghostty" "wezterm" "alacritty" "foot" "konsole" "iterm"))

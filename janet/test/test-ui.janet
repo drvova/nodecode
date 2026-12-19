@@ -129,7 +129,9 @@
   (check (= {:fg [1 1 1] :bold true} (style/style-with {:fg [1 1 1] :dim true} :bold true :dim false)))
   (check (= {:fg [9 9 9] :bg [2 2 2]} (style/inherit {:fg [1 1 1] :bg [2 2 2]} {:fg [9 9 9]})) "the inner style wins where it says")
   (check (= :none (style/color-profile :is-tty false)))
-  (check (= :ansi (style/color-profile :getenv {"TERM" "xterm" "NO_COLOR" "1"})))
+  (check (= :none (style/color-profile :getenv {"TERM" "xterm-256color" "COLORTERM" "truecolor" "NO_COLOR" "1"}))
+         "NO_COLOR set: no colour at all, not 16 of them")
+  (check (= :ansi256 (style/color-profile :getenv {"TERM" "xterm-256color" "NO_COLOR" ""})) "NO_COLOR set empty is unset")
   (check (= :truecolor (style/color-profile :getenv {"COLORTERM" "truecolor"})))
   (check (= :ansi256 (style/color-profile :getenv {"TERM" "xterm-256color"}))))
 
