@@ -609,7 +609,11 @@
                                         (and widened (sheet :picked)))))
                         (put sheet :query q)
                         (put sheet :sel (or (and chosen (find-index |(= $ chosen) (list-sheet-visible sheet))) 0))
-                        (list-sheet-move sheet 0))) nil
+                        (list-sheet-move sheet 0)
+                        # Stacked, the open detail hides the list: typing
+                        # goes back to it, the search and what it found in
+                        # view, rather than swap the detail unseen.
+                        (when (sheet :stacked) (put sheet :open nil)))) nil
     (= code :escape)
     # Stacked, the detail stands where the list was: Esc goes back to the
     # list first.  The search cleared, the selection stays on its item.

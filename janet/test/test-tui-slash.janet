@@ -2980,4 +2980,19 @@
   (def row (find |(string/find "Draft first line" (text/strip-escapes $)) rows))
   (check (not (peg/find ~(* "\e[" (any (* (some :d) ";")) "1" (+ "m" ";") "Draft") row)) (string/format "a row is not: %j" row)))
 
+(deftest "sheet: stacked, typing on an open detail goes back to the list, the search in view"
+  (def model (frame-model 70 20))
+  (def s (sheet/open-list-sheet model "Things" @[@{:label "alpha"} @{:label "providers"}]
+                                (fn [item] @[]) [["enter" "pick"] ["esc" "close"]]))
+  (frame/compose-frame model)
+  (check (s :stacked) "70 columns stack the detail over the list")
+  (press model :right)
+  (check (s :open) "→ opens alpha's detail")
+  (type-string model "prov")
+  (check (not (s :open)) "the list is back")
+  (check (= "prov" (s :query)) "with the search typed")
+  (check (= "providers" ((sheet/list-sheet-chosen s) :label)) "on what it found")
+  (check (rows-carry? (sheet-rows model) "prov") (string "the search shows: " (string/format "%q" (sheet-rows model))))
+  (press model :escape) (press model :escape))
+
 (finish)
