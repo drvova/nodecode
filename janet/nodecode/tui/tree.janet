@@ -556,10 +556,13 @@
     (string "Continue from " name ": the head moves here"
             (if (empty? leaving) ""
               (let [calls (sum (map |(length (or ($ :calls) [])) leaving))
-                    ms (sum (map |(or ($ :span) 0) leaving))]
-                (string "; " (util/plural count "turn") " (" (util/plural calls "call")
-                        (if (pos? ms) (string ", " (format/format-turn-elapsed ms)) "")
-                        ") stay" (if (= 1 count) "s" "") " as a branch")))
+                    ms (sum (map |(or ($ :span) 0) leaving))
+                    # A part that is zero is left out: `(0 calls, 0.9s)' says nothing.
+                    what (filter truthy? [(when (pos? calls) (util/plural calls "call"))
+                                           (when (pos? ms) (format/format-turn-elapsed ms))])]
+                (string "; " (util/plural count "turn")
+                        (if (empty? what) "" (string " (" (string/join what ", ") ")"))
+                        " stay" (if (= 1 count) "s" "") " as a branch")))
             (if (> (length joining) 1) (string "; " (length joining) " turns join the head line") "")
             ".")
     # What tells the two rewinds apart comes first: a narrow panel keeps it.
@@ -605,10 +608,12 @@
       (def [from to] [(min ;starts) (max ;ends)])
       (def [today] (day (or now-ms (* 1000 (os/time)))))
       (def [[from-day from-words] [to-day to-words]] [(day from) (day to)])
+      # One clock time when both ends read the same: `9:38 PM → 9:38 PM' repeats it.
+      (def to-clock (if (= (metro-clock from) (metro-clock to)) "" (string " → " (metro-clock to))))
       (cond (and (deep= from-day today) (deep= to-day today))
-            (string (metro-clock from) " → " (metro-clock to))
+            (string (metro-clock from) to-clock)
             (deep= from-day to-day)
-            (string from-words " " (metro-clock from) " → " (metro-clock to))
+            (string from-words " " (metro-clock from) to-clock)
             (string from-words " " (metro-clock from) " → " to-words " " (metro-clock to)))))
   (string " " (util/plural (length nodes) "turn")
           (if (pos? branches) (string " · " (util/plural branches "branch")) "")

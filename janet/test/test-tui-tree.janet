@@ -148,8 +148,18 @@
   (check (not (string/find "Aug" ctx)) (string "a span today's alone gives clock times: " ctx))
   (def later (tree/tree-fold-context linear (+ first-ms (* 5 86400000))))
   (def [_ words] (format/local-date (math/floor (/ first-ms 1000))))
-  (check (string/find (string " · " words " " (tree/metro-clock first-ms) " → ") later)
+  (check (string/find (string " · " words " " (tree/metro-clock first-ms)) later)
          (string "a span from another day names it: " later)))
+(deftest "tree: a span whose ends read the same clock time says it once"
+  (def ms (format/iso-8601-ms "2026-08-03T12:00:00.000Z"))
+  (def node @{:id "a" :start ms :span 2000})
+  (def state @{:nodes @[node] :layout @{:lines @[@{:nodes @["a"]}]}})
+  (def ctx (tree/tree-fold-context state ms))
+  (check (= (string " 1 turn · " (tree/metro-clock ms)) ctx) (string "one clock time: " ctx))
+  (def later (tree/tree-fold-context state (+ ms (* 5 86400000))))
+  (def [_ words] (format/local-date (math/floor (/ ms 1000))))
+  (check (= (string " 1 turn · " words " " (tree/metro-clock ms)) later) (string "and its day, on another day: " later)))
+
 (deftest "tree: a recap is a note on its turn, and a recap at the head puts the head there"
   (def entries
     @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "prompt" "ask" "parent_turn_id" :null}
@@ -184,11 +194,17 @@
                                      [(by-id "t2")] [])))
   (check (string/has-prefix? "Rewind to before turn 2, 2 files restored: " (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} head-value [] [])))
   (check (string/has-prefix? "Rewind to before turn 2, its files restored: " (tree/tree-move-sentence (by-id "t2") {:move :rewind :restore-files true} @{:turn-id "t2"} [] [])))
-  (check (= "Continue from turn 2: the head moves here; 1 turn (0 calls, 10.0s) stays as a branch."
-            (tree/tree-move-sentence (by-id "t3") {:move :continue} @{:turn-id "t3"} [(by-id "t2")] [(by-id "t3")])))
+  (check (= "Continue from turn 2: the head moves here; 1 turn (10.0s) stays as a branch."
+            (tree/tree-move-sentence (by-id "t3") {:move :continue} @{:turn-id "t3"} [(by-id "t2")] [(by-id "t3")]))
+         "no calls: the count is left out, not `0 calls'")
+  (check (= "Continue from turn 2: the head moves here; 2 turns (1 call, 15.0s) stay as a branch."
+            (tree/tree-move-sentence (by-id "t3") {:move :continue} @{:turn-id "t3"} [(by-id "t1") (by-id "t2")] [(by-id "t3")])))
+  (check (= "Continue from turn 2: the head moves here; 1 turn stays as a branch."
+            (tree/tree-move-sentence (by-id "t3") {:move :continue} @{:turn-id "t3"} [@{:calls @[] :span 0}] [(by-id "t3")]))
+         "nothing to measure: no brackets")
   (def rows (tree/tree-move-rows state @{:turn-id "t3"} {:move :continue} 200))
   (check (= 2 (length rows)) "two rows, so every option draws as many")
-  (check (string/find "1 turn (0 calls, 10.0s) stays as a branch" (string/join (map |($ :text) (rows 0)))) "read off the graph")
+  (check (string/find "1 turn (10.0s) stays as a branch" (string/join (map |($ :text) (rows 0)))) "read off the graph")
   (check (nil? (tree/tree-move-rows state @{:turn-id "nope"} {:move :continue} 80)) "a turn the graph does not hold"))
 
 # ------------------------------------------------------------ the picker
