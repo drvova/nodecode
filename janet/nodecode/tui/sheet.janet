@@ -489,9 +489,10 @@
       (put sheet :offset
            (list/paint canvas x top w h (length v) sel (sheet :offset)
                        (fn [at r selected]
-                         # A list that scrolls keeps its last column for the
-                         # ▴/▾ marks, apart from the values.
-                         (paint-item canvas x r (if (> (length v) h) (dec w) w) (v at) selected ground)
+                         # The last column is kept for the ▴/▾ marks, apart
+                         # from the values, scrolling or not: a search that
+                         # makes the list fit leaves the values where they were.
+                         (paint-item canvas x r (dec w) (v at) selected ground)
                          # A heading is no row to choose: a click on it does nothing,
                          # as the arrows pass it by.
                          (unless ((v at) :heading)

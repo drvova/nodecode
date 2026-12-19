@@ -398,7 +398,11 @@
            (let [t (clip (one-line title) 64)]
              (put sb :title (if (empty? (string/trim t)) nil t))
              @{"session_id" sid "title" t "pending" true})
-           @{"session_id" sid "title" (set-title! sid title)})))
+           (let [t (set-title! sid title)
+                 # A session with no prompt yet is listed once it has one.
+                 unsent (and (store/session (st) sid)
+                             (not (find |(= "turn.input_committed" ($ "type")) (store/session-events (st) sid))))]
+             (if unsent @{"session_id" sid "title" t "pending" true} @{"session_id" sid "title" t})))))
 
 # ------------------------------------------------------------- the target
 

@@ -179,7 +179,12 @@
   (check (and (= "forky" (v "title")) (v "pending")) (string/format "%j" v))
   (check (nil? (store/session (st) child)) "nothing stored while it stands by")
   (gateway/materialize-standby child)
-  (check (= "forky" (api/shown-name child)) "the name kept is its name once it is durable"))
+  (check (= "forky" (api/shown-name child)) "the name kept is its name once it is durable")
+  (def fresh (turn/new-session :cwd (workspace)))
+  (def w (cells/api "POST" (string "/api/gateway/sessions/" fresh "/title") {"title" "first"}))
+  (check (and (= "first" (w "title")) (w "pending")) (string/format "a new session with no prompt says so too: %j" w))
+  (def p (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Parent"}))
+  (check (not (p "pending")) "a prompted session is named outright"))
 
 (deftest "a fork standing by shows its parent's turns up to the turn it forks at"
   (def sid (turn/new-session :cwd (workspace)))

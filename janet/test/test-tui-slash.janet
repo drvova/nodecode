@@ -1029,6 +1029,18 @@
     (def row (text/strip-escapes (find |(string/find "Default model" (text/strip-escapes $)) (sheet-rows model))))
     (check (string/find "Default model  " row) (string/format "not one phrase: %j" row))))
 
+(deftest "sheet: a search that makes the list fit leaves the values in their column"
+  (def model (frame-model 100 20))
+  (frame/run-slash model "/settings")
+  (defn value-col []
+    (def row (find |(and (string/find "Telegram" $) (string/find "Not set" $)) (map text/strip-escapes (sheet-rows model))))
+    (and row (text/display-width (string/slice row 0 (string/find "Not set" row)))))
+  (def before (value-col))
+  (type-string model "te")
+  (def after (value-col))
+  (check (and before (= before after)) (string/format "Telegram's value at column %q, then %q" before after))
+  (press model :escape))
+
 # ------------------------------------------------- the account: badge, slabs, /usage
 
 (def plan-usage

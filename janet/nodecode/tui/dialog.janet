@@ -780,7 +780,7 @@
   "Whether MODEL's window is short enough that a docked panel drops its
   blank padding rows: the list gets them."
   [model]
-  (< (max 4 (model :term-height)) 20))
+  (<= (max 4 (model :term-height)) 20))
 
 (defn fit-summary-segs
   "SEGS, a summary row, within ROOM columns: whole trailing ` · ' parts

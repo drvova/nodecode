@@ -1168,6 +1168,24 @@ print(json.dumps(res))
   (check (string/find "free" text) text)
   (press model :escape))
 
+(deftest "/context at 60x20 in a session with its cache line lists every row, over time the last"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] @{"text" "context" "context" (merge context-data {"window_line" "default window · evicts at 80% (160k)"})})})
+  (def model (frame-model 60 20))
+  (put model :target @{"provider" "mock" "model" "m1" "effort" "high"})
+  (def at "2026-01-01T10:00:00.000Z")
+  (ig/apply-event (model :state) {"type" "turn.input_committed" "payload" {"content" [{"type" "text" "text" "first ask"}] "disposition" "started" "role" "user"} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (ig/apply-event (model :state) {"type" "turn.assistant_message_completed" "payload" {"message" {"content" "an answer"}} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (ig/apply-event (model :state) {"type" "turn.completed" "payload" {"rounds" 1} "metadata" {"turn_id" "t1" "occurred_at" at}})
+  (put-in model [:state :session-usage] @{:cached 6100 :input 12 :cost 0 :cost-known true})
+  (run-line model "/context")
+  (check (>= (length ((dialog/current model) :summary-rows)) 5) "a five-line summary, as a live session's")
+  (def text (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "over time" text) text)
+  (check (string/find "free" text) text)
+  (press model :escape))
+
 (deftest "/rename before the first prompt: the name is kept for it, and a named empty session is not listed"
   (stub)
   (def was commands/api-call)
