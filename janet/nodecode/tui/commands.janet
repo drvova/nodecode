@@ -1731,19 +1731,23 @@
                           (def named {"all" 100 "half" 50 "quarter" 25 "a quarter" 25 "three quarters" 75})
                           (def percent (unless through (or (named (string/ascii-lower t)) (scan-number (string/trimr t "%")))))
                           (def line (typed-line "evict" args))
+                          (def valid (and (int? percent) (< 0 percent 101)))
                           (cond
-                            (empty? t) (open-evict-dialog model)
                             (= "" through)
                             (refuse-args model "evict" args (string "/" (or typed-name "evict") " through takes a turn: /" (or typed-name "evict") " through t3"))
-                            (and (number? percent) (not (and (int? percent) (< 0 percent 101))))
+                            (and (number? percent) (not valid))
                             (refuse-args model "evict" args (string "No amount named “" t "”: a percent is a whole number from 1 to 100"))
-                            (or through (and (int? percent) (< 0 percent 101)))
+                            (not (or (empty? t) through valid))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (or typed-name "evict") " takes all, half, a quarter, a percent or through tN"))
+                            # A session with no prompt has nothing to drop: said
+                            # before any menu opens, as /export and /fork do.
+                            (paint/home-screen? model) (show model "Nothing to evict yet: the session has no prompt")
+                            (empty? t) (open-evict-dialog model)
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
                                       # A refusal keeps the line to fix, as the usage's does.
                                       (fn [model v] (if (v :error) (composer/refuse-line model line (v :error))
-                                                      (home/evicted model v))))
-                            (refuse-args model "evict" args (string "No amount named “" t "”: /" (or typed-name "evict") " takes all, half, a quarter, a percent or through tN")))
+                                                      (home/evicted model v)))))
                           [model nil])
                 "execs" (bare "execs" home/run-execs)
                 "answer" (bare "answer" (fn [model]

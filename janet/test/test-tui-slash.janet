@@ -2649,6 +2649,7 @@
 
 (deftest "slash: a verb word matches in any case, and a known part with words over says so"
   (def model (frame-model 100 30))
+  (ig/ingest-submitted-prompt (model :state) "hi")
   (defn run [line]
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
