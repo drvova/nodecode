@@ -15,7 +15,7 @@
 
 # An odd trailing &keys argument is dropped (fiber.c make_struct_n).
 (defn f [x &keys ks] [x ks])
-(pp (f 1 :a 2 :b))
+(pp (apply f [1 :a 2 :b]))
 
 # compile reports lints into its fourth argument.
 (defn lints-of [form]

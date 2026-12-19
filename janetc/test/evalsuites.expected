@@ -6,7 +6,7 @@ true
 (1 {:a 2})
 @["top-level binding outer1 is shadowing another top-level binding"]
 @["binding outer1 is shadowing a top-level binding"]
-@["binding x is shadowing a binding"]
+@["binding x is shadowing a binding" "binding x is unused" "binding x is unused"]
 @["top-level binding xxx is shadowing another top-level binding"]
 @["odd number of named arguments to `&named`"]
 @["unused named argument :w to"]

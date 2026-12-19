@@ -1,3 +1,4 @@
+# janetc-specific: disasm of native functions and their gensym/arity-only views differ from Janet.
 # disasm of natively compiled functions: their source forms are compiled to bytecode by
 # the port of Janet's compiler, and asm of the result runs in the bytecode interpreter.
 (defn rt [f & args] (apply (asm (disasm f)) args))

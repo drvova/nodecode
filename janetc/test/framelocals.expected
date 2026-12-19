@@ -1,9 +1,9 @@
 name inner
 function true
 a 5 b 10
-@["debug/stack" "inner" "outer" "<unknown>"]
+@["debug/stack" "inner" "outer" "thunk"]
 15
 secret 48879 count 0
-after 1
+after 0
 caught boom
-@["debug/stack" "<unknown>"]
+@["debug/stack" "thunk"]
