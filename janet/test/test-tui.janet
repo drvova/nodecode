@@ -542,7 +542,19 @@
   (def [lines plains] (lay/transcript-line-table (lay/project-state st :width 80)))
   (check (find |(string/find "◆ Context retained from here" $) plains) "the seam divider")
   (check (find |(string/find "◆ Context evicted · 1 turn" $) plains) "an older fact's counts line")
-  (check (= (length lines) (length plains))))
+  (check (= (length lines) (length plains)))
+  # A fact from a branch the head left names turns this chain never held: nothing paints.
+  (def gone (ig/make-state))
+  (ig/apply-event gone (ev "turn.input_committed" {"content" "hi" "disposition" "started" "role" "user"}))
+  (ig/apply-event gone (ev "turn.completed" {}))
+  (ig/apply-event gone {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"} "payload" {"turns" ["t-off"]}})
+  (def [_ off] (lay/transcript-line-table (lay/project-state gone :width 80)))
+  (check (not (find |(string/find "◆ Context" $) off)) (string/join off "\n"))
+  # And an empty chain (all undone) shows no eviction at all.
+  (def none (ig/make-state))
+  (ig/apply-event none {"type" "context.evicted" "metadata" {"occurred_at" "2026-01-01T10:00:01.000Z"} "payload" {"turns" ["t1"]}})
+  (def [_ empty] (lay/transcript-line-table (lay/project-state none :width 80)))
+  (check (not (find |(string/find "◆ Context" $) empty)) "no divider over nothing"))
 
 (deftest "layout: an eviction's summary says what went, how much and why"
   (check (= "◆ Context evicted · 3 turns · ~12.4k tokens · auto"

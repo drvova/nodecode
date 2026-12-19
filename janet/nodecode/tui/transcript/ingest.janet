@@ -559,10 +559,16 @@
           (if why (string " · " why) "")))
 
 (defn ingest-context-eviction
-  "Dim every row of the evicted TURNS, rest the seam divider just past the
-  last of them, and append the fact's own summary line (PAYLOAD, the fact's)."
+  "Dim every row of the evicted TURNS this fold holds, rest the seam divider
+  just past the last of them, and append the fact's own summary line
+  (PAYLOAD, the fact's); a fact naming none of them paints nothing."
   [state &named turns log-position payload]
-  (def evicted (tabseq [t :in (or turns [])] t true))
+  # Only the turns this fold holds: a fact from a branch /tree or /undo
+  # left names turns the head's chain does not, and paints nothing.
+  (def seen (or (state :turn-times) {}))
+  (def turns (filter |(seen $) (or turns [])))
+  (when (empty? turns) (break state))
+  (def evicted (tabseq [t :in turns] t true))
   (defn evicted? [row] (truthy? (and (row :turn-id) (evicted (row :turn-id)))))
   (def divider (make-row {:kind :eviction-divider :role "system" :hydrated true :log-position log-position
                           :text "◆ Context retained from here · dimmed messages above were evicted"}))
