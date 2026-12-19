@@ -666,8 +666,6 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   [out all-events])
 
 (defn call-ids [blocks] (seq [b :in blocks :when (= "tool_call" (b "type"))] (b "id")))
-(defn text-of-blocks [blocks] (string/join (seq [b :in blocks :when (= "text" (b "type"))] (b "text")) ""))
-
 (defn- note-fragment [text]
   @["assistant" [@{"type" "text" "text" (string note-label "\n" text)}] nil nil :note])
 
@@ -958,7 +956,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
       (let [item (table/clone (item-of f))
             calls (filter |(not (cut-calls $)) (call-ids (f 1)))
             text-gone (gone f)
-            has-text (not (util/blank? (text-of-blocks (f 1))))]
+            has-text (not (util/blank? (util/text-of-blocks (f 1))))]
         (when (not= (length calls) (length (call-ids (f 1)))) (put item "calls" calls))
         (when (and text-gone has-text) (put item "text" ""))
         (when (or (and has-text (not text-gone)) (not (empty? calls)))
@@ -1179,7 +1177,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   (unless e (error (string "no fact at position " n)))
   (def p (e "payload"))
   (case (e "type")
-    "turn.input_committed" (string/join (seq [b :in (p "content") :when (b "text")] (b "text")) "\n")
+    "turn.input_committed" (util/text-of-blocks (p "content") "\n")
     "turn.assistant_message_completed" (string/join (seq [b :in (or (p "blocks") [])]
                                                       (case (b "type")
                                                         "text" (b "text")

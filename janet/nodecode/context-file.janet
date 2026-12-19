@@ -48,6 +48,7 @@
   (def m (peg/match ~(* (<- (to (* "\n[seq " :d+ "]" -1))) "\n[seq " :d+ "]" -1) text))
   (if m (m 0) text))
 
+# A tool result's blocks carry text under other types: every text counts.
 (defn- tool-text [f] (string/join (seq [b :in (f 1) :when (b "text")] (b "text")) ""))
 
 (def- file-guide
@@ -92,9 +93,9 @@
       (do
         (array/push items (context/item-of f))
         (case role
-          "user" (if (= t turn) (array/push protected id) (emit id "user" nil (context/text-of-blocks bs)))
+          "user" (if (= t turn) (array/push protected id) (emit id "user" nil (util/text-of-blocks bs)))
           "assistant"
-          (let [ids (context/call-ids bs) text (context/text-of-blocks bs)]
+          (let [ids (context/call-ids bs) text (util/text-of-blocks bs)]
             (each b bs
               (when (= "tool_call" (b "type"))
                 (put calls (b "id") [id (b "name") (util/one-line (json/encode (or (b "input") {})))])))
@@ -243,7 +244,7 @@
     (some (fn [[other [_ f]]] (when (index-of call (context/call-ids (f 1))) other)) (pairs raw-by-id)))
   (defn finished [id item]
     (def f (raw-of id))
-    (def text (context/text-of-blocks (f 1)))
+    (def text (util/text-of-blocks (f 1)))
     (when (= (item "text") text) (put item "text" nil))
     (when (deep= (tuple ;(or (item "calls") [])) (tuple ;(context/call-ids (f 1)))) (put item "calls" nil))
     (when (and (item "args") (empty? (item "args"))) (put item "args" nil))

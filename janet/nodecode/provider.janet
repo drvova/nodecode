@@ -706,9 +706,6 @@
 
 # --------------------------------------------------------- helper shapes
 
-(defn- text-of [blocks]
-  (string/join (seq [b :in blocks :when (= "text" (b "type"))] (b "text")) ""))
-
 (defn- strip-schema
   "SCHEMA without the members Google's function declarations refuse."
   [schema]
@@ -1393,7 +1390,7 @@
       "assistant" (let [calls (seq [b :in (m "content") :when (= "tool_call" (b "type"))]
                                 {"id" (b "id") "type" "function"
                                  "function" {"name" (b "name") "arguments" (json/encode (or (b "input") @{}))}})
-                        msg @{"role" "assistant" "content" (text-of (m "content"))}
+                        msg @{"role" "assistant" "content" (util/text-of-blocks (m "content"))}
                         rc (when reasoning (reasoning-of (m "content")))]
                     (unless (empty? calls) (put msg "tool_calls" calls))
                     # Thinking-mode endpoints refuse the next request unless
@@ -1885,7 +1882,7 @@
           prefix (if (empty? reasoning) "" (string reasoning "\n"))
           blocks (or (v "content") [])]
       (def thought (string/join (seq [b :in blocks :when (= "thinking" (b "type"))] (or (b "text") "")) ""))
-      (def said (string/join (seq [b :in blocks :when (= "text" (b "type"))] (or (b "text") "")) ""))
+      (def said (util/text-of-blocks blocks))
       (unless (and (empty? prefix) (empty? thought))
         (array/push content @{"type" "thinking" "text" (string prefix thought)}))
       (unless (and (empty? text) (empty? said))

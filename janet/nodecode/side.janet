@@ -139,7 +139,7 @@
                                                     (max 1 (provider/request-estimate t (or system "") messages []))))
                (propagate e f))))
     (record-side-call sid (or purpose "side") r)
-    (string/join (seq [b :in (or (r "content") []) :when (= "text" (b "type"))] (b "text")) ""))
+    (util/text-of-blocks (r "content")))
   (if (and configured (not= false fallback))
     (try (ask p m effort)
       ([e] (let [own (session-pin sid)

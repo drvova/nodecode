@@ -9,6 +9,7 @@
 # window eviction just freed; recall-entry returns one body whole.  A slot
 # (slot.janet): context.janet's recall-log resolves it the first time.
 
+(import ./util)
 (import ./json)
 (import ./checkpoint)
 
@@ -44,9 +45,9 @@
   (def p (or (e "payload") {}))
   (case (e "type")
     "turn.input_committed" [:role (or (p "role") "user")
-                            (string/join (seq [b :in (or (p "content") []) :when (b "text")] (b "text")) "\n")]
+                            (util/text-of-blocks (p "content") "\n")]
     "turn.assistant_message_completed" [:role "assistant"
-                                        (string/join (seq [b :in (or (p "blocks") []) :when (= "text" (b "type"))] (b "text")) "")]
+                                        (util/text-of-blocks (p "blocks"))]
     "turn.tool_call_started" [:tool (p "tool-name") (or (p "arguments") (json/encode (or (p "input") {})))]
     "turn.tool_result" [:tool (p "tool-name") (string (or (p "result") ""))]
     [nil nil nil]))

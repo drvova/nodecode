@@ -598,7 +598,7 @@
         "turn.tool_result" (put resulted (p "call-id") true)
         "turn.input_committed" (let [x (ending-of t)] (put x :inputs (inc (x :inputs))))
         "turn.assistant_message_completed"
-        (let [text (string/join (seq [b :in (or (p "blocks") []) :when (= "text" (b "type"))] (b "text")) "")]
+        (let [text (util/text-of-blocks (p "blocks"))]
           (put answers t text))
         nil)
       (when (index-of (e "type") store/terminal-kinds)

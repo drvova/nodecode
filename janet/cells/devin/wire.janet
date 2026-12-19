@@ -100,7 +100,7 @@
   binary protobuf, never control characters (devinErrorDetail)."
   [body content-type]
   (def text (string (or body "")))
-  (when (and (pb/utf8? text) (not (string/find "text/html" (string/ascii-lower (or content-type "")))))
+  (when (and (util/utf8? text) (not (string/find "text/html" (string/ascii-lower (or content-type "")))))
     (def trimmed (string/trim text))
     (def parsed (try (json/decode trimmed) ([_] nil)))
     (def said (or (when (dictionary? parsed)

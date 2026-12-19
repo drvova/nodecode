@@ -113,9 +113,6 @@
         @{"type" "text" "text" (or (item "text") "")}))
     @[@{"type" "text" "text" (or (request "prompt") "")}]))
 
-(defn- text-of [content]
-  (string/join (seq [b :in content :when (= "text" (b "type"))] (b "text")) "\n"))
-
 # ------------------------------------------------------------- running
 
 (defn- append [sid type payload &opt turn-id command-id]
@@ -145,7 +142,7 @@
   "BLOCKS (the turn's content blocks) as the protocol's assistant message:
   {role content tool_calls}, content a string or null."
   [blocks]
-  (def text (string/join (seq [b :in blocks :when (= "text" (b "type"))] (b "text")) ""))
+  (def text (util/text-of-blocks blocks))
   (def calls (seq [b :in blocks :when (= "tool_call" (b "type"))]
                @{"id" (b "id") "type" "function"
                  "function" @{"name" (b "name") "arguments" (json/encode (or (b "input") @{}))}}))
@@ -255,7 +252,7 @@
     (def step (take 1 (context/evict-for-budget st sid tid -1)))
     (unless (empty? step)
       (context/record-eviction st sid step "provider_rejected" tid)
-      (def text (string/join (seq [b :in (or (result "content") []) :when (= "text" (b "type"))] (b "text")) ""))
+      (def text (util/text-of-blocks (result "content")))
       (def reasoning (string/join (seq [b :in (or (result "content") []) :when (= "thinking" (b "type"))] (or (b "text") "")) ""))
       (append sid "turn.attempt_voided"
               @{"attempt" 1 "reasoning" reasoning "text" text "detail" "context-edge length cut"
@@ -519,7 +516,7 @@
   (def parent (checkpoint/head-turn-id st sid))
   (def first-turn (nil? parent))
   (def content (turn :content))
-  (def input (text-of (turn :content)))
+  (def input (util/text-of-blocks (turn :content) "\n"))
   # A turn a restart cut off and this boot picked up (resume-turn) was
   # admitted before it: its input, its start and its name stand in the log,
   # and its rounds go on from the ones it completed.
@@ -592,7 +589,7 @@
       (def m (first steer))
       (array/remove steer 0)
       (append sid "turn.input_committed"
-              (committed (merge turn {:command-id (m :command-id)}) (text-of (m :content)) (m :content) "steered" {"kind" (m :kind)})
+              (committed (merge turn {:command-id (m :command-id)}) (util/text-of-blocks (m :content) "\n") (m :content) "steered" {"kind" (m :kind)})
               tid (m :command-id)))
     (unless (empty? (turn :attachments))
       (append sid "turn.input_committed"
@@ -704,7 +701,7 @@
       :usage (result "usage") :provider (result "provider") :model (result "model") :sent-at (result :sent-at)))
     (def calls (filter |(= "tool_call" ($ "type")) (result "content")))
     # The pictures the answer names, read once as it completes.
-    (def images (facts/answer-images (text-of (result "content")) (get (session sid) "cwd")))
+    (def images (facts/answer-images (util/text-of-blocks (result "content") "\n") (get (session sid) "cwd")))
     (put turn :partial nil)
     (append sid "turn.assistant_message_completed"
             (merge @{"role" "assistant" "message" (assistant-wire (result "content")) "blocks" (result "content")
@@ -750,7 +747,7 @@
     (put live :input (+ (live :input) (or (u "input_tokens") 0)))
     (put live :output (+ (live :output) (or (u "output_tokens") 0)))
     (put live :reasoning (+ (live :reasoning) (or (u "reasoning_tokens") 0)))
-    (note-round-context live u (result "provider") (result "model") (not (util/blank? (text-of (result "content")))))
+    (note-round-context live u (result "provider") (result "model") (not (util/blank? (util/text-of-blocks (result "content") "\n"))))
     (if (empty? calls)
       (if (empty? (turn :steer)) (set done true))
       (do
@@ -1252,7 +1249,7 @@
   (var out "")
   (each e (store/session-events (organism/store) sid)
     (when (and (= turn-id (e "turn_id")) (= "turn.assistant_message_completed" (e "type")))
-      (def t (string/join (seq [b :in (get-in e ["payload" "blocks"]) :when (= "text" (b "type"))] (b "text")) ""))
+      (def t (util/text-of-blocks (get-in e ["payload" "blocks"])))
       (unless (util/blank? t) (set out t))))
   out)
 
@@ -1270,7 +1267,7 @@
              "cursor" (store/session-cursor (organism/store) sid)
              "target" @{"provider" (t "provider") "model" (t "model") "effort" (t "effort")
                         "efforts" provider/efforts "unconfigured" (t "unconfigured")}
-             "pending_prompts" (seq [q :in (r :queue)] @{"prompt_id" (q :id) "text" (text-of (q :content))})})
+             "pending_prompts" (seq [q :in (r :queue)] @{"prompt_id" (q :id) "text" (util/text-of-blocks (q :content) "\n")})})
   (when (r :turn) (put out "turn_id" ((r :turn) :id)))
   out)
 

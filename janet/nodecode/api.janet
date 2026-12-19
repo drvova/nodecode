@@ -1165,7 +1165,7 @@
                  (case (e "type")
                    "turn.input_committed" ["message" "user" "" (p "message")]
                    "turn.assistant_message_completed"
-                   ["message" "assistant" "" (string/join (seq [b :in (or (p "blocks") []) :when (= "text" (b "type"))] (or (b "text") "")) "\n")]
+                   ["message" "assistant" "" (util/text-of-blocks (p "blocks") "\n")]
                    "turn.tool_result" ["tool" "" (or (p "name") "") (p "result")]
                    [nil nil nil nil]))
                (when (and (string? text) (checkpoint/turn-visible? (e "turn_id") visible))
@@ -1793,7 +1793,7 @@
         (when (and (string? (p "message")) (not (index-of (p "disposition") ["limit" "attached"])))
           (array/push parts (string "Person: " (p "message"))))
         "turn.assistant_message_completed"
-        (let [t (string/join (seq [b :in (or (p "blocks") []) :when (= "text" (b "type"))] (b "text")) "")]
+        (let [t (util/text-of-blocks (p "blocks"))]
           (unless (util/blank? t) (array/push parts (string "Assistant: " t)))))))
   (clip-front (string/join parts "\n\n") btw-context-cap))
 

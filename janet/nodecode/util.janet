@@ -131,6 +131,11 @@
 (defn plural "N and WORD for that many: 1 file, 3 branches." [n word]
   (string n " " (plural-word n word)))
 
+(defn text-of-blocks
+  "The text of content BLOCKS (nil as none), joined by SEPARATOR (none)."
+  [blocks &opt separator]
+  (string/join (seq [b :in (or blocks []) :when (= "text" (get b "type"))] (or (b "text") "")) (or separator "")))
+
 (defn first-line [s]
   (def s (string s))
   (if-let [i (string/find "\n" s)] (string/slice s 0 i) s))
