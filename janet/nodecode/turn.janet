@@ -479,8 +479,10 @@
   "Name SID the title a model writes for TEXT, its first prompt -- TEXT's
   own words when they are five or fewer, at no call -- unless the session
   was given a name meanwhile.  Returns the title it now wears, or nil.  A
-  hook answering without calling next leaves it unnamed."
-  [sid text &opt turn]
+  hook answering without calling next leaves it unnamed.  The prompt's turn,
+  which the name goes with, rides in :nodecode/title-turn: hooks keep
+  their [sid text] contract."
+  [sid text]
   (def words (split-words text))
   (def title (if (<= (length words) 5)
                (unless (empty? words) (string/join words " "))
@@ -488,7 +490,7 @@
                                              ((slot/resolve title-slot 'title-request) (util/clip-utf8 text 1000))
                                              :session-id sid :purpose "title"))))
   (when (and title (not (titled? sid)))
-    (set-session-title sid title :turn turn)))
+    (set-session-title sid title :turn (dyn :nodecode/title-turn))))
 
 (defn admitted-effort
   "EFFORT, a session's pick, while PROVIDER's MODEL admits it, else nil:
@@ -558,9 +560,9 @@
                                      (store/session-events st sid))))))
   (when (and first-own (not resumed) (not (s "title")))
     (if (<= (length (split-words input)) 5)
-      (name-session sid input tid)
+      (with-dyns [:nodecode/title-turn tid] (name-session sid input))
       (tasks/spawn (string "title " sid)
-                   (fn [] (try (name-session sid input tid)
+                   (fn [] (try (with-dyns [:nodecode/title-turn tid] (name-session sid input))
                             ([e] (tasks/log "no title for " sid ": " e)))))))
   # The user_message checkpoint: the workspace as the prompt found it.
   (unless (checkpoint/turn-boundary-captured? st sid tid "user_message")
