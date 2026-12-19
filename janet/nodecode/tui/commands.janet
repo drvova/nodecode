@@ -570,16 +570,24 @@
 
 (defn- say-opened
   "Say which session is open now, by TITLE (its name or first prompt, else
-  nil), and have the header name it so (a fork by its own prompt)."
-  [model title]
+  nil), and have the header name it so (a fork by its own prompt).  An
+  untitled one is named by its id SID, and by its folder CWD when that is
+  not this shell's, when they are given."
+  [model title &opt sid cwd]
   (when (and title (not (string/has-prefix? "Draft: " title)))
     (put model :session-label (util/first-line (string/trim title))))
   # One row, never wrapped: a name cut under eight columns says nothing,
   # so a narrow window says less.
   (def room (composer/status-width model))
   (def name-room (- room (text/display-width "Opened “”")))
+  (def untitled (when (and (nil? title) sid)
+                   (string "Opened " sid " (untitled"
+                           (if (and (string? cwd) (pos? (length cwd)) (not (util/same-path? cwd (os/cwd))))
+                             (string ", in " (util/home-abbreviated cwd)) "")
+                           ")")))
   (show model (cond (and title (>= name-room 8))
                     (string "Opened “" (text/clip-at-word (util/first-line (string/trim title)) name-room) "”")
+                    (and untitled (<= (text/display-width untitled) room)) untitled
                     (<= (text/display-width "Opened the session") room) "Opened the session"
                     "Opened")))
 
@@ -588,7 +596,8 @@
   the picker does; an ID no session has is refused, LINE kept to fix.
   Not found as typed, ID is tried as the shell writes ids, s- and
   upper case (`mdw6m2yq' finds s-MDW6M2YQ), then as the start of the
-  one listed id it begins (`wcp9' finds s-WCP9PN8G)."
+  one listed id it begins (`wcp9' finds s-WCP9PN8G), four characters at
+  least: a shorter start is too likely a slip to act on."
   [model typed line]
   (def usual (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower typed)) (string/slice typed 2) typed))))
   (defn open-id [sid then-not-found]
@@ -599,17 +608,20 @@
                   (if (v :error)
                     (then-not-found)
                     (do (switch-to model sid
-                                   |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))))
+                                   |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))
+                                                sid (v "cwd")))
                       (frame/note-session-cwd model (v "cwd"))))))))
   (defn refuse [&opt why] (composer/refuse-line model line (or why (string "No session " typed " here: /sessions lists them"))))
   (defn by-prefix []
-    (api-call model "GET" "/api/gateway/sessions?limit=300" nil
-              (fn [model v]
-                (def ids (if (indexed? v) (seq [e :in v :let [id (get e "id")] :when (and (string? id) (string/has-prefix? usual id))] id) @[]))
-                (case (length ids)
-                  0 (refuse)
-                  1 (open-id (first ids) refuse)
-                  (refuse (string (length ids) " session ids start with " typed ": type more of the id"))))))
+    (if (< (length usual) (+ 2 4))
+      (refuse (string "No session " typed " here: type at least 4 characters of an id; /sessions lists them"))
+      (api-call model "GET" "/api/gateway/sessions?limit=300" nil
+                (fn [model v]
+                  (def ids (if (indexed? v) (seq [e :in v :let [id (get e "id")] :when (and (string? id) (string/has-prefix? usual id))] id) @[]))
+                  (case (length ids)
+                    0 (refuse)
+                    1 (open-id (first ids) refuse)
+                    (refuse (string (length ids) " session ids start with " typed ": type more of the id")))))))
   (open-id typed (if (= usual typed) by-prefix |(open-id usual by-prefix))))
 
 (defn open-sessions-dialog

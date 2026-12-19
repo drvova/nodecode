@@ -963,4 +963,25 @@
            (string/format "%d columns: one row, cut with …: %q" w rows)))
   (set commands/api-call was))
 
+(deftest "sessions: /agents with under 4 characters of an id opens nothing; an untitled session opened is named by id and folder"
+  (def was commands/api-call)
+  (def asked @[])
+  (set commands/api-call (fn [model method path body then & _]
+                           (array/push asked path)
+                           (then model (case path
+                                         "/api/gateway/sessions?limit=300" @[@{"id" "s-ZZQ4PN8G"} @{"id" "s-AB12CD34"}]
+                                         "/api/gateway/sessions/s-ZZQ4PN8G" @{"id" "s-ZZQ4PN8G" "title" :null "cwd" "/elsewhere/other"}
+                                         @{:error "not found"}))))
+  (defn said [model] (get-in model [:composer-status :text] ""))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "zz")
+  (check (= "s-b" (model :session-id)) "two letters move nothing")
+  (check (= "No session zz here: type at least 4 characters of an id; /sessions lists them" (said model)) (said model))
+  (check (not (index-of "/api/gateway/sessions?limit=300" asked)) "the list is not even read")
+  ((commands/handlers "sessions") model "zzq4")
+  (check (= "s-ZZQ4PN8G" (model :session-id)) "four characters find it")
+  (check (= "Opened s-ZZQ4PN8G (untitled, in /elsewhere/other)" (said model)) (said model))
+  (set commands/api-call was))
+
 (finish)
