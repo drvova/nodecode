@@ -88,9 +88,9 @@
   costliest sessions -- Enter opens one -- and the folders.  A nil USAGE is
   a read still out; a refusal is said in one row."
   [model range usage]
-  (defn r [words detail &named value mark tone detail-yields heading no-size]
+  (defn r [words detail &named value mark tone detail-yields heading no-size detail-cols]
     (row :key range :label words :detail detail :value value :mark (or mark "") :mark-tone (or tone :muted)
-         :detail-yields detail-yields :heading heading :no-size no-size))
+         :detail-yields detail-yields :heading heading :no-size no-size :detail-cols detail-cols))
   # NO-SIZE: names of any length (a session's title) are cut at the column
   # the others set, not widen it past the stats' names.
   (defn table [title header items name-of detail &opt value no-size]
@@ -115,8 +115,9 @@
         (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
            :mark "■" :tone :accent :detail-yields true)
         ;(seq [s :in (usage/sentences usage)] (r s ""))
-        # The stats: each value in a column of its own, right-aligned, so
-        # the descriptions after them start at one column.
+        # The stats: each value in a column of its own, right-aligned, and
+        # its words after it, padded to one width so they start at one
+        # column.  Narrow, the words go whole and the value stays clean.
         ;(let [stats [["Spend" (format/usd-text cost)
                        (string "at API prices"
                                (if (and (number? unpriced) (pos? unpriced)) (string " · " (util/grouped unpriced) " unpriced") ""))]
@@ -131,10 +132,11 @@
                       ["First word, typical" (usage/ms-text (field usage "wait_p50_ms"))
                        (string "slow ones " (usage/ms-text (field usage "wait_p90_ms")))]
                       ["Failed turns" (util/grouped (or (field totals "failed_turns") 0)) "ended in an error"]]
-               most (max 0 ;(map |(theme/text-display-width (string ($ 1))) stats))]
+               most (max 0 ;(map |(theme/text-display-width ($ 2)) stats))]
            (seq [[name value words] :in stats]
              (def value (string value))
-             (r name (string (lay/spaces (- most (theme/text-display-width value))) value "  " words))))
+             (r name (string value "  " words)
+                :detail-cols [value (string words (lay/spaces (- most (theme/text-display-width words))))])))
         ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
                 |(string (util/grouped (or (field $ "calls") 0)) " · " (format/share-percent (field $ "cached_share"))

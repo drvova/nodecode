@@ -1001,7 +1001,9 @@
                 (def n (max 0 ;(map |(length ($ 1)) laid)))
                 (def col-widths (seq [i :range [0 n]]
                                   (max 0 ;(map |(theme/text-display-width (string (get ($ 1) i ""))) laid))))
-                (def label-need (max 0 ;(map |($ 0) laid)))
+                # (The labels of rows beside them with a plain detail -- a
+                # list's other rows -- line up with theirs.)
+                (def label-need (max 0 ;(map |($ 0) laid) ;sizing))
                 # (A cell is kept clear beside the scrollbar.)
                 (def avail (- room 1 (if (pos? (columns 0)) (+ 2 (columns 0)) 0)))
                 (defn cells [k loose] (seq [i :range [0 k]] (if loose (max 6 (col-widths i)) (col-widths i))))

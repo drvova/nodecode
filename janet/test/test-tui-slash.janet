@@ -1411,6 +1411,20 @@
     (check (< (- value-at name-at) 28) (string w ": the value sits by the stats' names: " spend))
     (when (= w 80) (check (rows-carry? frame "…") "the long title cut with a mark"))))
 
+(deftest "usage at 40 and 60: a stat's value stands clean, its words dropped whole, never cut to a bare …"
+  (stub-account)
+  (each w [40 60]
+    (def model (frame-model w 40))
+    (put model :client @{})
+    (frame/run-slash model "/usage")
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def shown (string w ":\n" (string/join frame "\n")))
+    (def spend (find |(string/find "Spend" $) frame))
+    (check (and spend (string/has-suffix? "$1.25" (string/trimr (string/replace "█" "" spend)))) shown)
+    (each name ["Spend" "Model calls" "Sessions" "Cache hit" "Failed turns"]
+      (def line (find |(string/find name $) frame))
+      (check (and line (not (string/find "…" line))) (string name ": " shown)))))
+
 (deftest "snapshots-like footer: del is a row key, gone when nothing matches"
   (def model (frame-model 100 30))
   (def d (dialog/open-picker-dialog model "Snapshots" @[(dialog/picker-row :label "alpha" :value 1 :detail "x")] (fn [&] nil)
