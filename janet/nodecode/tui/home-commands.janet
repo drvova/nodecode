@@ -530,7 +530,7 @@
 (def roster-acts
   "The roster's rows past the homes: [LABEL DETAIL VALUE], the gestures that
   make a home instead of entering one."
-  [["New profile" "make a home of its own, this one's settings and secrets carried over" :new]
+  [["New profile" "this one's settings copied; memory, skills and credentials shared" :new]
    ["New empty profile" "nothing carried: the setup walk runs at its first launch" :new-blank]
    ["New fork" "your own cells and the layer copied too" :new-all]
    ["Bring a profile in" "from an archive an export wrote" :import]
@@ -604,7 +604,7 @@
       (show model (string "switching to " name ": this shell comes back in that home")))))
 
 (def- create-subtitles
-  {:settings "a-z, 0-9, `-' and `_' — a home of its own that reads your memory, skills and credentials where they are"
+  {:settings "a-z, 0-9, `-' and `_' — this one's settings copied; memory, skills and credentials shared"
    :blank "a-z, 0-9, `-' and `_' — an empty home: the setup walk runs at its first launch"
    :all "a-z, 0-9, `-' and `_' — a fork: your own cells and the layer, with its history, copied too"})
 
@@ -634,8 +634,9 @@
               (fn [model name]
                 [name (string "created " name " at "
                               (string/trimr (profiles/create-profile name :clone clone :from from) "/")
-                              " — ENTER takes this shell there")])
-              :input-context (string "ENTER makes " (paths/profiles-dir) "/<name>/ — sharing memory, skills and credentials; Esc goes back to the roster")
+                              " — enter takes this shell there")])
+              # What it carries is the subtitle's, said once; the keys are the footer's.
+              :input-context (string "enter makes " (util/home-abbreviated (paths/profiles-dir)) "/<name>/")
               :hint "enter create  esc back to the roster"))
 
 (defn profile-delete

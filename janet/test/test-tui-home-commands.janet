@@ -1808,7 +1808,7 @@ print(json.dumps(res))
     (run-line model "/profile")
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (def starts
-      (seq [[label detail] :in [["New profile" "make a home"] ["New empty profile" "nothing carried"]
+      (seq [[label detail] :in [["New profile" "this one's"] ["New empty profile" "nothing carried"]
                                 ["New fork" "your own cells"] ["Bring a profile in" "from an archive"]
                                 ["Install a distribution" "a home from"]]]
         (def line (find |(string/find (string "+ " label " ") $) rows))
@@ -1899,5 +1899,19 @@ print(json.dumps(res))
   (check (= "Nothing to export yet: the session has no prompt" (status-said model)) (status-said model))
   (check (= "/export ~/out/notes.md" (string/trim (editor/value (model :editor)))) "the path stays to send again")
   (check (get-in model [:composer-status :error-p]) "said as a refusal"))
+
+(deftest "/profile: New profile says what it carries one way on the roster and in its field, and leaves the keys to the footer"
+  (with-home (fn []
+    (def model (frame-model 160 30))
+    (run-line model "/profile")
+    (def said "this one's settings copied; memory, skills and credentials shared")
+    (check (= said ((find |(= :new ($ :value)) ((dialog/current model) :rows)) :detail)) "the roster's row")
+    (dialog/picker-reseat-selection (dialog/current model) :new) (press model :enter)
+    (def d (dialog/current model))
+    (check (string/has-suffix? said (d :subtitle)) (d :subtitle))
+    (check (string/has-prefix? "enter makes " (d :input-context)) (d :input-context))
+    (check (not (string/find "Esc" (d :input-context))) "the footer says esc, the note does not")
+    (check (not (string/find "shar" (d :input-context))) "and what it carries is said once")
+    (press model :escape) (press model :escape))))
 
 (finish)
