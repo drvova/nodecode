@@ -512,13 +512,24 @@
                     (and free (> free (columns 1))) free
                     (min (columns 1) (max 1 (room-past-key)))))
     # A badge (`current', `main') stays whole: the title gives way to it,
-    # down to a letter of it (a lone "…" for a badge says nothing).
+    # down to a letter of it (a lone "…" for a badge says nothing).  Where
+    # that would leave the title under six columns, the badge's (…) goes
+    # first (`connected (env)' reads `connected').
     (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))
+    (def text (when badge (array/slice label-segs 0 (- (length label-segs) (length badge)))))
+    (def badge
+      (when badge
+        (def [word tone] (row :badge))
+        (def keep (min 6 (lay/segs-display-width text)))
+        (def plain (string/trimr (string/slice word 0 (or (string/find " (" word) (length word)))))
+        (if (and (< (- room (lay/segs-display-width badge)) keep) (not= plain word))
+          (picker-badge-segs [plain tone])
+          badge)))
     (def badge-width (if badge (lay/segs-display-width badge) 0))
+    (when badge (set label-segs (array/concat (array ;text) badge)))
     (set label-segs
          (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 2))
-           (let [text (array/slice label-segs 0 (- (length label-segs) (length badge)))]
-             (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge))
+           (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge)
            (lay/clip-segs label-segs room :mark "…" :tight (row :cut-tight)))))
   (def key-width (if columns (columns 0) (lay/segs-display-width key-segs)))
   (def label-width (if columns (columns 1) (lay/segs-display-width label-segs)))

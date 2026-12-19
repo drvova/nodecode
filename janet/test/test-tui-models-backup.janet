@@ -427,4 +427,18 @@
   (def g (find |(string/find "aistudio" $) shown))
   (check (and g (string/find "google      aistudio.google.com" g)) (string/join shown "\n")))
 
+(deftest "Connect list at 30 columns: a badge drops its (env) before the provider's name is cut to a stub"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 30 10))
+  (dialog/open-picker-dialog model "Connect"
+                             [(dialog/picker-row :label "anthropic" :value 1 :badge ["connected (env)" :success])
+                              (dialog/picker-row :label "ollama" :value 2 :badge ["local" :muted])] nil)
+  (def shown (map lay/plain-frame-row (frame/compose-frame model)))
+  (def a (find |(string/find "connected" $) shown))
+  (check (and a (string/find "anthropic connected" a) (not (string/find "(env)" a))) (string/join shown "\n"))
+  (check (find |(string/find "ollama local" $) shown) "a badge that fits stays as it is")
+  (frame/update model (msg/window-size 40 16))
+  (def wide (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "anthropic connected (env)" $) wide) (string/join wide "\n")))
+
 (finish)
