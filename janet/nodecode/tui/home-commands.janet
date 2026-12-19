@@ -835,8 +835,10 @@
 
 (defn import-preview
   "Read SOURCE's plan (NAMED as the operator knows it) off the loop, show it,
-  and land it on Import; TYPED, a refusal puts the /import line back."
-  [model source named &opt typed]
+  and land it on Import; TYPED, a refusal puts the /import line back, and
+  FIELD (the folder dialog it was typed in) opens again with the path kept
+  and the refusal under it."
+  [model source named &opt typed field]
   (def request {"source" source})
   (show model (string "import: reading " named "…"))
   (admin-call model "import" [request false]
@@ -844,7 +846,15 @@
                 (if error-p (let [why (if (string/has-prefix? "no home at " text)
                                         (string "No agent home at " named)
                                         (string "Could not import " named ": " text))]
-                              (if typed (composer/refuse-line model (string "/import " named) why) (show model why :error-p true)))
+                              (cond
+                                typed (composer/refuse-line model (string "/import " named) why)
+                                # The reading's status goes: the field says why
+                                # (unless another dialog opened meanwhile).
+                                (and field (nil? (dialog/current model)))
+                                (do (composer/show-status model nil)
+                                    (dialog/dialog-input-refuse field why)
+                                    (dialog/set-dialog model field))
+                                (show model why :error-p true)))
                   (do
                   # The preview answers the reading: its status goes (show
                   # skips an empty text, so it is cleared here).
@@ -894,13 +904,14 @@
         (let [d (dialog/picker-dialog :title "Import" :input-label "Folder" :input ""
                                       :input-context "another coding agent's home: its providers, memory and skills"
                                       :hint "enter read  esc cancel")]
-          # Enter on an empty field asks for a folder; only Esc puts it away.
+          # Enter on an empty field asks for a folder, under the field (it
+          # goes with the dialog); only Esc puts it away.
           (put d :on-input (fn [model text]
                              (cond
                                (nil? text) (dialog/set-dialog model nil)
-                               (util/blank? text) (composer/show-status model "Type a folder first: another agent's home, ~/… or /…; Esc cancels" :error-p true)
+                               (util/blank? text) (dialog/dialog-input-refuse d "Type a folder first: another agent's home, ~/… or /…")
                                (do (dialog/set-dialog model nil)
-                                 (import-preview model (util/resolve-path (util/trim text)) (util/trim text))))))
+                                 (import-preview model (util/resolve-path (util/trim text)) (util/trim text) nil d)))))
           (dialog/set-dialog model d))
         (import-preview model (v 0) (v 1)))
       nil)
