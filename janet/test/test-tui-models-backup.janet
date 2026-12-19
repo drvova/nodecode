@@ -309,7 +309,16 @@
     (commands/execute-slash-command model "/models claude")
     (check (empty? posted) (string/format "claude lands nothing: %j" posted))
     (check (= "“claude” matches 5 models; name one: claude-sonnet-5-5, claude-sonnet-5, claude-haiku-5-5, …"
-              (get-in model [:composer-status :text] "")) (string "what to do first, the provider not repeated: " (get-in model [:composer-status :text])))))
+              (get-in model [:composer-status :text] "")) (string "what to do first, the provider not repeated: " (get-in model [:composer-status :text])))
+    # A provider named alone, in any case, opens the list of its models.
+    (each typed ["anthropic" "ANTHROPIC"]
+      (array/clear posted)
+      (editor/reset (model :editor))
+      (dialog/set-dialog model nil)
+      (commands/execute-slash-command model (string "/models " typed))
+      (check (empty? (filter truthy? posted)) (string typed ": lands nothing"))
+      (def d (dialog/current model))
+      (check (and d (= "Models · anthropic" (d :title))) (string typed ": opens the provider's list: " (and d (d :title)))))))
 
 (deftest "/models: a narrow window keeps every tab whole, letting the title go first"
   (def model (m/make-model :session-id "s-mb"))

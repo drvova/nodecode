@@ -286,10 +286,12 @@
       (if (< i (length hay)) (set at (inc i)) (set ok false))))
   ok)
 
+(var open-models-picker nil)
+
 (defn land-model-named
   "/model ARGS: `PROVIDER MODEL', `provider/model', a model's id or name,
   or words of it (`sonnet 5.5'), set as this session's model once the
-  provider's listing names it; refused, said, the line put back to fix,
+  provider's listing names it; a provider alone opens the list of its models; refused, said, the line put back to fix,
   otherwise (a model nobody serves would only fail the next turn).  WORD
   is the command as typed (model, models), put back as it was."
   [model args &opt word]
@@ -335,7 +337,11 @@
                                 (and (not versioned) one-family) [(first (first found))]
                                 (and versioned (= 1 (length closest))) [(first (first closest))]
                                 (map first found)))
+                # A provider named alone (`/models anthropic') opens its list.
+                (def provider-named (when (and (= 1 (length words)) (not exact))
+                                      (find |(= typed (lower ($ "provider"))) all)))
                 (cond (v :error) (refuse (string "Couldn't check the model list: " (v :error)))
+                      provider-named (open-models-picker model :provider (provider-named "provider"))
                       (= 1 (length hits)) (land-model model [((hits 0) "provider") ((hits 0) "model")] :session nil)
                       (and (empty? hits) p (find |(= p ($ "provider")) all))
                       (refuse (string "No model " mdl " under " p ": /" word " alone lists them"))
@@ -464,8 +470,6 @@
                                        (string (r "model") " " (if (r "ok") "✓" (string "✗ " (r "reason")))
                                                " " (string/format "%.1f" (or (r "seconds") 0)) " s"))
                                      " · "))))
-
-(var open-models-picker nil)
 
 (defn- write-backups
   "POST BODY to the failover route, say what it holds, and open /models on
