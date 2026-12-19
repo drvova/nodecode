@@ -1,0 +1,34 @@
+@["-m" "TMP/sys" "-L"] -> 0
+@["-m" "TMP/sys" "-b" "TMP/src"] -> 0
+running hook install for bundle clibundle
+add TMP/sys/climod.janet
+installed clibundle
+@["-m" "TMP/sys" "--list"] -> 0
+clibundle
+@["-m" "TMP/sys" "-e" "(import climod) (print climod/answer)"] -> 0
+42
+@["-m" "TMP/sys" "-B" "clibundle"] -> 0
+remove TMP/sys/climod.janet
+running hook install for bundle clibundle
+add TMP/sys/climod.janet
+installed clibundle
+@["-m" "TMP/sys" "-U" "-L"] -> 0
+remove TMP/sys/climod.janet
+running hook install for bundle clibundle
+add TMP/sys/climod.janet
+installed clibundle
+clibundle
+@["-m" "TMP/sys" "-P" "-L"] -> 0
+pruning 0 bundles
+clibundle
+@["-m" "TMP/sys" "-u" "clibundle"] -> 0
+remove TMP/sys/climod.janet
+@["-m" "TMP/sys" "-L"] -> 0
+file left: 
+@["-m" "TMP/sys" "-u" "nosuch"] -> 1
+error: no bundle "nosuch" found
+@["-z" "hello" "check"] -> 0
+hello hook
+check hook
+@["--bundle-hook" "nohook"] -> 1
+error: no hook found for nohook

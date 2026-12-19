@@ -69,6 +69,13 @@
       --tool (-t) lib args... : Use a module before processing more arguments, and then call it's `main` function
       --lint-warn (-w) level  : Set the lint warning level - default is "normal"
       --lint-error (-x) level : Set the lint error level - default is "none"
+      --install (-b) dirpath  : Install a bundle from a directory
+      --reinstall (-B) name   : Reinstall a bundle by bundle name
+      --uninstall (-u) name   : Uninstall a bundle by bundle name
+      --update-all (-U)       : Reinstall all installed bundles
+      --prune (-P)            : Uninstall all bundles that are orphaned
+      --list (-L)             : List all installed bundles
+      --do-hook (-z) hooks... : Run software lifecycle hooks from the ./bundle module
       --                      : Stop handling options
       -                       : Read the script from stdin
     ```)
@@ -153,7 +160,8 @@
   {"-help" "h" "-version" "v" "-stdin" "s" "-eval" "e" "-expression" "E" "-debug" "d"
    "-repl" "r" "-persistent" "p" "-quiet" "q" "-flycheck" "k" "-nocolor" "n" "-color" "N"
    "-library" "l" "-lint-warn" "w" "-lint-error" "x" "-noprofile" "R" "-syspath" "m"
-   "-compile" "c" "-image" "i" "-tool" "t"})
+   "-compile" "c" "-image" "i" "-tool" "t" "-install" "b" "-reinstall" "B" "-uninstall" "u"
+   "-update-all" "U" "-list" "L" "-prune" "P" "-bundle-hook" "z"})
 
 (def- handlers
   {"h" (fn [i] (usage) 1)
@@ -205,6 +213,22 @@
          (if (function? thunk)
            ((thunk) ;subargs)
            (error (get thunk :error)))
+         math/inf)
+   # The bundle flags, as cli-main's: errors are not caught (not even with -p), and like
+   # cli-main's they stop the REPL from starting unless -r or -s asked for it.
+   "b" (fn [i] (bundle/install (in args (+ i 1))) (set no-file false) 2)
+   "B" (fn [i] (bundle/reinstall (in args (+ i 1))) (set no-file false) 2)
+   "u" (fn [i] (bundle/uninstall (in args (+ i 1))) (set no-file false) 2)
+   "P" (fn [i] (bundle/prune) (set no-file false) 1)
+   "U" (fn [i] (bundle/update-all) (set no-file false) 1)
+   "L" (fn [i] (each l (bundle/list) (print l)) (set no-file false) 1)
+   "z" (fn [i]
+         (set no-file false)
+         (def m (require "./bundle" :exit exit-on-error))
+         (for j (inc i) (length args)
+           (def hook (module/value m (symbol (get args j))))
+           (unless hook (errorf "no hook found for %V" (get args j)))
+           (hook))
          math/inf)
    "d" (fn [i] (setroot :debug true) (setroot :redef true) 1)
    "w" (fn [i] (setroot :lint-warn (lint-level i)) 2)
