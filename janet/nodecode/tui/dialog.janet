@@ -959,8 +959,9 @@
 (defn- docked-header
   "The panel's header: the title (or the tab strip), a blank, the summary's
   rows or the search row (or the subtitle), a blank; cut to :header-rows.
-  TIGHT leaves the blanks out."
-  [dialog surface &opt tight width]
+  TIGHT leaves the blanks out; COMPACT is the title row alone, a typed
+  search said after the title."
+  [dialog surface &opt tight width compact]
   (def tabs (dialog :tabs))
   (def context (string/trim (dialog :context)))
   (def tight (and tight (nil? (dialog :header-rows))))
@@ -976,6 +977,9 @@
                          [[;title ;(dialog-tab-segs dialog)] (dialog-tab-segs dialog) (dialog-tab-segs dialog " ")])
                    (dialog-tab-window dialog room))
                title))
+  (if compact
+    (line :title [;title ;(if (pos? (length (dialog :search))) [(seg :text (string " " (dialog :search)) :tone :composer)] [])]
+          surface :col 0)
   (layout/column
     {:height (dialog :header-rows)}
     (line :title
@@ -998,7 +1002,7 @@
            [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
                   # Typed words are not cut with a mark; a subtitle or the placeholder is.
                   :mark (and (or (not (dialog :searchable)) (empty? (dialog :search))) dialog-row-overflow-mark))])
-    ;(if (or tight (and (bare-header? dialog) (nil? (dialog :header-rows)))) [] [(line nil [] surface)])))
+    ;(if (or tight (and (bare-header? dialog) (nil? (dialog :header-rows)))) [] [(line nil [] surface)]))))
 
 (defn docked-dialog-list-rows
   "The body's list: the windowed rows with the scrollbar, the input body, or
@@ -1319,24 +1323,39 @@
   [(dialog-header-row-count dialog tight)
    (if (= :none (dialog :footer-hints)) 0 (if tight 1 3))])
 
+(defn- docked-panel-compact?
+  "Whether a docked panel of ROWS rows is the compact one: three rows, the
+  title (a typed search after it), one row of the list and the keys, for
+  a list whose header is its title and its search row (or subtitle)
+  alone.  A window that short shows that rather than the one-row stub."
+  [model dialog rows]
+  (and (= rows 3) (zero? (docked-panel-top-rows model)) (docked-tight? model)
+       (nil? (dialog :tabs)) (nil? (dialog :input-label)) (nil? (dialog :picture))
+       (nil? (dialog :header-rows)) (empty? (or (dialog :summary-rows) []))
+       (not= :none (dialog :footer-hints))))
+
 (defn- docked-panel-footer?
   "Whether a docked panel of ROWS rows keeps its footer: only while a row
   of the body still shows under it.  A row Enter acts on is worth more
   than the keys."
   [model dialog rows]
   (def [header footer] (docked-panel-chrome model dialog))
+  (def header (if (docked-panel-compact? model dialog rows) 1 header))
   (and (pos? footer) (>= (- rows (docked-panel-top-rows model) header footer) 1)))
 
 (defn docked-dialog-panel-height
   "The rows the open docked panel spans, or nil: no panel, or too short
-  for its top row, its header and one row of its body."
+  for its top row, its header and one row of its body (the compact
+  panel's header its title row alone)."
   [model]
   (def dialog (current model))
   (when (and dialog (not (sheet? dialog)))
     (def [docked reach] (docked-dialog-heights model dialog))
     (def panel (if (model :dialog-fullscreen) reach docked))
     (def [header] (docked-panel-chrome model dialog))
-    (when (and (>= panel 5) (>= (dec panel) (+ 1 (docked-panel-top-rows model) header))) panel)))
+    (when (or (and (>= panel 5) (>= (dec panel) (+ 1 (docked-panel-top-rows model) header)))
+              (docked-panel-compact? model dialog (dec panel)))
+      panel)))
 
 (defn hint-key-units
   "HINT's two-space runs as units: [KEY WORDS] for a run led by a cap, the
@@ -1447,7 +1466,7 @@
   (layout/column
     {}
     ;(seq [_ :range [0 (docked-panel-top-rows model)]] (line nil [] surface))
-    (docked-header dialog surface (docked-tight? model) width)
+    (docked-header dialog surface (docked-tight? model) width (docked-panel-compact? model dialog rows))
     (layout/leaf @{:id :body :height :grow
                    :rows (fn [_ [_ _ w h] pen] (layout/strings (docked-body dialog surface w h) w h :pen pen))})
     ;(if (docked-panel-footer? model dialog rows) [(docked-footer model dialog width surface)] [])))
@@ -1555,7 +1574,14 @@
       (let [[field-label] (dialog-input-field dialog)
             [_ before] (dialog-input-window dialog (model :term-width))]
         (past :body field-label (lay/spaces dialog-input-field-gap) before))
-      (layout/find el :search) (past :search (string/slice (dialog :search) 0 (picker-search-caret dialog))))))
+      (layout/find el :search) (past :search (string/slice (dialog :search) 0 (picker-search-caret dialog)))
+      # The compact panel's search follows its title.
+      (dialog :searchable)
+      (let [[_ y] ((layout/find el :title) :rect)]
+        [(min (dec (model :term-width))
+              (+ docked-panel-pad-left (theme/text-display-width (string " " (shown-title dialog) "  "))
+                 (theme/text-display-width (string/slice (dialog :search) 0 (picker-search-caret dialog)))))
+         y]))))
 
 # ------------------------------------------------------------- the keys
 
