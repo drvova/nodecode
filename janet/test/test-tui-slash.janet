@@ -3038,4 +3038,19 @@
     (check (= typed (composer-value model)) (string typed ": the line stays to fix")))
   (check (= "Unknown command /frobnicate: /help lists them" (slash/unknown-text "frobnicate")) "nothing close, no guess"))
 
+(deftest "slash: a command word and a blank ghost the words it takes until the first is typed"
+  (each [typed args] [["/think " "[EFFORT]"] ["/usage " "[today|7 days|30 days|all]"] ["/effort " "[EFFORT]"]]
+    (def model (frame-model 100 30))
+    (type-string model typed)
+    (check (= args (composer/composer-ghost-remainder model)) (string typed ": " (string/format "%j" (composer/composer-ghost-remainder model))))
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find (string typed args) screen) (string typed ": shown after the caret"))
+    (check (= typed (composer-value model)) (string typed ": nothing is typed for you")))
+  (def model (frame-model 100 30))
+  (type-string model "/think hi")
+  (check (nil? (composer/composer-ghost-remainder model)) "a word typed puts the hint away")
+  (def model (frame-model 100 30))
+  (type-string model "/clear ")
+  (check (nil? (composer/composer-ghost-remainder model)) "a command that takes nothing ghosts nothing"))
+
 (finish)

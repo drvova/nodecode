@@ -557,13 +557,20 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
 
 (defn composer-ghost-remainder
   "The selected row's remainder past the typed text, dim after the caret
-  while it sits at the end of the text, or nil."
+  while it sits at the end of the text, or nil.  With no row, a command
+  word and a blank typed (`/think ') ghost the words it takes, as its
+  usage line names them (`[EFFORT]'), until the first is typed."
   [model]
   (def ed (model :editor))
-  (when (and (pos? (length (composer-draft model))) (editor-at-end? ed))
-    (when-let [pick (selected-suggestion model)]
-      (def r (pick :remainder))
-      (when (pos? (length r)) r))))
+  (def draft (composer-draft model))
+  (when (and (pos? (length draft)) (editor-at-end? ed))
+    (if-let [pick (selected-suggestion model)]
+      (let [r (pick :remainder)]
+        (when (pos? (length r)) r))
+      (when-let [[name args] (and (index-of (last draft) [32 9]) (slash/parse-slash-input draft))
+                 _ (empty? args)
+                 e (slash/find-command name)]
+        (e :args)))))
 
 (defn suggestion-hotkey
   "The chord ROW's command also answers to, or nil."
