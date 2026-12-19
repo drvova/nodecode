@@ -48,7 +48,7 @@
            :help-detail "The settings this organism reads on one sheet in the middle of the window, each one's value on its row: the theme, the transcript view, the default model, its reasoning effort, the providers, the chat channels and the account. Enter opens the dialog that changes it")
     (entry "models" "Show or change the main, auxiliary and decider models" :args "[PROVIDER MODEL]" :guarded true :aliases ["model"]
            :help-detail "Opens on providers, each with its models; a provider not connected yet asks for its key first. Main is this session's model and the one new sessions start on; after choosing one, its reasoning effort view opens too. /model PROVIDER MODEL (or provider/model) sets this session's model at once, when the provider lists it")
-    (entry "evict" "Drop the oldest turns from the provider context" :args "[all|half|PERCENT|through TURN]" :aliases ["compact"]
+    (entry "evict" "Drop the oldest turns from the provider context" :args "[all|half|quarter|PERCENT|through TURN]" :aliases ["compact"]
            :help-detail "Force a context eviction on the active Gateway session: half, a quarter, three quarters or all of its retained history, or every retained turn through one picked from /context's history list")
     (entry "context" "Show this session's context window and usage" :args "[PART]"
            :help-detail "Occupancy (the newest provider round's prompt) over the effective window -- configured or the default -- split into its parts: the standing prompt, the tools and the history. A part opens to what it holds, history to its turns, where Enter evicts through one; over time charts each round's prompt from the log")
@@ -89,7 +89,7 @@
            :help-detail "Connect a provider, pick a model and its reasoning effort")
     (entry "import" "Bring another coding agent's home into this one: preview first, then apply" :args "[FOLDER]"
            :help-detail "Reads another harness's home -- providers, instructions, memory, skills, MCP servers, channels, cron, sessions -- and shows what would land before anything does. It asks where to read from first: every agent found here, or a folder; the preview then lands it as planned")
-    (entry "think" "Open provider-native reasoning controls" :args "[RUNG]" :aliases ["effort"]
+    (entry "think" "Open provider-native reasoning controls" :args "[EFFORT]" :aliases ["effort"]
            :help-detail "The model's reasoning rungs: the one picked applies from the next turn, here and in every new session; Default picks the model's own")
     (entry "gc" "Show collection cost and stall attribution" :args "[show|reset]"
            :help-detail "The collection counters and the UI spans a collection stalled, or a fresh window to count them in")

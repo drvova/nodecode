@@ -93,7 +93,7 @@
 (deftest "slash: the no-arguments gate"
   (check (nil? (slash/no-args-guard "think" "")))
   (def setup-usage (string "Usage: /setup · " ((slash/find-command "setup") :description)))
-  (check (string/has-prefix? "Usage: /think [RUNG] · " (slash/no-args-guard "think" "help")) "the usage says what it takes and does")
+  (check (string/has-prefix? "Usage: /think [EFFORT] · " (slash/no-args-guard "think" "help")) "the usage says what it takes and does")
   (check (= (slash/no-args-guard "think" "help") (slash/no-args-guard "think" "HELP")) "help is case-insensitive")
   (check (= setup-usage (slash/no-args-guard "setup" "--help")))
   (check (= "/setup takes no argument; /setup alone opens it" (slash/no-args-guard "setup" "now")))
@@ -2641,7 +2641,7 @@
   (set commands/api-call (fn [model method path & _] (array/push called path) nil))
   (each [line usage] [["/rename help" "Usage: /rename [NAME] · "] ["/rename --help" "Usage: /rename [NAME] · "]
                       ["/export -h" "Usage: /export [PATH] · "] ["/btw help" "Usage: /btw QUESTION · "]
-                      ["/compact HELP" "Usage: /compact [all|half|PERCENT|through TURN] · "]
+                      ["/compact HELP" "Usage: /compact [all|half|quarter|PERCENT|through TURN] · "]
                       ["/themes help" "Usage: /themes [THEME] · "] ["/quit help" "Usage: /quit · "]]
     (editor/reset (model :editor))
     (dialog/set-dialog model nil)
@@ -2906,5 +2906,23 @@
     (commands/execute-slash-command model line)
     (check (= "" ((dialog/current model) :search)) (string line ": searched for " ((dialog/current model) :search)))
     (dialog/set-dialog model nil)))
+
+(deftest "slash: /think's usage names the efforts its refusal names, and the refusal quotes the words as typed"
+  (check (string/has-prefix? "Usage: /think [EFFORT] · " (slash/usage-text "think")) (slash/usage-text "think"))
+  (check (string/find "quarter" (slash/usage-text "evict")) (string "/evict takes a quarter, and says so: " (slash/usage-text "evict")))
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (def posted @[])
+  (set commands/api-call (fn [model method path body then & _]
+                           (if (= method "GET") (then model @{"efforts" ["low" "high"]})
+                             (do (array/push posted body) (then model @{})))))
+  (commands/execute-slash-command model "/think HIGH extra")
+  (check (= "/think HIGH extra" (editor/value (model :editor))) (editor/value (model :editor)))
+  (check (string/has-prefix? "No effort named “HIGH extra”: /think takes default, low or high" ((composer/active-status model) :text))
+         ((composer/active-status model) :text))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/think HIGH")
+  (check (deep= @[{"effort" "high"}] posted) (string/format "a rung typed in capitals is still set: %q" posted))
+  (set commands/api-call was))
 
 (finish)
