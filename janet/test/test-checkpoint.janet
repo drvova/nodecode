@@ -421,7 +421,11 @@
   (check (= p2 ((checkpoint/composed-parents (st) child) c1)) "the fork's first turn hangs off the anchor")
   (check (deep= @["parent one" "parent two" "child one"] (user-texts child)))
   (def nums (map |($ :turn-number) (filter |(= "user_message" ($ :kind)) (checkpoint/session-checkpoints (st) child))))
-  (check (deep= @[1 2 3] nums) "the listing composes the lineage"))
+  (check (deep= @[1 2 3] nums) "the listing composes the lineage")
+  (def asks (map |[($ "prompt") ($ "inherited")]
+                 (filter |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) child) "checkpoints"))))
+  (check (deep= @[["parent one" true] ["parent two" true] ["child one" nil]] asks)
+         (string/format "the turns copied from the parent are marked: %j" asks)))
 
 # ---------------------------------------------------------- kill switch
 

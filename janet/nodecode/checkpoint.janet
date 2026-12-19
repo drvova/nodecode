@@ -649,7 +649,9 @@
             :started-at (when call (call :started-at)) :ended-at (e "occurred_at")
             :log-position (e "seq")}))))
   (def all-rows @[])
-  (each [id anchor _] (lineage st sid) (array/concat all-rows (rows-for id (chain-set-from parents anchor))))
+  # The turns a fork copied from its parent are marked: /tree shows where it left.
+  (each [id anchor _] (lineage st sid)
+    (array/concat all-rows (map |(put $ :inherited true) (rows-for id (chain-set-from parents anchor)))))
   (array/concat all-rows (rows-for sid nil))
   (sort-by |($ :log-position) all-rows)
   (def rows (if limit (array/slice all-rows (max 0 (- (length all-rows) limit))) all-rows))
@@ -733,6 +735,7 @@
              "on_head_chain" (truthy? (e :on-head-chain))
              "depth" (or (e :depth) 0) "lanes" (map truthy? (or (e :lanes) []))
              "fork" (truthy? (e :fork)) "tree_sha" (or (e :tree-sha) :null)})
+  (when (e :inherited) (put out "inherited" true))
   (each [k w] [[:file-change-count "file_change_count"] [:checkpoint-id "checkpoint_id"]
                [:started-at "started_at"] [:ended-at "ended_at"] [:ending "ending"] [:origin "origin"]]
     (unless (nil? (e k)) (put out w (e k))))

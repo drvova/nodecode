@@ -160,6 +160,25 @@
   (def [_ words] (format/local-date (math/floor (/ ms 1000))))
   (check (= (string " 1 turn · " words " " (tree/metro-clock ms)) later) (string "and its day, on another day: " later)))
 
+(deftest "tree: in a fork the header and the row say where it left its parent"
+  (def entries
+    @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "prompt" "say hi" "turn_number" 1
+        "parent_turn_id" :null "inherited" true}
+      @{"kind" "user_message" "turn_id" "b" "log_position" 2 "on_head_chain" true "prompt" "say banana" "turn_number" 2
+        "parent_turn_id" "a" "inherited" true}
+      @{"kind" "user_message" "turn_id" "c" "log_position" 3 "on_head_chain" true "prompt" "say kiwi" "turn_number" 3
+        "parent_turn_id" "b" "is_head" true}])
+  (def state (tree/tree-fold-index entries))
+  (def ctx (tree/tree-fold-context state))
+  (check (string/has-prefix? " 3 turns · forked after turn 2" ctx) (string "the header names the fork point: " ctx))
+  (def rows (tree/tree-fold-rows state))
+  (def text (fn [r] (string/join (map |($ :text) (first ((r :paint) false 120))))))
+  (check (string/find "fork point" (text (rows 1))) (string "the last copied turn is tagged: " (text (rows 1))))
+  (check (not (string/find "fork point" (text (rows 0)))) "an earlier copied turn is not")
+  (check (not (string/find "fork point" (text (rows 2)))) "nor the fork's own")
+  (check (not (string/find "forked" (tree/tree-fold-context (tree/tree-fold-index (map |(put (merge $) "inherited" nil) entries)))))
+         "a session that is no fork says nothing of it"))
+
 (deftest "tree: a recap is a note on its turn, and a recap at the head puts the head there"
   (def entries
     @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "prompt" "ask" "parent_turn_id" :null}
