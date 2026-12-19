@@ -3027,4 +3027,15 @@
   (press model :escape)
   (press model :escape))
 
+(deftest "slash: an unknown command that is a slip of a known one says which it meant"
+  (each [typed meant] [["/stauts" "/status"] ["/hlep" "/help"] ["/sesions" "/sessions"]]
+    (def model (frame-model 100 30))
+    (type-string model typed)
+    (press model :enter)
+    (check (= (string "Unknown command " typed ": did you mean " meant "? /help lists them; start with // to send it as text")
+              (status-said model))
+           (status-said model))
+    (check (= typed (composer-value model)) (string typed ": the line stays to fix")))
+  (check (= "Unknown command /frobnicate: /help lists them" (slash/unknown-text "frobnicate")) "nothing close, no guess"))
+
 (finish)

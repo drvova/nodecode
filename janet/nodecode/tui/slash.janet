@@ -12,6 +12,7 @@
 # dialog.
 
 (import ../registry)
+(import ../verbs)
 
 (defn entry
   "One catalog entry: NAME (no slash), DESCRIPTION, and :aliases
@@ -229,11 +230,18 @@
                (index-of (string/ascii-lower (or name "")) fallback-names))))
 
 (defn unknown-text
-  "The words for a command nobody answers to (none named: `/ words').
-  ESCAPE where the line could go as a prompt instead (the composer's):
-  the `//' escape is named."
+  "The words for a command nobody answers to (none named: `/ words'), with
+  the names closest to it when a slip explains it (`/stauts': did you mean
+  /status?).  ESCAPE where the line could go as a prompt instead (the
+  composer's): the `//' escape is named."
   [name &named escape]
-  (string (if (empty? (or name ""))
-            "No command after /: /help lists them"
-            (string "Unknown command /" name ": /help lists them"))
+  (def near (when-let [n (and (not (empty? (or name ""))) (string/ascii-lower name))]
+              (verbs/nearest-words n (mapcat names-of [;slash-catalog ;gateway-commands]))))
+  (defn listed [names]
+    (def l (map |(string "/" $) names))
+    (if (one? (length l)) (l 0) (string (string/join (slice l 0 -2) ", ") " or " (last l))))
+  (string (cond (empty? (or name ""))
+                "No command after /: /help lists them"
+                near (string "Unknown command /" name ": did you mean " (listed near) "? /help lists them")
+                (string "Unknown command /" name ": /help lists them"))
           (if escape "; start with // to send it as text" "")))
