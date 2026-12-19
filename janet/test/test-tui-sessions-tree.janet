@@ -947,4 +947,20 @@
   (check (= "s-b" (model :session-id)) "and nothing moves")
   (set commands/api-call was))
 
+(deftest "sessions: over an empty boxed composer a one-line note stays on one row on a narrow window"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) entries)))))
+  (each w [20 26 30]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size w 24))
+    (commands/open-sessions-dialog model)
+    (dialog/picker-reseat-selection (dialog/current model) "s-b")
+    (frame/update model (msg/key :enter))
+    (check (= "Already in this session" (get-in model [:composer-status :text])) "the note said whole")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def at (find-index |(string/find "Already" $) rows))
+    (check (and at (string/find "…" (rows at)) (not (string/find "session" (get rows (inc at) ""))))
+           (string/format "%d columns: one row, cut with …: %q" w rows)))
+  (set commands/api-call was))
+
 (finish)

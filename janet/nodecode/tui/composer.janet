@@ -162,10 +162,16 @@
   (def s (active-status model))
   (def empty (= "" (composer-draft model)))
   (when (and s (or empty (s :held)))
+    (def room (max 1 (- width (length status-lead))))
     # Over an empty composer it stands two cells past the cursor, so it
-    # reads as a placeholder and not as text typed there.
-    [(if empty (map |(string status-lead $) (status-text-lines (s :text) (max 1 (- width (length status-lead)))))
-       (status-text-lines (s :text) width))
+    # reads as a placeholder and not as text typed there: a one-line note
+    # on one row, cut at a word with an … where the row ends, as the short
+    # window's one row has it.  A failure, or an answer of several lines,
+    # wraps: it is read through.
+    [(cond (not empty) (status-text-lines (s :text) width)
+           (or (s :error-p) (string/find "\n" (s :text)))
+           (map |(string status-lead $) (status-text-lines (s :text) room))
+           @[(string status-lead (text/clip-at-word (s :text) room))])
      (not empty) s]))
 
 (defn note-status-rows
