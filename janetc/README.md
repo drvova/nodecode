@@ -265,8 +265,23 @@ script or `-e`/`-E`/`-t` it enters the REPL. `-e` code, `-l` libraries and scrip
 environment; the dynamic bindings cli-main sets (`:args`, `:debug`, `:lint-warn`, ...) go into
 the root environment. The bundle flags (`-b`/`--install`, `-B`/`--reinstall`, `-u`/`--uninstall`,
 `-U`/`--update-all`, `-P`/`--prune`, `-L`/`--list`, `-z`/`--bundle-hook`) call the bundle/*
-functions as cli-main does (`-m` before them picks the syspath). Not supported: the REPL's line
-editing.
+functions as cli-main does (`-m` before them picks the syspath).
+
+The REPL reads lines as shell.c's `getline`. When stdin is a terminal and `TERM` is not `dumb`,
+`emacs` or `cons25`, lines are edited in raw mode (termios through the FFI, Linux and macOS;
+elsewhere, and when raw mode cannot be set, plain lines are read): left/right, home/end,
+ctrl-a/b/e/f, backspace, delete, ctrl-d (end of input on an empty line), ctrl-k, ctrl-u, ctrl-w,
+alt-b/f/d/backspace, ctrl-left/right, ctrl-l (clear screen), up/down and ctrl-p/ctrl-n through
+the session's history (100 lines, not saved to a file), alt-,/alt-. (oldest/newest), ctrl-q
+(cancel the form), ctrl-c (SIGINT), ctrl-z (SIGSTOP), tab completion and ctrl-g (the symbol's
+docstring). Tab completes the symbol before the cursor from the REPL environment and its
+prototypes, janetc's runtime builtins (`janetc/builtin-names`; janetc's `root-env` holds no
+bindings) and the special forms; boot.janet macros and prelude functions (`defn`, `when`, ...)
+are not offered unless the session defined them. Otherwise, as shell.c, a plain line is read and
+no prompt is printed; with `-s` the prompt goes to stdout, as boot.janet's `getstdin`. The
+editing core is `cli/lineedit.janet`, pure functions over key bytes (tested by
+`test/lineedit.janet`); terminal access is `janetc/tty` (`:raw`, `:restore`, `:read`, `:cols`,
+`:signal`) and `os/isatty`.
 
 Every `build` first makes sure the CLI is built in the cache (`.cache/<chez>-<machine>/cli/janet`,
 `janet.exe` on Windows), rebuilding it when `cli/janet.janet`, the prelude or a linked library is
@@ -536,7 +551,7 @@ same way; compile time is a warm-cache `build --exe`):
   `:monotonic`, `:cputime`; outputs `:double`, `:int`, `:tuple`), `os/exit`, `os/cwd`,
   `os/mkdir`, `os/rm`, `os/rmdir`, `os/rename`, `os/dir`, `os/which` (with an optional test
   keyword), `os/lstat`, `os/strftime` (the C-locale C89 conversions), `os/cryptorand`
-  (`/dev/urandom`, `RtlGenRandom` on Windows), `os/perm-int`, `os/perm-string`, `os/environ`, `os/shell` (C `system`
+  (`/dev/urandom`, `RtlGenRandom` on Windows), `os/perm-int`, `os/perm-string`, `os/environ`, `os/isatty`, `os/shell` (C `system`
   status, as Janet) and `os/execute` (flags `:e :p :x`; `:in`/`:out`/`:err` may be files, passed
   through temporary files; arguments are quoted for the system shell); also `eprint`, `eprin`,
   `eprintf`, `scan-number`, `keyword`, `symbol`. On POSIX, `os/spawn` and `os/execute` start

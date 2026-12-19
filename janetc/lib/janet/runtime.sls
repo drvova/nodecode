@@ -36,7 +36,7 @@
     $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
-    $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
+    $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/isatty $janetc/tty $janetc/builtin-names $os/open $method
     $net/connect $net/socket $net/listen $net/accept $net/accept-loop $net/server $net/read $net/chunk $net/write $net/close
     $net/address $net/address-unpack $net/localname $net/peername $net/recv-from $net/send-to
     $net/shutdown $net/setsockopt $net/flush
@@ -6171,6 +6171,95 @@
                               [else "__errno_location"]) () void*)))
   (define (last-errno) (foreign-ref 'int (errno-location) 0))
   (define (last-errno-string) ((foreign-procedure "strerror" (int) string) (last-errno)))
+  ;; (os/isatty &opt file), os.c: file defaults to stdout.
+  ;; Named wrappers around each foreign procedure (Chez 10.3 fasl rule, see win-overlapped-result).
+  (define (c-isatty fd) (load-libc!) ((foreign-procedure (if windows? "_isatty" "isatty") (int) int) fd))
+  (define (c-tcgetattr fd t) ((foreign-procedure "tcgetattr" (int u8*) int) fd t))
+  (define (c-tcsetattr fd how t) ((foreign-procedure "tcsetattr" (int int u8*) int) fd how t))
+  (define (c-read-byte fd b) ((foreign-procedure "read" (int u8* size_t) ssize_t) fd b 1))
+  ;; ioctl is variadic in its third argument, as fcntl is (see fcntl-proc).
+  (define-syntax ioctl-proc
+    (lambda (x)
+      (if (call-with-values scheme-version-number (lambda (major . rest) (>= major 10)))
+          #'(foreign-procedure (__varargs_after 2) "ioctl" (int unsigned-long u8*) int)
+          #'(foreign-procedure "ioctl" (int unsigned-long u8*) int))))
+  (define (c-ioctl-winsize fd req ws) ((ioctl-proc) fd req ws))
+  (define (c-getpid) ((foreign-procedure "getpid" () int)))
+  (define (c-kill pid sig) ((foreign-procedure "kill" (int int) int) pid sig))
+  (define (jfile-fd who f)
+    (cond [(eq? f $stdin) 0] [(eq? f $stdout) 1] [(eq? f $stderr) 2]
+          [(and (jfile? f) (or (jfile-in f) (jfile-out f)))
+           => (lambda (p) (guard (c [#t (jfail "~a: not a valid stream" who)]) (port-file-descriptor p)))]
+          [else (jfail "~a: expected core/file" who)]))
+  (define ($os/isatty . f)
+    (not (fx= 0 (c-isatty (jfile-fd 'os/isatty (if (pair? f) (car f) $stdout))))))
+  ;; (janetc/builtin-names): the names of janetc's runtime builtins, sorted, as an array of
+  ;; symbols. janetc's root-env holds no bindings, so the CLI's tab completion lists these.
+  (define ($janetc/builtin-names)
+    (list->jarray
+      (list-sort (lambda (a b) (string<? (symbol->string a) (symbol->string b)))
+        (fold-left (lambda (acc s)
+                     (let ([str (symbol->string s)])
+                       (if (and (> (string-length str) 1) (char=? (string-ref str 0) #\$))
+                           (cons (string->symbol (substring str 1 (string-length str))) acc)
+                           acc)))
+                   '() (environment-symbols (environment '(janet runtime)))))))
+  ;; (janetc/tty op ...): the terminal primitives of the CLI's line editor, after shell.c (POSIX
+  ;; only; on Windows :raw answers nil and the editor falls back to plain line reading).
+  ;;   :raw         stdin to raw mode as shell.c's rawmode; the saved termios (a buffer), or nil
+  ;;   :restore t   restore a termios :raw returned
+  ;;   :read        one byte from fd 0, unbuffered; nil at end of input or on error
+  ;;   :cols        the terminal width (TIOCGWINSZ), 80 when unknown
+  ;;   :signal sig  raise :int or :stop on this process (shell.c's ctrl-c and ctrl-z)
+  (define ($janetc/tty op . args)
+    (let ([op (if (jkw? op) (jkw-name op) "")] [linux? (string=? (jkw-name (os-name)) "linux")])
+      (cond
+        [(string=? op "raw")
+         (if (not (or linux? macos?)) jnil
+             (let ([saved (make-bytevector 128 0)])
+               (load-libc!)
+               (if (or (fx= 0 (c-isatty 0)) (not (fx= 0 (c-tcgetattr 0 saved)))) jnil
+                   (let* ([t (bytevector-copy saved)]
+                          [w (if linux? 4 8)]
+                          [ref (lambda (i) (if linux? (bytevector-u32-native-ref t (* i w)) (bytevector-u64-native-ref t (* i w))))]
+                          [set (lambda (i v) (if linux? (bytevector-u32-native-set! t (* i w) v) (bytevector-u64-native-set! t (* i w) v)))]
+                          ;; BRKINT ICRNL INPCK ISTRIP IXON; CS8; ECHO ICANON IEXTEN ISIG
+                          [iflags (if linux? (logior 2 #x100 #x10 #x20 #x400) (logior 2 #x100 #x10 #x20 #x200))]
+                          [cs8 (if linux? #x30 #x300)]
+                          [lflags (if linux? (logior 8 2 #x8000 1) (logior 8 #x100 #x400 #x80))]
+                          [cc (if linux? 17 32)])
+                     (set 0 (logand (ref 0) (lognot iflags)))
+                     (set 2 (logior (ref 2) cs8))
+                     (set 3 (logand (ref 3) (lognot lflags)))
+                     (bytevector-u8-set! t (+ cc (if linux? 6 16)) 1)   ; VMIN
+                     (bytevector-u8-set! t (+ cc (if linux? 5 17)) 0)   ; VTIME
+                     (if (fx< (c-tcsetattr 0 1 t) 0) jnil (make-jbuffer saved 128))))))]
+        [(string=? op "restore")
+         (when (and (pair? args) (jbuffer? (car args)) (or linux? macos?))
+           (c-tcsetattr 0 1 (jbuffer-bytes (car args))))
+         jnil]
+        [(string=? op "read")
+         (let ([b (make-bytevector 1 0)])
+           (let loop ()
+             (let ([n (c-read-byte 0 b)])
+               (cond [(fx= n 1) (bytevector-u8-ref b 0)]
+                     [(and (fx< n 0) (= 4 (last-errno))) (loop)]
+                     [else jnil]))))]
+        [(string=? op "cols")
+         (if (not (or linux? macos?)) 80
+             (let ([ws (make-bytevector 8 0)])
+               (load-libc!)
+               (if (and (fx= 0 (c-ioctl-winsize 1 (if linux? #x5413 #x40087468) ws))
+                        (> (bytevector-u16-native-ref ws 2) 0))
+                   (bytevector-u16-native-ref ws 2)
+                   80)))]
+        [(string=? op "signal")
+         (when (or linux? macos?)
+           (load-libc!)
+           (c-kill (c-getpid) (if (and (pair? args) (jkw? (car args)) (string=? (jkw-name (car args)) "stop"))
+                                  (if linux? 19 17) 2)))
+         jnil]
+        [else (jfail "janetc/tty: unknown operation ~a" ($describe op))])))
   ;; janet_ev_lasterr on Windows: FormatMessage's text for GetLastError().
   (define (win-last-error-string)
     (load-kernel32!)

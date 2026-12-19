@@ -14,7 +14,7 @@ true true
 @["-k" "TMP/cli-script.janet"] -> 0 ""
 @["-l" "TMP/cli-script" "-e" "(print (function? main))"] -> 0 "body 4\ntrue\n"
 @["-"] -> 0 "3\n"
-@["-q"] -> 0 "repl:1:> 3\nrepl:2:> 3\nrepl:3:> repl:4:(> 6\nrepl:5:> "
+@["-q"] -> 0 "3\n3\n6\n"
 @["-v"] -> 0 "1.43.1-janetc\n"
 @["-w" "strict" "-x" "none" "-d" "-n" "-e" "(print (dyn :lint-warn) (dyn :debug))"] -> 0 "stricttrue\n"
 @["TMP/cli-script.janet"] -> 0 "2\n"
