@@ -325,9 +325,10 @@
 (defn sum-json
   "SUM's numbers as the usage read sends them, then MORE's keys and values."
   [sum & more]
-  # The cache hit as the header and /context count it: reads over fresh
-  # input and reads (a write is a miss the next round reads back).
-  (def sent (+ (sum :input) (sum :cached)))
+  # The cache hit as the header and /context count it
+  # (format-cache-hit-percent): reads over all the input sent, a write
+  # being input the cache did not answer.
+  (def sent (+ (sum :input) (sum :cached) (sum :write)))
   (def o @{"calls" (sum :calls) "unpriced" (- (sum :calls) (sum :priced)) "sessions" (sum :sessions)
            "input" (sum :input) "cached" (sum :cached) "cache_write" (sum :write) "output" (sum :output)})
   (when (pos? (sum :priced)) (put o "cost_usd" (or (sum :cost) 0)))

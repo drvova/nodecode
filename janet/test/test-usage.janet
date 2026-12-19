@@ -171,4 +171,9 @@
   (check (= "$0.01" (format/usd-text 0.00996)) "a spend that rounds to a cent reads in cents, never $0.010")
   (check (= "$0.009" (format/usd-text 0.0094)) "under a cent once rounded: a tenth of one"))
 
+(deftest "the usage read's cache share counts cache writes as input sent, as the header does"
+  (def o (usage/sum-json @{:calls 2 :priced 0 :cost nil :input 8 :cached 8867 :write 2602 :output 1100 :sessions 1
+                           :ms 0 :turns 0 :failed 0 :statuses @[]}))
+  (check (= (/ 8867 (+ 8 8867 2602)) (o "cached_share")) (string/format "%j" (o "cached_share"))))
+
 (finish)
