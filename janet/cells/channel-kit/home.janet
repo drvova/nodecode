@@ -137,9 +137,11 @@
       [(string (if lead (string lead "\n") "")
                "voice: voice messages here — " (string/ascii-lower (voice-reply-labels (room-voice-replies room))))
        (voice-replies-dialog room)])
+    (and (index-of verb (map first voice-replies)) (nil? held))
+    # Refused, not answered: a shell keeps the line it typed.
+    (error "voice messages are a room's — pick them there, in /voice")
     (index-of verb (map first voice-replies))
-    (let [said (try (set-voice-replies room verb) ([e] (string "voice: " e)))]
-      (if held [said (voice-replies-dialog room)] said))
+    [(set-voice-replies room verb) (voice-replies-dialog room)]
     (= verb "replies")
     (if held
       [(string "voice: voice messages here — " (string/ascii-lower (voice-reply-labels (room-voice-replies room))))

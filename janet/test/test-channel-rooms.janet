@@ -375,4 +375,17 @@
   (check (= "[setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "its usage words")
   (check (= "[on|tts|off|replies]" (get-in cells/state [:commands "voice" :args])) "/voice names its choices"))
 
+(deftest "/voice and /agent outside a room refuse with where to ask, never a session id"
+  (each verb ["on" "ON" "tts" "off"]
+    (def [ok why] (try [true ((k 'voice-command) verb "s-not-a-room")] ([e] [false (string e)])))
+    (check (and (not ok) (= "voice messages are a room's — pick them there, in /voice" why))
+           (string "/voice " verb " is refused: " why)))
+  (check (= "voice: voice messages are a room's — pick them there, in /voice" ((k 'voice-command) "" "s-not-a-room"))
+         "bare /voice says the same")
+  (def [ok why] (try [true ((k 'agent-command) "foo" "s-not-a-room")] ([e] [false (string e)])))
+  (check (and (not ok) (= "who answers is a channel room's — ask there, in /agent" why)) (string "/agent foo is refused: " why))
+  (check (= "agent: who answers is a channel room's — ask there, in /agent" ((k 'agent-command) "" "s-not-a-room")))
+  (check (string/has-prefix? "How this room's answers come back: " (get-in cells/state [:commands "voice" :description]))
+         "/voice's catalog line neither repeats its name nor uses --"))
+
 (finish)

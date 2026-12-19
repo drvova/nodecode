@@ -207,6 +207,8 @@
   answers there and why; NAME hands ROOM to that agent, default gives it
   back to the routes. From a shell, where it is asked."
   [args room &opt source]
-  (if-let [held (room-host room)]
-    (agent-in-room held args room source)
-    "agent: who answers is a channel room's -- ask there, in /agent"))
+  (def held (room-host room))
+  (cond held (agent-in-room held args room source)
+        (empty? (string/trim (or args ""))) "agent: who answers is a channel room's — ask there, in /agent"
+        # Refused, not answered: a shell keeps the line it typed.
+        (error "who answers is a channel room's — ask there, in /agent")))
