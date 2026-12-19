@@ -627,7 +627,7 @@ is available. The check has run on Linux x86-64 only.
   exit codes come from `waitpid` (128 + the signal when killed). On Windows they start it with
   `CreateProcess` (arguments quoted by the C runtime's rules; `:p` searches `PATH`): streams not
   piped are inherited, files are passed by handle, pipes are anonymous pipes read through custom
-  ports, and the exit code comes from `GetExitCodeProcess`. `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
+  ports, `:e` with a table passes it as an ANSI `lpEnvironment` block (as `os.c`), and the exit code comes from `GetExitCodeProcess`. `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
   `:chunk`, `:write` and `:close` (also `ev/read`, `ev/chunk`, `ev/write`, `ev/close`), and
   `os/proc-wait`, `os/proc-kill`, `os/proc-close` and the fields `:pid` and `:return-code`
   follow `os.c`. Networking (`net/`) is described above. Native C modules work only
@@ -703,7 +703,7 @@ is available. The check has run on Linux x86-64 only.
   source) line for line. `strings`, `posix` and `bytes` also match Janet 1.43.1 exactly. `stdlib` (fibers, PEG,
   files, OS, the event loop) matched up to two differences, both fixed since: `peg/find-all`
   counts overlapping matches, and `file/write` rejects numbers; its last lines (after that
-  error stopped Janet) have not been re-run against Janet. `posix`, `netunix` and `cliflags` (POSIX paths, `os/spawn` with `:e`, which the Windows spawn path does not support yet) are skipped on Windows.
+  error stopped Janet) have not been re-run against Janet. `posix`, `netunix` and `cliflags` (its expected output has POSIX paths, the `:` `JANET_PATH` separator and POSIX file modes) are skipped on Windows.
 
 ## Design note: interpreted fibers for marshalling
 

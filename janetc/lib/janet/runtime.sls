@@ -3060,7 +3060,6 @@
       (when (null? argv) (jfail "~a: expected at least one argument" who))
       (unless (or (has #\p) (file-exists? (car argv)))
         (jfail "~a: No such file or directory" ($string/format "%p" (list->vector (map from-native argv)))))
-      (when (and (has #\e) (hashtable? env)) (jfail "~a: :e is not supported on Windows" who))
       (let* ([std (map (lambda (key n)
                         (let ([v (envget key)] [in? (string=? key "in")])
                           (cond [(pipe? v)
@@ -3093,8 +3092,23 @@
         (bytevector-u64-native-set! si 96 (caddr std))
         (flush-output-port (current-output-port))
         (flush-output-port (current-error-port))
-        (let ([ok ((foreign-procedure "CreateProcessA" (uptr u8* uptr uptr int unsigned-32 uptr uptr u8* u8*) int)
-                   0 cmdline 0 0 1 0 0 0 si pi)])
+        ;; :e with a table: os.c's Windows os_execute_env, a block of KEY=VALUE strings each
+        ;; ended by NUL, the whole ended by another NUL (two when empty), in table order, keys
+        ;; holding '=' or NUL skipped. Passed as lpEnvironment to CreateProcessA (ANSI, so no
+        ;; CREATE_UNICODE_ENVIRONMENT); bytes are UTF-8, as for the command line.
+        (let* ([envblock (and (has #\e) (hashtable? env)
+                              (let ([items (filter values
+                                             (map (lambda (k) (and (string? k)
+                                                               (not (exists (lambda (c) (memv c '(#\= #\nul))) (string->list k)))
+                                                               (string-append (jnative k) "=" (jnative (to-string ($get env k))) "\x0;")))
+                                                  ($->list ($keys env))))])
+                                (string->utf8 (string-append (apply string-append items)
+                                                             (if (null? items) "\x0;\x0;" "\x0;")))))]
+               [ok (if envblock
+                       ((foreign-procedure "CreateProcessA" (uptr u8* uptr uptr int unsigned-32 u8* uptr u8* u8*) int)
+                        0 cmdline 0 0 1 0 envblock 0 si pi)
+                       ((foreign-procedure "CreateProcessA" (uptr u8* uptr uptr int unsigned-32 uptr uptr u8* u8*) int)
+                        0 cmdline 0 0 1 0 0 0 si pi))])
           (for-each close-handle child-close)
           (when (fx= ok 0)
             (for-each (lambda (s) ($ev/close (cdr s))) streams)
