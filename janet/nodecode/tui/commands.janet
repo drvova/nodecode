@@ -1638,7 +1638,8 @@
   [model args]
   (def lane (model :client))
   (if (paint/home-screen? model)
-    (show model "Nothing to export yet: the session has no prompt")
+    # The path typed keeps its line, as /evict's amount does.
+    (composer/refuse-line model (string "/export " args) "Nothing to export yet: the session has no prompt")
     (do
       (show model "export: writing…")
       (dialog/off-loop

@@ -1892,4 +1892,12 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "/export PATH in a session with no prompt keeps the line typed, as /evict half does"
+  (stub)
+  (def model (frame-model))
+  (run-line model "/export ~/out/notes.md")
+  (check (= "Nothing to export yet: the session has no prompt" (status-said model)) (status-said model))
+  (check (= "/export ~/out/notes.md" (string/trim (editor/value (model :editor)))) "the path stays to send again")
+  (check (get-in model [:composer-status :error-p]) "said as a refusal"))
+
 (finish)
