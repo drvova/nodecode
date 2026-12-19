@@ -36,6 +36,7 @@
 
 (import ./json)
 (import ./registry)
+(import ./config)
 
 # ------------------------------------------------------------------ families
 
@@ -793,19 +794,10 @@
 (def tool-query-keys "Keys whose value is what a call searches for or asks."
   ["query" "q" "search" "search_query" "keywords" "keyword" "prompt" "question"])
 
-(def secret-key-suffixes ["api_key" "token" "secret" "password" "passwd" "passphrase"
-                          "access_key" "private_key" "authorization" "cookie"])
-
-(defn secret-key? "Whether KEY names a secret, case and `_'/`-' aside." [key]
-  (defn bare [s] (string/ascii-lower (string/replace-all "-" "" (string/replace-all "_" "" s))))
-  (def name (bare key))
-  (truthy? (some |(string/has-suffix? (bare $) name) secret-key-suffixes)))
-
-(def redacted-secret "What a secret reads as in words." "[set]")
 
 (defn redact-url-credentials
   "TEXT with a URL's user:password@ and its secret query values read as
-  `redacted-secret`; any other text as it is."
+  `config/redacted-secret`; any other text as it is."
   [text]
   (def scheme (string/find "://" text))
   (if (nil? scheme) text
@@ -817,10 +809,10 @@
           fragment (and query (string/find "#" text query))]
       (defn parameter [pair]
         (def is (string/find "=" pair))
-        (if (and is (let [n (string/slice pair 0 is)] (or (= "key" (string/ascii-lower n)) (secret-key? n))))
-          (string (string/slice pair 0 (inc is)) redacted-secret)
+        (if (and is (let [n (string/slice pair 0 is)] (or (= "key" (string/ascii-lower n)) (config/secret-key? n))))
+          (string (string/slice pair 0 (inc is)) config/redacted-secret)
           pair))
-      (string (string/slice text 0 host) (if at redacted-secret "")
+      (string (string/slice text 0 host) (if at config/redacted-secret "")
               (string/slice text (or at host) (or query (length text)))
               (if query (string "?" (string/join (map parameter (string/split "&" (string/slice text (inc query) (or fragment (length text))))) "&")) "")
               (if fragment (string/slice text fragment) "")))))
@@ -869,7 +861,7 @@
           (indexed? v)
           (when-let [line (and (pos? (length v)) (string? (v 0)) (text (v 0)))]
             (if (> (length v) 1) (string line " +" (dec (length v))) line))))
-  (def ks (filter |(not (secret-key? $)) (ordered-keys root arguments)))
+  (def ks (filter |(not (config/secret-key? $)) (ordered-keys root arguments)))
   (or (some |(when-let [l (text (root $))] (string "'" l "'")) tool-query-keys)
       (some |(and (not= $ action-key) (not (tool-id-key? $)) (text (root $))) ks)
       (some |(and (not= $ action-key) (text (root $))) ks)

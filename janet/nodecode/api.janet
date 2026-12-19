@@ -1258,8 +1258,6 @@
 # (the same path), so a secret never leaves the gateway and a comment never
 # leaves the file.
 
-(def redacted-secret "What a secret reads as in the raw editor." "[set]")
-
 (defn jsonc-string-leaves
   "Each string value of the JSONC document TEXT, not a member's name, as
   [PATH START END]: PATH the member names and element indexes from the root,
@@ -1321,7 +1319,7 @@
   "The raw editor's read of TEXT: each secret as the sentinel, the stamp."
   [text &opt said]
   (def out @{"file" (paths/config-path)
-             "text" (splice-spans text (seq [[_ s e] :in (secret-spans text)] [s e (json/encode redacted-secret)]))
+             "text" (splice-spans text (seq [[_ s e] :in (secret-spans text)] [s e (json/encode config/redacted-secret)]))
              "stamp" (util/sha256-hex text)})
   (when said (put out "said" said))
   out)
@@ -1332,7 +1330,7 @@
   holds no secret is refused."
   [text old]
   (def kept (secret-spans old))
-  (def sentinel (json/encode redacted-secret))
+  (def sentinel (json/encode config/redacted-secret))
   (def spans
     (seq [[p s e] :in (secret-spans text) :when (= sentinel (string/slice text s e))]
       (def was (or (find |(deep= p ($ 0)) kept)
