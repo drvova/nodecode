@@ -12,7 +12,8 @@
   (def out (ev/read (p :out) :all))
   (def code (os/proc-wait p))
   (os/proc-close p)
-  (def show |(string/replace-all tmp "TMP" $))
+  # Janet joins bundle paths with its platform separator (boot.janet's sep): \ on Windows.
+  (def show |(string/replace-all "\\" "/" (string/replace-all tmp "TMP" $)))
   (printf "%j -> %d" (map show args) code)
   (prin (show (string (or out "")))))
 (rmrf tmp)
