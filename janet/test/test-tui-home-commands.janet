@@ -1079,6 +1079,19 @@ print(json.dumps(res))
   (check (string/has-suffix? "/create-hello-py-that-prints-hi.md" long) long)
   (check (<= (text/display-width long) (composer/status-width model)) long))
 
+(deftest "/export that cannot write says why in words, its place once"
+  (def dir (string (os/cwd) "/build/export-refusal-" (os/getpid)))
+  (util/mkdirp dir)
+  (spit (string dir "/beta.md") "x")
+  (defn try-write [p] (try (do (spit p "y") nil) ([e] (commands/export-write-refusal p e))))
+  (def under-file (try-write (string dir "/beta.md/sub.md")))
+  (check (and (string/has-suffix? "beta.md is a file, not a folder" under-file) (not (string/find "mode wb" under-file))
+              (= 1 (length (string/find-all "beta.md" under-file))))
+         under-file)
+  (def a-folder (try-write dir))
+  (check (string/find "is a folder" a-folder) a-folder)
+  (os/rm (string dir "/beta.md")) (os/rmdir dir))
+
 (deftest "/context left open reads its figures again when the turn ends"
   (stub)
   (def later (merge context-data {"total" 100000}))
@@ -1161,6 +1174,23 @@ print(json.dumps(res))
   (check (= "Delete before-tests?" ((dialog/current model) :title)) "a delete typed asks first, as the picker does")
   (check (= "Keep it" (get (dialog/picker-highlighted-row (dialog/current model)) :label)) "and a stray Enter keeps it")
   (press model :escape)
+  (history/replace-composer-text model "")
+  (each [line said] [["/snapshots switch nope" "No snapshot named “nope” is kept here: /snapshots lists them"]
+                     ["/snapshots restore nope" "No snapshot named “nope” is kept here: /snapshots lists them"]
+                     ["/snapshots switch" "Switch takes one NAME: /snapshots switch NAME, or /snapshots fresh"]
+                     ["/snapshots rename before-tests" "Rename takes a NAME and the NEW one: /snapshots rename NAME NEW"]]
+    (run-line model line)
+    (check (= said (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line " keeps the line"))
+    (history/replace-composer-text model ""))
+  (def was-admin commands/admin-call)
+  (var asked nil)
+  (set commands/admin-call (fn [model op args then] (set asked [op ;args])
+                             (then model (string "snapshot " (args 0) " renamed " (args 1)) false)))
+  (run-line model "/snapshots rename before-tests keep")
+  (check (deep= ["image-rename" "before-tests" "keep"] asked) (string/format "%q" asked))
+  (check (= "Renamed before-tests to keep" (status-said model)) (status-said model))
+  (set commands/admin-call was-admin)
   (set commands/snapshot-names was)
   (frame/update model @{:type :slash-output :text "No snapshot named x is kept here" :error-p true :line "/snapshots switch x"})
   (check (= "/snapshots switch x" (editor/value (model :editor))) "a line shell's refusal puts the line back")

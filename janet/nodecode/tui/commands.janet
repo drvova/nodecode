@@ -1197,6 +1197,41 @@
         (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model (sentence text) :error-p error-p))))
         nil))))
 
+(defn- fallback [model line]
+  (if m/slash-fallback (m/slash-fallback model line) [model nil]))
+
+(defn- snapshot-verb-typed
+  "/snapshots switch|restore|delete|rename typed with WORDS: the names
+  checked here, the line kept to fix when one is wanting or unknown, the
+  answer in the picker's words."
+  [model words args]
+  (def verb (words 0))
+  (def wants (if (= verb "rename") 3 2))
+  (def usage (case verb
+               "switch" "/snapshots switch NAME, or /snapshots fresh"
+               "restore" "/snapshots restore NAME"
+               "delete" "/snapshots delete NAME"
+               "rename" "/snapshots rename NAME NEW"))
+  (def name (get words 1))
+  (cond
+    (not= wants (length words))
+    (refuse-args model "snapshots" args
+                 (string (sentence verb) " takes " (if (= verb "rename") "a NAME and the NEW one" "one NAME") ": " usage))
+    (and (= verb "switch") (= name "fresh")) (fallback model "/snapshots fresh")
+    (not (index-of name (snapshot-names)))
+    (refuse-args model "snapshots" args (string "No snapshot named “" name "” is kept here: /snapshots lists them"))
+    (= verb "delete") (delete-snapshot-asked model name args)
+    (= verb "rename")
+    (let [new (words 2)]
+      (if-let [why (images/image-name-refusal new)]
+        (refuse-args model "snapshots" args (sentence (snapshot-name-refusal new)))
+        (admin-call model "image-rename" [name new]
+                    (fn [model out error-p]
+                      (if error-p (show model (sentence (string/trim out)) :error-p true)
+                        (show model (if (= name new) (string name " keeps its name") (string "Renamed " name " to " new))))))))
+    (admin-call model (string "image-" verb) [name]
+                (fn [model text error-p] (show model (sentence (string/trim text)) :error-p error-p)))))
+
 (defn- bare
   "A handler running F (fn [model]) when the command took no arguments, the
   no-arguments gate's line otherwise (VERB what the command alone does)."
@@ -1206,9 +1241,6 @@
       (refuse-args model name args refusal)
       (f model))
     [model nil]))
-
-(defn- fallback [model line]
-  (if m/slash-fallback (m/slash-fallback model line) [model nil]))
 
 (defn execute-slash-command
   "Run the slash LINE: a builtin's handler, the line shell's handler where
@@ -1349,6 +1381,21 @@
     (let [shown (if (= (util/basename path) (util/basename t)) t (string t ".md"))]
       [nil (string shown " is already there: /export " t "! replaces it")])))
 
+(defn export-write-refusal
+  "Why PATH could not be written, in words, its place shown once: the part
+  of its folder that is a file, the folder it names, or the folder that
+  refuses it.  ERR, the system's own words, when none of those holds."
+  [path err]
+  (def here (string (os/cwd) "/"))
+  (defn shown [p] (if (string/has-prefix? here p) (string "./" (string/slice p (length here))) (dialog/home-abbreviated p)))
+  (var dir (util/dirname path))
+  (while (and (not (os/stat dir)) (not= dir (util/dirname dir))) (set dir (util/dirname dir)))
+  (cond
+    (= :directory (os/stat path :mode)) (string (shown path) " is a folder: name a file in it, or the folder itself without the name")
+    (and (os/stat dir) (not= :directory (os/stat dir :mode))) (string (shown dir) " is a file, not a folder")
+    (string/find "ermission" (string err)) (string "no permission to write in " (shown dir))
+    (string err)))
+
 (defn export-notice
   "Where an export went, on one row of MODEL's status: PATH from this
   folder (./x.md) or ~ when under either, its folders giving way, never
@@ -1384,7 +1431,7 @@
           (def [path refusal] (export-target args name))
           (when refusal (error refusal))
           (try (do (util/mkdirp (util/dirname path)) (spit path body))
-            ([e] (error (string "could not write " path " (" e ")"))))
+            ([e] (error (export-write-refusal path e))))
           path)
         (fn [model v]
           (if-let [why (dialog/off-loop-failure v)]
@@ -1565,7 +1612,9 @@
                                     # A delete typed asks first, as the picker's Delete does.
                                     (and (= "delete" (words 0)) (= 2 (length words)))
                                     (do (delete-snapshot-asked model (words 1) args) [model nil])
-                                    (index-of (words 0) ["switch" "fresh" "restore" "delete" "rename"])
+                                    (index-of (words 0) ["switch" "restore" "delete" "rename"])
+                                    (do (snapshot-verb-typed model words args) [model nil])
+                                    (= "fresh" (words 0))
                                     (fallback model (string "/snapshots " args))
                                     (do (refuse-args model "snapshots" args
                                                      (string "No action named “" (words 0) "”: /snapshots takes switch NAME or fresh, restore NAME, delete NAME or rename NAME NEW; alone, it lists them"))
