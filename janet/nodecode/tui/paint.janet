@@ -91,6 +91,15 @@
     (let [tenths (min 9999 (math/floor (/ (+ (* used 1000) (math/floor (/ window 2))) window)))]
       (string (math/floor (/ tenths 10)) "." (% tenths 10) "%"))))
 
+(defn context-occupancy
+  "[used window estimated]: the tokens the window holds -- /context's count
+  while one is held (after an /evict or a head move, :estimate), else what
+  the newest round placed -- and that model's window."
+  [state]
+  (def usage (state :context-usage))
+  (def estimate (get usage :estimate))
+  [(or estimate (ig/context-occupancy-tokens usage)) (context-window usage) (truthy? estimate)])
+
 (defn header-status-parts
   "The header's right lane as [text tone] parts, nil before any usage:
   occupancy (warming near the eviction line), and the cache hit share and
@@ -99,8 +108,7 @@
   (def state (model :state))
   (def session (state :session-usage))
   (when session
-    (def used (ig/context-occupancy-tokens (state :context-usage)))
-    (def window (context-window (state :context-usage)))
+    (def [used window estimated] (context-occupancy state))
     (def share (and window (pos? window) (/ used window)))
     (def past (and share (>= share context-eviction-trigger-ratio)))
     (def near (and share (>= share 0.75)))
@@ -109,8 +117,9 @@
     (def hit (and cached (pos? cached) (format/format-cache-hit-percent input cached)))
     (filter identity
             [(when (pos? used)
-               [(if window (string (format-occupancy-percent used window) "/" (format/format-token-count window))
-                  (string "ctx " (format/format-token-count used))) tone])
+               # A count held from /context, not measured, wears its ~ as /context does.
+               [(if window (string (if estimated "~" "") (format-occupancy-percent used window) "/" (format/format-token-count window))
+                  (string "ctx " (if estimated "~" "") (format/format-token-count used))) tone])
              (when near [(if past "evicts next request"
                            (string "evicts at " (format/format-token-count (math/floor (* window context-eviction-trigger-ratio)))))
                          tone])
@@ -240,8 +249,7 @@
   # Away from the organism the session's figures stand still: no meter
   # beside the word that says so.
   (when (and (>= n 12) (state :session-usage) (not (model :disconnected)))
-    (def used (ig/context-occupancy-tokens (state :context-usage)))
-    (def window (context-window (state :context-usage)))
+    (def [used window estimated] (context-occupancy state))
     (when (and window (pos? window) (pos? used))
       (def share (/ used window))
       (def tone (cond (>= share context-eviction-trigger-ratio) :danger
@@ -249,7 +257,7 @@
                       :context-prompt))
       # Its percent beside it where the room allows, so it reads as the
       # context's use rather than a rule.
-      (def pct (string " " (format-occupancy-percent used window)))
+      (def pct (string " " (if estimated "~" "") (format-occupancy-percent used window)))
       (def with-pct (>= (- n 2 (length pct)) 6))
       (def cells (- n 2 (if with-pct (length pct) 0)))
       [(seg :text " ")
@@ -351,8 +359,7 @@
   (def usage (state :usage))
   (when usage
     (def text (and (= :developer (model :tool-detail)) (ig/usage-meter-text usage)))
-    (def used (ig/context-occupancy-tokens (state :context-usage)))
-    (def window (context-window (state :context-usage)))
+    (def [used window estimated] (context-occupancy state))
     (def percent (and window (pos? used) (min 999 (math/floor (/ (* used 100) window)))))
     [;(if text [(seg :text text :tone :muted :dim true)] [])
      ;(if (and percent (>= percent 75))

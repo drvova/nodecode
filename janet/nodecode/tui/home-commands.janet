@@ -191,6 +191,33 @@
                             " · /context time traces them") :tone :muted)]]
        [])])
 
+(defn- context-call [model args then]
+  (api-call model "POST" "/api/gateway/slash" {"line" (string "/context" (if (empty? args) "" (string " " args)))
+                                               "session_id" (session-id model)}
+            then))
+
+(defn note-context-estimate
+  "Hold /context's count (DATA, its answer) as the window's occupancy till
+  the next round measures it: the header and footer then read as /context
+  does after an /evict or a head move."
+  [model data]
+  (def total (and (dictionary? data) (data "total")))
+  (when (number? total)
+    (def state (model :state))
+    (put state :context-usage (merge (or (state :context-usage) @{}) @{:estimate total}))))
+
+(defn refresh-context-estimate
+  "Ask /context's count now and hold it (note-context-estimate)."
+  [model]
+  (context-call model "" (fn [model v] (when (dictionary? v) (note-context-estimate model (v "context"))))))
+
+(defn evicted
+  "An /evict that answered V: said, and the occupancy shown re-counted."
+  [model v]
+  (def n (v "evicted_turn_count"))
+  (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))
+  (refresh-context-estimate model))
+
 (var open-context nil)
 
 (defn history-rows
@@ -245,8 +272,7 @@
         (when through
           (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"through" through}
                     (fn [model v] (if (v :error) (show model (v :error) :error-p true)
-                                    (do (set back nil)
-                                      (show model (let [n (v "evicted_turn_count")] (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))))
+                                    (do (set back nil) (evicted model v))))))
         nil))
     :kind :context :context (string " " (context-amount (part "tokens") data))
     :summary-rows @[[(seg :text (part-about key) :tone :muted)]] :empty-label "Nothing here"
@@ -270,11 +296,6 @@
         :hint "esc back  ↑↓ scroll"
         :on-cancel (fn [model] (if back (do (put model :context-part nil) (dialog/set-dialog model back)) (open-context model "")))))))
 
-(defn- context-call [model args then]
-  (api-call model "POST" "/api/gateway/slash" {"line" (string "/context" (if (empty? args) "" (string " " args)))
-                                               "session_id" (session-id model)}
-            then))
-
 (set open-context
      # BACK, the dialog it was opened from (/evict's), is where a part's Esc goes.
      (fn [model args &opt back]
@@ -282,6 +303,8 @@
          model args
          (fn [model v]
            (def data (and (dictionary? v) (v "context")))
+           # What it counts, the header and footer read too.
+           (when (and data (empty? args)) (note-context-estimate model data))
            (cond
              (v :error) (show model (v :error) :error-p true)
              (and data (v "part")) (open-context-part model data (v "part") back)

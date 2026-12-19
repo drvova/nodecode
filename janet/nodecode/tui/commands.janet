@@ -752,7 +752,9 @@
                            # view goes to the end, where the turn went or came
                            # back: scrolled up, it would look as if nothing moved.
                            (do (frame/pin-transcript-bottom model)
-                             (show model (navigated-text model cmd r) :held true))
+                             (show model (navigated-text model cmd r) :held true)
+                             # The head moved: the window holds another chain now.
+                             (home/refresh-context-estimate model))
                            # The gateway's words, as a sentence: "Nothing to redo".
                            (show model (let [t (string (or (r "message") (r "status")))]
                                          (util/capitalized t))
@@ -1002,8 +1004,7 @@
                 (fn [model v] (if (v :error)
                                 (let [e (string (v :error))]
                                   (show model (util/capitalized e) :error-p true))
-                                (let [n (v "evicted_turn_count")]
-                                  (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
+                                (home/evicted model v))))
       nil)))
   nil)
 
@@ -1627,8 +1628,7 @@
                                       (if through {"through" through} {"percent" percent})
                                       # A refusal keeps the line to fix, as the usage's does.
                                       (fn [model v] (if (v :error) (composer/refuse-line model line (v :error))
-                                                      (let [n (v "evicted_turn_count")]
-                                                        (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
+                                                      (home/evicted model v))))
                             (refuse-args model "evict" args (string "No amount named “" t "”: /evict takes all, half, a quarter, a percent or through tN")))
                           [model nil])
                 "execs" (bare "execs" home/run-execs)
