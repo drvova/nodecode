@@ -28,7 +28,9 @@ for src in "$root"/test/*.janet; do
   if [ "$name" = posix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
   # Janet has no Unix domain sockets on Windows.
   if [ "$name" = netunix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
-  # cliflags.janet uses POSIX paths (JANET_PATH with :, /elsewhere, octal modes) and os/spawn :e.
+  # cliflags.janet's expected output is POSIX-specific: it prints JANET_PATH split on ':' and a
+  # '/'-joined (dyn :syspath) from -m /elsewhere, and (os/stat ... :mode) of the written image,
+  # which Windows reports differently (no POSIX permission bits). os/spawn :e itself works there.
   if [ "$name" = cliflags ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
   # filewatch.janet expects inotify's flags and event types. filewatch-portable.janet holds
   # across backends, but the kqueue and Windows backends have not yet been run anywhere:

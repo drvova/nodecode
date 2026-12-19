@@ -6,3 +6,8 @@
 (pp (os/proc-wait q))
 (def r (os/spawn ["cmd" "/c" "exit 2"] :px))
 (pp (try (os/proc-wait r) ([e] e)))
+# :e passes the table as the child's whole environment (os.c's lpEnvironment block).
+(def e (os/spawn ["cmd" "/c" "echo %JANETC_ENV_TEST%"] :pe (merge (os/environ) {"JANETC_ENV_TEST" "from-table" :out :pipe})))
+(pp (string/trim (string (:read (e :out) :all))))
+(pp (os/proc-wait e))
+(pp (os/execute ["cmd" "/c" "if \"%JANETC_ENV_TEST%\"==\"x\" (exit 5) else (exit 6)"] :pe (merge (os/environ) {"JANETC_ENV_TEST" "x"})))
