@@ -4123,8 +4123,10 @@
              (let ([m (sub 0)] [f (cadr a)] [tag (opt-tag (cddr a))])
                (lambda (st i)
                  (let-values ([(j got) (peg-collect st (lambda () (m st i)))])
-                   (and j (let ([v (cond [(procedure? f) (apply f (if (null? got) (list (sub-string st i j)) got))]
-                                         [(hashtable? f) ($get f (if (null? got) (sub-string st i j) (car got)))]
+                   ;; peg.c RULE_REPLACE: a function gets the captures (none: no arguments), a
+                   ;; table or struct is indexed by the last capture (none: nil).
+                   (and j (let ([v (cond [(procedure? f) (apply f got)]
+                                         [(hashtable? f) (if (null? got) jnil ($get f (list-ref got (fx- (length got) 1))))]
                                          [else f])])
                             (pst-push! st v tag) j)))))]
             [(cmt)
@@ -7014,6 +7016,64 @@
   (define (jregister-core! name v)
     (hashtable-set! $make-image-dict (jkey v) name)
     (hashtable-set! $load-image-dict (jkey name) v))
+  ;; The names Janet 1.43.1 registers as C functions (JANET_CORE_REG in src/core/*.c),
+  ;; parsed on first use by marshal.
+  (define janet-cfunction-names #f)
+  (define (janet-cfunction-name? name)
+    (unless janet-cfunction-names
+      (let ([h (make-eq-hashtable)] [p (open-string-input-port "abstract? array array/clear array/concat array/ensure array/fill array/insert array/join
+    array/new array/new-filled array/peek array/pop array/push array/remove array/slice
+    array/trim array/weak asm buffer buffer/bit buffer/bit-clear buffer/bit-set
+    buffer/bit-toggle buffer/blit buffer/clear buffer/fill buffer/format buffer/format-at
+    buffer/from-bytes buffer/new buffer/new-filled buffer/popn buffer/push buffer/push-at
+    buffer/push-byte buffer/push-float32 buffer/push-float64 buffer/push-string
+    buffer/push-uint16 buffer/push-uint32 buffer/push-uint64 buffer/push-word buffer/slice
+    buffer/trim bytes? compile debug/arg-stack debug/break debug/fbreak debug/lineage
+    debug/stack debug/stacktrace debug/step debug/unbreak debug/unfbreak describe
+    dictionary? disasm dyn eflush env-lookup eprin eprinf eprint eprintf ev/acquire-lock
+    ev/acquire-rlock ev/acquire-wlock ev/all-tasks ev/cancel ev/capacity ev/chan
+    ev/chan-close ev/chunk ev/close ev/count ev/deadline ev/full ev/give ev/give-supervisor
+    ev/go ev/lock ev/read ev/release-lock ev/release-rlock ev/release-wlock ev/rselect
+    ev/rwlock ev/select ev/sleep ev/take ev/thread ev/thread-chan ev/to-file ev/write
+    ffi/align ffi/call ffi/calling-conventions ffi/close ffi/free ffi/jitfn ffi/lookup
+    ffi/malloc ffi/native ffi/pointer-buffer ffi/pointer-cfunction ffi/read ffi/signature
+    ffi/size ffi/struct ffi/trampoline ffi/write fiber/can-resume? fiber/current
+    fiber/getenv fiber/last-value fiber/maxstack fiber/new fiber/root fiber/setenv
+    fiber/setmaxstack fiber/status file/close file/flush file/open file/read file/seek
+    file/tell file/temp file/write filewatch/add filewatch/listen filewatch/new
+    filewatch/remove filewatch/unlisten flush gccollect gcinterval gcsetinterval gensym
+    getline getproto hash indexed? int/s64 int/to-bytes int/to-number int/u64 int? keyword
+    keyword/slice lengthable? marshal math/abs math/acos math/acosh math/asin math/asinh
+    math/atan math/atan2 math/atanh math/cbrt math/ceil math/cos math/cosh math/erf
+    math/erfc math/exp math/exp2 math/expm1 math/floor math/frexp math/gamma math/gcd
+    math/hypot math/lcm math/ldexp math/log math/log-gamma math/log10 math/log1p math/log2
+    math/next math/pow math/random math/rng math/rng-buffer math/rng-int math/rng-uniform
+    math/round math/seedrandom math/sin math/sinh math/sqrt math/tan math/tanh math/trunc
+    memcmp module/expand-path nat? native net/accept net/accept-loop net/address
+    net/address-unpack net/chunk net/connect net/flush net/listen net/localname net/peername
+    net/read net/recv-from net/send-to net/setsockopt net/shutdown net/socket net/write not
+    os/arch os/cd os/chmod os/clock os/compiler os/cpu-count os/cryptorand os/cwd os/date
+    os/dir os/environ os/execute os/exit os/getenv os/getpid os/isatty os/link os/lstat
+    os/mkdir os/mktime os/open os/perm-int os/perm-string os/pipe os/posix-chroot
+    os/posix-exec os/posix-fork os/proc-close os/proc-kill os/proc-wait os/readlink
+    os/realpath os/rename os/rm os/rmdir os/setenv os/setlocale os/shell os/sigaction
+    os/sleep os/spawn os/stat os/strftime os/symlink os/time os/touch os/umask os/which
+    parser/byte parser/clone parser/consume parser/eof parser/error parser/flush
+    parser/has-more parser/insert parser/new parser/produce parser/state parser/status
+    parser/where peg/compile peg/find peg/find-all peg/match peg/replace peg/replace-all
+    prin prinf print printf range sandbox scan-number setdyn signal slice string
+    string/ascii-lower string/ascii-upper string/bytes string/check-set string/find
+    string/find-all string/format string/from-bytes string/has-prefix? string/has-suffix?
+    string/join string/repeat string/replace string/replace-all string/reverse string/slice
+    string/split string/trim string/triml string/trimr struct struct/getproto
+    struct/proto-flatten struct/rawget struct/to-table struct/with-proto symbol symbol/slice
+    table table/clear table/clone table/getproto table/new table/proto-flatten table/rawget
+    table/setproto table/to-struct table/weak table/weak-keys table/weak-values trace tuple
+    tuple/brackets tuple/join tuple/setmap tuple/slice tuple/sourcemap tuple/type type
+    unmarshal untrace xprin xprinf xprint xprintf")])
+        (let loop () (let ([s (read p)]) (unless (eof-object? s) (hashtable-set! h s #t) (loop))))
+        (set! janet-cfunction-names h)))
+    (hashtable-ref janet-cfunction-names name #f))
   (define (fill-core-registry!)
     (unless core-filled?
       (set! core-filled? #t)
@@ -7200,9 +7260,10 @@
             (bc-stack-set! (bc-stack-key) (cdr frs))
             (loop (cdr frs) (bc-run-at def (vector-ref fr 1) (vector-ref fr 2) slots start) #f)))))
   (define ($marshal x . opt)
-    (let* ([rreg (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) #f)]
+    ;; marsh.c takes rev-lookup and buf only when given: an explicit nil is a type error.
+    (let* ([rreg (if (pair? opt) (car opt) #f)]
            [opt (if (pair? opt) (cdr opt) '())]
-           [buf (if (and (pair? opt) (not (eq? (car opt) jnil))) (car opt) (make-jbuffer (make-bytevector 10 0) 0))]
+           [buf (if (pair? opt) (car opt) (make-jbuffer (make-bytevector 10 0) 0))]
            [cycles? (not (and (pair? opt) (pair? (cdr opt)) (jtruthy (cadr opt))))])
       (when (and rreg (not (table? rreg))) (jfail "bad slot #1, expected table, got ~a" ($describe rreg)))
       (unless (jbuffer? buf) (jfail "bad slot #2, expected buffer, got ~a" ($describe buf)))
@@ -7405,7 +7466,12 @@
                (dict-entries! x)
                (mark! x)))]
         [(and (procedure? x) (begin (fill-core-registry!) (table-lookup $make-image-dict (jkey x) #f)))
-         => (lambda (name) (mark! x) (byte! LB-FUNCTION) (byte! fn-marker) (str! (symbol->string name)))]
+         => (lambda (name)
+              ;; Janet's C functions have no bytecode to write: without a registry entry
+              ;; marsh.c refuses them; the rest are boot.janet functions, read back by name.
+              (when (janet-cfunction-name? name)
+                (jfail "no registry value and cannot marshal <cfunction ~a>" name))
+              (mark! x) (byte! LB-FUNCTION) (byte! fn-marker) (str! (symbol->string name)))]
         [(procedure? x)
          (let-values ([(def specs) (closure-parts x)])
            (if def

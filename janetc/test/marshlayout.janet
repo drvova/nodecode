@@ -2,8 +2,8 @@
 (def b (marshal (peg/compile ~(argument 0 :t))))
 (print (string/format "%j" (string/slice b 11)))
 (print (string/format "%j" (string/slice (marshal (peg/compile ~(some (+ "ab" (range "09"))))) 11)))
-# pegs read back from their bytecode
-(def g ~{:main (some (+ :num :ws (/ (<- "x") ,string/ascii-upper))) :num (number :d+) :ws (set " ,")})
+# pegs read back from their bytecode (with a boot.janet function: C ones need a registry)
+(def g ~{:main (some (+ :num :ws (/ (<- "x") ,identity))) :num (number :d+) :ws (set " ,")})
 (pp (peg/match (unmarshal (marshal (peg/compile g))) "12 x,34"))
 (pp (peg/match (unmarshal (marshal (peg/compile ~(* (<- :a :t) (backmatch :t) (int 1))))) "aa\xff"))
 (pp (peg/match (unmarshal (marshal (peg/compile ~(* (argument 0) (constant [1 2]) (between 1 2 "y") -1)))) "yy" 0 :hi))

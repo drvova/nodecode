@@ -7,7 +7,7 @@
 (print (= (get load-image-dict 'peg/match) peg/match))
 # Without a registry: a janetc record, read back by name.
 (print (= + (unmarshal (marshal +))))
-(def p (-> ~(/ "abc" ,identity) peg/compile marshal unmarshal))
+(def p (-> ~(/ (<- "abc") ,identity) peg/compile marshal unmarshal))
 (pp (peg/match p "abc"))
 (def p2 (-> ~(cmt (<- "abcdf") ,identity) peg/compile marshal unmarshal))
 (pp (peg/match p2 "abcdf"))
