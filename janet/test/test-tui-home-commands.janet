@@ -1120,6 +1120,32 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "/status's Today says each figure once: the rows, and a sentence only for what they lack"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" ""}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model (if (string/find "usage" path)
+                       @{"range" "today" "totals" @{"cost_usd" 0.006 "calls" 2 "sessions" 1 "turns" 1 "failed_turns" 0
+                                                    "cached_share" 0.959 "saved_usd" 0.006}
+                         "side_calls" @{"calls" 1 "cost_usd" 0.002}}
+                       @{}))))
+  (def model (frame-model 100 40))
+  (commands/open-status-dialog model)
+  (def labels (map |($ :label) (dialog/picker-visible-rows (dialog/current model))))
+  (each gone ["Today, $0.006 across 1 session." "2 model calls." "0 of 1 turn failed."]
+    (check (not (index-of gone labels)) (string/format "%s is said by the rows: %j" gone labels)))
+  (each kept ["Spend" "Model calls" "Failed turns" "1 call was side work, a session's title or a note, $0.002."
+              "Reusing the prompt from cache saved about $0.006."]
+    (check (index-of kept labels) (string/format "%s: %j" kept labels)))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
+
 (deftest "/rename past 64 characters cuts at a word and says so"
   (stub)
   (def was commands/api-call)

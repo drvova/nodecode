@@ -87,8 +87,8 @@
   them: the account's slabs, the sentence, the totals, the models, the
   costliest sessions -- Enter opens one -- and the folders.  A nil USAGE is
   a read still out; a refusal is said in one row.  REPORT draws them for
-  /status: no account, no tab key, no marks, no stat columns, nothing
-  Enter opens."
+  /status: no account, no headline, only the sentences the totals do not
+  say, no tab key, no marks, no stat columns, nothing Enter opens."
   [model range usage &named report]
   (defn r [words detail &named value mark tone detail-yields heading no-size detail-cols]
     (row :key (if report "" range) :label words :detail detail :value (unless report value)
@@ -119,11 +119,14 @@
       @[# The nodecode.ai account first, as the footer's meter last read it.
         ;(or (unless report (account-slab-rows model range)) [])
         # The headline read whole too, its qualifier giving way first.
-        (put (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
-                :mark "■" :tone :accent :detail-yields true)
-             :wrap true)
+        # /status says its figures once, in the rows below: no headline,
+        # and only the sentences that say what those rows do not.
+        ;(if report []
+           [(put (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
+                    :mark "■" :tone :accent :detail-yields true)
+                 :wrap true)])
         # Each sentence read whole, wrapped at the panel's width.
-        ;(seq [s :in (usage/sentences usage)] (put (r s "") :wrap true))
+        ;(seq [s :in (if report (usage/sentences-past-totals usage) (usage/sentences usage))] (put (r s "") :wrap true))
         # The stats: each value in a column of its own, right-aligned, and
         # its words after it, padded to one width so they start at one
         # column.  Narrow, the words go whole and the value stays clean.

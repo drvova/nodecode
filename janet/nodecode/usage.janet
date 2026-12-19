@@ -620,9 +620,10 @@
     (def d (os/date e true))
     (string (months (d :month)) " " (inc (d :month-day)))))
 
-(registry/defl sentences
-  "What follows the headline: the calls, the cache, the unpriced calls, the
-  failed turns -- each only when it says something."
+(defn- sentence-facts
+  "What follows the headline, each [what sentence], the sentence nil where
+  it would say nothing: :calls, :side, :cache-saved or :cache-share,
+  :account, :unpriced, :failed."
   [usage]
   (def totals (field usage "totals"))
   (def cost (field totals "cost_usd"))
@@ -633,24 +634,38 @@
   (def side (field usage "side_calls"))
   (def side-count (or (field side "calls") 0))
   (def acct (or (field totals "account_calls") 0))
-  (filter identity
-          @[(when cost (string (counted calls "model call") "."))
-            (when (and (number? side-count) (pos? side-count))
-              (string (if (= side-count 1) "1 call was" (string (util/grouped side-count) " calls were"))
-                      " side work, a session's title or a note"
-                      (if (number? (field side "cost_usd")) (string ", " (format/usd-text (field side "cost_usd"))) "") "."))
-            (cond (and (number? saved) (> saved 0.005)) (string "Reusing the prompt from cache saved about " (format/usd-text saved) ".")
-                  (and (number? saved) (< saved -0.005))
-                  (string "Writing the prompt to cache cost about " (format/usd-text (- saved)) " more than reading it back saved.")
-                  (field totals "cached_share") (string "The cache answered " (format/share-percent (field totals "cached_share")) " of prompt reads."))
-            (when (pos? acct)
-              (string (if (= acct 1) "1 call ran" (string (util/grouped acct) " calls ran"))
-                      " on your nodecode.ai account, paid in its plan's requests or its credit."))
-            (when (pos? unpriced)
-              (string (if (= unpriced 1) "1 call has" (string (util/grouped unpriced) " calls have"))
-                      " no price" (if cost ", so the spend is a floor" "") "."))
-            (when (pos? turns)
-              (string (util/grouped (or (field totals "failed_turns") 0)) " of " (counted turns "turn") " failed."))]))
+  [[:calls (when cost (string (counted calls "model call") "."))]
+   [:side (when (and (number? side-count) (pos? side-count))
+            (string (if (= side-count 1) "1 call was" (string (util/grouped side-count) " calls were"))
+                    " side work, a session's title or a note"
+                    (if (number? (field side "cost_usd")) (string ", " (format/usd-text (field side "cost_usd"))) "") "."))]
+   (cond (and (number? saved) (> saved 0.005))
+         [:cache-saved (string "Reusing the prompt from cache saved about " (format/usd-text saved) ".")]
+         (and (number? saved) (< saved -0.005))
+         [:cache-saved (string "Writing the prompt to cache cost about " (format/usd-text (- saved)) " more than reading it back saved.")]
+         [:cache-share (when (field totals "cached_share")
+                         (string "The cache answered " (format/share-percent (field totals "cached_share")) " of prompt reads."))])
+   [:account (when (pos? acct)
+               (string (if (= acct 1) "1 call ran" (string (util/grouped acct) " calls ran"))
+                       " on your nodecode.ai account, paid in its plan's requests or its credit."))]
+   [:unpriced (when (pos? unpriced)
+                (string (if (= unpriced 1) "1 call has" (string (util/grouped unpriced) " calls have"))
+                        " no price" (if cost ", so the spend is a floor" "") "."))]
+   [:failed (when (pos? turns)
+              (string (util/grouped (or (field totals "failed_turns") 0)) " of " (counted turns "turn") " failed."))]])
+
+(registry/defl sentences
+  "What follows the headline: the calls, the cache, the unpriced calls, the
+  failed turns -- each only when it says something."
+  [usage]
+  (seq [[_ s] :in (sentence-facts usage) :when s] s))
+
+(defn sentences-past-totals
+  "The sentences that say what the totals' rows (spend, calls, sessions,
+  cache hit, failed turns) do not: the side work, what the cache saved or
+  cost, the account's calls."
+  [usage]
+  (seq [[what s] :in (sentence-facts usage) :when (and s (index-of what [:side :cache-saved :account]))] s))
 
 # Measured in columns, not bytes: an accented or CJK name keeps its row's
 # columns in line, and a cut never splits a character.  term/width's
