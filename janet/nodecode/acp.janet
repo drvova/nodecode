@@ -369,23 +369,13 @@
     (string/slice result (inc nl))
     result))
 
-(defn- grouped
-  "N with its thousands separated by commas."
-  [n]
-  (def s (string n))
-  (def out @"")
-  (eachp [i c] s
-    (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
-
 (defn- tool-result
   "The tool_call_update a turn.tool_result PAYLOAD closes its call with."
   [payload]
   (def result (result-text (if (string? (payload "result")) (payload "result") "")))
   (def shown (if (> (length result) tool-output-chars)
                (string (string/slice result 0 tool-output-chars) "\n... ("
-                       (grouped (- (length result) tool-output-chars)) " more characters)")
+                       (util/grouped (- (length result) tool-output-chars)) " more characters)")
                result))
   @{"sessionUpdate" "tool_call_update"
     "toolCallId" (or (text (payload "call-id")) "")

@@ -572,25 +572,13 @@
   (string (case c "eur" "€" "usd" "$" (string (string/ascii-upper c) " "))
           (string/format "%.2f" (/ micros 1000000))))
 
-(defn grouped
-  "N as a count grouped by thousands: 41,188."
-  [n]
-  (def s (string/format "%d" (math/floor n)))
-  (def neg (string/has-prefix? "-" s))
-  (def digits (if neg (string/slice s 1) s))
-  (def out @"")
-  (eachp [i ch] digits
-    (when (and (pos? i) (zero? (% (- (length digits) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out ch))
-  (string (if neg "-" "") out))
-
 (defn count-text
   "N requests as a count: 41,188, or with SHORT 41.2k from ten thousand up."
   [n &opt short]
   (def n (max 0 (math/floor (or n 0))))
   (if (and short (>= n 10000))
     (string/format "%.1fk" (/ (math/floor (/ n 100)) 10))
-    (grouped n)))
+    (util/grouped n)))
 
 (def- month-names ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
 

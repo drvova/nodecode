@@ -63,6 +63,18 @@
   (def s (string s))
   (if-let [i (string/find "\n" s)] (string/slice s 0 i) s))
 
+(defn grouped
+  "N, floored, as a count grouped by thousands: 41,188 (-1,234 below zero)."
+  [n]
+  (def s (string/format "%d" (math/floor n)))
+  (def neg (string/has-prefix? "-" s))
+  (def digits (if neg (string/slice s 1) s))
+  (def out @"")
+  (eachp [i ch] digits
+    (when (and (pos? i) (zero? (% (- (length digits) i) 3))) (buffer/push out ","))
+    (buffer/push-byte out ch))
+  (string (if neg "-" "") out))
+
 (defn lines [s] (string/split "\n" (string s)))
 
 (defn count-occurrences [haystack needle]

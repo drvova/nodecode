@@ -15,6 +15,7 @@
 # (?fresh=1), so a top-up bought while the shell was open shows.
 
 (import ../account)
+(import ../util)
 (import ../usage)
 (import ./theme)
 (import ./composer)
@@ -117,9 +118,9 @@
         # the descriptions after them start at one column.
         ;(let [stats [["Spend" (usage/usd-text cost)
                        (string "at API prices"
-                               (if (and (number? unpriced) (pos? unpriced)) (string " · " (account/grouped unpriced) " unpriced") ""))]
-                      ["Model calls" (account/grouped (or (field totals "calls") 0)) "requests to a model"]
-                      ["Sessions" (account/grouped (or (field totals "sessions") 0))
+                               (if (and (number? unpriced) (pos? unpriced)) (string " · " (util/grouped unpriced) " unpriced") ""))]
+                      ["Model calls" (util/grouped (or (field totals "calls") 0)) "requests to a model"]
+                      ["Sessions" (util/grouped (or (field totals "sessions") 0))
                        (usage/counted (or (field totals "turns") 0) "turn")]
                       ["Cache hit" (usage/share-text (field totals "cached_share"))
                        # The header's share is the turns' alone: say this one
@@ -128,14 +129,14 @@
                          "of prompt reads, side work included" "of the prompt reads")]
                       ["First word, typical" (usage/ms-text (field usage "wait_p50_ms"))
                        (string "slow ones " (usage/ms-text (field usage "wait_p90_ms")))]
-                      ["Failed turns" (account/grouped (or (field totals "failed_turns") 0)) "ended in an error"]]
+                      ["Failed turns" (util/grouped (or (field totals "failed_turns") 0)) "ended in an error"]]
                most (max 0 ;(map |(theme/text-display-width (string ($ 1))) stats))]
            (seq [[name value words] :in stats]
              (def value (string value))
              (r name (string (lay/spaces (- most (theme/text-display-width value))) value "  " words))))
         ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (field $ "model"))
-                |(string (account/grouped (or (field $ "calls") 0)) " · " (usage/share-text (field $ "cached_share"))
+                |(string (util/grouped (or (field $ "calls") 0)) " · " (usage/share-text (field $ "cached_share"))
                          " · " (usage/usd-text (field $ "cost_usd"))))
         ;(table (if cost "Costliest sessions" "Busiest sessions") "enter opens one" sessions
                 |(let [title (field $ "title")] (if (and (string? title) (pos? (length title))) title (string (field $ "id"))))
@@ -146,7 +147,7 @@
         ;(table "Folders" "sessions · time · spend" folders
                 (let [tails (zipcoll folders (usage/folder-tails (map |(field $ "folder") folders)))]
                   |(tails $))
-                |(string (account/grouped (or (field $ "sessions") 0)) " · " (usage/ms-text (field $ "ms"))
+                |(string (util/grouped (or (field $ "sessions") 0)) " · " (usage/ms-text (field $ "ms"))
                          " · " (usage/usd-text (field $ "cost_usd"))))])))
 
 (defn- replace-rows

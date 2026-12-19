@@ -1487,16 +1487,6 @@
         (>= n 1024) (string/format "%d KB" (math/round (/ n 1024)))
         (string n " B")))
 
-(defn- thousands
-  "N with its thousands grouped by commas, as ~:d prints it."
-  [n]
-  (def d (string n))
-  (def out @"")
-  (eachp [i c] d
-    (when (and (pos? i) (zero? (% (- (length d) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
-
 (defn- fact [key lane detail &named tone remedy section]
   (def out @{"key" key "label" lane "detail" detail "tone" (string (or tone :ok))})
   (when (and remedy (not= :ok (or tone :ok))) (put out "remedy" remedy))
@@ -1547,7 +1537,7 @@
   (def [bytes n size] (observe/request-bodies-size))
   (when (pos? n)
     (array/push out (fact "requests" "requests kept"
-                          (string (thousands n) " call" (if (= 1 n) "" "s") " in " (size-words bytes)
+                          (string (util/grouped n) " call" (if (= 1 n) "" "s") " in " (size-words bytes)
                                   " (" (size-words size) " as sent), up to " (size-words (observe/bodies-cap))
                                   " (request_bodies.keep_mb)"))))
   out)

@@ -45,16 +45,6 @@
   [s]
   (count |(not= 0x80 (band $ 0xC0)) s))
 
-(defn grouped
-  "N with its thousands grouped by commas, as Lisp's ~:d writes it."
-  [n]
-  (def s (string n))
-  (def out @"")
-  (eachp [i c] s
-    (when (and (pos? i) (zero? (% (- (length s) i) 3))) (buffer/push out ","))
-    (buffer/push-byte out c))
-  (string out))
-
 (def- utf8-peg
   (peg/compile ~(* (any (+ (range "\x01\x7f") (* (range "\xc2\xdf") (range "\x80\xbf"))
                            (* (range "\xe0\xef") (2 (range "\x80\xbf")))
@@ -83,9 +73,9 @@
   PARTS, each [LABEL CHARACTERS]."
   [whole parts]
   (when (and whole (> (characters whole) max-input-characters))
-    (usage "the first prompt comes to " (grouped (characters whole)) " characters ("
-           (string/join (map (fn [[what size]] (string what " " (grouped size))) parts) ", ")
-           "); a turn takes at most " (grouped max-input-characters))))
+    (usage "the first prompt comes to " (util/grouped (characters whole)) " characters ("
+           (string/join (map (fn [[what size]] (string what " " (util/grouped size))) parts) ", ")
+           "); a turn takes at most " (util/grouped max-input-characters))))
 
 (defn prompt-file
   "FILE's text as a first prompt (`--prompt-file FILE'), its trailing
@@ -162,7 +152,7 @@
       (do (array/push images [media-type (util/base64-encode octets)])
         (array/push blocks (string "<file name=\"" name "\">[Image #" (length images) "]</file>")))
       (= octets :too-large)
-      (usage "@" file " is too large: a turn takes " (grouped max-input-characters) " characters of text, an image "
+      (usage "@" file " is too large: a turn takes " (util/grouped max-input-characters) " characters of text, an image "
              (math/floor (/ image-max-bytes 1048576)) " MB")
       (empty? octets) nil
       (let [text (trim-newlines (or (text-of octets)
@@ -216,7 +206,7 @@
   (def text (cond
               (nil? octets) nil
               (= octets :too-large)
-              (usage "stdin holds more than a turn takes (" (grouped max-input-characters) " characters)")
+              (usage "stdin holds more than a turn takes (" (util/grouped max-input-characters) " characters)")
               (or (text-of octets) (usage "stdin is not UTF-8 text; @FILE attaches an image"))))
   (def text (when text (trim-newlines text)))
   (if (util/blank? text)

@@ -564,14 +564,6 @@
 
 (defn- field [o k] (let [v (when (dictionary? o) (get o k))] (if (or (= v :null) (= v false)) nil v)))
 
-(defn- grouped [n]
-  (def s (string/format "%d" (math/floor n)))
-  (def out @"")
-  (eachp [i ch] s
-    (when (and (pos? i) (zero? (% (- (length s) i) 3)) (not= (s (dec i)) 45)) (buffer/push out ","))
-    (buffer/push-byte out ch))
-  (string out))
-
 (defn usd-text
   "VALUE in dollars as a reader counts them, a dash for no price."
   [v]
@@ -627,7 +619,7 @@
     (set labels (seq [[i d] :pairs dirs] (folder-tail d (n i)))))
   labels)
 
-(defn counted [n word] (string (grouped n) " " word (if (= n 1) "" "s")))
+(defn counted [n word] (string (util/grouped n) " " word (if (= n 1) "" "s")))
 
 (defn range-phrase [range]
   (case range "today" "today" "30d" "these 30 days" "all" "all told" "these 7 days"))
@@ -668,7 +660,7 @@
   (filter identity
           @[(when cost (string (counted calls "model call") "."))
             (when (and (number? side-count) (pos? side-count))
-              (string (if (= side-count 1) "1 call was" (string (grouped side-count) " calls were"))
+              (string (if (= side-count 1) "1 call was" (string (util/grouped side-count) " calls were"))
                       " side work, a session's title or a note"
                       (if (number? (field side "cost_usd")) (string ", " (usd-text (field side "cost_usd"))) "") "."))
             (cond (and (number? saved) (> saved 0.005)) (string "Reusing the prompt from cache saved about " (usd-text saved) ".")
@@ -676,13 +668,13 @@
                   (string "Writing the prompt to cache cost about " (usd-text (- saved)) " more than reading it back saved.")
                   (field totals "cached_share") (string "The cache answered " (share-text (field totals "cached_share")) " of prompt reads."))
             (when (pos? acct)
-              (string (if (= acct 1) "1 call ran" (string (grouped acct) " calls ran"))
+              (string (if (= acct 1) "1 call ran" (string (util/grouped acct) " calls ran"))
                       " on your nodecode.ai account, paid in its plan's requests or its credit."))
             (when (pos? unpriced)
-              (string (if (= unpriced 1) "1 call has" (string (grouped unpriced) " calls have"))
+              (string (if (= unpriced 1) "1 call has" (string (util/grouped unpriced) " calls have"))
                       " no price" (if cost ", so the spend is a floor" "") "."))
             (when (pos? turns)
-              (string (grouped (or (field totals "failed_turns") 0)) " of " (counted turns "turn") " failed."))]))
+              (string (util/grouped (or (field totals "failed_turns") 0)) " of " (counted turns "turn") " failed."))]))
 
 # Measured in columns, not bytes: an accented or CJK name keeps its row's
 # columns in line, and a cut never splits a character.  term/width's
@@ -728,7 +720,7 @@
   (unless (empty? models)
     (buffer/push out "\n" (pad "model" 32) " " (pad "calls" 8 true) " " (pad "cache" 6 true) " " (pad "spend" 9 true) "\n")
     (each m (slice models 0 (min 6 (length models)))
-      (buffer/push out (pad (clip (field m "model") 32) 32) " " (pad (grouped (or (field m "calls") 0)) 8 true) " "
+      (buffer/push out (pad (clip (field m "model") 32) 32) " " (pad (util/grouped (or (field m "calls") 0)) 8 true) " "
                    (pad (share-text (field m "cached_share")) 6 true) " " (pad (usd-text (field m "cost_usd")) 9 true) "\n")))
   (def rows (or (field usage "sessions") []))
   (unless (empty? rows)
@@ -737,13 +729,13 @@
       (def title (field r "title"))
       (buffer/push out (pad (clip (if (and title (not (empty? title))) title (field r "id")) 32) 32) " "
                    (pad (clip (folder-tail (field r "folder")) 16) 16) " " (pad (took (field r "ms")) 8 true) " "
-                   (pad (if (field r "cost_usd") (usd-text (field r "cost_usd")) (string (grouped (or (field r "calls") 0)) " calls")) 9 true)
+                   (pad (if (field r "cost_usd") (usd-text (field r "cost_usd")) (string (util/grouped (or (field r "calls") 0)) " calls")) 9 true)
                    "\n")))
   (def folders (or (field usage "folders") []))
   (unless (empty? folders)
     (buffer/push out "\n" (pad "folder" 32) " " (pad "sessions" 16 true) " " (pad "time" 8 true) " " (pad "spend" 9 true) "\n")
     (each f (slice folders 0 (min 5 (length folders)))
-      (buffer/push out (pad (clip (folder-tail (field f "folder")) 32) 32) " " (pad (grouped (or (field f "sessions") 0)) 16 true) " "
+      (buffer/push out (pad (clip (folder-tail (field f "folder")) 32) 32) " " (pad (util/grouped (or (field f "sessions") 0)) 16 true) " "
                    (pad (took (field f "ms")) 8 true) " " (pad (usd-text (field f "cost_usd")) 9 true) "\n")))
   (string out))
 
