@@ -14,6 +14,7 @@
 (import ../../util)
 (import ../../paths)
 (import ../../ui/table)
+(import ../../ui/text)
 
 (defn mspan
   "A styled span over [START END) of a logical line."
@@ -432,20 +433,6 @@
   [all-rows &opt columns]
   (table/widths (seq [_ :range [0 (or columns (max 0 ;(map length all-rows)))]] {}) all-rows math/inf :gap 0))
 
-(defn pack-lines
-  "ITEMS joined into lines of at most WIDTH columns, greedily."
-  [items width &opt joiner]
-  (default joiner " ")
-  (def lines @[])
-  (var current nil)
-  (each item items
-    (def candidate (and current (string current joiner item)))
-    (if (and candidate (> (theme/text-display-width candidate) width))
-      (do (array/push lines current) (set current item))
-      (set current (or candidate item))))
-  (when current (array/push lines current))
-  lines)
-
 (defn table-separator? "Whether LINE is a table's separator row." [line]
   (and (string/find "|" line) (string/find "-" line)
        (truthy? (peg/match ~(* (any " ") (set "|:-") (some (set "|:- ")) -1) line))
@@ -481,19 +468,27 @@
   (if (and content-width
            (not (and (all |(<= (length $) 12) grid)
                      (let [w (table-column-widths grid)] (<= (+ 1 (sum w) (* 3 (length w))) content-width)))))
-    (let [label-width (max 0 ;(map theme/text-display-width (grid 0)))
+    # The labels' column is held to a third of the width: a longer label
+    # wraps in it, bold on each of its rows, and the values keep the rest.
+    (let [label-width (min (max 0 ;(map theme/text-display-width (grid 0)))
+                           (max min-table-key-value-width (math/floor (/ content-width 3))))
           value-indent (min (+ label-width 3) (max 0 (- content-width min-table-key-value-width)))
           value-width (max (- content-width value-indent) min-table-key-value-width)
           out @[]]
       (eachp [ri cells] (array/slice grid 1)
         (unless (zero? ri) (array/push out (lline :tone :markdown-line :rule true)))
         (eachp [i lbl] (grid 0)
-          (def words (filter |(not (empty? $)) (string/split " " (get cells i ""))))
-          (eachp [fi fragment] (let [p (pack-lines words value-width)] (if (empty? p) @[""] p))
-            (def lead (if (zero? fi) (string " " lbl) ""))
+          (def labels (text/wrap lbl (max 1 (- value-indent 3))))
+          # A word wider than the value column (a URL) breaks inside it,
+          # after its last / . - or _ where it can.
+          (def value (string/join (filter |(not (empty? $)) (string/split " " (get cells i ""))) " "))
+          (def values (map (fn [[a b]] (string/trimr (string/slice value a b) " "))
+                           (text/break-fragments value value-width value-width :soft true)))
+          (for k 0 (max (length labels) (length values))
+            (def lead (if-let [l (get labels k)] (string " " l) ""))
             (def pad (max 0 (- value-indent (theme/text-display-width lead))))
-            (array/push out (lline :text (string/trimr (string lead (string/repeat " " pad) fragment) " ")
-                                   :spans (if (zero? fi) @[(mspan 1 (length lead) :bold true)] @[]))))))
+            (array/push out (lline :text (string/trimr (string lead (string/repeat " " pad) (get values k "")) " ")
+                                   :spans (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[]))))))
       out)
     (let [widths (table-column-widths grid (length header))
           alignments (table-alignments separator-line)]

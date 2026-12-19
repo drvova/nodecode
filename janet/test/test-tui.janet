@@ -256,6 +256,20 @@
   (check (find |(= :code ($ :role)) ls) "a fence's lines are code")
   (check (find |(string/find "1" ($ :text)) ls) "the table's cells"))
 
+(deftest "markdown: a table shown as records holds a long header to a third of the width, and a URL in the value column"
+  (def head "Alpha cells hold fifteen plain words so that the table stays easy to count here")
+  (def cell "Delta cells hold fifteen plain words so that the table stays easy to count here too")
+  (def url "https://example.com/resources/a-very-long-path-segment/and-another-one-final-version.html")
+  (def ls (md/markdown-llines (string "| " head " | Beta | Gamma |\n|---|---|---|\n| " cell " | " url " | x |") :width 100))
+  (def texts (map |($ :text) ls))
+  (def at (string/find "Delta" (find |(string/find "Delta" $) texts)))
+  (check (<= at 40) (string/format "the values start within the first 40 columns: %d\n%s" at (string/join texts "\n")))
+  (check (find |(string/has-suffix? "easy to count here too" $) texts) (string/join texts "\n"))
+  (def tail (find |(string/find "version.html" $) texts))
+  (check (and tail (= at (string/find (string/trim tail) tail))) (string "the URL's end stays in the value column: " tail))
+  (check (find |(string/has-prefix? " Alpha" $) texts) "the long label wraps in its column")
+  (check (all |(<= (uitext/display-width $) 100) texts) "no line past the width"))
+
 (deftest "markdown: a number with nothing after it yet is the list's next item, not prose"
   (def ls (md/markdown-llines "9. Humble wombat\n10. Sunny canary\n11." :width 60))
   (def last-line (last ls))
