@@ -321,11 +321,16 @@
         (let [d (os/date (math/floor (/ ms 1000)) true)]
           (string (day-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month))))))
 
+(defn- folder-parts [path]
+  (filter |(not (empty? $)) (string/split "/" (util/home-abbreviated (or path "")))))
+
 (defn short-folder
   "PATH as a session row names it: ~ for the home, and past WIDTH columns
   (32 unless said) its last folders under …/, the end that tells two
-  folders apart."
-  [path &opt width]
+  folders apart.  When its last SHARED folders end another folder listed
+  too, the one before them is what tells the two apart: kept, as
+  …/one/…/last, where the end alone would not reach it."
+  [path &opt width shared]
   # The room it is given, down to the six columns a folder's name needs
   # (session-tree-rows leaves out a folder with less): a wider floor ran
   # past the column, which cut it to a lone `…'.
@@ -338,7 +343,10 @@
       (while (and (>= i 0) (<= (+ (length (parts i)) 1 (length tail)) (- width 2)))
         (set tail (string (parts i) "/" tail))
         (-- i))
-      (string "…/" tail))))
+      (def telling (- (length parts) (or shared 0) 1))
+      (def marked (when (and (>= telling 0) (>= telling i) (>= (or shared 0) 2))
+                    (string "…/" (parts telling) "/…/" (last parts))))
+      (if (and marked (<= (text/display-width marked) width)) marked (string "…/" tail)))))
 
 (defn session-tree-rows
   "The sessions dialog's rows from ENTRIES, the directory in fork-tree order
@@ -403,6 +411,16 @@
   # The folder gets one room on every row, so it reads the same on each
   # row it names: what the age and the widest forks count leave, or, when
   # that names nothing, what the age leaves, the forks count dropped.
+  # Each folder's last folders that end another listed folder too: the
+  # cut keeps the one before them, so two folders never read the same.
+  (def folders (distinct (map |(folder-parts (get-in $ [1 "working_directory"])) listed)))
+  (defn shared-end [parts]
+    (max 0 ;(seq [other :in folders :unless (deep= other parts)]
+              (var n 0)
+              (while (and (< n (length parts)) (< n (length other))
+                          (= (parts (- (length parts) n 1)) (other (- (length other) n 1))))
+                (++ n))
+              n)))
   (def room (when detail-width
               (def widest (max 0 ;(map |(length (forks-text ($ 2))) listed)))
               (def beside (- detail-width 8 2 widest))
@@ -416,7 +434,8 @@
                          second (cond one-folder (string/format "%-8s" (msgs e))
                                       # Under six columns a folder is a lone "…" that names nothing: none.
                                       (and room (< room 6)) ""
-                                      (short-folder (e "working_directory") room))
+                                      (short-folder (e "working_directory") room
+                                                    (shared-end (folder-parts (e "working_directory")))))
                          full (string/trimr (string age "  " second forks))]
                      # Short of room, whole columns go, never part of one: the
                      # forks, then the messages or folder, then the age.

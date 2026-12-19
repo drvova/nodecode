@@ -231,6 +231,16 @@
   (def wide (commands/session-tree-rows entries @{} "s-b" NOW-MS 30))
   (check (string/find "/v" ((find |(= "s-b" ($ :value)) wide) :detail)) "with room, the folder shows"))
 
+(deftest "sessions: two folders with one end read apart, the folder that differs kept"
+  (check (= "…/r19c/…/work" (commands/short-folder "/tmp/x/r19c/home/work" 14 2)) (commands/short-folder "/tmp/x/r19c/home/work" 14 2))
+  (def es [@{"id" "s-p" "title" "say hi" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/tmp/scratch/r19c/home/work"}
+           @{"id" "s-q" "title" "run ls" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/tmp/scratch/tui/home/work"}])
+  (def rows (commands/session-tree-rows es @{} nil NOW-MS 24))
+  (def p ((find |(= "s-p" ($ :value)) rows) :detail))
+  (def q ((find |(= "s-q" ($ :value)) rows) :detail))
+  (check (string/find "r19c" p) (string "the first names r19c: " p))
+  (check (string/find "tui" q) (string "the second names tui: " q)))
+
 (deftest "snapshots: Fresh from files offers no rename or delete"
   (def model (m/make-model :session-id "s-b"))
   (frame/update model (msg/window-size 100 30))
