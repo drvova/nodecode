@@ -9,6 +9,7 @@
 
 (use /test/harness)
 (import /nodecode/util)
+(import /nodecode/tui/format)
 (import /nodecode/json)
 (import /nodecode/store)
 (import /nodecode/organism)
@@ -116,6 +117,10 @@
   (check (= "2 boxes" (util/plural 2 "box")))
   (check (= "key" (util/plural-word 1 "key")))
   (check (= "keys" (util/plural-word 2 "key"))))
+
+(deftest "a token count reads one way in the TUI, the import report and the relief warning"
+  (each [n want] [[999 "999"] [12345 "12.3k"] [110000000 "110M"] [5100000000 "5.1B"] [999949999 "999.9M"]]
+    (check (= want (format/format-token-count n)) (string n " is " want))))
 
 (deftest "generations: listed newest first, and a rollback"
   (generations/seal! "test one")

@@ -85,7 +85,7 @@
 
 (defn format-token-count
   "Compact token count: plain below 1000, tenth-precision k to a million,
-  tenth-precision M past it, a trailing .0 dropped."
+  M to a billion, B past it, a trailing .0 dropped."
   [value]
   (def v (or value 0))
   (defn tenths-of [unit suffix]
@@ -93,7 +93,8 @@
     (string (math/floor (/ tenths 10)) (if (pos? (% tenths 10)) (string "." (% tenths 10)) "") suffix))
   (cond (< v 1000) (string/format "%d" v)
         (< v 999950) (tenths-of 1000 "k")
-        (tenths-of 1000000 "M")))
+        (< v 999950000) (tenths-of 1000000 "M")
+        (tenths-of 1000000000 "B")))
 
 (defn usd-text
   "VALUE in dollars as a reader counts them: cents, a tenth of one under a

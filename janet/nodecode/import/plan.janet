@@ -36,6 +36,7 @@
 
 (import ../util)
 (import ../json)
+(import ../tui/format)
 (import ../paths)
 (import ../config)
 (import ../layer)
@@ -303,14 +304,6 @@
       (some (fn [f] (and (= id (f :id)) (find |(= k (model-key $)) (or (v f :models) []))))
             (plan-facts plan :provider))))
 
-(defn token-count
-  "TOKENS as a report says it: 110M, 5.1B."
-  [n]
-  (cond (>= n 1e9) (string/format "%.1fB" (/ n 1e9))
-        (>= n 1e6) (string (math/round (/ n 1e6)) "M")
-        (>= n 1e3) (string (math/round (/ n 1e3)) "k")
-        (string/format "%d" n)))
-
 (defn passed-over-model
   "When the homes ran another model than PICK more, on a credential that
   stays behind: the reason naming the providers this import lands that
@@ -333,7 +326,7 @@
                   (string id " as " s)))
     (def signed (some |(find (fn [f] (= $ (f :world))) (plan-facts plan :oauth)) (top :worlds)))
     (string (top :model) " is what " (string/join (map worlds/world-label (reverse (top :worlds))) " and ")
-            " ran most lately (" (token-count (top :tokens)) " tokens over " (util/plural (top :days) "day") "), on "
+            " ran most lately (" (format/format-token-count (top :tokens)) " tokens over " (util/plural (top :days) "day") "), on "
             (if signed "a sign-in that stays there" "a key that did not come over") "; "
             (if (empty? routes)
               "no key here serves it: /models connects one"
@@ -370,7 +363,7 @@
                 :reason (cond
                           t (string model " on " prov (if effort (string " at " effort " effort") "")
                                     ", the model " (string/join (map worlds/world-label (t :worlds)) " and ")
-                                    " ran most lately: " (token-count (t :tokens)) " tokens over "
+                                    " ran most lately: " (format/format-token-count (t :tokens)) " tokens over "
                                     (util/plural (t :days) "day") " of the last " tally/days ", last on "
                                     (string/slice (text/iso-time (t :last)) 0 10))
                           (nil? written) (string model " on " prov)

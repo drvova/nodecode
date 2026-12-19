@@ -120,16 +120,9 @@
   (def d (os/date unix true))
   (string/format "%04d-%02d-%02d %02d:%02d" (d :year) (inc (d :month)) (inc (d :month-day)) (d :hours) (d :minutes)))
 
-(defn- duration-text [seconds]
-  (var left (math/floor seconds))
-  (def out @[])
-  (each [unit n] [["d" 86400] ["h" 3600] ["m" 60]]
-    (when (>= left n) (array/push out (string (math/floor (/ left n)) unit)) (set left (% left n))))
-  (if (empty? out) (string left "s") (string/join out " ")))
-
 (defn- left-text [unix at]
   (def d (- unix at))
-  (cond (< (math/abs d) 60) "now" (pos? d) (string "in " (duration-text d)) (string (duration-text (- d)) " ago")))
+  (cond (< (math/abs d) 60) "now" (pos? d) (string "in " (util/duration-text d)) (string (util/duration-text (- d)) " ago")))
 
 (defn- last-phrase [r]
   (if-let [l (r "last")]
@@ -171,7 +164,7 @@
    (fact "last" (string (last-phrase r) (if-let [l (get-in r ["last" "line"])] (string " " (util/one-line l :cap 120)) "")))
    ;(if-let [d (r "cwd")] [(fact "folder" (util/home-abbreviated d))] [])
    (fact "session" (r "session"))
-   ;(if-let [t (r "timeout")] [(fact "timeout" (duration-text t))] [])
+   ;(if-let [t (r "timeout")] [(fact "timeout" (util/duration-text t))] [])
    ;(if-let [c (r "check")] [(fact "check" c)] [])
    ;(if-let [o (r "origin")] [(fact "from" o)] [])
    ;(if-let [rep (r "report")] [(fact "report" (string "waiting to be sent since " (local-text (rep "at"))))] [])
