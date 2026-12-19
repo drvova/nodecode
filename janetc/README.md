@@ -457,10 +457,9 @@ same way; compile time is a warm-cache `build --exe`):
   mask and status) and frame, then the 254 byte, token and id. `unmarshal`
   returns the same object while it is alive; bytes written by another process fail to
   unmarshal with a message saying why. `JANETC_MARSHAL_TRACE=1` reports each closure or fiber
-  that falls back to identity and the reason. (Running every fiber of a recorded closure on
-  the interpreter, so suspended fibers always have frames, was considered and not done: the
-  bytecode copy of a closure copies its captured values, so a `var` shared between the fiber and
-  native code would silently stop being shared, and the fiber would run interpreted.)
+  that falls back to identity and the reason. (An opt-in mode that runs `fiber/new` of a recorded
+  closure on the interpreter, so a suspended fiber has frames to write, was designed and not
+  implemented; see "Design note: interpreted fibers for marshalling" below.)
   A `core/peg` is written as Janet writes it: the bytecode length, constant count,
   Janet PEG bytecode (from a port of `peg.c`'s compiler) and constants. `unmarshal` checks the
   bytecode as `peg_unmarshal` does and rebuilds a pattern from it (one grammar rule per
@@ -631,3 +630,32 @@ same way; compile time is a warm-cache `build --exe`):
   files, OS, the event loop) matched up to two differences, both fixed since: `peg/find-all`
   counts overlapping matches, and `file/write` rejects numbers; its last lines (after that
   error stopped Janet) have not been re-run against Janet. `posix`, `netunix` and `cliflags` (POSIX paths, `os/spawn` with `:e`, which the Windows spawn path does not support yet) are skipped on Windows.
+
+## Design note: interpreted fibers for marshalling
+
+Goal: a flag (say `(setdyn :janetc-interpret-fibers true)`) under which `fiber/new` of a native
+closure with a recorded source form uses the closure's bytecode copy, so the fiber can later be
+marshalled mid-execution as `LB_FIBER`. Not implemented, because its correctness cannot be
+guaranteed with what the runtime records today:
+
+- **Sharing.** The bytecode copy fills its funcenvs from the closure's captures thunk, i.e. with
+  the values of the captured locals at copy time. A captured `var` is a Chez variable assigned
+  with `set!`; Chez boxes it privately, and that box cannot be handed to the interpreter. After
+  the copy, writes by native code are not seen by the fiber and vice versa. Arrays, tables and
+  other reference values stay shared (same objects), so only rebinding is lost.
+- **No mutability information at run time.** Lowering gives every local the same kind (`var` in
+  `lower.sls` covers `def`, `var` and parameters), and the captures thunk records names, values
+  and activation tokens only. So the runtime cannot restrict the mode to closures whose captures
+  are immutable, and a check on the bytecode (no `SETU`) misses native writes the fiber reads.
+- **Globals.** The bytecode compiler resolves globals through the environment table (a `var`
+  through its `:ref` array). Whether native code reads the same `:ref` array depends on how the
+  binding was lowered (top-level locals of a compiled program are Chez variables), so this too
+  would need a per-binding guarantee.
+
+A sound implementation needs a compile-time switch (paid only by programs that ask for it):
+lower every local that is both assigned and captured by a recorded closure into an explicit cell
+that is also the interpreter's funcenv slot (one funcenv object per activation, as Janet does),
+and make top-level `var`s of such programs `:ref` arrays. The restricted variant that is sound
+today is narrower: closures whose bytecode has no environments and refer to no assignable
+global. The interpreted fiber also runs slower and reports interpreter stack frames, and is still
+not marshallable while suspended inside a native callee (the existing error says so).
