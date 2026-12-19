@@ -111,10 +111,12 @@
                       :value {:move :rewind :restore-files false})
    # With no file changed the code rewind is the plain one: not offered.
    ;(if (and (value :checkpoint-id) (not= 0 count))
+      # A label as short as its siblings', so the three share two columns.
       [(dialog/picker-row
-         :label (if (int? count)
-                  (string "Rewind to before this message + code changes (" count " file" (if (= 1 count) "" "s") " changed)")
-                  "Rewind to before this message + code changes")
+         :label "Rewind + code changes"
+         :detail (if (int? count)
+                   (string "the prompt returns; " count " file" (if (= 1 count) " goes" "s go") " back")
+                   "the prompt returns; the files go back")
          :value {:move :rewind :restore-files true})]
       [])])
 

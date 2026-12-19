@@ -345,4 +345,15 @@
   (check (= false (models/decider-answers? (string "http://127.0.0.1:" port))) "a closed port does not")
   (check (nil? (models/decider-answers? "not a url")) "an address it cannot read: no verdict"))
 
+(deftest "model picker at 40 columns: the window's size gives way before a name loses its version"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 40 12))
+  (dialog/open-picker-dialog model "Models"
+                             (models/models-rows {"models" [{"provider" "anthropic" "model" "claude-sonnet-5-5" "name" "Claude Sonnet 5.5" "context" 1000000}
+                                                            {"provider" "anthropic" "model" "claude-sonnet-5" "name" "Claude Sonnet 5" "context" 200000}]})
+                             nil)
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Claude Sonnet 5.5" $) rows) (string/join rows "\n"))
+  (check (not (find |(string/find "1M…" $) rows)) "no size cut to a stub"))
+
 (finish)

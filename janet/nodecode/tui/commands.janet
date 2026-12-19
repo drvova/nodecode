@@ -1565,7 +1565,7 @@
                                            (fn [model r]
                                              (if-let [sid (get-in r ["response" "session_id"])]
                                                (do (switch-to model sid)
-                                                 (show model "New session: ctrl+s goes back to the one before"))
+                                                 (show model "New session: ctrl+s lists the one before"))
                                                (show model (or (r "message") "could not start a session") :error-p true))))))
                 "rename" (fn [model args]
                            (def sid (session-id model))

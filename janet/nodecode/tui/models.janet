@@ -241,7 +241,10 @@
       (set last-p (r "provider"))
       (array/push out (row :label (r "provider") :heading true)))
     (array/push out (row :label (or (r "name") (r "model")) :value [(r "provider") (r "model")]
-                         :key (r "provider") :detail (if-let [c (r "context")] (string (if (number? c) (format/format-token-count c) c) " context") ""))))
+                         :key (r "provider") :detail (if-let [c (r "context")] (string (if (number? c) (format/format-token-count c) c) " context") "")
+                         # The window's size only qualifies the name: narrow, it goes before
+                         # the name loses its version (Claude Sonnet 5… is no model).
+                         :detail-yields true)))
   out)
 
 (defn land-model
