@@ -17,7 +17,7 @@
 ;; `import`/`use` splice a module's forms in place, with its top-level names prefixed.
 (library (janetc lower)
   (export lower-program eval-names set-eval-prelude!
-          $eval $eval-string $compile $curenv $dofile $make-env $import* $require jmacro-value jmodule-ref
+          $eval $eval-string $compile $curenv $dofile $make-env $import* $require jmacro-value jmodule-ref jmodule-set!
           janetc-global jgensym)
   (import (except (chezscheme) map) (janet runtime) (janetc reader))
 
@@ -216,6 +216,10 @@
   (define (expand-macros x env)
     (let ([m (macro-form? x env)])
       (cond [m (expand-macros (call-macro m x) env)]
+            ;; Under runtime eval a private def or var keeps Janet's :private attribute, so its
+            ;; environment entry is not exported by import*.
+            [(and eval-env (pair? x) (memq (car x) '(def- var-)) (pair? (cdr x)) (pair? (cddr x)))
+             (cons* (if (eq? (car x) 'def-) 'def 'var) (cadr x) ($kw "private") (cddr x))]
             [(and (pair? x) (assq (car x) '((def- . def) (var- . var) (defn- . defn) (defmacro- . defmacro))))
              => (lambda (p) (cons (cdr p) (cdr x)))]
             [else x])))
@@ -664,6 +668,11 @@
       (cond [(not (jtable? e)) ($error ($string "unknown symbol " (symbol->string x)))]
             [(jarray? ($get e ($kw "ref"))) ($get ($get e ($kw "ref")) 0)]
             [else ($get e ($kw "value"))])))
+  (define (jmodule-set! x v)
+    (let* ([env ($curenv)] [e (if (jtable? env) ($get env x) jnil)])
+      (if (and (jtable? e) (jarray? ($get e ($kw "ref"))))
+          ($put ($get e ($kw "ref")) 0 v)
+          ($error ($string "cannot set constant " (symbol->string x))))))
 
   ;; ---- blocks ------------------------------------------------------------------------
   (define (def-form? x) (and (pair? x) (memq (car x) '(def var))))
@@ -754,6 +763,33 @@
                       [(or (eq? v #f) (eq? v 'nil) (eq? v jnil)) 'off]
                       [else #f])))))
   (define (lower-body forms env) (lower-body* forms env #f))
+  ;; A top-level var under runtime eval (a module loaded by require or import*, dofile,
+  ;; eval-string): as Janet's compiler does (specials.c varleaf), its entry @{:ref @[v]} with
+  ;; the attributes goes in the environment when the form is compiled, and the var lives in
+  ;; that ref array. Later references and sets, in this form or in later ones and in importers
+  ;; (whose entries inherit from this one), read and write the array.
+  (define (eval-top-var f more env)
+    (let* ([pat (cadr f)] [val (car (last-pair f))] [attrs (reverse (cdr (reverse (cddr f))))])
+      (with-scope-defs val env
+        (lambda (env)
+          (let-values ([(binds names) (destructure pat (lower val env) env)])
+            (let ([refs (map (lambda (n)
+                               (let ([r ($array/new 1)] [e ($make-table)])
+                                 ($array/push r jnil)
+                                 (for-each (lambda (a)
+                                             (cond [(jkw? a) ($put e a #t)]
+                                                   [(string? a) ($put e ($kw "doc") a)]
+                                                   [(jstruct? a) (let loop ([kv (sorted-kvs a)]) (unless (null? kv) ($put e (car kv) (cadr kv)) (loop (cddr kv))))]
+                                                   [else (fail "cannot add metadata ~a to binding ~a" ($describe a) n)]))
+                                           attrs)
+                                 ($put e ($kw "ref") r)
+                                 ($put eval-env n e)
+                                 r))
+                             names)]
+                  [last (caar (last-pair binds))])
+              `(let* ,binds
+                 ,@(map (lambda (n r) `($put ',r 0 ,(mangle n))) names refs)
+                 ,(if (null? more) last (lower-body* more env #t)))))))))
   ;; Top-level defs whose value is a quoted constant: name -> the quoted datum.
   (define top-quoted (make-eq-hashtable))
   ;; A top-level (eval 'form) or (eval name), name a top-level def of a quoted constant, runs
@@ -798,6 +834,8 @@
                `(begin (set! ,(mangle n) ,(lower (car (last-pair f)) env))
                        ,@entries
                        ,(if (null? more) (mangle n) (lower-body* more env top?))))]
+            [(and (def-form? f) (eq? (car f) 'var) eval-env top? (= fn-depth 0))
+             (eval-top-var f more env)]
             [(def-form? f)
              ;; (def pattern doc/meta... value): the value is always the last element.
              (let ([pat (cadr f)] [val (car (last-pair f))])
@@ -996,9 +1034,21 @@
   (define (lower-set target val env)
     (cond
       [(symbol? target)
-       (unless (bound? env target) (fail "set: unknown variable ~a" target))
-       (note-ref! env target)
-       (let ([t (temp "v")]) `(let ([,t ,(lower val env)]) (set! ,(mangle target) ,t) ,t))]
+       (if (bound? env target)
+           (begin
+             (note-ref! env target)
+             (let ([t (temp "v")]) `(let ([,t ,(lower val env)]) (set! ,(mangle target) ,t) ,t)))
+           ;; A var of a module required at run time, or a top-level var under eval: its
+           ;; environment entry's :ref array holds the value.
+           (let ([e (cond [(and (not free-symbol-hook) (runtime-prefixed? target)) 'module]
+                          [(and (jtable? eval-env) ($get eval-env target))
+                           => (lambda (e) (and (jtable? e) (jarray? ($get e ($kw "ref"))) e))]
+                          [else #f])]
+                 [t (temp "v")])
+             (unless e (fail "set: unknown variable ~a" target))
+             `(let ([,t ,(lower val env)])
+                ,(if (eq? e 'module) `(jmodule-set! ',target ,t) `($put ',($get e ($kw "ref")) 0 ,t))
+                ,t)))]
       [(and short-fn-body? (pair? target) (memq (car target) '(++ -- += -= *= /=)) (not (bound? env (car target))))
        (fail "expected 2 element tuple for l-value to set")]
       [(and (pair? target) (= (length target) 2))
