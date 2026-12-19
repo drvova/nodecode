@@ -184,7 +184,12 @@
     # on Windows (5,442,287 on Linux), the eager part to 2,112,269: no
     # module landed eager, the TUI's pack grew.  Its limit moved to
     # 5,500,000, its room kept.
-    (check (< (x :image) 5500000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
+    # The r18 and r19 rounds (help words, any-case verbs, wrapped prose
+    # rows, the channel guide's cut marker, the one-row dialog stub, turn
+    # numbers that agree) took the image to 5,502,592 on Windows, the eager
+    # part to 2,116,230: no module landed eager, the TUI's pack grew.  Its
+    # limit moved to 5,560,000, its room kept.
+    (check (< (x :image) 5560000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2150000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
     (check (< (x :tables) 2760) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
