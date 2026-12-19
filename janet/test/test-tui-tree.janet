@@ -133,11 +133,22 @@
   (check (= 1 (length (n1 :calls))) "the call filed under its turn")
   (check (= 5000 (n1 :span)))
   (def ctx (tree/tree-fold-context state))
-  (check (string/has-prefix? " 3 turns · 2 branches · " ctx) "the graph's measure")
+  (check (string/has-prefix? " 3 turns · 1 branch · " ctx) (string "the graph's measure: the main line is no branch: " ctx))
   (check (string/find (tree/metro-clock (format/iso-8601-ms "2026-08-03T12:00:00.000Z")) ctx) "from the first turn's clock")
   (def at (format/iso-8601-ms "2026-08-03T18:10:00.000Z"))
   (check (= (format/format-clock-minute at) (tree/metro-clock at)) "the clock the transcript shows for the same turn"))
 
+
+(deftest "tree: the context counts branches off the main line, and names the day of a span not today's"
+  (def linear (tree/tree-fold-index (filter |(not= "t3" ($ "turn_id")) listing)))
+  (def first-ms (format/iso-8601-ms "2026-08-03T12:00:00.000Z"))
+  (def ctx (tree/tree-fold-context linear first-ms))
+  (check (not (string/find "branch" ctx)) (string "a session on one line has no branch: " ctx))
+  (check (not (string/find "Aug" ctx)) (string "a span today's alone gives clock times: " ctx))
+  (def later (tree/tree-fold-context linear (+ first-ms (* 5 86400000))))
+  (def [_ words] (format/local-date (math/floor (/ first-ms 1000))))
+  (check (string/find (string " · " words " " (tree/metro-clock first-ms) " → ") later)
+         (string "a span from another day names it: " later)))
 (deftest "tree: a recap is a note on its turn, and a recap at the head puts the head there"
   (def entries
     @[@{"kind" "user_message" "turn_id" "a" "log_position" 1 "on_head_chain" true "prompt" "ask" "parent_turn_id" :null}
@@ -190,7 +201,7 @@
   (check (= "Session tree" (d :title)))
   (check (deep= @["t1" "t2" "t3"] (map |(get-in $ [:value :turn-id]) (dialog/picker-visible-rows d))) "a row per turn, folded")
   (check (= "t2" (get-in (dialog/picker-highlighted-row d) [:value :turn-id])) "the selection opens on the head")
-  (check (string/has-prefix? " 3 turns · 2 branches" (d :context)) "the graph's measure is the context")
+  (check (string/has-prefix? " 3 turns · 1 branch" (d :context)) "the graph's measure is the context")
   (def frame (string/join (frame/compose-frame model) "\n"))
   (check (string/find " HEAD " frame) "the head's tag")
   (check (string/find "◉" frame) "its mark")

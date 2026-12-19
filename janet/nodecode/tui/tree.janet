@@ -566,16 +566,29 @@
         @[]))))
 
 (defn tree-fold-context
-  "The /tree context: how many turns, on how many lines, from the first
-  one's clock time to the last one's end."
-  [state]
+  "The /tree context: how many turns, how many branches off the main line
+  (none said when there are none), from the first one's clock time to the
+  last one's end, each end's day named (`Mon 14 Dec 3:53 AM') unless the
+  span is today's alone (NOW-MS, the clock, unless given)."
+  [state &opt now-ms]
   (def nodes (state :nodes))
-  (def lines (count |(not (empty? ($ :nodes))) (get-in state [:layout :lines])))
+  (def branches (dec (count |(not (empty? ($ :nodes))) (get-in state [:layout :lines]))))
   (def starts (seq [n :in nodes :when (n :start)] (n :start)))
   (def ends (seq [n :in nodes :when (n :start)] (+ (n :start) (or (n :span) 0))))
-  (string " " (util/plural (length nodes) "turn") " · " (util/plural lines "branch")
-          (if (empty? starts) ""
-            (string " · " (metro-clock (min ;starts)) " → " (metro-clock (max ;ends))))))
+  (defn day [ms] (format/local-date (math/floor (/ ms 1000))))
+  (def span
+    (unless (empty? starts)
+      (def [from to] [(min ;starts) (max ;ends)])
+      (def [today] (day (or now-ms (* 1000 (os/time)))))
+      (def [[from-day from-words] [to-day to-words]] [(day from) (day to)])
+      (cond (and (deep= from-day today) (deep= to-day today))
+            (string (metro-clock from) " → " (metro-clock to))
+            (deep= from-day to-day)
+            (string from-words " " (metro-clock from) " → " (metro-clock to))
+            (string from-words " " (metro-clock from) " → " to-words " " (metro-clock to)))))
+  (string " " (util/plural (length nodes) "turn")
+          (if (pos? branches) (string " · " (util/plural branches "branch")) "")
+          (if span (string " · " span) "")))
 
 # ---------------------------------------------------------------- the fold
 # A session of 20 turns and 270 tool calls is 290 rows: the turns drown in

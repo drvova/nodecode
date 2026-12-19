@@ -313,21 +313,14 @@
   (dialog/set-dialog model d)
   nil)
 
-(defn- local-day [ms]
-  (def d (os/date (math/floor (/ ms 1000)) true))
-  [(d :year) (d :month) (d :month-day)])
-
-(def- month-names ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"])
-(def- day-names ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"])
-
 (defn session-day-heading
   "The heading over a day's sessions: Today, Yesterday, else Mon 13 Oct."
   [ms now-ms]
-  (def day (local-day ms))
-  (cond (deep= day (local-day now-ms)) "Today"
-        (deep= day (local-day (- now-ms 86400000))) "Yesterday"
-        (let [d (os/date (math/floor (/ ms 1000)) true)]
-          (string (day-names (d :week-day)) " " (inc (d :month-day)) " " (month-names (d :month))))))
+  (defn day [ms] (format/local-date (math/floor (/ ms 1000))))
+  (def [date words] (day ms))
+  (cond (deep= date (first (day now-ms))) "Today"
+        (deep= date (first (day (- now-ms 86400000)))) "Yesterday"
+        words))
 
 (defn- folder-parts [path]
   (filter |(not (empty? $)) (string/split "/" (util/home-abbreviated (or path "")))))
