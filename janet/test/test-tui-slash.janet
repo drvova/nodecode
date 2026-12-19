@@ -3060,4 +3060,20 @@
   (commands/execute-slash-command model "/gateway zz")
   (check (string/find "/gateway setup [CHANNEL]" (status-said model)) (status-said model)))
 
+(deftest "header: where the usage lane cannot stand, the title takes the whole row rather than a dozen columns"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (defn header-row [w title]
+    (def model (frame-model w 12))
+    (ig/ingest-submitted-prompt (model :state) "hello")
+    (put model :session-title title)
+    (put (model :state) :session-usage @{:input 1 :output 1 :cost-known true :cost 0.007})
+    (put (model :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m-h"})
+    (string/trim (lay/plain-frame-row ((frame/compose-frame model) 1))))
+  (each [title shown] [["Reply verbatim with provided markdown" "Reply verbatim…"]
+                       ["Run sleep 2 then say done" "Run sleep 2 then…"]]
+    (def row (header-row 24 title))
+    (check (= shown row) (string/format "24 columns: %q" row)))
+  (check (string/find "0.5%/1M" (header-row 26 "Run sleep 2 then say done")) "the lane still shows where it fits")
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)

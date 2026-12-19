@@ -235,7 +235,12 @@
                              [cost (fn [r] (>= (- r cost) 12))]))])
           k (header-title-step full room steps)
           id (and has-id (pos? k) (= k (dec (length steps))))
-          title (text/clip-at-word full (max 12 (- room ((steps k) 0))))
+          cut (text/clip-at-word full (max 12 (- room ((steps k) 0))))
+          # Where even the bare lane cannot stand beside the least title
+          # (a dozen columns), the bar would drop it: the title then takes
+          # the whole room rather than the dozen the lane left it.
+          right (and right (<= (+ (text/display-width cut) one -1) room) right)
+          title (if right cut (text/clip-at-word full room))
           left (if id
                  [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
                  [(seg :text title :tone :session-title)])
