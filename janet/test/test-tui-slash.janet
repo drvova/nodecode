@@ -2576,4 +2576,27 @@
   (check (= "No command after /: /help lists them" (status-said model)) (status-said model))
   (check (get-in model [:composer-status :error-p]) "said as a refusal"))
 
+(deftest "slash: /resume ID opens that session and says so; the line shell's admin words are unknown here"
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= path "/api/gateway/sessions/s-other")
+                                         @{"session_id" "s-other" "cwd" "/tmp" "title" "Calc session"}
+                                         @{:error "session does not exist"}))))
+  (commands/execute-slash-command model "/resume s-other")
+  (check (= "s-other" (model :session-id)) "switched")
+  (check (= "Opened “Calc session”" (status-said model)) (status-said model))
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/resume s-nope")
+  (check (= "s-other" (model :session-id)) "an unknown id moves nothing")
+  (check (= "/resume s-nope" (editor/value (model :editor))) "the line stays to fix")
+  (check (= "No session s-nope here: /sessions lists them" (status-said model)) (status-said model))
+  (set commands/api-call was)
+  (each line ["/add" "/remove x" "/rollback 99" "/state"]
+    (def model (frame-model 100 30))
+    (type-string model line)
+    (press model :enter)
+    (check (string/has-prefix? "Unknown command /" (status-said model)) (string line ": " (status-said model)))
+    (check (= line (composer-value model)) (string line ": kept"))))
+
 (finish)

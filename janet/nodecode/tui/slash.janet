@@ -27,7 +27,7 @@
   "The builtin catalog, in the dropdown's and the help dialog's order."
   @[(entry "help" "Show commands and key bindings" :args "[WORDS]" :own-help true :keybind :help)
     (entry "clear" "Start a fresh session" :aliases ["new"])
-    (entry "sessions" "Pick a session and switch to it" :aliases ["agents"] :keybind :sessions-dialog)
+    (entry "sessions" "Pick a session and switch to it" :args "[ID]" :aliases ["agents" "resume"] :keybind :sessions-dialog)
     (entry "rename" "Name this session, or show its name" :args "[NAME]"
            :help-detail "The name /sessions and the web sidebar show: one line, at most 64 characters. It shows the name, asks for a new one, or gives back the name the first prompt makes. F2 on a row in /sessions renames that session")
     (entry "export" "Save this session as Markdown" :args "[PATH]"

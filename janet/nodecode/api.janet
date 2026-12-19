@@ -166,9 +166,23 @@
     (unless (and (s "parent") (ids (s "parent"))) (emit s 0 [] false)))
   out)
 
+(defn shown-name
+  "The name SID goes by: its title, else its first prompt's first line
+  (at most 64 characters); standing by, the name kept for its first prompt,
+  else `Fork of' its parent's name, as its header says; else \"\"."
+  [sid]
+  (or (get (store/session (st) sid) "title")
+      (when-let [p (store/first-prompt-line (events-of sid))] (first (util/clip-words p 64)))
+      (when-let [sb (standby sid)]
+        (or (sb :title)
+            (when-let [parent (sb :parent)]
+              (def p (shown-name parent))
+              (unless (empty? p) (first (util/clip-words (string "Fork of " p) 64))))))
+      ""))
+
 (defn- session-json [s]
   (def out @{"session_id" (s :id) "cwd" (s "cwd") "parent" (or (s "parent") :null)
-             "created_at" (s :created-at)})
+             "created_at" (s :created-at) "title" (shown-name (s :id))})
   (when-let [a (s "anchor-turn-id")]
     (put out "anchor_turn_id" a)
     (put out "anchor_log_position" (or (s "fork_cursor") :null)))
@@ -338,20 +352,6 @@
            (error-response 405 "method_not_allowed" "unsupported session control operation"))))
 
 # ------------------------------------------------------------- naming
-
-(defn shown-name
-  "The name SID goes by: its title, else its first prompt's first line
-  (at most 64 characters); standing by, the name kept for its first prompt,
-  else `Fork of' its parent's name, as its header says; else \"\"."
-  [sid]
-  (or (get (store/session (st) sid) "title")
-      (when-let [p (store/first-prompt-line (events-of sid))] (first (util/clip-words p 64)))
-      (when-let [sb (standby sid)]
-        (or (sb :title)
-            (when-let [parent (sb :parent)]
-              (def p (shown-name parent))
-              (unless (empty? p) (first (util/clip-words (string "Fork of " p) 64))))))
-      ""))
 
 (defn set-title!
   "Name SID TITLE, one line of at most 64 characters; \"\" gives back the

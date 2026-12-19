@@ -519,6 +519,29 @@
     (set up (get-in by-id [up "parent_id"])))
   open)
 
+(defn- say-opened
+  "Say which session is open now, by TITLE (its name or first prompt, else
+  nil), and have the header name it so (a fork by its own prompt)."
+  [model title]
+  (when (and title (not (string/has-prefix? "Draft: " title)))
+    (put model :session-label (util/first-line (string/trim title))))
+  (show model (if title (string "Opened “" (text/clip (util/first-line (string/trim title)) 48) "”")
+                "Opened the session")))
+
+(defn- resume-session
+  "/sessions ID (or /resume ID): switch to the session ID and say so as
+  the picker does; an ID no session has is refused, LINE kept to fix."
+  [model sid line]
+  (if (= sid (session-id model))
+    (show model "Already in this session")
+    (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
+              (fn [model v]
+                (if (v :error)
+                  (composer/refuse-line model line (string "No session " sid " here: /sessions lists them"))
+                  (do (switch-to model sid)
+                    (say-opened model (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t)))
+                    (frame/note-session-cwd model (v "cwd"))))))))
+
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
   (the sessions begun in this shell's folder) and All: Enter switches to
@@ -543,13 +566,8 @@
                                             (if (and fork (= current (fork "id")) (not (listed current)))
                                               (show model "Left the unsent fork: nothing was kept")
                                               # Said as every other move is: which session is open now.
-                                              (let [e (or (by-id sid) {})
-                                                    t (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")])]
-                                                # The header names it as the list did (a fork by its own prompt).
-                                                (when (and t (not (string/has-prefix? "Draft: " t)))
-                                                  (put model :session-label (util/first-line (string/trim t))))
-                                                (show model (if t (string "Opened “" (text/clip (util/first-line (string/trim t)) 48) "”")
-                                                              "Opened the session"))))))
+                                              (let [e (or (by-id sid) {})]
+                                                (say-opened model (find |(and (string? $) (pos? (length (string/trim $)))) [(e "title") (e "prompt")]))))))
                                       # The folder it works in, for the paths its calls name.
                                       (frame/note-session-cwd model (get-in by-id [sid "working_directory"]))
                                       nil)
@@ -1254,7 +1272,7 @@
 (def line-shell-commands
   "The names the line shell's own handlers answer (shell/slash-command) and
   this catalog has no dialog for."
-  @["new" "resume" "effort" "state" "answer" "cancel" "add" "remove" "rollback" "channels"])
+  @["cancel" "channels"])
 
 (def handlers
   "Builtin name -> (fn [model args] -> [model cmd] or nil)."
@@ -1564,7 +1582,11 @@
                          [model nil])
                 "history" (bare "history" open-prompt-history-dialog)
                 "changes" (bare "changes" open-changes-dialog)
-                "sessions" (bare "sessions" open-sessions-dialog)
+                "sessions" (fn [model args]
+                             (def sid (string/trim args))
+                             (if (empty? sid) (open-sessions-dialog model)
+                               (resume-session model sid (typed-line "sessions" args)))
+                             [model nil])
                 "clear" (bare "clear"
                               (fn [model]
                                 (lane-call model {"type" "create_session" "request" {"cwd" (os/cwd) "kind" "shell"}}

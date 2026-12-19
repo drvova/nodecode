@@ -236,6 +236,7 @@
   (check (and (= 200 s) (= "Web test" (v "title"))) (string/format "%j" v))
   (def [sc cleared] (api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" ""}))
   (check (and (= 200 sc) (= "say hello" (cleared "title"))) (string "a cleared name gives back the first prompt's: " (string/format "%j" cleared)))
+  (check (= "say hello" ((last (api "GET" (string "/api/gateway/sessions/" sid))) "title")) "its detail names it as the list does")
   (def cmd (http "GET" (string "/api/gateway/sessions/" sid "/export?format=markdown")))
   (check (string/has-prefix? "# say hello\n" (cmd :body)) "and an export is headed by it")
   (check (string/find "say-hello.md" (get-in cmd [:headers "content-disposition"] "")) "and named by it")
