@@ -1120,6 +1120,28 @@ print(json.dumps(res))
   (history/replace-composer-text model "")
   (put answers ["POST" (string "/api/gateway/sessions/" (commands/session-id model) "/evict")] nil))
 
+(deftest "an alias refused in a later callback goes back as typed: /effort, /compact"
+  # The answers come after the handler returned, as the gateway's do.
+  (def held @[])
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (array/push held [then method])))
+  (def model (frame-model 100 30))
+  (run-line model "/effort bogus")
+  (def [then] (array/pop held))
+  (then model @{"efforts" @["low" "high"]})
+  (check (string/has-prefix? "No effort named “bogus”" (status-said model)) (status-said model))
+  (check (= "/effort bogus" (editor/value (model :editor))) (editor/value (model :editor)))
+  (history/replace-composer-text model "")
+  (set commands/api-call was)
+  (def home-was home/api-call)
+  (set home/api-call (fn [model method path body then & _] (array/push held then)))
+  (run-line model "/compact half")
+  ((array/pop held) model @{:error "the context holds no turn to drop"})
+  (check (= "The context holds no turn to drop" (status-said model)) (status-said model))
+  (check (= "/compact half" (editor/value (model :editor))) (editor/value (model :editor)))
+  (history/replace-composer-text model "")
+  (set home/api-call home-was))
+
 (deftest "/context left open reads its figures again when the turn ends"
   (stub)
   (def later (merge context-data {"total" 100000}))

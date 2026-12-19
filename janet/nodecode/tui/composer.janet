@@ -25,6 +25,7 @@
 (import ./theme)
 (import ./format)
 (import ./editor)
+(import ./history)
 (import ./keys)
 (import ./model :as m)
 (import ./slash)
@@ -116,6 +117,15 @@
              :held (truthy? (or held error-p (> (length lines) 1) (string/has-suffix? "…" shown)))
              :draft (composer-draft model) :born (os/clock :monotonic) :epoch (or (model :key-epoch) 0)
              :ambient (truthy? ambient)})))
+  nil)
+
+(defn refuse-line
+  "Say REFUSAL as a sentence and put LINE, the command as typed, back in an
+  empty composer to fix: a refused command line is never lost."
+  [model line refusal]
+  (when (empty? (editor/value (model :editor)))
+    (history/replace-composer-text model line))
+  (show-status model (util/capitalized (string/trim (string refusal))) :error-p true)
   nil)
 
 (defn active-status

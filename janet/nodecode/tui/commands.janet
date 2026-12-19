@@ -77,6 +77,17 @@
   handler runs: a refusal names it and puts it back, not the catalog's."
   nil)
 
+(defn- typed-line
+  "The line /NAME ARGS as the operator typed it, the alias they used kept.
+  Read it while the handler runs, not in a later callback: by then the
+  command word typed is forgotten."
+  [name args]
+  (string "/" (or typed-name name) " " args))
+
+(defn- refuse-args
+  "Say NAME's REFUSAL and put the line back as typed, to fix."
+  [model name args refusal]
+  (composer/refuse-line model (typed-line name args) refusal))
 
 # ------------------------------------------------------------- the organism
 
@@ -955,10 +966,8 @@
   [model word]
   (def sid (session-id model))
   (def word (string/ascii-lower (string/trim word)))
-  (defn refuse [why]
-    (when (empty? (editor/value (model :editor)))
-      (history/replace-composer-text model (string "/" (or typed-name "think") " " word)))
-    (show model why :error-p true))
+  (def line (typed-line "think" word))
+  (defn refuse [why] (composer/refuse-line model line why))
   (api-call model "GET" (string "/api/gateway/target?session_id=" sid) nil
             (fn [model v]
               (def efforts (or (and (not (v :error)) (v "efforts")) []))
@@ -969,7 +978,7 @@
                                     (string/join (array/slice ["default" ;efforts] 0 -2) ", ") " or " (last efforts)
                                     "; /think alone opens the list"))
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
-                              (fn [model v] (if (v :error) (refuse (util/capitalized (v :error)))
+                              (fn [model v] (if (v :error) (refuse (v :error))
                                               (do (paint/refresh-target model)
                                                 (show model (string "Reasoning effort: " (if (= word "default") "Default" word))))))))))
   nil)
@@ -1089,10 +1098,6 @@
 
 # -------------------------------------------------------------- snapshots
 
-(defn- sentence "TEXT with its first letter up, as the TUI's lines are." [text]
-  (def t (string/trim (string text)))
-  (util/capitalized t))
-
 (defn- snapshot-name-refusal
   "Why NAME cannot name a snapshot, in the field's words: the store's
   reasons, its CLI manual's quoting left out."
@@ -1103,7 +1108,7 @@
         (string/find "starts with" why) "A name starts with a letter or a digit"
         (string/find "longer than" why) "At most 64 characters"
         (string/find "pointer" why) "restore is a word the snapshots keep for themselves"
-        (sentence why)))
+        (util/capitalized (string/trim why))))
 
 (varfn snapshot-details "Each snapshot's {:saved MS :bytes N}, by name." []
   (try (images/saved-image-details) ([_] @{})))
@@ -1146,7 +1151,7 @@
              (if (and r (r :badge))
                # The one already running: nothing to switch to.
                (show model (if (= name "fresh") "Already running fresh from files" (string "Already running from snapshot " name)))
-               (admin-call model "image-switch" [name] (fn [model text error-p] (show model (sentence text) :error-p error-p))))
+               (admin-call model "image-switch" [name] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
              nil)
            :searchable true :search-placeholder "Type to search snapshots…" :empty-label "No snapshots yet: /snapshot takes one"
            # Fresh from files is no snapshot: nothing to rename or delete.
@@ -1176,7 +1181,7 @@
                  (admin-call model "image-delete" [name]
                              (fn [model text error-p]
                                (if error-p
-                                 (do (dialog/back-to model d) (show model (sentence text) :error-p true))
+                                 (do (dialog/back-to model d) (show model (util/capitalized (string/trim text)) :error-p true))
                                  # Back on the list rebuilt, on the row after the one gone
                                  # (the one before, when it was last).
                                  (let [was (map |($ :value) (dialog/picker-visible-rows d))
@@ -1187,7 +1192,7 @@
                                    (when-let [nd (dialog/current model)
                                               j (find-index |(= after ($ :value)) (dialog/picker-visible-rows nd))]
                                      (put nd :selection j))
-                                   (show model (sentence text))))))
+                                   (show model (util/capitalized (string/trim text)))))))
                  (dialog/back-to model d))
                nil)))
          nil))
@@ -1197,7 +1202,7 @@
            (unless (= "fresh" (r :value))
              (def f (dialog/picker-dialog :title (string "Rename " (r :value)) :input-label "New name" :input (r :value)
                                           :hint "enter rename  esc back"))
-             (defn refuse [why] (dialog/dialog-input-refuse f (sentence why)))
+             (defn refuse [why] (dialog/dialog-input-refuse f (util/capitalized (string/trim why))))
              (put f :on-input (fn [model text]
                                 (def text (and text (string/trim text)))
                                 (cond
@@ -1248,15 +1253,6 @@
   "Builtin name -> (fn [model args] -> [model cmd] or nil)."
   @{})
 
-(defn- refuse-args
-  "Say NAME's no-arguments REFUSAL and put the line back as typed."
-  [model name args refusal]
-  # The line goes back to fix, as an unknown command's stays.
-  (when (empty? (editor/value (model :editor)))
-    (history/replace-composer-text model (string "/" (or typed-name name) " " args)))
-  # A server's lower-case words read as the TUI's sentences.
-  (show model (sentence refusal) :error-p true))
-
 (defn- delete-snapshot-asked
   "/snapshots delete NAME: Delete NAME? asked as the picker asks it; a name
   no snapshot has is refused, the line kept to fix."
@@ -1267,7 +1263,7 @@
       model (string "Delete " name "?")
       [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
       (fn [model yes]
-        (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model (sentence text) :error-p error-p))))
+        (when yes (admin-call model "image-delete" [name] (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p))))
         nil))))
 
 (defn- fallback [model line]
@@ -1289,7 +1285,7 @@
   (cond
     (not= wants (length words))
     (refuse-args model "snapshots" args
-                 (string (sentence verb) " takes " (if (= verb "rename") "a NAME and the NEW one" "one NAME") ": " usage))
+                 (string (util/capitalized (string/trim verb)) " takes " (if (= verb "rename") "a NAME and the NEW one" "one NAME") ": " usage))
     (and (= verb "switch") (= name "fresh")) (fallback model "/snapshots fresh")
     (not (index-of name (snapshot-names)))
     (refuse-args model "snapshots" args (string "No snapshot named “" name "” is kept here: /snapshots lists them"))
@@ -1297,13 +1293,13 @@
     (= verb "rename")
     (let [new (words 2)]
       (if-let [why (images/image-name-refusal new)]
-        (refuse-args model "snapshots" args (sentence (snapshot-name-refusal new)))
+        (refuse-args model "snapshots" args (snapshot-name-refusal new))
         (admin-call model "image-rename" [name new]
                     (fn [model out error-p]
-                      (if error-p (show model (sentence (string/trim out)) :error-p true)
+                      (if error-p (show model (util/capitalized (string/trim out)) :error-p true)
                         (show model (if (= name new) (string name " keeps its name") (string "Renamed " name " to " new))))))))
     (admin-call model (string "image-" verb) [name]
-                (fn [model text error-p] (show model (sentence (string/trim text)) :error-p error-p)))))
+                (fn [model text error-p] (show model (util/capitalized (string/trim text)) :error-p error-p)))))
 
 (defn- bare
   "A handler running F (fn [model]) when the command took no arguments, the
@@ -1509,9 +1505,7 @@
         (fn [model v]
           (if-let [why (dialog/off-loop-failure v)]
             # The line goes back to fix, as a refused command's does.
-            (do (when (empty? (editor/value (model :editor)))
-                  (history/replace-composer-text model (string/trimr (string "/export " (or args "")))))
-              (show model (string "Could not export: " why) :error-p true))
+            (composer/refuse-line model (string "/export " (or args "")) (string "Could not export: " why))
             (show model (export-notice model v)))))))
   nil)
 
@@ -1600,17 +1594,15 @@
                              (try (let [name (themes/canonical-theme-name args)]
                                     (themes/engage-theme :name name) (themes/save-theme-selection name)
                                     (put model :transcript-dirty true) (show model (string "Theme: " name)))
-                               ([e] (when (empty? (editor/value (model :editor)))
-                                      (history/replace-composer-text model (string "/themes " args)))
-                                    (def begun (themes/theme-names-begun args))
-                                    (show model (if (string/find "not found" (string e))
+                               ([e] (def begun (themes/theme-names-begun args))
+                                    (refuse-args model "themes" args
+                                                (if (string/find "not found" (string e))
                                                   (if (> (length begun) 1)
                                                     (string "“" args "” begins " (length begun) " themes: "
                                                             (string/join (array/slice begun 0 (min 3 (length begun))) ", ")
                                                             (if (> (length begun) 3) ", …" ""))
                                                     (string "No theme named “" args "”: /themes alone lists them"))
-                                                  (string "/themes: " e))
-                                          :error-p true))))
+                                                  (string "/themes: " e))))))
                            [model nil])
                 "details" (fn [model args]
                             (def word (string/ascii-lower args))
@@ -1635,13 +1627,14 @@
                           # The dialog's own words too: all, half, a quarter, three quarters.
                           (def named {"all" 100 "half" 50 "quarter" 25 "a quarter" 25 "three quarters" 75})
                           (def percent (unless through (or (named (string/ascii-lower t)) (scan-number (string/trimr t "%")))))
+                          (def line (typed-line "evict" args))
                           (cond
                             (empty? t) (open-evict-dialog model)
                             (or (and through (not (empty? through))) (and (int? percent) (< 0 percent 101)))
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
                                       # A refusal keeps the line to fix, as the usage's does.
-                                      (fn [model v] (if (v :error) (refuse-args model "evict" args (v :error))
+                                      (fn [model v] (if (v :error) (composer/refuse-line model line (v :error))
                                                       (let [n (v "evicted_turn_count")]
                                                         (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
                             (refuse-args model "evict" args (string "No amount named “" t "”: /evict takes all, half, a quarter, a percent or through tN")))
@@ -1660,7 +1653,7 @@
                 "doctor" (bare "doctor" home/run-doctor)
                 "backup" (bare "backup" home/run-backup)
                 "profile" (fn [model args] (if (empty? (string/trim args)) (home/open-profiles model)
-                                             (home/profile-command model (string/trim args))) [model nil])
+                                             (home/profile-command model (string/trim args) (typed-line "profile" (string/trim args)))) [model nil])
                 "web" (bare "web" home/run-web)
                 "import" (fn [model args]
                            (if (empty? (string/trim args)) (home/open-import model)

@@ -330,9 +330,7 @@
                                       (dialog/forget-visible-memo ctx)))))))
              # A part by no name: said as a refusal, the line back to fix.
              (and (not (empty? args)) (string/has-prefix? "context: no part" (or (v "text") "")))
-             (do (when (empty? (editor/value (model :editor)))
-                   (history/replace-composer-text model (string "/context " args)))
-               (show model (string "No part named “" args "”: /context alone lists them") :error-p true))
+             (composer/refuse-line model (string "/context " args) (string "No part named “" args "”: /context alone lists them"))
              (show model (v "text") :title (string "/context" (if (empty? args) "" (string " " args)))))))))
 
 # ------------------------------------------------------------------- /btw
@@ -524,14 +522,6 @@
 
 (defn- refusal-text [e] (string "profile: " (or (profiles/usage-refusal e) e)))
 
-(defn refuse-line
-  "Say REFUSAL and put LINE back in an empty composer, to fix: a refused
-  command line is never lost (tui/commands refuse-args)."
-  [model line refusal]
-  (when (empty? (editor/value (model :editor)))
-    (history/replace-composer-text model (string/trimr line)))
-  (show model refusal :error-p true))
-
 (defn profile-line-refusal
   "A refusal of /profile's words in the TUI's own form: the verb named and
   where the verbs are listed, not the command line's `Run \"…\"'."
@@ -702,8 +692,9 @@
 (defn profile-command
   "/profile with ARGS: a home's name alone opens what it takes; `switch
   NAME' moves this shell; any other verb is profiles/profile-command's,
-  a delete nobody said yes to asked as the roster's delete is."
-  [model args]
+  a delete nobody said yes to asked as the roster's delete is.  LINE is
+  the command as typed, put back on a refusal."
+  [model args &opt line]
   (def words (filter |(not (empty? $)) (string/split " " args)))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
@@ -711,7 +702,7 @@
     (let [[ok v] (try [true (profiles/profile-command words :command "/profile")] ([e] [false e]))]
       (cond ok (show model v)
             (profiles/needs-yes? v) (profile-delete model (v :name))
-            (refuse-line model (string "/profile " args) (profile-line-refusal v))))))
+            (composer/refuse-line model (or line (string "/profile " args)) (profile-line-refusal v))))))
 
 # ------------------------------------------------------------------- /web
 
@@ -760,7 +751,7 @@
                 (if error-p (let [why (if (string/has-prefix? "no home at " text)
                                         (string "No agent home at " named)
                                         (string "Could not import " named ": " text))]
-                              (if typed (refuse-line model (string "/import " named) why) (show model why :error-p true)))
+                              (if typed (composer/refuse-line model (string "/import " named) why) (show model why :error-p true)))
                   (do
                   # The preview answers the reading: its status goes (show
                   # skips an empty text, so it is cleared here).

@@ -295,10 +295,7 @@
   [model args &opt word]
   (def word (or word "model"))
   (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "/" " " (string/trim args)))))
-  (defn refuse [why]
-    (when (empty? (editor/value (model :editor)))
-      (history/replace-composer-text model (string "/" word " " (string/trim args))))
-    (show model why :error-p true))
+  (defn refuse [why] (composer/refuse-line model (string "/" word " " (string/trim args)) why))
   # Loose words (`sonnet 5.5'): tokens of one listed model's provider and
   # name, punctuation aside.
   (defn loose [x] (string/ascii-lower (string/join (peg/match ~(any (+ (/ (set "-._/") " ") (<- 1))) x))))
