@@ -601,8 +601,8 @@
                                                                     (open (r :value)) ["←" "fold"]
                                                                     (r :forks) ["→" "forks"]
                                                                     (pos? (or (r :depth) 0)) ["←" "fold"]))
-                                                    # Esc before the extras: a narrow footer cuts from the end.
-                                                    [["enter" "open"] ;(if fold [fold] []) ["esc" "close"] ["tab" "folder/all"] ["f2" "rename"]])))
+                                                    # Esc before the extras, folding one of them: a narrow footer cuts from the end.
+                                                    [["enter" "open"] ["esc" "close"] ;(if fold [fold] []) ["tab" "folder/all"] ["f2" "rename"]])))
   # The picker opens on this folder's sessions, and Tab reaches every one.
   (dialog/register-picker-tabs d (sessions-folder-tabs nil by-id here))
   (put d :search-match (fn [r q]

@@ -805,4 +805,17 @@
     (check (string/find "/" (p :detail)) (string w ": the parent keeps its folder: " (p :detail)))
     (when (>= w 30) (check (string/find "1 fork" (p :detail)) (string w ": with room, the forks counted: " (p :detail))))))
 
+(deftest "sessions: a narrow footer keeps esc close before the fold hint"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) entries))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (dialog/picker-reseat-selection d "s-a")
+  (def ks (map first ((d :footer-hints) d)))
+  (check (< (index-of "esc" ks) (index-of "→" ks)) (string "esc comes before the fold hint: " (string/join ks " ")))
+  (set commands/api-call was)
+  (frame/update model (msg/key :escape)))
+
 (finish)
