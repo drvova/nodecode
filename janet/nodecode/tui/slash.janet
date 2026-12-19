@@ -73,7 +73,7 @@
     (entry "generations" "The history of this organism, and the way back to a change in it" :guarded true
            :help-detail "A generation is the organism as it stood once a fresh child proved its folder. A sheet of them, newest first; the one you stand on is marked, and Enter on an older one goes back to it after a confirm")
     (entry "snapshot" "Take a snapshot: this organism frozen whole, values and all" :guarded true)
-    (entry "snapshots" "Your snapshots: switch between them, rename, delete" :args "[switch|restore|delete|rename NAME]" :guarded true
+    (entry "snapshots" "Your snapshots: switch between them, rename, delete" :args "[switch NAME|fresh|restore NAME|delete NAME|rename NAME NEW]" :guarded true
            :help-detail "The snapshots this machine keeps, newest first, and Fresh from files. Enter switches the organism to a row in place; F2 renames a snapshot; Delete removes one after a confirm")
     (entry "doctor" "What this organism is missing, and what to do about it"
            :help-detail "The model pin this shell will actually bind, every cell folder that failed and why; then it looks: the store read back whole, the build, git, config.jsonc -- each with the remedy where there is one")

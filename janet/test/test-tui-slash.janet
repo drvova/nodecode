@@ -2717,4 +2717,9 @@
   (check (= "/compact" (composer-value model)) "Tab writes the alias the ghost promised, not /evict")
   (press model :escape))
 
+(deftest "slash: /snapshots' usage names each verb's words, fresh and rename's NEW among them"
+  (check (= "Usage: /snapshots [switch NAME|fresh|restore NAME|delete NAME|rename NAME NEW] · Your snapshots: switch between them, rename, delete"
+            (slash/usage-text "snapshots"))
+         (slash/usage-text "snapshots")))
+
 (finish)
