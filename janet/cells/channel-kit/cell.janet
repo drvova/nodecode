@@ -129,7 +129,8 @@
 (defn setup-command
   "/channels setup WORDS in the room SESSION-ID is: the card its platform
   draws (setup-cards), for whom may open it (setup-owner?); typed outside
-  every room, each channel section's setup."
+  every room, the options of the channel WORDS names, or each channel's
+  one-line state."
   [words session-id]
   (def [host target] (or (and session-id (room-host session-id)) [nil nil]))
   (def platform (and host (host :platform)))
@@ -138,9 +139,19 @@
   (def user (and (dictionary? source) (source "user_id")))
   (cond
     (and (nil? host) (nil? source))
-    (string/join (seq [[key decl] :pairs sections :when (string/has-prefix? "channels." key)]
-                   (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl)))
-                 "\n\n")
+    (let [channels (sort (seq [key :keys sections :when (string/has-prefix? "channels." key)] (string/slice key 9)))
+          word (when-let [w (first words)] (string/ascii-lower w))
+          decl (when word (sections (string "channels." word)))]
+      (cond
+        decl (string (section-summary decl (config/get-in (decl :path))) "\n" (section-text decl))
+        # Refused, not answered: a shell keeps the line it typed.
+        word (errorf "%s is no channel: setup takes %s" (first words)
+                     (if (< (length channels) 2) (string/join channels)
+                       (string (string/join (array/slice channels 0 -2) ", ") " or " (last channels))))
+        (string (string/join (seq [c :in channels :let [d (sections (string "channels." c))]]
+                               (section-summary d (config/get-in (d :path))))
+                             "\n")
+                "\n/channels setup CHANNEL shows one channel's options; /gateway setup sets one up.")))
     (nil? host) "setting a channel up runs in a room of the channel it sets up; `nodecode gateway setup' sets one up from a terminal"
     (nil? card) (string (platform :name) " has no setup card: `nodecode gateway setup " (platform :id) "' sets it up from a terminal")
     (not (setup-owner? host user)) "Only this bot's owner can set it up."
@@ -175,10 +186,10 @@
   (case verb
     nil [(channels-report) (channels-panel session-id)]
     "setup" (setup-command (array/slice words 1) session-id)
-    "pair" (if (= 2 (length words)) (pair (words 1)) "channels: pair takes the code: /channels pair CODE")
-    "unpair" (if (= 2 (length words)) (unpair (words 1)) "channels: unpair takes the user id: /channels unpair USER")
-    "paired" (pairing-report)
     # Refused, not answered: a room says `/channels: …' and a shell keeps the line.
+    "pair" (if (= 2 (length words)) (pair (words 1)) (error "pair takes the code: /channels pair CODE"))
+    "unpair" (if (= 2 (length words)) (unpair (words 1)) (error "unpair takes the user id: /channels unpair USER"))
+    "paired" (pairing-report)
     (error (string (first words) " is not one of its choices: setup, pair, unpair, paired"))))
 
 (defn room-commands

@@ -369,7 +369,7 @@
 ((provider :close))
 ((tg :close))
 (deftest "/channels: a verb in any case runs; one it does not know is refused with its choices"
-  (check (string/find "pair takes the code" ((k 'channels-command) "PAIR" room)) "PAIR is pair")
+  (check-error "pair takes the code: /channels pair CODE" ((k 'channels-command) "PAIR" room))
   (def [ok why] (try [true ((k 'channels-command) "foo" room)] ([e] [false (string e)])))
   (check (and (not ok) (= "foo is not one of its choices: setup, pair, unpair, paired" why)) (string "refused, the choices named: " why))
   (check (= "[setup CHANNEL|pair CODE|unpair USER|paired]" (get-in cells/state [:commands "channels" :args])) "its usage words")
@@ -387,5 +387,20 @@
   (check (= "agent: who answers is a channel room's — ask there, in /agent" ((k 'agent-command) "" "s-not-a-room")))
   (check (string/has-prefix? "How this room's answers come back: " (get-in cells/state [:commands "voice" :description]))
          "/voice's catalog line neither repeats its name nor uses --"))
+
+(deftest "/channels setup outside a room answers for the channel it names"
+  (def outside "s-not-a-room")
+  (def one ((k 'channels-command) "setup TELEGRAM" outside))
+  (check (string/has-prefix? "channels.telegram: " one) (string "telegram's own section: " one))
+  (check (string/find "token_file (" one) "with its options")
+  (check (not (string/find "channels.slack" one)) "and no other channel's")
+  (def [ok why] (try [true ((k 'channels-command) "setup zz" outside)] ([e] [false (string e)])))
+  (check (and (not ok) (string/has-prefix? "zz is no channel: setup takes " why) (string/find "telegram" why))
+         (string "an unknown channel is refused, the channels named: " why))
+  (def bare ((k 'channels-command) "setup" outside))
+  (check (string/find "channels.telegram: " bare) "bare setup says each channel's state")
+  (check (not (string/find "token_file (" bare)) "but not every option")
+  (check (string/find "/gateway setup" bare) "and where to set one up")
+  (check-error "unpair takes the user id: /channels unpair USER" ((k 'channels-command) "unpair" outside)))
 
 (finish)
