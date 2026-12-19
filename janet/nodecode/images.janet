@@ -110,6 +110,23 @@
                       (or (util/exists? (image-path $)) (util/exists? (manifest-path $))))
                 (util/list-dir (images-directory)))))
 
+(defn saved-image-taken-ms
+  "When snapshot NAME was taken, in ms: its manifest's saved second, else
+  its folder's modified time (a snapshot without a manifest), else 0."
+  [name]
+  (def m (saved-image-manifest name))
+  (def s (and m (m "saved")))
+  (if (number? s) (* 1000 s)
+    (if-let [t (os/stat (image-directory name) :modified)] (* 1000 t) 0)))
+
+(defn saved-image-details
+  "Every snapshot's {:saved MS :bytes N}, by name; :bytes only where its
+  manifest says."
+  []
+  (tabseq [name :in (saved-image-names)]
+    name (let [m (saved-image-manifest name) b (and m (m "bytes"))]
+           (if (number? b) {:saved (saved-image-taken-ms name) :bytes b} {:saved (saved-image-taken-ms name)}))))
+
 (defn restore-pointer
   "The NAME the restore pointer holds, or nil."
   []
@@ -134,7 +151,7 @@
         (string "snapshot " name " was taken by " (freeze/build-label manifest) " and this home runs "
                 (freeze/build-label) ": only the build that took it boots it"))))
 
-(defn- size-text [bytes]
+(defn size-text "BYTES as `22 KB' or `3 MB'." [bytes]
   (def bytes (or bytes 0))
   (if (>= bytes (* 1024 1024))
     (string (math/round (/ bytes (* 1024 1024))) " MB")

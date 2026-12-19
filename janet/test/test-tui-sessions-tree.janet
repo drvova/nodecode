@@ -17,6 +17,7 @@
 (import /nodecode/tui/frame)
 (import /nodecode/tui/dialog)
 (import /nodecode/tui/commands)
+(import /nodecode/images)
 (import /nodecode/tui/transcript/layout :as lay)
 
 (def home (scratch-home "tui-sessions-tree"))
@@ -574,4 +575,93 @@
     (check (string/find (if (= w 60) "Create notes.txt with" "Create notes") row) (string w ": the title keeps its room: " row)))
   (set commands/api-call was))
 
+(deftest "snapshots: newest first by when each was taken, not by name"
+  (def dir (images/images-directory))
+  (defn make [name saved &opt mtime]
+    (os/mkdir dir) (os/mkdir (string dir "/" name))
+    (if saved
+      (spit (string dir "/" name "/manifest.json")
+            (string "{\"format\":1,\"name\":\"" name "\",\"saved\":" saved ",\"bytes\":22528}"))
+      (do (spit (string dir "/" name "/organism.jimage") "x")
+          (os/touch (string dir "/" name) mtime mtime))))
+  # Renamed after it was taken: zzz-old sorts first backwards by name, yet is older.
+  (make "zzz-old" 1700000000)
+  (make "aaa-new" 1700100000)
+  # No manifest: its folder's time says when.
+  (make "mmm-mid" nil 1700050000)
+  (check (deep= @["aaa-new" "mmm-mid" "zzz-old"] (commands/snapshot-names)) (string/format "%q" (commands/snapshot-names)))
+  (def details (commands/snapshot-details))
+  (check (= 1700100000000 (get-in details ["aaa-new" :saved])) (string/format "%q" details))
+  (check (= 22528 (get-in details ["aaa-new" :bytes])) (string/format "%q" details))
+  (check (= 1700050000000 (get-in details ["mmm-mid" :saved])) (string/format "%q" details))
+  (each n ["zzz-old" "aaa-new" "mmm-mid"]
+    (os/rm (string dir "/" n "/" (if (= n "mmm-mid") "organism.jimage" "manifest.json")))
+    (os/rmdir (string dir "/" n))))
+
+(deftest "snapshots: each row says when it was taken and how big, a detail that yields"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (def was-details commands/snapshot-details)
+  (def taken (os/mktime {:year 2026 :month 11 :month-day 14 :hours 5 :minutes 7 :seconds 0} true))
+  (set commands/snapshot-names (fn [] @["a-rather-long-snapshot-name-here" "snap-a"]))
+  (set commands/snapshot-details (fn [] @{"a-rather-long-snapshot-name-here" {:saved (* 1000 taken) :bytes 22528}
+                                          "snap-a" {:saved (* 1000 (- taken 86400))}}))
+  (set commands/admin-call (fn [model op args then] (case op "images" (then model "snap-a  2026  1 MB  <- running now\n" false))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (commands/open-snapshots-dialog model)
+  (def d (dialog/current model))
+  (def r (find |(= "a-rather-long-snapshot-name-here" ($ :value)) (d :rows)))
+  (check (= "Dec 15 05:07 · 22 KB" (r :detail)) (string/format "%q" (r :detail)))
+  (check (r :detail-yields) "the detail yields first")
+  (def ra (find |(= "snap-a" ($ :value)) (d :rows)))
+  (check (= "Dec 14 05:07" (ra :detail)) (string/format "%q" (ra :detail)))
+  (check (= ["current" :success] (ra :badge)) "current still marked")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(and (string/find "a-rather-long-snapshot-name-here" $) (string/find "Dec 15 05:07 · 22 KB" $)) rows) (string/join rows "\n"))
+  (frame/update model (msg/key :escape))
+  (frame/update model (msg/window-size 44 18))
+  (commands/open-snapshots-dialog model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "a-rather-long-snapshot-name-here" $) rows) (string "narrow: the name stays whole\n" (string/join rows "\n")))
+  (frame/update model (msg/key :escape))
+  (set commands/admin-call was-call)
+  (set commands/snapshot-details was-details)
+  (set commands/snapshot-names was-names))
+
+(deftest "snapshots: a delete comes back to the list, on the next row, and says so"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (def names @["snap-c" "snap-b" "snap-a"])
+  (set commands/snapshot-names (fn [] (array ;names)))
+  (set commands/admin-call
+       (fn [model op args then]
+         (case op
+           "images" (then model "" false)
+           "image-delete" (do (array/remove names (index-of (first args) names))
+                            (then model (string "snapshot " (first args) " deleted") false)))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  (defn delete [name]
+    (dialog/picker-reseat-selection (dialog/current model) name)
+    (frame/update model (msg/key :delete))
+    (check (= (string "Delete " name "?") ((dialog/current model) :title)) "asked first")
+    (frame/update model (msg/key :down))
+    (frame/update model (msg/key :enter)))
+  (commands/open-snapshots-dialog model)
+  (delete "snap-b")
+  (def back (dialog/current model))
+  (check (and back (= "Snapshots (2)" (back :title))) (string/format "the list again, rebuilt: %q" (and back (back :title))))
+  (check (and back (= "snap-a" (dialog/picker-highlighted-value back))) "on the next row")
+  (check (= "Snapshot snap-b deleted" (get-in model [:composer-status :text])) (string/format "%q" (model :composer-status)))
+  (when back
+    (delete "snap-a")
+    (def back (dialog/current model))
+    (check (and back (= "snap-c" (dialog/picker-highlighted-value back))) "the last one gone: on the one before")
+    (check (= "Snapshot snap-a deleted" (get-in model [:composer-status :text])) (string/format "%q" (model :composer-status))))
+  (frame/update model (msg/key :escape))
+  (set commands/admin-call was-call)
+  (set commands/snapshot-names was-names))
+
 (finish)
+

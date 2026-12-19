@@ -1097,19 +1097,42 @@
         (string/find "pointer" why) "restore is a word the snapshots keep for themselves"
         (sentence why)))
 
-(varfn snapshot-names "This machine's snapshots, newest first." []
-  (try (reverse (images/saved-image-names)) ([_] @[])))
+(varfn snapshot-details "Each snapshot's {:saved MS :bytes N}, by name." []
+  (try (images/saved-image-details) ([_] @{})))
+
+(varfn snapshot-names
+  "This machine's snapshots, newest first: by when each was taken (a rename
+  keeps its place), the name breaking a tie."
+  []
+  (def details (snapshot-details))
+  (defn taken [n] (or (get-in details [n :saved]) 0))
+  (try (sort (array ;(images/saved-image-names))
+             (fn [a b] (if (= (taken a) (taken b)) (> a b) (> (taken a) (taken b)))))
+       ([_] @[])))
+
+(defn- snapshot-detail
+  "DETAIL, a snapshot's {:saved :bytes}, as `Dec 15 05:07 · 22 KB' on the
+  operator's clock; nil when nothing says."
+  [detail]
+  (when-let [ms (get detail :saved)]
+    (when (pos? ms)
+      (def d (os/date (math/floor (/ ms 1000)) true))
+      (string (format/month-names (d :month)) " " (inc (d :month-day))
+              (string/format " %02d:%02d" (d :hours) (d :minutes))
+              (if-let [b (get detail :bytes)] (string " · " (images/size-text b)) "")))))
 
 (defn open-snapshots-dialog
   "The snapshots and Fresh from files: Enter switches, F2 renames, Delete
   removes after a confirm."
   [model]
   (def names (snapshot-names))
+  (def details (snapshot-details))
   (var d nil)
   (set d (dialog/open-picker-dialog
            model (if (empty? names) "Snapshots" (string "Snapshots (" (length names) ")"))
            [(row :label "Fresh from files" :value "fresh" :detail "the cells as their files say")
-            ;(seq [n :in names] (row :label n :value n))]
+            # When each was taken says which is newest; it gives way first.
+            ;(seq [n :in names] (row :label n :value n :detail (snapshot-detail (get details n)) :detail-yields true))]
            (fn [model name]
              (def r (find |(= name ($ :value)) (d :rows)))
              (if (and r (r :badge))
@@ -1142,7 +1165,21 @@
              [(row :label "Keep it" :value false) (row :label (string "Delete " name) :value true :tone :danger)]
              (fn [model yes]
                (if yes
-                 (admin-call model "image-delete" [name] (fn [model text error-p] (show model (sentence text) :error-p error-p)))
+                 (admin-call model "image-delete" [name]
+                             (fn [model text error-p]
+                               (if error-p
+                                 (do (dialog/back-to model d) (show model (sentence text) :error-p true))
+                                 # Back on the list rebuilt, on the row after the one gone
+                                 # (the one before, when it was last).
+                                 (let [was (map |($ :value) (dialog/picker-visible-rows d))
+                                       i (or (index-of name was) 0)
+                                       after (or (get was (inc i)) (get was (dec i)))]
+                                   (put model :return-to nil)
+                                   (open-snapshots-dialog model)
+                                   (when-let [nd (dialog/current model)
+                                              j (find-index |(= after ($ :value)) (dialog/picker-visible-rows nd))]
+                                     (put nd :selection j))
+                                   (show model (sentence text))))))
                  (dialog/back-to model d))
                nil)))
          nil))
