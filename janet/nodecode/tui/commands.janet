@@ -1649,14 +1649,19 @@
                 "evict" (fn [model args]
                           # `40', `40%' or `through TURN' (the line /context's history list runs).
                           (def t (string/trim args))
-                          (def through (when (string/has-prefix? "through " t) (string/trim (string/slice t 8))))
+                          (def through (when (or (= "through" (string/ascii-lower t)) (string/has-prefix? "through " (string/ascii-lower t)))
+                                         (string/trim (string/slice t 7))))
                           # The dialog's own words too: all, half, a quarter, three quarters.
                           (def named {"all" 100 "half" 50 "quarter" 25 "a quarter" 25 "three quarters" 75})
                           (def percent (unless through (or (named (string/ascii-lower t)) (scan-number (string/trimr t "%")))))
                           (def line (typed-line "evict" args))
                           (cond
                             (empty? t) (open-evict-dialog model)
-                            (or (and through (not (empty? through))) (and (int? percent) (< 0 percent 101)))
+                            (= "" through)
+                            (refuse-args model "evict" args (string "/" (or typed-name "evict") " through takes a turn: /" (or typed-name "evict") " through t3"))
+                            (and (number? percent) (not (and (int? percent) (< 0 percent 101))))
+                            (refuse-args model "evict" args (string "No amount named “" t "”: a percent is a whole number from 1 to 100"))
+                            (or through (and (int? percent) (< 0 percent 101)))
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
                                       # A refusal keeps the line to fix, as the usage's does.
@@ -1699,6 +1704,8 @@
                 "account" (bare "account" open-account-dialog)
                 "snapshots" (fn [model args]
                               (def words (filter |(not (empty? $)) (string/split " " (string/trim args))))
+                              # The verb in any case, as command names are; the names as typed.
+                              (when (pos? (length words)) (put words 0 (string/ascii-lower (words 0))))
                               (cond (or (empty? words) (deep= words @["list"])) (do (open-snapshots-dialog model) [model nil])
                                     # A delete typed asks first, as the picker's Delete does.
                                     (and (= "delete" (words 0)) (= 2 (length words)))
@@ -1726,25 +1733,31 @@
                 "logout" (bare "logout" account-login/open-logout)
                 "cells" (fn [model args]
                           (def words (string/trim (or args "")))
+                          (def verb (string/ascii-lower words))
                           (cond (empty? words) (do (cells-sheet/open-cells-sheet model) [model nil])
-                                (or (= words "new") (string/has-prefix? "new " words))
+                                (or (= verb "new") (string/has-prefix? "new " verb))
                                 (do (cells-sheet/cells-new model ;(cells-sheet/new-words (string/slice words 3))) [model nil])
                                 (do (refuse-args model "cells" args "/cells takes new NAME, or new and what it should do; /cells alone opens the sheet") [model nil])))
                 "generations" (bare "generations" cells-sheet/open-generations-sheet)
                 "settings" (bare "settings" (fn [model] (open-settings model)))
                 "gateway" (fn [model args]
                             (def words (filter |(not (empty? $)) (string/split " " args)))
+                            # The part's word in any case, as command names are.
+                            (def part (string/ascii-lower (get words 0 "")))
+                            (def channel (find |(= (cs/channel-id part) ($ 0)) cs/offered))
                             (cond
                               (empty? words) (do (open-gateway-dialog model) [model nil])
-                              (and (= "setup" (words 0)) (<= (length words) 2))
+                              (and (= "setup" part) (<= (length words) 2))
                               (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
-                              (= "setup" (words 0))
+                              (= "setup" part)
                               (do (refuse-args model "gateway" args "/gateway setup takes one CHANNEL: /gateway setup slack") [model nil])
                               # A channel named alone is set up, as the menu's row would.
-                              (and (= 1 (length words)) (find |(= (cs/channel-id (words 0)) ($ 0)) cs/offered))
+                              (and (= 1 (length words)) channel)
                               (do (channel-setup/open-channel-setup model (words 0)) [model nil])
+                              channel
+                              (do (refuse-args model "gateway" args (string "/gateway " (words 0) " takes no more words: /gateway " (words 0) " sets it up")) [model nil])
                               # The gateway itself runs from the shell.
-                              (index-of (string/ascii-lower (words 0)) ["on" "off" "status" "start" "stop"])
+                              (index-of part ["on" "off" "status" "start" "stop"])
                               (do (refuse-args model "gateway" args "The gateway runs from the shell: nodecode gateway on keeps it running; /gateway sets a channel up") [model nil])
                               (do (refuse-args model "gateway" args (string "No part named “" (words 0) "”: /gateway setup [CHANNEL] sets a channel up; /gateway alone shows the channels"))
                                 [model nil])))})

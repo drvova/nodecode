@@ -556,7 +556,8 @@
   (def t (string/trim (peg/replace ~(* " Run \"" ,command " help" (any 1) -1) "" t)))
   (if-let [[word near] (peg/match ~(* "no profile verb \"" (<- (to "\"")) "\"." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
     (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") command " help lists them")
-    (util/capitalized t)))
+    # The command line's "word". as the TUI's other refusals say it: “word”, no full stop.
+    (util/capitalized (string/trimr (peg/replace-all ~(* "\"" (<- (to "\"")) "\"") (fn [_ w] (string "“" w "”")) t) "."))))
 
 (defn- with-refusal
   "F's answer, or its refusal as the one line it is."

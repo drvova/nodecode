@@ -1248,6 +1248,8 @@ print(json.dumps(res))
   (check (= "No verb named “lst”: did you mean \"list\"? /profile help lists them"
             (home/profile-line-refusal "no profile verb \"lst\". Did you mean \"list\"? Run \"/profile help\" to see the verbs.")))
   (check (= "No profile x" (home/profile-line-refusal "no profile x")) "any other refusal reads as a sentence")
+  (check (= "List does not take “extra”" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage."}))
+         "the TUI's quotes, no full stop")
   (run-line model "/profiles zzz")
   (check (= "No verb named “zzz”: /profiles help lists them" (status-said model)) (string "the alias typed is named: " (status-said model)))
   (check (= "/profiles zzz" (editor/value (model :editor))))
