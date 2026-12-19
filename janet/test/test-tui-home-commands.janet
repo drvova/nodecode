@@ -1092,6 +1092,25 @@ print(json.dumps(res))
   (check (string/find "is a folder" a-folder) a-folder)
   (os/rm (string dir "/beta.md")) (os/rmdir dir))
 
+(deftest "/think and /evict refusals read as sentences: the word named, the server's words capitalized"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (if (= method "GET") @{"efforts" @["low" "medium" "high"]} @{}))))
+  (def model (frame-model 100 30))
+  (run-line model "/think bogus")
+  (check (= "No effort named “bogus”: /think takes default, low, medium or high; /think alone opens the list" (status-said model))
+         (status-said model))
+  (check (= "/think bogus" (editor/value (model :editor))) "the line kept")
+  (history/replace-composer-text model "")
+  (set commands/api-call was)
+  (stub)
+  (put answers ["POST" (string "/api/gateway/sessions/" (commands/session-id model) "/evict")] @{:error "the context holds no turn to drop"})
+  (run-line model "/evict half")
+  (check (= "The context holds no turn to drop" (status-said model)) (status-said model))
+  (check (= "/evict half" (editor/value (model :editor))))
+  (history/replace-composer-text model "")
+  (put answers ["POST" (string "/api/gateway/sessions/" (commands/session-id model) "/evict")] nil))
+
 (deftest "/context left open reads its figures again when the turn ends"
   (stub)
   (def later (merge context-data {"total" 100000}))

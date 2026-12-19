@@ -748,8 +748,11 @@
   (def port (get-in model [:client :port]))
   (dialog/off-loop model (fn [] (web-text port))
                    (fn [model r]
-                     (if-let [f (dialog/off-loop-failure r)] (show model (string "web: " f) :error-p true)
-                       (show model (r 0) :error-p (r 1) :title "/web")))))
+                     (if-let [f (dialog/off-loop-failure r)] (show model (string "Could not read /web: " f) :error-p true)
+                       # The answer's words are the CLI's: a sentence here.
+                       (let [t (string (r 0))
+                             t (if (and (r 1) (pos? (length t))) (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1)) t)]
+                         (show model t :error-p (r 1) :title "/web"))))))
 
 # ---------------------------------------------------------------- /import
 

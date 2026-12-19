@@ -932,9 +932,11 @@
               (cond (v :error) (refuse (string "Couldn't read the target: " (v :error)))
                     (empty? efforts) (refuse "This model offers no reasoning control")
                     (not (or (= word "default") (index-of word efforts)))
-                    (refuse (string "/think takes " (string/join ["default" ;efforts] ", ")))
+                    (refuse (string "No effort named “" word "”: /think takes "
+                                    (string/join (array/slice ["default" ;efforts] 0 -2) ", ") " or " (last efforts)
+                                    "; /think alone opens the list"))
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
-                              (fn [model v] (if (v :error) (show model (v :error) :error-p true)
+                              (fn [model v] (if (v :error) (refuse (let [e (string (v :error))] (if (empty? e) e (string (string/ascii-upper (string/slice e 0 1)) (string/slice e 1)))))
                                               (do (paint/refresh-target model)
                                                 (show model (string "Reasoning effort: " (if (= word "default") "Default" word))))))))))
   nil)
@@ -1182,7 +1184,8 @@
   # The line goes back to fix, as an unknown command's stays.
   (when (empty? (editor/value (model :editor)))
     (history/replace-composer-text model (string "/" (or typed-name name) " " args)))
-  (show model refusal :error-p true))
+  # A server's lower-case words read as the TUI's sentences.
+  (show model (sentence refusal) :error-p true))
 
 (defn- delete-snapshot-asked
   "/snapshots delete NAME: Delete NAME? asked as the picker asks it; a name
