@@ -21,6 +21,7 @@
 (import ../paths)
 (import ../term/program)
 (import ./gateway :as gw)
+(import ./slash)
 
 (def composer-sigils
   "The default sigil table: [LANE CHARACTER].  \"file\" is the lane of
@@ -94,7 +95,7 @@
   for a slash command unless PROSE marks an already classified line."
   [model text &named prose]
   (def sigils (composer-gateway-sigils model))
-  (when (and (not (empty? sigils)) (or prose (not (string/has-prefix? "/" (string/triml text)))))
+  (when (and (not (empty? sigils)) (or prose (not (slash/slash-input? text))))
     (def len (length text))
     (seq [start :range [0 len]
           :let [lane (get (find |(= ($ 1) (string/from-bytes (text start))) sigils) 0)]
@@ -221,7 +222,7 @@
   "The cell lane whose token TEXT ends in, and the token: [LANE TOKEN], the
   sigil at the start of the text or after whitespace; nil for none."
   [model text]
-  (unless (string/has-prefix? "/" (string/triml text))
+  (unless (slash/slash-input? text)
     (var best nil)
     (each [lane sigil] (composer-gateway-sigils model)
       (when-let [at (last (string/find-all sigil text))]
@@ -254,5 +255,5 @@
       (unless (model :lane-rows-wanted) (put model :lane-rows-wanted @[]))
       (array/push (model :lane-rows-wanted) lane)
       (ask-lane-rows model lane)))
-  (def slash (string/has-prefix? "/" (string/triml text)))
+  (def slash (slash/slash-input? text))
   (map |(if (or slash (empty? (or rows []))) [] (composer-lane-spans model $ rows :prose true)) lines))

@@ -2608,7 +2608,7 @@
   (type-string model "/ help me")
   (press model :enter)
   (check (= "/ help me" (composer-value model)) (composer-value model))
-  (check (= "No command after /: /help lists them" (status-said model)) (status-said model))
+  (check (= "No command after /: /help lists them; start with // to send it as text" (status-said model)) (status-said model))
   (check (get-in model [:composer-status :error-p]) "said as a refusal"))
 
 (deftest "slash: /resume ID opens that session and says so; the line shell's admin words are unknown here"
@@ -2760,5 +2760,32 @@
       (def row (find |(string/find "current" $) (map lay/plain-frame-row (frame/compose-frame model))))
       (check (and row (string/find "Standard" row)) (string/format "%d %s: %s" w profile row))))
   (theme/set-color-profile! :none))
+
+(deftest "slash: a prompt that starts with a path goes as a prompt, and // escapes a line meant as text"
+  (def sent @[])
+  (defn lane-model [text]
+    (def model (m/make-model :session-id "s-1" :client @{:session-id "s-1" :conn @{:send (fn [f] (array/push sent f))}}))
+    (frame/update model (msg/window-size 100 30))
+    (editor/insert (model :editor) text)
+    model)
+  (each [typed want] [["/etc/hosts explain this file" "/etc/hosts explain this file"]
+                        [" /etc/hosts explain" " /etc/hosts explain"]
+                        ["/nope/x" "/nope/x"]
+                        ["//help me read this" "/help me read this"]]
+    (def model (lane-model typed))
+    (def [_ cmd] (frame/submit model))
+    (check (function? cmd) (string typed ": sent: " (status-said model)))
+    (when cmd (cmd))
+    (def c (get-in (last sent) ["command"]))
+    (check (and c (= "start_turn" (c "type")) (= want (get-in c ["request" "prompt"])))
+           (string typed ": " (string/format "%j" c)))
+    (check (= "" (editor/value (model :editor))) (string typed ": the composer is spent")))
+  (check (not (slash/slash-input? "/etc/hosts")) "a path is no command line")
+  (check (slash/slash-input? " /help") "a padded command still is")
+  (def model (frame-model 100 30))
+  (type-string model "/frobnicate now")
+  (press model :enter)
+  (check (= "Unknown command /frobnicate: /help lists them; start with // to send it as text" (status-said model))
+         (status-said model)))
 
 (finish)

@@ -139,18 +139,31 @@
 
 (defn command-label "ENTRY's display form, its /name." [e] (string "/" (e :name)))
 
-(defn slash-input? "Whether TEXT's first non-blank character is the command prefix." [text]
-  (string/has-prefix? "/" (string/triml (or text "") " \t")))
-
 (defn parse-slash-input
   "[name args] of a slash TEXT, NAME lowercased without its slash, ARGS the
-  trimmed tail; nil when TEXT is no slash command."
+  trimmed tail; nil when TEXT is no slash command.  A first word holding
+  another / names no command but a path (`/etc/hosts explain this'), and
+  `//' escapes a line meant as text: both are prompts."
   [text]
   (def t (string/trim (or text "")))
   (when (string/has-prefix? "/" t)
     (def rest (string/slice t 1))
     (def end (or (find-index |(index-of $ [32 9 10 13]) rest) (length rest)))
-    [(string/ascii-lower (string/slice rest 0 end)) (string/trim (string/slice rest end))]))
+    (def name (string/slice rest 0 end))
+    (unless (string/find "/" name)
+      [(string/ascii-lower name) (string/trim (string/slice rest end))])))
+
+(defn prompt-text
+  "TEXT as the prompt it sends: a line escaped with `//' loses one slash."
+  [text]
+  (def t (string/triml (or text "") " \t"))
+  (if (string/has-prefix? "//" t) (string/slice t 1) text))
+
+(defn slash-input?
+  "Whether TEXT is a command line: its first non-blank character the
+  command prefix, and no path or `//' escape (parse-slash-input)."
+  [text]
+  (truthy? (parse-slash-input text)))
 
 (def- action-verbs
   "What a command that acts rather than opens a dialog does alone, for the
@@ -212,7 +225,12 @@
   (truthy? (or (find-builtin name) (find-gateway-command name)
                (index-of (string/ascii-lower (or name "")) fallback-names))))
 
-(defn unknown-text "The words for a command nobody answers to (none named: `/ words')." [name]
-  (if (empty? (or name ""))
-    "No command after /: /help lists them"
-    (string "Unknown command /" name ": /help lists them")))
+(defn unknown-text
+  "The words for a command nobody answers to (none named: `/ words').
+  ESCAPE where the line could go as a prompt instead (the composer's):
+  the `//' escape is named."
+  [name &named escape]
+  (string (if (empty? (or name ""))
+            "No command after /: /help lists them"
+            (string "Unknown command /" name ": /help lists them"))
+          (if escape "; start with // to send it as text" "")))
