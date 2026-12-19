@@ -363,6 +363,7 @@
   (check (not (find |(string/find "1M…" $) rows)) "no size cut to a stub"))
 
 (import /nodecode/tui/mouse)
+(import /nodecode/ui/text)
 (deftest "/models' tab strip never cuts a tab: too narrow, it shows whole tabs around the active one"
   (each [w tab] [[40 nil] [30 nil] [30 "backup"] [24 "decider"]]
     (def model (m/make-model :session-id "s-mb"))
@@ -375,6 +376,23 @@
     (check (and strip (all |(index-of $ ["Main" "Auxiliary" "Decider" "Backup" "…"]) words))
            (string/format "%d columns, %q: whole tabs only: %q" w tab strip))
     (when tab (check (string/find (util/capitalized tab) strip) (string "the active tab shows: " strip)))))
+
+(deftest "/models' narrow tab strip: a click on a … shows the tab hidden past it"
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 30 16))
+  (models/open-models-picker model)
+  (defn strip [] (find |(string/find "Main" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (defn click-last-mark []
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def y (find-index |(and (string/find "…" $) (or (string/find "Main" $) (string/find "Auxiliary" $) (string/find "Backup" $))) rows))
+    (def row (rows y))
+    (def x (inc (text/display-width (string/slice row 0 (last (string/find-all "…" row))))))
+    (each kind [:click :release] (frame/update model (msg/mouse kind x (inc y) :button :left))))
+  (check (= 0 ((dialog/current model) :tab)) "on Main")
+  (check (string/has-suffix? "…" (string/trimr (or (strip) ""))) (string "more tabs past the strip: " (strip)))
+  (def before ((dialog/current model) :tab))
+  (click-last-mark)
+  (check (> ((dialog/current model) :tab) before) (string/format "the … moved on: tab %q" ((dialog/current model) :tab))))
 
 (deftest "/models' Backup tab: a search says it looks through backups, and Add a backup… stays"
   (def model (m/make-model :session-id "s-mb"))

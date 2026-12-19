@@ -773,8 +773,8 @@
 
 (defn- dialog-tab-window
   "The tight tab strip when even it is too wide for ROOM: the whole tabs
-  around the active one that fit, a muted … on each side that has more.
-  A tab is never cut."
+  around the active one that fit, a muted … on each side that has more,
+  a click on it the next tab hidden that way.  A tab is never cut."
   [dialog room]
   (def segs (dialog-tab-segs dialog " "))
   (def tabs (seq [i :range [0 (length segs) 2]] (segs i)))
@@ -790,9 +790,9 @@
     (set grew false)
     (when (and (< hi (dec n)) (<= (width lo (inc hi)) room)) (++ hi) (set grew true))
     (when (and (pos? lo) (<= (width (dec lo) hi) room)) (-- lo) (set grew true)))
-  [;(if (pos? lo) [(seg :text "… " :tone :muted)] [])
+  [;(if (pos? lo) [(seg :text "… " :tone :muted :target [:dialog-tab (dec lo)])] [])
    ;(seq [i :range [lo (inc hi)] s :in (if (= i lo) [(segs (* 2 i))] [(segs (dec (* 2 i))) (segs (* 2 i))])] s)
-   ;(if (< hi (dec n)) [(seg :text " …" :tone :muted)] [])])
+   ;(if (< hi (dec n)) [(seg :text " …" :tone :muted :target [:dialog-tab (inc hi)])] [])])
 
 (defn- third-row-segs [dialog]
   (cond (not (dialog :searchable))
