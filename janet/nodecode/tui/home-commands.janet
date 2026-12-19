@@ -839,11 +839,15 @@
                     # so a stray Enter brings nothing over.
                     :selection (if landing 1 0)
                     # Each line whole, wrapped to the dialog: a path cut short
-                    # says nothing of what would land.
-                    :summary-rows (seq [l :in (string/split "\n" (string/trimr text))
-                                        part :in (let [w (text/wrap l (max 20 (- (or (model :term-width) 80) 10)))]
-                                                   (if (empty? w) [""] w))]
-                                    [(lay/seg :text part :tone :muted)])))))))
+                    # says nothing of what would land.  The report's own path
+                    # is one line, shortened from its middle: a wrap would
+                    # break its file name.
+                    :summary-rows (let [room (max 20 (- (or (model :term-width) 80) 10))]
+                                    (seq [l :in (string/split "\n" (string/trimr text))
+                                          part :in (if-let [[p] (peg/match ~(* "report: " (<- (some 1)) -1) l)]
+                                                     [(string "report: " (text/clip-path p (- room 8)))]
+                                                     (let [w (text/wrap l room)] (if (empty? w) [""] w)))]
+                                      [(lay/seg :text part :tone :muted)]))))))))
 
 (defn open-import
   "/import: where to read from -- each coding agent's home found here, or a

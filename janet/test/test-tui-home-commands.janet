@@ -645,6 +645,19 @@
   (check (nil? (dialog/current model)) "and closes the dialog")
   (set home/admin-call was))
 
+(deftest "/import's preview keeps the report's path on one line, shortened from its middle, its file name whole"
+  (def was home/admin-call)
+  (def report "/tmp/claude-0/s/277907002467/scratchpad/agents/r19b/home/import/report-2026-12-19T19-23-50.064Z.txt")
+  (set home/admin-call (fn [model op args then]
+                         (then model (string "import: /etc/hostname (dry run — nothing written)\nsummary: 0 to import · 0 skipped · 0 conflicts · 0 errors\nreport: " report) false)))
+  (def model (frame-model 100 30))
+  (run-line model "/import /etc/hostname")
+  (def said (map |(string ;(map (fn [s] (s :text)) $)) ((dialog/current model) :summary-rows)))
+  (def line (find |(string/has-prefix? "report: " $) said))
+  (check (and line (string/has-suffix? "/report-2026-12-19T19-23-50.064Z.txt" line) (string/find "…" line)) (string/format "%j" said))
+  (check (not (find |(string/has-prefix? "19-23-50" $) said)) "no row starts mid-timestamp")
+  (set home/admin-call was))
+
 (deftest "/gc: the dialog, the counters and a fresh window"
   (def f (gc-report/timed (fn [x] :work) (fn [x] (+ x 1))))
   (gc-report/reset)
