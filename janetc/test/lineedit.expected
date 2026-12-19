@@ -1,0 +1,56 @@
+:done "hello" 5
+:done "hello" 2
+:done "bc" 0
+:done "ac" 2
+:done "bc" 0
+:done "he" 2
+:done "world" 0
+:done "foo " 4
+:done "xy" 1
+:done "<one two>" 9
+:done "ne two" 0
+:done "one two! three" 8
+:done "one " 4
+:done "one " 4
+:interrupt "a" 1
+:cancel "a" 1
+:eof "" 0
+:clear "a" 1
+nil "a" 0
+:done "first" 5
+:done "second" 6
+:done "second" 6
+:done "" 0
+@["second" "first"]
+:done "second" 6
+:done "first" 5
+:done "second" 6
+:done "draft" 5
+@["draft" "second" "first" "second" "first"]
+nil "draft" 5
+@["draft" "second" "first" "second" "first"]
+:done "first" 5
+:done "" 0
+0
+1023
+"(prin" 5 nil
+"(print" 6 @["print" "print-all" "printer" "printf"]
+"(print" 6 @["print" "print-all" "printer" "printf"]
+"(proto-sym" 10 nil
+"(qu" 3 @["quasiquote" "quote"]
+"(zz" 3 nil
+"(" 1 nil
+"(proto-sym) x" 10 nil
+"(def" 4 nil
+"  "
+a/b-c
+("\nprint     prin      \nprintf    " 2)
+("\na     bb    " 1)
+"\r> abc\e[0K\r\e[3C"
+"\r> \e[0K\r\e[2C"
+"\rrepl56789abcdefghij\e[0K\r\e[19C"
+"\r> 0123456789abcdefgh\e[0K\r\e[5C"
+truetruefalsefalsefalse
+false
+("-q") -> 0 "3\n3\n6\n"
+("-q" "-s") -> 0 "repl:1:> 3\nrepl:2:> repl:3:(> 6\nrepl:4:> "
