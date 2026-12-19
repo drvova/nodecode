@@ -582,4 +582,31 @@
     (check (= "set: Enter keeps it, or paste a new one" ((dialog/current model) :input-context)) "each as it stands")
     (press model :escape)))
 
+# A Discord section behind a cell that is off: the walk switches it on
+# (a summary line), then asks the token.
+(defn discord-organism []
+  (def on @{})
+  (fn [method path body]
+    (cond
+      (and (= method "GET") (= path "/api/gateway/cells"))
+      @{"cells" @[@{"name" "channel-discord" "on" (truthy? (on "channel-discord"))}]}
+      (and (= method "POST") (= path "/api/gateway/cells")) (do (put on (body "name") (body "on")) @{})
+      (and (= method "GET") (= path "/api/gateway/config"))
+      @{"sections" @[@{"key" "channels.discord" "path" @["channels" "discord"] "check" true "enabled" true
+                       "guide" "the developer portal: New Application, and give it a name; on its Bot page: Reset Token, then Copy"
+                       "secret" @{"noun" "bot token" "env" "token_env" "file" "token_file"} "fields" @[]}]}
+      (error (string "no stub for " method " " path)))))
+
+(deftest "gateway setup: at 30x10 the token field stays on screen under the walk's summary"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism)))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 30 10))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (check (frame-carries? model "channel-discord") "the cell switched on is said")
+    (type-string model "abc")
+    (check (frame-carries? model "Bot token  ***") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (press model :escape)))
+
 (finish)

@@ -80,8 +80,11 @@
   [model setup]
   (def title (string "Set up " (cs/channel-label setup)))
   (def summary (summary-rows setup))
-  # No summary yet: the header is the title's, with no blank rows held for one.
-  (def common [:kind :channel-setup :summary-rows summary :header-rows (unless (empty? summary) (+ 3 (length summary)))
+  # The header is sized by the panel (dialog/dialog-header-row-count): no
+  # blank rows held for a summary not there yet, and on a short window
+  # the blanks and the summary's last rows give way, never the step's
+  # field or rows.
+  (def common [:kind :channel-setup :summary-rows summary
                :on-cancel (fn [model] (leave model setup))])
   (defn reply [text] (fn [model _] (act model setup |(cs/reply $ text)) nil))
   (cond
@@ -123,7 +126,6 @@
           tone (if failed :danger :muted)]
       (dialog/picker-dialog :title title :context (if failed "The check refused the token" "What the token sees")
                           :summary-rows @[;summary ;(seq [l :in lines] [(seg :text (string "  " l) :tone tone)])]
-                          :header-rows (+ 3 (length summary) (length lines))
                           :rows (if failed @[(row :label "Paste another token" :value "e")]
                                   @[(row :label "Go on" :value "") (row :label "Paste another token" :value "e")])
                           :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) :kind :channel-setup
@@ -167,7 +169,6 @@
           lines (text/wrap (or (setup :failure) "") room)]
       (dialog/picker-dialog :title (string (cs/channel-label setup) " did not connect")
                             :summary-rows @[;summary ;(seq [l :in lines] [(seg :text (string "  " l) :tone :danger)])]
-                            :header-rows (+ 3 (length summary) (length lines))
                             :hint "enter choose  esc close  ↑↓ navigate"
                             :rows @[(row :label "Fix it" :value "f" :detail "the tokens and the fields again, each as it stands")
                                     (row :label "Close" :value :close)]
