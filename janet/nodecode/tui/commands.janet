@@ -1167,6 +1167,10 @@
                                      (string/split "\n" text)))
                   (each r (d :rows)
                     (when (= (r :value) (or running "fresh")) (put r :badge ["current" :success])))
+                  # The list opens on the one running, as /themes and /think
+                  # do, unless the highlight was moved or a search typed meanwhile.
+                  (when (and (= 0 (d :selection)) (empty? (or (d :search) "")))
+                    (when-let [i (find-index |($ :badge) (dialog/picker-visible-rows d))] (put d :selection i)))
                   (dialog/forget-visible-memo d))))
   (put d :on-delete
        (fn [model name]

@@ -240,6 +240,7 @@
   (def d (dialog/current model))
   (check (= ["current" :success] ((find |(= "snap-a" ($ :value)) (d :rows)) :badge)) "the running snapshot carries current")
   (check (nil? ((find |(= "snap-b" ($ :value)) (d :rows)) :badge)) "only that one")
+  (check (= "snap-a" ((dialog/picker-highlighted-row d) :value)) "the list opens on the one running")
   (dialog/picker-reseat-selection d "snap-b")
   (frame/update model (msg/key :f2))
   (def f (dialog/current model))
