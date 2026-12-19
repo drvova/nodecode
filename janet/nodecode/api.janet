@@ -108,10 +108,11 @@
   (count |(or (store/prompt-input? $) (= "turn.assistant_message_completed" ($ "type"))) events))
 
 (defn- turn-count
-  "The prompts EVENTS hold, each one turn (/tree's and /export's unit): an
-  attached or over-the-limit one is no turn of its own."
-  [events]
-  (count store/prompt-input? events))
+  "The turns SID's conversation holds now, as /export and /context count
+  them: those on its head's chain, a fork's carried ones among them.  A
+  steer is no turn of its own, and a turn /undo left is not held."
+  [sid]
+  (length (first (checkpoint/visible-turn-set (st) sid))))
 
 (defn- newest-ending [events]
   (var out nil)
@@ -141,7 +142,7 @@
     "working_directory" (or (s "cwd") "")
     "parent_id" (or (s "parent") :null)
     "message_count" (message-count events)
-    "turn_count" (turn-count events)
+    "turn_count" (turn-count (s :id))
     "depth" depth
     "lanes" lanes
     "fork" fork

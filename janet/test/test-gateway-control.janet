@@ -405,6 +405,15 @@
   (def units (get-in (api/context-slash-answer sid "history") ["context" "units"]))
   (check (deep= @[1 2] (map |($ "number") units)) (string/format "t1 and t2, the undone turn not counted: %j" units)))
 
+(deftest "the sessions list counts the turns the conversation holds, as /export does: an undone one is not"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "first thing") (ask sid "second thing")
+  (slash "/undo" sid)
+  (ask sid "third thing")
+  (def row (find |(= sid ($ "id")) (cells/api "GET" "/api/gateway/sessions")))
+  (check (= 2 (row "turn_count")) (string/format "two turns: %j" (row "turn_count")))
+  (check (string/find "· 2 turns\n" (api/session-markdown sid)) "and /export says the same"))
+
 (deftest "status, cells, generations: upstream's words"
   (def lines (api/status-lines nil nil))
   (check (= ["Runtime" "Reading the gateway…"] (tuple/slice (lines 1) 0 2)) "no snapshot yet")
