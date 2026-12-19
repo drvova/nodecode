@@ -556,7 +556,8 @@
     # the line kept to fix.
     (let [[name] (or (slash/parse-slash-input text) [nil])
           pick (composer/selected-suggestion model)]
-      (and slash-dispatch name (not (empty? name)) (not (and pick (= :slash (pick :source))))
+      # `/ words', a blank after the slash, names no command either.
+      (and slash-dispatch name (not (and pick (= :slash (pick :source))))
            (not (m/slash-commands name)) (not (slash/known-name? name))))
     (let [[name] (slash/parse-slash-input text)]
       (composer/show-status model (slash/unknown-text name) :error-p true)

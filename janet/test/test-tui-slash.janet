@@ -2568,4 +2568,12 @@
   (check (not (os/stat (string (os/cwd) "/-h.md"))) "no -h.md written")
   (set commands/api-call was))
 
+(deftest "slash: `/ words', a blank after the slash, is said and kept, not lost"
+  (def model (frame-model 100 30))
+  (type-string model "/ help me")
+  (press model :enter)
+  (check (= "/ help me" (composer-value model)) (composer-value model))
+  (check (= "No command after /: /help lists them" (status-said model)) (status-said model))
+  (check (get-in model [:composer-status :error-p]) "said as a refusal"))
+
 (finish)

@@ -209,5 +209,7 @@
   (truthy? (or (find-builtin name) (find-gateway-command name)
                (index-of (string/ascii-lower (or name "")) fallback-names))))
 
-(defn unknown-text "The words for a command nobody answers to." [name]
-  (string "Unknown command /" name ": /help lists them"))
+(defn unknown-text "The words for a command nobody answers to (none named: `/ words')." [name]
+  (if (empty? (or name ""))
+    "No command after /: /help lists them"
+    (string "Unknown command /" name ": /help lists them")))
