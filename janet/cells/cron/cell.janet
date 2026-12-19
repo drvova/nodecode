@@ -620,7 +620,7 @@
   (put job :last @{:at at :status status :line line :turn-id turn-id}))
 
 (defn- terminal-kind [events turn-id]
-  (when-let [e (find |(and (= turn-id ($ "turn_id")) (index-of ($ "type") checkpoint/terminal-kinds)) events)]
+  (when-let [e (find |(and (= turn-id ($ "turn_id")) (index-of ($ "type") store/terminal-kinds)) events)]
     (e "type")))
 
 (defn- cron-fire-turn? [events turn-id]
@@ -822,7 +822,7 @@
         (= type "turn.assistant_message_completed")
         (let [text (blocks-text (or (e "payload") {}))]
           (unless (empty? text) (put fire :answer text)))
-        (index-of type checkpoint/terminal-kinds)
+        (index-of type store/terminal-kinds)
         (let [p (or (e "payload") {})]
           (put fire :status type)
           (put fire :detail (or (p "detail") (p "error") (p "reason")))
@@ -1124,7 +1124,7 @@
 (defn runs "(cron/runs ID [LIMIT]): the last LIMIT outcomes of job ID, newest first." [id &opt limit]
   (def job (require-job id))
   (unless (store-open?) (refuse "no store is open; nothing to read"))
-  (def ended (reverse (filter |(index-of ($ "type") checkpoint/terminal-kinds)
+  (def ended (reverse (filter |(index-of ($ "type") store/terminal-kinds)
                               (store/session-events (organism/store) (job :session)))))
   (def shown (array/slice ended 0 (min (length ended) (or limit 10))))
   (if (empty? shown)
