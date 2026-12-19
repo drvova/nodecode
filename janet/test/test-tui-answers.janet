@@ -350,4 +350,16 @@
   (press model :enter)
   (check (= "No question is waiting for an answer" (status-said model)) (status-said model)))
 
+(deftest "answers: help, -h or --help after a cell command is its usage, never sent as a value"
+  (slash/set-gateway-commands [@{"name" "index" "description" "Search what is kept"}])
+  (def asked (stub-gateway @{}))
+  (def model (frame-model))
+  (each words ["help" "-h" "--HELP"]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model (string "/index " words))
+    (check (= "Usage: /index · Search what is kept" (status-said model)) (string "/index " words ": " (status-said model)))
+    (check (= (string "/index " words) (editor/value (model :editor))) "the line stays"))
+  (check (empty? asked) "nothing reached the gateway")
+  (slash/set-gateway-commands []))
+
 (finish)
