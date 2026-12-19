@@ -586,4 +586,35 @@
                                                                "undone_steers" @["then also say grape"] "conflicts" 0}})))
   (check (= "Run sleep 3 then say done\nthen also say grape" (editor/value (model :editor))) (editor/value (model :editor))))
 
+(deftest "tree: sibling turns with one first line read apart, a steer is shown and searched"
+  (def siblings
+    @[@{"kind" "user_message" "turn_id" "t1" "log_position" 1 "on_head_chain" true "is_head" false
+        "turn_number" 1 "prompt" "say hi" "parent_turn_id" :null "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:00:00.000Z" "ended_at" "2026-08-03T12:00:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t2" "log_position" 2 "on_head_chain" false "is_head" false
+        "turn_number" 2 "prompt" "Run sleep 3 then say done" "steers" @["then also say grape"] "parent_turn_id" "t1"
+        "depth" 1 "lanes" @[false] "fork" true
+        "started_at" "2026-08-03T12:01:00.000Z" "ended_at" "2026-08-03T12:01:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t3" "log_position" 3 "on_head_chain" true "is_head" true
+        "turn_number" 2 "prompt" "Run sleep 3 then say done" "prompt_rest" "/redo" "parent_turn_id" "t1"
+        "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:02:00.000Z" "ended_at" "2026-08-03T12:02:05.000Z" "ending" "completed"}])
+  (stub-gateway @{base [200 @{"checkpoints" siblings}]})
+  (def model (frame-model))
+  (commands/execute-slash-command model "/tree")
+  (def d (dialog/current model))
+  (defn row-of [id] (find |(= id (get-in $ [:value :turn-id])) (d :rows)))
+  (check (string/find "Run sleep 3 then say done + then also say grape" ((row-of "t2") :label)) ((row-of "t2") :label))
+  (check (string/find "Run sleep 3 then say done ⏎ /redo" ((row-of "t3") :label)) ((row-of "t3") :label))
+  (check (= "say hi" (tree/turn-ask (siblings 0) true)) "a turn with nothing more reads as it is")
+  (check (string/find "1 steer" ((row-of "t2") :detail)) ((row-of "t2") :detail))
+  (def frame (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "+1 steer" frame) frame)
+  (check (string/find "then also say grape" frame) "the steer tells the sibling apart on screen")
+  (dialog/picker-search-mutate d "grape")
+  (check (deep= @["t2"] (map |(get-in $ [:value :turn-id]) (dialog/picker-visible-rows d))) "the search finds the steer")
+  (dialog/picker-search-mutate d "redo")
+  (check (= "t3" (get-in (first (dialog/picker-visible-rows d)) [:value :turn-id]))
+         (string/format "and the prompt's other lines, first: %j" (map |(get-in $ [:value :turn-id]) (dialog/picker-visible-rows d)))))
+
 (finish)

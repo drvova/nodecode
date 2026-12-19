@@ -174,6 +174,24 @@
       (if (< cut (length line)) (string (string/slice line 0 cut) "…") line))
     ""))
 
+(defn- entry-steers
+  "The texts typed into listing ENTRY's turn while it ran."
+  [entry]
+  (let [s (entry "steers")] (if (indexed? s) (filter bytes? s) [])))
+
+(defn turn-ask
+  "Listing ENTRY's ask as its /tree row reads it: its prompt's first line;
+  TELL, when a sibling turn's reads the same, adds what tells this one
+  apart -- its prompt's next line, else its first steer."
+  [entry &opt tell]
+  (def ask (checkpoint-row-excerpt (prompt-words (entry "prompt")) 400))
+  (def rest (let [r (entry "prompt_rest")] (when (and (bytes? r) (pos? (length r))) r)))
+  (def steer (first (entry-steers entry)))
+  (cond (not tell) ask
+        rest (string ask " ⏎ " (checkpoint-row-excerpt rest 200))
+        steer (string ask " + " (checkpoint-row-excerpt steer 200))
+        ask))
+
 (defn tree-lane-prefix
   "The tree glyphs in front of a row: a two-column cell per lane the row
   sits inside (LANES, outermost first, true while that lane's line has more
@@ -431,7 +449,7 @@
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
                (seg :text arrow :tone quiet)])
-    (def ask [(seg :text (checkpoint-row-excerpt (prompt-words ((node :entry) "prompt")) 400)
+    (def ask [(seg :text (or (node :ask) (turn-ask (node :entry)))
                      :tone (cond head :title
                                  (= ending "cancelled") quiet
                                  (node :on-chain) :foreground
@@ -441,6 +459,10 @@
     (def word (cond (= ending "failed") (seg :text "failed" :tone :diff-removed)
                     (= ending "cancelled") (seg :text "stopped" :tone quiet)
                     (and (node :start) (nil? ending)) (seg :text "open" :tone quiet)))
+    # Steered while it ran: said beside how it ended, the first to give way.
+    (def steers (length (entry-steers (node :entry))))
+    (def words (filter truthy? [(when word [word])
+                                (when (pos? steers) [(seg :text (string "+" (util/plural steers "steer")) :tone quiet)])]))
     # Narrow, the calls column goes (→ lists them) and the prompt keeps
     # the room it took.
     # A turn with no call keeps the column, blank: the ending word and the
@@ -454,7 +476,7 @@
     # A chip stands on its own ground, so its tone is the resolved style
     # (a keyword tone takes the row's).
     (def chip (when head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)]))
-    (metro-row left ask suffix (and word [[word]]) columns room selected :chip chip)))
+    (metro-row left ask suffix (unless (empty? words) words) columns room selected :chip chip)))
 
 (defn metro-call-paint
   "The painter of a call's /tree row, listing ENTRY, hung under its turn:
@@ -568,7 +590,7 @@
   detail are what the search reads, its value what the moves carry.  CHILD
   hangs a tool row one indent deeper under its turn; CHILDREN the calls a
   turn holds, OPEN whether they are drawn."
-  [entry &named child children open]
+  [entry &named child children open tell]
   (def kind (entry "kind"))
   (def user (= kind "user_message"))
   (def head-p (yes (entry "is_head")))
@@ -576,7 +598,8 @@
   (def lanes (let [l (entry "lanes")] (if (indexed? l) (map yes l) [])))
   (def indent (tree-lane-prefix (yes (entry "fork")) lanes))
   # The row's clip cuts at the room it has: a fixed cap left 80 columns blank.
-  (def ask (checkpoint-row-excerpt (prompt-words (entry "prompt")) 400))
+  (def ask (turn-ask entry tell))
+  (def steers (entry-steers entry))
   (def command (checkpoint-row-excerpt (entry "tool_command") 400))
   (def caret (if (and (not child) children) (if open "▾ " "▸ ") ""))
   (def origin (str (entry "origin")))
@@ -596,14 +619,16 @@
                             (if on-chain "" " · branch")
                             (if head-p " · head" ""))
                     (if on-chain "" "branch")))
-  (def detail (if (and user children (not open))
-                (string descriptor " · " (util/plural children "call"))
-                descriptor))
+  (def detail (string descriptor
+                      (if (and user (not (empty? steers))) (string " · " (util/plural (length steers) "steer")) "")
+                      (if (and user children (not open)) (string " · " (util/plural children "call")) "")))
   # A count the listing does not carry is unknown, not none: the confirm
   # stage's static label stands until the files read lands it.
   (def files (let [n (entry "file_change_count")] (when (int? n) n)))
   (dialog/picker-row
     :label text :detail detail
+    # The search reads the prompt's other lines and its steers too.
+    :search (when user (string/join [;(if (bytes? (entry "prompt_rest")) [(entry "prompt_rest")] []) ;steers] " "))
     # The bare count renders at once; the path tail lands via the highlight fetch.
     :suffix (if (and files (pos? files)) (checkpoint-files-suffix files) "")
     :value @{:kind kind :turn-id (str (entry "turn_id")) :head-p head-p :on-chain on-chain
@@ -659,11 +684,19 @@
     (unless (or (checkpoint-turn-entry? e) (and (string? turn-id) (turns turn-id)))
       (array/push rows (checkpoint-picker-row e :child true))))
   (var last-clock nil)
+  # Sibling turns whose first lines read the same each say what tells
+  # them apart.
+  (def alike @{})
+  (each node nodes
+    (def k [(node :parent) (turn-ask (node :entry))])
+    (put alike k (inc (or (alike k) 0))))
   (eachp [i node] nodes
     (def id (node :id))
     (def kids (node :calls))
     (def opened (truthy? (open id)))
-    (def r (checkpoint-picker-row (node :entry) :children (and kids (length kids)) :open opened))
+    (def tell (> (alike [(node :parent) (turn-ask (node :entry))]) 1))
+    (put node :ask (turn-ask (node :entry) tell))
+    (def r (checkpoint-picker-row (node :entry) :children (and kids (length kids)) :open opened :tell tell))
     (def clock (metro-clock (node :start)))
     # A recap at the head puts the head on its turn: the turn's row offers
     # what the head's does.

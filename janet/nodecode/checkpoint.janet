@@ -203,14 +203,19 @@
                    (get-in e ["payload" "input"])))
         (standing-chain st sid)))
 
+(defn- steer-input?
+  "Whether EV is a text typed into a turn while it ran: a steer, not the
+  prompt that opened it nor an exit's wake."
+  [ev]
+  (and (= "turn.input_committed" (ev "type")) (= "steer" (get-in ev ["payload" "kind"]))))
+
 (defn turn-steers
   "The texts typed into TURN-ID while it ran (steers), in order: with its
   prompt, all that was asked in it."
   [st sid turn-id]
   (or (some (fn [id]
               (def own (seq [e :in (own-events st id)
-                             :when (and (= turn-id (e "turn_id")) (= "turn.input_committed" (e "type"))
-                                        (= "steer" (get-in e ["payload" "kind"])))]
+                             :when (and (= turn-id (e "turn_id")) (steer-input? e))]
                          (get-in e ["payload" "message"])))
               (unless (empty? own) own))
             (standing-chain st sid))
@@ -599,7 +604,7 @@
   # The calls a result came back for: one started and never answered was
   # cut off (the turn stopped while it ran), and is listed as such.
   (def resulted @{})
-  (defn ending-of [t] (or (endings t) (do (put endings t @{:inputs 0}) (endings t))))
+  (defn ending-of [t] (or (endings t) (do (put endings t @{:steers @[]}) (endings t))))
   (each id (standing-chain st sid)
     (each e (own-events st id)
       (def t (e "turn_id"))
@@ -609,7 +614,7 @@
         "turn.tool_call_started" (put calls (p "call-id") {:command (tool-command-string (p "arguments"))
                                                            :started-at (e "occurred_at")})
         "turn.tool_result" (put resulted (p "call-id") true)
-        "turn.input_committed" (let [x (ending-of t)] (put x :inputs (inc (x :inputs))))
+        "turn.input_committed" (when (steer-input? e) (array/push ((ending-of t) :steers) (or (p "message") "")))
         "turn.assistant_message_completed"
         (let [text (util/text-of-blocks (p "blocks"))]
           (put answers t text))
@@ -668,7 +673,7 @@
       (when-let [x (endings t)]
         (put out :ended-at (x :ended-at))
         (put out :ending (x :ending))
-        (put out :steers (max 0 (dec (x :inputs)))))
+        (put out :steers (x :steers)))
       (when (= "reflection" origin)
         (when-let [a (answers t)] (put out :answer a))))
     out))
@@ -732,9 +737,14 @@
                [:started-at "started_at"] [:ended-at "ended_at"] [:ending "ending"] [:origin "origin"]]
     (unless (nil? (e k)) (put out w (e k))))
   (when user
-    (put out "steers" (or (e :steers) 0))
+    # The steers' texts and the prompt's lines past its first: what tells
+    # two turns with one first line apart, and what a search finds.
+    (put out "steers" (map excerpt (or (e :steers) [])))
     (put out "parent_turn_id" (or (e :parent-turn-id) :null))
     (put out "prompt" (excerpt (e :prompt)))
+    (when-let [asked (e :prompt) at (string/find "\n" asked)]
+      (def rest (util/one-line (string/slice asked (inc at)) :cap 400))
+      (unless (empty? rest) (put out "prompt_rest" rest)))
     (when (e :answer) (put out "answer" (excerpt (e :answer))))
     (when (e :turn-number) (put out "turn_number" (e :turn-number)))
     (put out "is_head" (truthy? (e :is-head))))

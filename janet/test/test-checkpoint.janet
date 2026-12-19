@@ -124,7 +124,7 @@
   (check (deep= @[1 2] (map |($ :turn-number) users)) "asks on the chain are numbered")
   (check ((last users) :is-head))
   (check (= "completed" ((last users) :ending)))
-  (check (= 0 ((last users) :steers)))
+  (check (empty? ((last users) :steers)))
   (def tools (filter |(= "tool_result" ($ :kind)) rows))
   (check (= 2 (length tools)))
   (check (string/find "write-file" ((last tools) :tool-command)) "a tool row reads its command")
@@ -160,6 +160,18 @@
   (def r (turn/navigate u @{"direction" "undo"}))
   (check (= "Run sleep 3 then say done" ((r :response) "undone_prompt")))
   (check (deep= @["then also say grape"] ((r :response) "undone_steers")) (string/format "%j" (r :response))))
+
+(deftest "the listing carries a turn's steers and its prompt's other lines"
+  (def w (turn/new-session :cwd (workspace)))
+  (store/append (st) w "turn.started" {"input" "Run sleep 3 then say done\n/redo"} :turn-id "tl")
+  (store/append (st) w "turn.input_committed" {"message" "Run sleep 3 then say done\n/redo" "disposition" "started"} :turn-id "tl")
+  (store/append (st) w "turn.input_committed" {"message" "then also say grape" "disposition" "steered" "kind" "steer"} :turn-id "tl")
+  (store/append (st) w "turn.input_committed" {"message" "[eval 1 exited: exited]" "disposition" "steered" "kind" "wake"} :turn-id "tl")
+  (store/append (st) w "turn.completed" {} :turn-id "tl")
+  (def row (find |(= "user_message" ($ "kind")) ((checkpoint/listing-json (st) w) "checkpoints")))
+  (check (deep= @["then also say grape"] (row "steers")) (string/format "the steer, not the wake: %j" (row "steers")))
+  (check (= "Run sleep 3 then say done" (row "prompt")) "the first line")
+  (check (= "/redo" (row "prompt_rest")) (string/format "the rest: %j" (row "prompt_rest"))))
 
 (deftest "undo rewinds the conversation and restores the files"
   (def r (turn/navigate sid @{"direction" "undo"}))
