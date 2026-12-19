@@ -807,6 +807,8 @@
           (put model :mark nil) (put model :select nil)))
       (each fr (or (p "accumulated_frames") [])
         (when-let [ev (get fr "event")] (fold-event model ev)))
+      # The replay's last chunk says what the session spent: its own rounds.
+      (when-let [spent (p "session_usage")] (when (dictionary? spent) (ig/adopt-session-spend (model :state) spent)))
       (put model :replaying false)
       # A session opened after an eviction its newest round came before:
       # that round's occupancy counted the evicted turns, so the header

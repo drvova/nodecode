@@ -2949,22 +2949,20 @@
 
 (defn session-header-json
   "What the header of a shell on SID shows (upstream's session-header-json):
-  its title, what the whole session spent, what its newest round put in the
-  window, and the log position of the newest round they cover."
+  its title, what the whole session spent (store/session-spend), what its
+  newest round on the head's chain put in the window, and the log position
+  of that round."
   [sid]
   (def [visible _] (checkpoint/visible-turn-set (st) sid))
-  (def spent @{})
   (var newest nil)
   (var through 0)
   (each e (events-of sid)
     (when (and (= "turn.usage" (e "type")) (checkpoint/turn-visible? (e "turn_id") visible))
-      (def slot (usage-slot (e "payload")))
-      (eachp [k v] slot (put spent k (+ v (get spent k 0))))
-      (set newest slot)
+      (set newest (usage-slot (e "payload")))
       (set through (e "seq"))))
   @{"session_id" sid
     "title" (or (get (store/session (st) sid) "title") (store/first-prompt-line (events-of sid)) "")
-    "session_usage" spent
+    "session_usage" (store/session-spend (st) sid)
     "context_usage" (or newest @{})
     "through" through})
 

@@ -658,6 +658,35 @@
   (check (deep= @["the parent's prompt" "the fork's own"] (replayed child)) "then its own after them")
   (check (deep= @["the parent's prompt" "after the fork"] (replayed sid)) "the parent's are its own"))
 
+(deftest "subscribe: the replay says what the session spent, its own rounds: an undone turn's counted, a fork's parent's not"
+  (defn usage-input [events]
+    (sum (seq [e :in events :when (= "turn.usage" (e "type"))] (or (get-in e ["payload" "input-tokens"]) 0))))
+  (defn replayed [id]
+    (def c (attach id))
+    (def r (wait-until |(find |(and (= "session_stream_resumed" (get-in $ ["payload" "type"]))
+                                    (get-in $ ["payload" "replay_chunk_final"])) (c :frames))))
+    ((c :close))
+    [(get-in r ["payload" "session_usage"])
+     (usage-input (seq [f :in (get-in r ["payload" "accumulated_frames"] [])] (f "event")))])
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "first thing") (ask sid "second thing")
+  (slash "/undo" sid)
+  (ask sid "third thing")
+  (def own (usage-input (store/session-events (organism/store) sid)))
+  (def [spent shown] (replayed sid))
+  (check (pos? own) "the rounds report input")
+  (check (< shown own) (string/format "the replay leaves the undone turn's round out: %j of %j" shown own))
+  (check (= own (spent "input_tokens")) (string/format "the spend counts it: %j" spent))
+  (def child (util/random-id "s-" 8))
+  (cells/api "POST" "/api/gateway/sessions" {"session_id" child "parent" sid})
+  (check (nil? ((first (replayed child)) "input_tokens")) "a fork not yet sent has spent nothing")
+  (gateway/materialize-standby child)
+  (ask child "the fork's own")
+  (def [fork-spent fork-shown] (replayed child))
+  (def fork-own (usage-input (store/session-events (organism/store) child)))
+  (check (> fork-shown fork-own) "the fork's replay carries its parent's rounds")
+  (check (= fork-own (fork-spent "input_tokens")) (string/format "its spend is its own: %j" fork-spent)))
+
 # ------------------------------------------------------------- notify
 
 (deftest "a shell attaching mid-fork is sent each running call's last progress frame"

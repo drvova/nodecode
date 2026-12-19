@@ -1641,6 +1641,35 @@ print(json.dumps(res))
   (check (find |(deep= ["POST" "/api/gateway/slash" {"line" "/context" "session_id" "s-home"}] $) calls) "/context's count is asked")
   (check (find |(= "~0.3%/1M" $) parts) (string/format "the estimate, marked: %j" parts)))
 
+(deftest "a session opened reads the spend the replay says it made, not the rounds it replayed; later rounds add to it"
+  (def model (frame-model 200 30))
+  (defn ev [type payload turn &opt id]
+    {"type" type "payload" payload "metadata" {"turn_id" turn "event_id" id "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  # A fork: its replay carries its parent's round, billed to the parent;
+  # it has spent nothing of its own yet.
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                        "session_usage" @{}
+                                        "accumulated_frames"
+                                        [{"event" (ev "turn.started" {"input" "one"} "t1")}
+                                         {"event" (ev "turn.usage" {"input-tokens" 5000 "output-tokens" 10 "cost_known" true "cost_usd" 0.01
+                                                                    "model" "m-spend" "provider" "mock"} "t1" "e-1")}
+                                         {"event" (ev "turn.completed" {} "t1")}]}})
+  (defn spend [] (find |(string/has-prefix? "$" $) (map first (paint/header-status-parts model))))
+  (check (nil? (spend)) (string/format "the parent's round is not the fork's spend: %j" (spend)))
+  (check (= 0 (get-in model [:state :session-usage :input])) "nothing counted")
+  # Its own round, live, adds to it.
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_event"
+                                        "frame" {"event" (ev "turn.usage" {"input-tokens" 100 "output-tokens" 5 "cost_known" true
+                                                                          "cost_usd" 0.002 "model" "m-spend" "provider" "mock"} "t2" "e-2")}}})
+  (check (= "$0.002" (spend)) (string/format "%j" (spend)))
+  # A session whose undone turn's rounds the replay leaves out: the spend
+  # said counts them.
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                        "session_usage" @{"input_tokens" 9000 "cached_input_tokens" 0 "output_tokens" 30
+                                                          "cost_usd" 0.02 "cost_known" true}
+                                        "accumulated_frames" []}})
+  (check (= "$0.02" (spend)) (string/format "%j" (spend))))
+
 (deftest "a one-line note that wraps on a short window is cut on the composer's row, not an Answer list"
   (def model (frame-model 30 10))
   (composer/show-status model "Nothing saved: channel-discord is off again")

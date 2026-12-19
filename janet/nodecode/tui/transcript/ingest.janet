@@ -632,6 +632,19 @@
     (put out k (cond (not (int? addend)) sum (int? sum) (+ sum addend) addend)))
   out)
 
+(defn adopt-session-spend
+  "Take STATE's session spend (:session-usage) from SPENT, the gateway's
+  sum of the session's own rounds (store/session-spend): a replay carries
+  only the head's chain, a fork's parent's rounds among them, so what it
+  folded is not what the session spent.  Rounds that come after add to it."
+  [state spent]
+  (def n |(let [v (get spent $)] (if (number? v) v 0)))
+  (def known (= true (spent "cost_known")))
+  (put state :session-usage @{:input (n "input_tokens") :output (n "output_tokens") :cached (n "cached_input_tokens")
+                              :cache-write (n "cache_write_tokens") :reasoning (n "reasoning_tokens") :total (n "total_tokens")
+                              :cost-known known :cost (when known (n "cost_usd"))})
+  state)
+
 (defn ingest-turn-usage
   "Fold one provider round's usage into the turn's (:usage), the session's
   (:session-usage) and the context window's (:context-usage) slots.  A

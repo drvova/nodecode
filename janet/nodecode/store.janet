@@ -209,6 +209,23 @@
   (if (nil? s) @[]
     (seq [q :in (s :seqs) :when (> q after)] (read-at store q))))
 
+(defn session-spend
+  "What SESSION-ID spent, every provider round its own log holds: those on
+  turns an undo or a /tree move left off its chain too (billed all the
+  same), and none of a fork's parent's.  The rounds' numbers summed under
+  their names with _ for - (input_tokens, cost_usd, ...), and cost_known
+  true when any round's cost is known."
+  [store session-id]
+  (def spent @{})
+  (each e (session-events store session-id)
+    (when (= "turn.usage" (e "type"))
+      (eachp [k v] (or (e "payload") {})
+        (when (number? v)
+          (def k (string/replace-all "-" "_" k))
+          (put spent k (+ v (get spent k 0)))))
+      (when (= true (get-in e ["payload" "cost_known"])) (put spent "cost_known" true))))
+  spent)
+
 (defn prompt-input?
   "Whether EV is a prompt given: a turn.input_committed that opened a turn,
   not one attached to a running turn or held over the limit."

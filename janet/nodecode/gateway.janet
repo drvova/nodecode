@@ -221,6 +221,9 @@
     (when (and s (s "title")) (put payload "title" (s "title")))
     (when (and s (string? (s "cwd"))) (put payload "cwd" (s "cwd")))
     (when resume (put payload "resumed_after" cursor))
+    # What the session spent is its own rounds', not the replay's: those
+    # on turns off its chain count, a fork's parent's do not.
+    (when final (put payload "session_usage" (store/session-spend st sid)))
     (def frame @{"sequence" sequence "payload" payload "session_id" sid})
     (when final (put frame "cursor" head-cursor))
     (enqueue! client (json/encode frame))))
