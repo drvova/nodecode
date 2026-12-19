@@ -144,4 +144,11 @@
   (check (= (g "n") (get-in restored ["payload" "to"])) "a restore names the generation it put back")
   (check (indexed? (get-in restored ["payload" "lines"])) "and what it changed"))
 
+(deftest "util: text-of-blocks joins one kind of block, skipping what is not a block"
+  (def blocks [{"type" "thinking" "text" "hm"} {"type" "text" "text" "a"} "stray" {"type" "text" "text" "b"} {"type" "thinking" "text" "m"}])
+  (check (= "ab" (util/text-of-blocks blocks)) (util/text-of-blocks blocks))
+  (check (= "a\nb" (util/text-of-blocks blocks "\n")) "a separator joins them")
+  (check (= "hmm" (util/text-of-blocks blocks "" "thinking")) "thinking is its own kind")
+  (check (= "" (util/text-of-blocks nil)) "nil is none"))
+
 (finish)

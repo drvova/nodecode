@@ -132,9 +132,12 @@
   (string n " " (plural-word n word)))
 
 (defn text-of-blocks
-  "The text of content BLOCKS (nil as none), joined by SEPARATOR (none)."
-  [blocks &opt separator]
-  (string/join (seq [b :in (or blocks []) :when (= "text" (get b "type"))] (or (b "text") "")) (or separator "")))
+  "The text of content BLOCKS (nil as none) of KIND (\"text\"; \"thinking\"
+  for reasoning), joined by SEPARATOR (none)."
+  [blocks &opt separator kind]
+  (default kind "text")
+  (string/join (seq [b :in (or blocks []) :when (and (dictionary? b) (= kind (get b "type")))] (or (b "text") ""))
+               (or separator "")))
 
 (defn first-line [s]
   (def s (string s))

@@ -1881,7 +1881,7 @@
     (let [content @[]
           prefix (if (empty? reasoning) "" (string reasoning "\n"))
           blocks (or (v "content") [])]
-      (def thought (string/join (seq [b :in blocks :when (= "thinking" (b "type"))] (or (b "text") "")) ""))
+      (def thought (util/text-of-blocks blocks "" "thinking"))
       (def said (util/text-of-blocks blocks))
       (unless (and (empty? prefix) (empty? thought))
         (array/push content @{"type" "thinking" "text" (string prefix thought)}))

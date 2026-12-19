@@ -564,7 +564,9 @@
   "What /usage says to a range it does not know."
   (string "No such range: " range-choices))
 
-(defn- field [o k] (let [v (when (dictionary? o) (get o k))] (if (or (= v :null) (= v false)) nil v)))
+(defn field
+  "O's K, or nil for a JSON null or false: a usage record's field as the panels read it."
+  [o k] (let [v (when (dictionary? o) (get o k))] (if (or (= v :null) (= v false)) nil v)))
 
 (defn ms-text
   "MS as a wait reads: milliseconds, seconds to a tenth, then util/duration-text

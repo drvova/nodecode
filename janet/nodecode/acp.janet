@@ -292,8 +292,7 @@
   (def content (when (dictionary? message) (message "content")))
   (cond
     (string? content) content
-    (indexed? content) (string ;(seq [p :in content :when (and (dictionary? p) (= "text" (p "type")))]
-                                  (or (p "text") "")))
+    (indexed? content) (util/text-of-blocks content)
     ""))
 
 (defn- thinking-text
@@ -301,8 +300,7 @@
   fact carries in PAYLOAD."
   [message payload]
   (or (when (dictionary? message) (text (message "reasoning_content")))
-      (string ;(seq [b :in (or (payload "blocks") []) :when (and (dictionary? b) (= "thinking" (b "type")))]
-                 (or (b "text") "")))))
+      (util/text-of-blocks (payload "blocks") "" "thinking")))
 
 (defn- unsaid
   "What of WHOLE was not yet sent, SAID being what was streamed of it: the

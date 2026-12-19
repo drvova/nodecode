@@ -253,7 +253,7 @@
     (unless (empty? step)
       (context/record-eviction st sid step "provider_rejected" tid)
       (def text (util/text-of-blocks (result "content")))
-      (def reasoning (string/join (seq [b :in (or (result "content") []) :when (= "thinking" (b "type"))] (or (b "text") "")) ""))
+      (def reasoning (util/text-of-blocks (result "content") "" "thinking"))
       (append sid "turn.attempt_voided"
               @{"attempt" 1 "reasoning" reasoning "text" text "detail" "context-edge length cut"
                 "disposition" "rerun" "stream-duration-ms" 0} tid)

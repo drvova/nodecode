@@ -31,7 +31,6 @@
 (def usage-tabs "The /usage dialog's tabs: each range and its label, in strip order."
   [["today" "Today"] ["7d" "7 days"] ["30d" "30 days"] ["all" "All"]])
 
-(defn- field [o k] (let [v (when (dictionary? o) (get o k))] (if (or (= v :null) (= v false)) nil v)))
 (defn- object [v] (when (dictionary? v) v))
 
 # ------------------------------------------------------------ the slabs
@@ -109,12 +108,12 @@
   (cond
     (nil? usage) @[(put (r "Adding it up…" "") :pending true)]
     failure @[(r "Could not read usage" (string failure) :mark "×" :tone :danger)]
-    (let [totals (field usage "totals")
-          cost (field totals "cost_usd")
-          models (or (field usage "models") [])
-          sessions (or (field usage "sessions") [])
-          folders (or (field usage "folders") [])
-          unpriced (field totals "unpriced")
+    (let [totals (usage/field usage "totals")
+          cost (usage/field totals "cost_usd")
+          models (or (usage/field usage "models") [])
+          sessions (or (usage/field usage "sessions") [])
+          folders (or (usage/field usage "folders") [])
+          unpriced (usage/field totals "unpriced")
           since (usage/since-text usage)]
       @[# The nodecode.ai account first, as the footer's meter last read it.
         ;(or (unless report (account-slab-rows model range)) [])
@@ -133,37 +132,37 @@
         ;(let [stats [["Spend" (format/usd-text cost)
                        (string "at API prices"
                                (if (and (number? unpriced) (pos? unpriced)) (string " · " (util/grouped unpriced) " unpriced") ""))]
-                      ["Model calls" (util/grouped (or (field totals "calls") 0)) "requests to a model"]
-                      ["Sessions" (util/grouped (or (field totals "sessions") 0))
-                       (usage/counted (or (field totals "turns") 0) "turn")]
-                      ["Cache hit" (format/share-percent (field totals "cached_share"))
+                      ["Model calls" (util/grouped (or (usage/field totals "calls") 0)) "requests to a model"]
+                      ["Sessions" (util/grouped (or (usage/field totals "sessions") 0))
+                       (usage/counted (or (usage/field totals "turns") 0) "turn")]
+                      ["Cache hit" (format/share-percent (usage/field totals "cached_share"))
                        # The header's share is the turns' alone: say this one
                        # counts the side work too, when there was any.
-                       (if (pos? (or (field (field usage "side_calls") "calls") 0))
+                       (if (pos? (or (usage/field (usage/field usage "side_calls") "calls") 0))
                          "of prompt reads, side work included" "of the prompt reads")]
-                      ["First word, typical" (usage/ms-text (field usage "wait_p50_ms"))
-                       (string "slow ones " (usage/ms-text (field usage "wait_p90_ms")))]
-                      ["Failed turns" (util/grouped (or (field totals "failed_turns") 0)) "ended in an error"]]
+                      ["First word, typical" (usage/ms-text (usage/field usage "wait_p50_ms"))
+                       (string "slow ones " (usage/ms-text (usage/field usage "wait_p90_ms")))]
+                      ["Failed turns" (util/grouped (or (usage/field totals "failed_turns") 0)) "ended in an error"]]
                most (max 0 ;(map |(theme/text-display-width ($ 2)) stats))]
            (seq [[name value words] :in stats]
              (def value (string value))
              (r name (string value "  " words)
                 :detail-cols [value (string words (lay/spaces (- most (theme/text-display-width words))))])))
         ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
-                |(string (field $ "model"))
-                |(string (util/grouped (or (field $ "calls") 0)) " · " (format/share-percent (field $ "cached_share"))
-                         " · " (format/usd-text (field $ "cost_usd"))))
+                |(string (usage/field $ "model"))
+                |(string (util/grouped (or (usage/field $ "calls") 0)) " · " (format/share-percent (usage/field $ "cached_share"))
+                         " · " (format/usd-text (usage/field $ "cost_usd"))))
         ;(table (if cost "Costliest sessions" "Busiest sessions") (if report "folder · time · spend" "enter opens one") sessions
-                |(let [title (field $ "title")] (if (and (string? title) (pos? (length title))) title (string (field $ "id"))))
-                |(string (usage/folder-tail (field $ "folder")) " · " (usage/ms-text (field $ "ms")) " · "
-                         (if (field $ "cost_usd") (format/usd-text (field $ "cost_usd"))
-                           (usage/counted (or (field $ "calls") 0) "call")))
-                |[:session (field $ "id")] true)
+                |(let [title (usage/field $ "title")] (if (and (string? title) (pos? (length title))) title (string (usage/field $ "id"))))
+                |(string (usage/folder-tail (usage/field $ "folder")) " · " (usage/ms-text (usage/field $ "ms")) " · "
+                         (if (usage/field $ "cost_usd") (format/usd-text (usage/field $ "cost_usd"))
+                           (usage/counted (or (usage/field $ "calls") 0) "call")))
+                |[:session (usage/field $ "id")] true)
         ;(table "Folders" "sessions · time · spend" folders
-                (let [tails (zipcoll folders (usage/folder-tails (map |(field $ "folder") folders)))]
+                (let [tails (zipcoll folders (usage/folder-tails (map |(usage/field $ "folder") folders)))]
                   |(tails $))
-                |(string (util/grouped (or (field $ "sessions") 0)) " · " (usage/ms-text (field $ "ms"))
-                         " · " (format/usd-text (field $ "cost_usd"))))])))
+                |(string (util/grouped (or (usage/field $ "sessions") 0)) " · " (usage/ms-text (usage/field $ "ms"))
+                         " · " (format/usd-text (usage/field $ "cost_usd"))))])))
 
 (defn- replace-rows
   "Swap DIALOG's rows for ROWS, the highlight kept on the row it was on."
