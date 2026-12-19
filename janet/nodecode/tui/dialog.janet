@@ -469,6 +469,11 @@
                      :system))
   (var key-segs (picker-field-segs row :key key primary))
   (var label-segs (or (row :label-segs) (picker-field-segs row :label (row :label) (if (pos? (length key)) :muted primary))))
+  # A name of any length (:no-size, a session's title) has a column of its
+  # own, as wide as those names ask where the room allows (columns 5).
+  (def columns (if (and columns (row :no-size) (get columns 5))
+                 (let [c (array ;columns)] (put c 1 (max (columns 1) (columns 5))) c)
+                 columns))
   (when columns
     (when-let [cs (get columns 4) cols (row :detail-cols)]
       (set detail (string/join (seq [[i w] :pairs cs]
@@ -919,6 +924,13 @@
               (def floor (min (max 0 ;(map |($ 1) widths)) (+ 12 badge-room)
                               (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) 8)))
               (when (< (columns 1) floor) (put columns 1 floor))
+              # :no-size names (cut at the column the others set) take
+              # what their own details leave, their details in one column.
+              (when-let [own (seq [[w r] :in (map tuple widths (dialog :rows)) :when (r :no-size)] [(w 1) r])
+                         _ (pos? (length own))]
+                (def need (+ 2 (max 0 ;(map |(theme/text-display-width (string (or (($ 1) :detail) ""))) own))))
+                (put columns 5 (min (max 0 ;(map first own))
+                                    (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) need 1))))
               # Rows whose detail is columns (/context's tokens and share)
               # lay them out of their own: the gaps close first (each column
               # six wide down to its widest), then the last column goes

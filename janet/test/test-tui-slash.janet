@@ -2450,4 +2450,22 @@
   (check (= "/export" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "on its row")
   (press model :escape))
 
+(deftest "a name of any length (a session's title) reads whole where its own detail leaves room"
+  (def model (frame-model 100 24))
+  (dialog/open-picker-dialog model "Usage"
+                             [(dialog/picker-row :label "Spend" :detail "$1.25  at API prices")
+                              (dialog/picker-row :label "First word, typical" :detail "820ms  slow ones 2.4s")
+                              (dialog/picker-row :label "Costliest sessions" :detail "enter opens one" :heading true)
+                              (dialog/picker-row :label "  Create notes.txt containing alpha" :detail "a/work · 2.4s · $0.01" :no-size true :value 1)
+                              (dialog/picker-row :label "  Tokyo" :detail "a/work · 1.0s · $0.00" :no-size true :value 2)]
+                             nil)
+  (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (rows-carry? frame "Create notes.txt containing alpha") (string/join frame "\n"))
+  (def at (seq [w :in ["a/work · 2.4s" "a/work · 1.0s"] :let [l (find |(string/find w $) frame)]]
+            (text/display-width (string/slice l 0 (string/find w l)))))
+  (check (= 1 (length (distinct at))) (string/format "the titles' details in one column: %j" at))
+  (def stat (find |(string/find "at API prices" $) frame))
+  (check (< (string/find "$1.25" stat) 40) "the stats keep their own narrow column")
+  (press model :escape))
+
 (finish)
