@@ -3558,6 +3558,26 @@
     (let ([b (make-bytevector 4 0)])
       (if (fx= size 1) (bytevector-u8-set! b 0 v) (bytevector-s32-native-set! b 0 v))
       ((foreign-procedure "setsockopt" (uptr int int u8* int) int) fd level name b size)))
+  ;; Multicast and IPv6 options. Linux: IP_ADD/DROP_MEMBERSHIP 35/36, IPPROTO_IPV6 41,
+  ;; IPV6_JOIN/LEAVE_GROUP 20/21, IPV6_MULTICAST_HOPS 18, IPV6_UNICAST_HOPS 16. macOS and
+  ;; Winsock: 12/13, 41, 12/13, 10, 4.
+  (define ip-add-membership (if bsd-numbers? 12 35))
+  (define ip-drop-membership (if bsd-numbers? 13 36))
+  (define ipv6-join-group (if bsd-numbers? 12 20))
+  (define ipv6-leave-group (if bsd-numbers? 13 21))
+  (define ipv6-multicast-hops (if bsd-numbers? 10 18))
+  (define ipv6-unicast-hops (if bsd-numbers? 4 16))
+  (define (sock-inet-pton af str dst)
+    ((foreign-procedure "inet_pton" (int u8* u8*) int) af str dst))
+  (define (sock-setopt-bytes fd level name b)
+    ((foreign-procedure "setsockopt" (uptr int int u8* int) int) fd level name b (bytevector-length b)))
+  ;; An ip_mreq (group, INADDR_ANY) or ipv6_mreq (group, interface 0). As in Janet, an
+  ;; unparsable address leaves the group zero and setsockopt reports the error.
+  (define (sock-mreq v6? addr)
+    (let ([b (make-bytevector (if v6? 20 8) 0)]
+          [c (string->utf8 (string-append addr "\x0;"))])
+      (sock-inet-pton (if v6? (cond [windows? 23] [macos? 30] [else 10]) 2) c b)
+      b))
   (define (sock-check who s . kinds)
     (unless (and (jsock? s) (memq (jsock-kind s) kinds)) (jfail "~a: expected a suitable core/stream, got ~a" who ($describe s)))
     (unless (jsock-fd s) (jfail "stream is closed")))
@@ -3700,8 +3720,8 @@
       (unless (fx= 0 ((foreign-procedure "shutdown" (uptr int) int) (jsock-fd s) how))
         (jfail "could not shutdown socket"))
       s))
-  ;; (net/setsockopt stream option val). :tcp-nodelay is an addition to Janet's list; the
-  ;; ip-*-membership and ipv6 options are not implemented.
+  ;; (net/setsockopt stream option val): Janet's list (net.c sockopt_type_list), plus
+  ;; :tcp-nodelay, which Janet lacks.
   (define ($net/setsockopt s opt v)
     (sock-check 'net/setsockopt s 'stream 'listen 'dgram)
     (let* ([name (if (jkw? opt) (jkw-name opt) (jfail "net/setsockopt: expected keyword, got ~a" ($describe opt)))]
@@ -3714,6 +3734,18 @@
                     [(string=? name "ip-multicast-ttl")
                      (unless (and (fixnum? v) (fx>= v 0)) (jfail "bad slot #2, expected integer, got ~a" ($describe v)))
                      (sock-setopt (jsock-fd s) 0 ip-multicast-ttl v (if macos? 1 4))]
+                    [(member name '("ip-add-membership" "ip-drop-membership" "ipv6-join-group" "ipv6-leave-group"))
+                     (unless (string? v) (jfail "bad slot #2, expected string, got ~a" ($describe v)))
+                     (let ([v6? (char=? (string-ref name 2) #\v)])
+                       (sock-setopt-bytes (jsock-fd s) (if v6? 41 0)
+                                          (cond [(string=? name "ip-add-membership") ip-add-membership]
+                                                [(string=? name "ip-drop-membership") ip-drop-membership]
+                                                [(string=? name "ipv6-join-group") ipv6-join-group]
+                                                [else ipv6-leave-group])
+                                          (sock-mreq v6? v)))]
+                    [(member name '("ipv6-multicast-hops" "ipv6-unicast-hops"))
+                     (unless (fixnum? v) (jfail "bad slot #2, expected integer, got ~a" ($describe v)))
+                     (sock-setopt (jsock-fd s) 41 (if (string=? name "ipv6-unicast-hops") ipv6-unicast-hops ipv6-multicast-hops) v 4)]
                     [else (jfail "unknown socket option ~a" ($describe opt))])])
       (unless (fx= r 0) (jfail "setsockopt(~a): failed" ($describe opt)))
       jnil))
