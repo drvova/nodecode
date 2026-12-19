@@ -185,8 +185,8 @@
   collection of booleans over TEXT's bytes, marks bytes never painted
   (Markdown's markers); SOFT breaks a word wider than the row after its last
   , - / _ or . instead of where the row runs out.  Greedy and word-aware; a
-  word wider than any row is the one hard break; empty text yields one empty
-  fragment.  FROM, a fragment's start an earlier break found, resumes there:
+  word wider than any row is the one hard break, begun on the row it
+  reaches; empty text yields one empty fragment.  FROM, a fragment's start an earlier break found, resumes there:
   the fragments from it on, as the whole text's would be (the wrap is
   greedy, each fragment starting where the last ended).  GLUED, a table of
   byte offsets, names spaces that hold their neighbours together (a paste
@@ -210,10 +210,22 @@
               (def at index)
               (+= index n)
               (when (and (= (in text at) 32) (shown? at) (not (and glued (get glued at)))) (set break-end index)))))
+        # A word wider than any row is broken wherever it starts: it starts
+        # on this row, after the words before it, never leaving them (a
+        # list's bullet) alone on a row above it.
+        (defn wider-than-rows? [from]
+          (var w 0) (var at from)
+          (while (and (< at len) (<= w cont-width)
+                      (not (and (= (in text at) 32) (shown? at) (not (and glued (get glued at))))))
+            (def [c n] (char-width-at text at))
+            (when (shown? at) (+= w c))
+            (+= at n))
+          (> w cont-width))
+        (def keep-word (and break-end (> break-end start) (< index len) (wider-than-rows? break-end)))
         (defn soft-at []
           (var found nil)
           (var at (dec index))
-          (def floor-at (max (+ start 8) (- index 32)))
+          (def floor-at (max (+ start 8) (- index 32) (if keep-word break-end 0)))
           (while (and (> at floor-at) (nil? found))
             (when (and (string/check-set ",-/_." (string/slice text (dec at) at)) (shown? (dec at)))
               (set found at))
@@ -221,7 +233,7 @@
           found)
         (def end
           (cond (>= index len) len
-                (and break-end (> break-end start)) break-end
+                (and break-end (> break-end start) (not keep-word)) break-end
                 (or (and soft (soft-at)) index)))
         (array/push out [start end])
         (set start end)

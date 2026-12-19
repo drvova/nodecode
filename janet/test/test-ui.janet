@@ -73,6 +73,14 @@
   (check (deep= @[[0 2] [2 6]] (text/break-fragments "abcdef" 2 4)) "the first row may be narrower")
   (check (deep= @["one" "tw…"] (text/cap-lines @["one" "two" "three"] 2 3)) "capped lines mark the cut"))
 
+(deftest "a word wider than any row starts on the row it reaches, not under a lone bullet"
+  (def url (string "https://example.com/" (string/repeat "abcdefghij/" 9)))
+  (def t (string "• " url))
+  (def rows (map (fn [[s e]] (string/slice t s e)) (text/break-fragments t 60 58 :soft true)))
+  (check (string/has-prefix? "• https://example.com/" (first rows)) (string/format "%q" rows))
+  (check (all |(string/has-suffix? "/" $) rows) (string "soft breaks after a slash: " (string/format "%q" rows)))
+  (check (deep= @["see" "abcdefghij"] (text/wrap "see abcdefghij" 10)) "a word that fits a row of its own still moves down"))
+
 (deftest "segments clip and wrap keeping their style"
   (def segs [{:text "red " :tone :r} {:text "green words" :tone :g}])
   (def clipped (text/clip-segs segs 8 :mark "…"))
