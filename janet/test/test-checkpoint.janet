@@ -235,6 +235,19 @@
   (check (= c (((turn/navigate s @{"direction" "redo"}) :response) "turn_id")) "the second goes on")
   (check (= "noop" ((turn/navigate s @{"direction" "redo"}) :code)) "then nothing more"))
 
+(deftest "a Continue back along the chain offers /redo, and the redo counts the turns it put back"
+  (def w (workspace))
+  (def s (turn/new-session :cwd w))
+  (array/push (m :script) {:text "a"}) (def a (ask s "first"))
+  (array/push (m :script) {:text "b"}) (def b (ask s "second"))
+  (array/push (m :script) {:text "c"}) (def c (ask s "third"))
+  (def go (turn/navigate s @{"target_turn_id" a "boundary" "turn" "restore_files" false}))
+  (check (= true ((go :response) "redo_available")) (string/format "the way back is offered: %j" (go :response)))
+  (def back (turn/navigate s @{"direction" "redo"}))
+  (check (= c ((back :response) "turn_id")))
+  (check (= 2 ((back :response) "redone_turns")) (string/format "two turns came back: %j" (back :response)))
+  (check (nil? ((back :response) "redo_available")) "and nothing more to redo"))
+
 (deftest "redo of a session's first turn puts its edit back"
   (def w (workspace))
   (spit (util/path-join w "calc.py") "def add(a, b):\n    return a + b\n")

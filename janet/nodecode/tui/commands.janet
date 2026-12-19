@@ -815,12 +815,18 @@
   (put model :rewound-draft (when restored (editor/value ed)))
   (def conflicts (or (resp "conflicts") 0))
   (def woken (= true (resp "undone_wake")))
-  # A rewind picked from /tree moves off a branch: /redo goes back to it,
-  # rather than bringing one turn back as after /undo.
+  # A move picked from /tree -- a rewind or a Continue -- leaves a branch:
+  # /redo goes back to it, rather than bringing one turn back as after /undo.
+  # The gateway says whether /redo can go back, and how many turns it did.
   (def picked (nil? (cmd "direction")))
+  (def can-redo (= true (resp "redo_available")))
   (def from-tree (model :rewound-from-tree))
-  (put model :rewound-from-tree (and picked (or woken (not (empty? undone)))))
-  (string (cond (= "redo" (cmd "direction")) (if from-tree "Redone: back on the branch you left" "Redone: the turn is back")
+  (put model :rewound-from-tree (and picked can-redo))
+  (def redone (resp "redone_turns"))
+  (string (cond (= "redo" (cmd "direction"))
+                (cond (not from-tree) "Redone: the turn is back"
+                      (and (number? redone) (> redone 1)) (string "Redone: back on the branch you left (" (util/plural redone "turn") ")")
+                      "Redone: back on the branch you left")
                 woken "Rewound: the woken turn is gone"
                 (not (empty? undone)) (cond (and restored (empty? steers)) "Rewound: your prompt is back in the composer"
                                              restored "Rewound: your prompt and what you added as it ran are back in the composer"
@@ -830,7 +836,7 @@
           # A move that left the files says so: what the dropped turns wrote stays.
           (if (and (= false (cmd "restore_files")) (not= "redo" (cmd "direction"))) " · files left as they are" "")
           (if (and (number? conflicts) (pos? conflicts)) (string " · " conflicts " file" (if (= 1 conflicts) "" "s") " left alone: changed outside this session") "")
-          (if (or woken (not (empty? undone))) (if picked " · /redo returns to where you were" " · /redo brings the turn back") "")))
+          (if (and can-redo (not= "redo" (cmd "direction"))) (if picked " · /redo returns to where you were" " · /redo brings the turn back") "")))
 
 (defn- navigate [model cmd]
   (lane-call model cmd (fn [model r]

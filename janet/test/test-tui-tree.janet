@@ -373,7 +373,7 @@
 (deftest "a rewind says what it did and gives its prompt back to an empty composer"
   (def model (frame-model))
   (def undo {"type" "navigate_checkpoint" "direction" "undo"})
-  (def r @{"status" "accepted" "response" @{"undone_prompt" "fix the parser" "conflicts" 0}})
+  (def r @{"status" "accepted" "response" @{"undone_prompt" "fix the parser" "conflicts" 0 "redo_available" true}})
   (check (= "Rewound: your prompt is back in the composer · /redo brings the turn back" (commands/navigated-text model undo r)))
   (check (= "fix the parser" (editor/value (model :editor))) "the words to edit and send again")
   (check (= "Rewound to before that prompt · /redo brings the turn back" (commands/navigated-text model undo r))
@@ -381,18 +381,18 @@
   (check (= "fix the parser" (editor/value (model :editor))))
   (editor/reset (model :editor))
   (check (= "Rewound: your prompt is back in the composer · 2 files left alone: changed outside this session · /redo brings the turn back"
-            (commands/navigated-text model undo @{"response" @{"undone_prompt" @[@{"type" "text" "text" "x"}] "conflicts" 2}}))
+            (commands/navigated-text model undo @{"response" @{"undone_prompt" @[@{"type" "text" "text" "x"}] "conflicts" 2 "redo_available" true}}))
          "a structured prompt's text; files the restore left alone")
   (check (= "Redone: the turn is back" (commands/navigated-text model {"direction" "redo"} @{"response" @{}})))
   (editor/reset (model :editor))
   (check (= "Rewound: the woken turn is gone · /redo brings the turn back"
-            (commands/navigated-text model undo @{"response" @{"undone_wake" true "conflicts" 0}}))
+            (commands/navigated-text model undo @{"response" @{"undone_wake" true "conflicts" 0 "redo_available" true}}))
          "a woken turn says what it was")
   (check (= "" (editor/value (model :editor))) "and gives nothing back to the composer")
   (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{}})))
   (editor/reset (model :editor))
   (check (= "Rewound: your prompt is back in the composer · /redo returns to where you were"
-            (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{"undone_prompt" "three"}}))
+            (commands/navigated-text model {"target_turn_id" "t1"} @{"response" @{"undone_prompt" "three" "redo_available" true}}))
          "a rewind picked in /tree: /redo goes back to the branch it left")
   (check (= "Redone: back on the branch you left" (commands/navigated-text model {"direction" "redo"} @{"response" @{}}))
          "and /redo says it is back there")
@@ -400,7 +400,7 @@
          "a later /redo is a plain one again")
   (editor/reset (model :editor))
   (check (= "Rewound: the woken turn is gone · 2 files put back, 1 removed · /redo brings the turn back"
-            (commands/navigated-text model undo @{"response" @{"undone_wake" true "restored" 2 "removed" 1}}))
+            (commands/navigated-text model undo @{"response" @{"undone_wake" true "restored" 2 "removed" 1 "redo_available" true}}))
          "a rewind says what it did to files")
   (check (= "Redone: the turn is back · 1 file removed"
             (commands/navigated-text model {"direction" "redo"} @{"response" @{"restored" 0 "removed" 1}}))
@@ -408,6 +408,20 @@
   (check (= "Moved to that turn · files left as they are"
             (commands/navigated-text model {"target_turn_id" "t1" "restore_files" false} @{"response" @{}}))
          "a move that leaves the files says so"))
+
+(deftest "a Continue picked in /tree says /redo returns, and /redo says how many turns came back"
+  (def model (frame-model))
+  (check (= "Moved to that turn · files left as they are · /redo returns to where you were"
+            (commands/navigated-text model {"target_turn_id" "t2" "boundary" "turn" "restore_files" false}
+                                     @{"response" @{"redo_available" true}}))
+         "the Continue's word names the way back")
+  (check (= "Redone: back on the branch you left (4 turns)"
+            (commands/navigated-text model {"direction" "redo"} @{"response" @{"redone_turns" 4}}))
+         "the /redo after it is the branch coming back, four turns of it")
+  (check (= "Moved to that turn" (commands/navigated-text model {"target_turn_id" "t5"} @{"response" @{}}))
+         "a move onto another branch has no /redo to offer")
+  (check (= "Redone: the turn is back" (commands/navigated-text model {"direction" "redo"} @{"response" @{"redone_turns" 1}}))
+         "so a later /redo is a plain one"))
 
 (deftest "after a rewind, / over the prompt left as it came back starts a command"
   (def model (frame-model))
@@ -595,7 +609,7 @@
   (check (= "Rewound: your prompt and what you added as it ran are back in the composer · /redo brings the turn back"
             (commands/navigated-text model undo @{"status" "accepted"
                                                   "response" @{"undone_prompt" "Run sleep 3 then say done"
-                                                               "undone_steers" @["then also say grape"] "conflicts" 0}})))
+                                                               "undone_steers" @["then also say grape"] "conflicts" 0 "redo_available" true}})))
   (check (= "Run sleep 3 then say done\nthen also say grape" (editor/value (model :editor))) (editor/value (model :editor))))
 
 (deftest "tree: sibling turns with one first line read apart, a steer is shown and searched"

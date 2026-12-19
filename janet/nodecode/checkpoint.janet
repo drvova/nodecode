@@ -897,4 +897,10 @@
   # What was typed into the turn while it ran goes back with its prompt.
   (unless (empty? (or undone-steers [])) (put response "undone_steers" undone-steers))
   (when undone-wake (put response "undone_wake" true))
+  # Whether /redo can go back to where the head was, and on a redo how many
+  # turns it put back on the head line: a /tree Continue leaves several.
+  (when (redo-origin st sid) (put response "redo_available" true))
+  (when redo
+    (put response "redone_turns"
+         (length (keys (moved-turns parents previous new-head)))))
   {:response response :outcome outcome})
