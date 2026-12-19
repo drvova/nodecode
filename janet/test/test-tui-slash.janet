@@ -1012,10 +1012,27 @@
   (config/invalidate)
   (check (= "m1" (get-in dm [:badge 0])) "the rail shows the model alone")
   (check (= "mock · m1" (dm :now)) "the pane names its provider too")
-  (def ready (count |(and (not ($ :heading)) ($ :badge)) (models/provider-rows)))
+  (defn badged [word] (count |(and (not ($ :heading)) (string/has-prefix? word (or (get-in $ [:badge 0]) "")))
+                             (models/provider-rows)))
+  (def [on local] [(badged "connected") (badged "local")])
   (def pv (find |(= "Providers" ($ :label)) (settings-sheet/settings-items model)))
-  (check (= (if (zero? ready) "None" (string ready " connected")) (get-in pv [:badge 0]))
-         "Providers counts what Connect marks connected, local ones too"))
+  (check (= (string/join (filter truthy? [(when (pos? on) (string on " connected")) (when (pos? local) (string local " local"))]) " · ")
+            (if (= 0 on local) "" (get-in pv [:badge 0])))
+         (string "Providers counts what Connect marks connected: " (get-in pv [:badge 0]))))
+
+(deftest "settings: Providers names a local provider apart from the connected ones"
+  (def model (frame-model))
+  (defn badge [] (get-in (find |(= "Providers" ($ :label)) (settings-sheet/settings-items model)) [:badge 0]))
+  (defn counts [b] (seq [w :in ["connected" "local"]]
+                     (or (scan-number (or (get (peg/match ~(* (any (if-not (* :d+ " " ,w) 1)) (<- :d+) " " ,w) b) 0) "0")) 0)))
+  (def before (counts (badge)))
+  (def saved (config/get-in ["providers"]))
+  (config/set-in! ["providers" "llocal"] @{"sdk" "openai-completions" "base_url" "http://127.0.0.1:1/v1" "models" ["x"]})
+  (config/invalidate)
+  (def after (badge))
+  (config/set-in! ["providers"] saved)
+  (config/invalidate)
+  (check (deep= @[(before 0) (inc (before 1))] (counts after)) (string/format "%j then %j" before after)))
 
 (deftest "settings: Channels lists Discord, and a channel missing a secret reads Incomplete"
   (def model (frame-model))

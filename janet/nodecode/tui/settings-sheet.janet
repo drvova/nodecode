@@ -47,6 +47,17 @@
   (seq [name :in (sort (keys all)) :when (models/provider-ready? name (all name))]
     name))
 
+(defn- providers-text
+  "The Providers row's badge over PROVIDERS, the ready ones: counted as the
+  Connect list badges them, a local one apart from the connected ones."
+  [providers]
+  (def all (try (provider/providers) ([_] @{})))
+  (def local (count |(models/local-provider? (all $)) providers))
+  (def connected (- (length providers) local))
+  (def words (filter truthy? [(when (pos? connected) (string connected " connected"))
+                              (when (pos? local) (string local " local"))]))
+  (if (empty? words) "None" (string/join words " · ")))
+
 (defn- popups-text []
   (if (= true (try (config/get-in ["tui" "notification_popups"]) ([_] nil))) "On" "Off"))
 
@@ -114,7 +125,7 @@
       :doc "The model a new session starts on (general.default_model). Enter opens the models picker."}
     @{:label "Reasoning effort" :badge [(effort-text) :muted] :act :effort
       :doc "How hard the model thinks before it answers, on the target's own ladder."}
-    @{:label "Providers" :badge [(if (empty? providers) "None" (string (length providers) " connected")) :muted] :act :connect
+    @{:label "Providers" :badge [(providers-text providers) :muted] :act :connect
       :search (string/join providers " ")
       :doc (string "Providers ready: " (if (empty? providers) "none yet" (string/join providers ", "))
                    ". Enter connects another, its key checked before it is saved.")}
