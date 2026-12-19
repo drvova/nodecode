@@ -124,6 +124,8 @@
   (check (= "hi" (style/styled "hi" nil)) "no style, plain text")
   (check (= "" (style/styled "" s)) "nothing to paint, no escapes")
   (check (= "\e[7mx\e[0m" (style/styled "x" (style/vstyle :reverse true))))
+  (check (= "\e[38;2;1;2;3m  \e[0m" (style/styled "  " {:fg [1 2 3] :dim true})) "faint on blanks only darkens a ground: none")
+  (check (= "\e[2;38;2;1;2;3mab\e[0m" (style/styled "ab" {:fg [1 2 3] :dim true})) "a glyph keeps it")
   (check (= {:fg [1 1 1] :bold true} (style/style-with {:fg [1 1 1] :dim true} :bold true :dim false)))
   (check (= {:fg [9 9 9] :bg [2 2 2]} (style/inherit {:fg [1 1 1] :bg [2 2 2]} {:fg [9 9 9]})) "the inner style wins where it says")
   (check (= :none (style/color-profile :is-tty false)))

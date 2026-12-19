@@ -190,6 +190,10 @@
   a style."
   [text style &opt profile]
   (def t (text/display-text text))
+  # Faint dims a glyph; on blanks it changes nothing but, in some
+  # terminals, the cell's ground -- a darker patch in an even row.
+  (def style (if (and style (style :dim) (pos? (length t)) (all |(= 32 $) t))
+               (style-with style :dim false) style))
   (def prefix (and style (sgr-prefix style (or profile :truecolor))))
   (if (and prefix (pos? (length prefix)) (pos? (length t)))
     (string prefix t sgr-reset)
