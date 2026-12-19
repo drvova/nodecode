@@ -1536,6 +1536,25 @@ print(json.dumps(res))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
   (check (not (find |(string/has-prefix? "~" $) after)) (string/format "a measured round replaces it: %j" after)))
 
+(deftest "a session opened after an eviction reads /context's count, not its last round's"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"] @{"context" @{"total" 2700 "estimated" true}}})
+  (def model (frame-model 100 30))
+  (defn ev [type payload turn] {"type" type "payload" payload "metadata" {"turn_id" turn "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (frame/fold-frame model @{"payload" @{"type" "session_stream_resumed" "replay_chunk_index" 0 "replay_chunk_final" true
+                                        "accumulated_frames"
+                                        [{"event" (ev "turn.started" {"input" "one"} "t1")}
+                                         {"event" (ev "turn.usage" {"input-tokens" 5000 "output-tokens" 1 "model" "m-est" "provider" "mock"} "t1")}
+                                         {"event" (ev "turn.completed" {} "t1")}
+                                         {"event" (ev "turn.started" {"input" "two"} "t2")}
+                                         {"event" (ev "turn.completed" {} "t2")}
+                                         {"event" (ev "context.evicted" {"turns" ["t1"]} nil)}]}})
+  (def parts (map first (paint/header-status-parts model)))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
+  (check (find |(deep= ["POST" "/api/gateway/slash" {"line" "/context" "session_id" "s-home"}] $) calls) "/context's count is asked")
+  (check (find |(= "~0.3%/1M" $) parts) (string/format "the estimate, marked: %j" parts)))
+
 (deftest "a one-line note that wraps on a short window is cut on the composer's row, not an Answer list"
   (def model (frame-model 30 10))
   (composer/show-status model "Nothing saved: channel-discord is off again")

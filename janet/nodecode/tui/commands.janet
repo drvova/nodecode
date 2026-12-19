@@ -1317,6 +1317,7 @@
             (fn [model v] (unless (v :error) (slash/set-gateway-commands (v "commands"))))))
 
 (set frame/on-commands-changed refresh-gateway-commands)
+(set frame/refresh-context-estimate home/refresh-context-estimate)
 
 (defn run-gateway-command
   "Run ENTRY, a cell command the gateway serves, with ARGS: its answer's

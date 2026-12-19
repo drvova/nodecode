@@ -773,6 +773,11 @@
   gateway's slash commands again (set there, which imports this)."
   nil)
 
+(var refresh-context-estimate
+  "(fn [model]): ask /context's count and hold it as the occupancy shown
+  (tui/home-commands, set by tui/commands)."
+  nil)
+
 (defn fold-frame
   "Fold one gateway FRAME into the model.  [model cmd]."
   [model f]
@@ -803,6 +808,13 @@
       (each fr (or (p "accumulated_frames") [])
         (when-let [ev (get fr "event")] (fold-event model ev)))
       (put model :replaying false)
+      # A session opened after an eviction its newest round came before:
+      # that round's occupancy counted the evicted turns, so the header
+      # reads /context's count, as it did when the eviction was made.
+      (let [u (get (model :state) :context-usage)]
+        (when (and refresh-context-estimate (get u :stale) (nil? (get u :estimate))
+                   (or (nil? (p "replay_chunk_index")) (p "replay_chunk_final")))
+          (refresh-context-estimate model)))
       (when-let [t (format/text? (p "title"))] (put model :session-title t))
       # A resume past the session's birth carries its folder all the same.
       (note-session-cwd model (p "cwd"))

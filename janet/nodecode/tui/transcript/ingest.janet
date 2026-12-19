@@ -568,6 +568,9 @@
   (def seen (or (state :turn-times) {}))
   (def turns (filter |(seen $) (or turns [])))
   (when (empty? turns) (break state))
+  # The newest round counted these turns: its occupancy is stale till the
+  # next round replaces it (frame asks /context's count after a replay).
+  (when-let [u (state :context-usage)] (put u :stale true))
   (def evicted (tabseq [t :in turns] t true))
   (defn evicted? [row] (truthy? (and (row :turn-id) (evicted (row :turn-id)))))
   (def divider (make-row {:kind :eviction-divider :role "system" :hydrated true :log-position log-position
