@@ -370,15 +370,6 @@
     [;(if name [(seg :text name :tone (or connection-tone :muted) :link [:command "models"])] [])
      ;(if (and provider model-id effort) [(seg :text (string " (" effort ")") :tone :muted :link [:command "think"])] [])])
   (def who (who-of identity))
-  # Narrow, the sessions hint goes first, then the provider's word: the
-  # model's own name is cut last.
-  (def left (if placeholder
-              [(seg :text placeholder :tone :muted)]
-              (first-fitting [[;who (seg :text " · " :tone :muted)
-                               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])]
-                              who
-                              ;(if (and mid (not= mid identity)) [(who-of mid)] [])]
-                             (chrome-left-room width))))
   (def profile (paths/profile-name))
   (def places
     [[(seg :text (string profile " · " (workspace-footer-label model) " · gateway") :tone :muted)]
@@ -392,6 +383,18 @@
   # With no folder that leaves the gauge its room, the gauge stands alone
   # in what is left (ui/bar's fill): never a lane of blank columns.
   (def gauge (context-gauge-segs model 14))
+  # The lanes are fitted together.  Narrow, the sessions hint goes first:
+  # it joins only beside the shortest folder and, once a round has
+  # measured the window, the gauge's room, so widening never trades the
+  # folder or the gauge for it.  Then the provider's word goes: the
+  # model's own name is cut last.
+  (def room (chrome-left-room width))
+  (def hinted [;who (seg :text " · " :tone :muted)
+               (seg :text (footer-gesture-hint model) :tone :muted :link [:command "sessions"])])
+  (def left (cond
+              placeholder [(seg :text placeholder :tone :muted)]
+              (<= (+ (text/segs-width hinted) (if gauge 16 2) (text/segs-width (last places))) room) hinted
+              (first-fitting [who ;(if (and mid (not= mid identity)) [(who-of mid)] [])] room)))
   (chrome-bar left (if meter
                      [;(map |[;meter (seg :text " · " :tone :muted) ;$] places) (last places)]
                      places)

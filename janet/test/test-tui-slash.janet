@@ -3076,4 +3076,32 @@
   (check (string/find "0.5%/1M" (header-row 26 "Run sleep 2 then say done")) "the lane still shows where it fits")
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "footer: widening never drops the folder or the context gauge once shown; the sessions hint joins after them"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def was-cwd (os/cwd))
+  (each [folder target] [[["work"] @{"provider" "anthropic" "model" "claude-sonnet-5-5" "effort" "medium"}]
+                         [["a-rather-long-folder" "home" "work"] @{"provider" "mock" "model" "mock-large" "effort" "medium"}]]
+    (def deep (util/path-join home ;folder))
+    (util/mkdirp deep)
+    (os/cd deep)
+    (var folder-at nil)
+    (var gauge-at nil)
+    (loop [w :range [50 98 2]]
+      (def model (frame-model w 12))
+      (put model :target target)
+      (put (model :state) :session-usage @{:input 1 :output 1})
+      (put (model :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m-h"})
+      (def row (lay/plain-frame-row (footer-text model)))
+      (def has-folder (truthy? (string/find "work" row)))
+      (def has-gauge (truthy? (string/find "━" row)))
+      (when has-folder (set folder-at (or folder-at w)))
+      (when has-gauge (set gauge-at (or gauge-at w)))
+      (check (or (nil? folder-at) has-folder) (string w " columns: the folder shown at " folder-at " is gone: " row))
+      (check (or (nil? gauge-at) has-gauge) (string w " columns: the gauge shown at " gauge-at " is gone: " row))
+      (when (string/find "sessions" row)
+        (check (and has-folder has-gauge) (string w " columns: the hint joins only beside the folder and the gauge: " row))))
+    (check (= 50 folder-at) (string "the folder shows from 50 columns, not " folder-at)))
+  (os/cd was-cwd)
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)
