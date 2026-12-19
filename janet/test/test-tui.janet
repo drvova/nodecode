@@ -2741,4 +2741,17 @@ print(json.dumps({"seen": seen}))
   (def top (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (find |(string/has-prefix? "   > row 0" $) top) (string "the first line keeps its >: " (string/format "%q" top))))
 
+(deftest "a window too short for a dialog's panel shows it in one row where the keys go, never the composer"
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 100 30))
+  (dialog/open-picker-dialog model "Sessions" @[(dialog/picker-row :label "first session" :value 1)] nil :searchable true)
+  (each [w h] [[40 7] [30 6]]
+    (frame/update model (msg/window-size w h))
+    (frame/update model (msg/key "z" :text "z"))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find (string "Sessions  " ((dialog/current model) :search)) $) rows)
+           (string w "x" h ": the dialog and what was typed into it: " (string/format "%q" rows)))
+    (check (not (find |(string/find ">" $) rows)) (string w "x" h ": no composer prompt: " (string/format "%q" rows))))
+  (check (= "zz" ((dialog/current model) :search)) "the keys went to the dialog"))
+
 (finish)

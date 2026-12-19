@@ -1251,11 +1251,31 @@
                    :rows (fn [_ [_ _ w h] pen] (layout/strings (docked-body dialog surface w h) w h :pen pen))})
     ;(if (= :none (dialog :footer-hints)) [] [(docked-footer model dialog width surface)])))
 
+(defn- docked-stub-row
+  "DIALOG in one WIDTH-column row, for a window too short for its panel:
+  its title, what the keys typed there change (the field, the search, or
+  the row Enter takes) and Esc -- the keys still go to it, so the screen
+  says where."
+  [dialog width]
+  (def surface (docked-panel-surface-bg))
+  (def typed (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
+                                           (string label "  " (if (empty? shown) "(empty)" shown)))
+                   (pos? (length (or (dialog :search) ""))) (dialog :search)
+                   (when-let [r (picker-highlighted-row dialog)] (r :label))))
+  (docked-panel-row [;(if (empty? (shown-title dialog)) [] [(seg :text (shown-title dialog) :tone (dialog :title-tone))])
+                     ;(if (empty? (or typed "")) [] [(seg :text (string "  " typed) :tone :foreground)])]
+                    width surface :right [(seg :text "esc close" :tone :muted)] :mark dialog-row-overflow-mark))
+
 (defn dialog-panel-rows
-  "The open docked dialog's panel rows (one fewer than it spans), or nil."
+  "The open docked dialog's panel rows (one fewer than it spans); on a
+  window too short for a panel, the one row of `docked-stub-row' in the
+  composer's place; nil with no docked dialog."
   [model width bg]
-  (when-let [panel (docked-dialog-panel-height model)]
-    (layout/strings (docked-panel model (current model) width) width (dec panel) :pen (lay/pen (docked-panel-surface-bg)))))
+  (def dialog (current model))
+  (if-let [panel (docked-dialog-panel-height model)]
+    (layout/strings (docked-panel model dialog width) width (dec panel) :pen (lay/pen (docked-panel-surface-bg)))
+    (when (and dialog (not (sheet? dialog)))
+      @[(docked-stub-row dialog width)])))
 
 (defn- docked-layout
   "The open docked panel arranged where this frame stands it, or nil."
