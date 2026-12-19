@@ -506,6 +506,19 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (put model :suggestion-selection 0)
     true))
 
+(defn- dropdown-visible
+  "How many of COUNT suggestion rows the menu shows at this window's
+  height (a row under them is its padding), or nil when it has no room."
+  [model count]
+  (def height (model :term-height))
+  # A short boxed shell leaves the band a row or two: the menu takes 4
+  # rows at least all the same (the column drops its top, the header
+  # first), so it never vanishes while it still drives the draft.
+  (def room (max 0 (- height (m/shell-overhead height (m/composer-visible-rows model)) 1)
+                 (if (m/shell-footer? height) (min 4 (- height 8)) 0)))
+  (def panel (min (inc (min count dropdown-max-rows)) room))
+  (when (>= panel 2) (dec panel)))
+
 (defn composer-dropdown-key
   "Move the dropdown's selection for :up / :down (:page-up /
   :page-down a page, :first / :last an end), accept for :tab.  True
@@ -514,12 +527,14 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   (when-let [rows (composer-suggestions model)]
     (def n (length rows))
     (def sel (or (model :suggestion-selection) 0))
+    # A short window's menu shows fewer than eight.
+    (def page (or (dropdown-visible model n) dropdown-max-rows))
     (case key
       :up (do (put model :suggestion-selection (% (+ sel n -1) n)) true)
       :down (do (put model :suggestion-selection (% (inc sel) n)) true)
       # A page is the rows the menu shows; it stops at an end, as a picker's does.
-      :page-up (do (put model :suggestion-selection (max 0 (- sel dropdown-max-rows))) true)
-      :page-down (do (put model :suggestion-selection (min (dec n) (+ sel dropdown-max-rows))) true)
+      :page-up (do (put model :suggestion-selection (max 0 (- sel page))) true)
+      :page-down (do (put model :suggestion-selection (min (dec n) (+ sel page))) true)
       :first (do (put model :suggestion-selection 0) true)
       :last (do (put model :suggestion-selection (dec n)) true)
       :tab (accept-suggestion model))))
@@ -552,23 +567,15 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
   lane at the right, then one padding row."
   [model width bg]
   (when-let [rows (composer-suggestions model)]
-    (def height (model :term-height))
     (def count (length rows))
-    # A short boxed shell leaves the band a row or two: the menu takes 4
-    # rows at least all the same (the column drops its top, the header
-    # first), so it never vanishes while it still drives the draft.
-    (def room (max 0 (- height (m/shell-overhead height (m/composer-visible-rows model)) 1)
-                   (if (m/shell-footer? height) (min 4 (- height 8)) 0)))
-    (def panel (min (inc (min count dropdown-max-rows)) room))
-    (when (>= panel 2)
-      (def visible (dec panel))
+    (when-let [visible (dropdown-visible model count)]
       (def sel (% (or (model :suggestion-selection) 0) count))
       (def top (max 0 (min (- count visible) (inc (- sel visible)))))
       (def window (array/slice rows top (+ top visible)))
       # The rows on screen, for the pointer (tui/mouse): the first index shown, how many.
       (put model :dropdown-window [top visible])
-      (def margin (m/composer-left-margin height))
-      (def indent (m/composer-text-indent height))
+      (def margin (m/composer-left-margin (model :term-height)))
+      (def indent (m/composer-text-indent (model :term-height)))
       (def box (m/composer-box-width width))
       (def surface (unless (= (theme/effective-color-profile) :none) ((theme/style-for-tone :user-block) :bg)))
       (def all-hotkeys (map |(suggestion-hotkey model $) rows))
@@ -637,7 +644,7 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
                [(layout/row {:width 5 :pad [0 2 0 2]}
                   (panel/rail {:visible visible :total count :offset top :thumb (seg :text "▐" :tone :muted)}))]
                [])))
-        width panel :pen (lay/pen bg)))))
+        width (inc visible) :pen (lay/pen bg)))))
 
 # ------------------------------------------------------------- the todo tray
 

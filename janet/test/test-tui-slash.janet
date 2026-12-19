@@ -2147,6 +2147,24 @@
   (check (= 3 ((dialog/picker-highlighted-row (dialog/current model)) :value)) "PgDn: the last row")
   (press model :escape))
 
+(deftest "slash menu: on a short window PgDn and PgUp move by the rows the menu shows, skipping none"
+  (def model (frame-model 100 14))
+  (type-string model "/")
+  (frame/compose-frame model)
+  (def visible ((model :dropdown-window) 1))
+  (check (< visible composer/dropdown-max-rows) (string "a short window shows fewer rows: " visible))
+  (var last-shown (dec visible))
+  (repeat 3
+    (press model :page-down)
+    (frame/compose-frame model)
+    (def [top _] (model :dropdown-window))
+    (check (<= top (inc last-shown)) (string "no row skipped: shown up to " last-shown ", now from " top))
+    (set last-shown (+ top visible -1)))
+  (check (= (* 3 visible) (model :suggestion-selection)) (string (model :suggestion-selection)))
+  (press model :page-up)
+  (check (= (* 2 visible) (model :suggestion-selection)) (string (model :suggestion-selection)))
+  (press model :escape))
+
 (deftest "slash menu: Esc over a lone / takes the / with the menu"
   (def model (frame-model 100 30))
   (frame/update model (msg/key "p" :mod msg/mod-ctrl))
