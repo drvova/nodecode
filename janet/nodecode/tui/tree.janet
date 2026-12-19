@@ -367,8 +367,10 @@
   right lane flush right: WORDS (cells of segments, two columns apart) ahead
   of the fixed COLUMNS.  The WORDS give way first, then the COLUMNS, before
   the label goes under twelve columns.  A CHIP (a cell) stands after the
-  WORDS while the label fits whole beside it, and gives way before any of
-  it is cut.  => [segs ground]."
+  WORDS while the label keeps twenty columns beside it (or fits whole in
+  fewer), the label cut with its … for it; under 72 columns, where the
+  calls column has gone for the label, only while the label fits whole.
+  => [segs ground]."
   [left words-label suffix words columns room selected &named chip]
   (def plain (if selected :system :muted))
   (def lead (lay/segs-display-width left))
@@ -379,7 +381,7 @@
   (when chip
     (def with-chip (array ;(or words []) chip))
     (def width (+ (lane-width with-chip) 2 (lay/segs-display-width columns)))
-    (when (>= (- room lead 1 width) (lay/segs-display-width words-label))
+    (when (>= (- room lead 1 width) (if (>= room 72) (min 20 (lay/segs-display-width words-label)) (lay/segs-display-width words-label)))
       (set words with-chip)))
   (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) 12))
     (array/pop words))
@@ -445,7 +447,7 @@
                      [])
                   ;(if span [(seg :text (string/format "  %7s " (format/format-turn-elapsed span)) :tone plain)] [])])
     # The HEAD chip stands in the right lane, beside the time, so every
-    # ask starts in one column, and it gives way before the ask is cut.
+    # ask starts in one column; a long ask is cut shorter for it.
     # A chip stands on its own ground, so its tone is the resolved style
     # (a keyword tone takes the row's).
     (def chip (when head [(seg :text " HEAD " :tone (theme/style-for-tone :sheet-chip-on) :bold true)]))

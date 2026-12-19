@@ -558,4 +558,20 @@
     (when (= w 100) (check (find |(and (string/find "Say just: three" $) (string/find "HEAD" $)) rows) "the head keeps its tag"))
     (press model :escape)))
 
+(deftest "tree: a long head ask is cut shorter for the HEAD chip, never the chip dropped"
+  (defn turn [id n ask parent head]
+    @{"kind" "user_message" "turn_id" id "log_position" n "on_head_chain" true "is_head" head
+      "turn_number" n "prompt" ask "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+      "started_at" (string/format "2026-08-03T12:0%d:00.000Z" n) "ended_at" (string/format "2026-08-03T12:0%d:04.000Z" n)
+      "ending" "completed"})
+  (def long "No tools. Write 30 numbered lines, each about 12 words, on rivers and the towns along them")
+  (stub-gateway @{base [200 @{"checkpoints" @[(turn "a" 1 "Reply with just the word hi." nil false)
+                                             (turn "b" 2 long "a" true)]}]})
+  (def model (frame-model 100 24))
+  (commands/execute-slash-command model "/tree")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def row (find |(string/find "No tools." $) rows))
+  (check (and row (string/find " HEAD " row) (string/find "…" row)) (string "the chip stays, the ask cut: " row))
+  (press model :escape))
+
 (finish)
