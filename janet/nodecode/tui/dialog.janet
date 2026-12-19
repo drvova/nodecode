@@ -44,6 +44,11 @@
 (def docked-panel-pad-right "Columns of panel fill right of the content." 4)
 (def docked-panel-content-col "Content column inside the padded rect." 1)
 (def dialog-row-overflow-mark "What an entry too long for its row wears at the cut." " … ")
+(def dialog-detail-least
+  "The fewest columns a cut detail is shown in: six of it and the cut's
+  mark.  Fewer would read as a lone … after the name, as if the name were
+  cut, so the detail is left out instead."
+  (+ 6 (theme/text-display-width dialog-row-overflow-mark)))
 (def docked-panel-lane-gap "Columns between a row's left flow and its right lane." 2)
 (def dialog-input-field-gap "Columns between an input field's label and its value." 2)
 (def picture-beside-gap "Columns between a picture standing beside the list and the list." 4)
@@ -505,10 +510,9 @@
   (def columns (if (and columns (row :no-size) (get columns 5))
                  (let [c (array ;columns)] (put c 1 (max (columns 1) (columns 5))) c)
                  columns))
-  # A detail left fewer than six columns past the cut's mark would read as
-  # a lone … after the name, as if the name were cut: it is left out.
+  # A detail left fewer than dialog-detail-least columns is left out.
   (defn detail-fits [left]
-    (>= left (min (+ 6 (theme/text-display-width dialog-row-overflow-mark)) (theme/text-display-width detail))))
+    (>= left (min dialog-detail-least (theme/text-display-width detail))))
 
   # A yielding row in a section of its own (columns 6): its column, or no detail.
   (def section (and columns (row :detail-yields) (not (row :no-size)) (get columns 6)))
@@ -1117,10 +1121,14 @@
                 (put columns 1 yields-width))
               # A narrow panel keeps a name its first 12 columns (and a
               # badge's beside it): the details give way, cut with their mark.
+              # In a report (/status) the details are the facts it exists to
+              # show: they keep the least they are shown in, and the names
+              # give way past that.
               (def badge-room (if (some |(and ($ :badge) (detailed? $)) (dialog :rows)) 10 0))
               (def floor (min (max 0 ;(seq [[w row] :in (map tuple widths (dialog :rows)) :when (detailed? row)] (w 1)))
                               (+ 12 badge-room)
-                              (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) 8)))
+                              (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0)
+                                 (if (report-rows? (dialog :rows)) (+ 2 dialog-detail-least) 8))))
               (when (< (columns 1) floor) (put columns 1 floor))
               # :no-size names (cut at the column the others set) take
               # what their own details leave, their details in one column.

@@ -1334,6 +1334,11 @@ print(json.dumps(res))
   (check (peg/find '(* "Default model" :s+ "claude") screen) screen)
   (check (peg/find '(* "channel-kit" :s+ "loaded") screen) screen))
 
+(deftest "/status at 30 columns cuts the labels before it drops a fact's value"
+  (def screen (status-screen 30 24 "channel-kit 0.1.0 peripheral LOADED\n"))
+  (check (peg/find '(* "Version" :s+ "0.9.1") screen) screen)
+  (check (peg/find '(* "Default" (? "…") :s+ "claude") screen) screen))
+
 (deftest "/backup: a path too long for the row keeps the file's whole name"
   (def text (home/backup-done-text {"folder" "/srv/data/very/deep/folder/of/many/names/backups"
                                     "job" {"text" "nodecode-nchome-20261214-221500.tar.gz · 1.2 MB"}} 50))
