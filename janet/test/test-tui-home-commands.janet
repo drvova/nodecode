@@ -1646,7 +1646,7 @@ print(json.dumps(res))
   (check (find |(= "~0.3%/1M" $) parts) (string/format "the estimate, marked: %j" parts))
   (ig/apply-event state {"type" "turn.usage" "payload" {"input_tokens" 6000 "output_tokens" 1 "model" "m-est" "provider" "mock"}
                          "metadata" {"turn_id" "t9"}})
-  (def after (map first (paint/header-status-parts model)))
+  (def after (map first (or (paint/header-status-parts model) [])))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
   (check (not (find |(string/has-prefix? "~" $) after)) (string/format "a measured round replaces it: %j" after)))
 

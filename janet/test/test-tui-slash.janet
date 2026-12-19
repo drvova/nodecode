@@ -2925,4 +2925,13 @@
   (check (deep= @[{"effort" "high"}] posted) (string/format "a rung typed in capitals is still set: %q" posted))
   (set commands/api-call was))
 
+(deftest "header: a fresh session's first prompt, nothing counted yet, paints with no usage lane"
+  (def model (frame-model 100 30))
+  (ig/ingest-submitted-prompt (model :state) "say hi")
+  (put (model :state) :session-usage @{:input 0 :output 0})
+  (check (nil? (paint/header-status-parts model)) "no parts: no lane")
+  (def [ok rows] (protect (map lay/plain-frame-row (frame/compose-frame model))))
+  (check ok (string "the frame paints: " rows))
+  (check (and ok (string/find "say hi" (rows 1))) (string "the header names the prompt: " (and ok (rows 1)))))
+
 (finish)

@@ -117,7 +117,8 @@
     (def tone (cond past :danger near :warn :muted))
     (def {:input input :output output :cached cached :cache-write writes :reasoning reasoning :cost-known cost-known :cost cost} session)
     (def hit (and cached (pos? cached) (format/format-cache-hit-percent input cached writes)))
-    (filter identity
+    (def parts
+      (filter identity
             [(when (pos? used)
                # A count held from /context, not measured, wears its ~ as /context does.
                [(if window (string (if estimated "~" "") (format-occupancy-percent used window) "/" (format/format-token-count window))
@@ -133,7 +134,10 @@
                           (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted 3]
                  (when cost-known [(format/usd-text (or cost 0)) :muted 2])]
                 [(when hit [(string "cache " hit) :muted 3])
-                 (when (and cost-known (number? cost) (pos? cost)) [(format/usd-text cost) :muted 2])])])))
+                 (when (and cost-known (number? cost) (pos? cost)) [(format/usd-text cost) :muted 2])])]))
+    # A session with nothing counted yet (a fresh one's first prompt) has
+    # no lane at all.
+    (unless (empty? parts) parts)))
 
 (defn header-status-segs
   "The header's right lane as segs; a click on any of it opens /context
