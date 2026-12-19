@@ -767,6 +767,29 @@
                          :target [:dialog-tab i])))
   out)
 
+(defn- dialog-tab-window
+  "The tight tab strip when even it is too wide for ROOM: the whole tabs
+  around the active one that fit, a muted … on each side that has more.
+  A tab is never cut."
+  [dialog room]
+  (def segs (dialog-tab-segs dialog " "))
+  (def tabs (seq [i :range [0 (length segs) 2]] (segs i)))
+  (def n (length tabs))
+  (def on (min (max 0 (or (dialog :tab) 0)) (max 0 (dec n))))
+  (defn width [lo hi]
+    (+ (sum (map |(theme/text-display-width ($ :text)) (array/slice tabs lo (inc hi))))
+       (- hi lo) (if (pos? lo) 2 0) (if (< hi (dec n)) 2 0)))
+  (var lo on)
+  (var hi on)
+  (var grew true)
+  (while grew
+    (set grew false)
+    (when (and (< hi (dec n)) (<= (width lo (inc hi)) room)) (++ hi) (set grew true))
+    (when (and (pos? lo) (<= (width (dec lo) hi) room)) (-- lo) (set grew true)))
+  [;(if (pos? lo) [(seg :text "… " :tone :muted)] [])
+   ;(seq [i :range [lo (inc hi)] s :in (if (= i lo) [(segs (* 2 i))] [(segs (dec (* 2 i))) (segs (* 2 i))])] s)
+   ;(if (< hi (dec n)) [(seg :text " …" :tone :muted)] [])])
+
 (defn- third-row-segs [dialog]
   (cond (not (dialog :searchable))
         (when (pos? (length (dialog :subtitle))) [(seg :text (dialog :subtitle) :tone (dialog :summary-tone))])
@@ -841,12 +864,13 @@
                [(seg :text (string " " (shown-title dialog) " " (if tabs " " "")) :tone (if tabs :muted (dialog :title-tone))
                      :bold (and (not tabs) (not= (dialog :title-tone) :dialog-accent)))] []))
   # A tab strip too wide for the panel lets the title go, then closes up
-  # its gaps, so that each tab still shows whole: a cut strip hides tabs.
+  # its gaps, then shows the whole tabs around the active one: a tab is
+  # never cut.
   (def room (if width (- width docked-panel-pad-left docked-panel-pad-right) math/inf))
   (def strip (if tabs
                (or (find |(<= (lay/segs-display-width $) room)
                          [[;title ;(dialog-tab-segs dialog)] (dialog-tab-segs dialog) (dialog-tab-segs dialog " ")])
-                   (dialog-tab-segs dialog " "))
+                   (dialog-tab-window dialog room))
                title))
   (layout/column
     {:height (dialog :header-rows)}

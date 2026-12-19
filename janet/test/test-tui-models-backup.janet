@@ -362,4 +362,18 @@
   (check (find |(string/find "Claude Sonnet 5.5" $) rows) (string/join rows "\n"))
   (check (not (find |(string/find "1M…" $) rows)) "no size cut to a stub"))
 
+(import /nodecode/tui/mouse)
+(deftest "/models' tab strip never cuts a tab: too narrow, it shows whole tabs around the active one"
+  (each [w tab] [[40 nil] [30 nil] [30 "backup"] [24 "decider"]]
+    (def model (m/make-model :session-id "s-mb"))
+    (frame/update model (msg/window-size w 16))
+    (if tab (models/open-models-picker model :tab tab) (models/open-models-picker model))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def strip (find |(string/find "Main" $) rows))
+    (def strip (or strip (find |(or (string/find "Backup" $) (string/find "Decider" $)) rows)))
+    (def words (filter |(not (empty? $)) (string/split " " (string/trim (string/replace-all "[" "" (string/replace-all "]" "" (or strip "")))))))
+    (check (and strip (all |(index-of $ ["Main" "Auxiliary" "Decider" "Backup" "…"]) words))
+           (string/format "%d columns, %q: whole tabs only: %q" w tab strip))
+    (when tab (check (string/find (util/capitalized tab) strip) (string "the active tab shows: " strip)))))
+
 (finish)
