@@ -1071,19 +1071,40 @@
   (usage-dialog/open-account model)
   nil)
 
-(defn cell-status-rows
-  "The organism report's cell lines (`channel-kit 0.1.0 peripheral LOADED')
-  as rows: the cell and its version, then what it is and its state, as the
-  rows above them read."
+(defn- cell-status-lines
+  "The organism report's cell lines (`cron 2.0.0 peripheral FAILED: why')
+  as tables of :name :version :kind :state (lower case) and :error."
   [text]
   (seq [l :in (string/split "\n" (string (or text "")))
-        :let [words (filter |(not (empty? $)) (string/split " " (string/trim l)))]
+        :let [[head err] (let [at (string/find ": " l)]
+                           (if at [(string/slice l 0 at) (string/trim (string/slice l (+ 2 at)))] [l nil]))
+              words (filter |(not (empty? $)) (string/split " " (string/trim head)))]
         :when (not (empty? words))]
-    (if (>= (length words) 3)
-      (row :label (string/join (array/slice words 0 2) " ")
-           :detail (string/join (map string/ascii-lower (array/slice words 2)) " · ")
-           :tone (when (string/find "fail" (string/ascii-lower l)) :danger))
-      (row :label (string/join words " ")))))
+    @{:name (words 0) :version (get words 1) :kind (get words 2)
+      :state (when (>= (length words) 4) (string/ascii-lower (string/join (array/slice words 3) " ")))
+      :error err :line (string/trim l)}))
+
+(defn- cell-failed? [c] (truthy? (string/find "fail" (string (c :state)))))
+
+(defn cell-status-rows
+  "The organism report's cell lines (`channel-kit 0.1.0 peripheral LOADED')
+  as rows: the cell's name, then its state, what it is and its version --
+  the state first, so a narrow panel cuts the version, not the state."
+  [text]
+  (seq [c :in (cell-status-lines text)]
+    (if (c :state)
+      (row :label (c :name)
+           :detail (string/join [(c :state) (c :kind) (c :version)] " · ")
+           :tone (when (cell-failed? c) :danger))
+      (row :label (c :line)))))
+
+(defn failed-cell-rows
+  "The organism report's cells that failed, one row each: the cell, its
+  state and the whole reason, read across the row."
+  [text]
+  (seq [c :in (cell-status-lines text) :when (cell-failed? c)]
+    (row :label (string (c :name) " " (c :state) (if (c :error) (string ": " (c :error)) ""))
+         :tone :danger)))
 
 (defn open-status-dialog
   "The serving organism right now: version, uptime, the target, cells that
@@ -1096,15 +1117,16 @@
                (fn [model r]
                  (def rep (or (r "response") {}))
                  (def target (or (model :target) {}))
-                 (def failed (filter |(string/find "fail" $) (string/split "\n" (string (or (rep "cells") "")))))
-                 (put d :rows @[;(if (empty? failed) [] [(row :label "Needs a look" :heading true :tone :danger)
-                                                        ;(map |(row :label (string/trim $) :tone :danger) failed)])
+                 (def failed (failed-cell-rows (rep "cells")))
+                 (put d :rows @[;(if (empty? failed) [] [(row :label "Needs a look" :heading true :tone :danger) ;failed])
                                 (row :label "Runtime" :heading true)
-                                (row :label (string "nodecode " (or (rep "version") "?")) :detail (string "pid " (rep "pid")))
+                                (row :label "Version" :detail (string (or (rep "version") "?") " · pid " (rep "pid")))
                                 # The runtime's own fibers (pollers and the like), not the model's
                                 # execs: /execs and the footer count those.
                                 (row :label "Runtime tasks" :detail (string (or (rep "tasks") 0)))
-                                (row :label "Default model" :detail (string (or (get target "provider") "none") "/" (or (get target "model") "none")))
+                                (row :label "Default model" :detail (if (get target "model")
+                                                                       (string (get target "model") " · " (or (get target "provider") "?"))
+                                                                       "none chosen"))
                                 (row :label "Cells" :heading true)
                                 ;(let [cells (cell-status-rows (rep "cells"))]
                                    (if (empty? cells) [(row :label "none loaded: /cells turns one on" :tone :muted)] cells))])

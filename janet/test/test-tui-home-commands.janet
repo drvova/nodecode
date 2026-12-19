@@ -1065,11 +1065,38 @@ print(json.dumps(res))
   (check (<= (length said) (+ 2 (m/composer-text-width 70))) said)
   (set commands/api-call was))
 
-(deftest "/status lists a cell by name and version, then what it is and its state, in lower case"
+(deftest "/status lists a cell by name, then its state, what it is and its version, in lower case"
   (def rows (commands/cell-status-rows "channel-kit 0.1.0 peripheral LOADED\nnotes 2.0 organ FAILED\n"))
-  (check (= "channel-kit 0.1.0" ((rows 0) :label)))
-  (check (= "peripheral · loaded" ((rows 0) :detail)) ((rows 0) :detail))
+  (check (= "channel-kit" ((rows 0) :label)) ((rows 0) :label))
+  (check (= "loaded · peripheral · 0.1.0" ((rows 0) :detail)) ((rows 0) :detail))
   (check (= :danger ((rows 1) :tone)) "a failed cell stands out"))
+
+(defn- status-screen [w h cells]
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "0.9.1-janet.468" "pid" 25543 "cells" cells}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (def model (frame-model w h))
+  (put model :target @{"provider" "anthropic" "model" "claude-sonnet-x"})
+  (commands/open-status-dialog model)
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  screen)
+
+(deftest "/status puts a cell that failed under Needs a look, with its whole reason"
+  (def screen (status-screen 120 36 "channel-kit 0.1.0 peripheral LOADED\ncron 2.0.0 peripheral FAILED: cell.janet: unknown symbol foo-bar\n"))
+  (check (string/find "Needs a look" screen) screen)
+  (check (string/find "cron failed: cell.janet: unknown symbol foo-bar" screen) screen)
+  (check (string/find "failed · peripheral · 2.0.0" screen) screen)
+  (check (not (string/find "· symbol ·" screen)) "the reason is not split into words"))
+
+(deftest "/status at 40 columns keeps each fact's value, cut inside it, not dropped"
+  (def screen (status-screen 40 16 "channel-kit 0.1.0 peripheral LOADED\nchannel-telegram 0.1.0 peripheral LOADED\ncron 2.0.0 peripheral FAILED: cell.janet: unknown symbol\n"))
+  (check (peg/find '(* "Version" :s+ "0.9.1") screen) screen)
+  (check (peg/find '(* "Default model" :s+ "claude") screen) screen)
+  (check (peg/find '(* "channel-kit" :s+ "loaded") screen) screen))
 
 (deftest "/backup: a path too long for the row keeps the file's whole name"
   (def text (home/backup-done-text {"folder" "/srv/data/very/deep/folder/of/many/names/backups"

@@ -541,7 +541,12 @@
     (if-let [tinted (row :detail-segs)]
       (array/concat segs @[(seg :text gap :tone :muted)] tinted
                     (if (and selected (pos? (length (row :suffix)))) @[(seg :text (row :suffix) :tone :muted)] @[]))
-      (array/push segs (seg :text (string gap detail) :tone :muted))))
+      # Cut inside the detail, not back past it: a whole-row cut going
+      # back to a word's start would leave the label and a lone `…'.
+      (let [d [(seg :text detail :tone :muted)]
+            left (and room (- room (lay/segs-display-width segs) (length gap)))]
+        (array/concat segs [(seg :text gap :tone :muted)]
+                      (if left (lay/clip-segs d left :mark dialog-row-overflow-mark) d)))))
   (def left (and selected room (pos? (length (row :path))) (- room (lay/segs-display-width segs) 2)))
   (if (and left (>= left 8))
     (array/push segs (seg :text (string "  " (paint/clipped-path (util/home-abbreviated (row :path)) left)) :tone :muted))
