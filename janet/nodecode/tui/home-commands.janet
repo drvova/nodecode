@@ -511,12 +511,15 @@
 
 (var relaunch-profile "The home a roster's Enter relaunches this shell in, once it quits." nil)
 
-(defn- roster-detail [r]
+(defn- roster-detail
+  "A home's state, then its description, then its folder (from ~): the
+  folder is long and said last, so a narrow row cuts it, not the state."
+  [r]
   (string/join (filter |(not (empty? $))
-                       [(string/trimr (r :home) "/")
-                        (if (r :pid) (string "serving pid " (r :pid) (if (r :port) (string " port " (r :port)) "")) "")
+                       [(if (r :pid) (string "serving pid " (r :pid) (if (r :port) (string " port " (r :port)) "")) "")
                         (if (r :sticky) "boots by default" "")
-                        (or (r :description) "")])
+                        (or (r :description) "")
+                        (util/home-abbreviated (string/trimr (r :home) "/"))])
                "  ·  "))
 
 (def roster-acts
@@ -535,7 +538,7 @@
   (def homes (profiles/profiles))
   [;(if (find |($ :current) homes) []
       [(row :label (paths/profile-name) :mark "*" :mark-tone :accent :value :here
-            :detail (string (string/trimr (paths/home) "/") "  ·  running here · not in the roster"))])
+            :detail (string "running here · not in the roster  ·  " (util/home-abbreviated (string/trimr (paths/home) "/"))))])
    ;(seq [r :in homes]
       (row :label (r :name) :mark (if (r :current) "*" " ") :mark-tone (if (r :current) :accent :muted)
            :detail (roster-detail r) :value (r :name)))

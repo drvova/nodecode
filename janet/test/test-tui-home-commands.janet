@@ -494,6 +494,17 @@
 
 # ------------------------------------------------------------ /profile
 
+(deftest "/profile: a home's state leads its row and its folder comes last, so a narrow row keeps the state"
+  (each w [120 56]
+    (def model (frame-model w 20))
+    (run-line model "/profile")
+    (def detail ((first ((dialog/current model) :rows)) :detail))
+    (check (string/has-prefix? "running here · not in the roster" detail) detail)
+    (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (string/find "running here" screen) screen)
+    (check (not (string/find "·…" screen)) screen)
+    (press model :escape)))
+
 (deftest "/profile: the roster, a new profile, boot by default, export, delete"
   (def model (frame-model))
   (run-line model "/profile")
