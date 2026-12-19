@@ -363,6 +363,9 @@
                                                                 (or (fork-name e) "(untitled)"))))))
       (def r (row :label (string (string/repeat "  " depth) (cond (nil? n) "" (open id) "▾ " "▸ ") title)
                   :value id :title (e "title") :depth depth :forks n :where (e "working_directory")
+                  # Cut where its column ends: the age column lines up, so
+                  # a cut back to a word's start leaves blanks before it.
+                  :cut-tight true
                   :shown (when-let [f (and (not (string? (e "title"))) (not (string? (e "prompt"))) (fork-name e))]
                            (first (title-within f 64)))
                   :badge (when (= here id) ["current" :success])))

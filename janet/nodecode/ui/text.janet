@@ -249,8 +249,10 @@
 
 (defn clip-segs
   "SEGS when they fit WIDTH, else the longest prefix that does, MARK (an …)
-  painted at the cut when it fits, in the style of the segment cut."
-  [segs width &named mark]
+  painted at the cut when it fits, in the style of the segment cut.
+  TIGHT cuts where the room ends, never back to a word's start: a column
+  follows, and the blanks a word's cut would leave before it say nothing."
+  [segs width &named mark tight]
   (cond
     (<= (segs-width segs) width)
     segs
@@ -270,7 +272,7 @@
             (do (var head (take-prefix (s :text) (- budget used)))
               # A cut through a word goes back to the word's start when
               # that keeps most of the room: "Start a fresh…", not "ses…".
-              (when (and mark (pos? (length head)) (< (length head) (length (s :text)))
+              (when (and mark (not tight) (pos? (length head)) (< (length head) (length (s :text)))
                          (not= 32 (last head))
                          # A whole word followed by its punctuation is no cut through one.
                          (not (index-of ((s :text) (length head)) (string/bytes " ,.;:)!?"))))

@@ -663,5 +663,33 @@
   (set commands/admin-call was-call)
   (set commands/snapshot-names was-names))
 
+(deftest "sessions at 60, 50 and 40 columns: a cut title ends two columns before the next column; the open one stays marked"
+  (def was commands/api-call)
+  (def now (* 1000 (os/time)))
+  (def es [@{"id" "r" "title" "Investigate the flaky integration test in CI" "parent_id" :null "depth" 0
+             "updated_at" (iso (- now 720000)) "working_directory" "/w" "message_count" 6}
+           @{"id" "f" "title" "A rather long session title for the fork" "parent_id" "r" "depth" 1
+             "updated_at" (iso (- now 360000)) "working_directory" "/w" "message_count" 2}])
+  (set commands/api-call (fn [model method path body then & _] (then model (map |(table/clone $) es))))
+  (each [w h] [[60 20] [50 18] [40 16]]
+    (def model (m/make-model :session-id "f"))
+    (frame/update model (msg/window-size w h))
+    (commands/open-sessions-dialog model)
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def shown (string w ":\n" (string/join frame "\n")))
+    (def rows (filter |(or (string/find "Investigate" $) (string/find "A rather" $)) frame))
+    (check (= 2 (length rows)) shown)
+    (each r rows
+      # What follows a cut title (its badge passed over) up to the next column.
+      (when-let [at (string/find "…" r)]
+        (def after (string/slice r (+ at (length "…"))))
+        (def after (if (string/has-prefix? " current" after) (string/slice after (length " current")) after))
+        (def gap (- (length after) (length (string/triml after))))
+        (check (or (empty? (string/trim after)) (< gap 4)) (string "no blank columns left unused: " shown))))
+    (def cur (find |(string/find "A rather" $) rows))
+    (check (and cur (string/find "current" cur)) (string "the open one marked: " shown))
+    (frame/update model (msg/key :escape)))
+  (set commands/api-call was))
+
 (finish)
 

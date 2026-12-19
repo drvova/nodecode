@@ -58,7 +58,8 @@
 (defn picker-row
   "One selectable dialog entry: :key :label :detail :suffix :path :mark
   :mark-tone :tone :value :heading, :search (more words a query matches,
-  not shown), and live-only :badge [TEXT TONE],
+  not shown), and live-only :badge [TEXT TONE], :cut-tight (a label cut
+  at its column's end, not back to a word's start),
   :prefix [FIELD OFFSET TEXT], :detail-yields (a detail that only
   qualifies the label, dropped before the label is cut), :no-size (a label
   that does not widen the label column: cut at it instead), :detail-cols
@@ -491,9 +492,12 @@
                                    (<= (+ label-width 2 8) (room-past-key))))))
     (when (and over (row :detail-yields) (not run-on)) (set detail ""))
     (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
+    # Never past the row: a label column wider than what the row leaves
+    # (no detail beside it at 40) is cut here, its badge kept, rather
+    # than run off the panel's edge with it.
     (def room (cond run-on label-width
                     (and free (> free (columns 1))) free
-                    (columns 1)))
+                    (min (columns 1) (max 1 (room-past-key)))))
     # A badge (`current', `main') stays whole: the title gives way to it,
     # down to a letter of it (a lone "…" for a badge says nothing).
     (def badge (when (and (row :badge) (not (row :label-segs))) (picker-badge-segs (row :badge))))
@@ -501,8 +505,8 @@
     (set label-segs
          (if (and badge (> (lay/segs-display-width label-segs) room) (>= (- room badge-width) 2))
            (let [text (array/slice label-segs 0 (- (length label-segs) (length badge)))]
-             (array/concat (lay/clip-segs text (- room badge-width) :mark "…") badge))
-           (lay/clip-segs label-segs room :mark "…"))))
+             (array/concat (lay/clip-segs text (- room badge-width) :mark "…" :tight (row :cut-tight)) badge))
+           (lay/clip-segs label-segs room :mark "…" :tight (row :cut-tight)))))
   (def key-width (if columns (columns 0) (lay/segs-display-width key-segs)))
   (def label-width (if columns (columns 1) (lay/segs-display-width label-segs)))
   (def mark-width (if columns (columns 2) (theme/text-display-width (row :mark))))
