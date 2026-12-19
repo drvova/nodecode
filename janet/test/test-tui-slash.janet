@@ -2962,4 +2962,22 @@
     (check spend-seen (string title ": the spend shows on some width")))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
 
+(deftest "dialog: under NO_COLOR the search placeholder is faint and a heading bold, so neither reads as typed text or a row"
+  (theme/set-color-profile! :none)
+  (def model (frame-model 100 30))
+  (dialog/open-picker-dialog model "Sessions"
+                             @[(dialog/picker-row :label "Mon 14 Dec" :heading true)
+                               (dialog/picker-row :label "Run ls then say done" :value "s-1")
+                               (dialog/picker-row :label "Draft first line" :value "s-2")]
+                             (fn [&] nil) :searchable true :search-placeholder "Type to search sessions…")
+  (def rows (frame/compose-frame model))
+  (def placeholder (find |(string/find "search sessions" (text/strip-escapes $)) rows))
+  (check (and placeholder (peg/find ~(* "\e[" (any (* (some :d) ";")) "2" (+ "m" ";") (+ "Type" "ype")) placeholder))
+         (string/format "the placeholder is faint: %j" placeholder))
+  (def heading (find |(string/find "Mon 14 Dec" (text/strip-escapes $)) rows))
+  (check (and heading (peg/find ~(* "\e[" (any (* (some :d) ";")) "1" (+ "m" ";") "Mon 14 Dec") heading))
+         (string/format "the heading is bold: %j" heading))
+  (def row (find |(string/find "Draft first line" (text/strip-escapes $)) rows))
+  (check (not (peg/find ~(* "\e[" (any (* (some :d) ";")) "1" (+ "m" ";") "Draft") row)) (string/format "a row is not: %j" row)))
+
 (finish)

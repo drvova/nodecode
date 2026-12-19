@@ -497,6 +497,9 @@
                      :system))
   (var key-segs (picker-field-segs row :key key primary))
   (var label-segs (or (row :label-segs) (picker-field-segs row :label (row :label) (if (pos? (length key)) :muted primary))))
+  # A heading is bold, as a sheet's section names are: without colour
+  # (NO_COLOR) its muted tone alone would read as one more row to pick.
+  (when (row :heading) (set label-segs (map |(merge $ {:bold true}) label-segs)))
   # A name of any length (:no-size, a session's title) has a column of its
   # own, as wide as those names ask where the room allows (columns 5).
   (def columns (if (and columns (row :no-size) (get columns 5))
@@ -894,7 +897,8 @@
         (pos? (length (dialog :search))) [(seg :text (dialog :search) :tone :composer)]
         # A tab may say what its own search looks through.
         (let [p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder))]
-          [(seg :text (if (pos? (length p)) p "Type to search") :tone :muted)])))
+          # Faint, as the composer's ghost is: what may be typed, not what was.
+          [(seg :text (if (pos? (length p)) p "Type to search") :tone :muted :dim true)])))
 
 (defn- line
   "A panel line, a one-row ui/layout leaf named ID: `docked-panel-row` of
