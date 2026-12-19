@@ -24,6 +24,7 @@
 #   (wrap s w)                s's wrapped lines, trailing blanks trimmed
 #   (cap-lines lines most w)  at most MOST lines, the last marked … when cut
 #   (strip-escapes s)         s without its SGR / OSC escape sequences
+#   (settled-length s)        bytes of s that end on a whole grapheme so far
 #
 # A segment is a table with a :text and whatever style keys its renderer
 # reads; these functions keep those keys as they are:
@@ -95,6 +96,30 @@
     (+= w c)
     (if (> w budget) (set cut i) (+= i len)))
   (if cut (string/slice text 0 cut) text))
+
+(defn settled-length
+  "How many bytes of TEXT, still arriving, end on a whole grapheme so far:
+  TEXT less a trailing incomplete UTF-8 codepoint, a trailing ZWJ (U+200D,
+  waiting for what it joins) and the unpaired last of a run of regional
+  indicators (U+1F1E6-U+1F1FF, half a flag)."
+  [text]
+  (var n (length text))
+  # an incomplete codepoint: back over continuation bytes to the lead
+  (var i (dec n))
+  (while (and (>= i 0) (> i (- n 4)) (= 0x80 (band (in text i) 0xC0))) (-- i))
+  (when (>= i 0)
+    (def b (in text i))
+    (def need (cond (= 0xC0 (band b 0xE0)) 2 (= 0xE0 (band b 0xF0)) 3 (= 0xF0 (band b 0xF8)) 4 1))
+    (when (< (- n i) need) (set n i)))
+  (defn suffix? [at bs] (and (>= at (length bs)) (deep= bs (string/slice text (- at (length bs)) at))))
+  (when (suffix? n "\u200D") (-= n 3))
+  (defn indicator-before? [at]
+    (and (>= at 4) (= 0xF0 (in text (- at 4))) (= 0x9F (in text (- at 3))) (= 0x87 (in text (- at 2)))
+         (<= 0xA6 (in text (- at 1)) 0xBF)))
+  (var run 0)
+  (while (indicator-before? (- n (* 4 run))) (++ run))
+  (when (odd? run) (-= n 4))
+  n)
 
 (defn spaces "COUNT spaces (none for a count under one)." [n] (string/repeat " " (max 0 n)))
 

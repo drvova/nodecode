@@ -1121,7 +1121,10 @@
       (case (row :kind)
         :text
         (cond (= (row :role) "assistant")
-              (pictures/answer-llines row (row-markdown-llines row text :width width) width (scope :image-protocol))
+              # While it streams, the answer paints only whole graphemes:
+              # half a flag or a dangling joiner waits for the next delta.
+              (let [text (if (or (row :hydrated) (row :voided)) text (string/slice text 0 (text/settled-length text)))]
+                (pictures/answer-llines row (row-markdown-llines row text :width width) width (scope :image-protocol)))
               (= (row :role) "user")
               (pictures/prompt-llines row
                                       (seq [[i t] :pairs (let [t (string/trim text)] (if (empty? t) @[""] (string/split "\n" t)))]
