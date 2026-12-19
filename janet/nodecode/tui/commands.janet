@@ -497,7 +497,8 @@
     (if (or (zero? (or (e "depth") 0)) (empty? trees))
       (array/push trees @[e])
       (array/push (last trees) e)))
-  (defn newest [tree] (max ;(map |(or (try (format/iso-8601-ms ($ "updated_at")) ([_] nil)) 0) tree)))
+  # A fork not yet sent was not worked in: its "just now" moves nothing.
+  (defn newest [tree] (max 0 ;(map |(if ($ "unsent") 0 (or (try (format/iso-8601-ms ($ "updated_at")) ([_] nil)) 0)) tree)))
   (def keyed (seq [[i tree] :pairs trees] [(- (newest tree)) i tree]))
   (sort keyed)
   (def out @[])

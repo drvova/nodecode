@@ -17,6 +17,7 @@
 (import /nodecode/tui/frame)
 (import /nodecode/tui/dialog)
 (import /nodecode/tui/commands)
+(import /nodecode/tui/format)
 (import /nodecode/images)
 (import /nodecode/tui/transcript/layout :as lay)
 
@@ -706,5 +707,12 @@
     (frame/update model (msg/key :escape)))
   (set commands/api-call was))
 
-(finish)
+(deftest "sessions: a fork not yet sent does not bring its tree up to today"
+  (def es [@{"id" "new" "depth" 0 "updated_at" "2026-12-18T08:00:00Z"}
+           @{"id" "old" "depth" 0 "updated_at" "2026-12-14T08:00:00Z"}
+           @{"id" "f" "depth" 1 "parent_id" "old" "updated_at" "2026-12-19T08:00:00Z" "unsent" true}])
+  (def out (commands/newest-trees-first es))
+  (check (deep= @["new" "old" "f"] (map |($ "id") out)) (string/format "%q" (map |($ "id") out)))
+  (check (= (format/iso-8601-ms "2026-12-14T08:00:00Z") ((out 1) "tree_updated_ms")) "the tree keeps its own day"))
 
+(finish)
