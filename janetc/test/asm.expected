@@ -8,7 +8,7 @@
 true
 (false "boom")
 (7 :back :dead)
-(false "expected number|nil, got \"s\"")
+(false "expected number or nil, got \"s\"")
 @[(ldi 0 40) (ret 0)]
 (false "invalid assembly (9)")
 (false "symbolmap entry must have 4 elements")

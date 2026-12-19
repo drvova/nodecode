@@ -2357,7 +2357,13 @@
   (define (bc-type-names mask)
     (let loop ([ps '("number" "nil" "boolean" "fiber" "string" "symbol" "keyword" "array" "tuple" "table"
                      "struct" "buffer" "function" "cfunction" "abstract" "pointer")] [i 0] [acc '()])
-      (cond [(null? ps) (if (null? acc) "" (fold-left (lambda (s x) (string-append x "|" s)) (car acc) (cdr acc)))]
+      ;; pp.c pushtypes: "a, b or c".
+      (cond [(null? ps)
+             (let join ([ns (reverse acc)])
+               (cond [(null? ns) ""]
+                     [(null? (cdr ns)) (car ns)]
+                     [(null? (cddr ns)) (string-append (car ns) " or " (cadr ns))]
+                     [else (string-append (car ns) ", " (join (cdr ns)))]))]
             [(logbit? i mask) (loop (cdr ps) (+ i 1) (cons (car ps) acc))]
             [else (loop (cdr ps) (+ i 1) acc)])))
   (define (bc-even-pairs who args)
