@@ -401,7 +401,10 @@
   # dialog on a short window) sits right under the header: the column's
   # top would otherwise go, header and all, and its blanks stay.
   (def spare (- height 1 (length (or panel [])) (length tray) (length dropdown) (if footed 3 2)))
-  (def squeezed (and panel (< spare 3) (not (paint/home-screen? model))))
+  # Under 14 rows the landing's panel reaches the top: no header over it,
+  # its row blank where the panel leaves it.
+  (def landing-top (and panel (not footed) (paint/home-screen? model)))
+  (def squeezed (and panel (< spare 3) (or landing-top (not (paint/home-screen? model)))))
   # Squeezed, the band is gone: a turn running keeps its live bar on the
   # last spare row, the one sign it runs (and that Esc stops it).
   (def live (when (and squeezed (pos? spare) (model :turn-in-flight)) (paint/live-status-line model text-width)))
@@ -409,7 +412,7 @@
                              (layout/leaf @{:width text-width :rows (fn [_ _ _] [(live 0)])}))))
   (def screen
     (layout/column {:keep :end}
-      ;(cond squeezed [header ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
+      ;(cond squeezed [(if landing-top (blank) header) ;(seq [_ :range [0 (- (max 0 spare) (if live 1 0))]] (blank)) ;(if live [live-row] [])]
              # The landing under a panel: the band has the header's rows (tui/model).
              (and panel footed (= :landing (model :band-lent))) [band (blank)]
              # A turn running under a panel: the header's blanks are the band's (tui/model).

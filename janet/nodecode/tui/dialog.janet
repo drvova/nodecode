@@ -1174,9 +1174,17 @@
   # name), the list takes it too.
   (def tight (docked-tight? model))
   # A turn running keeps that row too, for its live bar (tui/frame).
+  (defn footed-reach [height]
+    (- height (if tight (if (and (or (>= height 16) (model :turn-in-flight)) (not (paint/home-screen? model))) 4 3) (if (model :turn-in-flight) 5 4))))
+  # Under 14 rows the panel spans every row but the header's (none on
+  # the landing screen), a running turn's live bar and the footer's two:
+  # it starts right under the header and has no blank top row
+  # (`docked-panel-top-rows').  It never shows more than 14 rows do: a
+  # taller window never lists fewer.
   (def reach (if (m/shell-footer? height)
-               (- height (if tight (if (and (or (>= height 16) (model :turn-in-flight)) (not (paint/home-screen? model))) 4 3) (if (model :turn-in-flight) 5 4)))
-               (- height 3)))
+               (footed-reach height)
+               (min (- height (if (paint/home-screen? model) 1 2) (if (model :turn-in-flight) 1 0))
+                    (dec (footed-reach 14)))))
   (def footer-rows (+ (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
   # A summary taller than the reach leaves the list (two rows of it, or
   # all it has; a field every row of its own, the line under it being
@@ -1185,7 +1193,7 @@
   # measured first: a pane that wraps its summary to the panel's width
   # (:on-width) has it wrapped before it is counted.
   (put dialog :summary-cap nil)
-  (def full (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) (- height 3)))
+  (def full (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) reach))
   (let [body (let [rows (dialog-body-height dialog (max 8 (model :term-width)))]
                (if (dialog :input-label) rows (min 2 rows)))
         summary (length (or (dialog :summary-rows) []))
@@ -1252,6 +1260,12 @@
                   (and (< (+ docked slack) (min reach whole)) "full screen"))))
     (and verb [(string/ascii-lower (keys/key-chord-label chord)) verb])))
 
+(defn- docked-panel-top-rows
+  "The blank rows over a docked panel's header: one, none on a short
+  window, whose every row goes to the list."
+  [model]
+  (if (m/shell-footer? (max 4 (model :term-height))) 1 0))
+
 (defn- docked-panel-chrome
   "[header footer]: the rows DIALOG's docked panel gives its header and its
   footer in MODEL's window; the footer 0 when it has none."
@@ -1266,7 +1280,7 @@
   than the keys."
   [model dialog rows]
   (def [header footer] (docked-panel-chrome model dialog))
-  (and (pos? footer) (>= (- rows 1 header footer) 1)))
+  (and (pos? footer) (>= (- rows (docked-panel-top-rows model) header footer) 1)))
 
 (defn docked-dialog-panel-height
   "The rows the open docked panel spans, or nil: no panel, or too short
@@ -1277,7 +1291,7 @@
     (def [docked reach] (docked-dialog-heights model dialog))
     (def panel (if (model :dialog-fullscreen) reach docked))
     (def [header] (docked-panel-chrome model dialog))
-    (when (and (>= panel 5) (>= (dec panel) (+ 2 header))) panel)))
+    (when (and (>= panel 5) (>= (dec panel) (+ 1 (docked-panel-top-rows model) header))) panel)))
 
 (defn hint-key-units
   "HINT's two-space runs as units: [KEY WORDS] for a run led by a cap, the
@@ -1376,7 +1390,7 @@
   (def surface (docked-panel-surface-bg))
   (layout/column
     {}
-    (line nil [] surface)
+    ;(seq [_ :range [0 (docked-panel-top-rows model)]] (line nil [] surface))
     (docked-header dialog surface (docked-tight? model) width)
     (layout/leaf @{:id :body :height :grow
                    :rows (fn [_ [_ _ w h] pen] (layout/strings (docked-body dialog surface w h) w h :pen pen))})

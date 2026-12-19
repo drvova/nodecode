@@ -2790,7 +2790,7 @@ print(json.dumps({"seen": seen}))
   (def model (m/make-model :session-id "s"))
   (frame/update model (msg/window-size 100 30))
   (dialog/open-picker-dialog model "Sessions" @[(dialog/picker-row :label "first session" :value 1)] nil :searchable true)
-  (each [w h] [[40 7] [30 6]]
+  (each [w h] [[40 5] [30 4]]
     (frame/update model (msg/window-size w h))
     (frame/update model (msg/key "z" :text "z"))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
@@ -2822,7 +2822,7 @@ print(json.dumps({"seen": seen}))
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name"
                                :input "An extraordinarily long session name that keeps going past the"))
   (dialog/set-dialog model d)
-  (frame/update model (msg/window-size 40 7))
+  (frame/update model (msg/window-size 40 5))
   (each c " XYZ" (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c))))
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (def stub (find |(string/find "Rename session" $) rows))

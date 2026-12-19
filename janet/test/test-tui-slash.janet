@@ -2813,4 +2813,18 @@
   (check (= "line oneX\nline two" (composer-value model)) (composer-value model))
   (check (not (string/find "No earlier prompt" (status-said model))) (status-said model)))
 
+(deftest "dialog: under 14 rows a docked list starts right under the header, no blank rows above it"
+  (each h [8 10 12]
+    (def model (frame-model 50 h))
+    (ig/ingest-submitted-prompt (model :state) "write a story")
+    (commands/open-help-dialog model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (string/find "Shortcuts" (rows 1)) (string h " rows: the panel's title on the row under the header: " (string/join rows "\n")))
+    (check (= (- h 6) (length (filter |(and (string/has-prefix? "    " $) (string/find " /" $)) rows))) (string h " rows: the list takes the rest: " (string/join rows "\n")))
+    (press model :escape))
+  (def model (frame-model 30 8))
+  (commands/open-help-dialog model)
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (string/find "Shortcuts" (rows 0)) (string "the landing's panel starts at the top: " (string/join rows "\n"))))
+
 (finish)
