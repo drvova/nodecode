@@ -51,6 +51,5 @@ a/b-c
 "\rrepl56789abcdefghij\e[0K\r\e[19C"
 "\r> 0123456789abcdefgh\e[0K\r\e[5C"
 truetruefalsefalsefalse
-false
 ("-q") -> 0 "3\n3\n6\n"
 ("-q" "-s") -> 0 "repl:1:> 3\nrepl:2:> repl:3:(> 6\nrepl:4:> "

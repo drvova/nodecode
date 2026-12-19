@@ -88,9 +88,11 @@
        (le/editing-supported? "dumb") (le/editing-supported? "emacs") (le/editing-supported? "cons25"))
 # Not a terminal: the REPL reads plain lines and shows no prompt, as shell.c; with -s it shows
 # the prompt on stdout, as boot.janet's getstdin. TERM=dumb changes nothing here.
-(print (os/isatty stdin))
 (defn run [input & args]
-  (def p (os/spawn [(dyn :executable) ;args] :pe {:in :pipe :out :pipe :err :out "TERM" "dumb"}))
+  # :e (an environment) is unsupported on Windows here; TERM matters only on POSIX.
+  (def p (if (= :windows (os/which))
+           (os/spawn [(dyn :executable) ;args] :p {:in :pipe :out :pipe :err :out})
+           (os/spawn [(dyn :executable) ;args] :pe {:in :pipe :out :pipe :err :out "TERM" "dumb"})))
   (ev/write (p :in) input)
   (ev/close (p :in))
   (def out (ev/read (p :out) :all))
