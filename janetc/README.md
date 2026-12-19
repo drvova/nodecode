@@ -39,6 +39,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - `lib/janetc/lower.sls`: lowering from Janet to Scheme, plus compile-time macro expansion.
 - `lib/janet/runtime.sls`: the value model and builtins that every compiled program links against.
 - `janetc.ss`: the CLI driver and the native build pipeline.
+- `lib/janet/cmod.sls` and `lib/cmod/`: the bridge to native (C) Janet modules, linked only into
+  programs that import one (see "Native C modules" below). `lib/cmod/janet.h` and `janetconf.h`
+  are Janet 1.43.1's headers (MIT licence, copyright Calvin Rose), vendored unchanged.
 - `cli/janet.janet`: a janet-compatible command-line program, written in Janet and compiled by
   janetc like any program (see "The janet CLI" below).
 
@@ -345,11 +348,67 @@ same way; compile time is a warm-cache `build --exe`):
 | executable size      | 3.21 MB | 3.33 MB |
 | compile one program  | 3.3 s   | 1.1 s   |
 
+## Native C modules (prototype)
+
+`(import ./x)` (also `:as`/`:prefix`, and `../x`, `/abs/x`) loads `x.so` (`x.dll` on Windows,
+untested) when it exists at build time and `x.janet` does not. The module is an ordinary Janet
+native module built against `janet.h` with `JANET_MODULE_ENTRY`. A janetc program has no Janet
+VM, so the module links against janetc-cmod, a C shim (`lib/cmod/janetc-cmod.c`). The shim
+implements part of Janet's C API over real nanboxed Janet values, and `lib/janet/cmod.sls`
+converts values when they cross between Chez and C. A program that imports a native module
+links that library and gets the shim's path baked in. The driver builds the shim with `cc`
+(or `$CC`) into the cache the first time it is needed; `$JANETC_CMOD_SHIM` overrides the path
+at run time. Programs without a native import are not changed: their generated code and their
+linked libraries are the same as before. The module is loaded when the import runs, like
+`native` (`dlopen`, `_janet_mod_config` checked against Janet 1.43 with the same rule and
+message as `janet_native`, then `_janet_init`). Its names are bound under the prefix as for a
+module required at run time.
+
+What works:
+- Values crossing the boundary in both directions: numbers, strings, symbols, keywords, nil,
+  booleans, tuples (nested), and C functions. A C function returned by the module becomes a
+  callable function, and it converts back to the same C pointer when passed to C again.
+- Registration: `janet_cfuns`, `janet_cfuns_ext`, `janet_cfuns_prefix`,
+  `janet_cfuns_ext_prefix`, `janet_def`, `janet_def_sm`. Docstrings and source maps are dropped.
+- Construction: the `janet_wrap_*`/`janet_unwrap_*` macros for the types above,
+  `janet_wrap_integer`, `janet_string`, `janet_cstring`, `janet_string_begin`/`_end`,
+  `janet_symbol`, `janet_csymbol`, `janet_keyword`, `janet_ckeyword` (and their `...v` macros),
+  `janet_tuple_begin`/`_end`, `janet_tuple_n`, `janet_string_length`, `janet_tuple_length`,
+  `janet_type`, `janet_checktype`, `janet_checktypes`, `janet_truthy`.
+- Arguments: `janet_fixarity`, `janet_arity`, `janet_getnumber`, `janet_getinteger`,
+  `janet_getinteger64`, `janet_getnat`, `janet_getsize`, `janet_getboolean`, `janet_getstring`,
+  `janet_getkeyword`, `janet_getsymbol`, `janet_getcstring`, `janet_getcbytes`, `janet_gettuple`,
+  `janet_getindexed` and `janet_getbytes` (for the types above), `janet_opt*` for number,
+  integer, integer64, nat, boolean, string, keyword, symbol, tuple and cstring,
+  `janet_checkint`, `janet_checkint64`, `janet_checksize`, `janet_keyeq`, `janet_streq`,
+  `janet_symeq`.
+- Errors: `janet_panic`, `janet_panicf`, `janet_panics`, `janet_panicv`, `janet_panic_type`,
+  `janet_signalv` (which always raises an error). They raise a Janet error in the caller, with
+  capi.c's messages. The `janet_panicf` formats are `%d %i %D %I %x %X %o %u %c %s %S`, the float
+  conversions, `%v`, `%V`, `%t` and `%T`. `%v` describes only the types above, and it prints a
+  bracket tuple with parentheses.
+
+What does not work: arrays, tables, structs, buffers, abstract types, fibers, pointers and
+Janet functions, in either direction (passing one raises "cannot pass a value of type ...").
+Calling back into Janet (`janet_call`, `janet_pcall`, `janet_dyn`) does not work, nor do the GC
+API, `janet_gcroot`, the event loop, marshalling, or any other function of the C API. Such a
+module fails to load with an undefined symbol error from `dlopen`. Values the module makes during a call
+are freed after the call returns, so a module must not keep them in static variables between calls. Values made in
+`_janet_init` live for the whole process. Also unsupported: the `native` function itself,
+importing a native module from runtime `eval` or `require` without a build-time native import
+in the same program, a bare-name native import found on the syspath (only the first syspath
+directory is checked), and the `JANET_NO_NANBOX` and 32-bit layouts. A module must be built
+against the vendored 1.43 headers, or another 1.43 build with the default configuration, as with
+real Janet. `test/run.sh` builds `test/cmod/mymod.c` with `cc`, then checks
+`test/cmod/main.janet` as a `.so` and as an executable. It skips that check when no C compiler
+is available. The check has run on Linux x86-64 only.
+
 ## Known limitations
 
 - `import` resolves `./x` and `../x` against the importing file, `/x` as given, and a bare name
   through `JANET_PATH`, `/usr/local/lib/janet`, then the importing file's directory, as `x.janet`
-  or `x/init.janet`. Native (C) modules are not supported.
+  or `x/init.janet`. A native (C) module `x.so` is imported when no `x.janet` exists; only a
+  small part of Janet's C API is available to it (see "Native C modules").
   Private definitions (`def-`, `defn-`, ...) are usable inside their module and invisible to importers.
   A module that cannot be found at build time (one `bundle/install` adds later, say) becomes a
   run-time `require`: it is looked up under `(dyn *syspath*)` (and `@dyn/`, `./` paths) when the
@@ -571,8 +630,8 @@ same way; compile time is a warm-cache `build --exe`):
   ports, and the exit code comes from `GetExitCodeProcess`. `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
   `:chunk`, `:write` and `:close` (also `ev/read`, `ev/chunk`, `ev/write`, `ev/close`), and
   `os/proc-wait`, `os/proc-kill`, `os/proc-close` and the fields `:pid` and `:return-code`
-  follow `os.c`. Networking (`net/`) is described above. Not implemented: native C modules,
-  which need Janet's C ABI and VM.
+  follow `os.c`. Networking (`net/`) is described above. Native C modules work only
+  within the subset described under "Native C modules".
 - The standard library has two layers. The runtime holds what Janet writes in C (including
   `math/`, `array/`, `buffer/`, `table/`, `slice`, `cmp`, `next`, `hash`). `lib/janet/prelude.janet`
   ports about 110 functions and macros of `boot.janet` (`take`/`drop`, `find`, `some`, `mapcat`,
