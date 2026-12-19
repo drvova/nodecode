@@ -232,7 +232,9 @@
         (apply m (cdr x))))
   (define (macro-form? x env)
     (and (pair? x)
-         (or (and (symbol? (car x)) (not (bound? env (car x))) (hashtable-ref macros (car x) #f))
+         ;; As compile.c macroexpand1: the head resolves in the environment, so a local
+         ;; binding does not hide a macro of the same name.
+         (or (and (symbol? (car x)) (hashtable-ref macros (car x) #f))
              (and (procedure? (car x)) (hashtable-contains? macro-values (car x)) (car x)))))
   ;; Expands macros at the head, and maps private definers (defn- ...) to their public forms.
   (define (expand-macros x env)
@@ -735,9 +737,8 @@
       [(and (memq (car x) '(def var def- var-)) (not (bound? env (car x))) (pair? (cdr x)) (pair? (cddr x)))
        (append (definer-names (cons 'def (cdr x))) (scope-defs (car (last-pair x)) env))]
       [(and (symbol? (car x)) (memq (car x) core-specials)) '()]
-      [(and (symbol? (car x)) (not (bound? env (car x)))
-            (or (special (car x)) (hashtable-ref macros (car x) #f)))
-       '()]
+      [(and (symbol? (car x)) (hashtable-ref macros (car x) #f)) '()]
+      [(and (symbol? (car x)) (not (bound? env (car x))) (special (car x))) '()]
       [(and (procedure? (car x)) (hashtable-contains? macro-values (car x))) '()]
       [else (apply append (map (lambda (a) (scope-defs a env)) x))]))
   ;; Lowers (build env2) with the scope-defs of `x` declared as variables first; a def
@@ -1188,11 +1189,12 @@
            [has? (lambda (pre) (and (>= (string-length p) (string-length pre)) (string=? pre (substring p 0 (string-length pre)))))]
            [templates (cond [(has? "@") '(":@all:.janet" ":@all:/init.janet")]
                             [(has? ".") '(":cur:/:all:.janet" ":cur:/:all:/init.janet" ":all:")]
-                            [(has? "/") '(":all:.janet" ":all:/init.janet" ":all:")]
+                            ;; As check-project-relative: /x names x under the working directory.
+                            [(has? "/") '(".:all:.janet" ".:all:/init.janet" ":all:")]
                             [else '(":sys:/:all:.janet" ":sys:/:all:/init.janet")])]
            [cands (map (lambda (t) ($string ($module/expand-path p t))) templates)])
       (or (find (lambda (f) (and (file-exists? (jnative f)) (not (file-directory? (jnative f))))) cands)
-          (let ([f (resolve-module p ".")]) (and (file-exists? f) f))
+          (and (not (has? "/")) (let ([f (resolve-module p ".")]) (and (file-exists? f) f)))
           ($error ($string "could not find module " p ":\n    "
                            (apply string-append (let loop ([c cands]) (cond [(null? c) '()] [(null? (cdr c)) (list (car c))]
                                                                             [else (cons* (car c) "\n    " (loop (cdr c)))]))))))))
@@ -1386,6 +1388,7 @@
                         ;; argument (a macro's name is not resolved), as real Janet fails here.
                         [(and (symbol? (car a)) (pair? (cdr a)))
                          (fail "(macro) expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe (cadr a)))]
+                        [(and (symbol? (car a)) (hashtable-ref macros (car a) #f))]
                         [else (fail "as-macro: ~a is not a macro or compile-time function" ($describe (car a)))])])
            (lower (apply f (cdr a)) env)))]
       ;; A def in the condition is visible in both branches (specials.c janetc_if condscope).

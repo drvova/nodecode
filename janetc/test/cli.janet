@@ -1,3 +1,5 @@
+# janetc-specific in part: uncaught errors print no boot.janet stack trace and -v shows the
+# janetc build tag, where janet prints its frames and git hash.
 # The janet-compatible CLI janetc builds (cli/janet.janet) is (dyn :executable); its flags
 # follow cli-main in boot.janet. Also :err :out in os/spawn (os.c) and (dyn :args).
 (def janet (dyn :executable))
@@ -9,7 +11,7 @@
   (def out (ev/read (p :out) :all))
   (def code (os/proc-wait p))
   (os/proc-close p)
-    (def show |(string/replace-all tmp "TMP" $))
+  (def show |(->> $ (string/replace-all tmp "TMP") (string/replace-all janet "JANET")))
   (printf "%j -> %d %j" (map show args) code (show (string (or out "")))))
 (print (string/has-suffix? "janet" (string/replace ".exe" "" janet)))
 (print (array? (dyn :args)) " " (string? (first (dyn :args))))
@@ -27,7 +29,7 @@
 (run nil "-q" script "a" "b")
 (run nil "--" script "-e")
 (run nil "-k" script)
-(run nil "-l" (string/slice script 0 -7) "-e" "(print (function? main))")
+(run nil "-l" script "-e" "(print (function? main))")
 (run "(print (+ 1 2))" "-")
 (run "(+ 1 2)\n(def a 3)\n(* a\n 2)\n" "-q")
 (run nil "-v")

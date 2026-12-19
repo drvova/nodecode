@@ -77,7 +77,6 @@
       --list (-L)             : List all installed bundles
       --do-hook (-z) hooks... : Run software lifecycle hooks from the ./bundle module
       --                      : Stop handling options
-      -                       : Read the script from stdin
     ```)
   (os/exit 0))
 
@@ -220,9 +219,16 @@
       (report (parser/error p))
       (parser/flush p))
     (while (parser/has-more p)
-      (def form (parser/produce p))
-      (try (repl-print (eval form env))
-        ([err] (report err))))))
+      (def tup (parser/produce p true))
+      (def form (in tup 0))
+      (def [fline fcol] (tuple/sourcemap tup))
+      # As run-context: a form that fails to compile is reported as bad-compile does.
+      (def thunk (compile form env "repl"))
+      (if (function? thunk)
+        (try (repl-print (thunk))
+          ([err] (report err)))
+        (do (eprint "repl:" (or (thunk :line) fline) ":" (or (thunk :column) fcol) ": compile error: " (thunk :error))
+            (flush))))))
 
 (defn- lint-level [i]
   (def x (in args (+ i 1)))
@@ -236,7 +242,7 @@
    "-update-all" "U" "-list" "L" "-prune" "P" "-bundle-hook" "z"})
 
 (def- handlers
-  {"h" (fn [i] (usage) 1)
+  {"h" (fn [i] (usage) (os/exit 0) 1)
    "v" (fn [i] (print janet/version "-" janet/build) (os/exit 0) 1)
    "s" (fn [i] (set raw-stdin true) (set should-repl true) 1)
    "r" (fn [i] (set should-repl true) 1)
@@ -276,7 +282,7 @@
          2)
    "e" (fn [i]
          (set no-file false)
-         (guarded (fn [] (eval-string (in args (+ i 1)) env)))
+         (eval-string (in args (+ i 1)) env)
          2)
    "E" (fn [i]
          (set no-file false)
@@ -317,10 +323,6 @@
 (while (< i lenargs)
   (def arg (in args i))
   (cond
-    (and handleopts (= arg "-"))
-    (do
-      (run-source (file/read stdin :all) "stdin" (array/slice args i))
-      (set i lenargs))
     (and handleopts (string/has-prefix? "-" arg))
     (+= i (dohandler (string/slice arg 1) i))
     (do

@@ -1,3 +1,4 @@
+# Windows-only (run.sh skips it elsewhere): it drives cmd.exe, which janet on Linux cannot spawn either.
 # os/spawn on Windows (cmd.exe); run only there
 (def p (os/spawn ["cmd" "/c" "exit 3"] :p))
 (pp (os/proc-wait p))

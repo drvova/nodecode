@@ -5,7 +5,7 @@
 @["--tool" "mytool" "c"] -> 0 "tool c\n"
 @["-m" "TMP/cliflags/sys" "-t" "plain"] -> 1 "error: no main found for module plain\n"
 @["-q"] -> 0 "42\n"
-@["-q" "-R"] -> 0 "error: unknown symbol from-profile\n"
+@["-q" "-R"] -> 0 "repl:1:1: compile error: unknown symbol from-profile\n"
 @["-c" "TMP/cliflags/img.janet" "TMP/cliflags/out.jimage"] -> 0 ""
 @["-i" "TMP/cliflags/out.jimage" "x" "y"] -> 0 "main 13 4 x,y\n"
 @["-c" "TMP/cliflags/img.janet"] -> 0 ""

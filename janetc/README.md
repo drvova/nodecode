@@ -612,8 +612,8 @@ is available. The check has run on Linux x86-64 only.
   `net/localname`, `net/peername`, `net/recv-from`, `net/send-to`, `net/shutdown`,
   `net/flush`, `net/setsockopt` (all of Janet's options: `:so-broadcast`, `:so-reuseaddr`,
   `:so-keepalive`, `:ip-multicast-ttl`, `:ip-add-membership`, `:ip-drop-membership`,
-  `:ipv6-join-group`, `:ipv6-leave-group`, `:ipv6-multicast-hops`, `:ipv6-unicast-hops`;
-  plus `:tcp-nodelay`, which Janet lacks), and the stream methods.
+  `:ipv6-join-group`, `:ipv6-leave-group`, `:ipv6-multicast-hops`, `:ipv6-unicast-hops`),
+  and the stream methods.
   Sockets are driven with recv/send through the FFI. Reads and accepts suspend only the current
   task and take Janet's optional timeout (as do `ev/read` and `ev/chunk` on pipes); writes
   block and ignore a timeout. Not implemented: Unix domain sockets on Windows (Janet has none there either).

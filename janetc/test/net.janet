@@ -45,7 +45,7 @@
 (def ts (net/listen "127.0.0.1" "18633"))
 (def tc (net/connect "127.0.0.1" "18633"))
 (def ta (net/accept ts))
-(pp (net/setsockopt tc :tcp-nodelay true))
+(pp (net/setsockopt tc :so-reuseaddr true))
 (pp (net/setsockopt tc :so-keepalive true))
 (pp (net/setsockopt udp-b :so-broadcast true))
 (pp (try (net/setsockopt tc :so-bogus true) ([e] e)))

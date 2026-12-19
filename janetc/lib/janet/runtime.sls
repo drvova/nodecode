@@ -3786,8 +3786,7 @@
       (unless (fx= 0 ((foreign-procedure "shutdown" (uptr int) int) (jsock-fd s) how))
         (jfail "could not shutdown socket: ~a" (sock-lasterr)))
       s))
-  ;; (net/setsockopt stream option val): Janet's list (net.c sockopt_type_list), plus
-  ;; :tcp-nodelay, which Janet lacks.
+  ;; (net/setsockopt stream option val): Janet's list (net.c sockopt_type_list).
   (define ($net/setsockopt s opt v)
     (sock-check 'net/setsockopt s 'stream 'listen 'dgram)
     (let* ([name (if (jkw? opt) (jkw-name opt) (jfail "net/setsockopt: expected keyword, got ~a" ($describe opt)))]
@@ -3796,7 +3795,6 @@
            [r (cond [(string=? name "so-broadcast") (sock-setopt (jsock-fd s) sol-socket so-broadcast (bool) 4)]
                     [(string=? name "so-reuseaddr") (sock-setopt (jsock-fd s) sol-socket so-reuseaddr (bool) 4)]
                     [(string=? name "so-keepalive") (sock-setopt (jsock-fd s) sol-socket so-keepalive (bool) 4)]
-                    [(string=? name "tcp-nodelay") (sock-setopt (jsock-fd s) 6 1 (bool) 4)]
                     [(string=? name "ip-multicast-ttl")
                      (unless (and (fixnum? v) (<= -2147483648 v 2147483647)) (jfail "bad slot #2, expected 32 bit signed integer, got ~a" ($describe v)))
                      (sock-setopt (jsock-fd s) 0 ip-multicast-ttl v (if macos? 1 4))]
@@ -4751,7 +4749,13 @@
                  (if (hashtable-mutable? x)
                      (let ([p ($table/getproto x)]) (unless (eq? p jnil) ($table/setproto t (copy p))) t)
                      (hashtable-copy t #f)))]
-              [(jchan? x) (jfail "cannot send a core/channel to another thread; use ev/thread-chan")]
+              ;; As janet_chanat_marshal: a plain channel arrives as a copy, holding copies of
+              ;; its values, with no pending takers or givers.
+              [(jchan? x)
+               (let* ([q (q-new)] [c (make-jchan (jchan-capacity x) q (q-new) (q-new) (jchan-closed? x))])
+                 (hashtable-set! seen x c)
+                 (for-each (lambda (v) (q-push! q (copy v))) (jq-head (jchan-items x)))
+                 c)]
               [else x]))))
   ;; Thread channels: a locked queue. A task waits on one by polling (see await-poll), so a
   ;; wakeup across threads takes up to a millisecond.
@@ -4773,11 +4777,12 @@
       (tchan-push! c v)
       (await-poll (lambda () (with-tchan c (or (jtchan-closed? c) (<= (q-count (jtchan-items c)) (jtchan-capacity c))))))
       c))
-  ;; Pops a value as (list v), or (list nil) from a closed channel; #f while there is none.
+  ;; Pops a value as (list v), or (list nil) from a closed channel, even one still holding
+  ;; values (ev.c janet_channel_pop_with_lock); #f while there is none.
   (define (tchan-try-take c)
     (with-tchan c
-      (cond [(not (q-empty? (jtchan-items c))) (list (q-pop! (jtchan-items c)))]
-            [(jtchan-closed? c) (list jnil)]
+      (cond [(jtchan-closed? c) (list jnil)]
+            [(not (q-empty? (jtchan-items c))) (list (q-pop! (jtchan-items c)))]
             [else #f])))
   (define (tchan-take c)
     (flush-std-ports!)
@@ -5826,16 +5831,21 @@
     (case (integer->char c) [(#\') 'quote] [(#\,) 'unquote] [(#\;) 'splice] [(#\|) 'short-fn] [(#\~) 'quasiquote] [else '<unknown>]))
   (define (popstate! p val)
     (let loop ([val val])
+      (let ([top (car (jparser-states p))])
       (drop-state! p)
       (let ([newtop (car (jparser-states p))])
         (cond [(pflag? newtop PF-CONTAINER)
                (pstate-argn-set! newtop (fx+ 1 (pstate-argn newtop)))
                (if (null? (cdr (jparser-states p)))
-                   (begin (jparser-pending-set! p (fx+ 1 (jparser-pending p))) (push-arg! p (list val)))
+                   ;; As janet_parser's popstate: the wrapper (parser/produce p true) returns
+                   ;; carries the value's starting line and column.
+                   (let ([w (list val)])
+                     ($tuple/setmap w (pstate-line top) (pstate-column top))
+                     (jparser-pending-set! p (fx+ 1 (jparser-pending p))) (push-arg! p w))
                    (push-arg! p val))]
               [(pflag? newtop PF-READERMAC)
                (loop (list (readermac-name (fxand (pstate-flags newtop) #xff)) val))]
-              [else (void)]))))
+              [else (void)])))))
   (define (delim-open-string s)
     (cond [(pflag? s PF-PARENS) "("] [(pflag? s PF-SQR) "["] [(pflag? s PF-CURLY) "{"]
           [(pflag? s PF-STRING) "\""] [(pflag? s PF-LONGSTRING) (make-string (pstate-argn s) #\`)] [else ""]))
