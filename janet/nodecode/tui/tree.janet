@@ -411,9 +411,10 @@
   selected row's files chrome -- in the room the right lane leaves, then the
   right lane flush right: WORDS (cells of segments, two columns apart) ahead
   of the fixed COLUMNS.  The WORDS give way first, then the COLUMNS, before
-  the label goes under twelve columns.  A label's last segment marked
-  :keep (what tells two sibling asks apart) stays whole while the segments
-  before it are cut, down to a lone … when no word of them fits.  A CHIP (a cell) stands after the
+  the label goes under twelve columns (twenty with a tell).  A label's last
+  segment marked :keep (what tells two sibling asks apart) stays whole
+  while the segments before it are cut, its tail cut instead for eight
+  columns of them, down to a lone … only on a row too narrow for both.  A CHIP (a cell) stands after the
   WORDS while the label keeps twenty columns beside it (or fits whole in
   fewer), the label cut with its … for it; under 72 columns, where the
   calls column has gone for the label, only while the label fits whole.
@@ -421,6 +422,11 @@
   [left words-label suffix words columns room selected &named chip]
   (def plain (if selected :system :muted))
   (def lead (lay/segs-display-width left))
+  (def label-w (lay/segs-display-width words-label))
+  (def keep (let [l (last words-label)] (when (and l (l :keep)) l)))
+  # The room the label holds before the right lane gives way: twelve
+  # columns, or with a tell eight of the first line and twelve of the tell.
+  (def need (min label-w (if keep 20 12)))
   (var words (if words (array ;words) nil))
   (var columns columns)
   (defn right-width []
@@ -430,29 +436,30 @@
     (def width (+ (lane-width with-chip) 2 (lay/segs-display-width columns)))
     (when (>= (- room lead 1 width) (if (>= room 72) (min 20 (lay/segs-display-width words-label)) (lay/segs-display-width words-label)))
       (set words with-chip)))
-  (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) 12))
+  (while (and words (not (empty? words)) (< (- room lead 1 (right-width)) need))
     (array/pop words))
-  (when (< (- room lead 1 (right-width)) 12) (set columns []))
+  (when (< (- room lead 1 (right-width)) need) (set columns []))
   (def right [;(if (and words (not (empty? words))) [;(lane-segs words) (seg :text "  " :tone plain)] [])
               ;columns])
   (def has-right (not (empty? right)))
   (def open (max 0 (- room lead (lay/segs-display-width right) (if has-right 1 0))))
   # The files chrome gives way before the ask: whole, then its count alone
   # ("  ·  1 file change"), then not at all -- the ask keeps most of the row.
-  (def label-w (lay/segs-display-width words-label))
   (def want (min label-w (max 12 (math/floor (* 0.6 open)))))
   (def suffix (when suffix
                 (def short (when-let [i (string/find ":" suffix)] (string/slice suffix 0 i)))
                 (find |(>= (- open (theme/text-display-width $)) want) (filter identity [suffix short]))))
-  (def keep (let [l (last words-label)] (when (and l (l :keep)) l)))
   (defn clip-label [width]
     (def mark dialog/dialog-row-overflow-mark)
     (if (or (nil? keep) (<= label-w width))
       (lay/clip-segs words-label width :mark mark)
       # The kept part brings its own leading blank: the cut before it wears a
-      # bare …, and with no room for a word the … alone stands for it.
+      # bare ….  With no room for a word of the first line, the tell's tail
+      # is cut for eight columns of it while the tell keeps eight too; only
+      # narrower does the … alone stand for the first line.
       (let [before (array/slice words-label 0 -2)
             room (- width (theme/text-display-width (keep :text)))
+            room (if (and (< room 4) (>= (- width 8) 8)) 8 room)
             cut (if (>= room 4) (lay/clip-segs before room :mark "…") [(merge (first before) {:text "…"})])]
         (lay/clip-segs [;cut keep] width :mark mark))))
   (def shown (clip-label (if suffix (- open (theme/text-display-width suffix)) open)))
@@ -500,9 +507,11 @@
                     (= ending "cancelled") (seg :text "stopped" :tone quiet)
                     (and (node :start) (nil? ending)) (seg :text "open" :tone quiet)))
     # Steered while it ran: said beside how it ended, the first to give way.
+    # A row whose tell is its steer (` + also say kiwi') says so already.
     (def steers (length (entry-steers (node :entry))))
+    (def steer-told (and tell (string/has-prefix? " + " tell)))
     (def words (filter truthy? [(when word [word])
-                                (when (pos? steers) [(seg :text (string "+" (util/plural steers "steer")) :tone quiet)])
+                                (when (and (pos? steers) (not steer-told)) [(seg :text (string "+" (util/plural steers "steer")) :tone quiet)])
                                 (when (node :fork-point) [(seg :text "fork point" :tone quiet)])]))
     # Narrow, the calls column goes (→ lists them) and the prompt keeps
     # the room it took.

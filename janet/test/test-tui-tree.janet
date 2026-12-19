@@ -670,7 +670,7 @@
   (check (= "say hi" (tree/turn-ask (siblings 0) true)) "a turn with nothing more reads as it is")
   (check (string/find "1 steer" ((row-of "t2") :detail)) ((row-of "t2") :detail))
   (def frame (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
-  (check (string/find "+1 steer" frame) frame)
+  (check (not (string/find "+1 steer" frame)) (string "the tell is the steer: no word beside it says it again: " frame))
   (check (string/find "then also say grape" frame) "the steer tells the sibling apart on screen")
   (dialog/picker-search-mutate d "grape")
   (check (deep= @["t2"] (map |(get-in $ [:value :turn-id]) (dialog/picker-visible-rows d))) "the search finds the steer")
@@ -691,17 +691,18 @@
         "turn_number" 2 "prompt" "Run sleep 3 then say done" "prompt_rest" "and say kiwi" "parent_turn_id" "t1"
         "depth" 0 "lanes" @[] "fork" false
         "started_at" "2026-08-03T12:02:00.000Z" "ended_at" "2026-08-03T12:02:05.000Z" "ending" "completed"}])
-  # At 60 columns the steer's start is all the room holds, past the … that
-  # stands for the shared first line.
-  (each [w h steer] [[80 24 "… + then also say grape"] [60 20 "… + then"]]
+  # At 60 columns the first line keeps eight columns and the steer its
+  # start; at 40 a … stands for the first line, the steer's first word kept.
+  (each [w h steer next] [[80 24 "Run sleep 3… + then also say grape" "⏎ and say kiwi"]
+                          [60 20 "Run sle… + then also…" "⏎ and say kiwi"] [40 16 "… + then…" "… ⏎ and"]]
     (stub-gateway @{base [200 @{"checkpoints" siblings}]})
     (def model (frame-model w h))
     (commands/execute-slash-command model "/tree")
     (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
-    (def grape (find |(string/find "+1 steer" $) frame))
-    (def kiwi (find |(string/find "kiwi" $) frame))
+    (def grape (find |(string/find " + then" $) frame))
+    (def kiwi (find |(string/find "⏎" $) frame))
     (check (and grape (string/find steer grape)) (string/format "%dx%d: the steer kept: %q" w h grape))
-    (check (and kiwi (string/find "⏎ and say kiwi" kiwi)) (string/format "%dx%d: the next line kept: %q" w h kiwi))))
+    (check (and kiwi (string/find next kiwi)) (string/format "%dx%d: the next line kept: %q" w h kiwi))))
 
 (deftest "tree: a branch is drawn from the turn it left, not from the row above it"
   (defn turn [id pos parent chain & more]
