@@ -369,4 +369,20 @@
   (def shown (map |(get $ 1) (m/band-window-visible w)))
   (check (index-of "Done." shown) (string/format "%j" shown)))
 
+(deftest "band: a pin of two or three rows keeps the prompt's first line, its pad and last line giving way"
+  (def p (prompt-ref))
+  (def body [["" p] ;(seq [i :range [0 8]] [(string "line " i) p]) ["" p]])
+  (var seen @{})
+  (each h [8 9 10 11 12]
+    (def w (band-of h [;body "" ;(seq [i :range [0 40]] (string "a" i))]))
+    (m/set-band-window-offset w 30)
+    (when-let [[_ rows] (m/band-window-pinned w)]
+      (when (<= rows 3)
+        (put seen rows true)
+        (def vis (map |($ 1) (array/slice (m/band-window-visible w) 0 rows)))
+        (check (= "line 0" (first vis)) (string/format "%d rows: the first line leads: %q" rows vis))
+        (check (find |(string/find "omitted" $) vis) (string/format "%d rows: the marker says what went: %q" rows vis))
+        (check (= (= rows 3) (truthy? (index-of "line 7" vis))) (string/format "%d rows: the last line only with a third row: %q" rows vis)))))
+  (check (and (seen 2) (seen 3)) (string/format "both short pins seen: %q" (keys seen))))
+
 (finish)

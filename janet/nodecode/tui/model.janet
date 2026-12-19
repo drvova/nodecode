@@ -142,6 +142,17 @@
   (def next (band-window-row w end))
   (+ end (if (and next (blank-band-row? next)) 1 0)))
 
+(defn- pin-cut
+  "[FROM HEAD LAST] of a prompt card pinned in ROWS rows from START that
+  cannot show whole (S its top pad row): HEAD rows from FROM, then the
+  marker, then the last line when LAST.  Rows are scarce under 4: the pad
+  goes first, then the last line -- the first line, where the clock is,
+  stays."
+  [s start rows]
+  (def last (>= rows 3))
+  (def pad (and (= start s) (>= rows 4)))
+  [(if (and (= start s) (not pad)) (inc s) start) (max 0 (- rows 1 (if last 1 0))) last])
+
 (defn band-window-prompt-header
   "SPAN's pinned header: [START ROWS SPACER OMITTED]."
   [w span]
@@ -161,7 +172,8 @@
   (def allowed (- height spacer (max 4 (div height 2))))
   (when (> rows allowed) (set rows (if (< allowed 2) 0 allowed)))
   (def omitted (if (and (pos? rows) (> (dec e) (+ start rows)))
-                 (- (- e s 2) (+ (max 0 (- rows 2 (if (= start s) 1 0))) (if (>= rows 2) 1 0)))
+                 (let [[from head last] (pin-cut s start rows)]
+                   (- (- e s 2) (- head (- (inc s) from)) (if last 1 0)))
                  0))
   [start rows (if (pos? rows) spacer 0) omitted])
 
@@ -283,15 +295,15 @@
     (def [start rows content-start] pinned)
     (def pspan (find |(and (<= ($ 0) start) (< start ($ 1))) (w :prompt-spans)))
     (def [_ _ spacer omitted] (band-window-prompt-header w pspan))
-    (def head (if (pos? omitted) (max 0 (- rows 2)) rows))
-    (when (pos? head) (array/push prefix [start head]))
+    (def [from head last] (if (pos? omitted) (pin-cut (pspan 0) start rows) [start rows false]))
+    (when (pos? head) (array/push prefix [from head]))
     (when (pos? omitted)
       # One line hidden is that line, in the marker's own row: a marker
       # would cover what it stands for and save nothing.
       (array/push prefix (if (= 1 omitted)
-                           [(max (+ start head) (inc (pspan 0))) 1]
+                           [(max (+ from head) (inc (pspan 0))) 1]
                            [:omitted omitted (pspan 0)]))
-      (when (>= rows 2) (array/push prefix [(- (pspan 1) 2) 1])))
+      (when last (array/push prefix [(- (pspan 1) 2) 1])))
     (when (> spacer 1) (array/push prefix [(dec (pspan 1)) 1]))
     # The row under the pin says how much of the answer it covers: a blank
     # there read as the answer starting mid-way.
