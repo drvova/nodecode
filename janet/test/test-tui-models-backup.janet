@@ -376,4 +376,16 @@
            (string/format "%d columns, %q: whole tabs only: %q" w tab strip))
     (when tab (check (string/find (util/capitalized tab) strip) (string "the active tab shows: " strip)))))
 
+(deftest "/models' Backup tab: a search says it looks through backups, and Add a backup… stays"
+  (def model (m/make-model :session-id "s-mb"))
+  (frame/update model (msg/window-size 100 30))
+  (models/open-models-picker model :tab "backup")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Type to search backups…" $) rows) (string/join rows "\n"))
+  (each c ["o" "p" "u" "s"] (press model c))
+  (check (find |(= "Add a backup…" $) (visible model)) (string/format "a query hides no action: %j" (visible model)))
+  (models/open-models-picker model)
+  (def main (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Type to search models…" $) main) "Main still searches models"))
+
 (finish)

@@ -171,7 +171,9 @@
 
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,
-  best first (a stable sort, so rows of equal standing keep their order)."
+  best first (a stable sort, so rows of equal standing keep their order),
+  and after them each :search-stays row (an action, as `Add a backup…'),
+  which no query hides."
   [dialog]
   (def rows (dialog :rows))
   (def search (dialog :search))
@@ -183,11 +185,13 @@
         (memo 4)
         (let [tab-match (get (get (dialog :tabs) (dialog :tab)) :match)
               shown (if tab (filter |(if tab-match (tab-match $ tab) (= ($ :key) tab)) rows) rows)
-              out (cond (empty? search) shown
-                        # A dialog that matches its own way keeps its order.
-                        (dialog :search-filter) ((dialog :search-filter) shown search)
-                        (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
-                    (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))]
+              found (cond (empty? search) shown
+                          # A dialog that matches its own way keeps its order.
+                          (dialog :search-filter) ((dialog :search-filter) shown search)
+                          (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
+                      (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))
+              out (if (empty? search) found
+                    [;found ;(filter |(and ($ :search-stays) (not (index-of $ found))) shown)])]
           (put dialog :visible-memo [rows search tab (length rows) (array ;out)])
           (array ;out))))))
 
@@ -794,7 +798,9 @@
   (cond (not (dialog :searchable))
         (when (pos? (length (dialog :subtitle))) [(seg :text (dialog :subtitle) :tone (dialog :summary-tone))])
         (pos? (length (dialog :search))) [(seg :text (dialog :search) :tone :composer)]
-        [(seg :text (if (pos? (length (dialog :search-placeholder))) (dialog :search-placeholder) "Type to search") :tone :muted)]))
+        # A tab may say what its own search looks through.
+        (let [p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder))]
+          [(seg :text (if (pos? (length p)) p "Type to search") :tone :muted)])))
 
 (defn- line
   "A panel line, a one-row ui/layout leaf named ID: `docked-panel-row` of

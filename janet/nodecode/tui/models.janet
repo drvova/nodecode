@@ -377,7 +377,7 @@
           (own :label (string (inc i) ". " (b "model"))
                :detail (string (b "provider") " · " (backup-record-words b))
                :value [:backup :remove i]))
-       (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add])
+       (own :label "Add a backup…" :detail "pick a model; it goes last" :value [:backup :add] :search-stays true)
        ;(if none [] [(own :label "Test backups" :detail "asks each backup once" :value [:backup :test])])
        (own :heading true)
        (own :label "Switch when the model hits" :heading true)
@@ -437,7 +437,7 @@
   [{:label "Main" :value "main" :match (fn [r _] (index-of (r :tab) [nil "main"]))}
    {:label "Auxiliary" :value "aux" :match (fn [r _] (index-of (r :tab) [nil "aux"]))}
    {:label "Decider" :value "decider" :match (fn [r _] (= "decider" (r :tab)))}
-   {:label "Backup" :value "backup" :match (fn [r _] (= "backup" (r :tab)))}])
+   {:label "Backup" :value "backup" :match (fn [r _] (= "backup" (r :tab))) :search-placeholder "Type to search backups…"}])
 
 (defn- tab-index [tab] (or (find-index |(= tab ($ :value)) models-tabs) 0))
 
