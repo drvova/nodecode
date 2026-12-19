@@ -850,7 +850,12 @@
                             :value true)
          (dialog/picker-row :label "Go to this call" :detail "files left as they are" :value false)]
         (fn [model restore] (navigate-to model value "turn" restore) nil)
-        :subtitle "Move the session to this call; /redo comes back"
+        # The head moves to the call's turn.  Back along the head's own
+        # line /redo returns; from another branch it has nowhere to go,
+        # and the line left is reached in /tree.
+        :subtitle (if (value :on-chain)
+                    "Move the session to this call's turn; /redo comes back"
+                    "Move the session to this call's turn; where you are now stays as a branch in /tree")
         :option-marker true
         :footer-hints :checkpoint)
       nil)))

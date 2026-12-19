@@ -724,4 +724,16 @@
   (def first-row (string/join (texts (tree/metro-cells (two :layout) 0 ((two :nodes) 0) :head "a"))))
   (check (= "●─┬─╮ " first-row) first-row))
 
+(deftest "tree: a call's checkpoint promises /redo only on the head's line"
+  (stub-gateway @{})
+  (def model (frame-model))
+  (def state (tree/tree-fold-index listing))
+  (tree/tree-select model state @{:kind "tool_result" :turn-id "t1" :on-chain true})
+  (check (= "Move the session to this call's turn; /redo comes back" ((dialog/current model) :subtitle))
+         "behind the head, /redo comes back")
+  (tree/tree-select model state @{:kind "tool_result" :turn-id "t3" :on-chain false})
+  (def said ((dialog/current model) :subtitle))
+  (check (not (string/find "/redo" said)) (string "on another branch no /redo is promised: " said))
+  (check (string/find "stays as a branch" said) said))
+
 (finish)
