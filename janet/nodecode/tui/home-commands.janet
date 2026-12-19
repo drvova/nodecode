@@ -874,10 +874,13 @@
         (let [d (dialog/picker-dialog :title "Import" :input-label "Folder" :input ""
                                       :input-context "another coding agent's home: its providers, memory and skills"
                                       :hint "enter read  esc cancel")]
+          # Enter on an empty field asks for a folder; only Esc puts it away.
           (put d :on-input (fn [model text]
-                             (dialog/set-dialog model nil)
-                             (when (and text (not (util/blank? text)))
-                               (import-preview model (util/resolve-path (util/trim text)) (util/trim text)))))
+                             (cond
+                               (nil? text) (dialog/set-dialog model nil)
+                               (util/blank? text) (composer/show-status model "Type a folder first: another agent's home, ~/… or /…; Esc cancels" :error-p true)
+                               (do (dialog/set-dialog model nil)
+                                 (import-preview model (util/resolve-path (util/trim text)) (util/trim text))))))
           (dialog/set-dialog model d))
         (import-preview model (v 0) (v 1)))
       nil)
