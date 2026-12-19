@@ -203,6 +203,19 @@
                    (get-in e ["payload" "input"])))
         (standing-chain st sid)))
 
+(defn turn-steers
+  "The texts typed into TURN-ID while it ran (steers), in order: with its
+  prompt, all that was asked in it."
+  [st sid turn-id]
+  (or (some (fn [id]
+              (def own (seq [e :in (own-events st id)
+                             :when (and (= turn-id (e "turn_id")) (= "turn.input_committed" (e "type"))
+                                        (= "steer" (get-in e ["payload" "kind"])))]
+                         (get-in e ["payload" "message"])))
+              (unless (empty? own) own))
+            (standing-chain st sid))
+      @[]))
+
 (defn turn-woken?
   "Whether TURN-ID began on a wake (a background exit), not on a prompt."
   [st sid turn-id]
@@ -789,6 +802,8 @@
      :undone-wake (and target (= boundary "user_message") (turn-woken? st sid target))
      :undone-prompt (when (and target (= boundary "user_message") (not (turn-woken? st sid target)))
                       (turn-input st sid target))
+     :undone-steers (when (and target (= boundary "user_message") (not (turn-woken? st sid target)))
+                      (turn-steers st sid target))
      :redo (truthy? (and new-head (or (nil? current) ((chain-set-from parents new-head) current))))}))
 
 (defn- settle-auto-title
@@ -814,7 +829,8 @@
   broadcast. Returns the command result's response."
   [st sid plan]
   (def {:target target :boundary boundary :new-head new-head :checkpoint-id checkpoint-id
-        :restore-files restore-files :undone-prompt undone-prompt :undone-wake undone-wake :redo redo} plan)
+        :restore-files restore-files :undone-prompt undone-prompt :undone-steers undone-steers
+        :undone-wake undone-wake :redo redo} plan)
   (def reason (if redo "redo" "rewind"))
   (def workspace (get (store/session st sid) "cwd"))
   (def captures (workspace-captures st sid))
@@ -868,5 +884,7 @@
   (when-let [d (outcome :degradation-reason)]
     (put response "degradation_reason" (string/ascii-lower (string (if (indexed? d) (first d) d)))))
   (when undone-prompt (put response "undone_prompt" undone-prompt))
+  # What was typed into the turn while it ran goes back with its prompt.
+  (unless (empty? (or undone-steers [])) (put response "undone_steers" undone-steers))
   (when undone-wake (put response "undone_wake" true))
   {:response response :outcome outcome})

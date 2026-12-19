@@ -761,7 +761,9 @@
   back into an empty composer of MODEL (as the tree's Rewind promises)."
   [model cmd r]
   (def resp (let [v (r "response")] (if (dictionary? v) v {})))
-  (def undone (prompt-text (resp "undone_prompt")))
+  # The prompt and, a line each, what was typed into the turn as it ran.
+  (def steers (filter |(and (bytes? $) (not (empty? (string/trim $)))) (let [v (resp "undone_steers")] (if (indexed? v) v []))))
+  (def undone (string/join (filter |(not (empty? $)) [(prompt-text (resp "undone_prompt")) ;steers]) "\n"))
   (def ed (model :editor))
   (def restored (and (not (empty? undone)) ed (empty? (editor/value ed))
                      (do (editor/insert ed undone) true)))
@@ -776,7 +778,9 @@
   (put model :rewound-from-tree (and picked (or woken (not (empty? undone)))))
   (string (cond (= "redo" (cmd "direction")) (if from-tree "Redone: back on the branch you left" "Redone: the turn is back")
                 woken "Rewound: the woken turn is gone"
-                (not (empty? undone)) (if restored "Rewound: your prompt is back in the composer" "Rewound to before that prompt")
+                (not (empty? undone)) (cond (and restored (empty? steers)) "Rewound: your prompt is back in the composer"
+                                             restored "Rewound: your prompt and what you added as it ran are back in the composer"
+                                             "Rewound to before that prompt")
                 "Moved to that turn")
           (files-moved-text resp)
           # A move that left the files says so: what the dropped turns wrote stays.

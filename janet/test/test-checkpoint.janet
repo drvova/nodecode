@@ -144,6 +144,23 @@
   (check (checkpoint/turn-woken? (st) w "tw"))
   (check (not (checkpoint/turn-woken? (st) w "tp")) "a prompt's turn is not"))
 
+(deftest "a turn's steers are known with its prompt"
+  (def w (turn/new-session :cwd ws))
+  (store/append (st) w "turn.input_committed" {"message" "Run sleep 3 then say done" "disposition" "started"} :turn-id "ts")
+  (store/append (st) w "turn.input_committed" {"message" "then also say grape" "disposition" "steered" "kind" "steer"} :turn-id "ts")
+  (store/append (st) w "turn.input_committed" {"message" "[eval 1 exited: exited]" "disposition" "steered" "kind" "wake"} :turn-id "ts")
+  (store/append (st) w "turn.input_committed" {"message" "elsewhere" "disposition" "steered" "kind" "steer"} :turn-id "tx")
+  (check (deep= @["then also say grape"] (checkpoint/turn-steers (st) w "ts")) "the steer, not the wake or another turn's")
+  (check (empty? (checkpoint/turn-steers (st) w "none")) "a turn with none")
+  # Undone, the turn gives back both.
+  (def u (turn/new-session :cwd (workspace)))
+  (array/push (m :script) {:text "ok"})
+  (def t (ask u "Run sleep 3 then say done"))
+  (store/append (st) u "turn.input_committed" {"message" "then also say grape" "disposition" "steered" "kind" "steer"} :turn-id t)
+  (def r (turn/navigate u @{"direction" "undo"}))
+  (check (= "Run sleep 3 then say done" ((r :response) "undone_prompt")))
+  (check (deep= @["then also say grape"] ((r :response) "undone_steers")) (string/format "%j" (r :response))))
+
 (deftest "undo rewinds the conversation and restores the files"
   (def r (turn/navigate sid @{"direction" "undo"}))
   (check (= "accepted" (r :status)))

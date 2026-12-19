@@ -577,4 +577,13 @@
   (check (and row (string/find " HEAD " row) (string/find "…" row)) (string "the chip stays, the ask cut: " row))
   (press model :escape))
 
+(deftest "undo of a steered turn gives back its prompt and what was added as it ran"
+  (def model (frame-model))
+  (def undo {"type" "navigate_checkpoint" "direction" "undo"})
+  (check (= "Rewound: your prompt and what you added as it ran are back in the composer · /redo brings the turn back"
+            (commands/navigated-text model undo @{"status" "accepted"
+                                                  "response" @{"undone_prompt" "Run sleep 3 then say done"
+                                                               "undone_steers" @["then also say grape"] "conflicts" 0}})))
+  (check (= "Run sleep 3 then say done\nthen also say grape" (editor/value (model :editor))) (editor/value (model :editor))))
+
 (finish)
