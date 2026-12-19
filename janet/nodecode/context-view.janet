@@ -46,7 +46,9 @@
           "turn.completed" (put ended t true)
           "turn.failed" (put ended t true)
           "turn.cancelled" (put ended t true)))))
-  (seq [[i t] :pairs order :when (and (visible t) (not (evicted t)))]
+  # Numbered among the head's turns only, as /tree numbers them: a turn
+  # /undo left behind takes no number.
+  (seq [[i t] :pairs (filter visible order) :when (not (evicted t))]
     @{:turn-id t :number (inc i) :tokens (or (sizes t) 0) :prompt (or (prompts t) "")
       :terminal (and (ended t) (not= t running))}))
 

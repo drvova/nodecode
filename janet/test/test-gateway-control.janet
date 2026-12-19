@@ -397,6 +397,14 @@
   (def half (why |(api/evict! sid nil nil)))
   (check (and half (string/find "Only t1 is in the context" half)) (string "half keeps the one turn left: " (or half "evicted"))))
 
+(deftest "evict after /undo and a new prompt: turns are numbered as /tree numbers them, with no gap"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "first thing") (ask sid "second thing")
+  (slash "/undo" sid)
+  (ask sid "third thing")
+  (def units (get-in (api/context-slash-answer sid "history") ["context" "units"]))
+  (check (deep= @[1 2] (map |($ "number") units)) (string/format "t1 and t2, the undone turn not counted: %j" units)))
+
 (deftest "status, cells, generations: upstream's words"
   (def lines (api/status-lines nil nil))
   (check (= ["Runtime" "Reading the gateway…"] (tuple/slice (lines 1) 0 2)) "no snapshot yet")
