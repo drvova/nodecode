@@ -107,7 +107,7 @@
          ;; disasm of a native function compiles its recorded source form to bytecode, so a
          ;; program that keeps such records (jfn-source!) links Janet's compiler.
          [bytecode? (let scan ([e body])
-                      (cond [(eq? e 'jfn-source!) #t]
+                      (cond [(memq e '(jfn-source! $marshal)) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
                             [else #f]))])
     `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value jmodule-ref ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names))

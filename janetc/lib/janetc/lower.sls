@@ -79,7 +79,10 @@
     (case-lambda [(env names) (extend env names 'var)]
                  [(env names kind)
                   (when (and eval-env (memq kind '(var fn))) (shadow-lints! env names))
-                  (append (map (lambda (n) (cons n kind)) names) env)]))
+                  (let ([new (map (lambda (n) (cons n kind)) names)])
+                    (when (and top-form (= fn-depth 0) (not top-binding?) (memq kind '(var fn)))
+                      (for-each (lambda (b) (hashtable-set! top-locals b top-token)) new))
+                    (append new env))]))
   ;; Under compile with a lints array, new bindings that hide others are reported as Janet's
   ;; compiler does (compile.c janetc_nameslot), all at the strict level.
   (define eval-env #f)
@@ -145,6 +148,7 @@
     (eval '(define-syntax %fn-source (syntax-rules () [(_ f thunk) f] [(_ f thunk c) f])) ct-env)
     (eval '(define-syntax %activation (syntax-rules () [(_ v c) c])) ct-env)
     (eval '(define-syntax %fn-source-outer (syntax-rules () [(_ v thunk f) f])) ct-env)
+    (eval '(define-syntax %fn-src-let (syntax-rules () [(_ v thunk f) f])) ct-env)
     (eval '(define-syntax %bcall
              (syntax-rules () [(_ f name (b ...) (t ...))
                                (let* (b ...) (if (eq? (unbox jtrace-on) 0) (void) (jtrace-call f name (list t ...))) (f t ...))]))
@@ -343,6 +347,16 @@
   ;; a nested (fn ...) found in it records the path to itself, so disasm compiles the
   ;; top-level form and takes the nested function's funcdef from it.
   (define fn-source-outer #f)
+  ;; marshal of closures over locals of a top-level do/let: the top-level form being lowered
+  ;; (lower-body*), a token naming its one activation, and the env entries of the locals it
+  ;; binds outside any function (extend). A function that sees such locals is compiled, for
+  ;; marshal, as part of (fn [] top-form), so its funcdef and environment layout are Janet's.
+  (define top-form #f)
+  (define top-token #f)
+  (define top-counter 0)
+  (define top-locals (make-weak-eq-hashtable))
+  (define (sees-top-locals? env)
+    (exists (lambda (b) (hashtable-ref top-locals b #f)) env))
   (define (form-path root x)
     (let search ([r root])
       (cond [(and (pair? r) (eq? (cdr r) (cdr x))) '()]   ; (fn ...) is re-consed onto its arguments
@@ -374,13 +388,26 @@
       (lower-fn* form env)))
   (define (lower-fn form env)
     (cond
-      [(and fn-source-marks? (= fn-depth 0) (not ct-lowering?) (not free-symbol-hook))
+      [(and fn-source-marks? (= fn-depth 0) (not ct-lowering?) top-form (sees-top-locals? env)
+            (let* ([root `(fn [] ,top-form)]
+                   [path (form-path root form)]
+                   [src (and path (if free-symbol-hook
+                                      (list 'quote root)
+                                      (guard (c [#t #f]) (quote-data root env #f))))])
+              (and src (list root path src))))
+       => (lambda (r)
+            (let ([code (fluid-let ([fn-source-outer (car r)]) (lower-fn/pos form env))])
+              `(%fn-src-let %fn-src (lambda () (cons ,(caddr r) ,fn-source-file))
+                 (%fn-source ,code
+                             (lambda () (let ([s (%fn-src)]) (cons (car s) (vector (cdr s) ',(cadr r)))))
+                             ,(captures-getter env code)))))]
+      [(and fn-source-marks? (= fn-depth 0) (not ct-lowering?) (or (not free-symbol-hook) eval-sources?))
        (let* ([sform (cond [(and defn-self (not (symbol? (cadr form))))
                             `(fn ,defn-self ,@(cdr form))]
                            [(and (pair? last-special-form) (eq? (cdr last-special-form) (cdr form)))
                             last-special-form]
                            [else form])]
-              [src (guard (c [#t #f]) (quote-data sform env #f))]
+              [src (if free-symbol-hook (list (quote quote) sform) (guard (c [#t #f]) (quote-data sform env #f)))]
               [code (fluid-let ([fn-source-outer (and src sform)]) (lower-fn/pos form env))])
          (if src
              `(%fn-source-outer %fn-src (lambda () (cons ,src ,fn-source-file)) ,code)
@@ -395,21 +422,22 @@
 ;; marshal of a nested closure: the enclosing Janet locals its code refers to, each as
   ;; #(name value token), token being the activation of the function that owns the binding
   ;; (see build-lambda), so marshal can fill the closure's funcenvs by name.
+  ;; Every visible local is captured, not only those `code` uses: closures of one activation
+  ;; share one funcenv, which must hold the slots any of them reads (marsh.c marshals the
+  ;; whole environment). Locals of a top-level do/let carry that form's token.
   (define (captures-getter env code)
-    (let ([used (make-eq-hashtable)])
-      (let scan ([x code])
-        (cond [(symbol? x) (hashtable-set! used x #t)]
-              [(pair? x) (unless (eq? (car x) 'quote) (scan (car x)) (scan (cdr x)))]))
-      (let loop ([e env] [seen '()] [acc '()])
-        (cond [(null? e) `(lambda () (list ,@(reverse acc)))]
-              [(eq? (caar e) fn-frame-key) (loop (cdr e) seen acc)]
-              [(memq (caar e) seen) (loop (cdr e) seen acc)]
-              [else
-               (let* ([n (caar e)] [owner (assq fn-frame-key (cdr e))])
-                 (loop (cdr e) (cons n seen)
-                       (if (and owner (memq (cdar e) '(var fn)) (hashtable-ref used (mangle n) #f))
-                           (cons `(vector ',n ,(mangle n) ,(cadr (cdr owner))) acc)
-                           acc)))]))))
+    (let loop ([e env] [seen '()] [acc '()])
+      (cond [(null? e) `(lambda () (list ,@(reverse acc)))]
+            [(eq? (caar e) fn-frame-key) (loop (cdr e) seen acc)]
+            [(memq (caar e) seen) (loop (cdr e) seen acc)]
+            [else
+             (let* ([n (caar e)] [owner (assq fn-frame-key (cdr e))]
+                    [tok (cond [(not (memq (cdar e) '(var fn))) #f]
+                               [owner (cadr (cdr owner))]
+                               [(hashtable-ref top-locals (car e) #f) => (lambda (t) `',t)]
+                               [else #f])])
+               (loop (cdr e) (cons n seen)
+                     (if tok (cons `(vector ',n ,(mangle n) ,tok) acc) acc)))])))
   (define (lower-fn* form env)
     (let* ([named (and (symbol? (cadr form)) (cadr form))]
            [params (if named (caddr form) (cadr form))]
@@ -747,6 +775,11 @@
     (if (null? forms)
         '(void)
         (let ([f (expand-macros (car forms) env)] [more (cdr forms)])
+         (fluid-let ([top-form (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?)) f top-form)]
+                     [top-token (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?))
+                                    (begin (set! top-counter (+ top-counter 1))
+                                           (string->symbol (format "%top~a" top-counter)))
+                                    top-token)])
           (cond
             [(top-eval-form f env top?)
              => (lambda (d)
@@ -796,7 +829,7 @@
                  ;; A name defined again ends the run: the redefinition shadows from there on.
                  (if (and nxt (defn-form? nxt) (not (memq (cadr nxt) (map cadr fs))))
                      (loop (cons nxt fs) (cdr more))
-                     (let* ([fs (reverse fs)] [names (map cadr fs)] [env2 (extend env names 'fn)]
+                     (let* ([fs (reverse fs)] [names (map cadr fs)] [env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names 'fn))]
                             [lams (map (lambda (d) (fluid-let ([defn-self (cadr d)]) (lower-fn (defn->fn d) env2))) fs)]
                             [entries (if top? (apply append (map (lambda (d) (binding-entries (list (cadr d)) (defn-attrs d) env2)) fs)) '())])
                        (when (= fn-depth 0)
@@ -824,7 +857,7 @@
                       (let* ([e (ct-sync top? env (lambda () (lower f env)))] [rest (lower-body* more env top?)])
                         (if (and (pair? rest) (eq? (car rest) 'begin))
                             `(begin ,e ,@(cdr rest))
-                            `(begin ,e ,rest)))))]))))
+                            `(begin ,e ,rest)))))])))))
 
   ;; ---- expressions -----------------------------------------------------------------------
   (define (truthy e) `(jtruthy ,e))
@@ -1366,6 +1399,24 @@
   ;; are registered there by binding-entries), then through prelude definitions loaded on demand.
   (define eval-names '(eval eval-string compile curenv dofile make-env import* require))
   (define free-symbol-hook #f)
+  ;; True while runtime eval lowers in a program that links Janet's compiler (marshal or
+  ;; disasm): functions it makes record their source forms as the program's own do.
+  (define eval-sources? #f)
+  ;; The source-record marks of lowered eval code as calls (lower-program does this for the
+  ;; program; ct-env drops the marks otherwise).
+  (define (eval-source-marks e)
+    (cond [(not (pair? e)) e]
+          [(eq? (car e) 'quote) e]
+          [(and (eq? (car e) '%fn-source) (list? e))
+           `(jfn-source! ,@(map eval-source-marks (cdr e)))]
+          [(and (eq? (car e) '%fn-source-outer) (list? e))
+           `(let ([,(cadr e) ,(eval-source-marks (caddr e))]) (jfn-source! ,(eval-source-marks (cadddr e)) ,(cadr e)))]
+          [(and (eq? (car e) '%fn-src-let) (list? e))
+           `(let ([,(cadr e) ,(eval-source-marks (caddr e))]) ,(eval-source-marks (cadddr e)))]
+          [(and (eq? (car e) '%activation) (list? e))
+           `(let ([,(cadr e) (jactivation)]) ,(eval-source-marks (caddr e)))]
+          [else (let ([a (eval-source-marks (car e))] [d (eval-source-marks (cdr e))])
+                  (if (and (eq? a (car e)) (eq? d (cdr e))) e (cons a d)))]))
   ;; True while eval lowers for an environment that does not inherit from root-env: as in
   ;; Janet, no core or prelude names are visible there.
   (define eval-isolated? #f)
@@ -1423,7 +1474,7 @@
                         (prelude-forms eval-prelude forms "."))])
       (for-each (lambda (f) (for-each (lambda (n) (hashtable-set! eval-loaded n #t)) (definer-names f))) need)
       ;; Prelude code is not the user's: it reports no lints.
-      (unless (null? need) (fluid-let ([eval-env #f]) (lower-body* (append need (core-registrations need)) '() #f)))))
+      (unless (null? need) (fluid-let ([eval-env #f] [fn-source-marks? #f]) (lower-body* (append need (core-registrations need)) '() #f)))))
   ;; The registration forms for the public prelude functions among forms (private helpers
   ;; carry a space in their renamed names).
   (define (core-registrations forms)
@@ -1461,7 +1512,10 @@
                                                                         [(jtable? e) (loop ($table/getproto e))]
                                                                         [else #t]))])
                     (unless eval-isolated? (eval-load-prelude! (list form)))
-                    (lower-body* (list form) '() #t))])
+                    (let ([rec? (bc-native-compiler-installed?)])
+                      (fluid-let ([eval-sources? rec?] [fn-source-marks? rec?] [fn-source-file '(void)])
+                        (let ([x (lower-body* (list form) '() #t)])
+                          (if rec? (eval-source-marks x) x)))))])
         (let ([thunk (ct-eval `(lambda () ,expr))])
           ;; Top-level defs register themselves in the current fiber's environment.
           (values (lambda ()
@@ -1620,6 +1674,10 @@
                                 [else (walk (cadr e))])]
                          [(and (pair? e) (eq? (car e) '%activation))
                           (if marshal? `(let ([,(cadr e) (jactivation)]) ,(walk (caddr e))) (walk (caddr e)))]
+                         [(and (pair? e) (eq? (car e) '%fn-src-let))
+                          (if sources?
+                              `(let ([,(cadr e) ,(walk (caddr e))]) ,(walk (cadddr e)))
+                              (walk (cadddr e)))]
                          [(and (pair? e) (eq? (car e) '%fn-source-outer))
                           (if sources?
                               `(let ([,(cadr e) ,(walk (caddr e))]) (jfn-source! ,(walk (cadddr e)) ,(cadr e)))

@@ -33,7 +33,7 @@
     $string/trim $string/triml $string/trimr $string/repeat $string/reverse $string/bytes
     $string/from-bytes
     $fiber/new $fiber/status $resume $yield $first $last $empty?
-    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
+    $signal $debug $trace $untrace $debug/fbreak $debug/unfbreak $debug/break $debug/unbreak $disasm $asm make-bcdef bcdef-envsizes-set! jfn-source! jactivation set-bc-native-compiler! bc-native-compiler-installed? jtrace-on jtrace-call jframes-get jframes-set! jframe-pos! $debug-frames $module/expand-path $cancel $fiber/current $fiber/root $dyn jmacro-register! jkeys-fn! jkeys-fn-info $setdyn $fiber/getenv $fiber/setenv
     $ev/go $ev/call $ev/sleep $ev/chan $ev/give $ev/take $ev/chan-close $ev/count $ev/capacity $ev/full
     $ev/cancel $ev/select $ev/rselect $ev/deadline $ev/read $ev/chunk $ev/write $ev/close
     $os/spawn $os/pipe $os/proc-wait $os/proc-kill $os/proc-close $os/open $method
@@ -2504,6 +2504,8 @@
   (define bc-native-sources (make-weak-eq-hashtable))
   (define bc-native-compiler #f)
   (define (set-bc-native-compiler! p) (set! bc-native-compiler p))
+  ;; True in programs that link Janet's compiler: runtime eval then records sources too.
+  (define (bc-native-compiler-installed?) (and bc-native-compiler #t))
   ;; In a program that marshals, a nested closure also records `captures`, a thunk giving
   ;; the enclosing locals it refers to as #(name value token) (see marshal-closure-envs).
   (define bc-native-captures (make-weak-eq-hashtable))
@@ -6808,8 +6810,10 @@
   ;; funcdefs') name the slots it reads there; the closure's captures thunk gives the values
   ;; by name. Closures captured from one call of their enclosing function carry the same
   ;; activation token and share a funcenv within one marshal, as Janet's env dedup shares the
-  ;; one environment. Values of slots no captured name covers are nil. Otherwise (no source
-  ;; form, a form Janet's compiler rejects, a closure over top-level `let` locals) the closure
+  ;; one environment. Values of slots no captured name covers are nil. Closures over locals of
+  ;; a top-level do/let are compiled as part of (fn [] form), whose one activation they share;
+  ;; closures made by runtime eval record their sources too. Otherwise (no source form, a form
+  ;; Janet's compiler rejects) the closure
   ;; marshals by identity, as described above; JANETC_MARSHAL_TRACE=1 reports why.
   (define LB-FUNCENV-REF 219) (define LB-FUNCDEF-REF 220)
   (define FD-VARARG #x10000) (define FD-NEEDSENV #x20000) (define FD-HASSYMBOLMAP #x40000)

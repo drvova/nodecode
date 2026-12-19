@@ -10,3 +10,6 @@
 (print ((m :with-defn)) " " ((m :with-defn)))
 (print ((m :anon) 7))
 (print (get (disasm (m :anon)) :arity))
+(print ((m :on-stack) 1) " " ((m :from-let)) " " ((m :from-eval) 1) " " ((m :from-compile) 1))
+((m :px))
+(print ((m :py)) " " ((m :px)))
