@@ -238,7 +238,8 @@
     [[:ok "Stays on your machine or network"]]
     (filter identity
             [(cond (probe :plain) [:no "Not encrypted: anyone on the way can read it"]
-                   proxy [:no (string (if wire (string wire ", ") "") "through proxy " proxy)]
+                   # The proxy is what the ✗ is for: it leads, the wire to it after.
+                   proxy [:no (string "Through proxy " proxy (if wire (string " · " wire " to it") ""))]
                    (nil? issuer) [:claim (string (or wire "Encryption unchecked") ", interception unchecked")]
                    (public-issuer? issuer) [:ok (string wire ", not intercepted")]
                    [:claim (string wire ", certificate from " issuer)])

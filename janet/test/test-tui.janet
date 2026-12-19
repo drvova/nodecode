@@ -1759,7 +1759,10 @@
   (check (find |(string/has-prefix? "TLS 1.3 · PQC, not intercepted" $) texts) "the version and a post-quantum group read on the wire row")
   (check (find |(= $ "Certificate CN=api.anthropic.com · valid 2026-01-01 to 2027-01-01 · SHA-256 0123456789abcdef…") texts)
          "the certificate row names the subject, validity and fingerprint")
-  (check (empty? (connection/tls-peer-facts nil)) "a plain transport gives no facts"))
+  (check (empty? (connection/tls-peer-facts nil)) "a plain transport gives no facts")
+  # Through a proxy the ✗ is the proxy's: it leads, the TLS to it after.
+  (def proxied (connection/connection-rows :not-private (merge @{:host "api.anthropic.com" :https true :proxy "http://127.0.0.1:3128"} facts) nil nil))
+  (check (= [:no "Through proxy http://127.0.0.1:3128 · TLS 1.3 · PQC to it"] (tuple ;(first proxied))) (string/format "%q" (first proxied))))
 
 # ---------------------------------------------------------------- end to end
 
