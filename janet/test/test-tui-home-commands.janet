@@ -497,16 +497,34 @@
 
 # ------------------------------------------------------------ /profile
 
+(defn with-home
+  "Run F with this shell in a home named `home' deep under the scratch
+  home, as a NODECODE_HOME outside the roster is; the scratch home after."
+  [f]
+  (def was (paths/home))
+  (def h (util/path-join was "scratch" "agents" "run" "home"))
+  (util/mkdirp h)
+  (paths/set-home! h)
+  (defer (paths/set-home! was) (f)))
+
 (deftest "/profile: a home's state leads its row and its folder comes last, so a narrow row keeps the state"
-  (each w [120 56]
+  (with-home (fn [] (each w [120 56]
     (def model (frame-model w 20))
     (run-line model "/profile")
-    (def detail ((first ((dialog/current model) :rows)) :detail))
-    (check (string/has-prefix? "running here · not in the roster" detail) detail)
     (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
-    (check (string/find "running here" screen) screen)
+    # The gestures' long labels do not widen the column: the states stay whole at 56.
+    (check (string/find "running here · not listed" screen) screen)
+    (check (string/find "boots by default" screen) screen)
     (check (not (string/find "·…" screen)) screen)
-    (press model :escape)))
+    (press model :escape)))))
+
+(deftest "/profile: a long home folder is shortened from its middle, its last folder kept"
+  (with-home (fn []
+    (def model (frame-model 70 20))
+    (run-line model "/profile")
+    (def line (find |(string/find "running here" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (check (string/find "…/run/home" line) line)
+    (press model :escape))))
 
 (deftest "/profile: the roster, a new profile, boot by default, export, delete"
   (def model (frame-model))
@@ -514,7 +532,7 @@
   # The test's home is outside the roster: it leads, marked current.
   (def here (paths/profile-name))
   (check (deep= @[here "default" "New profile" "New empty profile" "New fork" "Bring a profile in" "Install a distribution"] (labels model)))
-  (check (string/find "running here · not in the roster" ((first ((dialog/current model) :rows)) :detail)))
+  (check (= "running here · not listed" ((first ((dialog/current model) :rows)) :detail)))
   (dialog/picker-reseat-selection (dialog/current model) :new) (press model :enter)
   (type-string model "work") (press model :enter)
   (check (util/dir? (paths/profile-home "work")) "the field makes the home")

@@ -517,14 +517,13 @@
 (var relaunch-profile "The home a roster's Enter relaunches this shell in, once it quits." nil)
 
 (defn- roster-detail
-  "A home's state, then its description, then its folder (from ~): the
-  folder is long and said last, so a narrow row cuts it, not the state."
+  "A home's state, then its description; its folder is the row's :path,
+  said after them in the room they leave."
   [r]
   (string/join (filter |(not (empty? $))
                        [(if (r :pid) (string "serving pid " (r :pid) (if (r :port) (string " port " (r :port)) "")) "")
                         (if (r :sticky) "boots by default" "")
-                        (or (r :description) "")
-                        (util/home-abbreviated (string/trimr (r :home) "/"))])
+                        (or (r :description) "")])
                "  ·  "))
 
 (def roster-acts
@@ -538,17 +537,20 @@
 
 (defn profile-roster-rows
   "One row per home, then the rows that make one; a home this shell runs in
-  from outside the roster (NODECODE_HOME elsewhere) leads, marked current."
+  from outside the roster (NODECODE_HOME elsewhere) leads, marked current.
+  A home's folder comes last, shortened from its middle where the row is
+  narrow; the gestures' details give way first, so the homes' names, not
+  the gestures', set the label column."
   []
   (def homes (profiles/profiles))
   [;(if (find |($ :current) homes) []
       [(row :label (paths/profile-name) :mark "*" :mark-tone :accent :value :here
-            :detail (string "running here · not in the roster  ·  " (util/home-abbreviated (string/trimr (paths/home) "/"))))])
+            :detail "running here · not listed" :path (string/trimr (paths/home) "/"))])
    ;(seq [r :in homes]
       (row :label (r :name) :mark (if (r :current) "*" " ") :mark-tone (if (r :current) :accent :muted)
-           :detail (roster-detail r) :value (r :name)))
+           :detail (roster-detail r) :path (string/trimr (r :home) "/") :value (r :name)))
    ;(seq [[words detail value] :in roster-acts]
-      (row :label words :mark "+" :mark-tone :accent :detail detail :value value))])
+      (row :label words :mark "+" :mark-tone :accent :detail detail :detail-yields true :value value))])
 
 (var open-profiles nil)
 

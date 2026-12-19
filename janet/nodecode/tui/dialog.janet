@@ -67,8 +67,10 @@
   panel closes their gaps, then drops the last whole, then cuts the label;
   :detail is what shows where no columns are laid), and :label-segs and
   :detail-segs, segments painting the label or the detail (their text the
-  same) in their tones, and :wrap (prose read whole: a label wider than
-  the panel goes on over :continuation rows, not cut)."
+  same) in their tones, :wrap (prose read whole: a label wider than the
+  panel goes on over :continuation rows, not cut), and :path, a folder said
+  after the detail, from ~ and shortened from its middle to the room the row
+  leaves."
   [& kvs]
   (def r @{:key "" :label "" :detail "" :suffix "" :path "" :mark "" :mark-tone :muted
            :tone nil :value nil :heading false})
@@ -579,7 +581,9 @@
             left (and room (- room (lay/segs-display-width segs) (length gap)))]
         (array/concat segs [(seg :text gap :tone :muted)]
                       (if left (lay/clip-segs d left :mark dialog-row-overflow-mark) d)))))
-  (def left (and selected room (pos? (length (row :path))) (- room (lay/segs-display-width segs) 2)))
+  # A row's folder follows its detail on every row, shortened from its
+  # middle (its head, an …, its last folders) to what the row leaves.
+  (def left (and room (pos? (length (row :path))) (- room (lay/segs-display-width segs) 2)))
   (if (and left (>= left 8))
     (array/push segs (seg :text (string "  " (paint/clipped-path (util/home-abbreviated (row :path)) left)) :tone :muted))
     segs))
