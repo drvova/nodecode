@@ -513,6 +513,14 @@
   # A detail left fewer than dialog-detail-least columns is left out.
   (defn detail-fits [left]
     (>= left (min dialog-detail-least (theme/text-display-width detail))))
+  # Or, a detail of ` · ' fields (most wanted first: a table's spend), the
+  # leading ones that fit whole in LEFT: `$0.004', not nothing.
+  (defn detail-in [left]
+    (if (detail-fits left) detail
+      (let [fields (string/split " · " detail)]
+        (or (some |(let [t (string/join (array/slice fields 0 $) " · ")] (when (<= (theme/text-display-width t) left) t))
+                  (range (dec (length fields)) 0 -1))
+            ""))))
 
   # A yielding row in a section of its own (columns 6): its column, or no detail.
   (def section (and columns (row :detail-yields) (not (row :no-size)) (get columns 6)))
@@ -545,9 +553,8 @@
     # A detail the row leaves too little room past the label's column (see
     # detail-fits below) is left out before the label is cut, so the label
     # has the row.
-    (when (and room (not run-on) (pos? (length detail)) (not (row :detail-segs))
-               (not (detail-fits (- (room-past-key) (columns 1) 2))))
-      (set detail ""))
+    (when (and room (not run-on) (pos? (length detail)) (not (row :detail-segs)))
+      (set detail (detail-in (- (room-past-key) (columns 1) 2))))
     (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
     # Never past the row: a label column wider than what the row leaves
     # (no detail beside it at 40) is cut here, its badge kept, rather
@@ -588,9 +595,8 @@
     (array/concat segs key-segs @[(seg :text (pad 2 key-width (lay/segs-display-width key-segs)) :tone primary)]))
   (array/concat segs label-segs)
   (def gap (pad 2 label-width (lay/segs-display-width label-segs)))
-  (when (and room (pos? (length detail)) (not (row :detail-segs))
-             (not (detail-fits (- room (lay/segs-display-width segs) (length gap)))))
-    (set detail ""))
+  (when (and room (pos? (length detail)) (not (row :detail-segs)))
+    (set detail (detail-in (- room (lay/segs-display-width segs) (length gap)))))
   (when (pos? (length detail))
     (if-let [tinted (row :detail-segs)]
       (array/concat segs @[(seg :text gap :tone :muted)] tinted

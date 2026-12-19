@@ -151,21 +151,23 @@
              (def value (string value))
              (def shown (if report (text/pad value value-width :right) value))
              (r name (if (empty? words) shown (string shown "  " words)) :detail-cols [value words] :detail-cols-words true)))
-        ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
+        # The tables' spend first: a narrow panel keeps it, the fields
+        # after it going whole.
+        ;(table "Models" "spend · calls · cache hit" (array/slice models 0 (min 8 (length models)))
                 |(string (usage/field $ "model"))
-                |(string (util/grouped (or (usage/field $ "calls") 0)) " · " (format/share-percent (usage/field $ "cached_share"))
-                         " · " (format/usd-text (usage/field $ "cost_usd"))))
-        ;(table (if cost "Costliest sessions" "Busiest sessions") (if report "folder · time · spend" "enter opens one") sessions
+                |(string (format/usd-text (usage/field $ "cost_usd")) " · " (util/grouped (or (usage/field $ "calls") 0))
+                         " · " (format/share-percent (usage/field $ "cached_share"))))
+        ;(table (if cost "Costliest sessions" "Busiest sessions") (if report "spend · folder · time" "enter opens one") sessions
                 |(let [title (usage/field $ "title")] (if (and (string? title) (pos? (length title))) title (string (usage/field $ "id"))))
-                |(string (usage/folder-tail (usage/field $ "folder")) " · " (usage/ms-text (usage/field $ "ms")) " · "
-                         (if (usage/field $ "cost_usd") (format/usd-text (usage/field $ "cost_usd"))
-                           (usage/counted (or (usage/field $ "calls") 0) "call")))
+                |(string (if (usage/field $ "cost_usd") (format/usd-text (usage/field $ "cost_usd"))
+                           (usage/counted (or (usage/field $ "calls") 0) "call"))
+                         " · " (usage/folder-tail (usage/field $ "folder")) " · " (usage/ms-text (usage/field $ "ms")))
                 |[:session (usage/field $ "id")] true)
-        ;(table "Folders" "sessions · time · spend" folders
+        ;(table "Folders" "spend · sessions · time" folders
                 (let [tails (zipcoll folders (usage/folder-tails (map |(usage/field $ "folder") folders)))]
                   |(tails $))
-                |(string (util/grouped (or (usage/field $ "sessions") 0)) " · " (usage/ms-text (usage/field $ "ms"))
-                         " · " (format/usd-text (usage/field $ "cost_usd"))))])))
+                |(string (format/usd-text (usage/field $ "cost_usd")) " · " (util/grouped (or (usage/field $ "sessions") 0))
+                         " · " (usage/ms-text (usage/field $ "ms"))))])))
 
 (defn- replace-rows
   "Swap DIALOG's rows for ROWS, the highlight kept on the row it was on."

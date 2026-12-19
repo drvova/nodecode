@@ -1415,7 +1415,7 @@
               "Model calls" "12  requests to a model" "5 turns" "50.0%  of the prompt reads" "820ms  slow ones 2.4s"
               "Models" "cyber-v1" "Costliest sessions" "Costly today" "src/app" "Folders" "nodecode.ai account" "Base plan"]
     (check (rows-carry? rows what) (string "today says " what)))
-  (check (rows-carry? (frame/compose-frame model) "calls · cache hit · spend") "a table's column header still shows")
+  (check (rows-carry? (frame/compose-frame model) "spend · calls · cache hit") "a table's column header still shows")
   (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
   (def starts (seq [words :in ["at API prices" "requests to a model" "of the prompt read" "slow ones" "ended in an error"]
                     :let [line (find |(string/find words $) frame)]]
@@ -2994,5 +2994,16 @@
   (check (= "providers" ((sheet/list-sheet-chosen s) :label)) "on what it found")
   (check (rows-carry? (sheet-rows model) "prov") (string "the search shows: " (string/format "%q" (sheet-rows model))))
   (press model :escape) (press model :escape))
+
+(deftest "usage at 40: a model's, a session's and a folder's row keep their spend, the fields after it going whole"
+  (stub-account)
+  (def model (frame-model 40 40))
+  (put model :client @{})
+  (frame/run-slash model "/usage")
+  (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def shown (string/join frame "\n"))
+  (each [name spend] [["cyber-v1" "$1.25"] ["Costly 7d" "$1.00"] ["s-cheap" "$0.25"] ["src/app" "$1.25"]]
+    (def line (find |(string/find (string "  " name " ") $) frame))
+    (check (and line (string/find spend line) (not (string/find "…" line))) (string name ": " shown))))
 
 (finish)
