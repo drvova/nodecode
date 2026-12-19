@@ -224,7 +224,8 @@
   (history/ensure-composer-history model)
   # One row a prompt, where it was last sent: Up in the composer still walks every send.
   (def seen @{})
-  (def prompts (filter |(unless (seen $) (put seen $ true)) (model :prompt-history)))
+  # The line that opened this list is no prompt to pick again.
+  (def prompts (filter |(unless (or (seen $) (= "/history" (string/trim $))) (put seen $ true)) (model :prompt-history)))
   (dialog/open-picker-dialog
     model (string "History (" (length prompts) ")")
     (seq [p :in prompts] (row :label (string/replace-all "\n" " ⏎ " p) :value p))

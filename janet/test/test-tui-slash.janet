@@ -206,6 +206,10 @@
   (def d (dialog/current model))
   (check (deep= @["/models" "fix it"] (map |($ :label) (dialog/picker-visible-rows d))) "newest place kept")
   (check (= "History (2)" (d :title)))
+  (press model :escape)
+  (put model :prompt-history @["/history" "fix it"])
+  (commands/open-prompt-history-dialog model)
+  (check (deep= @["fix it"] (map |($ :label) (dialog/picker-visible-rows (dialog/current model)))) "the /history that opened it is not listed")
   (press model :escape))
 
 (deftest "dialog: a Ctrl+R pick over a draft keeps the draft, first in the list"
