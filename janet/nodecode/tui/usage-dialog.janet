@@ -17,6 +17,7 @@
 (import ../account)
 (import ../util)
 (import ../usage)
+(import ../ui/text)
 (import ./format)
 (import ./composer)
 (import ./dialog)
@@ -143,9 +144,13 @@
                        # No wait timed: the value's lone `-' says so, no `slow ones -'.
                        (let [slow (usage/field usage "wait_p90_ms")] (if (number? slow) (string "slow ones " (usage/ms-text slow)) ""))]
                       ["Failed turns" (util/grouped (or (usage/field totals "failed_turns") 0)) "ended in an error"]]]
+           # /status lays no columns (see r): its values are padded to the
+           # widest here, so their words still start at one column.
+           (def value-width (if report (max ;(map |(text/display-width (string ($ 1))) stats)) 0))
            (seq [[name value words] :in stats]
              (def value (string value))
-             (r name (if (empty? words) value (string value "  " words)) :detail-cols [value words] :detail-cols-words true)))
+             (def shown (if report (text/pad value value-width :right) value))
+             (r name (if (empty? words) shown (string shown "  " words)) :detail-cols [value words] :detail-cols-words true)))
         ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (usage/field $ "model"))
                 |(string (util/grouped (or (usage/field $ "calls") 0)) " · " (format/share-percent (usage/field $ "cached_share"))

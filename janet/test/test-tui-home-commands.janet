@@ -1866,4 +1866,25 @@ print(json.dumps(res))
   (set commands/admin-call admin)
   (set commands/api-call api))
 
+(deftest "/status's Today puts each figure's words at one column"
+  (def lane commands/lane-call)
+  (def admin commands/admin-call)
+  (def api commands/api-call)
+  (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" ""}})))
+  (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model @{"range" "today" "totals" @{"cost_usd" 0.004 "calls" 1 "sessions" 1 "turns" 1 "failed_turns" 0
+                                                  "cached_share" 0.719}})))
+  (def model (frame-model 120 40))
+  (commands/open-status-dialog model)
+  (def lines (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def at (seq [w :in ["at API prices" "requests to a model" "1 turn" "of the prompt reads" "ended in an error"]]
+            (some |(string/find w $) lines)))
+  (check (and (all number? at) (= 1 (length (distinct at)))) (string/format "the words start at one column: %j\n%s" at (string/join lines "\n")))
+  (press model :escape)
+  (set commands/lane-call lane)
+  (set commands/admin-call admin)
+  (set commands/api-call api))
+
 (finish)
