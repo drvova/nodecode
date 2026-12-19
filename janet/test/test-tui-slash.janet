@@ -1556,6 +1556,16 @@
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
   (check (and (string/find "$0.06" wide) (string/find "cache" wide)) (string "wide, both: " wide)))
 
+(deftest "the landing draws no usage lane, even once the session spent before an /undo"
+  (def model (frame-model 100 30))
+  (def state (model :state))
+  (put state :session-usage @{:input 1000 :output 10 :cached 620000 :cost-known true :cost 0.0112})
+  (put state :context-usage @{:input 3000 :cached 0 :cache-write 0})
+  (frame/render-state model)
+  (def top (mouse/plain-frame-row (first (frame/compose-frame model))))
+  (check (not (string/find "$0.01" top)) (string "no spend on the landing: " top))
+  (check (not (string/find "cache" top)) (string "no cache share on the landing: " top)))
+
 (deftest "/themes previews the highlighted theme and Esc restores the engaged one"
   # upstream dispatch.lisp: every highlight move engages the row's theme
   # (picker-row-value row) without persisting; cancel puts the palette back.

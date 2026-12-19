@@ -162,8 +162,10 @@
   (def right (and parts (seq [n :down-to [(length parts) 1]]
                           (let [kept (array/slice by-worth 0 n)]
                             (header-status-segs (filter |(index-of $ kept) parts))))))
+  # The landing draws no header: what the session spent before an /undo
+  # emptied it says nothing about the screen.
   (if (home-screen? model)
-    (chrome-bar [] right width)
+    (chrome-bar [] nil width)
     (let [dev (= :developer (model :tool-detail))
           sid (string (or (model :session-id) ""))
           # The title gives way before the lane's first part (occupancy),
