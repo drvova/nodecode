@@ -63,9 +63,10 @@
   :prefix [FIELD OFFSET TEXT], :detail-yields (a detail that only
   qualifies the label, dropped before the label is cut), :no-size (a label
   that does not widen the label column: cut at it instead), :detail-cols
-  (the detail as columns, most wanted first, each right-aligned: a narrow
-  panel closes their gaps, then drops the last whole, then cuts the label;
-  :detail is what shows where no columns are laid), and :label-segs and
+  (the detail as columns, most wanted first, each right-aligned but the
+  last of a row marked :detail-cols-words, words read from their start: a
+  narrow panel closes their gaps, then drops the last whole, then cuts the
+  label; :detail is what shows where no columns are laid), and :label-segs and
   :detail-segs, segments painting the label or the detail (their text the
   same) in their tones, :wrap (prose read whole: a label wider than the
   panel goes on over :continuation rows, not cut), and :path, a folder said
@@ -514,9 +515,11 @@
   (when (= :drop section) (set detail ""))
   (when columns
     (when-let [cs (get columns 4) cols (row :detail-cols)]
+      (def words (and (row :detail-cols-words) (dec (length cols))))
       (set detail (string/join (seq [[i w] :pairs cs]
                                  (let [t (string (get cols i ""))]
-                                   (string (lay/spaces (max 0 (- w (theme/text-display-width t)))) t)))
+                                   (if (= i words) t
+                                     (string (lay/spaces (max 0 (- w (theme/text-display-width t)))) t))))
                                "  ")))
     (set key-segs (lay/clip-segs key-segs (columns 0) :mark "…"))
     # A row with no detail of its own (a line of text, a heading) has the

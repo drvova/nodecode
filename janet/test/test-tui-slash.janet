@@ -1426,6 +1426,23 @@
   (frame/run-slash model "/usage")
   (check (= 1 ((dialog/current model) :tab)) "alone, seven days"))
 
+(deftest "usage: Today's stat words sit by their values, at the same column as on a tab whose words run longer"
+  (stub-account @{"/api/gateway/usage?range=7d"
+                  (let [u (usage-answer "7d")] (put u "side_calls" @{"calls" 3}) u)})
+  (def model (frame-model 120 36))
+  (put model :client @{})
+  (frame/run-slash model "/usage today")
+  (defn words-at [words]
+    (def line (find |(string/find words $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    [(text/display-width (string/slice line 0 (string/find "$1.25" line)))
+     (text/display-width (string/slice line 0 (string/find words line)))])
+  (def [value-at today-at] (words-at "at API prices"))
+  (check (= today-at (+ value-at (length "$1.25  "))) (string/format "Today: the words two columns past the value, at %d not %d" (+ value-at 7) today-at))
+  (press model :tab)
+  (check (rows-carry? (frame/compose-frame model) "of prompt reads, side work included") "7 days counts the side work")
+  (def [_ week-at] (words-at "at API prices"))
+  (check (= today-at week-at) (string/format "the words start at one column on both tabs: %d and %d" today-at week-at)))
+
 (deftest "usage: a long session title is cut at the stats' column, not widening it"
   (def long-title "A session title long enough to push every stat value far to the right of its name")
   (stub-account @{"/api/gateway/usage?range=7d"

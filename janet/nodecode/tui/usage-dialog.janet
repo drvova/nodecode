@@ -17,7 +17,6 @@
 (import ../account)
 (import ../util)
 (import ../usage)
-(import ./theme)
 (import ./format)
 (import ./composer)
 (import ./dialog)
@@ -89,13 +88,13 @@
   /status: no account, no headline, only the sentences the totals do not
   say, no tab key, no marks, no stat columns, nothing Enter opens."
   [model range usage &named report]
-  (defn r [words detail &named value mark tone detail-yields heading no-size detail-cols]
+  (defn r [words detail &named value mark tone detail-yields heading no-size detail-cols detail-cols-words]
     (row :key (if report "" range) :label words :detail detail :value (unless report value)
          :mark (or (unless report mark) "") :mark-tone (or tone :muted)
          :detail-yields detail-yields :heading heading :no-size no-size
          # /status's facts beside them keep their values: no columns of
          # its own lay the stats' label column wider.
-         :detail-cols (unless report detail-cols)))
+         :detail-cols (unless report detail-cols) :detail-cols-words detail-cols-words))
   # NO-SIZE: names of any length (a session's title) are cut at the column
   # the others set, not widen it past the stats' names.
   (defn table [title header items name-of detail &opt value no-size]
@@ -127,8 +126,8 @@
         # Each sentence read whole, wrapped at the panel's width.
         ;(seq [s :in (if report (usage/sentences-past-totals usage) (usage/sentences usage))] (put (r s "") :wrap true))
         # The stats: each value in a column of its own, right-aligned, and
-        # its words after it, padded to one width so they start at one
-        # column.  Narrow, the words go whole and the value stays clean.
+        # its words after it, starting at one column on every tab.  Narrow,
+        # the words go whole and the value stays clean.
         ;(let [stats [["Spend" (format/usd-text cost)
                        (string "at API prices"
                                (if (and (number? unpriced) (pos? unpriced)) (string " · " (util/grouped unpriced) " unpriced") ""))]
@@ -142,12 +141,10 @@
                          "of prompt reads, side work included" "of the prompt reads")]
                       ["First word, typical" (usage/ms-text (usage/field usage "wait_p50_ms"))
                        (string "slow ones " (usage/ms-text (usage/field usage "wait_p90_ms")))]
-                      ["Failed turns" (util/grouped (or (usage/field totals "failed_turns") 0)) "ended in an error"]]
-               most (max 0 ;(map |(theme/text-display-width ($ 2)) stats))]
+                      ["Failed turns" (util/grouped (or (usage/field totals "failed_turns") 0)) "ended in an error"]]]
            (seq [[name value words] :in stats]
              (def value (string value))
-             (r name (string value "  " words)
-                :detail-cols [value (string words (lay/spaces (- most (theme/text-display-width words))))])))
+             (r name (string value "  " words) :detail-cols [value words] :detail-cols-words true)))
         ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (usage/field $ "model"))
                 |(string (util/grouped (or (usage/field $ "calls") 0)) " · " (format/share-percent (usage/field $ "cached_share"))
