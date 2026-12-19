@@ -41,6 +41,7 @@
 (import /nodecode/shell)
 (import /test/mock)
 (import /nodecode/image/fit)
+(import /nodecode/tui/app)
 
 (def home (scratch-home "tui"))
 (theme/set-color-profile! :none)
@@ -2691,5 +2692,14 @@ print(json.dumps({"seen": seen}))
   (frame/update model (frame-of {"type" "session_stream_event" "frame"
                                  {"event" (ev "turn.assistant_message_completed" {"message" {"content" (string "flag " j p " and " j)}} "tflag")}}))
   (check (string/find (string "and " j) (shown)) "the completed message paints a genuinely lone indicator"))
+
+(deftest "the exit's resume line never names a fork that was never kept"
+  (def model (m/make-model :session-id "s-empty"))
+  (frame/update model (msg/window-size 100 30))
+  (put model :last-said "s-before")
+  (check (= "s-before" (app/resume-target model "s-empty" nil)) "an empty session: the last one with turns")
+  (check (= "s-empty" (app/resume-target model "s-empty" true)) "unless a draft waits there")
+  (put model :standby-fork {"id" "s-fork" "parent_id" "s-parent"})
+  (check (= "s-parent" (app/resume-target model "s-fork" nil)) "an unsent fork: the session it came from"))
 
 (finish)

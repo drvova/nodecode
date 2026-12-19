@@ -133,6 +133,22 @@
                                   :error-p failed :line (when failed line)}))))
        nil)]))
 
+(defn resume-target
+  "The session the exit's `resume with' line names, MODEL's last state
+  over SID with a draft KEPT or not: SID once something was said in it
+  (or a draft waits there); left on an empty one, the last session with
+  turns this run visited (a /new before quitting loses nothing); left on
+  a fork never sent a prompt, which was never kept, the session it was
+  forked from."
+  [model sid kept]
+  (def standby (model :standby-fork))
+  (def unsent (and standby (= sid (standby "id"))))
+  # A session nothing was said in is not listed (/sessions hides it).
+  (def said (and (not unsent) (try (not (paint/home-screen? model)) ([_] true))))
+  (cond unsent (or (standby "parent_id") (model :last-said))
+        (or said kept) sid
+        (model :last-said)))
+
 (defn run
   "Run the full-screen TUI on STORE-PATH: SESSION resumes one, CONTINUE
   this folder's newest, FIRST-PROMPT lands in the composer, SETUP opens
@@ -215,12 +231,7 @@
   # /profile's Enter: this shell again, in the home it picked.
   # The way back to the session left is said first: run-in-place does
   # not return.
-  # A session nothing was said in is not listed (/sessions hides it):
-  # no way back is offered to it, unless a draft waits there.
-  (def said (let [model (or (prog :model) model)] (try (not (paint/home-screen? model)) ([_] true))))
-  # Left on an empty session, the last one with turns this run visited is
-  # the way back (a /new before quitting loses nothing).
-  (def back (if (or said kept) (lane :session-id) (get (or (prog :model) model) :last-said)))
+  (def back (resume-target (or (prog :model) model) (lane :session-id) kept))
   (when back
     # In the words that open it from any shell: -p or NODECODE_HOME when
     # this is not the default home.
