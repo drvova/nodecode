@@ -337,7 +337,7 @@
   (check (= "tree: store busy" ((dialog/current model) :empty-label)))
   (stub-gateway @{base [200 @{"checkpoints" @[]}]})
   (commands/execute-slash-command model "/tree")
-  (check (= "No checkpoints available" ((dialog/current model) :empty-label)))
+  (check (= "Nothing in the tree yet: the session has no prompt" ((dialog/current model) :empty-label)))
   (put model :standby-fork {"id" "s-tree" "parent_id" "s-up"})
   (commands/execute-slash-command model "/tree")
   (check (string/has-prefix? "This fork keeps its turns once you send a prompt"

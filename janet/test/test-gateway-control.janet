@@ -364,8 +364,22 @@
   (check (and newest (string/find "t3 is the newest turn: /evict keeps it; through t2" newest)) (string "the newest stays: " newest))
   (def r (api/evict! sid nil "t2"))
   (check (= 2 (length (r :ids))) (string/format "t2 drops the first two: %q" r))
-  (def again (why |(api/evict! sid nil "t1")))
-  (check (and again (string/find "only turn" again)) (string "a repeated line never reaches the newest: " again)))
+  # Each turn keeps the number /context's history shows: a repeated line
+  # names a turn already gone, and never reaches the next one.
+  (def again (why |(api/evict! sid nil "t2")))
+  (check (and again (string/find "No turn t2 here: the context holds t3" again)) (string "a repeated line: " again))
+  (def last-one (why |(api/evict! sid nil "t3")))
+  (check (and last-one (string/find "t3 is the only turn the context holds" last-one)) last-one)
+  (def half (why |(api/evict! sid nil nil)))
+  (check (and half (string/find "t3 is the only turn" half)) (string "half of one turn keeps the newest, said so: " half)))
+
+(deftest "evict after /undo: the turn the head left is not counted, and the newest stays"
+  (def sid (turn/new-session :cwd (workspace)))
+  (ask sid "first thing") (ask sid "second thing")
+  (slash "/undo" sid)
+  (def why (fn [f] (try (do (f) nil) ([e] (string (if (dictionary? e) (get-in e [:refusal :body "error" "message"] (string/format "%j" e)) e))))))
+  (def half (why |(api/evict! sid nil nil)))
+  (check (and half (string/find "t1 is the only turn the context holds" half)) (string "half keeps the one turn left: " (or half "evicted"))))
 
 (deftest "status, cells, generations: upstream's words"
   (def lines (api/status-lines nil nil))

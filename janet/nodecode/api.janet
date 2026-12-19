@@ -46,6 +46,7 @@
 (import ./catalog)
 (import ./checkpoint)
 (import ./context)
+(import ./context-view)
 (import ./gateway)
 (import ./registry)
 (import ./rows)
@@ -924,36 +925,38 @@
   (half by default, never the newest) or THROUGH a turn. {:count :ids :kept},
   or the refusal."
   [sid percent through]
-  # A fork's carried turns too: its requests send them.
-  (def events (checkpoint/composed-events (st) sid))
-  (def gone @{})
-  (each e events (when (context/eviction-fact? e) (each t (get-in e ["payload" "turns"] []) (put gone t true))))
-  (def kept (filter |(not (gone $)) (context/turn-order events)))
+  # The turns /context's history lists, numbered as it numbers them: the
+  # head's retained turns, a fork's carried ones too (its requests send
+  # them), never a branch /undo or /tree left.
+  (def units (context-view/turn-units (st) sid nil))
+  (def kept (map |($ :turn-id) units))
+  (defn named [u] (string "t" (u :number)))
+  (def held (cond (empty? units) "no turn"
+                  (= 1 (length units)) (named (first units))
+                  (string (named (first units)) " to " (named (last units)))))
+  (defn newest-kept []
+    (if (= 1 (length units))
+      (string (named (first units)) " is the only turn the context holds: /evict keeps the newest")
+      (string (named (last units)) " is the newest turn: /evict keeps it; through "
+              (named (get units (- (length units) 2))) " drops every one before it")))
+  (when (empty? units) (refuse 409 "nothing_to_evict" "the context holds no turn to drop"))
   (def chosen
     (if through
-      # A turn's id, or its place in the context as /context's history
-      # list numbers it: `t3' or `3'.
-      (let [i (or (index-of through kept)
-                  (when-let [m (peg/match ~(* (? "t") (<- :d+) -1) (string/ascii-lower (string through)))]
-                    (let [n (scan-number (m 0))] (when (<= 1 n (length kept)) (dec n)))))]
-        (unless i (refuse 400 "invalid_request"
-                          (if (empty? kept) "the context holds no turn to drop"
-                            (string "No turn " through " here: the context holds t1 to t" (length kept)))))
-        # The newest turn stays, as the percent's count keeps it: the
-        # numbers count the turns held now, so a repeated line would
-        # otherwise reach it.
-        (when (= i (dec (length kept)))
-          (refuse 409 "nothing_to_evict"
-                  (if (= 1 (length kept)) "t1 is the only turn the context holds: /evict keeps the newest"
-                    (string "t" (length kept) " is the newest turn: /evict keeps it; through t" (dec (length kept)) " drops every one before it"))))
+      # A turn's id, or its number as /context's history list shows it:
+      # `t3' or `3'.
+      (let [n (when-let [m (peg/match ~(* (? "t") (<- :d+) -1) (string/ascii-lower (string through)))] (scan-number (m 0)))
+            i (or (index-of through kept) (and n (find-index |(= n ($ :number)) units)))]
+        (unless i (refuse 400 "invalid_request" (string "No turn " through " here: the context holds " held)))
+        # The newest turn stays, as the percent's count keeps it.
+        (when (= i (dec (length kept))) (refuse 409 "nothing_to_evict" (newest-kept)))
         (array/slice kept 0 (inc i)))
       # By default half the turns the context holds, never the newest.
       (let [n (math/floor (/ (* (length kept) (or percent 50)) 100))]
-        (when (and percent (zero? n) (> (length kept) 1))
+        (when (= 1 (length kept)) (refuse 409 "nothing_to_evict" (newest-kept)))
+        (when (zero? n)
           (refuse 409 "nothing_to_evict"
-                  (string percent "% of " (length kept) " turns is less than one turn: name more, or through tN")))
-        (array/slice kept 0 (min n (max 0 (dec (length kept))))))))
-  (when (empty? chosen) (refuse 409 "nothing_to_evict" "the context holds no turn to drop"))
+                  (string (or percent 50) "% of " (length kept) " turns is less than one turn: name more, or through tN")))
+        (array/slice kept 0 (min n (dec (length kept)))))))
   # The tokens noted are those /context's turns list promised for them
   # (scaled to the newest round's measure), not a second estimate.
   (def promised

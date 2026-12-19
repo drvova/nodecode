@@ -24,10 +24,11 @@
   "The parts /context splits the window into, as [key label tone]."
   [[:prompt "standing prompt" "context-prompt"] [:tools "tools" "context-tools"] [:history "history" "context-history"]])
 
-(defn- turn-units
+(defn turn-units
   "SID's retained turns, in the order they end, each @{:turn-id :number
-  :tokens :prompt :terminal}: the units an eviction takes, oldest first.
-  A fork's carried turns count: its requests send them."
+  :tokens :prompt :terminal}: the units an eviction takes, oldest first, numbered by their place in
+  the session as /context's history list shows them.  A fork's carried
+  turns count: its requests send them."
   [st sid running]
   (def events (checkpoint/composed-events st sid))
   (def evicted (context/evicted-turns events))
