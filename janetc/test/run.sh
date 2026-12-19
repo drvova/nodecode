@@ -37,7 +37,8 @@ for src in "$root"/test/*.janet; do
     if [ "$(uname -s)" != Linux ]; then echo "skip $name (not Linux)"; continue; fi;; esac
   # spawnwin.janet drives cmd.exe.
   if [ "$name" = spawnwin ] && [ "${OS:-}" != Windows_NT ]; then echo "skip $name (not Windows)"; continue; fi
-  ${SCHEME:-scheme} --script "$root/janetc.ss" build "$src" -o "$work/$name" --exe >/dev/null
+  # Built from test/ with the path as given, as `janet NAME.janet` there would record it.
+  (cd "$root/test" && ${SCHEME:-scheme} --script "$root/janetc.ss" build "$name.janet" -o "$work/$name" --exe >/dev/null)
   # A NAME.expected.darwin holds macOS's output where its libc prints differently (NaN signs).
   exp="$root/test/$name.expected"
   if [ "$(uname -s)" = Darwin ] && [ -f "$exp.darwin" ]; then exp="$exp.darwin"; fi

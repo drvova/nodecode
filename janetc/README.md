@@ -239,9 +239,12 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
 - **Binding metadata.** Each top-level `def` and `defn` of the program, its imported modules and
   the prelude also puts Janet's binding table into the root environment, so `(dyn 'name)` gives
   `@{:value v ...}` with the keyword (true), string (`:doc`) and struct attributes merged as in
-  `specials.c`; `defn` adds boot.janet's `:doc` of `"(name args...)\n\ndocstring"`. Janet's
-  `:source-map` is not recorded for the program's own definitions (only for those runtime eval
-  makes, see above), private names are not registered, vars are registered (as `:ref` entries)
+  `specials.c`; `defn` adds boot.janet's `:doc` of `"(name args...)\n\ndocstring"`. In a
+  program that uses runtime eval or looks a binding up by name (`(dyn 'name)`, the same trigger
+  as `:ref` vars), the program's own top-level `def`, `var` and `defn` entries also record
+  Janet's `:source-map` `[source line column]`: the source path as given to janetc and the
+  defining form's position. Other programs omit it (their generated code is unchanged), and
+  imported modules' and the prelude's entries never record it. Private names are not registered, vars are registered (as `:ref` entries)
   only in programs that use runtime eval, and macros are registered only as described under runtime macro expansion.
 - **Program dynamics.** `(dyn :current-file)` is the source path as given to janetc,
   `(dyn :args)` is an array of the program path and its arguments (as janet gives a script), and
