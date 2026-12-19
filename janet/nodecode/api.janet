@@ -98,52 +98,20 @@
 
 (defn- method [req] (req :method))
 
-(defn- one-line
-  "TEXT on one line: every run of white space one space, trimmed."
-  [text]
-  (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string text)))))) " "))
-
-(defn- clip
-  "TEXT's first N characters (codepoints): never a character cut in two,
-  whose stray byte would reach the store and every screen showing it."
-  [text n]
-  (var seen 0)
-  (var cut nil)
-  (for i 0 (length text)
-    # A continuation byte goes with the character it continues.
-    (unless (= 0x80 (band (text i) 0xC0))
-      (when (= seen n) (set cut i) (break))
-      (++ seen)))
-  (if cut (string/slice text 0 cut) text))
-
 (defn- standby [sid] (get-in gateway/state [:standby sid]))
 
 # ------------------------------------------------------------- the directory
 
 (defn- events-of [sid] (store/session-events (st) sid))
 
-(defn- prompt-line
-  "The first line that says something of SID's first prompt, or nil."
-  [events]
-  (when-let [ev (find |(and (= "turn.input_committed" ($ "type"))
-                            (not (index-of (get-in $ ["payload" "disposition"]) ["attached" "limit"]))
-                            (not= "wake" (get-in $ ["payload" "kind"])))
-                      events)]
-    (find |(not (util/blank? $)) (util/lines (or (get-in ev ["payload" "message"]) "")))))
-
 (defn- message-count [events]
-  (count |(or (and (= "turn.input_committed" ($ "type"))
-                   (not (index-of (get-in $ ["payload" "disposition"]) ["attached" "limit"])))
-              (= "turn.assistant_message_completed" ($ "type")))
-         events))
+  (count |(or (store/prompt-input? $) (= "turn.assistant_message_completed" ($ "type"))) events))
 
 (defn- turn-count
   "The prompts EVENTS hold, each one turn (/tree's and /export's unit): an
   attached or over-the-limit one is no turn of its own."
   [events]
-  (count |(and (= "turn.input_committed" ($ "type"))
-               (not (index-of (get-in $ ["payload" "disposition"]) ["attached" "limit"])))
-         events))
+  (count store/prompt-input? events))
 
 (defn- newest-ending [events]
   (var out nil)
@@ -166,7 +134,7 @@
     "relation" (or (relation s) :null)
     "source" :null
     "title" (or title :null)
-    "prompt" (or (prompt-line events) :null)
+    "prompt" (or (store/first-prompt-line events) :null)
     "semantic_summary" @{"title" (or title :null)}
     "created_at" (or (s :created-at) "")
     "updated_at" (or (s :updated-at) "")
@@ -377,23 +345,19 @@
   else `Fork of' its parent's name, as its header says; else \"\"."
   [sid]
   (or (get (store/session (st) sid) "title")
-      (when-let [p (prompt-line (events-of sid))] (clip (one-line p) 64))
+      (when-let [p (store/first-prompt-line (events-of sid))] (util/clip-chars (util/one-line p) 64))
       (when-let [sb (standby sid)]
         (or (sb :title)
             (when-let [parent (sb :parent)]
               (def p (shown-name parent))
-              (unless (empty? p) (clip (string "Fork of " p) 64)))))
+              (unless (empty? p) (util/clip-chars (string "Fork of " p) 64)))))
       ""))
 
 (defn set-title!
   "Name SID TITLE, one line of at most 64 characters; \"\" gives back the
   name its first prompt makes. Returns the name now in effect."
   [sid title]
-  (def t (clip (one-line title) 64))
-  (store/append (st) sid "session.title" @{"title" t})
-  (def named (or ((store/session (st) sid) "title") ""))
-  (unless (empty? named)
-    (organism/publish @{"type" "session_titled" "session_id" sid "title" named} nil))
+  (turn/set-session-title sid title)
   (shown-name sid))
 
 (route "title"
@@ -404,13 +368,12 @@
          # A session standing by keeps the name for its first prompt, as
          # it keeps a pin (gateway/materialize-standby).
          (if-let [sb (standby sid)]
-           (let [t (clip (one-line title) 64)]
+           (let [t (util/clip-chars (util/one-line title) 64)]
              (put sb :title (if (empty? (string/trim t)) nil t))
              @{"session_id" sid "title" t "pending" true})
            (let [t (set-title! sid title)
                  # A session with no prompt yet is listed once it has one.
-                 unsent (and (store/session (st) sid)
-                             (not (find |(= "turn.input_committed" ($ "type")) (store/session-events (st) sid))))]
+                 unsent (when-let [s (store/session (st) sid)] (not (s :prompted)))]
              (if unsent @{"session_id" sid "title" t "pending" true} @{"session_id" sid "title" t})))))
 
 # ------------------------------------------------------------- the target
@@ -1056,7 +1019,7 @@
                                         (capture 1))))
                           form))
           form))
-    (def line (one-line filled))
+    (def line (util/one-line filled))
     (if (> (length line) 120) (string (string/slice line 0 119) "…") line)))
 
 (defn session-markdown
@@ -1107,14 +1070,14 @@
                            (array/push blocks "_Stopped_"))
         "notice" (if (= "failed" (row :outcome))
                    (do (flush) (set speaker nil)
-                     (array/push blocks (string "_Failed: " (one-line (string/replace "turn failed: " "" (or (row :text) ""))) "_")))
+                     (array/push blocks (string "_Failed: " (util/one-line (string/replace "turn failed: " "" (or (row :text) ""))) "_")))
                    (when (row :wake)
                    (flush)
                    (put turns (row :turn-id) true)
                    (set speaker nil)
                    (def head (string/trim (or (first (string/split "\n" (or (row :text) ""))) "")))
                    (def bare (if (and (string/has-prefix? "[" head) (string/has-suffix? "]" head)) (string/slice head 1 -2) head))
-                   (array/push blocks (string "_Woke: " (one-line (tfmt/wake-words bare)) "_"))))
+                   (array/push blocks (string "_Woke: " (util/one-line (tfmt/wake-words bare)) "_"))))
         "tool_call" (do (speaking :nodecode)
                       (def face (rows/tool-face (row :tool-name) (or (row :tool-args) "") false))
                       (def title (or (export-diff-words row)
@@ -1122,20 +1085,20 @@
                                      (when (face :code) (export-call-code row))
                                      (face :title)))
                       (array/push tools (string "- `" (or (row :tool-name) "tool") "`"
-                                                (if (util/blank? title) "" (string " " (one-line title)))
+                                                (if (util/blank? title) "" (string " " (util/one-line title)))
                                                 (if (get-in row [:metadata "image"]) " · image" "")
                                                 # How a call ended when it did not end well.
                                                 (cond (= "stopped" (row :status)) " · stopped"
                                                       (row :error) " · failed"
                                                       "")))))))
   (flush)
-  (def name (one-line (shown-name sid)))
+  (def name (util/one-line (shown-name sid)))
   (def parent (s "parent"))
   (def out @"")
   (buffer/push out "# " (if (empty? name) sid name) "\n\n- Session: `" sid "` · " (or (s "cwd") "") "\n- Started "
                (or (local-stamp (s :created-at)) "") " · " (string (length turns)) " turn" (if (= 1 (length turns)) "" "s") "\n")
   (when (and parent (s "anchor-turn-id"))
-    (buffer/push out "- Forked from \"" (one-line (or (get (store/session (st) parent) "title") "")) "\" (`" parent "`)\n"))
+    (buffer/push out "- Forked from \"" (util/one-line (or (get (store/session (st) parent) "title") "")) "\" (`" parent "`)\n"))
   (each b blocks (buffer/push out "\n" b "\n"))
   (when running (buffer/push out "\n_A turn is running: this copy ends before it._\n"))
   (string out))
@@ -1143,7 +1106,7 @@
 (defn- markdown-file-name [sid]
   (def title (string/ascii-lower (shown-name sid)))
   (def slug (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (capture (some (+ (range "az") (range "09")))) 1)) title)) "-"))
-  (string (if (empty? slug) (string/replace-all ":" "-" sid) (string/trimr (clip slug 60) "-")) ".md"))
+  (string (if (empty? slug) (string/replace-all ":" "-" sid) (string/trimr (util/clip-chars slug 60) "-")) ".md"))
 
 (def sessions-file-format "The header word of a session file this port writes." control/sessions-file-format)
 
@@ -1905,7 +1868,7 @@
   (if-let [head (checkpoint/head-turn-id (st) sid)]
     (let [flat (util/trim (string/replace-all "\n" " " (or (turn-prompt sid head) head)))]
       (head-move sid {"direction" "undo"})
-      (string "rewound to before: " (clip flat 120)))
+      (string "rewound to before: " (util/clip-chars flat 120)))
     "nothing to undo"))
 
 (defn- headless-redo [args sid]
@@ -2077,7 +2040,7 @@
 (defn- capped
   "V on one line, cut to CAP - 1 characters and the ellipsis when longer."
   [v cap]
-  (def t (one-line (if (nil? v) "" v)))
+  (def t (util/one-line (if (nil? v) "" v)))
   (if (> (length t) cap) (string (string/slice t 0 (dec cap)) "…") t))
 
 (defn- status-error [v] (when (dictionary? v) (let [e (v "error")] (when (string? e) e))))
@@ -2988,7 +2951,7 @@
       (set newest slot)
       (set through (e "seq"))))
   @{"session_id" sid
-    "title" (or (get (store/session (st) sid) "title") (prompt-line (events-of sid)) "")
+    "title" (or (get (store/session (st) sid) "title") (store/first-prompt-line (events-of sid)) "")
     "session_usage" spent
     "context_usage" (or newest @{})
     "through" through})

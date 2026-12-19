@@ -271,12 +271,7 @@
   "The first line that says something of session ID's first prompt, or nil:
   what names a session no title has yet."
   [id]
-  (when-let [st (state :store)
-             ev (find |(and (= "turn.input_committed" ($ "type"))
-                            (not (index-of (get-in $ ["payload" "disposition"]) ["attached" "limit"]))
-                            (not= "wake" (get-in $ ["payload" "kind"])))
-                      (store/session-events st id))]
-    (find |(not (util/blank? $)) (util/lines (or (get-in ev ["payload" "message"]) "")))))
+  (when-let [st (state :store)] (store/first-prompt-line (store/session-events st id))))
 
 (defn- note-session? [id]
   (when-let [s (session-meta id)] (= note-source (s "source"))))

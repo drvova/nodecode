@@ -449,7 +449,8 @@
 (def title-kind "The fact a session's name is (upstream's session.title)." "session.title")
 
 (defn- split-words [text]
-  (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text ""))))))))
+  (def line (util/one-line text))
+  (if (empty? line) @[] (string/split " " line)))
 
 (def- title-slot (slot/declare "./title" ['title-instruction 'title-request 'written-title]))
 
@@ -463,7 +464,7 @@
   name its first prompt makes.  Every attached surface is told the name now
   in effect.  Returns it."
   [sid title]
-  (def t (util/clip-utf8 (string/join (split-words title) " ") 64))
+  (def t (util/clip-chars (util/one-line title) 64))
   (store/append (organism/store) sid title-kind @{"title" t})
   (def named (or (get (store/session (organism/store) sid) "title") ""))
   (unless (empty? named)

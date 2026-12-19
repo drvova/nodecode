@@ -188,7 +188,12 @@
   (def w (cells/api "POST" (string "/api/gateway/sessions/" fresh "/title") {"title" "first"}))
   (check (and (= "first" (w "title")) (w "pending")) (string/format "a new session with no prompt says so too: %j" w))
   (def p (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" "Parent"}))
-  (check (not (p "pending")) "a prompted session is named outright"))
+  (check (not (p "pending")) "a prompted session is named outright")
+  # One writer names a session, a character never cut in two, on every path.
+  (def long (string/repeat "é" 70))
+  (def r (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" (string "  " long "\n")}))
+  (check (= (string/repeat "é" 64) (r "title")) (r "title"))
+  (check (= (string/repeat "é" 64) (turn/set-session-title sid long)) "the turn's writer cuts by characters too"))
 
 (deftest "a fork standing by shows its parent's turns up to the turn it forks at"
   (def sid (turn/new-session :cwd (workspace)))

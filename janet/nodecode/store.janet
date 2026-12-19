@@ -205,6 +205,20 @@
   (if (nil? s) @[]
     (seq [q :in (s :seqs) :when (> q after)] (read-at store q))))
 
+(defn prompt-input?
+  "Whether EV is a prompt given: a turn.input_committed that opened a turn,
+  not one attached to a running turn or held over the limit."
+  [ev]
+  (and (= "turn.input_committed" (ev "type"))
+       (not (index-of (get-in ev ["payload" "disposition"]) ["attached" "limit"]))))
+
+(defn first-prompt-line
+  "The first line that says something of EVENTS' first prompt an operator
+  gave (a scheduled wake is none), or nil: what names an untitled session."
+  [events]
+  (when-let [ev (find |(and (prompt-input? $) (not= "wake" (get-in $ ["payload" "kind"]))) events)]
+    (find |(not (util/blank? $)) (util/lines (or (get-in ev ["payload" "message"]) "")))))
+
 (def terminal-kinds
   "The facts a turn ends on: one of these closes it, and nothing follows it
   for that turn."

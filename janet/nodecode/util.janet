@@ -59,6 +59,25 @@
         (while (and (pos? end) (= 0x80 (band (text end) 0xC0))) (-- end))
         (string/slice text 0 end)))))
 
+(defn one-line
+  "TEXT (nil as empty) on one line: every run of white space one space,
+  trimmed."
+  [text]
+  (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text ""))))))) " "))
+
+(defn clip-chars
+  "TEXT's first N characters (codepoints): never a character cut in two,
+  whose stray byte would reach the store and every screen showing it."
+  [text n]
+  (var seen 0)
+  (var cut nil)
+  (for i 0 (length text)
+    # A continuation byte goes with the character it continues.
+    (unless (= 0x80 (band (text i) 0xC0))
+      (when (= seen n) (set cut i) (break))
+      (++ seen)))
+  (if cut (string/slice text 0 cut) text))
+
 (defn first-line [s]
   (def s (string s))
   (if-let [i (string/find "\n" s)] (string/slice s 0 i) s))
