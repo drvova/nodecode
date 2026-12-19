@@ -195,10 +195,18 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   core names. `dofile` takes a path or a stream and returns the new environment; `import*` runs a
   module once (unless `:fresh`) and merges its public bindings with a prefix. Limits: compiled
   code still binds names statically, so a top-level name a later `eval` redefines is not seen by
-  compiled code; the program's own top-level `var`s are not registered in the environment (a
-  top-level `var` an `eval`ed form makes is, as a `:ref` entry); the program's own
-  macros exist only at build time; functions from `eval` marshal only within the running
+  compiled code; the program's own macros exist only at build time; functions from `eval` marshal only within the running
   program (see `marshal` below).
+  A program that names one of these functions (or calls `dyn` on a quoted symbol) keeps each of
+  its own top-level `var`s in a Janet var entry `@{:ref @[v]}` with its attributes, as
+  `specials.c` varleaf does: the program reads and writes the ref array, so `(eval '(set c 5))`
+  changes the program's `c`, and `eval` and `(dyn 'c)` see the program's later `set`s. Other
+  programs keep plain Scheme variables and generate the same code as before. Entries that runtime
+  eval makes (`def`, `var`, `defn`, and top-level `(eval 'form)` definitions janetc compiles in
+  place) record `:source-map` as `[source line column]` from `specials.c`: the source is
+  `"eval"` for `eval` and `eval-string`, `compile`'s source argument (nil without one), or the
+  path for `dofile`, `require` and `import*`; line and column are those of the innermost
+  enclosing form that has a position, -1 when none has.
   `compile`'s lints argument also receives the compiler's own lints from `compile.c`: shadowing
   (`binding x is shadowing a binding`, `... a top-level binding`, `top-level binding x is
   shadowing another top-level binding`, all `:strict`) and, for calls to an environment-bound
@@ -229,8 +237,9 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   the prelude also puts Janet's binding table into the root environment, so `(dyn 'name)` gives
   `@{:value v ...}` with the keyword (true), string (`:doc`) and struct attributes merged as in
   `specials.c`; `defn` adds boot.janet's `:doc` of `"(name args...)\n\ndocstring"`. Janet's
-  `:source-map` is not recorded, vars (Janet's `:ref` entries) and private names are not
-  registered, and macros are registered only as described under runtime macro expansion.
+  `:source-map` is not recorded for the program's own definitions (only for those runtime eval
+  makes, see above), private names are not registered, vars are registered (as `:ref` entries)
+  only in programs that use runtime eval, and macros are registered only as described under runtime macro expansion.
 - **Program dynamics.** `(dyn :current-file)` is the source path as given to janetc,
   `(dyn :args)` is an array of the program path and its arguments (as janet gives a script), and
   `(dyn :executable)` is the janet CLI described below: `$JANETC_JANET` when set, else the path

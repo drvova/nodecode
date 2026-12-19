@@ -112,6 +112,20 @@
   ;; True when the program uses macex/macex1: every defmacro it (or the prelude part it uses)
   ;; defines is then also compiled into the program and registered for `dyn` and macex1.
   (define runtime-macros? #f)
+  ;; True in the user code of a program that uses runtime eval (see eval-user?): its top-level
+  ;; vars then live in the :ref array of their environment entry, as in Janet (specials.c
+  ;; varleaf), so eval and dyn see and change the program's own storage. Such a var has kind
+  ;; 'ref: its Scheme variable holds the array. ref-vars-wanted is set by lower-program.
+  (define ref-vars? #f)
+  (define ref-vars-wanted #f)
+  ;; Under runtime eval: the source name (compile's source argument, :eval for eval) and the
+  ;; innermost enclosing form position, for the :source-map of the entries eval makes
+  ;; (specials.c janetc_make_sourcemap).
+  (define eval-source jnil)
+  (define eval-map '(-1 . -1))
+  ;; The position of the form whose body is being lowered: a body form without a position of
+  ;; its own is under that one, not under the form before it.
+  (define eval-body-map '(-1 . -1))
 
   (define (fail fmt . args) (error 'janetc (apply format fmt args)))
 
@@ -147,6 +161,9 @@
           ct-env)
     (eval '(define-syntax %fn-source (syntax-rules () [(_ f thunk) f] [(_ f thunk c) f])) ct-env)
     (eval '(define-syntax %activation (syntax-rules () [(_ v c) c])) ct-env)
+    ;; At compile time a top-level var is the plain value ct-define-lazy! defines.
+    (eval '(define-syntax %ref-get (syntax-rules () [(_ v) v])) ct-env)
+    (eval '(define-syntax %ref-set! (syntax-rules () [(_ v e) (set! v e)])) ct-env)
     (eval '(define-syntax %fn-source-outer (syntax-rules () [(_ v thunk f) f])) ct-env)
     (eval '(define-syntax %fn-src-let (syntax-rules () [(_ v thunk f) f])) ct-env)
     (eval '(define-syntax %bcall
@@ -197,9 +214,11 @@
       (let ([sets (filter (lambda (x) x)
                           (map (lambda (p)
                                  (let ([x (cdr p)])
-                                   (and (eq? (kind env (car p)) 'var)
+                                   (and (memq (kind env (car p)) '(var ref))
                                         (or (number? x) (string? x) (jkw? x) (boolean? x) (eq? x jnil))
-                                        `(set! ,(mangle (car p)) ',x))))
+                                        (if (eq? (kind env (car p)) 'ref)
+                                            `(%ref-set! ,(mangle (car p)) ',x)
+                                            `(set! ,(mangle (car p)) ',x)))))
                                d))])
         (if (null? sets) e `(begin ,@sets ,e)))))
   ;; Under runtime eval a macro sees its form as (dyn :macro-form), for maclintf.
@@ -721,20 +740,30 @@
 
   ;; Janet's binding table for a top-level definition (specials.c handleattr and defleaf): a
   ;; keyword attribute maps to true, a string to :doc, a struct is merged in; :value is the
-  ;; value. Janet also records :source-map, which janetc does not track. The table goes in
-  ;; the root environment, so (dyn 'name) finds it. Vars (whose entry is a :ref array kept in
-  ;; step with `set`) and private names are not registered.
+  ;; value. Under runtime eval it also records :source-map (eval-source-map); the program's own
+  ;; entries omit it. The table goes in the environment, so (dyn 'name) finds it. Private names
+  ;; are not registered; vars are, by eval-top-var and under ref-vars?.
   (define (binding-entries names attrs env)
-    (let ([kvs (apply append
+    (let ([kvs (var-attr-kvs names attrs env)])
+      (map (lambda (n) `($setdyn ',n ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map))))
+           (filter (lambda (n) (not (memv #\space (string->list (symbol->string n))))) names))))
+  ;; Under runtime eval, the :source-map key and value an entry gets (specials.c defleaf).
+  (define (eval-source-map)
+    (if eval-env
+        (list (kw-ref ($kw "source-map")) `',(source-map-tuple))
+        '()))
+  (define (source-map-tuple)
+    (list (if (string? eval-source) eval-source jnil) (car eval-map) (cdr eval-map)))
+  ;; Code for the keys and values of a definition's attributes (specials.c handleattr).
+  (define (var-attr-kvs names attrs env)
+    (apply append
                       (map (lambda (a)
                              (cond [(jkw? a) (list (kw-ref a) #t)]
                                    [(string? a) (list (kw-ref ($kw "doc")) a)]
                                    [(jstruct? a) (map (lambda (e) (quote-data e env #f)) (sorted-kvs a))]
                                    [else (fail "cannot add metadata ~a to binding ~a" ($describe a)
                                                (if (and (pair? names) (null? (cdr names))) (car names) "<multiple bindings>"))]))
-                           attrs))])
-      (map (lambda (n) `($setdyn ',n ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n))))
-           (filter (lambda (n) (not (memv #\space (string->list (symbol->string n))))) names))))
+                           attrs)))
   ;; (defn name & more) attributes, as boot.janet's defn: keywords, structs and the docstring
   ;; in order, then a :doc of the signature "(name arg...)" followed by a blank line and the
   ;; docstring.
@@ -783,6 +812,7 @@
                                                    [else (fail "cannot add metadata ~a to binding ~a" ($describe a) n)]))
                                            attrs)
                                  ($put e ($kw "ref") r)
+                                 ($put e ($kw "source-map") (source-map-tuple))
                                  ($put eval-env n e)
                                  r))
                              names)]
@@ -811,17 +841,21 @@
     (if (null? forms)
         '(void)
         (let ([f (expand-macros (car forms) env)] [more (cdr forms)])
-         (fluid-let ([top-form (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?)) f top-form)]
+         (fluid-let ([eval-map (if eval-env (or (sourcemap-of f) (sourcemap-of (car forms)) eval-body-map) eval-map)]
+                     [top-form (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?)) f top-form)]
                      [top-token (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?))
                                     (begin (set! top-counter (+ top-counter 1))
                                            (string->symbol (format "%top~a" top-counter)))
                                     top-token)])
           (cond
             [(top-eval-form f env top?)
-             => (lambda (d)
+             => (lambda (d0)
+                 ;; Its entry records the :source-map runtime eval would (specials.c defleaf).
+                 (define d (let ([m (or (sourcemap-of d0) '(-1 . -1))])
+                             (cons* (car d0) (cadr d0) ($make-struct ($kw "source-map") (list "eval" (car m) (cdr m))) (cddr d0))))
                   (lower-body* (append (list d)
                                        (if (and (defn-form? d) (symbol? (cadr d)))
-                                           `((if (dyn ,($kw "debug")) (put (dyn ',(cadr d)) ,($kw "source-form") ',d)))
+                                           `((if (dyn ,($kw "debug")) (put (dyn ',(cadr d)) ,($kw "source-form") ',d0)))
                                            '())
                                        more)
                                env top?))]
@@ -850,6 +884,14 @@
                        (ct-define-lazy! pat (cadar binds)))
                      (when (and redef? top? (= fn-depth 0) (symbol? pat))
                        (set! redef-names (cons pat redef-names)))
+                     (if (and ref-vars? top? (= fn-depth 0) (eq? (car f) 'var) (not eval-env) (not ct-lowering?)
+                              (for-all (lambda (n) (not (memv #\space (string->list (symbol->string n))))) names))
+                         (let ([env2 (fluid-let ([top-binding? #t]) (extend env names 'ref))]
+                               [last (caar (last-pair binds))])
+                           (define t (temp "v"))
+                           `(let* ,(if (null? more) (append binds `((,t ,last))) binds)
+                              (let* ,(map (lambda (n) `(,(mangle n) (jvar-entry! ',n ,(mangle n) ,@(var-attr-kvs names (reverse (cdr (reverse (cddr f)))) env)))) names)
+                                ,(if (null? more) t (lower-body* more env2 top?)))))
                      (let* ([env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names))]
                             [entries (if (and top? (eq? (car f) 'def))
                                          (binding-entries names (reverse (cdr (reverse (cddr f)))) env2)
@@ -857,7 +899,7 @@
                             [last (caar (last-pair binds))])
                        `(let* ,binds ,(if (null? more)
                                           (if (null? entries) last `(begin ,@entries ,last))
-                                          (with-entries entries (lower-body* more env2 top?)))))))))]
+                                          (with-entries entries (lower-body* more env2 top?))))))))))]
             ;; (upscope body...) is a block whose definitions stay visible after it.
             [(and (pair? f) (eq? (car f) 'upscope) (not (bound? env 'upscope)))
              (lower-body* (append (if (null? (cdr f)) (list jnil) (cdr f)) more) env top?)]
@@ -906,7 +948,7 @@
   (define (lower x env)
     (cond
       [(symbol? x)
-       (cond [(bound? env x) (note-ref! env x) (mangle x)]
+       (cond [(bound? env x) (note-ref! env x) (if (eq? (kind env x) 'ref) `(%ref-get ,(mangle x)) (mangle x))]
              [(shadowed-builtin env x)]
              [(and (hashtable-ref builtins x #f) (not eval-isolated?)) (rt-name x)]
              [(and ct-lowering? (hashtable-ref macros x #f)) `(%%macro-ref ',x)]
@@ -934,6 +976,11 @@
       [else x]))
 
   (define (lower-list x env)
+    (let ([m (and eval-env (sourcemap-of x))])
+      (if m
+          (fluid-let ([eval-map m] [eval-body-map m]) (lower-list* x env))
+          (lower-list* x env))))
+  (define (lower-list* x env)
     (let ([head (car x)] [args (cdr x)])
       (cond
         [(macro-form? x env) (lower (expand-macros x env) env)]
@@ -1040,7 +1087,10 @@
        (if (bound? env target)
            (begin
              (note-ref! env target)
-             (let ([t (temp "v")]) `(let ([,t ,(lower val env)]) (set! ,(mangle target) ,t) ,t)))
+             (let ([t (temp "v")])
+               `(let ([,t ,(lower val env)])
+                  ,(if (eq? (kind env target) 'ref) `(%ref-set! ,(mangle target) ,t) `(set! ,(mangle target) ,t))
+                  ,t)))
            ;; A var of a module required at run time, or a top-level var under eval: its
            ;; environment entry's :ref array holds the value.
            (let ([e (cond [(and (not free-symbol-hook) (runtime-prefixed? target)) 'module]
@@ -1289,7 +1339,7 @@
        (lambda (a env) (lower-body (list (cons name a)) env))]
       [(upscope) (lambda (a env) (lower-body a env))]
       ;; Placed by lower-program between the prelude and the program's forms.
-      [(|janetc user code|) (lambda (a env) (set! fn-source-marks? #t) '(void))]
+      [(|janetc user code|) (lambda (a env) (set! fn-source-marks? #t) (set! ref-vars? ref-vars-wanted) '(void))]
       ;; Emitted after the prelude definitions a program uses: (janetc register-core name)
       ;; puts the prelude function in the core registry under its Janet name (see
       ;; jregister-core! in the runtime). The space keeps the form unspellable in Janet source.
@@ -1556,11 +1606,14 @@
           [(pair? x) (let ([a (runtime-form (car x))] [d (runtime-form (cdr x))])
                        (if (and (eq? a (car x)) (eq? d (cdr x))) x (cons a d)))]
           [else x]))
-  (define (eval-compile form env)
+  (define (eval-compile form env . source)
     (eval-init!)
     (set! form (runtime-form form))
     (guard (c [#t (values #f (condition-text c))])
       (let ([expr (fluid-let ([free-symbol-hook (eval-hook env)] [eval-env env] [fn-depth 0] [break-target #f]
+                              [eval-source (if (pair? source) (car source) "eval")]
+                              [eval-map (or (sourcemap-of form) '(-1 . -1))]
+                              [eval-body-map (or (sourcemap-of form) '(-1 . -1))]
                               [ct-lowering? #f] [current-dir "."]
                               [eval-isolated? (let loop ([e env]) (cond [(eq? e $root-env) #f]
                                                                         [(jtable? e) (loop ($table/getproto e))]
@@ -1628,6 +1681,11 @@
     (let ([t ($make-table)])
       ($table/setproto t (if (and (pair? parent) (jtable? (car parent))) (car parent) $root-env))
       t))
+  ;; A form's (line . column) when it has a source position (compile.c janetc_value).
+  (define (sourcemap-of x)
+    (and (pair? x)
+         (let ([m (guard (c [#t '#(-1 -1)]) ($tuple/sourcemap x))])
+           (and (fx>= (vector-ref m 0) 0) (cons (vector-ref m 0) (vector-ref m 1))))))
   (define ($eval form . env)
     (let-values ([(thunk msg) (eval-compile form (env-arg env))])
       (if thunk (thunk) ($error msg))))
@@ -1637,12 +1695,18 @@
     (let* ([k ($kw "macro-lints")] [old ($dyn k)]
            [lints (if (and (= (length opt) 3) (jarray? (caddr opt))) (caddr opt) old)])
       (let-values ([(thunk msg) (dynamic-wind (lambda () ($setdyn k lints))
-                                              (lambda () (eval-compile form (env-arg opt)))
+                                              (lambda () (eval-compile form (env-arg opt)
+                                                                       (let ([s (and (>= (length opt) 2) (cadr opt))])
+                                                                         (cond [(string? s) s] [(jkw? s) (jkw-name s)] [else jnil]))))
                                               (lambda () ($setdyn k old)))])
         (or thunk ($make-table ($kw "error") msg)))))
-  (define (eval-forms forms env)
+  (define (eval-forms forms env . source)
     (let loop ([forms forms] [last jnil])
-      (if (null? forms) last (loop (cdr forms) ($eval (car forms) env)))))
+      (if (null? forms)
+          last
+          (loop (cdr forms)
+                (let-values ([(thunk msg) (apply eval-compile (car forms) env source)])
+                  (if thunk (thunk) ($error msg)))))))
   (define ($eval-string src . env)
     (eval-forms (read-janet-string (if (string? src) src ($string src)) "eval") (env-arg env)))
   ;; (dofile path-or-stream &named env): runs the source in env (default a fresh environment),
@@ -1655,9 +1719,24 @@
            [env (cond [(jtable? given) given] [(procedure? mk) (mk)] [else ($make-env)])]
            [src (if (string? f) ($slurp f) ($ev/read f ($kw "all")))])
       (when (string? f) ($put env ($kw "current-file") f))
-      (eval-forms (read-janet-string (if (string? src) src ($string src)) (if (string? f) f "<stream>")) env)
+      (eval-forms (read-janet-string (if (string? src) src ($string src)) (if (string? f) f "<stream>")) env
+                  (if (string? f) f jnil))
       env))
 
+  ;; Whether forms can reach runtime eval or look a binding up by name: they name one of
+  ;; eval-names, or call dyn on a quoted symbol. Only such programs keep their top-level vars
+  ;; in environment entries (see ref-vars?).
+  (define (eval-user? forms)
+    (let scan ([x forms])
+      (cond [(symbol? x) (and (memq x eval-names) #t)]
+            [(pair? x)
+             (cond [(eq? (car x) 'quote) #f]
+                   [(and (eq? (car x) 'dyn) (pair? (cdr x)) (pair? (cadr x)) (eq? (car (cadr x)) 'quote)
+                         (pair? (cdr (cadr x))) (symbol? (cadr (cadr x))))
+                    #t]
+                   [else (or (scan (car x)) (scan (cdr x)))])]
+            [(vector? x) (exists scan (vector->list x))]
+            [else #f])))
   (define (lower-program forms dir prelude . file)
     (init-ct-env!)
     (set! top-quoted (make-eq-hashtable))
@@ -1665,7 +1744,8 @@
     (let* ([dir (if (string=? dir "") "." dir)]
            [pforms (if prelude (prelude-forms prelude forms dir) '())]
            [forms (append pforms (core-registrations pforms) (list (list '|janetc user code|)) forms)]
-           [body (fluid-let ([current-dir dir] [fn-source-marks? #f]
+           [body (fluid-let ([current-dir dir] [fn-source-marks? #f] [ref-vars? #f]
+                             [ref-vars-wanted (eval-user? (append pforms forms))]
                              [fn-source-file (if (pair? file) (car file) jnil)]
                              [runtime-macros? (exists (lambda (f) (memq 'macex1 (definer-names f))) pforms)])
                    (lower-body* forms '() #t))]
@@ -1744,6 +1824,8 @@
                          [(and (pair? e) (eq? (car e) '$kw) (pair? (cdr e)) (string? (cadr e)) (null? (cddr e)))
                           (or (hashtable-ref kws (cadr e) #f)
                               (let ([t (temp "kw")]) (hashtable-set! kws (cadr e) t) t))]
+                         [(and (pair? e) (eq? (car e) '%ref-get)) `($get ,(cadr e) 0)]
+                         [(and (pair? e) (eq? (car e) '%ref-set!)) `($put ,(cadr e) 0 ,(walk (caddr e)))]
                          [(and (pair? e) (eq? (car e) 'quote)) e]
                          [(pair? e) (cons (walk (car e)) (walk (cdr e)))]
                          [else e]))])

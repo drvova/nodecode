@@ -3,7 +3,8 @@ bump: 2 2
 after set: 41 41
 destructured: 10 20
 hidden: 7 exported: false
-@{:ref @[41]}
+@[41]
+(true 1 1)
 doc-var: a documented var true 7
 private: true
 module/value: 41  7
