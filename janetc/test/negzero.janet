@@ -1,0 +1,10 @@
+# Negative zero literals keep their sign (strtod.c negates the double result), though pp.c
+# prints any zero as 0. NaN prints with its sign bit, as glibc's printf: C's NAN (math/nan)
+# is "nan", and x86's default NaN from 0/0 is "-nan".
+(print -0.0)
+(print (string/format "%f %g %.1e" -0.0 -0 -0x0))
+(print (= 0 (/ 1 -0.0)) " " (/ 1 -0.0) " " (/ 1 -0) " " (/ 1 (scan-number "-0.0")))
+(def z (scan-number "0"))
+(print (/ 1 -1e-400))
+(print math/nan " " (string/format "%f %G" math/nan math/nan))
+(print (nan? (/ z z)) " " (/ z z) " " (string/format "%f" (/ z z)))

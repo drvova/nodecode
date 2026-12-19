@@ -901,11 +901,16 @@
   ;; ---- printing ---------------------------------------------------------------
   ;; Janet's pp.c: zero prints as 0, integral values within +/-2^53 as "%.0f", anything else
   ;; as C "%.15g" (15 significant digits, trailing zeros dropped, exponent of at least two digits).
+  ;; The IEEE sign bit, which C's printf shows on a NaN ("-nan"), as on x86 for 0/0.
+  (define (flsign-bit? x)
+    (let ([bv (make-bytevector 8)])
+      (bytevector-ieee-double-native-set! bv 0 x)
+      (fx= 1 (fxsrl (bytevector-u8-ref bv (if (eq? (native-endianness) (endianness little)) 7 0)) 7))))
   (define (num->string x)
     (cond [(and (exact? x) (integer? x)) (number->string x)]
           [(and (exact? x) (rational? x)) (num->string (inexact x))]
           [(not (flonum? x)) (number->string x)]
-          [(flnan? x) "nan"]
+          [(flnan? x) (if (flsign-bit? x) "-nan" "nan")]
           [(fl= x +inf.0) "inf"]
           [(fl= x -inf.0) "-inf"]
           [(fl= x 0.0) "0"]
@@ -1382,7 +1387,7 @@
   (define (format-real conv flags width prec x)
     (unless (real? x) (jfail "string/format: expected number, got ~a" ($describe x)))
     (let* ([x (inexact x)] [upper? (char-upper-case? conv)] [alt? (memv #\# flags)]
-           [neg? (or (fl< x 0.0) (eqv? x -0.0))] [sign (sign-of neg? flags)])
+           [neg? (flsign-bit? x)] [sign (sign-of neg? flags)])
       (if (or (flnan? x) (flinfinite? x))
           (pad-field flags width sign "" (let ([s (if (flnan? x) "nan" "inf")]) (if upper? (string-upcase s) s)) #f)
           (let* ([r (abs (exact x))]
@@ -4881,7 +4886,10 @@
   (define $math/e (exp 1.0))
   (define $math/inf +inf.0)
   (define $math/-inf -inf.0)
-  (define $math/nan +nan.0)
+  ;; C's NAN, with the sign bit clear: it prints as "nan", while 0/0 on x86 gives "-nan".
+  (define $math/nan (let ([bv (make-bytevector 8)])
+                       (bytevector-u64-set! bv 0 #x7ff8000000000000 (endianness big))
+                       (bytevector-ieee-double-ref bv 0 (endianness big))))
   (define $math/int-min -9007199254740992)
   (define $math/int-max 9007199254740992)
   (define $math/int32-min -2147483648)
@@ -5666,7 +5674,10 @@
                               [(> (abs ex) 2000) (if (> ex 0) +inf.0 0.0)]
                               [else (* mant (expt base ex))])]
                    [v (if neg (- mag) mag)])
-              (if (or seenpoint foundexp (not (integer? v))) (inexact v) (jnorm v))))))))
+              ;; strtod.c negates the double result, so -0, -0.0 and -0x0 read as negative zero.
+              (cond [(and neg (eqv? mag 0)) -0.0]
+                    [(or seenpoint foundexp (not (integer? v))) (inexact v)]
+                    [else (jnorm v)])))))))
 
   ;; parse and parse-all as boot.janet: reading errors and a missing value raise Janet errors.
   (define (parse-forms who str)

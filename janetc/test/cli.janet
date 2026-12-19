@@ -32,4 +32,7 @@
 (run "(+ 1 2)\n(def a 3)\n(* a\n 2)\n" "-q")
 (run nil "-v")
 (run nil "-w" "strict" "-x" "none" "-d" "-n" "-e" "(print (dyn :lint-warn) (dyn :debug))")
+# A script's top-level var, updated by a function it defines, as boot.janet's run-context.
+(spit script "(var c 0) (defn f [] (++ c)) (f) (f) (print c)\n")
+(run nil script)
 (os/rm script)
