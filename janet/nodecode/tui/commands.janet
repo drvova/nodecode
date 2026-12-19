@@ -1326,6 +1326,13 @@
   (def [name args] (or (slash/parse-slash-input line) [nil ""]))
   (cond
     (or (nil? name) (empty? name)) [model nil]
+    # help, --help or -h after any builtin is its usage, never a value:
+    # no session named `help', no file `-h.md'.
+    (let [e (slash/find-builtin name)] (and e (not (e :own-help)) (slash/help-word? args)))
+    (do (set typed-name name)
+      (defer (set typed-name nil)
+        (refuse-args model name args (slash/usage-text name)))
+      [model nil])
     (let [e (slash/find-builtin name)] (and e (handlers (e :name))))
     (do (set typed-name name)
       (defer (set typed-name nil)

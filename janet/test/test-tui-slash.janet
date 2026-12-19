@@ -90,7 +90,7 @@
 (deftest "slash: the no-arguments gate"
   (check (nil? (slash/no-args-guard "think" "")))
   (def setup-usage (string "Usage: /setup · " ((slash/find-command "setup") :description)))
-  (check (string/has-prefix? "Usage: /think · " (slash/no-args-guard "think" "help")) "the usage says what it does")
+  (check (string/has-prefix? "Usage: /think [RUNG] · " (slash/no-args-guard "think" "help")) "the usage says what it takes and does")
   (check (= (slash/no-args-guard "think" "help") (slash/no-args-guard "think" "HELP")) "help is case-insensitive")
   (check (= setup-usage (slash/no-args-guard "setup" "--help")))
   (check (= "/setup takes no argument; /setup alone opens it" (slash/no-args-guard "setup" "now")))
@@ -2548,5 +2548,24 @@
   (def stat (find |(string/find "at API prices" $) frame))
   (check (< (string/find "$1.25" stat) 40) "the stats keep their own narrow column")
   (press model :escape))
+
+(deftest "slash: help, --help or -h after a command that takes words is its usage, never a value"
+  (def model (frame-model 100 30))
+  (def was commands/api-call)
+  (def called @[])
+  (set commands/api-call (fn [model method path & _] (array/push called path) nil))
+  (each [line usage] [["/rename help" "Usage: /rename [NAME] · "] ["/rename --help" "Usage: /rename [NAME] · "]
+                      ["/export -h" "Usage: /export [PATH] · "] ["/btw help" "Usage: /btw QUESTION · "]
+                      ["/compact HELP" "Usage: /compact [all|half|PERCENT|through TURN] · "]
+                      ["/themes help" "Usage: /themes [THEME] · "] ["/quit help" "Usage: /quit · "]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (commands/execute-slash-command model line)
+    (check (= line (editor/value (model :editor))) (string line ": the line stays"))
+    (check (string/has-prefix? usage (status-said model)) (string line ": " (status-said model)))
+    (check (nil? (dialog/current model)) (string line ": nothing opens")))
+  (check (empty? called) (string/format "nothing named, exported or asked: %q" called))
+  (check (not (os/stat (string (os/cwd) "/-h.md"))) "no -h.md written")
+  (set commands/api-call was))
 
 (finish)
