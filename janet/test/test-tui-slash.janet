@@ -2423,4 +2423,19 @@
   (frame/update model (msg/window-size 100 30))
   (check (<= (math/abs (- before (top-item))) 3) "and back"))
 
+(deftest "/help: Right on a command reads its longer help, Esc back on its row with the search kept"
+  (def model (frame-model 80 24))
+  (commands/open-help-dialog model)
+  (type-string model "export")
+  (check (string/find "→  more" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n")) "the hint offers more")
+  (press model :right)
+  (def page (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (= "/export" ((dialog/current model) :title)) ((dialog/current model) :title))
+  (check (string/find "named after the session" page) page)
+  (press model :escape)
+  (check (string/has-prefix? "Shortcuts" ((dialog/current model) :title)) "back on the list")
+  (check (= "export" ((dialog/current model) :search)) "its search kept")
+  (check (= "/export" ((dialog/picker-highlighted-row (dialog/current model)) :label)) "on its row")
+  (press model :escape))
+
 (finish)
