@@ -871,4 +871,26 @@
   (check (= "No session nope here: /sessions lists them" (said model)) (string "an unknown id is refused as typed: " (said model)))
   (set commands/api-call was))
 
+(deftest "sessions: /resume finds a session by the start of its id, when only one id starts so"
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _]
+                           (then model (case path
+                                         "/api/gateway/sessions?limit=300"
+                                         @[@{"id" "s-WCP9PN8G"} @{"id" "s-AB12CD34"} @{"id" "s-AB12XY00"}]
+                                         "/api/gateway/sessions/s-WCP9PN8G" @{"id" "s-WCP9PN8G" "title" "say grape"}
+                                         @{:error "not found"}))))
+  (defn said [model] (get-in model [:composer-status :text] ""))
+  (each typed ["WCP9" "wcp9" "s-wcp9"]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size 100 30))
+    ((commands/handlers "sessions") model typed)
+    (check (= "Opened “say grape”" (said model)) (string typed ": " (said model)))
+    (check (= "s-WCP9PN8G" (model :session-id)) (string typed ": switched")))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "ab12")
+  (check (= "2 session ids start with ab12: type more of the id" (said model)) (string "two match: " (said model)))
+  (check (= "s-b" (model :session-id)) "and nothing moves")
+  (set commands/api-call was))
+
 (finish)

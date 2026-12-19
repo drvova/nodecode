@@ -579,7 +579,8 @@
   "/sessions ID (or /resume ID): switch to the session ID and say so as
   the picker does; an ID no session has is refused, LINE kept to fix.
   Not found as typed, ID is tried as the shell writes ids, s- and
-  upper case (`mdw6m2yq' finds s-MDW6M2YQ)."
+  upper case (`mdw6m2yq' finds s-MDW6M2YQ), then as the start of the
+  one listed id it begins (`wcp9' finds s-WCP9PN8G)."
   [model typed line]
   (def usual (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower typed)) (string/slice typed 2) typed))))
   (defn open-id [sid then-not-found]
@@ -592,8 +593,16 @@
                     (do (switch-to model sid
                                    |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))))
                       (frame/note-session-cwd model (v "cwd"))))))))
-  (defn refuse [] (composer/refuse-line model line (string "No session " typed " here: /sessions lists them")))
-  (open-id typed (if (= usual typed) refuse |(open-id usual refuse))))
+  (defn refuse [&opt why] (composer/refuse-line model line (or why (string "No session " typed " here: /sessions lists them"))))
+  (defn by-prefix []
+    (api-call model "GET" "/api/gateway/sessions?limit=300" nil
+              (fn [model v]
+                (def ids (if (indexed? v) (seq [e :in v :let [id (get e "id")] :when (and (string? id) (string/has-prefix? usual id))] id) @[]))
+                (case (length ids)
+                  0 (refuse)
+                  1 (open-id (first ids) refuse)
+                  (refuse (string (length ids) " session ids start with " typed ": type more of the id"))))))
+  (open-id typed (if (= usual typed) by-prefix |(open-id usual by-prefix))))
 
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
