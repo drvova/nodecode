@@ -2934,4 +2934,32 @@
   (check ok (string "the frame paints: " rows))
   (check (and ok (string/find "say hi" (rows 1))) (string "the header names the prompt: " (and ok (rows 1)))))
 
+(deftest "header: a wider window never shows less of the title, as the spend and Developer's id join"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (defn header-row [w title detail]
+    (def model (frame-model w 12))
+    (put model :tool-detail detail)
+    (ig/ingest-submitted-prompt (model :state) "hello")
+    (put model :session-title title)
+    (put (model :state) :session-usage @{:input 1 :output 1 :cost-known true :cost 0.007})
+    (put (model :state) :context-usage @{:input 5000 :cached 0 :cache-write 0 :provider "mock" :model "m-h"})
+    (string/trim (lay/plain-frame-row ((frame/compose-frame model) 1))))
+  (defn title-cols [row title]
+    (def cut (string/find "…" row))
+    (text/display-width (if cut (string/slice row 0 cut) title)))
+  (each [title detail] [["Reply verbatim with provided markdown" :standard]
+                        ["Write a markdown explainer about tables" :standard]
+                        ["日本語のセッション名を表示するテスト" :standard]
+                        ["Write a markdown explainer about tables" :developer]]
+    (var best 0)
+    (var spend-seen false)
+    (for w 30 121
+      (def row (header-row w title detail))
+      (def cols (title-cols row title))
+      (check (>= cols best) (string/format "%s %s, %d columns: %q shows less of the title than a narrower window (%d)" title detail w row best))
+      (set best (max best cols))
+      (when (string/find "$0.007" row) (set spend-seen true)))
+    (check spend-seen (string title ": the spend shows on some width")))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)

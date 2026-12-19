@@ -164,6 +164,37 @@
 (defn home-screen? "Whether the transcript is empty: the landing screen shows." [model]
   (empty? (filter |(not= :pending-input ($ :kind)) (ig/transcript-rows (model :state)))))
 
+(def- header-step-memo @{})
+(defn- header-title-step
+  "How many of STEPS join a header title FULL in ROOM columns.  STEPS are
+  [cost allowed] pairs, the columns taken beside the title from the bare
+  lane (the first, always taken) to each optional part that joins after
+  it, and (allowed r) whether that part may join in R columns.  A part
+  joins from the narrowest room where the title it leaves is no shorter
+  than the title one column less showed, and stays at every wider one: a
+  wider window never shows less of the title than a narrower one."
+  [full room steps]
+  (def key [full room ;(map first steps)])
+  (if (= key (header-step-memo :key)) (header-step-memo :k)
+    (do
+      # Every width from twelve columns (the least a title gets) to the
+      # whole title's is clipped once.
+      (def whole (text/display-width full))
+      (def fits @{})
+      (defn fit [r]
+        (def r (min whole (max 12 r)))
+        (or (fits r) (let [n (text/display-width (text/clip-at-word full r))] (put fits r n) n)))
+      (var k 0)
+      (var shown 0)
+      (for r 1 (inc room)
+        (while (and (< (inc k) (length steps))
+                    (let [[cost allowed] (steps (inc k))] (and (allowed r) (>= (fit (- r cost)) shown))))
+          (++ k))
+        (set shown (fit (- r ((steps k) 0)))))
+      (put header-step-memo :key key)
+      (put header-step-memo :k k)
+      k)))
+
 (defn header-bar
   "The header row: the title (and the id in Developer) centred while the
   usage lane stands well clear of it, else at the left; the usage lane at
@@ -188,20 +219,23 @@
           # fixed width.
           room (- (m/transcript-text-width width) 1)
           full (session-display-title model (if dev sid ""))
-          # The title leaves the lane its first two parts (occupancy and
-          # spend) while that takes no more than half the row and leaves
-          # the title fifteen columns (all of it, shorter): a wider window
-          # never shows less of the title than a narrower one.
+          # The lane's second part (the spend) and then Developer's id join
+          # the title as the window widens, each costing it columns: they
+          # join only while that half the row holds the lane and the title
+          # keeps fifteen columns (all of it, shorter), resp. a dozen.
           floor (min 15 (text/display-width full))
-          rmin (if right (let [two (text/segs-width (get right (max 0 (- (length right) 2))))]
-                           (max (text/segs-width (last right))
-                                (if (and (<= two (/ room 2)) (>= (- room 3 two) floor)) two 0)))
-                 0)
-          lane (if right (+ 3 rmin) 0)
-          # Developer's id goes before the lane does: it stays only with
-          # a dozen columns of the title beside it.
-          id (and dev (not= full sid) (>= (- room lane 3 (length sid)) 12))
-          title (text/clip-at-word full (max 12 (- room lane (if id (+ 3 (length sid)) 0))))
+          one (if right (+ 3 (text/segs-width (last right))) 0)
+          two (when (and right (>= (length right) 2)) (text/segs-width (get right (- (length right) 2))))
+          spend (when two [(+ 3 two) (fn [r] (and (<= two (/ r 2)) (>= (- r 3 two) floor)))])
+          has-id (and dev (not= full sid))
+          steps (filter identity
+                        [[one nil] spend
+                         (when has-id
+                           (let [cost (+ (if spend (spend 0) one) 3 (length sid))]
+                             [cost (fn [r] (>= (- r cost) 12))]))])
+          k (header-title-step full room steps)
+          id (and has-id (pos? k) (= k (dec (length steps))))
+          title (text/clip-at-word full (max 12 (- room ((steps k) 0))))
           left (if id
                  [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
                  [(seg :text title :tone :session-title)])
