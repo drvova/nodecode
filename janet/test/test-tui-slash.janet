@@ -2734,4 +2734,14 @@
   (check (string/find "› /models" (text/strip-escapes menu)) (string "the highlighted row is marked ›: " menu))
   (check (not (string/find "> /models" (text/strip-escapes menu))) "never the prompt's >"))
 
+(deftest "a badged row whose detail has no room keeps its whole name: the detail goes first, not the name"
+  (each [w h] [[34 12] [30 10]]
+    (each profile [:none :truecolor]
+      (theme/set-color-profile! profile)
+      (def model (frame-model w h))
+      (commands/open-details-dialog model)
+      (def row (find |(string/find "current" $) (map lay/plain-frame-row (frame/compose-frame model))))
+      (check (and row (string/find "Standard" row)) (string/format "%d %s: %s" w profile row))))
+  (theme/set-color-profile! :none))
+
 (finish)

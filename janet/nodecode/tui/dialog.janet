@@ -503,6 +503,10 @@
   (def columns (if (and columns (row :no-size) (get columns 5))
                  (let [c (array ;columns)] (put c 1 (max (columns 1) (columns 5))) c)
                  columns))
+  # A detail left fewer than six columns past the cut's mark would read as
+  # a lone … after the name, as if the name were cut: it is left out.
+  (defn detail-fits [left]
+    (>= left (min (+ 6 (theme/text-display-width dialog-row-overflow-mark)) (theme/text-display-width detail))))
   (when columns
     (when-let [cs (get columns 4) cols (row :detail-cols)]
       (set detail (string/join (seq [[i w] :pairs cs]
@@ -525,6 +529,12 @@
                               (and (get columns 3) (not (row :detail-yields))
                                    (<= (+ label-width 2 8) (room-past-key))))))
     (when (and over (row :detail-yields) (not run-on)) (set detail ""))
+    # A detail the row leaves too little room past the label's column (see
+    # detail-fits below) is left out before the label is cut, so the label
+    # has the row.
+    (when (and room (not run-on) (pos? (length detail)) (not (row :detail-segs))
+               (not (detail-fits (- (room-past-key) (columns 1) 2))))
+      (set detail ""))
     (def free (and room (zero? (length detail)) (not (row :detail-segs)) (room-past-key)))
     # Never past the row: a label column wider than what the row leaves
     # (no detail beside it at 40) is cut here, its badge kept, rather
@@ -564,12 +574,9 @@
   (when (pos? key-width)
     (array/concat segs key-segs @[(seg :text (pad 2 key-width (lay/segs-display-width key-segs)) :tone primary)]))
   (array/concat segs label-segs)
-  # A detail left fewer than six columns past the cut's mark would read as
-  # a lone … after the name, as if the name were cut: it is left out.
   (def gap (pad 2 label-width (lay/segs-display-width label-segs)))
   (when (and room (pos? (length detail)) (not (row :detail-segs))
-             (< (- room (lay/segs-display-width segs) (length gap))
-                (min (+ 6 (theme/text-display-width dialog-row-overflow-mark)) (theme/text-display-width detail))))
+             (not (detail-fits (- room (lay/segs-display-width segs) (length gap)))))
     (set detail ""))
   (when (pos? (length detail))
     (if-let [tinted (row :detail-segs)]
