@@ -526,8 +526,14 @@
   (when (pos? key-width)
     (array/concat segs key-segs @[(seg :text (pad 2 key-width (lay/segs-display-width key-segs)) :tone primary)]))
   (array/concat segs label-segs)
+  # A detail left fewer than six columns past the cut's mark would read as
+  # a lone … after the name, as if the name were cut: it is left out.
+  (def gap (pad 2 label-width (lay/segs-display-width label-segs)))
+  (when (and room (pos? (length detail)) (not (row :detail-segs))
+             (< (- room (lay/segs-display-width segs) (length gap))
+                (min (+ 6 (theme/text-display-width dialog-row-overflow-mark)) (theme/text-display-width detail))))
+    (set detail ""))
   (when (pos? (length detail))
-    (def gap (pad 2 label-width (lay/segs-display-width label-segs)))
     (if-let [tinted (row :detail-segs)]
       (array/concat segs @[(seg :text gap :tone :muted)] tinted
                     (if (and selected (pos? (length (row :suffix)))) @[(seg :text (row :suffix) :tone :muted)] @[]))

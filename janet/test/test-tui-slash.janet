@@ -1566,6 +1566,17 @@
   (check (not (string/find "$0.01" top)) (string "no spend on the landing: " top))
   (check (not (string/find "cache" top)) (string "no cache share on the landing: " top)))
 
+(deftest "/help at 30 columns: a description with no room is left out, never a bare … after the name"
+  (def model (frame-model 100 30))
+  (commands/open-help-dialog model)
+  (frame/update model (msg/window-size 30 10))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def help (find |(string/find "/help" $) rows))
+  (check (and help (not (string/find "…" help))) (string "the name alone: " help))
+  (frame/update model (msg/window-size 40 12))
+  (def wide (find |(string/find "/help" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+  (check (string/find "Show" wide) (string "at 40 the description shows: " wide)))
+
 (deftest "/themes previews the highlighted theme and Esc restores the engaged one"
   # upstream dispatch.lisp: every highlight move engages the row's theme
   # (picker-row-value row) without persisting; cancel puts the palette back.
