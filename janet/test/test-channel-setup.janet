@@ -184,7 +184,7 @@
 # An organism of its own: a Slack section whose two tokens are pasted, a
 # check that reads them, and a lane that refuses -- so the walk's end is
 # a channel that did not connect.
-(defn stub-organism [said]
+(defn stub-organism [said &opt probe-text]
   (def kept @{})
   (defn field [name words] @{"name" name "type" (if (string/has-suffix? "_env" name) "env" "path") "doc" words
                              "set" (truthy? (kept name)) "essential" (truthy? (kept name))})
@@ -204,7 +204,7 @@
                                   (field "app_token_file" "file holding the app-level token (xapp-)")]}]}
       (and (= method "POST") (= path "/api/gateway/config") (body "secret"))
       (do (put kept (or (body "field") "bot_token_file") true) "kept")
-      (= path "/api/gateway/config/probe") @{"text" "bot token: ok -- <@UBOT>\napp token: ok -- Socket Mode answers"}
+      (= path "/api/gateway/config/probe") @{"text" (or probe-text "bot token: ok -- <@UBOT>\napp token: ok -- Socket Mode answers")}
       (string/has-prefix? "/api/channels?op=restart" path) @{}
       (= path "/api/channels")
       @{"channels" @[@{"id" "slack" "state" "refused" "detail" "app_token_env names SLACK_APP_TOKEN, which is unset or empty"}]}
@@ -228,6 +228,16 @@
   (cs/reply setup "f")
   (check (and (= :token (setup :step)) (= 0 (setup :secret-at))) (string/format "Fix it: back to the tokens: %q" (setup :step)))
   (check (nil? (setup :failure))))
+
+(deftest "Slack: a token the check refuses is no longer said to be kept"
+  (def setup (cs/new-setup (stub-organism @[] "bot token: slack auth_test failed: invalid_auth\napp token: ok") "slack"))
+  (cs/start setup)
+  (cs/reply setup "xoxb-1")
+  (cs/reply setup "xapp-1")
+  (check (setup :check-failed))
+  (def view (cs/folded setup))
+  (check (string/find "✗ bot token refused by the check" view) view)
+  (check (not (string/find "bot token kept" view)) view))
 
 ((slack-api :close))
 

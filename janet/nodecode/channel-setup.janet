@@ -314,7 +314,14 @@
                                                             (setup :check)))
                                         nouns))
                (put setup :check-failed (truthy? refused))
-               (when refused (put setup :secret-at refused))
+               (when refused
+                 (put setup :secret-at refused)
+                 # The line that said it was kept now says it was refused.
+                 (def noun (get nouns refused))
+                 (def done (setup :done))
+                 (for i 0 (length done)
+                   (when (string/has-prefix? (string noun " kept") (get-in done [i 0]))
+                     (put done i [(string noun " refused by the check") :refused]))))
                (put setup :summary (or (get answer "summary") (first (util/lines text))))
                (put setup :step :check))
           # The check needs what is still to be asked (Slack's app token):
@@ -547,7 +554,7 @@
 (defn folded
   "The finished steps from index FROM on, a line each."
   [setup &opt from]
-  (string/join (seq [[text ok] :in (slice (setup :done) (or from 0))] (string (if ok "✓ " "- ") text)) "\n"))
+  (string/join (seq [[text ok] :in (slice (setup :done) (or from 0))] (string (case ok :refused "✗ " false "- " nil "- " "✓ ") text)) "\n"))
 
 (defn reply
   "Act on one line LINE typed at the open step. Returns :closed when the

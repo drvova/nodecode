@@ -46,7 +46,9 @@
 (defn summary-rows
   "The finished steps, a line each, then what the open step says."
   [setup]
-  @[;(seq [[text ok] :in (setup :done)] [(seg :text (if ok "✓ " "- ") :tone (if ok :success :muted)) (seg :text text :tone :foreground)])
+  @[;(seq [[text ok] :in (setup :done)]
+       (def [mark tone] (case ok :refused ["✗ " :danger] false ["- " :muted] nil ["- " :muted] ["✓ " :success]))
+       [(seg :text mark :tone tone) (seg :text text :tone :foreground)])
     ;(if-let [[text tone] (setup :said)] [[(seg :text text :tone (or tone :danger))]] [])])
 
 (var refresh nil)
