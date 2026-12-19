@@ -1478,4 +1478,23 @@ print(json.dumps(res))
   (put model :tool-detail :developer)
   (check (= "$0.01" standard (spend)) (string standard " vs " (spend))))
 
+(deftest "Developer's header keeps the spend before the token counts, and the occupancy before the id"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (def model (frame-model 100 20))
+  (put model :session-title "An extraordinarily long session title about things")
+  (put model :tool-detail :developer)
+  (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                  "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}
+                                  "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (put (model :state) :session-usage @{:input 14 :output 1800 :cached 20000 :cost-known true :cost 0.03})
+  (put (model :state) :context-usage @{:input 6000 :cached 0 :cache-write 0 :provider "mock" :model "m"})
+  (defn head [w]
+    (frame/update model (msg/window-size w 20))
+    (or (find |(string/find "/1M" $) (array/slice (map mouse/plain-frame-row (frame/compose-frame model)) 0 3)) ""))
+  (each w [80 60]
+    (check (string/find "0.6%/1M · $0.03" (head w)) (string w ": " (head w))))
+  (check (string/find "↓ 1.8k · $0.03" (head 100)) "the ↑ count goes first")
+  (check (and (string/find "0.6%/1M" (head 30)) (not (string/find "s-home" (head 30)))) (string "30: " (head 30)))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)

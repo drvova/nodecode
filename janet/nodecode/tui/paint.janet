@@ -101,9 +101,11 @@
   [(or estimate (ig/context-occupancy-tokens usage)) (context-window usage) (truthy? estimate)])
 
 (defn header-status-parts
-  "The header's right lane as [text tone] parts, nil before any usage:
-  occupancy (warming near the eviction line), and the cache hit share and
-  the session's cost in Standard or its ↑/↓ bill and cost in Developer."
+  "The header's right lane as [text tone worth] parts, nil before any
+  usage: occupancy (warming near the eviction line), and the cache hit
+  share and the session's cost in Standard or its ↑/↓ bill and cost in
+  Developer.  WORTH orders what the lane keeps longest when it is short:
+  occupancy, then the spend, then the token counts."
   [model]
   (def state (model :state))
   (def session (state :session-usage))
@@ -119,17 +121,17 @@
             [(when (pos? used)
                # A count held from /context, not measured, wears its ~ as /context does.
                [(if window (string (if estimated "~" "") (format-occupancy-percent used window) "/" (format/format-token-count window))
-                  (string "ctx " (if estimated "~" "") (format/format-token-count used))) tone])
+                  (string "ctx " (if estimated "~" "") (format/format-token-count used))) tone 0])
              (when near [(if past "evicts next request"
                            (string "evicts at " (format/format-token-count (math/floor (* window context-eviction-trigger-ratio)))))
-                         tone])
+                         tone 1])
              ;(if (= :developer (model :tool-detail))
-                [[(string "↑ " (format/format-token-count (or input 0)) (if hit (string " (cache " hit ")") "")) :muted]
+                [[(string "↑ " (format/format-token-count (or input 0)) (if hit (string " (cache " hit ")") "")) :muted 4]
                  [(string "↓ " (format/format-token-count (or output 0))
-                          (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted]
-                 (when cost-known [(format/usd-text (or cost 0)) :muted])]
-                [(when hit [(string "cache " hit) :muted])
-                 (when (and cost-known (number? cost) (pos? cost)) [(format/usd-text cost) :muted])])])))
+                          (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted 3]
+                 (when cost-known [(format/usd-text (or cost 0)) :muted 2])]
+                [(when hit [(string "cache " hit) :muted 3])
+                 (when (and cost-known (number? cost) (pos? cost)) [(format/usd-text cost) :muted 2])])])))
 
 (defn header-status-segs
   "The header's right lane as segs; a click on any of it opens /context
@@ -162,12 +164,10 @@
   the right."
   [model width]
   (def parts (header-status-parts model))
-  # The lane gives way part by part from its end, occupancy kept longest;
-  # the cache share goes before the session's spend, which says more.
-  (def cache-at (and parts (find-index |(string/has-prefix? "cache " ($ 0)) parts)))
-  (def by-worth (if (and cache-at (< cache-at (dec (length parts))))
-                  [;(array/slice parts 0 cache-at) ;(array/slice parts (inc cache-at)) (parts cache-at)]
-                  parts))
+  # The lane gives way part by part, the least worth first: the token
+  # counts and the cache share go before the session's spend, which says
+  # more, and occupancy stays longest.
+  (def by-worth (and parts (sort-by |($ 2) (array ;parts))))
   (def right (and parts (seq [n :down-to [(length parts) 1]]
                           (let [kept (array/slice by-worth 0 n)]
                             (header-status-segs (filter |(index-of $ kept) parts))))))
@@ -188,8 +188,12 @@
                                 (if (<= (text/segs-width two) (/ room 2)) (text/segs-width two) 0)))
                  0)
           full (session-display-title model (if dev sid ""))
-          title (text/clip-at-word full (max 12 (- room (if right (+ 3 rmin) 0) (if (and dev (not= full sid)) (+ 3 (length sid)) 0))))
-          left (if (and dev (not= full sid))
+          lane (if right (+ 3 rmin) 0)
+          # Developer's id goes before the lane does: it stays only with
+          # a dozen columns of the title beside it.
+          id (and dev (not= full sid) (>= (- room lane 3 (length sid)) 12))
+          title (text/clip-at-word full (max 12 (- room lane (if id (+ 3 (length sid)) 0))))
+          left (if id
                  [(seg :text title :tone :session-title) (seg :text " · " :tone :muted :dim true) (seg :text sid :tone :session-id)]
                  [(seg :text title :tone :session-title)])
           # Centred over the transcript while the usage lane still fits
