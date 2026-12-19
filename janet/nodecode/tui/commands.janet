@@ -55,6 +55,7 @@
 (import ./models)
 (import ./setup)
 (import ./channel-setup)
+(import ../channel-setup :as cs)
 (import ./account-login)
 (import ./account-meter)
 (import ./usage-dialog)
@@ -1348,9 +1349,7 @@
   [model &opt select]
   (dialog/open-picker-dialog
     model "Gateway"
-    [(row :label "Set up Telegram" :value "telegram" :detail "a bot that answers you in Telegram")
-     (row :label "Set up Slack" :value "slack" :detail "an app that answers you in Slack")
-     (row :label "Set up Discord" :value "discord" :detail "a bot that answers you in Discord")
+    [;(seq [[id what] :in cs/offered] (row :label (string "Set up " (cs/display-label id)) :value id :detail what))
      (row :label "The channels" :value :status :detail "each chat channel and whether it runs, in /settings")]
     (fn [model v]
       # The channels' rows of /settings, not its first (the theme's).
@@ -1707,6 +1706,12 @@
                               (do (channel-setup/open-channel-setup model (get words 1)) [model nil])
                               (= "setup" (words 0))
                               (do (refuse-args model "gateway" args "/gateway setup takes one CHANNEL: /gateway setup slack") [model nil])
+                              # A channel named alone is set up, as the menu's row would.
+                              (and (= 1 (length words)) (find |(= (cs/channel-id (words 0)) ($ 0)) cs/offered))
+                              (do (channel-setup/open-channel-setup model (words 0)) [model nil])
+                              # The gateway itself runs from the shell.
+                              (index-of (string/ascii-lower (words 0)) ["on" "off" "status" "start" "stop"])
+                              (do (refuse-args model "gateway" args "The gateway runs from the shell: nodecode gateway on keeps it running; /gateway sets a channel up") [model nil])
                               (do (refuse-args model "gateway" args (string "No part named “" (words 0) "”: /gateway setup [CHANNEL] sets a channel up; /gateway alone shows the channels"))
                                 [model nil])))})
   (set home/api-call api-call)

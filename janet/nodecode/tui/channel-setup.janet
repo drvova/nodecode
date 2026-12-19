@@ -80,7 +80,8 @@
   [model setup]
   (def title (string "Set up " (cs/channel-label setup)))
   (def summary (summary-rows setup))
-  (def common [:kind :channel-setup :summary-rows summary :header-rows (+ 3 (max 1 (length summary)))
+  # No summary yet: the header is the title's, with no blank rows held for one.
+  (def common [:kind :channel-setup :summary-rows summary :header-rows (unless (empty? summary) (+ 3 (length summary)))
                :on-cancel (fn [model] (leave model setup))])
   (defn reply [text] (fn [model _] (act model setup |(cs/reply $ text)) nil))
   (cond
@@ -181,7 +182,7 @@
 (set refresh
      (fn [model setup] (dialog/set-dialog model (step-dialog model setup))))
 
-(defn open-channel-setup
+(varfn open-channel-setup
   "/gateway setup [CHANNEL]: the walk over the organism's control surface."
   [model &opt channel]
   (def setup (cs/new-setup (make-call model) channel))

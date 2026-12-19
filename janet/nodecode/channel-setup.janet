@@ -36,6 +36,13 @@
 
 (def cell-prefix "The prefix of a channel adapter cell's name." "channel-")
 (def kit-cell "The kit's own cell, which is no channel." "channel-kit")
+(def offered
+  "The chat channels a person is offered, in the order every list shows
+  them, each [id what it is]: /gateway's menu, the setup's own picker, the
+  bare `/gateway telegram`. A channel cell not named here follows them."
+  [["telegram" "a bot that answers you in Telegram"]
+   ["slack" "an app that answers you in Slack"]
+   ["discord" "a bot that answers you in Discord"]])
 
 # ------------------------------------------------------------ the choices
 
@@ -173,6 +180,7 @@
                     :let [name (row "name")]
                     :when (and (string? name) (string/has-prefix? cell-prefix name) (not= name kit-cell))]
                 [(string/slice name (length cell-prefix)) row]))
+         (sort-by |(or (find-index (fn [[id _]] (= id ($ 0))) offered) (length offered)) (setup :cells))
          (cond
            (empty? (setup :cells))
            (do (put setup :step :done) (say setup "No channel adapter is on offer here."))

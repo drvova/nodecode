@@ -70,9 +70,10 @@
   (cs/start setup)
   (check (= :channel (setup :step)) "the list of channels")
   (check (= "No channel irc here; pick one." (get-in setup [:said 0])))
-  (check (deep= @["discord" "slack" "telegram"] (map first (setup :cells))))
-  (check (string/find "1. Discord  not installed" (cs/view setup)))
-  (check (string/find "3. Telegram  not installed" (cs/view setup))))
+  # In the order /gateway's menu offers them, not the cells' own.
+  (check (deep= @["telegram" "slack" "discord"] (map first (setup :cells))))
+  (check (string/find "1. Telegram  not installed" (cs/view setup)))
+  (check (string/find "3. Discord  not installed" (cs/view setup))))
 
 (deftest "Telegram set up from nothing, line by line"
   (def script @[token "" "1" "" "1"])
