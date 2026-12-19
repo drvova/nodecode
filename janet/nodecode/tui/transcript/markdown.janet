@@ -490,28 +490,37 @@
   (if (and room (some (fn [[w n]] (< w (min n min-table-grid-column-width))) (map tuple widths natural)))
     # The labels' column is held to a third of the width: a longer label
     # wraps in it, bold on each of its rows, and the values keep the rest.
+    # Where that would leave the values under min-table-key-value-width
+    # (a narrow window), each label stands on a row of its own and its
+    # value under it, two columns in: a label is never split letter by
+    # letter into a column too narrow for it.
     (let [label-width (min (max 0 ;(map theme/text-display-width (grid 0)))
                            (max min-table-key-value-width (math/floor (/ content-width 3))))
-          value-indent (min (+ label-width 3) (max 0 (- content-width min-table-key-value-width)))
-          value-width (max (- content-width value-indent) min-table-key-value-width)
+          stacked (> (+ label-width 3) (- content-width min-table-key-value-width))
+          value-indent (if stacked 3 (+ label-width 3))
+          value-width (max 1 (- content-width value-indent))
           out @[]]
+      (defn record-lline [lead value]
+        (def pad (max 0 (- value-indent (theme/text-display-width lead))))
+        # Laid in columns as a grid is: the time stands on a row of
+        # its own above, never cutting the first value row short.
+        (lline :text (string/trimr (string lead (if (empty? value) "" (string (string/repeat " " pad) value))) " ")
+               :hang value-indent :grid true
+               :spans (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[])))
       (eachp [ri cells] (array/slice grid 1)
         (unless (zero? ri) (array/push out (lline :tone :markdown-line :rule true)))
         (eachp [i lbl] (grid 0)
-          (def labels (text/wrap lbl (max 1 (- value-indent 3))))
+          (def labels (map |(string " " $) (text/wrap lbl (max 1 (if stacked (dec content-width) (- value-indent 3))))))
           # A word wider than the value column (a URL) breaks inside it,
           # after its last / . - or _ where it can.
           (def value (string/join (filter |(not (empty? $)) (string/split " " (get cells i ""))) " "))
-          (def values (map (fn [[a b]] (string/trimr (string/slice value a b) " "))
+          (def values (map (fn [[a b]] (string/trim (string/slice value a b) " "))
                            (text/break-fragments value value-width value-width :soft true)))
-          (for k 0 (max (length labels) (length values))
-            (def lead (if-let [l (get labels k)] (string " " l) ""))
-            (def pad (max 0 (- value-indent (theme/text-display-width lead))))
-            # Laid in columns as a grid is: the time stands on a row of
-            # its own above, never cutting the first value row short.
-            (array/push out (lline :text (string/trimr (string lead (string/repeat " " pad) (get values k "")) " ")
-                                   :hang value-indent :grid true
-                                   :spans (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[]))))))
+          (if stacked
+            (do (each l labels (array/push out (record-lline l "")))
+              (each v values (unless (empty? v) (array/push out (record-lline "" v)))))
+            (for k 0 (max (length labels) (length values))
+              (array/push out (record-lline (get labels k "") (get values k "")))))))
       out)
     (let [alignments (table-alignments separator-line)
           wraps (not (deep= widths natural))

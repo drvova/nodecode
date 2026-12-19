@@ -2908,4 +2908,17 @@ print(json.dumps({"seen": seen}))
     (def end (find |(string/find "third line" $) (map mouse/plain-frame-row (frame/compose-frame model))))
     (check (and end (not (string/find "↓" end))) (string/format "%dx%d: none below the last line: %q" w h end))))
 
+(deftest "markdown: a narrow table's records never split a label letter by letter, and a value breaks after its dash"
+  (def src (string "| Name | Region | Owner | Status | Notes | Updated |\n|---|---|---|---|---|---|\n"
+                   "| alpha-service | us-east | platform-team | degraded | queue backlog growing since Tuesday | 2026-12-15 |\n"
+                   "| beta-worker | eu-west | data-team | ok | none | 2026-12-14 |"))
+  (each w [14 16 17 20 22 24 26 30]
+    (def texts (map |($ :text) (md/markdown-llines src :width w)))
+    (def shown (string/join texts "\n"))
+    (each label ["Name" "Region" "Owner" "Status" "Notes" "Updated"]
+      (check (find |(string/has-prefix? (string " " label) $) texts) (string w ": " label " whole on its row:\n" shown)))
+    (each cut ["data-tea" "beta-wor" "alpha-se" "alpha-servic"]
+      (check (not (find |(string/has-suffix? cut $) texts)) (string w ": no " cut "|:\n" shown)))
+    (check (all |(<= (uitext/display-width $) w) texts) (string w ": no line past the width"))))
+
 (finish)

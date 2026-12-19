@@ -225,7 +225,9 @@
         (defn soft-at []
           (var found nil)
           (var at (dec index))
-          (def floor-at (max (+ start 8) (- index 32) (if keep-word break-end 0)))
+          # Never fewer than eight columns before the break, or a third of
+          # a narrower row: `data-' `team' in eight, not `data-tea' `m'.
+          (def floor-at (max (+ start (min 8 (math/floor (/ width 3)))) (- index 32) (if keep-word break-end 0)))
           (while (and (> at floor-at) (nil? found))
             (when (and (string/check-set ",-/_." (string/slice text (dec at) at)) (shown? (dec at)))
               (set found at))
