@@ -118,8 +118,10 @@
           since (usage/since-text usage)]
       @[# The nodecode.ai account first, as the footer's meter last read it.
         ;(or (unless report (account-slab-rows model range)) [])
-        (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
-           :mark "■" :tone :accent :detail-yields true)
+        # The headline read whole too, its qualifier giving way first.
+        (put (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
+                :mark "■" :tone :accent :detail-yields true)
+             :wrap true)
         # Each sentence read whole, wrapped at the panel's width.
         ;(seq [s :in (usage/sentences usage)] (put (r s "") :wrap true))
         # The stats: each value in a column of its own, right-aligned, and

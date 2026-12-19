@@ -2703,6 +2703,23 @@
          (string/format "the sentence goes on on the next row: %j" shown))
   (press model :escape))
 
+(deftest "/usage on a narrow window: the headline wraps whole, its numbers never cut"
+  (each [w h] [[48 16] [40 16] [30 10]]
+    (def model (frame-model w h))
+    (stub-account @{"/api/gateway/usage?range=7d" (usage-answer "7d")})
+    (put model :client @{})
+    (frame/run-slash model "/usage 7d")
+    (def d (dialog/current model))
+    (frame/compose-frame model)
+    (frame/compose-frame model)
+    (def rows (dialog/picker-visible-rows d))
+    (def at (find-index |(string/has-prefix? "These 7" ($ :label)) rows))
+    (def own (and at [(rows at) ;(take-while |($ :continuation) (array/slice rows (inc at)))]))
+    (check (and own (= "These 7 days, $1.25 across 2 sessions." (string/join (map |($ :label) own) " "))
+                (all |(<= (+ 2 (text/display-width ($ :label))) (d :wrap-room)) own))
+           (string/format "%d: the headline wrapped to the panel over its rows: %j" w (map |($ :label) (or own []))))
+    (press model :escape)))
+
 (deftest "slash: names that start with the prefix rank above alias matches, and Tab writes what the ghost shows"
   (def order (names (slash/suggestions "/re")))
   (check (deep= @["rename" "redo"] (array/slice order 0 2)) (string "/re: rename and redo lead: " (string/format "%j" order)))
