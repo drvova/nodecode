@@ -711,4 +711,16 @@
       (check (string/find "install Git for Windows" (try (exec/sh "echo hi") ([e] (string e))))
              "no Git for Windows: the shell is refused with the fix"))))
 
+(deftest "a path under the home is written from ~, its inverse expand-home's"
+  (def saved (os/getenv "HOME"))
+  (def home (string/trimr (util/home-dir) "/\\"))
+  (def sep (if util/windows? "\\" "/"))
+  (check (= "~" (util/home-abbreviated home)) "the home itself")
+  (check (= "~/notes/a.md" (util/home-abbreviated (string home sep "notes" sep "a.md"))) "a path beneath it, with /")
+  (check (= (string home "2" sep "x") (util/home-abbreviated (string home "2" sep "x"))) "a sibling folder is not the home")
+  (check (= (util/expand-home "~/notes") (string home "/notes")) "expand-home reads it back")
+  (os/setenv "HOME" ".")
+  (unless util/windows? (check (= "/tmp/x" (util/home-abbreviated "/tmp/x")) "no home known, nothing abbreviated"))
+  (os/setenv "HOME" saved))
+
 (finish)

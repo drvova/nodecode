@@ -88,10 +88,6 @@
   (util/owner-only! p 8r600)
   p)
 
-(defn- abbreviated [p]
-  (def h (paths/account-home))
-  (if (string/has-prefix? h p) (string "~" (string/slice p (length h))) p))
-
 # ------------------------------------------------------------ what is saved
 
 (defn saved-image-manifest
@@ -181,7 +177,7 @@
         (buffer/push out name "  (" refusal ")\n"))))
   (when (and pending (not (index-of pending names)))
     (buffer/push out "the restore pointer names " pending ", which is not kept here: the next launch runs fresh from files\n"))
-  (buffer/push out (abbreviated (string (images-directory) "/")) " holds this organism's secrets: it stays on this machine\n")
+  (buffer/push out (util/home-abbreviated (string (images-directory) "/")) " holds this organism's secrets: it stays on this machine\n")
   (string out))
 
 (defn dated-image-name
@@ -295,7 +291,7 @@
     (do
       (unless (state :wait) (when-idle "image-save-idle" (fn [] (take-image name))))
       (string "taking snapshot " name " once no turn is in flight: the organism stops for a moment, "
-              "keeps its state in " (abbreviated (image-directory name)) " and goes on from it"))
+              "keeps its state in " (util/home-abbreviated (image-directory name)) " and goes on from it"))
     (take-image name)))
 
 # ------------------------------------------------------------- a switch

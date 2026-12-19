@@ -197,13 +197,8 @@
   (def cwd (os/cwd))
   # Kept for the folder it was worked out for: a move gets its own.
   (unless (= cwd (workspace-label-memo :cwd))
-    (def home (string/trimr (paths/account-home) "/\\"))
     (put workspace-label-memo :cwd cwd)
-    (put workspace-label-memo :v
-         (cond (and (pos? (length home)) (util/same-path? cwd home)) "~"
-               (and (pos? (length home)) (util/path-within? cwd home))
-               (string "~" (string/slice cwd (length home)))
-               cwd)))
+    (put workspace-label-memo :v (util/home-abbreviated cwd)))
   (workspace-label-memo :v))
 
 (defn refresh-target
@@ -561,8 +556,7 @@
 (defn home-meta-rows "The fact block: [[label value tone command] ...]." [width]
   (def lane (max 12 (min (- width home-meta-label-width 4) home-meta-value-width)))
   (def home (paths/home))
-  (def h (string/trimr (paths/account-home) "/\\"))
-  (def shown (if (and (pos? (length h)) (util/path-within? home h)) (string "~" (string/slice home (length h))) home))
+  (def shown (util/home-abbreviated home))
   (def name (clip-text-to-width (paths/profile-name) (max 1 (- lane 3 8))))
   (def folders (try (length (cells/discover)) ([_] 0)))
   [["/profile" (string name " · " (clipped-path shown (max 8 (- lane (theme/text-display-width name) 3)))) :chrome "profile"]

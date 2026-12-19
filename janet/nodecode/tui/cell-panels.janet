@@ -21,6 +21,7 @@
 # through /mcp login NAME ADDRESS.
 
 (import ./sheet)
+(import ../util)
 (import ./dialog)
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
@@ -71,7 +72,7 @@
       (if (empty? tools) []
         [["" nil] [(string "Tools (" (length tools) ")") :foreground]
          ;(seq [t :in tools] [(string "  " (t "name") (if (empty? (or (t "about") "")) "" (string " -- " (t "about")))) :muted])]))
-   ;(if-let [l (r "log")] [["" nil] [(string "Log: " (dialog/home-abbreviated l)) :muted]] [])])
+   ;(if-let [l (r "log")] [["" nil] [(string "Log: " (util/home-abbreviated l)) :muted]] [])])
 
 (defn open-mcp-sheet
   "/mcp: every configured server, the chosen one laid open."
@@ -173,7 +174,7 @@
                   (string (local-text (r "next_at")) " (" (left-text (r "next_at") at) ")")
                   (string "- (" (r "state") ")")))
    (fact "last" (string (last-phrase r) (if-let [l (get-in r ["last" "line"])] (string " " (one-line l 120)) "")))
-   ;(if-let [d (r "cwd")] [(fact "folder" (dialog/home-abbreviated d))] [])
+   ;(if-let [d (r "cwd")] [(fact "folder" (util/home-abbreviated d))] [])
    (fact "session" (r "session"))
    ;(if-let [t (r "timeout")] [(fact "timeout" (duration-text t))] [])
    ;(if-let [c (r "check")] [(fact "check" c)] [])

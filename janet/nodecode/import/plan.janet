@@ -446,7 +446,7 @@
   "The heading FACT's text lands under: its world, or the path of a home
   read at one, and its file."
   [fact]
-  (string "## " (if (worlds/find-world (fact :world)) (fact :world) (text/home-abbreviated (fact :world)))
+  (string "## " (if (worlds/find-world (fact :world)) (fact :world) (util/home-abbreviated (fact :world)))
           " — " (fact :source)))
 
 (def- heading-peg (peg/compile ~(* "## " (<- (some (if-not (* " — " (if-not (set " \t\r\n") 1)) 1))) " — " (if-not (set " \t\r\n") 1))))
@@ -487,14 +487,14 @@
   (defn pieces-now [] (rules-pieces (or (util/slurp-or destination) "")))
   (defn read-from [fact]
     (def h (find |(= (fact :world) (home/home-world-name $)) (plan :homes)))
-    (text/home-abbreviated
+    (util/home-abbreviated
       (if h
         (let [r (first (h :roots))] (string (if (string/has-suffix? "/" r) r (string (util/dirname r) "/")) (fact :source)))
         (fact :source))))
   (defn again [fact]
     (if (worlds/find-world (fact :world))
       (string "nodecode import " (fact :world))
-      (string "nodecode import --source " (text/home-abbreviated (fact :world)))))
+      (string "nodecode import --source " (util/home-abbreviated (fact :world)))))
   (defn plain [s] (string/replace-all "\r" "" s))
   (var pieces (pieces-now))
   (each fact facts
@@ -517,7 +517,7 @@
         ["skipped" (if (> (measure body) limit)
                      (string "left out: " (read-from fact) " is " (text/size-text (measure body)) ", past the "
                              (text/size-text limit) " " reader " reads — trim it and run `" (again fact) "'")
-                     (string "left out: with it " (text/home-abbreviated destination) " would be " (text/size-text size)
+                     (string "left out: with it " (util/home-abbreviated destination) " would be " (text/size-text size)
                              ", past the " (text/size-text limit) " " reader " reads — trim " (read-from fact)
                              " or what is already there, and run `" (again fact) "'"))]
         (do (set pieces (landed pieces))
@@ -744,7 +744,7 @@
     (def note (when (and (not (empty? own)) (not (plan :overwrite)))
                 (string (string/join own ", ") " kept here win" (if (> (length own) 1) "" "s")
                         " (--overwrite replaces " (if (> (length own) 1) "them" "it") ")")))
-    (def keys-of [:fact (first fs) :src (text/home-abbreviated lib)
+    (def keys-of [:fact (first fs) :src (util/home-abbreviated lib)
                   :destination (string linked-skills-cell "/" name) :detail @{:skills (length fs)}])
     (cond
       (and linked (empty? forget))
@@ -919,7 +919,7 @@
         (add-item plan "mcp" "skipped" :fact f :destination (string "mcp.servers." name)
                   :reason (string "left out, being secrets: " (string/join left ", ")
                                   ". They stay in that home. The mcp folder takes env and headers only from config.jsonc, so add them under mcp.servers."
-                                  name " in " (text/home-abbreviated (paths/config-path)) " yourself, and chmod 600 that file"))))))
+                                  name " in " (util/home-abbreviated (paths/config-path)) " yourself, and chmod 600 that file"))))))
 
 # --- channels ---------------------------------------------------------------------
 
@@ -1310,7 +1310,7 @@
                  (if (and (= "imported" (item :status)) (not (plan :applied))) "would import" (item :status))
                  (if (item :source) (string " " (item :source)) "")
                  (if (and (item :destination) (not (empty? (item :destination))))
-                   (string " → " (text/home-abbreviated (item :destination))) "")
+                   (string " → " (util/home-abbreviated (item :destination))) "")
                  (if (item :reason) (string " — " (item :reason)) "")
                  "\n"))
   (each h (plan :homes)
@@ -1318,7 +1318,7 @@
   (each note (plan :notes) (buffer/push out "  [note] " note "\n"))
   (buffer/push out "summary: " (summary-line plan) "\n")
   (when (plan :report-path)
-    (buffer/push out "report: " (text/home-abbreviated (plan :report-path)) "\n"))
+    (buffer/push out "report: " (util/home-abbreviated (plan :report-path)) "\n"))
   (string out))
 
 # --- as JSON ---------------------------------------------------------------------------

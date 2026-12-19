@@ -292,7 +292,7 @@
   [model run found]
   (dialog/open-picker-dialog
     model "Setup"
-    [;(seq [f :in found] (row :label (string "Bring over " ((f :world) :label)) :value f :detail (dialog/home-abbreviated (f :root))))
+    [;(seq [f :in found] (row :label (string "Bring over " ((f :world) :label)) :value f :detail (util/home-abbreviated (f :root))))
      (row :label "Not now" :value :skip :detail "nothing read; /import brings it later")]
     (fn [model f]
       (if (= f :skip)

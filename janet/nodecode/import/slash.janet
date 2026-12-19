@@ -11,6 +11,7 @@
 # reaches for no module it does not need.
 
 (import ../organism)
+(import ../util)
 (import ./text)
 (import ./worlds)
 (import ./source)
@@ -120,7 +121,7 @@
           (text/fail "unknown word " w ": /import alone offers what it reads")))
       (def p (api/run-import :src src :overwrite overwrite :keep-running (not takeover)
                              :only only :apply yes :store st))
-      (def report (when (p :report-path) (string "the report is in " (text/home-abbreviated (p :report-path)))))
+      (def report (when (p :report-path) (string "the report is in " (util/home-abbreviated (p :report-path)))))
       # The report is a file, and the notice and the text say where.
       (organism/notice (if report
                          (string "import " (plan/plan-source-line p) (if (p :applied) "" " (dry run)") ": "

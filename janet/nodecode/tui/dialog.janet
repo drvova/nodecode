@@ -453,10 +453,6 @@
   (put dialog :view-offset offset)
   [selection offset visible])
 
-(defn home-abbreviated "PATH with the operator's home written ~." [path]
-  (def home (string/trimr (util/home-dir) "/\\"))
-  (if (and (pos? (length home)) (not= home ".") (util/path-within? path home)) (string "~" (string/slice path (length home))) path))
-
 (defn dialog-entry-segs
   "One list row: the primary column in the accent while selected, the
   system tone otherwise, trailing fields muted, two spaces between columns."
@@ -532,7 +528,7 @@
       (array/push segs (seg :text (string gap detail) :tone :muted))))
   (def left (and selected room (pos? (length (row :path))) (- room (lay/segs-display-width segs) 2)))
   (if (and left (>= left 8))
-    (array/push segs (seg :text (string "  " (paint/clipped-path (home-abbreviated (row :path)) left)) :tone :muted))
+    (array/push segs (seg :text (string "  " (paint/clipped-path (util/home-abbreviated (row :path)) left)) :tone :muted))
     segs))
 
 (defn summary-shown

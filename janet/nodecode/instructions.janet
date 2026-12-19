@@ -20,14 +20,6 @@
       (each u ["MB" "GB" "TB"] (when (>= size 1024) (set size (/ size 1024)) (set unit u)))
       (string/format "%.1f %s" size unit))))
 
-(defn- home-abbreviated
-  "PATH with the operator's home written `~'."
-  [path]
-  (def home (string/trimr (paths/account-home) "/\\"))
-  (cond (util/same-path? path home) "~"
-        (util/path-within? path home) (string "~" (string/slice path (length home)))
-        path))
-
 # Upstream: engine/context.lisp's instructions files.  Every folder from the
 # session's directory up to / may hold one, the first name whose text is
 # readable and not blank winning within a folder, and all of them ride as
@@ -59,7 +51,7 @@
   [path text &opt held]
   (def held (or held 0))
   (def bytes (length text))
-  (def shown (home-abbreviated path))
+  (def shown (util/home-abbreviated path))
   (cond
     (> bytes instructions-byte-limit)
     (string shown " is not read: " (size-text bytes) " — trim to " (size-text instructions-byte-limit))

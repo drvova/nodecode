@@ -319,6 +319,21 @@
            (or (path-separator? (get path (length directory)))
                (and (pos? (length directory)) (path-separator? (last directory)))))))
 
+(defn home-abbreviated
+  "PATH with the operator's home (home-dir) written `~', the inverse of
+  expand-home: the home itself `~', a path beneath it `~/...' (on Windows
+  found whatever its case and slashes, the rest written with `/'); a home
+  of `.' (none known) abbreviates nothing."
+  [path]
+  (def path (string path))
+  (def home (string/trimr (home-dir) "/\\"))
+  (cond (or (empty? home) (= home ".")) path
+        (same-path? path home) "~"
+        (path-within? path home)
+        (let [rest (string/slice path (length home))]
+          (string "~" (if windows? (string/replace-all "\\" "/" rest) rest)))
+        path))
+
 (defn real-path
   "P with every link on the way to it followed, or nil when nothing is there
   (lib/os.lisp real-path).  On Windows the file's own handle says where it

@@ -324,7 +324,7 @@
   # (session-tree-rows leaves out a folder with less): a wider floor ran
   # past the column, which cut it to a lone `…'.
   (def width (max 6 (or width 32)))
-  (def p (dialog/home-abbreviated (or path "")))
+  (def p (util/home-abbreviated (or path "")))
   (if (<= (length p) width) p
     (let [parts (filter |(not (empty? $)) (string/split "/" p))]
       (var tail (last parts))
@@ -1390,12 +1390,7 @@
   folder, NAME in this shell's folder when ARGS is empty."
   [args name]
   (def args (string/trim args))
-  (def home (util/home-dir))
-  (def given (cond (empty? args) nil
-                   (and home (or (= args "~") (string/has-prefix? "~/" args)
-                                 (and util/windows? (string/has-prefix? "~\\" args))))
-                   (string home (string/slice args 1))
-                   (util/resolve-path args)))
+  (def given (unless (empty? args) (util/resolve-path args)))
   (defn tidy
     # `work/../RE' as `RE': the path said back is the file written.
     [p]
@@ -1456,7 +1451,7 @@
   refuses it.  ERR, the system's own words, when none of those holds."
   [path err]
   (def here (string (os/cwd) "/"))
-  (defn shown [p] (if (string/has-prefix? here p) (string "./" (string/slice p (length here))) (dialog/home-abbreviated p)))
+  (defn shown [p] (if (string/has-prefix? here p) (string "./" (string/slice p (length here))) (util/home-abbreviated p)))
   (var dir (util/dirname path))
   (while (and (not (os/stat dir)) (not= dir (util/dirname dir))) (set dir (util/dirname dir)))
   (cond
@@ -1472,7 +1467,7 @@
   [model path]
   (def here (string (os/cwd) "/"))
   (def shown (if (string/has-prefix? here path) (string "./" (string/slice path (length here)))
-               (dialog/home-abbreviated path)))
+               (util/home-abbreviated path)))
   (def lead "Exported to ")
   (string lead (text/clip-path shown (max 20 (- (composer/status-width model) (length lead))))))
 
@@ -1521,7 +1516,7 @@
         # The folder by its end, the part that names it, cut to the detail
         # column a panel this wide gives (about half).
         [(row :label "This folder" :value :here
-              :detail (let [p (text/clip-path (dialog/home-abbreviated here)
+              :detail (let [p (text/clip-path (util/home-abbreviated here)
                                                (max 16 (div (- (or (model :term-width) 80) 12) 2)))]
                         # `…/tail', as the sessions list writes a cut folder.
                         (if (string/has-prefix? "/…/" p) (string/slice p 1) p)))

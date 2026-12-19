@@ -453,11 +453,10 @@
   # The path on a line of its own, so a wrapped status never breaks it,
   # and from ~ when it is under the account's home: short enough to fit.
   (def path (string folder "/" (name-of (job "text"))))
-  (def h (string/trimr (or (util/home-dir) "") "/\\"))
   (string "Backed up" (if-let [s (size-of (job "text"))] (string " (" s ")") "")
           "; it holds this home's keys, so keep it where you keep passwords:\n"
           # Still too long for the row, the folders give way, never the file's name.
-          (let [shown (if (and (pos? (length h)) (string/has-prefix? (string h "/") path)) (string "~" (string/slice path (length h))) path)]
+          (let [shown (util/home-abbreviated path)]
             (if width (text/clip-path shown (max 20 width)) shown))))
 
 (var backup-poll-seconds "How often /backup reads the job while it runs." 0.5)
@@ -785,7 +784,7 @@
     model "Import"
     [;(seq [f :in found]
         (row :label (string "Bring over " ((f :world) :label)) :value [((f :world) :name) ((f :world) :label)]
-             :detail (dialog/home-abbreviated (f :root))))
+             :detail (util/home-abbreviated (f :root))))
      (row :label "A folder…" :value :folder :detail "another harness's home at a path")]
     (fn [model v]
       (if (= v :folder)

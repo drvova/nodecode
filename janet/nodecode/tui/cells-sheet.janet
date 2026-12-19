@@ -29,6 +29,7 @@
 
 (import ../generations)
 (import ./sheet)
+(import ../util)
 (import ./format)
 (import ./dialog)
 (import ./composer)
@@ -147,7 +148,7 @@
    ;(if-let [k (r "kind")] [[(string "Kind: " k) :muted]] [])
    ;(if-let [c (r "commands")] [[(string "Commands: " (string/join (map |(string "/" $) c) " ")) :muted]] [])
    ;(if-let [why (r "kept")] [[(string "Stays on: " why) :muted]] [])
-   ;(if-let [d (r "folder")] [["Folder: " :muted (dialog/home-abbreviated d)]] [])])
+   ;(if-let [d (r "folder")] [["Folder: " :muted (util/home-abbreviated d)]] [])])
 
 (defn open-cells-sheet
   "/cells: every cell, the chosen one laid open; the hub's on its tab."

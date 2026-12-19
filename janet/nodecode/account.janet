@@ -721,18 +721,6 @@
   (buffer/push out (next-step lead prov))
   (string out))
 
-(defn- home-abbreviated
-  "P with the operator's home written `~' (lib/paths.lisp home-abbreviated):
-  a Windows path comes spelled with `\\' or `/' and in either case, so the
-  home is found in it whatever its spelling, and the rest is written with `/'."
-  [p]
-  (def h (paths/account-home))
-  (defn slashed [t] (if util/windows? (string/replace-all "\\" "/" t) t))
-  (defn folded [t] (if util/windows? (string/ascii-lower (slashed t)) t))
-  (if (and h (pos? (length h)) (string/has-prefix? (string (folded h) "/") (folded p)))
-    (string "~" (slashed (string/slice p (length h))))
-    p))
-
 (defn login
   "Sign this machine in: with MODE, in a browser -- the page opened where
   there is a display, printed always -- then the account's meter; with CODE
@@ -756,7 +744,7 @@
                     "\nCheck the machine shown there and approve it. Waiting for approval (Ctrl+C cancels).\n")))
   (def reply (await c :request request :clock clock :wait wait :again again))
   (def name (reply "name"))
-  (def saved (home-abbreviated (paths/auth-path)))
+  (def saved (util/home-abbreviated (paths/auth-path)))
   (login-save reply)
   (save-machine-link (c :id) (c :poll))
   (def lead (default-model reply :request usage-request))
