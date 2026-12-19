@@ -2839,4 +2839,13 @@ print(json.dumps({"seen": seen}))
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (find |(string/find "esc close" $) rows) (string "then Esc closes: " (string/format "%q" rows))))
 
+(deftest "a dialog's one-row stub says what Esc does as its footer would: back to the list it came from"
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 80 5))
+  (dialog/set-dialog model (dialog/picker-dialog :title "Rename session" :input-label "Name" :input "tea"
+                                                 :hint "enter save  esc back"))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def stub (find |(string/find "Rename session" $) rows))
+  (check (and stub (string/find "esc back" stub)) (string/format "%q" rows)))
+
 (finish)

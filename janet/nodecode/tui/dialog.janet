@@ -1326,37 +1326,48 @@
         (model :return-to) "back"
         verb))
 
+(defn- footer-key-units
+  "DIALOG's footer keys as units, [KEY WORDS] each or a plain run: its
+  :footer-hints (a set's name, a list, or a function of the dialog), else
+  its hint split at its two-space runs."
+  [dialog]
+  # Hints may be a function of the dialog, for keys that depend on the row.
+  (def given (let [h (dialog :footer-hints)] (if (function? h) (h dialog) h)))
+  (def hints (if (indexed? given) given (get footer-hint-sets given)))
+  (def hint (or (when-let [f (dialog :hint-for)] (f dialog)) (dialog :hint)
+                (cond (dialog :on-detail) "enter select  i details  esc close"
+                      (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ "
+                              (if (report-rows? (picker-visible-rows dialog)) "scroll" "navigate")
+                              (if (dialog :searchable) "  type search" "")))))
+  (or hints (hint-key-units hint)))
+
+(defn- esc-back
+  "UNIT, a footer key, with what Esc does now when it is Esc's: a typed
+  search makes it \"clear search\", a step with a way back \"back\"."
+  [model dialog unit]
+  # "esc/ctrl+r close" too: Esc is what clears a search.
+  (if (not (and (indexed? unit) (string/has-prefix? "esc" (unit 0)) (index-of (unit 1) ["close" "back" "skip"]))) unit
+    (let [verb (esc-verb model dialog (unit 1))]
+      (cond (= verb "clear search") ["esc" verb]
+            (= verb (unit 1)) unit
+            [(unit 0) verb]))))
+
 (defn- docked-footer
   "The panel's footer: a blank, the key row (:keys) -- the hints that fit,
   or a status said in the last five seconds -- a blank."
   [model dialog width surface]
-  # Hints may be a function of the dialog, for keys that depend on the row.
-  (def given (let [h (dialog :footer-hints)] (if (function? h) (h dialog) h)))
-  (def hints (if (indexed? given) given (get footer-hint-sets given)))
   # A status said since the panel opened (under the press that opened it,
   # or later) takes its key row a while; one said under an earlier press
   # belongs to whatever was there, and leaves the keys alone.
   (def said (let [s (composer/active-status model)]
               (and s (not (s :ambient)) (< (- (os/clock :monotonic) (s :born)) 5)
                    (>= (or (s :epoch) 0) (or (dialog :opened-epoch) 0)) s)))
-  (def hint (or (when-let [f (dialog :hint-for)] (f dialog)) (dialog :hint)
-                (cond (dialog :on-detail) "enter select  i details  esc close"
-                      (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ "
-                              (if (report-rows? (picker-visible-rows dialog)) "scroll" "navigate")
-                              (if (dialog :searchable) "  type search" "")))))
   (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
   # With no row to act on, the keys that act on a row are left out.
   (def rowless (and (nil? (dialog :input-label)) (empty? (picker-visible-rows dialog))))
   (defn row-key? [unit] (and (indexed? unit) (index-of (unit 0) ["enter" "↑↓" "→" "←" "←→" "space" "f2" "i" "del" "ctrl+r"])))
   # A step with a way back says so: Esc there returns to the list it came from.
   # While a search is typed Esc clears it first, and says so.
-  (defn esc-back [unit]
-    # "esc/ctrl+r close" too: Esc is what clears a search.
-    (if (not (and (indexed? unit) (string/has-prefix? "esc" (unit 0)) (index-of (unit 1) ["close" "back" "skip"]))) unit
-      (let [verb (esc-verb model dialog (unit 1))]
-        (cond (= verb "clear search") ["esc" verb]
-              (= verb (unit 1)) unit
-              [(unit 0) verb]))))
   # Scroll keys are left out while every row already shows.
   (def still (let [[docked reach whole] (docked-dialog-heights model dialog)]
                (>= (if (model :dialog-fullscreen) reach docked) whole)))
@@ -1364,7 +1375,7 @@
   # A report's arrows scroll: no row is walked.
   (def report (report-rows? (picker-visible-rows dialog)))
   (defn arrows [unit] (if (and report (indexed? unit) (= "↑↓" (unit 0)) (= "navigate" (unit 1))) ["↑↓" "scroll"] unit))
-  (def units (seq [unit :in [;(map esc-back (filter |(not (or (and rowless (row-key? $)) (scroll-key? $))) (map arrows (or hints (hint-key-units hint)))))
+  (def units (seq [unit :in [;(map |(esc-back model dialog $) (filter |(not (or (and rowless (row-key? $)) (scroll-key? $))) (map arrows (footer-key-units dialog))))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]
@@ -1415,7 +1426,9 @@
   # beside the word (or all of it, shorter) lets the word go, and then
   # the field's label.
   (def free (- (docked-panel-room width) (theme/text-display-width title) 2))
-  (def esc (let [e (string "esc " (esc-verb model dialog "close"))]
+  # Esc's word is the footer's: a step's own (\"back\", \"cancel\") stands.
+  (def esc (let [unit (or (find |(and (indexed? $) (string/has-prefix? "esc" ($ 0))) (footer-key-units dialog)) ["esc" "close"])
+                 e (string/join (esc-back model dialog unit) " ")]
              (when (>= (- free docked-panel-lane-gap (theme/text-display-width e)) (min 8 value-width)) e)))
   (def room (if esc (- free docked-panel-lane-gap (theme/text-display-width esc)) free))
   (def lead (if (and label (>= (- room (theme/text-display-width label) 2) (min 8 value-width))) (string label "  ") ""))
