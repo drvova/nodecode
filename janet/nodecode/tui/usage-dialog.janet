@@ -140,11 +140,12 @@
                        (if (pos? (or (usage/field (usage/field usage "side_calls") "calls") 0))
                          "of prompt reads, side work included" "of the prompt reads")]
                       ["First word, typical" (usage/ms-text (usage/field usage "wait_p50_ms"))
-                       (string "slow ones " (usage/ms-text (usage/field usage "wait_p90_ms")))]
+                       # No wait timed: the value's lone `-' says so, no `slow ones -'.
+                       (let [slow (usage/field usage "wait_p90_ms")] (if (number? slow) (string "slow ones " (usage/ms-text slow)) ""))]
                       ["Failed turns" (util/grouped (or (usage/field totals "failed_turns") 0)) "ended in an error"]]]
            (seq [[name value words] :in stats]
              (def value (string value))
-             (r name (string value "  " words) :detail-cols [value words] :detail-cols-words true)))
+             (r name (if (empty? words) value (string value "  " words)) :detail-cols [value words] :detail-cols-words true)))
         ;(table "Models" "calls · cache hit · spend" (array/slice models 0 (min 8 (length models)))
                 |(string (usage/field $ "model"))
                 |(string (util/grouped (or (usage/field $ "calls") 0)) " · " (format/share-percent (usage/field $ "cached_share"))

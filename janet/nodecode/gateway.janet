@@ -527,6 +527,8 @@
     (= kind "organism_report")
     (result! client cmd "accepted"
              :response @{"version" organism/version "cells" (cells/report) "pid" (os/getpid)
+                         "profile" (paths/profile-name) "started_at" (or (state :started-at) :null)
+                         "turns" (length (state :running))
                          "tasks" (length (tasks/running)) "cursor" (store/cursor (organism/store))
                          "boot" (organism/state :boot)})
     (= kind "shutdown")

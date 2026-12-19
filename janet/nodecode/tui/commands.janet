@@ -1180,8 +1180,9 @@
          :tone :danger :wrap true)))
 
 (defn open-status-dialog
-  "The serving organism right now: version, uptime, the target, cells that
-  failed, running tasks, today's usage.  Enter refreshes."
+  "The serving organism right now: version, profile, uptime, active turns,
+  the target, cells that failed, running tasks, today's usage.  Enter
+  refreshes."
   [model]
   (def d (dialog/open-picker-dialog model "Status" @[] nil :kind :status :empty-label "Reading…"
                                     :hint "enter refresh  esc close  ↑↓ scroll"))
@@ -1195,7 +1196,14 @@
                  # earlier Enter, still out, finds them replaced and adds nothing.
                  (def rows @[;(if (empty? failed) [] [(row :label "Needs a look" :heading true :tone :danger) ;failed])
                                 (row :label "Runtime" :heading true)
-                                (row :label "Version" :detail (string (or (rep "version") "?") " · pid " (rep "pid")))
+                                (row :label "Version" :detail (string (or (rep "version") "?")))
+                                (row :label "Profile" :detail (string (or (rep "profile") "?")))
+                                # The pid after the uptime, so a narrow panel cuts it, not the version.
+                                (row :label "Uptime" :detail (string (if (number? (rep "started_at"))
+                                                                       (util/duration-text (- (os/time) (rep "started_at")))
+                                                                       "?")
+                                                                     " · pid " (rep "pid")))
+                                (row :label "Active turns" :detail (string (or (rep "turns") 0)))
                                 # The runtime's own fibers (pollers and the like), not the model's
                                 # execs: /execs and the footer count those.
                                 (row :label "Runtime tasks" :detail (string (or (rep "tasks") 0)))

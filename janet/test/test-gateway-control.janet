@@ -298,6 +298,8 @@
     (def r (try (ev/with-deadline 5 (client/command conn {"type" "organism_report"})) ([_] nil)))
     (ev/give gate true)
     (check (= "accepted" (get r "status")) "answered while the detached op waits")
+    (check (string? (get-in r ["response" "profile"])) "the report names the profile /status shows")
+    (check (number? (get-in r ["response" "turns"])) "and counts the active turns")
     (def done (client/command conn {"type" "organism_report"}
                               (fn [f] (put conn :slow (get-in f ["payload" "result" "message"])))))
     (check (= "accepted" (done "status")))
