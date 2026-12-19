@@ -1103,9 +1103,10 @@
     (or (and (matches :history-previous) (history/composer-history-previous model))
         (and (matches :history-next) (history/composer-history-next model))) nil
     # Up over a one-line draft no earlier prompt starts with would do
-    # nothing at all: it says why.
+    # nothing at all: it says why.  One line as typed, not as shown: a
+    # short window's one-row composer still steps through a longer draft.
     (and (matches :history-previous) (not empty) (nil? (model :history-index))
-         (= 1 (editor/height ed)) (history/composer-cursor-at-end? ed))
+         (= 1 (length (editor/visual-rows ed))) (history/composer-cursor-at-end? ed))
     (composer/show-status model (string "No earlier prompt starts \"" (util/one-line (editor/value ed) :cap 32) "\"") :held true)
     (when-let [action (cond (matches :page-up) :page-up (matches :page-down) :page-down
                             (not empty) nil

@@ -2802,4 +2802,15 @@
       (check (string/has-prefix? said (status-said model)) (string line ": " (status-said model)))))
   (each w ["7days" "7 Days" "week" "30days" "month"] (check (usage/range-word w) w)))
 
+(deftest "composer: Up on a short window's one-row composer moves up a longer draft"
+  (def model (frame-model 40 8))
+  (type-string model "line one")
+  (frame/update model (msg/key :enter :mod msg/mod-alt))
+  (type-string model "line two")
+  (frame/compose-frame model)
+  (press model :up)
+  (type-string model "X")
+  (check (= "line oneX\nline two" (composer-value model)) (composer-value model))
+  (check (not (string/find "No earlier prompt" (status-said model))) (status-said model)))
+
 (finish)
