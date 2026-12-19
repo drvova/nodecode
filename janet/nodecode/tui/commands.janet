@@ -254,14 +254,17 @@
   nil)
 
 (defn- named-text
-  "The status a rename says: the new title, then SUFFIX, cut once with an …
-  to the status row's room (the header and the sessions list show it whole)."
-  [model title &opt suffix]
-  (def suffix (or suffix ""))
-  (def room (- (composer/status-width model) (length "Named: ") (text/display-width suffix)))
+  "The status a rename says: the new title, then NOTES, cut once at a word
+  with an … to the status row's room (the header and the sessions list show
+  it whole).  NOTES, least needed first, give way while the name would keep
+  fewer than 24 columns."
+  [model title &opt notes]
+  (var notes (or notes []))
+  (defn room [] (- (composer/status-width model) (length "Named: ") (text/display-width (string ;notes))))
+  (while (and (not (empty? notes)) (< (room) 24)) (set notes (slice notes 1)))
   # Saved empty, the name is cleared: say what names it now.
   (if (and (string? title) (pos? (length (string/trim title))))
-    (string "Named: " (text/clip title (max 8 room)) suffix)
+    (string "Named: " (text/segs-text (text/clip-segs [{:text title}] (max 8 (room)) :mark "…")) ;notes)
     "Name cleared: the first prompt's line names the session"))
 
 (defn- name-session
@@ -275,8 +278,8 @@
               (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
                 (do (when (= sid (session-id model)) (put model :session-title (v "title")))
                   (show model (named-text model (v "title")
-                                          (string (if cut " · cut to 64 characters" "")
-                                                  (if (v "pending") " · kept once you send a prompt" ""))))
+                                          [;(if cut [" · cut at a word (64-character limit)"] [])
+                                           ;(if (v "pending") [" · kept once you send a prompt"] [])]))
                   (when after (after model (v "title"))))))))
 
 (defn rename-session
