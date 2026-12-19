@@ -2,7 +2,7 @@ nil
 "hello group"
 nil
 "bad slot #2, expected string, got 5"
-"bad slot #2, expected integer, got \"x\""
+"bad slot #2, expected 32 bit signed integer, got \"x\""
 "unknown socket option :ipv6-bogus"
 nil
 nil

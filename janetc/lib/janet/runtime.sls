@@ -3774,7 +3774,7 @@
                     [(string=? name "so-keepalive") (sock-setopt (jsock-fd s) sol-socket so-keepalive (bool) 4)]
                     [(string=? name "tcp-nodelay") (sock-setopt (jsock-fd s) 6 1 (bool) 4)]
                     [(string=? name "ip-multicast-ttl")
-                     (unless (and (fixnum? v) (fx>= v 0)) (jfail "bad slot #2, expected integer, got ~a" ($describe v)))
+                     (unless (and (fixnum? v) (<= -2147483648 v 2147483647)) (jfail "bad slot #2, expected 32 bit signed integer, got ~a" ($describe v)))
                      (sock-setopt (jsock-fd s) 0 ip-multicast-ttl v (if macos? 1 4))]
                     [(member name '("ip-add-membership" "ip-drop-membership" "ipv6-join-group" "ipv6-leave-group"))
                      (unless (string? v) (jfail "bad slot #2, expected string, got ~a" ($describe v)))
@@ -3786,7 +3786,7 @@
                                                 [else ipv6-leave-group])
                                           (sock-mreq v6? v)))]
                     [(member name '("ipv6-multicast-hops" "ipv6-unicast-hops"))
-                     (unless (fixnum? v) (jfail "bad slot #2, expected integer, got ~a" ($describe v)))
+                     (unless (and (fixnum? v) (<= -2147483648 v 2147483647)) (jfail "bad slot #2, expected 32 bit signed integer, got ~a" ($describe v)))
                      (sock-setopt (jsock-fd s) 41 (if (string=? name "ipv6-unicast-hops") ipv6-unicast-hops ipv6-multicast-hops) v 4)]
                     [else (jfail "unknown socket option ~a" ($describe opt))])])
       (unless (fx= r 0) (jfail "setsockopt(~a): ~a" ($describe opt) (sock-lasterr)))

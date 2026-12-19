@@ -918,6 +918,9 @@
              [(and (not free-symbol-hook) (runtime-prefixed? x)) `(jmodule-ref ',x)]
              [else (fail "unknown symbol ~a" x)])]
       [(jkw? x) (kw-ref x)]
+      ;; emit.c loads an integer-valued literal in int16 range with JOP_LOAD_INTEGER, so an
+      ;; evaluated -0.0 literal is +0 (quoted data and scan-number keep the sign).
+      [(and (flonum? x) (fl= x 0.0)) (fl+ x 0.0)]
       [(eq? x jnil) '(void)]
       [(vector? x) (lower-elements 'vector (vector->list x) env)]
       [(jarray? x) (lower-elements '$make-array ($->list x) env)]
