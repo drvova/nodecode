@@ -503,6 +503,14 @@ same way; compile time is a warm-cache `build --exe`):
   Sockets are driven with recv/send through the FFI. Reads and accepts suspend only the current
   task and take Janet's optional timeout (as do `ev/read` and `ev/chunk` on pipes); writes
   block and ignore a timeout. Not implemented: Unix domain sockets on Windows (Janet has none there either).
+  Socket errors carry Janet's text: `janet_ev_lasterr` is `strerror(errno)` (FormatMessage on
+  Windows), as in `setsockopt(:so-broadcast): Bad file descriptor`, `could not connect socket: ...`,
+  `could not listen on file descriptor: ...`; a server that binds no address raises
+  `could not bind to any sockets`. Connects are blocking here, so a refused connect raises
+  `could not connect socket: Connection refused` where Janet's non-blocking connect may report
+  the bare `Connection refused` from its event loop. `file/open` with the `n` flag raises
+  `failed to open file <path>: <strerror>`; the cause is read from Chez's open condition
+  (missing, permission, exists), so other causes give Chez's message.
 - 64-bit integers (`inttypes.c`): `int/s64`, `int/u64`, `int/to-number`, `int/to-bytes`, the
   reader literals `-258:s`, `0xff:u` (and `:n`), printing (`string` gives the digits, `%q`
   `<core/s64 N>`, `%j` the literal), and the methods `+ - * / % div mod & | ^ ~ << >>`

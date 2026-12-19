@@ -2760,7 +2760,21 @@
       [(path) ($file/open path jnil)]
       [(path mode) (let ([m (mode-string 'file/open mode)])
                      (file-mode-sandbox m)
-                     (guard (c [(i/o-error? c) jnil]) (open-jfile path m)))]))
+                     (guard (c [(i/o-error? c)
+                                (if (memv #\n (string->list m))
+                                    (jfail "failed to open file ~a: ~a" (to-string path) (open-error-text c))
+                                    jnil)])
+                       (open-jfile path m)))]))
+  ;; strerror(errno) for a failed open, as Janet's file/open :n reports it. Chez's open
+  ;; conditions name the cause, not errno, so the common causes map to their errno values
+  ;; (ENOENT, EACCES, EEXIST) and the C library supplies the text.
+  (define (c-strerror n) (load-libc!) ((foreign-procedure "strerror" (int) string) n))
+  (define (open-error-text c)
+    (cond [(i/o-file-does-not-exist-error? c) (c-strerror 2)]
+          [(i/o-file-protection-error? c) (c-strerror 13)]
+          [(i/o-file-already-exists-error? c) (c-strerror 17)]
+          [(message-condition? c) (condition-message c)]
+          [else "unknown error"]))
   (define (file-in who f)
     (unless (jfile? f) (jfail "~a: expected core/file, got ~a" who ($describe f)))
     (or (open-in f) (jfail "~a: file not open for reading" who)))
@@ -3468,15 +3482,35 @@
                   (do ([i 0 (fx+ i 1)]) ((fx= i len)) (bytevector-u8-set! b i (foreign-ref 'unsigned-8 p i)))
                   (loop (foreign-ref 'uptr ai (+ 16 w w w)) (cons (cons (foreign-ref 'int ai 4) b) acc)))))))))
   ;; A socket of the given type for the first address where (f fd sockaddr) returns 0.
+  ;; janet_ev_lasterr: the text of the last socket error, strerror(errno) on POSIX and
+  ;; FormatMessage(GetLastError()) on Windows. Read right after the failing call.
+  (define (sock-lasterr) (if windows? (win-last-error-string) (last-errno-string)))
+  ;; The message Janet's net.c raises when step (bind-out, bind, listen or connect) failed.
+  (define (sock-step-message step)
+    (let ([e (sock-lasterr)])
+      (case step
+        [(bind-out) (format "could not bind outgoing address: ~a" e)]
+        [(bind) (format "could not bind socket: ~a" e)]
+        [(listen) (format "could not listen on file descriptor: ~a" e)]
+        [else (format "could not connect socket: ~a" e)])))
+  ;; A socket on the first address of host:port on which (f fd sockaddr) returned 0; f
+  ;; otherwise returns the failed step. As in Janet, a server that binds no address raises
+  ;; "could not bind to any sockets", and listen and outgoing-bind failures raise at once.
   (define (open-socket who host port passive type f)
-    (let loop ([as (resolve who host port passive type)])
-      (when (null? as) (jfail "~a: could not ~a ~a:~a" who (if passive "bind" "connect") (to-string host) (to-string port)))
+    (let loop ([as (resolve who host port passive type)] [msg #f])
+      (when (null? as)
+        (cond [passive (jfail "could not bind to any sockets")]
+              [msg (jfail "~a" msg)]
+              [else (jfail "~a: could not connect ~a:~a" who (to-string host) (to-string port))]))
       (let ([fd (sock-new (car (car as)) type)])
-        (cond [(not fd) (loop (cdr as))]
-              [(fx= 0 (f fd (cdr (car as))))
-               (unless windows? (set-cloexec! fd))
-               fd]
-              [else (sock-close! fd) (loop (cdr as))]))))
+        (if (not fd)
+            (loop (cdr as) msg)
+            (let ([step (f fd (cdr (car as)))])
+              (if (eqv? step 0)
+                  (begin (unless windows? (set-cloexec! fd)) fd)
+                  (let ([m (sock-step-message step)])
+                    (sock-close! fd)
+                    (if (memq step '(listen bind-out)) (jfail "~a" m) (loop (cdr as) m)))))))))
   ;; A sockaddr_un for (net/connect :unix path): AF_UNIX is 1 everywhere. Linux has a 16-bit
   ;; sun_family and a 108-byte sun_path, and a leading @ names an abstract socket (address
   ;; cut to the path's length); macOS has sun_len and an 8-bit sun_family, then 104 bytes.
@@ -3499,12 +3533,13 @@
   (define (open-unix-socket who path type f)
     (let* ([sa (unix-sockaddr who path)] [fd (sock-new 1 type)])
       (unless fd (jfail "could not create socket"))
-      (unless (fx= 0 (f fd sa))
-        (sock-close! fd)
-        (jfail "~a: could not ~a ~a" who (if (eq? who 'net/connect) "connect to" "bind") (to-string path)))
+      (let ([step (f fd sa)])
+        (unless (eqv? step 0)
+          (let ([m (sock-step-message step)]) (sock-close! fd) (jfail "~a" m))))
       ((foreign-procedure "fcntl" (uptr int int) int) fd 2 1)
       fd))
-  (define (sock-connect fd sa) ((foreign-procedure "connect" (uptr u8* int) int) fd sa (bytevector-length sa)))
+  (define (sock-connect fd sa)
+    (if (fx= 0 ((foreign-procedure "connect" (uptr u8* int) int) fd sa (bytevector-length sa))) 0 'connect))
   (define (sock-bind fd sa) ((foreign-procedure "bind" (uptr u8* int) int) fd sa (bytevector-length sa)))
   ;; (net/connect host port &opt type bindhost bindport)
   (define ($net/connect host port . opt) (sandbox-assert sb-net-connect)
@@ -3519,7 +3554,7 @@
                       (open-unix-socket 'net/connect port type sock-connect)
                       (open-socket 'net/connect host port #f type
                                    (lambda (fd sa)
-                                     (if (and bind-to (not (fx= 0 (sock-bind fd bind-to)))) -1 (sock-connect fd sa)))))
+                                     (if (and bind-to (not (fx= 0 (sock-bind fd bind-to)))) 'bind-out (sock-connect fd sa)))))
                   (if (fx= type 1) 'stream 'dgram))))
   ;; (net/socket &opt type family): an unbound socket. AF_INET is 2 everywhere; AF_INET6 is
   ;; 10 on Linux, 30 on macOS and 23 on Windows; AF_UNSPEC (0) takes getaddrinfo's first.
@@ -3541,9 +3576,10 @@
           [no-reuse (and (fx>= (length opt) 2) (jtruthy (cadr opt)))])
       (define (bind-listen fd sa)
         (unless (or no-reuse windows?) (sock-setopt fd sol-socket so-reuseaddr 1 4))
-        (cond [(not (fx= 0 (sock-bind fd sa))) -1]
+        (cond [(not (fx= 0 (sock-bind fd sa))) 'bind]
               [(fx= type 2) 0]
-              [else ((foreign-procedure "listen" (uptr int) int) fd 1024)]))
+              [(fx= 0 ((foreign-procedure "listen" (uptr int) int) fd 1024)) 0]
+              [else 'listen]))
       (make-jsock (if (unix-host? host)
                       (open-unix-socket 'net/listen port type bind-listen)
                       (open-socket 'net/listen host port #t type bind-listen))
@@ -3605,14 +3641,14 @@
     (if (not (sock-wait s deadline)) (eof-object)
         (let* ([b (make-bytevector (max n 1))]
                [k ((foreign-procedure "recv" (uptr u8* int int) int) (jsock-fd s) b (max n 1) 0)])
-          (cond [(fx< k 0) (jfail "net: read failed")]
+          (cond [(fx< k 0) (jfail "~a" (sock-lasterr))]
                 [(fx= k 0) (eof-object)]
                 [(fx= k (bytevector-length b)) b]
                 [else (let ([h (make-bytevector k)]) (bytevector-copy! b 0 h 0 k) h)]))))
   (define (sock-send s b)
     (let loop ([b b])
       (let ([k ((foreign-procedure "send" (uptr u8* int int) int) (jsock-fd s) b (bytevector-length b) 0)])
-        (cond [(fx< k 0) (jfail "net: write failed")]
+        (cond [(fx< k 0) (jfail "~a" (sock-lasterr))]
               [(fx< k (bytevector-length b))
                (let ([r (make-bytevector (fx- (bytevector-length b) k))])
                  (bytevector-copy! b k r 0 (bytevector-length r)) (loop r))]))))
@@ -3623,7 +3659,7 @@
         (let ([c (if windows?
                      ((foreign-procedure "accept" (uptr uptr uptr) uptr) (jsock-fd l) 0 0)
                      ((foreign-procedure "accept" (uptr uptr uptr) int) (jsock-fd l) 0 0))])
-          (when (eqv? c (if windows? #xFFFFFFFFFFFFFFFF -1)) (jfail "net/accept: accept failed"))
+          (when (eqv? c (if windows? #xFFFFFFFFFFFFFFFF -1)) (jfail "~a" (sock-lasterr)))
           (unless windows? (set-cloexec! c))
           (make-jsock c 'stream))))
   (define ($net/accept-loop l handler)
@@ -3682,7 +3718,8 @@
     (sock-check who s 'stream 'listen 'dgram)
     (let ([sa (make-bytevector 128 0)] [len (make-bytevector 4 0)])
       (bytevector-s32-native-set! len 0 128)
-      (unless (fx= 0 ((foreign-procedure f (uptr u8* u8*) int) (jsock-fd s) sa len)) (jfail "~a: failed" who))
+      (unless (fx= 0 ((foreign-procedure f (uptr u8* u8*) int) (jsock-fd s) sa len))
+        (jfail "Failed to get ~a on ~a: ~a" (substring (symbol->string who) 4 (string-length (symbol->string who))) ($describe s) (sock-lasterr)))
       (let ([r (make-bytevector (bytevector-s32-native-ref len 0))])
         (bytevector-copy! sa 0 r 0 (bytevector-length r))
         (sockaddr-unpack r))))
@@ -3695,7 +3732,7 @@
     (let ([b (make-bytevector (max n 1))] [sa (make-bytevector 128 0)] [len (make-bytevector 4 0)])
       (bytevector-s32-native-set! len 0 128)
       (let ([k ((foreign-procedure "recvfrom" (uptr u8* int int u8* u8*) int) (jsock-fd s) b (max n 1) 0 sa len)])
-        (when (fx< k 0) (jfail "net/recv-from: read failed"))
+        (when (fx< k 0) (jfail "~a" (sock-lasterr)))
         (let ([r (make-bytevector k)] [a (make-bytevector (bytevector-s32-native-ref len 0))])
           (bytevector-copy! b 0 r 0 k) (bytevector-copy! sa 0 a 0 (bytevector-length a))
           (jbuffer-append! buf r)
@@ -3706,7 +3743,7 @@
     (unless (jaddr? dest) (jfail "net/send-to: expected core/socket-address, got ~a" ($describe dest)))
     (let* ([b (bytes-of 'net/send-to data)] [a (jaddr-bytes dest)]
            [k ((foreign-procedure "sendto" (uptr u8* int int u8* int) int) (jsock-fd s) b (bytevector-length b) 0 a (bytevector-length a))])
-      (when (fx< k 0) (jfail "net/send-to: write failed"))
+      (when (fx< k 0) (jfail "~a" (sock-lasterr)))
       s))
   (define ($net/read s n . opt) (apply $ev/read s n opt))
   (define ($net/chunk s n . opt) (apply $ev/chunk s n opt))
@@ -3723,7 +3760,7 @@
                       [(string=? (jkw-name m) "w") 1]
                       [else (jfail "unexpected keyword ~a" ($describe m))])])
       (unless (fx= 0 ((foreign-procedure "shutdown" (uptr int) int) (jsock-fd s) how))
-        (jfail "could not shutdown socket"))
+        (jfail "could not shutdown socket: ~a" (sock-lasterr)))
       s))
   ;; (net/setsockopt stream option val): Janet's list (net.c sockopt_type_list), plus
   ;; :tcp-nodelay, which Janet lacks.
@@ -3752,7 +3789,7 @@
                      (unless (fixnum? v) (jfail "bad slot #2, expected integer, got ~a" ($describe v)))
                      (sock-setopt (jsock-fd s) 41 (if (string=? name "ipv6-unicast-hops") ipv6-unicast-hops ipv6-multicast-hops) v 4)]
                     [else (jfail "unknown socket option ~a" ($describe opt))])])
-      (unless (fx= r 0) (jfail "setsockopt(~a): failed" ($describe opt)))
+      (unless (fx= r 0) (jfail "setsockopt(~a): ~a" ($describe opt) (sock-lasterr)))
       jnil))
   ;; (net/flush stream): toggles TCP_NODELAY on and off to push out buffered data, as Janet
   ;; (errors are ignored there, so a non-TCP socket is fine).
