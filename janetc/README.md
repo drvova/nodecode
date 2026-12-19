@@ -366,34 +366,63 @@ module required at run time.
 
 What works:
 - Values crossing the boundary in both directions: numbers, strings, symbols, keywords, nil,
-  booleans, tuples (nested), and C functions. A C function returned by the module becomes a
+  booleans, tuples, arrays, tables, structs and buffers (nested, also shared or cyclic), C
+  functions and abstract values the module made. A C function returned by the module becomes a
   callable function, and it converts back to the same C pointer when passed to C again.
+- Arrays, tables and buffers are copied in and copied back: for a call, each one passed (directly
+  or inside another value) gets a C copy, and after the call returns, or panics, the caller's
+  value takes the copy's contents, so `janet_array_push`, `janet_table_put`,
+  `janet_buffer_push_*` and direct writes to `data`/`count` are visible to the caller. A Chez
+  value reached several ways is one C value within a call (`same?` style pointer checks hold),
+  and a result that is a passed-in container is the caller's own value. A container the module
+  makes and returns becomes a new value. Table and struct prototypes do not cross.
+- Abstract values: `janet_abstract` (and `_begin`/`_end`) makes a value that the program sees as
+  an opaque value of type `:abstract` (not the type's name) and can pass back to C, where
+  `janet_getabstract` and `janet_checkabstract` check its type. Its memory is outside the call
+  arena. One that never reaches the program is finalized (the type's `gc`) and freed when the
+  call ends. One that does is finalized and freed at a native call after the program drops it
+  and the Chez collector notices. No other abstract type method (`get`, `put`, `tostring`,
+  `call`, compare, marshal, ...) is used, and core abstract types (files, int64, ...) cannot be
+  passed.
 - Registration: `janet_cfuns`, `janet_cfuns_ext`, `janet_cfuns_prefix`,
   `janet_cfuns_ext_prefix`, `janet_def`, `janet_def_sm`. Docstrings and source maps are dropped.
 - Construction: the `janet_wrap_*`/`janet_unwrap_*` macros for the types above,
   `janet_wrap_integer`, `janet_string`, `janet_cstring`, `janet_string_begin`/`_end`,
   `janet_symbol`, `janet_csymbol`, `janet_keyword`, `janet_ckeyword` (and their `...v` macros),
   `janet_tuple_begin`/`_end`, `janet_tuple_n`, `janet_string_length`, `janet_tuple_length`,
-  `janet_type`, `janet_checktype`, `janet_checktypes`, `janet_truthy`.
+  `janet_type`, `janet_checktype`, `janet_checktypes`, `janet_truthy`
+  `janet_array`, `janet_array_n`, `janet_array_push`, `_pop`, `_peek`, `_ensure`, `_setcount`,
+  `janet_buffer`, `janet_buffer_init`, `janet_buffer_push_bytes`, `_string`, `_cstring`, `_u8`,
+  `_u16`, `_u32`, `_u64` (little-endian), `janet_buffer_ensure`, `_extra`, `_setcount`,
+  `janet_table`, `janet_table_init`, `janet_table_get`, `_rawget`, `_get_ex`, `_put`, `_remove`,
+  `_find`, `_clear`, `_clone`, `_merge_table`, `_merge_struct`, `janet_table_to_struct`,
+  `janet_struct_begin`/`_put`/`_end`, `janet_struct_get`, `_rawget`, `_get_ex`, `_find`,
+  `janet_struct_to_table`, `janet_dictionary_view`, `_get`, `_next`, `janet_hash`,
+  `janet_equals` (by content for strings, tuples and structs), `janet_abstract`,
+  `janet_abstract_begin`/`_end`, `janet_abstract_head`.
 - Arguments: `janet_fixarity`, `janet_arity`, `janet_getnumber`, `janet_getinteger`,
   `janet_getinteger64`, `janet_getnat`, `janet_getsize`, `janet_getboolean`, `janet_getstring`,
   `janet_getkeyword`, `janet_getsymbol`, `janet_getcstring`, `janet_getcbytes`, `janet_gettuple`,
-  `janet_getindexed` and `janet_getbytes` (for the types above), `janet_opt*` for number,
-  integer, integer64, nat, boolean, string, keyword, symbol, tuple and cstring,
+  `janet_getindexed` (tuples and arrays), `janet_getbytes` (also buffers), `janet_getarray`,
+  `janet_gettable`, `janet_getstruct`, `janet_getbuffer`, `janet_getdictionary`,
+  `janet_getabstract`, `janet_checkabstract`, `janet_opt*` for number, integer, integer64, nat,
+  boolean, string, keyword, symbol, tuple, struct, array, table, buffer and cstring,
   `janet_checkint`, `janet_checkint64`, `janet_checksize`, `janet_keyeq`, `janet_streq`,
   `janet_symeq`.
 - Errors: `janet_panic`, `janet_panicf`, `janet_panics`, `janet_panicv`, `janet_panic_type`,
   `janet_signalv` (which always raises an error). They raise a Janet error in the caller, with
   capi.c's messages. The `janet_panicf` formats are `%d %i %D %I %x %X %o %u %c %s %S`, the float
-  conversions, `%v`, `%V`, `%t` and `%T`. `%v` describes only the types above, and it prints a
-  bracket tuple with parentheses.
+  conversions, `%v`, `%V`, `%t` and `%T`. `%v` prints a bracket tuple with parentheses, a buffer
+  as `@"..."`, an abstract value as `<name 0x...>`, and arrays, tables and structs as
+  `<array 0x...>` and so on, as Janet does.
 
-What does not work: arrays, tables, structs, buffers, abstract types, fibers, pointers and
-Janet functions, in either direction (passing one raises "cannot pass a value of type ...").
-Calling back into Janet (`janet_call`, `janet_pcall`, `janet_dyn`) does not work, nor do the GC
+What does not work: fibers, pointers, Janet functions and core abstract types, in either
+direction (passing one raises "cannot pass a value of type ..."). Calling back into Janet (`janet_call`, `janet_pcall`, `janet_dyn`) does not work, nor do the GC
 API, `janet_gcroot`, the event loop, marshalling, or any other function of the C API. Such a
 module fails to load with an undefined symbol error from `dlopen`. Values the module makes during a call
-are freed after the call returns, so a module must not keep them in static variables between calls. Values made in
+(other than abstract values) are freed after the call returns, and the C copies of passed
+containers are too, so a module must not keep them in static variables between calls; an
+abstract value it keeps is valid only while the program holds it. Values made in
 `_janet_init` live for the whole process. Also unsupported: the `native` function itself,
 importing a native module from runtime `eval` or `require` without a build-time native import
 in the same program, a bare-name native import found on the syspath (only the first syspath
