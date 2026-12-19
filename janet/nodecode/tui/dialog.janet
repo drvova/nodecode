@@ -748,9 +748,12 @@
     (length field)
     (max 1 (length (picker-visible-rows dialog)))))
 
-(defn dialog-body-height "Body rows the panel holds; a live query never shrinks it." [dialog width]
+(defn dialog-body-height
+  "Body rows the panel holds; a live query never shrinks it, nor a step to a
+  shorter tab (the strip stays where it was clicked)."
+  [dialog width]
   (def rows (dialog-content-rows dialog width))
-  (def held (and (pos? (length (dialog :search))) (dialog :body-floor)))
+  (def held (and (or (pos? (length (dialog :search))) (dialog :tabs)) (dialog :body-floor)))
   (def floor (max rows (or held 0)))
   (put dialog :body-floor floor)
   floor)

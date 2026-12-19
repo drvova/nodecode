@@ -367,6 +367,19 @@
     (def at (seq [r :in frame :when (string/find "Acme" r)] (first (peg/match ~(* (thru "Acme") (thru "  ") (any " ") ($)) r))))
     (check (and (= 3 (length at)) (all |(= (first at) $) at)) (string w ": the sizes line up\n" (string/join frame "\n")))))
 
+(deftest "/models: stepping to a shorter tab keeps the panel's height, so the tab strip stays put"
+  (def model (m/make-model :session-id "s-a"))
+  (frame/update model (msg/window-size 120 36))
+  (def rows (models/models-rows {"models" (seq [i :range [0 9]] {"provider" "acme" "model" (string i) "name" (string "Acme " i) "context" 200000})}))
+  (array/push rows (dialog/picker-row :label "None" :tab "decider" :detail "nothing decides"))
+  (each i (range 4) (array/push rows (dialog/picker-row :label (string "Backup " i) :tab "backup" :detail "a backup")))
+  (def d (dialog/register-picker-tabs (dialog/open-picker-dialog model "Models" rows nil) models/models-tabs 0))
+  (defn strip-row [] (find-index |(string/find "Auxiliary" $) (map lay/plain-frame-row (frame/compose-frame model))))
+  (def at (strip-row))
+  (each tab [1 2 3 0]
+    (dialog/picker-tab-mutate d (- tab (d :tab)))
+    (check (= at (strip-row)) (string/format "tab %d: the strip on row %j, not %j" tab at (strip-row)))))
+
 (deftest "model picker at 40 columns: the window's size gives way before a name loses its version"
   (def model (m/make-model :session-id "s-a"))
   (frame/update model (msg/window-size 40 12))
