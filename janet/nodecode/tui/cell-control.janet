@@ -348,7 +348,8 @@
     model line
     (fn [model answer failed]
       (cond
-        failed (show model (string "/" name " failed: " failed) :error-p true)
+        # A refusal reads as a channel room says it, the line kept to fix.
+        failed (composer/refuse-line model line (string "/" name ": " failed))
         (do (perform-answer-effects model answer)
           (cond (jobject answer "dialog") (open-answer-dialog model answer :line line :trigger trigger)
                 (answer-dismisses-dialog-p answer) (show-dismissed-answer model answer)

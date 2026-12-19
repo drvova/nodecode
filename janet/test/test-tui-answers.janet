@@ -92,8 +92,11 @@
   (commands/execute-slash-command model "/ping")
   (check (nil? ((asked 1) "draft")) "a command that did not ask is sent no draft")
   (set cc/api-call (fn [model method path body then] (then model @{:error "the cell failed"})))
-  (commands/execute-slash-command model "/ping")
-  (check (= "/ping failed: the cell failed" (status-said model)) "a refusal is the notice")
+  (editor/reset (model :editor))
+  (commands/execute-slash-command model "/ping now")
+  (check (= "/ping: the cell failed" (status-said model)) "a refusal reads as a room says it")
+  (check (get-in model [:composer-status :error-p]) "said as a refusal")
+  (check (= "/ping now" (editor/value (model :editor))) "the line stays to fix")
   (slash/set-gateway-commands []))
 
 # ------------------------------------------------------------ effects

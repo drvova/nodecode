@@ -146,7 +146,9 @@
        (voice-replies-dialog room)]
       "voice: voice messages are a room's — pick them there, in /voice")
     (voice-verbs verb) ((voice-verbs verb) (string/join (slice words 1) " ") room)
-    (string "voice: " verb " is not one of its choices")))
+    # Refused, not answered: a room says `/voice: …' and a shell keeps the line.
+    (error (string verb " is not one of its choices: "
+                   (string/join [;(map first voice-replies) "replies" ;(sort (keys voice-verbs))] ", ")))))
 
 # ------------------------------------------------------------ the home channel
 
