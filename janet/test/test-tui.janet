@@ -246,6 +246,20 @@
   (check (all |(<= (uitext/display-width $) 60) (string/split "\n" (header 60))) (header 60))
   (check (string/find "…" (header 60)) "cut with its …"))
 
+(deftest "header: a long title is cut at a word, not through one"
+  (def model (m/make-model :session-id "s"))
+  (put model :session-title "Markdown table, code block, and repeated long word")
+  (ig/apply-event (model :state) {"type" "turn.input_committed"
+                                  "payload" {"content" [{"type" "text" "text" "hi"}] "disposition" "started" "role" "user"}
+                                  "metadata" {"turn_id" "t1" "occurred_at" "2026-01-01T10:00:00.000Z"}})
+  (def title (model :session-title))
+  (each w [40 44 50]
+    (frame/update model (msg/window-size w 30))
+    (def head (find |(string/find "Markdown" $) (map mouse/plain-frame-row (frame/compose-frame model))))
+    (def cut (and head (string/find "…" head) (string/trimr (first (peg/match ~(* (any " ") (<- (to "…"))) head)))))
+    (check (and cut (string/has-prefix? cut title) (= 32 (get title (length cut))))
+           (string w ": " head))))
+
 (deftest "markdown: headings, emphasis, lists, fences, tables"
   (def ls (md/markdown-llines "# Title\n\nSome **bold** and `code`.\n\n- one\n  - two\n\n```js\nlet x = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |" :width 60))
   (def texts (map |($ :text) ls))

@@ -528,7 +528,9 @@
   [model title]
   (when (and title (not (string/has-prefix? "Draft: " title)))
     (put model :session-label (util/first-line (string/trim title))))
-  (show model (if title (string "Opened “" (text/clip (util/first-line (string/trim title)) 48) "”")
+  (show model (if title (string "Opened “" (text/clip-at-word (util/first-line (string/trim title))
+                                                            (max 8 (- (composer/status-width model) (text/display-width "Opened “”"))))
+                                "”")
                 "Opened the session")))
 
 (defn- resume-session

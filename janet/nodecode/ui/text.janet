@@ -15,6 +15,7 @@
 #   (display-width s)         columns s paints
 #   (take-prefix s n)         the longest prefix of s fitting n columns
 #   (clip s n)                s in n columns, an … at the cut
+#   (clip-at-word s n)        s in n columns, cut back to a word's start
 #   (clip-tail s n)           s's last n columns, an … leading at the cut
 #   (clip-path p n)           a path in n columns: its head, an …, whole
 #                             trailing folders
@@ -322,6 +323,12 @@
                 (array/push kept (merge s {:text (if (empty? kept) mark (string/triml mark)) :link nil})))
               (set done true)))))
       kept)))
+
+(defn clip-at-word
+  "TEXT in at most WIDTH columns, an … at the cut, which goes back to a
+  word's start as clip-segs's does: `Markdown table, code…', not `code bloc…'."
+  [text width]
+  (segs-text (clip-segs [@{:text text}] width :mark "…")))
 
 (defn slice-segs
   "The segments SEGS paint over bytes [FROM TO) of their joined text, each

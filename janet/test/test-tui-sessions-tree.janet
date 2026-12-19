@@ -203,6 +203,26 @@
   (check (string/has-prefix? "Opened “" (said other)) (string "a switch names the session opened: " (said other)))
   (set commands/api-call was))
 
+(deftest "sessions: the session opened is named to the status row's room, cut at a word"
+  (def long "Markdown table, code block, and repeated long word")
+  (def listed (map |(table/clone $) [;entries @{"id" "s-m" "title" long "parent_id" :null "depth" 0
+                                                 "updated_at" today "working_directory" "/w"}]))
+  (def was commands/api-call)
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model listed))))
+  (defn opened-at [w]
+    (def model (m/make-model :session-id "s-a"))
+    (frame/update model (msg/window-size w 30))
+    (commands/open-sessions-dialog model)
+    (dialog/picker-reseat-selection (dialog/current model) "s-m")
+    (frame/update model (msg/key :enter))
+    (get-in model [:composer-status :text] ""))
+  (check (= (string "Opened “" long "”") (opened-at 100)) (string "whole with room for it: " (opened-at 100)))
+  (def narrow (opened-at 40))
+  (def cut (string/slice narrow (length "Opened “") (- (length narrow) (length "…”"))))
+  (check (and (string/has-suffix? "…”" narrow) (string/has-prefix? cut long) (= 32 (get long (length cut))))
+         (string "cut at a word: " narrow))
+  (set commands/api-call was))
+
 (deftest "sessions: a folder column too narrow to name anything is left out, not a lone …"
   (def narrow (commands/session-tree-rows entries @{} "s-b" NOW-MS 14))
   (def row (find |(= "s-b" ($ :value)) narrow))
