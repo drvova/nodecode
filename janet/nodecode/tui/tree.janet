@@ -21,6 +21,7 @@
 # The listing is read off the loop: the picker opens on "Reading the
 # tree…" and the rows land into it, the selection on the head.
 
+(import ../util)
 (import ../client)
 (import ./theme)
 (import ./format)
@@ -494,7 +495,6 @@
         (= "wake" (e "origin")) "the wake"
         "this turn"))
 
-(defn- plural [n word] (string n " " word (if (= 1 n) "" (if (string/has-suffix? "h" word) "es" "s"))))
 
 (defn tree-move-sentence
   "OPTION's move on NODE, the turn of picked row VALUE, in a sentence: where
@@ -508,7 +508,7 @@
             (if (empty? leaving) ""
               (let [calls (sum (map |(length (or ($ :calls) [])) leaving))
                     ms (sum (map |(or ($ :span) 0) leaving))]
-                (string "; " (plural count "turn") " (" (plural calls "call")
+                (string "; " (util/plural count "turn") " (" (util/plural calls "call")
                         (if (pos? ms) (string ", " (format/format-turn-elapsed ms)) "")
                         ") stay" (if (= 1 count) "s" "") " as a branch")))
             (if (> (length joining) 1) (string "; " (length joining) " turns join the head line") "")
@@ -517,10 +517,10 @@
     (string "Rewind to before " name ", "
             (let [files (value :file-change-count)]
               (cond (not (option :restore-files)) "files kept"
-                    (int? files) (string (plural files "file") " restored")
+                    (int? files) (string (util/plural files "file") " restored")
                     "its files restored"))
             ": its ask returns to the composer; "
-            (plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo brings " (if (= 1 count) "it" "them") " back).")))
+            (util/plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo brings " (if (= 1 count) "it" "them") " back).")))
 
 (defn tree-move-rows
   "The confirm stage's words for OPTION, a move on the turn whose row VALUE
@@ -548,7 +548,7 @@
   (def lines (count |(not (empty? ($ :nodes))) (get-in state [:layout :lines])))
   (def starts (seq [n :in nodes :when (n :start)] (n :start)))
   (def ends (seq [n :in nodes :when (n :start)] (+ (n :start) (or (n :span) 0))))
-  (string " " (plural (length nodes) "turn") " · " (plural lines "branch")
+  (string " " (util/plural (length nodes) "turn") " · " (util/plural lines "branch")
           (if (empty? starts) ""
             (string " · " (metro-clock (min ;starts)) " → " (metro-clock (max ;ends))))))
 
@@ -594,7 +594,7 @@
                             (if head-p " · head" ""))
                     (if on-chain "" "branch")))
   (def detail (if (and user children (not open))
-                (string descriptor " · " (plural children "call"))
+                (string descriptor " · " (util/plural children "call"))
                 descriptor))
   # A count the listing does not carry is unknown, not none: the confirm
   # stage's static label stands until the files read lands it.

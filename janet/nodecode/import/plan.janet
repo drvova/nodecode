@@ -176,7 +176,7 @@
                            ": the key still lands, add providers." id ".base_url and .sdk to reach it")]
         (and (config-present? "providers" id) (not (plan :overwrite)))
         ["conflict" "providers entry already here (--overwrite replaces its members)"]
-        ["imported" (string "sdk " sdk (if (empty? (or models [])) "" (string ", " (text/plural (length models) "model")))
+        ["imported" (string "sdk " sdk (if (empty? (or models [])) "" (string ", " (util/plural (length models) "model")))
                             (if why (string ", " why) ""))]))
     (add-item plan "providers" status :fact fact :reason reason
               :destination (string "providers." id)
@@ -333,7 +333,7 @@
                   (string id " as " s)))
     (def signed (some |(find (fn [f] (= $ (f :world))) (plan-facts plan :oauth)) (top :worlds)))
     (string (top :model) " is what " (string/join (map worlds/world-label (reverse (top :worlds))) " and ")
-            " ran most lately (" (token-count (top :tokens)) " tokens over " (text/plural (top :days) "day") "), on "
+            " ran most lately (" (token-count (top :tokens)) " tokens over " (util/plural (top :days) "day") "), on "
             (if signed "a sign-in that stays there" "a key that did not come over") "; "
             (if (empty? routes)
               "no key here serves it: /models connects one"
@@ -371,7 +371,7 @@
                           t (string model " on " prov (if effort (string " at " effort " effort") "")
                                     ", the model " (string/join (map worlds/world-label (t :worlds)) " and ")
                                     " ran most lately: " (token-count (t :tokens)) " tokens over "
-                                    (text/plural (t :days) "day") " of the last " tally/days ", last on "
+                                    (util/plural (t :days) "day") " of the last " tally/days ", last on "
                                     (string/slice (text/iso-time (t :last)) 0 10))
                           (nil? written) (string model " on " prov)
                           (= written model) (string model " on " prov ", the one imported provider that serves it")
@@ -755,7 +755,7 @@
       (add-item plan "skills" "conflict" :reason "a link of that name reaches another folder (--overwrite links this one)" ;keys-of)
       (add-item plan "skills" "imported"
                 :reason (string (if linked "linked already"
-                                  (string (text/plural (length fs) "skill")
+                                  (string (util/plural (length fs) "skill")
                                           (if note "" (string ", read where " (if (> (length fs) 1) "they are" "it is")))))
                                 (if (empty? copies) "" (string "; replaces the copy of " (string/join copies ", ") " kept here"))
                                 (if (and (plan :overwrite) (not (empty? own))) (string "; " (string/join own ", ") " kept here forgotten") "")
@@ -965,7 +965,7 @@
     (add-item plan "channels" (refusal 0) :fact fact :reason (refusal 1) :destination destination)
     (let [file (paths/home "secrets" (string "channels." platform "." token-field))
           section @{token-field file}
-          base (string (text/plural (length users) "user") ", " (text/plural (length chats) "chat") ", token in a 0600 file")
+          base (string (util/plural (length users) "user") ", " (util/plural (length chats) "chat") ", token in a 0600 file")
           # A platform whose cell this build does not ship: its section waits for it.
           waiting (if shipped "" (string "; this build ships no " cell " cell yet, so the section waits in config.jsonc"))
           tail (string waiting (string/join (map |(string "; " $) left)))]
@@ -1154,8 +1154,8 @@
     (if (and st (store/session st id))
       (add-item plan "sessions" "skipped" :fact f :destination id :reason "already here")
       (add-item plan "sessions" "imported" :fact f :destination id
-                :reason (string (text/plural (length (r :exchanges)) "exchange")
-                                (if (> (r :dropped) 0) (string ", " (text/plural (r :dropped) "prompt") " without an answer dropped") "")
+                :reason (string (util/plural (length (r :exchanges)) "exchange")
+                                (if (> (r :dropped) 0) (string ", " (util/plural (r :dropped) "prompt") " without an answer dropped") "")
                                 (if (r :title) (string ": " (r :title)) ""))
                 :action (fn []
                           (unless st (text/fail "no store is open to record sessions into"))
@@ -1178,7 +1178,7 @@
     (if (some |(index-of ($ "imported") worlds-of) here)
       (add-item plan "usage" "skipped" :reason "already here" :destination "usage.jsonl")
       (add-item plan "usage" "imported" :destination "usage.jsonl"
-                :reason (string (text/plural (length facts) "line") " of use: views, keeps and sightings")
+                :reason (string (util/plural (length facts) "line") " of use: views, keeps and sightings")
                 :action (fn []
                           (each f facts
                             (def value (f :value))
@@ -1238,7 +1238,7 @@
         ([e] (put item :status "error") (put item :reason (text/error-text e)))))
     (when (git/available?)
       (try (git/commit-all (layer/memory-dir)
-                           (string "keep " (text/plural (length run) "definition") " [" (string/join worlds-of ", ") " import]"))
+                           (string "keep " (util/plural (length run) "definition") " [" (string/join worlds-of ", ") " import]"))
         ([e] nil)))
     (array/clear run)))
 
@@ -1289,7 +1289,7 @@
 (defn summary-line [plan]
   (def [[_ imported] [_ skipped] [_ conflicts] [_ errors]] (summary-counts plan))
   (string imported " " (if (plan :applied) "imported" "to import") " · " skipped " skipped · "
-          (text/plural conflicts "conflict") " · " (text/plural errors "error")))
+          (util/plural conflicts "conflict") " · " (util/plural errors "error")))
 
 (defn plan-source-line
   "The homes the report names: the ones that actually held something."

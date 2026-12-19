@@ -89,9 +89,9 @@
     (string/join
       (seq [[source-label folder] :in rows
             :let [skills (source-skills folder) servers (source-servers folder settings)]]
-        (string source-label ": " (text/plural (length skills) "skill")
+        (string source-label ": " (util/plural (length skills) "skill")
                 (if (empty? skills) "" (string " (" (string/join skills ", ") ")"))
-                ", " (text/plural (length servers) "server")
+                ", " (util/plural (length servers) "server")
                 (if (empty? servers) "" (string " (" (string/join servers ", ") ")"))))
       "\n")))
 
@@ -113,8 +113,8 @@
     # Taken out of the file one member each: a merge would keep them.
     (each n servers (config/set-in! ["mcp" "servers" n] :remove)))
   (util/rm-rf folder)
-  (string source-label " removed: " (text/plural (length skills) "skill")
+  (string source-label " removed: " (util/plural (length skills) "skill")
           (if (empty? skills) "" (string " (" (string/join skills ", ") ")"))
-          ", " (text/plural (length servers) "server")
+          ", " (util/plural (length servers) "server")
           (if (empty? servers) "" (string " (" (string/join servers ", ") ")"))
           ", and its folder"))

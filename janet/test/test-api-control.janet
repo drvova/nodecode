@@ -109,6 +109,14 @@
                   [(* 1024 1024 1024) "1 GB"] [(* 2.5 1024 1024 1024 1024) "2.5 TB"]]
     (check (= want (util/size-text n)) (string/format "%v is %s, not %s" n want (util/size-text n)))))
 
+(deftest "a count says its noun once, the same way everywhere"
+  (check (= "1 file" (util/plural 1 "file")))
+  (check (= "0 files" (util/plural 0 "file")))
+  (check (= "3 branches" (util/plural 3 "branch")))
+  (check (= "2 boxes" (util/plural 2 "box")))
+  (check (= "key" (util/plural-word 1 "key")))
+  (check (= "keys" (util/plural-word 2 "key"))))
+
 (deftest "generations: listed newest first, and a rollback"
   (generations/seal! "test one")
   (def r (cells/api "GET" "/api/gateway/generations"))

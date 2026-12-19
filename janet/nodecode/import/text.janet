@@ -93,7 +93,6 @@
     1 (string (xs 0))
     (string (join (slice xs 0 -2) ", ") " and " (last xs))))
 
-(defn plural [n word &opt suffix] (string n " " word (if (= n 1) "" (or suffix "s"))))
 
 
 (defn short-digest [text &opt digits]

@@ -394,7 +394,6 @@
   (and (= store-path (paths/store-path))
        (not (empty? (background/gateway-units-serving)))))
 
-(defn- plural [n word] (if (= n 1) word (string word "s")))
 
 (defn requirements
   "Why `--sandbox` cannot run here, as one sentence, or nil when it can.
@@ -423,7 +422,7 @@
     "an organism already runs this home unsandboxed: quit its shells or `nodecode gateway off', or use -p NAME for another home"
     (unsplit-keys)
     (let [ids (unsplit-keys)]
-      (string "auth.json still holds the API " (plural (length ids) "key") " of " (string/join ids ", ")
+      (string "auth.json still holds the API " (util/plural-word (length ids) "key") " of " (string/join ids ", ")
               ": `nodecode secrets split' moves each into a file of its own, which the jail sees only as a stand-in"))))
 
 (def jail-script

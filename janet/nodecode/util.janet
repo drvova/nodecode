@@ -113,6 +113,16 @@
           (when (>= size 1023.95) (set size (/ size 1024)) (set unit u)))
         (string (string/replace ".0" "" (string/format "%.1f" size)) " " unit)))))
 
+(defn plural-word
+  "WORD for N of them: branch, branches; file, files."
+  [n word]
+  (cond (= n 1) word
+        (some |(string/has-suffix? $ word) ["s" "x" "ch" "sh"]) (string word "es")
+        (string word "s")))
+
+(defn plural "N and WORD for that many: 1 file, 3 branches." [n word]
+  (string n " " (plural-word n word)))
+
 (defn first-line [s]
   (def s (string s))
   (if-let [i (string/find "\n" s)] (string/slice s 0 i) s))

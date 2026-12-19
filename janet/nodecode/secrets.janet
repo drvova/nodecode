@@ -191,7 +191,6 @@
   (def dir (or dir (secrets-dir)))
   (filter |(= :file (os/stat (util/path-join dir $) :mode)) (util/list-dir dir)))
 
-(defn- plural [n word] (if (= n 1) word (string word "s")))
 
 (defn split-report-text
   "What `nodecode secrets split` prints for REPORT (split-auth-secrets)."
@@ -201,7 +200,7 @@
   (if (empty? moved)
     (buffer/push out "auth.json holds no API key to move\n")
     (buffer/push out (if dry-run "would move" "moved") " " (string (length moved)) " "
-                 (plural (length moved) "key") " from auth.json to secrets/: "
+                 (util/plural-word (length moved) "key") " from auth.json to secrets/: "
                  (string/join moved ", ") "\n"))
   (each [id reason] kept
     (buffer/push out "kept in auth.json: " id " (" reason ")\n"))
@@ -226,7 +225,7 @@
       (= words ["list"])
       (let [names (secret-file-names)]
         [(if (empty? names) "secrets/ holds no file\n"
-           (string "secrets/ holds " (length names) " " (plural (length names) "file") ":\n"
+           (string "secrets/ holds " (length names) " " (util/plural-word (length names) "file") ":\n"
                    ;(map |(string "  " $ "\n") names)))
          0 :output])
       [(string "secrets: " (if (empty? words) "no verb" (string "unknown " (string/join words " ")))

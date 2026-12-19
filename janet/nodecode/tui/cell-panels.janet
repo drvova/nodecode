@@ -26,7 +26,6 @@
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 
-(defn- plural [n word] (string n " " word (if (= n 1) "" "s")))
 
 # -------------------------------------------------------------------- /mcp
 
@@ -35,7 +34,7 @@
   [r]
   (def state (r "state"))
   (string (r "name") " " (if (= state "disabled") "off" state)
-          (if (index-of state ["ready" "idle"]) (string " " (plural (or (r "tools") 0) "tool")) "")
+          (if (index-of state ["ready" "idle"]) (string " " (util/plural (or (r "tools") 0) "tool")) "")
           (if (and (index-of state ["error" "refused" "closed"]) (r "error")) (string " (" (util/one-line (r "error") :cap 160) ")") "")))
 
 (defn server-items
@@ -105,7 +104,7 @@
                        "t" (act model s {"op" "test" "name" name} (string "Testing " name "…")
                                 (fn [v] (def t (v "test"))
                                   (if (t "ok")
-                                    (sheet/sheet-flash s (string name ": answers, " (plural (length (or (t "tools") [])) "tool")
+                                    (sheet/sheet-flash s (string name ": answers, " (util/plural (length (or (t "tools") [])) "tool")
                                                                  (if (t "connect_ms") (string " in " (t "connect_ms") " ms") ""))
                                                        :success :stays true)
                                     (sheet/sheet-flash s (string name ": " (or (t "error") "no answer")) :danger :stays true))))
@@ -164,7 +163,7 @@
   (def r (item :row))
   (def at (item :at))
   (defn fact [k text] [(string/format "%-9s%s" k text) :muted])
-  [(fact "state" (string (r "state") " · fired " (plural (or (r "fires") 0) "time")))
+  [(fact "state" (string (r "state") " · fired " (util/plural (or (r "fires") 0) "time")))
    (fact "schedule" (get-in r ["schedule" "display"]))
    (fact "next" (if (and (= "active" (r "state")) (r "next_at"))
                   (string (local-text (r "next_at")) " (" (left-text (r "next_at") at) ")")

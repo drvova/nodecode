@@ -93,7 +93,6 @@
               " `nodecode --sandbox' runs it jailed; `nodecode sandbox review' shows what changed,"
               " and `nodecode sandbox release --yes' lifts this once you have read it."))))
 
-(defn- plural [n word] (if (= n 1) word (string word "s")))
 
 (defn- count-text [s]
   (def n (scan-number (or s "")))
@@ -140,13 +139,13 @@
           (do (++ changed)
             (def n (when head (count-text (git dir "rev-list" "--count" "HEAD"))))
             (array/push lines (string "- cells/" name ": a new folder"
-                                      (if n (string ", " n " " (plural n "commit")) "")))
+                                      (if n (string ", " n " " (util/plural-word n "commit")) "")))
             (when head (array/push lines (git dir "log" "--oneline" "-n" "20"))))
           (and head before (not= head before))
           (do (++ changed)
             (def n (count-text (git dir "rev-list" "--count" (string before "..HEAD"))))
             (array/push lines (string "- cells/" name ": " (or n "?") " "
-                                      (plural (or n 2) "commit") " since the mark"))
+                                      (util/plural-word (or n 2) "commit") " since the mark"))
             (array/push lines (git dir "log" "--oneline" "-n" "20" (string before "..HEAD")))
             (array/push lines (git dir "diff" "--stat" before "HEAD"))))
         # A file written since the mark loads whether or not a commit

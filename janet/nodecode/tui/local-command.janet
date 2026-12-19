@@ -132,7 +132,6 @@
         (bang :stopped) "stopped"
         (string "exit " exit)))
 
-(defn- plural [n word] (string n " " word (if (= 1 n) "" "s")))
 
 (defn attachment
   "The text Enter puts in the composer: the command, its kept output, and
@@ -140,7 +139,7 @@
   [bang]
   (def [lines omitted exit] (state-of bang))
   (string "$ " (bang :line)
-          (if (pos? omitted) (string "\n[" (plural omitted "earlier line") " left out]") "")
+          (if (pos? omitted) (string "\n[" (util/plural omitted "earlier line") " left out]") "")
           (string/join (map |(string "\n" $) lines))
           (if (not= exit 0) (string "\n[" (exit-words bang exit) "]") "")))
 
@@ -148,13 +147,13 @@
   "BANG's view as it stands: [ROWS CONTEXT HINTS DONE]."
   [bang]
   (def [lines omitted exit] (state-of bang))
-  [[;(if (pos? omitted) [(dialog/picker-row :label (string "⋮ +" (plural omitted "line") " hidden") :value bang :tone :muted)] [])
+  [[;(if (pos? omitted) [(dialog/picker-row :label (string "⋮ +" (util/plural omitted "line") " hidden") :value bang :tone :muted)] [])
     ;(map |(dialog/picker-row :label $ :value bang) lines)
     # Every key of the view needs a row to land on: Enter, Ctrl+X.
     ;(if (and (empty? lines) (not (string? exit)))
        [(dialog/picker-row :label (if exit "(no output)" "(no output yet)") :value bang :tone :muted)] [])
     ;(if (string? exit) [(dialog/picker-row :label (string "error: " exit) :value bang :tone :danger)] [])]
-   (string " " (if exit (exit-words bang exit) "running") " · " (plural (+ omitted (length lines)) "line") " ")
+   (string " " (if exit (exit-words bang exit) "running") " · " (util/plural (+ omitted (length lines)) "line") " ")
    (if exit
      [["enter" "attach"] ["esc" "close"] ["↑↓" "scroll"]]
      [["ctrl+x" "stop"] ["esc" "close and stop"] ["↑↓" "scroll"]])
