@@ -139,9 +139,6 @@
   # chain: whatever an earlier one meant to come back to is gone.
   (when (and dialog (nil? (model :dialog)) (not (model :in-dialog-key)))
     (put model :return-to nil))
-  # The key press it first opened under: a status said under an earlier
-  # one is not its to show.
-  (when (and dialog (nil? (dialog :opened-epoch))) (put dialog :opened-epoch (or (model :key-epoch) 0)))
   (put model :dialog dialog)
   # Full screen was the closed dialog's: the next one opens docked.
   (unless dialog (put model :dialog-fullscreen nil))
@@ -1420,12 +1417,12 @@
   "The panel's footer: a blank, the key row (:keys) -- the hints that fit,
   or a status said in the last five seconds -- a blank."
   [model dialog width surface]
-  # A status said since the panel opened (under the press that opened it,
-  # or later) takes its key row a while; one said under an earlier press
-  # belongs to whatever was there, and leaves the keys alone.
+  # A status said under this press (the one that opened the panel, or one
+  # since) takes its key row a while; the next press gives the keys back,
+  # and one said under an earlier press belongs to whatever was there.
   (def said (let [s (composer/active-status model)]
               (and s (not (s :ambient)) (< (- (os/clock :monotonic) (s :born)) 5)
-                   (>= (or (s :epoch) 0) (or (dialog :opened-epoch) 0)) s)))
+                   (>= (or (s :epoch) 0) (or (model :key-epoch) 0)) s)))
   (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
   # With no row to act on, the keys that act on a row are left out.
   (def rowless (and (nil? (dialog :input-label)) (empty? (picker-visible-rows dialog))))

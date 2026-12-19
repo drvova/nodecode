@@ -1891,6 +1891,21 @@
   (check (find |(string/find "509 ms typical · slow ones 1.2 s" $) rows) "the details whole")
   (press model :escape))
 
+(deftest "ctrl+f at full height on a narrow window says so whole in the key row, and the next key gives the keys back"
+  (def model (frame-model 30 8))
+  (frame/run-slash model "/help")
+  (frame/update model (msg/key "f" :mod msg/mod-ctrl))
+  (def said (get-in model [:composer-status :text]))
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find said $) rows) (string/format "the key row says %q whole: %q" said rows))
+  (check (not (find |(string/find "at fu" $) rows)) (string/format "never cut: %q" rows))
+  (type-string model "model")
+  (def rows (map lay/plain-frame-row (frame/compose-frame model)))
+  (check (not (find |(string/find said $) rows)) (string/format "typing gives the key row back: %q" rows))
+  (check (find |(string/find "enter  run" $) rows) (string/format "its keys again: %q" rows))
+  (press model :escape)
+  (press model :escape))
+
 (deftest "ctrl+f over a panel that already shows every row says so, and stays docked"
   (def model (frame-model 100 30))
   (dialog/open-picker-dialog model "Few" (seq [i :range [0 3]] (dialog/picker-row :label (string "r" i) :value i)) nil)

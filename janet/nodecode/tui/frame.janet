@@ -1031,10 +1031,14 @@
     (if (or (model :dialog-fullscreen) (dialog/sheet? dlg) (dialog/dialog-fullscreen-hint model dlg))
       (put model :dialog-fullscreen (not (model :dialog-fullscreen)))
       # At the window's full height with more below, the rows scroll.
-      (let [[docked _ whole] (dialog/docked-dialog-heights model dlg)]
-        (composer/show-status model (cond (dlg :summary-cap) "The panel is at full height: a taller window shows the rest"
-                                          (> whole docked) "The panel is at full height: ↑↓ scrolls"
-                                          "Every row already shows"))))
+      # Said in the panel's key row: a narrow one takes a shorter form.
+      (let [[docked _ whole] (dialog/docked-dialog-heights model dlg)
+            room (dec (dialog/docked-panel-room (max 8 (model :term-width))))
+            forms (cond (dlg :summary-cap) ["The panel is at full height: a taller window shows the rest"
+                                            "At full height: a taller window shows more" "At full height"]
+                        (> whole docked) ["The panel is at full height: ↑↓ scrolls" "At full height: ↑↓ scrolls" "↑↓ scrolls"]
+                        ["Every row already shows" "All rows show"])]
+        (composer/show-status model (or (find |(<= (theme/text-display-width $) room) forms) (last forms)))))
     # The chord that opened the history or sessions panel takes it away.
     (and dlg (or (and (= :prompt-history (dlg :kind)) (matches :history-dialog))
                  (and (= :sessions (dlg :kind)) (matches :sessions-dialog))))
