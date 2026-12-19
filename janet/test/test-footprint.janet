@@ -189,9 +189,14 @@
     # numbers that agree) took the image to 5,502,592 on Windows, the eager
     # part to 2,116,230: no module landed eager, the TUI's pack grew.  Its
     # limit moved to 5,560,000, its room kept.
+    # One implementation each (xml-escaped and iso-epoch in util, the
+    # doctor's report-text in tui/format, answer-command in questions)
+    # took the eager image to 2,769 tables: helpers moved into the eager
+    # modules their copies' callers share, no module landed eager.  The
+    # tables' limit moved to 2,810, its 40 tables of room kept.
     (check (< (x :image) 5560000) (string "the image is " (x :image) " bytes, eager " (x :eager) ", " (x :tables) " tables"))
     (check (< (x :eager) 2150000) (string "the image's eager part -- all but its packs -- is " (x :eager) " bytes"))
-    (check (< (x :tables) 2760) (string "the eager image holds " (x :tables) " tables"))
+    (check (< (x :tables) 2810) (string "the eager image holds " (x :tables) " tables"))
     (check (x :api-slotted) "the gateway's HTTP routes ride a slot")
     (check (>= (x :slots) 4) "the modules only a call reaches ride slots")
     (check (= (x :slots) (x :slots-deflated)) "every slot is packed, deflated")
