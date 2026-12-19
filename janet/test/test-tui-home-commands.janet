@@ -968,6 +968,19 @@ print(json.dumps(res))
   (:close server))
 
 
+(deftest "/profile switch refused keeps the line, says it as the other verbs do, and knows the home it runs"
+  (def model (frame-model 100 30))
+  (run-line model "/profile switch nosuch")
+  (check (= "No profile nosuch" (status-said model)) (status-said model))
+  (check (= "/profile switch nosuch" (editor/value (model :editor))) (editor/value (model :editor)))
+  (history/replace-composer-text model "")
+  # The home this shell runs, outside the roster: already running, not "no profile".
+  (def here (paths/profile-name))
+  (run-line model (string "/profile switch " here))
+  (check (= (string "This shell is already running " here) (status-said model)) (status-said model))
+  (check (= (string "/profile switch " here) (editor/value (model :editor))) (editor/value (model :editor)))
+  (history/replace-composer-text model ""))
+
 (deftest "/profile: a home that is a git checkout offers Pull its distribution"
   (def plain (util/path-join home-dir "plain-home"))
   (def dist (util/path-join home-dir "dist-home"))

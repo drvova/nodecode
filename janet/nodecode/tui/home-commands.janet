@@ -580,10 +580,14 @@
 
 (defn- switch-here
   "Run NAME in this shell, now: app.janet starts the shell again in that
-  home once the loop ends. A refusal answers as text and ends nothing."
-  [model name]
-  (def [ok why] (try [true (profiles/switch-plan name (client/self))] ([e] [false (refusal-text e)])))
-  (if (not ok) (show model why :error-p true)
+  home once the loop ends. A refusal answers as text and ends nothing;
+  LINE, the /profile line as typed (COMMAND its command word), is put back
+  with it."
+  [model name &opt line command]
+  (def [ok e] (try [true (profiles/switch-plan name (client/self))] ([e] [false e])))
+  (if (not ok)
+    (if line (composer/refuse-line model line (profile-line-refusal e command))
+      (show model (refusal-text e) :error-p true))
     (do (set relaunch-profile name)
       (when-let [prog (model :program)] (program/send prog @{:type :quit-request}))
       (show model (string "switching to " name ": this shell comes back in that home")))))
@@ -739,7 +743,7 @@
   (def command (string "/" (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile")))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
-    (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1))
+    (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
       (cond ok (show model v)
             (profiles/needs-yes? v) (profile-delete model (v :name))

@@ -542,9 +542,12 @@
 
 (defn switch-plan
   "The argv that moves a shell to profile NAME: SELF, `-p NAME', no other
-  profile flag. Refused for no such profile and for the one running."
+  profile flag. Refused for no such profile and for the one running, the
+  home of a NODECODE_HOME outside the roster among them."
   [name self]
-  (when ((require-profile name) :current) (fail "this shell is already running " name))
+  (when (if-let [r (find-profile name)] (r :current) (= name (paths/profile-name)))
+    (fail "this shell is already running " name))
+  (require-profile name)
   (def kept @[])
   (var i 0)
   (def words (tuple/slice self 1))
