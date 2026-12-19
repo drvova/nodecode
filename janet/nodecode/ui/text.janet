@@ -306,11 +306,14 @@
                     (set head (string/slice head 0 sp)))))
               (when (pos? (length head)) (array/push kept (merge s {:text head})))
               # The mark goes against the last word kept: a cut on a blank
-              # left two spaces before it.
+              # left two spaces before it, and one just past a ` · ' left
+              # the separator dangling with nothing after it.
               (when mark
-                (while (and (not (empty? kept)) (empty? (string/trimr ((last kept) :text))))
+                (defn bare [t] (var t (string/trimr t))
+                  (while (string/has-suffix? "·" t) (set t (string/trimr (string/slice t 0 (- (length t) 2))))) t)
+                (while (and (not (empty? kept)) (empty? (bare ((last kept) :text))))
                   (array/pop kept))
-                (when-let [l (last kept)] (put kept (dec (length kept)) (merge l {:text (string/trimr (l :text))}))))
+                (when-let [l (last kept)] (put kept (dec (length kept)) (merge l {:text (bare (l :text))}))))
               # A kept part already cut with its own mark (a name's
               # `…') says it once: `A very long…', not `A very long… …'.
               (when (and mark (not (when-let [l (last kept)] (string/has-suffix? "…" (l :text)))))

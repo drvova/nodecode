@@ -361,7 +361,8 @@
   (def check (connection-checks key))
   (when (dictionary? check)
     [{:heading true :tone (connection-level-tone (check :level))
-      :label (string (if (key 1) (string (key 1) " · ") "") (check :name) " — " (check :label))}
+      # The verdict leads: it is what the box is for, and a narrow one cuts the end.
+      :label (string/join [(check :label) ;(if (key 1) [(key 1)] []) (check :name)] " · ")}
      ;(seq [[mark text] :in (check :rows)]
         {:heading true :label text
          :mark (case mark :ok "✓" :no "✗" :claim "?" " ")
