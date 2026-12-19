@@ -1,0 +1,14 @@
+counter: 1
+bump: 2 2
+after set: 41 41
+destructured: 10 20
+hidden: 7 exported: false
+@{:ref @[41]}
+doc-var: a documented var true 7
+private: true
+module/value: 41  7
+shared: 7 7
+fresh: 2 old: 7
+4 4
+2
+(false "unknown symbol q")

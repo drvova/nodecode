@@ -109,8 +109,13 @@
          [bytecode? (let scan ([e body])
                       (cond [(memq e '(jfn-source! $marshal)) #t]
                             [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
-                            [else #f]))])
-    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value jmodule-ref ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names))
+                            [else #f]))]
+         ;; Only a program that sets a var of a module required at run time imports the setter.
+         [mset? (let scan ([e body])
+                  (cond [(eq? e 'jmodule-set!) #t]
+                        [(pair? e) (and (not (eq? (car e) 'quote)) (or (scan (car e)) (scan (cdr e))))]
+                        [else #f]))])
+    `((import (chezscheme) (janet runtime) (only (janetc lower) set-eval-prelude! jmacro-value jmodule-ref ,@(if mset? '(jmodule-set!) '()) ,@(map (lambda (n) (string->symbol (string-append "$" (symbol->string n)))) eval-names))
               ,@(if bytecode? '((only (janetc bytecode) janetc-bytecode-install!)) '()))
       (begin (set-eval-prelude! ,(slurp-text prelude-file))
              ,@(if bytecode? '((janetc-bytecode-install!)) '())

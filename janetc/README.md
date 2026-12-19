@@ -195,7 +195,8 @@ static `libz.a` and `liblz4.a` beside `libkernel.a`.
   core names. `dofile` takes a path or a stream and returns the new environment; `import*` runs a
   module once (unless `:fresh`) and merges its public bindings with a prefix. Limits: compiled
   code still binds names statically, so a top-level name a later `eval` redefines is not seen by
-  compiled code; top-level `var`s are not registered in the environment; the program's own
+  compiled code; the program's own top-level `var`s are not registered in the environment (a
+  top-level `var` an `eval`ed form makes is, as a `:ref` entry); the program's own
   macros exist only at build time; functions from `eval` marshal only within the running
   program (see `marshal` below).
   `compile`'s lints argument also receives the compiler's own lints from `compile.c`: shadowing
@@ -322,8 +323,11 @@ same way; compile time is a warm-cache `build --exe`):
   current environment then. `require`, `module/value` and the boot.janet bundle tools
   (`bundle/install`, `uninstall`, `reinstall`, `replace`, `list`, `topolist`, `prune`, `manifest`,
   `installed?`, `whois`, `add`, `add-file`, `add-directory`, `add-bin`, `add-manpage`,
-  `update-all`) are available. Top-level `var`s of a module loaded at run time are not yet
-  exported to importers.
+  `update-all`) are available. Top-level `var`s of a module loaded at run time are exported as
+  Janet's `@{:ref @[value]}` entries, so importers read the module's current value and
+  `(set prefix/name v)` writes the module's own variable; `var-` and `def-` there carry
+  `:private` and are not exported. (In a module found at build time, importer and module
+  share one compiled variable, with the same effect.)
 - Fibers follow Janet's signal model: error, debug (`(debug x)` leaves the fiber `:debug` and resumable), yield and user0-9, the masks `:a :d :e :t :u :y
   :w :r :0-:9`, `signal`, `cancel`, `fiber/current` and `fiber/root`. A signal the fiber does not
   block propagates through the resumer's fiber, and resuming that fiber resumes the child.
