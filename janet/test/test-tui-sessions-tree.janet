@@ -716,4 +716,19 @@
   (check (deep= @["new" "old" "f"] (map |($ "id") out)) (string/format "%q" (map |($ "id") out)))
   (check (= (format/iso-8601-ms "2026-12-14T08:00:00Z") ((out 1) "tree_updated_ms")) "the tree keeps its own day"))
 
+(deftest "snapshots at 40 and 30: the running row's title gives way to no detail of its own"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (set commands/snapshot-names (fn [] @["2026-12-14-0251"]))
+  (set commands/admin-call (fn [model op args then] (case op "images" (then model "" false))))
+  (each [w whole] [[40 "Fresh from files"] [30 "Fresh from…"]]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size w 14))
+    (commands/open-snapshots-dialog model)
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (find |(string/find (string whole " current") $) rows) (string w ":\n" (string/join rows "\n")))
+    (frame/update model (msg/key :escape)))
+  (set commands/admin-call was-call)
+  (set commands/snapshot-names was-names))
+
 (finish)
