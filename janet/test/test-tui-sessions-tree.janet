@@ -841,4 +841,24 @@
   (set commands/api-call was-api)
   (set commands/lane-call was-lane))
 
+(deftest "sessions: /resume finds a session by its id without s- or in lower case"
+  (def was commands/api-call)
+  (def asked @[])
+  (set commands/api-call (fn [model method path body then & _]
+                           (array/push asked path)
+                           (then model (if (= path "/api/gateway/sessions/s-MDW6M2YQ") @{"id" "s-MDW6M2YQ" "title" "say kiwi"}
+                                         @{:error "not found"}))))
+  (defn said [model] (get-in model [:composer-status :text] ""))
+  (each typed ["MDW6M2YQ" "mdw6m2yq" "S-mdw6m2yq"]
+    (def model (m/make-model :session-id "s-b"))
+    (frame/update model (msg/window-size 100 30))
+    ((commands/handlers "sessions") model typed)
+    (check (= "Opened “say kiwi”" (said model)) (string typed ": " (said model)))
+    (check (= "s-MDW6M2YQ" (model :session-id)) (string typed ": switched")))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 100 30))
+  ((commands/handlers "sessions") model "nope")
+  (check (= "No session nope here: /sessions lists them" (said model)) (string "an unknown id is refused as typed: " (said model)))
+  (set commands/api-call was))
+
 (finish)

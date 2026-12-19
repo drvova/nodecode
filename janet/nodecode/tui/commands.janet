@@ -558,17 +558,23 @@
 
 (defn- resume-session
   "/sessions ID (or /resume ID): switch to the session ID and say so as
-  the picker does; an ID no session has is refused, LINE kept to fix."
-  [model sid line]
-  (if (= sid (session-id model))
-    (show model "Already in this session")
-    (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
-              (fn [model v]
-                (if (v :error)
-                  (composer/refuse-line model line (string "No session " sid " here: /sessions lists them"))
-                  (do (switch-to model sid
-                                 |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))))
-                    (frame/note-session-cwd model (v "cwd"))))))))
+  the picker does; an ID no session has is refused, LINE kept to fix.
+  Not found as typed, ID is tried as the shell writes ids, s- and
+  upper case (`mdw6m2yq' finds s-MDW6M2YQ)."
+  [model typed line]
+  (def usual (string "s-" (string/ascii-upper (if (string/has-prefix? "s-" (string/ascii-lower typed)) (string/slice typed 2) typed))))
+  (defn open-id [sid then-not-found]
+    (if (= sid (session-id model))
+      (show model "Already in this session")
+      (api-call model "GET" (string "/api/gateway/sessions/" sid) nil
+                (fn [model v]
+                  (if (v :error)
+                    (then-not-found)
+                    (do (switch-to model sid
+                                   |(say-opened $ (let [t (v "title")] (when (and (string? t) (pos? (length (string/trim t)))) t))))
+                      (frame/note-session-cwd model (v "cwd"))))))))
+  (defn refuse [] (composer/refuse-line model line (string "No session " typed " here: /sessions lists them")))
+  (open-id typed (if (= usual typed) refuse |(open-id usual refuse))))
 
 (defn open-sessions-dialog
   "Every session in its fork tree, newest first, under the tabs This folder
