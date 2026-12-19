@@ -791,6 +791,22 @@
                       (turn-input st sid target))
      :redo (truthy? (and new-head (or (nil? current) ((chain-set-from parents new-head) current))))}))
 
+(defn- settle-auto-title
+  "SID's name once its head moved to NEW-HEAD (PARENTS, the composed tree):
+  a name a model wrote from a turn the chain no longer holds goes -- the
+  list falls back to the head's first prompt, or `Fork of' -- and comes
+  back with that turn on a /redo. A name the operator gave stays."
+  [st sid parents new-head]
+  (def chain (chain-set-from parents new-head))
+  (def s (or (store/session st sid) {}))
+  (defn name [title extra]
+    (store/append st sid store/title-kind (merge @{"title" title} extra))
+    (organism/publish @{"type" "session_titled" "session_id" sid "title" title} nil))
+  (def from (s :title-turn))
+  (def dropped (s :title-dropped))
+  (cond (and from (not (chain from))) (name "" @{"dropped" from "was" (s "title")})
+        (and dropped (nil? (s "title")) (chain (dropped 0))) (name (dropped 1) @{"turn_id" (dropped 0)})))
+
 (defn execute-navigation
   "The latch-held body of one navigation: the durable head move, the
   workspace restore (whose failure degrades and reports, never rolls the
@@ -838,6 +854,7 @@
       (try (record-capture st sid :turn-id previous :boundary-kind "preimage" :tree-sha preimage
                            :anchor-position (turn-end-log-position st sid previous))
         ([_] nil))))
+  (settle-auto-title st sid parents new-head)
   (broadcast-head-moved sid new-head previous boundary reason)
   (def response @{"turn_id" (or new-head "") "queue_depth" 0
                   "workspace" (string (or (outcome :status) :skipped))

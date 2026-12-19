@@ -178,6 +178,21 @@
   (def again (turn/navigate sid @{"direction" "redo"}))
   (check (= ["rejected" "noop" "nothing to redo"] [(again :status) (again :code) (again :message)])))
 
+(deftest "a name written from a turn's prompt goes with that turn, and a /redo brings it back"
+  (def w (turn/new-session :cwd ws))
+  (defn title [] (get (store/session (st) w) "title"))
+  (array/push (m :script) {:text "ok"})
+  (ask w "count to three please")
+  (def named (title))
+  (check (string? named) "the first prompt names it")
+  (check (= "accepted" ((turn/navigate w @{"direction" "undo"}) :status)))
+  (check (nil? (title)) (string "the turn rewound, its name goes: " (title)))
+  (turn/navigate w @{"direction" "redo"})
+  (check (= named (title)) (string "and comes back with it: " (title)))
+  (turn/set-session-title w "Mine")
+  (turn/navigate w @{"direction" "undo"})
+  (check (= "Mine" (title)) "a name the operator gave stays"))
+
 (deftest "redo after redo climbs back through every rewind"
   (def w (workspace))
   (def s (turn/new-session :cwd w))

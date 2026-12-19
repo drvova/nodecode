@@ -88,7 +88,11 @@
       "session.created" (merge-into s payload {:created-at (ev "occurred_at")})
       # session.title is upstream's name for the fact; before it this
       # port wrote session.titled, and old logs still read.
-      "session.title" (put s "title" (let [t (payload "title")] (unless (= "" t) t)))
+      "session.title" (do (put s "title" (let [t (payload "title")] (unless (= "" t) t)))
+                        # A name a model wrote from a turn's prompt names that turn;
+                        # one a head move took away keeps what it was, for a /redo.
+                        (put s :title-turn (payload "turn_id"))
+                        (put s :title-dropped (when (payload "dropped") [(payload "dropped") (payload "was")])))
       "session.titled" (put s "title" (let [t (payload "title")] (unless (= "" t) t)))
       "session.model_selected" (each k ["provider" "model" "effort"] (put s k (payload k)))
       # A session's folder from here on (move-sessions).
@@ -218,6 +222,8 @@
   [events]
   (when-let [ev (find |(and (prompt-input? $) (not= "wake" (get-in $ ["payload" "kind"]))) events)]
     (find |(not (util/blank? $)) (util/lines (or (get-in ev ["payload" "message"]) "")))))
+
+(def title-kind "The fact a session's name is (upstream's session.title)." "session.title")
 
 (def terminal-kinds
   "The facts a turn ends on: one of these closes it, and nothing follows it

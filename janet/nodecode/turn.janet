@@ -446,7 +446,6 @@
 # while the answer is still being written.  Whoever owns a session hooks
 # name-session for it.
 
-(def title-kind "The fact a session's name is (upstream's session.title)." "session.title")
 
 (defn- split-words [text]
   (def line (util/one-line text))
@@ -463,23 +462,28 @@
   "Name SID TITLE, one line of at most 64 characters cut at a word; \"\" gives back the
   name its first prompt makes.  Every attached surface is told the name now
   in effect.  Returns it."
-  [sid title]
+  [sid title &named turn]
   (def t (first (util/clip-words title 64)))
-  (store/append (organism/store) sid title-kind @{"title" t})
+  # Written from TURN's prompt, the name says so: a head move off that
+  # turn takes it away (checkpoint/settle-auto-title).
+  (store/append (organism/store) sid store/title-kind (if turn @{"title" t "turn_id" turn} @{"title" t}))
   (def named (or (get (store/session (organism/store) sid) "title") ""))
   (unless (empty? named)
     (organism/publish @{"type" "session_titled" "session_id" sid "title" named} nil))
   named)
 
-(defn- titled? [sid]
-  (truthy? (find |(index-of ($ "type") [title-kind "session.titled"]) (store/session-events (organism/store) sid))))
+(defn- titled?
+  "Whether SID wears a name now: one given meanwhile, or one a head move
+  took away and the next first prompt writes afresh."
+  [sid]
+  (truthy? (get (store/session (organism/store) sid) "title")))
 
 (registry/defl name-session
   "Name SID the title a model writes for TEXT, its first prompt -- TEXT's
   own words when they are five or fewer, at no call -- unless the session
   was given a name meanwhile.  Returns the title it now wears, or nil.  A
   hook answering without calling next leaves it unnamed."
-  [sid text]
+  [sid text &opt turn]
   (def words (split-words text))
   (def title (if (<= (length words) 5)
                (unless (empty? words) (string/join words " "))
@@ -487,7 +491,7 @@
                                              ((slot/resolve title-slot 'title-request) (util/clip-utf8 text 1000))
                                              :session-id sid :purpose "title"))))
   (when (and title (not (titled? sid)))
-    (set-session-title sid title)))
+    (set-session-title sid title :turn turn)))
 
 (defn admitted-effort
   "EFFORT, a session's pick, while PROVIDER's MODEL admits it, else nil:
@@ -557,9 +561,9 @@
                                      (store/session-events st sid))))))
   (when (and first-own (not resumed) (not (s "title")))
     (if (<= (length (split-words input)) 5)
-      (name-session sid input)
+      (name-session sid input tid)
       (tasks/spawn (string "title " sid)
-                   (fn [] (try (name-session sid input)
+                   (fn [] (try (name-session sid input tid)
                             ([e] (tasks/log "no title for " sid ": " e)))))))
   # The user_message checkpoint: the workspace as the prompt found it.
   (unless (checkpoint/turn-boundary-captured? st sid tid "user_message")
