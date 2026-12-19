@@ -697,6 +697,24 @@
   (set commands/snapshot-details was-details)
   (set commands/snapshot-names was-names))
 
+(deftest "snapshots: the title's count follows a search, counting snapshots only, as /themes does"
+  (def was-call commands/admin-call)
+  (def was-names commands/snapshot-names)
+  (set commands/snapshot-names (fn [] @["snap-a" "snap-b"]))
+  (set commands/admin-call (fn [model op args then] (when (= op "images") (then model "" false))))
+  (def model (m/make-model :session-id "s-b"))
+  (frame/update model (msg/window-size 80 24))
+  (commands/open-snapshots-dialog model)
+  (def d (dialog/current model))
+  (defn typed [q] (put d :search q) (dialog/forget-visible-memo d) (dialog/shown-title d))
+  (check (= "Snapshots (2)" (typed "")) "no search: the count alone")
+  (check (= "Snapshots (0 of 2)" (typed "zzz")) (string/format "nothing matches: %q" (typed "zzz")))
+  (check (= "Snapshots (1 of 2)" (typed "snap-b")) (string/format "one snapshot matches: %q" (typed "snap-b")))
+  (check (= "Snapshots (0 of 2)" (typed "fresh")) (string/format "Fresh from files is no snapshot: %q" (typed "fresh")))
+  (frame/update model (msg/key :escape))
+  (set commands/admin-call was-call)
+  (set commands/snapshot-names was-names))
+
 (deftest "snapshots: a delete comes back to the list, on the next row, and says so"
   (def was-call commands/admin-call)
   (def was-names commands/snapshot-names)

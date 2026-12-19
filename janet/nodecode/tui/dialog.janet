@@ -58,7 +58,8 @@
 (defn picker-row
   "One selectable dialog entry: :key :label :detail :suffix :path :mark
   :mark-tone :tone :value :heading, :search (more words a query matches,
-  not shown), and live-only :badge [TEXT TONE], :cut-tight (a label cut
+  not shown), :uncounted (left out of the title's count), and live-only
+  :badge [TEXT TONE], :cut-tight (a label cut
   at its column's end, not back to a word's start),
   :prefix [FIELD OFFSET TEXT], :detail-yields (a detail that only
   qualifies the label, dropped before the label is cut), :no-size (a label
@@ -911,14 +912,15 @@
 
 (defn shown-title
   "DIALOG's title as the header shows it: a count `(N)' of every row reads
-  `(M of N)' while a search keeps M of them."
+  `(M of N)' while a search keeps M of them.  A row marked :uncounted (an
+  action beside the list, as /snapshots' Fresh from files) is in neither."
   [dialog]
   (def title (dialog :title))
-  (def total (length (or (dialog :rows) [])))
+  (def total (length (filter |(not ($ :uncounted)) (or (dialog :rows) []))))
   (def suffix (string "(" total ")"))
   (if (and (dialog :searchable) (pos? (length (or (dialog :search) "")))
            (string/has-suffix? suffix title))
-    (let [shown (length (filter |(not ($ :heading)) (picker-visible-rows dialog)))]
+    (let [shown (length (filter |(not (or ($ :heading) ($ :uncounted))) (picker-visible-rows dialog)))]
       (string (string/slice title 0 (- (length title) (length suffix))) "(" shown " of " total ")"))
     title))
 

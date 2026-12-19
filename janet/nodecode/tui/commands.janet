@@ -1256,7 +1256,8 @@
            model (if (empty? names) "Snapshots" (string "Snapshots (" (length names) ")"))
            [# Its words only describe it: narrow, they go before its name
             # is cut beside its badge.
-            (row :label "Fresh from files" :value "fresh" :detail "the cells as their files say" :detail-yields true)
+            (row :label "Fresh from files" :value "fresh" :detail "the cells as their files say" :detail-yields true
+                 :uncounted true)
             # When each was taken says which is newest; it gives way first.
             ;(seq [n :in names] (row :label n :value n :detail (snapshot-detail (get details n)) :detail-yields true))]
            (fn [model name]
