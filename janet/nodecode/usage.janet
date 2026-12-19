@@ -548,15 +548,20 @@
 (defn range-word
   "The range ARGS names for /usage -- seven days when empty -- or nil."
   [args]
-  # The tabs' own words ("7 days") are taken too, however spaced.
-  (def w (string/join (filter |(not (empty? $)) (string/split " " (string/ascii-lower (string/trim (or args "") " \t")))) " "))
+  # The tabs' own words ("7 days") are taken too, however spaced or run
+  # together ("7days").
+  (def w (string/replace-all " " "" (string/ascii-lower (string/trim (or args "") " \t"))))
   (case w
-    "" "7d" "today" "today" "7d" "7d" "7" "7d" "7 days" "7d" "week" "7d"
-    "30d" "30d" "30" "30d" "30 days" "30d" "month" "30d" "all" "all" nil))
+    "" "7d" "today" "today" "7d" "7d" "7" "7d" "7days" "7d" "week" "7d"
+    "30d" "30d" "30" "30d" "30days" "30d" "month" "30d" "all" "all" nil))
+
+(def range-choices
+  "The ranges /usage takes, as a refusal names them."
+  "/usage takes today, 7 days (week), 30 days (month) or all")
 
 (def range-refusal
   "What /usage says to a range it does not know."
-  "No such range: /usage takes today, 7 days (week), 30 days (month) or all")
+  (string "No such range: " range-choices))
 
 (defn- field [o k] (let [v (when (dictionary? o) (get o k))] (if (or (= v :null) (= v false)) nil v)))
 

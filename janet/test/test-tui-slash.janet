@@ -34,6 +34,7 @@
 (import /nodecode/tui/settings-sheet)
 (import /nodecode/tui/models)
 (import /nodecode/tui/account-meter)
+(import /nodecode/usage)
 (import /nodecode/tui/usage-dialog)
 (import /nodecode/tui/mouse)
 (import /nodecode/ui/text)
@@ -67,8 +68,8 @@
 # ------------------------------------------------------------ the catalog
 
 (deftest "slash: parse splits the name from its arguments"
-  (check (deep= ["themes" "Dracula"] (slash/parse-slash-input "/themes Dracula")) "args keep their case")
-  (check (deep= ["help" ""] (slash/parse-slash-input "  /HELP  ")) "the name lowercases, padding goes")
+  (check (deep= ["themes" "Dracula" "themes"] (slash/parse-slash-input "/themes Dracula")) "args keep their case")
+  (check (deep= ["help" "" "HELP"] (slash/parse-slash-input "  /HELP  ")) "the name lowercases, as typed kept, padding goes")
   (check (nil? (slash/parse-slash-input "hello /world")) "prose is no command")
   (check (not (slash/slash-input? "hello")))
   (check (slash/slash-input? "  /evict") "padded input is a command"))
@@ -2787,5 +2788,17 @@
   (press model :enter)
   (check (= "Unknown command /frobnicate: /help lists them; start with // to send it as text" (status-said model))
          (status-said model)))
+
+(deftest "slash: a refused line goes back with the command word as typed, and /usage names the ranges it takes"
+  (def model (frame-model 100 30))
+  (each [line said] [["/THEMES Nope" "No theme"] ["/EVICT 50%" ""] ["/Usage 7dayz" "No range named “7dayz”: /usage takes today, 7 days (week), 30 days (month) or all"]]
+    (editor/reset (model :editor))
+    (dialog/set-dialog model nil)
+    (put model :composer-status nil)
+    (commands/execute-slash-command model line)
+    (when (nil? (dialog/current model))
+      (check (= line (editor/value (model :editor))) (string line ": put back as typed: " (editor/value (model :editor))))
+      (check (string/has-prefix? said (status-said model)) (string line ": " (status-said model)))))
+  (each w ["7days" "7 Days" "week" "30days" "month"] (check (usage/range-word w) w)))
 
 (finish)

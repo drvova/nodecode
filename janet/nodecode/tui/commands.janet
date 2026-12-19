@@ -1342,8 +1342,8 @@
   "Run ENTRY, a cell command the gateway serves, with ARGS: its answer's
   effects done and the dialog it carries opened, else its text shown
   (tui/cell-control.janet)."
-  [model entry args &named trigger]
-  (cell-control/run-gateway-command model entry args :trigger trigger))
+  [model entry args &named trigger typed]
+  (cell-control/run-gateway-command model entry args :trigger trigger :typed typed))
 
 # ------------------------------------------------------------- the dispatch
 
@@ -1419,19 +1419,19 @@
   the TUI has no dialog, a cell command on the gateway, or the unknown
   line.  [model cmd]."
   [model line]
-  (def [name args] (or (slash/parse-slash-input line) [nil ""]))
+  (def [name args typed] (or (slash/parse-slash-input line) [nil ""]))
   (cond
     (or (nil? name) (empty? name)) [model nil]
     # help, --help or -h after any command, a cell's too, is its usage,
     # never a value: no session named `help', no file `-h.md', no search
     # for "-h".
     (let [e (slash/find-command name)] (and e (not (e :own-help)) (slash/help-word? args)))
-    (do (set typed-name name)
+    (do (set typed-name typed)
       (defer (set typed-name nil)
         (refuse-args model name args (slash/usage-text name)))
       [model nil])
     (let [e (slash/find-builtin name)] (and e (handlers (e :name))))
-    (do (set typed-name name)
+    (do (set typed-name typed)
       (defer (set typed-name nil)
         ((handlers ((slash/find-builtin name) :name)) model args)))
     (slash/find-builtin name) (fallback model line)
@@ -1439,7 +1439,7 @@
     (and (empty? args) (slash/find-gateway-command name)
          (cell-panels/panels ((slash/find-gateway-command name) :name)))
     (do ((cell-panels/panels ((slash/find-gateway-command name) :name)) model) [model nil])
-    (slash/find-gateway-command name) (do (run-gateway-command model (slash/find-gateway-command name) args) [model nil])
+    (slash/find-gateway-command name) (do (run-gateway-command model (slash/find-gateway-command name) args :typed typed) [model nil])
     # /cancel stops the running turn as Esc does, queued prompts back in
     # the composer; with none, it says so in a sentence.
     (= "cancel" (string/ascii-lower name))
@@ -1774,7 +1774,7 @@
                 "status" (bare "status" open-status-dialog)
                 "usage" (fn [model args]
                           (if (and (not (empty? (string/trim args))) (nil? (usage/range-word args)))
-                            (refuse-args model "usage" args (string "No range named “" (string/trim args) "”: /usage takes today, 7 days, 30 days or all"))
+                            (refuse-args model "usage" args (string "No range named “" (string/trim args) "”: " usage/range-choices))
                             (open-usage-dialog model args))
                           [model nil])
                 "account" (bare "account" open-account-dialog)

@@ -140,8 +140,9 @@
 (defn command-label "ENTRY's display form, its /name." [e] (string "/" (e :name)))
 
 (defn parse-slash-input
-  "[name args] of a slash TEXT, NAME lowercased without its slash, ARGS the
-  trimmed tail; nil when TEXT is no slash command.  A first word holding
+  "[name args typed] of a slash TEXT, NAME lowercased without its slash,
+  ARGS the trimmed tail, TYPED the name as typed (a refused line goes back
+  as it was); nil when TEXT is no slash command.  A first word holding
   another / names no command but a path (`/etc/hosts explain this'), and
   `//' escapes a line meant as text: both are prompts."
   [text]
@@ -151,7 +152,7 @@
     (def end (or (find-index |(index-of $ [32 9 10 13]) rest) (length rest)))
     (def name (string/slice rest 0 end))
     (unless (string/find "/" name)
-      [(string/ascii-lower name) (string/trim (string/slice rest end))])))
+      [(string/ascii-lower name) (string/trim (string/slice rest end)) name])))
 
 (defn prompt-text
   "TEXT as the prompt it sends: a line escaped with `//' loses one slash."

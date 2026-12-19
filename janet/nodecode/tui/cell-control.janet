@@ -340,16 +340,18 @@
   "Run ENTRY, a cell's command MODEL's gateway serves, with its verbatim
   argument tail ARGS: the answer's effects done, then the panel it carries
   opened, or its text the notice (the Answer picker titled /NAME ARGS when
-  tall).  TRIGGER when the composer's trigger character opened it."
-  [model entry args &named trigger]
+  tall).  TRIGGER when the composer's trigger character opened it; TYPED
+  the command word as typed, a refused line put back as it was."
+  [model entry args &named trigger typed]
   (def name (entry :name))
-  (def line (string "/" name (if (empty? (or args "")) "" (string " " args))))
+  (defn line-of [word] (string "/" word (if (empty? (or args "")) "" (string " " args))))
+  (def line (line-of name))
   (gateway-slash-answer
     model line
     (fn [model answer failed]
       (cond
         # A refusal reads as a channel room says it, the line kept to fix.
-        failed (composer/refuse-line model line (string "/" name ": " failed))
+        failed (composer/refuse-line model (line-of (or typed name)) (string "/" name ": " failed))
         (do (perform-answer-effects model answer)
           (cond (jobject answer "dialog") (open-answer-dialog model answer :line line :trigger trigger)
                 (answer-dismisses-dialog-p answer) (show-dismissed-answer model answer)
