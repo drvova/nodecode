@@ -46,24 +46,6 @@
   [s bag]
   (string/trim (string s) bag))
 
-(defn one-line
-  "VALUE as one line: runs of blanks one space, trimmed; past CAP, cut to
-  CAP - 1 characters and ELLIPSIS."
-  [value &opt cap ellipsis]
-  (def text (cond (nil? value) "" (bytes? value) (string value) (string/format "%v" value)))
-  (def out @"")
-  (var blank false)
-  (each c text
-    (if (blank-char? c)
-      (set blank true)
-      (do (when (and blank (not (empty? out))) (buffer/push out " "))
-        (set blank false)
-        (buffer/push-byte out c))))
-  (def s (string out))
-  (if (and cap (> (length s) cap))
-    (string (string/slice s 0 (max 0 (dec cap))) (or ellipsis "..."))
-    s))
-
 (defn clip
   "TEXT cut to its first LIMIT characters when longer, followed by ELLIPSIS."
   [s limit &opt ellipsis]
@@ -78,7 +60,7 @@
     (unless (empty? (string/trim line " \t\r-"))
       (set found line)
       (break)))
-  (one-line found limit "…"))
+  (util/one-line found :cap limit))
 
 (defn distinct-list
   "XS with each repeat after its first mention dropped, order kept."
@@ -113,17 +95,6 @@
 
 (defn plural [n word &opt suffix] (string n " " word (if (= n 1) "" (or suffix "s"))))
 
-(defn size-text
-  "BYTES as a reader sizes a disk by eye: B, then KB, MB, GB or TB to one decimal."
-  [bytes]
-  (def bytes (or bytes 0))
-  (if (< bytes 1024) (string bytes " B")
-    (do
-      (var size (/ bytes 1024))
-      (var unit "KB")
-      (each u ["MB" "GB" "TB"]
-        (when (>= size 1024) (set size (/ size 1024)) (set unit u)))
-      (string/format "%.1f %s" size unit))))
 
 (defn short-digest [text &opt digits]
   (string/slice (util/sha256-hex (or text "")) 0 (or digits 8)))

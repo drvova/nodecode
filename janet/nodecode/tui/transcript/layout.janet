@@ -594,7 +594,7 @@
   [open title title-tone summary width]
   (def role (if open :disclosure-open :disclosure))
   (def room (- ((lline-widths (lline :role role) width) 0) (theme/text-display-width title) 3))
-  (def summary (format/one-line (or summary "")))
+  (def summary (util/one-line (or summary "")))
   (def summary (cond (<= (theme/text-display-width summary) room) summary
                      (> room 1) (string (theme/take-display-prefix summary (dec room)) "…")
                      ""))
@@ -648,7 +648,7 @@
 (defn append-title-detail
   "A muted detail in the shared content column; compact labels hang under it."
   [line text]
-  (when-let [detail (and text (format/one-line text))]
+  (when-let [detail (and text (util/one-line text))]
     (unless (empty? detail)
       (def width (theme/text-display-width (line :text)))
       (def compact (and (= (scope :detail) :standard) (<= width 6)))
@@ -908,7 +908,7 @@
                          ["✓" :context-tools]))
   (def name (or (format/text? (row :tool-name)) "…"))
   (def command (tool-command-string (row :tool-args)))
-  (def first-line (and command (format/one-line (first (string/split "\n" (string/trim command))))))
+  (def first-line (and command (util/one-line (first (string/split "\n" (string/trim command))))))
   # A stopped call says what it was doing in the present ("Waiting 15s"),
   # as a failed one does: never the snippet's own syntax.
   (def words (or (tool-summary-words row)
@@ -946,7 +946,7 @@
              (append-lline-run l " · background" :tone :muted)
              l))
     (if took (append-lline-run l (string " · " took) :tone :muted) l))
-  (def words (and words (format/one-line words)))
+  (def words (and words (util/one-line words)))
   (def line (build words))
   (def room ((lline-widths line width) 0))
   (def over (- (theme/text-display-width (line :text)) room))
@@ -1177,7 +1177,7 @@
                     l (lline :text "" :tone :system :hang hang)]
                 (append-lline-run l lbl :bold true)
                 (append-lline-run l (spaces (max 1 (- hang (theme/text-display-width lbl)))))
-                [(append-lline-run l (format/one-line t))])
+                [(append-lline-run l (util/one-line t))])
               (if (row-notice-bare? row)
                 (map |(lline :text $ :tone :system :italic true :role :system-cont :spans (notice-url-spans $))
                      (if (empty? t) @[""] (string/split "\n" t)))

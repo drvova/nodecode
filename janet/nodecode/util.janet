@@ -60,10 +60,18 @@
         (string/slice text 0 end)))))
 
 (defn one-line
-  "TEXT (nil as empty) on one line: every run of white space one space,
-  trimmed."
-  [text]
-  (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text ""))))))) " "))
+  "VALUE (nil as empty) on one line: every run of white space one space,
+  trimmed.  With CAP, a line past CAP characters is cut to fit CAP with its
+  ELLIPSIS (…), never inside a character."
+  [value &named cap ellipsis]
+  (def text (cond (bytes? value) (string value) (nil? value) "" (string value)))
+  (def line (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (<- (some (if-not :s 1))) :s)) text)) " "))
+  (defn starts [s] (seq [i :range [0 (length s)] :unless (= 0x80 (band (s i) 0xC0))] i))
+  (def at (if cap (starts line) []))
+  (if (and cap (> (length at) cap))
+    (let [mark (or ellipsis "…")]
+      (string (string/slice line 0 (at (max 0 (- cap (length (starts mark)))))) mark))
+    line))
 
 (defn clip-words
   "TEXT on one line in at most MOST characters, cut after its last word that
@@ -90,6 +98,20 @@
       (when (= seen n) (set cut i) (break))
       (++ seen)))
   (if cut (string/slice text 0 cut) text))
+
+(defn size-text
+  "BYTES as a reader sizes a file by eye: B, whole KB, then MB, GB or TB to
+  one place, a whole one without its .0 (256 MB, 1.5 MB)."
+  [bytes]
+  (def bytes (or bytes 0))
+  (def kb (math/round (/ bytes 1024)))
+  (if (< bytes 1024) (string bytes " B")
+    (if (< kb 1024) (string kb " KB")
+      (do (var size (/ bytes 1024 1024))
+        (var unit "MB")
+        (each u ["GB" "TB"]
+          (when (>= size 1023.95) (set size (/ size 1024)) (set unit u)))
+        (string (string/replace ".0" "" (string/format "%.1f" size)) " " unit)))))
 
 (defn first-line [s]
   (def s (string s))

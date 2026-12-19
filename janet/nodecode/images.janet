@@ -148,11 +148,6 @@
         (string "snapshot " name " was taken by " (freeze/build-label manifest) " and this home runs "
                 (freeze/build-label) ": only the build that took it boots it"))))
 
-(defn size-text "BYTES as `22 KB' or `3 MB'." [bytes]
-  (def bytes (or bytes 0))
-  (if (>= bytes (* 1024 1024))
-    (string (math/round (/ bytes (* 1024 1024))) " MB")
-    (string (max 1 (math/round (/ bytes 1024))) " KB")))
 
 (defn saved-images-text
   "The snapshots in words, one line each: name, when, size, build, the
@@ -168,7 +163,7 @@
       (def m (saved-image-manifest name))
       (def refusal (saved-image-refusal name))
       (if m
-        (buffer/push out name "  " (m "saved_at") "  " (size-text (m "bytes")) "  " (freeze/build-label m)
+        (buffer/push out name "  " (m "saved_at") "  " (util/size-text (m "bytes")) "  " (freeze/build-label m)
                      (if (m "generation") (string "  generation " (m "generation")) "")
                      (if (= name pending) "  <- the next launch boots it" "")
                      (if (= name running) "  <- running now" "")
@@ -261,7 +256,7 @@
   # `snapshots switch NAME' reads the same in the shell (/snapshots) and
   # on the command line (nodecode snapshots).
   (string "Snapshot " name " taken in " (string/format "%.2f" (- (util/monotonic) started)) "s ("
-          (size-text (manifest "bytes")) "): snapshots switch " name " goes back to it"
+          (util/size-text (manifest "bytes")) "): snapshots switch " name " goes back to it"
           (if (empty? unsaved) ""
             (string "\nnot kept, it cannot be frozen (" (length unsaved) "):"
                     (string/join (map |(string "\n  " ($ "kind") " " ($ "name") ": " ($ "reason")) unsaved))))))

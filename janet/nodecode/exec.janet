@@ -416,10 +416,6 @@
   (def [ok text] (try [true (string/format "%j" value)] ([_] [false nil])))
   (if ok [text (<= (length text) (watch-limits :size))] [nil false]))
 
-(defn- one-line [text &opt cap]
-  (def t (string/join (filter |(not (empty? $)) (map string/trim (string/split "\n" text))) " "))
-  (if (and cap (> (length t) cap)) (string (string/slice t 0 (dec cap)) "…") t))
-
 (defn- printed [x] ((value-text x) 0))
 
 (defn- changes
@@ -448,13 +444,13 @@
 (defn- change-text [w text object]
   (def width (watch-limits :width))
   (if (<= (length text) width)
-    (string (one-line (w :value) width) " -> " (one-line text))
+    (string (util/one-line (w :value) :cap width) " -> " (util/one-line text))
     (let [places (string/join (changes (w :object) object) "; ")]
       (if (and (pos? (length places)) (< (length places) (min (length text) (* 4 width))))
-        (one-line places)
-        (string "now " (one-line text))))))
+        (util/one-line places)
+        (string "now " (util/one-line text))))))
 
-(defn- watch-label [w] (one-line (w :text) 60))
+(defn- watch-label [w] (util/one-line (w :text) :cap 60))
 
 (defn- stamp-watched [c entry]
   (when c
@@ -492,7 +488,7 @@
             (stamp-watched c {"form" (w :text) "closed" why})
             (array/push lines (string "[no longer watching " (watch-label w) ": " why "]")))
       (not= text (w :value))
-      (do (stamp-watched c {"form" (w :text) "value" (one-line text (watch-limits :width))})
+      (do (stamp-watched c {"form" (w :text) "value" (util/one-line text :cap (watch-limits :width))})
         (array/push lines (string "[watched " (watch-label w) ": " (change-text w text value) "]"))
         (put w :value text)
         (put w :object value)
@@ -509,7 +505,7 @@
     (stamp-watched c {"form" (stale :text) "closed" "the cap"})
     (array/push out (string "[no longer watching " (watch-label stale) ": " (watch-limits :limit) " others changed since]")))
   (put watches sid @[w ;ws])
-  (stamp-watched c {"form" line "value" (one-line text (watch-limits :width))})
+  (stamp-watched c {"form" line "value" (util/one-line text :cap (watch-limits :width))})
   (array/push out "[watching: shown again when its value changes]")
   out)
 
@@ -527,7 +523,7 @@
                        (< (last-form :seconds) (watch-limits :seconds))
                        (form-names-moving? (last-form :form))))
     (def [text whole] (if eligible (value-text (last (ev :values))) [nil false]))
-    (def line (when whole (one-line (last-form :text))))
+    (def line (when whole (util/one-line (last-form :text))))
     (array/concat
       (if (or (ev :acted) (not whole)) (run-watches sid c line) @[])
       (if whole (watch-snippet sid c line (last-form :form) text (last (ev :values))) @[]))))

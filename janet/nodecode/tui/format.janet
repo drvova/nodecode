@@ -11,28 +11,13 @@
 # header cannot spell one number two ways.  Epoch milliseconds are Unix
 # milliseconds here (upstream counts from the CL epoch).
 
+(import ../util)
 (import ../json)
 
 (defn text?
   "S when it is a non-blank string, else nil (upstream's json-value :text)."
   [s]
   (when (and (bytes? s) (not (empty? (string/trim s)))) (string s)))
-
-(defn one-line
-  "VALUE as one line: runs of blanks collapsed to one space, trimmed; with
-  CAP a line longer than CAP characters is cut to fit with an ELLIPSIS (…),
-  never inside a character.  Characters, not columns: this module rides the
-  eager image, the TUI's text measure its pack."
-  [value &named cap ellipsis]
-  (def text (cond (bytes? value) (string value) (nil? value) "" (string value)))
-  (def words (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string/replace-all "\f" " " text)))))))
-  (def line (string/join words " "))
-  (def mark (or ellipsis "…"))
-  (defn starts [s] (seq [i :range [0 (length s)] :unless (= 0x80 (band (s i) 0xC0))] i))
-  (def at (starts line))
-  (if (and cap (> (length at) cap))
-    (string (string/slice line 0 (at (max 0 (- cap (length (starts mark)))))) mark)
-    line))
 
 (defn iso-8601-ms
   "Unix milliseconds for an ISO-8601 UTC string, or nil."
@@ -237,7 +222,7 @@
                    (and (not= said plain) said)
                    (and (or tail (some stack-context? lines)) (find |(not (stack-context? $)) (reverse lines)))
                    (first lines))]
-      [(cut-bytes (one-line line) (or cap 160)) (dec (length lines))])))
+      [(cut-bytes (util/one-line line) (or cap 160)) (dec (length lines))])))
 
 (defn content-text
   "The text of a message content: a string, or the text parts of a part array."

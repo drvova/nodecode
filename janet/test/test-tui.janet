@@ -239,7 +239,7 @@
   (check (string/find title (header 100)) (header 100))
   (def narrow (header 40))
   (check (and (string/find "…" narrow) (not (string/find "..." narrow))) narrow)
-  (check (= "日本語のセッ…" (format/one-line "日本語のセッション" :cap 7)) "a cap counts characters, never cuts one")
+  (check (= "日本語のセッ…" (util/one-line "日本語のセッション" :cap 7)) "a cap counts characters, never cuts one")
   # The header measures columns itself: a wide title never overruns its row.
   (def wide (string/repeat "日本語" 30))
   (set (model :session-title) wide)

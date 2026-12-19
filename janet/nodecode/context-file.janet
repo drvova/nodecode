@@ -48,8 +48,6 @@
   (def m (peg/match ~(* (<- (to (* "\n[seq " :d+ "]" -1))) "\n[seq " :d+ "]" -1) text))
   (if m (m 0) text))
 
-(defn- one-line [s] (string/join (filter |(not (empty? $)) (string/split "\n" (string s))) " "))
-
 (defn- tool-text [f] (string/join (seq [b :in (f 1) :when (b "text")] (b "text")) ""))
 
 (def- file-guide
@@ -99,7 +97,7 @@
           (let [ids (context/call-ids bs) text (context/text-of-blocks bs)]
             (each b bs
               (when (= "tool_call" (b "type"))
-                (put calls (b "id") [id (b "name") (one-line (json/encode (or (b "input") {})))])))
+                (put calls (b "id") [id (b "name") (util/one-line (json/encode (or (b "input") {})))])))
             (if (empty? text)
               (put blocks id @{"kind" "assistant" "item" (dec (length items)) "calls" ids "text" false})
               (emit id "assistant" nil text "calls" ids "text" true)))

@@ -146,11 +146,11 @@
   (:session-label: the sessions list's, or a fork's `Fork of …'), else the
   first prompt's first line, else FALLBACK."
   [model fallback]
-  (or (when-let [t (format/text? (model :session-title))] (format/one-line t :cap 200))
-      (when-let [t (format/text? (model :session-label))] (format/one-line t :cap 200))
+  (or (when-let [t (format/text? (model :session-title))] (util/one-line t :cap 200))
+      (when-let [t (format/text? (model :session-label))] (util/one-line t :cap 200))
       (when-let [r (ig/find-transcript-row |(and (= :text ($ :kind)) (= "user" ($ :role)) (pos? (length (string ($ :text)))))
                                            (model :state))]
-        (format/one-line (first (string/split "\n" (string (r :text)))) :cap 200))
+        (util/one-line (first (string/split "\n" (string (r :text)))) :cap 200))
       fallback))
 
 (defn home-screen? "Whether the transcript is empty: the landing screen shows." [model]
@@ -453,7 +453,7 @@
   (unless (empty? rows)
     (lay/llines-rows (seq [r :in rows]
                        (let [lead (if (r :steer-p) "joins the turn: " "queued: ")
-                             text (format/one-line (string (r :text)) :cap 200)]
+                             text (util/one-line (string (r :text)) :cap 200)]
                          (lay/lline :text (string lead text) :tone :muted :role :steer-band
                                     :spans (lay/prompt-token-spans text true (length lead)))))
                      width)))

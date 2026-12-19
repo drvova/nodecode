@@ -57,9 +57,8 @@
 
 (defn- at-ms [ev] (usage/iso-epoch-ms (ev "occurred_at")))
 (defn- num [x] (when (number? x) x))
-(defn- one-line [text] (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (<- (some (if-not :s 1))) :s)) (string (or text "")))) " "))
 (defn- clip [text n] (if (> (length text) n) (string/slice text 0 n) text))
-(defn prompt-line "TEXT on one line, at most LIMIT characters." [text &opt limit] (clip (one-line text) (or limit 200)))
+(defn prompt-line "TEXT on one line, at most LIMIT characters." [text &opt limit] (clip (util/one-line text) (or limit 200)))
 
 (defn- turn-origin [started completed]
   (cond (= "wake" (get-in started ["payload" "kind"])) "wake"

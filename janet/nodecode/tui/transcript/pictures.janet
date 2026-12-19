@@ -16,6 +16,7 @@
 # the line holding their `[Image #N]' marker (upstream draws a prompt's
 # pictures nowhere; the port shows the operator what was sent).
 
+(import ../../util)
 (import ../theme)
 (import ../format)
 (import ../../image/term :as picture)
@@ -43,10 +44,6 @@
   (def w (image "width")) (def h (image "height"))
   (picture/preview-rows (and (int? w) w) (and (int? h) h) width))
 
-(defn- size-text [n]
-  (cond (< n 1024) (string n " B")
-        (< n (* 1024 1024)) (string/format "%.1f KB" (/ n 1024))
-        (string/format "%.1f MB" (/ n 1024 1024))))
 
 (defn image-card-detail
   "The caption under a picture: its path (or a prompt's `pasted image'),
@@ -58,7 +55,7 @@
                        [(or (format/text? (image "path")) (if (= "prompt" (image "source")) "pasted image" "image"))
                         (or (format/text? (image "media_type")) "image")
                         (and (int? w) (int? h) (string w "x" h))
-                        (and (int? bytes) (size-text bytes))])
+                        (and (int? bytes) (util/size-text bytes))])
                " · "))
 
 (defn image-band-llines

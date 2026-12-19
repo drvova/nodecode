@@ -46,10 +46,10 @@
   (def shown (util/home-abbreviated path))
   (cond
     (> bytes instructions-byte-limit)
-    (string shown " is not read: " (text/size-text bytes) " — trim to " (text/size-text instructions-byte-limit))
+    (string shown " is not read: " (util/size-text bytes) " — trim to " (util/size-text instructions-byte-limit))
     (> (+ held bytes) instructions-byte-limit)
-    (string shown " is not read: " (text/size-text bytes) ", and the instructions files nearer the session already take "
-            (text/size-text held) " of " (text/size-text instructions-byte-limit))))
+    (string shown " is not read: " (util/size-text bytes) ", and the instructions files nearer the session already take "
+            (util/size-text held) " of " (util/size-text instructions-byte-limit))))
 
 (defn- rules-section
   "TEXT, what the rules file PATH holds, as the section NAME, [NAME TEXT]:

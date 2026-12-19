@@ -26,10 +26,6 @@
 
 (var api-call "(fn [model method path body then]): tui/commands' control-surface call." nil)
 
-(defn- one-line [text cap]
-  (def line (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (string (or text ""))))) " "))
-  (if (> (length line) cap) (string (string/slice line 0 (- cap 3)) "...") line))
-
 (defn- plural [n word] (string n " " word (if (= n 1) "" "s")))
 
 # -------------------------------------------------------------------- /mcp
@@ -40,7 +36,7 @@
   (def state (r "state"))
   (string (r "name") " " (if (= state "disabled") "off" state)
           (if (index-of state ["ready" "idle"]) (string " " (plural (or (r "tools") 0) "tool")) "")
-          (if (and (index-of state ["error" "refused" "closed"]) (r "error")) (string " (" (one-line (r "error") 160) ")") "")))
+          (if (and (index-of state ["error" "refused" "closed"]) (r "error")) (string " (" (util/one-line (r "error") :cap 160) ")") "")))
 
 (defn server-items
   "A GET /api/mcp answer as the sheet's items: a row per configured server."
@@ -173,7 +169,7 @@
    (fact "next" (if (and (= "active" (r "state")) (r "next_at"))
                   (string (local-text (r "next_at")) " (" (left-text (r "next_at") at) ")")
                   (string "- (" (r "state") ")")))
-   (fact "last" (string (last-phrase r) (if-let [l (get-in r ["last" "line"])] (string " " (one-line l 120)) "")))
+   (fact "last" (string (last-phrase r) (if-let [l (get-in r ["last" "line"])] (string " " (util/one-line l :cap 120)) "")))
    ;(if-let [d (r "cwd")] [(fact "folder" (util/home-abbreviated d))] [])
    (fact "session" (r "session"))
    ;(if-let [t (r "timeout")] [(fact "timeout" (duration-text t))] [])
@@ -215,7 +211,7 @@
                                   (fn [model v]
                                     (if (v :error) (sheet/sheet-flash s (v :error) :danger :stays true)
                                       (do (load model v)
-                                        (sheet/sheet-flash s (one-line (or (v "text") "done") 200) :success :stays true))))))
+                                        (sheet/sheet-flash s (util/one-line (or (v "text") "done") :cap 200) :success :stays true))))))
                       saying))
   (put s :on-space (fn [model s item]
                      (def id (item :value))

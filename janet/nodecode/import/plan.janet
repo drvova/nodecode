@@ -515,15 +515,15 @@
         ["conflict" (string name " holds a voice of your own, and your chat bots speak in one (--overwrite puts this one in its place)")]
         (> size limit)
         ["skipped" (if (> (measure body) limit)
-                     (string "left out: " (read-from fact) " is " (text/size-text (measure body)) ", past the "
-                             (text/size-text limit) " " reader " reads — trim it and run `" (again fact) "'")
-                     (string "left out: with it " (util/home-abbreviated destination) " would be " (text/size-text size)
-                             ", past the " (text/size-text limit) " " reader " reads — trim " (read-from fact)
+                     (string "left out: " (read-from fact) " is " (util/size-text (measure body)) ", past the "
+                             (util/size-text limit) " " reader " reads — trim it and run `" (again fact) "'")
+                     (string "left out: with it " (util/home-abbreviated destination) " would be " (util/size-text size)
+                             ", past the " (util/size-text limit) " " reader " reads — trim " (read-from fact)
                              " or what is already there, and run `" (again fact) "'"))]
         (do (set pieces (landed pieces))
           ["imported" (string what "; " (cond old "replaced its own section" mine "in place of your own, under" "added under")
-                              " `" heading "'" (if (or old mine) (string " (it was " (text/size-text (measure (or old mine))) ")") "")
-                              "; with it " name " is " (text/size-text size) " of the " (text/size-text limit) " " reader " reads")])))
+                              " `" heading "'" (if (or old mine) (string " (it was " (util/size-text (measure (or old mine))) ")") "")
+                              "; with it " name " is " (util/size-text size) " of the " (util/size-text limit) " " reader " reads")])))
     (add-item plan "instructions" status :fact fact :reason reason :destination destination
               :action (fn [] (util/write-atomic destination (rules-text (landed (pieces-now))))))))
 
@@ -589,7 +589,7 @@
                   ""]
                  [])
               ;(if (empty? prose) [] [prose])])
-  [@{:kind "memory" :name name :summary (text/one-line description) :type type :body (body-lines lines)
+  [@{:kind "memory" :name name :summary (util/one-line description) :type type :body (body-lines lines)
      :extra [["project" (value :project)]
              ["sources" (when (value :sources) (string/join (value :sources) ", "))]
              ["origin" (fact :world)]]}
@@ -635,9 +635,9 @@
                  (string k ": " x))
               ;(let [p (text/trimmed body)] (if (empty? p) [] [p]))
               ;support])
-  [@{:kind "skill" :name name :summary (text/one-line description) :body (body-lines lines)
+  [@{:kind "skill" :name name :summary (util/one-line description) :body (body-lines lines)
      :extra [["project" (skill-project (v fact :directory))] ["origin" (fact :world)]]}
-   (string (text/clip (text/one-line description) 80)
+   (string (text/clip (util/one-line description) 80)
            (if (empty? named) "" (string " (not carried: " (string/join named ", ") ")")))])
 
 # --- skills linked, not copied ----------------------------------------------------

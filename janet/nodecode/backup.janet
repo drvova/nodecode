@@ -46,11 +46,6 @@
 (defn- note-path [name]
   (util/path-join (backups-dir) (string (string/slice name 0 (- (length name) 7)) ".json")))
 
-(defn- size-text [n]
-  (cond (>= n (* 1024 1024 1024)) (string/format "%.1f GB" (/ n 1024 1024 1024))
-        (>= n (* 1024 1024)) (string/format "%.1f MB" (/ n 1024 1024))
-        (>= n 1024) (string/format "%d KB" (math/round (/ n 1024)))
-        (string n " B")))
 
 (defn backup-file
   "The archive NAME under backups/, or a refusal: a name no backup is made
@@ -143,7 +138,7 @@
          (case (req :method)
            "POST" (start-job :backup (fn [step]
                                        (def name (make-backup step))
-                                       (string name " · " (size-text (os/stat (backup-file name) :size)))))
+                                       (string name " · " (util/size-text (os/stat (backup-file name) :size)))))
            "DELETE" (delete-backup (query req "name")))
          (backups-json)))
 

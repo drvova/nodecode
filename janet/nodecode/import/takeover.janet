@@ -138,7 +138,7 @@
   (unless (empty? units)
     (each [pid comm argv] (command-lines)
       (when (some |(gateway-command? argv $ comm) units)
-        (array/push out (string "pid " pid ": " (text/one-line (if (string? argv) argv (string/join argv " ")) 80 "…"))))))
+        (array/push out (string "pid " pid ": " (util/one-line (if (string? argv) argv (string/join argv " ")) :cap 80))))))
   out)
 
 (var *running-probe*

@@ -159,16 +159,13 @@
         (unless (empty? text) (set found text) (break)))))
   found)
 
-(defn- one-line [s]
-  (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\n" " " (string/replace-all "\r" " " (or s "")))))) " "))
-
 (defn skill-frontmatter
   "[NAME DESCRIPTION] from SKILL.md TEXT's frontmatter, or nil."
   [text]
   (when-let [block (frontmatter-block text)]
     (def lines (block 0))
-    (def name (one-line (frontmatter-field lines "name")))
-    (def description (one-line (or (frontmatter-field lines "metadata.short-description")
+    (def name (util/one-line (frontmatter-field lines "name")))
+    (def description (util/one-line (or (frontmatter-field lines "metadata.short-description")
                                    (frontmatter-field lines "short-description")
                                    (frontmatter-field lines "description"))))
     (when (and (<= 1 (length name) 64) (<= 1 (length description) 1024))

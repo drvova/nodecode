@@ -1447,15 +1447,6 @@
 # doctor's further looks: the store read back whole, the build, git, the
 # home's disk and config.jsonc.  A fact is {key label detail tone remedy?}.
 
-(defn size-words
-  "N bytes as upstream's size-text says them."
-  [n]
-  # A whole size says no ".0": 256 MB, not 256.0 MB.
-  (defn one-place [x unit] (string (string/replace ".0" "" (string/format "%.1f" x)) " " unit))
-  (cond (>= n (* 1024 1024 1024)) (one-place (/ n 1024 1024 1024) "GB")
-        (>= n (* 1024 1024)) (one-place (/ n 1024 1024) "MB")
-        (>= n 1024) (string/format "%d KB" (math/round (/ n 1024)))
-        (string n " B")))
 
 (defn- fact [key lane detail &named tone remedy section]
   (def out @{"key" key "label" lane "detail" detail "tone" (string (or tone :ok))})
@@ -1507,8 +1498,8 @@
   (def [bytes n size] (observe/request-bodies-size))
   (when (pos? n)
     (array/push out (fact "requests" "requests kept"
-                          (string (util/grouped n) " call" (if (= 1 n) "" "s") " in " (size-words bytes)
-                                  " (" (size-words size) " as sent), up to " (size-words (observe/bodies-cap))
+                          (string (util/grouped n) " call" (if (= 1 n) "" "s") " in " (util/size-text bytes)
+                                  " (" (util/size-text size) " as sent), up to " (util/size-text (observe/bodies-cap))
                                   " (request_bodies.keep_mb)"))))
   out)
 
@@ -2385,7 +2376,7 @@
 (defn- headless-backup [args sid]
   (or (tslash/no-args-guard "backup" args)
       (let [path (backup/backup-file (backup/make-backup))]
-        (string "backed up to " path " (" (size-words (os/stat path :size))
+        (string "backed up to " path " (" (util/size-text (os/stat path :size))
                 "); it holds this home's keys, so keep it where you keep passwords"))))
 
 # --- /profile without a terminal (upstream bare-sheets.lisp, dispatch.lisp)

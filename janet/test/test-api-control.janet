@@ -100,8 +100,14 @@
   (check (dk "config"))
   (check (number? (d "seconds")))
   (check (string/find "is a POST" (caught |(cells/api "GET" "/api/gateway/doctor"))))
-  (check (= "256 MB" (api/size-words (* 256 1024 1024))) "a whole size says no .0")
-  (check (= "1.5 MB" (api/size-words (* 1.5 1024 1024))) "a part of one keeps its place"))
+  (check (= "256 MB" (util/size-text (* 256 1024 1024))) "a whole size says no .0")
+  (check (= "1.5 MB" (util/size-text (* 1.5 1024 1024))) "a part of one keeps its place"))
+
+(deftest "one size reads the same on every screen: bytes, whole KB, then MB to GB to TB"
+  (each [n want] [[nil "0 B"] [1023 "1023 B"] [1024 "1 KB"] [(* 22.4 1024) "22 KB"]
+                  [(* 1023.4 1024) "1023 KB"] [(* 1023.9 1024) "1 MB"]
+                  [(* 1024 1024 1024) "1 GB"] [(* 2.5 1024 1024 1024 1024) "2.5 TB"]]
+    (check (= want (util/size-text n)) (string/format "%v is %s, not %s" n want (util/size-text n)))))
 
 (deftest "generations: listed newest first, and a rollback"
   (generations/seal! "test one")

@@ -1,5 +1,5 @@
 # keys.janet -- input material: dialog search, keybinds, the workspace file
-# catalog, SKILL.md frontmatter, and paste normalization.
+# catalog, and paste normalization.
 #
 # SPDX-License-Identifier: MIT
 #
@@ -297,66 +297,6 @@
     (each name (array/slice names 0 (min (length names) path-listing-max-entries))
       (array/push out [name (= :directory (try (os/stat (string folder "/" name) :mode) ([_] nil)))]))
     (sort out (fn [a b] (ci< (a 0) (b 0))))))
-
-# ---------------------------------------------------------- SKILL.md frontmatter
-
-(defn frontmatter-block
-  "[lines body]: the lines between TEXT's leading `---' line and the next,
-  CRs dropped, and the text after; nil when TEXT opens with no such block."
-  [text]
-  (def lines (string/split "\n" text))
-  (defn clean [l] (if (string/has-suffix? "\r" l) (string/slice l 0 -2) l))
-  (when (and (> (length lines) 1) (= "---" (string/trim (clean (lines 0)))))
-    (var close nil)
-    (loop [i :range [1 (length lines)] :until close]
-      (when (= "---" (string/trim (clean (lines i)))) (set close i)))
-    (when close
-      [(map clean (array/slice lines 1 close)) (string/join (array/slice lines (inc close)) "\n")])))
-
-(defn frontmatter-field
-  "The raw value of DOTTED-KEY across LINES, # comments stripped, one level
-  of section nesting tracked; a block scalar reads as its joined lines."
-  [lines dotted-key]
-  (def dot (string/find "." dotted-key))
-  (def want-section (and dot (string/slice dotted-key 0 dot)))
-  (def want-key (if dot (string/slice dotted-key (inc dot)) dotted-key))
-  (var section "")
-  (var result nil)
-  (loop [i :range [0 (length lines)] :until result]
-    (def raw (lines i))
-    (def line (string/trim (string/slice raw 0 (or (string/find "#" raw) (length raw)))))
-    (def colon (string/find ":" line))
-    (cond (zero? (length line)) nil
-          (string/has-suffix? ":" line) (set section (string/trim (string/slice line 0 -2)))
-          (and colon (= (string/ascii-lower (string/trim (string/slice line 0 colon) " \t")) (string/ascii-lower want-key))
-               (or (nil? want-section) (= (string/ascii-lower section) (string/ascii-lower want-section))))
-          (let [v (string/trim (string/slice line (inc colon)) " \t\"'")
-                text (if (index-of v ["|" ">" "|-" ">-" "|+" ">+"])
-                       (do (def parts @[])
-                         (var j (inc i)) (var go true)
-                         (while (and go (< j (length lines)))
-                           (def nx (lines j))
-                           (def tr (string/trim nx))
-                           (if (or (zero? (length tr)) (string/has-prefix? " " nx) (string/has-prefix? "\t" nx))
-                             (do (when (pos? (length tr)) (array/push parts tr)) (++ j))
-                             (set go false)))
-                         (string/join parts " "))
-                       v)]
-            (when (pos? (length text)) (set result text)))))
-  result)
-
-(defn- one-line [s] (when s (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " s))) " ")))
-
-(defn parse-skill-frontmatter
-  "[name description] from SKILL.md frontmatter, or nil."
-  [text]
-  (when-let [[lines] (frontmatter-block text)]
-    (def name (one-line (frontmatter-field lines "name")))
-    (def description (one-line (or (frontmatter-field lines "metadata.short-description")
-                                   (frontmatter-field lines "short-description")
-                                   (frontmatter-field lines "description"))))
-    (when (and name description (<= 1 (length name) 64) (<= 1 (length description) 1024))
-      [name description])))
 
 # -------------------------------------------------------------- paste normalization
 

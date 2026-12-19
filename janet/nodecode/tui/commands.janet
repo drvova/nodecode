@@ -853,7 +853,7 @@
                      (row :label (counts-text c) :label-segs (counts-segs c) :value path :call r
                           :detail (string/join [;(if (c :turn) [(string "turn " (c :turn))] [])
                                                 (or (format/text? (r :tool-name)) "call")
-                                                ;(if command [(format/one-line (first (string/split "\n" (string/trim command))))] [])]
+                                                ;(if command [(util/one-line (first (string/split "\n" (string/trim command))))] [])]
                                                " · "))))
       (put d :subtitle (string (length (e :calls)) " call" (if (= 1 (length (e :calls))) "" "s") " · " (counts-text e)))
       (put d :selection (or (find-index |(= keep ($ :call)) (d :rows))
@@ -1133,7 +1133,7 @@
       (def d (os/date (math/floor (/ ms 1000)) true))
       (string (format/month-names (d :month)) " " (inc (d :month-day))
               (string/format " %02d:%02d" (d :hours) (d :minutes))
-              (if-let [b (get detail :bytes)] (string " · " (images/size-text b)) "")))))
+              (if-let [b (get detail :bytes)] (string " · " (util/size-text b)) "")))))
 
 (defn open-snapshots-dialog
   "The snapshots and Fresh from files: Enter switches, F2 renames, Delete
