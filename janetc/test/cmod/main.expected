@@ -20,3 +20,36 @@ failed on purpose
 hello, again
 true
 (0 0 :ok)
+@[1 2 3 "four" @[5]]
+true
+@"abcd!ABCDEFG\0z"
+1
+nil
+@["(\"k\" (1 2))" "(:a 2)"]
+2
+@["k"]
+20
+:tup
+nil
+@[0 1 4 9]
+@[1 2 3]
+"3"
+@"abcd"
+struct array table buffer
+6 9
+3 12
+true false
+@[@[:x] @[:x]]
+2 true
+pushed then failed
+@[:before-panic]
+bad slot #0, expected array, got (1)
+bad slot #0, expected struct, got (1)
+bad slot #0, expected buffer, got "str"
+6 7
+abstract true
+true 8
+bad slot #0, expected mymod/counter, got 3
+1
+2 1
+1
