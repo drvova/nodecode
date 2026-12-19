@@ -713,14 +713,11 @@
     [(dialog :input-label)
      (if (dialog :input-secret) (string/repeat "*" (length (dialog :input))) (dialog :input))]))
 
-(defn dialog-input-window
-  "[shown before-caret] of DIALOG's field value in a WIDTH-column panel: the
-  value whole while the caret's column fits, else from where the caret
+(defn- caret-window
+  "[shown before-caret] of VALUE, its caret at byte CARET, in ROOM columns:
+  the value whole while the caret's column fits, else from where the caret
   stays in view, a leading `…' marking what went."
-  [dialog width]
-  (def [field-label value] (dialog-input-field dialog))
-  (def caret (min (length value) (dialog-input-caret dialog)))
-  (def room (- (docked-panel-room width) (theme/text-display-width field-label) dialog-input-field-gap 1))
+  [value caret room]
   (def before (string/slice value 0 caret))
   (if (or (< room 4) (< (theme/text-display-width before) room)) [value before]
     (do (var start 0)
@@ -728,6 +725,20 @@
         (++ start)
         (while (and (< start caret) (= 0x80 (band (in value start) 0xC0))) (++ start)))
       [(string "…" (string/slice value start)) (string "…" (string/slice value start caret))])))
+
+(defn dialog-input-window
+  "[shown before-caret] of DIALOG's field value in a WIDTH-column panel
+  (`caret-window')."
+  [dialog width]
+  (def [field-label value] (dialog-input-field dialog))
+  (caret-window value (min (length value) (dialog-input-caret dialog))
+                (- (docked-panel-room width) (theme/text-display-width field-label) dialog-input-field-gap 1)))
+
+(defn- search-window
+  "[shown before-caret] of DIALOG's search in ROOM columns (`caret-window'):
+  what is typed past the room scrolls, the caret kept in view."
+  [dialog room]
+  (caret-window (or (dialog :search) "") (picker-search-caret dialog) room))
 
 (defn dialog-field-rows
   "The rows DIALOG's body shows in place of a list in the input mode: the
@@ -891,10 +902,10 @@
    ;(seq [i :range [lo (inc hi)] s :in (if (= i lo) [(segs (* 2 i))] [(segs (dec (* 2 i))) (segs (* 2 i))])] s)
    ;(if (< hi (dec n)) [(seg :text " …" :tone :muted :target [:dialog-tab (inc hi)])] [])])
 
-(defn- third-row-segs [dialog]
+(defn- third-row-segs [dialog room]
   (cond (not (dialog :searchable))
         (when (pos? (length (dialog :subtitle))) [(seg :text (dialog :subtitle) :tone (dialog :summary-tone))])
-        (pos? (length (dialog :search))) [(seg :text (dialog :search) :tone :composer)]
+        (pos? (length (dialog :search))) [(seg :text ((search-window dialog room) 0) :tone :composer)]
         # A tab may say what its own search looks through.
         (let [p (or (get (get (dialog :tabs) (dialog :tab)) :search-placeholder) (dialog :search-placeholder))]
           # Faint, as the composer's ghost is: what may be typed, not what was.
@@ -957,6 +968,12 @@
     (array/push out (seg :text " …" :tone :muted))
     out))
 
+(defn- compact-search-room
+  "The columns the compact panel's title row leaves its search: ROOM, the
+  row's, less the title and the blank after it."
+  [dialog room]
+  (- room (theme/text-display-width (string " " (shown-title dialog) "  "))))
+
 (defn- docked-header
   "The panel's header: the title (or the tab strip), a blank, the summary's
   rows or the search row (or the subtitle), a blank; cut to :header-rows.
@@ -979,7 +996,8 @@
                    (dialog-tab-window dialog room))
                title))
   (if compact
-    (line :title [;title ;(if (pos? (length (dialog :search))) [(seg :text (string " " (dialog :search)) :tone :composer)] [])]
+    (line :title [;title ;(if (pos? (length (dialog :search)))
+                            [(seg :text (string " " ((search-window dialog (compact-search-room dialog room)) 0)) :tone :composer)] [])]
           surface :col 0)
   (layout/column
     {:height (dialog :header-rows)}
@@ -1000,7 +1018,7 @@
            (pos? (length (dialog :summary-rows)))
            # A row too wide loses whole " · " parts, a column kept clear of the rail.
            (map |(line nil (fit-summary-segs $ (dec room)) surface :mark dialog-row-overflow-mark) (summary-shown dialog))
-           [(line (and (dialog :searchable) :search) (third-row-segs dialog) surface
+           [(line (and (dialog :searchable) :search) (third-row-segs dialog (if width (docked-panel-room width) math/inf)) surface
                   # Typed words are not cut with a mark; a subtitle or the placeholder is.
                   :mark (and (or (not (dialog :searchable)) (empty? (dialog :search))) dialog-row-overflow-mark))])
     ;(if (or tight (and (bare-header? dialog) (nil? (dialog :header-rows)))) [] [(line nil [] surface)]))))
@@ -1587,13 +1605,14 @@
       (let [[field-label] (dialog-input-field dialog)
             [_ before] (dialog-input-window dialog (model :term-width))]
         (past :body field-label (lay/spaces dialog-input-field-gap) before))
-      (layout/find el :search) (past :search (string/slice (dialog :search) 0 (picker-search-caret dialog)))
+      (layout/find el :search) (past :search ((search-window dialog (docked-panel-room (max 8 (model :term-width)))) 1))
       # The compact panel's search follows its title.
       (dialog :searchable)
-      (let [[_ y] ((layout/find el :title) :rect)]
+      (let [[_ y] ((layout/find el :title) :rect)
+            room (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right)]
         [(min (dec (model :term-width))
               (+ docked-panel-pad-left (theme/text-display-width (string " " (shown-title dialog) "  "))
-                 (theme/text-display-width (string/slice (dialog :search) 0 (picker-search-caret dialog)))))
+                 (theme/text-display-width ((search-window dialog (compact-search-room dialog room)) 1))))
          y]))))
 
 # ------------------------------------------------------------- the keys
