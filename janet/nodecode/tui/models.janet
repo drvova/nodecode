@@ -23,6 +23,7 @@
 (import ../http)
 (import ../json)
 (import ../provider)
+(import ../util)
 (import ./dialog)
 (import ./format)
 (import ./composer)
@@ -348,15 +349,7 @@
   (when-let [[y mo d h mi sec] (and (string? iso)
                                     (peg/match ~(* (number 4) "-" (number 2) "-" (number 2) "T"
                                                    (number 2) ":" (number 2) ":" (number 2)) iso))]
-    (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds sec} true)))
-
-(defn- coarse-duration
-  "SECONDS in coarse words: 45s, 13m, 2h, 3d."
-  [s]
-  (cond (>= s 86400) (string (math/floor (/ s 86400)) "d")
-        (>= s 3600) (string (math/floor (/ s 3600)) "h")
-        (>= s 60) (string (math/floor (/ s 60)) "m")
-        (string (math/floor s) "s")))
+    (os/mktime {:year y :month (dec mo) :month-day (dec d) :hours h :minutes mi :seconds sec})))
 
 (defn backup-record-words
   "What history says of ENTRY, one backup of the route's chain: how long ago
@@ -364,7 +357,7 @@
   [entry]
   (def at (iso-seconds (entry "answered_at")))
   (def tried (or (entry "tried") 0))
-  (string (if at (string "answered " (coarse-duration (max 0 (- (os/time) at))) " ago") "never answered")
+  (string (if at (string "answered " (util/duration-text (- (os/time) at) :coarse true) " ago") "never answered")
           (if (pos? tried) (string " · rescued " (or (entry "rescued") 0) "/" tried) "")))
 
 (defn backup-rows

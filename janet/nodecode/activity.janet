@@ -35,6 +35,7 @@
 # table (registry/defl).
 
 (import ./json)
+(import ./util)
 (import ./registry)
 (import ./config)
 
@@ -914,14 +915,6 @@
         (set ok false)))
     (and ok total)))
 
-(defn duration-text "SECONDS as the shortest honest reading: 45s, 13m, 2h 13m, 3d 4h." [seconds]
-  (def s (max 0 (math/round seconds)))
-  (def days (div s 86400)) (def hours (div (% s 86400) 3600)) (def minutes (div (% s 3600) 60))
-  (cond (pos? days) (string days "d " hours "h")
-        (pos? hours) (string hours "h " minutes "m")
-        (pos? minutes) (string minutes "m")
-        (string s "s")))
-
 (defn waits-text
   "Several waits in words: the time they took together when every one says
   it, else how many there were."
@@ -931,7 +924,7 @@
                     sources))
   (if (all identity seconds)
     (let [total (sum seconds)]
-      (cond (>= total 60) (duration-text total)
+      (cond (>= total 60) (util/duration-text total)
             (= total (math/floor total)) (string/format "%ds" total)
             (string (string/trimr (string/trimr (string/format "%.2f" total) "0") ".") "s")))
     (case (length sources) 1 "" 2 "twice" (string (length sources) " times"))))

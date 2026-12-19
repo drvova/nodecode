@@ -2141,7 +2141,7 @@
       (row "Profile" (or (field identity "profile") "unavailable"))
       (let [start (field identity "started_at") mode (field snapshot "mode")]
         (row "Serving" (string (if (string? mode) mode "unavailable") " · uptime "
-                               (if (number? start) (usage/duration-text (max 0 (- now start))) "unavailable"))))))
+                               (if (number? start) (util/duration-text (max 0 (- now start))) "unavailable"))))))
   (def facts (if (indexed? health) health []))
   (each f facts
     (case (field f "key")
@@ -2169,7 +2169,7 @@
         (def at (field s "started_at"))
         (def started (cond (number? at) at (string? at) (try (usage/iso-epoch-ms at) ([_] nil))))
         (row (field s "id")
-             (if (number? started) (string "running " (usage/duration-text (max 0 (- now (/ started 1000)))))
+             (if (number? started) (string "running " (util/duration-text (max 0 (- now (/ started 1000)))))
                "elapsed unavailable")
              :muted [:session (field s "id")]))))
   (section "Today · this store" (string "API-equivalent estimates"

@@ -145,6 +145,16 @@
 
 (defn now-ms [] (math/floor (* 1000 (os/clock :realtime))))
 
+(defn duration-text
+  "SECONDS as the shortest honest reading: 45s, 13m, 2h 13m, 3d 4h -- or,
+  under COARSE, its largest unit alone: 2h, 3d."
+  [seconds &named coarse]
+  (def s (max 0 (math/round seconds)))
+  (def d (div s 86400)) (def h (div (% s 86400) 3600)) (def m (div (% s 3600) 60))
+  (cond (pos? d) (string d "d" (if coarse "" (string " " h "h")))
+        (pos? h) (string h "h" (if coarse "" (string " " m "m")))
+        (pos? m) (string m "m") (string s "s")))
+
 (defn iso-time
   "UTC timestamp in ISO 8601 with milliseconds."
   [&opt ms]

@@ -304,16 +304,6 @@
     (when (and (int? (v :tokens)) (pos? (v :tokens))) (put out :tokens (v :tokens)))
     (unless (empty? out) out)))
 
-(defn duration-text
-  "SECONDS as the shortest honest reading: 45s, 13m, 2h 13m, 3d 4h -- or,
-  under COARSE, its largest unit alone: 2h, 3d."
-  [seconds &named coarse]
-  (def s (max 0 (math/round seconds)))
-  (def d (div s 86400)) (def h (div (% s 86400) 3600)) (def m (div (% s 3600) 60))
-  (cond (pos? d) (string d "d" (if coarse "" (string " " h "h")))
-        (pos? h) (string h "h" (if coarse "" (string " " m "m")))
-        (pos? m) (string m "m") (string s "s")))
-
 (defn- round-window
   "The window a round on PROVIDER's MODEL runs under: the context read's
   belief for that model (configured, learned or the default), nil when no
@@ -349,7 +339,7 @@
 (defn- budget-text [live]
   (def b (live :budget))
   (string/join (filter identity
-                       [(when (b :seconds) (string (duration-text (live-seconds live)) " of " (duration-text (b :seconds))))
+                       [(when (b :seconds) (string (util/duration-text (live-seconds live)) " of " (util/duration-text (b :seconds))))
                         (when (b :calls) (string (live :calls) " of " (b :calls) " calls"))
                         (when (b :tokens) (string (billable live) " of " (b :tokens) " tokens"))])
                ", "))
@@ -415,8 +405,8 @@
   (def b (live :budget))
   (def share (budget-share live))
   (string "[" (string/join (filter identity
-                                   [(string "turn " (duration-text (live-seconds live))
-                                            (if (b :seconds) (string " of " (duration-text (b :seconds))) ""))
+                                   [(string "turn " (util/duration-text (live-seconds live))
+                                            (if (b :seconds) (string " of " (util/duration-text (b :seconds))) ""))
                                     (string (live :rounds) " round" (if (= 1 (live :rounds)) "" "s"))
                                     (if (b :calls) (string (live :calls) " of " (b :calls) " calls")
                                       (string (live :calls) " call" (if (= 1 (live :calls)) "" "s")))

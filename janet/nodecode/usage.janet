@@ -571,26 +571,14 @@
         (< v 0.01) (string/format "$%.3f" v)
         (string/format "$%.2f" v)))
 
-(defn duration-text
-  "SECONDS as the shortest honest reading: 45s, 13m, 2h 13m, 3d 4h."
-  [seconds]
-  (def s (max 0 (math/round seconds)))
-  (def days (math/floor (/ s 86400)))
-  (def hours (math/floor (/ (% s 86400) 3600)))
-  (def minutes (math/floor (/ (% s 3600) 60)))
-  (cond (pos? days) (string days "d " hours "h")
-        (pos? hours) (string hours "h " minutes "m")
-        (pos? minutes) (string minutes "m")
-        (string s "s")))
-
 (defn ms-text
-  "MS as a wait reads: milliseconds, seconds to a tenth, then duration-text
+  "MS as a wait reads: milliseconds, seconds to a tenth, then util/duration-text
   (its units against the number, as `12s' is)."
   [ms]
   (cond (not (number? ms)) "-"
         (< ms 1000) (string (math/round ms) "ms")
         (< ms 10000) (string/format "%.1fs" (/ ms 1000))
-        (duration-text (/ ms 1000))))
+        (util/duration-text (/ ms 1000))))
 
 (defn share-text [share] (if (number? share) (string (math/round (* 100 share)) "%") "-"))
 

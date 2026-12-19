@@ -136,7 +136,7 @@
   (when (dictionary? run)
     (def stopped (let [v (run "stopped")] (when (number? v) v)))
     (def why (let [v (run "why")] (when (string? v) v)))
-    (def gone (when (and stopped (pos? (- now stopped))) (turn/duration-text (- now stopped) :coarse true)))
+    (def gone (when (and stopped (pos? (- now stopped))) (util/duration-text (- now stopped) :coarse true)))
     (string "nodecode is running again"
             (if gone (string " after " gone " away") "")
             (if (and why (not= why "quit")) (string ": it restarted for " why) "")
