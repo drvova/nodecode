@@ -344,7 +344,7 @@
     (when-let [pin (sb :pin)]
       (store/append st sid "session.model_selected" pin))
     (when-let [title (sb :title)]
-      (store/append st sid "session.title" @{"title" title}))
+      (store/append st sid store/title-kind @{"title" title}))
     sid))
 
 (defn- can-write? [client] (index-of "sync.write" (client :scopes)))

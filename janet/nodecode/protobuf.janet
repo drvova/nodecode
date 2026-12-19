@@ -31,6 +31,7 @@
 #
 # Every refusal is (error {:proto-error TEXT}); pb/failure? recognizes one.
 
+(import ./util)
 (import ./image/zlib)
 
 (defn fail "Refuse bytes that are not the protobuf, frame or gzip they claim to be." [& parts]
@@ -267,22 +268,8 @@
 (defn entry "The last value of the singular field NUMBER on WIRE-TYPE, or nil." [fields number wire-type]
   (last (entries fields number wire-type)))
 
-(defn utf8? "Whether BYTES are well-formed UTF-8." [bytes]
-  (def n (length bytes))
-  (var i 0)
-  (var ok true)
-  (while (and ok (< i n))
-    (def b (bytes i))
-    (def extra (cond (< b 0x80) 0 (= (band b 0xe0) 0xc0) (if (>= b 0xc2) 1 -1)
-                     (= (band b 0xf0) 0xe0) 2 (and (= (band b 0xf8) 0xf0) (<= b 0xf4)) 3 -1))
-    (if (or (neg? extra) (> (+ i extra 1) n))
-      (set ok false)
-      (do (for k 1 (inc extra) (unless (= 0x80 (band (bytes (+ i k)) 0xc0)) (set ok false)))
-        (+= i (inc extra)))))
-  ok)
-
 (defn- text-of [bytes]
-  (unless (utf8? bytes) (fail "a string field is not UTF-8"))
+  (unless (util/utf8? bytes) (fail "a string field is not UTF-8"))
   (string bytes))
 
 (defn text "The string field NUMBER of FIELDS, or nil when absent." [fields number]

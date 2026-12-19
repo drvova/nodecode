@@ -86,6 +86,14 @@
           space (last (string/find-all " " (string/slice line 0 (inc end))))]
       [(string/trimr (string/slice line 0 (or space end))) true])))
 
+(def- utf8-peg
+  (peg/compile ~(* (any (+ (range "\x00\x7f") (* (range "\xc2\xdf") (range "\x80\xbf"))
+                           (* (range "\xe0\xef") (2 (range "\x80\xbf")))
+                           (* (range "\xf0\xf4") (3 (range "\x80\xbf"))))) -1)))
+
+(defn utf8? "Whether BYTES are well-formed UTF-8." [bytes]
+  (not (nil? (peg/match utf8-peg bytes))))
+
 (defn clip-chars
   "TEXT's first N characters (codepoints): never a character cut in two,
   whose stray byte would reach the store and every screen showing it."

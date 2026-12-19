@@ -86,10 +86,6 @@
   (def v (config/get-in ["fork" "seconds"]))
   (if (and (int? v) (>= v 30)) v 900))
 
-(defn- clip [s n]
-  (def s (string s))
-  (if (> (length s) n) (string (string/slice s 0 (dec n)) "…") s))
-
 (defn- first-line [s] (or (first (filter |(not (util/blank? $)) (util/lines (string/trim (string s))))) ""))
 
 # ------------------------------------------------------------------- sessions
@@ -267,7 +263,7 @@
                     :anchor-turn-id anchor
                     :target {"provider" (parent "provider") "model" (parent "model") "effort" (parent "effort")})
   # Titled as it is made, so no model call names it.
-  (store/append (st) child "session.titled" @{"title" (string "fork " n ": " (clip (first-line task) 60))})
+  (turn/set-session-title child (string "fork " n ": " (first-line task)))
   # Waited on before the submit: its turn's budget is read as it opens.
   (put-in state [:waiting child] @{:seconds seconds :acts @[]})
   (when rival (put-in state [:owners rival] child))
@@ -317,7 +313,7 @@
   (seq [e :in (turn-events child turn-id) :when (= "turn.tool_call_started" (e "type"))]
     (def form (get-in e ["payload" "input" "form"]))
     (if (and (string? form) (not (util/blank? form)))
-      (clip (string/trim (first-line form)) 120)
+      (util/one-line (string/trim (first-line form)) :cap 120)
       (or (get-in e ["payload" "tool-name"]) "a tool"))))
 
 (defn- steers [child turn-id]
@@ -367,7 +363,7 @@
 
 (defn- progress-answer [text]
   (when-let [line (find |(peg/find '(+ :w :d) $) (util/lines (or text "")))]
-    (clip (string/trim (string/triml (string/replace-all "`" "" (string/replace-all "*" "" line)) "#->* ")) 200)))
+    (util/one-line (string/trim (string/triml (string/replace-all "`" "" (string/replace-all "*" "" line)) "#->* ")) :cap 200)))
 
 (defn- progress-row [fork call now]
   (def n (fork :n))
@@ -379,7 +375,7 @@
                             (let [ms (math/round (* 1000 (- now (call :started))))]
                               (put-in call [:ended n] ms) ms))))
   (def row @{"n" n "session_id" child
-             "label" (clip (first-line (or (fork :task) "")) 60)
+             "label" (util/one-line (first-line (or (fork :task) "")) :cap 60)
              "status" (if kind (string (status-of kind)) "running")
              "calls" (length r)})
   (when tid (put row "turn_id" tid))
@@ -622,7 +618,7 @@
       (nil? to) (array/push out (string name " taken away"))
       (not= from to)
       (let [r (git/git (util/path-join (paths/cells-dir) name) "log" "--format=%h %s" (string from ".." to))
-            subjects (if (zero? (r :code)) (map |(clip $ 98) (filter |(not (util/blank? $)) (util/lines (r :out)))) @[])]
+            subjects (if (zero? (r :code)) (map |(util/one-line $ :cap 98) (filter |(not (util/blank? $)) (util/lines (r :out)))) @[])]
         (array/push out (string name " " (string/slice from 0 7) " -> " (string/slice to 0 7)
                                 (if (empty? subjects) "" (string ": " (string/join subjects "; "))))))))
   out)

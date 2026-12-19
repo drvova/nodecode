@@ -9,6 +9,7 @@
 # the same text is still refused.  A pattern that does not compile is
 # skipped with one warning and the other rules keep working.
 
+(import ./util)
 (import ./regex)
 (import ./tasks)
 (import ./evolve)
@@ -41,8 +42,6 @@
              sc)
     :gate gate-scanner})
 
-(defn- clip [s n] (if (> (length s) n) (string (string/slice s 0 n) "...") s))
-
 (defn refusal
   "The refusal the first matching rule of RULESET produces for TEXT --
   rule ID (REASON) matched \"EXCERPT\" -- or nil when TEXT is allowed."
@@ -57,7 +56,7 @@
                        (regex/find-all (rule :scanner) text)))
         (when hit
           (set out (string "rule " (rule :id) " (" (rule :reason) ") matched \""
-                           (clip (string/slice text (hit 0) (hit 1)) 80) "\"")))))
+                           (util/one-line (string/slice text (hit 0) (hit 1)) :cap 80) "\"")))))
     out))
 
 (evolve/expose 'compile-text-rules (fn [&named rules allow gate] (compile-rules :rules rules :allow allow :gate gate))

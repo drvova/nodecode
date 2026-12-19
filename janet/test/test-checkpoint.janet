@@ -643,7 +643,7 @@
   (check (string/has-prefix? (string/repeat "word " 20) p) (string "the first 100 bytes stay: " (length p)))
   (check (<= (length p) 400) "at most 400 bytes")
   (check (not (string/find "second" p)) "the first line only")
-  (check (protobuf/utf8? p) "whole characters"))
+  (check (util/utf8? p) "whole characters"))
 
 (deftest "undoing a turn restores the workspace its prompt found, a file made by hand since the turn before kept"
   (def captures @[@{:checkpoint-id "c1" :boundary-kind "user_message" :turn-id "t1" :tree-sha "A"}

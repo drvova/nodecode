@@ -817,12 +817,6 @@
                                  (string/from-bytes $) (string/format "%%%02X" $)) name)))
   (string "attachment; filename=\"" ascii "\"; filename*=UTF-8''" enc))
 
-(defn- utf8? [b]
-  (try (do (peg/match ~(* (any (+ (range "\x00\x7f") (* (range "\xc2\xdf") (range "\x80\xbf"))
-                                  (* (range "\xe0\xef") (2 (range "\x80\xbf")))
-                                  (* (range "\xf0\xf4") (3 (range "\x80\xbf"))))) -1) b))
-    ([_] nil)))
-
 (defn- folder-file [steps path stat download]
   (def f (try (file/open path :rb) ([_] nil)))
   (unless f (refuse 403 "unreadable" "this file can't be read here (permission denied)"))
@@ -834,7 +828,7 @@
   (def sniffed (media/media-type head))
   (def text (when (and (not sniffed) (<= size folder-text-bytes))
               (let [b (or (file/read f :all) "")]
-                (when (and (not (string/find "\0" b)) (utf8? b)) b))))
+                (when (and (not (string/find "\0" b)) (util/utf8? b)) b))))
   (def out
     (cond
       download (do (file/seek f :set 0)

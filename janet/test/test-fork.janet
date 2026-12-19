@@ -105,6 +105,20 @@
   (check (= "answer A" ((first (final "forks")) "answer")))
   (check (empty? (fork/progress-snapshots sid)) "nothing still running"))
 
+(deftest "a fork is named as it is made, through the one title writer, never a character cut in two"
+  (def sid (turn/new-session :cwd home))
+  (def task (string "TASK-A " (string/repeat "日本語の課題 " 20)))
+  (def [tid end] (run-parent sid "go" (string/format "(map |($ :status) (fork %j :seconds 60))" task)))
+  (check (= "turn.completed" (end "type")))
+  (def kid (find |(= sid ((turn/session $) "parent"))
+                 (map |($ "session_id") (store/events-of-type (organism/store) "session.created"))))
+  (def title ((store/session (organism/store) kid) "title"))
+  (check (string/has-prefix? "fork 1: TASK-A 日本語" title) title)
+  (check (util/utf8? title) "whole characters only")
+  (check (= title (util/clip-chars title 64)) "at most 64 characters")
+  (check (find |(= store/title-kind ($ "type")) (store/session-events (organism/store) kid))
+         "written as the store's one title fact"))
+
 (deftest "a fork past its seconds is stopped and answers where it stands"
   (def grace (fork/limits :grace-seconds))
   (put fork/limits :grace-seconds 1)
