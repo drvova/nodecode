@@ -162,7 +162,7 @@
            :empty-label "No items" :no-match-label nil :option-marker false :header-rows nil
            :title-tone :dialog-accent :summary-tone :muted :kind nil :on-tick nil :on-delete nil
            :on-toggle nil :marks @[] :input-label nil :input "" :input-secret false
-           :input-context "" :on-input nil :tabs nil :tab 0 :picture nil :on-width nil})
+           :input-context "" :on-input nil :tabs nil :tab 0 :on-tab nil :picture nil :on-width nil})
   (each [k v] (partition 2 kvs) (put d k v))
   d)
 
@@ -287,6 +287,8 @@
   (when-let [tabs (dialog :tabs)]
     (put dialog :tab (% (+ (% (+ (dialog :tab) delta) (length tabs)) (length tabs)) (length tabs)))
     (forget-visible-memo dialog)
+    # A dialog whose rows differ by tab lays them out again (:on-tab).
+    (when-let [f (dialog :on-tab)] (f dialog))
     (picker-seat-top dialog)
     (when-let [f (dialog :seat-value)
                v (f dialog)
@@ -305,7 +307,7 @@
 (defn open-picker-dialog
   "Open a picker over MODEL: TITLE, ROWS, ON-SELECT (fn [model value] ->
   notice or nil), then any dialog key as OPTIONS (:searchable :hint :kind
-  :on-cancel ...), and :on-arrow :on-space :on-rename :on-search :on-width and
+  :on-cancel ...), and :on-arrow :on-space :on-rename :on-search :on-width :on-tab and
   :highlight-delivery (:instant, :staged or :live).  Returns the dialog."
   [model title rows on-select & options]
   (def opts (table ;options))

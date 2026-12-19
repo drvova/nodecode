@@ -441,8 +441,11 @@
 (defn sessions-fold-rows
   "session-tree-rows over ENTRIES (BY-ID their table by id), each session
   row's :key the folder its tree began in, the bucket the folder tab
-  selects, and each day heading's :folders those of the rows under it."
-  [entries by-id open here &opt now-ms detail-width]
+  selects, and each day heading's :folders those of the rows under it.
+  Given FOLDER (the This folder tab's), only the trees begun there: their
+  details are worked out over the rows that tab shows."
+  [entries by-id open here &opt now-ms detail-width folder]
+  (def entries (if folder (filter |(= folder (session-folder by-id ($ "id"))) entries) entries))
   (def rows (session-tree-rows entries open here now-ms detail-width))
   (var heading nil)
   (each r rows
@@ -625,8 +628,12 @@
   (defn rebuild [model]
     (set drawn-searching (searching?))
     (def fold (if (searching?) (tabseq [e :in entries :when (string? (e "id"))] (e "id") true) open))
-    (put d :rows (sessions-fold-rows entries by-id fold (session-id model) nil (d :detail-width)))
+    (put d :rows (sessions-fold-rows entries by-id fold (session-id model) nil (d :detail-width)
+                                     (get-in d [:tabs (d :tab) :value])))
     (dialog/forget-visible-memo d))
+  # Each tab's rows carry their own details: in one folder a row names its
+  # length, not the folder every row shares.
+  (put d :on-tab (fn [d] (unless (empty? entries) (rebuild model))))
   (defn lay-out [model keep]
     (rebuild model)
     (if keep (dialog/picker-reseat-selection d keep) (dialog/picker-seat-top d))

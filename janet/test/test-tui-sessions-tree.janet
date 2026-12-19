@@ -751,4 +751,28 @@
   (set commands/admin-call was-call)
   (set commands/snapshot-names was-names))
 
+(deftest "sessions: the This folder tab names each row's turns, not the folder; All names the folders"
+  (def was commands/api-call)
+  (def here (string/trimr (os/cwd) "/\\"))
+  (def es [@{"id" "h1" "title" "say hi" "parent_id" :null "depth" 0 "updated_at" today "working_directory" here "turn_count" 3}
+           @{"id" "h2" "title" "say bye" "parent_id" :null "depth" 0 "updated_at" today "working_directory" here "turn_count" 1}
+           @{"id" "o1" "title" "elsewhere" "parent_id" :null "depth" 0 "updated_at" today "working_directory" "/other" "turn_count" 2}])
+  (set commands/api-call (fn [model method path body then & _] (when (= method "GET") (then model (map |(table/clone $) es)))))
+  (def model (m/make-model :session-id "h1"))
+  (frame/update model (msg/window-size 120 36))
+  (commands/open-sessions-dialog model)
+  (def d (dialog/current model))
+  (frame/compose-frame model)
+  (def mine (filter |($ :value) (dialog/picker-visible-rows d)))
+  (check (= 2 (length mine)) "this folder's two sessions")
+  (each r mine (check (and (string/find "turn" (r :detail)) (not (string/find "/" (r :detail))))
+                      (string "This folder: " (r :detail))))
+  (frame/update model (msg/key :tab))
+  (frame/compose-frame model)
+  (def all (filter |($ :value) (dialog/picker-visible-rows d)))
+  (check (= 3 (length all)) "every session on All")
+  (check (string/find "/other" ((find |(= "o1" ($ :value)) all) :detail)) "All: the folders named")
+  (frame/update model (msg/key :escape))
+  (set commands/api-call was))
+
 (finish)
