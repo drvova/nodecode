@@ -1456,4 +1456,15 @@ print(json.dumps(res))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil)
   (check (not (find |(string/has-prefix? "~" $) after)) (string/format "a measured round replaces it: %j" after)))
 
+(deftest "a one-line note that wraps on a short window is cut on the composer's row, not an Answer list"
+  (def model (frame-model 30 10))
+  (composer/show-status model "Nothing saved: channel-discord is off again")
+  (check (nil? (dialog/current model)) (string "no list opens: " (get (dialog/current model) :title)))
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "Nothing saved: cha" screen) screen)
+  (check (string/has-suffix? "…" (status-said model)) (status-said model))
+  # An answer of several lines still opens the list.
+  (composer/show-status model "one\ntwo\nthree")
+  (check (= "Answer" (get (dialog/current model) :title)) "several lines open the Answer list"))
+
 (finish)

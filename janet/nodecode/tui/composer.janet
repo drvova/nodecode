@@ -70,6 +70,8 @@
                     @[(first w) ;(map |(string pad $) (theme/wrapped-lines rest (- width hang)))])))
           (string/split "\n" text)))
 
+(def status-lead "The gap between the cursor and a status over an empty composer." "  ")
+
 (var answer-list-hook
   "(fn [model text title]) opening TEXT too tall for the composer as a list
   (tui/dialog.janet's Answer picker)."
@@ -98,18 +100,25 @@
   (cond
     (not lines)
     (put model :composer-status nil)
-    # Taller than the composer may grow, while no dialog is open: a list
-    # titled TITLE, the Answer picker.  A refusal stays here, red, under
-    # the line put back to fix (capped below): a sheet would hide that line.
-    (and answer-list-hook (nil? (model :dialog)) (not error-p)
+    # An answer of more lines than the composer may grow to, while no
+    # dialog is open: a list titled TITLE, the Answer picker.  One line
+    # that only wraps on a narrow window (a note) is no list to search: it
+    # is cut below.  A refusal stays here, red, under the line put back to
+    # fix (capped below): a sheet would hide that line.
+    (and answer-list-hook (nil? (model :dialog)) (not error-p) (string/find "\n" text)
          (> (length lines) (m/composer-max-rows (model :term-height))))
     (do (put model :composer-status nil)
       (answer-list-hook model text (or title "Answer")))
     (let [cap (max 1 (m/composer-max-rows (model :term-height)))
-          shown (if (> (length lines) cap)
-                  (string (string/join (array/slice lines 0 (dec cap)) "\n")
-                          "\n… " (- (length lines) cap -1) " more lines")
-                  text)]
+          # A one-row status (a short window) has no row for "… N more
+          # lines" under a line of the text: it is the text, cut where the
+          # row ends with an "…" (at the width it stands at, two cells past
+          # the cursor).
+          room (max 2 (- width (length status-lead)))
+          shown (cond (<= (length lines) cap) text
+                      (= 1 cap) (text/clip (string/join (status-text-lines text room) " ") room)
+                      (string (string/join (array/slice lines 0 (dec cap)) "\n")
+                              "\n… " (- (length lines) cap -1) " more lines"))]
       (put model :composer-status
            # Work under way ("import: reading Claude Code…") stands until
            # its answer replaces it, however long that takes.
@@ -140,8 +149,6 @@
           (< (- (os/clock :monotonic) (s :born)) (or (s :for) 5)))
       s
       (do (put model :composer-status nil) nil))))
-
-(def status-lead "The gap between the cursor and a status over an empty composer." "  ")
 
 (defn status-width
   "The columns a status over MODEL's empty composer has for one of its lines."
