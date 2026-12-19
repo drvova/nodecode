@@ -352,6 +352,21 @@
   (check (= false (models/decider-answers? (string "http://127.0.0.1:" port))) "a closed port does not")
   (check (nil? (models/decider-answers? "not a url")) "an address it cannot read: no verdict"))
 
+(deftest "model picker under 80 columns: a badged name a little past the others keeps its size in the size column"
+  (each [w h] [[56 18] [64 20]]
+    (def model (m/make-model :session-id "s-a"))
+    (frame/update model (msg/window-size w h))
+    (def rows (models/models-rows {"models" [{"provider" "acme" "model" "a" "name" "Acme Fable 5.2" "context" 1000000}
+                                             {"provider" "acme" "model" "b" "name" "Acme Sonnet 5.5 Turbo" "context" 1000000}
+                                             {"provider" "acme" "model" "c" "name" "Acme Opus 4.5 (latest)xx" "context" 200000}]}))
+    (put (rows 2) :badge ["main" :success])
+    (array/insert rows 0 (dialog/picker-row :label "Connect a provider…" :value :connect :detail "save a provider's key"))
+    (array/push rows (dialog/picker-row :label "Add a backup…" :tab "backup" :detail "pick a model; it goes last"))
+    (dialog/register-picker-tabs (dialog/open-picker-dialog model "Models" rows nil) models/models-tabs 0)
+    (def frame (map lay/plain-frame-row (frame/compose-frame model)))
+    (def at (seq [r :in frame :when (string/find "Acme" r)] (first (peg/match ~(* (thru "Acme") (thru "  ") (any " ") ($)) r))))
+    (check (and (= 3 (length at)) (all |(= (first at) $) at)) (string w ": the sizes line up\n" (string/join frame "\n")))))
+
 (deftest "model picker at 40 columns: the window's size gives way before a name loses its version"
   (def model (m/make-model :session-id "s-a"))
   (frame/update model (msg/window-size 40 12))

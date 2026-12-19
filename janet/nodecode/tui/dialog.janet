@@ -1017,15 +1017,19 @@
                 (put columns 1 badged))
               # Where most rows' details yield (the models, the
               # snapshots), they are the list itself, not a headline over
-              # it: where their names and every detail fit, they line up.
-              (def yielding (seq [[w row] :in (map tuple widths (dialog :rows))
+              # it: where their names (a badge with them) and their own
+              # details fit, they line up, the other rows' details keeping
+              # 14 columns at least.
+              (def yielders (seq [[w row] :in (map tuple widths (dialog :rows))
                                   :when (and (row :detail-yields) (detailed? row) (not (row :no-size)))]
-                              (w 1)))
-              (def yields-width (max 0 ;yielding))
-              (when (and (>= (length yielding) 2)
-                         (> (* 2 (length yielding)) (length (filter |(and (detailed? $) (not ($ :no-size))) (dialog :rows))))
+                              [(w 1) row]))
+              (def yields-width (max 0 ;(map first yielders)))
+              (def yields-need (+ 3 (max 0 ;(map |(theme/text-display-width (string (or (($ 1) :detail) "") (or (($ 1) :suffix) ""))) yielders))))
+              (when (and (>= (length yielders) 2)
+                         (> (* 2 (length yielders)) (length (filter |(and (detailed? $) (not ($ :no-size))) (dialog :rows))))
                          (> yields-width (columns 1))
-                         (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) yields-width) detail-need))
+                         (>= (- room (if (pos? (columns 0)) (+ 2 (columns 0)) 0) yields-width)
+                             (max yields-need (min detail-need 14))))
                 (put columns 1 yields-width))
               # A narrow panel keeps a name its first 12 columns (and a
               # badge's beside it): the details give way, cut with their mark.
