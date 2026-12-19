@@ -135,6 +135,18 @@
   (let [here (dyn :current-file)]
     (util/path-join (util/dirname (util/dirname (or here "nodecode/cells.janet"))) "cells")))
 
+(defn- files-stamp
+  "One digest of FILES (path -> text): equal for equal files, whatever
+  order they were gathered in."
+  [files]
+  (util/sha256-hex (string/join (seq [f :in (sort (keys files))]
+                                  (string f "\0" (length (files f)) "\0" (files f))))))
+
+(def- shipped-stamps
+  "Shipped cell name -> the `files-stamp` of its files, taken when this
+  binary was built: what an install's marker is checked against."
+  @{})
+
 # The cells this binary carries are read when it is built.  Their files --
 # megabytes of code, page assets and data -- are wanted only when one is
 # installed, so in the built executable each cell's files ride the image as
@@ -151,6 +163,7 @@
       (when (util/file? (util/path-join d "cell.jdn"))
         (def files @{})
         (each f (sort (util/walk-files d)) (put files f (string (slurp (util/path-join d f)))))
+        (put shipped-stamps name (files-stamp files))
         (put out name (if (util/building?)
                         (let [raw (marshal files)] [(length raw) (string (zlib/deflate-packed raw))])
                         files))))
@@ -592,11 +605,97 @@
                 (string/join missing ", ") " · /cells turns any of them on"))
       :info)))
 
+# A shipped cell is copied into the home when it is installed, so a newer
+# binary would go on loading the copy an older one made.  The copy carries a
+# marker, .shipped, holding the stamp of the shipped files it was copied
+# from (upstream cells.lisp's +installed-marker+), and every boot puts this
+# binary's files in place of a copy whose stamp is another's.
+
+(def- installed-marker "The file a copied install of a shipped cell carries." ".shipped")
+
+(defn- folder-stamp
+  "The `files-stamp` of the files in folder DIR, dot entries left out (the
+  marker, .git)."
+  [dir]
+  (files-stamp (tabseq [f :in (util/walk-files dir)] f (string (slurp (util/path-join dir f))))))
+
+(defn- write-files
+  "Write FILES (path -> text) under folder DIR."
+  [dir files]
+  (eachp [rel text] files
+    (def p (util/path-join dir rel))
+    (util/mkdirp (util/dirname p))
+    (spit p text)))
+
+(defn- copy-shipped
+  "Put shipped cell NAME's files in folder DIR, everything there before but
+  .git taken out, then the marker with this binary's stamp. The marker says
+  partial while the copy runs, so a copy cut short is made again at the
+  next boot."
+  [name dir]
+  (def marker (util/path-join dir installed-marker))
+  (util/mkdirp dir)
+  (spit marker "partial\n")
+  (each e (util/list-dir dir)
+    (unless (index-of e [".git" installed-marker]) (util/rm-rf (util/path-join dir e))))
+  (write-files dir (shipped-files name))
+  (spit marker (string (shipped-stamps name) "\n")))
+
+(defn- installer-copy?
+  "Whether DIR, shipped cell NAME's folder with no marker (installed before
+  markers were written), is still the installer's copy: its one commit
+  `install NAME` and nothing changed since."
+  [name dir]
+  (and (git/available?) (git/repo? dir)
+       (deep= @[(string "install " name)]
+              (map |(string/slice $ (inc (or (string/find " " $) -1))) (git/log-lines dir 2)))
+       (util/blank? ((git/git dir "status" "--porcelain") :out))))
+
+(defn refresh-installed-cells
+  "Put this binary's files in place of every installed copy of a shipped
+  cell that another binary made, before the cells load. A copy edited here
+  is never written over: the board says a newer one ships. Each folder is
+  its own error boundary. => {:refreshed names :kept names :failed {name why}}."
+  []
+  (def out @{:refreshed @[] :kept @[] :failed @{}})
+  (def root (paths/cells-dir))
+  (each name (sort (keys shipped-stamps))
+    (def dir (util/path-join root name))
+    (when (util/dir? dir)
+      (try
+        (let [want (shipped-stamps name)
+              had (when-let [t (util/slurp-or (util/path-join dir installed-marker))] (util/trim t))]
+          (cond
+            (= had want) nil
+            (if had
+              (or (= had "partial") (= had (folder-stamp dir)))
+              (installer-copy? name dir))
+            (do (copy-shipped name dir)
+              (when (git/available?) (git/commit-all dir (string "refresh " name)))
+              (array/push (out :refreshed) name))
+            (not= want (folder-stamp dir)) (array/push (out :kept) name)))
+        ([e] (put (out :failed) name (string e))))))
+  (def kept (out :kept))
+  (organism/note-standing
+    "nodecode-kept-cells"
+    (unless (empty? kept)
+      (def one (= 1 (length kept)))
+      (string "A newer " (string/join kept ", ") (if one " ships" " ship") " with this build, but "
+              (if one "its folder has" "their folders have") " changes of your own, so "
+              (if one "it was" "they were") " left as "
+              (if one "it is" "they are") " · to take the new copy: nodecode remove "
+              (if one (kept 0) "NAME") ", then nodecode add " (if one (kept 0) "NAME")
+              " (the old folder goes to cells/.trash)"))
+    :info)
+  out)
+
 (defn load-all
   "Load every enabled cell in dependency order (layers and knowledge are data
-  here; the layer loads after, from evolve/boot-layer)."
+  here; the layer loads after, from evolve/boot-layer). Copies of shipped
+  cells another binary made are refreshed first."
   []
   (when-let [t (config/start-notice)] (organism/notice t :level :warning :key "shared config"))
+  (try (refresh-installed-cells) ([_] nil))
   (def found (discover))
   (each c found
     (when (c :error) (put-in state [:cells (c :name)] @{:name (c :name) :dir (c :dir) :status :failed :error (c :error)})))
@@ -698,13 +797,14 @@
 
 # -------------------------------------------------------- install, remove
 
-(defn- install-files [name files]
+(defn- install-files
+  "Write FILES (path -> text) as the new cell folder NAME, or, with no
+  FILES, shipped cell NAME's (marked as the installer's copy, which a later
+  binary refreshes): => the folder."
+  [name &opt files]
   (def d (util/path-join (paths/cells-dir) name))
   (when (util/exists? d) (error (string "a cell named " name " is already installed")))
-  (eachp [rel text] files
-    (def p (util/path-join d rel))
-    (util/mkdirp (util/dirname p))
-    (spit p text))
+  (if files (write-files d files) (copy-shipped name d))
   (when (git/available?) (git/commit-all d (string "install " name)))
   d)
 
@@ -733,7 +833,7 @@
   (when (shipped bare) (each dep (shipped-requirements bare) (install dep)))
   (def dir
     (cond
-      (shipped bare) (install-files bare (shipped-files bare))
+      (shipped bare) (install-files bare)
       (util/dir? (util/resolve-path source)) (install-folder source)
       (or (string/has-prefix? "https://" source) (string/has-prefix? "git@" source))
       (let [[url ref] (let [i (string/find "#" source)] (if i [(string/slice source 0 i) (string/slice source (inc i))] [source nil]))
