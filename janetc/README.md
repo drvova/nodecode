@@ -621,4 +621,4 @@ same way; compile time is a warm-cache `build --exe`):
   source) line for line. `strings`, `posix` and `bytes` also match Janet 1.43.1 exactly. `stdlib` (fibers, PEG,
   files, OS, the event loop) matched up to two differences, both fixed since: `peg/find-all`
   counts overlapping matches, and `file/write` rejects numbers; its last lines (after that
-  error stopped Janet) have not been re-run against Janet. `posix` is skipped on Windows.
+  error stopped Janet) have not been re-run against Janet. `posix`, `netunix` and `cliflags` (POSIX paths, `os/spawn` with `:e`, which the Windows spawn path does not support yet) are skipped on Windows.

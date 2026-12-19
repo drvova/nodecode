@@ -4,7 +4,9 @@
 (def port "18671")
 (def rx (net/listen "0.0.0.0" port :datagram))
 (def joined (try (do (net/setsockopt rx :ip-add-membership group) true) ([e] false)))
-(def tx (net/socket :datagram))
+# :ipv4 explicitly: with no family, getaddrinfo may hand back an IPv6 socket first (macOS,
+# Windows), and those refuse the IPv4-level IP_MULTICAST_TTL.
+(def tx (net/socket :datagram :ipv4))
 (pp (net/setsockopt tx :ip-multicast-ttl 1))
 (def got
   (if joined

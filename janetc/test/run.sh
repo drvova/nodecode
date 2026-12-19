@@ -28,6 +28,8 @@ for src in "$root"/test/*.janet; do
   if [ "$name" = posix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
   # Janet has no Unix domain sockets on Windows.
   if [ "$name" = netunix ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
+  # cliflags.janet uses POSIX paths (JANET_PATH with :, /elsewhere, octal modes) and os/spawn :e.
+  if [ "$name" = cliflags ] && [ "${OS:-}" = Windows_NT ]; then echo "skip $name (Windows)"; continue; fi
   # filewatch.janet expects inotify's flags and event types. filewatch-portable.janet holds
   # across backends, but the kqueue and Windows backends have not yet been run anywhere:
   # enable it there once CI has shown it passing.
