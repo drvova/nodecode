@@ -566,7 +566,7 @@
   help prints, what a mistyped verb is matched against (upstream's
   *profile-verbs*)."
   [(verbs/make-verb "list" "every profile, the one a bare launch boots, a live one's gateway"
-                    :detail "One line each: * marks this process's own profile, then its home, the pid and port of an organism serving it, `boots by default' for the one a launch that names none takes, and its description.")
+                    :detail "Every home: * marks the one this process runs, then its folder, the pid and port of an organism serving it, `boots by default' for the one a launch that names none takes, and its description.")
    (verbs/make-verb "use" "boot NAME when a launch names no profile" :arguments "NAME"
                     :detail "Writes ~/.nodecode/active-profile; `use default' removes it. The process that runs it stays where it is: a profile is chosen when an organism starts.")
    (verbs/make-verb "switch" "run NAME here, now: this shell comes back in that home" :arguments "NAME"
@@ -576,7 +576,7 @@
                     :arguments "NAME [--blank | --clone-all] [--from NAME] [--description TEXT]"
                     :detail "Carries config.jsonc, auth.json, secrets/, SOUL.md, AGENTS.md, themes and the installed cells, the knowledge cell of your memories and skills linked: the same abilities and the same memory over a fresh store and a fresh layer, because a second profile almost always wants the first one's abilities. --blank makes an empty home instead and the setup walk runs at its first launch. --clone-all carries your own cell folders too, and the layer with its git history: a fork of the organism. --from NAME clones that profile instead of this one. Never the store.")
    (verbs/make-verb "delete" "remove NAME's whole home: store, layer and secrets" :arguments "NAME [--yes]"
-                    :detail "Asks first on a terminal; --yes answers for a script. Refused for the default profile, for the profile this process runs, and while an organism serves it.")
+                    :detail "Asks first; --yes answers before it is asked. Refused for the default profile, for the profile this process runs, and while an organism serves it.")
    (verbs/make-verb "export" "NAME's home as a tar.gz, without its store, secrets and credentials"
                     :arguments "NAME PATH [--whole]"
                     :detail "The settings, SOUL.md, AGENTS.md, themes and the cell folders, a knowledge cell among them: what the home may hand on. --whole is the home to come back to: its secrets, its credentials and a copy of its store taken while it runs, beside the rest, readable by you alone. `import' brings either back as a profile.")

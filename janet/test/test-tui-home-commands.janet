@@ -1024,15 +1024,45 @@ print(json.dumps(res))
   (run-line model "/profile help")
   (def d (dialog/current model))
   (check (= "/profile help" (d :title)) (d :title))
-  (check (index-of "export NAME PATH [--whole]" (labels model)) (string/format "%j" (labels model)))
+  (check (index-of "export NAME PATH" (labels model)) (string/format "%j" (labels model)))
   (check (= "run NAME here, now: this shell comes back in that home"
             ((find |(= "switch" ($ :value)) (d :rows)) :detail)))
   # One row per verb, never a wrapped line starting at column 0.
   (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (check (not (string/find "\n      credentials" screen)) screen)
-  (dialog/picker-reseat-selection d "switch")
-  (press model :enter)
-  (check (string/has-prefix? "usage: /profile switch NAME" (status-said model)) (status-said model)))
+  # Enter on a verb, short or long, opens its help in a dialog; Esc goes back to the list.
+  (each verb ["delete" "create"]
+    (dialog/picker-reseat-selection d verb)
+    (press model :enter)
+    (def h (dialog/current model))
+    (check (= (string "/profile help " verb) (h :title)) (h :title))
+    (check (string/has-prefix? (string "Usage: /profile " verb " NAME") (first (labels model))) (string/format "%j" (labels model)))
+    (check (= "" (status-said model)) (status-said model))
+    (press model :escape)
+    (check (= "/profile help" ((dialog/current model) :title)) "Esc goes back to the verb list")
+    (check (= verb (dialog/picker-highlighted-value (dialog/current model))) "on the verb's row"))
+  (def delete-help (string/join (do (dialog/picker-reseat-selection d "delete") (press model :enter) (labels model)) " "))
+  (check (not (string/find "terminal" delete-help)) delete-help)
+  (press model :escape) (press model :escape)
+  # Typed, either way, it opens the same dialog, its quotes the TUI's.
+  (each line ["/profile help create" "/profile create --help"]
+    (run-line model line)
+    (check (= "/profile help create" ((dialog/current model) :title)) line)
+    (check (string/has-prefix? "Usage: /profile create NAME" (first (labels model))) (first (labels model)))
+    (press model :escape)
+    (check (nil? (dialog/current model)) "Esc closes it"))
+  (run-line model "/profile help switch")
+  (def switch-help (string/join (labels model) " "))
+  (check (and (string/find "“-p NAME”" switch-help) (not (string/find "`" switch-help))) switch-help)
+  (press model :escape))
+
+(deftest "/profile help at 60 columns: the verbs' column leaves their descriptions room"
+  (def model (frame-model 60 24))
+  (run-line model "/profile help")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (def line (find |(string/find "use NAME" $) rows))
+  (check (and line (string/find "boot NAME when a launch" line)) (string/join rows "\n"))
+  (press model :escape))
 
 (deftest "/profile: a home that is a git checkout offers Pull its distribution"
   (def plain (util/path-join home-dir "plain-home"))

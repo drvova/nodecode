@@ -566,6 +566,11 @@
 
 (defn- refusal-text [e] (string "profile: " (or (profiles/usage-refusal e) e)))
 
+(defn- curly-quoted
+  "TEXT's command-line quotes, \"word\" and `word', as the TUI says them: “word”."
+  [text]
+  (peg/replace-all ~(+ (* "\"" (<- (to "\"")) "\"") (* "`" (<- (to "'")) "'")) (fn [_ w] (string "“" w "”")) text))
+
 (defn profile-line-refusal
   "A refusal of /profile's words in the TUI's own form: the verb named and
   where the verbs are listed, not the command line's `Run \"…\"'.  COMMAND
@@ -573,9 +578,7 @@
   [e &opt command]
   (def command (or command "/profile"))
   (def t (string (or (profiles/usage-refusal e) e)))
-  (def t (string/trim (peg/replace ~(* " Run \"" ,command " help" (any 1) -1) "" t)))
-  # The command line's "word" as the TUI's other refusals say it: “word”.
-  (def t (peg/replace-all ~(* "\"" (<- (to "\"")) "\"") (fn [_ w] (string "“" w "”")) t))
+  (def t (curly-quoted (string/trim (peg/replace ~(* " Run \"" ,command " help" (any 1) -1) "" t))))
   (if-let [[word near] (peg/match ~(* "no profile verb “" (<- (to "”")) "”." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
     (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") command " help lists them")
     # No full stop, as the TUI's other refusals end.
@@ -742,19 +745,39 @@
        (when notice (show model notice :error-p error-p))
        nil))
 
-(defn open-profile-help
-  "/profile help: the verbs as a list, each its words beside what it does;
-  Enter on one says its own help.  COMMAND is the command as typed."
-  [model command]
+(defn open-profile-verb-help
+  "VERB's own help in a dialog titled `COMMAND help VERB': its usage line,
+  what it does, the detail, each a paragraph wrapped to the panel.  Esc
+  goes back to LIST, the verb list it was opened from, else closes."
+  [model command verb &opt list]
+  (def v (verbs/find-verb verb profiles/profile-verbs))
+  (def paragraphs (string/split "\n\n" (string/trim (curly-quoted (verbs/verb-help-text v :command command)))))
+  (when list (dialog/come-back-to model list))
   (dialog/open-picker-dialog
-    model (string command " help")
-    (seq [v :in profiles/profile-verbs :when (not (v :internal))]
-      (row :label (verbs/verb-label v) :detail (v :summary) :value (v :name)))
-    (fn [model verb]
-      (show model (profiles/profile-command ["help" verb] :command command) :title (string command " help " verb))
-      nil)
-    :subtitle "A profile is a home of its own: its config, secrets, store, layer and gateway"
-    :hint "enter its help  esc close  ↑↓ navigate")
+    model (string command " help " (v :name))
+    (seq [[i p] :pairs paragraphs
+          r :in [;(if (pos? i) [(row :label "")] []) (row :label (if (zero? i) (util/capitalized p) p) :wrap true)]]
+      r)
+    nil
+    :on-cancel (when list (fn [model] (dialog/back-to model list)))
+    :hint (if list "esc back  ↑↓ scroll" "esc close  ↑↓ scroll"))
+  nil)
+
+(defn open-profile-help
+  "/profile help: the verbs as a list, each its name and the words it needs
+  beside what it does; Enter opens its own help.  COMMAND is the command
+  as typed."
+  [model command]
+  (var d nil)
+  (set d (dialog/open-picker-dialog
+           model (string command " help")
+           (seq [v :in profiles/profile-verbs :when (not (v :internal))]
+             # Its options are in its own help: the list's column stays narrow.
+             (row :label (string/trim (peg/replace-all ~(* " [" (thru "]")) "" (verbs/verb-label v)))
+                  :detail (v :summary) :value (v :name)))
+           (fn [model verb] (open-profile-verb-help model command verb d) nil)
+           :subtitle "A profile is a home of its own: its config, secrets, store, layer and gateway"
+           :hint "enter its help  esc close  ↑↓ navigate"))
   nil)
 
 (defn profile-command
@@ -767,10 +790,16 @@
   (def words (filter |(not (empty? $)) (string/split " " args)))
   # The command word as typed (/profiles), so what it says names that.
   (def command (string "/" (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile")))
+  # A verb's own help, asked either way: `help VERB', or `VERB --help'.
+  (def lower (map string/ascii-lower words))
+  (def help-of (verbs/find-verb (cond (and (= 2 (length words)) (= "help" (lower 0))) (lower 1)
+                                      (and (some verbs/help-flag? lower) (not= "help" (get lower 0))) (get lower 0))
+                                profiles/profile-verbs))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
     (and (= 1 (length words)) (= "list" (string/ascii-lower (words 0)))) (open-profiles model)
     (and (= 1 (length words)) (index-of (string/ascii-lower (words 0)) ["help" "--help" "-h"])) (open-profile-help model command)
+    help-of (open-profile-verb-help model command (help-of :name))
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
       (cond ok (show model v)
