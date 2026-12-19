@@ -125,9 +125,9 @@
   "The /tree confirm stage over a picked prompt row (its VALUE): its moves as
   options, Enter calling MOVE with the chosen kind (:continue or :rewind)
   and its restore-files, Esc closing without moving.  PREVIEW, when given,
-  draws the highlighted move: a function of the option's value answering
-  the painted rows that stand in the header's third row, drawn again as the
-  highlight moves."
+  draws the highlighted move: a function of the option's value and the
+  panel's room answering the painted rows that stand in the header's third
+  row, drawn again as the highlight moves and as the panel's width changes."
   [model value move &named preview]
   (def rows (checkpoint-option-rows value))
   (def summary (value :summary))
@@ -142,11 +142,23 @@
     ;(if preview
        # The picture is a pure read of the graph the tree opened on, so
        # every landing draws at once.
-       [:summary-rows (preview ((first rows) :value))
+       [:summary-rows (preview ((first rows) :value) (dialog/docked-panel-room (model :term-width)))
         :highlight-delivery :live
         :on-highlight (fn [model row]
-                        (when row (put (dialog/current model) :summary-rows (preview (row :value)))))]
+                        (when row
+                          (def d (dialog/current model))
+                          (put d :preview-option (row :value))
+                          (put d :summary-rows (preview (row :value) (or (d :preview-room) (dialog/docked-panel-room (model :term-width)))))))]
        []))
+  # The sentence is wrapped to the panel as it is now: a resize wraps it again.
+  (when preview
+    (def d (dialog/current model))
+    (put d :preview-option ((first rows) :value))
+    (put d :on-width (fn [d panel]
+                       (def room (dialog/docked-panel-room panel))
+                       (unless (= room (d :preview-room))
+                         (put d :preview-room room)
+                         (put d :summary-rows (preview (d :preview-option) room))))))
   nil)
 
 (defn prompt-words
@@ -579,20 +591,35 @@
             ": its ask returns to the composer; "
             (util/plural count "turn") " leave" (if (= 1 count) "s" "") " the head line (/redo brings " (if (= 1 count) "it" "them") " back).")))
 
-(defn tree-move-rows
-  "The confirm stage's words for OPTION, a move on the turn whose row VALUE
-  was picked in STATE's graph: the move in a sentence, two rows ROOM wide,
-  so every option draws as many rows.  nil for a turn the graph does not
-  hold."
+(defn- tree-move-lines
+  "OPTION's sentence on the turn whose row VALUE was picked in STATE's
+  graph, wrapped ROOM wide; nil for a turn the graph does not hold."
   [state value option room]
   (def by-id (state :by-id))
   (when-let [node (by-id (value :turn-id))]
     (def chain (metro-chain by-id (if (= :continue (option :move)) (node :id) (node :parent))))
     (def leaving (filter |(and ($ :on-chain) (not (chain ($ :id)))) (state :nodes)))
     (def joining (filter |(not (or ($ :on-chain) (not (chain ($ :id))))) (state :nodes)))
-    (def sentence (theme/wrapped-lines (tree-move-sentence node option value leaving joining) (max 20 (dec room))))
-    (seq [k :range [0 2]]
-      (if-let [line (get sentence k)]
+    (theme/wrapped-lines (tree-move-sentence node option value leaving joining) (max 20 (dec room)))))
+
+(defn tree-move-rows
+  "The confirm stage's words for OPTION, a move on the turn whose row VALUE
+  was picked in STATE's graph: the move in a sentence, ROOM wide, on as many
+  rows as the longest of VALUE's moves needs -- two, or three -- so every
+  option draws as many rows.  A sentence longer still ends its last row in
+  a mark, never a cut nothing marks.  nil for a turn the graph does not
+  hold."
+  [state value option room]
+  (when-let [sentence (tree-move-lines state value option room)]
+    (def most (max 2 ;(seq [r :in (checkpoint-option-rows value)]
+                        (length (or (tree-move-lines state value (r :value) room) [])))))
+    (def n (min 3 most))
+    # Past the last row the rest runs on in it, cut with the mark.
+    (def lines (if (> (length sentence) n)
+                 [;(array/slice sentence 0 (dec n)) (string/join (array/slice sentence (dec n)) " ")]
+                 sentence))
+    (seq [k :range [0 n]]
+      (if-let [line (get lines k)]
         # Flush with the title and the rows, as the call's checkpoint note is.
         (lay/clip-segs [(seg :text line :tone :tool)] room :mark dialog/dialog-row-overflow-mark)
         @[]))))
@@ -834,7 +861,7 @@
         (case move
           :continue (navigate-to model value "turn" false)
           :rewind (navigate-to model value "user_message" restore-files)))
-      :preview (fn [option] (tree-move-rows state value option (dialog/docked-panel-room (model :term-width))))))
+      :preview (fn [option room] (tree-move-rows state value option room))))
     # A call of the turn the session stands on: nowhere to move, and the
     # tree stays open on it (its footer offers no Enter there).
     (get-in state [:by-id (value :turn-id) :head-p])
