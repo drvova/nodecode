@@ -340,9 +340,13 @@
                       (and (empty? hits) p (find |(= p ($ "provider")) all))
                       (refuse (string "No model " mdl " under " p ": /" word " alone lists them"))
                       (empty? hits) (refuse (string "No model matches “" (string/trim args) "”: /" word " alone lists them"))
-                      (refuse (string "“" (string/trim args) "” matches " (length hits) " models ("
-                                      (string/join (map |(string ($ "provider") "/" ($ "model")) (array/slice hits 0 (min 3 (length hits)))) ", ")
-                                      (if (> (length hits) 3) ", …" "") "): name one")))))))
+                      # What to do first, so a narrow status row still shows it;
+                      # the ids bare when they share one provider.
+                      (let [one (= 1 (length (distinct (map |($ "provider") hits))))]
+                        (refuse (string "“" (string/trim args) "” matches " (length hits) " models; name one: "
+                                        (string/join (map |(if one ($ "model") (string ($ "provider") "/" ($ "model")))
+                                                          (array/slice hits 0 (min 3 (length hits)))) ", ")
+                                        (if (> (length hits) 3) ", …" "")))))))))
 
 (defn- iso-seconds
   "ISO, a fact's UTC time, as epoch seconds, or nil."

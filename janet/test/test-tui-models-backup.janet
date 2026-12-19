@@ -308,7 +308,8 @@
     (editor/reset (model :editor))
     (commands/execute-slash-command model "/models claude")
     (check (empty? posted) (string/format "claude lands nothing: %j" posted))
-    (check (string/find "“claude” matches" (get-in model [:composer-status :text] "")) (get-in model [:composer-status :text]))))
+    (check (= "“claude” matches 5 models; name one: claude-sonnet-5-5, claude-sonnet-5, claude-haiku-5-5, …"
+              (get-in model [:composer-status :text] "")) (string "what to do first, the provider not repeated: " (get-in model [:composer-status :text])))))
 
 (deftest "/models: a narrow window keeps every tab whole, letting the title go first"
   (def model (m/make-model :session-id "s-mb"))
