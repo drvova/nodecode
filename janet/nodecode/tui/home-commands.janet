@@ -146,7 +146,9 @@
   (def tone (cond (nil? share-of) :muted (>= share-of ratio) :danger (>= share-of 0.75) :warn :context-prompt))
   (def session (get-in model [:state :session-usage]))
   (def cached (and session (session :cached)))
-  (def input (and session (session :input)))
+  # Fresh is all the input the cache did not answer: what it wrote too.
+  (def writes (and session (session :cache-write)))
+  (def input (and session (+ (or (session :input) 0) (or writes 0))))
   # The session's cost first: a narrow panel drops the cache's figures
   # from the end before it.
   (def bill (filter identity

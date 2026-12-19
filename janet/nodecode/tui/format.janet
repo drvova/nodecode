@@ -126,11 +126,13 @@
     "-"))
 
 (defn format-cache-hit-percent
-  "Cache reads over input plus cache reads, half-up: one decimal below 99%,
-  two at or above, never 100% while any input was fresh."
-  [input cached]
+  "Cache reads over all the input sent -- uncached input, cache reads and
+  cache writes (WRITES, written fresh, are none of the cache's answer) --
+  half-up: one decimal below 99%, two at or above, never 100% while any
+  input was fresh."
+  [input cached &opt writes]
   (def cached (or cached 0))
-  (def whole (+ (or input 0) cached))
+  (def whole (+ (or input 0) cached (or writes 0)))
   (centi-percent-text (if (zero? whole) 0 (math/floor (/ (+ (* cached 10000) (math/floor (/ whole 2))) whole)))
                       (< cached whole)))
 

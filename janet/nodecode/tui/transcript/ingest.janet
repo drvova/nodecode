@@ -432,7 +432,7 @@
   (def mark (if (usage :estimated) "~" ""))
   (when (or input output)
     (string " · ↑" mark (format/format-token-count (or input 0))
-            (if (and cached (pos? cached)) (string " c" (format/format-cache-hit-percent input cached)) "")
+            (if (and cached (pos? cached)) (string " c" (format/format-cache-hit-percent input cached writes)) "")
             (if (and writes (pos? writes)) (string " w" (format/format-token-count writes)) "")
             " ↓" mark (format/format-token-count (or output 0))
             (if (and reasoning (pos? reasoning)) (string " r" mark (format/format-token-count reasoning)) ""))))
@@ -457,7 +457,7 @@
           # No calls, no count: `0 tool calls' says nothing.
           (if (pos? n) (string " · " n " tool call" (if (= 1 n) "" "s")) "")
           (if (pos? tokens) (string " · " (if (usage :estimated) "~" "") (format/format-token-count tokens) " tokens") "")
-          (if (and cached (pos? cached)) (string " · " (format/format-cache-hit-percent input cached) " cached") "")))
+          (if (and cached (pos? cached)) (string " · " (format/format-cache-hit-percent input cached writes) " cached") "")))
 
 (defn turn-finish-divider-text
   "`• provider/model→served (high) · 24.8s completed (11:29 AM) (length)'."

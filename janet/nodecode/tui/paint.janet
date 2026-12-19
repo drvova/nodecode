@@ -115,8 +115,8 @@
     (def past (and share (>= share context-eviction-trigger-ratio)))
     (def near (and share (>= share 0.75)))
     (def tone (cond past :danger near :warn :muted))
-    (def {:input input :output output :cached cached :reasoning reasoning :cost-known cost-known :cost cost} session)
-    (def hit (and cached (pos? cached) (format/format-cache-hit-percent input cached)))
+    (def {:input input :output output :cached cached :cache-write writes :reasoning reasoning :cost-known cost-known :cost cost} session)
+    (def hit (and cached (pos? cached) (format/format-cache-hit-percent input cached writes)))
     (filter identity
             [(when (pos? used)
                # A count held from /context, not measured, wears its ~ as /context does.
@@ -126,7 +126,9 @@
                            (string "evicts at " (format/format-token-count (math/floor (* window context-eviction-trigger-ratio)))))
                          tone 1])
              ;(if (= :developer (model :tool-detail))
-                [[(string "↑ " (format/format-token-count (or input 0)) (if hit (string " (cache " hit ")") "")) :muted 4]
+                # All the input sent, the cache's reads and writes with it: the
+                # share beside it is of that whole.
+                [[(string "↑ " (format/format-token-count (ig/context-occupancy-tokens session)) (if hit (string " (cache " hit ")") "")) :muted 4]
                  [(string "↓ " (format/format-token-count (or output 0))
                           (if (and reasoning (pos? reasoning)) (string " (reasoning " (format/format-token-count reasoning) ")") "")) :muted 3]
                  (when cost-known [(format/usd-text (or cost 0)) :muted 2])]

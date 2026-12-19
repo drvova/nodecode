@@ -1652,6 +1652,22 @@ print(json.dumps(res))
   (composer/show-status model "one\ntwo\nthree")
   (check (= "Answer" (get (dialog/current model) :title)) "several lines open the Answer list"))
 
+(deftest "the cache's share counts cache writes as input sent: the header, Developer's ↑, the turn footer and /context"
+  (def model (frame-model 200 24))
+  # Two turns: 8 uncached, 8.9k read from the cache, 2.6k written to it.
+  (put (model :state) :session-usage @{:input 8 :cached 8867 :cache-write 2602 :output 1100 :cost-known true :cost 0.02})
+  (def standard (map first (paint/header-status-parts model)))
+  (check (find |(= "cache 77.3%" $) standard) (string/format "the share of all 11.5k sent: %q" standard))
+  (put model :tool-detail :developer)
+  (def developer (map first (paint/header-status-parts model)))
+  (check (find |(= "↑ 11.5k (cache 77.3%)" $) developer) (string/format "↑ is all the input sent: %q" developer))
+  (check (= "Worked for 0.6s · 6.3k tokens · 82.9% cached"
+            (ig/turn-worked-text @{:outcome "completed" :elapsed-ms 600 :usage {:input 4 :cached 5199 :cache-write 1071}}))
+         "the footer's share is of the tokens it counts")
+  (def rows (map |(string/join (map (fn [s] (s :text)) $))
+                 (home/context-summary-rows model @{"total" 11477 "window" 100000 "estimated" false})))
+  (check (find |(string/has-prefix? "cache hit 77.3% · read 8.9k · fresh 2.6k" $) rows) (string/format "%q" rows)))
+
 (deftest "the header's spend reads the same in Standard and Developer"
   (def model (frame-model 200 24))
   (put (model :state) :session-usage @{:input 400 :output 431 :cost-known true :cost 0.011})
