@@ -1328,7 +1328,7 @@ print(json.dumps(res))
   (check (= "/gc foo" (editor/value (model :editor))))
   (history/replace-composer-text model "")
   (check (= "No verb named “zzz”: /profile help lists them" (home/profile-line-refusal "no profile verb \"zzz\". Run \"/profile help\" to see the verbs.")))
-  (check (= "No verb named “lst”: did you mean \"list\"? /profile help lists them"
+  (check (= "No verb named “lst”: did you mean “list”? /profile help lists them"
             (home/profile-line-refusal "no profile verb \"lst\". Did you mean \"list\"? Run \"/profile help\" to see the verbs.")))
   (check (= "No profile x" (home/profile-line-refusal "no profile x")) "any other refusal reads as a sentence")
   (check (= "List does not take “extra”" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage."}))
@@ -1522,5 +1522,15 @@ print(json.dumps(res))
   (check (string/find "1 call was side work" screen) screen)
   (check (string/find "Markdown table with 15-word cells" screen) "the session's title whole")
   (check (not (string/find "…" (first (string/split "enter  refresh" screen)))) screen))
+
+(deftest "/profile verbs match in any case, and a near verb reads in the TUI's quotes"
+  (def [_ v] (try [true (profiles/profile-command ["Help"] :command "/profile")] ([e] [false e])))
+  (check (and (string? v) (string/find "/profile" v)) (string "/profile Help is the help: " (string/format "%j" v)))
+  (def [ok e] (try [true (profiles/profile-command ["LIST" "extra"] :command "/profile")] ([e] [false e])))
+  (check (and (not ok) (= "List does not take “extra”" (home/profile-line-refusal e "/profile")))
+         (string "LIST is the list verb: " (string/format "%j" e)))
+  (def [ok e] (try [true (profiles/profile-command ["lsit"] :command "/profile")] ([e] [false e])))
+  (check (= "No verb named “lsit”: did you mean “list”? /profile help lists them" (home/profile-line-refusal e "/profile"))
+         (string "curly quotes round the near verb too: " (home/profile-line-refusal e "/profile"))))
 
 (finish)

@@ -562,10 +562,12 @@
   (def command (or command "/profile"))
   (def t (string (or (profiles/usage-refusal e) e)))
   (def t (string/trim (peg/replace ~(* " Run \"" ,command " help" (any 1) -1) "" t)))
-  (if-let [[word near] (peg/match ~(* "no profile verb \"" (<- (to "\"")) "\"." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
+  # The command line's "word" as the TUI's other refusals say it: “word”.
+  (def t (peg/replace-all ~(* "\"" (<- (to "\"")) "\"") (fn [_ w] (string "“" w "”")) t))
+  (if-let [[word near] (peg/match ~(* "no profile verb “" (<- (to "”")) "”." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
     (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") command " help lists them")
-    # The command line's "word". as the TUI's other refusals say it: “word”, no full stop.
-    (util/capitalized (string/trimr (peg/replace-all ~(* "\"" (<- (to "\"")) "\"") (fn [_ w] (string "“" w "”")) t) "."))))
+    # No full stop, as the TUI's other refusals end.
+    (util/capitalized (string/trimr t "."))))
 
 (defn- with-refusal
   "F's answer, or its refusal as the one line it is."
@@ -735,7 +737,7 @@
   (def command (string "/" (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile")))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
-    (and (= "switch" (get words 0)) (= 2 (length words))) (switch-here model (words 1))
+    (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1))
     (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
       (cond ok (show model v)
             (profiles/needs-yes? v) (profile-delete model (v :name))

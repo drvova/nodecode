@@ -141,11 +141,13 @@
   answers [:help TEXT] -- VERB's own help, or USAGE (a function of COMMAND
   and the verbs' list) -- a word no entry names [:refused DETAIL], DETAIL
   pointing at the help, NOUN naming what was looked for; else [:verb NAME
-  REST], NAME DEFAULT when WORDS are empty.  USAGE-FAIL below words the
+  REST], NAME DEFAULT when WORDS are empty.  A verb matches in any case
+  (LIST, Help), as a slash command's name does.  USAGE-FAIL below words the
   refusals the same way."
   [words verbs &keys {:usage usage :noun noun :default dflt :command command}]
   (def words (if (string? words) (filter |(not (empty? $)) (string/split " " words)) (array ;words)))
-  (def entry (when (not (empty? words)) (find-verb (first words) verbs)))
+  (defn named [word] (when word (find-verb (string/ascii-lower word) verbs)))
+  (def entry (named (first words)))
   (def verb (if entry (entry :name) dflt))
   (defn help [about]
     (if about (verb-help-text about :command command) (usage command (verbs-text verbs))))
@@ -154,7 +156,7 @@
   (cond
     (and entry (= verb "help"))
     (let [topic (get words 1)
-          about (when topic (find-verb topic verbs))]
+          about (named topic)]
       (if (or (nil? topic) about) [:help (help about)] (fail (unknown-word-text noun topic verbs))))
     (some help-flag? words) [:help (help entry)]
     (and (not (empty? words)) (nil? entry)) (fail (unknown-word-text noun (first words) verbs))
