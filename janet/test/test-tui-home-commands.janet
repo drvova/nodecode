@@ -981,6 +981,17 @@ print(json.dumps(res))
   (check (= (string "/profile switch " here) (editor/value (model :editor))) (editor/value (model :editor)))
   (history/replace-composer-text model ""))
 
+(deftest "/profile list opens the roster: this shell's home first, marked, its folder from ~"
+  (def model (frame-model 100 30))
+  (run-line model "/profile list")
+  (def d (dialog/current model))
+  (check (and d (= :profiles (d :kind))) "the roster, not a line on the composer's row")
+  (check (deep= @[(paths/profile-name) "default"] (array/slice (labels model) 0 2)) (string/format "%j" (labels model)))
+  (check (= "*" ((first (d :rows)) :mark)) "this shell's home marked")
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (string/find "~/.nodecode" screen) screen)
+  (press model :escape))
+
 (deftest "/profile: a home that is a git checkout offers Pull its distribution"
   (def plain (util/path-join home-dir "plain-home"))
   (def dist (util/path-join home-dir "dist-home"))

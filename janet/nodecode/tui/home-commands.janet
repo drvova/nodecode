@@ -733,8 +733,9 @@
        nil))
 
 (defn profile-command
-  "/profile with ARGS: a home's name alone opens what it takes; `switch
-  NAME' moves this shell; any other verb is profiles/profile-command's,
+  "/profile with ARGS: a home's name alone opens what it takes; `list'
+  opens the roster, which lists every home, this shell's among them;
+  `switch NAME' moves this shell; any other verb is profiles/profile-command's,
   a delete nobody said yes to asked as the roster's delete is.  LINE is
   the command as typed, put back on a refusal."
   [model args &opt line]
@@ -743,6 +744,7 @@
   (def command (string "/" (or (when line (get (string/split " " (string/slice (string/trim line) 1)) 0)) "profile")))
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
+    (and (= 1 (length words)) (= "list" (string/ascii-lower (words 0)))) (open-profiles model)
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
       (cond ok (show model v)
