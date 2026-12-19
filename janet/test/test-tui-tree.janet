@@ -628,4 +628,29 @@
   (check (= "t3" (get-in (first (dialog/picker-visible-rows d)) [:value :turn-id]))
          (string/format "and the prompt's other lines, first: %j" (map |(get-in $ [:value :turn-id]) (dialog/picker-visible-rows d)))))
 
+(deftest "tree: on a narrow window sibling asks keep what tells them apart, their shared first line cut for it"
+  (def siblings
+    @[@{"kind" "user_message" "turn_id" "t1" "log_position" 1 "on_head_chain" true "is_head" false
+        "turn_number" 1 "prompt" "say hi in three words" "parent_turn_id" :null "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:00:00.000Z" "ended_at" "2026-08-03T12:00:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t2" "log_position" 2 "on_head_chain" false "is_head" false
+        "turn_number" 2 "prompt" "Run sleep 3 then say done" "steers" @["then also say grape"] "parent_turn_id" "t1"
+        "depth" 1 "lanes" @[false] "fork" true
+        "started_at" "2026-08-03T12:01:00.000Z" "ended_at" "2026-08-03T12:01:05.000Z" "ending" "completed"}
+      @{"kind" "user_message" "turn_id" "t3" "log_position" 3 "on_head_chain" true "is_head" true
+        "turn_number" 2 "prompt" "Run sleep 3 then say done" "prompt_rest" "and say kiwi" "parent_turn_id" "t1"
+        "depth" 0 "lanes" @[] "fork" false
+        "started_at" "2026-08-03T12:02:00.000Z" "ended_at" "2026-08-03T12:02:05.000Z" "ending" "completed"}])
+  # At 60 columns the steer's start is all the room holds, past the … that
+  # stands for the shared first line.
+  (each [w h steer] [[80 24 "… + then also say grape"] [60 20 "… + then"]]
+    (stub-gateway @{base [200 @{"checkpoints" siblings}]})
+    (def model (frame-model w h))
+    (commands/execute-slash-command model "/tree")
+    (def frame (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def grape (find |(string/find "+1 steer" $) frame))
+    (def kiwi (find |(string/find "kiwi" $) frame))
+    (check (and grape (string/find steer grape)) (string/format "%dx%d: the steer kept: %q" w h grape))
+    (check (and kiwi (string/find "⏎ and say kiwi" kiwi)) (string/format "%dx%d: the next line kept: %q" w h kiwi))))
+
 (finish)

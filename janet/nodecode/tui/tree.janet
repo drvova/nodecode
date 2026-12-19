@@ -179,18 +179,23 @@
   [entry]
   (let [s (entry "steers")] (if (indexed? s) (filter bytes? s) [])))
 
-(defn turn-ask
-  "Listing ENTRY's ask as its /tree row reads it: its prompt's first line;
-  TELL, when a sibling turn's reads the same, adds what tells this one
-  apart -- its prompt's next line, else its first steer."
+(defn turn-ask-parts
+  "Listing ENTRY's ask as its /tree row reads it, as [first-line tell]: its
+  prompt's first line and, given TELL (a sibling turn's first line reads
+  the same), what tells this one apart -- ` ⏎ ' and its prompt's next line,
+  else ` + ' and its first steer -- or nil."
   [entry &opt tell]
   (def ask (checkpoint-row-excerpt (prompt-words (entry "prompt")) 400))
   (def rest (let [r (entry "prompt_rest")] (when (and (bytes? r) (pos? (length r))) r)))
   (def steer (first (entry-steers entry)))
-  (cond (not tell) ask
-        rest (string ask " ⏎ " (checkpoint-row-excerpt rest 200))
-        steer (string ask " + " (checkpoint-row-excerpt steer 200))
-        ask))
+  [ask (cond (not tell) nil
+             rest (string " ⏎ " (checkpoint-row-excerpt rest 200))
+             steer (string " + " (checkpoint-row-excerpt steer 200)))])
+
+(defn turn-ask
+  "Listing ENTRY's ask as one line: turn-ask-parts joined."
+  [entry &opt tell]
+  (string ;(filter identity (turn-ask-parts entry tell))))
 
 (defn tree-lane-prefix
   "The tree glyphs in front of a row: a two-column cell per lane the row
@@ -386,7 +391,9 @@
   selected row's files chrome -- in the room the right lane leaves, then the
   right lane flush right: WORDS (cells of segments, two columns apart) ahead
   of the fixed COLUMNS.  The WORDS give way first, then the COLUMNS, before
-  the label goes under twelve columns.  A CHIP (a cell) stands after the
+  the label goes under twelve columns.  A label's last segment marked
+  :keep (what tells two sibling asks apart) stays whole while the segments
+  before it are cut, down to a lone … when no word of them fits.  A CHIP (a cell) stands after the
   WORDS while the label keeps twenty columns beside it (or fits whole in
   fewer), the label cut with its … for it; under 72 columns, where the
   calls column has gone for the label, only while the label fits whole.
@@ -417,8 +424,18 @@
   (def suffix (when suffix
                 (def short (when-let [i (string/find ":" suffix)] (string/slice suffix 0 i)))
                 (find |(>= (- open (theme/text-display-width $)) want) (filter identity [suffix short]))))
-  (def shown (lay/clip-segs words-label (if suffix (- open (theme/text-display-width suffix)) open)
-                            :mark dialog/dialog-row-overflow-mark))
+  (def keep (let [l (last words-label)] (when (and l (l :keep)) l)))
+  (defn clip-label [width]
+    (def mark dialog/dialog-row-overflow-mark)
+    (if (or (nil? keep) (<= label-w width))
+      (lay/clip-segs words-label width :mark mark)
+      # The kept part brings its own leading blank: the cut before it wears a
+      # bare …, and with no room for a word the … alone stands for it.
+      (let [before (array/slice words-label 0 -2)
+            room (- width (theme/text-display-width (keep :text)))
+            cut (if (>= room 4) (lay/clip-segs before room :mark "…") [(merge (first before) {:text "…"})])]
+        (lay/clip-segs [;cut keep] width :mark mark))))
+  (def shown (clip-label (if suffix (- open (theme/text-display-width suffix)) open)))
   (def tail (and suffix (paint/clip-text-to-width suffix (max 0 (- open (lay/segs-display-width shown))))))
   (def body [;left ;shown ;(if (and tail (pos? (length tail))) [(seg :text tail :tone :muted)] [])])
   [[;body
@@ -449,12 +466,15 @@
                ;(metro-cell-segs cells)
                (seg :text " " :tone plain)
                (seg :text arrow :tone quiet)])
-    (def ask [(seg :text (or (node :ask) (turn-ask (node :entry)))
-                     :tone (cond head :title
-                                 (= ending "cancelled") quiet
-                                 (node :on-chain) :foreground
-                                 :muted)
-                     :bold (truthy? head))])
+    (def [first-line tell] (or (node :ask-parts) (turn-ask-parts (node :entry))))
+    (def tone (cond head :title
+                    (= ending "cancelled") quiet
+                    (node :on-chain) :foreground
+                    :muted))
+    # What tells two sibling asks apart is kept whole: their shared first
+    # line is cut for it.
+    (def ask [(seg :text first-line :tone tone :bold (truthy? head))
+              ;(if tell [(seg :text tell :tone tone :bold (truthy? head) :keep true)] [])])
     (def suffix (let [t (row :suffix)] (and selected (pos? (length t)) t)))
     (def word (cond (= ending "failed") (seg :text "failed" :tone :diff-removed)
                     (= ending "cancelled") (seg :text "stopped" :tone quiet)
@@ -708,7 +728,7 @@
     (def kids (node :calls))
     (def opened (truthy? (open id)))
     (def tell (> (alike [(node :parent) (turn-ask (node :entry))]) 1))
-    (put node :ask (turn-ask (node :entry) tell))
+    (put node :ask-parts (turn-ask-parts (node :entry) tell))
     (def r (checkpoint-picker-row (node :entry) :children (and kids (length kids)) :open opened :tell tell))
     (def clock (metro-clock (node :start)))
     # A recap at the head puts the head on its turn: the turn's row offers
