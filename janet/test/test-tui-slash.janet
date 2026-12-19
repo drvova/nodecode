@@ -3053,4 +3053,11 @@
   (type-string model "/clear ")
   (check (nil? (composer/composer-ghost-remainder model)) "a command that takes nothing ghosts nothing"))
 
+(deftest "slash: /cells and /gateway usage lines name what their refusals do"
+  (check (string/has-prefix? "Usage: /cells [new NAME|new WHAT IT DOES] · " (slash/usage-text "cells")) (slash/usage-text "cells"))
+  (check (string/has-prefix? "Usage: /gateway [setup [CHANNEL]] · " (slash/usage-text "gateway")) (slash/usage-text "gateway"))
+  (def model (frame-model 100 30))
+  (commands/execute-slash-command model "/gateway zz")
+  (check (string/find "/gateway setup [CHANNEL]" (status-said model)) (status-said model)))
+
 (finish)

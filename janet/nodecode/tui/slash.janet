@@ -69,7 +69,7 @@
            :help-detail "Takes the account's key out of this home's auth.json and forgets the machine link, so nothing here reaches the account any more. Same as nodecode logout; /login signs in again")
     (entry "details" "Set the transcript view: Developer or Standard" :args "[developer|standard]"
            :help-detail "Ctrl+O switches between the two views. Developer groups routine calls and previews output. Standard (default) shows each call as tool name plus comment. It offers the two, the one in use marked")
-    (entry "cells" "Every cell: turn one on or off, see why one failed, make a new one" :args "[new NAME]" :guarded true
+    (entry "cells" "Every cell: turn one on or off, see why one failed, make a new one" :args "[new NAME|new WHAT IT DOES]" :guarded true
            :help-detail "A sheet in the middle of the window: this machine's cells, those that need a look first. The chosen one is laid open beside the list: what it is for, its failure whole, the commands it adds, whether it runs, its folder. Space turns it on or off; Enter on a shipped cell not installed installs it")
     (entry "generations" "The history of this organism, and the way back to a change in it" :guarded true
            :help-detail "A generation is the organism as it stood once a fresh child proved its folder. A sheet of them, newest first; the one you stand on is marked, and Enter on an older one goes back to it after a confirm")
@@ -82,7 +82,7 @@
            :help-detail "One archive in this home's backups/ folder (~/.nodecode/backups/ by default), readable by you alone: a copy of the store taken while it runs, config.jsonc, auth.json and secrets/, memory, skills, SOUL.md and the cell folders. It holds your keys; the web page's Settings pane lists, downloads and restores them")
     (entry "profile" "Profiles: walk your homes and switch to one, or run a verb on them" :args "[VERB]" :own-help true :aliases ["profiles"]
            :help-detail "A profile is a home of its own -- config, secrets, store, layer -- under ~/.nodecode/profiles/<name>/. /profile opens the roster: Enter relaunches this shell in the home you picked; Right on a home offers the rest -- run it here, boot it by default, delete it -- and the row under the homes makes another")
-    (entry "gateway" "Set up a chat channel (Telegram, Slack, Discord) or see which run" :args "[setup CHANNEL]"
+    (entry "gateway" "Set up a chat channel (Telegram, Slack, Discord) or see which run" :args "[setup [CHANNEL]]"
            :help-detail "Where it stands, and a chat channel -- Telegram, Slack, Discord -- set up step by step: the bot's token, the people it answers, a test message")
     (entry "web" "Open this organism in a browser tab"
            :help-detail "What `nodecode web' does: the page's link, opened where there is a display. The operator token rides after the link's #, which a browser never sends to a server: keep the link to yourself. Needs the web cell: turn web on in /cells")
