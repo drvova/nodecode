@@ -10,15 +10,7 @@
 (import ./util)
 (import ./paths)
 (import ./organism)
-
-(defn- size-text
-  "BYTES as a reader sizes a disk by eye: B, then KB, MB, GB or TB to one decimal."
-  [bytes]
-  (if (< bytes 1024) (string bytes " B")
-    (do (var size (/ bytes 1024))
-      (var unit "KB")
-      (each u ["MB" "GB" "TB"] (when (>= size 1024) (set size (/ size 1024)) (set unit u)))
-      (string/format "%.1f %s" size unit))))
+(import ./import/text)
 
 # Upstream: engine/context.lisp's instructions files.  Every folder from the
 # session's directory up to / may hold one, the first name whose text is
@@ -54,10 +46,10 @@
   (def shown (util/home-abbreviated path))
   (cond
     (> bytes instructions-byte-limit)
-    (string shown " is not read: " (size-text bytes) " — trim to " (size-text instructions-byte-limit))
+    (string shown " is not read: " (text/size-text bytes) " — trim to " (text/size-text instructions-byte-limit))
     (> (+ held bytes) instructions-byte-limit)
-    (string shown " is not read: " (size-text bytes) ", and the instructions files nearer the session already take "
-            (size-text held) " of " (size-text instructions-byte-limit))))
+    (string shown " is not read: " (text/size-text bytes) ", and the instructions files nearer the session already take "
+            (text/size-text held) " of " (text/size-text instructions-byte-limit))))
 
 (defn- rules-section
   "TEXT, what the rules file PATH holds, as the section NAME, [NAME TEXT]:
