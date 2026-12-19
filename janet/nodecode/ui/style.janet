@@ -172,23 +172,24 @@
   (def key [style profile])
   (or (sgr-cache key)
       (let [parts @[]]
-        (unless (= profile :none)
-          (when (style :bold) (array/push parts "1"))
-          (when (style :dim) (array/push parts "2"))
-          (when (style :italic) (array/push parts "3"))
-          (when (style :underline) (array/push parts "4"))
-          (when (style :strike) (array/push parts "9"))
-          (when (style :reverse) (array/push parts "7"))
-          (when (style :fg) (array/push parts (color-sgr (style :fg) true profile)))
-          (when (style :bg) (array/push parts (color-sgr (style :bg) false profile))))
+        # :none drops the colours only (no-color.org): bold, dim, underline
+        # and reverse still tell a heading, a ghost or a selection apart.
+        (when (style :bold) (array/push parts "1"))
+        (when (style :dim) (array/push parts "2"))
+        (when (style :italic) (array/push parts "3"))
+        (when (style :underline) (array/push parts "4"))
+        (when (style :strike) (array/push parts "9"))
+        (when (style :reverse) (array/push parts "7"))
+        (when-let [c (and (style :fg) (color-sgr (style :fg) true profile))] (array/push parts c))
+        (when-let [c (and (style :bg) (color-sgr (style :bg) false profile))] (array/push parts c))
         (def v (if (empty? parts) "" (string "\e[" (string/join parts ";") "m")))
         (put sgr-cache key v)
         v)))
 
 (defn styled
   "TEXT, every control codepoint pictured, wrapped in the SGR sequence for
-  STYLE under PROFILE (:truecolor by default); plain under :none or without
-  a style."
+  STYLE under PROFILE (:truecolor by default); under :none its attributes
+  only, no colour; plain without a style."
   [text style &opt profile]
   (def t (text/display-text text))
   # Faint dims a glyph; on blanks it changes nothing but, in some

@@ -143,6 +143,23 @@
   [tone]
   (if (dictionary? tone) tone (or (palette tone) (palette :foreground))))
 
+# ------------------------------------------------------------- colour profile
+
+(var color-profile-setting "Requested profile: :auto :truecolor :ansi256 :ansi :none." :auto)
+
+(defn detect-color-profile
+  "Resolve :auto against the environment (upstream's rule order)."
+  [&named is-tty getenv]
+  (picture/color-profile :is-tty (if (nil? is-tty) true is-tty) :getenv getenv))
+
+(defn effective-color-profile
+  "The profile frames render under, resolving :auto once."
+  []
+  (when (= color-profile-setting :auto) (set color-profile-setting (detect-color-profile)))
+  color-profile-setting)
+
+(defn set-color-profile! "Pin the profile (tests pin :none)." [p] (set color-profile-setting p))
+
 # --------------------------------------- blending, contrast, the dim primitive
 
 (def blend-rgb "PERCENT parts FG over BG, integer math rounded (ui/style)." style/blend-rgb)
@@ -192,17 +209,19 @@
 
 (defn dim-style
   "The de-emphasized variant of STYLE: fg blended toward the background under
-  a 4.50:1 floor on every ground it may be painted on."
+  a 4.50:1 floor on every ground it may be painted on; the faint attribute
+  where there is no colour to blend (no rgbs, or the :none profile)."
   [style]
-  (or (dim-cache style)
+  (def key [style (= :none (effective-color-profile))])
+  (or (dim-cache key)
       (let [grounds (if (style :bg) [(style :bg)]
                       (filter identity (map |((style-for-tone $) :bg) text-grounds)))
             bg (first grounds)
             fg (or (style :fg) ((style-for-tone :foreground) :fg))
-            v (if (and fg bg)
+            v (if (and fg bg (not (key 1)))
                 (style-with style :fg (dim-color fg bg grounds) :dim false)
                 (style-with style :dim true))]
-        (put dim-cache style v)
+        (put dim-cache key v)
         v)))
 
 (def shadow-percent "Share of each colour channel a shadowed cell keeps." 68)
@@ -219,23 +238,6 @@
   "STYLE under a shadow: the foreground dimmed, the background untouched."
   [style]
   (style-with style :fg (shadow-rgb (or (style :fg) ((style-for-tone :foreground) :fg)))))
-
-# ------------------------------------------------------------- colour profile
-
-(var color-profile-setting "Requested profile: :auto :truecolor :ansi256 :ansi :none." :auto)
-
-(defn detect-color-profile
-  "Resolve :auto against the environment (upstream's rule order)."
-  [&named is-tty getenv]
-  (picture/color-profile :is-tty (if (nil? is-tty) true is-tty) :getenv getenv))
-
-(defn effective-color-profile
-  "The profile frames render under, resolving :auto once."
-  []
-  (when (= color-profile-setting :auto) (set color-profile-setting (detect-color-profile)))
-  color-profile-setting)
-
-(defn set-color-profile! "Pin the profile (tests pin :none)." [p] (set color-profile-setting p))
 
 (defn color-profile-upgradable?
   "Whether the live truecolor probe may upgrade the resolved profile."
@@ -262,7 +264,7 @@
 
 (defn styled
   "TEXT, every control codepoint pictured, wrapped in the SGR sequence for
-  STYLE; plain under :none."
+  STYLE; under :none its attributes only, no colour."
   [text style &opt profile]
   (style/styled text style (or profile (effective-color-profile))))
 

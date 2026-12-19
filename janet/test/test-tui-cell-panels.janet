@@ -8,6 +8,7 @@
 (use /test/harness)
 (import /nodecode/term/message :as msg)
 (import /nodecode/tui/theme)
+(import /nodecode/ui/text)
 (import /nodecode/tui/history)
 (import /nodecode/tui/model :as m)
 (import /nodecode/tui/frame)
@@ -40,7 +41,8 @@
 (defn sheet-rows [model]
   (frame/compose-frame model)
   (def d (dialog/current model))
-  (if (and d (d :layout)) ((d :layout) 0) @[]))
+  # The words only: under :none the rows keep their bold and dim.
+  (if (and d (d :layout)) (map text/strip-escapes ((d :layout) 0)) @[]))
 (defn slash-line [model line] (type-string model line) (press model :enter))
 
 (def mcp-answer

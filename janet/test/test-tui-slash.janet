@@ -56,12 +56,13 @@
 (defn type-string [model text] (each c text (press model (string/from-bytes c))))
 (defn composer-value [model] (editor/value (model :editor)))
 (defn status-said [model] (get-in model [:composer-status :text] ""))
-(defn rows-carry? [rows text] (some |(string/find text $) rows))
+(defn rows-carry? [rows text] (some |(string/find text (text/strip-escapes $)) rows))
 (defn names [entries] (map |($ :name) entries))
 (defn sheet-rows [model]
   (frame/compose-frame model)
   (def d (dialog/current model))
-  (if (and d (d :layout)) ((d :layout) 0) @[]))
+  # The words only: under :none the rows keep their bold and dim.
+  (if (and d (d :layout)) (map text/strip-escapes ((d :layout) 0)) @[]))
 
 # ------------------------------------------------------------ the catalog
 
@@ -2721,5 +2722,15 @@
   (check (= "Usage: /snapshots [switch NAME|fresh|restore NAME|delete NAME|rename NAME NEW] · Your snapshots: switch between them, rename, delete"
             (slash/usage-text "snapshots"))
          (slash/usage-text "snapshots")))
+
+(deftest "slash: under NO_COLOR the ghost stays dim and the menu's mark is not the prompt's"
+  (def model (frame-model 80 24))
+  (type-string model "/mo")
+  (def rows (frame/compose-frame model))
+  (def typed (find |(string/find "/mo" (text/strip-escapes $)) rows))
+  (check (string/find "\e[2mdels" typed) (string/format "the untyped rest is dim: %j" typed))
+  (def menu (find |(string/find "/models (" (text/strip-escapes $)) rows))
+  (check (string/find "› /models" (text/strip-escapes menu)) (string "the highlighted row is marked ›: " menu))
+  (check (not (string/find "> /models" (text/strip-escapes menu))) "never the prompt's >"))
 
 (finish)
