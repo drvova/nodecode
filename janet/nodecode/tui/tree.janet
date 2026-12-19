@@ -293,9 +293,10 @@
   "NODES on rails: {:lines (the head's line first) :holder (node id -> its
   line) :lanes (how many)}.  A node MAIN? (called with its id) puts on the
   head's line stands on lane 0; any other continues the line of the turn it
-  left while that turn ends its line, else starts a line of its own, in the
-  first lane right of the head's whose line ended above the row it starts
-  on."
+  left while that turn ends its line, else starts a line of its own.  A
+  line's :top is the row it leaves its parent on (its first row when it has
+  none): its lane is drawn from there, so the turn it forked from shows, in
+  the first lane right of the head's whose line ended above that row."
   [nodes main?]
   (def index @{})
   (def holder @{})
@@ -318,15 +319,13 @@
   (each line lines
     (unless (empty? (line :nodes))
       (put line :start (index (first (line :nodes))))
-      (put line :end (index (last (line :nodes))))))
-  # The rail a line left runs on down to the row the line starts on.
-  (each line (slice lines 1)
-    (when-let [up (and (line :from) (holder (line :from)))]
-      (put up :end (max (up :end) (line :start)))))
+      (put line :end (index (last (line :nodes))))
+      (put line :top (let [p (and (line :from) (holder (line :from)) (index (line :from)))]
+                       (if (and p (< p (line :start))) p (line :start))))))
   (def ends @[(main :end)])
   (each line (slice lines 1)
     (var lane 1)
-    (while (and (< lane (length ends)) (>= (ends lane) (line :start))) (++ lane))
+    (while (and (< lane (length ends)) (>= (ends lane) (line :top))) (++ lane))
     (put line :lane lane)
     (if (< lane (length ends)) (put ends lane (line :end)) (array/push ends (line :end))))
   @{:lines lines :holder holder :lanes (length ends)})
@@ -344,28 +343,33 @@
 (defn metro-cells
   "The graph cells of row I, NODE's, two columns a lane, as [text tone]: a
   rail down every line spanning the row, NODE's mark on its own, and on the
-  row a line starts the fork joining it to the rail it left.  SUB draws a
-  row hung under row I instead: the rails running on below it.  HEAD is the
-  head's id."
+  row of the turn a line left (its :top) the fork turning from that turn's
+  mark into the line's lane, which runs down to the line's first turn: a
+  branch reads as leaving the turn it came from, not the row above it.
+  SUB draws a row hung under row I instead: the rails running on below it.
+  HEAD is the head's id."
   [layout i node &named sub head]
   (def holder (layout :holder))
   (def own (holder (node :id)))
   (def cells (array/new-filled (* 2 (layout :lanes)) [" " nil]))
   (defn rail [line] (if (line :main) :list-mark :scrollbar-rail))
+  (def forks @[])
   (each line (layout :lines)
-    (when (and (not (empty? (line :nodes))) (<= (line :start) i (line :end)))
+    (when (and (not (empty? (line :nodes))) (<= (line :top) i (line :end)))
       (def column (* 2 (line :lane)))
       (cond (and (not sub) (= line own)) (put cells column (metro-glyph node (line :main) head))
-            (if sub (< i (line :end)) (> i (line :start))) (put cells column ["│" (rail line)]))))
-  (when-let [up (and (not sub) own (not (own :main))
-                     (= (node :id) (first (own :nodes)))
-                     (own :from)
-                     (holder (own :from)))]
-    (def from (* 2 (up :lane)))
-    (def to (* 2 (own :lane)))
-    (def last-row (>= i (up :end)))
-    (put cells from [(if (> from to) (if last-row "╯" "┤") (if last-row "╰" "├")) (rail up)])
-    (for x (inc (min from to)) (max from to) (put cells x ["─" :scrollbar-rail])))
+            sub (when (< i (line :end)) (put cells column ["│" (rail line)]))
+            (and (= i (line :top)) (< i (line :start))) (array/push forks line)
+            (> i (line :top)) (put cells column ["│" (rail line)]))))
+  # Each line leaving this row's turn turns off its mark into its lane; a
+  # second off the same turn joins the first's turn (┬), the nearest drawn first.
+  (each line (sort-by |(math/abs (- ($ :lane) ((holder ($ :from)) :lane))) forks)
+    (def from (* 2 ((holder (line :from)) :lane)))
+    (def to (* 2 (line :lane)))
+    (for x (inc (min from to)) (max from to)
+      (def [t] (cells x))
+      (put cells x (case t " " ["─" :scrollbar-rail] "╮" ["┬" :scrollbar-rail] "╭" ["┬" :scrollbar-rail] (cells x))))
+    (put cells to [(if (> to from) "╮" "╭") (rail line)]))
   cells)
 
 (defn metro-cell-segs "CELLS as segments." [cells]

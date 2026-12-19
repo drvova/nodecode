@@ -124,12 +124,13 @@
   (check (= 0 (main :lane)))
   (check (deep= @["t3"] (branch :nodes)))
   (check (= 1 (branch :lane)))
-  (check (= 2 (main :end)) "the rail a line left runs down to the row it starts on")
+  (check (= 1 (main :end)) "the head's line ends on its last turn")
+  (check (= 0 (branch :top)) "the branch's lane is drawn from the turn it left")
   (def [n1 n2 n3] (state :nodes))
-  (check (deep= @["●" " " " " " "] (texts (tree/metro-cells layout 0 n1 :head "t2"))) "a turn on the head's line")
-  (check (deep= @["◉" " " " " " "] (texts (tree/metro-cells layout 1 n2 :head "t2"))) "the head's mark")
-  (check (deep= @["╰" "─" "✕" " "] (texts (tree/metro-cells layout 2 n3 :head "t2"))) "the fork joins a failed branch turn")
-  (check (deep= @["│" " " " " " "] (texts (tree/metro-cells layout 0 n1 :sub true))) "under a turn the rails run on")
+  (check (deep= @["●" "─" "╮" " "] (texts (tree/metro-cells layout 0 n1 :head "t2"))) "the branch turns off the turn it left")
+  (check (deep= @["◉" " " "│" " "] (texts (tree/metro-cells layout 1 n2 :head "t2"))) "the head's mark, the branch's lane beside it")
+  (check (deep= @[" " " " "✕" " "] (texts (tree/metro-cells layout 2 n3 :head "t2"))) "the lane reaches a failed branch turn")
+  (check (deep= @["│" " " "│" " "] (texts (tree/metro-cells layout 0 n1 :sub true))) "under a turn the rails run on")
   (check (= 1 (length (n1 :calls))) "the call filed under its turn")
   (check (= 5000 (n1 :span)))
   (def ctx (tree/tree-fold-context state))
@@ -652,5 +653,26 @@
     (def kiwi (find |(string/find "kiwi" $) frame))
     (check (and grape (string/find steer grape)) (string/format "%dx%d: the steer kept: %q" w h grape))
     (check (and kiwi (string/find "⏎ and say kiwi" kiwi)) (string/format "%dx%d: the next line kept: %q" w h kiwi))))
+
+(deftest "tree: a branch is drawn from the turn it left, not from the row above it"
+  (defn turn [id pos parent chain & more]
+    (merge @{"kind" "user_message" "turn_id" id "log_position" pos "on_head_chain" chain "is_head" false
+             "turn_number" pos "prompt" (string "ask " id) "parent_turn_id" (or parent :null) "depth" 0 "lanes" @[] "fork" false
+             "started_at" (string/format "2026-08-03T12:%02d:00.000Z" pos) "ended_at" (string/format "2026-08-03T12:%02d:05.000Z" pos)
+             "ending" "completed"}
+           (table ;more)))
+  # Turn 1; grape, its child, on the head's line; kiwi, a later child of
+  # turn 1 /undo left; then more turns after grape, the last the head.
+  (def entries @[(turn "t1" 1 nil true) (turn "grape" 2 "t1" true) (turn "kiwi" 3 "t1" false)
+                 (turn "t4" 4 "grape" true) (turn "t5" 5 "t4" true "is_head" true)])
+  (def state (tree/tree-fold-index entries))
+  (def layout (state :layout))
+  (def cells (seq [[i n] :pairs (state :nodes)] (string/join (texts (tree/metro-cells layout i n :head "t5")))))
+  (check (deep= @["●─╮ " "● │ " "│ ○ " "●   " "◉   "] cells) (string/format "%q" cells))
+  # Two lines off one turn: the second joins the first's turn.
+  (def two (tree/tree-fold-index @[(turn "t1" 1 nil true) (turn "a" 2 "t1" true "is_head" true)
+                                   (turn "b" 3 "t1" false) (turn "c" 4 "t1" false)]))
+  (def first-row (string/join (texts (tree/metro-cells (two :layout) 0 ((two :nodes) 0) :head "a"))))
+  (check (= "●─┬─╮ " first-row) first-row))
 
 (finish)
