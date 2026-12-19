@@ -1037,7 +1037,7 @@ print(json.dumps(res))
 (deftest "/profile switch refused keeps the line, says it as the other verbs do, and knows the home it runs"
   (def model (frame-model 100 30))
   (run-line model "/profile switch nosuch")
-  (check (= "No profile nosuch" (status-said model)) (status-said model))
+  (check (= "No profile nosuch: /profile lists them" (status-said model)) (status-said model))
   (check (= "/profile switch nosuch" (editor/value (model :editor))) (editor/value (model :editor)))
   (history/replace-composer-text model "")
   # The home this shell runs, outside the roster: already running, not "no profile".
@@ -1512,9 +1512,10 @@ print(json.dumps(res))
   (check (= "No verb named “zzz”: /profile help lists them" (home/profile-line-refusal "no profile verb \"zzz\". Run \"/profile help\" to see the verbs.")))
   (check (= "No verb named “lst”: did you mean “list”? /profile help lists them"
             (home/profile-line-refusal "no profile verb \"lst\". Did you mean \"list\"? Run \"/profile help\" to see the verbs.")))
-  (check (= "No profile x" (home/profile-line-refusal "no profile x")) "any other refusal reads as a sentence")
-  (check (= "List does not take “extra”" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage."}))
-         "the TUI's quotes, no full stop")
+  (check (= "No profile x: /profile lists them" (home/profile-line-refusal "no profile x")) "a profile not there says where they are listed")
+  (check (= "No profile x; did you mean y?" (home/profile-line-refusal "no profile x; did you mean y?")) "a near name is its own way forward")
+  (check (= "List does not take “extra”: /profile help list shows its usage" (home/profile-line-refusal @{:usage "list does not take \"extra\". Run \"/profile help list\" to see its usage."}))
+         "the TUI's quotes, no full stop, and where the verb's usage is read")
   (run-line model "/profiles zzz")
   (check (= "No verb named “zzz”: /profiles help lists them" (status-said model)) (string "the alias typed is named: " (status-said model)))
   (check (= "/profiles zzz" (editor/value (model :editor))))
@@ -1774,7 +1775,7 @@ print(json.dumps(res))
   (def [_ v] (try [true (profiles/profile-command ["Help"] :command "/profile")] ([e] [false e])))
   (check (and (string? v) (string/find "/profile" v)) (string "/profile Help is the help: " (string/format "%j" v)))
   (def [ok e] (try [true (profiles/profile-command ["LIST" "extra"] :command "/profile")] ([e] [false e])))
-  (check (and (not ok) (= "List does not take “extra”" (home/profile-line-refusal e "/profile")))
+  (check (and (not ok) (= "List does not take “extra”: /profile help list shows its usage" (home/profile-line-refusal e "/profile")))
          (string "LIST is the list verb: " (string/format "%j" e)))
   (def [ok e] (try [true (profiles/profile-command ["lsit"] :command "/profile")] ([e] [false e])))
   (check (= "No verb named “lsit”: did you mean “list”? /profile help lists them" (home/profile-line-refusal e "/profile"))
@@ -1810,5 +1811,16 @@ print(json.dumps(res))
     (check (= 1 (length (distinct starts))) (string w ": " (string/format "%j" starts) "\n" (string/join rows "\n")))
     (check (number? (first starts)) (string w ": the details stay"))
     (press model :escape)))))
+
+(deftest "/profile's verb refusals each say the way forward: the verb's usage, or where the profiles are listed"
+  (with-home (fn []
+    (def model (frame-model 100 30))
+    (each [line said] [["/profile use" "Use needs a NAME: /profile help use shows its usage"]
+                       ["/profile USE nosuch" "No profile nosuch: /profile lists them"]
+                       ["/profile delete nosuch" "No profile nosuch: /profile lists them"]]
+      (run-line model line)
+      (check (= said (status-said model)) (string line ": " (status-said model)))
+      (check (= line (editor/value (model :editor))) (string line " stays on the line"))
+      (history/replace-composer-text model "")))))
 
 (finish)

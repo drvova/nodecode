@@ -563,17 +563,24 @@
   (peg/replace-all ~(+ (* "\"" (<- (to "\"")) "\"") (* "`" (<- (to "'")) "'")) (fn [_ w] (string "“" w "”")) text))
 
 (defn profile-line-refusal
-  "A refusal of /profile's words in the TUI's own form: the verb named and
-  where the verbs are listed, not the command line's `Run \"…\"'.  COMMAND
-  is the command as typed (/profiles), /profile unless given."
+  "A refusal of /profile's words in the TUI's own form, each with its way
+  forward: the verb named and where the verbs are listed, a verb's words
+  and where its usage is read, a profile not there and where they are
+  listed -- not the command line's `Run \"…\"'.  COMMAND is the command as
+  typed (/profiles), /profile unless given."
   [e &opt command]
   (def command (or command "/profile"))
   (def t (string (or (profiles/usage-refusal e) e)))
+  # The verb whose usage the command line points at, if it points at one.
+  (def verb (get (peg/match ~(* (thru (* " Run \"" ,command " help ")) (<- (to "\""))) t) 0))
   (def t (curly-quoted (string/trim (peg/replace ~(* " Run \"" ,command " help" (any 1) -1) "" t))))
   (if-let [[word near] (peg/match ~(* "no profile verb “" (<- (to "”")) "”." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
     (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") command " help lists them")
     # No full stop, as the TUI's other refusals end.
-    (util/capitalized (string/trimr t "."))))
+    (let [t (util/capitalized (string/trimr t "."))]
+      (cond verb (string t ": " command " help " verb " shows its usage")
+            (peg/match ~(* "No profile " (some (if-not (set " ;") 1)) -1) t) (string t ": " command " lists them")
+            t))))
 
 (defn- with-refusal
   "F's answer, or its refusal as the one line it is."
