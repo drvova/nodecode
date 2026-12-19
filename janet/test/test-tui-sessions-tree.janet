@@ -20,6 +20,8 @@
 (import /nodecode/tui/format)
 (import /nodecode/images)
 (import /nodecode/tui/transcript/layout :as lay)
+(import /nodecode/tui/composer)
+(import /nodecode/ui/text)
 
 (def home (scratch-home "tui-sessions-tree"))
 (os/setenv "HOME" home)
@@ -221,6 +223,10 @@
   (def cut (string/slice narrow (length "Opened “") (- (length narrow) (length "…”"))))
   (check (and (string/has-suffix? "…”" narrow) (string/has-prefix? cut long) (= 32 (get long (length cut))))
          (string "cut at a word: " narrow))
+  (each w [20 24 30]
+    (def said (opened-at w))
+    (check (<= (text/display-width said) (composer/status-width @{:term-width w}))
+           (string w " columns: one row, never wrapped: " said)))
   (set commands/api-call was))
 
 (deftest "sessions: a folder column too narrow to name anything is left out, not a lone …"

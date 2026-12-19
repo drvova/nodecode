@@ -572,10 +572,14 @@
   [model title]
   (when (and title (not (string/has-prefix? "Draft: " title)))
     (put model :session-label (util/first-line (string/trim title))))
-  (show model (if title (string "Opened “" (text/clip-at-word (util/first-line (string/trim title))
-                                                            (max 8 (- (composer/status-width model) (text/display-width "Opened “”"))))
-                                "”")
-                "Opened the session")))
+  # One row, never wrapped: a name cut under eight columns says nothing,
+  # so a narrow window says less.
+  (def room (composer/status-width model))
+  (def name-room (- room (text/display-width "Opened “”")))
+  (show model (cond (and title (>= name-room 8))
+                    (string "Opened “" (text/clip-at-word (util/first-line (string/trim title)) name-room) "”")
+                    (<= (text/display-width "Opened the session") room) "Opened the session"
+                    "Opened")))
 
 (defn- resume-session
   "/sessions ID (or /resume ID): switch to the session ID and say so as
