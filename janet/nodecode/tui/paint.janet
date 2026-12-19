@@ -183,13 +183,16 @@
           # cut at a word with its … to the room left beside it: never at a
           # fixed width.
           room (- (m/transcript-text-width width) 1)
-          # The title leaves the lane its first two parts (occupancy and
-          # spend) while that takes no more than half the row.
-          rmin (if right (let [two (get right (max 0 (- (length right) 2)))]
-                           (max (text/segs-width (last right))
-                                (if (<= (text/segs-width two) (/ room 2)) (text/segs-width two) 0)))
-                 0)
           full (session-display-title model (if dev sid ""))
+          # The title leaves the lane its first two parts (occupancy and
+          # spend) while that takes no more than half the row and leaves
+          # the title fifteen columns (all of it, shorter): a wider window
+          # never shows less of the title than a narrower one.
+          floor (min 15 (text/display-width full))
+          rmin (if right (let [two (text/segs-width (get right (max 0 (- (length right) 2))))]
+                           (max (text/segs-width (last right))
+                                (if (and (<= two (/ room 2)) (>= (- room 3 two) floor)) two 0)))
+                 0)
           lane (if right (+ 3 rmin) 0)
           # Developer's id goes before the lane does: it stays only with
           # a dozen columns of the title beside it.

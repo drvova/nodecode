@@ -2834,4 +2834,21 @@
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
     (check (rows-carry? rows "> /rename") (string h " rows: " (string/join rows "\n")))))
 
+(deftest "header: the spend joins the lane only beside fifteen columns of the title, never cutting it shorter than 30 columns show it"
+  (os/setenv "NODECODE_CONTEXT_TOKENS" "1000000")
+  (defn header-row [w]
+    (def model (frame-model w 12))
+    (ig/ingest-submitted-prompt (model :state) "hello")
+    (put model :session-title "Generate table, URL list, and more things")
+    (put (model :state) :session-usage @{:input 1 :output 1 :cost-known true :cost 0.02})
+    (put (model :state) :context-usage @{:input 6000 :cached 0 :cache-write 0 :provider "mock" :model "m-h"})
+    (string/trim (lay/plain-frame-row ((frame/compose-frame model) 1))))
+  (defn title-bytes [row] (or (string/find "…" row) (string/find "  " row) (length row)))
+  (def least (title-bytes (header-row 30)))
+  (each w [32 34 36 38 40 44]
+    (def row (header-row w))
+    (check (string/has-prefix? "Generate" row) (string w " columns: " row))
+    (check (>= (title-bytes row) least) (string w " columns: no less of the title than at 30: " row)))
+  (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
 (finish)
