@@ -525,8 +525,8 @@ same way; compile time is a warm-cache `build --exe`):
   ports, and the exit code comes from `GetExitCodeProcess`. `:in`, `:out` and `:err` may be `:pipe`, giving a `core/stream` with `:read`,
   `:chunk`, `:write` and `:close` (also `ev/read`, `ev/chunk`, `ev/write`, `ev/close`), and
   `os/proc-wait`, `os/proc-kill`, `os/proc-close` and the fields `:pid` and `:return-code`
-  follow `os.c`. Not implemented:
-  networking (`net/`) and native C modules, which need Janet's C ABI and VM.
+  follow `os.c`. Networking (`net/`) is described above. Not implemented: native C modules,
+  which need Janet's C ABI and VM.
 - The standard library has two layers. The runtime holds what Janet writes in C (including
   `math/`, `array/`, `buffer/`, `table/`, `slice`, `cmp`, `next`, `hash`). `lib/janet/prelude.janet`
   ports about 110 functions and macros of `boot.janet` (`take`/`drop`, `find`, `some`, `mapcat`,
@@ -578,9 +578,10 @@ same way; compile time is a warm-cache `build --exe`):
   `'[...]` or `tuple/brackets` keeps its brackets; tuples built at run time print with parentheses,
   as in Janet.
 - `string/format` follows `janet_buffer_format`: flags `-+ #0`, width and precision (two digits
-  each) for `%c %d %i %x %X %o %u %e %E %f %g %G %s`, computed exactly with C's rounding; also
+  each) for `%c %d %i %x %X %o %u %a %A %e %E %f %g %G %s`, computed exactly with C's rounding; also
   `%t`, `%V`, `%j` (fails on values that do not read back, such as abstract types) and the
-  pretty directives. `%a`/`%A` are not implemented. `print`, `prin`, `printf`, `prinf`, `eprint`,
+  pretty directives. `%a`/`%A` give glibc's hex floats (subnormals as `0x0.…p-1022`, ties
+  rounded to even, `inf`/`nan`). `print`, `prin`, `printf`, `prinf`, `eprint`,
   `eprin`, `eprintf`, `eprinf` and `pp` write to `(dyn :out)`/`(dyn :err)` when it is a buffer,
   function or file; `xprint`, `xprin`, `xprintf` and `xprinf` take the destination explicitly.
   A destination function is called as Janet's `janet_call` calls it: an await in it (such as

@@ -1389,8 +1389,34 @@
                  [body (case (char-downcase conv)
                          [(#\f) (fmt-f r (or prec 6) alt?)]
                          [(#\e) (fmt-e r (or prec 6) alt? upper?)]
+                         [(#\a) (fmt-a r prec alt? upper?)]
                          [else (fmt-g r prec alt? upper?)])])
-            (pad-field flags width sign "" body #t)))))
+            (pad-field flags width sign (if (char-ci=? conv #\a) (if upper? "0X" "0x") "") body #t)))))
+  ;; glibc's %a: 0x<lead>.<hex>p<exp>; subnormals keep a leading 0 at p-1022, rounding is
+  ;; ties-to-even and a carry may make the leading digit 2 (glibc does not renormalize).
+  (define (fmt-a r prec alt? upper?)
+    (let* ([sub? (< r (expt 2 -1022))]
+           [e (cond [(= r 0) 0] [sub? -1022]
+                    [else (let ([e (fx- (integer-length (numerator r)) (integer-length (denominator r)))])
+                            (if (< (/ r (expt 2 e)) 1) (fx- e 1) e))])]
+           [m (/ r (expt 2 e))]
+           [lead (if (or sub? (= r 0)) 0 1)]
+           [frac (* (- m lead) (expt 16 13))]
+           [frac (if (and prec (fx< prec 13))
+                     (let* ([u (expt 16 prec)] [f (round (+ (* lead u) (/ frac (expt 16 (fx- 13 prec)))))])
+                       (set! lead (quotient f u))
+                       (remainder f u))
+                     frac)]
+           [nd (if prec prec 13)]
+           [hex (let ([h (number->string (if (and prec (fx> prec 13)) (* frac (expt 16 (fx- prec 13))) frac) 16)])
+                  (string-append (make-string (fxmax 0 (fx- nd (string-length h))) #\0) h))]
+           [hex (if (eqv? prec 0) "" hex)]
+           [hex (if prec hex (let trim ([k (string-length hex)])
+                               (if (and (fx> k 0) (char=? (string-ref hex (fx- k 1)) #\0)) (trim (fx- k 1)) (substring hex 0 k))))]
+           [hex (if upper? (string-upcase hex) (string-downcase hex))])
+      (string-append (number->string lead)
+                     (if (or alt? (fx> (string-length hex) 0)) "." "")
+                     hex (if upper? "P" "p") (if (< e 0) "-" "+") (number->string (abs e)))))
   (define (format-integer conv flags width prec x)
     (unless (and (real? x) (integer? x))
       (jfail "string/format: expected integer, got ~a" ($describe x)))
@@ -1418,7 +1444,7 @@
           [else (jfail "could not print to jdn format")]))
   ;; janet_buffer_format (pp.c): %[flags][width][.precision]conv, flags from "-+ #0", width
   ;; and precision at most two digits. Upper-case pretty directives only add colour in Janet,
-  ;; omitted here. %a/%A are not implemented.
+  ;; omitted here.
   (define ($string/format fmt . args)
     (let ([fmt (if (string? fmt) fmt (bv->s (bytes-of 'string/format fmt)))] [out (open-output-string)])
       (define n (string-length fmt))
@@ -1449,7 +1475,7 @@
                       (display (pad-field flags width "" "" (string (integer->char (fxand x 255))) #f) out)]
                [(#\d #\i #\D #\I) (display (format-integer #\d flags width prec x) out)]
                [(#\x #\X #\o #\u) (display (format-integer c flags width prec x) out)]
-               [(#\e #\E #\f #\g #\G) (display (format-real c flags width prec x) out)]
+               [(#\a #\A #\e #\E #\f #\g #\G) (display (format-real c flags width prec x) out)]
                [(#\s) (let* ([s (to-string x)]
                              [s (if (and prec (fx< prec (string-length s))) (substring s 0 prec) s)])
                         (display (pad-field flags width "" "" s #f) out))]
