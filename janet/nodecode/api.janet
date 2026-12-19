@@ -1042,7 +1042,8 @@
     (each e (events-of at)
       (when (and (= "turn.started" (e "type")) (e "turn_id") (nil? (stamps (e "turn_id"))))
         (put stamps (e "turn_id") (e "occurred_at"))))
-    (set at (get (store/session (st) at) "parent")))
+    # A fork standing by is in no store yet: its parent is its standby's.
+    (set at (get (if (= at sid) s (store/session (st) at)) "parent")))
   (defn flush [] (unless (empty? tools) (array/push blocks (string/join tools "\n")) (array/clear tools)))
   (defn speaking [who] (unless (= who speaker) (set speaker who) (array/push blocks "**Nodecode**")))
   (each row (view :rows)
@@ -1093,11 +1094,15 @@
   (def out @"")
   # A fork not yet sent has no start of its own: its turns stand alone.
   (def started (local-stamp (s :created-at)))
+  # A fork's own start is when it was forked, after the turns it carries:
+  # said on the line that says what it came off.
+  (def forked (and parent (s "anchor-turn-id")))
   (buffer/push out "# " (if (empty? name) sid name) "\n\n- Session: `" sid "` · " (or (s "cwd") "") "\n- "
-               (if started (string "Started " started " · ") "")
+               (if (and started (not forked)) (string "Started " started " · ") "")
                (string (length turns)) " turn" (if (= 1 (length turns)) "" "s") "\n")
-  (when (and parent (s "anchor-turn-id"))
-    (buffer/push out "- Forked from \"" (util/one-line (or (get (store/session (st) parent) "title") "")) "\" (`" parent "`)\n"))
+  (when forked
+    (buffer/push out "- Forked " (if started (string started " ") "") "from \""
+                 (util/one-line (or (get (store/session (st) parent) "title") "")) "\" (`" parent "`)\n"))
   (each b blocks (buffer/push out "\n" b "\n"))
   (when running (buffer/push out "\n_A turn is running: this copy ends before it._\n"))
   (string out))
