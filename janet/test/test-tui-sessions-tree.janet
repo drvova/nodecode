@@ -599,11 +599,12 @@
       (spit (string dir "/" name "/manifest.json")
             (string "{\"format\":1,\"name\":\"" name "\",\"saved\":" saved ",\"bytes\":22528}"))
       (do (spit (string dir "/" name "/organism.jimage") "x")
-          (os/touch (string dir "/" name) mtime mtime))))
+          # The image file, not its folder: Windows touches no folder.
+          (os/touch (string dir "/" name "/organism.jimage") mtime mtime))))
   # Renamed after it was taken: zzz-old sorts first backwards by name, yet is older.
   (make "zzz-old" 1700000000)
   (make "aaa-new" 1700100000)
-  # No manifest: its folder's time says when.
+  # No manifest: its image file's time says when.
   (make "mmm-mid" nil 1700050000)
   (check (deep= @["aaa-new" "mmm-mid" "zzz-old"] (commands/snapshot-names)) (string/format "%q" (commands/snapshot-names)))
   (def details (commands/snapshot-details))

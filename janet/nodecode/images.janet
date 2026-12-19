@@ -108,12 +108,13 @@
 
 (defn saved-image-taken-ms
   "When snapshot NAME was taken, in ms: its manifest's saved second, else
-  its folder's modified time (a snapshot without a manifest), else 0."
+  its image file's modified time (a snapshot without a manifest), else
+  its folder's, else 0."
   [name]
   (def m (saved-image-manifest name))
   (def s (and m (m "saved")))
   (if (number? s) (* 1000 s)
-    (if-let [t (os/stat (image-directory name) :modified)] (* 1000 t) 0)))
+    (if-let [t (or (os/stat (image-path name) :modified) (os/stat (image-directory name) :modified))] (* 1000 t) 0)))
 
 (defn saved-image-details
   "Every snapshot's {:saved MS :bytes N}, by name; :bytes only where its
