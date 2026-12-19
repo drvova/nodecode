@@ -65,6 +65,19 @@
   [text]
   (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\t" " " (string/replace-all "\r" " " (string/replace-all "\n" " " (string (or text ""))))))) " "))
 
+(defn clip-words
+  "TEXT on one line in at most MOST characters, cut after its last word that
+  fits; a first word longer than that is cut by characters: [line cut?]."
+  [text most]
+  (def line (one-line text))
+  # Byte offsets where each character starts.
+  (def starts (seq [i :range [0 (length line)] :unless (= 0x80 (band (line i) 0xC0))] i))
+  (if (<= (length starts) most)
+    [line false]
+    (let [end (starts most)
+          space (last (string/find-all " " (string/slice line 0 (inc end))))]
+      [(string/trimr (string/slice line 0 (or space end))) true])))
+
 (defn clip-chars
   "TEXT's first N characters (codepoints): never a character cut in two,
   whose stray byte would reach the store and every screen showing it."

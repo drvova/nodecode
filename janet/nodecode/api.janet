@@ -345,12 +345,12 @@
   else `Fork of' its parent's name, as its header says; else \"\"."
   [sid]
   (or (get (store/session (st) sid) "title")
-      (when-let [p (store/first-prompt-line (events-of sid))] (util/clip-chars (util/one-line p) 64))
+      (when-let [p (store/first-prompt-line (events-of sid))] (first (util/clip-words p 64)))
       (when-let [sb (standby sid)]
         (or (sb :title)
             (when-let [parent (sb :parent)]
               (def p (shown-name parent))
-              (unless (empty? p) (util/clip-chars (string "Fork of " p) 64)))))
+              (unless (empty? p) (first (util/clip-words (string "Fork of " p) 64))))))
       ""))
 
 (defn set-title!
@@ -368,7 +368,7 @@
          # A session standing by keeps the name for its first prompt, as
          # it keeps a pin (gateway/materialize-standby).
          (if-let [sb (standby sid)]
-           (let [t (util/clip-chars (util/one-line title) 64)]
+           (let [t (first (util/clip-words title 64))]
              (put sb :title (if (empty? (string/trim t)) nil t))
              @{"session_id" sid "title" t "pending" true})
            (let [t (set-title! sid title)
@@ -1097,18 +1097,23 @@
   (def name (util/one-line (shown-name sid)))
   (def parent (s "parent"))
   (def out @"")
-  (buffer/push out "# " (if (empty? name) sid name) "\n\n- Session: `" sid "` · " (or (s "cwd") "") "\n- Started "
-               (or (local-stamp (s :created-at)) "") " · " (string (length turns)) " turn" (if (= 1 (length turns)) "" "s") "\n")
+  # A fork not yet sent has no start of its own: its turns stand alone.
+  (def started (local-stamp (s :created-at)))
+  (buffer/push out "# " (if (empty? name) sid name) "\n\n- Session: `" sid "` · " (or (s "cwd") "") "\n- "
+               (if started (string "Started " started " · ") "")
+               (string (length turns)) " turn" (if (= 1 (length turns)) "" "s") "\n")
   (when (and parent (s "anchor-turn-id"))
     (buffer/push out "- Forked from \"" (util/one-line (or (get (store/session (st) parent) "title") "")) "\" (`" parent "`)\n"))
   (each b blocks (buffer/push out "\n" b "\n"))
   (when running (buffer/push out "\n_A turn is running: this copy ends before it._\n"))
   (string out))
 
-(defn- markdown-file-name [sid]
+(defn markdown-file-name [sid]
   (def title (string/ascii-lower (shown-name sid)))
-  (def slug (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (capture (some (+ (range "az") (range "09")))) 1)) title)) "-"))
-  (string (if (empty? slug) (string/replace-all ":" "-" sid) (string/trimr (util/clip-chars slug 60) "-")) ".md"))
+  # Cut after a word, as the name itself is.
+  (def words (filter |(not (empty? $)) (peg/match ~(any (+ (capture (some (+ (range "az") (range "09")))) 1)) title)))
+  (def slug (string/replace-all " " "-" (first (util/clip-words (string/join words " ") 60))))
+  (string (if (empty? slug) (string/replace-all ":" "-" sid) slug) ".md"))
 
 (def sessions-file-format "The header word of a session file this port writes." control/sessions-file-format)
 

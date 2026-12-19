@@ -179,6 +179,7 @@
   (def md (api/session-markdown child))
   (check (string/has-prefix? "# Fork of Parent" md) md)
   (check (string/find "parent prompt" md) (string "the turns it carries: " md))
+  (check (not (string/find "Started" md)) (string "no start of its own, no empty 'Started': " md))
   (def v (cells/api "POST" (string "/api/gateway/sessions/" child "/title") {"title" "forky"}))
   (check (and (= "forky" (v "title")) (v "pending")) (string/format "%j" v))
   (check (nil? (store/session (st) child)) "nothing stored while it stands by")
@@ -193,7 +194,15 @@
   (def long (string/repeat "é" 70))
   (def r (cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" (string "  " long "\n")}))
   (check (= (string/repeat "é" 64) (r "title")) (r "title"))
-  (check (= (string/repeat "é" 64) (turn/set-session-title sid long)) "the turn's writer cuts by characters too"))
+  (check (= (string/repeat "é" 64) (turn/set-session-title sid long)) "the turn's writer cuts by characters too")
+  # Words, a name is cut after the last that fits, on every path.
+  (def wordy "Investigate the flaky integration tests in the payments service and its queue")
+  (check (= "Investigate the flaky integration tests in the payments service"
+            ((cells/api "POST" (string "/api/gateway/sessions/" sid "/title") {"title" wordy}) "title"))
+         "cut at a word")
+  (check (= "Investigate the flaky integration tests in the payments service" (turn/set-session-title sid wordy)))
+  (def file (api/markdown-file-name sid))
+  (check (= "investigate-the-flaky-integration-tests-in-the-payments.md" file) (string "the file name cut at a word: " file)))
 
 (deftest "a fork standing by shows its parent's turns up to the turn it forks at"
   (def sid (turn/new-session :cwd (workspace)))

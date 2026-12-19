@@ -263,25 +263,12 @@
     (string "Named: " (text/clip title (max 8 room)) suffix)
     "Name cleared: the first prompt's line names the session"))
 
-(defn title-within
-  "TEXT on one line in at most MOST characters, cut at its last word that
-  fits (a title the store would cut mid-word otherwise): [title cut?]."
-  [text most]
-  (def line (string/join (filter |(not (empty? $)) (string/split " " (string/replace-all "\n" " " (string/trim text)))) " "))
-  # Byte offsets where each character starts, and one past the end.
-  (def starts (seq [i :range [0 (length line)] :unless (= 0x80 (band (line i) 0xC0))] i))
-  (if (<= (length starts) most)
-    [line false]
-    (let [end (starts most)
-          space (last (string/find-all " " (string/slice line 0 (inc end))))]
-      [(string/trimr (string/slice line 0 (or space end))) true])))
-
 (defn- name-session
   "Name SID TEXT, cut at a word to 64 characters, and say the name now in
   effect, the cut and a fork's wait included.  REFUSE takes the gateway's
   refusal (else said as one); AFTER runs with the name once named."
   [model sid text &named refuse after]
-  (def [title cut] (title-within text 64))
+  (def [title cut] (util/clip-words text 64))
   (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
             (fn [model v]
               (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
@@ -387,7 +374,7 @@
                   # a cut back to a word's start leaves blanks before it.
                   :cut-tight true
                   :shown (when-let [f (and (not (string? (e "title"))) (not (string? (e "prompt"))) (fork-name e))]
-                           (first (title-within f 64)))
+                           (first (util/clip-words f 64)))
                   :badge (when (= here id) ["current" :success])))
       (array/push out r)
       (array/push listed [r e n])
@@ -1583,7 +1570,7 @@
                                                            # A fork not yet named starts from the `Fork of …' its header shows.
                                                            (when-let [t (format/text? (model :session-label))]
                                                              (when (string/has-prefix? "Fork of " t)
-                                                               (first (title-within (util/first-line (string/trim t)) 64))))))
+                                                               (first (util/clip-words (util/first-line (string/trim t)) 64))))))
                              # A refusal keeps the line to fix, as the usage's does.
                              (let [line (typed-line "rename" args)]
                                (name-session model sid args :refuse |(composer/refuse-line model line $))))

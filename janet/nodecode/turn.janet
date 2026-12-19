@@ -460,11 +460,11 @@
   ((slot/resolve title-slot 'written-title) text))
 
 (defn set-session-title
-  "Name SID TITLE, one line of at most 64 characters; \"\" gives back the
+  "Name SID TITLE, one line of at most 64 characters cut at a word; \"\" gives back the
   name its first prompt makes.  Every attached surface is told the name now
   in effect.  Returns it."
   [sid title]
-  (def t (util/clip-chars (util/one-line title) 64))
+  (def t (first (util/clip-words title 64)))
   (store/append (organism/store) sid title-kind @{"title" t})
   (def named (or (get (store/session (organism/store) sid) "title") ""))
   (unless (empty? named)
