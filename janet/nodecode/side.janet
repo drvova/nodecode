@@ -40,7 +40,7 @@
 
 # ------------------------------------------------------- the auxiliary model
 
-(defn- pin-of
+(defn pin-of
   "general.KEY as {provider model effort}, or nil when it names no model."
   [key]
   (def p (config/get-in ["general" key]))

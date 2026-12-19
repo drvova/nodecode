@@ -1688,11 +1688,14 @@
 (defn auxiliary-json
   "The auxiliary target as the wire says it: the configured pin with its
   effort and the rungs it offers, or provider and model null when none is
-  configured -- side work then runs on each session's own target."
+  configured -- side work then runs on each session's own target.
+  effort_set says whether the pin names its rung: without one, effort is
+  the lightest, Default's."
   []
   (def [p m effort configured] (side/auxiliary-model))
   @{"provider" (if configured p :null) "model" (if configured m :null)
     "effort" (if configured (or effort :null) :null)
+    "effort_set" (truthy? (get (side/pin-of "auxiliary_model") "effort"))
     "efforts" (if configured (filter |(not= "off" $) provider/efforts) @[])})
 
 (route "/api/gateway/auxiliary-model"

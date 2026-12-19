@@ -483,29 +483,38 @@
 
 (defn open-auxiliary-effort-picker
   "After an Auxiliary pick, the auxiliary model's reasoning ladder, the rung
-  it runs at marked, Default its lightest; a pick lands through the route."
-  [model]
+  it runs at marked -- Default when none is chosen, its lightest; a pick
+  lands through the route.  LANDED, the pick's own status, is said once
+  the ladder closes unpicked, or where there is no ladder: never over the
+  ladder's hints."
+  [model &opt landed]
   (api-call model "GET" "/api/gateway/auxiliary-model" nil
             (fn [model v]
+              (def efforts (filter |(not= $ "auto") (or (v "efforts") [])))
               (cond
                 (v :error) (show model (string "Reasoning controls are unavailable: " (v :error)) :error-p true)
-                (and (string? (v "provider")) (not (empty? (or (v "efforts") []))))
-                (let [p (v "provider") mdl (v "model") now (v "effort")]
+                (and (string? (v "provider")) (not (empty? efforts)))
+                (let [p (v "provider") mdl (v "model") now (if (v "effort_set") (v "effort") :default)
+                      current ["current" :success]]
                   (def d (dialog/open-picker-dialog
                            model "Reasoning effort"
-                           @[(row :label "Default" :value :default :detail "The lightest it offers")
-                             ;(seq [e :in (v "efforts") :when (not= e "auto")] (row :label e :value e :badge (when (= e now) ["current" :success])))]
+                           @[(row :label "Default" :value :default :detail (string (first efforts) ", the lightest it offers")
+                                  :badge (when (= now :default) current))
+                             ;(seq [e :in efforts] (row :label e :value e :badge (when (= e now) current)))]
                            (fn [model effort]
                              (api-call model "POST" "/api/gateway/auxiliary-model"
                                        {"provider" p "model" mdl "effort" (if (= effort :default) :null effort)}
                                        (fn [model r]
                                          (if (r :error) (show model (r :error) :error-p true)
                                            (show model (string "Auxiliary model: " p "/" mdl
-                                                               " at " (or (r "effort") "its lightest rung"))))))
+                                                               " at " (if (r "effort_set") (r "effort")
+                                                                        (string (r "effort") ", its lightest rung")))))))
                              nil)
                            :kind :think :subtitle (string p "/" mdl ", the auxiliary model")
-                           :hint "enter continue  esc close  ↑↓ navigate"))
-                  (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0))))))))
+                           :hint "enter choose  esc close  ↑↓ navigate"
+                           :on-cancel (fn [model] (when landed (show model landed)))))
+                  (put d :selection (max 0 (or (find-index |(= ($ :value) now) (d :rows)) 0))))
+                (when landed (show model landed))))))
 
 (defn- land-auxiliary
   "Land TOKENS -- [p m], or :default for Same as main -- as the auxiliary model."
@@ -515,8 +524,7 @@
             (fn [model v]
               (cond (v :error) (show model (v :error) :error-p true)
                     (= tokens :default) (show model "Auxiliary model: each session's own (Same as main)")
-                    (do (show model (string "Auxiliary model: " (tokens 0) "/" (tokens 1)))
-                      (open-auxiliary-effort-picker model))))))
+                    (open-auxiliary-effort-picker model (string "Auxiliary model: " (tokens 0) "/" (tokens 1)))))))
 
 (varfn decider-answers?
   "Whether anything takes a connection at BASE (http://HOST:PORT...), within
