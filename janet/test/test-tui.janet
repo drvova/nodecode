@@ -284,6 +284,19 @@
   (check (find |(string/has-prefix? " Alpha" $) texts) "the long label wraps in its column")
   (check (all |(<= (uitext/display-width $) 100) texts) "no line past the width"))
 
+(deftest "markdown: a record's first value row, cut short by the time beside it, goes on under the value column"
+  (def head "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron")
+  (def value "Morning sunlight spilled across quiet hills while farmers gathered tools and walked toward waiting fields together")
+  (def src (string "| " head " | River mountain | Copper |\n|---|---|---|\n| " value " | Evening winds | Midnight rain |"))
+  (def rows ((lay/llines-rows (lay/stamp-transcript-llines (md/markdown-llines src :width 100) "7:14 PM" 100) 100) 1))
+  (def at (string/find "Morning" (rows 0)))
+  (check (string/find "7:14 PM" (rows 0)) (rows 0))
+  (def labels (string/split " " (string head " River mountain Copper")))
+  (each r rows
+    (def lead (- (length r) (length (string/triml r))))
+    (check (or (index-of (first (string/split " " (string/triml r))) labels) (>= lead at))
+           (string/format "every value word stays in the value column (from %d):\n%s" at (string/join rows "\n")))))
+
 (deftest "markdown: a number with nothing after it yet is the list's next item, not prose"
   (def ls (md/markdown-llines "9. Humble wombat\n10. Sunny canary\n11." :width 60))
   (def last-line (last ls))

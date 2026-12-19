@@ -487,7 +487,10 @@
           (for k 0 (max (length labels) (length values))
             (def lead (if-let [l (get labels k)] (string " " l) ""))
             (def pad (max 0 (- value-indent (theme/text-display-width lead))))
+            # A row cut short later (the first one, beside the time) goes
+            # on under the value column.
             (array/push out (lline :text (string/trimr (string lead (string/repeat " " pad) (get values k "")) " ")
+                                   :hang value-indent
                                    :spans (if (pos? (length lead)) @[(mspan 1 (length lead) :bold true)] @[]))))))
       out)
     (let [widths (table-column-widths grid (length header))
