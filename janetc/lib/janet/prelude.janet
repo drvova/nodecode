@@ -317,12 +317,12 @@
 (defn compare>= [& xs] (compare-reduce >= xs))
 (defn mean [x]
   (if (lengthable? x)
-    (if (zero? (length x)) math/nan (/ (sum x) (length x)))
+    (/ (sum x) (length x))
     (do
       (var accum 0)
       (var total 0)
       (each v x (+= accum v) (++ total))
-      (if (zero? total) math/nan (/ accum total)))))
+      (/ accum total))))
 (defn product [xs]
   (var acc 1)
   (each x xs (set acc (* acc x)))

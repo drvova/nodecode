@@ -4,7 +4,7 @@ pi =  3.142|+3.142|3.14    |-003.142|2|3.
    42|42   |-0042|+7| 7|005|ff|0XFF|10|010|A|   ab|ab   |ab|array|k
 @{:a [1 2]} "x"
 could not print to jdn format
-string/format: expected integer, got 1.5
+can not convert number 1.5 to 64 bit signed integer
 not enough values for format
 invalid conversion '%z' to 'format'
 xy1

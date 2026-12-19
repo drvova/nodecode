@@ -1,3 +1,4 @@
+# janetc-specific: (macex1 '|(+ $ $1)) prints gensym names (_00001$0), whose counter differs from real Janet's.
 # macex/macex1 at run time (boot.janet), with dyn reporting macros.
 (defmacro twice [x] ~(do ,x ,x))
 (defmacro inc2 [x] ~(+ ,x 2))

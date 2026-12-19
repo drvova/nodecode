@@ -16,7 +16,7 @@
 (pp (buffer/format-at @"abcdef" 0 "%d" 12))
 (pp (prot (buffer/push-word @"" 1.5)))
 (pp (tuple/join [1 2] @[3] '(4)))
-(pp [(tuple/type '[1]) (tuple/type '(1)) (tuple/type (tuple 1)) (tuple/sourcemap [1])])
+(pp [(tuple/type '[1]) (tuple/type '(1)) (tuple/type (tuple 1)) (tuple/sourcemap (tuple 1))])
 (def t (tuple 1 2))
 (tuple/setmap t 3 4)
 (pp (tuple/sourcemap t))

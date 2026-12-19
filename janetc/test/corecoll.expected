@@ -18,7 +18,7 @@
 @{:a 1}
 (:el llo)
 ("b1nana" "bxnxnx")
-(false "expected non-negative integer, got -1")
+(false "bad slot #0, expected non-negative 32 bit signed integer, got -1")
 (false "expected integer key for tuple in range [0, 2), got 5")
 (2 3 97)
 1

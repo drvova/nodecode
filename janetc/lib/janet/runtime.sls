@@ -416,7 +416,8 @@
   (define (int-not kind) (lambda (a) (make-jint kind (wrap-int kind (bitwise-not (int-unwrap kind a))))))
   (define (shl a b) (bitwise-arithmetic-shift-left a (bitwise-and b 63)))
   ;; (T)((uint64_t)x) >> (uint64_t)y converts back to uint64_t: a logical shift for both types.
-  (define (shr a b) (bitwise-arithmetic-shift-right (wrap-u64 a) (bitwise-and b 63)))
+  ;; Janet 1.43.1 shifts an s64 arithmetically ((brshift -8:s 1) is -4), a u64 logically.
+  (define (shr a b) (bitwise-arithmetic-shift-right a (bitwise-and b 63)))
   ;; compare_int64_double / compare_uint64_double and the cross-type cases of the compare methods.
   (define (sign3 x y) (cond [(< x y) -1] [(> x y) 1] [else 0]))
   (define (int-compare-number kind x y)
@@ -1427,10 +1428,9 @@
                      (if (or alt? (fx> (string-length hex) 0)) "." "")
                      hex (if upper? "P" "p") (if (< e 0) "-" "+") (number->string (abs e)))))
   (define (format-integer conv flags width prec x)
-    (unless (and (real? x) (integer? x))
-      (jfail "string/format: expected integer, got ~a" ($describe x)))
-    (let* ([n (exact x)] [unsigned? (memv conv '(#\x #\X #\o #\u))])
-      (when (and unsigned? (< n 0)) (jfail "string/format: expected non-negative integer, got ~a" ($describe x)))
+    ;; janet_getinteger64 / janet_getuinteger64: janet_unwrap_s64 / janet_unwrap_u64.
+    (let* ([unsigned? (memv conv '(#\x #\X #\o #\u))]
+           [n (int-unwrap (if unsigned? 'u64 's64) x)])
       (let* ([digits (number->string (abs n) (case conv [(#\x #\X) 16] [(#\o) 8] [else 10]))]
              [digits (if (char=? conv #\X) (string-upcase digits) (string-downcase digits))]
              [digits (cond [(and (eqv? prec 0) (= n 0)) ""]
@@ -5184,7 +5184,7 @@
 
   ;; Tables and structs.
   (define ($table/new n)
-    (unless (and (fixnum? (jkey n)) (fx>= (jkey n) 0)) (jfail "expected non-negative integer, got ~a" ($describe n)))
+    (unless (and (fixnum? (jkey n)) (fx<= 0 (jkey n) 2147483647)) (jfail "bad slot #0, expected non-negative 32 bit signed integer, got ~a" ($string/format "%v" n)))
     (new-table))
   (define ($table/clone t) (hashtable-copy t #t))
   (define ($table/clear t) (hashtable-clear! t) t)
@@ -5744,10 +5744,34 @@
   (define (parse-forms who str)
     (unless (or (string? str) (jbuffer? str)) (jfail "~a: expected string, got ~a" who ($describe str)))
     (janet-read (if (string? str) str (jbuffer->string str)) "" jerror-raise))
+  ;; The reader gives a bracket tuple as a mutable vector (the compiler's form); parse's value
+  ;; holds a runtime bracket tuple, keeping its source map. Containers are rebuilt only if changed.
+  (define (parsed-value x)
+    (cond [(pair? x) (let ([ys (map parsed-value x)])
+                       (if (for-all eq? ys x) x
+                           (let ([m (with-mutex protos-lock (hashtable-ref tuple-maps x #f))])
+                             (when m (with-mutex protos-lock (hashtable-set! tuple-maps ys m)))
+                             ys)))]
+          [(and (vector? x) (mutable-vector? x))
+           (let ([b (vector->immutable-vector (vector-map parsed-value x))]
+                 [m (with-mutex protos-lock (hashtable-ref tuple-maps x #f))])
+             (when m (with-mutex protos-lock (hashtable-set! tuple-maps b m)))
+             b)]
+          [(jarray? x) (let ([ys (map parsed-value ($->list x))])
+                         (if (for-all eq? ys ($->list x)) x (list->jarray ys)))]
+          [(hashtable? x)
+           (let* ([ks (vector->list (hashtable-keys x))]
+                  [vs (map (lambda (k) (hashtable-ref x k jnil)) ks)]
+                  [ks2 (map parsed-value ks)] [vs2 (map parsed-value vs)])
+             (if (and (for-all eq? ks ks2) (for-all eq? vs vs2)) x
+                 (let ([t (new-table)])
+                   (for-each (lambda (k v) (hashtable-set! t (jkey k) v)) ks2 vs2)
+                   (if (table? x) t (hashtable-copy t #f)))))]
+          [else x]))
   (define ($parse str)
-    (let ([fs (parse-forms 'parse str)])
+    (let ([fs (map parsed-value (parse-forms 'parse str))])
       (if (null? fs) (jerror-raise "no value") (car fs))))
-  (define ($parse-all str) (list->jarray (parse-forms 'parse-all str)))
+  (define ($parse-all str) (list->jarray (map parsed-value (parse-forms 'parse-all str))))
 
   ;; ---- core/parser: a port of parse.c ----------------------------------------------
   ;; The incremental byte-driven parser behind parser/*. States are records on a list (top

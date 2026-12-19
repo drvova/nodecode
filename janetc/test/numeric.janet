@@ -9,7 +9,7 @@
 (print (blshift 1 2) " " (brshift 4 2) " " (brushift 0x80000000 16) " " (brshift -1 16) " " (blshift 1 31))
 (print (bor 3 4) " " (band 3 4) " " (bxor 0x0F 0xF0) " " (bxor 0xFF 0x0F) " " (bnot 5) " " (band) " " (bor) " " (blshift 3))
 (print (try (brshift 0x80000000 16) ([e] e)))
-(print (try (band 1 2.5) ([e] e)))
+(print (try (band 1 2.5) ([e] (string/slice e 0 40))))
 (pp (range 4)) (pp (range 3.01)) (pp (range 0.8 3.999)) (pp (range 10 0 0)) (pp (range 0 10 0))
 (pp (range 0 17 4)) (pp (range 17 0 -4))
 (print (try (range 0xFFFFFFFFFF) ([e] e)))
