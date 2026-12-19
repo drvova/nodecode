@@ -193,7 +193,9 @@
   (check (= "djev" (config/get-in ["general" "decider_model" "provider"])))
   (models/open-models-picker model :tab "decider")
   (check (deep= @["Judgments as probabilities" "DJev" "None"] (visible model)) "in use first")
-  (check (string/find "in use · dgemma · local · 127.0.0.1:8011" ((dialog/picker-highlighted-row (dialog/current model)) :detail)))
+  (def r (dialog/picker-highlighted-row (dialog/current model)))
+  (check (= "dgemma · local · 127.0.0.1:8011" (r :detail)) (r :detail))
+  (check (= "in use" (get-in r [:badge 0])) "the one in use says so in its badge")
   (highlight model "None")
   (press model :enter)
   (check (nil? (config/get-in ["general" "decider_model"]))))
@@ -489,5 +491,20 @@
   (frame/update model (msg/window-size 40 16))
   (def wide (map lay/plain-frame-row (frame/compose-frame model)))
   (check (find |(string/find "anthropic connected (env)" $) wide) (string/join wide "\n")))
+
+(deftest "/models at 30 columns: Auxiliary and Decider still mark the choice in use"
+  (each [tab pick] [["decider" "DJev"] ["aux" "m2"] ["decider" "None"]]
+    (def model (m/make-model :session-id "s-mn"))
+    (frame/update model (msg/window-size 100 40))
+    (models/open-models-picker model :tab tab)
+    (highlight model pick)
+    (press model :enter)
+    (while (dialog/current model) (press model :escape))
+    (frame/update model (msg/window-size 30 12))
+    (models/open-models-picker model :tab tab)
+    (def shown (map lay/plain-frame-row (frame/compose-frame model)))
+    (def marked (filter |(string/find "in use" $) shown))
+    (check (and (= 1 (length marked)) (string/find pick (first marked)))
+           (string/format "%s: %s" tab (string/join shown "\n")))))
 
 (finish)

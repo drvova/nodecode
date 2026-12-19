@@ -406,9 +406,10 @@
   (def p (and aux (not (aux :error)) (string? (aux "provider")) (aux "provider")))
   (def m (and p (aux "model")))
   (def named (and p (find |(deep= ($ :value) [p m]) model-rows)))
+  (def in-use ["in use" :success])
   [(own :label "Side calls, recaps, summaries" :heading true)
-   ;(if p [(own :label (if named (named :label) m) :detail (string "in use · " p) :value [:aux p m])] [])
-   (own :label "Same as main" :detail (string (if p "" "in use · ") "each session's model") :value [:aux :default])
+   ;(if p [(own :label (if named (named :label) m) :detail p :badge in-use :value [:aux p m])] [])
+   (own :label "Same as main" :detail "each session's model" :badge (unless p in-use) :value [:aux :default])
    (own :heading true)])
 
 (defn decider-address
@@ -429,10 +430,10 @@
       (seq [d :in (or (and state (not (state :error)) (state "deciders")) [])
             :let [here (= in-use (d "id"))]]
         [here (own :label (d "name")
-                   :detail (string (if here "in use · " "") (d "model") " · " (if (d "local") "local · " "")
-                                   (decider-address (d "base_url")))
+                   :detail (string (d "model") " · " (if (d "local") "local · " "") (decider-address (d "base_url")))
+                   :badge (when here ["in use" :success])
                    :value [:decider (d "id")])])
-      @[[(not in-use) (own :label "None" :detail (string (if in-use "" "in use · ") "nothing decides") :value [:decider nil])]]))
+      @[[(not in-use) (own :label "None" :detail "nothing decides" :badge (unless in-use ["in use" :success]) :value [:decider nil])]]))
   [(own :label "Judgments as probabilities" :heading true)
    ;(if (and state (state :error)) [(own :label "Could not read deciders" :detail (state :error))] [])
    ;(map |($ 1) (filter |($ 0) choices)) ;(map |($ 1) (filter |(not ($ 0)) choices))
