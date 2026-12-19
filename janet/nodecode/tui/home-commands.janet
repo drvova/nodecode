@@ -147,12 +147,14 @@
   (def session (get-in model [:state :session-usage]))
   (def cached (and session (session :cached)))
   (def input (and session (session :input)))
+  # The session's cost first: a narrow panel drops the cache's figures
+  # from the end before it.
   (def bill (filter identity
-                    [(when (and cached (pos? cached))
+                    [(when (and session (session :cost-known))
+                       (string (format/usd-text (or (session :cost) 0)) " this session"))
+                     (when (and cached (pos? cached))
                        (string "cache hit " (format/format-cache-hit-percent input cached)
-                               " · read " (format/format-token-count cached) " · fresh " (format/format-token-count input)))
-                     (when (and session (session :cost-known))
-                       (string (format/usd-text (or (session :cost) 0)) " this session"))]))
+                               " · read " (format/format-token-count cached) " · fresh " (format/format-token-count input)))]))
   (def rounds (or (data "rounds") 0))
   (def evictions (or (data "evictions") 0))
   (def gauge-width (min 56 (max 8 (dec (or room (- (or (model :term-width) 80) 15))))))
@@ -174,16 +176,23 @@
        [])
     # The window's line: the model is named on the line above it.
     # The facts by worth, as a narrow panel drops them from the end: where
-    # eviction starts and how far off it is, then the window's grade
-    # ("learned window"), which the server says first.
+    # eviction starts and how far off it is (before the line's `, down to'
+    # clause and its other facts), then the window's grade ("learned
+    # window"), which the server says first.
     (let [line (or (data "window_line") (data "summary") "")
           parts (string/split " · " line)
           [grade facts] (if (and (> (length parts) 1) (not (peg/match '(to :d) (first parts))))
                           [(first parts) (array/slice parts 1)] [nil parts])
+          at (or (find-index |(string/find ", " $) facts) (length facts))
+          [head & clauses] (string/split ", " (get facts at ""))
+          lead (string/join (filter |(not (empty? $)) [;(array/slice facts 0 at) head]) " · ")
+          rest [;clauses ;(array/slice facts (min (length facts) (inc at)))]
           to-go (when (and window (< total (* window ratio)))
-                  (string (format/format-token-count (math/floor (- (* window ratio) total))) " to go"))]
-      [(seg :text (string/join facts " · ") :tone (keyword (data "summary_tone")))
+                  (string (format/format-token-count (math/floor (- (* window ratio) total))) " to go"))
+          tone (keyword (data "summary_tone"))]
+      [(seg :text lead :tone tone)
        ;(if to-go [(seg :text (string " · " to-go) :tone :muted)] [])
+       ;(if (empty? rest) [] [(seg :text (string " · " (string/join rest " · ")) :tone tone)])
        ;(if grade [(seg :text (string " · " grade) :tone :muted)] [])])
     ;(if (empty? bill) [] [[(seg :text (string/join bill " · ") :tone :muted)]])
     ;(if (pos? evictions)

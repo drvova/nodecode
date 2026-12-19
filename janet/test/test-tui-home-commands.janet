@@ -180,6 +180,19 @@
   (check (deep= @["abc · de"] (map |($ :text) (dialog/fit-summary-segs [{:text "abc · de"}] 8))) "a row that fits is untouched")
   (press model :escape))
 
+(deftest "/context at 56 and 40 columns: what is left before eviction and the session's cost outlast the other facts"
+  (stub)
+  (set answers @{["POST" "/api/gateway/slash"]
+                 (fn [body] @{"text" "context" "context" (merge context-data {"window_line" "learned window · evicts at 85% (170k), down to 50%"})})})
+  (each [w h] [[56 18] [40 16]]
+    (def model (frame-model w h))
+    (put (model :state) :session-usage @{:input 4 :cached 3700 :cost-known true :cost 0.006})
+    (run-line model "/context")
+    (def text (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (when (= w 56) (check (string/find "to go" text) (string w ": " text)))
+    (check (string/find "$0.006 this session" text) (string w ": " text))
+    (press model :escape)))
+
 (deftest "/context: a part says what it is, and Esc comes back to its row"
   (stub)
   (set answers @{["POST" "/api/gateway/slash"] (fn [body] @{"text" "context" "context" context-data})})
@@ -906,8 +919,9 @@ print(json.dumps(res))
   (check (string/has-prefix? (string (string/repeat "━" 22) "─") (rows 1)) (rows 1))
   (check (= 1 (length (string/find-all "┃" (rows 1)))) "one tick, at the eviction line")
   (check (= 56 (theme/text-display-width (rows 1))) "56 columns at most")
-  (check (string/has-suffix? " · 45k to go" (rows 2)) (rows 2))
-  (check (= "cache hit 90.0% · read 36k · fresh 4k · $0.42 this session" (rows 3)) (rows 3))
+  (check (string/has-suffix? " · 45k to go · down to 50%" (rows 2)) (rows 2))
+  (check (= "$0.42 this session · cache hit 90.0% · read 36k · fresh 4k" (rows 3)) (rows 3))
+  (check (string/find "evicts at 85% (85k) · 45k to go · down to 50%" (rows 2)) "how far off eviction is comes before the rest")
   (put data "total" 90000)
   (def past (home/context-summary-rows model data))
   (check (not (string/find "to go" (string/join (map |($ :text) (past 2))))) "past the line: no room to go")
