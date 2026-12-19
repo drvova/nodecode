@@ -1,0 +1,13 @@
+@["-m" "TMP/cliflags/sys" "-e" "(print (dyn :syspath))"] -> 0 "TMP/cliflags/sys\n"
+@["-e" "(print (dyn :syspath))"] -> 0 "TMP/cliflags/sys\n"
+@["-m" "/elsewhere" "-e" "(print (dyn :syspath))"] -> 0 "/elsewhere\n"
+@["-m" "TMP/cliflags/sys" "-t" "mytool" "a" "b"] -> 0 "tool a b\n"
+@["--tool" "mytool" "c"] -> 0 "tool c\n"
+@["-m" "TMP/cliflags/sys" "-t" "plain"] -> 1 "error: no main found for module plain\n"
+@["-q"] -> 0 "repl:1:> 42\nrepl:2:> "
+@["-q" "-R"] -> 0 "repl:1:> error: unknown symbol from-profile\nrepl:2:> "
+@["-c" "TMP/cliflags/img.janet" "TMP/cliflags/out.jimage"] -> 0 ""
+@["-i" "TMP/cliflags/out.jimage" "x" "y"] -> 0 "main 13 4 x,y\n"
+@["-c" "TMP/cliflags/img.janet"] -> 0 ""
+file
+@["--image" "TMP/cliflags/img.jimage"] -> 0 "main 11 4 \n"
