@@ -2943,4 +2943,32 @@ print(json.dumps({"seen": seen}))
     (check (and last-row (string/find "esc  close" (get rows (inc last-row) "")))
            (string "40x" h ": the keys right under the list: " (string/format "%q" rows)))))
 
+(defn- type-into [model text]
+  (each c text (frame/update model (msg/key (string/from-bytes c) :text (string/from-bytes c)))))
+
+(deftest "a dialog's empty or no-match label wraps over the body's rows, an … where they run out"
+  (def model (m/make-model :session-id "s"))
+  (put model :session-title "Tea")
+  (frame/update model (msg/window-size 30 12))
+  (dialog/open-picker-dialog model "Shortcuts (4)" (seq [i :range [0 4]] (dialog/picker-row :label (string "row " i) :value i))
+                             nil :searchable true)
+  (frame/compose-frame model)
+  (type-into model "zzqxjunk")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Nothing matches" $) rows) (string/format "%q" rows))
+  (check (find |(string/find "“zzqxjunk”" $) rows) (string "the query whole, on the next row: " (string/format "%q" rows)))
+  (dialog/set-dialog model nil)
+  # One row of body: the label cut with its mark.
+  (frame/update model (msg/window-size 30 6))
+  (dialog/open-picker-dialog model "Account" @[] nil :empty-label "Not signed in to nodecode: /login signs in")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Not signed in to…" $) rows) (string "the cut is marked: " (string/format "%q" rows)))
+  (dialog/set-dialog model nil)
+  # Too short for a panel, the one-row stub says the list is empty.
+  (frame/update model (msg/window-size 50 4))
+  (dialog/open-picker-dialog model "Sessions" @[] nil :empty-label "No sessions yet")
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/find "Sessions  No sessions yet" $) rows) (string "the stub: " (string/format "%q" rows)))
+  (dialog/set-dialog model nil))
+
 (finish)

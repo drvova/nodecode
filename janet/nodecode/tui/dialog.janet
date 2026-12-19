@@ -1140,8 +1140,11 @@
                                    (pos? (length (dialog :rows)))
                                    (or (dialog :no-match-label) (no-match-text (dialog :search))))
                               (dialog :empty-label))]
-                @[(docked-panel-row (when (pos? (length field-label)) [(seg :text field-label :tone :muted)]) width surface
-                                    :lead (get lead 0) :lead-width lead-width)])
+                # Wrapped over the body's rows, an … where they run out.
+                (def room (max 1 (- (docked-panel-room width) lead-width)))
+                (seq [[i l] :pairs (if (pos? (length field-label)) (text/cap-lines (text/wrap field-label room) count room) [])]
+                  (docked-panel-row [(seg :text l :tone :muted)] width surface
+                                    :mark dialog-row-overflow-mark :lead (get lead i) :lead-width lead-width)))
               (let [[selection offset visible] (dialog-body-viewport dialog count)
                     # A report (no row takes anything) lifts no row: its
                     # arrows only scroll.
@@ -1492,7 +1495,8 @@
     (cond (dialog :input-label) (let [[label shown] (dialog-input-field dialog)]
                                   [label (if (empty? shown) "(empty)" shown) text/clip-tail])
           (pos? (length (or (dialog :search) ""))) [nil (dialog :search) text/clip-tail]
-          (when-let [r (picker-highlighted-row dialog)] [nil (r :label) text/clip])))
+          # An empty list says so, as its panel would.
+          [nil (if-let [r (picker-highlighted-row dialog)] (r :label) (dialog :empty-label)) text/clip]))
   (def value-width (theme/text-display-width (or value "")))
   # What was typed gives way before the Esc word, from its start (the end
   # is where the keys land); a window with no room for eight columns of it
