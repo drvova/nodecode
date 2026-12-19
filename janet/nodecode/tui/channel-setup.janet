@@ -99,6 +99,15 @@
     (let [[noun _ _ set hint] (or (cs/secret setup) ["token"])
           field (setup :field)
           secret (= :token (setup :step))
+          # Where the first token comes from, the steps the line view
+          # numbers, wrapped under one another over the field.
+          steps (if secret (cs/guide-steps setup) [])
+          room (max 20 (- (dialog/docked-panel-room (max 8 (model :term-width))) 6))
+          guide (if (empty? steps) []
+                  [[(seg :text (string "On " (cs/channel-label setup) "'s side first:") :tone :muted)]
+                   ;(seq [[i step] :pairs steps
+                          [j l] :pairs (text/wrap step room)]
+                      [(seg :text (string (if (zero? j) (string/format "  %d. " (inc i)) "     ") l) :tone :foreground)])])
           d (dialog/picker-dialog :title title :input ""
                                   :input-label (if secret (cs/display-label noun) (string/replace-all "_" " " (field "name")))
                                   :input-secret secret
@@ -108,6 +117,7 @@
                                                      (string (if hint (string hint "…, ") "") "kept in a 0600 file, never shown"))
                                                    (or (field "doc") ""))
                                   :hint "enter save  esc close  ctrl+u clear" ;common)]
+      (put d :summary-rows @[;summary ;guide])
       (put d :on-input (fn [model text]
                          (cond
                            (nil? text) (do (dialog/set-dialog model nil) (leave model setup))

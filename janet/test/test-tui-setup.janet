@@ -583,7 +583,7 @@
     (press model :escape)))
 
 # A Discord section behind a cell that is off: the walk switches it on
-# (a summary line), then asks the token.
+# (a summary line), then asks the token, the guide's steps over it.
 (defn discord-organism []
   (def on @{})
   (fn [method path body]
@@ -596,6 +596,21 @@
                        "guide" "the developer portal: New Application, and give it a name; on its Bot page: Reset Token, then Copy"
                        "secret" @{"noun" "bot token" "env" "token_env" "file" "token_file"} "fields" @[]}]}
       (error (string "no stub for " method " " path)))))
+
+(deftest "gateway setup: the token step shows where the token comes from, numbered over the field"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism)))
+  (defer (set channel-setup/make-call saved)
+    (def model (frame-model 100 30))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def at (fn [text] (find-index |(string/find text $) rows)))
+    (check (at "On Discord's side first:") (string/join rows "\n"))
+    (check (at "1. the developer portal: New Application, and give it a name") "the first step, numbered")
+    (check (at "2. on its Bot page: Reset Token, then Copy") "the second step")
+    (check (< (at "2. on its Bot page") (at "Bot token")) "the steps sit over the field")
+    (press model :escape)))
 
 (deftest "gateway setup: at 30x10 the token field stays on screen under the walk's summary"
   (def saved channel-setup/make-call)

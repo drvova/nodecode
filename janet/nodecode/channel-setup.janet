@@ -261,6 +261,13 @@
      (get (find |(and (index-of ($ "name") [env file]) ($ "set")) fs) "name")
      (get (peg/match '(any (+ (* "(" (<- (* (some (range "az" "AZ" "09")) "-")) ")") 1)) words) 0)]))
 
+(defn guide-steps
+  "The steps SETUP's section says to take on the channel's side before its
+  first secret is pasted (its guide, split at each ;): none past the first."
+  [setup]
+  (if (pos? (or (setup :secret-at) 0)) @[]
+    (filter |(not (empty? $)) (map string/trim (string/split ";" (or (get (setup :section) "guide") ""))))))
+
 (set read-section
   (fn [setup &opt then]
     (ask setup (fn [] (call setup "GET" "/api/gateway/config"))
@@ -527,8 +534,8 @@
                  (line "  " (inc i) ". " (display-label id) "  " (if (row "on") "on" "not installed")))
                (line "(a number or a name; q closes)"))
     :token (let [[noun _ _ set hint] (secret setup)
-                 steps (filter |(not (empty? $)) (map string/trim (string/split ";" (or ((setup :section) "guide") ""))))]
-             (unless (or (empty? steps) (pos? (or (setup :secret-at) 0)))
+                 steps (guide-steps setup)]
+             (unless (empty? steps)
                (line "On " (channel-label setup) "'s side first:")
                (eachp [i s] steps (line "  " (inc i) ". " s)))
              (line (display-label noun) ": " (if set "set -- Enter keeps it, or paste a new one"
