@@ -1264,7 +1264,7 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
 # The breakdown /context answers rides context-view.janet, a slot: the image
 # carries it packed until the command first asks.
 
-(def- view-slot (slot/declare "./context-view" ['context-window-view 'context-summary 'context-answer]))
+(def- view-slot (slot/declare "./context-view" ['context-window-view 'context-summary 'context-answer 'turn-units]))
 
 (defn context-window-view
   "[window grade]: the window target T's next request is held to and where
@@ -1276,6 +1276,12 @@ Use `strings` for text with quotes, backslashes or newlines. A form that runs pa
   "The line under /context's title => [text tone] (context-view.janet)."
   [about grade window total]
   ((slot/resolve view-slot 'context-summary) about grade window total))
+
+(defn turn-units
+  "SID's retained turns, oldest first, numbered as /context's history
+  numbers them: the units an eviction takes (context-view.janet)."
+  [st sid running]
+  ((slot/resolve view-slot 'turn-units) st sid running))
 
 (defn context-answer
   "/context's answer for SID => @{\"text\" ... \"context\" ...}

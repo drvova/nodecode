@@ -46,7 +46,6 @@
 (import ./catalog)
 (import ./checkpoint)
 (import ./context)
-(import ./context-view)
 (import ./gateway)
 (import ./registry)
 (import ./rows)
@@ -928,7 +927,7 @@
   # The turns /context's history lists, numbered as it numbers them: the
   # head's retained turns, a fork's carried ones too (its requests send
   # them), never a branch /undo or /tree left.
-  (def units (context-view/turn-units (st) sid nil))
+  (def units (context/turn-units (st) sid nil))
   (def kept (map |($ :turn-id) units))
   (defn named [u] (string "t" (u :number)))
   (def held (cond (empty? units) "no turn"
