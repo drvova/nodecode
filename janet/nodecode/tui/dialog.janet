@@ -568,18 +568,24 @@
   (min n (or (dialog :input-caret) n)))
 
 (defn dialog-input-refuse
-  "Say WHY under DIALOG's title in the danger tone: the field's text was
-  refused.  The next edit to the field puts its own line back."
+  "Say WHY in the danger tone where DIALOG's field explains itself (the
+  line under it), or under the title for a dialog with no field: the
+  field's text was refused.  The next edit to the field puts its own line
+  back."
   [dialog why]
-  (unless (dialog :input-refused) (put dialog :input-refused [(dialog :subtitle) (dialog :summary-tone)]))
-  (put dialog :subtitle why)
-  (put dialog :summary-tone :danger)
+  (unless (dialog :input-refused)
+    (put dialog :input-refused [(dialog :subtitle) (dialog :summary-tone) (dialog :input-context) (dialog :input-context-tone)]))
+  (if (dialog :input-label)
+    (do (put dialog :input-context why) (put dialog :input-context-tone :danger))
+    (do (put dialog :subtitle why) (put dialog :summary-tone :danger)))
   (forget-visible-memo dialog))
 
 (defn- input-edited [dialog]
-  (when-let [[line tone] (dialog :input-refused)]
+  (when-let [[line tone context context-tone] (dialog :input-refused)]
     (put dialog :subtitle line)
     (put dialog :summary-tone tone)
+    (put dialog :input-context context)
+    (put dialog :input-context-tone context-tone)
     (put dialog :input-refused nil)
     (forget-visible-memo dialog)))
 
@@ -660,7 +666,7 @@
         # its end is often the part that explains the field.
         (if (pos? (length (dialog :input-context)))
           (let [room (max 8 (- width docked-panel-pad-left docked-panel-pad-right docked-panel-content-col))]
-            (map |(docked-panel-row [(seg :text $ :tone :muted)] width surface)
+            (map |(docked-panel-row [(seg :text $ :tone (or (dialog :input-context-tone) :muted))] width surface)
                  (text/cap-lines (text/wrap (dialog :input-context) room) 3 room)))
           @[])))))
 
