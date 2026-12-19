@@ -456,6 +456,9 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
         (def alias (find |(string/has-prefix? (string/ascii-lower typed) $) (e :aliases)))
         (def via (if (and alias (not (string/has-prefix? (string/ascii-lower typed) (e :name)))) alias nil))
         @{:source :slash :entry e :text (slash/command-label e)
+          # What Tab writes: the alias the typed prefix matched, as the ghost
+          # promises, else the /name.
+          :completion (string "/" (or via (e :name)))
           :alias (if (empty? (e :aliases)) "" (string/join (map |(string "/" $) (e :aliases)) ", "))
           # A setting's command leads with its value now, as prime's menu does.
           :detail (if-let [v (slash-current-value model e)] (string v " · " (e :description)) (e :description))
@@ -486,14 +489,14 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
     (rows (% (or (model :suggestion-selection) 0) (length rows)))))
 
 (defn accept-suggestion
-  "Complete the highlighted row: a slash row rewrites the composer with the
-  canonical /name alone, an @ row replaces the token with its path and a
+  "Complete the highlighted row: a slash row rewrites the composer with its
+  /name alone (the alias typed, when only an alias matched), an @ row replaces the token with its path and a
   space (a folder's path, ending in a slash, none: its entries follow).  True when one was accepted."
   [model]
   (when-let [pick (selected-suggestion model)]
     (def ed (model :editor))
     (case (pick :source)
-      :slash (do (editor/reset ed) (editor/insert ed (pick :text)))
+      :slash (do (editor/reset ed) (editor/insert ed (pick :completion)))
       # A lane row replaces the token after its sigil with its text and a space.
       :lane (let [line ((ed :lines) (ed :row))
                   start (max 0 (- (ed :col) (length (pick :replace))))]

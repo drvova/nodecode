@@ -2700,6 +2700,21 @@
   (def at (find-index |(string/has-prefix? "13 calls were" $) shown))
   (check (and at (not (string/has-suffix? "." (shown at))) (= "note, $0.002." (last (string/split "or a " (string (shown at) " " (shown (inc at)))))))
          (string/format "the sentence goes on on the next row: %j" shown))
+
+(deftest "slash: names that start with the prefix rank above alias matches, and Tab writes what the ghost shows"
+  (def order (names (slash/suggestions "/re")))
+  (check (deep= @["rename" "redo"] (array/slice order 0 2)) (string "/re: rename and redo lead: " (string/format "%j" order)))
+  (check (deep= @["sessions" "tree"] (array/slice order 2)) "the /resume and /rewind alias rows come after them")
+  (def model (frame-model))
+  (type-string model "/re")
+  (check (= "name" (composer/composer-ghost-remainder model)) "the ghost completes the first row")
+  (press model :tab)
+  (check (= "/rename" (composer-value model)))
+  (editor/reset (model :editor))
+  (type-string model "/COMP")
+  (check (= "act" (composer/composer-ghost-remainder model)) "an alias row's ghost")
+  (press model :tab)
+  (check (= "/compact" (composer-value model)) "Tab writes the alias the ghost promised, not /evict")
   (press model :escape))
 
 (finish)

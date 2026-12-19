@@ -192,15 +192,18 @@
        (= (string/ascii-lower prefix) (string/ascii-lower (string/slice name 0 (length prefix))))))
 
 (defn suggestions
-  "Catalog entries whose name or an alias starts with TEXT's bare /prefix,
-  a whole-name match first; nil once the text holds a blank."
+  "Catalog entries whose name or an alias starts with TEXT's bare /prefix:
+  a whole-name match first, then those whose own name starts with it, then
+  those only an alias matches, each in catalog order; nil once the text
+  holds a blank."
   [text]
   (def value (or text ""))
   (when (and (string/has-prefix? "/" value) (not (find |(index-of $ [32 9 10 13]) value)))
     (def p (string/slice value 1))
     (def matched (filter (fn [e] (some |(prefix? p $) (names-of e))) [;slash-catalog ;gateway-commands]))
     (def whole (filter (fn [e] (some |(= (string/ascii-lower p) (string/ascii-lower $)) (names-of e))) matched))
-    [;whole ;(filter |(not (index-of $ whole)) matched)]))
+    (def rest (filter |(not (index-of $ whole)) matched))
+    [;whole ;(filter |(prefix? p ($ :name)) rest) ;(filter |(not (prefix? p ($ :name))) rest)]))
 
 (defn known-name?
   "Whether NAME is a builtin, a gateway cell command, or one the line
