@@ -38,6 +38,7 @@
 (import ./fades)
 (import ../prompt-highlight :as hl)
 (import ../../json)
+(import ../../util)
 (import ../../ui/layout)
 (import ../../ui/bar)
 (import ../../ui/panel)
@@ -1441,7 +1442,7 @@
                                 (and (pos? tools) (string (if running "making " "made ") tools " tool call" (if (= tools 1) "" "s")))]))
   (cond (or (not (empty? calls)) (pos? mutations))
         (let [head (first counts)]
-          (string (string/ascii-upper (string/slice head 0 1)) (string/slice head 1)
+          (string (util/capitalized head)
                   (string/join (map |(string ", " $) (array/slice counts 1)) "")
                   (if (pos? mutations) (string ", Mutated " mutations " time" (if (= 1 mutations) "" "s")) "")
                   (cond running "…" stopped " · stopped" all-failed " · failed"

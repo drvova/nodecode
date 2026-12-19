@@ -11,6 +11,8 @@
 # main.janet's; the profile verbs' profiles.janet's; the gateway verbs'
 # background.janet's.
 
+(import ./util)
+
 (defn make-verb
   "One word a command line reads: a verb, or an option spelled with its
   dashes.  NAME is the spelling help shows; ALIASES the others the parser
@@ -128,7 +130,7 @@
                            " "))
   (var summary (verb :summary))
   (when (pos? (length summary))
-    (set summary (string (string/ascii-upper (string/slice summary 0 1)) (string/slice summary 1)))
+    (set summary (util/capitalized summary))
     (unless (index-of (last summary) (string/bytes ".?!"))
       (set summary (string summary "."))))
   (string "usage: " usage "\n\n" summary (if (verb :detail) (string "\n\n" (verb :detail)) "") "\n"))

@@ -2311,8 +2311,6 @@
 
 (defn- edits-them [edits] (if (or (> (length edits) 1) (not= 1 ((first edits) 1))) "them" "it"))
 
-(defn- capitalized [t] (if (empty? t) t (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
-
 (defn- history-ask-answer [h index number plan]
   (def c ((h :changes) index))
   (def current (history-current h))
@@ -2334,7 +2332,7 @@
   (cond
     refusal
     (answer (cells/list-dialog :title (string "Can't go back to " stamp) :context context
-                               :summary (string (capitalized refusal) ".") :tone :danger :hint "esc back"
+                               :summary (string (util/capitalized refusal) ".") :tone :danger :hint "esc back"
                                :empty-label "Pick a change above the red line.")
             "Pick a change above the red line.")
     (and (= number (h :now)) (empty? edits))
@@ -2350,18 +2348,18 @@
                              (if (and back (nil? current)) ", and what changed since the last seal" ""))
                      (and back (nil? current)) "Undoes what changed since the last seal"
                      "Nothing of yours moves")]
-      (answer (cells/list-dialog :title (string (capitalized go) " to " stamp "?") :context context
+      (answer (cells/list-dialog :title (string (util/capitalized go) " to " stamp "?") :context context
                                  :summary cost :tone :warn :hint (string "enter " go "  esc stay")
                                  :rows [;(if (empty? edits) []
                                            [{:label (string (edits-words edits) ", and going back would lose " (edits-them edits) ".")}])
                                         ;moves
                                         ;(if (empty? edits)
                                            [{:label "Sessions, memory and settings stay; nodecode restarts on it once nothing is running."}
-                                            (runs (string (capitalized go) " to #" number) "go")]
+                                            (runs (string (util/capitalized go) " to #" number) "go")]
                                            [(runs "Keep the edits first, as a change you can come back to" "keep")
                                             (runs "Discard the edits into git stash first" "discard")])])
               (if (empty? edits)
-                (string (capitalized go) " to #" number " does it.")
+                (string (util/capitalized go) " to #" number " does it.")
                 "Keep the edits first, as a change you can come back to, or discard them into git stash; then it goes.")))))
 
 (defn- history-go-words [number how]

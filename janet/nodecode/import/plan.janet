@@ -1022,7 +1022,7 @@
     (if (and rival (not (and (config-present? "channels" platform) (not (plan :overwrite)))))
       (add-item plan "channels" "conflict" :fact f :destination (string "channels." platform)
                 :reason (string (string/join rival " and ") " and " (string/join ws " and ") " both have a "
-                                (string/ascii-upper (string/slice platform 0 1)) (string/slice platform 1)
+                                (util/capitalized platform)
                                 " bot; kept " (string/join rival " and ") ", left " (string/join ws " and ") "'s out"))
       (do (when (v f :token) (put kept platform ws))
         (plan-channel plan f))))

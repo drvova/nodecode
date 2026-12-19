@@ -540,7 +540,7 @@
   (def t (string/trim (peg/replace ~(* " Run \"/profile help" (any 1) -1) "" t)))
   (if-let [[word near] (peg/match ~(* "no profile verb \"" (<- (to "\"")) "\"." (? (* " Did you mean " (<- (to "?")) "?")) -1) t)]
     (string "No verb named “" word "”: " (if near (string "did you mean " near "? ") "") "/profile help lists them")
-    (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
+    (util/capitalized t)))
 
 (defn- with-refusal
   "F's answer, or its refusal as the one line it is."
@@ -744,7 +744,7 @@
                      (if-let [f (dialog/off-loop-failure r)] (show model (string "Could not read /web: " f) :error-p true)
                        # The answer's words are the CLI's: a sentence here.
                        (let [t (string (r 0))
-                             t (if (and (r 1) (pos? (length t))) (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1)) t)]
+                             t (if (r 1) (util/capitalized t) t)]
                          (show model t :error-p (r 1) :title "/web"))))))
 
 # ---------------------------------------------------------------- /import

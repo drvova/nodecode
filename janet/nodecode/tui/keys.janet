@@ -9,6 +9,7 @@
 
 (import ../term/message :as msg)
 (import ../paths)
+(import ../util)
 (import ../json)
 (import ./theme)
 (import ../ui/list)
@@ -229,7 +230,7 @@
   (string (if (chord :ctrl) "Ctrl+" "") (if (chord :alt) "Alt+" "") (if (chord :shift) "Shift+" "")
           (cond row (row 1)
                 (string? code) (string/ascii-upper code)
-                (let [n (string code)] (string (string/ascii-upper (string/slice n 0 1)) (string/slice n 1))))))
+                (let [n (string code)] (util/capitalized n)))))
 
 (defn keybind-line-label
   "Every chord KEYMAP binds to the slash LINE joined with \" / \", or nil."

@@ -75,6 +75,13 @@
     (buffer/push-byte out ch))
   (string (if neg "-" "") out))
 
+(defn capitalized
+  "S (any value, nil as empty) with its first letter up and the rest as it
+  is: how a refusal or a summary opens a sentence."
+  [s]
+  (def s (string (or s "")))
+  (if (empty? s) s (string (string/ascii-upper (string/slice s 0 1)) (string/slice s 1))))
+
 (defn lines [s] (string/split "\n" (string s)))
 
 (defn count-occurrences [haystack needle]

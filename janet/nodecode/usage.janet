@@ -619,7 +619,7 @@
   (def totals (field usage "totals"))
   (def cost (field totals "cost_usd"))
   (def phrase (range-phrase (field usage "range")))
-  (string (string/ascii-upper (string/slice phrase 0 1)) (string/slice phrase 1) ", "
+  (string (util/capitalized phrase) ", "
           (if cost (usd-text cost) (counted (or (field totals "calls") 0) "model call"))
           " across " (counted (or (field totals "sessions") 0) "session") "."))
 

@@ -111,7 +111,7 @@
     (string/has-suffix? "_file" name) (string (display-label (string/slice name 0 -6)) " file")
     (empty? name) name
     (let [s (string/replace-all "_" " " (string/replace-all "-" " " name))]
-      (string (string/ascii-upper (string/slice s 0 1)) (string/slice s 1)))))
+      (util/capitalized s))))
 
 (defn channel-id
   "The channel NAMED names: slack for slack, channel-slack or nodecode-channel-slack."

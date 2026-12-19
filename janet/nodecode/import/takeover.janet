@@ -240,8 +240,6 @@
 
 (def watch-state @{:absent 0 :task nil :serving false})
 
-(defn- capitalized [s] (string (string/ascii-upper (string/slice s 0 1)) (string/slice s 1)))
-
 (defn watch-step
   "One look at the held bots: none held -> :idle; the foreign gateway up ->
   :waiting; gone for fewer than `absent-looks' looks in a row -> :gone; gone
@@ -265,7 +263,7 @@
                 platform))
       (write-held [])
       (unless (empty? on)
-        (def names (string/join (map capitalized on) " and "))
+        (def names (string/join (map util/capitalized on) " and "))
         (def many (> (length on) 1))
         (try
           (do (each platform on (*ensure-cell* (string "channel-" platform)))

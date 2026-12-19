@@ -744,7 +744,7 @@
                              (show model (navigated-text model cmd r) :held true))
                            # The gateway's words, as a sentence: "Nothing to redo".
                            (show model (let [t (string (or (r "message") (r "status")))]
-                                         (if (empty? t) t (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
+                                         (util/capitalized t))
                                  :error-p true)))))
 
 # --------------------------------------------------------------- /changes
@@ -969,7 +969,7 @@
                                     (string/join (array/slice ["default" ;efforts] 0 -2) ", ") " or " (last efforts)
                                     "; /think alone opens the list"))
                     (api-call model "POST" (string "/api/gateway/sessions/" sid "/effort") {"effort" (if (= word "default") :null word)}
-                              (fn [model v] (if (v :error) (refuse (let [e (string (v :error))] (if (empty? e) e (string (string/ascii-upper (string/slice e 0 1)) (string/slice e 1)))))
+                              (fn [model v] (if (v :error) (refuse (util/capitalized (v :error)))
                                               (do (paint/refresh-target model)
                                                 (show model (string "Reasoning effort: " (if (= word "default") "Default" word))))))))))
   nil)
@@ -992,7 +992,7 @@
       (api-call model "POST" (string "/api/gateway/sessions/" sid "/evict") {"percent" percent}
                 (fn [model v] (if (v :error)
                                 (let [e (string (v :error))]
-                                  (show model (string (string/ascii-upper (string/slice e 0 1)) (string/slice e 1)) :error-p true))
+                                  (show model (util/capitalized e) :error-p true))
                                 (let [n (v "evicted_turn_count")]
                                   (show model (string "Evicted " n " turn" (if (= 1 n) "" "s") " from the context"))))))
       nil)))
@@ -1091,7 +1091,7 @@
 
 (defn- sentence "TEXT with its first letter up, as the TUI's lines are." [text]
   (def t (string/trim (string text)))
-  (if (empty? t) t (string (string/ascii-upper (string/slice t 0 1)) (string/slice t 1))))
+  (util/capitalized t))
 
 (defn- snapshot-name-refusal
   "Why NAME cannot name a snapshot, in the field's words: the store's

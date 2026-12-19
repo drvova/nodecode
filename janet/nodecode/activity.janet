@@ -820,7 +820,7 @@
 
 (defn tool-name-words "Tool NAME as words: `spotify_search' reads `Spotify search'." [name]
   (def words (string/join (filter |(not (empty? $)) (peg/match ~(any (+ (set "_-. ") (<- (some (if-not (set "_-. ") 1))))) name)) " "))
-  (if (pos? (length words)) (string (string/ascii-upper (string/slice words 0 1)) (string/slice words 1)) name))
+  (if (pos? (length words)) (util/capitalized words) name))
 
 (defn tool-id-key?
   "Whether argument KEY holds an id -- `id', `playlist_id', `trackIds'."
