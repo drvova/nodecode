@@ -1286,7 +1286,16 @@
           (cond (= code :enter) (when on-input (on-input model (dialog :input)))
                 (= code :escape) (if on-input (on-input model nil) (put dialog :input-label nil))
                 (dialog-input-key dialog code :ctrl ctrl :alt alt)))
-        delta (when (pos? count) (put dialog :selection (past-headings rows (wrap-selection (dialog :selection) count delta) delta)))
+        delta (when (pos? count)
+                (if (and (dialog :view-height) (not (find |($ :value) rows)))
+                  # Rows that take nothing (a report): no highlight to walk,
+                  # so the arrows move the view a row, the edge stopping it.
+                  (let [h (dialog :view-height)
+                        off (max 0 (min (- count h) (+ (or (dialog :view-offset) 0) delta)))]
+                    (put dialog :view-offset off)
+                    # The selection at the edge the view moved toward keeps it there.
+                    (put dialog :selection (if (pos? delta) (min (dec count) (+ off h -1)) off)))
+                  (put dialog :selection (past-headings rows (wrap-selection (dialog :selection) count delta) delta))))
         # While a query is typed the arrows, Home and End edit it, ahead of
         # a list's own use of them (Sessions folds, the page jumps).
         (and (pos? (length (or (dialog :search) "")))
