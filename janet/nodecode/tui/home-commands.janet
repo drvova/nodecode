@@ -26,6 +26,7 @@
 (import ../client)
 (import ../account)
 (import ../profiles)
+(import ../verbs)
 (import ../import/worlds)
 (import ./dialog)
 (import ./composer)
@@ -732,6 +733,21 @@
        (when notice (show model notice :error-p error-p))
        nil))
 
+(defn open-profile-help
+  "/profile help: the verbs as a list, each its words beside what it does;
+  Enter on one says its own help.  COMMAND is the command as typed."
+  [model command]
+  (dialog/open-picker-dialog
+    model (string command " help")
+    (seq [v :in profiles/profile-verbs :when (not (v :internal))]
+      (row :label (verbs/verb-label v) :detail (v :summary) :value (v :name)))
+    (fn [model verb]
+      (show model (profiles/profile-command ["help" verb] :command command) :title (string command " help " verb))
+      nil)
+    :subtitle "A profile is a home of its own: its config, secrets, store, layer and gateway"
+    :hint "enter its help  esc close  ↑↓ navigate")
+  nil)
+
 (defn profile-command
   "/profile with ARGS: a home's name alone opens what it takes; `list'
   opens the roster, which lists every home, this shell's among them;
@@ -745,6 +761,7 @@
   (cond
     (and (= 1 (length words)) (record-of (words 0))) (open-profile-actions model (words 0))
     (and (= 1 (length words)) (= "list" (string/ascii-lower (words 0)))) (open-profiles model)
+    (and (= 1 (length words)) (index-of (string/ascii-lower (words 0)) ["help" "--help" "-h"])) (open-profile-help model command)
     (and (= "switch" (string/ascii-lower (get words 0 ""))) (= 2 (length words))) (switch-here model (words 1) (or line (string "/profile " args)) command)
     (let [[ok v] (try [true (profiles/profile-command words :command command)] ([e] [false e]))]
       (cond ok (show model v)

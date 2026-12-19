@@ -992,6 +992,21 @@ print(json.dumps(res))
   (check (string/find "~/.nodecode" screen) screen)
   (press model :escape))
 
+(deftest "/profile help lists the verbs as a titled list, each beside what it does; Enter says one verb's help"
+  (def model (frame-model 100 30))
+  (run-line model "/profile help")
+  (def d (dialog/current model))
+  (check (= "/profile help" (d :title)) (d :title))
+  (check (index-of "export NAME PATH [--whole]" (labels model)) (string/format "%j" (labels model)))
+  (check (= "run NAME here, now: this shell comes back in that home"
+            ((find |(= "switch" ($ :value)) (d :rows)) :detail)))
+  # One row per verb, never a wrapped line starting at column 0.
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (not (string/find "\n      credentials" screen)) screen)
+  (dialog/picker-reseat-selection d "switch")
+  (press model :enter)
+  (check (string/has-prefix? "usage: /profile switch NAME" (status-said model)) (status-said model)))
+
 (deftest "/profile: a home that is a git checkout offers Pull its distribution"
   (def plain (util/path-join home-dir "plain-home"))
   (def dist (util/path-join home-dir "dist-home"))

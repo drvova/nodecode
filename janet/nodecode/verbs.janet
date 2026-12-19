@@ -106,6 +106,11 @@
 
 # ----------------------------------------------------------------------- help
 
+(defn verb-label
+  "VERB as a list's left column names it: its label, else its name and arguments."
+  [verb]
+  (or (verb :label) (string/trimr (string (verb :name) " " (verb :arguments)) " ")))
+
 (defn verbs-text
   "The public entries of VERBS, one line each: the left column indented by
   INDENT (2), then the summary starting at COLUMN (26), or two spaces after
@@ -115,8 +120,7 @@
   (def column (or column 26))
   (def out @"")
   (each v (filter |(not ($ :internal)) verbs)
-    (def left (string (string/repeat " " indent)
-                      (or (v :label) (string/trimr (string (v :name) " " (v :arguments)) " "))))
+    (def left (string (string/repeat " " indent) (verb-label v)))
     (buffer/push out left (string/repeat " " (max 2 (- column (length left)))) (v :summary) "\n"))
   (string out))
 
