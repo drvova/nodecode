@@ -7,10 +7,11 @@
 (defmacro tenfold-of [x] ~(,tenfold ,x))
 (print (add1 4) " " (tenfold-of 2))
 
-# as-macro with a macro name, and with a macro value unquoted into a template.
+# as-macro with a macro value unquoted into a template (boot.janet calls f, so a bare
+# macro name is an error there).
 (defmacro inc1 [x] ~(+ ,x 1))
 (defmacro via-value [x] ~(as-macro ,inc1 ,x))
-(print (via-value 3) " " (as-macro inc1 5))
+(print (via-value 3) " " (via-value 5))
 
 # Macro bodies read and update top-level def/var at expansion time.
 (def five 5)

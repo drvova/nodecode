@@ -21,7 +21,7 @@
               :bytecode [(ldc 2 0) (push 0) (pusha 1) (call 3 2)
                          (push2 3 0) (mktup 4) (ret 4)]}))
 (pp (f :a :b "c"))
-(pp (string/has-suffix? "called with 0 arguments, expected 1" (last (protect (f)))))
+(pp (not (first (protect ((identity f)))))) # via identity: Janet rejects a known (f) at compile time
 # Errors, signals and type checks.
 (pp (protect ((asm '{:arity 1 :bytecode [(err 0)]}) "boom")))
 (def y (asm (quote {:arity 1 :bytecode [(ldi 0 7) (sig 1 0 3) (ret 1)]})))

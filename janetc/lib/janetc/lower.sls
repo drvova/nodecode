@@ -1378,11 +1378,14 @@
       ;; jregister-core! in the runtime). The space keeps the form unspellable in Janet source.
       [(|janetc register-core|) (lambda (a env) `(jregister-core! ',(car a) ,(lower (car a) env)))]
       ;; boot.janet: (as-macro f & args) is (f ;args), expanded at compile time. f is a macro's
-      ;; name or a function value, typically a macro unquoted into a template: (as-macro ,assert x).
+      ;; function value, typically a macro unquoted into a template: (as-macro ,assert x).
       [(as-macro)
        (lambda (a env)
          (let ([f (cond [(procedure? (car a)) (car a)]
-                        [(and (symbol? (car a)) (not (bound? env (car a))) (hashtable-ref macros (car a) #f))]
+                        ;; boot.janet calls f itself: a symbol called with arguments looks up its
+                        ;; argument (a macro's name is not resolved), as real Janet fails here.
+                        [(and (symbol? (car a)) (pair? (cdr a)))
+                         (fail "(macro) expected string, symbol, keyword, array, tuple, table, struct or buffer, got ~a" ($describe (cadr a)))]
                         [else (fail "as-macro: ~a is not a macro or compile-time function" ($describe (car a)))])])
            (lower (apply f (cdr a)) env)))]
       ;; A def in the condition is visible in both branches (specials.c janetc_if condscope).
