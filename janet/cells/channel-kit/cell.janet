@@ -352,15 +352,19 @@
 (define-cell channel-kit
   :section ["channels"]
   :command ["channels" (fn [args sid] (channels-command args sid))
-            "The channel adapters: status, setup, pair CODE, unpair USER, paired"]
+            "The channel adapters: status, setup, pair CODE, unpair USER, paired"
+            :args "[setup CHANNEL|pair CODE|unpair USER|paired]"]
   :command ["sethome" (fn [args sid] (sethome-command args sid))
-            "Make this channel the bot's home: restarts, pairing requests and refusals are said here"]
+            "Make this channel the bot's home: restarts, pairing requests and refusals are said here"
+            :args "[here|off]"]
   :command ["agent" (fn [args sid] (agent-command args sid (command-source)))
-            "Which agent answers here, and handing this room to another"]
+            "Which agent answers here, and handing this room to another"
+            :args "[NAME|default]"]
   :command ["threads" (fn [args sid] (board-command args sid))
             "Every open thread, by who moves next"]
   :command ["voice" (fn [args sid] (voice-command args sid))
-            "Voice: how this room's answers come back -- words, or voice messages too"]
+            "Voice: how this room's answers come back -- words only (off), a voice message for voice notes (on) or for every answer (tts)"
+            :args "[on|tts|off|replies]"]
   :route ["GET" "/api/channels" channels-route-get]
   :route ["POST" "/api/channels" channels-route-post]
   :route ["/api/transcribe" transcribe-route]

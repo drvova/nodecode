@@ -2698,7 +2698,7 @@
 (defn slash-catalog
   "Every command a caller with no shell runs, in /help order: the builtins
   with a headless arm, then each cell's command a builtin does not shadow.
-  {name description session trigger? reads?} each, as GET
+  {name description session trigger? reads? args?} each, as GET
   /api/gateway/slash lists them."
   []
   @[;(seq [[n session] :in headless-builtins]
@@ -2707,6 +2707,7 @@
            :when (not (find-builtin n))]
        (def o @{"name" n "description" (or (c :description) "") "session" (not= false (c :session))})
        (when (c :trigger) (put o "trigger" (c :trigger)))
+       (when (c :args) (put o "args" (c :args)))
        (unless (empty? (or (c :reads) [])) (put o "reads" (map |(string/ascii-lower (string $)) (c :reads))))
        o)])
 

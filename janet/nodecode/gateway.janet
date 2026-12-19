@@ -76,7 +76,7 @@
 (put-in cells/state [:commands "index"]
         (cells/command-entry "index" (fn index-slash [args sid] ((slot/resolve api-slot 'index-slash) args sid))
                              "What you keep: the meter, the picker, a search through it, a fresh pin"
-                             [:trigger "$"]))
+                             [:trigger "$" :args "[TEXT|reload]"]))
 
 (defn operator-token
   "The operator token, resolved once as upstream's boot does: the

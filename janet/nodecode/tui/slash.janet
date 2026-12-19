@@ -109,7 +109,7 @@
 (defn set-gateway-commands
   "Replace the copy of the gateway's cell commands with ENTRIES, as GET
   /api/gateway/slash lists them ({\"name\" \"description\" \"session\"
-  \"trigger\" \"reads\"} each); a name a builtin answers to, or a blank one,
+  \"trigger\" \"reads\" \"args\"} each); a name a builtin answers to, or a blank one,
   is dropped.  Of a command's reads the ones this shell knows are kept
   (:draft); a newer gateway's others drop."
   [entries]
@@ -117,12 +117,14 @@
        (seq [e :in (or entries [])
              :let [name (get e "name")
                    trigger (get e "trigger")
-                   reads (get e "reads")]
+                   reads (get e "reads")
+                   args (get e "args")]
              :when (and (string? name) (pos? (length name)) (not (find-builtin name)))]
          (entry name (let [d (get e "description")] (if (string? d) d "")) :owner :gateway
                 :session (not= false (get e "session"))
                 :trigger (when (and (string? trigger) (pos? (length trigger))) trigger)
-                :reads (if (and (indexed? reads) (index-of "draft" reads)) [:draft] [])))))
+                :reads (if (and (indexed? reads) (index-of "draft" reads)) [:draft] [])
+                :args (when (and (string? args) (pos? (length args))) args)))))
 
 (var fallback-names
   "Names the line shell's handlers answer (tui/commands fills it): a line

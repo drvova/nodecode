@@ -87,6 +87,7 @@
   (check (= false ((by "help") "session")) "/help acts on no session")
   (check (= true ((by "undo") "session")))
   (check (= "$" ((by "index") "trigger")) "the index opens on $")
+  (check (= "[TEXT|reload]" ((by "index") "args")) "a cell command lists the words it takes")
   (check (string/has-prefix? "What you keep" ((by "index") "description"))))
 
 (deftest "POST slash: help, unknown, a shell's own, aliases"

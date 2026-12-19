@@ -230,21 +230,24 @@
 
 (defn command-entry
   "The catalog entry of the command NAME a cell declares: F answering it,
-  DESCRIPTION, and OPTS (:trigger :reads :session, as define-cell takes
-  them) checked here, where the cell's mistake can still be named."
+  DESCRIPTION, and OPTS (:trigger :reads :session :args, as define-cell
+  takes them) checked here, where the cell's mistake can still be named."
   [name f desc opts &opt cell]
   (def o (table ;(or opts [])))
   (each k (keys o)
-    (unless (index-of k [:trigger :reads :session])
-      (error (string "/" name ": a command takes :trigger, :reads and :session, not " k))))
+    (unless (index-of k [:trigger :reads :session :args])
+      (error (string "/" name ": a command takes :trigger, :reads, :session and :args, not " k))))
   (def trigger (o :trigger))
   (unless (or (nil? trigger) (and (string? trigger) (= 1 (length trigger))))
     (error (string "/" name ": :trigger is one character, as \"$\"")))
   (def reads (or (o :reads) []))
   (unless (and (indexed? reads) (all |(= :draft $) reads))
     (error (string "/" name ": :reads takes a list of :draft, not " (string/format "%j" reads))))
+  (def args (o :args))
+  (unless (or (nil? args) (string? args))
+    (error (string "/" name ": :args is the words it takes, as \"[on|off]\"")))
   {:fn f :description (or desc "") :cell cell :trigger trigger :reads (tuple ;reads)
-   :session (not= false (o :session))})
+   :session (not= false (o :session)) :args args})
 
 (defn define-cell
   "Declare what this cell adds. Clauses, any number of each:
@@ -257,7 +260,8 @@
         as the draft's first; :reads [:draft] -- it is handed the
         composer's text as a :draft keyword argument; :session false --
         it acts on no session, so a client with none open runs it as it
-        is.  It answers TEXT, or [TEXT DIALOG] (list-dialog), or [TEXT
+        is; :args \"[on|off]\" -- the words it takes, as its usage line
+        shows them.  It answers TEXT, or [TEXT DIALOG] (list-dialog), or [TEXT
         DIALOG EFFECTS], each effect what the shell that ran it does:
         [:clipboard TEXT] copies TEXT, [:draft TEXT :how :set|:insert|:append]
         puts it in the composer, [:open SESSION :prompt TEXT] opens that

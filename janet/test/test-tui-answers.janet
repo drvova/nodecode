@@ -362,4 +362,21 @@
   (check (empty? asked) "nothing reached the gateway")
   (slash/set-gateway-commands []))
 
+(deftest "answers: a cell command's help word shows the words it takes and its choices, the line kept"
+  (def asked @[])
+  (def was cc/api-call)
+  (set cc/api-call (fn [model method path body then] (array/push asked body) (then model @{"text" "ran"})))
+  (slash/set-gateway-commands [@{"name" "voice" "description" "How answers come back" "args" "[on|tts|off|replies]"}
+                               @{"name" "threads" "description" "Every open thread"}])
+  (def model (frame-model 100 30))
+  (each [line usage] [["/voice help" "Usage: /voice [on|tts|off|replies] · How answers come back"]
+                      ["/threads -h" "Usage: /threads · Every open thread"]]
+    (editor/reset (model :editor))
+    (commands/execute-slash-command model line)
+    (check (= usage (status-said model)) (string line ": " (status-said model)))
+    (check (= line (editor/value (model :editor))) (string line ": the line stays")))
+  (check (empty? asked) "nothing runs at the gateway")
+  (set cc/api-call was)
+  (slash/set-gateway-commands []))
+
 (finish)
