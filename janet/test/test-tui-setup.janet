@@ -623,7 +623,7 @@
     (type-string model "abc")
     (check (frame-carries? model "Bot token  ***") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     # The summary gives way, saying so.
-    (check (frame-carries? model "… 9 more lines") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (frame-carries? model "… 13 more lines") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     (press model :escape)))
 
 (def long-guide
@@ -645,7 +645,7 @@
     (channel-setup/open-channel-setup model "discord")
     (settle model |(and $ ($ :input-label)))
     (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
-    (check (rows-carry? rows "4 more lines: a taller window shows them") (string/join rows "\n"))
+    (check (rows-carry? rows "6 more lines: a taller window shows them") (string/join rows "\n"))
     (check (not (rows-carry? rows "6. send it a message")) "the last step is one of them")
     (check (rows-carry? rows "Bot token") "the field keeps its row")
     # Full screen has no more rows to give here: said, and not that every
@@ -682,6 +682,61 @@
   (check (not (rows-carry? rows "more lines")) (string/join rows "\n"))
   (check (rows-carry? rows "Name") "the field still shows")
   (dialog/set-dialog model nil))
+
+(def long-guide-tails
+  ["bot user and its scopes" "OAuth & Permissions" "connections:write (xapp-)"
+   "never in the config file itself" "want it to answer in" "once the channel is running"])
+
+(deftest "gateway setup: a guide cut for a short panel stops between steps, never inside one"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[80 24] [80 20] [80 22] [56 18] [56 26] [40 16] [40 22] [30 10] [30 14]]
+      (def model (frame-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def text (string/join rows "\n"))
+      (check (rows-carry? rows "more lines") (string/format "%dx%d cut: %s" w h text))
+      (eachp [i tail] long-guide-tails
+        (when (rows-carry? rows (string (inc i) ". "))
+          (check (string/find (last (string/split " " tail)) text) (string/format "%dx%d step %d whole: %s" w h (inc i) text))))
+      (when (rows-carry? rows "side first:")
+        (check (rows-carry? rows "1. ") (string/format "%dx%d no heading over no step: %s" w h text)))
+      (press model :escape))))
+
+(deftest "gateway setup: on a narrow panel the cut's marker keeps its count whole"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism long-guide)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[40 16] [30 10]]
+      (def model (frame-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def marker (find |(string/find "more lines" $) rows))
+      (check (and marker (peg/match ~(* (any " ") "… " :d+ " more lines" (any " ") -1) marker))
+             (string/format "%dx%d: %j" w h marker))
+      (press model :escape))))
+
+(deftest "gateway setup: the line saying the channel is on while set up wraps whole on an 80-col panel"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism)))
+  (defer (set channel-setup/make-call saved)
+    (each [w h] [[80 30] [56 30]]
+      (def model (frame-model w h))
+      (channel-setup/open-channel-setup model "discord")
+      (settle model |(and $ ($ :input-label)))
+      (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+      (def at (find-index |(string/find "✓ channel-discord is on" $) rows))
+      (check at (string/join rows "\n"))
+      (check (string/find "turns it off" (string/join (array/slice rows at (min (length rows) (+ at 3))) " "))
+             (string/format "%dx%d: %s" w h (string/join rows "\n")))
+      (check (not (rows-carry? rows "you save…")) "not clipped")
+      # The rest hangs under the text, past the mark.
+      (check (string/has-prefix? (string/repeat " " (+ 2 (- (length (rows at)) (length (string/triml (rows at)))))) (rows (inc at)))
+             (string/format "hung: %j" (rows (inc at))))
+      (press model :escape))))
 
 (deftest "gateway setup: a resize wraps the guide again at the new width"
   (def saved channel-setup/make-call)

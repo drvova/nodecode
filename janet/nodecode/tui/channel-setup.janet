@@ -43,23 +43,38 @@
   gateway lane's (setup-call) unless a test gives its own."
   setup-call)
 
+(defn- hung
+  "TEXT wrapped to ROOM, its first row led by LEAD and the rest hung under
+  it, in TONE: one part of the summary."
+  [text room lead tone &opt lead-tone]
+  (def lead-width (text/display-width lead))
+  (def hang (string/repeat " " lead-width))
+  (seq [[j l] :pairs (text/wrap text (max 20 (- room lead-width 1)))]
+    (def head (if (zero? j) lead hang))
+    (if (and lead-tone (zero? j)) [(seg :text head :tone lead-tone) (seg :text l :tone tone)]
+      [(seg :text (string head l) :tone tone)])))
+
 (defn summary-rows
-  "The finished steps, a line each, then what the open step says."
-  [setup]
+  "The finished steps, then what the open step says, wrapped to ROOM: a
+  part each, a part an array of rows."
+  [setup room]
   @[;(seq [[text ok] :in (setup :done)]
        (def [mark tone] (case ok :refused ["✗ " :danger] false ["- " :muted] nil ["- " :muted] ["✓ " :success]))
-       [(seg :text mark :tone tone) (seg :text text :tone :foreground)])
-    ;(if-let [[text tone] (setup :said)] [[(seg :text text :tone (or tone :danger))]] [])])
+       (hung text room mark :foreground tone))
+    ;(if-let [[text tone] (setup :said)] [(hung text room "" (or tone :danger))] [])])
 
 (defn- wrapped-summary
-  "D, a step's dialog, its summary SUMMARY then (LINES room): text wrapped
-  to the panel's room, wrapped again when a resize changes it."
-  [model d summary lines]
+  "D, a step's dialog, its summary SETUP's finished steps then (LINES room),
+  parts of rows: wrapped to the panel's room, wrapped again when a resize
+  changes it, a cut for a short panel falling between parts."
+  [model setup d lines]
   (put d :on-width (fn [d panel]
                      (def room (dialog/docked-panel-room panel))
-                     (unless (= room (d :wrap-room))
-                       (put d :wrap-room room)
-                       (put d :summary-rows @[;summary ;(lines room)]))))
+                     (unless (= room (d :summary-room))
+                       (put d :summary-room room)
+                       (def parts [;(summary-rows setup room) ;(lines room)])
+                       (put d :summary-breaks (reduce |(array/push $0 (+ (last $0) (length $1))) @[0] parts))
+                       (put d :summary-rows (array/concat @[] ;parts)))))
   ((d :on-width) d (max 8 (model :term-width)))
   d)
 
@@ -91,15 +106,13 @@
   "The open step of SETUP as a dialog."
   [model setup]
   (def title (string "Set up " (cs/channel-label setup)))
-  (def summary (summary-rows setup))
   # The header is sized by the panel (dialog/dialog-header-row-count): no
   # blank rows held for a summary not there yet, and on a short window
-  # the blanks and the summary's last rows give way, never the step's
-  # field or rows.
-  (def common [:kind :channel-setup :summary-rows summary
-               :on-cancel (fn [model] (leave model setup))])
-  (defn reply [text] (fn [model _] (act model setup |(cs/reply $ text)) nil))
-  (cond
+  # the blanks and the summary's last parts give way, never the step's
+  # field or rows.  LINES: what the open step adds under the finished ones.
+  (var lines (fn [room] []))
+  (def common [:kind :channel-setup :on-cancel (fn [model] (leave model setup))])
+  (wrapped-summary model setup (cond
     (setup :busy)
     (dialog/picker-dialog :title title :rows @[] :empty-label "…" :hint "esc close" ;common)
     (= :channel (setup :step))
@@ -112,14 +125,9 @@
           field (setup :field)
           secret (= :token (setup :step))
           # Where the first token comes from, the steps the line view
-          # numbers, wrapped under one another over the field.
+          # numbers, wrapped under one another over the field; the heading
+          # one part with the first step, never shown over none.
           steps (if secret (cs/guide-steps setup) [])
-          guide (fn [room]
-                  (if (empty? steps) []
-                    [[(seg :text (string "On " (cs/channel-label setup) "'s side first:") :tone :muted)]
-                     ;(seq [[i step] :pairs steps
-                            [j l] :pairs (text/wrap step (max 20 (- room 6)))]
-                        [(seg :text (string (if (zero? j) (string/format "  %d. " (inc i)) "     ") l) :tone :foreground)])]))
           d (dialog/picker-dialog :title title :input ""
                                   :input-label (if secret (cs/display-label noun) (string/replace-all "_" " " (field "name")))
                                   :input-secret secret
@@ -129,7 +137,11 @@
                                                      (string (if hint (string hint "…, ") "") "kept in a 0600 file, never shown"))
                                                    (or (field "doc") ""))
                                   :hint "enter save  esc close  ctrl+u clear" ;common)]
-      (wrapped-summary model d summary guide)
+      (set lines (fn [room]
+                   (def parts (seq [[i step] :pairs steps] (hung step room (string/format "  %d. " (inc i)) :foreground)))
+                   (when (pos? (length parts))
+                     (array/insert (parts 0) 0 [(seg :text (string "On " (cs/channel-label setup) "'s side first:") :tone :muted)]))
+                   parts))
       (put d :on-input (fn [model text]
                          (cond
                            (nil? text) (do (dialog/set-dialog model nil) (leave model setup))
@@ -143,17 +155,15 @@
     (let [failed (setup :check-failed)
           # A refusal is read whole, wrapped to the panel's row; a check
           # that read the token is a list of short lines, kept as they are.
-          lines (fn [room]
-                  (seq [l :in (if failed (mapcat |(text/wrap $ (max 20 (- room 2))) (setup :check)) (setup :check))]
-                    [(seg :text (string "  " l) :tone (if failed :danger :muted))]))]
-      (wrapped-summary
-        model
-        (dialog/picker-dialog :title title :context (if failed "The check refused the token" "What the token sees")
+          tone (if failed :danger :muted)]
+      (set lines (fn [room]
+                   (seq [l :in (setup :check)]
+                     (if failed (hung l room "  " tone) @[[(seg :text (string "  " l) :tone tone)]]))))
+      (dialog/picker-dialog :title title :context (if failed "The check refused the token" "What the token sees")
                           :rows (if failed @[(row :label "Paste another token" :value "e")]
                                   @[(row :label "Go on" :value "") (row :label "Paste another token" :value "e")])
                           :on-select (fn [model v] (act model setup |(cs/reply $ v)) nil) :kind :channel-setup
-                          :on-cancel (fn [model] (leave model setup)))
-        summary lines))
+                          :on-cancel (fn [model] (leave model setup))))
     (= :wait (setup :step))
     (let [since (os/clock :monotonic)
           d (dialog/picker-dialog :title title :context "Waiting" :rows @[]
@@ -189,22 +199,21 @@
     (= :launch-failed (setup :step))
     # The channel was set up but did not connect: no Done; why, in red,
     # and a way back to the token and the fields before Close.
-    (wrapped-summary
-      model
+    (do
+      (set lines (fn [room] [(hung (or (setup :failure) "") room "  " :danger)]))
       (dialog/picker-dialog :title (string (cs/channel-label setup) " did not connect")
                             :hint "enter choose  esc close  ↑↓ navigate"
                             :rows @[(row :label "Fix it" :value "f" :detail "the tokens and the fields again, each as it stands")
                                     (row :label "Close" :value :close)]
                             :on-select (fn [model v] (if (= v :close) nil (do (act model setup |(cs/reply $ v)) nil)))
                             :kind :channel-setup
-                            :on-cancel (fn [model] (leave model setup)))
-      summary
-      (fn [room] (seq [l :in (text/wrap (or (setup :failure) "") (max 20 (- room 2)))]
-                   [(seg :text (string "  " l) :tone :danger)])))
+                            :on-cancel (fn [model] (leave model setup))))
     (dialog/picker-dialog :title title :context "Done" :hint "enter close"
                           :rows @[(row :label "Close" :value :close
                                        :detail (if (setup :channel) (string "change it any time: /gateway setup " (setup :channel)) ""))]
-                          :on-select (fn [model _] nil) ;common)))
+                          :on-select (fn [model _] nil) ;common))
+    # Read after the step has set its own.
+    lines))
 
 (set refresh
      (fn [model setup] (dialog/set-dialog model (step-dialog model setup))))

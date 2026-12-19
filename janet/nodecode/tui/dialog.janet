@@ -599,13 +599,17 @@
   "DIALOG's summary rows the panel has room for (:summary-cap, set where the
   panel is measured): the first ones, so the list keeps rows of its own,
   the last of them a muted line saying how many went and what shows them
-  (:summary-more), never a cut nothing marks."
+  (:summary-more), never a cut nothing marks.  A summary of wrapped parts
+  names where each starts (:summary-breaks, row indexes): the cut falls
+  there, never inside a part."
   [dialog]
   (def rows (or (dialog :summary-rows) []))
   (def cap (min (length rows) (max 1 (or (dialog :summary-cap) (length rows)))))
   (if (= cap (length rows)) rows
-    (let [hidden (- (length rows) (dec cap))]
-      @[;(array/slice rows 0 (dec cap))
+    (let [fits (dec cap)
+          shown (if-let [breaks (dialog :summary-breaks)] (max 0 ;(filter |(<= $ fits) breaks)) fits)
+          hidden (- (length rows) shown)]
+      @[;(array/slice rows 0 shown)
         [(seg :text (string "… " hidden " more lines" (or (dialog :summary-more) "")) :tone :muted)]])))
 
 (defn bare-header?
@@ -1180,7 +1184,11 @@
       # The way to the rest named only where it shows them all.
       (put dialog :summary-more (if (and chord (not fullscreen) (not (pos? over-full)))
                                   (string ": " (string/ascii-lower (keys/key-chord-label chord)) " shows them")
-                                  ": a taller window shows them"))))
+                                  ": a taller window shows them"))
+      # A narrow panel keeps the count whole: the way to the rest goes.
+      (when (> (lay/segs-display-width (last (summary-shown dialog)))
+               (- (max 8 (model :term-width)) docked-panel-pad-left docked-panel-pad-right 1))
+        (put dialog :summary-more nil))))
   (def chrome (+ (dialog-header-row-count dialog tight) footer-rows))
   (def hidden (- (length (or (dialog :summary-rows) [])) (length (summary-shown dialog))))
   (def width (max 8 (model :term-width)))
@@ -1220,8 +1228,12 @@
 (defn dialog-fullscreen-hint "[chord verb] of the fullscreen toggle when it would show more." [model dialog]
   (when-let [chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]
     (def verb (if (model :dialog-fullscreen) "restore"
-                (let [[docked reach whole] (docked-dialog-heights model dialog)]
-                  (and (< docked (min reach whole)) "full screen"))))
+                (let [[docked reach whole] (docked-dialog-heights model dialog)
+                      # The rows a summary cut at a part's start leaves
+                      # unused are the panel's all the same: full screen
+                      # shows more only past them.
+                      slack (if-let [cap (dialog :summary-cap)] (- cap (length (summary-shown dialog))) 0)]
+                  (and (< (+ docked slack) (min reach whole)) "full screen"))))
     (and verb [(string/ascii-lower (keys/key-chord-label chord)) verb])))
 
 (defn- docked-panel-chrome
