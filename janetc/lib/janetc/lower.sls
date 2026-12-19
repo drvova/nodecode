@@ -126,6 +126,9 @@
   ;; The position of the form whose body is being lowered: a body form without a position of
   ;; its own is under that one, not under the form before it.
   (define eval-body-map '(-1 . -1))
+  ;; Under ref-vars?: the position of the program's top-level form being lowered, for the
+  ;; :source-map its entries get as in Janet (specials.c defleaf), with fn-source-file.
+  (define user-map #f)
 
   (define (fail fmt . args) (error 'janetc (apply format fmt args)))
 
@@ -764,13 +767,17 @@
   ;; are not registered; vars are, by eval-top-var and under ref-vars?.
   (define (binding-entries names attrs env)
     (let ([kvs (var-attr-kvs names attrs env)])
-      (map (lambda (n) `($setdyn ',n ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map))))
+      (map (lambda (n) `($setdyn ',n ($make-table ,@kvs ,(kw-ref ($kw "value")) ,(mangle n) ,@(eval-source-map attrs))))
            (filter (lambda (n) (not (memv #\space (string->list (symbol->string n))))) names))))
   ;; Under runtime eval, the :source-map key and value an entry gets (specials.c defleaf).
-  (define (eval-source-map)
-    (if eval-env
-        (list (kw-ref ($kw "source-map")) `',(source-map-tuple))
-        '()))
+  (define (eval-source-map . attrs)
+    (cond [eval-env (list (kw-ref ($kw "source-map")) `',(source-map-tuple))]
+          [(and ref-vars? user-map (not ct-lowering?)
+                ;; a statically resolved eval's def already carries eval's :source-map
+                (not (and (pair? attrs) (exists (lambda (a) (and (jstruct? a) (not (eq? jnil ($get a ($kw "source-map")))))) (car attrs)))))
+           (list (kw-ref ($kw "source-map"))
+                 `',(list (if (string? fn-source-file) fn-source-file jnil) (car user-map) (cdr user-map)))]
+          [else '()]))
   (define (source-map-tuple)
     (list (if (string? eval-source) eval-source jnil) (car eval-map) (cdr eval-map)))
   ;; Code for the keys and values of a definition's attributes (specials.c handleattr).
@@ -861,6 +868,9 @@
         '(void)
         (let ([f (expand-macros (car forms) env)] [more (cdr forms)])
          (fluid-let ([eval-map (if eval-env (or (sourcemap-of f) (sourcemap-of (car forms)) eval-body-map) eval-map)]
+                     [user-map (if (and ref-vars? top? (= fn-depth 0) (not eval-env))
+                                   (or (sourcemap-of (car forms)) (sourcemap-of f) user-map)
+                                   user-map)]
                      [top-form (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?)) f top-form)]
                      [top-token (if (and top? (= fn-depth 0) fn-source-marks? (not ct-lowering?))
                                     (begin (set! top-counter (+ top-counter 1))
@@ -909,7 +919,7 @@
                                [last (caar (last-pair binds))])
                            (define t (temp "v"))
                            `(let* ,(if (null? more) (append binds `((,t ,last))) binds)
-                              (let* ,(map (lambda (n) `(,(mangle n) (jvar-entry! ',n ,(mangle n) ,@(var-attr-kvs names (reverse (cdr (reverse (cddr f)))) env)))) names)
+                              (let* ,(map (lambda (n) `(,(mangle n) (jvar-entry! ',n ,(mangle n) ,@(var-attr-kvs names (reverse (cdr (reverse (cddr f)))) env) ,@(eval-source-map (reverse (cdr (reverse (cddr f)))))))) names)
                                 ,(if (null? more) t (lower-body* more env2 top?)))))
                      (let* ([env2 (fluid-let ([top-binding? (and top? (= fn-depth 0))]) (extend env names))]
                             [entries (if (and top? (eq? (car f) 'def))
