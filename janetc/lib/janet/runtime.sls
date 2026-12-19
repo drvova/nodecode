@@ -7919,7 +7919,15 @@
                               jnil)])
                   (unless (eq? v jnil) (hashtable-set! out k v)))))
             (hashtable-keys e))
-          (loop (hashtable-ref protos e #f))))
+          ;; janetc's root env holds no entries: core bindings live in the image registry.
+          ;; Reaching it stands for reaching Janet's core env, whose entries env-lookup lists.
+          (if (eq? e $root-env)
+              (begin
+                (fill-core-registry!)
+                (vector-for-each
+                  (lambda (k) (unless (hashtable-contains? out k) (hashtable-set! out k (hashtable-ref $load-image-dict k jnil))))
+                  (hashtable-keys $load-image-dict)))
+              (loop (hashtable-ref protos e #f)))))
       out))
 
 )
