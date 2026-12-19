@@ -2731,4 +2731,14 @@ print(json.dumps({"seen": seen}))
   (put model :standby-fork {"id" "s-fork" "parent_id" "s-parent"})
   (check (= "s-parent" (app/resume-target model "s-fork" nil)) "an unsent fork: the session it came from"))
 
+(deftest "a short window's one-row composer counts the draft lines above the one it shows"
+  (def model (m/make-model :session-id "s"))
+  (frame/update model (msg/window-size 60 10))
+  (editor/insert (model :editor) (string/join (seq [i :range [0 10]] (string "row " i)) "\n"))
+  (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/has-prefix? "  ↑9 row 9" $) rows) (string "the lines above counted in the indent: " (string/format "%q" rows)))
+  (put (model :editor) :row 0) (put (model :editor) :col 0)
+  (def top (map mouse/plain-frame-row (frame/compose-frame model)))
+  (check (find |(string/has-prefix? "   > row 0" $) top) (string "the first line keeps its >: " (string/format "%q" top))))
+
 (finish)

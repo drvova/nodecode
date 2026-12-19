@@ -866,9 +866,12 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
           s (first segs)
           [above] (editor/hidden-lines ed)
           # The one row still says it is the prompt: a `>' in its indent, on
-          # the draft's first line, as the box draws it.
-          segs (if (and s (>= indent 2) (zero? above) (string/has-prefix? (lay/spaces indent) (s :text)))
-                 [(seg :text (string (lay/spaces (- indent 2)) "> ") :tone (if steering :tool :muted))
+          # the draft's first line, as the box draws it; on a later line,
+          # `↑N' there says N lines of the draft are above it, as the box's
+          # "+N lines above" row does.
+          mark (if (zero? above) ">" (string "↑" above))
+          segs (if (and s (>= indent (inc (theme/text-display-width mark))) (string/has-prefix? (lay/spaces indent) (s :text)))
+                 [(seg :text (string (lay/spaces (- indent 1 (theme/text-display-width mark))) mark " ") :tone (if steering :tool :muted))
                   (merge s {:text (string/slice (s :text) indent)})
                   ;(array/slice segs 1)]
                  segs)]
