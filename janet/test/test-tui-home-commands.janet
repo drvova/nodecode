@@ -1027,6 +1027,12 @@ print(json.dumps(res))
   (run-line model "/rename Short one")
   (check (= "Named: Short one" (status-said model)) "a title that fits says nothing of a cut")
   (check (deep= ["あいうえ" true] (commands/title-within "あいうえお" 4)) "characters, never bytes")
+  # F2's field names it the same way: cut at a word, and said so.
+  (commands/rename-session model "s-home" "")
+  (type-string model "A plain ascii session title that keeps going and going well past the edge")
+  (press model :enter)
+  (check (= "A plain ascii session title that keeps going and going well past" (get-in (last calls) [2 "title"])) (get-in (last calls) [2 "title"]))
+  (check (string/find "cut to 64 characters" (status-said model)) (status-said model))
   (set commands/api-call was))
 
 (deftest "/cancel with no turn running says so in a sentence; with one, it stops it"

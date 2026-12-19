@@ -2023,7 +2023,7 @@
   (commands/rename-session model "s-slash" "old")
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (rows-carry? rows "first prompt's line names it") (string/join rows "\n"))
-  (check (rows-carry? rows "One line, at most 64 characters;") "its start too")
+  (check (rows-carry? rows "One line; past 64 characters") "its start too")
   (press model :escape))
 
 (deftest "slash menu: a row with no key takes the key lane for its words"

@@ -276,26 +276,35 @@
           space (last (string/find-all " " (string/slice line 0 (inc end))))]
       [(string/trimr (string/slice line 0 (or space end))) true])))
 
+(defn- name-session
+  "Name SID TEXT, cut at a word to 64 characters, and say the name now in
+  effect, the cut and a fork's wait included.  REFUSE takes the gateway's
+  refusal (else said as one); AFTER runs with the name once named."
+  [model sid text &named refuse after]
+  (def [title cut] (title-within text 64))
+  (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
+            (fn [model v]
+              (if (v :error) (if refuse (refuse (v :error)) (show model (v :error) :error-p true))
+                (do (when (= sid (session-id model)) (put model :session-title (v "title")))
+                  (show model (named-text model (v "title")
+                                          (string (if cut " · cut to 64 characters" "")
+                                                  (if (v "pending") " · kept once you send a prompt" ""))))
+                  (when after (after model (v "title"))))))))
+
 (defn rename-session
   "Ask for SID's new name in DIALOG's field (pre-filled with CURRENT), then
-  POST it; AFTER runs with the new name once named, and with nil when the
+  name it; AFTER runs with the new name once named, and with nil when the
   rename is cancelled (Esc) -- the list it came from takes the screen back."
   [model sid current &opt after]
   (def d (dialog/picker-dialog :title "Rename session" :input-label "Name" :input (if (string? current) current "")
-                               :input-max 64
-                               :input-context "One line, at most 64 characters; left empty, the first prompt's line names it"
+                               :input-context "One line; past 64 characters it is cut at a word; left empty, the first prompt's line names it"
                                :hint (if after "enter save  esc back" "enter save  esc cancel")))
   (put d :on-input
        (fn [model text]
          (dialog/set-dialog model nil)
          (if (nil? text)
            (when after (after model nil))
-           (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" text}
-                     (fn [model v]
-                       (if (v :error) (show model (v :error) :error-p true)
-                         (do (when (= sid (session-id model)) (put model :session-title (v "title")))
-                           (show model (named-text model (v "title") (if (v "pending") " · kept once you send a prompt" "")))
-                           (when after (after model (v "title"))))))))))
+           (name-session model sid text :after after))))
   (dialog/set-dialog model d)
   nil)
 
@@ -1573,14 +1582,9 @@
                                                            (when-let [t (format/text? (model :session-label))]
                                                              (when (string/has-prefix? "Fork of " t)
                                                                (first (title-within (util/first-line (string/trim t)) 64))))))
-                             (let [[title cut] (title-within args 64)]
-                               (api-call model "POST" (string "/api/gateway/sessions/" sid "/title") {"title" title}
-                                         # A refusal keeps the line to fix, as the usage's does.
-                                      (fn [model v] (if (v :error) (refuse-args model "rename" args (v :error))
-                                                         (do (put model :session-title (v "title"))
-                                                             (show model (named-text model (v "title")
-                                                                                     (string (if cut " · cut to 64 characters" "")
-                                                                                             (if (v "pending") " · kept once you send a prompt" ""))))))))))
+                             # A refusal keeps the line to fix, as the usage's does.
+                             (let [line (typed-line "rename" args)]
+                               (name-session model sid args :refuse |(composer/refuse-line model line $))))
                            [model nil])
                 "export" (fn [model args]
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
