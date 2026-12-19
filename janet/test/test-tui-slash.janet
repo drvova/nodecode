@@ -2701,6 +2701,7 @@
   (def at (find-index |(string/has-prefix? "13 calls were" $) shown))
   (check (and at (not (string/has-suffix? "." (shown at))) (= "note, $0.002." (last (string/split "or a " (string (shown at) " " (shown (inc at)))))))
          (string/format "the sentence goes on on the next row: %j" shown))
+  (press model :escape))
 
 (deftest "slash: names that start with the prefix rank above alias matches, and Tab writes what the ghost shows"
   (def order (names (slash/suggestions "/re")))
