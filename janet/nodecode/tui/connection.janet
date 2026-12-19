@@ -364,7 +364,7 @@
       # The verdict leads: it is what the box is for, and a narrow one cuts the end.
       :label (string/join [(check :label) ;(if (key 1) [(key 1)] []) (check :name)] " · ")}
      ;(seq [[mark text] :in (check :rows)]
-        {:heading true :label text
+        {:heading true :label text :wrap true
          :mark (case mark :ok "✓" :no "✗" :claim "?" " ")
          :mark-tone (case mark :ok :success :no :danger :claim :tool :muted)
          :tone (and (nil? mark) :muted)})]))

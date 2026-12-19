@@ -1084,11 +1084,6 @@
 
 # ------------------------------------------------- /status, /usage, /account
 
-(defn- text-rows [text]
-  # Empty text is no rows (not one blank row): a caller's "none" stands.
-  (def t (string/trimr (or text "")))
-  (if (empty? (string/trim t)) @[] (seq [l :in (string/split "\n" t)] (row :label l))))
-
 (defn open-usage-dialog "What every session spent: today, 7 days, 30 days, all." [model &opt args]
   (usage-dialog/open-usage model args)
   nil)
@@ -1126,11 +1121,11 @@
 
 (defn failed-cell-rows
   "The organism report's cells that failed, one row each: the cell, its
-  state and the whole reason, read across the row."
+  state and the whole reason, wrapped at the panel's width."
   [text]
   (seq [c :in (cell-status-lines text) :when (cell-failed? c)]
     (row :label (string (c :name) " " (c :state) (if (c :error) (string ": " (c :error)) ""))
-         :tone :danger)))
+         :tone :danger :wrap true)))
 
 (defn open-status-dialog
   "The serving organism right now: version, uptime, the target, cells that
@@ -1157,10 +1152,13 @@
                                 ;(let [cells (cell-status-rows (rep "cells"))]
                                    (if (empty? cells) [(row :label "none loaded: /cells turns one on" :tone :muted)] cells))])
                  (dialog/forget-visible-memo d)
-                 (admin-call model "usage" ["today"]
-                             (fn [model text _]
-                               (array/concat (d :rows) [(row :label "Today" :heading true) ;(text-rows text)])
-                               (dialog/forget-visible-memo d))))))
+                 # Today as /usage draws it: its sentences wrapped, its
+                 # figures in columns.
+                 (api-call model "GET" "/api/gateway/usage?range=today" nil
+                           (fn [model v]
+                             (array/concat (d :rows) [(row :label "Today" :heading true)
+                                                      ;(usage-dialog/usage-dialog-rows model "today" v :report true)])
+                             (dialog/forget-visible-memo d))))))
   (put d :on-select (fn [model _] (dialog/set-dialog model d) (refresh model) nil))
   (refresh model)
   nil)

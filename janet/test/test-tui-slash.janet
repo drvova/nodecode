@@ -2678,4 +2678,28 @@
   (check (empty? posted) "nothing refused is sent")
   (set home/api-call was))
 
+(deftest "/privacy and /usage at 56 columns: a fact or a sentence wider than the panel wraps, not cut"
+  (def model (frame-model 56 18))
+  (put model :target @{"provider" "p-wrap" "model" "m-wrap"})
+  (def key ["p-wrap" "m-wrap"])
+  (put connection/connection-checks key
+       @{:level :not-private :name "Proxy" :label "Not private"
+         :rows [[:no "Kept 30 days, linked to your account (ZDR: no, the provider keeps it)"]]})
+  (commands/open-privacy-dialog model)
+  (def screen (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+  (check (and (string/find "the provider keeps it)" screen) (not (string/find "(ZDR…" screen))) screen)
+  (put connection/connection-checks key nil)
+  (press model :escape)
+  (stub-account @{"/api/gateway/usage?range=7d"
+                  (merge (usage-answer "7d") @{"side_calls" @{"calls" 13 "cost_usd" 0.002}})})
+  (put model :client @{})
+  (frame/run-slash model "/usage 7d")
+  (def d (dialog/current model))
+  (frame/compose-frame model)
+  (def shown (map |($ :label) (dialog/picker-visible-rows d)))
+  (def at (find-index |(string/has-prefix? "13 calls were" $) shown))
+  (check (and at (not (string/has-suffix? "." (shown at))) (= "note, $0.002." (last (string/split "or a " (string (shown at) " " (shown (inc at)))))))
+         (string/format "the sentence goes on on the next row: %j" shown))
+  (press model :escape))
+
 (finish)

@@ -86,11 +86,17 @@
   "RANGE's rows in the /usage dialog, each keyed by RANGE so its tab shows
   them: the account's slabs, the sentence, the totals, the models, the
   costliest sessions -- Enter opens one -- and the folders.  A nil USAGE is
-  a read still out; a refusal is said in one row."
-  [model range usage]
+  a read still out; a refusal is said in one row.  REPORT draws them for
+  /status: no account, no tab key, no marks, no stat columns, nothing
+  Enter opens."
+  [model range usage &named report]
   (defn r [words detail &named value mark tone detail-yields heading no-size detail-cols]
-    (row :key range :label words :detail detail :value value :mark (or mark "") :mark-tone (or tone :muted)
-         :detail-yields detail-yields :heading heading :no-size no-size :detail-cols detail-cols))
+    (row :key (if report "" range) :label words :detail detail :value (unless report value)
+         :mark (or (unless report mark) "") :mark-tone (or tone :muted)
+         :detail-yields detail-yields :heading heading :no-size no-size
+         # /status's facts beside them keep their values: no columns of
+         # its own lay the stats' label column wider.
+         :detail-cols (unless report detail-cols)))
   # NO-SIZE: names of any length (a session's title) are cut at the column
   # the others set, not widen it past the stats' names.
   (defn table [title header items name-of detail &opt value no-size]
@@ -111,10 +117,11 @@
           unpriced (field totals "unpriced")
           since (usage/since-text usage)]
       @[# The nodecode.ai account first, as the footer's meter last read it.
-        ;(or (account-slab-rows model range) [])
+        ;(or (unless report (account-slab-rows model range)) [])
         (r (usage/headline usage) (string (if since (string "since " since " · ") "") "API-equivalent prices")
            :mark "■" :tone :accent :detail-yields true)
-        ;(seq [s :in (usage/sentences usage)] (r s ""))
+        # Each sentence read whole, wrapped at the panel's width.
+        ;(seq [s :in (usage/sentences usage)] (put (r s "") :wrap true))
         # The stats: each value in a column of its own, right-aligned, and
         # its words after it, padded to one width so they start at one
         # column.  Narrow, the words go whole and the value stays clean.
@@ -141,7 +148,7 @@
                 |(string (field $ "model"))
                 |(string (util/grouped (or (field $ "calls") 0)) " · " (format/share-percent (field $ "cached_share"))
                          " · " (format/usd-text (field $ "cost_usd"))))
-        ;(table (if cost "Costliest sessions" "Busiest sessions") "enter opens one" sessions
+        ;(table (if cost "Costliest sessions" "Busiest sessions") (if report "folder · time · spend" "enter opens one") sessions
                 |(let [title (field $ "title")] (if (and (string? title) (pos? (length title))) title (string (field $ "id"))))
                 |(string (usage/folder-tail (field $ "folder")) " · " (usage/ms-text (field $ "ms")) " · "
                          (if (field $ "cost_usd") (format/usd-text (field $ "cost_usd"))

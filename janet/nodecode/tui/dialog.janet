@@ -67,7 +67,8 @@
   panel closes their gaps, then drops the last whole, then cuts the label;
   :detail is what shows where no columns are laid), and :label-segs and
   :detail-segs, segments painting the label or the detail (their text the
-  same) in their tones."
+  same) in their tones, and :wrap (prose read whole: a label wider than
+  the panel goes on over :continuation rows, not cut)."
   [& kvs]
   (def r @{:key "" :label "" :detail "" :suffix "" :path "" :mark "" :mark-tone :muted
            :tone nil :value nil :heading false})
@@ -169,19 +170,36 @@
 (defn- tab-value [dialog]
   (when-let [tabs (dialog :tabs) tab (get tabs (dialog :tab))] (tab :value)))
 
+(defn- wrapped-rows
+  "ROWS with each :wrap row (a sentence, a reason: prose read whole) wider
+  than ROOM, the panel's, broken into :continuation rows under its label."
+  [rows room]
+  (if (or (nil? room) (not (find |($ :wrap) rows))) rows
+    (array/concat
+      @[]
+      ;(seq [r :in rows]
+         (def lead (+ (if (pos? (length (r :key))) (+ 2 (theme/text-display-width (r :key))) 0)
+                      (if (pos? (length (r :mark))) (inc (theme/text-display-width (r :mark))) 0)))
+         (def lines (if (r :wrap) (text/wrap (r :label) (max 8 (- room lead))) [(r :label)]))
+         (if (< (length lines) 2) [r]
+           [(merge r {:label (first lines)})
+            ;(seq [l :in (array/slice lines 1)]
+               (picker-row :label l :key (r :key) :tone (r :tone) :heading (r :heading) :continuation true))])))))
+
 (defn picker-visible-rows
   "The rows DIALOG shows: the selected tab's, then those the query answers,
   best first (a stable sort, so rows of equal standing keep their order),
   and after them each :search-stays row (an action, as `Add a backup…'),
-  which no query hides."
+  which no query hides; a :wrap row wrapped at the panel's width."
   [dialog]
   (def rows (dialog :rows))
   (def search (dialog :search))
+  (def room (dialog :wrap-room))
   (if (and (dialog :filtered-for) (= (dialog :filtered-for) search))
     rows
     (let [memo (dialog :visible-memo)
           tab (tab-value dialog)]
-      (if (and memo (= (memo 0) rows) (= (memo 1) search) (= (memo 2) tab) (= (memo 3) (length rows)))
+      (if (and memo (= (memo 0) rows) (= (memo 1) search) (= (memo 2) tab) (= (memo 3) (length rows)) (= (memo 5) room))
         (memo 4)
         (let [tab-match (get (get (dialog :tabs) (dialog :tab)) :match)
               shown (if tab (filter |(if tab-match (tab-match $ tab) (= ($ :key) tab)) rows) rows)
@@ -190,9 +208,10 @@
                           (dialog :search-filter) ((dialog :search-filter) shown search)
                           (dialog :search-match) (filter |((dialog :search-match) $ search) shown)
                       (list/rank shown search |(unless ($ :heading) [($ :label) ($ :key) ($ :detail) ;(if (bytes? ($ :search)) [($ :search)] [])])))
-              out (if (empty? search) found
-                    [;found ;(filter |(and ($ :search-stays) (not (index-of $ found))) shown)])]
-          (put dialog :visible-memo [rows search tab (length rows) (array ;out)])
+              out (wrapped-rows (if (empty? search) found
+                                  [;found ;(filter |(and ($ :search-stays) (not (index-of $ found))) shown)])
+                                room)]
+          (put dialog :visible-memo [rows search tab (length rows) (array ;out) room])
           (array ;out))))))
 
 (defn forget-visible-memo [dialog] (put dialog :visible-memo nil))
@@ -702,6 +721,8 @@
   "Hand WIDTH, the panel's, to DIALOG's :on-width before its rows are read:
   a pane whose rows are wrapped text (/btw) wraps them again at it."
   [dialog width]
+  # A :wrap row's room: past the scrollbar and the marker, which may show.
+  (put dialog :wrap-room (- (docked-panel-room width true) 2))
   (when-let [f (dialog :on-width)] (f dialog width)))
 
 (defn dialog-content-rows "Body rows DIALOG's content fills at WIDTH." [dialog width]

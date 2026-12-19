@@ -1020,6 +1020,8 @@ print(json.dumps(res))
   (var cells "")
   (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "1" "pid" 1 "cells" cells}})))
   (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (def api commands/api-call)
+  (set commands/api-call (fn [model method path body then] (then model @{})))
   (defn footer [model]
     (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
   (def model (frame-model 100 30))
@@ -1045,7 +1047,8 @@ print(json.dumps(res))
   (check (string/find "Runtime" (footer model)) "Up comes back to the top")
   (press model :escape)
   (set commands/lane-call lane)
-  (set commands/admin-call admin))
+  (set commands/admin-call admin)
+  (set commands/api-call api))
 
 (deftest "/rename past 64 characters cuts at a word and says so"
   (stub)
@@ -1120,11 +1123,14 @@ print(json.dumps(res))
   (check (= "loaded · peripheral · 0.1.0" ((rows 0) :detail)) ((rows 0) :detail))
   (check (= :danger ((rows 1) :tone)) "a failed cell stands out"))
 
+(var- status-api nil)
 (defn- status-screen [w h cells]
   (def lane commands/lane-call)
   (def admin commands/admin-call)
   (set commands/lane-call (fn [model msg then] (then model {"response" {"version" "0.9.1-janet.468" "pid" 25543 "cells" cells}})))
   (set commands/admin-call (fn [model verb args then] (then model "" nil)))
+  (def api commands/api-call)
+  (unless (= api status-api) (set commands/api-call (fn [model method path body then] (then model @{}))))
   (def model (frame-model w h))
   (put model :target @{"provider" "anthropic" "model" "claude-sonnet-x"})
   (commands/open-status-dialog model)
@@ -1132,6 +1138,7 @@ print(json.dumps(res))
   (press model :escape)
   (set commands/lane-call lane)
   (set commands/admin-call admin)
+  (set commands/api-call api)
   screen)
 
 (deftest "/status puts a cell that failed under Needs a look, with its whole reason"
@@ -1142,7 +1149,7 @@ print(json.dumps(res))
   (check (not (string/find "· symbol ·" screen)) "the reason is not split into words"))
 
 (deftest "/status at 40 columns keeps each fact's value, cut inside it, not dropped"
-  (def screen (status-screen 40 16 "channel-kit 0.1.0 peripheral LOADED\nchannel-telegram 0.1.0 peripheral LOADED\ncron 2.0.0 peripheral FAILED: cell.janet: unknown symbol\n"))
+  (def screen (status-screen 40 16 "channel-kit 0.1.0 peripheral LOADED\nchannel-telegram 0.1.0 peripheral LOADED\ncron 2.0.0 peripheral FAILED: bad\n"))
   (check (peg/find '(* "Version" :s+ "0.9.1") screen) screen)
   (check (peg/find '(* "Default model" :s+ "claude") screen) screen)
   (check (peg/find '(* "channel-kit" :s+ "loaded") screen) screen))
@@ -1496,5 +1503,24 @@ print(json.dumps(res))
   (check (string/find "↓ 1.8k · $0.03" (head 100)) "the ↑ count goes first")
   (check (and (string/find "0.6%/1M" (head 30)) (not (string/find "s-home" (head 30)))) (string "30: " (head 30)))
   (os/setenv "NODECODE_CONTEXT_TOKENS" nil))
+
+(deftest "/status at 80 columns: a failed cell's reason and today's sentences wrap, not cut"
+  (def api commands/api-call)
+  (set commands/api-call
+       (fn [model method path body then]
+         (then model (if (= path "/api/gateway/usage?range=today")
+                       @{"range" "today" "from" "2026-12-19T00:00:00Z"
+                         "totals" @{"cost_usd" 0.007 "calls" 2 "sessions" 1 "turns" 1 "cached_share" 0.945 "saved_usd" 0.02}
+                         "side_calls" @{"calls" 1 "cost_usd" 0.0004}
+                         "sessions" @[@{"id" "s-1" "title" "Markdown table with 15-word cells" "folder" "/home/x/work" "ms" 2700 "cost_usd" 0.007}]}
+                       @{:error "no such route"}))))
+  (set status-api commands/api-call)
+  (def screen (status-screen 80 40 "cron 2.0.0 peripheral FAILED: cell.janet: unknown symbol checkpoint/terminal-kinds (line 623)\n"))
+  (set commands/api-call api)
+  (check (string/find "(line 623)" screen) screen)
+  (check (string/find "Reusing the prompt from cache saved about $0.02." screen) screen)
+  (check (string/find "1 call was side work" screen) screen)
+  (check (string/find "Markdown table with 15-word cells" screen) "the session's title whole")
+  (check (not (string/find "…" (first (string/split "enter  refresh" screen)))) screen))
 
 (finish)
