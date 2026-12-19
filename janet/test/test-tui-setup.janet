@@ -623,7 +623,7 @@
     (type-string model "abc")
     (check (frame-carries? model "Bot token  ***") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     # The summary gives way, saying so.
-    (check (frame-carries? model "… 11 more lines") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
+    (check (frame-carries? model "more lines") (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
     (press model :escape)))
 
 (deftest "gateway setup: on a short window the line saying the channel is on stays, the field's note giving way first"
@@ -773,5 +773,48 @@
     (check (not (rows-carry? rows "Create New App …")) (string/join rows "\n"))
     (press model :escape)
     (press fresh :escape)))
+
+(def discord-guide
+  "discord.com/developers/applications: New Application, and give it a name; on its Bot page: Reset Token, then Copy - nothing else on Discord's side: the check below switches on Message Content and makes the invite link")
+
+(defn session-model
+  "A W x H frame over a session with a title and a prompt: not the landing screen."
+  [w h]
+  (def model (m/make-model :session-id "s-setup"))
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+  (put model :transcript-dirty true)
+  (put model :session-title "Tea")
+  (frame/update model (msg/window-size w h))
+  model)
+
+(deftest "gateway setup: a short window's panel takes the rows up to the header for its guide, the field's note giving way"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism discord-guide)))
+  (defer (set channel-setup/make-call saved)
+    (def model (session-model 56 18))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def text (string/join rows "\n"))
+    (check (rows-carry? rows "makes the invite link") (string "the whole guide shows:\n" text))
+    (check (not (rows-carry? rows "more lines")) (string "nothing folded:\n" text))
+    (check (rows-carry? rows "Bot token  (empty)") (string "the field stays:\n" text))
+    (check (= "Tea" (string/trim (rows 0))) (string "the header stays over it:\n" text))
+    (press model :escape)))
+
+(deftest "gateway setup: under 14 rows the panel keeps no blank row past the line under the field"
+  (def saved channel-setup/make-call)
+  (set channel-setup/make-call (fn [model] (discord-organism discord-guide)))
+  (defer (set channel-setup/make-call saved)
+    (def model (session-model 30 10))
+    (channel-setup/open-channel-setup model "discord")
+    (settle model |(and $ ($ :input-label)))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def text (string/join rows "\n"))
+    (def field (find-index |(string/find "Bot token" $) rows))
+    (def keys (find-index |(string/find "enter  save" $) rows))
+    (check (and field keys (= 2 (- keys field))) (string "one row, where a refusal is said, between the field and the keys:\n" text))
+    (check (rows-carry? rows "on while you set it") (string "the summary has the row:\n" text))
+    (press model :escape)))
 
 (finish)

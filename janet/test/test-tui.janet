@@ -2928,4 +2928,19 @@ print(json.dumps({"seen": seen}))
     (def h (string/trim (mouse/plain-frame-row ((m/hidden-row 80 w) 0))))
     (check (= above h) (string/format "%d: %q" w h))))
 
+(deftest "a docked list on a window under 14 rows keeps no blank row over its keys"
+  (def model (m/make-model :session-id "s"))
+  (array/push (get-in model [:state :tail-rows]) @{:kind :text :role "user" :text "hi" :text-rev 0})
+  (put model :transcript-dirty true)
+  (frame/update model (msg/window-size 100 30))
+  (dialog/open-picker-dialog model "Sessions" @[(dialog/picker-row :label "first session" :value 1)
+                                                (dialog/picker-row :label "second session" :value 2)]
+                             nil :searchable true)
+  (each h [10 12]
+    (frame/update model (msg/window-size 40 h))
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (def last-row (find-index |(string/find "second session" $) rows))
+    (check (and last-row (string/find "esc  close" (get rows (inc last-row) "")))
+           (string "40x" h ": the keys right under the list: " (string/format "%q" rows)))))
+
 (finish)

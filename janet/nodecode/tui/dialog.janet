@@ -1198,6 +1198,12 @@
                            (docked-dialog-list-rows dialog w surface h :lead-width lead
                                                     :lead (and lead (picture-segs (dialog :picture) surface))))})))
 
+(defn- docked-panel-top-rows
+  "The blank rows over a docked panel's header: one, none on a short
+  window, whose every row goes to the list."
+  [model]
+  (if (m/shell-footer? (max 4 (model :term-height))) 1 0))
+
 (defn docked-dialog-heights
   "[docked reach whole] for DIALOG in MODEL's window."
   [model dialog]
@@ -1220,7 +1226,10 @@
                (footed-reach height)
                (min (- height (if (paint/home-screen? model) 1 2) (if (model :turn-in-flight) 1 0))
                     (dec (footed-reach 14)))))
-  (def footer-rows (+ (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) 2))
+  # The rows round the header and the body: the footer's, the panel's
+  # blank top row (none under 14 rows) and the row past its last
+  # (`dialog-panel-rows' draws one fewer than it spans).
+  (def footer-rows (+ (if (= :none (dialog :footer-hints)) 0 (if tight 1 3)) (docked-panel-top-rows model) 1))
   # A summary taller than the reach leaves the list (two rows of it, or
   # all it has; a field every row of its own, the line under it being
   # where a refusal is said) gives up its last rows: the list stays
@@ -1230,6 +1239,10 @@
   (put dialog :summary-cap nil)
   (put dialog :input-context-yields nil)
   (def full (if (m/shell-footer? height) (- height 3 (if (model :turn-in-flight) 1 0)) reach))
+  # A tight window's panel whose summary is more than the reach holds (a
+  # channel's guide) takes the rows up to the header: they would show
+  # only the transcript's last lines, and the guide fewer of its own.
+  (def lends (and tight (> (length (or (dialog :summary-rows) [])) 1) (nil? (dialog :header-rows))))
   (defn cut-summary []
     (let [body (let [rows (dialog-body-height dialog (max 8 (model :term-width)))]
                  (if (dialog :input-label) rows (min 2 rows)))
@@ -1237,7 +1250,7 @@
           over (fn [room] (- (+ (dialog-header-row-count dialog tight) footer-rows body) room))
           fullscreen (model :dialog-fullscreen)
           # The landing screen's panel reaches the rows up to the top (below).
-          room (cond fullscreen (max reach full) (and (not tight) (paint/home-screen? model)) (- height 3) reach)
+          room (cond (or fullscreen lends) (max reach full) (and (not tight) (paint/home-screen? model)) (- height 3) reach)
           chord (first (get (model :keymap) :toggle-dialog-fullscreen []))]
       (def [over-here over-full] [(over room) (over full)])
       (when (and (> summary 1) (pos? over-here) (nil? (dialog :header-rows)))
@@ -1253,10 +1266,11 @@
   (cut-summary)
   # A cut into the summary's first part (the walk's state: a cell it
   # turned on) takes the field's note away first, a refusal never: the
-  # note only explains the field.
+  # note only explains the field.  On a tight window any cut does, where
+  # the summary then shows more: a guide's step tells more than the note.
   (def first-part (get (dialog :summary-breaks) 1))
   (def kept |(dec (length (summary-shown dialog))))
-  (when (and (dialog :summary-cap) first-part (< (kept) first-part)
+  (when (and (dialog :summary-cap) first-part (or lends (< (kept) first-part))
              (pos? (length (or (dialog :input-context) ""))) (not= :danger (dialog :input-context-tone)))
     (def before (kept))
     (put dialog :input-context-yields true)
@@ -1275,7 +1289,7 @@
   # whole), so a taller window never lists fewer; a short one leaves the
   # mark its room.
   (def landing (and (not tight) (paint/home-screen? model)))
-  (def reach (if landing (- height 3) reach))
+  (def reach (cond landing (- height 3) (and lends (> wants reach)) (max reach full) reach))
   # Over a short transcript the panel may take the rows its text leaves
   # blank (a row to spare): a long list then shows more of itself, and no
   # line of the conversation is pushed off.
@@ -1309,12 +1323,6 @@
                       slack (if-let [cap (dialog :summary-cap)] (- cap (length (summary-shown dialog))) 0)]
                   (and (< (+ docked slack) (min reach whole)) "full screen"))))
     (and verb [(string/ascii-lower (keys/key-chord-label chord)) verb])))
-
-(defn- docked-panel-top-rows
-  "The blank rows over a docked panel's header: one, none on a short
-  window, whose every row goes to the list."
-  [model]
-  (if (m/shell-footer? (max 4 (model :term-height))) 1 0))
 
 (defn- docked-panel-chrome
   "[header footer]: the rows DIALOG's docked panel gives its header and its
