@@ -39,6 +39,7 @@
 (import ../ui/text)
 (import ./execs :as tui-execs)
 (import ./gc-report)
+(import ./setup)
 (import ./paint)
 
 (def row dialog/picker-row)
@@ -788,9 +789,14 @@
                   # The preview answers the reading: its status goes (show
                   # skips an empty text, so it is cleared here).
                   (composer/show-status model nil)
+                  # A plan that lands nothing (an empty folder) offers no
+                  # Import: only the way out.
+                  (def landing (pos? (first (setup/summary-counts text))))
                   (dialog/open-picker-dialog
                     model "Import"
-                    [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
+                    (if landing
+                      [(row :label "Import" :value true :detail "land it as planned") (row :label "Not now" :value false)]
+                      [(row :label "Close" :value false :detail (string "nothing in " named " to bring over"))])
                     (fn [model yes]
                       (when yes
                         (show model "import: bringing it over…")
@@ -800,7 +806,7 @@
                     :kind :import :context (string " " named)
                     # It lands keys, memory and skills: nothing until asked,
                     # so a stray Enter brings nothing over.
-                    :selection 1
+                    :selection (if landing 1 0)
                     # Each line whole, wrapped to the dialog: a path cut short
                     # says nothing of what would land.
                     :summary-rows (seq [l :in (string/split "\n" (string/trimr text))

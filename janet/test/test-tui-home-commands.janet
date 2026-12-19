@@ -597,7 +597,7 @@
 
 (deftest "/import: the homes found and a folder, then the preview, then Import"
   (def ops @[])
-  (set home/admin-call (fn [model op args then] (array/push ops [op args]) (then model "would land: 2 skills" false)))
+  (set home/admin-call (fn [model op args then] (array/push ops [op args]) (then model "would land: 2 skills\nsummary: 2 to import · 0 skipped · 0 conflicts · 0 errors" false)))
   (def model (frame-model))
   (run-line model "/import")
   (check (= "A folder…" (last (labels model))))
@@ -609,6 +609,20 @@
   (press model :up)
   (press model :enter)
   (check (deep= ["import" [{"source" "/tmp/elsewhere"} true]] (last ops)) "Import lands it"))
+
+(deftest "/import of a folder that holds nothing to bring over offers only Close"
+  (def was home/admin-call)
+  (def ops @[])
+  (set home/admin-call (fn [model op args then] (array/push ops args)
+                         (then model "import: /tmp/empty (dry run — nothing written)\nsummary: 0 to import · 0 skipped · 0 conflicts · 0 errors" false)))
+  (def model (frame-model))
+  (run-line model "/import /tmp/empty")
+  (check (deep= @["Close"] (labels model)) (string/format "%j" (labels model)))
+  (check (string/find "nothing in /tmp/empty" ((first ((dialog/current model) :rows)) :detail)))
+  (press model :enter)
+  (check (= 1 (length ops)) "Enter on Close imports nothing")
+  (check (nil? (dialog/current model)) "and closes the dialog")
+  (set home/admin-call was))
 
 (deftest "/gc: the dialog, the counters and a fresh window"
   (def f (gc-report/timed (fn [x] :work) (fn [x] (+ x 1))))
@@ -989,7 +1003,7 @@ print(json.dumps(res))
   (home/import-preview model "claude-code" "Claude Code")
   (check (string/find "reading Claude Code" (status-said model)) "reading, said")
   (def long-path (string "[skills] would import ~/.claude/skills/" (string/repeat "deep/" 30) "SKILL.md"))
-  ((later 0) (later 1) (string "[providers] would import 1\n" long-path) false)
+  ((later 0) (later 1) (string "[providers] would import 1\n" long-path "\nsummary: 2 to import · 0 skipped · 0 conflicts · 0 errors") false)
   (check (string/find "SKILL.md" (string/join (map mouse/plain-frame-row (frame/compose-frame model)) "\n"))
          "a long preview line wraps whole on screen, never cut")
   (check (= "" (status-said model)) (string "the preview took its place: " (status-said model)))
