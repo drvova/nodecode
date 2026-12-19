@@ -865,7 +865,10 @@ d.isNil() ? '' : d.base64EncodedStringWithOptions(0).js`)
            (when-let [b (and keys-node (keys-node :bar)) r (keys-node :rect)]
              [last-row (seq [[from to v] :in (bar/spans b :link)] [(+ (r 0) from) (+ (r 0) to) v])]))
       painted)
-    (let [segs (if (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})] (text-run 0 (first ta-lines)))
+    # The ghost is the caret's line's: at the end of the text, the one row shows it.
+    (let [segs (cond (and status (not under)) [(merge (run (first ta-lines) hint-tone) {:dim (not (status :error-p))})]
+                     ghost [;(text-run 0 (first ta-lines)) (seg :text ghost :tone :muted :dim true)]
+                     (text-run 0 (first ta-lines)))
           s (first segs)
           [above] (editor/hidden-lines ed)
           # The one row still says it is the prompt: a `>' in its indent, on

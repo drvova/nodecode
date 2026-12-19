@@ -2827,4 +2827,11 @@
   (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
   (check (string/find "Shortcuts" (rows 0)) (string "the landing's panel starts at the top: " (string/join rows "\n"))))
 
+(deftest "slash menu: a short window's one-row composer shows the selected command's ghost too"
+  (each h [12 13 14]
+    (def model (frame-model 100 h))
+    (type-string model "/ren")
+    (def rows (map mouse/plain-frame-row (frame/compose-frame model)))
+    (check (rows-carry? rows "> /rename") (string h " rows: " (string/join rows "\n")))))
+
 (finish)
