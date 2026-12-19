@@ -200,6 +200,12 @@
   (put dialog :filtered-for query)
   dialog)
 
+(defn report-rows?
+  "Whether ROWS are a report: none takes a value, so no row is lifted and
+  the arrows scroll rather than walk."
+  [rows]
+  (and (pos? (length rows)) (not (find |($ :value) rows))))
+
 (defn picker-highlighted-value "The value of the visible row the selection points at." [dialog]
   (when-let [row (selected-of (picker-visible-rows dialog) (dialog :selection))] (row :value)))
 
@@ -958,6 +964,9 @@
                 @[(docked-panel-row (when (pos? (length field-label)) [(seg :text field-label :tone :muted)]) width surface
                                     :lead (get lead 0) :lead-width lead-width)])
               (let [[selection offset visible] (dialog-body-viewport dialog count)
+                    # A report (no row takes anything) lifts no row: its
+                    # arrows only scroll.
+                    selection (if (report-rows? rows) -1 selection)
                     [thumb-top thumb-height] (theme/scrollbar-thumb count visible total offset :round-fn math/ceil :fits-nil true)]
                 # A fact wrapped onto continuation rows is one row to the
                 # arrows (ui/list), and its whole group is lifted.
@@ -1122,7 +1131,8 @@
                    (>= (or (s :epoch) 0) (or (dialog :opened-epoch) 0)) s)))
   (def hint (or (when-let [f (dialog :hint-for)] (f dialog)) (dialog :hint)
                 (cond (dialog :on-detail) "enter select  i details  esc close"
-                      (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ navigate"
+                      (string (if (dialog :on-select) "enter select  " "") "esc close  ↑↓ "
+                              (if (report-rows? (picker-visible-rows dialog)) "scroll" "navigate")
                               (if (dialog :searchable) "  type search" "")))))
   (defn tone [target] (if (and target (deep= target (model :hover-target))) :disclosure-hover :muted))
   # With no row to act on, the keys that act on a row are left out.
@@ -1141,7 +1151,10 @@
   (def still (let [[docked reach whole] (docked-dialog-heights model dialog)]
                (>= (if (model :dialog-fullscreen) reach docked) whole)))
   (defn scroll-key? [unit] (and still (indexed? unit) (= "scroll" (unit 1))))
-  (def units (seq [unit :in [;(map esc-back (filter |(not (or (and rowless (row-key? $)) (scroll-key? $))) (or hints (hint-key-units hint))))
+  # A report's arrows scroll: no row is walked.
+  (def report (report-rows? (picker-visible-rows dialog)))
+  (defn arrows [unit] (if (and report (indexed? unit) (= "↑↓" (unit 0)) (= "navigate" (unit 1))) ["↑↓" "scroll"] unit))
+  (def units (seq [unit :in [;(map esc-back (filter |(not (or (and rowless (row-key? $)) (scroll-key? $))) (map arrows (or hints (hint-key-units hint)))))
                              ;(if-let [pair (dialog-fullscreen-hint model dialog)] [pair] [])]]
                (if (indexed? unit)
                  (let [target (and (keys/hint-key-press (unit 0)) [:key (unit 0)])]
@@ -1299,9 +1312,10 @@
                 (= code :escape) (if on-input (on-input model nil) (put dialog :input-label nil))
                 (dialog-input-key dialog code :ctrl ctrl :alt alt)))
         delta (when (pos? count)
-                (if (and (dialog :view-height) (not (find |($ :value) rows)))
+                (if (and (dialog :view-height) (report-rows? rows))
                   # Rows that take nothing (a report): no highlight to walk,
-                  # so the arrows move the view a row, the edge stopping it.
+                  # so the arrows move the view a row, the edge stopping it;
+                  # every row showing, they have nothing to move.
                   (let [h (dialog :view-height)
                         off (max 0 (min (- count h) (+ (or (dialog :view-offset) 0) delta)))]
                     (put dialog :view-offset off)
