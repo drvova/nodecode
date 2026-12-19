@@ -61,6 +61,12 @@
 
 # ------------------------------------------------------------------ /fork
 
+(defn unsent-fork-text
+  "Why VERB (fork, undo, evict ...) has nothing to work on in a fork not
+  yet sent: its turns are its parent's until a prompt keeps them."
+  [verb]
+  (string "Nothing to " verb " yet: this fork keeps its turns once you send a prompt"))
+
 (defn fork-session
   "/fork: a new session at the current head of this one, switched to."
   [model]
@@ -71,8 +77,8 @@
     (show model "Nothing to fork yet: the session has no prompt")
     (break))
   # A fork not yet sent is not stored: there is nothing to fork from.
-  (when (= parent (get (model :standby-fork) "id"))
-    (show model "Nothing to fork yet: this fork keeps its turns once you send a prompt")
+  (when (m/unsent-fork? model)
+    (show model (unsent-fork-text "fork"))
     (break))
   (api-call model "POST" "/api/gateway/sessions" {"session_id" (util/random-id "s-" 8) "parent" parent}
             (fn [model v]

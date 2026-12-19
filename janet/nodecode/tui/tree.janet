@@ -909,8 +909,7 @@
   # The graph's measure: ` 18 turns · 2 lines · 13:22 → 14:31'.
   (put d :context (tree-fold-context state))
   # A fork /fork just made holds nothing till its first prompt keeps it.
-  (def standby (model :standby-fork))
-  (put d :empty-label (if (and (empty? entries) standby (= (m/session-id model) (standby "id")))
+  (put d :empty-label (if (and (empty? entries) (m/unsent-fork? model))
                         "This fork keeps its turns once you send a prompt; /tree lists them then"
                         "Nothing in the tree yet: the session has no prompt"))
   (dialog/forget-visible-memo d)

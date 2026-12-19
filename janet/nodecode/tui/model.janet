@@ -405,6 +405,13 @@
   "The session MODEL works in: its gateway lane's, once it has one."
   [model] (or (get-in model [:client :session-id]) (model :session-id)))
 
+(defn unsent-fork?
+  "Whether MODEL's open session is the fork /fork just made, no prompt sent
+  in it yet: it shows its parent's turns but holds none of its own."
+  [model]
+  (def f (model :standby-fork))
+  (truthy? (and f (= (session-id model) (get f "id")))))
+
 (defn session-directory
   "The folder MODEL's session works in, where its tools run: the one the
   session says (:session-cwd), else this shell's."

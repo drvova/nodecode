@@ -781,7 +781,7 @@
                     # the open one would do nothing. Alone, the open one
                     # keeps the seat -- and so does a fork not sent yet,
                     # which leaving would drop.
-                    (def unsent (and (model :standby-fork) (= (m/session-id model) ((model :standby-fork) "id"))))
+                    (def unsent (m/unsent-fork? model))
                     (def other (and (not unsent)
                                 (or (and previous (not= previous (m/session-id model))
                                         (find |(= previous ($ :value)) (dialog/picker-visible-rows d)))
@@ -1740,8 +1740,12 @@
                            (if (empty? (string/trim args)) (open-export-dialog model) (run-export model args))
                            [model nil])
                 "tree" (bare "tree" tree/open-tree-dialog)
-                "undo" (bare "undo" (fn [model] (navigate model {"type" "navigate_checkpoint" "direction" "undo"})))
-                "redo" (bare "redo" (fn [model] (navigate model {"type" "navigate_checkpoint" "direction" "redo"})))
+                # A fork not yet sent holds no turn to move: said here, as /fork
+                # says it, for the gateway knows nothing of it.
+                "undo" (bare "undo" (fn [model] (if (m/unsent-fork? model) (show model (home/unsent-fork-text "undo"))
+                                                  (navigate model {"type" "navigate_checkpoint" "direction" "undo"}))))
+                "redo" (bare "redo" (fn [model] (if (m/unsent-fork? model) (show model (home/unsent-fork-text "redo"))
+                                                  (navigate model {"type" "navigate_checkpoint" "direction" "redo"}))))
                 "themes" (fn [model args]
                            (if (empty? args) (open-themes-dialog model)
                              (try (let [name (themes/canonical-theme-name args)]
@@ -1795,6 +1799,8 @@
                             # An amount typed keeps its line, as any refusal does.
                             (paint/home-screen? model) (if (empty? t) (show model "Nothing to evict yet: the session has no prompt")
                                                          (composer/refuse-line model line "Nothing to evict yet: the session has no prompt"))
+                            (m/unsent-fork? model) (if (empty? t) (show model (home/unsent-fork-text "evict"))
+                                                     (composer/refuse-line model line (home/unsent-fork-text "evict")))
                             (empty? t) (open-evict-dialog model)
                             (home/api-call model "POST" (string "/api/gateway/sessions/" (m/session-id model) "/evict")
                                       (if through {"through" through} {"percent" percent})
