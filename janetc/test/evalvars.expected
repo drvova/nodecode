@@ -1,0 +1,17 @@
+5 5
+7
+@{:ref @[7]}
+8
+1 20
+a counter true 0
+9
+@{:source-map ("eval" 21 8) :value 11}
+@{:doc true :ref @[3] :source-map ("eval" 23 8)}
+@{:source-map ("eval" -1 -1) :value 4}
+@{:source-map ("eval" 1 1) :value 1}
+@{:ref @[2] :source-map ("eval" 2 3)}
+@{:source-map ("src.janet" 31 12) :value 2}
+@{:source-map (nil 33 12) :value 2}
+("eval" 35 12)
+("eval" -1 -1)
+("eval" 40 17)

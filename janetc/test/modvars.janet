@@ -24,7 +24,10 @@
 
 # The module's environment holds the entries.
 (def env (require "rtvars"))
-(pp (get env 'counter))
+(def ce (get env 'counter))
+(pp (ce :ref))
+(def [smf sml smc] (ce :source-map))
+(pp [(string/has-suffix? "/rtvars.janet" smf) sml smc])
 (def dv (get env 'doc-var))
 (print "doc-var: " (dv :doc) " " (dv :flag) " " ((dv :ref) 0))
 (print "private: " (get-in env ['hidden :private]))

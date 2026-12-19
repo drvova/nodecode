@@ -18,7 +18,7 @@
 ;; generated code runs at level 3; generated code only uses primitives it has guarded.
 (library (janet runtime)
   (export
-    jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
+    jvar-entry! jnil jtruthy jnorm jmain set-janet-executable! jnative from-native s->bv bv->s $kw jkw? jkw-name
     jarray? jarray-data jarray-count list->jarray jbuffer? string->jbuffer jbuffer->string
     jstruct? jtable? $slice-from $table/setproto $table/getproto $fiber/last-value $fiber/can-resume? $sort $sorted $tuple/brackets $pp
     $< $> $<= $>= $= $not= $/ $% $mod $div $band $bor $bxor $bnot $blshift $brshift $brushift $abstract? $memcmp $math/gamma $math/log-gamma $math/rng $math/rng-int $math/rng-uniform $math/rng-buffer $+ $- $* $call $apply-ds jerror-raise jerror-value
@@ -1638,6 +1638,12 @@
                         [(and (symbol? k) (hashtable-ref macro-table k #f))]
                         [else dflt]))]))
   (define ($setdyn k v) (hashtable-set! (ensure-env!) (jkey k) v) v)
+  ;; A program top-level var under runtime eval: its entry @{:ref @[v]} (with the var's
+  ;; attributes) goes in the environment, and the program keeps the ref array as its storage.
+  (define (jvar-entry! name v . kvs)
+    (let ([r (make-jarray (vector v) 1)])
+      ($setdyn name (apply $make-table (append kvs (list ($kw "ref") r))))
+      r))
   (define ($fiber/getenv f) (or (jfiber-env f) jnil))
   (define ($fiber/setenv f t)
     (jfiber-env-set! f (if (eq? t jnil) #f (begin (unless (table? t) (jfail "fiber/setenv: expected table")) t)))
